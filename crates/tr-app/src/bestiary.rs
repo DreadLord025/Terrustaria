@@ -45,9 +45,12 @@ pub use crate::bestiary_roster::ENTRIES;
 /// so a `Gate::Common` row evaluates `credit_net` — not the entry's own
 /// `credit_id`/net id; a `Gate::Highest` row keeps the max over its Common
 /// halves (the Town/Critter halves need the chat/sight tracker —
-/// [`unlock_state_world`] / [`unlock_state_gate`]). The CRITTER entries never
-/// read this — [`unlock_state_world`] dispatches them to the sight providers
-/// (the W4-c8 sweep census).
+/// [`unlock_state_world`] / [`unlock_state_gate`]). The kill-only helper
+/// cannot evaluate a `Gate::Town` / `Gate::Critter` / `Gate::GoldCritter`
+/// row: those read the chat/sight providers (`TownNPCUICollectionInfoProvider.
+/// cs:14-20`, `CritterUICollectionInfoProvider.cs:14-20`,
+/// `GoldCritterUICollectionInfoProvider.cs:21-75`), so it returns
+/// `NotKnownAtAll` for them instead of falling through to a kill ladder.
 pub fn unlock_state(entry: &BestiaryEntryDef, kills: &KillTracker) -> UnlockState {
     use crate::bestiary_data::Gate;
     match crate::bestiary_data::gate(entry.net_id) {
@@ -68,18 +71,17 @@ pub fn unlock_state(entry: &BestiaryEntryDef, kills: &KillTracker) -> UnlockStat
             })
             .max()
             .unwrap_or(UnlockState::NotKnownAtAll),
-        _ => get_unlock_state_by_kill_count(
-            kills.get_kill_count(entry.credit_id),
-            entry.quick_unlock,
-            tr_core::bestiary::kills_needed_for(entry.net_id),
-        ),
+        Gate::Town { .. } | Gate::Critter { .. } | Gate::GoldCritter { .. } => {
+            UnlockState::NotKnownAtAll
+        }
     }
 }
 
-/// W4-c8 final — `NPC.CountsAsACritter` (`NPC.cs:6887-6897`): the
+/// W4-c8 final — `NPC.CountsAsACritter` (`NPC.cs:6918-6928`): the
 /// GENERIC gate, not a kind list — `lifeMax <= 5 && damage == 0 &&
 /// type != 594 && type != 686` (the WindyBalloon 594 / BoundTownSlimePurple
-/// 686 exclusions, `NPCID.cs:11865`/`:12049`, both unported kinds). The
+/// 686 exclusions, `NPCID.cs:11865`/`:12049`, both ported kinds in
+/// `npc/data.rs`). The
 /// port reads the kind's `SetDefaults` rows (`max_hp`/`contact_damage`,
 /// the same stand-ins [`scan_world_for_critter_sights`] uses on the live
 /// NPC). This is the PROVIDER CONTRACT for every critter lane: a kind
@@ -107,7 +109,8 @@ fn counts_as_a_critter(kind: NpcKind) -> bool {
 /// follow-up the sweep recorded). The one exclusion: the DD2 lane
 /// portal 549 passes the raw gate (lifeMax 5 / damage 0,
 /// `NPC.cs:16035-16037`) but is `Hide = true` (`NPCID.cs:4910-4915`) —
-/// the populator's `GetExclusions` (`:870-886`) never registers an entry
+/// the populator's `GetExclusions` (`BestiaryDatabaseNPCsPopulator.cs:784-800`)
+/// never registers an entry
 /// for it, so the port's fold row keeps the kill provider (the
 /// ForceBubble precedent). The digger 375 is Hide too but its own row
 /// was landed WITH the sight provider by the sweep (the witness pins
@@ -120,15 +123,15 @@ fn is_critter_entry(entry: &BestiaryEntryDef) -> bool {
 /// 24-31`); the `TownNPC` and `Critter` factories never do (`:59-103`). The
 /// `ByStat` sorts push the null-card entries after the ones that have a card
 /// (`SortingSteps.cs:149-166`) - K6-12. The Torch God 664's `HideStats`
-/// (`BestiaryDatabaseNPCsPopulator.cs:643-675` -> `NPCStatsReportInfoElement.cs:
-/// 124-128`) masks only its display; the sort still reads the real values,
+/// (`BestiaryDatabaseNPCsPopulator.cs:555-557`, `:566-587`, `:664-667` ->
+/// `NPCStatsReportInfoElement.cs:124-128`) masks only its display; the sort still reads the real values,
 /// and 664 IS in [`ENTRIES`] (the Torch God kind is ported).
 pub fn entry_has_stats(entry: &BestiaryEntryDef) -> bool {
     !entry.kind.is_town_npc_like() && !is_critter_entry(entry)
 }
 
 /// `ModifyEntriesThatNeedIt`'s two `NPCKillCounterInfoElement` removals
-/// (`BestiaryDatabaseNPCsPopulator.cs:643-645`): Torch God 664 and the
+/// (`BestiaryDatabaseNPCsPopulator.cs:555-557`): Torch God 664 and the
 /// Bound Town Slime / Mystic Frog 687 never show a kill-count row, even
 /// after a kill.
 pub fn hides_kill_counter(net_id: i32) -> bool {
@@ -136,7 +139,7 @@ pub fn hides_kill_counter(net_id: i32) -> bool {
 }
 
 /// `HideStats` on the Torch God's `NPCStatsReportInfoElement`
-/// (`BestiaryDatabaseNPCsPopulator.cs:669-675` ->
+/// (`BestiaryDatabaseNPCsPopulator.cs:664-667` ->
 /// `NPCStatsReportInfoElement.cs:124-128`): even at tier 4 the four values
 /// and the coin row read `"???"`.
 pub fn hides_stats(net_id: i32) -> bool {
@@ -148,7 +151,7 @@ pub fn hides_stats(net_id: i32) -> bool {
 /// tier 4 (`CanShowDropsWithDropRates_4`) once the player has been NEAR
 /// it (`Sights.GetWasNearbyBefore`), else tier 0. NOT caught, NOT
 /// killed — the sight tracker (`NPCWasNearPlayerTracker.ScanWorldForFinds`,
-/// `:102-130`, run from `Main.cs:17914` every update) is the credit.
+/// `:102-130`, run from `Main.cs:18194` every update) is the credit.
 fn critter_unlock_state(credit_id: &str, sights: &WorldBestiary) -> UnlockState {
     if sights.was_seen_near_player(credit_id) {
         UnlockState::CanShowDropsWithDropRates

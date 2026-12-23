@@ -331,7 +331,7 @@ impl App {
         // may point TR_WORLD at assets/test/golden.wld, and saving would
         // overwrite the C# fixture (and rotate its .bak copies). Never write
         // in those deterministic modes.
-        if crate::env::var_raw("TR_SHOT").is_some() || crate::env::var_raw("TR_BENCH").is_some() {
+        if crate::env::var_raw("TR_SHOT").is_some() || crate::env::bench_frames().is_some() {
             return;
         }
         // a20-005 — `_SaveWorld` (`WorldFile.cs:892-895`): an empty world name
@@ -907,8 +907,8 @@ impl App {
                 // underShirtColor/pantsColor/shoeColor), not the stale read
                 // `.plr`; the live `Player.eye_color`/`under_shirt_color`
                 // carry an alpha byte (`[r, g, b, a]`), so only RGB lands in
-                // the file's `[u8; 3]` rows. (`downed_dd2_any_difficulty` has
-                // no live Player field in the port; it keeps the file copy.)
+                // the file's `[u8; 3]` rows. (`downed_dd2_any_difficulty` is
+                // latched from the live world tiers in the live block below, c3649.)
                 skin_color: self.player.as_ref().map_or(f.skin_color, |p| p.skin_color),
                 eye_color: self.player.as_ref().map_or(f.eye_color, |p| {
                     [p.eye_color[0], p.eye_color[1], p.eye_color[2]]
@@ -1084,6 +1084,43 @@ impl App {
             // file.tax_money`), so the save must write the live purse back
             // instead of the read file's stale creation-time copy.
             file.tax_money = self.world.tax_money;
+            // c3649 - `Player.Update` latches `downedDD2EventAnyDifficulty = true`
+            // once `DD2Event.DownedInvasionAnyDifficulty` (`Player.cs:24629-24632`,
+            // the OR of DownedInvasionT1/T2/T3, `DD2Event.cs:90-100`), and
+            // `Serialize` writes the live field (`Player.cs:55510`). The port tracks
+            // the tiers on the world (`World::downed_dd2_any`, latched at
+            // `world_sim/npcs.rs:6637-6639`); OR it with the read file's latch so
+            // the flag stays sticky once earned.
+            file.downed_dd2_any_difficulty =
+                file.downed_dd2_any_difficulty || self.world.downed_dd2_any();
+            // c3651 - `Serialize` writes the live `voidVaultInfo` (`Player.cs:55586`)
+            // whose bit 0 is `IsVoidVaultEnabled` (`Player.cs:3887-3896`), refreshed
+            // every tick from `HasItem(4131)` (`Player.cs:24730`); the port's live
+            // twin is `Player::void_vault_enabled` (`world_sim/player.rs:1592`).
+            // Keep the read file's other bits.
+            file.void_vault_info =
+                (file.void_vault_info & !1) | u8::from(p.void_vault_enabled);
+            // c3652 - `Player.Serialize` writes the live `spX/spY/spI/spN` rows
+            // (`Player.cs:55600-55611`); the port's live bed spawn is
+            // `World::bed_spawn` (set/cleared by `BedInteract`, `doors.rs:1047-1060`),
+            // so sync the current world's row into `file.spawn_points` in the
+            // `ChangeSpawn` (`Player.cs:55358-55394`) / `RemoveSpawn` (`:55334-55356`)
+            // shape: a bed spawn updates/inserts `(bx, by, world_id, name)` at
+            // index 0 (cap 200); no bed spawn drops the current world's row.
+            let cur_id = self.world.world_id;
+            let cur_name = self.world.name.as_str();
+            let mut rows = std::mem::take(&mut file.spawn_points);
+            if let Some(i) = rows
+                .iter()
+                .position(|(_, _, id, name)| *id == cur_id && name.as_str() == cur_name)
+            {
+                rows.remove(i);
+            }
+            if let Some((bx, by)) = self.world.bed_spawn {
+                rows.insert(0, (bx, by, cur_id, cur_name.to_owned()));
+                rows.truncate(200);
+            }
+            file.spawn_points = rows;
             let arm = |i: usize| {
                 let s = self.equip.armor[i];
                 (s.kind as i32, s.prefix as u8, self.equip_share_flags & (1 << i) != 0)
@@ -1161,16 +1198,17 @@ impl App {
             file.bank = bank(&p.banks[0]);
             file.bank2 = bank(&p.banks[1]);
             file.bank3 = bank(&p.banks[2]);
-            // The Void Bag's favourited bits are the `.trplayer` sidecar's;
-            // keep the file's row flags, replace the item payload with live.
-            let fav4 = file.bank4;
+            // c3658/c3659/c3660/c3661/c3662 - `Player.Serialize` writes the LIVE
+            // `newPlayer.bank4.item[num4].favorited` (`Player.cs:55579-55585`); the
+            // live flags are `Player::vault_favorites` (toggled in `clicks.rs`,
+            // restored from the `.trvault` sidecar), not the stale read `.plr` row.
             file.bank4 = std::array::from_fn(|i| {
                 let s = p.banks[3][i];
                 (
                     s.kind as i32,
                     s.count as i32,
                     s.prefix as u8,
-                    fav4[i].3,
+                    p.vault_favorites[i],
                 )
             });
             // `Player.Serialize`'s tail (`Player.cs:55512-55513`: the death
@@ -1211,6 +1249,23 @@ impl App {
         }
         if let Err(e) = crate::player_file::write_player_file(&path, &file) {
             log::warn!("player save failed: {e}");
+        }
+        // c3658/c3660/c3661 - persist the live Void Bag favourites sidecar from
+        // this funnel too: `Player.SavePlayer` runs on every quit arm
+        // (`WorldGen.cs:6616`), while the `.trvault` write lives only in
+        // `save_world`; Save&Quit's net arm and `save_toon` reach only here.
+        if let Some(p) = self.player.as_ref() {
+            let vault_result = match self.play_player.as_deref() {
+                Some(plr) => persist::save_vault_favorites_for_player(
+                    &self.world_path,
+                    plr,
+                    &p.vault_favorites,
+                ),
+                None => persist::save_vault_favorites(&self.world_path, &p.vault_favorites),
+            };
+            if let Err(e) = vault_result {
+                log::warn!("vault favorites save failed: {e}");
+            }
         }
     }
 
@@ -4051,5 +4106,46 @@ mod chest_save_tests {
             app.creative_powers.stop_biome_spread(),
             "StopBiomeSpread restored"
         );
+    }
+
+    /// c3649/c3650/c3651/c3652/c3655/c3658/c3659/c3660/c3661/c3662 — the re-save
+    /// writes the LIVE dd2-any latch, `voidVaultInfo` bit 0, bed spawn row and
+    /// bank4 favourited flags, not the stale re-read `.plr` copies
+    /// (`Player.cs:55510`, `:55586`, `:55600-55611`, `:55579-55585`).
+    #[test]
+    fn resave_writes_live_dd2_vault_spawn_and_bank4_favorites() {
+        let dir = scratch("live-dd2-vault-spawn");
+        let bound = dir.join("Vault.plr");
+        let stale = crate::player_file::PlayerFileWrite {
+            name: "Vault".into(),
+            void_vault_info: 0xFE, // bit 0 off, other bits on
+            spawn_points: vec![(1, 2, 999, "Other".into())],
+            ..Default::default()
+        };
+        crate::player_file::write_player_file(&bound, &stale).expect("the stale .plr writes");
+        let mut app = app_for(
+            chest_rig(),
+            WorldSections::native(tr_core::save::WorldSide::default()),
+            dir.join("w.trwld"),
+        );
+        app.play_player = Some(bound.clone());
+        let wid = app.world.world_id;
+        let wname = app.world.name.clone();
+        app.world.dd2_downed_t2 = true;
+        app.world.bed_spawn = Some((14, 32));
+        {
+            let p = app.player.as_mut().expect("the fresh spawn");
+            p.void_vault_enabled = true;
+            p.vault_favorites[0] = true;
+            p.banks[3][0] = slot(1, 1);
+        }
+        app.save_player_plr();
+        let back = crate::player_file::read_player_file(&bound).expect("reads back");
+        assert!(back.downed_dd2_any_difficulty, "live dd2-any latch persisted");
+        assert_eq!(back.void_vault_info, 0xFF, "bit 0 live, other bits kept");
+        assert_eq!(back.spawn_points[0], (14, 32, wid, wname), "live bed spawn at index 0");
+        assert_eq!(back.spawn_points.len(), 2, "other worlds' rows kept");
+        assert!(back.bank4[0].3, "live bank4 favorited flag");
+        crate::test_world_helpers::remove_scratch(&dir);
     }
 }

@@ -313,7 +313,7 @@ pub(crate) fn pan_set() -> bool {
 fn parse_xy_f32(s: &str) -> Option<(f32, f32)> {
     let mut it = s.split(',').map(|v| v.trim().parse::<f32>());
     match (it.next(), it.next()) {
-        (Some(Ok(x)), Some(Ok(y))) => Some((x, y)),
+        (Some(Ok(x)), Some(Ok(y))) if x.is_finite() && y.is_finite() => Some((x, y)),
         _ => None,
     }
 }
@@ -834,8 +834,8 @@ pub(crate) fn debug() -> bool {
 pin_num! {
     /// `TR_BENCH=<frames>`: the benchmark length (the app's frame gate).
     /// Parsed, so `TR_BENCH=abc` is `None` and `TR_BENCH=0` is `Some(0)` —
-    /// callers must test this accessor, never raw presence (c0628: `gpu.rs`
-    /// and `saveglue.rs` still read the key raw; cross-file follow-up).
+    /// callers must test the parsed gate, never raw presence (`gpu.rs` and
+    /// `saveglue.rs` now use the same `u32` parse rule; c0628).
     bench_frames,
     "TR_BENCH",
     u32
@@ -901,8 +901,9 @@ pub(crate) fn armor_set() -> Option<[u16; 3]> {
 
 /// `TR_SOCIAL_ARMOR=<set>` (app/mod.rs: the `equip.armor[10..12]` fill):
 /// the vanity/social armor column for the BUG-18 screenshot. Same four
-/// early-metal triples as `TR_ARMOR`; the draw override it exercises is
-/// `Player.cs:35765-35767`.
+/// early-metal triples as `TR_ARMOR`; `armor[10..12]` are the social armor
+/// slots (`AchievementsHelper.cs:176,257`) whose draw override is
+/// `Player.cs:36103-36105` (`GetEffectiveArmor(10..12)` in `PlayerFrame`).
 pub(crate) fn social_armor_set() -> Option<[u16; 3]> {
     static V: OnceLock<Option<[u16; 3]>> = OnceLock::new();
     *V.get_or_init(|| {
@@ -953,17 +954,22 @@ fn parse_finite_f32(raw: &str) -> Option<f32> {
     raw.parse::<f32>().ok().filter(|v| v.is_finite())
 }
 
+/// Parse a finite `f64` env pin: `NaN`/`±inf` are rejected, like the `f32` one.
+fn parse_finite_f64(raw: &str) -> Option<f64> {
+    raw.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
 /// Parse + clamp `TR_DAY` to `0..=1`; non-finite values are ignored.
 fn parse_day_override(raw: &str) -> Option<f32> {
     parse_finite_f32(raw).map(|v| v.clamp(0.0, 1.0))
 }
 
-/// `TR_DAY=<0..1>` overrides the time of day: `>= 0.5` is the day half,
-/// `< 0.5` the night half (the world clock and the sky colour follow the same
-/// pinned half; non-finite values are rejected, the rest clamps to `0..=1`).
-/// The load-time world clock (`app/mod.rs`) and the sky clock
-/// (`app/frame/draw.rs`) still derive their tick values from `d` separately —
-/// c0629's single shared mapping helper is a cross-file follow-up.
+/// `TR_DAY=<0..1>` overrides the time of day: `0` = midnight, `0.5` = dawn
+/// (day start), `1` = noon (`>= 0.5` is the day half, `< 0.5` the night half;
+/// non-finite values are rejected, the rest clamps to `0..=1`). Both the
+/// load-time world clock (`app/mod.rs`) and the sky clock
+/// (`app/frame/draw.rs`) go through [`day_clock`]'s single `Main.time` mapping
+/// (c0629).
 pub(crate) fn day_override() -> Option<f32> {
     static V: OnceLock<Option<f32>> = OnceLock::new();
     *V.get_or_init(|| {
@@ -971,6 +977,22 @@ pub(crate) fn day_override() -> Option<f32> {
             .ok()
             .and_then(|v| parse_day_override(&v))
     })
+}
+
+/// The one `TR_DAY` -> `Main.time` mapping: `d` in `0..=1` (`0` = midnight,
+/// `0.5` = dawn/day start, `1` = noon) to `(day_time, time)` on the single
+/// clock C# uses for both world logic and `DrawSunAndMoon` (`54000`-tick day,
+/// `32400`-tick night; `Main.cs:64572-64576`, `Main.cs:66978/:66990`). Night
+/// `[0, 0.5)` runs `16200..32400` (night tick 16200 = `32400/2` = midnight),
+/// day `[0.5, 1]` runs `0..27000` (day tick 27000 = `54000/2` = noon);
+/// monotonic in `d` inside each half and clamped to `0..=1`.
+pub(crate) fn day_clock(d: f32) -> (bool, f64) {
+    let d = d.clamp(0.0, 1.0) as f64;
+    if d >= 0.5 {
+        (true, (d - 0.5) * 54000.0)
+    } else {
+        (false, 16200.0 + d * 32400.0)
+    }
 }
 
 /// Parse `TR_MOON`: only the `Main.moonPhase` domain `0..=7` is accepted
@@ -990,24 +1012,34 @@ pub(crate) fn moon_phase() -> Option<u8> {
     })
 }
 
-pin_num! {
-    /// `TR_TIME=<ticks>` pins the raw world clock (the dawn/dusk windows the
-    /// `TR_DAY` half mapping cannot reach).
-    time_pin,
-    "TR_TIME",
-    f64
+/// `TR_TIME=<ticks>` pins the raw world clock (the dawn/dusk windows the
+/// `TR_DAY` half mapping cannot reach); non-finite values are rejected.
+pub(crate) fn time_pin() -> Option<f64> {
+    static V: OnceLock<Option<f64>> = OnceLock::new();
+    *V.get_or_init(|| {
+        std::env::var("TR_TIME")
+            .ok()
+            .and_then(|v| parse_finite_f64(&v))
+    })
+}
+
+/// Parse a boolean env pin value: explicit `1`/`true` arms it, so `=0`/garbage
+/// stays off (the doc's `=1` contract).
+fn parse_pin_bool(v: &str) -> bool {
+    let v = v.trim();
+    v == "1" || v.eq_ignore_ascii_case("true")
 }
 
 /// `TR_SUNDIAL=1` arms the dawn fast-forward at load — **live read**: the
 /// DW-1.6 tests set and remove this var between `load_world` calls.
 pub(crate) fn sundial_pin() -> bool {
-    std::env::var("TR_SUNDIAL").is_ok()
+    std::env::var("TR_SUNDIAL").is_ok_and(|v| parse_pin_bool(&v))
 }
 
 /// `TR_MOONDIAL=1` arms the dusk fast-forward at load — **live read** (see
 /// [`sundial_pin`]).
 pub(crate) fn moondial_pin() -> bool {
-    std::env::var("TR_MOONDIAL").is_ok()
+    std::env::var("TR_MOONDIAL").is_ok_and(|v| parse_pin_bool(&v))
 }
 
 // --- Diagnostics / atlas pins ------------------------------------------------
@@ -1386,6 +1418,10 @@ mod tests {
         assert_eq!(parse_finite_f32("inf"), None);
         assert_eq!(parse_finite_f32("-inf"), None);
         assert_eq!(parse_finite_f32("1.25"), Some(1.25));
+        assert_eq!(parse_finite_f64("NaN"), None);
+        assert_eq!(parse_finite_f64("inf"), None);
+        assert_eq!(parse_finite_f64("-inf"), None);
+        assert_eq!(parse_finite_f64("1234.5"), Some(1234.5));
         assert_eq!(parse_day_override("NaN"), None);
         assert_eq!(parse_day_override("inf"), None);
         assert_eq!(parse_day_override("2.5"), Some(1.0));
@@ -1418,6 +1454,34 @@ mod tests {
         assert_eq!(parse_xy_f32("abc"), None);
         assert_eq!(parse_xy_f32("1"), None);
         assert_eq!(parse_xy_f32("1,abc"), None);
+        assert_eq!(parse_xy_f32("NaN,1"), None);
+        assert_eq!(parse_xy_f32("1,inf"), None);
+        assert_eq!(parse_xy_f32("-inf,1"), None);
+    }
+
+    #[test]
+    fn c0629_day_clock_is_one_monotonic_main_time_mapping() {
+        // c0629: TR_DAY maps to the single Main.time clock (0 = midnight,
+        // 0.5 = dawn/day start, 1 = noon) shared by the world and the sky.
+        assert_eq!(day_clock(0.0), (false, 16200.0));
+        assert_eq!(day_clock(0.25), (false, 24300.0));
+        assert_eq!(day_clock(0.5), (true, 0.0));
+        assert_eq!(day_clock(0.75), (true, 13500.0));
+        assert_eq!(day_clock(1.0), (true, 27000.0));
+        assert_eq!(day_clock(-1.0), (false, 16200.0));
+        assert_eq!(day_clock(2.0), (true, 27000.0));
+    }
+
+    #[test]
+    fn c5490_dial_pins_require_truthy_value() {
+        // c5490: the doc promises `=1`; `=0`/garbage no longer arms the dials.
+        assert!(parse_pin_bool("1"));
+        assert!(parse_pin_bool("true"));
+        assert!(parse_pin_bool("TRUE"));
+        assert!(!parse_pin_bool("0"));
+        assert!(!parse_pin_bool("false"));
+        assert!(!parse_pin_bool("abc"));
+        assert!(!parse_pin_bool(""));
     }
 
     #[test]

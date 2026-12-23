@@ -2833,6 +2833,25 @@ mod tests {
         assert!(!d.name.contains('{') && !d.name.contains('}'), "{:?}", d.name);
     }
 
+    /// Golden pin of the C# `AssignRandomWorldName` draw order: the English
+    /// `RandomWorldName_*` pools, four `Next(n)` draws (composition, adjective,
+    /// location, noun), then `Next(10000)` on every iteration, retrying while
+    /// the UTF-16 length exceeds 27 (`UIWorldCreation.cs:1007-1028`). The
+    /// literals were computed independently from the C# algorithm, so a wrong
+    /// pool order or draw count fails here.
+    #[test]
+    fn random_world_name_matches_independent_goldens() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        // `NewWorldDraft::new(world_count, _)` seeds `world_count + 1`.
+        assert_eq!(NewWorldDraft::new(2, 0).name, "Fragile Cosmos");
+        assert_eq!(NewWorldDraft::new(1, 0).name, "The Repugnant Slice of Ale");
+        // Seed 4: the first draw is 38 UTF-16 units (> 27) -> one reroll.
+        assert_eq!(NewWorldDraft::new(3, 0).name, "Roost of Pad Thai");
+        // Seed 6693: `Next(10000) == 0` on the first iteration.
+        assert_eq!(NewWorldDraft::new(6692, 0).name, "The Constant");
+    }
+
     /// The composition template's `LocalizedText.FormatWith` substitution
     /// (`UIWorldCreation.cs:1010-1015`, `LocalizedText.cs:100-107`): every
     /// placeholder is a `VariableText` lookup (`VariableText.cs:29,85-95`), so

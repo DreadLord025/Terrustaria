@@ -1152,7 +1152,7 @@ mod tests {
     #[test]
     fn the_cavinator_stops_at_a_dungeon_wall() {
         // A dungeon-brick column across the walk's path vetoes the disc
-        // (`:80038-80042`) — nothing beyond it carves.
+        // (`:81529-81533`) — nothing beyond it carves.
         let mut w = stone_world(600, 600);
         for x in 0..w.width {
             for y in 100..w.height {

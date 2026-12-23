@@ -790,22 +790,16 @@ fn hallow_on_the_surface(world: &mut World, rng: &mut super::Rng, micro: MicroSe
             let wall = wall_at(world, x, y);
             let tiles = matches!(kind, 2 | 161 | 53 | 396 | 397)
                 || (micro.contains(MicroSeedFlags::NO_SURFACE) && kind == 1);
-            // `Convert_ActuallyConvertTile` (`WorldGen.cs:56868`) re-types only
-            // ACTIVE cells (`theTile.active() && theTile.type != newType`); the
-            // `type == ...` tests above read the possibly stale kind of an
-            // inactive cell, so the write itself must be gated (`tiles: true`
-            // arms, `:1960-1981`).
-            if tiles && active_at(world, x, y) {
-                if let Some(new) = spread::convert_tile_hallow(kind) {
-                    set_kind(world, x, y, new);
-                }
+            // `Convert(i, j, 2, 0, tiles: true, walls: false)` (`WorldGen.cs:1960-1981`):
+            // `Convert_ActuallyConvertTile` (`:56866-56881`) runs the tree cross-kill
+            // and `SquareTileFrame` on the live pass stream (`:56317`).
+            if tiles {
+                spread::convert_hallow_cell_halves_rng(world, x, y, true, false, &mut rng.0);
             }
+            // `Convert(i, j, 2, 0, tiles: false)` (`WorldGen.cs:1982-2005`): the wall-only
+            // call (`Convert_ActuallyConvertWall`, `:56883-56897`).
             if matches!(wall, 187 | 216 | 63 | 65 | 66 | 68) {
-                if let Some(new) = spread::convert_wall_hallow(wall) {
-                    if let Some(t) = world.tile_mut(x, y) {
-                        t.wall = new;
-                    }
-                }
+                spread::convert_hallow_cell_halves_rng(world, x, y, false, true, &mut rng.0);
             }
             y += 1;
         }
@@ -865,41 +859,26 @@ fn world_is_infected(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFl
             }
             let kind = kind_at(world, x, y);
             let wall = wall_at(world, x, y);
-            let frame_y = world.tile(x, y).map_or(0, |t| t.frame_y as i32);
-            let active = active_at(world, x, y);
             let tiles = !matches!(kind, 60 | 109 | 117 | 164 | 116 | 403 | 402);
             let walls = !matches!(wall, 64 | 204 | 205 | 206 | 207 | 70 | 265 | 28 | 219 | 222);
             // `conversionType` starts at 1 (corruption) and only becomes 4 (crimson)
             // on the crimson side — `Convert(i, j, conversionType, ...)` `:2038-2059`.
-            // `spread::convert_tile`/`convert_wall` take the CORRUPTION flag, so the
-            // crimson boolean must be complemented.
+            // `Convert(i, j, conversionType, tiles, walls)` (`WorldGen.cs:55639-55728`):
+            // the wall chain runs FIRST (`Convert_ActuallyConvertWall`, `:56883-56897`),
+            // then the torch arm (`:55692-55695` / `:55853-55856`), then the tile ladder
+            // through `Convert_ActuallyConvertTile` (`:56866-56881`): the tree cross-kill
+            // (`TryConvertingOrKillingTreesAboveIfTheyWouldBecomeInvalid`, `:56871`) and
+            // `SquareTileFrame`/`SquareWallFrame` ride the live pass stream.
+            // `convert_cell_flavor_rng` always runs the tile half, so the `tiles: false`
+            // cells (60/109/117/164/116/403/402) take the wall-only arm.
             if tiles {
-                // `WorldGen.cs:55692-55695` (case 4, crimson) / `:55853-55856`
-                // (case 1, corruption): the `type == 4 && TileID.Sets.Conversion.Torch`
-                // arm is the FIRST tile arm — a convertible torch style restyles to
-                // 19 / 18 via `Convert_ActuallyConvertTorch` (`:56841-56852`) before
-                // the stone ladder. The style set is `TileID.cs:42-79`.
-                let style = frame_y / 22;
-                if active
-                    && kind == 4
-                    && matches!(style, 0 | 9 | 16 | 18 | 19 | 20 | 21 | 22)
-                {
-                    let new_style: i16 = if crimson { 19 } else { 18 };
-                    if style != i32::from(new_style) {
-                        if let Some(t) = world.tile_mut(x, y) {
-                            t.frame_y = new_style * 22;
-                        }
-                        crate::framing::reframe_tiles_area(world, x, y, 1, true);
-                    }
-                } else if let Some(new) = spread::convert_tile(kind, !crimson) {
-                    // `Convert_ActuallyConvertTile` (`WorldGen.cs:56868`): the
-                    // re-type is gated on `theTile.active() && theTile.type != newType`.
-                    if active && kind != new {
-                        set_kind(world, x, y, new);
-                    }
-                }
-            }
-            if walls {
+                let flavor = if crimson {
+                    spread::ConversionFlavor::Crimson
+                } else {
+                    spread::ConversionFlavor::Corruption
+                };
+                spread::convert_cell_flavor_rng(world, x, y, flavor, walls, &mut rng.0);
+            } else if walls {
                 if let Some(new) = spread::convert_wall(wall, !crimson) {
                     // `Convert_ActuallyConvertWall` (`WorldGen.cs:56885`):
                     // `theTile.wall != 0 && theTile.wall != newType`.
@@ -907,6 +886,7 @@ fn world_is_infected(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFl
                         if let Some(t) = world.tile_mut(x, y) {
                             t.wall = new;
                         }
+                        crate::framing::reframe_walls_area(world, x, y, 1, true);
                     }
                 }
             }

@@ -1,5 +1,5 @@
 //! The `GoreID` sets — port of `Terraria.ID.GoreID.Sets`
-//! (C# `decompiled/Terraria/ID/GoreID.cs:5-25`).
+//! (C# `decompiled/Terraria/ID/GoreID.cs:3-16`).
 //!
 //! The C# builds the four tables with `SetFactory` (`SetFactory.cs:97-130`):
 //! `CreateIntSet(default, id, value, …)` fills the whole array with `default`
@@ -7,21 +7,21 @@
 //! flips the listed ids to `true`. The port keeps the same default-then-pairs
 //! shape — the rows below are the C#'s literal pairs, ranges collapsed.
 //!
-//! - **Count:** 1407 (`GoreID.Count`, `GoreID.cs:1615`).
-//! - **SpecialAI** (`GoreID.cs:20`): default `0`; `1` for 860/892/893/1014-1016,
+//! - **Count:** 1407 (`GoreID.Count`, `GoreID.cs:1602`).
+//! - **SpecialAI** (`GoreID.cs:9`): default `0`; `1` for 860/892/893/1014-1016,
 //!   `2` for 825-827, `3` for 910-925/1113-1121/1248-1255/1257/1278/1007/1008,
 //!   `4` for 1087-1090, `5` for 1091-1093, `6` for 1202-1204, `7` for 1225.
-//! - **DisappearSpeed** (`GoreID.cs:21`): default `1`; `3` for 1007, `10` for
+//! - **DisappearSpeed** (`GoreID.cs:11`): default `1`; `3` for 1007, `10` for
 //!   1008, `7` for 1024-1026.
-//! - **DisappearSpeedAlpha** (`GoreID.cs:22`): default `1`; the same rows plus
+//! - **DisappearSpeedAlpha** (`GoreID.cs:13`): default `1`; the same rows plus
 //!   `3` for 1218.
-//! - **IsDrip** (`GoreID.cs:23`): `true` for 706-717 (the water/lava/honey
+//! - **IsDrip** (`GoreID.cs:15`): `true` for 706-717 (the water/lava/honey
 //!   drips), 943, 1147, 1160-1162, 1383.
 
-/// Total number of gore types (`GoreID.Count`, `GoreID.cs:1615`).
+/// Total number of gore types (`GoreID.Count`, `GoreID.cs:1602`).
 pub const GORE_COUNT: usize = 1407;
 
-/// `GoreID.Sets.SpecialAI[Type]` (`GoreID.cs:20`) — the per-type special
+/// `GoreID.Sets.SpecialAI[Type]` (`GoreID.cs:9`) — the per-type special
 /// behaviour of `Gore.NewGore` (`Gore.cs:1390-1456`) and `Gore.Update`.
 pub fn special_ai(gore_type: usize) -> i32 {
     match gore_type {

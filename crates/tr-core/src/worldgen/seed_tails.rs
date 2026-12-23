@@ -923,8 +923,8 @@ fn check_for_good_teleportation_spot(
     let num2 = 42i32;
     let rect_left = start_x;
     let rect_top = start_y;
-    let rect_right = start_x + range_x + 1;
-    let rect_bottom = start_y + range_y + 1;
+    let rect_right = (start_x + range_x + 1).max(start_x);
+    let rect_bottom = (start_y + range_y + 1).max(start_y);
     let contains = |x: i32, y: i32| {
         x >= rect_left && x < rect_right && y >= rect_top && y < rect_bottom
     };
@@ -1611,15 +1611,19 @@ fn extra_spawn_try_find_randomly(
     let world_surface = world.world_surface;
     for _ in 0..500 {
         let mut num5 = 70.max(world_surface as i32);
+        let half = (max_x / 2).max(60);
         let mut num4 = if !flag {
-            rng.range(max_x / 2, max_x - 60)
+            rng.range(half, (max_x - 60).max(half))
         } else {
-            rng.range(60, max_x / 2)
+            rng.range(60, half)
         };
         let mut spawn_y = 60;
         if !settings.surface {
             num5 = underworld_layer - 50;
-            spawn_y = rng.range(world_surface as i32 + 200, num5);
+            let lo = world_surface as i32 + 200;
+            if num5 > lo {
+                spawn_y = rng.range(lo, num5);
+            }
         }
         if settings.remix {
             num5 = remix_mushroom_high;
@@ -1644,9 +1648,9 @@ fn extra_spawn_try_find_randomly(
                 }
             }
             let top = landmass_top(&lm);
-            num4 = top.0.clamp(60.0, (max_x - 60) as f32) as i32;
-            spawn_y = top.1.clamp(60.0, (max_y - 60) as f32) as i32;
-            num5 = (spawn_y + lm.radius_or_half_size).clamp(60, max_y - 60);
+            num4 = top.0.clamp(60.0, (max_x - 60).max(60) as f32) as i32;
+            spawn_y = top.1.clamp(60.0, (max_y - 60).max(60) as f32) as i32;
+            num5 = (spawn_y + lm.radius_or_half_size).clamp(60, (max_y - 60).max(60));
             item = Some(lm);
         } else if settings.round_landmass || settings.extra_liquid {
             let mut lm = default_lm;
@@ -1676,9 +1680,9 @@ fn extra_spawn_try_find_randomly(
                     break;
                 }
             }
-            num4 = vector.0.clamp(60.0, (max_x - 60) as f32) as i32;
-            spawn_y = vector.1.clamp(60.0, (max_y - 60) as f32) as i32;
-            num5 = max_y - 60;
+            num4 = vector.0.clamp(60.0, (max_x - 60).max(60) as f32) as i32;
+            spawn_y = vector.1.clamp(60.0, (max_y - 60).max(60) as f32) as i32;
+            num5 = (max_y - 60).max(60);
             item = Some(lm);
         }
         flag = !flag;

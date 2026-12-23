@@ -1,42 +1,42 @@
 //! W4-d1 — the aiStyle-6 powder / fertilizer cloud (`AI()`'s inline
-//! `else if (this.aiStyle == 6)` arm, `Projectile.cs:24100-24228`). The
+//! `else if (this.aiStyle == 6)` arm, `Projectile.cs:24304-24436`). The
 //! style's five rowed kinds (the census found NO arm and NO rows on main):
 //!
-//! * **10 PurificationPowder** (`Projectile.cs:897-912`) — the tile scan
-//!   converts through `WorldGen.Convert(x, y, 11, 1)` (`:24193`), the
+//! * **10 PurificationPowder** (`Projectile.cs:912-927`) — the tile scan
+//!   converts through `WorldGen.Convert(x, y, 11, 1)` (`:24401`), the
 //!   purify ladder (`tr_core::spread::convert_sized_rng`, type 11 — the
 //!   `genRand` stream carries the wall 69/70/81 surface roll, see the RNG
-//!   contract below). The infectedSeed box growth (`:907-911`) rides the
+//!   contract below). The infectedSeed box growth (`:922-926`) rides the
 //!   spawn seam, not here.
-//! * **11 VilePowder** (`:913-923`) — `Convert(x, y, 1, 1)` (`:24197`),
+//! * **11 VilePowder** (`:928-938`) — `Convert(x, y, 1, 1)` (`:24405`),
 //!   the corruption ladder.
-//! * **463 ViciousPowder** (`:5340-5350`) — `Convert(x, y, 4, 1)`
-//!   (`:24201`), the crimson ladder; its dust type remaps 10+463 → 231
-//!   (`:24115-24118`).
-//! * **1019 Fertilizer** (`:9648-9658`) — NO conversion; the `flag2`
-//!   sapling-growth arm (`:24203-24220`) and the slow-velocity kill
-//!   (`:24224-24227`).
-//! * **1051 SuperFertilizer** (`:9967-9977`) — the fertilizer's `flag`
+//! * **463 ViciousPowder** (`:5377-5387`) — `Convert(x, y, 4, 1)`
+//!   (`:24409`), the crimson ladder; its dust type remaps 10+463 → 231
+//!   (`:24319-24322`).
+//! * **1019 Fertilizer** (`:9702-9712`) — NO conversion; the `flag2`
+//!   sapling-growth arm (`:24411-24428`) and the slow-velocity kill
+//!   (`:24432-24435`).
+//! * **1051 SuperFertilizer** (`:10020-10030`) — the fertilizer's `flag`
 //!   twin: the 50-dust burst with the per-dust `Next(3)` type pick
-//!   (`:24124-24133`) and the +15 tree-height addon (`:24208-24211`).
+//!   (`:24328-24337`) and the +15 tree-height addon (`:24415-24419`).
 //!
-//! C# sources read WHOLE (the golden rule): the arm `:24100-24228`, the
-//! five `SetDefaults` arms above, `WorldGen.Convert` (`WorldGen.cs:55067-
-//! 55083` + the type-1/4/11 cells), `AttemptToGrowTreeFromSapling`
-//! (`:72810-72925`), `TileID.Sets.CommonSapling` (`TileID.cs:493`).
+//! C# sources read WHOLE (the golden rule): the arm `:24304-24436`, the
+//! five `SetDefaults` arms above, `WorldGen.Convert` (`WorldGen.cs:55621-
+//! 55637` + `:55639+` and the type-1/4/11 cells),
+//! `AttemptToGrowTreeFromSapling` (`WorldGen.cs:73617-73765`),
+//! `TileID.Sets.CommonSapling` (`TileID.cs:173`).
 //!
 //! The machine, in the C#'s own order:
-//! 1. `flag = type == 1051`, `flag2 = (type == 1019) | flag` (`:24102-3`).
-//! 2. `velocity *= 0.95f` (`:24104`), `ai[0]++` (`:24105`), the
-//!    `ai[0] == 180f` kill (`:24106-24109`).
-//! 3. The one-shot `ai[1] == 0f` dust burst (`:24110-24151`): `ai[1] = 1`,
+//! 1. `flag = type == 1051`, `flag2 = (type == 1019) | flag` (`:24306-7`).
+//! 2. `velocity *= 0.95f` (`:24308`), `ai[0]++` (`:24309`), the
+//!    `ai[0] == 180f` kill (`:24310-24313`).
+//! 3. The one-shot `ai[1] == 0f` dust burst (`:24314-24359`): `ai[1] = 1`,
 //!    the dust type / count ladder, then `projectile_dust::style6_burst`
 //!    (B2-H6-1 — the full `Dust.NewDust` bodies run; the 1051's per-dust
-//!    `Next(3)` type pick (`:24132`) leads each dust's six internals).
-//! 4. `flag3 = Main.myPlayer == owner` (`:24152`); the fertilizer pair
-//!    overrides it to `Main.netMode != 1` (`:24153-24156`) — single-player
-//!    netMode 0, so true.
-//! 5. The owner-gated tile scan (`:24157-24223`): the box's overlapping
+//!    `Next(3)` type pick (`:24336`) leads each dust's six internals).
+//! 4. `flag3 = Main.myPlayer == owner` (`:24360`); the fertilizer pair
+//!    overrides it to `Main.netMode != 1` (`:24361-24364`).
+//! 5. The owner-gated tile scan (`:24365-24431`): the box's overlapping
 //!    cells, the per-type `Convert` (10/11/463), then — for the fertilizer
 //!    pair on an ACTIVE CommonSapling cell — the sapling growth. F377
 //!    c1962: the C# calls `WorldGen.AttemptToGrowTreeFromSapling` INLINE
@@ -44,25 +44,27 @@
 //!    (`WorldGen.genRand == Main.rand`, `WorldGen.cs:4349`), so the port
 //!    calls `attempt_grow_tree_from_sapling_ext` inline and applies the
 //!    world writes in the same tick (no `wants_sapling_grow` queue).
-//! 6. The fertilizer pair's `velocity.Length() < 0.5f` kill (`:24224-7`).
+//! 6. The fertilizer pair's `velocity.Length() < 0.5f` kill (`:24432-5`).
 //!
 //! Movement: the arm owns its integration — the row's `tileCollide = false`
-//! (`UpdatePosition` `:20445`, style 6 is NOT on the skip list `:20435`), so
-//! `position += velocity` rides after the AI (the `ai_ice_block` shape).
+//! (`UpdatePosition` `:20454-20467`; style 6 is NOT on the skip list
+//! `:20456`; `position += velocity` at `:20466`), so `position += velocity`
+//! rides after the AI (the `ai_ice_block` shape).
 //!
 //! RNG contract (the `UpdateProjectiles` stream, `Main.cs:17775-17777`),
 //! per the first-tick burst (`Dust.NewDust` draws pos.X, pos.Y, vel.X,
-//! vel.Y, frame.Y, scale = 6 per dust, `Dust.cs:170-190`):
-//! - 10/11/463: 30 × 6 = 180 draws (`:24128-24134`).
-//! - 1019: 40 × 6 = 240 draws (the fertilizer pair's count, `:24119-24122`).
-//! - 1051: 50 × (1 `Next(3)` + 6 internals) = 350 draws (`:24130-24132`).
-//! - The conversion is rand-free except the type-11 wall 69/70/81 arm: one
-//!   `genRand.Next(10)` per such cell above `worldSurface`
-//!   (`WorldGen.cs:56330-56339`), on this pass's stream (`genRand => Main.rand`,
-//!   `WorldGen.cs:4349`). The sapling growth draws its height/step rolls on
-//!   the SAME pass stream, inline at its C# scan position (F377 c1962), and
-//!   its world writes land before the next cell is read. ZERO on every
-//!   later tick.
+//! vel.Y, frame.Y, scale = 6 per dust, `Dust.cs:177-197`):
+//! - 10/11/463: 30 × 6 = 180 draws (`:24332-24338`).
+//! - 1019: 40 × 6 = 240 draws (the fertilizer pair's count, `:24323-24327`).
+//! - 1051: 50 × (1 `Next(3)` + 6 internals) = 350 draws (`:24334-24337`).
+//! - The conversion draws on the pass stream: one `genRand.Next(10)` per
+//!   type-11 wall 69/70/81 cell above `worldSurface` (`WorldGen.cs:56337`),
+//!   and the types 1/4 tree cross-kill/`KillTile` arms
+//!   (`WorldGen.cs:55356+`, `:55532`-`:55599`), on this pass's stream
+//!   (`genRand => Main.rand`, `WorldGen.cs:4349`). The sapling growth draws
+//!   its height/step rolls on the SAME pass stream, inline at its C# scan
+//!   position (F377 c1962), and its world writes land before the next cell
+//!   is read. ZERO on every later tick.
 //!
 //! The dust types: 10→20, 11→21, 463→231, 1019→0, 1051→309/0 per pick.
 

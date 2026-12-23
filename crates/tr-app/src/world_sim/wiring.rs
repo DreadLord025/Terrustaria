@@ -3589,6 +3589,43 @@ mod tests {
     }
 
 
+    /// c25073/c25074 — the mass step calls the `WorldGen.Place*`/`Kill*`
+    /// sites (`Wiring.cs:3436-3498`), whose `PlaySound(0, i*16, j*16)`
+    /// (`WorldGen.cs:58604`/`:58615`/`:58704`/`:58715`) and five type-50
+    /// dusts per Kill* (`:58621-58624`/`:58721-58724`) ride `Main.rand` on
+    /// the caller's stage stream.
+    #[test]
+    fn c25073_the_mass_cut_plays_dig_and_spawns_five_dust() {
+        use crate::app::flow::front_flow_tests::flow_app;
+        use tr_core::tile::{Tile, FLAG_ACTIVE};
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = tr_core::world::World::new("t".into(), 40, 40);
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        let mut l = crate::sound::Listener {
+            camera_center: (0.0, 0.0),
+            sound_volume: 1.0,
+            ambient_volume: 1.0,
+            quiet_ambient_sounds: false,
+            game_menu: false,
+            generating_or_loading: false,
+            server: false,
+        };
+        l.camera_center = (10.0 * tr_core::TILE_PX, 19.0 * tr_core::TILE_PX);
+        app.audio.set_listener(l);
+        let i = app.world.index(10, 19);
+        app.world.tiles[i] = Tile { kind: 1, ..Default::default() };
+        app.world.tiles[i].flags |= FLAG_ACTIVE;
+        app.world.wires.set(10, 19, tr_core::wiring::WireColor::Red, true);
+        let mode = tr_core::smart_cursor::multi_tool_mode::RED
+            | tr_core::smart_cursor::multi_tool_mode::CUTTER;
+        let before = app.rngs.stream(crate::app::RngKey::UpdatePlayers).peek();
+        mass_wire_operation(&mut app, (10, 19), (10, 19), mode, crate::app::RngKey::UpdatePlayers);
+        let dust = app.dust.slots().iter().filter(|d| d.active).count();
+        assert_eq!(dust, 5, "KillWire's five type-50 puffs");
+        let after = app.rngs.stream(crate::app::RngKey::UpdatePlayers).peek();
+        assert_ne!(before, after, "the Dig-0 + dust draws hit the stage stream");
+    }
+
     /// W4-f11 — the d13 activation contract's composition (research/235):
     /// the Grand Design's kite Kill passes the RAW ToolMode (the Actuator
     /// bit NOT stripped — `Wiring.cs:3241`; only the 3625 click arm masks,

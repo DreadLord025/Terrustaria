@@ -659,7 +659,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                                         moved,
                                         [pc.x, pc.y],
                                     );
-                                    crate::item::do_coins(&mut slots, i); // `:39503`
+                                    crate::item::do_coins_fav(&mut slots, i, Some(&mut app.favorite_slots)); // `:39893`
                                     break;
                                 }
                                 let moved = room;
@@ -677,7 +677,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                                     moved,
                                     [pc.x, pc.y],
                                 );
-                                crate::item::do_coins(&mut slots, i); // `:39519`
+                                crate::item::do_coins_fav(&mut slots, i, Some(&mut app.favorite_slots)); // `:39909`
                             }
                         }
                         // Empty pass, C# `i = 53..0` DESCENDING (the
@@ -714,7 +714,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                                     moved,
                                     [pc.x, pc.y],
                                 );
-                                crate::item::do_coins(&mut slots, i); // `:39569`
+                                crate::item::do_coins_fav(&mut slots, i, Some(&mut app.favorite_slots)); // `:39959`
                             }
                         }
                     }
@@ -742,6 +742,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                             Some(&mut carry),
                             audio,
                             app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                            Some(&mut app.favorite_slots),
                         );
                         // `GetItem_FillIntoOccupiedSlot_VoidBag` /
                         // `GetItem_FillEmptyInventorySlot_VoidBag`'s
@@ -858,6 +859,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         Some(&mut carry),
                         audio,
                         app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                        Some(&mut app.favorite_slots),
                     );
                     // The void-bag fills' `ItemPickupToVoidContainer` popup
                     // (`Player.cs:39840-39855`): the fills merge to one pool
@@ -1087,29 +1089,10 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 crate::item_dust::shimmered_sparkle(&mut s, &drop);
             }
             // `MoveInWorld`'s repulsion scan (`WorldItem.cs:790-847`) runs at
-            // the head of the movement half, BEFORE the gravity add — the
-            // slice-level pass nudges the neighbours' live velocities (and
-            // this drop's own X) and parks the `flag` for the ×0.8 tail. A
-            // grabbed drop skips MoveInWorld entirely (`:425-435`), no scan.
-            // The clone re-reads its X afterwards — the scan wrote the slot.
-            // (347 §1: e19's keeper half; the g15 skip confirmed, 358 §5.)
-            // `MoveInWorld`'s repulsion scan (`WorldItem.cs:790-847`, the
-            // e19 KEEP form per 379) runs at the head of the movement half,
-            // BEFORE the gravity add - the slice-level pass nudges the
-            // neighbours' live velocities (and this drop's own X) and parks
-            // the `flag` for the ?0.8 tail. A grabbed drop skips MoveInWorld
-            // entirely (`:425-435`), no scan. The clone re-reads its X
-            // afterwards - the scan wrote the slot.
-            if !was_grabbed && drop.shimmered {
-                // `WorldItem.cs:388-394` captures `wetVelocity` from the
-                // PRE-repulsion velocity; the repulsion scan (`:801-861`)
-                // writes only `velocity.X`, so park the pre value for
-                // `ItemDrop::update`'s wet integration.
-                let pre_repulsion_vel = drop.vel;
-                drop.repulsion_brake = crate::item::ItemDrop::repel_shimmered(items, i);
-                drop.vel.x = items[i].vel.x;
-                drop.repulsion_pre_vel = Some(pre_repulsion_vel);
-            }
+            // the head of the movement half, AFTER `UpdateShimmer` (`:412`) —
+            // it moved below, between `shimmer_phase` and `move_phase`, so a
+            // drop whose 0.9 shimmer trigger fired this tick (`shimmered`
+            // applied inline) is scanned on the trigger tick like the C#.
             // S1-P-i50 — `GetPickedUpByMonsters_Money`
             // (`WorldItem.cs:417-420`, `:1130-1219`): EXPERT-ONLY
             // (`Main.expertMode && IsACoin`), a nearby hostile NPC
@@ -1278,7 +1261,25 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             // pre value for the rest of the tick and apply the one-tick
             // decrement to every live drop after the grant pass (below).
             let grab_delay_pre = drop.grab_delay_time;
-            drop.update(world, step);
+            // `WorldItem.UpdateItem` (`WorldItem.cs:412-422`): `UpdateShimmer`
+            // runs BEFORE `MoveInWorld`, and its 0.9 `GetShimmered` transform
+            // now applies the transform arm's in-place state inline (item.rs
+            // `update_shimmer`), so the repulsion scan (`:801`) and this
+            // tick's MoveInWorld see the transformed, shimmered drop.
+            if let Some(mut phase) = drop.shimmer_phase(world, step) {
+                if drop.shimmered {
+                    // `MoveInWorld`'s repulsion scan (`WorldItem.cs:790-847`,
+                    // the e19 KEEP form per 379) runs at the head of the
+                    // movement half; the pre-repulsion `wetVelocity` was
+                    // already captured by `shimmer_phase` (`:388-394`).
+                    let pre_repulsion_vel = drop.vel;
+                    drop.repulsion_brake = crate::item::ItemDrop::repel_shimmered(items, i);
+                    drop.vel.x = items[i].vel.x;
+                    drop.repulsion_pre_vel = Some(pre_repulsion_vel);
+                }
+                drop.move_phase(world, &mut phase);
+            }
+            drop.tick_delays();
             drop.grab_delay_time = grab_delay_pre;
             // Doc-sweep lane 36 — the splash arms (`WorldItem.cs:886-954`
             // Doc-sweep lane 36 - the splash arms (`WorldItem.cs:886-954`
@@ -1561,10 +1562,12 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             // runs AFTER `UpdateItem_VisualEffects` (`:436`), so the sparkle /
             // expiry gates above read the pre-increment value this tick.
             drop.tick_age();
-            // `WorldItem.UpdateShimmer`'s 0.9 trigger (`WorldItem.cs:528-535`):
-            // the transform runs after the step's items borrow is released (the
-            // apply needs the app wholesale for the spawns and the world flags).
-            if drop.shimmer_transform_due() {
+            // `WorldItem.UpdateShimmer`'s 0.9 trigger (`WorldItem.cs:540-544`):
+            // the transform arm's in-place state already applied inline in
+            // `update_shimmer`; the remaining app side effects (the
+            // `ShimmerEffect` dust/sound and the app-side arms) run after the
+            // step's items borrow is released.
+            if drop.shimmer_effects_due() {
                 shimmer_due.push(i as u32);
             }
             items[i] = drop;

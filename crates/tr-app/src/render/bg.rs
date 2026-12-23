@@ -1044,12 +1044,10 @@ pub(crate) fn draw_background(
     // `Main.shimmerAlpha` (`Main.cs:54260-54265`): 1 skips the whole pass, >0 kills
     // the cross-fade and dims every FLAT cave arm by `1 - alpha`.
     shimmer_alpha: f32,
-    // `Main.BackgroundEnabled` (`Main.cs:52806-52810`): the settings' "Backgrounds"
-    // toggle skips the textured cave backdrop; the C# then calls
-    // `OldDrawBackground` (`Main.cs:54097`), the pre-1.4 legacy renderer
-    // (`Main.cs:55582-56635`, ~1050 lines of its own slice/light maths). That
-    // renderer is NOT ported, so the arm returns nothing — a documented
-    // deviation, not a silent skip.
+    // `Main.BackgroundEnabled` (`Main.cs:54266-54270`): the settings' "Backgrounds"
+    // toggle switches the pass to the legacy pre-1.4 renderer
+    // `OldDrawBackground` (`Main.cs:55582-56634`), ported as
+    // [`old_draw_background`] below.
     background_enabled: bool,
     // `Lighting.GlobalBrightness` (`Lighting.cs:109-116`, `Main.cs:54282`):
     // 1.2, or 1.0 while `Main.player[myPlayer].blind`. The base the
@@ -1066,8 +1064,24 @@ pub(crate) fn draw_background(
         return;
     }
     if !background_enabled {
-        // `Main.cs:52806-52810`: `OldDrawBackground()` (unported, see the
-        // parameter doc) — the arm paints nothing.
+        // `Main.cs:54266-54270`: `if (!BackgroundEnabled) { OldDrawBackground(); return; }`
+        // — the legacy pre-1.4 underground backdrop (`Main.cs:55582-56634`).
+        old_draw_background(
+            r,
+            camera,
+            zoom,
+            screen,
+            world,
+            sky,
+            light,
+            not_retro,
+            cave_parallax,
+            show_invisible_walls,
+            metrics,
+            ug_back,
+            global_brightness,
+            frame,
+        );
         return;
     }
     // `Main.backgroundHeight[2]` / the rock-transition snap keep reading the
@@ -1399,13 +1413,13 @@ fn draw_background_dirt_background(
         loops,
         jitter: n2,
     } = pass_prologue(screen, screen_pos, num, cave_parallax);
-    // `bgTopY = worldSurface * 16 - screenPosition.Y + 16` (Main.cs:53410).
+    // `bgTopY = worldSurface * 16 - screenPosition.Y + 16` (Main.cs:54871).
     let top = layout.dirt_top;
     // `bgStartY`: `if (worldSurface * 16 < screenPosition.Y - 16)` the sheet is repeated
     // from above the screen (`(int)(IEEERemainder(bgTopY, h) - h)`), otherwise it starts
     // exactly one tile below the surface line (`(int)bgTopY`). The test is on
     // `screenPosition.Y`, NOT on `bgTopY`, so it still holds while the surface line is a
-    // few tiles off the top of the screen. (Main.cs:53419-53429)
+    // few tiles off the top of the screen. (Main.cs:54881-54900)
     let start_y = if world.world_surface as f32 * TILE_PX < screen_pos.y - 16.0 {
         (ieee_remainder_f64(top as f64, dirt.h as f64) - dirt.h as f64) as i32 as f32
     } else {
@@ -1414,7 +1428,7 @@ fn draw_background_dirt_background(
     let mut loops_y = ((screen.y - start_y) / dirt.h) as i32 + 1;
     // `if (rockTransitionPoint < Main.Camera.ScaledPosition.Y + screenHeight - 16)`
     // clamps the dirt sheet at the rock transition (`GetRockTransitionPoint`,
-    // `Main.cs:53431-53434`): the rock backdrop takes over below it
+    // `Main.cs:54891-54894`): the rock backdrop takes over below it
     // (`DrawBackground_DrawRockLayer`), so the dirt must not bleed into the caverns.
     // The row count is measured from `bgStartY` (the wrapped start above).
     let flag = rock_transition_point < layout.scaled_bottom - 16.0;
@@ -1423,19 +1437,19 @@ fn draw_background_dirt_background(
         // — the numerator is truncated to `int` *before* the (integer) division.
         loops_y = ((rock_transition_point - screen_pos.y - start_y) as i32) / (dirt.h as i32);
     }
-    // The band below still draws when the row count collapses (`Main.cs:53707` gates on
+    // The band below still draws when the row count collapses (`Main.cs:55166` gates on
     // its own top), so the cells run under an `if`, not an early return.
     //
-    // The dirt cells' per-cell overlay twins (`Main.cs:53560-53567` /
-    // `:53608-53615` / `:53625-53632`) live ONLY inside the 9-slice/4-slice
-    // arms, which the port collapses to the plain cell (`Main.cs:53636-53645`
+    // The dirt cells' per-cell overlay twins (`Main.cs:55022-55030` /
+    // `:55070-55078` / `:55087-55095`) live ONLY inside the 9-slice/4-slice
+    // arms, which the port collapses to the plain cell (`Main.cs:55098-55108`
     // — the plain arm draws NO overlay). The dirt overlay is instead the
-    // SECOND whole corner-lit loop after the cells (`Main.cs:53651-53694`),
+    // SECOND whole corner-lit loop after the cells (`Main.cs:55113-55156`),
     // ported below — so the base cells draw with the fade disabled.
     let no_fade = UgFade { sheet: None, transition: 0.0, old_pitch: 0.0 };
-    // `num2` is a single C# local: the band at `:53722-53730` reuses whatever
+    // `num2` is a single C# local: the band at `:55185-55192` reuses whatever
     // the last loop wrote — the dirt pass's jitter, or the old-sheet overlay's
-    // when `ugBackTransition > 0` (`:53656`).
+    // when `ugBackTransition > 0` (`:55118`).
     let mut band_jitter = n2;
     if loops_y > 0 {
         if let Some(dirt_tex) = dirt_sheet {
@@ -1446,7 +1460,7 @@ fn draw_background_dirt_background(
                         for l in 0..rows {
                             let cell_x = start_x + num * i as f32 + 16.0 * k as f32;
                             let cell_y = start_y + dirt.h * j as f32 + 16.0 * l as f32;
-                            // `Main.cs:53451`: `WorldGen.InWorld(num4, num5)` on
+                            // `Main.cs:54913`: `WorldGen.InWorld(num4, num5)` on
                             // the light sample (2-arg → fluff 0). The rock and
                             // magma loops gate the same way.
                             let sp = camera - screen * 0.5;
@@ -1469,9 +1483,9 @@ fn draw_background_dirt_background(
                                 bg_brightness,
                                 no_fade,
                                 j,
-                                // `Main.cs:53459`: the corner path is gated
+                                // `Main.cs:54921`: the corner path is gated
                                 // `localShimmerAlpha == 0`; otherwise the flat
-                                // arm dims by `1 - alpha` (`:53641-43`).
+                                // arm dims by `1 - alpha` (`:55103-55105`).
                                 if shimmer_alpha == 0.0 {
                                     CaveLight::Corners
                                 } else {
@@ -1486,13 +1500,13 @@ fn draw_background_dirt_background(
             }
         }
     }
-    // `Main.cs:53651-53694`: the dirt overlay — a SECOND whole loop over the
+    // `Main.cs:55113-55156`: the dirt overlay — a SECOND whole loop over the
     // OLD sheet's own width, corner-lit (`GetCornerColors(.., ugBackTransition)`
     // scales the corner sum by the transition, `Lighting.cs:299`), every
-    // corner's alpha `(byte)(255 * transition)` (`:53682-53686`). J5-11 feeds
+    // corner's alpha `(byte)(255 * transition)` (`:55144-55148`). J5-11 feeds
     // the four corners as PER-VERTEX colours (`push_screen_corners`) — the
     // transition rides each corner's rgb AND the alpha. The light gate is
-    // `InWorld` + any-channel-nonzero (`:53672-53679`), NOT the base pass's
+    // `InWorld` + any-channel-nonzero (`:55134-55141`), NOT the base pass's
     // wall-light gate; the row count is the base pass's `bgLoopsY`.
     // `Main.cs:55113-55122`: the old-sheet prologue and the shared `num2`
     // jitter recompute run on `ugBackTransition > 0` alone — BEFORE the
@@ -1520,26 +1534,24 @@ fn draw_background_dirt_background(
                                 let cell_x = osx + onum * i as f32 + 16.0 * k as f32;
                                 let tx = ((cell_x + 8.0 + screen_pos.x) / TILE_PX) as i32;
                                 let ty = ((sample_y + screen_pos.y) / TILE_PX) as i32;
-                                // Main.cs:53672: InWorld WITHOUT the 1 margin.
+                                // Main.cs:55134: InWorld WITHOUT the 1 margin.
                                 if tx < 0 || tx >= world.width || ty < 0 || ty >= world.height {
                                     continue;
                                 }
                                 let c = light.get(tx, ty);
                                 if !light_any_nonzero(c, bg_brightness) {
-                                    continue; // Main.cs:53679
+                                    continue; // Main.cs:55141
                                 }
                                 let corners = light.corner4(tx, ty);
                                 let k2 = bg_brightness * old.transition;
                                 // `GetCornerColors(.., transition)` includes
-                                // `GlobalBrightness` and the transition scale;
-                                // every corner's alpha is `(byte)(255*t)`.
+                                // `GlobalBrightness` and the transition scale and
+                                // packs each channel as a truncated byte clamped to
+                                // 255 (`Lighting.cs:309-324`); every corner's alpha
+                                // is `(byte)(255*t)`.
                                 let vc = |c: [f32; 3]| {
-                                    [
-                                        (c[0] * k2).min(1.0),
-                                        (c[1] * k2).min(1.0),
-                                        (c[2] * k2).min(1.0),
-                                        a,
-                                    ]
+                                    let byte = |v: f32| (lit_byte(v, k2) as u8) as f32 / 255.0;
+                                    [byte(c[0]), byte(c[1]), byte(c[2]), a]
                                 };
                                 let cell_y = start_y + old_tex.h * j as f32 + 16.0 * l as f32;
                                 let du = (old_tex.uv[2] - old_tex.uv[0]) / old_tex.w;
@@ -1567,7 +1579,7 @@ fn draw_background_dirt_background(
             }
         }
     }
-    // `Main.cs:53700-53735`: one row of `Background_4` right above the rock
+    // `Main.cs:55157-55195`: one row of `Background_4` right above the rock
     // transition closes the gap the clamped dirt sheet leaves.
     if !flag {
         return;
@@ -1575,15 +1587,15 @@ fn draw_background_dirt_background(
     let Some(band) = back_texture(sky, back[2]) else {
         return;
     };
-    let num = 128.0; // Main.cs:53701 — the band block is 128 px wide
+    let num = 128.0; // Main.cs:55157 — the band block is 128 px wide
     let PassPrologue {
         start_x, loops, ..
     } = pass_prologue(screen, screen_pos, num, cave_parallax);
-    let band_top = rock_transition_point - screen_pos.y - 16.0; // Main.cs:53705
+    let band_top = rock_transition_point - screen_pos.y - 16.0; // Main.cs:55165
     if !(band_top > -32.0) {
-        return; // Main.cs:53707-53709
+        return; // Main.cs:55166-55169
     }
-    // Single-row pass: the overlay twin (`Main.cs:53723-53730`) has no `j`
+    // Single-row pass: the overlay twin (`Main.cs:55185-55192`) has no `j`
     // row term — the fade's pitch never applies.
     let band_fade = old.fade(2, band.h);
     for i in 0..loops {
@@ -1628,24 +1640,24 @@ fn draw_background_draw_underworld_black_box(
     draw_offset: Vec2,
     hell_black_box_bottom: f32,
 ) {
-    let _ = draw_offset;
-    // `Main.cs:53384`: the remix arm skips the box on small worlds
+    // `Main.cs:54846`: the remix arm skips the box on small worlds
     // (`remixWorld && maxTilesX < 5000`).
     if world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) && world.width < 5000 {
         return;
     }
     if !(magma_layer * 16.0 <= (screen_pos.y + screen.y) as f64) {
-        return; // Main.cs:53384-53386
+        return; // Main.cs:54846
     }
-    let mut num = screen.y as i32 + 200; // Main.cs:53388
-    let width = screen.x as i32 + 100; // Main.cs:53389
+    let mut num = screen.y as i32 + 200; // Main.cs:54852
+    let width = screen.x as i32 + 100; // Main.cs:54853
     // `Main.UnderworldLayer = maxTilesY - 200` (`Main.cs:2790`).
     let underworld_px = (world.height - 200) as f32 * 16.0;
     if underworld_px < screen_pos.y + screen.y {
-        // `Main.cs:53390-53394`: stop at the previous frame's hell floor line (the
-        // original adds `drawOffset.Y`, the padded target's crop, which cancels in
-        // the port's unpadded viewport).
-        let num2 = (hell_black_box_bottom - screen_pos.y) as i32;
+        // `Main.cs:54854-54861`: stop at the previous frame's hell floor line; the
+        // original adds `drawOffset.Y` and draws the box at target
+        // `(0, 0, width, num)` with no `+ drawOffset`, composited at
+        // `-offScreenRange`, so the visible quad starts at `-drawOffset`.
+        let num2 = (hell_black_box_bottom - screen_pos.y + draw_offset.y) as i32;
         if num > num2 {
             num = num2;
         }
@@ -1655,8 +1667,9 @@ fn draw_background_draw_underworld_black_box(
         // `hellBlackBoxBottom == 0` case.
         return;
     }
-    // `Main.cs:53396`: `Draw(BlackTile, (0, 0, width, num), Color(0, 0, 0))` — a
-    // solid opaque black quad (`Black_Tile` is uniformly black).
+    // `Main.cs:54862`: `Draw(BlackTile, (0, 0, width, num), Color(0, 0, 0))` — a
+    // solid opaque black quad (`Black_Tile` is uniformly black) in padded target
+    // space, i.e. `[-offScreenRange, screenWidth - 92]` in visible coordinates.
     let uv = sky
         .black_tile
         .as_ref()
@@ -1666,7 +1679,7 @@ fn draw_background_draw_underworld_black_box(
         camera,
         zoom,
         screen,
-        [0.0, 0.0],
+        [-draw_offset.x, -draw_offset.y],
         [width as f32, num as f32],
         uv,
         [0.0, 0.0, 0.0, 1.0],
@@ -3201,6 +3214,1022 @@ pub(crate) fn bg_scale_adjust(world: &World, view_top: f32, view_height: f32) ->
     num * factor
 }
 
+/// `Main.OldDrawBackground`'s legacy style table (`Main.cs:55708-55842`): the
+/// six `array3` sheet ids for one style. Slots the switch never writes stay 0;
+/// slot 5 is the `hellBackStyle` magma sheet (`125..127`).
+fn old_background_style_sheets(
+    style: i32,
+    ice_back_style: i32,
+    jungle_back_style: i32,
+    hell_back_style: i32,
+) -> [i32; 6] {
+    let mut a = [0i32; 6];
+    match style {
+        0 => {
+            a[0] = 1;
+            a[1] = 2;
+            a[2] = 4;
+            a[3] = 3;
+            a[4] = 6;
+            a[5] = 5;
+        }
+        1 => {
+            match ice_back_style {
+                0 => {
+                    a[1] = 33;
+                    a[3] = 32;
+                    a[0] = 40;
+                    a[2] = 34;
+                }
+                1 => {
+                    a[1] = 118;
+                    a[3] = 117;
+                    a[0] = 160;
+                    a[2] = 161;
+                }
+                2 => {
+                    a[1] = 165;
+                    a[3] = 167;
+                    a[0] = 164;
+                    a[2] = 166;
+                }
+                _ => {
+                    a[1] = 120;
+                    a[3] = 119;
+                    a[0] = 162;
+                    a[2] = 163;
+                }
+            }
+            a[4] = a[3]; // Main.cs:55747: the legacy ice sheet reuses the rock slot
+        }
+        2 => {
+            a[0] = 62;
+            a[1] = 63;
+            a[2] = 64;
+            a[3] = 65;
+            a[4] = 143 + hell_back_style;
+        }
+        3 => {
+            a[0] = 66;
+            a[1] = 67;
+            a[2] = 68;
+            a[3] = 69;
+            a[4] = 128 + hell_back_style;
+        }
+        4 => {
+            a[0] = 70;
+            a[1] = 71;
+            a[2] = 68;
+            a[3] = 72;
+            a[4] = 128 + hell_back_style;
+        }
+        5 => {
+            a[0] = 73;
+            a[1] = 74;
+            a[2] = 75;
+            a[3] = 76;
+            a[4] = 131 + hell_back_style;
+        }
+        6 => {
+            a[0] = 77;
+            a[1] = 78;
+            a[2] = 79;
+            a[3] = 80;
+            a[4] = 134 + hell_back_style;
+        }
+        7 => {
+            a[0] = 77;
+            a[1] = 81;
+            a[2] = 79;
+            a[3] = 82;
+            a[4] = 134 + hell_back_style;
+        }
+        8 => {
+            a[0] = 83;
+            a[1] = 84;
+            a[2] = 85;
+            a[3] = 86;
+            a[4] = 137 + hell_back_style;
+        }
+        9 => {
+            a[0] = 83;
+            a[1] = 87;
+            a[2] = 88;
+            a[3] = 89;
+            a[4] = 137 + hell_back_style;
+        }
+        10 => {
+            a[0] = 121;
+            a[1] = 122;
+            a[2] = 123;
+            a[3] = 124;
+            a[4] = 140 + hell_back_style;
+        }
+        11 => {
+            if jungle_back_style == 0 {
+                a[0] = 153;
+                a[1] = 147;
+                a[2] = 148;
+                a[3] = 149;
+                a[4] = 150 + hell_back_style;
+            } else {
+                a[0] = 146;
+                a[1] = 154;
+                a[2] = 155;
+                a[3] = 156;
+                a[4] = 157 + hell_back_style;
+            }
+        }
+        _ => {}
+    }
+    if hell_back_style == 0 {
+        a[5] = 125;
+    }
+    if hell_back_style == 1 {
+        a[5] = 126;
+    }
+    if hell_back_style == 2 {
+        a[5] = 127;
+    }
+    a
+}
+
+/// Legacy flat tint (`Main.cs:55881-55883`, `:56103-56105`, `:56402-56404`):
+/// the `Lighting.GetColor` byte times the biome multiplier, `(byte)((int)c * m)`.
+fn old_tinted(c: [f32; 3], brightness: f32, mul: [f32; 3]) -> [f32; 4] {
+    let ch = |v: f32, m: f32| (((lit_byte(v, brightness) as f32 * m) as i32) as u8) as f32 / 255.0;
+    [ch(c[0], mul[0]), ch(c[1], mul[1]), ch(c[2], mul[2]), 1.0]
+}
+
+/// `ugBackTransition` overlay tint (`Main.cs:55888-55891`): every byte
+/// (rgb + alpha) multiplied by the transition and re-truncated.
+fn old_scale_color(c: [f32; 4], t: f32) -> [f32; 4] {
+    let ch = |v: f32| {
+        let byte = (v * 255.0 + 0.5) as i32;
+        (((byte as f32 * t) as i32) as u8) as f32 / 255.0
+    };
+    [ch(c[0]), ch(c[1]), ch(c[2]), ch(c[3])]
+}
+
+/// One flat screen-space sheet sprite (`spriteBatch.Draw(Background[id], ...)`
+/// under the unpadded visible viewport; `PointClamp` split via [`push_cave_span`]).
+#[allow(clippy::too_many_arguments)]
+fn push_flat_sheet(
+    r: &mut SpriteRenderer,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    tex: &BgTex,
+    pos: [f32; 2],
+    sx: f32,
+    sy: f32,
+    sw: f32,
+    sh: f32,
+    color: [f32; 4],
+) {
+    let wpos = [
+        camera.x + (pos[0] - screen.x * 0.5) / zoom,
+        camera.y + (pos[1] - screen.y * 0.5) / zoom,
+    ];
+    let du = (tex.uv[2] - tex.uv[0]) / tex.w;
+    let dv = (tex.uv[3] - tex.uv[1]) / tex.h;
+    push_cave_span(
+        r,
+        wpos,
+        [sw / zoom, sh / zoom],
+        tex.w,
+        tex.uv[0],
+        tex.uv[1],
+        du,
+        dv,
+        sx,
+        sy,
+        sw,
+        sh,
+        color,
+    );
+}
+
+/// One corner-lit 16x16 legacy dirt cell (`Lighting.GetCornerColors` quad,
+/// `Main.cs:55947-55948` — no bottom 0.9 fold, no biome tint).
+#[allow(clippy::too_many_arguments)]
+fn old_push_corners(
+    r: &mut SpriteRenderer,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    tex: &BgTex,
+    pos: [f32; 2],
+    sx: f32,
+    sy: f32,
+    corners: [[f32; 4]; 4],
+) {
+    let du = (tex.uv[2] - tex.uv[0]) / tex.w;
+    let dv = (tex.uv[3] - tex.uv[1]) / tex.h;
+    let csx = sx.clamp(0.0, (tex.w - 16.0).max(0.0));
+    let csy = sy.clamp(0.0, (tex.h - 16.0).max(0.0));
+    push_screen_corners(
+        r,
+        camera,
+        zoom,
+        screen,
+        pos,
+        [16.0, 16.0],
+        [
+            tex.uv[0] + du * csx,
+            tex.uv[1] + dv * csy,
+            tex.uv[0] + du * (csx + 16.0),
+            tex.uv[1] + dv * (csy + 16.0),
+        ],
+        corners,
+    );
+}
+
+/// One legacy 9-/4-slice sub-quad (`Main.cs:56328`, `:56577`): the averaged
+/// `Lighting.GetColor` byte tinted by the biome multipliers.
+#[allow(clippy::too_many_arguments)]
+fn old_push_quad(
+    r: &mut SpriteRenderer,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    tex: &BgTex,
+    pos: [f32; 2],
+    sx: f32,
+    sy: f32,
+    w: f32,
+    h: f32,
+    tint: [i32; 3],
+    mul: [f32; 3],
+) {
+    let ch = |v: i32, m: f32| (((v as f32 * m) as i32) as u8) as f32 / 255.0;
+    push_flat_sheet(
+        r,
+        camera,
+        zoom,
+        screen,
+        tex,
+        pos,
+        sx,
+        sy,
+        w,
+        h,
+        [ch(tint[0], mul[0]), ch(tint[1], mul[1]), ch(tint[2], mul[2]), 1.0],
+    );
+}
+
+/// `Main.OldDrawBackground` (`Main.cs:55582-56634`): the legacy pre-1.4
+/// underground backdrop the C# draws when the "Backgrounds" setting is off
+/// (`Main.cs:54266-54270`). Faithful to the `!drawToScreen` arm the port
+/// renders: legacy 6-slot style table, biome (`blood/evil/holy`) multipliers,
+/// corner-lit dirt sheet (plus its `ugBackTransition` overlay loop), flat
+/// surface/rock-band/transition/magma-transition rows, 9-/4-slice rock and
+/// magma fields.
+#[allow(clippy::too_many_arguments)]
+fn old_draw_background(
+    r: &mut SpriteRenderer,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    world: &World,
+    sky: &SkyAssets,
+    light: &LightMap,
+    not_retro: bool,
+    cave_parallax: f32,
+    show_invisible_walls: bool,
+    metrics: &tr_core::scene::SceneMetrics,
+    ug_back: &mut super::bg_styles::UgBackState,
+    global_brightness: f32,
+    magma_bg_frame: usize,
+) {
+    let Some(dirt) = sky.underground.as_ref() else {
+        return;
+    };
+    let h2 = dirt.h; // `Main.backgroundHeight[2]`
+    let screen_pos = camera - screen * 0.5;
+    // `Main.cs:55587-55588`: the 9-/4-slice thresholds from the live `gfxQuality`.
+    let (q1, q2) = rock_slice_thresholds(live_gfx_quality());
+    // `Main.cs:55622-55623`: the pass reads `Lighting.GlobalBrightness` after the
+    // surface ramp, identical to the modern pass's `background_brightness`.
+    let bg_brightness = background_brightness(screen_pos.y, world.world_surface, global_brightness);
+    // `Main.cs:55624-55625`: the rock-layer ramp `value`.
+    let half_h = (screen.y as i32 / 2) as f32;
+    let value = ((screen_pos.y - half_h + 200.0 - world.rock_layer as f32 * 16.0) / 300.0)
+        .clamp(0.0, 1.0);
+    // `Main.cs:55597-55646`: the biome colour multipliers (num6/num5/num4).
+    let blood = metrics.blood_tile_count;
+    let evil = metrics.evil_tile_count;
+    let holy = metrics.holy_tile_count;
+    let num7 = if blood > evil && blood > holy {
+        blood
+    } else if holy > evil {
+        holy
+    } else if evil > holy {
+        evil
+    } else {
+        0
+    };
+    let num7 = (num7 as f32 / 800.0).clamp(0.0, 1.0);
+    let num8 = ((screen_pos.y - world.world_surface as f32 * 16.0) / 300.0).clamp(0.0, 1.0);
+    let num9 = 1.0 * (1.0 - num8) + 0.9 * num8;
+    let (mut m6, mut m5, mut m4) = (0.9f32, 0.9f32, 0.9f32);
+    if blood > evil && blood > holy {
+        m6 = 1.0 * num7 + m6 * (1.0 - num7);
+        m5 = 0.55 * num7 + m5 * (1.0 - num7);
+        m4 = 0.5 * num7 + m4 * (1.0 - num7);
+    } else if evil > 0 {
+        m6 = 0.8 * num7 + m6 * (1.0 - num7);
+        m5 = 0.75 * num7 + m5 * (1.0 - num7);
+        m4 = 1.1 * num7 + m4 * (1.0 - num7);
+    } else if holy > 0 {
+        m6 = 1.0 * num7 + m6 * (1.0 - num7);
+        m5 = 0.7 * num7 + m5 * (1.0 - num7);
+        m4 = 0.9 * num7 + m4 * (1.0 - num7);
+    }
+    let mul = [
+        1.0 * (num9 - value) + m6 * value,
+        1.0 * (num9 - value) + m5 * value,
+        1.0 * (num9 - value) + m4 * value,
+    ];
+    // `Main.cs:55647-55689`: the legacy style pick.
+    let probe = (screen_pos.x + (screen.x as i32 / 2) as f32) / 16.0;
+    let num10 = probe as i32;
+    let mut picked = if num10 <= world.cave_back_x[0] {
+        world.cave_back_style[0]
+    } else if num10 <= world.cave_back_x[1] {
+        world.cave_back_style[1]
+    } else if num10 > world.cave_back_x[2] {
+        world.cave_back_style[3]
+    } else {
+        world.cave_back_style[2]
+    } + 3;
+    if metrics.snow_tile_count > tr_core::scene::snow_tile_threshold(world.skyblock_low_tiles)
+        && (screen_pos.y + screen.y) / 16.0 < (world.height - 250) as f32
+    {
+        picked = 1; // Main.cs:55662-55665
+    }
+    if metrics.jungle_tile_count > tr_core::scene::thresholds::JUNGLE_TILE {
+        if picked == 1 {
+            if metrics.jungle_tile_count > metrics.snow_tile_count {
+                picked = 11;
+            }
+        } else {
+            picked = 11;
+        }
+    }
+    if metrics.enough_tiles_for_glowing_mushroom() {
+        picked = 2; // Main.cs:55680-55683
+    }
+    if picked != ug_back.style {
+        ug_back.old_style = ug_back.style;
+        ug_back.style = picked;
+        ug_back.transition = 1.0;
+    }
+    if ug_back.transition > 0.0 {
+        ug_back.transition -= 0.25;
+    }
+    if ug_back.transition < 0.0 {
+        ug_back.transition = 0.0;
+    }
+    let t = ug_back.transition;
+    let new_ids = old_background_style_sheets(
+        ug_back.style,
+        world.ice_back_style as i32,
+        world.jungle_back_style as i32,
+        world.hell_back_style as i32,
+    );
+    let old_ids = old_background_style_sheets(
+        ug_back.old_style,
+        world.ice_back_style as i32,
+        world.jungle_back_style as i32,
+        world.hell_back_style as i32,
+    );
+    let new_tex: [Option<&BgTex>; 6] = new_ids.map(|id| back_texture(sky, id.max(0) as usize));
+    let old_tex: [Option<&BgTex>; 6] = old_ids.map(|id| back_texture(sky, id.max(0) as usize));
+    // `Main.cs:55589-55590`: the 128 px tiling block (`num3`).
+    let block_w = 128.0f32;
+    let pro = pass_prologue(screen, screen_pos, block_w, cave_parallax);
+    let world_top_px = world.world_surface as f32 * TILE_PX;
+
+    // `Main.cs:55868-55895`: the surface transition row (`array[0]`).
+    let surface_y = world_top_px - screen_pos.y;
+    for i in 0..pro.loops {
+        for j in 0..8 {
+            let cell_x = pro.start_x + block_w * i as f32 + 16.0 * j as f32;
+            let wx = ((cell_x + 8.0 + screen_pos.x) / 16.0) as i32;
+            let wy = ((screen_pos.y + surface_y) / 16.0) as i32;
+            let c = light.get(wx, wy);
+            let color = old_tinted(c, bg_brightness, mul);
+            let sx = 16.0 * j as f32 + pro.jitter + 16.0;
+            if let Some(tex0) = new_tex[0] {
+                push_flat_sheet(
+                    r,
+                    camera,
+                    zoom,
+                    screen,
+                    tex0,
+                    [cell_x + pro.jitter, surface_y],
+                    sx,
+                    0.0,
+                    16.0,
+                    16.0,
+                    color,
+                );
+            }
+            if t > 0.0 && let Some(ot) = old_tex[0] {
+                push_flat_sheet(
+                    r,
+                    camera,
+                    zoom,
+                    screen,
+                    ot,
+                    [cell_x + pro.jitter, surface_y],
+                    sx,
+                    0.0,
+                    16.0,
+                    16.0,
+                    old_scale_color(color, t),
+                );
+            }
+        }
+    }
+
+    // `Main.cs:55901-56194`: the dirt sheet (`array[1]`), corner-lit.
+    let dirt_top = world_top_px - screen_pos.y + 16.0;
+    if world_top_px <= screen_pos.y + screen.y + OFF_SCREEN_RANGE {
+        let start_y = if world_top_px < screen_pos.y - 16.0 {
+            (ieee_remainder(dirt_top, h2) - h2) as i32 as f32
+        } else {
+            dirt_top as i32 as f32
+        };
+        let mut loops_y = ((screen.y - start_y) / h2) as i32 + 1;
+        let scaled_top = camera.y - screen.y / (2.0 * zoom);
+        let mut flag2 = false;
+        if world.rock_layer * 16.0 < (scaled_top + 600.0) as f64 {
+            loops_y = ((world.rock_layer * 16.0 - screen_pos.y as f64 + 600.0 - start_y as f64)
+                as i32)
+                / (h2 as i32);
+            flag2 = true;
+        }
+        if loops_y > 0 && let Some(dtex) = new_tex[1] {
+            for i in 0..pro.loops {
+                for j in 0..loops_y {
+                    for k in 0..8 {
+                        for l in 0..6 {
+                            let sample_y = start_y + j as f32 * 96.0 + l as f32 * 16.0 + 8.0;
+                            let cell_x = pro.start_x + block_w * i as f32 + 16.0 * k as f32;
+                            let tx = ((cell_x + 8.0 + screen_pos.x) / 16.0) as i32;
+                            let ty = ((sample_y + screen_pos.y) / 16.0) as i32;
+                            if !in_world_0(world, tx, ty) {
+                                continue;
+                            }
+                            let c = light.get(tx, ty);
+                            let cell_y = start_y + dtex.h * j as f32 + 16.0 * l as f32;
+                            let sx = 16.0 * k as f32 + pro.jitter + 16.0;
+                            let sy = 16.0 * l as f32;
+                            if light_any_nonzero(c, bg_brightness) {
+                                let corners = light.corner4(tx, ty);
+                                let vc = |v: [f32; 3]| {
+                                    [
+                                        lit_byte(v[0], bg_brightness) as f32 / 255.0,
+                                        lit_byte(v[1], bg_brightness) as f32 / 255.0,
+                                        lit_byte(v[2], bg_brightness) as f32 / 255.0,
+                                        1.0,
+                                    ]
+                                };
+                                old_push_corners(
+                                    r,
+                                    camera,
+                                    zoom,
+                                    screen,
+                                    dtex,
+                                    [cell_x + pro.jitter, cell_y],
+                                    sx,
+                                    sy,
+                                    [
+                                        vc(corners[0]),
+                                        vc(corners[1]),
+                                        vc(corners[2]),
+                                        vc(corners[3]),
+                                    ],
+                                );
+                            } else {
+                                push_flat_sheet(
+                                    r,
+                                    camera,
+                                    zoom,
+                                    screen,
+                                    dtex,
+                                    [cell_x + pro.jitter, cell_y],
+                                    sx,
+                                    sy,
+                                    16.0,
+                                    16.0,
+                                    [0.0, 0.0, 0.0, 1.0],
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // `Main.cs:56129-56161`: the dirt overlay loop (old sheet, corner-lit,
+        // scale = `ugBackTransition`, alpha `(byte)(255 * transition)`).
+        if t > 0.0 && loops_y > 0 && let Some(ot) = old_tex[1] {
+            let a = ((255.0 * t) as u8) as f32 / 255.0;
+            for i in 0..pro.loops {
+                for j in 0..loops_y {
+                    for k in 0..8 {
+                        for l in 0..6 {
+                            let sample_y = start_y + j as f32 * 96.0 + l as f32 * 16.0 + 8.0;
+                            let cell_x = pro.start_x + block_w * i as f32 + 16.0 * k as f32;
+                            let tx = ((cell_x + 8.0 + screen_pos.x) / 16.0) as i32;
+                            let ty = ((sample_y + screen_pos.y) / 16.0) as i32;
+                            if !in_world_0(world, tx, ty) {
+                                continue;
+                            }
+                            let c = light.get(tx, ty);
+                            if !light_any_nonzero(c, bg_brightness) {
+                                continue;
+                            }
+                            let corners = light.corner4(tx, ty);
+                            let vc = |v: [f32; 3]| {
+                                [
+                                    (v[0] * bg_brightness * t * 255.0).min(255.0) as i32 as f32
+                                        / 255.0,
+                                    (v[1] * bg_brightness * t * 255.0).min(255.0) as i32 as f32
+                                        / 255.0,
+                                    (v[2] * bg_brightness * t * 255.0).min(255.0) as i32 as f32
+                                        / 255.0,
+                                    a,
+                                ]
+                            };
+                            let cell_y = start_y + ot.h * j as f32 + 16.0 * l as f32;
+                            old_push_corners(
+                                r,
+                                camera,
+                                zoom,
+                                screen,
+                                ot,
+                                [cell_x + pro.jitter, cell_y],
+                                16.0 * k as f32 + pro.jitter + 16.0,
+                                16.0 * l as f32,
+                                [
+                                    vc(corners[0]),
+                                    vc(corners[1]),
+                                    vc(corners[2]),
+                                    vc(corners[3]),
+                                ],
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // `Main.cs:56162-56193`: the rock-transition band (`array[2]`).
+        if flag2 {
+            let band_top = start_y + loops_y as f32 * h2;
+            if band_top > -32.0 && let Some(band) = new_tex[2] {
+                for i in 0..pro.loops {
+                    for j in 0..8 {
+                        let cell_x = pro.start_x + block_w * i as f32 + 16.0 * j as f32;
+                        let wx = ((cell_x + 8.0 + screen_pos.x) / 16.0) as i32;
+                        let wy = ((screen_pos.y + band_top) / 16.0) as i32;
+                        let c = light.get(wx, wy);
+                        let color = old_tinted(c, bg_brightness, mul);
+                        let sx = 16.0 * j as f32 + pro.jitter + 16.0;
+                        push_flat_sheet(
+                            r,
+                            camera,
+                            zoom,
+                            screen,
+                            band,
+                            [cell_x + pro.jitter, band_top],
+                            sx,
+                            0.0,
+                            16.0,
+                            16.0,
+                            color,
+                        );
+                        if t > 0.0 && let Some(ob) = old_tex[2] {
+                            push_flat_sheet(
+                                r,
+                                camera,
+                                zoom,
+                                screen,
+                                ob,
+                                [cell_x + pro.jitter, band_top],
+                                sx,
+                                0.0,
+                                16.0,
+                                16.0,
+                                old_scale_color(color, t),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // `Main.cs:56195-56447`: the rock sheet (`array[3]`).
+    let rock_layer_px = world.rock_layer * 16.0;
+    let magma_layer = magma_layer_of(world);
+    let rock_top = world.rock_layer as f32 * 16.0 - screen_pos.y + 16.0 + 600.0 - 8.0;
+    if rock_layer_px <= (screen_pos.y + 600.0) as f64 && let Some(tex3) = new_tex[3] {
+        let start_y = if rock_layer_px + screen.y as f64 < (screen_pos.y - 16.0) as f64 {
+            (ieee_remainder(rock_top, tex3.h) - tex3.h) as i32 as f32
+        } else {
+            rock_top as i32 as f32
+        };
+        let mut loops_y = ((screen.y - start_y) / h2) as i32 + 1;
+        let mut flag = false;
+        if magma_layer * 16.0 < (screen_pos.y + 600.0) as f64 {
+            loops_y = ((magma_layer * 16.0 - screen_pos.y as f64 + 600.0 - start_y as f64)
+                as i32)
+                / (h2 as i32);
+            flag = true;
+        }
+        for i in 0..pro.loops {
+            for j in 0..loops_y {
+                for k in 0..8 {
+                    for l in 0..6 {
+                        let sample_y = start_y + j as f32 * 96.0 + l as f32 * 16.0 + 8.0;
+                        let cell_x = pro.start_x + block_w * i as f32 + 16.0 * k as f32;
+                        let tx = ((cell_x + 8.0 + screen_pos.x) / 16.0) as i32;
+                        let ty = ((sample_y + screen_pos.y) / 16.0) as i32;
+                        if !in_world_1(world, tx, ty) {
+                            continue;
+                        }
+                        let c = light.get(tx, ty);
+                        if rock_cell_skipped(
+                            should_draw_background_tile_at(
+                                world,
+                                tx,
+                                ty,
+                                cave_parallax,
+                                show_invisible_walls,
+                            ),
+                            wall_light_at(world, tx, ty, show_invisible_walls),
+                            cave_parallax,
+                            c,
+                            bg_brightness,
+                        ) {
+                            continue;
+                        }
+                        let cell_y = start_y + tex3.h * j as f32 + 16.0 * l as f32;
+                        let pos = [cell_x + pro.jitter, cell_y];
+                        let sx = 16.0 * k as f32 + pro.jitter + 16.0;
+                        let sy0 = 16.0 * l as f32;
+                        let tile_active = world.tile(tx, ty).is_some_and(|tl| tl.active());
+                        let mode = cave_slice_mode(
+                            not_retro,
+                            c,
+                            bg_brightness,
+                            t,
+                            0.0,
+                            tile_active,
+                            q1,
+                            q2,
+                        );
+                        let own = [
+                            lit_byte(c[0], bg_brightness),
+                            lit_byte(c[1], bg_brightness),
+                            lit_byte(c[2], bg_brightness),
+                        ];
+                        match mode {
+                            CaveLight::Slice9 => {
+                                let slices = light.slice9_raw(tx, ty);
+                                for (m, slice) in slices.iter().enumerate() {
+                                    let (ox, oy, w, h, dx, dy) = nine_slice_layout(m);
+                                    let nact = world
+                                        .tile(tx + dx, ty + dy)
+                                        .is_some_and(|tl| tl.active());
+                                    let tint = if nact {
+                                        own
+                                    } else {
+                                        slice_sub_quad_tint(
+                                            own,
+                                            [
+                                                lit_byte(slice[0], bg_brightness),
+                                                lit_byte(slice[1], bg_brightness),
+                                                lit_byte(slice[2], bg_brightness),
+                                            ],
+                                        )
+                                    };
+                                    old_push_quad(
+                                        r,
+                                        camera,
+                                        zoom,
+                                        screen,
+                                        tex3,
+                                        [pos[0] + ox, pos[1] + oy],
+                                        sx + ox,
+                                        sy0 + oy,
+                                        w,
+                                        h,
+                                        tint,
+                                        mul,
+                                    );
+                                }
+                            }
+                            CaveLight::Slice4 => {
+                                let slices = light.quad4_raw(tx, ty);
+                                for (n, slice) in slices.iter().enumerate() {
+                                    let [ox, oy] = FOUR_SLICE_OFFSETS[n];
+                                    let tint = slice_sub_quad_tint(
+                                        own,
+                                        [
+                                            lit_byte(slice[0], bg_brightness),
+                                            lit_byte(slice[1], bg_brightness),
+                                            lit_byte(slice[2], bg_brightness),
+                                        ],
+                                    );
+                                    old_push_quad(
+                                        r,
+                                        camera,
+                                        zoom,
+                                        screen,
+                                        tex3,
+                                        [pos[0] + ox, pos[1] + oy],
+                                        sx + ox,
+                                        sy0 + oy,
+                                        8.0,
+                                        8.0,
+                                        tint,
+                                        mul,
+                                    );
+                                }
+                            }
+                            _ => {
+                                let color = old_tinted(c, bg_brightness, mul);
+                                push_flat_sheet(
+                                    r,
+                                    camera,
+                                    zoom,
+                                    screen,
+                                    tex3,
+                                    pos,
+                                    sx,
+                                    sy0,
+                                    16.0,
+                                    16.0,
+                                    color,
+                                );
+                                if t > 0.0 && let Some(ot) = old_tex[3] {
+                                    let old_y = start_y + ot.h * j as f32 + 16.0 * l as f32;
+                                    push_flat_sheet(
+                                        r,
+                                        camera,
+                                        zoom,
+                                        screen,
+                                        ot,
+                                        [pos[0], old_y],
+                                        sx,
+                                        sy0,
+                                        16.0,
+                                        16.0,
+                                        old_scale_color(color, t),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // `Main.cs:56418-56446`: the rock→magma transition row (`array[4]`).
+        if flag && let Some(tex4) = new_tex[4] {
+            let band_top = start_y + loops_y as f32 * h2;
+            for i in 0..pro.loops {
+                for j in 0..8 {
+                    let cell_x = pro.start_x + block_w * i as f32 + 16.0 * j as f32;
+                    let wx = ((cell_x + 8.0 + screen_pos.x) / 16.0) as i32;
+                    let wy = ((screen_pos.y + band_top) / 16.0) as i32;
+                    let c = light.get(wx, wy);
+                    let color = old_tinted(c, bg_brightness, mul);
+                    let sx = 16.0 * j as f32 + pro.jitter + 16.0;
+                    let sy = (magma_bg_frame * 16) as f32;
+                    push_flat_sheet(
+                        r,
+                        camera,
+                        zoom,
+                        screen,
+                        tex4,
+                        [cell_x + pro.jitter, band_top],
+                        sx,
+                        sy,
+                        16.0,
+                        16.0,
+                        color,
+                    );
+                    if t > 0.0 && let Some(ob) = old_tex[4] {
+                        push_flat_sheet(
+                            r,
+                            camera,
+                            zoom,
+                            screen,
+                            ob,
+                            [cell_x + pro.jitter, band_top],
+                            sx,
+                            sy,
+                            16.0,
+                            16.0,
+                            old_scale_color(color, t),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // `Main.cs:56448-56630`: the magma field (`array[5]`), no cross-fade overlay.
+    if magma_layer * 16.0 <= (screen_pos.y + 600.0) as f64 && let Some(tex5) = new_tex[5] {
+        let magma_top = magma_layer as f32 * 16.0 - screen_pos.y + 16.0 + 600.0 - 8.0;
+        let start_y = if magma_layer * 16.0 + screen.y as f64 < (screen_pos.y - 16.0) as f64 {
+            (ieee_remainder(magma_top, h2) - h2) as i32 as f32
+        } else {
+            magma_top as i32 as f32
+        };
+        let loops_y = ((screen.y - start_y) / h2) as i32 + 1;
+        // `Main.cs:56463-56464`: the magma thresholds scale ×1.5.
+        let (mq1, mq2) = ((q1 as f64 * 1.5) as i32, (q2 as f64 * 1.5) as i32);
+        let frame_off = h2 * magma_bg_frame as f32;
+        for i in 0..pro.loops {
+            for j in 0..loops_y {
+                for k in 0..8 {
+                    for l in 0..6 {
+                        let sample_y = start_y + j as f32 * 96.0 + l as f32 * 16.0 + 8.0;
+                        let cell_x = pro.start_x + block_w * i as f32 + 16.0 * k as f32;
+                        let tx = ((cell_x + 8.0 + screen_pos.x) / 16.0) as i32;
+                        let ty = ((sample_y + screen_pos.y) / 16.0) as i32;
+                        if !in_world_1(world, tx, ty) {
+                            continue;
+                        }
+                        let c = light.get(tx, ty);
+                        if rock_cell_skipped(
+                            should_draw_background_tile_at(
+                                world,
+                                tx,
+                                ty,
+                                cave_parallax,
+                                show_invisible_walls,
+                            ),
+                            wall_light_at(world, tx, ty, show_invisible_walls),
+                            cave_parallax,
+                            c,
+                            bg_brightness,
+                        ) {
+                            continue;
+                        }
+                        let cell_y = start_y + h2 * j as f32 + 16.0 * l as f32;
+                        let pos = [cell_x + pro.jitter, cell_y];
+                        let sx = 16.0 * k as f32 + pro.jitter + 16.0;
+                        let sy0 = 16.0 * l as f32 + frame_off;
+                        let tile_active = world.tile(tx, ty).is_some_and(|tl| tl.active());
+                        let mode = cave_slice_mode(
+                            not_retro,
+                            c,
+                            bg_brightness,
+                            0.0,
+                            0.0,
+                            tile_active,
+                            mq1,
+                            mq2,
+                        );
+                        let own = [
+                            lit_byte(c[0], bg_brightness),
+                            lit_byte(c[1], bg_brightness),
+                            lit_byte(c[2], bg_brightness),
+                        ];
+                        match mode {
+                            CaveLight::Slice9 => {
+                                let slices = light.slice9_raw(tx, ty);
+                                for (m, slice) in slices.iter().enumerate() {
+                                    let (ox, oy, w, h, dx, dy) = nine_slice_layout(m);
+                                    let nact = world
+                                        .tile(tx + dx, ty + dy)
+                                        .is_some_and(|tl| tl.active());
+                                    let tint = if nact {
+                                        own
+                                    } else {
+                                        slice_sub_quad_tint(
+                                            own,
+                                            [
+                                                lit_byte(slice[0], bg_brightness),
+                                                lit_byte(slice[1], bg_brightness),
+                                                lit_byte(slice[2], bg_brightness),
+                                            ],
+                                        )
+                                    };
+                                    old_push_quad(
+                                        r,
+                                        camera,
+                                        zoom,
+                                        screen,
+                                        tex5,
+                                        [pos[0] + ox, pos[1] + oy],
+                                        sx + ox,
+                                        sy0 + oy,
+                                        w,
+                                        h,
+                                        tint,
+                                        mul,
+                                    );
+                                }
+                            }
+                            CaveLight::Slice4 => {
+                                let slices = light.quad4_raw(tx, ty);
+                                for (n, slice) in slices.iter().enumerate() {
+                                    let [ox, oy] = FOUR_SLICE_OFFSETS[n];
+                                    let tint = slice_sub_quad_tint(
+                                        own,
+                                        [
+                                            lit_byte(slice[0], bg_brightness),
+                                            lit_byte(slice[1], bg_brightness),
+                                            lit_byte(slice[2], bg_brightness),
+                                        ],
+                                    );
+                                    old_push_quad(
+                                        r,
+                                        camera,
+                                        zoom,
+                                        screen,
+                                        tex5,
+                                        [pos[0] + ox, pos[1] + oy],
+                                        sx + ox,
+                                        sy0 + oy,
+                                        8.0,
+                                        8.0,
+                                        tint,
+                                        mul,
+                                    );
+                                }
+                            }
+                            _ => {
+                                let color = old_tinted(c, bg_brightness, mul);
+                                push_flat_sheet(
+                                    r,
+                                    camera,
+                                    zoom,
+                                    screen,
+                                    tex5,
+                                    pos,
+                                    sx,
+                                    sy0,
+                                    16.0,
+                                    16.0,
+                                    color,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod old_bg_tests {
+    use super::*;
+
+    #[test]
+    fn old_style_table_matches_the_legacy_switch() {
+        // `Main.cs:55708-55842`: the legacy 6-slot table.
+        assert_eq!(old_background_style_sheets(0, 0, 0, 0), [1, 2, 4, 3, 6, 125]);
+        assert_eq!(old_background_style_sheets(0, 0, 0, 2), [1, 2, 4, 3, 6, 127]);
+        // Legacy ice keeps slot 4 = slot 3 (unlike the modern `128+hell` tail).
+        assert_eq!(old_background_style_sheets(1, 0, 0, 0), [40, 33, 34, 32, 32, 125]);
+        assert_eq!(
+            old_background_style_sheets(1, 1, 0, 1),
+            [160, 118, 161, 117, 117, 126]
+        );
+        assert_eq!(
+            old_background_style_sheets(11, 0, 0, 0),
+            [153, 147, 148, 149, 150, 125]
+        );
+        assert_eq!(
+            old_background_style_sheets(11, 0, 1, 2),
+            [146, 154, 155, 156, 157, 127]
+        );
+        assert_eq!(old_background_style_sheets(5, 0, 0, 1), [73, 74, 75, 76, 132, 126]);
+    }
+
+    #[test]
+    fn old_bg_tints_truncate_every_byte_like_the_c_sharp() {
+        // `Main.cs:55881-55883`: `(byte)((int)color.R * num6)` after GetColor's byte.
+        assert_eq!(lit_byte(0.999, 1.0), 254);
+        let t = old_tinted([0.999; 3], 1.0, [0.9; 3]);
+        assert_eq!(t[0], 228.0 / 255.0);
+        assert_eq!(t[3], 1.0);
+        // `Main.cs:55888-55891`: the transition scale truncates rgb AND alpha bytes.
+        let s = old_scale_color(t, 0.5);
+        assert_eq!(s[0], 114.0 / 255.0);
+        assert_eq!(s[3], 127.0 / 255.0);
+    }
+}
+
 #[cfg(test)]
 mod underground_bg_tests {
     use super::*;
@@ -3250,6 +4279,10 @@ mod underground_bg_tests {
         assert!((cave_parallax(37) - 0.926).abs() < 1e-6);
         assert_eq!(cave_parallax(0), 1.0);
         assert!((cave_parallax(100) - 0.8).abs() < 1e-6);
+        // `bgScroll` is an int (`Main.cs:2625`): no 0..255 clamp, so persisted
+        // `BackgroundParallax` 300/500 keep the C# factor (0.4 / 0.0).
+        assert!((cave_parallax(300) - 0.4).abs() < 1e-6);
+        assert!((cave_parallax(500) - 0.0).abs() < 1e-6);
     }
 
     /// J5-11 colour geometry (c2067): the dirt backdrop's four vertex tints keep
@@ -3329,6 +4362,26 @@ mod underground_bg_tests {
         assert_eq!(cave_sub_quad_tint(avg)[0], 116.0 / 255.0);
     }
 
+    /// c19609: the C# f32 groupings differ per path — `GetColor` folds
+    /// `GlobalBrightness * 255f` first (`Lighting.cs:230-231`), `GetColor9Slice`
+    /// / `GetColor4Slice` evaluate `255f * c * GlobalBrightness` left to right
+    /// (`:260-262`, `:396-398`), and corners multiply by `GlobalBrightness *
+    /// 63.75f` (`:309-310`, equal to `lit_byte` on the quartered `corner4` sum).
+    #[test]
+    fn light_byte_groupings_match_the_csharp_paths() {
+        // GetColor: `v * (b * 255)` = 128 (the old `(v * b) * 255` gave 127);
+        // corners: `(sum / 4) * (b * 255)` = 5 (old 4).
+        assert_eq!(lit_byte(0.8701352, 0.57687676), 128);
+        assert_eq!(lit_byte(0.052994169, 0.37), 5);
+        // 9-/4-slice: `(255 * v) * b` = 25 (GetColor's grouping gives 26).
+        assert_eq!(lit_byte_slice(0.31795245, 0.32067934), 25);
+        assert_eq!(lit_byte(0.31795245, 0.32067934), 26);
+        // c19610: a dark centre cell has no lit byte channel -> the dirt pass
+        // must take the flat arm (black at shimmer 0), never `corner4`.
+        assert!(!light_any_nonzero([0.0; 3], 1.0));
+        assert_eq!(flat_cave_tint([0.0; 3], 1.0, 0.0), [0.0, 0.0, 0.0, 1.0]);
+    }
+
     /// c2069: the old dirt sheet's `ugBackTransition` prologue and `num2`
     /// jitter recompute are gated on the transition alone, BEFORE the
     /// `num11 < bgLoopsY` loop (`Main.cs:55113-55122`); the band at `:55184`
@@ -3355,6 +4408,20 @@ mod underground_bg_tests {
         assert!(
             old_dirt_fade_prologue(0.75, Some(40.0), screen, screen_pos, parallax).is_none()
         );
+    }
+
+    /// c19608/c19618-c19623: `pass_prologue` phases in f64 like C#'s
+    /// `Math.IEEERemainder(double, double)` (`Main.cs:54329`, `:54578`): at
+    /// `bgScroll = 60` (`caveParallax = 0.88f`), `screenPosition.X = 25` and a
+    /// 128 px block, the f64 product is 21.99999988 -> `(int)` gives -277
+    /// (with the -192 pad); the old f32 path gave -278. `num / 2` is integer
+    /// division (`(double)(num / 2)`).
+    #[test]
+    fn pass_prologue_phase_uses_double_ieee_remainder() {
+        let screen = Vec2::new(1920.0, 1080.0);
+        let p = pass_prologue(screen, Vec2::new(25.0, 0.0), 128.0, cave_parallax(60));
+        assert_eq!(p.start_x, -277.0);
+        assert_eq!(p.jitter, -4.0);
     }
 
     #[test]

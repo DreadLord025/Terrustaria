@@ -97,20 +97,12 @@
 //!    writes it and the draws happen regardless).
 //!
 //! The arm's `SoundEngine.PlaySound(Item12/Item39)` cues ride
-//! [`Style75Out::sounds`]. Every Item39 play — the 448 cannon
-//! (`NPC.cs:36227`) and the battery's four (`NPC.cs:36370/36382/36398/
-//! 36410`) — consumes its case-2 pitch draw (`Main.rand.Next(-6, 7)`,
-//! `LegacySoundPlayer.cs:632` via `sound::item_use_case2`) IN-STEP at
-//! the C# position: inside the fired arm, after the hit's draws, before
-//! the next gate and before the dust block (`NPC.cs:36413-36444`); only
-//! the stateful playback stays deferred on the cue drain
-//! (`world_sim/npcs.rs`'s aiStyle-75 arm / the solo `wants_item_sounds`
-//! drain). RECORDED DEVIATION: the Item12 cues (`NPC.cs:36273`/`:36301`)
-//! still defer their pitch draw to the caller's cue drain, where it
-//! lands after this arm's own dust draws instead of at the C# play
-//! site; the solo `update_rng` path defers it further, to the sim's
-//! post-tick drain. The drain's replay of the Item39 cues must not
-//! re-draw the pitch (cross-file follow-up noted in the F112 report).
+//! [`Style75Out::sounds`]; every play's case-2 `Main.rand.Next(-6, 7)`
+//! pitch roll (`LegacySoundPlayer.cs:632` via `sound::item_use_case2`)
+//! is consumed IN-STEP at the C# call position and returned aligned on
+//! [`Style75Out::sound_pitches`] (audit 4 p00964 c25751): the caller
+//! replays that roll through `Audio::play_npc_item_cue_prepitched` so no
+//! second pitch draw lands after the arm's dust draws.
 //! `TargetClosest` is the deterministic Manhattan scan
 //! (`npc_target::target_closest`, S1-D-3p) — no draws.
 //! `NewNPC`/`Transform`/`DiscourageDespawn` draw nothing.

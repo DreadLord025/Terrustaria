@@ -9,10 +9,11 @@ use crate::projectile::{FlailInputs, ProjTrackedCue, Projectile, SHURIKEN, YoyoI
 /// W4-d80 — one drained bomb-fuse tracked-sound intent: the ensure-play /
 /// stop dance against the pool, the handle float written back into
 /// `Projectile.local_ai[2]` (the C# `localAI[2]` dance,
-/// `Projectile.cs:46917-46921` / `:70673-70677`). The ensure's null test
-/// is the pool's versioned-slot lookup PLUS the playing state — a
-/// stopped-but-not-reaped slot must not re-play (the C# `GetActiveSound`
-/// returns stopped slots too). The `ProjectileAudioTracker` condition
+/// `Projectile.cs:47757-47762` / `:71824-71828`). The ensure's null test
+/// is addressability of the `local_ai[2]` handle in the pool — playing OR
+/// stopped-but-not-reaped (the C# `GetActiveSound` returns stopped slots
+/// too), so only a reaped/absent handle re-plays. The
+/// `ProjectileAudioTracker` condition
 /// (`ProjectileAudioTracker.cs:15-27`: `!gameMenu && active && type ==
 /// expectedType`) folds to the explicit death stop (the census fold 4 —
 /// the pool cannot hand a live projectile reference to a `Send` closure;

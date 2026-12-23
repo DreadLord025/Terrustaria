@@ -462,10 +462,34 @@ pub(crate) fn fill_pickup_with_favorite(
     count: u32,
     incoming_favorited: bool,
     favorite: impl Fn(usize) -> bool,
+    favorites: Option<&mut Vec<usize>>,
+) -> u32 {
+    fill_pickup_with_sound(
+        inventory, coins, ammo, kind, prefix, count, incoming_favorited, favorite, favorites,
+        |_| {},
+    )
+}
+
+/// [`fill_pickup_with_favorite`] with the per-fill-site `GetItem` chime
+/// (`SoundEngine.PlaySound(newItem.IsACoin ? 38 : 7)` at
+/// `GetItem_FillIntoOccupiedSlot` `Player.cs:39881`, including a partial merge
+/// that keeps the loop going, and `GetItem_FillEmptyInventorySlot` `:39949`):
+/// `on_sound(is_coin)` fires once for every slot that accepted part of the
+/// stack, so the caller draws the pitch on the same RNG stream per site.
+pub(crate) fn fill_pickup_with_sound(
+    inventory: &mut [ItemSlot; INV],
+    coins: &mut [ItemSlot; crate::inv::COINS],
+    ammo: &mut [ItemSlot; crate::inv::AMMO],
+    kind: u16,
+    prefix: u16,
+    count: u32,
+    incoming_favorited: bool,
+    favorite: impl Fn(usize) -> bool,
     /// The positional favourite set (`App.favorite_slots`, C# inventory
     /// index order) — `do_coins_fav` drops each slot `DoCoins` converts or
     /// airs from it (c5778: `ResetStats` clears `favorited`, `Item.cs:41237`).
     mut favorites: Option<&mut Vec<usize>>,
+    mut on_sound: impl FnMut(bool),
 ) -> u32 {
     let mut left = count;
     // The incoming item's `SetDefaults` clamp (`Item.cs:40861-40864`): an
@@ -498,6 +522,7 @@ pub(crate) fn fill_pickup_with_favorite(
                     prefix,
                 };
                 left = 0;
+                on_sound(registry::is_coin(kind));
             } else {
                 // `GetItem_FillIntoOccupiedSlot` (`:39875-39914`): merge only
                 // up to `maxStack` and let the remainder try the next slot.
@@ -505,6 +530,9 @@ pub(crate) fn fill_pickup_with_favorite(
                 if room == 0 {
                     break;
                 }
+                // `Player.cs:39881`: the chime fires before the merge, at
+                // every accepted occupied slot (a partial merge loops on).
+                on_sound(registry::is_coin(kind));
                 let take = left.min(room);
                 slot.count += take;
                 left -= take;
@@ -1772,6 +1800,30 @@ fn world_item_color(kind: u16, player_colors: crate::ui::PlayerColors) -> Option
     })
 }
 
+/// The `World` → `ShimmerContext` snapshot `Item.CanShimmer` /
+/// `WorldItem.GetShimmered` read (the world flags `npc_ai_slime`/`shimmer`
+/// consume; same fields as `shimmer::live_context`).
+fn shimmer_ctx(world: &World) -> crate::shimmer::ShimmerContext {
+    crate::shimmer::ShimmerContext {
+        slime_rain: world.slime_rain,
+        unlocked_slime_rainbow: world.unlocked_slime_rainbow_spawn,
+        downed_moonlord: world.downed_moon_lord,
+        downed_skeletron: world.downed_skeletron,
+        downed_golem: world.downed_golem,
+        moon_phase: world.moon_phase,
+        world_crimson: world.crimson,
+    }
+}
+
+/// The `WorldItem.UpdateItem` state carried between [`ItemDrop::shimmer_phase`]
+/// and [`ItemDrop::move_phase`] (`WorldItem.cs:373-422`): the gravity-ladder
+/// outputs and the pre-repulsion `wetVelocity`.
+pub struct MovePhase {
+    gravity: f32,
+    max_fall: f32,
+    wet_vel: Vec2,
+}
+
 impl ItemDrop {
     pub fn new(
         kind: u16,
@@ -1873,15 +1925,7 @@ impl ItemDrop {
         if !self.over_shimmer(world) {
             return false; // `:762-769`
         }
-        let ctx = crate::shimmer::ShimmerContext {
-            slime_rain: world.slime_rain,
-            unlocked_slime_rainbow: world.unlocked_slime_rainbow_spawn,
-            downed_moonlord: world.downed_moon_lord,
-            downed_skeletron: world.downed_skeletron,
-            downed_golem: world.downed_golem,
-            moon_phase: world.moon_phase,
-            world_crimson: world.crimson,
-        };
+        let ctx = shimmer_ctx(world);
         // `:758-761` — `inner.CanShimmer()`.
         crate::shimmer::can_shimmer(&ctx, self.kind, self.count, registry::make_npc(self.kind))
     }
@@ -1951,6 +1995,14 @@ impl ItemDrop {
         self.shimmer_pending && !self.shimmered
     }
 
+    /// Whether this tick's `UpdateShimmer` 0.9 latch fired (`shimmer_pending`):
+    /// the post-loop shimmer pass reads it for every armed drop, including the
+    /// Transform arm whose kind/`shimmered`/tail state already applied inline
+    /// (`WorldItem.cs:540-544`).
+    pub fn shimmer_effects_due(&self) -> bool {
+        self.shimmer_pending
+    }
+
     /// `WorldItem.UpdateShimmer` (`WorldItem.cs:455-546`): the shimmered
     /// physics (no gravity, the 0.05 rise over shimmer), the ramp ±0.01 and the
     /// 0.9 trigger check. The dust/light arms are render-layer notes.
@@ -1988,7 +2040,36 @@ impl ItemDrop {
             // 0.9 and decays from 0.9, not from the raw 0.91..1.0.
             if self.shimmer_time > 0.9 {
                 self.shimmer_time = 0.9;
-                self.shimmer_pending = true;
+                self.shimmer_pending = false;
+                // `:540-544` — `GetShimmered()` runs INLINE here, BEFORE
+                // `TryCombiningIntoNearbyItems` (`:413`) and `MoveInWorld`
+                // (`:422`): the Transform arm's in-place state (`:1720-1726`)
+                // and the shared tail (`:1867-1877`: `shimmerTime`, the wet
+                // flags, `velocity *= 0.1`) take effect THIS tick. Only the
+                // app-wholesale side effects (`ShimmerEffect` dust/sound,
+                // spawns, coin luck, world flags) stay in the post-loop pass
+                // (`shimmer::apply_due_transforms`).
+                let ctx = shimmer_ctx(world);
+                let make_npc = registry::make_npc(self.kind);
+                if crate::shimmer::can_shimmer(&ctx, self.kind, self.count, make_npc) {
+                    match crate::shimmer::resolve_shimmer(&ctx, self.kind, self.count, make_npc) {
+                        crate::shimmer::ShimmerOutcome::Transform { new_type } => {
+                            self.kind = new_type;
+                            self.prefix = 0;
+                            self.shimmered = true;
+                            self.shimmer_time = if self.count > 0 { 1.0 } else { 0.0 };
+                            self.shimmer_wet = true;
+                            self.wet = true;
+                            self.vel *= 0.1;
+                            self.shimmer_pending = true; // post-pass: ShimmerEffect + progression
+                        }
+                        crate::shimmer::ShimmerOutcome::Nothing
+                        | crate::shimmer::ShimmerOutcome::Refused => {}
+                        // The app-side arms (coins, 4986/560, the release, the
+                        // decraft) keep their existing post-loop apply.
+                        _ => self.shimmer_pending = true,
+                    }
+                }
             } else {
                 self.shimmer_pending = false;
             }
@@ -2181,6 +2262,21 @@ impl ItemDrop {
     /// arms queue [`Self::splash_due`], which [`Self::splash`] drains —
     /// the 347 §2.1 keep-one: e19's `Splash` form).
     pub fn update(&mut self, world: &World, dt: f32) {
+        if let Some(mut phase) = self.shimmer_phase(world, dt) {
+            self.move_phase(world, &mut phase);
+        }
+        self.tick_delays();
+    }
+
+    /// `WorldItem.UpdateItem`'s pre-`MoveInWorld` half (`WorldItem.cs:373-412`):
+    /// the age tick, the gravity ladder off the PRE-tick wet flags, the
+    /// `wetVelocity` capture, the grabbed arm (`:425-435`) and `UpdateShimmer`
+    /// (`:412`, which applies the 0.9 `GetShimmered` transform inline). Returns
+    /// the movement state for [`Self::move_phase`], or `None` when the grabbed
+    /// arm already ran `ApplyMovement`. The items pass splits the two phases so
+    /// the shimmered-repulsion scan (`:801`, inside MoveInWorld) sees the
+    /// transformed drop on the trigger tick.
+    pub fn shimmer_phase(&mut self, world: &World, dt: f32) -> Option<MovePhase> {
         self.age += dt;
         // `WorldItem.cs:379-396` — the gravity ladder + the wetVelocity
         // scale, read from the PRE-tick wet flags (the probe that refreshes
@@ -2196,7 +2292,7 @@ impl ItemDrop {
         } else {
             self.vel
         };
-        let mut wet_vel = wet_vel_src * wet_scale;
+        let wet_vel = wet_vel_src * wet_scale;
         if self.being_grabbed {
             // `UpdateItem`'s grabbed arm (`WorldItem.cs:425-435`): the wet
             // flags + wetCount clear, the flag resets, ApplyMovement runs
@@ -2209,6 +2305,7 @@ impl ItemDrop {
             self.being_grabbed = false;
             self.on_conveyor = false;
             self.pos += self.vel; // ApplyMovement, wet false (`:1082`)
+            None
         } else {
             // `UpdateShimmer` (`:403`) reads the PREVIOUS tick's
             // `Entity.shimmerWet` — MoveInWorld's probe (`:875-877`) refreshes
@@ -2216,8 +2313,24 @@ impl ItemDrop {
             // re-probe is retired (doc-sweep lane 36): the flag now carries
             // across ticks exactly like the C# Entity field.
             self.update_shimmer(world, dt, &mut gravity);
-            self.move_in_world(world, gravity, max_fall, &mut wet_vel);
+            Some(MovePhase {
+                gravity,
+                max_fall,
+                wet_vel,
+            })
         }
+    }
+
+    /// `WorldItem.MoveInWorld` (`WorldItem.cs:422`): the movement half after
+    /// the shimmer phase.
+    pub fn move_phase(&mut self, world: &World, phase: &mut MovePhase) {
+        self.move_in_world(world, phase.gravity, phase.max_fall, &mut phase.wet_vel);
+    }
+
+    /// `WorldItem.UpdateItem`'s end-of-tick clocks (`WorldItem.cs:450-461`):
+    /// the grab-delay and enemy-grab-delay decrements (the items pass restores
+    /// `grab_delay_time` for the Heroicis grant read and defers its decrement).
+    pub fn tick_delays(&mut self) {
         // `WorldItem.cs:441-444` — the grab delay ticks down every update,
         // grabbed or not.
         if self.grab_delay_time > 0 {
@@ -2228,9 +2341,6 @@ impl ItemDrop {
         // (`:445-448`) is the MP reservation clock — the port's host owns
         // every drop in SP, so it has no live consumer (the net_reserved
         // hold rides the client's `22 ItemOwner` handler).
-        // `WorldItem.cs:449-452` — the enemy twin decays the same way
-        // (S1-I-1 wave I; the `timeToKeepReservation` middle arm `:445-448`
-        // rides the net reservation book, not this struct).
         if self.enemy_grab_delay_time > 0 {
             self.enemy_grab_delay_time -= 1;
         }
@@ -2514,30 +2624,31 @@ impl ItemDrop {
     }
 
     /// Draws the drop in world space. Vanilla has NO positional bob —
-    /// `Main.DrawItem` (`Main.cs:38602-38788`) draws at the resting position
-    /// with the velocity spin `rotation = velocity.X * 0.2f` (`:38613`),
+    /// `Main.DrawItem` (`Main.cs:39642-39837`) draws at the resting position
+    /// with the velocity spin `rotation = velocity.X * 0.2f` (`:39653`),
     /// suppressed on a conveyor (`item.onConveyor`) or after a shimmer
-    /// transform (`:38614-38617`). The rotation pivots on the frame centre
-    /// (`vector = frame.Size()/2`, `:38610`). Returns the quad count.
+    /// transform (`:39654-39657`). The rotation pivots on the frame centre
+    /// (`vector = frame.Size()/2`, `:39650-39652`). Returns the quad count.
     ///
     /// W4-g15 lane 5 — the draw-side family the single-quad pass skipped:
-    /// * the shimmer colour fade (`:38621-38634`): a `shimmered` drop draws
+    /// * the shimmer colour fade (`:39661-39674`): a `shimmered` drop draws
     ///   `255*(1-shimmerTime)` on ALL channels; a ramping one scales its lit
     ///   colour by `(1-shimmerTime)` (the per-channel byte truncation),
-    /// * the aura echo copies (`:38667-38721`): the boss bags / the fallen
+    /// * the aura echo copies (`:39707-39767`): the boss bags / the fallen
     ///   star / the mana-cloak star orbit tinted ghost copies (the
     ///   `timeSinceItemSpawned/240 + GlobalTimeWrappedHourly*0.04` phase, the
     ///   `%4`/`%5` triangle radius pulse),
-    /// * the large-gem/amber pulse (`:38722-38726`): 1522-1527/3643 draw
+    /// * the large-gem/amber pulse (`:39768-39772`): 1522-1527/3643 draw
     ///   `(250,250,250, mouseTextColor/2)` at `mouseTextColor/1000 + 0.8`,
-    /// * the shimmered additive second copy (`:38732-38735`): alpha 0 rides
+    /// * the shimmered additive second copy (`:39778-39781`): alpha 0 rides
     ///   the premultiplied pipeline as additive (the pylon-ring convention).
     /// `mouse_text_color` is `Main.mouseTextColor`; `anim_time % 3600` is
     /// `Main.GlobalTimeWrappedHourly` (the caller folds it).
     /// `ess_scale` is `Main.essScale` (the ItemIconPulse/58/184/4143 scale
     /// arm, `ItemSlot.cs:3782-3799`), `disco` is `Main.DiscoR/G/B`;
-    /// `mouse_text_color` is `Main.mouseTextColor`; `anim_time % 3600` is
-    /// `Main.GlobalTimeWrappedHourly` (the caller folds it).
+    /// `player_colors` is `Main.player[Main.myPlayer]`'s shirt/pants/hair/skin
+    /// colours (`Item.SetDefaults`'s `item.color` rows for the second pass,
+    /// `Main.cs:39782-39785`).
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
@@ -2552,6 +2663,7 @@ impl ItemDrop {
         // `Main.LocalPlayer.miscCounter` (`Player.cs:29538-29545`, wrapped
         // 0..300 by `Player.Update`; 0 when there is no local player).
         misc_counter: u32,
+        player_colors: crate::ui::PlayerColors,
     ) -> u32 {
         // `Main.cs:39604-39631` — the frame. Coins use the `Coin_<n>` strip
         // (`TextureAssets.Coin`, `:39593-39603`); every `itemAnimations`
@@ -2606,13 +2718,13 @@ impl ItemDrop {
         let Some(uv) = uv else {
             return 0;
         };
-        // `Main.cs:38619` — `Lighting.GetColor(item.Center.ToTileCoordinates())`:
+        // `Main.cs:39659` — `Lighting.GetColor(item.Center.ToTileCoordinates())`:
         // the CENTRE cell, not the top-left one.
         let tx = ((self.pos.x + SIZE * 0.5) / TILE_PX) as i32;
         let ty = ((self.pos.y + SIZE * 0.5) / TILE_PX) as i32;
         let l = light.get(tx, ty);
         let c = style.shade(l, tx, ty, anim_time);
-        // `Main.cs:38613-38617` — the spin, gated by conveyor/shimmered.
+        // `Main.cs:39653-39657` — the spin, gated by conveyor/shimmered.
         let rot = if self.on_conveyor || self.shimmered {
             0.0
         } else {
@@ -2629,8 +2741,8 @@ impl ItemDrop {
         } else {
             [self.pos.x + SIZE * 0.5, self.pos.y + SIZE * 0.5]
         };
-        // `Main.cs:38620` — `currentColor = item.inner.GetAlpha(color)`, then
-        // the `:38621-38634` shimmer fade over the resulting RGBA.
+        // `Main.cs:39660` — `currentColor = item.inner.GetAlpha(color)`, then
+        // the `:39661-39674` shimmer fade over the resulting RGBA.
         // `Main.gFade` (the ghost items 1446/1506/1507/1543-1545) is derived
         // from the app clock at the steady-state 100..151 triangle of
         // `Main.cs:19851-19866`; the port has no ticking `gFader` static.
@@ -2659,7 +2771,7 @@ impl ItemDrop {
             self.shimmered,
             self.shimmer_time,
         );
-        // `Main.cs:38635` — `ItemSlot.GetItemLight(ref currentColor, ref
+        // `Main.cs:39675` — `ItemSlot.GetItemLight(ref currentColor, ref
         // scale, item.inner)` (`ItemSlot.cs:3760-3801`). `scale` starts 1 and
         // only the pulse arms write it.
         let mut scale = 1.0f32;
@@ -2680,7 +2792,7 @@ impl ItemDrop {
             ];
             scale *= light_scale;
         }
-        // `Main.cs:38722-38726` — the large gems (1522-1527) and Large Amber
+        // `Main.cs:39768-39772` — the large gems (1522-1527) and Large Amber
         // (3643) pulse override the colour and SET the scale (after
         // GetItemLight).
         if matches!(self.kind, 1522..=1527 | 3643) {
@@ -2690,7 +2802,7 @@ impl ItemDrop {
         }
         let mut quads = 0u32;
         let half = [vis_w * 0.5 * scale, vis_h * 0.5 * scale];
-        // `Main.cs:38667-38721` — the aura echo copies, drawn BEFORE the
+        // `Main.cs:39707-39767` — the aura echo copies, drawn BEFORE the
         // main sprite (the offsets/tints ride `aura_echo_offsets`).
         for (off, col4) in aura_echo_offsets(self.kind, self.age_ticks, anim_time % 3600.0) {
             let pos = [
@@ -2708,7 +2820,7 @@ impl ItemDrop {
             quads += 1;
         }
         if self.kind == 4143 {
-            // `:38720` — the white 128-alpha copy at the anchor, BEFORE the
+            // `:39766` — the white 128-alpha copy at the anchor, BEFORE the
             // lit main draw.
             r.push_sprite_origin_rot(
                 [center[0] - half[0], center[1] - half[1]],
@@ -2740,7 +2852,7 @@ impl ItemDrop {
             );
         }
         quads += 1;
-        // `Main.cs:38732-38735` — the shimmered additive copy: the same
+        // `Main.cs:39778-39781` — the shimmered additive copy: the same
         // tint with A=0 (the premultiplied pipeline adds it, the pylon
         // glow-ring convention).
         if self.shimmered {
@@ -2845,7 +2957,7 @@ impl ItemDrop {
             );
             quads += 1;
             if matches!(self.kind, 5670 | 5671) {
-                // `:39819-39823`: the second copy at `GetPhaseColor(shoot,
+                // `:39819-39824`: the second copy at `GetPhaseColor(shoot,
                 // drawColor: true)` (A 127).
                 let second =
                     crate::ui::slot::phase_color(shoot, pulse.misc_counter, true);
@@ -2908,21 +3020,55 @@ impl ItemDrop {
     }
 }
 
-/// `Main.gFade`'s steady-state 100..151 triangle (`Main.cs:19851-19866`,
-/// ±0.1/tick with the byte cast). The port derives it from the app clock
-/// (the C# starts at 0 and ramps; that start-up tail is not reproduced).
+/// `Main.gFade` / `Main.gFader` / `Main.gFadeDir` (`Main.cs:722-726`,
+/// `DoUpdate_AnimateVisualPlayerAura` `Main.cs:19849-19869`, called once per
+/// update at `Main.cs:17422`): the C# state is a persistent f32 accumulator
+/// seeded at `gFader = 0`, `gFadeDir = 1`, stepped with
+///   dir 1: `gFader += 0.1f; gFade = (byte)gFader; if (gFade > 150) dir = 0`
+///   dir 0: `gFader -= 0.1f; gFade = (byte)gFader; if (gFade < 100) dir = 1`.
+/// The port keeps no ticking static, so replay the same f32 operations from
+/// the app clock's 60 Hz tick count. The 0→99 start-up ramp lasts the first
+/// 1000 updates (byte 0 at ticks 0..9, first 99 at tick 991, first 100 at
+/// tick 1001, first 151 at tick 1510), after which the `(gFader, dir)` pair
+/// repeats exactly every 1020 updates (byte 150 occurs 18 times per cycle
+/// and 151 once — `0.1f` is not exact in f32).
 pub(crate) fn main_g_fade(anim_time: f32) -> u8 {
+    const RAMP_TICKS: i64 = 1000;
+    const CYCLE_TICKS: i64 = 1020;
     let ticks = (anim_time.max(0.0) * 60.0) as i64;
-    let phase = ticks.rem_euclid(1022);
-    let f = if phase < 511 {
-        99.9 + phase as f32 * 0.1
+    if ticks <= 0 {
+        return 0;
+    }
+    // Replay at most the ramp plus one full steady-state cycle; the state at
+    // update 1000 equals the state at update 2020 (period 1020).
+    let n = if ticks >= RAMP_TICKS {
+        RAMP_TICKS + (ticks - RAMP_TICKS) % CYCLE_TICKS
     } else {
-        151.0 - (phase - 511) as f32 * 0.1
+        ticks
     };
-    f as u8
+    let mut fader = 0.0f32;
+    let mut dir = 1u8;
+    let mut fade = 0u8;
+    for _ in 0..n {
+        if dir == 1 {
+            fader += 0.1f32;
+            fade = fader as u8;
+            if fade > 150 {
+                dir = 0;
+            }
+        } else {
+            fader -= 0.1f32;
+            fade = fader as u8;
+            if fade < 100 {
+                dir = 1;
+            }
+        }
+    }
+    fade
 }
 
-/// `Main.DrawItem`'s shimmer colour fade (`Main.cs:38621-38634`), W4-g15
+/// `Main.DrawItem`'s shimmer colour fade (`Main.cs:39661-39674`; `:39654-39657`
+/// the `shimmered` spin zero), W4-g15
 /// lane 5 / G1-4. The C# writes BYTES on ALL FOUR channels: a `shimmered`
 /// drop replaces each with `(byte)(255f * (1 - shimmerTime))`; a ramping one
 /// scales the `GetAlpha` colour per channel with the same truncation. The
@@ -2945,15 +3091,15 @@ pub(crate) fn shimmer_fade_color(lit: [f32; 4], shimmered: bool, shimmer_time: f
     }
 }
 
-/// `Main.DrawItem`'s large-gem/amber pulse (`Main.cs:38722-38726`), W4-g15
+/// `Main.DrawItem`'s large-gem/amber pulse (`Main.cs:39768-39772`), W4-g15
 /// lane 5 (the ids are the large gems 1522-1527 / Large Amber 3643; the fn
 /// name is historical): they draw `(250, 250, 250, mouseTextColor/2)`
 /// (integer division) at scale `(int)mouseTextColor/1000 + 0.8`; a live
 /// shimmer ramp scales all four channels by `(1 - shimmerTime)` with the
-/// per-channel byte truncation (`:38724`). Returns (colour, scale).
+/// per-channel byte truncation (`:39770`). Returns (colour, scale).
 pub(crate) fn mana_crystal_pulse(mouse_text_color: u8, shimmer_time: f32) -> ([f32; 4], f32) {
     let v = 250.0 / 255.0;
-    // `Main.mouseTextColor / 2` — INTEGER division (`:38724`).
+    // `Main.mouseTextColor / 2` — INTEGER division (`:39770`).
     let half = (mouse_text_color / 2) as f32;
     let a = half / 255.0;
     let col = if shimmer_time > 0.0 {
@@ -2968,7 +3114,7 @@ pub(crate) fn mana_crystal_pulse(mouse_text_color: u8, shimmer_time: f32) -> ([f
     (col, scale)
 }
 
-/// `Main.DrawItem`'s aura echo copies (`Main.cs:38667-38721`), W4-g15
+/// `Main.DrawItem`'s aura echo copies (`Main.cs:39707-39766`), W4-g15
 /// lane 5: the boss bags (`ItemID.Sets.BossBag`), the fallen star 75 and
 /// the mana-cloak star 4143 orbit tinted ghost copies about the draw
 /// anchor. The phase is `timeSinceItemSpawned/240 +
@@ -2981,21 +3127,21 @@ pub(crate) fn mana_crystal_pulse(mouse_text_color: u8, shimmer_time: f32) -> ([f
 pub(crate) fn aura_echo_offsets(kind: u16, age_ticks: i32, gtw: f32) -> Vec<([f32; 2], [f32; 4])> {
     // (radius, k-step, pulse period, tint) per ring, in the C# draw order.
     let rings: &[(f32, f32, f32, [u8; 4])] = if crate::entity_lights::BOSS_BAG.contains(&kind) {
-        // `:38676-38683` — 4 copies at radius 8 step 0.25, then 3 at
+        // `:39707-39726` — 4 copies at radius 8 step 0.25, then 3 at
         // radius 4 step 0.34; the `%4` triangle.
         &[
             (8.0, 0.25, 4.0, [90, 70, 255, 50]),
             (4.0, 0.34, 4.0, [140, 120, 255, 77]),
         ]
     } else if kind == 75 {
-        // `:38694-38701` — the fallen star: the same two rings, the `%5`
+        // `:39727-39746` — the fallen star: the same two rings, the `%5`
         // triangle, the blue tints.
         &[
             (8.0, 0.25, 5.0, [50, 50, 255, 50]),
             (4.0, 0.34, 5.0, [120, 120, 255, 127]),
         ]
     } else if kind == 4143 {
-        // `:38712-38719` — the mana-cloak star: TWO 0.34 rings (8 then 4),
+        // `:39747-39766` — the mana-cloak star: TWO 0.34 rings (8 then 4),
         // the `%5` triangle (the white 128-alpha main copy is the caller's).
         &[
             (8.0, 0.34, 5.0, [30, 30, 155, 60]),
@@ -3007,7 +3153,7 @@ pub(crate) fn aura_echo_offsets(kind: u16, age_ticks: i32, gtw: f32) -> Vec<([f3
     let phase = age_ticks as f32 / 240.0 + gtw * 0.04;
     let mut out = Vec::with_capacity(7);
     for &(radius, step, period, tint) in rings {
-        // `Main.cs:38670` `% 4f / 2f`, `:38688`/`:38706` `% 5f / 2.5f` — the
+        // `Main.cs:39711-39712` `% 4f / 2f`, `:39731-39732`/`:39751-39752` `% 5f / 2.5f` — the
         // divisor is `period / 2`, NOT a fixed 2.0 (G1-2).
         let mut pulse = gtw % period / (period * 0.5);
         if pulse >= 1.0 {
@@ -3041,7 +3187,7 @@ pub(crate) fn aura_echo_offsets(kind: u16, age_ticks: i32, gtw: f32) -> Vec<([f3
 }
 
 /// Hash of the item list for the G6 world-range key; includes the animation
-/// step, the velocity spin's source (`Main.cs:38613`'s `velocity.X * 0.2`)
+/// step, the velocity spin's source (`Main.cs:39653`'s `velocity.X * 0.2`)
 /// and its conveyor suppression (`on_conveyor` holds the spin at 0) so a
 /// rolling or released drop redraws.
 ///
@@ -3052,11 +3198,11 @@ pub(crate) fn aura_echo_offsets(kind: u16, age_ticks: i32, gtw: f32) -> Vec<([f3
 ///   `:39661-39667`/`:39778-39781`), plus `shimmer_time`'s bits while a
 ///   fade is live;
 /// * the aura families' `age_ticks` + the full `GlobalTimeWrappedHourly`
-///   (`anim_time % 3600`, the `:38669` phase / radius pulse) — a boss bag /
+///   (`anim_time % 3600`, the `:39709` phase / radius pulse) — a boss bag /
 ///   fallen star / mana-cloak star on screen animates every frame, so the
 ///   world range rebuilds every frame while one lies in view;
 /// * the gFade ghost kinds' clock (1446/1506/1507/1543-1545,
-///   `Item.cs:49246-49252`'s `A = Main.gFade`), same wrapped `anim_time`;
+///   `Item.cs:41437-41443`'s `A = Main.gFade`), same wrapped `anim_time`;
 /// * the large-gem/amber pulse reads `mouseTextColor`, already covered by
 ///   `light_params` (`LightParams::identity` hashes it).
 pub fn render_key(items: &[ItemDrop], anim_step: u32, anim_time: f32) -> u32 {
@@ -3173,8 +3319,8 @@ mod tests {
         assert!(!no_use_graphic(1), "Iron Pickaxe keeps its held sprite");
     }
 
-    /// W4-g15 lane 5 — `Main.DrawItem`'s shimmer fade (`Main.cs:38621-
-    /// 38634`): a shimmered drop replaces ALL channels with the byte
+    /// W4-g15 lane 5 — `Main.DrawItem`'s shimmer fade (`Main.cs:39661-
+    /// 39674`): a shimmered drop replaces ALL channels with the byte
     /// `(byte)(255*(1-t))`; a ramping drop scales the lit colour per
     /// channel with the same truncation. At t=0.5 the shimmered colour is
     /// `(byte)127.5 = 127` on every channel; a lit 1.0 channel ramps
@@ -3196,10 +3342,10 @@ mod tests {
         assert_eq!(shimmer_fade_color([1.0; 4], true, 1.0), [0.0; 4]);
     }
 
-    /// W4-g15 lane 5 — the large-gem/amber pulse (`Main.cs:38722-38726`):
+    /// W4-g15 lane 5 — the large-gem/amber pulse (`Main.cs:39768-39772`):
     /// `(250,250,250, mouseTextColor/2)` at `mouseTextColor/1000 + 0.8`.
     /// At 225: alpha `(byte)112` (225/2 integer division), scale 1.025.
-    /// The shimmer ramp scales all four channels (`:38724`).
+    /// The shimmer ramp scales all four channels (`:39770`).
     #[test]
     fn w4_g15_the_mana_crystal_pulse_reads_mouse_text_color() {
         let (c, s) = mana_crystal_pulse(225, 0.0);
@@ -3215,23 +3361,34 @@ mod tests {
         assert_eq!(c[3], 56.0 / 255.0);
     }
 
-    /// a09-S06-2 — the `Main.gFade` triangle (`Main.cs:19849-19869`): the
-    /// ±0.1/tick ramp truncates to a 100..151 byte triangle with a ten-tick
-    /// dwell on 150 (`151 - phase*0.1` once `phase >= 511`).
+    /// a09-S06-2 — `Main.gFade`'s f32 accumulator (`Main.cs:722-726`,
+    /// `DoUpdate_AnimateVisualPlayerAura` `Main.cs:19849-19869`): starts at
+    /// `gFader = 0` / `gFadeDir = 1`, ramps 0→99 over the first 1000
+    /// updates, then cycles every 1020 updates (f32 `0.1f` accumulation):
+    /// byte 150 18 times and 151 exactly once (tick 1510, then +1020).
     #[test]
     fn w4_g15_the_g_fade_triangle_is_the_100_to_151_ramp() {
         let at = |t: u32| main_g_fade((t as f32 + 0.5) / 60.0);
-        assert_eq!(at(0), 99, "the 99.9 head truncates");
-        assert_eq!(at(1), 100);
-        assert_eq!(at(500), 149);
-        for t in 501..=510 {
-            assert_eq!(at(t), 150, "the byte-150 dwell at tick {t}");
-        }
-        assert_eq!(at(511), 151, "the peak");
-        assert_eq!(at(1020), 100, "the descending leg");
+        assert_eq!(at(0), 0, "gFade starts at 0 before the first update");
+        assert_eq!(at(1), 0, "(byte)0.1f = 0");
+        assert_eq!(at(9), 0);
+        assert_eq!(at(10), 1, "(byte)1.0f = 1 after ten +0.1f steps");
+        assert_eq!(at(990), 98);
+        assert_eq!(at(991), 99, "first 99 on the start-up ramp");
+        assert_eq!(at(1000), 99, "the last ramp tick before the cycle");
+        assert_eq!(at(1001), 100, "first 100");
+        assert_eq!(at(1501), 150, "first 150");
+        assert_eq!(at(1510), 151, "the single peak tick");
+        assert_eq!(at(2529), 150);
+        assert_eq!(at(2530), 151, "the next peak is 1020 ticks later");
+        assert_eq!(at(3040), 99, "period 1020: tick 1000 + 2*1020");
+        let peak = (1000..2020).filter(|&t| at(t) == 151).count();
+        let dwell = (1000..2020).filter(|&t| at(t) == 150).count();
+        assert_eq!(peak, 1, "one 151 tick per steady 1020-tick cycle");
+        assert_eq!(dwell, 18, "nine 150 ticks up and nine down");
     }
 
-    /// W4-g15 lane 5 — the aura echoes (`Main.cs:38667-38721`): the boss
+    /// W4-g15 lane 5 — the aura echoes (`Main.cs:39707-39766`): the boss
     /// bag draws 4+3 copies, the fallen star 4+3, the mana-cloak star 3+3;
     /// every other kind draws none. At gtw=0/age=0 the phase is 0 and the
     /// pulse is 0.5 (`0%4/2 = 0 → 0*0.5+0.5`), so the k=0 copy of the
@@ -3262,7 +3419,7 @@ mod tests {
         assert!(aura_echo_offsets(2, 0, 0.0).is_empty());
         // The pulse triangle: gtw=2 → 2%4/2 = 1 → folded 2-1 = 1 →
         // 1*0.5+0.5 = 1.0, so the k=0 copy sits at radius (0, 8); the
-        // phase also carries `gtw*0.04` (`Main.cs:38669`), so the copy is
+        // phase also carries `gtw*0.04` (`Main.cs:39709`), so the copy is
         // rotated — the length, not the y, is the pulse peak.
         let e = aura_echo_offsets(3318, 0, 2.0);
         assert!(
@@ -3316,7 +3473,7 @@ mod tests {
         sh.shimmer_time = 0.4;
         assert_ne!(k1, render_key(&[sh], 0, 1.0));
         // a09-S06-3 — the conveyor suppression rides the key even with the
-        // position and velocity held fixed (`Main.cs:38613-38617`).
+        // position and velocity held fixed (`Main.cs:39653-39657`).
         let mut conv = ItemDrop::new(2, 1, 0, 100.0, 100.0, 3.0, 0.0, 0.0);
         let k2 = render_key(&[conv.clone()], 0, 1.0);
         conv.on_conveyor = true;
@@ -3394,12 +3551,26 @@ mod tests {
     /// (`Main.cs:39828`/`:39832-39835`).
     #[test]
     fn f111_world_item_color_and_badge_rotation_follow_csharp() {
-        assert_eq!(world_item_color(22), Some([160, 145, 130, 110]));
-        assert_eq!(world_item_color(23), Some([0, 80, 255, 100]));
-        assert_eq!(world_item_color(65), Some([150, 150, 150, 0]));
-        assert_eq!(world_item_color(319), Some([123, 167, 163, 255]));
-        assert_eq!(world_item_color(2), None);
-        assert_eq!(world_item_color(282), None, "[255,255,255,0] is Transparent");
+        let pc = crate::ui::PlayerColors::default();
+        assert_eq!(world_item_color(22, pc), Some([160, 145, 130, 110]));
+        assert_eq!(world_item_color(23, pc), Some([0, 80, 255, 100]));
+        assert_eq!(world_item_color(65, pc), Some([150, 150, 150, 0]));
+        assert_eq!(world_item_color(319, pc), Some([123, 167, 163, 255]));
+        assert_eq!(world_item_color(2, pc), None);
+        // `[255,255,255,0]` is NOT `Color.Transparent` `(0,0,0,0)`: the second
+        // pass draws an additive env-light copy (`Main.cs:39782-39785`).
+        for kind in [282, 286, 823, 3002, 3112, 4776] {
+            assert_eq!(world_item_color(kind, pc), Some([255, 255, 255, 0]), "additive {kind}");
+        }
+        // Player-colour rows read the local player's live colours.
+        assert_eq!(world_item_color(269, pc), Some(pc.shirt));
+        assert_eq!(world_item_color(270, pc), Some(pc.pants));
+        for kind in [271, 5104, 5105, 5106] {
+            assert_eq!(world_item_color(kind, pc), Some(pc.hair), "hair {kind}");
+        }
+        for kind in [5136, 5305] {
+            assert_eq!(world_item_color(kind, pc), Some(pc.skin), "skin {kind}");
+        }
         // Gel 23 over half-lit (128,128,128,255): (0,0,128,100).
         let g =
             crate::render::te_furniture::item_get_color([0, 80, 255, 100], [128, 128, 128, 255]);
@@ -3942,9 +4113,13 @@ mod tests {
     }
 
     pub(super) fn ground() -> World {
-        let mut w = World::new("items".into(), 32, 32);
+        // 80 rows tall: `Collision.cs:1597-1598` clamps the liquid scans to
+        // `maxTilesY - 40` (= 40 here), so rows 18-19 sit inside the scan
+        // exactly like in a real world (a 32-row fixture would fall below the
+        // 40-row clamp and exercise the slime engine's small-world fallback).
+        let mut w = World::new("items".into(), 32, 80);
         for x in 0..32 {
-            for y in 20..32 {
+            for y in 20..80 {
                 let i = w.index(x, y);
                 w.tiles[i] = Tile {
                     kind: 1,
@@ -4228,12 +4403,12 @@ mod tests {
     fn w4_f47ds_the_box_is_wet_probe_uses_the_liquid_surface_offset() {
         // This witness reads `player::wet_collision` (via `box_is_wet`), which
         // clamps its scan bottom to `height - 40` (`player.rs:24461`,
-        // `Collision.cs:1572-1651`); the module-local `ground()` is 32 tall, so
-        // that scan collapses to an empty range. Use a world tall enough for
-        // the clamp (real worlds are ≫ 40). NB the `npc_ai_slime::wet_collision`
-        // engine behind `wet_probe` instead falls back to `height - 1`
-        // (`npc_ai_slime.rs:724-729`), so the two engines disagree on small
-        // worlds — the `ground()` landing witnesses still probe liquid.
+        // `Collision.cs:1572-1651`); an 80-row world keeps rows 18-19 inside
+        // that scan (real worlds are ≫ 40). NB the `npc_ai_slime::wet_collision`
+        // engine behind `wet_probe` falls back to `height - 1` on worlds
+        // ≤ 40 rows tall (`npc_ai_slime.rs:907-913`), so the two engines
+        // disagree only on such synthetic worlds — the item fixtures are 80
+        // rows tall so neither path takes that fallback.
         let mut w = World::new("items".into(), 32, 80);
         let j = w.index(10, 19);
         w.tiles[j] = Tile::default();
@@ -5079,6 +5254,7 @@ mod s1_p_i47_tests {
         let mut inv: [ItemSlot; INV] = std::array::from_fn(|_| EMPTY_SLOT);
         let mut equip = crate::inv::EquipSlots::empty();
         equip.coins[0] = coin_slot(71, 100);
+        equip.coins[0].prefix = 5; // a prefixed source: ResetStats must clear it
         let mut slots = carry_slots_mut(&mut inv, &mut equip.coins, Some(&mut equip.ammo));
         do_coins(&mut slots, INV); // C# index 50
         assert_eq!(equip.coins[0].kind, 72, "SetDefaults(type + 1)");
@@ -5135,7 +5311,7 @@ mod s1_p_i47_tests {
     }
 
     /// The merge scan never reaches the ammo slots 54-57 (`j < 54`,
-    /// `:39253`): a silver in ammo row 0 is NOT a merge target.
+    /// `Player.cs:39642`): a silver in ammo row 0 is NOT a merge target.
     #[test]
     fn s1_p_i50_do_coins_merge_scan_stops_below_54() {
         let mut inv: [ItemSlot; INV] = std::array::from_fn(|_| EMPTY_SLOT);
@@ -5149,8 +5325,37 @@ mod s1_p_i47_tests {
         assert_eq!(equip.coins[0].count, 1);
     }
 
-    /// `Player.GetItemGrabRange` (`Player.cs:35130-35166`): base 42, the
-    /// Gold Ring adds `Item.coinGrabRange = 350` (`Item.cs:49962`) for
+    /// c5778 — `Player.DoCoins`'s `SetDefaults(type + 1)` and `TurnToAir`
+    /// both run `ResetStats`, which writes `favorited = false`
+    /// (`Item.cs:41237`): `do_coins_fav` drops the converted/emptied slot
+    /// from the positional favourite set (both the in-place conversion and
+    /// the merged-and-aired source).
+    #[test]
+    fn c5778_do_coins_fav_clears_the_converted_and_aired_favorites() {
+        // In-place conversion: coin row 0 (C# index 50) is favourited.
+        let mut inv: [ItemSlot; INV] = std::array::from_fn(|_| EMPTY_SLOT);
+        let mut equip = crate::inv::EquipSlots::empty();
+        equip.coins[0] = coin_slot(71, 100);
+        let mut favs = vec![INV];
+        let mut slots = carry_slots_mut(&mut inv, &mut equip.coins, Some(&mut equip.ammo));
+        do_coins_fav(&mut slots, INV, Some(&mut favs));
+        assert_eq!(equip.coins[0].kind, 72);
+        assert!(favs.is_empty(), "SetDefaults cleared favorited on the source");
+        // Merge: the source airs (`TurnToAir`) and loses its favourite; the
+        // merge target's favourite is untouched (`stack++` only).
+        let mut inv: [ItemSlot; INV] = std::array::from_fn(|_| EMPTY_SLOT);
+        inv[7] = coin_slot(72, 40);
+        let mut equip = crate::inv::EquipSlots::empty();
+        equip.coins[0] = coin_slot(71, 100);
+        let mut favs = vec![7, INV];
+        let mut slots = carry_slots_mut(&mut inv, &mut equip.coins, Some(&mut equip.ammo));
+        do_coins_fav(&mut slots, INV, Some(&mut favs));
+        assert_eq!(inv[7].count, 41);
+        assert_eq!(favs, vec![7], "the aired source lost its favourite, the target keeps it");
+    }
+
+    /// `Player.GetItemGrabRange` (`Player.cs:35467-35503`): base 42, the
+    /// Gold Ring adds `Item.coinGrabRange = 350` (`Item.cs:40`) for
     /// coins ONLY.
     #[test]
     fn s1_p_i50_the_gold_ring_extends_the_coin_grab_range_only() {
@@ -5325,15 +5530,21 @@ mod s1_p_i47_tests {
     }
 
     /// Audit 3 F501 c0671 (`12/a12-090`): `WorldItem.UpdateShimmer`
-    /// (`WorldItem.cs:540-544`) caps `shimmerTime = 0.9f` BEFORE calling
-    /// `GetShimmered()`, so a refused transform (`Refused` early return) keeps
-    /// exactly 0.9 and the dry decay starts from 0.9 (not from the raw
-    /// 0.91..1.0 the old port kept).
+    /// (`WorldItem.cs:540-544`) caps `shimmerTime = 0.9f` on the `> 0.9f`
+    /// crossing BEFORE calling `GetShimmered()`; the port splits the tick, so
+    /// `update` caps at 0.9 and arms `shimmer_pending` and the items pass
+    /// applies the transform (`shimmer::apply_due_transforms`). A refused
+    /// `GetShimmered` keeps exactly 0.9 and the dry decay starts from 0.9
+    /// (not from the raw 0.91..1.0 the old port kept).
     #[test]
     fn c0671_shimmer_trigger_caps_at_09_before_the_transform_fires() {
         let w = shimmer_pool();
         let (px, py) = (10.0 * TILE_PX, 19.0 * TILE_PX);
-        // Stone Block 3: CanShimmer true (`ShimmerTransformToItem` → 2).
+        // Stone Block 3: CanShimmer true. In C# `GetShimmered(3)` transforms
+        // 3 -> 2 (`ShimmerTransformToItem[3] = 2`, `ItemID.cs:86`), sets
+        // `shimmered = true` (`WorldItem.cs:1752-1758`) and the tail sets
+        // `shimmerTime = 1f` (`:1867-1870`); the port runs that transform in
+        // the items pass, so this unit tick only caps at 0.9 and arms it.
         let mut d = ItemDrop::new(3, 1, 0, px, py, 0.0, 0.0, 0.0);
         d.shimmer_wet = true;
         d.shimmer_time = 0.9;
@@ -5341,16 +5552,23 @@ mod s1_p_i47_tests {
         assert_eq!(d.shimmer_time, 0.9, "WorldItem.cs:542 caps at exactly 0.9");
         assert!(d.shimmer_pending, "the transform armed");
         assert!(d.shimmer_transform_due());
-        // Still wet and untransformed (a refused GetShimmered): the next
-        // tick re-crosses 0.9, caps to 0.9 again and re-arms (C# `> 0.9f`).
+        // The next wet tick re-crosses 0.9 and re-arms: clear the arm the
+        // items pass consumed (a 4986/560 refused `GetShimmered`,
+        // `WorldItem.cs:1759-1765`/`:1781-1786`, leaves the drop
+        // un-transformed and keeps exactly 0.9), so the flag below can only
+        // be true if this tick set it again (C# `> 0.9f`).
+        d.shimmer_pending = false;
         d.update(&w, 1.0 / 60.0);
         assert_eq!(d.shimmer_time, 0.9, "refused drop stays capped at 0.9");
-        assert!(d.shimmer_pending);
-        // Dry: the decay subtracts 0.01 from exactly 0.9 (`:547-554`).
+        assert!(d.shimmer_pending, "the next tick re-arms the transform");
+        // Dry: the decay subtracts 0.01 from exactly 0.9 (`:547-554`) and
+        // disarms a stale pending flag.
         let dry = ground();
         let mut dry_drop = ItemDrop::new(3, 1, 0, px, py, 0.0, 0.0, 0.0);
         dry_drop.shimmer_time = 0.9;
+        dry_drop.shimmer_pending = true; // a stale arm from the previous tick
         dry_drop.update(&dry, 1.0 / 60.0);
+        assert!(!dry_drop.shimmer_pending, "the dry decay disarms the transform");
         assert!(
             (dry_drop.shimmer_time - 0.89).abs() < 1e-6,
             "the dry decay starts from 0.9: {}",
@@ -5376,9 +5594,9 @@ mod s1_p_i47_tests {
     }
     #[test]
     fn w4_e19_the_shimmered_drop_rises_over_the_two_row_centre_scan() {
-        // `WorldItem.cs:493-504` — a shimmered drop NOT shimmerWet rises when
-        // either of the two centre rows is shimmer. The probe is at
-        // (int)(Center.X/16), (int)(Center.Y/16) and +1 — NOT the ramp's
+        // `WorldItem.cs:500-524` — a shimmered drop NOT shimmerWet rises when
+        // either of the two centre rows is shimmer (`:502-520`). The probe is
+        // at (int)(Center.X/16), (int)(Center.Y/16) and +1 — NOT the ramp's
         // above-top-left tile.
         // Centre in row 18 (the pool's top row): pos.y = 18*16 → centre
         // y = 18*16 + 8 → row 18. shimmerWet false (the box probe is forced
@@ -5389,9 +5607,33 @@ mod s1_p_i47_tests {
         d.shimmer_wet = false;
         d.vel = Vec2::new(0.0, 0.0);
         d.update(&w, 1.0 / 60.0);
-        // The rise scan finds row 18 shimmer → vel.y -= 0.05 (the centre row
-        // hits even though the 16-box wet probe already latched shimmerWet).
-        assert!(d.vel.y < 0.0, "the shimmered drop rises: {}", d.vel.y);
+        // The rise scan finds row 18 shimmer → vel.y -= 0.05 (`:516-519`).
+        assert!(
+            (d.vel.y - (-0.05)).abs() < 1e-6,
+            "the shimmered drop rises one step: {}",
+            d.vel.y
+        );
+        // The step is gated on `velocity.Y > -4f`: at -4 it does not apply,
+        // just above it the last step lands at -4.04.
+        let mut at_cap = ItemDrop::new(2, 1, 0, 10.0 * TILE_PX, 18.0 * TILE_PX, 0.0, -4.0, 0.0);
+        at_cap.shimmered = true;
+        at_cap.shimmer_wet = false;
+        at_cap.update(&w, 1.0 / 60.0);
+        assert!(
+            (at_cap.vel.y - (-4.0)).abs() < 1e-6,
+            "no rise step at the -4 floor: {}",
+            at_cap.vel.y
+        );
+        let mut above =
+            ItemDrop::new(2, 1, 0, 10.0 * TILE_PX, 18.0 * TILE_PX, 0.0, -3.99, 0.0);
+        above.shimmered = true;
+        above.shimmer_wet = false;
+        above.update(&w, 1.0 / 60.0);
+        assert!(
+            (above.vel.y - (-4.04)).abs() < 1e-5,
+            "the rise step applies above the -4 floor: {}",
+            above.vel.y
+        );
     }
     #[test]
     fn w4_e19_the_shimmered_drop_damps_dry_with_09() {
@@ -5451,8 +5693,9 @@ mod s1_p_i47_tests {
         assert!((items[1].vel.x - 0.4).abs() < 1e-5);
         assert!((items[0].vel.x - -0.4).abs() < 1e-5);
     }
-    /// The scan's gates: non-shimmered drops never repel (`:790`/`:795`), and
-    /// a neighbour beyond the span on either axis is skipped (`:804`).
+    /// The scan's gates: the self must be shimmered (`:801`), non-shimmered
+    /// neighbours are skipped (`:806`) and a neighbour beyond the span on
+    /// either axis is skipped (`:814-818`).
     #[test]
     fn w4_e19_the_repulsion_gates() {
         // Plain drops: no scan at all.
@@ -5463,12 +5706,21 @@ mod s1_p_i47_tests {
         assert!(!ItemDrop::repel_shimmered(&mut items, 0));
         assert_eq!(items[0].vel.x, 0.0);
         assert_eq!(items[1].vel.x, 0.0);
-        // A shimmered self with a NON-shimmered neighbour: skipped.
+        // A shimmered self with a NON-shimmered neighbour: the neighbour
+        // gate skips it (`:806-809`), the call returns false and nothing
+        // is pushed.
         items[0].shimmered = true;
+        assert!(!ItemDrop::repel_shimmered(&mut items, 0));
+        assert_eq!(items[0].vel.x, 0.0, "the shimmered self is not pushed");
         assert_eq!(items[1].vel.x, 0.0, "the plain neighbour is not pushed");
-        // Both shimmered but 20 px apart on Y (> the 16 span): skipped.
+        // Both shimmered but 20 px apart on Y (> the 16 span): the span
+        // gate skips it (`:814-818`), the call returns false and nothing is
+        // pushed.
         items[1].shimmered = true;
         items[1].pos.y = 120.0;
+        assert!(!ItemDrop::repel_shimmered(&mut items, 0));
+        assert_eq!(items[0].vel.x, 0.0, "out of Y span: the self is not pushed");
+        assert_eq!(items[1].vel.x, 0.0, "out of Y span: the neighbour is not pushed");
     }
     /// The `span / distance` cap at 10 (`:810-813`): coincident centres give
     /// +inf → 10, and the equal-X tie-break (`:836-846`) pushes the lower slot

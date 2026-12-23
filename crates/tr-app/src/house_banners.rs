@@ -1,22 +1,25 @@
 //! The world housing banners — `Main.DrawNPCHousesInWorld`
-//! (`decompiled/Terraria/Main.cs:40711-40832`), the `DrawInterface_7_TownNPCHouseBanners`
-//! layer (`:46214-46222`, gated on `Main.EquipPage == 1`). Every housed town
+//! (`decompiled/Terraria/Main.cs:41791-41915`), the `DrawInterface_7_TownNPCHouseBanners`
+//! layer (`:47447-47465`, called at `:45929-45933`, gated on `Main.EquipPage == 1`).
+//! Every housed town
 //! NPC gets a `House_Banner` flag above its home tile with its head icon; a
 //! right-click on the banner kicks the NPC out (`WorldGen.kickOut`,
-//! `WorldGen.cs:4869-4879`) and plays `SoundEngine.PlaySound(12)` (`:40828`).
+//! `WorldGen.cs:4776-4786`) and plays `SoundEngine.PlaySound(12)` (`:41911`).
 //!
 //! W4-g21 batch 4, host 53. Faithfulness notes:
-//! * The banner sort (`NPCBannerSorter`, `:40706-40709`) is the DESCENDING
+//! * The banner sort (`NPCBannerSorter`, `:41786-41789`) is the DESCENDING
 //!   `housingCategory` compare — the port keeps the C#'s `List.Sort` instability
 //!   note (equal categories keep their relative order in practice via a stable
 //!   sort; the C# uses an unstable introsort, but the banner positions only
 //!   depend on the per-home occupant count, not the sort order of equals).
 //! * `TownNPCProfiles.GetHeadIndexSafe` (`TownNPCProfiles.cs:200-207`) resolves
-//!   the variant head for the town pets; the port's `head_of` reads the default
-//!   head (the variant profiles are unported — the recorded deviation).
-//! * The `gravDir == -1` flip (`:40793-40799`) is unported (the port's player
-//!   carries no gravity-dir flip); the banner draws upright.
-//! * The controller-housing-cursor arm (`:40813-40820`) is gamepad-only.
+//!   the variant head (shimmered / town-pet profiles) through
+//!   `map_npc_icons::town_head_index`; the banner path does not apply the
+//!   housing-UI `CannotBeDrawnInHousingUI` filter.
+//! * The `gravDir == -1` flip (`:41874-41881`) reflects `num11` about the
+//!   screen height, sets `FlipVertically` on both draws and adds `num10 = 4`
+//!   to the banner (not the head).
+//! * The controller-housing-cursor arm (`:41895-41901`) is gamepad-only.
 
 use glam::Vec2;
 use tr_core::lighting::LightStyle;
@@ -29,23 +32,24 @@ use crate::town::TownRooms;
 
 /// One drawn banner: the NPC index, its screen-space hover box and the head
 /// frame. The hover box is the C#'s `(homeTileX, num3, value2.Width,
-/// value2.Height - 8)` (`Main.cs:40810-40821`).
+/// value2.Height - 8)` (`Main.cs:41892-41894`, `:41903-41906`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Banner {
     pub npc: usize,
-    /// The hover box `[x, y, w, h]` in screen px (`:40821`).
+    /// The hover box `[x, y, w, h]` in screen px (`:41892-41894`).
     pub rect: [f32; 4],
-    /// `num2` — 1 when the home is registered to this NPC type (`:40737-40740`).
+    /// `num2` — 1 when the accumulated occupants list holds this NPC type
+    /// (`:41816-41820`).
     pub reserved: i32,
 }
 
-/// `Main.NPCBannerSorter` (`Main.cs:40706-40709`): the descending
+/// `Main.NPCBannerSorter` (`Main.cs:41786-41789`): the descending
 /// `housingCategory` compare.
 fn banner_sort_key(npc: &Npc) -> i32 {
     -crate::town::housing_category(npc.kind.net_id())
 }
 
-/// The housed town NPCs that draw a banner (`Main.cs:40715-40721`): active,
+/// The housed town NPCs that draw a banner (`Main.cs:41795-41801`): active,
 /// townNPC, not homeless, `homeTileX/Y > 0`, type != 37 (the Old Man).
 fn banner_npcs(npcs: &[Npc]) -> Vec<usize> {
     let mut out: Vec<usize> = (0..npcs.len())
@@ -67,20 +71,21 @@ fn banner_npcs(npcs: &[Npc]) -> Vec<usize> {
 
 /// `WorldGen.TownManager.AddOccupantsToList` (`TownRoomManager.cs:22-31`) via
 /// the port's `TownRooms::occupants_at` — the registered room occupants at the
-/// home tile.
-fn home_reserved(rooms: &TownRooms, npc: &Npc, home: (i32, i32)) -> i32 {
-    let occupants = rooms.occupants_at(home);
+/// home tile. The C# clears one list once per pass (`Main.cs:41794`) and
+/// appends every processed banner home's occupants to it (`:41816-41820`), so
+/// `Contains` also sees occupant types registered at earlier banners' homes.
+fn home_reserved(occupants: &[i32], npc: &Npc) -> i32 {
     if occupants.contains(&npc.kind.net_id()) { 1 } else { 0 }
 }
 
-/// The solid-tile walk-up (`Main.cs:40755-40772`): from `homeTileY - 1`, walk
+/// The solid-tile walk-up (`Main.cs:41836-41848`): from `homeTileY - 1`, walk
 /// up until an active solid tile; `num3 < 10` breaks (the banner draws at the
 /// break row), a null tile skips the banner. Returns the anchor row `num3`
-/// AFTER the `num3++` (`:40779`), or `None` when the banner is skipped.
+/// AFTER the `num3++` (`:41859`), or `None` when the banner is skipped.
 fn banner_anchor_row(world: &World, home_x: i32, home_y: i32) -> Option<i32> {
     let mut num3 = home_y - 1;
     if world.tile(home_x, num3).is_none() {
-        return None; // `:40751-40754`
+        return None; // `:41831-41834`
     }
     loop {
         let t = world.tile(home_x, num3)?;
@@ -91,21 +96,31 @@ fn banner_anchor_row(world: &World, home_x: i32, home_y: i32) -> Option<i32> {
         }
         num3 -= 1;
         if num3 < 10 {
-            break; // `:40759-40762`
+            break; // `:41839-41842`
         }
         if world.tile(home_x, num3).is_none() {
-            return None; // `:40763-40767`
+            return None; // `:41843-41846`
         }
     }
-    // `:40775-40779`: the platform (19) lowers the anchor 8 px; then num3++.
+    // `:41853-41859`: the platform (19) lowers num9 by 8; then num3++.
     Some(num3 + 1)
 }
 
-/// The banner draw + hover-box pass (`Main.cs:40724-40831`). Returns the
+/// `TownNPCProfiles.GetHeadIndexSafe(nPC)` (`TownNPCProfiles.cs:200-207`): the
+/// profile/variant head via [`crate::map_npc_icons::town_head_index`]; a
+/// non-positive index (the Old Man / Skeleton Merchant `(-1, -1)` rows) draws
+/// no icon. The banner path does not apply the housing-UI filter.
+fn banner_head(npc: &Npc) -> Option<usize> {
+    let head = crate::map_npc_icons::town_head_index(npc);
+    if head > 0 { Some(head as usize) } else { None }
+}
+
+/// The banner draw + hover-box pass (`Main.cs:41791-41915`). Returns the
 /// banners in draw order; the caller hit-tests the right-click against them.
 /// `camera`/`zoom`/`screen` are the world→UI transform the C# reads through
 /// `Main.screenPosition` (the port's banners ride the world-effect range like
 /// the pylon pass, so the transform is the same `draw_cam`/`world_zoom`).
+/// `reversed_gravity` is the local player's `gravDir == -1` (`:41874-41881`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_house_banners(
     r: &mut SpriteRenderer,
@@ -119,23 +134,28 @@ pub(crate) fn draw_house_banners(
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
+    reversed_gravity: bool,
 ) -> Vec<Banner> {
     let Some(banner_sheet) = lookups.house_banner.as_ref() else {
         return Vec::new();
     };
-    // `value.Frame(2, 2)` (`:40784`): the banner cell is half the sheet.
+    // `value.Frame(2, 2)` (`:41865`): the banner cell is half the sheet.
     let bw = (banner_sheet.width / 2) as f32;
     let bh = (banner_sheet.height / 2) as f32;
     let atlas = lookups.atlas_size;
     let mut out = Vec::new();
     let indices = banner_npcs(npcs);
+    // `_occupantsListToDrawNPCHouses` (`:41794`): one list per pass, appended
+    // for each processed banner (`:41816`).
+    let mut occupants: Vec<i32> = Vec::new();
     for (j, &i) in indices.iter().enumerate() {
         let npc = &npcs[i];
         let Some(home) = npc.home else { continue };
         let (home_x, home_y) = home;
-        let reserved = home_reserved(rooms, npc, home);
+        occupants.extend(rooms.occupants_at(home));
+        let reserved = home_reserved(&occupants, npc);
         let category = crate::town::housing_category(npc.kind.net_id());
-        // The per-home occupant count (`:40741-40750`): the later banners in
+        // The per-home occupant count (`:41821-41830`): the later banners in
         // the sorted list that share this home tile stack 26 px apart.
         let mut stack = 0;
         for &k in indices.iter().skip(j + 1) {
@@ -145,33 +165,43 @@ pub(crate) fn draw_house_banners(
         }
         let num7 = stack * 26;
         let Some(anchor) = banner_anchor_row(world, home_x, home_y) else { continue };
-        // `:40773-40778`: num8 = 8, num9 = 18 (platform 19 → 10).
+        // `:41853-41859`: num8 = 8, num9 = 18 (platform 19 → 10).
         let num9 = if world.tile(home_x, anchor - 1).map_or(false, |t| t.kind == 19) {
             10.0
         } else {
             18.0
         };
         let num11 = anchor as f32 * 16.0 + num7 as f32;
-        // The banner frame: column `reserved`, row `category` (`:40785-40792`).
+        // The banner frame: column `reserved`, row `category` (`:41866-41873`).
         let fx = reserved as u32;
         let fy = category.max(0) as u32;
         let src_x = banner_sheet.x + fx * (banner_sheet.width / 2);
         let src_y = banner_sheet.y + fy * (banner_sheet.height / 2);
-        let uv = [
+        let mut uv = [
             src_x as f32 / atlas.0 as f32,
             src_y as f32 / atlas.1 as f32,
             (src_x + banner_sheet.width / 2) as f32 / atlas.0 as f32,
             (src_y + banner_sheet.height / 2) as f32 / atlas.1 as f32,
         ];
-        // `Lighting.GetColor(homeTileX, num3)` (`:40800`) — the anchor row.
+        // `Lighting.GetColor(homeTileX, num3)` (`:41882`) — the anchor row.
         let c = style.shade(light.get(home_x, anchor), home_x, anchor, anim_time);
         let color = [c[0], c[1], c[2], 1.0];
-        // The banner centre anchor (`:40800`): origin (bw/2, bh/2), so the
+        // The banner centre anchor (`:41882`): origin (bw/2, bh/2), so the
         // top-left is the draw position minus half the cell.
         let bx = home_x as f32 * 16.0 + 8.0;
-        let by = num11 + num9;
+        // `:41874-41881`: `gravDir == -1` reflects `num11` about the screen
+        // height, flips both sprites vertically and adds `num10 = 4` to the
+        // banner only. `base_sy` is the screen-space y of `num11` (before
+        // `num9`), so the hover box and the head reuse the same reflection.
+        let mut base_sy = (num11 - camera.y) * zoom + screen.y * 0.5;
+        let mut num10 = 0.0;
+        if reversed_gravity {
+            base_sy = screen.y - base_sy;
+            uv.swap(1, 3);
+            num10 = 4.0;
+        }
         let sx = (bx - camera.x) * zoom + screen.x * 0.5;
-        let sy = (by - camera.y) * zoom + screen.y * 0.5;
+        let sy = base_sy + (num9 + num10) * zoom;
         r.push_fx_sprite_rot(
             [sx - bw * 0.5 * zoom, sy - bh * 0.5 * zoom],
             [bw * zoom, bh * zoom],
@@ -179,23 +209,28 @@ pub(crate) fn draw_house_banners(
             color,
             0.0,
         );
-        // The head icon (`:40801-40809`): scaled to fit 24 px, centred at
-        // (bx, num11 + num9 + 2).
-        if let Some(head) = crate::ui::housing::head_of(npc.kind) {
+        // The head icon (`:41883-41891`): `TownNPCProfiles.GetHeadIndexSafe`
+        // through `banner_head` (variation / shimmer / pet heads), scaled to
+        // fit 24 px, centred at `(bx, num11 + num9 + 2)`.
+        if let Some(head) = banner_head(npc) {
             if let Some(head_sheet) = lookups.npc_heads.get(head).and_then(|s| s.as_ref()) {
                 let hw = head_sheet.width as f32;
                 let hh = head_sheet.height as f32;
                 let big = hw.max(hh);
                 let scale = if big > 24.0 { 24.0 / big } else { 1.0 };
-                let huv = [
+                let mut huv = [
                     head_sheet.x as f32 / atlas.0 as f32,
                     head_sheet.y as f32 / atlas.1 as f32,
                     (head_sheet.x + head_sheet.width) as f32 / atlas.0 as f32,
                     (head_sheet.y + head_sheet.height) as f32 / atlas.1 as f32,
                 ];
-                let hy = num11 + num9 + 2.0;
-                let hsx = (bx - camera.x) * zoom + screen.x * 0.5;
-                let hsy = (hy - camera.y) * zoom + screen.y * 0.5;
+                if reversed_gravity {
+                    huv.swap(1, 3);
+                }
+                // `:41891`: the head takes `effects`/`num11` but NOT `num10`.
+                let hy = base_sy + (num9 + 2.0) * zoom;
+                let hsx = sx;
+                let hsy = hy;
                 r.push_fx_sprite_rot(
                     [hsx - hw * 0.5 * scale * zoom, hsy - hh * 0.5 * scale * zoom],
                     [hw * scale * zoom, hh * scale * zoom],
@@ -205,11 +240,11 @@ pub(crate) fn draw_house_banners(
                 );
             }
         }
-        // The hover box (`:40810-40821`): x = bx - bw/2, y = num11 + 4,
+        // The hover box (`:41892-41894`): x = bx - bw/2, y = num11 + 4,
         // w = bw, h = bh - 8 (num13 = -8). Screen-space.
         let rect = [
-            (bx - bw * 0.5 - camera.x) * zoom + screen.x * 0.5,
-            (num11 + 4.0 - camera.y) * zoom + screen.y * 0.5,
+            sx - bw * 0.5 * zoom,
+            base_sy + 4.0 * zoom,
             bw * zoom,
             (bh - 8.0) * zoom,
         ];
@@ -218,7 +253,7 @@ pub(crate) fn draw_house_banners(
     out
 }
 
-/// The banner under the mouse (`Main.cs:41903`): the inclusive hover box.
+/// The banner under the mouse (`Main.cs:41903-41911`): the inclusive hover box.
 fn banner_contains(b: &Banner, mouse: Vec2) -> bool {
     mouse.x >= b.rect[0]
         && mouse.x <= b.rect[0] + b.rect[2]
@@ -226,7 +261,8 @@ fn banner_contains(b: &Banner, mouse: Vec2) -> bool {
         && mouse.y <= b.rect[1] + b.rect[3]
 }
 
-/// The banner under the mouse (`Main.cs:41903`): the inclusive hover box.
+/// The banner under the mouse (`Main.cs:41907-41911`): the inclusive hover
+/// box, first match (the kick-out clears `mouseRightRelease` at `:41909`).
 pub(crate) fn banner_at(banners: &[Banner], mouse: Vec2) -> Option<usize> {
     banners
         .iter()
@@ -240,13 +276,10 @@ pub(crate) fn banner_at(banners: &[Banner], mouse: Vec2) -> Option<usize> {
 /// `Game.NPCTitle`, the bare `TypeName` while unnamed; the shared
 /// `npc_names::full_name` seam).
 ///
-/// c0652 PARTIAL: this is the `MouseText(nPCHouseBannerText, 0, 0)` payload
-/// the C# emits from the banner hover arm (`Main.cs:41903-41906`). The
-/// app-side caller is still unwired — `handle_house_banner_clicks`
-/// (`app/clicks.rs`, equip_page == 1) only does the right-click kick-out and
-/// `draw_house_banners` only returns the hover boxes — so the hover text is
-/// not shown until that cross-file call (clicks.rs / ui text pass) lands.
-#[allow(dead_code)]
+/// c0652/c0645: this is the `MouseText(nPCHouseBannerText, 0, 0)` payload
+/// the C# emits from the banner hover arm (`Main.cs:41903-41906`); the
+/// housing-tab hover pass in `ui::draw_hud` (`ui/mod.rs`, equip_page == 1)
+/// calls it through [`banner_hover_text`].
 pub(crate) fn banner_text(npc: &Npc, reserved: i32) -> String {
     let name = crate::npc_names::full_name(npc);
     if reserved == 1 {
@@ -257,12 +290,11 @@ pub(crate) fn banner_text(npc: &Npc, reserved: i32) -> String {
 }
 
 /// The `MouseText` payload for the banner under `mouse` (`Main.cs:41903-41906`):
-/// the hovered [`Banner`]'s `reserved` style through [`banner_text`]. The
-/// ready seam for the still-unwired hover call (c0652 PARTIAL, see
-/// [`banner_text`]).
-#[allow(dead_code)]
+/// the hovered [`Banner`]'s `reserved` style through [`banner_text`]. C# emits
+/// `MouseText` for every hovered banner in draw order, so the last matching
+/// banner wins — scan in reverse.
 pub(crate) fn banner_hover_text(banners: &[Banner], npcs: &[Npc], mouse: Vec2) -> Option<String> {
-    let b = banners.iter().find(|b| banner_contains(b, mouse))?;
+    let b = banners.iter().rev().find(|b| banner_contains(b, mouse))?;
     let npc = npcs.get(b.npc)?;
     Some(banner_text(npc, b.reserved))
 }
@@ -363,6 +395,43 @@ mod tests {
                 "the inclusive left edge is inside the box (`Main.cs:41903`)"
             );
             assert_eq!(banner_hover_text(&banners, &npcs, Vec2::new(5.0, 5.0)), None);
+            // Overlapping boxes: C# emits MouseText per banner in draw order,
+            // so the last hovered banner wins (`Main.cs:41904-41906`).
+            let overlap = vec![
+                Banner { npc: 0, rect: [10.0, 10.0, 20.0, 20.0], reserved: 0 },
+                Banner { npc: 1, rect: [15.0, 10.0, 20.0, 20.0], reserved: 1 },
+            ];
+            assert_eq!(
+                banner_hover_text(&overlap, &npcs, Vec2::new(20.0, 20.0)).as_deref(),
+                Some("Reserved for Merchant")
+            );
         });
+    }
+
+    /// c5656 — the occupants list is cleared once per pass and accumulates
+    /// every processed banner home's occupants (`Main.cs:41794`, `:41816-41820`).
+    #[test]
+    fn c5656_banner_reserved_uses_the_accumulated_occupants() {
+        let guide = housed_npc(NpcKind::Guide, (60, 100));
+        assert_eq!(home_reserved(&[], &guide), 0);
+        // An occupant registered at an earlier banner's home still counts.
+        let accumulated = [17, 22];
+        assert_eq!(home_reserved(&accumulated, &guide), 1);
+    }
+
+    /// c5659-c5662 — the banner head follows `GetHeadIndexSafe`
+    /// (`Main.cs:41883`): the shimmered / town-pet variant head, not head_of.
+    #[test]
+    fn c5659_banner_head_follows_the_profile_variants() {
+        let mut guide = housed_npc(NpcKind::Guide, (60, 100));
+        assert_eq!(banner_head(&guide), Some(1));
+        guide.variation_index = 1;
+        assert_eq!(banner_head(&guide), Some(72), "shimmered Guide head");
+        let mut cat = housed_npc(NpcKind::TownCat, (60, 100));
+        cat.variation_index = 1;
+        assert_eq!(banner_head(&cat), Some(28), "Cat variant 1 head");
+        // The Travelling Merchant (21/80) is not dropped by the housing filter.
+        let tm = housed_npc(NpcKind::TravellingMerchant, (60, 100));
+        assert_eq!(banner_head(&tm), Some(21));
     }
 }

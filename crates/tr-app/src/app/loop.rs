@@ -1016,10 +1016,21 @@ impl ApplicationHandler for App {
                                     self.audio.play(cue);
                                 }
                             }
+                            // `Main.GetInputText`'s Ctrl/Shift arms on the legacy
+                            // input screens read the live key state (AUDIT 4 c6568).
+                            let (pressing_control, pressing_shift, pressing_alt) =
+                                self.text_modifiers();
                             let action = self
                                 .menu
                                 .as_mut()
-                                .map(|m| m.key(code))
+                                .map(|m| {
+                                    m.key_with_modifiers(
+                                        code,
+                                        pressing_control,
+                                        pressing_shift,
+                                        pressing_alt,
+                                    )
+                                })
                                 .unwrap_or(menu::Action::None);
                             // W4-g22 — the per-site cue the key arm queued
                             // (the Back rows' 11, the confirm No's 11, the
@@ -3222,6 +3233,17 @@ impl App {
             return;
         }
         if self.menu.is_some() {
+            // A held Backspace repeats into the menu's input screens (winit
+            // delivers auto-repeat as `KeyEvent.repeat`; AUDIT 4 c6568).
+            if code == KeyCode::Backspace {
+                if let Some(m) = self.menu.as_mut() {
+                    let _ = m.key(code);
+                }
+                if let Some(cue) = self.menu.as_mut().and_then(|m| m.take_cue()) {
+                    self.audio.play(cue);
+                }
+                return;
+            }
             if let Some(text) = text {
                 if let Some(m) = self.menu.as_mut() {
                     for ch in text.chars() {

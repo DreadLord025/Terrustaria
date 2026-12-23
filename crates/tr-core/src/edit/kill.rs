@@ -1104,6 +1104,12 @@ fn kill_tile_cascading(
         hit_cells: vec![(x, y, head)],
         ..Default::default()
     };
+    // `:63860` — the C# `noItem` gate suppresses only THIS cell's
+    // `KillTile_DropItems`; record it so the app's edit-kill resolver (which
+    // replays the top-level cell drop from `hit_cells`, c24271) keeps it.
+    if no_item {
+        kill.suppress_cell_drop = true;
+    }
     if let Some(event) = tree_drop {
         kill.tree_events.push(event);
     }

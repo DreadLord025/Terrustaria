@@ -3353,6 +3353,48 @@ fn spawn_armed_zombies(ctx: &SpawnContext) -> bool {
     !(ctx.world.skyblock_low_tiles && !downed_any_pre_hardmode_boss(ctx))
 }
 
+/// `SpawnNPC`'s water-strider loop (`NPC.cs:1968-1979`, `:2041-2052`,
+/// `:2251-2262`, `:2272-2283`): `Next(1, 4)` critters, each one a
+/// `RollLuck(goldCritterChance)` pick (`GoldWaterStrider` 613 / `WaterStrider`
+/// 612) at `spawnTileX * 16 + 8 + Next(-16, 17)`, `ground_y * 16 - 16`. The
+/// earlier critters land in `extras` in spawn order (each `SpawnNPC` consumes
+/// `NewNPC`'s For-the-Worthy `Next(3)`), the last one is returned.
+fn spawn_water_strider_pack(
+    ctx: &SpawnContext,
+    rng: &mut UnifiedRandom,
+    x: i32,
+    ground_y: i32,
+    extras: &mut Vec<Npc>,
+) -> Option<Npc> {
+    let count = rng.next_max(3) + 1; // `Next(1, 4)`
+    let mut last: Option<Npc> = None;
+    for i in 0..count {
+        let kind = if tr_core::loot::roll_luck(rng, ctx.luck, 400) == 0 {
+            NpcKind::GoldWaterStrider // 613
+        } else {
+            NpcKind::WaterStrider // 612
+        };
+        let dx = rng.next_max(33) - 16; // `Next(-16, 17)`
+        // `SpawnNPC(spawnTileX * 16 + 8 + dx, ground_y * 16 - 16, ...)`:
+        // `NewNPC` anchors Bottom = (X, Y), so the body top is `Y - h`.
+        let mut n = Npc::spawn_caster(ctx.world, x, ground_y - 1, kind)?;
+        n.x += dx as f32;
+        n.old_x = n.x;
+        if let Some(prev) = last.replace(n) {
+            extras.push(prev);
+        }
+        if i + 1 < count
+            && ctx
+                .world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+        {
+            let _ = rng.next_max(3);
+        }
+    }
+    last
+}
+
 /// `Spawner.SpawnAnNPC`'s selection ladders (`NPC.cs:4348-5249`) for the
 /// port's enemy set. The roll ORDER is vanilla — every conditional roll the
 /// source makes consumes the stream exactly where it does, including the
@@ -3931,15 +3973,9 @@ fn spawn_npc_at_raw(
                     }
                     // `:1965-1979`: `!flag && !raining` (`flag` is the wind
                     // gate, `:1294`) spawns `Next(1, 4)` gold/plain water
-                    // striders at `num22 * 16 - 16`. The port's single-`Npc`
-                    // return cannot place the 1..3 critters, so only the
-                    // exact draw order is kept here (recorded deviation).
+                    // striders (1..3: 613/612) at `num22 * 16 - 16`.
                     if !wind_flag(ctx.world) && !raining {
-                        let num24 = rng.next_max(3) + 1; // `Next(1, 4)`
-                        for _ in 0..num24 {
-                            let _ = tr_core::loot::roll_luck(rng, ctx.luck, 400);
-                            let _ = rng.next_max(33); // `Next(-16, 17)`
-                        }
+                        return spawn_water_strider_pack(ctx, rng, x, num22, extras);
                     }
                     // `flag9` owns the attempt — no jellyfish/piranha spawn.
                     return None;
@@ -4024,23 +4060,14 @@ fn spawn_npc_at_raw(
                     }
                     if tile_kind == 53 {
                         // `:2037-2058`: the beach sand arm — `Next(2) == 0`
-                        // with the wind/rain gate, then the 1..3 striders
+                        // with the wind/rain gate spawns the 1..3 striders
                         // (`GoldWaterStrider` 613 / `WaterStrider` 612), else
-                        // the Grebe (608). The port's single-`Npc` return
-                        // cannot place the 1..3 critters, so the loop keeps
-                        // the exact draw order (`RollLuck(400)` then
-                        // `Next(-16,17)`) and spawns nothing (recorded
-                        // deviation, the `:1965-1979` precedent).
+                        // the Grebe (608).
                         if rng.next_max(2) == 0
                             && !wind_flag(ctx.world)
                             && !raining
                         {
-                            let num27 = rng.next_max(3) + 1; // `Next(1, 4)`
-                            for _ in 0..num27 {
-                                let _ = tr_core::loot::roll_luck(rng, ctx.luck, 400);
-                                let _ = rng.next_max(33); // `Next(-16, 17)`
-                            }
-                            return None;
+                            return spawn_water_strider_pack(ctx, rng, x, num25, extras);
                         }
                         return Npc::spawn_caster(ctx.world, x, num25, NpcKind::Grebe);
                     }
@@ -4304,29 +4331,15 @@ fn spawn_npc_at_raw(
                         60 => {
                             if rng.next_max(3) != 0 && !wind_flag(ctx.world) && !raining {
                                 // `:2249-2262`: 1..3 striders (Gold 613 /
-                                // Water 612) — the single-`Npc` return keeps
-                                // the exact draw order and spawns none
-                                // (recorded deviation, the `:1965-1979`
-                                // precedent).
-                                let num37 = rng.next_max(3) + 1; // Next(1, 4)
-                                for _ in 0..num37 {
-                                    let _ = tr_core::loot::roll_luck(rng, ctx.luck, 400);
-                                    let _ = rng.next_max(33); // Next(-16, 17)
-                                }
-                                return None;
+                                // Water 612) at `num34 * 16 - 16`.
+                                return spawn_water_strider_pack(ctx, rng, x, num34, extras);
                             }
                             return Npc::spawn_caster(ctx.world, x, num34, NpcKind::TurtleJungle); // 617
                         }
                         53 => {
                             if rng.next_max(3) != 0 && !wind_flag(ctx.world) && !raining {
-                                // `:2270-2283`: the sand striders loop, the
-                                // same consume-only deviation.
-                                let num36 = rng.next_max(3) + 1; // Next(1, 4)
-                                for _ in 0..num36 {
-                                    let _ = tr_core::loot::roll_luck(rng, ctx.luck, 400);
-                                    let _ = rng.next_max(33); // Next(-16, 17)
-                                }
-                                return None;
+                                // `:2270-2283`: the sand striders loop.
+                                return spawn_water_strider_pack(ctx, rng, x, num34, extras);
                             }
                             return Npc::spawn_caster(ctx.world, x, num34, NpcKind::Grebe); // 608
                         }

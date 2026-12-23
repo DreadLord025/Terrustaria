@@ -712,12 +712,6 @@ impl Rain {
         self.rng.next_range(lo as i32, hi as i32) as u32
     }
 
-    /// The signed `Main.rand.Next(min, max)` — the thunder pitch draw
-    /// (`Next(-10, 11)`, `LegacySoundPlayer.cs:471`) rides it.
-    fn range_signed(&mut self, lo: i32, hi: i32) -> i32 {
-        self.rng.next_range(lo, hi)
-    }
-
     /// Fixed 60 Hz stepping, independent of frame rate — the drop sim only.
     /// The event lifecycle moved onto the shared world tick (`update_time`,
     /// driven by `world_sim::weather::update_world_tick`) and the lightning
@@ -1630,6 +1624,7 @@ impl Rain {
     /// App's `DustPool` + `SpawnCtx` (the d50 contract — the spawn rides
     /// `DustPool::new_dust` and Rain's own stream); the drop-sim tests pass
     /// `None` (no pool — the gate still rolls, the spawn is dropped).
+    #[cfg(test)]
     fn update_drops(
         &mut self,
         world: &World,

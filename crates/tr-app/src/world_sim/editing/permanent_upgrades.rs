@@ -364,6 +364,7 @@ fn quick_spawn_item(app: &mut App, kind: u16, stack: u32) {
             Some(&mut carry),
             audio,
             rngs.stream(crate::app::RngKey::UpdatePlayers),
+            Some(&mut app.favorite_slots),
         );
         remaining -= taken;
     }

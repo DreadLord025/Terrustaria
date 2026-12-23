@@ -984,9 +984,9 @@ mod tests {
     #[test]
     fn the_placed_banner_buff_lands_in_the_npc_to_banner_space() {
         // W4-f31 (the d129 census finding's reconciliation): the C# tile-91
-        // arm (`SceneMetrics.cs:410-443`) indexes `NPCBannerBuff[num3]` —
+        // arm (`SceneMetrics.cs:412-447`) indexes `NPCBannerBuff[num3]` —
         // the -21-shifted decode, the `NPCtoBanner` space the placement
-        // style offsets from (`Item.cs:19230`'s `placeStyle = 22 + type -
+        // style offsets from (`Item.cs:16177`'s `placeStyle = 22 + type -
         // 1615` = banner + 21 over `BannerToItem`'s base band,
         // `BannerSystem.cs:400`). The Slime Banner item 1683 places style
         // 90 -> frameX 1620; the buff lands at `npc_to_banner(1)` = 69,
@@ -1001,8 +1001,8 @@ mod tests {
         assert!(m.has_banner);
         assert!(m.npc_banner_buff[69], "the buff rides the NPCtoBanner index");
         assert!(!m.npc_banner_buff[90], "not the place-style index");
-        // The buff reader (`Player.GetBannerBuffEffect`, `Player.cs:20483`)
-        // and the hover list (`Main.cs:21360-21388`) read the same space.
+        // The buff reader (`Player.GetBannerBuffEffect`, `Player.cs:20623-20637`)
+        // and the hover list (`Main.cs:21784` / `:21860`) read the same space.
         assert_eq!(
             crate::banners::banner_buff_for(&m, 1),
             Some((1.5, 0.75)),
@@ -1024,7 +1024,7 @@ mod tests {
 
     #[test]
     fn the_aura_scan_reads_the_frame_gates() {
-        // `SceneMetrics.ScanTiles` (`:378-409`): the lit campfire, the three
+        // `SceneMetrics.ScanTiles` (`:380-411`): the lit campfire, the three
         // candles and the lantern/star ranges ride their frame windows; the
         // wrong-frame tile does not count.
         // The lit campfire: 215 with frameY < 36.
@@ -1109,7 +1109,7 @@ mod tests {
 
     #[test]
     fn w4_e28_the_bast_and_torch_campfire_scan_arms() {
-        // W4-e28 census witnesses — `SceneMetrics.cs:394-401`: the torch
+        // W4-e28 census witnesses — `SceneMetrics.cs:396-403`: the torch
         // campfire (405, `frameX < 54`) and the Bast statue (506,
         // `frameX < 72`) raise the SAME aura flags the grants read.
         let m = scan_scene_at(
@@ -1244,7 +1244,7 @@ mod tests {
     fn test_DW_1_1_snow_zone_counts() {
         let mut world = fixture_world();
         // 80x20 = 1600 snow tiles (id 147) fully inside the 169x124 window at
-        // tile center (300, 50): window x 216..385, y 0..113.
+        // tile center (300, 50): window x 216..385, y 0..111.
         fill(&mut world, 260, 30, 340, 50, 147);
         let player = player_at(&world, 300, 50);
         let metrics = scan_scene(&world, &player, false, false);
@@ -1284,7 +1284,7 @@ mod tests {
     fn beach_sand_is_subtracted_from_the_desert_count() {
         // Sand in the left beach band (x < 380, above oceanLevel=180) counts
         // as ocean sand: `DesertSandTileCount = Sand - OceanSand`
-        // (`SceneMetrics.cs:377-379,658`) — a full beach window yields no
+        // (`SceneMetrics.cs:376-379,665`) — a full beach window yields no
         // desert zone at all.
         let mut world = fixture_world();
         fill(&mut world, 60, 30, 140, 50, 53);
@@ -1298,7 +1298,7 @@ mod tests {
 
     #[test]
     fn test_DW_1_1_rain_and_snow_both_true() {
-        // `SceneState.cs:120` gates the blizzard on `ZoneRain && ZoneSnow` —
+        // `SceneState.cs:102` gates the blizzard on `ZoneRain && ZoneSnow` —
         // the flags must coexist.
         let mut world = fixture_world();
         fill(&mut world, 260, 30, 340, 50, 147);
@@ -1314,14 +1314,14 @@ mod tests {
         fill(&mut world, 460, 30, 540, 50, 53);
         let player = player_at(&world, 500, 50);
         let metrics = scan_scene(&world, &player, true, true);
-        // `SceneMetrics.cs:703-707`: the storm zone wins over the rain zone.
+        // `SceneMetrics.cs:705-710`: the storm zone wins over the rain zone.
         assert!(metrics.zone_sandstorm);
         assert!(!metrics.zone_rain);
         let metrics = scan_scene(&world, &player, true, false);
         assert!(!metrics.zone_sandstorm);
         assert!(metrics.zone_rain);
 
-        // `SceneMetrics.cs:699` reads all three terms: `Sandstorm.Happening`
+        // `SceneMetrics.cs:706` reads all three terms: `Sandstorm.Happening`
         // alone is not enough. Happening while NOT in the desert → no zone.
         let player = player_at(&world, 100, 50);
         let metrics = scan_scene(&world, &player, true, true);
@@ -1355,7 +1355,7 @@ mod tests {
         assert!(!metrics.zone_snow && !metrics.zone_desert && !metrics.zone_rain);
         assert!(metrics.surface_atmospherics); // clamped y=0 <= surface
 
-        // Far below the world: the vanilla Y clamp uses maxTilesX (`Utils.cs:1859`,
+        // Far below the world: the vanilla Y clamp uses maxTilesX (`Utils.cs:1951-1954`,
         // latent bug ported 1:1), so the center lands at (999, 999) — past the
         // 400-tall world — and the whole window clamps away to nothing.
         let mut player = Player::spawn(&world);
@@ -1388,7 +1388,7 @@ mod tests {
     #[test]
     fn scan_counts_graveyard_minus_sunflowers() {
         // Tombstones (85) minus half the sunflowers (27)
-        // (`SceneMetrics.cs:615-624`).
+        // (`SceneMetrics.cs:622-623`).
         let mut world = fixture_world();
         fill(&mut world, 260, 30, 280, 50, 85); // 400 tombstones
         fill(&mut world, 300, 30, 304, 50, 27); // 80 sunflowers
@@ -1402,7 +1402,7 @@ mod tests {
 
     #[test]
     fn behind_backwall_reads_the_center_tile_wall() {
-        // `SceneMetrics.cs:671-672`: `GetTileSafely(TileCenter).wall > 0`.
+        // `SceneMetrics.cs:670-671`: `GetTileSafely(TileCenter).wall > 0`.
         let mut world = fixture_world();
         let player = player_at(&world, 300, 50);
         let metrics = scan_scene(&world, &player, false, false);
@@ -1603,7 +1603,7 @@ mod tests {
 
     #[test]
     fn scan_npc_positions_counts_the_town_rect_and_keeps_the_closest() {
-        // `SceneMetrics.cs:727-745`: `TownNPCRectSize` is the ±1920x1200 box
+        // `SceneMetrics.cs:734-752`: `TownNPCRectSize` is the ±1920x1200 box
         // around `Center`; a resident outside it does not count, and per-type
         // slots keep the nearest `Center`.
         let world = fixture_world();
@@ -1663,11 +1663,11 @@ mod tests {
 
     #[test]
     fn scan_on_screen_tiles_reads_the_clock_fountain_and_monoliths() {
-        // `SceneMetrics.cs:450-577`: the visual-area pass.
+        // `SceneMetrics.cs:453-584`: the visual-area pass.
         let mut world = fixture_world();
-        // The clock (104) and the monoliths live outside the 169x124 zone
-        // window but inside the visual rect drawn by the caller: the pass is
-        // driven by `area`, not by the scan window.
+        // The clock (104) and the monoliths sit at the scan centre (300..305,
+        // 50), inside the 169x124 zone window: the zone pass never reads them
+        // and only the visual rect drawn by the caller (`area`) records them.
         set_tile(&mut world, 300, 50, 104);
         set_tile(&mut world, 301, 50, 207);
         world.tile_mut(301, 50).unwrap().frame_y = 72; // flowing
@@ -1699,7 +1699,7 @@ mod tests {
         assert_eq!(metrics.shimmer_monolith_state, 1);
         assert_eq!(metrics.active_music_box, 7);
         // No visual area = the pass does not run (the C#'s
-        // `settings.VisualScanArea` is `HasValue`-gated, `:338`).
+        // `settings.VisualScanArea` is `HasValue`-gated, `:336`).
         let metrics = scan_scene_full(&world, center, false, false, false, None, &[]);
         assert!(!metrics.has_clock);
         assert_eq!(metrics.active_fountain_color, -1);
@@ -1721,8 +1721,9 @@ mod tests {
 
     #[test]
     fn the_ore_finder_keeps_the_highest_priority_nearest_ore() {
-        // `SceneMetrics.cs:867-903`: `UpdateOreFinder` from `ScanTiles`; the
-        // priority table is `Main.tileOreFinderPriority` (`Main.cs:6404-6440`)
+        // `SceneMetrics.cs:874-893`: `UpdateOreFinder` from `ScanTiles`; the
+        // priority table is `Main.tileOreFinderPriority` (`Main.cs:6687-6722`,
+        // `SetTileValue`)
         // — copper 7 is 200, iron 6 is 220, gold 8 is 260.
         let mut world = fixture_world();
         let center = [300.0 * 16.0, 50.0 * 16.0];

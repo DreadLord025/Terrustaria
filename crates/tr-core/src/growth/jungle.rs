@@ -8,11 +8,12 @@
 //! Deviations (ANALYSIS): the `SquareTileFrame` re-frames the callers pair
 //! with the placement are the framer's job (the T-3 precedent); the
 //! `netMode == 2` sends are MP's. `KillTile(fail:false, effectOnly:false,
-//! noItem:true)` rides the port's RNG-free `edit::kill_tile` (the edit.rs
-//! no-rng precedent).
+//! noItem:true)` rides `edit::kill_tile` on the caller's live `genRand` stream
+//! (C# `WorldGen.genRand`).
 
 use crate::tile::FLAG_ACTIVE;
 use crate::world::World;
+use crate::UnifiedRandom;
 
 /// `WorldGen.TooManyJunglePlantsNearby` (`WorldGen.cs:73984-74007`): the
 /// ±9×±5 clamped box counts the jungle plants 61/74; more than `max_count`
@@ -61,6 +62,7 @@ pub(super) fn place_jungle_plant(
     style_x: i32,
     style_y: i32,
     inherit_paint: bool,
+    rng: &mut UnifiedRandom,
 ) {
     if style_y > 0 || matches!(kind, 236 | 238 | 702) {
         // The 2×2 arm (`:48247-48330`). The 95/126 row bump never fires for
@@ -106,7 +108,7 @@ pub(super) fn place_jungle_plant(
         for k in (x2 - 1)..(x2 + 1) {
             for l in (num - 1)..(num + 1) {
                 if world.tile(k, l).is_some_and(|t| t.active()) {
-                    let _ = crate::edit::kill_tile_legacy(world, k, l, true);
+                    let _ = crate::edit::kill_tile(world, k, l, true, rng);
                 }
             }
         }
@@ -154,7 +156,7 @@ pub(super) fn place_jungle_plant(
         for num4 in (x2 - 1)..(x2 + 2) {
             for num5 in (y2 - 1)..(y2 + 1) {
                 if world.tile(num4, num5).is_some_and(|t| t.active()) {
-                    let _ = crate::edit::kill_tile_legacy(world, num4, num5, true);
+                    let _ = crate::edit::kill_tile(world, num4, num5, true, rng);
                 }
             }
         }

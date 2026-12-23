@@ -792,7 +792,10 @@ impl Ambience {
     /// when the secondary pool is empty), `Next(num)` for the pool pick
     /// (`:126`), and one bare `Next()` for the relay seed
     /// (`NetAmbienceModule.cs:13`) — each exactly one internal draw, in this
-    /// order, on the bare `Main.rand` stand-in.
+    /// order, on the bare `Main.rand` stand-in. The spawn is queued and
+    /// constructed at the end of the tick (`drain_pending_spawns`), mirroring
+    /// `NetAmbienceModule.Deserialize`'s `QueueMainThreadAction`
+    /// (`NetAmbienceModule.cs:34-37`, `Main.cs:17063-17065`, c0111).
     fn update_scheduler(&mut self, ctx: &AmbienceCtx, rng: &mut UnifiedRandom) {
         self.spawn_forced_entities(ctx, rng);
         if self.updates_until_next_attempt > 0 {
@@ -813,23 +816,24 @@ impl Ambience {
         if eligible.is_empty() {
             return;
         }
-        // `FindPlayerThatCanSeeBackgroundAmbience` (`:170-178`): `Next(num)`
-        // is consumed only when a visible player exists (`num != 0`); the
-        // port's scheduler runs on the local player's context (single-player
-        // ambience simulation), so `num` is 1 and the pick is `ctx.player_id`.
-        if !self.player_sees_ambience(ctx) {
+        // `FindPlayerThatCanSeeBackgroundAmbience` (`:170-178`): one
+        // `Main.rand.Next(num)` over every active player that sees ambience
+        // (the local player + `remote_players`, c0110); `num == 0` pays no
+        // draw and spawns nothing.
+        let Some(player) = self.find_player_that_can_see_ambience(ctx, rng) else {
             return;
-        }
-        let _ = rng.next_max(1);
+        };
         // The priority trick (`:117-123`): the first pass only considers
-        // types that have a secondary condition AND satisfy it; `num == 0`
-        // short-circuits the `Next(5)` draw. The C# takes the broad pool when
-        // `Next(5) < 3`, so the secondary pool wins on `Next(5) >= 3`.
+        // types that have a secondary condition AND satisfy it (for the
+        // chosen player); `num == 0` short-circuits the `Next(5)` draw. The
+        // C# takes the broad pool when `Next(5) < 3`, so the secondary pool
+        // wins on `Next(5) >= 3`.
         let secondary: Vec<SkyEntityType> = eligible
             .iter()
             .copied()
             .filter(|ty| {
-                secondary_zone(*ty).is_some_and(|zone| zone(ctx)) && self.height_gate(*ty, ctx)
+                secondary_zone(*ty).is_some_and(|zone| self.secondary_holds(zone, ctx, &player))
+                    && self.height_gate_at(*ty, ctx, player.y)
             })
             .collect();
         let pool = if !secondary.is_empty() && rng.next_max(5) >= 3 {
@@ -839,7 +843,9 @@ impl Ambience {
                 .iter()
                 .copied()
                 .filter(|ty| {
-                    self.height_gate(*ty, ctx) && secondary_zone(*ty).map_or(true, |zone| zone(ctx))
+                    self.height_gate_at(*ty, ctx, player.y)
+                        && secondary_zone(*ty)
+                            .map_or(true, |zone| self.secondary_holds(zone, ctx, &player))
                 })
                 .collect()
         };
@@ -852,9 +858,10 @@ impl Ambience {
         let ty = pool[rng.next_max(pool.len() as i32) as usize];
         // `SpawnForPlayer` → the `NetAmbienceModule` loopback
         // (`AmbienceServer.cs:199-202`): the seed is one `Main.rand.Next()`
-        // draw (`NetAmbienceModule.cs:13`).
+        // draw (`NetAmbienceModule.cs:13`); the entity is constructed at the
+        // end of the tick for the picked player.
         let seed = rng.next();
-        self.spawn(ctx, ty, seed);
+        self.pending_spawns.push((ty, seed, Some(player.id)));
     }
 
     /// `AmbienceServer.ResetSpawnTime` (`:130-137`): `Next(600, 7200)`, halved
@@ -873,49 +880,109 @@ impl Ambience {
         if self.forced_spawns.is_empty() {
             return;
         }
-        // The C# walks the queue backwards (`:150-167`).
+        // The C# walks the queue backwards (`:151`).
         for (ty, target) in std::mem::take(&mut self.forced_spawns).into_iter().rev() {
-            // `:153-161` + `:170-178`: `targetPlayer == -1` routes through
+            // `:155-162`: `targetPlayer == -1` routes through
             // `FindPlayerThatCanSeeBackgroundAmbience`, which pays one
             // `Next(num)` draw when a visible player exists; an explicit
-            // target skips both the draw and the visibility test.
-            let visible = target != -1 || self.player_sees_ambience(ctx);
-            if target == -1 && visible {
-                let _ = rng.next_max(1);
-            }
-            if visible && self.height_gate(ty, ctx) {
+            // target resolves `Main.player[targetPlayer]` for its own height
+            // gate and spawn anchor, with no draw (c0112).
+            let player = if target == -1 {
+                self.find_player_that_can_see_ambience(ctx, rng)
+            } else {
+                self.resolve_player(ctx, target)
+            };
+            // `:163`: `player != null && IsPlayerAtRightHeightForType(type, player)`.
+            let Some(player) = player else {
+                continue;
+            };
+            if self.height_gate_at(ty, ctx, player.y) {
                 // The unpinned seed is `SerializeSkyEntitySpawn`'s bare
                 // `Main.rand.Next()` (`NetAmbienceModule.cs:13`).
                 let seed = self.pinned_seed.take().unwrap_or_else(|| rng.next());
-                // `:159-162`: an explicit `targetPlayer` spawns for that
-                // slot (`Main.player[targetPlayer]`); `-1` uses the
-                // `FindPlayerThatCanSeeBackgroundAmbience` pick (the context
-                // player, `ctx.player_id`).
-                let player = if target == -1 {
-                    ctx.player_id
-                } else {
-                    target.clamp(0, 255) as u8
-                };
-                self.spawn_for(ctx, ty, seed, player);
+                self.pending_spawns.push((ty, seed, Some(player.id)));
             }
         }
     }
 
-    /// `IsPlayerInAPlaceWhereTheyCanSeeAmbience` (`:180-187`): the sky band or
-    /// the hell band.
-    fn player_sees_ambience(&self, ctx: &AmbienceCtx) -> bool {
-        let sky = ctx.player_y <= ctx.world.world_surface as f32 * 16.0 + 1600.0;
-        let hell = ctx.player_y >= (ctx.world.height - 200 - 100) as f32 * 16.0;
+    /// `FindPlayerThatCanSeeBackgroundAmbience` (`AmbienceServer.cs:171-179`):
+    /// `Main.player` filtered to `active && IsPlayerInAPlaceWhereTheyCanSeeAmbience`,
+    /// `num` of them, then one `Main.rand.Next(num)` pick (`ElementAt`).
+    /// `None` is the C# `player == null` (`num == 0`, no draw paid).
+    fn find_player_that_can_see_ambience(
+        &self,
+        ctx: &AmbienceCtx,
+        rng: &mut UnifiedRandom,
+    ) -> Option<AmbiencePlayer> {
+        let visible: Vec<AmbiencePlayer> = self
+            .player_candidates(ctx)
+            .into_iter()
+            .filter(|p| p.active && self.player_sees_ambience_y(ctx, p.y))
+            .collect();
+        if visible.is_empty() {
+            return None;
+        }
+        let pick = rng.next_max(visible.len() as i32) as usize;
+        Some(visible[pick])
+    }
+
+    /// The `Main.player[]` entries the scheduler reads: the refreshed
+    /// `players` list (local + remote peers), or the local-only fallback built
+    /// from the ctx when no list was supplied (tests / direct callers).
+    fn player_candidates(&self, ctx: &AmbienceCtx) -> Vec<AmbiencePlayer> {
+        if self.players.is_empty() {
+            vec![AmbiencePlayer {
+                id: ctx.player_id as u32,
+                active: true,
+                center: ctx.player_center,
+                y: ctx.player_y,
+                local: true,
+            }]
+        } else {
+            self.players.clone()
+        }
+    }
+
+    /// `Main.player[ambienceSpawnInfo.targetPlayer]` (`:161`): the named slot,
+    /// `None` for the C# `player == null` arm (c0112).
+    fn resolve_player(&self, ctx: &AmbienceCtx, target: i32) -> Option<AmbiencePlayer> {
+        self.player_candidates(ctx)
+            .into_iter()
+            .find(|p| p.id == target as u32)
+    }
+
+    /// `_secondarySpawnConditionsPerPlayer[type](player)` (`:77-84`, `:117`,
+    /// `:121`): the chosen player's `Zone*` flags. The local player's zones
+    /// are the scene-metrics fields on the ctx; a remote peer snapshot carries
+    /// no zone flags, so its secondary conditions read `false`.
+    fn secondary_holds(
+        &self,
+        zone: fn(&AmbienceCtx) -> bool,
+        ctx: &AmbienceCtx,
+        player: &AmbiencePlayer,
+    ) -> bool {
+        if player.local {
+            zone(ctx)
+        } else {
+            false
+        }
+    }
+
+    /// `IsPlayerInAPlaceWhereTheyCanSeeAmbience` (`:181-188`): the sky band or
+    /// the hell band, at `plr.position.Y`.
+    fn player_sees_ambience_y(&self, ctx: &AmbienceCtx, y: f32) -> bool {
+        let sky = y <= ctx.world.world_surface as f32 * 16.0 + 1600.0;
+        let hell = y >= (ctx.world.height - 200 - 100) as f32 * 16.0;
         sky || hell
     }
 
     /// `IsPlayerAtRightHeightForType` (`:87-94`): Hellbats need the hell band,
-    /// everything else the sky band.
-    fn height_gate(&self, ty: SkyEntityType, ctx: &AmbienceCtx) -> bool {
+    /// everything else the sky band, at the chosen player's `position.Y`.
+    fn height_gate_at(&self, ty: SkyEntityType, ctx: &AmbienceCtx, y: f32) -> bool {
         if ty == Hellbats {
-            ctx.player_y >= (ctx.world.height - 200 - 100) as f32 * 16.0
+            y >= (ctx.world.height - 200 - 100) as f32 * 16.0
         } else {
-            ctx.player_y <= ctx.world.world_surface as f32 * 16.0 + 1600.0
+            y <= ctx.world.world_surface as f32 * 16.0 + 1600.0
         }
     }
 
@@ -1037,6 +1104,10 @@ impl Ambience {
         // `SlotVector.Add` drops the NEW entity once the 500 slots are taken
         // (the ctors' RNG draws above still happen, as in the C#).
         self.entities.truncate(500);
+        // `AmbientSky.Spawn`'s tail (`:1533-1536`): `SkyManager.Instance.Activate("Ambience")`
+        // sets `_isActive`, so the next `SkyManager.Update` walks the sky and
+        // advances `_frameCounter` (`AmbientSky.cs:1371-1382`).
+        self.sky_active = true;
     }
 }
 
@@ -1650,7 +1721,7 @@ fn append_group(
                 random.next_float() * 2.0 - 1.0,
             ) * 100.0;
             for _ in 0..count {
-                // The member ctors (`:798-828` hell / `:908-938` bats) draw
+                // The member ctors (`:817-847` hell / `:929-959` bats) draw
                 // Y/depth/sheet/lifetime/offset/start frame in that order.
                 let mut member = base_fading(0.1, 0.9, 0.2, 4);
                 member.kind = if hell {
@@ -1670,7 +1741,7 @@ fn append_group(
                 } else {
                     random.next_float() * 3.0 + 3.0
                 };
-                // `HellBat{Next(1,3)}` (`:814`) / `Bat{Next(1,4)}` (`:924`).
+                // `HellBat{Next(1,3)}` (`:833`) / `Bat{Next(1,4)}` (`:945`).
                 member.variant = random.next_range(1, if hell { 3 } else { 4 }) as u8;
                 let _ = random.next_range(60, 121) * 60; // ctor lifetime
                 member.frame_offset = random.next(10);
@@ -1784,32 +1855,27 @@ mod tests {
     fn the_six_fliers_spawn_in_the_minus_1600_band() {
         // `:246/:304/:353/:459/:1041/:1097`: the multiplier is
         // `worldSurface*16 - 1600 - 2400`, the base 2400 — the spawn band is
-        // [2400, surface*16 - 1600], never inside the top 1600 px.
+        // [2400, surface*16 - 1600], never inside the top 1600 px. Call each
+        // real `spawn_*` ctor so a wrong band argument in any spawner fails.
         let world = test_world();
         let ctx = ctx(&world, true, SURFACE_Y);
-        let cases = [
-            SkyKind::LostKite,
-            SkyKind::Pegasus,
-            SkyKind::Vulture,
-            SkyKind::BirdsPack,
-            SkyKind::Wyvern,
-            SkyKind::Airship,
+        let cases: [(SkyKind, fn(&mut FastRandom, &AmbienceCtx) -> SkyEntity, bool); 6] = [
+            (SkyKind::LostKite, spawn_lost_kite, false),
+            (SkyKind::Pegasus, spawn_pegasus, false),
+            (SkyKind::Vulture, spawn_vulture, false),
+            (SkyKind::BirdsPack, spawn_birds_pack, false),
+            (SkyKind::Wyvern, spawn_wyvern, false),
+            // The Airship draws its flip coin before Y (`:1087`).
+            (SkyKind::Airship, spawn_airship, true),
         ];
-        for kind in cases {
-            let mut e = spawn_flier_prologue(
-                &mut FastRandom::new(31),
-                &ctx,
-                kind,
-                10,
-                2400.0,
-                4000.0,
-                0.15,
-                0.85,
-                5,
-                3.0,
-            );
+        for (kind, spawn, flip_first) in cases {
+            let e = spawn(&mut FastRandom::new(31), &ctx);
+            assert_eq!(e.kind, kind);
             let mut r = FastRandom::new(31);
-            let expect_y = r.next_float() * (4800.0 - 4000.0) + 2400.0;
+            if flip_first {
+                let _ = r.next(2);
+            }
+            let expect_y = r.next_float() * (4800.0 - 1600.0 - 2400.0) + 2400.0;
             let _ = r.next_float(); // depth
             // The raw Y before the screen-space mapping: recover it from the
             // mapping (pos = center + (raw - center) * depth/3).
@@ -1823,7 +1889,6 @@ mod tests {
                 raw_y <= 4800.0 - 1600.0 + 1e-3,
                 "{kind:?} too deep: {raw_y}"
             );
-            let _ = &mut e;
         }
     }
 
@@ -1953,7 +2018,7 @@ mod tests {
 
     #[test]
     fn meteor_lifetime_is_1200_ticks() {
-        // `:1306`: `LifeTime = (int)num2` = 1200; framing 5, brightness 0.5.
+        // `:1334`: `LifeTime = (int)num2` = 1200; framing 5, brightness 0.5.
         let world = test_world();
         let ctx = ctx(&world, true, SURFACE_Y);
         let e = spawn_meteor(&mut FastRandom::new(3), &ctx);
@@ -1964,7 +2029,7 @@ mod tests {
         // `velocity = dir(angle) * (surfacePx / 1200)` with the angle in
         // `[pi/4, 3pi/4]` — `velocity.y >= 0` and `velocity.y * 1200` is at
         // least `surfacePx / sqrt(2)`.
-        // `num = surfacePx / dir.y` (`:1301`): the vertical leg covers the
+        // `num = surfacePx / dir.y` (`:1326`): the vertical leg covers the
         // surface column exactly in 1200 ticks.
         assert!(
             (e.velocity.y * 1200.0 - 4800.0).abs() < 1e-3,
@@ -2037,7 +2102,7 @@ mod tests {
 
     #[test]
     fn seagull_members_share_the_group_depth_base() {
-        // `:574`: member depth = group base + NextFloat()*0.5 — the spread is
+        // `:589`: member depth = group base + NextFloat()*0.5 — the spread is
         // at most 0.5 around the shared base, and the flip is shared.
         let world = test_world();
         let ctx = ctx(&world, true, SURFACE_Y);
@@ -2056,7 +2121,7 @@ mod tests {
 
     #[test]
     fn bone_serpent_spawns_nothing() {
-        // No `Spawn` case (`AmbientSky.cs:1394-1480`): the dead path is silent.
+        // No `Spawn` case (`AmbientSky.cs:1425-1537`): the dead path is silent.
         let world = test_world();
         let mut amb = Ambience::new();
         amb.spawn(&ctx(&world, true, SURFACE_Y), BoneSerpent, 1);
@@ -2128,7 +2193,7 @@ mod tests {
 
     #[test]
     fn spawn_timer_stays_inside_the_csharp_bounds() {
-        // `Next(600, 7200)` (`:132`); the anniversary halving (`:133-136`)
+        // `Next(600, 7200)` (`:133`); the anniversary halving (`:134-137`)
         // keeps a classic world inside the full bounds.
         let world = test_world();
         let c = ctx(&world, true, SURFACE_Y);

@@ -424,9 +424,9 @@ pub(super) fn overworld_jungle_growth(
         // `:74773-74791`: the jungle rose 233 — the 3-wide style first
         // (`Next(8)`), the 2-wide fallback (`Next(12)`, styleY 1) when the
         // cell did not take.
-        super::jungle::place_jungle_plant(world, i, min_j, 233, rng.next_max(8), 0, true);
+        super::jungle::place_jungle_plant(world, i, min_j, 233, rng.next_max(8), 0, true, rng);
         if !world.tile(i, min_j).is_some_and(|t| t.kind == 233) {
-            super::jungle::place_jungle_plant(world, i, min_j, 233, rng.next_max(12), 1, true);
+            super::jungle::place_jungle_plant(world, i, min_j, 233, rng.next_max(12), 1, true, rng);
         }
     }
     // The 3×3 mud→jungle-grass scan (`:74794-74808`).

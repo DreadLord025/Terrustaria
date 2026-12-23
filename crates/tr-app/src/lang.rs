@@ -8,7 +8,7 @@
 //! model as `assets/Content`. `init` registers every shipped file (the C#
 //! assembly carries them all at once) and applies the saved culture; the
 //! accessors mirror `Language.GetTextValue`, `Lang.menu[N]`
-//! (= `LegacyMenu.N`, `Lang.cs:481`) and `Lang.GetItemNameValue`.
+//! (= `LegacyMenu.N`, `Lang.cs:27`, filled `:510-513`) and `Lang.GetItemNameValue`.
 //!
 //! Sources are found under `TR_LOCALE`, the repo root's `decompiled/`
 //! beside the content dir (`<repo>/assets/Content` → `<repo>/decompiled`),
@@ -209,7 +209,7 @@ fn apply_init_culture(m: &mut LanguageManager, culture: GameCulture, loaded: usi
     refresh_culture_substitutions(m);
 }
 
-/// `LanguageManager.SetLanguage` (the language-menu click, `Main.cs:48520`).
+/// `LanguageManager.SetLanguage` (the language-menu click, `Main.cs:49833, 49867`).
 ///
 /// Documented deviation (AUDIT-3 c0691): the C# also assigns
 /// `Thread.CurrentThread.CurrentCulture` / `CurrentUICulture` to the culture's
@@ -233,7 +233,7 @@ pub fn set_language(culture: GameCulture) {
 #[derive(Clone)]
 struct LocalizedInputs {
     /// `(substitution key, NPC net id)` for each unnamed NPC whose value is
-    /// `Lang.GetNPCNameValue(net_id)` (`NPC.cs:6727`); a given name is a plain
+    /// `Lang.GetNPCNameValue(net_id)` (`NPC.cs:6758`); a given name is a plain
     /// string and is left untouched by a culture switch.
     npc_type_names: Vec<(&'static str, i32)>,
     evil_stone_key: &'static str,
@@ -252,8 +252,9 @@ static LOCALIZED_INPUTS: Mutex<Option<LocalizedInputs>> = Mutex::new(None);
 /// `{Name}` rows follow the active culture immediately, matching the C#
 /// producer invocation on each `LocalizedText.Value`/`ConditionsMet` read
 /// (`Lang.cs:91-98`, `LocalizedText.cs:21,41,74`). State-derived rows keep the
-/// last frame-head snapshot until the next `refresh_global_substitutions`
-/// (`app/frame.rs:197`).
+/// last snapshot until the next `refresh_global_substitutions` — run at the
+/// frame head and again after this frame's update, before the draw
+/// (`app/frame.rs`, AUDIT-4 c6102).
 fn refresh_culture_substitutions(m: &mut LanguageManager) {
     let inputs = { LOCALIZED_INPUTS.lock().unwrap().clone() };
     let Some(inputs) = inputs else {
@@ -296,14 +297,16 @@ fn refresh_culture_substitutions(m: &mut LanguageManager) {
 /// C# registers lazy `Func<object>` producers (`RegisterGlobalSubstitution` /
 /// `GetGlobalSubstitution`, `Lang.cs:86-98`) that run on every `LocalizedText`
 /// read (`LocalizedText.cs:21`); the port materializes the current values into
-/// [`LanguageManager`]'s substitution table each frame (`app/frame.rs:197`),
+/// [`LanguageManager`]'s substitution table at the frame head and again after
+/// the frame's update, before the draw (`app/frame.rs`, AUDIT-4 c6102), so the
+/// drawn text sees the post-update state as the C# lazy producers do;
 /// and [`refresh_culture_substitutions`] re-resolves the culture-derived rows
 /// after a language switch from the last pass's [`LocalizedInputs`].
 /// Substitutions with no source (e.g. an absent NPC or player) are removed so a
 /// `VariableText` sees them as unset, matching the null producer result.
 pub fn refresh_global_substitutions(app: &crate::app::App) {
     // Every producer is materialized BEFORE the manager lock: the name/text
-    // producers (`NPC.TypeName` -> `Lang.GetNPCNameValue`, NPC.cs:6727, and
+    // producers (`NPC.TypeName` -> `Lang.GetNPCNameValue`, NPC.cs:6758, and
     // `Language.GetTextValue`) resolve through the same manager, so holding
     // the lock across them would deadlock.
     let mut values: Vec<(&'static str, Substitution)> = Vec::with_capacity(65);

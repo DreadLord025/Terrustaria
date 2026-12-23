@@ -1112,9 +1112,9 @@ pub fn ai_001_slimes_with_gore(
 ) -> SlimeEffects {
     let mut fx = SlimeEffects::default();
     let t = cs_type(npc);
-    let (w, h) = npc.size();
-    let wi = w as i32;
-    let hi = h as i32;
+    let (mut w, mut h) = npc.size();
+    let mut wi = w as i32;
+    let mut hi = h as i32;
     let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
     // `Main.masterMode` (`Main.cs:2897`) — the world difficulty row
     // (`npc_master_mode(world)`), the third `MultiLerp` input of the
@@ -1296,8 +1296,9 @@ pub fn ai_001_slimes_with_gore(
                 npc.buffs.buff_immune[395] = false;
                 npc.buffs.buff_immune[20] = false;
                 npc.kb_resist_override = Some(0.0);
-                // `lavaImmune = true` (:61410) has no port field — deferred
-                // to the `Npc` layout (BLOCKED-CROSSFILE: npc.rs).
+                // `lavaImmune = true` (:61410) — the live per-instance field
+                // (`NPC.cs:94608` reads the instance field).
+                npc.live_lava_immune = true;
                 if npc.max_hp == def_life_max {
                     npc.x += (wi / 2) as f32;
                     npc.y += hi as f32;
@@ -1307,6 +1308,11 @@ pub fn ai_001_slimes_with_gore(
                     npc.size_override = Some((nw as f32, nh as f32));
                     npc.x -= (nw / 2) as f32;
                     npc.y -= nh as f32;
+                    // :61423-61424 updates width/height in place: the hover
+                    // gate and later SolidCollision read the new box.
+                    (w, h) = npc.size();
+                    wi = w as i32;
+                    hi = h as i32;
                     if npc.hp == npc.max_hp {
                         npc.hp = def_life_max * 3;
                     }
@@ -1341,7 +1347,7 @@ pub fn ai_001_slimes_with_gore(
                     }
                 }
                 // :61455 — Lighting.AddLight(position, color.R/500, ...).
-                let c = npc.slime.stats().color;
+                let c = npc.color;
                 npc.wants_ai_light.push((
                     (npc.x / 16.0) as i32,
                     (npc.y / 16.0) as i32,

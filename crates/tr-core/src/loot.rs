@@ -1796,7 +1796,7 @@ impl DropCondition for NamedNPC {
 
 // --- Factories (`ItemDropRule.cs:5-115`) -------------------------------------
 
-/// The `Gel` factory (`ItemDropRule.cs:68-74`): the base rule with the stacks
+/// The `Gel` factory (`ItemDropRule.cs:80-85`): the base rule with the stacks
 /// doubled under the extra-gel seed feature.
 pub fn gel(chance_denominator: i32, min: i32, max: i32) -> Box<dyn ItemDropRule> {
     DropBasedOnExtraGel::new(
@@ -1805,7 +1805,7 @@ pub fn gel(chance_denominator: i32, min: i32, max: i32) -> Box<dyn ItemDropRule>
     )
 }
 
-/// The `BossBag` factory (`ItemDropRule.cs:12-14`).
+/// The `BossBag` factory (`ItemDropRule.cs:10-13`).
 pub fn boss_bag(item: i32) -> Box<dyn ItemDropRule> {
     DropBasedOnExpertMode::new(
         DropNothing::new(),

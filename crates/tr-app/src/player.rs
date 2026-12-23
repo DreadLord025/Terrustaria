@@ -4873,11 +4873,11 @@ pub struct Player {
     /// (`Player.cs:21278-21392`): queued on the tick (the roster is `&[Npc]`
     /// there), drained by the world-sim after the player tick.
     pub(crate) pending_dash_strikes: Vec<DashNpcStrike>,
-    // `Player.shroomiteStealth` + `stealth` (`Player.cs`): the shroomite
-    // armour's ranged knockback scale (`Main.cs:20342-20345`).
+    // `Player.shroomiteStealth` + `stealth` (`Player.cs:1538`/`:1546`): the
+    // shroomite armour's ranged knockback scale (`Main.cs:20342-20345`).
     pub shroomite_stealth: bool,
     pub stealth: f32,
-    /// `Player.stealthTimer` (`Player.cs:1560`, int default 0): the shroomite
+    /// `Player.stealthTimer` (`Player.cs:1544`, int default 0): the shroomite
     /// stand-still grace countdown — the fade only runs once it hits 0
     /// (`:25745`/`:25794`), the Psycho Knife arm re-arms it to 15 (`:25737`).
     /// NOT cleared by `ResetEffects` (a persistent countdown).
@@ -4992,36 +4992,36 @@ pub struct Player {
     /// is present, else `None`. The exposure gate (`:28682-28685`) refuses
     /// above 0.5. Fed from the scan's `closest_npc_position[398]`.
     pub moon_lord_sky_intensity: Option<f32>,
-    /// `Player.hasMoltenQuiver` (`Player.cs:1974`): 4002/6181 (`:14467`,
+    /// `Player.hasMoltenQuiver` (`Player.cs:1958`): 4002/6181 (`:14467`,
     /// `:14596`) — converts the wooden arrow to the FireArrow and adds 2 ammo
     /// damage (`:53537-53541`).
     pub has_molten_quiver: bool,
-    /// `Player.accSharpBarb` (`Player.cs:1224`): 6160 Sharp Barb (`:14501`) —
+    /// `Player.accSharpBarb` (`Player.cs:1210`): 6160 Sharp Barb (`:14501`) —
     /// +1 ammo damage on arrows (`:53548`) AND +8 ranged crit (the
     /// `UpdateEquips` post-loop fold, `:12966-12969` — A6, applied by
     /// `accessory_combat::apply_sharp_barb_crit` at the ammo-mastery seam).
     pub acc_sharp_barb: bool,
     // W4-e7 DOC-SWEEP lane 23 — the Snapping Stone accessory trio
-    // (`Player.cs:1226-1232`): the three flags + the shared strike cooldown.
+    // (`Player.cs:1212-1218`): the three flags + the shared strike cooldown.
     // The ready lights (`:24571-24585`, `player_lights_b::snapping_stone_lights`)
     // read `accSnappingStoneLightUp` = `cooldown == 0`. The strike machine
     // (`Projectile.TryMakingSnappingStoneStrike`, `Projectile.cs:14283-14395`,
     // the 360-tick cooldown setter `:14316`) lives in `snapping_stone.rs` —
     // the flags/cooldown/lights land here, the strike arms the cooldown.
-    /// `Player.accSnappingStone` (`Player.cs:1226`): 6167 Snapping Stone
+    /// `Player.accSnappingStone` (`Player.cs:1212`): 6167 Snapping Stone
     /// (`:14494-14496`) — the ranged strike (`Projectile.cs:13401-13404`).
     /// `ResetEffects` clears it (`:18476`).
     pub acc_snapping_stone: bool,
-    /// `Player.accPyroclast` (`Player.cs:1228`): 6178 Pyroclast
+    /// `Player.accPyroclast` (`Player.cs:1214`): 6178 Pyroclast
     /// (`:14580-14583`, alongside `magmaStone`) — the melee strike
     /// (`Player.cs:44338-44341`, `Projectile.cs:13397-13400`).
     /// `ResetEffects` clears it (`:18477`).
     pub acc_pyroclast: bool,
-    /// `Player.accArmletOfRuin` (`Player.cs:1230`): 6179 Armlet of Ruin
+    /// `Player.accArmletOfRuin` (`Player.cs:1216`): 6179 Armlet of Ruin
     /// (`:14584-14587`, alongside `accWickedArmlet`) — the summon strike
     /// (`Projectile.cs:13405-13408`). `ResetEffects` clears it (`:18478`).
     pub acc_armlet_of_ruin: bool,
-    /// `Player.accSnappingStoneCooldown` (`Player.cs:1232`, int default 0):
+    /// `Player.accSnappingStoneCooldown` (`Player.cs:1218`, int default 0):
     /// the shared 360-tick strike lockout (`Projectile.cs:14316`), decremented
     /// by `Update_SnappingStone` (`Player.cs:28385-28410`). NOT cleared by
     /// `ResetEffects` — a countdown (the `accSentryBackpackGrabCooldown` shape).
@@ -5050,22 +5050,22 @@ pub struct Player {
     // (`:18471-18472`, `:18609`) and re-arm from the worn accessory
     // (`ApplyEquipFunctional` `:14490-14493`/`:14588-14598`); the
     // cooldown PERSISTS across ticks (ResetEffects does not clear it).
-    /// `Player.accHarpyCharm` (`Player.cs:1234`): 6166 Harpy Charm
+    /// `Player.accHarpyCharm` (`Player.cs:1220`): 6166 Harpy Charm
     /// (`:14492`), 6180 Seraph Necklace (`:14589`), 6181 Phoenix Quiver
     /// (`:14594`).
     pub acc_harpy_charm: bool,
-    /// `Player.accSeraphNecklace` (`Player.cs:1238`): 6180 (`:14591`) —
+    /// `Player.accSeraphNecklace` (`Player.cs:1224`): 6180 (`:14591`) —
     /// the charm cooldown drops 90 → 72 (`:28458-28461`).
     pub acc_seraph_necklace: bool,
-    /// `Player.hasPhoenixQuiver` (`Player.cs:1976`): 6181 (`:14595`) —
+    /// `Player.hasPhoenixQuiver` (`Player.cs:1960`): 6181 (`:14595`) —
     /// the charm's itemID picks 6181 (the PhoenixQuivered bit, the
     /// `:54005-54011` dust gate's producer).
     pub has_phoenix_quiver: bool,
-    /// `Player.accHarpyCharmCooldown` (`Player.cs:1236`): the 90-tick
+    /// `Player.accHarpyCharmCooldown` (`Player.cs:1222`): the 90-tick
     /// (Seraph 72) re-charm cooldown (`:28488`), decremented by
     /// `Update_HarpyCharm` (`:28438-28441`). NOT cleared by ResetEffects.
     pub acc_harpy_charm_cooldown: i32,
-    /// `Player.accAmmoCyclerDamage` (`Player.cs:1222`): the four Ammo Cycler
+    /// `Player.accAmmoCyclerDamage` (`Player.cs:1208`): the four Ammo Cycler
     /// accessories 6168/6169/6193/6194 (`:14528-14543`) each set it beside
     /// the cycling mode — +8% ranged damage (the `UpdateEquips` post-loop
     /// fold, `:12958-12961` — A6, applied by
@@ -5074,39 +5074,39 @@ pub struct Player {
     /// clears it (`:18523`).
     pub acc_ammo_cycler_damage: bool,
     // S1-P-i35 — the fishing family (`Player.cs:1088-1102` region).
-    /// `Player.fishingSkill` (`Player.cs:1092`): the +15 Fishing potion
+    /// `Player.fishingSkill` (`Player.cs:1176`): the +15 Fishing potion
     /// (buff 121, `UpdateBuffs` `:10146-10149`), the Angler armor pieces
     /// (+5 each, `GrantArmorBenefits` `:13447-13450`), the earring/tackle
     /// combos (+10, `:14655-14683`), the bobber accessory (+10, `:12985-
     /// 12988`) and the Gummy Worm (+3, `:12857-12860`). `ResetEffects`
     /// clears it (`:18507`).
     pub fishing_skill: i32,
-    /// `Player.cratePotion` (`Player.cs:1096`): buff 123 (`:10154-10157`) —
+    /// `Player.cratePotion` (`Player.cs:1178`): buff 123 (`:10229-10232`) —
     /// the crate roll's +15 window (`Projectile.cs:21520-21523`).
     /// `ResetEffects` clears it (`:18508`).
     pub crate_potion: bool,
-    /// `Player.sonarPotion` (`Player.cs:1094`): buff 122 (`:10150-10153`) —
+    /// `Player.sonarPotion` (`Player.cs:1180`): buff 122 (`:10225-10228`) —
     /// the sonar popup on a bite (`Projectile.cs:20746-20751`; the popup
     /// layer is a draw seam, the flag rides). `ResetEffects` clears it
     /// (`:18509`).
     pub sonar_potion: bool,
-    /// `Player.accTackleBox` (`Player.cs:1098`): 2375/3721/5064
+    /// `Player.accTackleBox` (`Player.cs:1186`): 2375/3721/5064
     /// (`:14663-14683`) — the bait conservation +1 (`:52483-52486`).
     /// `ResetEffects` clears it (`:18510`).
     pub acc_tackle_box: bool,
-    /// `Player.accFishingBobber` (`Player.cs:1100`): the glow-bobber
+    /// `Player.accFishingBobber` (`Player.cs:1184`): the glow-bobber
     /// accessories 5139-5146 (`:14659-14662`) — +10 skill (`:12985-12988`).
     /// `ResetEffects` clears it (`:18511`).
     pub acc_fishing_bobber: bool,
-    /// `Player.accFishingLine` (`Player.cs:1102`): 2373/3721/5064
+    /// `Player.accFishingLine` (`Player.cs:1182`): 2373/3721/5064
     /// (`:14651-14683`) — the 1-in-7 line snap never fires (`:52438`).
     /// `ResetEffects` clears it (`:18512`).
     pub acc_fishing_line: bool,
-    /// `Player.accLavaFishing` (`Player.cs:1104`): 4881/5064 (`:14667-
+    /// `Player.accLavaFishing` (`Player.cs:1188`): 4881/5064 (`:14667-
     /// 14683`) — the lava-fishing gate (`Projectile.cs:20637`).
     /// `ResetEffects` clears it (`:18513`).
     pub acc_lava_fishing: bool,
-    /// `Player.yoyoString` (`Player.cs:882`): the string-colour accessories
+    /// `Player.yoyoString` (`Player.cs:868`): the string-colour accessories
     /// (`currentItem.stringColor > 0`, `:14710-14713`), the Yoyo Bag 3366
     /// (`:14728`) and the Magic Yoyo Bag 5541 (`:14752`) — the yoyo range
     /// ×1.25+30 (`Projectile.cs:67882-67885`), the lifetime ×1.5 (`:67752-
@@ -5116,13 +5116,13 @@ pub struct Player {
     /// with the `Player.Counterweight` port, `counter_weight`/`yoyo_glove`
     /// below).
     pub yoyo_string: bool,
-    /// `Player.magicString` (`Player.cs:880`): the Magic String 5540
+    /// `Player.magicString` (`Player.cs:866`): the Magic String 5540
     /// (`:14734-14737`) and the Magic Yoyo Bag 5541 (`:14753`) — the
     /// `-1 → -3` ghost split + the 0.75-damage dropped twin
     /// (`Projectile.cs:67635-67643` counterweight / `:68023-68031` yoyo).
     /// `ResetEffects` clears it (`:18435`). W4-d10.
     pub magic_string: bool,
-    /// `Player.counterWeight` (`Player.cs:876`): the counterweight
+    /// `Player.counterWeight` (`Player.cs:862`): the counterweight
     /// projectile kind the bag roll picks — the Yoyo Bag 3366 / Magic
     /// Yoyo Bag 5541 roll `Next(7) == 0 → 1079` else `556 + Next(6)`
     /// (`:14716-14726`/`:14740-14750`), the Strung Counterweight 5547
@@ -5131,45 +5131,45 @@ pub struct Player {
     /// (`:18436`). The spawn lane `Player.Counterweight`
     /// (`:12356-12415`) reads it. W4-d10.
     pub counter_weight: i32,
-    /// `Player.vanityCounterWeight` (`Player.cs:878`): the vanity-slot
+    /// `Player.vanityCounterWeight` (`Player.cs:864`): the vanity-slot
     /// override — `ApplyEquipVanity` (`:14220-14223`) maps a social
     /// 3309-3314 to `556 + type - 3309`; `Counterweight` spawns the
     /// vanity kind over the functional one (`:12402-12405`).
     /// `ResetEffects` clears it (`:18437`). W4-d10.
     pub vanity_counter_weight: i32,
-    /// `Player.yoyoGlove` (`Player.cs:884`): the Yoyo Bag 3366 / Magic
+    /// `Player.yoyoGlove` (`Player.cs:870`): the Yoyo Bag 3366 / Magic
     /// Yoyo Bag 5541 / Yoyo Glove 3334 grant (`:14727`/`:14751`/
     /// `:14763-14766`) — `Counterweight`'s second-yoyo arm
     /// (`:12384-12393`). `ResetEffects` clears it (`:18434`). W4-d10.
     pub yoyo_glove: bool,
-    /// `Player.overrideFishingBobber` (`Player.cs:1106`): the glow-bobber
+    /// `Player.overrideFishingBobber` (`Player.cs:2028`): the glow-bobber
     /// accessory's projectile override (`UpdateFishingBobber`, `:36673-
     /// 36702`: items 5139-5146 → 986-993), read by `ItemCheck_Shoot`
     /// (`:47181-47184`). Reset to -1 (`:16990`/`:18410`).
     pub override_fishing_bobber: i32,
-    /// `Player.usedGummyWorm` (`Player.cs:860`): the 5341 permanent +3
+    /// `Player.usedGummyWorm` (`Player.cs:846`): the 5341 permanent +3
     /// fishing skill (`:45411-45416`, `:12857-12860`). NOT cleared by
     /// ResetEffects — a permanent unlock (the player-file field). The
     /// 5341 use rides `powerups::use_shimmer_permanent` (W4-a6).
     pub used_gummy_worm: bool,
-    /// `Player.usedAegisCrystal` (`Player.cs:852`): the 5337 Aegis Crystal
+    /// `Player.usedAegisCrystal` (`Player.cs:838`): the 5337 Aegis Crystal
     /// — the permanent +0.2 lifeRegenTime per tick (`:19113-19116`, the
     /// `regen.rs` `aegis_crystal` input — its own slot so the add runs
     /// BETWEEN the base +1 and the crimson +1 in the C#'s f32 order). The
     /// 5337 use rides `powerups::use_shimmer_permanent` (W4-a6). Ctor
     /// `:56078`, save `:54781` / load `:55255`.
     pub used_aegis_crystal: bool,
-    /// `Player.usedAegisFruit` (`Player.cs:854`): the 5338 Aegis Fruit —
+    /// `Player.usedAegisFruit` (`Player.cs:840`): the 5338 Aegis Fruit —
     /// the permanent +4 defense (`UpdatePermanentBoosters`, `:12853-
     /// 12856`). The 5338 use rides `powerups::use_shimmer_permanent`
     /// (W4-a6). Ctor `:56079`, save `:54782` / load `:55256`.
     pub used_aegis_fruit: bool,
-    /// `Player.usedAmbrosia` (`Player.cs:862`): the 5342 Ambrosia — the
+    /// `Player.usedAmbrosia` (`Player.cs:848`): the 5342 Ambrosia — the
     /// permanent +0.05 pick/tile/wall speed (`UpdatePermanentBoosters`,
     /// `:12861-12866`). The 5342 use rides `powerups::use_shimmer_permanent`
     /// (W4-a6). Ctor `:56083`, save `:54786` / load `:55260`.
     pub used_ambrosia: bool,
-    /// `Player.usedGalaxyPearl` (`Player.cs:858`): the 5340 Galaxy Pearl —
+    /// `Player.usedGalaxyPearl` (`Player.cs:844`): the 5340 Galaxy Pearl —
     /// the permanent +0.03 luck (`RecalculateLuck`, `:29142-29145`). The
     /// 5340 use rides `powerups::use_shimmer_permanent` (W4-a6). The
     /// PERSISTENCE OWNER is this Player field (the `.plr` slot
@@ -5178,7 +5178,7 @@ pub struct Player {
     /// lane-7 shape, research/138 §2 — the C# reads the player field
     /// directly, the LuckState copy is the port's consumer split).
     pub used_galaxy_pearl: bool,
-    /// `Player.accSentryBackpack` (`Player.cs:1250`): the Heavy Sling family
+    /// `Player.accSentryBackpack` (`Player.cs:1236`): the Heavy Sling family
     /// (6172/6175/6176/6177, `ApplyEquipFunctional` `:14507`/`:14565`/`:14573`/
     /// `:14577`) — the sentry-backpack pickup gate
     /// (`Projectile.CanGetPickedUpBySentryBackpack`, `Projectile.cs:78796`).
@@ -5188,12 +5188,12 @@ pub struct Player {
     /// 6176 row (`:14665-14668`). `ResetEffects` clears it (`:18583`). The
     /// Golem crit consumer (`Projectile.cs:12889`) is not ported.
     pub acc_golem_sentry_backpack: bool,
-    /// `Player.accSentryBackpackGrabCooldown` (`Player.cs:1254`): the 2-tick
+    /// `Player.accSentryBackpackGrabCooldown` (`Player.cs:1240`): the 2-tick
     /// grab lockout `SetAsSelectedSentryBackpackTarget` sets
     /// (`Projectile.cs:78809`), decremented by `Update_SentryBackpack`
     /// (`Player.cs:28428-28434`). NOT cleared by `ResetEffects` — a countdown.
     pub acc_sentry_backpack_grab_cooldown: i32,
-    /// `Player.ballistaPanic` (`Player.cs:2424`): buff 205 (Ballista Panic,
+    /// `Player.ballistaPanic` (`Player.cs:2408`): buff 205 (Ballista Panic,
     /// `UpdateBuffs` `:11843-11846`) — the Ballista's 60/30-tick reload caps
     /// (`Projectile.cs:68563-68570`, `GetBallistraShotDelay` `:68660-68667`).
     /// `ResetEffects` clears it (`:18740`).
@@ -5575,7 +5575,7 @@ impl Player {
     /// W4-f44 SEAL — the character-load hydration (`Main.SelectPlayer` →
     /// `PlayerFileData.SetAsActive` → `Main.ActivePlayerFileData`,
     /// `Main.cs:66208-66216`; the fields themselves are the `Deserialize`
-    /// targets, `Player.cs:55216-55745`). Applies the read `.plr`'s
+    /// targets, `Player.cs:55858-56489`). Applies the read `.plr`'s
     /// per-player state onto the live Player BEFORE any sidecar restore
     /// (132 §2c's precedence: character first, sidecar second, sidecar
     /// wins as the newer state). Scope: the stats, the permanent-unlock
@@ -5588,7 +5588,7 @@ impl Player {
     pub fn hydrate_from_file(&mut self, file: &crate::player_file::PlayerFile) {
         // `Player.Deserialize`'s appearance block — the played `.plr`'s look
         // reaches the live Player so the draw layers' tints follow:
-        // `:55158` hair, `:55190` skinVariant, `:55279-55285` the seven
+        // `:55882` hair, `:55937` skinVariant, `:56003-56009` the seven
         // colour triplets in their XNA field order. The `[u8; 3]` file rows
         // become the live `[u8; 4]` colours with alpha 255.
         let rgba = |c: [u8; 3]| [c[0], c[1], c[2], 255];
@@ -5612,9 +5612,9 @@ impl Player {
         // `Deserialize`'s info-icon hides (`Player.cs:56340-56347`): the
         // thirteen bools read into `newPlayer.hideInfo`.
         self.hide_info = file.hide_info;
-        // The stats (`Deserialize:55219-55234` — the reader already applied
+        // The stats (`Deserialize:55943-55958` — the reader already applied
         // the 500/200 caps to statLifeMax/statManaMax; statLife is raw and
-        // only statMana is capped, at 400, `:55231-55234`).
+        // only statMana is capped, at 400, `:55955-55958`).
         self.life_max_base = file.life_max;
         self.max_hp = file.life_max;
         // aud3 c1250 — the port's `stat_life_max2` (C# `statLifeMax2`):
@@ -5626,12 +5626,12 @@ impl Player {
         self.mana_max_base = file.mana_max;
         self.mana_max = file.mana_max;
         self.mana = file.mana.min(400);
-        // The unlock/seed block (`:55235-55266`).
+        // The unlock/seed block (`:55959-55990`).
         self.extra_accessory = file.extra_accessory;
         self.unlocked_biome_torches = file.unlocked_biome_torches;
-        // The `:55242` read lands on the SETTER (`Player.cs:3960-3963`,
+        // The `:55966` read lands on the SETTER (`Player.cs:3948-3951`,
         // `builderAccStatus[11] = !value`); the >=230 builder-array read
-        // (`:55635-55653`) runs LATER in the C# and overwrites slot 11 from
+        // (`:56359-56381`) runs LATER in the C# and overwrites slot 11 from
         // the file. Copying the array is that final state — the setter's
         // slot-11 write is dead and is not repeated here.
         self.builder_acc_status = file.builder_acc_status;
@@ -7373,9 +7373,9 @@ impl Player {
     }
 
     /// `PlayerSleepingHelper.UpdateState` (`GameContent/PlayerSleepingHelper.cs:85-138`).
-    /// `item_in_use` is the caller's `player.itemAnimation > 0`; the
-    /// `danger_near` gate rides the M2-DEATH-2 stand-in (false — the port
-    /// has no `DangerThatPreventsOtherDangers` members). The eclipse arm
+    /// `item_in_use` is the caller's `player.itemAnimation > 0`; `danger_near`
+    /// is `NPC.AnyDanger(quickBossNPCCheck: true)` (`PlayerSleepingHelper.cs:47`),
+    /// passed by the tick from `world_sim::npcs::any_danger`. The eclipse arm
     /// (`:55-58`) reads the live `World.eclipse` event flag.
     pub fn update_sleeping(&mut self, world: &World, item_in_use: bool, danger_near: bool) {
         if !self.sleeping {
@@ -7421,14 +7421,24 @@ impl Player {
             return;
         }
         // `:107-128`: a damaging / fishing / `ForcesBreaksSleeping` held item
-        // breaks the sleep while a swing is active. The port has no
-        // ForcesBreaksSleeping table, so the damaging/fishing halves stand in.
+        // breaks the sleep while a swing is active.
         if item_in_use {
+            let mut flag = false;
             if let Some(def) = crate::registry::get(self.held_item_kind) {
                 if (def.damage > 0 && !def.no_melee) || def.fishing_pole > 0 {
-                    self.stop_sleeping();
-                    return;
+                    flag = true;
                 }
+            }
+            // `ItemID.Sets.ForcesBreaksSleeping` (`ID/ItemID.cs:139-147`): the
+            // set's only `Some(true)` entries are 1991, 4821 and 3183 (the
+            // Bug Net family) — the override wins over the damage/fishing flag
+            // (`PlayerSleepingHelper.cs:119-123`).
+            if matches!(self.held_item_kind, 1991 | 4821 | 3183) {
+                flag = true;
+            }
+            if flag {
+                self.stop_sleeping();
+                return;
             }
         }
         // `:129-132`: the 2-players-per-tile stack (`Main.sleepingManager`)
@@ -7515,33 +7525,30 @@ impl Player {
         .is_some()
     }
 
-    /// `Mount.Dismount` (`Mount.cs:6214-6267`) for the cart ride: clears the
-    /// ride state, the mount buff, and resizes 20×52 → 20×42 bottom-center.
-    /// Both resize branches (`:6182-6193`) anchor the bottom for a shrink, so
-    /// the port lifts the top by the freed heightBoost. The dismount dust is
-    /// Phase 3. (Named apart from the mount-framework `dismount` — the cart
-    /// ride sits outside `MountState` until M2-MOUNT-3 bridges them.)
-    fn cart_dismount(&mut self) {
+    /// `Mount.Dismount` (`Mount.cs:6214-6267`) for the cart ride. The
+    /// framework `dismount` runs the full C# body: the buff clear, the cart
+    /// flip/boost clears, the mount-petting stop (`:6236-6239`), the
+    /// `DoSpawnDust(isDismounting: true)` cart-gore queue (`:6240-6243`), the
+    /// int-Hitbox `TryChangingSizeFromBottomCenter` reposition + `shadowPos`
+    /// shift (`:6249-6259`) and the 20×42 restore. The cart latch guards the
+    /// ride (`:6216-6219`); `on_track` is cleared with it (the tick head
+    /// re-derives it, `Player.cs:28288`).
+    fn cart_dismount(&mut self, world: &World) {
         if !self.cart_mounted {
-            return; // `:6146-6149` — the `!_active` guard
+            return; // `:6216-6219` — the `!_active` guard
         }
-        self.cart_mounted = false;
-        // M2-MOUNT-3: the framework's `Dismount` clears the mount buff
-        // (`:6151`); the caller has already passed `CanDismountWithResult`,
-        // so the space probe inside would also succeed.
-        if let Some(buff) = self.mount.dismount() {
-            self.clear_buff_type(buff);
+        if !self.dismount(world, false) {
+            // Defensive: a cart latch without an active framework mount
+            // (`mount_cart`/`jump_on_cart` arm the two together).
+            self.cart_mounted = false;
+            self.cart_flip = false;
+            self.last_boost = (0, 0);
+            self.full_rotation = 0.0;
+            self.full_rotation_origin = (0.0, 0.0);
+            self.y += CART_MOUNT_HEIGHT - HEIGHT;
+            self.height = HEIGHT;
         }
-        self.cart_flip = false; // `:6157-6160`
-        self.last_boost = (0, 0);
-        self.full_rotation = 0.0; // `:6161-6162`
-        self.full_rotation_origin = (0.0, 0.0);
         self.on_track = false;
-        // The box restore: `mount_cart` now grows through the framework's
-        // `grow_hitbox` (`self.height = 52`), so the drop returns it to 42
-        // bottom-anchored (`:6182-6185`).
-        self.y += CART_MOUNT_HEIGHT - HEIGHT;
-        self.height = HEIGHT;
     }
 
     /// `Mount.TryDismount` (`Mount.cs:6137-6140` → `TryDismountWithResult`
@@ -7549,7 +7556,7 @@ impl Player {
     /// succeeds. (Named apart from the mount-framework `try_dismount`.)
     fn try_cart_dismount(&mut self, world: &World) {
         if self.can_dismount(world) {
-            self.cart_dismount();
+            self.cart_dismount(world);
         }
     }
 
@@ -9142,6 +9149,13 @@ impl Player {
         self.yoraiz0r_eye = 0;
         // `:17092`: `overrideFishingBobber = -1`.
         self.override_fishing_bobber = -1;
+        // `:17123-17124`: `changeItem = -1; itemAnimation = 0;` — no port
+        // `change_item` field; `item_animation_active` is the `itemAnimation > 0`
+        // mirror, so the dead tick drops a mid-swing animation.
+        self.item_animation_active = false;
+        // `:17142-17145`: the whole `npcTypeNoAggro[]` table clears every dead
+        // tick (`ResetEffects` never runs on the dead branch, `:17142`).
+        self.npc_type_no_aggro.fill(false);
         // `:17094-17096`: `killingCardFireType = 0; manaSick = false; manaHeat = 1f`.
         self.killing_card_fire_type = 0;
         self.mana_sick = false;
@@ -9536,9 +9550,9 @@ impl Player {
     /// (`:17407`, the position overload's `pitchOffset` default 0 —
     /// NOT `useSoundPitch`); `None` when no grant fired. The sound plays
     /// even when `AddBuff` itself refused (immune) — the C# call order.
-    /// `Main.runningCollectorsEdition` folds TRUE (the retail copy ships
-    /// the CE content; the port has no `CheckBunny` registry probe —
-    /// ANALYSIS, the W4-e10 gap-census phase).
+    /// `Main.runningCollectorsEdition` is the `TR_CE` env stand-in
+    /// (`starter_inventory`, the `env.rs` flag convention; false on plain
+    /// retail where `Main.CheckBunny` `Main.cs:4480-4490` leaves it unset).
     pub fn update_pet_grant(&mut self, pet: &ItemSlot) -> Option<u16> {
         let d = registry::get(pet.kind)?;
         if pet.count < 1 || d.buff_type < 1 {
@@ -9546,9 +9560,11 @@ impl Player {
         }
         let num = d.buff_type;
         // `:17404` — the table gate, the hide refusal, the 603 CE gate
-        // (folded true) and the absent-buff test.
+        // (`type != 603 || runningCollectorsEdition`) and the absent-buff
+        // test.
         if !(crate::buffs::is_vanity_pet(num) || crate::buffs::is_light_pet(num))
             || self.hide_misc[0]
+            || (pet.kind == 603 && !crate::env::present_raw("TR_CE"))
             || self.buffs.find_buff_index(num).is_some()
         {
             return None;
@@ -9577,8 +9593,9 @@ impl Player {
         let mut num = d.buff_type;
         if !(crate::buffs::is_vanity_pet(num) || crate::buffs::is_light_pet(num))
             || self.hide_misc[1]
+            || (pet.kind == 603 && !crate::env::present_raw("TR_CE"))
         {
-            return None; // `:17419` (the 603 CE gate folds true)
+            return None; // `:17419`
         }
         // `:17423-17431` — the fairy alias ladder.
         let mut found = self.buffs.find_buff_index(num).is_some();
@@ -9862,12 +9879,17 @@ impl Player {
                         // the local pair) rides the spawn seam. The C#'s
                         // pool-full sentinel crash stands in as "not
                         // spawned".
+                        // `Projectile.cs:10943-10944`: NewProjectile centres
+                        // the box on `base.Top` (`Entity.cs:86-91`), so the
+                        // top-left is Top - size/2 (759 is 10x10).
+                        let (pw, ph) = crate::projectile::proj_data(BABY_BIRD)
+                            .map_or((0.0, 0.0), |d| (d.w, d.h));
                         if pool
                             .spawn_with_data_ai_owned(
                                 BABY_BIRD,
                                 0,
-                                self.x + self.width * 0.5,
-                                self.y,
+                                self.x + self.width * 0.5 - pw * 0.5,
+                                self.y - ph * 0.5,
                                 0.0,
                                 0.0,
                                 stats.damage,
@@ -10526,25 +10548,33 @@ impl Player {
             }
     }
 
-    pub fn thorns_damage(&self, incoming: i32) -> i32 {
+    /// `Player.Update`'s contact reflection (`Player.cs:31663-31698`), the
+    /// thorns half: `turtleThorns` pins the multiplier at 2, else `thorns`
+    /// scales the NPC's own damage, capped at 1000. C#'s second
+    /// `ApplyDamageToNPC` strike is [`Self::cactus_reflect_damage`].
+    pub fn thorns_reflect_damage(&self, incoming: i32) -> i32 {
         let multiplier = if self.turtle_thorns { 2.0 } else { self.thorns };
-        let mut total = 0;
         if multiplier > 0.0 {
-            total += ((incoming as f32 * multiplier) as i32).min(1000);
+            ((incoming as f32 * multiplier) as i32).min(1000)
+        } else {
+            0
         }
-        if self.cactus_thorns {
-            // `Player.cs:31700-31712`: the Cactus contact reflect is 15
-            // classic, 30 expert (`Main.expertMode`), 45 master
-            // (`Main.masterMode`, mirrored by `buffs.master_mode`).
-            total += if self.buffs.master_mode {
-                45
-            } else if self.buffs.expert_mode {
-                30
-            } else {
-                15
-            };
+    }
+
+    /// `Player.cs:31700-31712`: the Cactus reflect is a separate flat strike —
+    /// 15 classic, 30 expert (`Main.expertMode`), 45 master (`Main.masterMode`,
+    /// mirrored by `buffs.master_mode`, checked first). 0 when not worn.
+    pub fn cactus_reflect_damage(&self) -> i32 {
+        if !self.cactus_thorns {
+            return 0;
         }
-        total
+        if self.buffs.master_mode {
+            45
+        } else if self.buffs.expert_mode {
+            30
+        } else {
+            15
+        }
     }
 
     /// `Player.ConsumeSolarFlare` (`Player.cs:57493-57513`): the Solar Flare
@@ -10555,10 +10585,14 @@ impl Player {
     pub fn consume_solar_flare(&mut self) -> bool {
         if self.set_solar && self.solar_shields > 0 {
             self.solar_shields -= 1;
-            // `:57497-57504`: delete every 170-172 buff slot. The C# loops
-            // `DelBuff(i)` with NO rescan; `clear_buff` matches that shape.
-            for id in 170..=172 {
-                self.buffs.clear_buff(id);
+            // `:57498-57504`: one no-rescan `DelBuff(i)` pass over the 170-172
+            // rows (a row shifted into `i` by the compaction is skipped, as in
+            // the C# `for` loop).
+            for i in 0..MAX_BUFFS {
+                let t = self.buffs.buff_type[i];
+                if (170..=172).contains(&t) {
+                    self.buffs.del_buff(i);
+                }
             }
             // `:57505-57508`: `solarShields > 0 && whoAmI == Main.myPlayer`
             // (always true single-player) → `AddBuff(170 + shields - 1, 5)`.
@@ -31108,12 +31142,13 @@ mod tests {
         let w = World::new("t".into(), 64, 800);
         let mut p = Player::spawn(&w);
         p.update(&w, PlayerInput::default());
-        assert_eq!(p.thorns_damage(20), 0);
+        assert_eq!(p.thorns_reflect_damage(20), 0);
+        assert_eq!(p.cactus_reflect_damage(), 0);
         // The Thorns potion (14): the NPC's own damage comes back whole.
         p.buffs.add_buff(14, 3600);
         p.update(&w, PlayerInput::default());
         assert!((p.thorns - 1.0).abs() < 1e-4);
-        assert_eq!(p.thorns_damage(20), 20);
+        assert_eq!(p.thorns_reflect_damage(20), 20);
         // The Dryad's Ward (165) pushes it to 1.5 while under 1… it is already
         // 1.0, so the half does not land — the C# `if (thorns < 1f)` guard.
         p.buffs.add_buff(165, 3600);
@@ -31125,26 +31160,28 @@ mod tests {
         p.equipped[2] = 1318;
         p.update(&w, PlayerInput::default());
         assert!(p.turtle_thorns);
-        assert_eq!(p.thorns_damage(20), 40);
-        assert_eq!(p.thorns_damage(2000), 1000, "the 1000 cap");
-        // The Cactus set adds its flat 15 on top.
+        assert_eq!(p.thorns_reflect_damage(20), 40);
+        assert_eq!(p.thorns_reflect_damage(2000), 1000, "the 1000 cap");
+        // The Cactus set is a separate flat strike (`:31700-31712`).
         p.equipped[0] = 894;
         p.equipped[1] = 895;
         p.equipped[2] = 896;
         p.update(&w, PlayerInput::default());
         assert!(p.cactus_thorns);
         assert!(!p.turtle_thorns, "the turtle row is gone");
-        assert_eq!(p.thorns_damage(20), 35, "20 from the potion + the flat 15");
+        assert_eq!(p.thorns_reflect_damage(20), 20, "the potion's thorns strike");
+        assert_eq!(p.cactus_reflect_damage(), 15, "the flat classic cactus strike");
         // F2-8 — `Player.cs:31700-31711`: the Cactus reflect is 15 / 30 in
         // expert / 45 in master (`Main.masterMode` is checked first). The
         // thorns multiplier itself is unchanged by the difficulty.
         p.buffs.expert_mode = true;
-        assert_eq!(p.thorns_damage(20), 50, "20 from the potion + expert 30");
+        assert_eq!(p.cactus_reflect_damage(), 30, "expert 30");
+        assert_eq!(p.thorns_reflect_damage(20), 20, "thorns unchanged");
         p.buffs.expert_mode = false;
         p.buffs.master_mode = true;
-        assert_eq!(p.thorns_damage(20), 65, "20 from the potion + master 45");
+        assert_eq!(p.cactus_reflect_damage(), 45, "master 45");
         p.buffs.master_mode = false;
-        assert_eq!(p.thorns_damage(20), 35, "classic stays 15");
+        assert_eq!(p.cactus_reflect_damage(), 15, "classic stays 15");
     }
 
     /// F2-7 — `Player.cs:38247` reads `Main.CalculateDamagePlayersTake`,
@@ -46268,8 +46305,12 @@ mod summon_tests {
         assert_eq!(bird.original_damage, 7, "Player.cs:10788");
         assert_eq!(bird.knock_back, 4.0);
         assert_eq!(bird.owner, 0);
-        assert_eq!(bird.pos.x, p.x + WIDTH * 0.5);
-        assert_eq!(bird.pos.y, p.y, "Entity.Top — the hitbox's top center");
+        assert_eq!(bird.pos.x, p.x + WIDTH * 0.5 - 5.0);
+        assert_eq!(
+            bird.pos.y,
+            p.y - 5.0,
+            "Top - size/2 (the 10x10 box, Projectile.cs:10943-10944)"
+        );
         assert_eq!(bird.vel, Vec2::ZERO);
         // The verbatim 759 slice rides the data-row spawn seam (the phase-1
         // review fix): the 10×10 box and tile collide from the row, the

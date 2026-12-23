@@ -6,17 +6,17 @@
 //! - the type enum `TeleportPylonType.cs:5-17` (11 kinds; `: byte` at `:3`
 //!   makes the unchecked `(TeleportPylonType)style` cast at
 //!   `TETeleportationPylon.cs:177-180` truncate to the low byte)
-//! - the style → item map (`:116-131`): 0 → 4876 (the default surface
+//! - the style → item map (`:116-132`): 0 → 4876 (the default surface
 //!   purity), 1 → 4875, 2-8 → 4916-4921 + 4951, 9/10 → 5652/5653
-//! - the network scan (`TeleportPylonsSystem.cs:62-84`): the TE book walk
+//! - the network scan (`TeleportPylonsSystem.cs:60-85`): the TE book walk
 //!   (`TETeleportationPylon` + `TryGetPylonType`)
-//! - the teleport gate ladder (`HandleTeleportRequest` `:93-186`): the
+//! - the teleport gate ladder (`HandleTeleportRequest` `:100-207`): the
 //!   player-near check, the NPC-home count (2, the Victory pylon 0), the
 //!   Lihzahrd wall guard, the biome gate per type, the other-usable-pylon
 //!   stage ladder (1/2/0)
-//! - `DoesPositionHaveEnoughNPCs` (`:203-219`): the town NPC homes inside
+//! - `DoesPositionHaveEnoughNPCs` (`:224-247`): the town NPC homes inside
 //!   `ZoneScanSize` and < 100 px from the pylon centre
-//! - `DoesPylonAcceptTeleportation` (`:240-306`): the per-type biome gates
+//! - `DoesPylonAcceptTeleportation` (`:254-312`): the per-type biome gates
 //!   off `SceneMetrics.EnoughTilesFor*`
 //!
 //! Deviations (ANALYSIS "Pylon network (M7-PYLON-1)"): the remix branches of
@@ -88,7 +88,7 @@ impl PylonType {
     /// an unchecked byte cast (`style as u8`, C# `(byte)style`), so an
     /// out-of-range style survives as [`Self::Unknown`] carrying the low byte
     /// instead of being dropped from the pylon list
-    /// (`TeleportPylonsSystem.cs:299-300`).
+    /// (`TeleportPylonsSystem.cs:309-310`).
     pub fn from_tile_style_raw(style: i32) -> Self {
         let raw = style as u8;
         Self::from_id(raw).unwrap_or(Self::Unknown(raw))
@@ -114,7 +114,7 @@ impl PylonType {
         }
     }
 
-    /// `GetPylonItemTypeFromTileStyle` (`:116-131`): the placed item.
+    /// `GetPylonItemTypeFromTileStyle` (`:116-132`): the placed item.
     pub fn item_id(self) -> u16 {
         match self {
             PylonType::SurfacePurity => 4876,
@@ -128,8 +128,28 @@ impl PylonType {
             PylonType::Victory => 4951,
             PylonType::Underworld => 5652,
             PylonType::Shimmer => 5653,
-            // `GetPylonItemTypeFromTileStyle`'s `_ => 4876` (`TETeleportationPylon.cs:129`).
+            // `GetPylonItemTypeFromTileStyle`'s `_ => 4876` (`TETeleportationPylon.cs:130`).
             PylonType::Unknown(_) => 4876,
+        }
+    }
+
+    /// `GetPylonItemTypeFromTileStyle(int style)` (`TETeleportationPylon.cs:116-132`):
+    /// switches on the RAW `frameX / 54` int (no byte truncation), so a
+    /// style of 0, 11 or 256+ falls to `_ => 4876` instead of wrapping to a
+    /// real kind.
+    pub fn item_id_from_tile_style(style: i32) -> u16 {
+        match style {
+            1 => 4875,
+            2 => 4916,
+            3 => 4917,
+            4 => 4918,
+            5 => 4919,
+            6 => 4920,
+            7 => 4921,
+            8 => 4951,
+            9 => 5652,
+            10 => 5653,
+            _ => 4876,
         }
     }
 }
@@ -142,7 +162,7 @@ pub struct PylonInfo {
     pub pylon_type: PylonType,
 }
 
-/// `HowManyNPCsDoesPylonNeed` (`:309-316`): 2 homes, except the Victory
+/// `HowManyNPCsDoesPylonNeed` (`:314-322`): 2 homes, except the Victory
 /// pylon's 0.
 pub fn npcs_needed(pylon_type: PylonType) -> i32 {
     if pylon_type != PylonType::Victory {
@@ -151,21 +171,21 @@ pub fn npcs_needed(pylon_type: PylonType) -> i32 {
     0
 }
 
-/// `DoesPositionHaveEnoughNPCs` (`:203-219`): the town-NPC homes inside the
+/// `DoesPositionHaveEnoughNPCs` (`:224-247`): the town-NPC homes inside the
 /// `ZoneScanSize` rectangle centred on the pylon, each home within 100
 /// **tiles** of its NPC's current centre (`Vector2.Distance(homeTile,
 /// Center / 16) < 100f` — the home-and-NPC proximity, verbatim). `homes`
 /// are the `((homeTileX, homeTileY), (centerX / 16, centerY / 16))` pairs
 /// of the `isLikeATownNPC && !homeless` NPCs — the app supplies them
-/// (M4-TOWN owns the fields).
+/// (M4-TOWN owns the fields). No `<= 0` guard (C# has none): with
+/// `needed == 0` the decrement goes to -1 and the scan returns false — the
+/// `<= 0 => true` short-circuit lives in
+/// [`does_pylon_have_enough_npcs_around_it`].
 pub fn does_position_have_enough_npcs(
     homes: &[((i32, i32), (f32, f32))],
     center: (i16, i16),
     needed: i32,
 ) -> bool {
-    if needed <= 0 {
-        return true;
-    }
     let (zw, zh) = crate::scene::ZONE_SCAN_SIZE;
     let (cx, cy) = (center.0 as i32, center.1 as i32);
     // `Utils.CenteredRectangle(Point, Point)` (`Utils.cs:952-955`) is
@@ -189,7 +209,21 @@ pub fn does_position_have_enough_npcs(
     false
 }
 
-/// `DoesPylonAcceptTeleportation` (`:240-306`): the per-type biome gate. The
+/// `DoesPylonHaveEnoughNPCsAroundIt` (`TeleportPylonsSystem.cs:214-222`):
+/// the `necessaryNPCCount <= 0 => true` short-circuit (the Victory pylon's
+/// 0) sits here, ahead of [`does_position_have_enough_npcs`].
+pub fn does_pylon_have_enough_npcs_around_it(
+    homes: &[((i32, i32), (f32, f32))],
+    center: (i16, i16),
+    needed: i32,
+) -> bool {
+    if needed <= 0 {
+        return true;
+    }
+    does_position_have_enough_npcs(homes, center, needed)
+}
+
+/// `DoesPylonAcceptTeleportation` (`:254-312`): the per-type biome gate. The
 /// inputs are the world's boundaries (plus the `Main.remixWorld` branches,
 /// `:261-264`/`:286-290`/`:294-297`) and the scene metrics scanned at the
 /// pylon (`SceneMetricsScanSettings` with the pylon as the centre, `:138-142`).
@@ -258,7 +292,7 @@ pub fn does_pylon_accept_teleportation(
         // maxTilesY - 200`, `Main.cs:2790`).
         PylonType::Underworld => y >= world.height - 200,
         PylonType::Shimmer => metrics.enough_tiles_for_shimmer(),
-        // `TeleportPylonsSystem.cs:299-300`: the unchecked-cast styles fall to
+        // `TeleportPylonsSystem.cs:309-310`: the unchecked-cast styles fall to
         // `default: return true`.
         PylonType::Unknown(_) => true,
     }
@@ -312,7 +346,7 @@ pub fn is_player_near_a_pylon_rect(
     false
 }
 
-/// The teleport outcome (`HandleTeleportRequest`'s key ladder, `:93-186`).
+/// The teleport outcome (`HandleTeleportRequest`'s key ladder, `:100-207`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TeleportOutcome {
     /// The gates passed — the player moves to the pylon.
@@ -325,12 +359,12 @@ pub enum TeleportOutcome {
     Temple,
     /// `...BecauseNotMeetingBiomeRequirements`.
     Biome,
-    /// The stage ladder (`:166-176`): 1 = no NPCs at the current pylon,
+    /// The stage ladder (`:156-187`): 1 = no NPCs at the current pylon,
     /// 2 = no biome, else not-near.
     NoUsablePylon(u8),
 }
 
-/// `HandleTeleportRequest` (`:93-186`) minus the net/chat sides: the gate
+/// `HandleTeleportRequest` (`:100-207`) minus the net/chat sides: the gate
 /// ladder. `homes` feed the NPC-home checks; `metrics` must be pre-scanned
 /// at the DESTINATION pylon; `usable_metrics` is the callback scanning each
 /// candidate pylon (the port's SceneMetrics is expensive, so the scan stays
@@ -351,17 +385,17 @@ pub fn handle_teleport_request<F>(
 where
     F: FnMut((i16, i16)) -> SceneMetrics,
 {
-    // The `flag` chain (`:96-186`): the first failed gate wins the message.
-    // `:97-104`: the player stands near a pylon.
+    // The `flag` chain (`:104-188`): the first failed gate wins the message.
+    // `:105-112`: the player stands near a pylon.
     if !player_near_pylon {
         return TeleportOutcome::NotNear;
     }
-    // `:106-114`: the destination's NPC homes.
+    // `:113-121`: the destination's NPC homes.
     let needed = npcs_needed(info.pylon_type);
-    if !does_position_have_enough_npcs(homes, (info.x, info.y), needed) {
+    if !does_pylon_have_enough_npcs_around_it(homes, (info.x, info.y), needed) {
         return TeleportOutcome::NotEnoughNPCs;
     }
-    // `:116-127`: the temple wall guard — the pre-Golem Lihzahrd wall.
+    // `:122-132`: the temple wall guard — the pre-Golem Lihzahrd wall.
     if !downed_plant_boss
         && info.y as f64 > world.world_surface
         && world
@@ -370,11 +404,11 @@ where
     {
         return TeleportOutcome::Temple;
     }
-    // `:128-144`: the destination's biome gate.
+    // `:133-144`: the destination's biome gate.
     if !does_pylon_accept_teleportation(metrics, info.pylon_type, info.x as i32, info.y as i32, world) {
         return TeleportOutcome::Biome;
     }
-    // `:145-176`: at least one OTHER pylon reachable from here must pass its
+    // `:145-188`: at least one OTHER pylon reachable from here must pass its
     // own gates; the failure stage picks the error key.
     let mut stage = 0u8;
     for p in pylons {
@@ -389,8 +423,8 @@ where
         if stage < 1 {
             stage = 1;
         }
-        if does_position_have_enough_npcs(homes, (p.x, p.y), npcs_needed(p.pylon_type)) {
-            // `TeleportPylonsSystem.cs:161-164`: the NPC gate passing raises
+        if does_pylon_have_enough_npcs_around_it(homes, (p.x, p.y), npcs_needed(p.pylon_type)) {
+            // `TeleportPylonsSystem.cs:160-166`: the NPC gate passing raises
             // the failure stage to 2 *before* the biome test.
             if stage < 2 {
                 stage = 2;
@@ -454,7 +488,7 @@ pub fn pylon_in_interaction_range_rect(
     nx >= lx && nx <= hx && ny >= ly && ny <= hy
 }
 
-/// The network scan (`UpdatePylonsListAndBroadcastChanges`, `:62-84`): the
+/// The network scan (`UpdatePylonsListAndBroadcastChanges`, `:60-85`): the
 /// pylon entities off the TE book, the type from the anchor tile's frame.
 pub fn scan_pylons(world: &World) -> Vec<PylonInfo> {
     let mut out = Vec::new();
@@ -468,8 +502,8 @@ pub fn scan_pylons(world: &World) -> Vec<PylonInfo> {
         if !t.active() || t.kind != 597 {
             continue;
         }
-        // `GetPylonStyleFromTile` (`:110-113`): `frameX / 54`, then the
-        // unchecked `(TeleportPylonType)style` byte cast (`TETeleportationPylon.cs:175-180`).
+        // `GetPylonStyleFromTile` (`:111-114`): `frameX / 54`, then the
+        // unchecked `(TeleportPylonType)style` byte cast (`TETeleportationPylon.cs:177-180`).
         // The low byte survives; real kinds map to their variant and any
         // other byte is stored as `Unknown(raw)` (the C# keeps them in the
         // list and the map layer draws the raw column).

@@ -4675,7 +4675,7 @@ fn step_mushroom(
     );
 }
 
-/// The vanilla Marble slot (`WorldGen.cs:12757-12838`): the slab caves.
+/// The vanilla Marble slot (`WorldGen.cs:12811-12893`): the slab caves.
 /// W4-d101 pass 9 split the old combined `granite and marble` step into
 /// its two vanilla rows — the call order and streams are unchanged.
 fn step_marble(
@@ -4698,7 +4698,7 @@ fn step_marble(
     biomes::pass_marble(world, rock_layer, world_surface, &mut streams.pass_rng());
 }
 
-/// The vanilla Granite slot (`WorldGen.cs:12839-12926`): the pressure-sim
+/// The vanilla Granite slot (`WorldGen.cs:12895-12986`): the pressure-sim
 /// caves. W4-d101 pass 9: its own executed row; audit 4 c31182/c31183 moved
 /// it (with Marble) to its AddPasses slot after the cave family.
 fn step_granite(
@@ -4753,7 +4753,7 @@ fn step_cave_fields(
     gv.num_tunnels = num_tunnels;
 }
 
-/// The vanilla Sand Patches slot (`WorldGen.cs:11689-11717`): the sand-blob
+/// The vanilla Sand Patches slot (`WorldGen.cs:11723-11752`): the sand-blob
 /// scatter between the surface and rock lines (W4-d101 pass 1).
 fn step_sand_patches(
     world: &mut World,
@@ -4770,7 +4770,7 @@ fn step_sand_patches(
     );
 }
 
-/// The vanilla Mount Caves slot (`WorldGen.cs:11784-11857`): the dirt
+/// The vanilla Mount Caves slot (`WorldGen.cs:11820-11892`): the dirt
 /// mountains + their GenVars anchors (W4-d101 pass 2).
 fn step_mount_caves(
     world: &mut World,
@@ -4790,7 +4790,7 @@ fn step_mount_caves(
     passes1::pass_mount_caves(world, gv, &mut streams.pass_rng(), &layers);
 }
 
-/// The vanilla Dirt Wall Backgrounds slot (`WorldGen.cs:11858-11895`): the
+/// The vanilla Dirt Wall Backgrounds slot (`WorldGen.cs:11894-11931`): the
 /// surface-band dirt/snow wall sweep (W4-d101 pass 3).
 fn step_dirt_wall_backgrounds(
     world: &mut World,
@@ -4809,7 +4809,7 @@ fn step_dirt_wall_backgrounds(
     passes1::pass_dirt_wall_backgrounds(world, &mut streams.pass_rng(), &layers);
 }
 
-/// The vanilla Clay slot (`WorldGen.cs:11959-12007`): the three clay bands
+/// The vanilla Clay slot (`WorldGen.cs:11996-12043`): the three clay bands
 /// plus the surface tidy sweep (W4-d101 pass 4).
 fn step_clay(
     world: &mut World,
@@ -4823,7 +4823,7 @@ fn step_clay(
     passes1::pass_clay(world, &mut streams.pass_rng(), &layers);
 }
 
-/// The vanilla Small Holes slot (`WorldGen.cs:12008-12066`): the paired
+/// The vanilla Small Holes slot (`WorldGen.cs:12045-12103`): the paired
 /// small/large diggers with the water lottery (W4-d101 pass 5).
 fn step_small_holes(
     world: &mut World,
@@ -4837,7 +4837,7 @@ fn step_small_holes(
     passes1::pass_small_holes(world, &mut streams.pass_rng(), &layers, gv);
 }
 
-/// The vanilla Dirt Layer Caves slot (`WorldGen.cs:12067-12106`): the long
+/// The vanilla Dirt Layer Caves slot (`WorldGen.cs:12105-12144`): the long
 /// dirt-band worms (W4-d101 pass 6).
 fn step_dirt_layer_caves(
     world: &mut World,
@@ -4851,7 +4851,7 @@ fn step_dirt_layer_caves(
     passes1::pass_dirt_layer_caves(world, &mut streams.pass_rng(), &layers, gv);
 }
 
-/// The vanilla Rock Layer Caves slot (`WorldGen.cs:12107-12161`): the deep
+/// The vanilla Rock Layer Caves slot (`WorldGen.cs:12146-12200`): the deep
 /// worms + the remix paired horizontal diggers (W4-d101 pass 7).
 fn step_rock_layer_caves(
     world: &mut World,
@@ -6210,6 +6210,9 @@ fn step_piles(
 ) {
     let layers = *gv.layers();
     structures::pass_piles(world, &layers, &mut streams.pass_rng(), opts);
+    // `WorldGen.cs:19616` (Piles tail): `Main.tileSolid[225] = true` — the
+    // remix Spreading Grass arm left Hive 225 non-solid (`:18569`).
+    world.tile_solid_225 = true;
 }
 
 /// The vanilla Spawn Point slot (`WorldGen.cs:19460-19588`) — W4-g38 C4:
@@ -8429,18 +8432,22 @@ fn step_wall_variety(
     if opts.flags.contains(crate::seeds::SeedFlags::SKYBLOCK) {
         return;
     }
-    let layers = *gv.layers();
     let shimmer = gv
         .shimmer_position
         .map(|(x, y)| (x as f64, y as f64))
         .unwrap_or((0.0, 0.0));
+    // `:16832` compares `point.Y` against `GenVars.rockLayer` — the RAW
+    // running line (`world.rock_raw`, `TerrainPass.cs:232`), NOT the
+    // /6-snapped `Main.rockLayer` (`gv.layers().rock_layer`), as
+    // step_marble/step_granite do.
+    let rock_layer = world.rock_raw;
     wall_variety::pass_wall_variety(
         world,
         // `RandomWorldPoint((int)GenVars.worldSurface, 2, 190, 2)`
         // (`WorldGen.cs:16709`) — the running surface value, NOT
         // `Main.worldSurface` (max + 25). A9-2.
         gv.world_surface_running,
-        layers.rock_layer,
+        rock_layer,
         gv.lava_line,
         shimmer,
         opts.flags.contains(crate::seeds::SeedFlags::REMIX),

@@ -2625,16 +2625,18 @@ fn fallback_buried_chest(
     ) else {
         return false;
     };
-    super::chest_stock::stock_placed_chest(
+    super::chest_stock::stock_placed_chest_plain(
         world,
         stock.as_deref_mut(),
         rng,
         place.x,
         place.y,
         style,
+        place.style,
         place.kind,
         place.main_item,
         false,
+        Some(place.plain_wood),
     );
     true
 }
@@ -3065,16 +3067,18 @@ fn place_buried_chest_at(
     );
     match p {
         Some(p) => {
-            super::chest_stock::stock_placed_chest(
+            super::chest_stock::stock_placed_chest_plain(
                 world,
                 stock.as_deref_mut(),
                 rng,
                 p.x,
                 p.y,
                 p.style,
+                p.style,
                 p.kind,
                 0,
                 false,
+                Some(p.plain_wood),
             );
             true
         }

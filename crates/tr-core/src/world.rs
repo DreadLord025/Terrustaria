@@ -110,6 +110,11 @@ pub struct World {
     /// `:21484`/`:22337`) and `SetBoulderSolidity(true)` (`:11035-11046`)
     /// restores; boots solid (`Main.cs:7750`). Runtime-only (not persisted).
     pub tile_solid_484: bool,
+    /// `Main.tileSolid[225]` (Hive): boots solid (`Main.cs:10522`). The remix
+    /// Spreading Grass arm forces it true around its `QuickWater(-2)` and then
+    /// leaves it false (`WorldGen.cs:18555-18570`), and the Piles tail
+    /// restores it (`:19616`). Runtime-only (not persisted).
+    pub tile_solid_225: bool,
     /// `Main.tileSolid[190]` (MushroomBlock) live slot: `SmoothWorld`'s tail
     /// clears it (`WorldGen.cs:16707`) and Piles restores it (`:19608`), with
     /// the UndergroundHouses window temporarily setting it true (`:17093`/
@@ -1282,6 +1287,7 @@ impl World {
             // `Main.cs:7750` — the boot table holds the RollingCactus 484
             // solid; the worldgen settle tails clear it (`tile_solid_484`).
             tile_solid_484: true,
+            tile_solid_225: true,
             tile_solid_190: true,
             tile_solid_192: true,
             tree_shakes: Vec::new(),

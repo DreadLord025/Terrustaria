@@ -407,19 +407,21 @@ fn world_entry(path: &Path, active_player: Option<&Path>) -> WorldEntry {
         load_status,
         // K5-7: `HasWorldBeenPlayedByActivePlayer` -> `WorldMap.TryGetMapPath`
         // (`UIWorldSelect.cs:182-186`, `WorldMap.cs:234-243`) reads the map in
-        // the ACTIVE PLAYER's folder, not a world-wide sidecar. The C# name is
-        // `playerPath[..-4] + <MapFileName>.map`, where `MapFileName` is the
-        // `UniqueId` for `UseGuidAsMapName` worlds and the numeric `WorldId`
-        // otherwise (`WorldFileData.cs:103-117`, `tr_core::map::vanilla_map_paths`).
-        // Those ids ride the post-tile v18 identity block (`save.rs:1328-1330`),
-        // which this listing never reads, so a vanilla-only `<MapFileName>.map`
-        // cannot be resolved here: the port's own `<player folder>/<world stem>.map`
-        // carrier (written beside the vanilla name by `saveglue::save_map`) is
-        // the only check. Cross-file follow-up: a tr-core probe for
-        // `world_id`/`generator_version`/`unique_id`. Without a selected player
-        // the legacy shared `<world>.map` is the only carrier.
+        // the ACTIVE PLAYER's folder under the vanilla `MapFileName`: the
+        // `UniqueId` for `UseGuidAsMapName` worlds, the numeric `WorldId`
+        // otherwise, with the `<WorldId>.map` fallback when the GUID file is
+        // absent (`WorldFileData.cs:105-117`, `tr_core::map::vanilla_map_paths`).
+        // Those ids ride the post-tile v18 identity block (`save.rs:1390-1396`),
+        // so [`vanilla_map_exists`] parses the container on demand; the port's
+        // own `<player folder>/<world stem>.map` carrier (written beside the
+        // vanilla name by `saveglue::save_map`) stays the cheap fallback.
+        // Without a selected player the legacy shared `<world>.map` is the
+        // only carrier.
         has_been_played: match active_player {
-            Some(player) => persist::map_path_for_player(path, player).exists(),
+            Some(player) => {
+                persist::map_path_for_player(path, player).exists()
+                    || vanilla_map_exists(path, player)
+            }
             None => persist::map_path(path).exists(),
         },
         seeds: header.seeds,
@@ -442,6 +444,41 @@ fn world_entry(path: &Path, active_player: Option<&Path>) -> WorldEntry {
         newly_generated: false,
         path: Some(path.to_path_buf()),
     }
+}
+
+/// `WorldMap.TryGetMapPath` (`WorldMap.cs:234-243`) resolved against the
+/// world's saved identity: `<player folder>/<MapFileName>.map`, falling back to
+/// `<WorldId>.map` for `UseGuidAsMapName` worlds (`WorldFileData.cs:105-117`,
+/// [`tr_core::map::vanilla_map_paths`]). The identity rides the post-tile v18
+/// block (`save.rs:1390-1396`), so the container is parsed only when the
+/// player's folder actually holds a `.map` file.
+fn vanilla_map_exists(path: &Path, player: &Path) -> bool {
+    let folder = player.with_extension("");
+    let Ok(entries) = std::fs::read_dir(&folder) else {
+        return false;
+    };
+    let has_map = entries.filter_map(|e| e.ok()).any(|e| {
+        e.path()
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("map"))
+    });
+    if !has_map {
+        return false;
+    }
+    let Ok(raw) = std::fs::read(path) else {
+        return false;
+    };
+    let Ok((world, _)) = tr_core::save::parse(&raw) else {
+        return false;
+    };
+    tr_core::map::vanilla_map_paths(
+        player,
+        world.world_id,
+        world.generator_version,
+        &world.unique_id,
+    )
+    .iter()
+    .any(|candidate| candidate.exists())
 }
 
 /// The `.trwld` fixed-prefix fields beside [`tr_core::binio::TrwldHeader`]

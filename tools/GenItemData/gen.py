@@ -433,11 +433,11 @@ THIS_SKIP_FIELDS = {
 
 SKIP_CALLS = {
     "RebuildTooltip": "tooltip rebuild — no tooltip data in ItemDef",
-    # Item.cs:48919 — the 1803-1807 redirect runs generator-side
+    # Item.cs:41109 — the 1803-1807 redirect runs generator-side
     # (`_cond_redirect` copies the final row of 1533+type-1803); the C# call
     # itself must not execute in the interpreter.
     "SetDefaults": "runtime re-default — redirect handled generator-side",
-    # Item.cs:48924 — Deprecated ids become air; `_cond_deprecated` zeroes the
+    # Item.cs:41114 — Deprecated ids become air; `_cond_deprecated` zeroes the
     # row generator-side, so the runtime call must not execute in the interpreter.
     "TurnToAir": "deprecated→air — zeroed generator-side",
 }
@@ -1274,7 +1274,7 @@ def _cond_isfood(ctx, type_value, body, src, line):
 def _cond_deprecated(ctx, type_value, body, src, line):
     t = ctx.row["type"]
     if 0 < t < ITEM_COUNT and t in ctx.tables["deprecated"]:
-        ctx.deprecated_hit = True  # TurnToAir ⇒ SetDefaults(0), Item.cs:49884-48990
+        ctx.deprecated_hit = True  # TurnToAir ⇒ SetDefaults(0), Item.cs:41112-41115
 
 
 def _cond_infected(ctx, type_value, body, src, line):
@@ -1937,6 +1937,16 @@ NAME_OVERRIDES = {
     584: "3 Second Timer",
     4366: "Eucalyptus Sap",
     585: "5 Second Timer",
+    5147: "Wand of Frosting",
+    5234: "Remnants of Devotion",
+    5237: "Wings of Evil",
+    5240: "Dread of the Red Sea",
+    5241: "Do Not Eat the Vile Mushroom!",
+    5243: "Moonman & Company",
+    5244: "Sunshine of Israpony",
+    5254: "Blessing from the Heavens",
+    5255: "Love is in the Trash Slot",
+    5257: "Hail to the King",
 }
 
 
@@ -3102,7 +3112,7 @@ pub struct ItemDef {
 def emit_variant_tables(registrations, variant_rows):
     """registrations: [(id, variant, condition)]; variant_rows: interpreter rows."""
     lines = []
-    lines.append("""/// The five `ItemVariant`s (`GameContent/Items/ItemVariants.cs:112-116`).
+    lines.append("""/// The five `ItemVariant`s (`GameContent/Items/ItemVariants.cs:113-117`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemVariant {
     Stronger,
@@ -3112,7 +3122,7 @@ pub enum ItemVariant {
     DisabledBossSummon,
 }
 
-/// The four world-seed conditions (`ItemVariants.cs:117-120`).
+/// The four world-seed conditions (`ItemVariants.cs:118-121`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SeedCondition {
     RemixWorld,
@@ -3122,7 +3132,7 @@ pub enum SeedCondition {
 }
 
 /// Fields a `Variant` stat-delta branch touches (the union over
-/// `Item.cs`'s 26 `this.Variant ==/!=` branches).
+/// `Item.cs`'s 25 `this.Variant ==/!=` branches).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VField {
     Rare,
@@ -3187,7 +3197,7 @@ pub enum VOp {
 
 /// One row of the ItemVariants data:
 /// - `condition: Some(c)` — a registration row (`ItemVariants.AddVariant`,
-///   `ItemVariants.cs:121-145`); `variants::select` gates on it.
+///   `ItemVariants.cs:122-146`); `variants::select` gates on it.
 /// - `condition: None` — a delta row from an in-case `Variant ==` branch, or a
 ///   restore row for a `Variant !=` branch (the branch body applies to the
 ///   no-variant state; the restore row reverses it when the variant IS
@@ -3249,7 +3259,7 @@ pub struct VariantOverride {
 
 
 def emit_net_defaults(net_defaults):
-    lines = ["/// `Item.netDefaults` negative-id table (`Item.cs:1211-1367`):",
+    lines = ["/// `Item.netDefaults` negative-id table (`Item.cs:1206-1362`):",
              "/// net id −N → the vanilla item id it names.",
              "pub static NEGATIVE_DEFAULTS: [(i16, u16); %d] = [" % len(net_defaults)]
     chunk = ["(%d, %d)" % (neg, pos) for (neg, pos) in net_defaults]
@@ -3260,7 +3270,7 @@ def emit_net_defaults(net_defaults):
 
 
 def emit_names(names):
-    lines = ["/// `ItemID` const names by id (`ID/ItemID.cs`; `Count = 6196` at :14861).",
+    lines = ["/// `ItemID` const names by id (`ID/ItemID.cs`; `Count = 6196` at :13936).",
              "pub static NAMES: [&str; %d] = [" % len(names)]
     for i in range(0, len(names), 8):
         lines.append("    " + ", ".join(rust_str(n) for n in names[i:i + 8]) + ",")
@@ -3495,18 +3505,18 @@ def emit_test_module(spot_checks, food_ids, deprecated_ids, bait_rare3, variant_
     lines.append("    // rules are visible in the data.")
     lines.append("    #[test]")
     lines.append("    fn test_DW_1_4_food_and_epilogue_rules_present() {")
-    lines.append("        // IsFood ids (ItemID.cs:498, %d of them): SetFoodDefaults" % len(food_ids))
+    lines.append("        // IsFood ids (ItemID.cs:262, %d of them): SetFoodDefaults" % len(food_ids))
     lines.append("        // (DefaultToFood) or, for case-less 4010, the stock shape + holdStyle 1.")
     lines.append("        let food = [%s];" % ", ".join(str(i) for i in sorted(food_ids)))
     lines.append("        assert_eq!(food.len(), %d);" % len(food_ids))
     lines.append("        // 4010 is Deprecated (ItemID.cs:1098) — TurnToAir zeroes it")
-    lines.append("        // (Item.cs:48921-48924); the epilogue holdStyle never applies.")
+    lines.append("        // (Item.cs:41112-41115); the epilogue holdStyle never applies.")
     lines.append("        assert!(same_except_id(&ITEMS[4010], &ITEMS[0]));")
     lines.append("        for &id in &food {")
     lines.append("            if id == 4010 { continue; }")
     lines.append("            let d = &ITEMS[id as usize];")
-    lines.append("            assert_eq!(d.hold_style, 1, \"id {id}\"); // Item.cs:48913-48916")
-    lines.append("            // DefaultToFood — Item.cs:48541-48568")
+    lines.append("            assert_eq!(d.hold_style, 1, \"id {id}\"); // Item.cs:41103-41106")
+    lines.append("            // DefaultToFood — Item.cs:40747-40772")
     lines.append("            assert!(d.consumable, \"id {id}\");")
     lines.append("            assert!(d.use_turn, \"id {id}\");")
     lines.append("            assert_eq!((d.use_time, d.use_animation), (17, 17), \"id {id}\");")
@@ -3514,26 +3524,22 @@ def emit_test_module(spot_checks, food_ids, deprecated_ids, bait_rare3, variant_
     lines.append("            // the DefaultToFood stock (rare 1, buyPrice(0,0,20) = 2000) is")
     lines.append("            // overridden for most foods, so only the timings pin here.")
     lines.append("        }")
-    lines.append("        // bait rare ladder — Item.cs:48838-48852: bait >= 50 → rare 3")
+    lines.append("        // bait rare ladder — Item.cs:41028-41042: bait >= 50 → rare 3")
     lines.append("        for &id in &[%s] {" % ", ".join(str(i) for i in bait_rare3))
     lines.append("            assert_eq!(ITEMS[id as usize].rare, 3, \"id {id}\");")
     lines.append("        }")
-    lines.append("        // 1803-1807 redirect — Item.cs:48917-48920: rows equal 1533-1537's")
+    lines.append("        // 1803-1807 redirect — Item.cs:41107-41110: rows equal 1533-1537's")
     lines.append("        for k in 0..5 {")
     lines.append("            assert!(same_except_id(&ITEMS[1803 + k], &ITEMS[1533 + k]), \"redirect {k}\");")
     lines.append("        }")
-    lines.append("        // deprecated ids → TurnToAir ⇒ the id-0 row — Item.cs:48921-48924")
-    lines.append("        // (a09-I01-5: the old second span `:49884-48990` was reversed and")
-    lines.append("        // named no C# range).")
-    lines.append("        // 6160 SharpBarb / 6170 TimerCrit / 6171 BejeweledStaff are NOT deprecated:")
-    lines.append("        // their real cases are `DefaultToAccessory` + `SetShopValues(Orange3,")
-    lines.append("        // sellPrice(0,1))` (Item.cs:39719-39722 / :39786-39789) and")
-    lines.append("        // `DefaultToStaff(126, 6f, 22, 15)` + `SetWeaponValues(27, 6f)` +")
-    lines.append("        // `SetShopValues(Pink5, sellPrice(0,1))` (Item.cs:39794-39798). The")
-    lines.append("        // generator still emits the band's zero rows for them, so they must not")
-    lines.append("        // be asserted as air here; registry.rs's `ITEM_CORRECTIONS` supplies the")
-    lines.append("        // 6160/6170/6171 rows until the table is regenerated.")
-    lines.append("        for &id in &[%s] {" % ", ".join(str(i) for i in sorted(i for i in deprecated_ids if i not in (6160, 6170, 6171))))
+    lines.append("        // deprecated ids → TurnToAir ⇒ the id-0 row — Item.cs:41112-41115")
+    lines.append("        // (TurnToAir calls SetDefaults(0) at Item.cs:42076-42082).")
+    lines.append("        // 6160 SharpBarb / 6170 TimerCrit / 6171 BejeweledStaff ARE deprecated")
+    lines.append("        // (ItemID.cs:1098): their case bodies (`DefaultToAccessory` /")
+    lines.append("        // `DefaultToStaff`, Item.cs:39719-39722 / :39786-39789 / :39794-39798)")
+    lines.append("        // are overwritten by the SetDefaults epilogue, so their final row is")
+    lines.append("        // the air row (registry.rs c2059 pins the same three ids air).")
+    lines.append("        for &id in &[%s] {" % ", ".join(str(i) for i in sorted(deprecated_ids)))
     lines.append("            assert!(same_except_id(&ITEMS[id as usize], &ITEMS[0]), \"deprecated {id}\");")
     lines.append("        }")
     lines.append("    }")
@@ -3542,9 +3548,9 @@ def emit_test_module(spot_checks, food_ids, deprecated_ids, bait_rare3, variant_
     lines.append("    #[test]")
     lines.append("    fn test_DW_1_2_negative_defaults_and_on_created() {")
     lines.append("        assert_eq!(NEGATIVE_DEFAULTS.len(), 48);")
-    lines.append("        assert_eq!(NEGATIVE_DEFAULTS[47], (-1, 3521)); // Item.cs:1217-1219")
-    lines.append("        assert_eq!(NEGATIVE_DEFAULTS[0], (-48, 3480)); // Item.cs:1358-1360")
-    lines.append("        assert_eq!(ON_CREATED, &[(5437, 5358)]); // Item.cs:48936-48942")
+    lines.append("        assert_eq!(NEGATIVE_DEFAULTS[47], (-1, 3521)); // Item.cs:1212-1214")
+    lines.append("        assert_eq!(NEGATIVE_DEFAULTS[0], (-48, 3480)); // Item.cs:1353-1355")
+    lines.append("        assert_eq!(ON_CREATED, &[(5437, 5358)]); // Item.cs:41126-41132")
     lines.append("    }")
     lines.append("")
     lines.append("    // DW-1.2 — the ItemVariants tables (25 registrations + delta rows).")
@@ -3554,7 +3560,7 @@ def emit_test_module(spot_checks, food_ids, deprecated_ids, bait_rare3, variant_
     lines.append("            .iter()")
     lines.append("            .filter(|r| r.condition.is_some())")
     lines.append("            .collect();")
-    lines.append("        assert_eq!(regs.len(), 25); // ItemVariants.cs:121-145")
+    lines.append("        assert_eq!(regs.len(), 25); // ItemVariants.cs:122-146")
     lines.append("        let deltas: Vec<_> = VARIANT_OVERRIDES")
     lines.append("            .iter()")
     lines.append("            .filter(|r| r.condition.is_none())")
@@ -3570,7 +3576,7 @@ def emit_test_module(spot_checks, food_ids, deprecated_ids, bait_rare3, variant_
     lines.append("        assert!(r112.set.contains(&VOp::Set(VField::Damage, VVal::Int(85))));")
     lines.append("        assert!(r112.set.contains(&VOp::Set(VField::UseAnimation, VVal::Int(12))));")
     lines.append("        assert!(r112.set.contains(&VOp::Set(VField::UseTime, VVal::Int(12))));")
-    lines.append("        // 544 DisabledBossSummon loses the use block — Item.cs:7873-7880")
+    lines.append("        // 544 DisabledBossSummon loses the use block — Item.cs:6795-6805")
     lines.append("        let r544 = deltas")
     lines.append("            .iter()")
     lines.append("            .find(|r| r.id == 544 && r.variant == ItemVariant::DisabledBossSummon)")
@@ -3596,9 +3602,9 @@ def emit_test_module(spot_checks, food_ids, deprecated_ids, bait_rare3, variant_
     lines.append("    // infected-seed table and the key-mould redirect.")
     lines.append("    #[test]")
     lines.append("    fn test_G3_item_flags_and_seed_tables() {")
-    lines.append("        // Iron Shortsword, case 6 — Item.cs:1467-1470")
+    lines.append("        // Iron Shortsword, case 6 — Item.cs:1440-1454 (:1450/:1453)")
     lines.append("        assert!(ITEMS[6].no_melee && ITEMS[6].no_use_graphic);")
-    lines.append("        // Torch, DefaultToTorch — Item.cs:1489-1490 / :48470-48471")
+    lines.append("        // Torch — Item.cs:1470-1471 / DefaultToTorch :40684-40685")
     lines.append("        assert!(ITEMS[8].flame && ITEMS[8].no_wet);")
     lines.append("        // The three drills that inherit case 2774 (G3-9)")
     lines.append("        assert!(ITEMS[2779].no_melee && ITEMS[2779].no_use_graphic);")
@@ -3608,14 +3614,14 @@ def emit_test_module(spot_checks, food_ids, deprecated_ids, bait_rare3, variant_
     lines.append("        for id in [190u16, 273, 368, 674, 675, 757, 1226, 1826, 5382] {")
     lines.append("            assert!(ITEMS[id as usize].shoots_every_use, \"id {id}\");")
     lines.append("        }")
-    lines.append("        // Equip slot: Architect Gizmo Pack backSlot 8 (Item.cs:27683)")
+    lines.append("        // Equip slot: Architect Gizmo Pack backSlot 8 (Item.cs:23332)")
     lines.append("        assert_eq!(ITEMS[3061].back_slot, 8);")
     lines.append("        assert_eq!(ITEMS[112].wing_slot, -1);")
-    lines.append("        // Key-mould redirect (G3-8): Item.cs:48917-48920")
+    lines.append("        // Key-mould redirect (G3-8): Item.cs:41107-41110")
     lines.append("        assert_eq!(canonical_type(1803), 1533);")
     lines.append("        assert_eq!(canonical_type(1807), 1537);")
     lines.append("        assert_eq!(canonical_type(1), 1);")
-    lines.append("        // Infected-seed shoot speed (G3-7): Item.cs:2180-2183")
+    lines.append("        // Infected-seed shoot speed (G3-7): Item.cs:2051-2054")
     lines.append("        assert_eq!(shoot_speed_for_seed(&ITEMS[66], false), 4.0);")
     lines.append("        assert!((shoot_speed_for_seed(&ITEMS[66], true) - 8.8).abs() < 1e-3);")
     lines.append("    }")
@@ -3631,11 +3637,11 @@ def emit(rows, names, net_defaults, on_created, registrations, variant_rows,
     parts.append("// Do not edit by hand.")
     parts.append("")
     parts.append("//! Per-id item defaults — the effective result of `Item.SetDefaults(type)`")
-    parts.append("//! on a fresh item (`Item.cs:48663-48926`): `ResetStats` stock")
-    parts.append("//! (`:48944-49051`), the `SetDefaults1-5` / `SetFoodDefaults` case bodies,")
-    parts.append("//! the `DefaultTo*` helpers and the dispatcher epilogue (`:48713-48925`),")
-    parts.append("//! plus `netDefaults` (`:1211-1367`), `OnCreated` (`:48936-48942`) and the")
-    parts.append("//! `ItemVariants` tables (`ItemVariants.cs:109-146`). Regenerate with")
+    parts.append("//! on a fresh item (`Item.cs:40853-41116`): `ResetStats` stock")
+    parts.append("//! (`:41134-41241`), the `SetDefaults1-5` / `SetFoodDefaults` case bodies,")
+    parts.append("//! the `DefaultTo*` helpers and the dispatcher epilogue (`:40903-41116`),")
+    parts.append("//! plus `netDefaults` (`:1206-1362`), `OnCreated` (`:41126-41132`) and the")
+    parts.append("//! `ItemVariants` tables (`ItemVariants.cs:110-147`). Regenerate with")
     parts.append("//! `python tools/GenItemData/gen.py` — a second run must produce an empty")
     parts.append("//! diff. Never hand-edit.")
     parts.append("")
@@ -3644,7 +3650,7 @@ def emit(rows, names, net_defaults, on_created, registrations, variant_rows,
     parts.append(STRUCT_TEMPLATE)
     parts.append("")
     parts.append("/// `ITEMS[id]` — the effective defaults for every vanilla item id")
-    parts.append("/// 0..%d (`ItemID.Count = 6196`, `ItemID.cs:14861`)." % (ITEM_COUNT - 1))
+    parts.append("/// 0..%d (`ItemID.Count = 6196`, `ItemID.cs:13936`)." % (ITEM_COUNT - 1))
     parts.append("pub static ITEMS: [ItemDef; %d] = [" % ITEM_COUNT)
     parts.extend(emit_rows(rows, names, multi_flags))
     parts.append("];")

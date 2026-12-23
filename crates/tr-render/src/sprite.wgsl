@@ -411,7 +411,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         discard;
     }
     var tex = sample_tex(in.uv, in.layer);
-    if (tex.a < 0.01) {
+    // `BlendState.AlphaBlend` is (One, OneMinusSrcAlpha), so an alpha-0 texel
+    // still ADDS its rgb (tile flames / shimmer glows baked into a layer
+    // target as `Color(200,200,200,0)`). Only a texel with no rgb either is a
+    // true no-op; discarding it keeps the optimization without dropping
+    // additive content on the target composites (`Main.cs:65050-65051`).
+    if (tex.a < 0.01 && max(tex.r, max(tex.g, tex.b)) < 0.01) {
         discard;
     }
     // "Trippy" light mode: split the texture channels horizontally, like the

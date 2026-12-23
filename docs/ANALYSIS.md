@@ -5664,7 +5664,17 @@ geometry; the screens, coordinates and flow are in `docs/UI.md` в†’
   `UIWorldCreationAdvanced` is ported. The seed plate's click opens the
   Advanced tab — the degradation is gone.
 * **Credits** (`menuMode` 3000) is the world backdrop + the single Back row;
-  the `SkyManager.Activate("CreditsRoll")` cinematic is not ported.
+  the `SkyManager.Activate("CreditsRoll")` cinematic is not ported. The port
+  draws the `CreditsRollComposer` text roll as the page body over the world
+  backdrop (`Menu::draw_credits`, with two port-specific credit lines —
+  `Terrustaria` / `DreadLord025` — before `CreditsRollCategory_EndingNotes`) —
+  an accepted approximation (AUDIT 4 c6566).
+* **The title-screen social-media strip** (`DrawSocialMediaButtons`,
+  `Main.cs:53465-53474`: the 8 `TitleLinkButton` icons at
+  `(18 + 30*i, screenHeight - 26 - upBump)`, `Main.cs:53259-53262`, suppressed
+  when `WorldGen.drunkWorldGen`) is not drawn. The port keeps only the 32 px
+  `upBump` line position (`version_up_bump`) and the `drunk_world` version
+  suppression — an accepted deviation (AUDIT 4 c6563).
 * **The legacy create flows** (menuModes 2/3/7/8/16/17-24/222/в€’7/в€’71/5000)
   and the colour-palette renderer (`Main.cs:51122-51450`) are not ported вЂ”
   dead from the modern menu; `Main.menuMode == 10` is a pass-through.

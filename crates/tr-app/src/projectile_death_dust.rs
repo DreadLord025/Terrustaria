@@ -92,33 +92,33 @@ use crate::projectile::{Projectile, TRAIL_RING_CAP};
 
 /// `Color.Lerp(a, b, t)` (XNA/FNA): `amount = MathHelper.Clamp(t, 0, 1)`, then
 /// the per-channel `(int)(a + (b - a) * amount)` — the 384/386
-/// CornflowerBlue→White blend. The clamp matters for type 1024 (`:74824`),
-/// whose `num596 / 10f` reaches 1.1/1.2; every other caller passes `t <= 1`.
+/// CornflowerBlue→White blend. The clamp matters for type 1024 (`:76352`),
+/// whose `num620 / 10f` reaches 1.1/1.2; every other caller passes `t <= 1`.
 fn lerp_color(a: Color, b: Color, t: f32) -> Color {
     let t = t.clamp(0.0, 1.0);
     let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t) as u8;
     Color::new(l(a.r, b.r), l(a.g, b.g), l(a.b, b.b), l(a.a, b.a))
 }
 
-/// `Vector2.Normalize` with a zero guard for the walking arms. The C# site it
-/// covers (507/508) calls XNA's `Normalize` unguarded, which
-/// divides by the length and yields `NaN` for an exactly-zero vector — NOT
-/// zero. The port's `normalize_or_zero` maps that single case to `(0, 0)`, a
-/// deliberate divergence: the C# NaN would instead cull the dust on the
-/// rectangle cast.
+/// `Utils.SafeNormalize(Vector2.Zero)` (`Utils.cs:1928-1935`) for the guarded
+/// arms (e.g. the 662/685/680 `oldVelocity.SafeNormalize(Vector2.Zero)`):
+/// an exactly-zero (or NaN) vector maps to `(0, 0)`, the C# default.
+/// Arms that mirror XNA's unguarded `Vector2.Normalize` use [`xna_normalize`]
+/// instead (zero → `(NaN, NaN)`).
 fn safe_normalize(v: Vec2) -> Vec2 {
     v.normalize_or_zero()
 }
 
 /// XNA `Vector2.Normalize` **without** the zero guard — the 523 kick
-/// (`Projectile.cs:74649`): divides by the length, so an exactly-zero input
-/// yields `(NaN, NaN)` (the C# keeps that NaN; `safe_normalize` would zero
-/// it). Distinct from [`safe_normalize_unit_y`] and the walking arms.
+/// (`Projectile.cs:74649`) and the 507/508 walk (`:75410`): divides by the
+/// length, so an exactly-zero input yields `(NaN, NaN)` (the C# keeps that
+/// NaN, and `new_dust`'s rectangle cast then culls the spawn). Distinct from
+/// [`safe_normalize_unit_y`] and the guarded SafeNormalize arms.
 fn xna_normalize(v: Vec2) -> Vec2 {
     v.normalize()
 }
 
-/// `Utils.SafeNormalize(Vector2.UnitY)` (`Utils.cs:1837-1844`): the default
+/// `Utils.SafeNormalize(Vector2.UnitY)` (`Utils.cs:1928-1935`): the default
 /// `UnitY` when the vector is exactly zero OR has a NaN component, else XNA's
 /// `Vector2.Normalize` (which yields NaN for a non-zero input whose length
 /// underflows — unreachable through this guard's normal path).
@@ -131,7 +131,7 @@ fn safe_normalize_unit_y(v: Vec2) -> Vec2 {
 }
 
 /// `base.position.X += base.width / 2` — the inline resize idiom's **integer**
-/// half widths (`Projectile.cs:73822-73827`, `:73869-73881`, `:74994-74999`).
+/// half widths (`Projectile.cs:73163-73169`, `:75250-75255`, `:75303-75308`).
 /// Distinct from `Entity.Center` (`Entity.cs:50-60`), which adds `width / 2f`;
 /// arms that read `base.Center` keep the float form. The two differ by 0.5 px
 /// on an odd width, so only the int-division arms use this helper.
@@ -169,7 +169,7 @@ fn fairy_queen_dust_color(s: &DeathSnapshot) -> Color {
     )
 }
 
-/// `Utils.ToRotationVector2(angle)` (`Utils.cs:1665-1668`): `(cos, sin)` in
+/// `Utils.ToRotationVector2(angle)` (`Utils.cs:1733-1736`): `(cos, sin)` in
 /// double of the widened float, cast back to f32.
 fn rotation_vector(angle: f32) -> Vec2 {
     Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32)
@@ -181,7 +181,7 @@ fn lerp_vec(a: Vec2, b: Vec2, t: f32) -> Vec2 {
     a + (b - a) * t
 }
 
-/// `Utils.RotatedBy(radians)` (`Utils.cs:1675-1684`, centre = 0): the cos/sin
+/// `Utils.RotatedBy(radians)` (`Utils.cs:1744-1753`, centre = 0): the cos/sin
 /// run in DOUBLE of the widened float angle, cast back to f32, then the f32
 /// component multiply-add — the firework rings' and the 385 ring's per-spoke
 /// spin (the C# `.RotatedBy(angle)` binds the `double` overload).
@@ -191,7 +191,7 @@ fn rotated_by(v: Vec2, angle: f32) -> Vec2 {
     Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c)
 }
 
-/// `Vector2.ToRotation` (`Utils.cs:1655-1658`): `(float)Math.Atan2(Y, X)`.
+/// `Vector2.ToRotation` (`Utils.cs:1721-1724`): `(float)Math.Atan2(Y, X)`.
 fn to_rotation(v: Vec2) -> f32 {
     (v.y as f64).atan2(v.x as f64) as f32
 }
@@ -230,7 +230,7 @@ fn smooth_step_vec(a: Vec2, b: Vec2, t: f32) -> Vec2 {
     Vec2::new(smooth_step_f32(a.x, b.x, t), smooth_step_f32(a.y, b.y, t))
 }
 
-/// The firework rings' shared velocity kick (`:76489-76500` et al.): read the
+/// The firework rings' shared velocity kick (`:78163-78177` et al.): read the
 /// dust's OWN post-spawn velocity, guard an exactly-zero vector to `(1, 0)`,
 /// rescale it to `speed` (the `speed / sqrt(x²+y²)` factor), apply the per-axis
 /// `xmul`/`ymul` (left-associated f32, the C#'s `x * factor * 1.25f`), then
@@ -250,7 +250,7 @@ fn ring_kick(d: &mut tr_core::particles::Dust, speed: f32, damp: f32, xmul: f32,
     d.velocity.y += sy;
 }
 
-/// `Utils.NextVector2Square(min, max)` (`Utils.cs:1251-1254`): TWO
+/// `Utils.NextVector2Square(min, max)` (`Utils.cs:1278-1281`): TWO
 /// `NextDouble` draws, `(max-min)*NextDouble()+min` per axis — the
 /// queen-slime/sparkle rings' position jitter.
 fn next_vector2_square(rng: &mut UnifiedRandom, min: f32, max: f32) -> Vec2 {
@@ -259,7 +259,7 @@ fn next_vector2_square(rng: &mut UnifiedRandom, min: f32, max: f32) -> Vec2 {
     Vec2::new(x, y)
 }
 
-/// `Utils.RotatedByRandom(maxRadians)` (`Utils.cs:1697-1700`): TWO
+/// `Utils.RotatedByRandom(maxRadians)` (`Utils.cs:1777-1780`): TWO
 /// `NextDouble` draws, `RotatedBy(NextDouble()*max − NextDouble()*max)` —
 /// the 659 spirit-flame ring's position scatter. Returns the rotated vector
 /// (the double-angle [`rotated_by`] precision).
@@ -270,7 +270,7 @@ fn rotated_by_random(rng: &mut UnifiedRandom, v: Vec2, max_radians: f32) -> Vec2
     Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c)
 }
 
-/// `NPC.AI_121_QueenSlime_GetDustColor` (`NPC.cs:45121-45124`): TWO
+/// `NPC.AI_121_QueenSlime_GetDustColor` (`NPC.cs:45675-45680`): TWO
 /// `NextFloat` draws — `Lerp((0,160,255), Lerp((200,200,200),(255,80,255),
 /// NextFloat), NextFloat)`. The inner lerp's float draws FIRST (the C#
 /// argument evaluation order: the inner `Color.Lerp` is `value2`).
@@ -366,7 +366,7 @@ fn dd2_explosion_dust(
     // double-feeds the shared `:73145-73159` loop).
 }
 
-/// The trail-position dust PAIR (`:77064-77073`): for `i in start..end`, two
+/// The trail-position dust PAIR (`:78789-78836`): for `i in start..end`, two
 /// dust of `dust_type` at `pos − oldVel×(30/i)` box 8×8 speed oldVel alpha
 /// `alpha`, scale `scale_a` (noGravity when `ng_a`, vel×`mul_a`) + scale
 /// `scale_b` (noGravity when `ng_b`, vel×`mul_b`). The 115/116 shape (position
@@ -407,7 +407,7 @@ fn trail_pair(
     }
 }
 
-/// The trail-position dust PAIR at `oldPos` (`:77125-77134`): the [`trail_pair`]
+/// The trail-position dust PAIR at `oldPos` (`:78856-78888`): the [`trail_pair`]
 /// shape but the position base is `s.old_pos` — the 132/156 shape. No explicit
 /// draw.
 #[allow(clippy::too_many_arguments)]
@@ -446,7 +446,7 @@ fn trail_pair_oldpos(
     }
 }
 
-/// `Utils.NextVector2Circular(rng, halfW, halfH)` (`Utils.cs:1266-1269`):
+/// `Utils.NextVector2Circular(rng, halfW, halfH)` (`Utils.cs:1293-1296`):
 /// `NextVector2Unit() * (halfW, halfH) * NextFloat()` — the unit draw (one
 /// `NextFloat`, float angle, double cos/sin) THEN a second `NextFloat` radius.
 fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> Vec2 {
@@ -456,7 +456,7 @@ fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> V
     Vec2::new(unit.x * half_w * r, unit.y * half_h * r)
 }
 
-/// The bottom-edge single-dust arm (`:74477-74485` et al.): gated
+/// The bottom-edge single-dust arm (`:75978-76019` et al.): gated
 /// `velocity.Y > 0`, one dust of `dust_type` at `pos + (0, h−2)` box 2×2,
 /// `position.X -= 2`, `alpha = 38`, `velocity *= 0.1`, `velocity += −oldVel ×
 /// 0.25`, `scale = 0.95`, optionally `noGravity`. The 239/245/264 shape. No
@@ -485,7 +485,7 @@ fn bottom_dust(
     }
 }
 
-/// The center-lerp dust burst (`:73469-73477` et al.): `Next(count_min,
+/// The center-lerp dust burst (`:74866-74878` et al.): `Next(count_min,
 /// count_max)` dust of `dust_type` at Center 0×0 alpha 100 scale `scale`, each
 /// `velocity *= vel_mul`, `velocity.Y -= 1`, optionally `position -= One×4`,
 /// then `position = Lerp(position, Center, 0.5)`, `noGravity = true`. The

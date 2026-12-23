@@ -1230,6 +1230,29 @@ impl App {
                     _ => {}
                 }
             }
+            module_id::CREATIVE_PERMISSIONS => {
+                // `NetCreativePowerPermissionsModule.cs:20-37`:
+                // `[0][ushort id][byte level]` (server refuses it; client applies).
+                self.creative_powers
+                    .deserialize_permission_message(body, false);
+            }
+            module_id::CREATIVE_POWERS => {
+                // `NetCreativePowersModule.cs:16-25`: `[ushort id]` + the
+                // power's own `DeserializeNetMessage` body.
+                let my_player = self.local_id as u8;
+                self.creative_powers
+                    .deserialize_net_message(body, my_player);
+            }
+            module_id::TELEPORT_PYLON => {
+                // `NetTeleportPylonModule.cs:36-80`: `[byte sub][short x]
+                // [short y][byte type]`. The port's client pylon list is
+                // scanned from the replicated tile entities, so the frame is
+                // consumed (well-formed check) without a separate store.
+                if r.u8().is_none() || r.i16().is_none() || r.i16().is_none() || r.u8().is_none()
+                {
+                    return;
+                }
+            }
             // R-L7-5 — the client-side banner/crafting/leashed/scan arms now
             // apply to the port stores (`App.banners`, `App.net_stores`).
             module_id::BANNERS => {

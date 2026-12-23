@@ -287,7 +287,16 @@ fn place_tile_net(
     // (c2438/c2439). `place_item_tile_kills_with_rng` is the stream-aware
     // entry re-exported by `tr_core::edit`; the discarded `TileKill` record is
     // the same one the plain wrapper drops.
-    let placed = if edit::place_item_tile_kills_with_rng(
+    // `Collision.EmptyTile` (`Collision.cs:1363-1374`): the live local
+    // player's hitbox vetoes the placement on the net `17` route too.
+    let players: Vec<(f32, f32, f32, f32)> = app
+        .player
+        .as_ref()
+        .filter(|p| !p.dead && !p.ghost)
+        .map(|p| (p.x, p.y, p.width, p.height))
+        .into_iter()
+        .collect();
+    let placed = if edit::place_item_tile_kills_with_rng_players(
         &mut app.world,
         x,
         y,
@@ -295,6 +304,7 @@ fn place_tile_net(
         style,
         -1,
         app.rngs.global(),
+        &players,
     )
     .is_some()
     {
@@ -1558,6 +1568,12 @@ pub(crate) fn host_player_hp(app: &mut App, server: &net::Server, id: u32, hp: i
 /// on demand for a pre-spawn slot, the C# `Main.player[num145]` always
 /// existing — a14-g02-11).
 pub(crate) fn client_player_hp(app: &mut App, player_id: u8, hp: i16, max_hp: i16) {
+    // `MessageBuffer.cs:1150`: `if (num145 != Main.myPlayer || Main.ServerSideCharacter)`
+    // — the port has no ServerSideCharacter, so a `16` naming the local slot
+    // is dropped instead of creating a phantom remote peer (c2952).
+    if player_id as u32 == app.local_id {
+        return;
+    }
     let id = player_id as u32;
     let p = app.remote_players.entry(id).or_default();
     p.id = id;

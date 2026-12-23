@@ -181,9 +181,11 @@ pub(crate) struct App {
     /// `Main.bgStyle`: the biome background style currently being drawn (0 forest,
     /// 2 desert, 4 ocean, 7 snow; the full vanilla table also has 1/3/5/6/8/9/10..14).
     pub(crate) bg_style: i32,
-    /// `Main.bgDelay`: ticks to wait before starting a new transition (30 normally,
-    /// 60 for a forest->forest variant swap); negative while the post-switch
-    /// cooldown counts back up.
+    /// `Main.bgDelay`: ticks to wait before starting a new transition (30
+    /// normally, 60 whenever the TARGET style is forest, `IsForest[newBackgroundStyle]`);
+    /// on the switch `bgDelay = 0` if the target is forest, else `-60` while the
+    /// cooldown counts back up (`DrawBG_HandleBackgroundTransition`,
+    /// `Main.cs:65789-65814`).
     pub(crate) bg_delay: i32,
     /// `Main.instantBGTransitionCounter`: forces `bgStyle` on the first frames
     /// after a world load so the background starts on the right biome.
@@ -221,8 +223,9 @@ pub(crate) struct App {
     pub(crate) player_step: FixedStepper,
     pub(crate) npc_step: FixedStepper,
     pub(crate) npcs: Vec<Npc>,
-    /// `Player.talkNPC` (`Player.cs:27494`'s latch) — the NPC the chat dialog
-    /// is open for; `None` is the C#'s `-1`.
+    /// `Player.talkNPC` (`Player.cs:4005`, latched by `SetTalkNPC` `:4363-4392`) —
+    /// the NPC the chat dialog is open for (`App::npcs` index, re-resolved by
+    /// `remap_npc_latches` after the Vec compacts); `None` is the C#'s `-1`.
     pub(crate) talk_npc: Option<usize>,
     /// `Main.npcChatText` (`Main.cs:1755`) — the chat dialog's line.
     pub(crate) npc_chat_text: String,
@@ -284,12 +287,12 @@ pub(crate) struct App {
     /// `ShopHelper.GetShoppingSettings`, the close resets to `NotInShop`
     /// (`{1f, ""}`). The happiness button + the shop chrome read it.
     pub(crate) shopping_settings: crate::happiness::ShoppingSettings,
-    /// W4-f30 — `NPC.PreventJojaColaDialog` (`NPC.cs:6629`): the Dryad's
+    /// W4-f30 — `NPC.PreventJojaColaDialog` (`NPC.cs:6660`): the Dryad's
     /// Stardew bit latches it after the gift so the cola reminder does not
     /// re-print over the thank-you line. Cleared on the chat close
-    /// (`NPC.cs:93772`/`:95303`).
+    /// (`NPC.cs:95058`).
     pub(crate) prevent_joja_cola_dialog: bool,
-    /// W4-f30 — `NPC.RerollDryadText` (`NPC.cs:6631`): the Stardew bit's
+    /// W4-f30 — `NPC.RerollDryadText` (`NPC.cs:6662`): the Stardew bit's
     /// text-reroll state machine (`NPCChatPanel.cs:199-208`): 2 right after
     /// the gift, 1 once the Dryad enters the animation state 24, 0 once she
     /// leaves it (the chat re-rolls to `GetChat()`).
@@ -1339,7 +1342,8 @@ pub(crate) struct App {
     /// `Player.cursorItemIconEnabled` (`Player.cs:1856`): the held-tool
     /// cursor-icon latch — the wiring/mining tools arm it in reach
     /// (`Player.cs:46756-46760`/`:45620-45624`), `MouseOversClear` clears
-    /// it per update (`Main.cs:46503-46513`, `:17035`). S1-W4-g81.
+    /// it per accepted non-capturing update (`Main.cs:47742-47752`, called
+    /// at `:17310`). S1-W4-g81.
     pub(crate) cursor_item_icon_enabled: bool,
     /// `Player.cursorItemIconID` (`Player.cs:1854`): the tile-interaction
     /// hover-icon override — `TileInteractionsMouseOver`'s arms decode the
@@ -1363,9 +1367,10 @@ pub(crate) struct App {
     pub(crate) cursor_item_icon_push: i32,
     /// `Player.cursorItemIconReversed` (`Player.cs:1852`): layer 40's
     /// `SpriteEffects.FlipHorizontally` (`Main.cs:45083-45086`). Cleared
-    /// ONCE per frame at the `DoUpdate` head (`Main.cs:16842`), NOT inside
-    /// `MouseOversClear` — the two clears ride different clocks
-    /// (research/244 §3.2). W4-g86 research/244 phase 1.
+    /// ONCE per frame at the `DoUpdate` head (`Main.cs:17117`), NOT inside
+    /// `MouseOversClear` (definition `:47742-47752`, called at `:17310` —
+    /// the quad clears on every accepted non-capturing update, the reversed
+    /// flag at the head). W4-g86 research/244 phase 1.
     pub(crate) cursor_item_icon_reversed: bool,
     /// `Main._itemIconCacheScreenPosition`/`_itemIconCacheSelectedItemID`/
     /// `_itemIconCacheTime` (`Main.cs:2411-2415`): the 10-frame icon
@@ -5821,19 +5826,55 @@ impl App {
         }
     }
 
+    /// `_text.MinWidth` for the bestiary search box: `Font.MeasureString(Text)
+    /// * 0.8` + 12 px padding per side (`UITextPanel.cs:132-134`);
+    /// `UISearchBar.cs:101` compares `_text.GetDimensions().X + (int)_text.MinWidth.Pixels`.
+    fn bestiary_search_measure(
+        renderer: Option<&SpriteRenderer>,
+        lookups: &crate::assets::Lookups,
+        text: &str,
+    ) -> f32 {
+        let w = match renderer {
+            Some(r) => crate::ui::text::hud_text_width(r, lookups, text, 0.8),
+            None => crate::ui::text::ui_font_width(lookups, text, 0.8)
+                .unwrap_or(text.chars().count() as f32 * 8.0 * 0.8),
+        };
+        w + 24.0
+    }
+
+    /// The inner search bar's element rect + text x for the bestiary box
+    /// (`UIWrappedSearchBar.AddSearchBar`: the box panel `SetPadding(0)`, the
+    /// inner `UISearchBar` fills it and `_text` fills the bar).
+    fn bestiary_search_geom(&self) -> ([f32; 4], f32) {
+        let (sw, sh) = self.hud_screen_size();
+        let bar = crate::ui::bestiary_screen::search_bar_rect(Vec2::new(sw, sh));
+        let (_button, box_rect, _cancel) = crate::ui::bestiary_screen::search_pieces(bar);
+        (box_rect, box_rect[0])
+    }
+
     /// The bestiary search bar's text input (`UISearchBar.DrawSelf:145-167`):
     /// while `IsWritingText`, `Main.GetInputText` edits `actualContents`
     /// every frame and `SetContents` fires `OnSearchContentsChanged` →
     /// `UpdateBestiaryContents`. The port appends the character through the
-    /// bar's 50-unit cap (`SearchBar::set_contents`) and rebuilds.
+    /// bar's 50-unit cap and runs the `:83` `TrimDisplayIfOverElementDimensions(0)`
+    /// at set time (the search-bar box rect + `_text.MinWidth` measure), then
+    /// rebuilds.
     pub(crate) fn bestiary_search_character(&mut self, c: char) {
+        let (elem_rect, text_x) = self.bestiary_search_geom();
         let contents = {
+            let renderer = self.renderer.as_ref();
+            let lookups = &self.lookups;
             let bar = &mut self.bestiary_ui.search;
             if !bar.bar.is_writing_text {
                 return;
             }
             let next = format!("{}{}", bar.bar.actual_contents, c);
-            bar.set_contents(&next, false);
+            // `UISearchBar.SetContents` (`UISearchBar.cs:83`) trims the display
+            // to the element width and writes `actualContents = _text.Text`
+            // (`:111`) before OnContentsChanged.
+            bar.set_contents_trimmed(&next, false, elem_rect, text_x, 0, |t| {
+                Self::bestiary_search_measure(renderer, lookups, t)
+            });
             bar.search_string.clone()
         };
         let (sw, sh) = self.hud_screen_size();
@@ -5850,13 +5891,21 @@ impl App {
     /// (`:69`, `:84-87`), so Backspace on an empty box neither rebuilds the
     /// contents nor deselects the entry (c0218).
     pub(crate) fn bestiary_search_backspace(&mut self) {
+        let (elem_rect, text_x) = self.bestiary_search_geom();
         let changed = {
+            let renderer = self.renderer.as_ref();
+            let lookups = &self.lookups;
             let bar = &mut self.bestiary_ui.search;
             if !bar.bar.is_writing_text {
                 return;
             }
             let next = crate::ui::search_bar::trim_last_character(&bar.bar.actual_contents);
-            bar.set_contents(&next, false)
+            // `UISearchBar.SetContents` (`UISearchBar.cs:83`) trims the display
+            // to the element width and writes `actualContents = _text.Text`
+            // (`:111`) before OnContentsChanged.
+            bar.set_contents_trimmed(&next, false, elem_rect, text_x, 0, |t| {
+                Self::bestiary_search_measure(renderer, lookups, t)
+            })
         };
         if !changed {
             return; // `:69` same-string no-op -> no `:84-87` OnContentsChanged
@@ -6341,6 +6390,18 @@ impl App {
                     // Seed it from the played `.plr` so a reload keeps the gold
                     // the save wrote (`saveglue.rs`'s `PlayerFileWrite`).
                     world.tax_money = file.tax_money;
+                    // c3652 - `Player.FindSpawn` (`Player.cs:55315-55332`): the active
+                    // world's `.plr` spawn row (`spX/spY/spI/spN`) is the live bed
+                    // spawn; the `.wld` format carries none of its own, so seed
+                    // `World::bed_spawn` from the character file when the native
+                    // `.trwld` v5 tail has none.
+                    if world.bed_spawn.is_none() {
+                        if let Some((x, y, _, _)) = file.spawn_points.iter().find(
+                            |(_, _, id, name)| *id == world.world_id && *name == world.name,
+                        ) {
+                            world.bed_spawn = Some((*x, *y));
+                        }
+                    }
                     // The `.plr` LOOK (`Player.cs:55158` hair, `:55213`
                     // skinVariant, `:55279-55285` the seven RGB colours).
                     // `hydrate_from_file` keeps the stat block
@@ -7264,12 +7325,14 @@ impl App {
 
         // Character name and the session menu (`M6`): screenshots and debug hooks skip
         // the menu so the deterministic output stays unchanged. A loaded
-        // character's file name wins (`Main.ActivePlayerFileData.Player.name`).
+        // character's file name wins (`Main.ActivePlayerFileData.Player.name`);
+        // without one the C# default is the empty name (`PendingPlayer.name = ""`,
+        // `Main.cs:50466`), not an invented random name.
         let player_name = loaded_character
             .as_ref()
             .map(|f| f.name.clone())
             .or_else(crate::env::player_name)
-            .unwrap_or_else(|| menu::random_name());
+            .unwrap_or_default();
         // `WorldGen.cs:6779-6782` (`Main.netMode == 0`): after `LoadWorld`, a
         // world whose `anglerWhoFinishedToday` already names this player has
         // today's quest marked finished; the port's SP collapse also sets
@@ -7785,7 +7848,9 @@ impl App {
                 }
                 // `TR_SOCIAL_ARMOR=copper|iron|silver|gold`: fill the
                 // vanity/social column (`Player.armor[10..12]`) so BUG-18's
-                // draw override (`Player.cs:35765-35767`) is screenshotable
+                // draw override (`Player.cs:36103-36105`, `GetEffectiveArmor`
+                // in `PlayerFrame`; the slots are the social set per
+                // `AchievementsHelper.cs:176,257`) is screenshotable
                 // without the drag-and-drop flow.
                 if let Some(ids) = crate::env::social_armor_set() {
                     for (slot, kind) in equip.armor.iter_mut().skip(10).take(3).zip(ids) {
@@ -8989,12 +9054,9 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
     apply_tr_tiles(&mut world, &crate::env::tile_ops());
     // TR_DAY also sets the world clock so NPC day/night logic matches the pinned sky.
     if let Some(d) = crate::env::day_override() {
-        world.day_time = d >= 0.5;
-        world.time = if world.day_time {
-            d as f64 * 54000.0
-        } else {
-            (1.0 - d as f64) * 32400.0
-        };
+        let (day_time, time) = crate::env::day_clock(d);
+        world.day_time = day_time;
+        world.time = time;
     }
     // `TR_MOON=<0..7>` pins `Main.moonPhase` — the night light floor follows it
     // (`Main.cs:63792-63829`), so the full/new-moon A/B stays screenshotable.
@@ -9655,8 +9717,8 @@ fn build_atlas_inner(
 /// windows, for deterministic screenshots.
 pub(crate) fn log_world_diagnostics(world: &World) {
     if crate::env::dump_tiles() {
-        let cx = crate::env::parsed_raw("TR_DUMP_X").unwrap_or(world.width / 2);
-        let cy = crate::env::parsed_raw("TR_DUMP_Y").unwrap_or(world.spawn_y + 12);
+        let cx = crate::env::dump_x().unwrap_or(world.width / 2);
+        let cy = crate::env::dump_y().unwrap_or(world.spawn_y + 12);
         for y in cy..cy + 8 {
             let mut line = String::new();
             for x in cx..cx + 16 {

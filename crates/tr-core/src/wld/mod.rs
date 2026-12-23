@@ -2925,6 +2925,19 @@ mod tests {
         assert_eq!((world.width, world.height), (width, 1));
     }
 
+    /// c29648: a crafted width x height past `MAX_WORLD_TILES` is a clean Err
+    /// (the C# fails inside LoadWorld's try/catch), never a panic/abort in
+    /// `World::new`'s eager allocation.
+    #[test]
+    fn c29648_an_oversized_world_header_is_refused() {
+        let mut data = synthetic_file_with_tiles(VER, &[2, 144], 160, 11, None);
+        let header_at = 70 + 2 + 20;
+        data[header_at + 62..header_at + 66].copy_from_slice(&100_000i32.to_le_bytes());
+        data[header_at + 66..header_at + 70].copy_from_slice(&100_000i32.to_le_bytes());
+        let err = parse(&data).expect_err("oversized header is refused");
+        assert!(err.to_string().contains("implausible world size"), "{err}");
+    }
+
     #[test]
     fn rejects_old_versions_and_broken_reads() {
         // `WorldFile.LoadWorld:715-728`: `num2 <= 0 -> StatusID.UnknownError`;

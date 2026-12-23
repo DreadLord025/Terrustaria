@@ -1746,15 +1746,18 @@ mod tests {
     /// short, the logic sensor writes nothing (`TELogicSensor.cs:381-397`).
     #[test]
     fn w4_g51_the_net_codec_differs_from_the_save_codec() {
-        // Item frame: the raw triple, no presence byte.
+        // Item frame: the raw triple, no presence byte. A sword with a
+        // rollable prefix (1 = Keen, `PrefixLegacy.Prefixes.PrefixesForSwords`)
+        // so the decode is unchanged by `Item.Prefix` validation
+        // (`TEItemFrame.cs:51`).
         let e = TileEntity {
             id: 3,
             x: 10,
             y: 10,
             kind: TeKind::ItemFrame,
             data: TeData::Item(Some(TeItem {
-                kind: 29,
-                prefix: 81,
+                kind: 1909,
+                prefix: 1,
                 stack: 1,
             })),
         };
@@ -1764,6 +1767,8 @@ mod tests {
         // type 1 + x + y + triple = 1 + 2 + 2 + 5 = 10 bytes, no id.
         assert_eq!(net.len(), 10);
         assert_eq!(net[0], 1);
+        // `short type` (1909), `byte prefix` (1), `short stack` (1).
+        assert_eq!(&net[5..], &[0x75, 0x07, 1, 1, 0]);
         let back = TileEntity::read_net(&mut Reader::new(&net)).expect("decode");
         assert_eq!(back.data, e.data);
         // The save shape carries the id + the presence byte.

@@ -203,18 +203,6 @@ pub struct TouchDamageOutcome {
     pub destroyed: Option<(i32, i32, Option<u16>)>,
 }
 
-/// `Player.GetHurtTile` + `Player.ApplyTouchDamage` (`Player.cs:29193-29262`)
-/// for the live player: find the damaging tile under the box and land its
-/// rolled damage, then the follow-up buffs and the destroy-on-touch arm.
-/// `hitDirection` is 0 (the C# passes 0 from `ApplyTouchDamage`,
-/// `Player.cs:29223`), so `Hurt`'s knockback block (`:38898-38903`) is dead:
-/// the port passes `knock_back = false`.
-///
-/// The C#'s arms, in order (`Player.cs:29218-29261`): the immediate damage
-/// (only when `TouchDamageImmediate[tileId] > 0`); the burning and bleeding
-/// buffs when the hit did *not* land (the C#'s `flag` is set when `Hurt`
-/// returned 0, i.e. the hit was swallowed); the suffocation counter; and the
-/// destroy-on-touch kill.
 /// The state between `ApplyTouchDamage`'s inline `Hurt` call
 /// (`Player.cs:29223`) and its post-Hurt arms (`:29228-29261`). In C# `Hurt`
 /// runs synchronously: its draws (combat text, solar blast, retaliate, hurt

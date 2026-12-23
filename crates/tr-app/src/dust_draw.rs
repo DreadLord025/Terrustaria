@@ -1,4 +1,4 @@
-//! `Main.DrawDust`'s generic pass (`Main.cs:38828-39027`) — J8-3.
+//! `Main.DrawDust`'s generic pass (`Main.cs:39877-40095`) - J8-3.
 //!
 //! Before this module only the four special families had a draw arm in the
 //! port: the type-268 flying sand (`sand::draw`), the rain splashes
@@ -10,42 +10,47 @@
 //! overlay, and kills the fully-dark dusts.
 //!
 //! Layout of the C# body, verbatim:
-//! * `:38831-38832` — the cull rectangle. The first `(-500, -50, +1000,
-//!   +100)` box is overwritten before the loop by the wide
-//!   `(-1000, -1050, +2000, +2100)` box; the trail types' `rectangle =
-//!   rectangle2` restore at `:38845` copies the SAME wide rect, so one rect
+//! * `:39880-39882` — the cull rectangle. The first `(-500, -50, +1000,
+//!   +100)` box (`:39880`) is overwritten before the loop by the wide
+//!   `(-1000, -1050, +2000, +2100)` box (`:39881`); the trail types' `rectangle =
+//!   rectangle2` restore at `:39892-39895` copies the SAME wide rect, so one rect
 //!   covers the whole family ([`crate::rain::splash_cull_rect`]). A miss
-//!   deactivates the dust (`:39020-39022`), exactly like the other passes.
-//! * `:38849` — `scale = dust.GetVisualScale()` (`Dust.cs:2783-2790`; 304 is
+//!   deactivates the dust (`:40087-40090`), exactly like the other passes.
+//! * `:39898` — `scale = dust.GetVisualScale()` (`Dust.cs:2861-2868`; 304 is
 //!   pinned to 1).
-//! * `:38859-38966` — the trail arms: 130-134, 278, 219-223 (`fadeIn == 0`),
+//! * `:39899-39912` — the `dust.shader` switch (`ArmorShaderData`): `End`, then
+//!   `Begin` Deferred for null or `Begin` Immediate + `shader.Apply(null)` for a
+//!   dye. NOT ported: the port has no draw-time shader chain (`Dust.shader` is
+//!   a documented drop, `particles.rs:125-127`, `docs/ANALYSIS.md` J8-3);
+//!   every dust draws through the plain `fx` sprite path.
+//! * `:39913-40034` — the trail arms: 130-134, 278, 219-223 (`fadeIn == 0`),
 //!   264 (`fadeIn == 0`), 226/272 (`fadeIn == 0`) and 331 (`fadeIn == 0`).
 //!   Each draws `(abs(vx)+abs(vy))*k` copies back along the velocity, the
 //!   copy scale shrinking by `j/10`; the main sprite is drawn afterwards.
-//! * `:38968-38977` — the light at `(pos + 4)/16`; 6/15/59-64 force white;
-//!   `GetAlpha` then the 213 scale pin (excluded here — `minecart::draw`).
-//! * `:38978-38990` — 331's five-quad halo; else the base quad plus the
-//!   `GetColor` overlay when the spawn colour is non-zero.
-//! * `:39015-39017` — `newColor == Color.Black` deactivates.
+//! * `:40035-40040` — the light at `(pos + 4)/16`; 6/15/59-64 force white;
+//!   `GetAlpha` then the 213 scale pin (`:40041-40044`, excluded here —
+//!   `minecart::draw`).
+//! * `:40045-40069` — 331's five-quad halo; else the base quad plus the
+//!   `GetColor` overlay when the spawn colour is non-zero (`:40070-40081`).
+//! * `:40082-40085` — `newColor == Color.Black` deactivates.
 //!
 //! Ahead of the port's other four passes this one EXCLUDES the types they
-//! already own ([`handled_elsewhere`]), so no dust is drawn twice. It still
-//! applies the C# else-kill to the cart sparks (213/260/211/107), whose owner
-//! (`minecart::draw`) has no cull rect. `draw.rs` runs that pass first
-//! (`minecart::draw`'s call, `draw.rs:3436`) and this one last (`:3452`), so the
-//! kill lands in the SAME frame:
-//! an off-screen spark is drawn once in the frame it leaves the box before
-//! being deactivated (the deviation is that extra draw, not a one-frame
-//! delay). The relative z-order between the split passes and that extra draw
-//! are the only deviations from the C# single slot-ordered loop. The
-//! `customData` colour test in the 226/272 arm (`:40007-40011`) is emulated
-//! from the spawn colour: `Dust` carries no `customData` field, but the only
-//! C# spawner that sets it (`SpawnLightningExplosionDust`) sets it to
+//! already own ([`handled_elsewhere`]), so no dust is drawn twice. The cart
+//! sparks (213/260/211/107) are culled by `minecart::draw_with_brightness`
+//! (`dust_in_cull_rect`, the C# else-kill `:40087-40090`) BEFORE that pass
+//! draws them, so an off-screen spark is deactivated without the extra
+//! off-screen draw; this pass still applies the same else-kill to them for its
+//! own direct callers. The relative z-order between the split passes
+//! (`draw.rs` runs sand/rain/minecart/snow before this pass) remains the one
+//! deviation from the C# single slot-ordered loop (`docs/ANALYSIS.md` J8-3).
+//! The `customData` colour test in the 226/272 arm (`:40007-40011`) is
+//! emulated from the spawn colour: `Dust` carries no `customData` field, but
+//! the only C# spawner that sets it (`SpawnLightningExplosionDust`) sets it to
 //! `dust.color`.
 //!
 //! The draw is pure w.r.t. the RNG EXCEPT the two `GetAlpha` globals arms:
 //! type 157 reads `Main.mouseTextColor` and type 327 rolls three
-//! `Main.rand.NextFloat()` at the draw pass (`Dust.cs:2627-2676`), so the
+//! `Main.rand.NextFloat()` at the draw pass (`Dust.cs:2704-2753`), so the
 //! caller threads the globals snapshot and `rngs.global()` through
 //! `get_alpha_with_globals`.
 
@@ -80,7 +85,7 @@ pub(crate) fn handled_elsewhere(dust_type: i32) -> bool {
         || matches!(dust_type, 33 | 123 | 288 | 268 | 213 | 260 | 211 | 107 | 76)
 }
 
-/// `Main.DrawDust`'s light byte colour (`:38968`): `Lighting.GetColor` sampled
+/// `Main.DrawDust`'s light byte colour (`:40035`): `Lighting.GetColor` sampled
 /// at `(int)((pos + 4) / 16)` per axis, the byte truncation the rain/snow
 /// passes use, alpha 255. `Lighting.GetColor` multiplies the raw engine
 /// colour by `GlobalBrightness` before the `*255` (`Lighting.cs:216-242`:
@@ -141,7 +146,7 @@ fn trail_tint(
     )
 }
 
-/// One trail arm (`:38859-38966`): `j` copies stepped back along the dust
+/// One trail arm (`:39913-40034`): `j` copies stepped back along the dust
 /// velocity, the copy scale shrinking by `j/10`.
 fn push_trail(
     out: &mut Vec<DustQuad>,
@@ -196,7 +201,7 @@ fn cull_i32(x: f32) -> i32 {
 /// `new Rectangle((int)pos.X, (int)pos.Y, 4, 4).Intersects(rect)`
 /// (`Main.cs:39896`): the `rain` 4x4 test with the C# cast above. A NaN
 /// position therefore lands at `i32::MIN` and never intersects.
-fn dust_in_cull_rect(position: Vec2, rect: (i32, i32, i32, i32)) -> bool {
+pub(crate) fn dust_in_cull_rect(position: Vec2, rect: (i32, i32, i32, i32)) -> bool {
     let (rx, ry, rw, rh) = rect;
     let sx = cull_i32(position.x);
     let sy = cull_i32(position.y);
@@ -231,7 +236,7 @@ pub(crate) fn plan(
     )
 }
 
-/// [`plan`] with the C# `Main.maxDustToDraw` slot cap (`:38885` — the
+/// [`plan`] with the C# `Main.maxDustToDraw` slot cap (`:39885` — the
 /// gfx-quality value, `Main.cs:17341-17348`).
 #[allow(clippy::too_many_arguments)]
 fn plan_capped(
@@ -252,7 +257,7 @@ fn plan_capped(
             (p.y - camera.y) * zoom + screen.y * 0.5,
         ]
     };
-    // `:38832`: the wide cull rect off `Main.screenPosition` — the UNSCALED
+    // `:39881`: the wide cull rect off `Main.screenPosition` — the UNSCALED
     // view top-left (`Camera.cs:8-10`: `screenPosition = Center -
     // UnscaledSize * 0.5f`, no zoom term; `SpriteViewMatrix` zooms about the
     // screen centre), so the box is zoom-independent. `rain::draw_splashes`
@@ -261,7 +266,7 @@ fn plan_capped(
     // The live quad count is a few dozen in normal play; one allocation per
     // pass (not one per dust).
     let mut out = Vec::with_capacity(64);
-    // `:38885`: the C# walks `i < Main.maxDustToDraw` (6000, scaled down by
+    // `:39885`: the C# walks `i < Main.maxDustToDraw` (6000, scaled down by
     // gfx quality — `Main.cs:17341-17348`), the same cap `rain::draw_splashes`
     // takes (`rain.rs:1858-1859`, a18-dd1-1).
     let limit = (max_dust_to_draw.max(0) as usize).min(DUST_SENTINEL);
@@ -272,12 +277,11 @@ fn plan_capped(
         }
         if handled_elsewhere(d.dust_type) {
             // The four specialised passes own their drawing, but `minecart::draw`
-            // has no cull rect of its own (`minecart.rs:1450-1537`), so the
-            // C# else-kill (`Main.cs:39020-39022`) would never fire for the cart
-            // sparks. Enforce it here — in the SAME frame, after their draw,
-            // because `draw.rs` runs `minecart::draw` first (`:3436`) and this
-            // pass last (`:3452`); an off-screen spark therefore gets one extra
-            // draw in the frame it leaves the box before being deactivated.
+            // has no cull rect of its own (`minecart.rs:1858-1957`), so the
+            // C# else-kill (`Main.cs:40087-40090`) would never fire for the cart
+            // sparks. `minecart::draw_with_brightness` now applies the same
+            // cull BEFORE drawing them (`dust_in_cull_rect`), so an off-screen
+            // spark is never drawn; this pass keeps the kill for direct callers.
             if matches!(d.dust_type, 213 | 260 | 211 | 107)
                 && !dust_in_cull_rect(d.position, cull)
             {
@@ -285,7 +289,7 @@ fn plan_capped(
             }
             continue;
         }
-        // `:38847` + `:39020-39022`: outside the rect → deactivate, no draw.
+        // `:39896` + `:40087-40090`: outside the rect → deactivate, no draw.
         if !dust_in_cull_rect(d.position, cull) {
             pool.slot_mut(i).active = false;
             continue;
@@ -295,7 +299,7 @@ fn plan_capped(
             continue;
         };
         let t = d.dust_type;
-        // `:38859-38966` — the trail arms, before the main sprite.
+        // `:39913-40034` — the trail arms, before the main sprite.
         if (130..=134).contains(&t) {
             let tint = trail_tint(&d, light, brightness, globals, rng);
             push_trail(&mut out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
@@ -306,7 +310,7 @@ fn plan_capped(
             let tint = trail_tint(&d, light, brightness, globals, rng);
             push_trail(&mut out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
         } else if t == 264 && d.fade_in == 0.0 {
-            // `:38901-38921`: the tint is dimmed by 0.3 and the overlay pass
+            // `:39979-39989`: the tint is dimmed by 0.3 and the overlay pass
             // re-derives from that dimmed colour.
             let base = trail_tint(&d, light, brightness, globals, rng);
             let dimmed = crate::render::special_tiles::xna_scale_color(
@@ -339,7 +343,7 @@ fn plan_capped(
                     5.0 * scale * zoom,
                 ));
                 // The C# draws the `GetColor` overlay unconditionally
-                // (`:38927-38928`); a fully transparent result changes no
+                // (`:39987-39988`); a fully transparent result changes no
                 // pixel under alpha blending.
                 out.push(quad_at(
                     anchor,
@@ -352,7 +356,7 @@ fn plan_capped(
                 j += 1;
             }
         } else if (t == 226 || t == 272) && d.fade_in == 0.0 {
-            // `:38998-39004`: `GetAlpha`, then the `customData is Color`
+            // `:39991-40014`: `GetAlpha`, then the `customData is Color`
             // arm's `GetColor` overlay (`:40007-40011`). The only C# 226
             // spawner (`SpawnLightningExplosionDust`) always sets
             // `customData` to the dust's spawn colour, so a non-zero spawn
@@ -363,7 +367,7 @@ fn plan_capped(
             }
             push_trail(&mut out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
         } else if t == 331 && d.fade_in == 0.0 {
-            // `:38947-38966`: `color3 = GetColor(GetAlpha(White))`.
+            // `:40015-40034`: `color3 = GetColor(GetAlpha(White))`.
             let white = Color::WHITE;
             let tint = tr_core::dust_table::get_color(
                 &d,
@@ -372,12 +376,12 @@ fn plan_capped(
             push_trail(&mut out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
         }
 
-        // `:38968-38977` — the light, the white overrides, `GetAlpha`.
+        // `:40035-40040` — the light, the white overrides, `GetAlpha`.
         let mut new_color = light_bytes(light, d.position, brightness);
         if matches!(t, 6 | 15 | 59..=64) {
             new_color = Color::WHITE;
         }
-        // `Dust.cs:2627-2676`: 157 reads `Main.mouseTextColor`, 327 draws
+        // `Dust.cs:2704-2753`: 157 reads `Main.mouseTextColor`, 327 draws
         // THREE `Main.rand.NextFloat()` at the DRAW pass when `!dayTime`.
         // Both arms live in the globals entry, so the stream matches the C#.
         let alpha = tr_core::dust_table::get_alpha_with_globals(&d, new_color, globals, rng);
@@ -389,9 +393,9 @@ fn plan_capped(
         ];
         let anchor = to_screen(d.position);
         if t == 331 {
-            // `:38978-38990`: the four `±2` halo copies take
+            // `:40045-40069`: the four `±2` halo copies take
             // `GetAlpha(dust.color)`, then the white centre copy. The C# adds
-            // `zero` to the world position (`:38980-38999`) and scales it by
+            // `zero` to the world position (`:40050-40068`) and scales it by
             // the sprite transform, so the offset is `±2 * zoom` screen px.
             let halo =
                 tr_core::dust_table::get_alpha_with_globals(&d, d.color, globals, rng);
@@ -414,7 +418,7 @@ fn plan_capped(
                 4.0 * scale * zoom,
             ));
         } else {
-            // `:39005-39013`: the base quad plus the `GetColor` overlay when
+            // `:40070-40081`: the base quad plus the `GetColor` overlay when
             // the spawn colour is non-zero and the overlay survives.
             out.push(quad_at(anchor, size, uv, alpha, rot, 4.0 * scale * zoom));
             if d.color != Color::default() {
@@ -424,7 +428,7 @@ fn plan_capped(
                 }
             }
         }
-        // `:39015-39017`: `newColor == Color.Black` deactivates.
+        // `:40082-40085`: `newColor == Color.Black` deactivates.
         if alpha == Color::new(0, 0, 0, 255) {
             pool.slot_mut(i).active = false;
         }
@@ -435,7 +439,7 @@ fn plan_capped(
 /// The pass: plan then push. Same signature shape as the other dust draws,
 /// plus the `GetAlpha` globals (`mouseTextColor`/dayTime/disco), the draw
 /// pass's `Main.rand` stream (types 157/327 read them) and the
-/// `Main.maxDustToDraw` slot cap (`:38885`).
+/// `Main.maxDustToDraw` slot cap (`:39885`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw(
     pool: &mut DustPool,
@@ -601,7 +605,7 @@ mod tests {
         pool.slot_mut(0).position = Vec2::new(CAMERA.x + 2000.0, CAMERA.y);
         let q = plan_at(&mut pool);
         assert!(q.is_empty());
-        assert!(!pool.slot(0).active, "the else arm deactivates (`:39020`)");
+        assert!(!pool.slot(0).active, "the else arm deactivates (`:40089`)");
         // 500 px left of the camera is inside the slack box and still draws.
         let mut pool = pool_with(1);
         pool.slot_mut(0).position = Vec2::new(CAMERA.x - 500.0, CAMERA.y);
@@ -658,7 +662,7 @@ mod tests {
 
     #[test]
     fn a_bright_dust_survives_the_black_kill() {
-        // The `:39015-39017` arm only deactivates `Color.Black` (alpha 255);
+        // The `:40082-40085` arm only deactivates `Color.Black` (alpha 255);
         // the default `GetAlpha` at alpha 0 under full light keeps alpha 255
         // and stays alive. (A genuinely dark sample cannot be set up here:
         // `rain::light_at` clamps into the map and an empty map reads white.)
@@ -672,7 +676,7 @@ mod tests {
 
     #[test]
     fn the_157_arm_reads_mouse_text_color() {
-        // Dust.cs:2627-2651: type 157 takes the `mouseTextColor` pulse
+        // Dust.cs:2704-2728: type 157 takes the `mouseTextColor` pulse
         // (`mouseTextColor = 225 → num7 = 0.65 → 215 + 50 = 215`, alpha 65).
         let mut pool = pool_with(157);
         let g = DustDrawGlobals {
@@ -708,7 +712,7 @@ mod tests {
 
     #[test]
     fn the_327_night_arm_draws_three_floats_and_keeps_one_quad() {
-        // Dust.cs:2658-2672: at night the draw-pass arm takes THREE
+        // Dust.cs:2735-2753: at night the draw-pass arm takes THREE
         // `Main.rand.NextFloat()`; the drawn quad count is unchanged (the
         // verbatim `(int)(sum) * 255` quirk leaves the colour alone).
         let mut pool = pool_with(327);
@@ -805,7 +809,7 @@ mod tests {
     #[test]
     fn two_frames_do_not_double_the_cart_cull() {
         // The cart sparks are drawn by `minecart::draw`, but the C# else-kill
-        // (`Main.cs:39020-39022`) still applies; this pass enforces it for
+        // (`Main.cs:40087-40090`) still applies; this pass enforces it for
         // them. Two frames leave the off-screen slot inactive (not re-drawn).
         let mut pool = pool_with(213);
         pool.slot_mut(0).position = Vec2::new(CAMERA.x + 2000.0, CAMERA.y);

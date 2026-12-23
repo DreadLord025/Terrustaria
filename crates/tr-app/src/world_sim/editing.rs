@@ -6274,10 +6274,25 @@ fn fire_non_ammo_shot(
     // zero-aim case takes the −1 arm too); the write rides the mutable
     // re-borrow at the boomerang arm below (the shared `p` borrow stays alive
     // for the whole chain).
+    // `Item.cs:2051-2054`: on a `Main.infectedSeed` world `SetDefaults` scales
+    // Purification Powder's (66) `shootSpeed` by 2.2f. The generated table is
+    // world-independent, so fold the factor into the instance shootSpeed here
+    // (a prefixed instance keeps its prefix scaling on top of the base value).
+    let seed_mult = if def.shoot_speed != 0.0 {
+        crate::itemdata::shoot_speed_for_seed(
+            def,
+            app.world
+                .micro_seeds
+                .contains(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED),
+        ) / def.shoot_speed
+    } else {
+        1.0
+    };
     let (fx_dmg, fx_spd, fx_kb) = held_fx
         .map_or((def.damage, def.shoot_speed, def.knock_back), |s| {
             (s.damage, s.shoot_speed, s.knock_back)
         });
+    let fx_spd = fx_spd * seed_mult;
     // S1-P-i25 — `Player.cs:47646` — `KnockBack = GetWeaponKnockback(sItem,
     // KnockBack)` runs ONCE here, after the ammo fuse / gunProj reset and
     // BEFORE every spawn arm: the summon `minionKB` add (`:53348-53351`), the
@@ -10809,16 +10824,29 @@ fn item_use_arms(
             // arm, the plain place and the fill-empty-space tail — the route
             // owns the success re-read and the stack consumption.
             place_wall_route(app, tx, ty)
-        } else if !held_weapon || kites::is_kite(held.kind) {
-            // `Player.ItemCheck_UseWiringTools` (`Player.cs:43572`): the
-            // wrench family, the cutter and the actuator answer before the
-            // tile-placement route — they place no tile, so the two never
-            // compete. W4-d16: the kite items take the RMB anchor placement
-            // (`PlaceThing_Tiles` `:39743` — `createTile = 723`); the
-            // channel arm above consumed the tick when a kite was out.
+        } else if wiring::is_wiring_tool(held.kind) {
+            // c25066 — `Player.ItemCheck_UseWiringTools` (`Player.cs:47243-
+            // 47412`) runs AFTER the generic use start (`:43143-43194`):
+            // `ItemCheck_TryStartUse` -> `ItemCheck_StartActualUse` ->
+            // `ApplyItemAnimation` (the useAnimation swing + UseSound) fires
+            // on the press edge regardless of a wire item / target / lock,
+            // and only the successful action re-arms `item_time`
+            // (`ApplyItemTime`, `:47278`). The old flow armed the swing only
+            // on `used`, so a refused wiring click never swung.
             if use_wiring_tool(app, tx, ty) {
                 true
             } else {
+                if starting {
+                    start_use_timers(app, held);
+                }
+                false
+            }
+        } else if !held_weapon || kites::is_kite(held.kind) {
+            // `Player.PlaceThing` (`Player.cs:39976+`): the tile-placement
+            // route. W4-d16: the kite items take the RMB anchor placement
+            // (`PlaceThing_Tiles` `:39743` — `createTile = 723`); the
+            // channel arm above consumed the tick when a kite was out.
+            {
                 // `PlaceThing_Tiles`' replacement head (`Player.cs:39728-
                 // 39731`): the block-swap answers BEFORE the normal place
                 // when `TileReplacementEnabled` (`builderAccStatus[10] ==
@@ -11767,11 +11795,12 @@ pub(crate) fn play_kill_fail_cue(app: &mut App, tx: i32, ty: i32) {
 }
 
 /// W4-g17 wiring — `CheckPot`'s gore switch drain (`WorldGen.cs:
-/// 56878-56954` through [`crate::world_gore_b::pot_break_gores`]): one
-/// call per `PotEvent`, AFTER the break sound and BEFORE the
-/// `SpawnThingsFromPot` loot (the C# `CheckPot` order). `genRand` IS
-/// `Main.rand` (`WorldGen.cs:4349`), so the type picks and the kicks draw
-/// on the same `UpdatePlayers` stream in source order (c24192).
+/// 57352-57510`, switch `:57434-57510` through
+/// [`crate::world_gore_b::pot_break_gores`]): one call per `PotEvent`,
+/// AFTER the break sound and BEFORE the `SpawnThingsFromPot` loot (the C#
+/// `CheckPot` order). `genRand` IS `Main.rand` (`WorldGen.cs:4349`), so the
+/// type picks and the kicks draw on the same `UpdatePlayers` stream in
+/// source order (c24192).
 fn pot_gore_drain(app: &mut App, kill: &edit::TileKill) {
     for event in &kill.events {
         crate::world_gore_b::pot_break_gores(
@@ -12721,6 +12750,10 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
             app.rngs.stream(crate::app::RngKey::UpdatePlayers),
         );
     }
+    // W4-g17 — `CheckPot`'s gore switch (`WorldGen.cs:57434-57510`):
+    // right after the break sound and BEFORE the `SpawnThingsFromPot` loot
+    // (`:57569`), one call per `PotEvent` (`pot_gore_drain`).
+    pot_gore_drain(app, &kill);
     // The breaking player's staff bonus (`GetPlayerForTile(x, y)
     // .staffOfRegrowthBonus`, `WorldGen.cs:65689` — the flag the placement
     // path sets for held 213/5295): the port reads the held slot at the
@@ -13442,6 +13475,18 @@ pub(crate) fn replicated_break(
             event.x as f32 * TILE_PX,
             event.y as f32 * TILE_PX,
             app.rngs.global(),
+        );
+    }
+    // `CheckPot`'s gore switch (`WorldGen.cs:57434-57510`) on the reader's
+    // bare global stream (the `17` reader runs outside every swap).
+    for event in &kill.events {
+        crate::world_gore_b::pot_break_gores(
+            event.style,
+            event.x,
+            event.y,
+            &mut app.gore,
+            app.rngs.global(),
+            &app.world,
         );
     }
     // `CheckOrb` case 31 (`WorldGen.cs:54772` → `:54885`): the host (netMode
@@ -14706,7 +14751,7 @@ fn break_drop_events_with(
 /// Coin 73; 8 the jackpot — a fixed 100-silver budget in `Next(3,16)`
 /// stacks, then a `Next(30,91)` Party Bullet 1349 budget in `Next(7,14)`
 /// stacks, then ONE Flask of Party and ONE Gold Coin (the two singles AFTER
-/// both loops, `:52958-52959`). Each loop clamps the stack roll to the
+/// both loops, `:53497-53498`). Each loop clamps the stack roll to the
 /// remaining budget (`if (num > budget) num = budget`) and subtracts it —
 /// the budget always drains to exactly 0.
 fn pigronata_loot(rng: &mut UnifiedRandom) -> Vec<(u16, u32)> {
@@ -14731,28 +14776,28 @@ fn pigronata_loot(rng: &mut UnifiedRandom) -> Vec<(u16, u32)> {
         }
     }
     match rng.next_max(9) {
-        // :52884-52899 — cases 2/3/4.
+        // :53423-53439 — cases 2/3/4.
         2 | 3 | 4 => {
             split_budget(&mut drops, 72, rng.next_range(10, 31), 2, 11, rng);
         }
-        // :52901-52916 — cases 5/6.
+        // :53440-53456 — cases 5/6.
         5 | 6 => {
             split_budget(&mut drops, 72, rng.next_range(60, 80), 3, 16, rng);
             drops.push((1358, 1));
         }
-        // :52918-52932 — case 7.
+        // :53457-53472 — case 7.
         7 => {
             split_budget(&mut drops, 72, rng.next_range(10, 31), 2, 9, rng);
             drops.push((73, 1));
         }
-        // :52934-52960 — case 8, the jackpot.
+        // :53473-53500 — case 8, the jackpot.
         8 => {
             split_budget(&mut drops, 72, 100, 3, 16, rng);
             split_budget(&mut drops, 1349, rng.next_range(30, 91), 7, 14, rng);
             drops.push((1358, 1));
             drops.push((73, 1));
         }
-        // :52882 — cases 0/1 fall through the switch: nothing.
+        // :53421 — cases 0/1 fall through the switch: nothing.
         _ => {}
     }
     drops
@@ -14775,7 +14820,7 @@ fn trunk_tree_drops(
 ) -> Vec<(u16, u32)> {
     let mut drop_item = 0u16;
     let mut secondary_item = 0u16;
-    // The canopy marker's acorn roll (`:66191-66212`).
+    // The canopy marker's acorn roll (`:66828-66844`).
     if frame_x >= 22 && frame_y >= 198 {
         if rng.next_max(2) == 0 {
             drop_item = 9;
@@ -14791,7 +14836,7 @@ fn trunk_tree_drops(
     if drop_item != 9 {
         return Vec::new();
     }
-    // The family's wood (`:66224-66254`).
+    // The family's wood (`:66861-66891`).
     match tree_type {
         tr_core::tree::TreeType::Ash => drop_item = 5215,
         tr_core::tree::TreeType::Corrupt => drop_item = 619,
@@ -14800,13 +14845,13 @@ fn trunk_tree_drops(
         tr_core::tree::TreeType::Hallowed => drop_item = 621,
         tr_core::tree::TreeType::Snow => drop_item = 2503,
         // The glowing mushroom drops the mushroom itself half the time and
-        // nothing the other half (`:66241-66250`).
+        // nothing the other half (`:66878-66887`).
         tr_core::tree::TreeType::Mushroom => {
             drop_item = if rng.next_max(2) == 0 { 183 } else { 0 };
         }
         _ => {}
     }
-    // The bonus wood (`:66255-66260`): the held axe's power against a 1-in-35
+    // The bonus wood (`:66892-66898`): the held axe's power against a 1-in-35
     // roll, with a 1-in-3 roll as the second chance.
     let bonus = rng.next_max(35) <= axe_power || rng.next_range(0, 3) == 0;
     let stack = if bonus { 2u32 } else { 1u32 };
@@ -16423,6 +16468,17 @@ fn convert_on_place(held: u16, t: &tr_core::tile::Tile) -> bool {
 }
 
 pub(crate) fn can_place(app: &App, tx: i32, ty: i32) -> bool {
+    can_place_with(app, tx, ty, false)
+}
+
+/// [`can_place`] with the pre-cut mode used by `use_tile_item`: the C#
+/// `BlockPlacementForAssortedThings` chain (`Player.cs:41449-41660`) runs on
+/// the LIVE target BEFORE the flag2 cut rule (`:41702-41730`) kills a
+/// cuttable plant, so in `pre_cut` an active cuttable target feeds the chain
+/// (the 314 3x3 scan, `:41631-41645`, sees it) and the EmptyTile overlap
+/// gate (`WorldGen.cs:59373`) plus the platform 3x3 fallback (`:41731-41744`)
+/// are deferred to the post-cut pass.
+fn can_place_with(app: &App, tx: i32, ty: i32, pre_cut: bool) -> bool {
     let Some(t) = app.world.tile(tx, ty) else {
         return false;
     };
@@ -16446,7 +16502,12 @@ pub(crate) fn can_place(app: &App, tx: i32, ty: i32) -> bool {
             );
         }
     }
-    if t.active()
+    let cuttable_target = t.active()
+        && (tr_core::tileobject::tile_cut(t.kind)
+            || tr_core::tileobject::breakable_when_placing(t.kind)
+            || tr_core::tileobject::is_drip_tile(t.kind));
+    let defer_post = pre_cut && cuttable_target;
+    if (t.active() && !defer_post)
         || item_gate_blocks(
             app.inventory[app.selected].kind,
             app.inventory[app.selected].count,
@@ -16463,29 +16524,8 @@ pub(crate) fn can_place(app: &App, tx: i32, ty: i32) -> bool {
     // `size()` box (`NPC.base.width/height`, the `SetDefaults_ForNetId` scale).
     // The C# `!dead && !ghost` player filters fold to the port's live-player
     // check (no hardcore ghosts / PVP deaths — `player.rs::ghost_like`).
-    let held_solid = registry::place_tile(app.inventory[app.selected].kind)
-        .is_some_and(|k| td::TILE_SOLID.has(k));
-    if held_solid {
-        let (x0, y0) = (tx as f32 * TILE_PX, ty as f32 * TILE_PX);
-        // Gate merge (i32 ⨉ i41): the player box reads the LIVE
-        // `p.width`/`p.height` (the i41 mount PlayerSize threading — a Rat
-        // rider's 14×14 body no longer blocks a 20×42 ghost box), and the
-        // NPC overlap arm (i32, `Collision.cs:1366-1379`) stays.
-        if let Some(p) = &app.player {
-            if x0 < p.x + p.width
-                && x0 + TILE_PX > p.x
-                && y0 < p.y + p.height
-                && y0 + TILE_PX > p.y
-            {
-                return false;
-            }
-        }
-        for n in &app.npcs {
-            let (nw, nh) = n.size();
-            if x0 < n.x + nw && x0 + TILE_PX > n.x && y0 < n.y + nh && y0 + TILE_PX > n.y {
-                return false;
-            }
-        }
+    if !defer_post && placement_overlap_blocked(app, tx, ty) {
+        return false;
     }
     // S1-P-i42 — the torch family's own support arm
     // (`PlaceThing_Tiles_BlockPlacementForAssortedThings`,
@@ -16498,7 +16538,9 @@ pub(crate) fn can_place(app: &App, tx: i32, ty: i32) -> bool {
     // beam on a side. The generic neighbour scan stays for every other kind.
     // (Gate merge i32 ⨉ i42: the torch arm returns early — the i32 default
     // adjacency arm + platform fallback below apply to the non-torch kinds.)
-    if registry::place_tile(app.inventory[app.selected].kind) == Some(4) {
+    if registry::place_tile(app.inventory[app.selected].kind)
+        .is_some_and(|k| td::SET_TORCHES.has(k) || k == 136)
+    {
         if t.wall > 0 {
             return true;
         }
@@ -16572,7 +16614,15 @@ pub(crate) fn can_place(app: &App, tx: i32, ty: i32) -> bool {
     // (`Player.cs:41050-41246`), in the C# order before the generic default.
     if let Some(ct) = registry::place_tile(app.inventory[app.selected].kind) {
         let below = app.world.tile(tx, ty + 1);
+        if td::TILE_MOSS.has(ct) {
+            return false;
+        }
         match ct {
+            // `:41449-41504` — the grass/moss/convert-on-place family: their
+            // arm sets `canPlace = true` only on the matching active cell
+            // (the `convert_on_place` branch above); any other target leaves
+            // `canPlace` false and never falls through to the default arm.
+            2 | 109 | 23 | 199 | 60 | 70 | 661 | 662 | 633 => return false,
             // `:41079-41082` — 227 always passes.
             227 => return true,
             // `:41083-41090` — `TileID.Sets.IsADripTile[createTile]` (373/
@@ -16662,13 +16712,47 @@ pub(crate) fn can_place(app: &App, tx: i32, ty: i32) -> bool {
     // corner). The C# scans `k = x-1..=x+1, l = y-1..=y+1`; the target itself
     // is inactive (checked above), so it contributes nothing.
     let held_kind = registry::place_tile(app.inventory[app.selected].kind);
-    if held_kind.is_some_and(|k| td::SET_PLATFORMS.has(k)) {
+    if !defer_post && held_kind.is_some_and(|k| td::SET_PLATFORMS.has(k)) {
         for dy in -1..=1 {
             for dx in -1..=1 {
                 if app.world.tile(tx + dx, ty + dy).is_some_and(|n| n.active()) {
                     return true;
                 }
             }
+        }
+    }
+    false
+}
+
+/// The player/NPC half of `Collision.EmptyTile` (`Collision.cs:1359-1381`),
+/// consulted by `WorldGen.PlaceTile` only for SOLID placements
+/// (`WorldGen.cs:59373`): true when the held item's tile is solid and a live
+/// player (the port's 20x42 box, `!dead && !ghost`) or an active NPC hitbox
+/// intersects the target cell.
+fn placement_overlap_blocked(app: &App, tx: i32, ty: i32) -> bool {
+    let held_solid = registry::place_tile(app.inventory[app.selected].kind)
+        .is_some_and(|k| td::TILE_SOLID.has(k));
+    if !held_solid {
+        return false;
+    }
+    let (x0, y0) = (tx as f32 * TILE_PX, ty as f32 * TILE_PX);
+    // Gate merge (i32 ⨉ i41): the player box reads the LIVE `p.width`/
+    // `p.height` (the i41 mount PlayerSize threading — a Rat rider's 14×14
+    // body no longer blocks a 20×42 ghost box), and the NPC overlap arm
+    // (i32, `Collision.cs:1366-1379`) stays.
+    if let Some(p) = &app.player {
+        if x0 < p.x + p.width
+            && x0 + TILE_PX > p.x
+            && y0 < p.y + p.height
+            && y0 + TILE_PX > p.y
+        {
+            return true;
+        }
+    }
+    for n in &app.npcs {
+        let (nw, nh) = n.size();
+        if x0 < n.x + nw && x0 + TILE_PX > n.x && y0 < n.y + nh && y0 + TILE_PX > n.y {
+            return true;
         }
     }
     false
@@ -16870,7 +16954,15 @@ fn place_item_and_consume(
     // The legacy entry (tests / pre-stream callers); the live player route uses
     // [`place_item_and_consume_with_rng`] with the `UpdatePlayers` stream.
     let kills = edit::place_item_tile_kills(world, tx, ty, kind, style, dir)?;
-    held.count = held.count.saturating_sub(1);
+    // `Player.cs:43691-43736` — the generic consumable tail decrements
+    // `item.stack` only when `item.consumable` holds (with its
+    // `SkipItemConsumption`/`ForceConsumption` gates; the port has no
+    // ForceConsumption override table). A non-consumable createTile tool
+    // (Staff of Regrowth 213 / Acorn Axe 5295, `consumable: false`) keeps
+    // its stack.
+    if registry::get(held.kind).is_some_and(|d| d.consumable) {
+        held.count = held.count.saturating_sub(1);
+    }
     Some(kills)
 }
 
@@ -16887,11 +16979,17 @@ fn place_item_and_consume_with_rng(
     dir: i32,
     rng: &mut tr_core::unified_random::UnifiedRandom,
     players: &[(f32, f32, f32, f32)],
-) -> Option<Vec<edit::TileKill>> {
-    let kills =
-        edit::place_item_tile_kills_with_rng_players(world, tx, ty, kind, style, dir, rng, players)?;
-    held.count = held.count.saturating_sub(1);
-    Some(kills)
+) -> (bool, Vec<edit::TileKill>) {
+    let (placed, kills) = edit::place_item_tile_kills_with_rng_players_full(
+        world, tx, ty, kind, style, dir, rng, players,
+    );
+    // `Player.cs:43691-43736` — the `item.consumable` gate (`item.stack--`
+    // at :43730). A non-consumable createTile tool (213/5295) keeps its
+    // stack; consumable placeables (torch 8, dirt 2, work bench 36) spend 1.
+    if placed && registry::get(held.kind).is_some_and(|d| d.consumable) {
+        held.count = held.count.saturating_sub(1);
+    }
+    (placed, kills)
 }
 
 /// The tile-placement route of `Player.PlaceThing_Tiles` (`Player.cs:39721`):
@@ -16951,48 +17049,87 @@ fn use_tile_item(app: &mut App, tx: i32, ty: i32) -> bool {
             return false;
         }
     }
-    // The plant rules of `PlaceThing_Tiles_BlockPlacementForAssortedThings`
-    // (`Player.cs:41036-41360`) run on the non-`TileObject` placement route
-    // before the can-place chain — seeds (82) are forced onto that route by
-    // `Player.cs:39771-39772` even though the registry has the def. The two
-    // C# halves split by the held item: the Staff of Regrowth sets
-    // `staffOfRegrowthBonus` (:41038-41041) and takes the kill+replant block
-    // (:41262-41293, `canPlace` false unless the target was 0/1/38); every
-    // other item takes the `flag2` tileCut rule (:41298-41331) — the kill
-    // plants nothing, so the clicked seed then places itself through the
-    // normal route below and is consumed.
+    // `PlaceThing_Tiles_BlockPlacementForAssortedThings`
+    // (`Player.cs:41435-41759`) runs on the non-`TileObject` placement route
+    // (seeds 82 are forced onto it by `Player.cs:39771-39772` even though the
+    // registry has the def). The C# order is: the canPlace chain (the torch
+    // arm with its `WorldGen.SlopeTile` flatten at :41505-41598 included),
+    // the staff / alch overrides, the `flag2` cut rule (:41702-41730), the
+    // platform 3x3 fallback (:41731-41744), and the `createTile == 3` flower
+    // override (:41745-41756).
     if assorted_placement_route(kind, style) {
         if staff_of_regrowth(held.kind) {
+            // The staff sets `staffOfRegrowthBonus` (:41437-41448): its own
+            // branch replaces the else-if chain and disables the flag2 cut
+            // rule when canPlace is false (:41698-41701). `adjust_plants` is
+            // the :41661-41692 kill/replant block and returns that canPlace.
             if !adjust_plants(app, tx, ty) {
                 return false;
             }
-        } else if !cut_plants_for_placement(app, tx, ty, kind) && kind != 3 {
-            // `Player.cs:41745-41756` — the `createTile == 3` flower override
-            // overwrites the flag2 cut rule's `canPlace = false` (`:41723`/
-            // `:41728`) with `IsFitToPlaceFlowerIn(..., 3)`, so the cut rule
-            // never refuses a flower click.
-            return false;
+        } else {
+            // S1-P-i42 — the torch family's support flatten
+            // (`Player.cs:41505-41545`): it sits inside the torch arm BEFORE
+            // the support type check and BEFORE the flag2 cut rule, so the
+            // SlopeTile side effect (and its RNG/sound) precedes the cut
+            // rule's KillTile and survives a refused cut.
+            if td::SET_TORCHES.has(kind) || kind == 136 {
+                flatten_torch_supports(app, tx, ty);
+            }
+            // The canPlace chain reads the LIVE pre-cut tile (:41449-41660):
+            // the flag2 rule has not killed a cuttable target yet (the 314
+            // 3x3 scan at :41631-41645 sees it). tileAlch forces canPlace =
+            // true (:41693-41696) before the cut rule.
+            let mut can_place_flag = if legacy_precheck_applies(kind, style) {
+                can_place_with(app, tx, ty, true)
+            } else {
+                true
+            };
+            // The flag2 cut rule (:41702-41730): kill or refuse (canPlace =
+            // false). The createTile == 3 flower is handled by its override
+            // below, exactly as C# :41745-41756 overwrites canPlace.
+            if !cut_plants_for_placement(app, tx, ty, kind) && kind != 3 {
+                can_place_flag = false;
+            }
+            // The post-cut platform 3x3 fallback (:41731-41744).
+            if !can_place_flag && td::SET_PLATFORMS.has(kind) {
+                'plat: for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        if app
+                            .world
+                            .tile(tx + dx, ty + dy)
+                            .is_some_and(|n| n.active())
+                        {
+                            can_place_flag = true;
+                            break 'plat;
+                        }
+                    }
+                }
+            }
+            // `Player.cs:41745-41756`: `createTile == 3` sets `canPlace =
+            // WorldGen.IsFitToPlaceFlowerIn(..., 3)` and kills the existing
+            // plant (`WorldGen.KillTile`) before the flower writes.
+            if kind == 3 {
+                can_place_flag = tr_core::growth::is_fit_to_place_flower_in(
+                    &app.world, tx, ty, 3,
+                ) && !item_gate_blocks(held.kind, held.count);
+                if can_place_flag
+                    && app.world.tile(tx, ty).is_some_and(|t| t.active())
+                {
+                    break_tile(app, tx, ty);
+                }
+            }
+            if !can_place_flag {
+                return false;
+            }
+            // The post-cut EmptyTile player/NPC veto (`WorldGen.PlaceTile`,
+            // `WorldGen.cs:59373`): `can_place_with` deferred it for an
+            // active cuttable target, so it runs here on the post-cut cell.
+            if legacy_precheck_applies(kind, style)
+                && placement_overlap_blocked(app, tx, ty)
+            {
+                return false;
+            }
         }
-        // S1-P-i42 — the torch family's support flatten
-        // (`PlaceThing_Tiles_BlockPlacementForAssortedThings`,
-        // `Player.cs:41507-41545`): a sloped/half-brick support below/left/
-        // right is pounded flat (`WorldGen.SlopeTile`) BEFORE the support
-        // type check, so the torch can stand on it. Runs only when no
-        // `SolidTileNoAttach` support already holds and the target cell has
-        // no wall (the C# `else` arm, `:41507-41513`).
-        if kind == 4 {
-            flatten_torch_supports(app, tx, ty);
-        }
-    }
-    if legacy_precheck_applies(kind, style) && !can_place(app, tx, ty) {
-        return false;
-    }
-    // `Player.cs:41745-41756`: `createTile == 3` sets `canPlace =
-    // WorldGen.IsFitToPlaceFlowerIn(tileTargetX, tileTargetY, 3)` (enforced by
-    // the legacy `can_place` precheck above) and kills the existing plant
-    // (`WorldGen.KillTile`) before the flower writes.
-    if kind == 3 && app.world.tile(tx, ty).is_some_and(|t| t.active()) {
-        break_tile(app, tx, ty);
     }
     place_tile(app, tx, ty, kind)
 }
@@ -17275,6 +17412,24 @@ fn try_replanting_tree(app: &mut App, tx: i32, ty: i32) {
     }
 }
 
+/// `TECritterAnchor.GetLeashedCritterPrototype` (`TECritterAnchor.cs:96-99`)
+/// → `LeashedCritter.anchorStyle` (`LeashedCritter.cs:15`, the
+/// `CritterPrototypes` static table `TECritterAnchor.cs:64-86`), keyed by the
+/// held item's `Item.makeNPC`: Flyer/Fly family 4, Crawler/Snail/Turtle/
+/// Runner 1, Bird/Waterfowl 2, Fish 3, Walker/AquaticWalker/Jumper/
+/// WaterStrider keep the 0 default.
+fn critter_anchor_style(held_kind: u16) -> i32 {
+    match registry::make_npc(held_kind) {
+        355 | 356 | 358 | 444 | 583 | 584 | 585 | 595 | 596 | 597 | 598 | 599 | 600 | 601
+        | 604 | 605 | 653 | 654 | 661 | 669 | 677 => 4,
+        300 | 357 | 359 | 360 | 447 | 448 | 484 | 485 | 486 | 487 | 606 | 610 | 616 | 617
+        | 655 => 1,
+        74 | 297 | 298 | 362 | 364 | 442 | 602 | 608 | 611 | 671 | 672 | 673 | 674 | 675 => 2,
+        55 | 592 | 607 | 626 | 627 | 688 => 3,
+        _ => 0,
+    }
+}
+
 /// `WorldGen.PlaceTile`'s placement-sound switch (`WorldGen.cs:60263-60282`)
 /// is `tr_core::edit::place_tile_sound` (the `SoundCue` pair); the play
 /// itself — the case-0 `Next(3)` variation + pitch jitter included — rides
@@ -17333,6 +17488,13 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
             }
         }
     }
+    // `FigureOutWhatToPlace` (`Player.cs:43858-43861`): tile 724's placement
+    // style is the held critter's prototype `anchorStyle`
+    // (`TECritterAnchor.GetLeashedCritterPrototype(sItem.type).anchorStyle`),
+    // feeding the `CanPlace`/`Place` frame.
+    if kind == 724 {
+        style = critter_anchor_style(app.inventory[app.selected].kind);
+    }
     // W4-d16 residual 9 — the kite anchor's post-placement hook reads
     // the held item's type BEFORE the consumption (`num2 =
     // heldItem.type`, `TELeashedEntityAnchorWithItem.cs:53` — the slot
@@ -17365,7 +17527,7 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
         .map(|p| (p.x, p.y, p.width, p.height))
         .into_iter()
         .collect();
-    let Some(placement_kills) = place_item_and_consume_with_rng(
+    let (placed, placement_kills) = place_item_and_consume_with_rng(
         &mut app.world,
         &mut app.inventory[app.selected],
         tx,
@@ -17375,12 +17537,17 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
         dir,
         app.rngs.stream(crate::app::RngKey::UpdatePlayers),
         &player_boxes,
-    ) else {
-        return false;
-    };
+    );
     // B2-6 — the cut/breakable cells the placement's `KillTile` loop removed
-    // drop now (the C# spawns them inline; see `resolve_placement_edit_kills`).
-    resolve_placement_edit_kills(app, placement_kills);
+    // drop now (the C# spawns them inline; see `resolve_placement_edit_kills`),
+    // and so does the torch arm's `CheckTorch` kill (`WorldGen.cs:87772`) even
+    // when `PlaceTile` answers false (the item is kept, `Player.cs:40532-40541`).
+    if !placement_kills.is_empty() {
+        resolve_placement_edit_kills(app, placement_kills);
+    }
+    if !placed {
+        return false;
+    }
     // The placement cue (`Player.cs:40530` → `WorldGen.PlaceTile`'s tail
     // switch `:60263-60282`) and the 22/140 ore puff (`:60283-60289`)
     // fire INSIDE PlaceTile, so they land here — after the success and the
@@ -17417,12 +17584,12 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
         );
     }
     // W4-d16 residual 9 / B2-4 — `PlaceThing_Tiles_PlaceIt`'s
-    // `CallPostPlacementPlayerHook` (`Player.cs:40144` →
+    // `CallPostPlacementPlayerHook` (`Player.cs:40541` →
     // `TileObjectData.cs:5269-5283`). The generated registry carries each
     // callback NAME with `hook: None` (the documented-callback form); this is
     // the runtime-body dispatch: the chest store (`Chest.AfterPlacement_Hook`)
     // and the TE spawns (dummy/frame/sensor/doll/rack/platter/pylon/jar). The
-    // 723 kite anchor keeps its item-carrying helper.
+    // 723 kite and 724 critter anchors keep their item-carrying helpers.
     run_tile_object_after_placement(app, tx, ty, kind, held_kind_before);
     // `Player.cs:40135-40140`: on a successful placement, an acorn's sapling
     // (`tileToCreate == 20 | 590 | 595 | 615`) bumps CONSERVATIONIST's `Do`
@@ -17439,7 +17606,7 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
         crate::minecart::refit_tracks_around(&mut app.world, tx, ty);
     }
     // B5-19/B5-4/B5-3/B5-1/B5-2 - the `PlaceIt` tail hooks
-    // (`Player.cs:40153-40163`), in the C# order. The spin arms run on the
+    // (`Player.cs:40550-40567`), in the C# order. The spin arms run on the
     // LEGACY route only (`!newObjectType`); AdjustPlants/TriggerLogicLamp/
     // Unslope/KillGrass run on every successful placement.
     if legacy_route {
@@ -17509,6 +17676,29 @@ fn run_tile_object_after_placement(
         kites::kite_anchor_place_hook(app, tx, ty, held_kind_before);
         return;
     }
+    // `TECritterAnchor.Hook_AfterPlacement` (`TECritterAnchor.cs:43-46`) →
+    // `TELeashedEntityAnchorWithItem.PlaceFromPlayerPlacementHook`
+    // (`TELeashedEntityAnchorWithItem.cs:49-67` → `TileEntity.Place`): place
+    // the CritterAnchor entity at the tile, then `InsertItem(num2)` stores the
+    // held item (`TeData::Anchor`). `FitsItem` (`TECritterAnchor.cs:48-51`)
+    // gates on the item's `makeNPC > 0`; the `RespawnLeashedEntity` half is
+    // the unported LeashedEntity system (M7-TE-2, the kite hook precedent).
+    // The stack consumption rides the generic `place_item_and_consume`.
+    if kind == 724 {
+        let te_kind = tr_core::tile_entities::TeKind::CritterAnchor;
+        if held_kind_before != 0
+            && registry::make_npc(held_kind_before) > 0
+            && app.world.tile_entities.get_at(tx as i16, ty as i16).is_none()
+            && te_kind.is_tile_valid(&app.world, tx, ty)
+        {
+            let id = app.world.tile_entities.place_unchecked(te_kind, tx as i16, ty as i16);
+            if let Some(entity) = app.world.tile_entities.by_id_mut(id) {
+                entity.data = tr_core::tile_entities::TeData::Anchor(held_kind_before as i32);
+            }
+            app.world_key = None;
+        }
+        return;
+    }
     let te_kind = match kind {
         378 => tr_core::tile_entities::TeKind::TrainingDummy,
         395 => tr_core::tile_entities::TeKind::ItemFrame,
@@ -17538,19 +17728,22 @@ fn run_tile_object_after_placement(
         if te_kind == tr_core::tile_entities::TeKind::LogicSensor {
             // `TELogicSensor.OnPlaced` → `FigureCheckState` (`TELogicSensor.cs:
             // 46-49`, `:277-285`) reads the LIVE player-box cache
-            // (`FillPlayerHitboxes` `:62-80`), so a sensor placed with a
-            // player standing in its box starts already `On` (a03-TE3-2).
-            // `place` only holds `&World` and derives the state with an empty
-            // slice; re-derive here with the app's players, then the LED
+            // (`FillPlayerHitboxes` `:65-80` — `player.getRect()`, the live
+            // `width`/`height`, so a mounted/transformed player's box
+            // differs from 20x42), so a sensor placed with a player standing
+            // in its box starts already `On` (a03-TE3-2). `place` only holds
+            // `&World` and derives the state with an empty slice; re-derive
+            // here with the app's players, then the LED
             // (`frameX = On ? 18 : 0`) still lands after the insert.
             let mut player_boxes: Vec<(i32, i32, i32, i32)> = Vec::new();
-            let (pw, ph) = (crate::player::WIDTH as i32, crate::player::HEIGHT as i32);
             if let Some(p) = app.player.as_ref().filter(|p| !p.dead && !p.ghost) {
-                player_boxes.push((p.x as i32, p.y as i32, pw, ph));
+                player_boxes.push((p.x as i32, p.y as i32, p.width as i32, p.height as i32));
             }
             for peer in app.remote_players.values() {
-                if peer.hp > 0 {
-                    player_boxes.push((peer.x as i32, peer.y as i32, pw, ph));
+                // `active && !dead && !ghost` (`TELogicSensor.cs:74`);
+                // `hitbox()` is the peer's `getRect()` (mount-sized).
+                if peer.hp > 0 && !peer.dead && !peer.control_flags_b.get(6) {
+                    player_boxes.push(peer.hitbox());
                 }
             }
             let on = tr_core::tile_entities::figure_sensor_state(
@@ -17573,9 +17766,9 @@ fn run_tile_object_after_placement(
 }
 
 /// The `PlaceIt` tail hooks (B5-19/B5-4/B5-3/B5-1/B5-2), ported from
-/// `Player.cs:40153-40163` and the helper bodies `:40489-40902`.
+/// `Player.cs:40550-40567` and the helper bodies `:40925-41288`.
 ///
-/// `PlaceThing_Tiles_PlaceIt_SpinChairs` (`Player.cs:40850-40863`): a chair
+/// `PlaceThing_Tiles_PlaceIt_SpinChairs` (`Player.cs:41249-41263`): a chair
 /// (15) facing right gets `frameX += 18` on the seat and the cell above.
 fn spin_chairs(app: &mut App, tx: i32, ty: i32, kind: u16, dir: i32) {
     if kind != 15 || dir != 1 {
@@ -17898,6 +18091,28 @@ fn kill_grass_for_solids(app: &mut App, tx: i32, ty: i32, kind: u16) {
             if !enclosed {
                 continue;
             }
+            // `WorldGen.KillTile` `:64184-64187` — `KillTile_PlaySounds(i, j,
+            // fail: true, tile)` runs BEFORE the dust loop; the grass family
+            // hits the default arm's `PlaySound(0, i * 16, j * 16)`
+            // (`:67177-67185`, the Dig case-0 cue).
+            let sounds = edit::kill_tile_sound_with_rng(
+                t.kind,
+                t.frame_x,
+                true,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            );
+            let (px, py) = (i as f32 * TILE_PX, j as f32 * TILE_PX);
+            for cue in [sounds.primary, sounds.extra, sounds.shatter]
+                .into_iter()
+                .flatten()
+            {
+                app.audio.play_kill_cue(
+                    cue,
+                    px,
+                    py,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                );
+            }
             let ctx = app.spawn_ctx();
             let mut gen_rng = app.world.frame_rng.clone();
             let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
@@ -17915,12 +18130,16 @@ fn kill_grass_for_solids(app: &mut App, tx: i32, ty: i32, kind: u16) {
             );
             app.world.frame_rng = gen_rng;
             convert_grass_tile(app, i, j, t.kind);
-            app.request_edit(i, j, 0, 0);
+            // `Player.cs:40981-40985` — the client sends `17` with
+            // `number4 = 1f` (`num191 == 1` => `flag23` fail=true): the relay
+            // must carry the fail bit so the receiver converts instead of
+            // breaking the cell.
+            app.request_edit(i, j, 0, 1);
         }
     }
 }
 
-/// `Player.BiomeTorchPlaceStyle` (`Player.cs:40236-40289`): the biome torch
+/// `Player.BiomeTorchPlaceStyle` (`Player.cs:40633-40686`): the biome torch
 /// style for a plain torch placed with the Torch God's favour. The arm order
 /// is the C#'s verbatim — ALL twelve arms now live (W4-f33: `ZoneShimmer`
 /// `:40240` and `ZoneUndergroundDesert` `:40280` were skipped while the
@@ -17933,54 +18152,44 @@ fn kill_grass_for_solids(app: &mut App, tx: i32, ty: i32, kind: u16) {
 /// with `useWithoutTorchGodsFavor: true` (`Projectile.cs:29142`) — the same
 /// unconditional body (W4-d6 `5d81f2de`; the visibility lifted here so the
 /// d6 branch merges without a conflict, W4-f33).
-/// is the C#'s verbatim; `ZoneShimmer` (`:40240`) and `ZoneUndergroundDesert`
-/// (`:40280`) read fields the port's `Zones` does not carry and are skipped
-/// in place (the remaining arms keep their order, the
-/// `player_lights::biome_torch_hold_style` precedent). `ZoneLihzhardTemple`
-/// (`:40248`) rides `Zones.temple`; the remix desert arm (`:40284-40287`)
-/// reads the world's REMIX seed flag. The underworld arm reads
-/// `Main.UnderworldLayer * 16` = `(height - 200) * 16` (`Main.cs:2790`).
-/// `pub(crate)`: the aiStyle-60 Shimmer stream's torch conversion calls it
-/// with `useWithoutTorchGodsFavor: true` (`Projectile.cs:29142`) — the same
-/// unconditional body (W4-d6).
 pub(crate) fn biome_torch_place_style(p: &crate::player::Player, world: &World) -> i32 {
     let z = p.zones;
-    // `:40240-40243` — the shimmer arm comes FIRST (the Aether torch).
+    // `:40637-40640` — the shimmer arm comes FIRST (the Aether torch).
     if z.shimmer {
         return 23;
     }
-    // `:40244-40247` — the dungeon arm comes before the underworld one.
+    // `:40641-40644` — the dungeon arm comes before the underworld one.
     if z.dungeon {
         return 13;
     }
-    // `:40248-40251` — the temple (Lihzhard) arm.
+    // `:40645-40648` — the temple (Lihzhard) arm.
     if z.temple {
         return 21;
     }
-    // `:40252-40255` — below the underworld layer.
+    // `:40649-40652` — below the underworld layer.
     let underworld_px = (world.height - 200) as f32 * TILE_PX;
     if p.y > underworld_px {
         return 7;
     }
     if z.glowshroom {
-        return 22; // `:40256-40259`
+        return 22; // `:40653-40656`
     }
     if z.hallow {
-        return 20; // `:40260-40263`
+        return 20; // `:40657-40660`
     }
     if z.corrupt {
-        return 18; // `:40264-40267`
+        return 18; // `:40661-40664`
     }
     if z.crimson {
-        return 19; // `:40268-40271`
+        return 19; // `:40665-40668`
     }
     if z.snow {
-        return 9; // `:40272-40275`
+        return 9; // `:40669-40672`
     }
     if z.jungle {
-        return 21; // `:40276-40279`
+        return 21; // `:40673-40676`
     }
-    // `:40280-40283` — `(ZoneDesert && position.Y < worldSurface * 16.0) ||
+    // `:40677-40680` — `(ZoneDesert && position.Y < worldSurface * 16.0) ||
     // ZoneUndergroundDesert`: the surface-desert half OR the underground
     // desert zone (W4-f33: the second half restored — the `Zones` snapshot
     // carries `underground_desert` now).
@@ -17989,7 +18198,7 @@ pub(crate) fn biome_torch_place_style(p: &crate::player::Player, world: &World) 
     {
         return 16;
     }
-    // `:40284-40287` — `ZoneDesert && Main.remixWorld`: the remix seed's
+    // `:40681-40684` — `ZoneDesert && Main.remixWorld`: the remix seed's
     // inverted world grows its desert below the surface line, so the surface
     // gate above never fires there (the player_lights hold-style precedent).
     if z.desert && world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
@@ -17998,13 +18207,13 @@ pub(crate) fn biome_torch_place_style(p: &crate::player::Player, world: &World) 
     0
 }
 
-/// `Player.BiomeCampfirePlaceStyle` (`Player.cs:40348-40401`): the biome
+/// `Player.BiomeCampfirePlaceStyle` (`Player.cs:40745-40798`): the biome
 /// campfire style for a plain campfire (966 → tile 215) placed with the
 /// Torch God's favour (W4-f33c). The arm order is the C#'s verbatim —
 /// NOT the torch ladder's: glowshroom comes SECOND (before temple and
-/// dungeon, `:40356-40359`), and temple/jungle share style 13 (the Jungle
+/// dungeon, `:40753-40756`), and temple/jungle share style 13 (the Jungle
 /// campfire), dungeon style 7 (Bone). The C# method carries the
-/// `style == 0` half INSIDE its own gate (`:40350`); the port takes the
+/// `style == 0` half INSIDE its own gate (`:40747`); the port takes the
 /// style and returns it unchanged when non-zero — the replacement callers
 /// (`:39899`/`:39923`) gate on the property but NOT on style, so the body
 /// must carry it. The converted style writes the frameX column (54 ×
@@ -18015,58 +18224,58 @@ pub(crate) fn biome_campfire_place_style(
     world: &World,
     style: i32,
 ) -> i32 {
-    // `:40350` — `!UsingBiomeTorches` is the callers' gate; `style != 0`
+    // `:40747` — `!UsingBiomeTorches` is the callers' gate; `style != 0`
     // returns unchanged HERE (the C# `if` body simply never runs).
     if style != 0 {
         return style;
     }
     let z = p.zones;
-    // `:40352-40355` — the shimmer arm FIRST (the Shimmer campfire, style 15).
+    // `:40749-40752` — the shimmer arm FIRST (the Shimmer campfire, style 15).
     if z.shimmer {
         return 15;
     }
-    // `:40356-40359` — glowshroom BEFORE temple/dungeon (the torch ladder
+    // `:40753-40756` — glowshroom BEFORE temple/dungeon (the torch ladder
     // puts it after the underworld — the orders differ, keep the C#'s).
     if z.glowshroom {
         return 14;
     }
-    // `:40360-40363` — the temple (Lihzhard) arm: the Jungle campfire 13.
+    // `:40757-40760` — the temple (Lihzhard) arm: the Jungle campfire 13.
     if z.temple {
         return 13;
     }
-    // `:40364-40367` — the dungeon arm: the Bone campfire 7.
+    // `:40761-40764` — the dungeon arm: the Bone campfire 7.
     if z.dungeon {
         return 7;
     }
-    // `:40368-40371` — below the underworld layer (`Main.cs:2790`:
+    // `:40765-40768` — below the underworld layer (`Main.cs:2790`:
     // `(height - 200) * 16`): the Demon campfire 2.
     let underworld_px = (world.height - 200) as f32 * TILE_PX;
     if p.y > underworld_px {
         return 2;
     }
     if z.hallow {
-        return 12; // `:40372-40375`
+        return 12; // `:40769-40772`
     }
     if z.corrupt {
-        return 10; // `:40376-40379`
+        return 10; // `:40773-40776`
     }
     if z.crimson {
-        return 11; // `:40380-40383`
+        return 11; // `:40777-40780`
     }
     if z.snow {
-        return 3; // `:40384-40387`
+        return 3; // `:40781-40784`
     }
     if z.jungle {
-        return 13; // `:40388-40391` — same style as the temple arm
+        return 13; // `:40785-40788` — same style as the temple arm
     }
-    // `:40392-40395` — `(ZoneDesert && position.Y < worldSurface * 16.0) ||
+    // `:40789-40792` — `(ZoneDesert && position.Y < worldSurface * 16.0) ||
     // ZoneUndergroundDesert` (the f64 compare, the torch ladder's precedent).
     if (z.desert && (p.y as f64) < world.world_surface * TILE_PX as f64)
         || z.underground_desert
     {
         return 8;
     }
-    // `:40396-40399` — `ZoneDesert && Main.remixWorld`.
+    // `:40793-40796` — `ZoneDesert && Main.remixWorld`.
     if z.desert && world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
         return 8;
     }
@@ -18084,12 +18293,6 @@ pub(crate) fn biome_campfire_place_style(
 /// (`Main.cs:16895`'s NpcStrike precedent), so the caller passes the bare
 /// `Main.rand` stand-in (`rngs.global()`); the kill cascade's framing
 /// dispatch draws its seaweed tip re-rolls on it.
-/// 3 place wall. Returns the kind-2 `KillWall` outcome — the C# replay runs
-/// the full entry (`MessageBuffer.cs:1177`), whose sound arm plays on the
-/// receiver on BOTH the break and the progression-fail arms
-/// (`WorldGen.cs:60385` precedes the fail return; W4-c15); the caller plays
-/// the cue on the bare `Main.rand` stream (the message handler runs outside
-/// every swap, `Main.cs:16895`'s `NpcStrike` precedent — S1-E-21i).
 pub(crate) fn apply_edit(
     world: &mut World,
     x: i32,
@@ -27932,19 +28135,16 @@ mod tests {
     #[test]
     fn test_DW_3_3_pot_branch_order_on_fixed_seeds() {
         let ctx = pot_ctx();
-        let gen_seed = gen_seed_clean();
         let surface_y = 100; // above world_surface 200
 
-        // Coin Portal: the first main draw == 0 → no items, the portal flag.
-        let mut portal_seed = 0u64;
-        for seed in 0u64..100_000 {
-            let mut main = tr_core::UnifiedRandom::new(seed as i32);
-            if main.next_range(0, 500) == 0 {
-                portal_seed = seed;
-                break;
-            }
-        }
-        let (loot, portal) = run_pot(&ctx, 0, surface_y, gen_seed, portal_seed, 0, 0);
+        // Coin Portal: the first draw == 0 → no items, the portal flag.
+        let portal_seed = (0u64..100_000)
+            .find(|&s| {
+                let mut m = UnifiedRandom::new(s as i32);
+                m.next_range(0, 500) == 0
+            })
+            .expect("a portal seed");
+        let (loot, portal) = run_pot(&ctx, 0, surface_y, 0, portal_seed, 0, 0);
         assert!(portal, "the portal roll fires on the found seed");
         assert!(loot.is_empty(), "the portal returns without loot");
 
@@ -27963,12 +28163,11 @@ mod tests {
             }
             let mut probe = tr_core::UnifiedRandom::new(seed as i32);
             if tr_core::loot::roll_luck(&mut probe, 1.0, 500) == 0 {
-                let (loot, portal) =
-                    run_pot(&lucky_ctx, 0, surface_y, gen_seed, seed, 0, 0);
+                let (loot, portal) = run_pot(&lucky_ctx, 0, surface_y, 0, seed, 0, 0);
                 assert!(portal, "the shrunk range portals on seed {seed}");
                 assert!(loot.is_empty());
                 // The plain ctx on the same seed does NOT portal.
-                let (_, plain_portal) = run_pot(&ctx, 0, surface_y, gen_seed, seed, 0, 0);
+                let (_, plain_portal) = run_pot(&ctx, 0, surface_y, 0, seed, 0, 0);
                 assert!(!plain_portal);
                 diverged = true;
                 break;
@@ -27985,58 +28184,44 @@ mod tests {
         assert_eq!(bad, b.next_range(0, inner));
         assert_eq!(a, b);
 
-        // Dungeon key: `genRand.Next(35) == 0` with a dungeon wall below the
+        // Dungeon key: the `Next(35) == 0` draw with a dungeon wall below the
         // surface → exactly item 327, before any potion roll.
-        let mut key_gen = 0u64;
-        for seed in 0u64..100_000 {
-            let mut g = tr_core::tile_light::FastRandom::new(seed);
-            if g.next_range(0, 35) == 0 {
-                key_gen = seed;
-                break;
-            }
-        }
-        let mut key_main = 0u64;
-        for seed in 0u64..100_000 {
-            let mut main = tr_core::UnifiedRandom::new(seed as i32);
-            if main.next_range(0, 500) != 0 {
-                key_main = seed;
-                break;
-            }
-        }
-        let (loot, portal) = run_pot(&ctx, 0, 250, key_gen, key_main, 0, 7);
+        let key_seed = (1u64..1_000_000)
+            .find(|&s| {
+                let mut m = UnifiedRandom::new(s as i32);
+                tr_core::loot::roll_luck(&mut m, 0.0, 500) != 0
+                    && m.next_range(0, 35) == 0
+            })
+            .expect("a portal-miss key seed");
+        let (loot, portal) = run_pot(&ctx, 0, 250, 0, key_seed, 0, 7);
         assert!(!portal);
         assert_eq!(loot, vec![(327, 1)], "the golden key");
         // Without the dungeon wall the branch misses and the flow continues.
-        let (loot, _) = run_pot(&ctx, 0, 250, key_gen, key_main, 0, 1);
+        let (loot, _) = run_pot(&ctx, 0, 250, 0, key_seed, 0, 1);
         assert_ne!(loot, vec![(327, 1)]);
 
         // Potions: `genRand.Next(45) == 0` → the surface band's table
         // (`WorldGen.cs:57827-57863`). The surface `num6 >= 7` arm drops ONLY
-        // the 2350 stack (`genRand.Next(1, 3)`): the single `if (num6 >= 7)`
-        // drop, there is no `num6 == 7/8` item (that is the cave band). Pick a
-        // seed whose replayed `num6` lands in 7..=9 so the branch runs — the
-        // old seed stopped below 7 and never reached the (wrong) two-drop
-        // expectation.
-        let mut potion_gen = 0u64;
-        for seed in 1u64..1_000_000 {
-            let mut g = tr_core::tile_light::FastRandom::new(seed);
-            if g.next_range(0, 35) != 0 && g.next_range(0, 45) == 0 {
-                let num6 = g.next_range(0, 10);
-                if num6 >= 7 {
-                    potion_gen = seed;
-                    break;
+        // the 2350 stack (`genRand.Next(1, 3)`).
+        let potion_seed = (1u64..1_000_000)
+            .find(|&s| {
+                let mut m = UnifiedRandom::new(s as i32);
+                if tr_core::loot::roll_luck(&mut m, 0.0, 500) == 0 {
+                    return false;
                 }
-            }
-        }
-        assert!(potion_gen != 0, "a surface num6 >= 7 seed exists");
-        let (loot, _) = run_pot(&ctx, 0, surface_y, potion_gen, key_main, 0, 0);
-        // Replay the surface table: `genRand.Next(10)` then `Next(1, 3)`.
-        let mut g = tr_core::tile_light::FastRandom::new(potion_gen);
-        let _ = g.next_range(0, 35);
-        let _ = g.next_range(0, 45);
-        let num6 = g.next_range(0, 10);
+                let _ = m.next_range(0, 35);
+                m.next_range(0, 45) == 0 && m.next_range(0, 10) >= 7
+            })
+            .expect("a surface num6 >= 7 seed exists");
+        let (loot, _) = run_pot(&ctx, 0, surface_y, 0, potion_seed, 0, 0);
+        // Replay the surface table: `Next(10)` then `Next(1, 3)`.
+        let mut m = UnifiedRandom::new(potion_seed as i32);
+        let _ = tr_core::loot::roll_luck(&mut m, 0.0, 500);
+        let _ = m.next_range(0, 35);
+        let _ = m.next_range(0, 45);
+        let num6 = m.next_range(0, 10);
         assert!(num6 >= 7, "the selected seed reaches the >= 7 arm");
-        let stack = g.next_range(1, 3);
+        let stack = m.next_range(1, 3);
         assert_eq!(
             loot,
             vec![(2350, stack)],
@@ -28046,42 +28231,54 @@ mod tests {
         // Torches (num11 == 1): the base 8, count `Next(2, 7)`; in liquid it
         // swaps to the glowstick 282.
         let torch_seed = main_seed_for_num11(1, 500, false);
-        let (loot, _) = run_pot(&ctx, 0, surface_y, gen_seed, torch_seed, 0, 0);
+        let (loot, _) = run_pot(&ctx, 0, surface_y, 0, torch_seed, 0, 0);
         assert_eq!(loot[0].0, 8, "the plain torch");
         assert!((2..=6).contains(&loot[0].1), "count 2-6, got {}", loot[0].1);
-        let (loot, _) = run_pot(&ctx, 0, surface_y, gen_seed, torch_seed, 128, 0);
+        let (loot, _) = run_pot(&ctx, 0, surface_y, 0, torch_seed, 128, 0);
         assert_eq!(loot[0].0, 282, "glowstick in liquid");
 
         // Arrows (num11 == 2): `Next(10, 21)` stack, then the rock-layer
         // reroll `if (flag && genRand.Next(2) == 0) type6 = !hardMode ? 42 : 168`
         // (`WorldGen.cs:58174-58179`). y=100 < rockLayer 400 → `flag` is true,
-        // so the `genRand.Next(2)` draw is consumed even when it misses.
+        // so the `Next(2)` draw is consumed even when it misses.
         let arrow_seed = main_seed_for_num11(2, 500, false);
-        let mut main = tr_core::UnifiedRandom::new(arrow_seed as i32);
-        let _ = main.next_range(0, 500);
-        let _ = main.next_range(0, 45);
-        let _ = main.next_range(0, 7);
-        let stack = main.next_range(10, 21);
-        let mut g = tr_core::tile_light::FastRandom::new(gen_seed);
-        let _ = g.next_range(0, 35);
-        let _ = g.next_range(0, 45);
-        let arrow = if g.next_range(0, 2) == 0 { 42 } else { 40 };
-        let (loot, _) = run_pot(&ctx, 0, surface_y, gen_seed, arrow_seed, 0, 0);
+        let mut m = UnifiedRandom::new(arrow_seed as i32);
+        let _ = tr_core::loot::roll_luck(&mut m, 0.0, 500);
+        let _ = m.next_range(0, 35);
+        let _ = m.next_range(0, 45);
+        let _ = m.next_range(0, 45);
+        let _ = m.next_range(0, 7);
+        let stack = m.next_range(10, 21);
+        let arrow = if m.next_range(0, 2) == 0 { 42 } else { 40 };
+        let (loot, _) = run_pot(&ctx, 0, surface_y, 0, arrow_seed, 0, 0);
         assert_eq!(loot, vec![(arrow, stack)], "arrows above ground");
         // The reroll fires (Next(2) == 0): the rock-layer arrow upgrades 40 → 42.
-        let mut rock_seed = 0u64;
-        for seed in 1u64..1_000_000 {
-            let mut g = tr_core::tile_light::FastRandom::new(seed);
-            if g.next_range(0, 35) != 0
-                && g.next_range(0, 45) != 0
-                && g.next_range(0, 2) == 0
-            {
-                rock_seed = seed;
-                break;
-            }
-        }
-        assert!(rock_seed != 0, "a rock-layer reroll seed exists");
-        let (loot, _) = run_pot(&ctx, 0, surface_y, rock_seed, arrow_seed, 0, 0);
+        let rock_seed = (1u64..1_000_000)
+            .find(|&s| {
+                let mut m = UnifiedRandom::new(s as i32);
+                if tr_core::loot::roll_luck(&mut m, 0.0, 500) == 0 {
+                    return false;
+                }
+                let _ = m.next_range(0, 35);
+                if m.next_range(0, 45) == 0 {
+                    return false;
+                }
+                let _ = m.next_range(0, 45);
+                if m.next_range(0, 7) != 2 {
+                    return false;
+                }
+                let _ = m.next_range(10, 21);
+                m.next_range(0, 2) == 0
+            })
+            .expect("a rock-layer reroll seed exists");
+        let mut m = UnifiedRandom::new(rock_seed as i32);
+        let _ = tr_core::loot::roll_luck(&mut m, 0.0, 500);
+        let _ = m.next_range(0, 35);
+        let _ = m.next_range(0, 45);
+        let _ = m.next_range(0, 45);
+        let _ = m.next_range(0, 7);
+        let stack = m.next_range(10, 21);
+        let (loot, _) = run_pot(&ctx, 0, surface_y, 0, rock_seed, 0, 0);
         assert_eq!(
             loot,
             vec![(42, stack)],
@@ -28090,40 +28287,46 @@ mod tests {
 
         // Healing potions (num11 == 3): one lesser healing 28.
         let heal_seed = main_seed_for_num11(3, 500, false);
-        let (loot, _) = run_pot(&ctx, 0, surface_y, gen_seed, heal_seed, 0, 0);
+        let (loot, _) = run_pot(&ctx, 0, surface_y, 0, heal_seed, 0, 0);
         assert_eq!(loot, vec![(28, 1)]);
 
         // Bombs (num11 == 4 above the underworld): 166 × `Next(4) + 1`.
         let bomb_seed = main_seed_for_num11(4, 500, false);
-        let mut main = tr_core::UnifiedRandom::new(bomb_seed as i32);
-        let _ = main.next_range(0, 500);
-        let _ = main.next_range(0, 45);
-        let _ = main.next_range(0, 7);
-        let bombs = main.next_range(0, 4) + 1;
-        let (loot, _) = run_pot(&ctx, 0, surface_y, gen_seed, bomb_seed, 0, 0);
+        let mut m = UnifiedRandom::new(bomb_seed as i32);
+        let _ = tr_core::loot::roll_luck(&mut m, 0.0, 500);
+        let _ = m.next_range(0, 35);
+        let _ = m.next_range(0, 45);
+        let _ = m.next_range(0, 45);
+        let _ = m.next_range(0, 7);
+        let bombs = m.next_range(0, 4) + 1;
+        let (loot, _) = run_pot(&ctx, 0, surface_y, 0, bomb_seed, 0, 0);
         assert_eq!(loot, vec![(166, bombs)]);
 
         // Rope (num11 == 5 above the underworld, pre-hardmode): 965 ×
         // `Next(20, 41)`.
         let rope_seed = main_seed_for_num11(5, 500, false);
-        let mut main = tr_core::UnifiedRandom::new(rope_seed as i32);
-        let _ = main.next_range(0, 500);
-        let _ = main.next_range(0, 45);
-        let _ = main.next_range(0, 7);
-        let rope = main.next_range(20, 41);
-        let (loot, _) = run_pot(&ctx, 0, surface_y, gen_seed, rope_seed, 0, 0);
+        let mut m = UnifiedRandom::new(rope_seed as i32);
+        let _ = tr_core::loot::roll_luck(&mut m, 0.0, 500);
+        let _ = m.next_range(0, 35);
+        let _ = m.next_range(0, 45);
+        let _ = m.next_range(0, 45);
+        let _ = m.next_range(0, 7);
+        let rope = m.next_range(20, 41);
+        let (loot, _) = run_pot(&ctx, 0, surface_y, 0, rope_seed, 0, 0);
         assert_eq!(loot, vec![(965, rope)]);
 
         // Hearts (num11 == 0 while hurt): 58s, the second behind `Next(2)`.
         let mut hurt = pot_ctx();
         hurt.player_hurt = true;
         let heart_seed = main_seed_for_num11(0, 500, false);
-        let mut main = tr_core::UnifiedRandom::new(heart_seed as i32);
-        let _ = main.next_range(0, 500);
-        let _ = main.next_range(0, 45);
-        let _ = main.next_range(0, 7);
-        let second = main.next_range(0, 2) == 0;
-        let (loot, _) = run_pot(&hurt, 0, surface_y, gen_seed, heart_seed, 0, 0);
+        let mut m = UnifiedRandom::new(heart_seed as i32);
+        let _ = tr_core::loot::roll_luck(&mut m, 0.0, 500);
+        let _ = m.next_range(0, 35);
+        let _ = m.next_range(0, 45);
+        let _ = m.next_range(0, 45);
+        let _ = m.next_range(0, 7);
+        let second = m.next_range(0, 2) == 0;
+        let (loot, _) = run_pot(&hurt, 0, surface_y, 0, heart_seed, 0, 0);
         assert!(loot.iter().all(|(id, _)| *id == 58), "hearts only");
         assert_eq!(loot.len(), if second { 2 } else { 1 });
 
@@ -28131,36 +28334,35 @@ mod tests {
         // replayed `num17` — the C# split subtracts exactly, so the pushed
         // stacks sum to the pot's value.
         let coin_seed = main_seed_for_num11(6, 500, false);
-        let (loot, _) = run_pot(&ctx, 0, 900, gen_seed, coin_seed, 0, 0); // deep band
+        let (loot, _) = run_pot(&ctx, 0, 900, 0, coin_seed, 0, 0); // deep band
         assert!(!loot.is_empty(), "the coin branch always drops");
         assert!(loot.iter().all(|(id, _)| (71..=74).contains(id)));
-        // Replay: gen `Next(35)`/`Next(45)` misses, the coin base; main
-        // portal/potion/num11 draws, then the depth (deep ×1.25), the ±20 %
-        // roll and the five bonus gates.
-        let mut g = tr_core::tile_light::FastRandom::new(gen_seed);
-        let _ = g.next_range(0, 35);
-        let _ = g.next_range(0, 45);
-        let mut num17 = 200.0f32 + g.next_range(-100, 101) as f32;
-        let mut main = tr_core::UnifiedRandom::new(coin_seed as i32);
-        let _ = main.next_range(0, 500);
-        let _ = main.next_range(0, 45);
-        let _ = main.next_range(0, 7);
+        // Replay the single stream: portal, key, the two potion draws,
+        // `num11`, the coin base, the deep ×1.25, the ±20 % roll and the five
+        // bonus gates.
+        let mut m = UnifiedRandom::new(coin_seed as i32);
+        let _ = tr_core::loot::roll_luck(&mut m, 0.0, 500);
+        let _ = m.next_range(0, 35);
+        let _ = m.next_range(0, 45);
+        let _ = m.next_range(0, 45);
+        let _ = m.next_range(0, 7);
+        let mut num17 = 200.0f32 + m.next_range(-100, 101) as f32;
         num17 *= 1.25; // y 900 > maxTilesY 1000 - 250
-        num17 *= 1.0 + main.next_range(-20, 21) as f32 * 0.01;
-        if main.next_range(0, 4) == 0 {
-            num17 *= 1.0 + main.next_range(5, 11) as f32 * 0.01;
+        num17 *= 1.0 + m.next_range(-20, 21) as f32 * 0.01;
+        if m.next_range(0, 4) == 0 {
+            num17 *= 1.0 + m.next_range(5, 11) as f32 * 0.01;
         }
-        if main.next_range(0, 8) == 0 {
-            num17 *= 1.0 + main.next_range(10, 21) as f32 * 0.01;
+        if m.next_range(0, 8) == 0 {
+            num17 *= 1.0 + m.next_range(10, 21) as f32 * 0.01;
         }
-        if main.next_range(0, 12) == 0 {
-            num17 *= 1.0 + main.next_range(20, 41) as f32 * 0.01;
+        if m.next_range(0, 12) == 0 {
+            num17 *= 1.0 + m.next_range(20, 41) as f32 * 0.01;
         }
-        if main.next_range(0, 16) == 0 {
-            num17 *= 1.0 + main.next_range(40, 81) as f32 * 0.01;
+        if m.next_range(0, 16) == 0 {
+            num17 *= 1.0 + m.next_range(40, 81) as f32 * 0.01;
         }
-        if main.next_range(0, 20) == 0 {
-            num17 *= 1.0 + main.next_range(50, 101) as f32 * 0.01;
+        if m.next_range(0, 20) == 0 {
+            num17 *= 1.0 + m.next_range(50, 101) as f32 * 0.01;
         }
         num17 *= pot_style_multiplier(0, false);
         assert_eq!(
@@ -28182,45 +28384,46 @@ mod tests {
         let mut vamp = pot_ctx();
         vamp.vampirism = true;
         let surface_y = 100; // above world_surface 200 → `flag` (below rock)
-        // A gen stream that misses the dungeon key (`Next(35)`), the potion
-        // arm (`Next(45)`) AND the vampirism wood arm's `Next(6)`, so the
-        // tests below reach the torch/coin arms.
-        let gen_seed = {
-            let mut found = None;
-            for seed in 0u64..100_000 {
-                let mut g = tr_core::tile_light::FastRandom::new(seed);
-                if g.next_range(0, 35) != 0
-                    && g.next_range(0, 45) != 0
-                    && g.next_range(0, 6) != 0
-                {
-                    found = Some(seed);
-                    break;
-                }
-            }
-            found.expect("a clean gen seed")
-        };
 
         // (1) The forced-torch arm (`:57494-57497`): a torchless hurt player
         // whose `num11` rolled 0 (the hearts branch) is reassigned to 1 and
-        // walks into the torch arm instead — the hearts never drop.
+        // walks into the torch arm instead — the hearts never drop. One
+        // UnifiedRandom stream: portal, key, the two potion draws, `num11`,
+        // then the vampirism wood `Next(6)` (chosen to miss).
+        let heart_seed = (1u64..1_000_000)
+            .find(|&s| {
+                let mut m = UnifiedRandom::new(s as i32);
+                if tr_core::loot::roll_luck(&mut m, 0.0, 500) == 0 {
+                    return false;
+                }
+                let _ = m.next_range(0, 35);
+                if m.next_range(0, 45) == 0 {
+                    return false;
+                }
+                let _ = m.next_range(0, 45);
+                m.next_range(0, 7) == 0 && m.next_range(0, 6) != 0
+            })
+            .expect("a hearts seed with a vamp-wood miss");
         let mut hurt = pot_ctx();
         hurt.player_hurt = true;
         let mut hurt_vamp = pot_ctx();
         hurt_vamp.player_hurt = true;
         hurt_vamp.vampirism = true;
-        let heart_seed = main_seed_for_num11(0, 500, false);
-        let (loot, _) = run_pot(&hurt, 0, surface_y, gen_seed, heart_seed, 0, 0);
+        let (loot, _) = run_pot(&hurt, 0, surface_y, 0, heart_seed, 0, 0);
         assert!(loot.iter().all(|(id, _)| *id == 58), "classic: hearts");
-        let (loot, _) = run_pot(&hurt_vamp, 0, surface_y, gen_seed, heart_seed, 0, 0);
+        let (loot, _) = run_pot(&hurt_vamp, 0, surface_y, 0, heart_seed, 0, 0);
         assert_eq!(loot.len(), 1, "vampirism: the single torch row");
         assert_eq!(loot[0].0, 8, "the forced torch branch");
         // The stack is the base `Next(2, 7)` PLUS the vampirism adder — it
         // replayed out of the same stream.
-        let mut main = tr_core::UnifiedRandom::new(heart_seed as i32);
-        let _ = main.next_range(0, 500);
-        let _ = main.next_range(0, 45);
-        let _ = main.next_range(0, 7);
-        assert_eq!(loot[0].1, main.next_range(2, 7) + main.next_range(2, 7));
+        let mut m = UnifiedRandom::new(heart_seed as i32);
+        let _ = tr_core::loot::roll_luck(&mut m, 0.0, 500);
+        let _ = m.next_range(0, 35);
+        let _ = m.next_range(0, 45);
+        let _ = m.next_range(0, 45);
+        let _ = m.next_range(0, 7);
+        let _ = m.next_range(0, 6);
+        assert_eq!(loot[0].1, m.next_range(2, 7) + m.next_range(2, 7));
 
         // (2) The 20 → 30 threshold (`:57477-57481`): 25 torches clears the
         // classic scan (flag5 = false → `num11 == 0` falls through to the
@@ -28230,47 +28433,56 @@ mod tests {
         let mut stocked_vamp = pot_ctx();
         stocked_vamp.torches = 25;
         stocked_vamp.vampirism = true;
-        let (loot, _) = run_pot(&stocked, 0, 900, gen_seed, heart_seed, 0, 0);
+        let (loot, _) = run_pot(&stocked, 0, 900, 0, heart_seed, 0, 0);
         assert!(loot.iter().all(|(id, _)| (71..=74).contains(id)), "coins");
-        let (loot, _) = run_pot(&stocked_vamp, 0, 900, gen_seed, heart_seed, 0, 0);
+        let (loot, _) = run_pot(&stocked_vamp, 0, 900, 0, heart_seed, 0, 0);
         assert_eq!(loot[0].0, 8, "25 torches is below the vampirism 30");
 
         // (3) The extra wood arm (`:57518-57523`): `genRand.Next(6) == 0`
-        // (after the 35/45 draws) with `flag2 | flag` → wood × `Next(10, 31)`.
-        // The deep-underworld band (y > underworld_layer) has neither flag,
-        // so the arm skips and its `genRand` draw is never spent.
-        let mut wood_gen = 0u64;
-        for seed in 1u64..100_000 {
-            let mut g = tr_core::tile_light::FastRandom::new(seed);
-            if g.next_range(0, 35) != 0 && g.next_range(0, 45) != 0 && g.next_range(0, 6) == 0 {
-                wood_gen = seed;
-                break;
-            }
-        }
-        let (loot, _) = run_pot(&vamp, 0, surface_y, wood_gen, heart_seed, 0, 0);
-        assert_eq!(loot.len(), 1, "the single wood row");
-        assert_eq!(loot[0].0, 9, "the plain pot's wood");
-        assert!(
-            (10..=30).contains(&loot[0].1),
-            "wood 10-30, got {}",
-            loot[0].1
-        );
+        // (after the portal/key/potion/num11 draws) with `flag2 | flag` → wood
+        // × `Next(10, 31)`.
+        let wood_seed = (1u64..1_000_000)
+            .find(|&s| {
+                let mut m = UnifiedRandom::new(s as i32);
+                if tr_core::loot::roll_luck(&mut m, 0.0, 500) == 0 {
+                    return false;
+                }
+                let _ = m.next_range(0, 35);
+                if m.next_range(0, 45) == 0 {
+                    return false;
+                }
+                let _ = m.next_range(0, 45);
+                let _ = m.next_range(0, 7);
+                m.next_range(0, 6) == 0
+            })
+            .expect("a vamp-wood seed");
+        let (loot, _) = run_pot(&vamp, 0, surface_y, 0, wood_seed, 0, 0);
+        let mut m = UnifiedRandom::new(wood_seed as i32);
+        let _ = tr_core::loot::roll_luck(&mut m, 0.0, 500);
+        let _ = m.next_range(0, 35);
+        let _ = m.next_range(0, 45);
+        let _ = m.next_range(0, 45);
+        let _ = m.next_range(0, 7);
+        let _ = m.next_range(0, 6);
+        let wood_stack = m.next_range(10, 31);
+        assert_eq!(loot, vec![(9, wood_stack)], "the plain pot's wood");
         // The deep band: no flag, no wood — with the torch scan satisfied the
-        // `num11 == 0` cell falls through to the coins instead. (A stocked
+        // `num11 == 6` coin cell falls through to the coins. (A stocked
         // player must clear the vampirism 30, else the forced-torch arm
         // above fires first.)
         let mut deep_vamp = pot_ctx();
         deep_vamp.vampirism = true;
         deep_vamp.torches = 30;
-        let (loot, _) = run_pot(&deep_vamp, 0, 900, wood_gen, heart_seed, 0, 0);
+        let coin_seed = main_seed_for_num11(6, 500, false);
+        let (loot, _) = run_pot(&deep_vamp, 0, 900, 0, coin_seed, 0, 0);
         assert!(
             loot.iter().all(|(id, _)| (71..=74).contains(id)),
             "no wood below the underworld layer"
         );
-        // And the same seed in a classic world: the wood arm never runs, so
-        // the `num11 == 0` cell with a torchless player walks into the
-        // ordinary torch arm instead (`(num11 == 0) & flag5`, `:57590`).
-        let (loot, _) = run_pot(&classic, 0, surface_y, wood_gen, heart_seed, 0, 0);
+        // And a classic torchless `num11 == 0` cell walks into the ordinary
+        // torch arm (`(num11 == 0) & flag5`, `:57590`).
+        let torch_seed = main_seed_for_num11(0, 500, false);
+        let (loot, _) = run_pot(&classic, 0, surface_y, 0, torch_seed, 0, 0);
         assert_eq!(loot.len(), 1);
         assert_eq!(loot[0].0, 8, "classic: the ordinary torch row");
     }
@@ -28296,18 +28508,16 @@ mod tests {
         // The ×10 style 25 multiplies the same deep pot ×7 — the total
         // equals the replayed `num17`.
         let ctx = pot_ctx();
-        let gen_seed = gen_seed_clean();
         let range = pot_luck_range(pot_style_multiplier(25, false));
         let seed = main_seed_for_num11(6, range, false);
-        let (rich, _) = run_pot(&ctx, 25, 900, gen_seed, seed, 0, 0);
-        let mut g = tr_core::tile_light::FastRandom::new(gen_seed);
-        let _ = g.next_range(0, 35);
-        let _ = g.next_range(0, 45);
-        let mut num17 = 200.0f32 + g.next_range(-100, 101) as f32;
+        let (rich, _) = run_pot(&ctx, 25, 900, 0, seed, 0, 0);
         let mut main = tr_core::UnifiedRandom::new(seed as i32);
         let _ = main.next_range(0, range);
+        let _ = main.next_range(0, 35);
+        let _ = main.next_range(0, 45);
         let _ = main.next_range(0, 45);
         let _ = main.next_range(0, 7);
+        let mut num17 = 200.0f32 + main.next_range(-100, 101) as f32;
         num17 *= 1.25; // deep
         num17 *= 1.0 + main.next_range(-20, 21) as f32 * 0.01;
         if main.next_range(0, 4) == 0 {
@@ -28336,20 +28546,35 @@ mod tests {
         let ctx = pot_ctx();
         let mut expert = pot_ctx();
         expert.expert_mode = true;
-        let gen_seed = gen_seed_clean();
         // A seed that lands num11 == 1 non-expert lands 0 under expert —
-        // torches become hearts while hurt.
+        // torches become hearts while hurt. Both potion draws must miss so the
+        // expert second roll does not enter the potion table.
+        let seed = (1u64..1_000_000)
+            .find(|&s| {
+                let mut m = UnifiedRandom::new(s as i32);
+                if tr_core::loot::roll_luck(&mut m, 0.0, 500) == 0 {
+                    return false;
+                }
+                let _ = m.next_range(0, 35);
+                if m.next_range(0, 45) == 0 {
+                    return false;
+                }
+                if m.next_range(0, 45) == 0 {
+                    return false;
+                }
+                m.next_range(0, 7) == 1
+            })
+            .expect("an expert num11 1 seed");
         expert.player_hurt = true;
-        let seed = main_seed_for_num11(1, 500, false);
-        let (loot, _) = run_pot(&expert, 0, 100, gen_seed, seed, 0, 0);
+        let (loot, _) = run_pot(&expert, 0, 100, 0, seed, 0, 0);
         assert!(
             loot.iter().all(|(id, _)| *id == 58),
             "expert shifts num11 1 → 0: torches became hearts"
         );
         // The coin multiplier: the same coin-branch seed pays more.
         let seed = main_seed_for_num11(6, 500, false);
-        let (classic, _) = run_pot(&ctx, 0, 900, gen_seed, seed, 0, 0);
-        let (exp, _) = run_pot(&expert, 0, 900, gen_seed, seed, 0, 0);
+        let (classic, _) = run_pot(&ctx, 0, 900, 0, seed, 0, 0);
+        let (exp, _) = run_pot(&expert, 0, 900, 0, seed, 0, 0);
         assert!(
             coin_value(&exp) > coin_value(&classic),
             "expert pays more: {} vs {}",
@@ -28363,18 +28588,30 @@ mod tests {
         let ctx = pot_ctx();
         let mut expert = pot_ctx();
         expert.expert_mode = true;
-        let gen_seed = gen_seed_clean();
-        let seed = main_seed_for_num11(1, 500, false);
-        // Replay both streams: classic `Next(2, 7)`, expert adds `Next(1, 7)`.
+        // Both potion draws miss so expert doesn't enter the potion table.
+        let seed = (1u64..1_000_000)
+            .find(|&s| {
+                let mut m = UnifiedRandom::new(s as i32);
+                if tr_core::loot::roll_luck(&mut m, 0.0, 500) == 0 {
+                    return false;
+                }
+                let _ = m.next_range(0, 35);
+                m.next_range(0, 45) != 0 && m.next_range(0, 45) != 0
+                    && m.next_range(0, 7) == 1
+            })
+            .expect("a torch seed");
+        // Replay the single stream: classic `Next(2, 7)`, expert adds `Next(1, 7)`.
         let mut main = tr_core::UnifiedRandom::new(seed as i32);
-        let _ = main.next_range(0, 500);
+        let _ = tr_core::loot::roll_luck(&mut main, 0.0, 500);
+        let _ = main.next_range(0, 35);
+        let _ = main.next_range(0, 45);
         let _ = main.next_range(0, 45);
         let _ = main.next_range(0, 7);
         let base = main.next_range(2, 7);
         let bonus = main.next_range(1, 7);
-        let (loot, _) = run_pot(&expert, 0, 100, gen_seed, seed, 0, 0);
+        let (loot, _) = run_pot(&expert, 0, 100, 0, seed, 0, 0);
         assert_eq!(loot, vec![(8, base + bonus)], "expert torch bonus");
-        let (loot, _) = run_pot(&ctx, 0, 100, gen_seed, seed, 0, 0);
+        let (loot, _) = run_pot(&ctx, 0, 100, 0, seed, 0, 0);
         assert_eq!(loot, vec![(8, base)]);
     }
 
@@ -38484,6 +38721,47 @@ mod s1_p_i08_throw_tests {
         assert_eq!(p.ai, [0.0, 0.0, 0.0, 0.0], "no ai payload");
         assert_eq!(p.vel, Vec2::ZERO, "shootSpeed 0 → zero velocity");
         assert_eq!(stream_of(&mut app), before, "the pet arm spends no draw");
+    }
+
+    /// `Main.infectedSeed` (`Item.cs:2051-2054`): Purification Powder (66)
+    /// fires at shootSpeed 4 * 2.2 = 8.8 on an infected-seed world and at the
+    /// stock 4.0 otherwise. The factor is applied in the shoot gate
+    /// (`fire_non_ammo_shot`), not only in `itemdata::shoot_speed_for_seed`.
+    #[test]
+    fn test_g3_7_infected_seed_scales_purification_powder_shot_speed() {
+        for (infected, want) in [(false, 4.0f32), (true, 8.8)] {
+            let mut app = boomerang_app(66, "Purification Powder");
+            if infected {
+                app.world
+                    .micro_seeds
+                    .insert(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED);
+            }
+            let held = app.inventory[app.selected];
+            let def = registry::get(held.kind).unwrap();
+            let proj = registry::projectile(held.kind).unwrap();
+            let (cx, cy) = app.player.as_ref().unwrap().center();
+            let (sw, sh) = app.screen_size();
+            assert!(fire_non_ammo_shot(
+                &mut app,
+                held,
+                None,
+                Vec2::new(cx + 80.0, cy),
+                proj,
+                def,
+                Vec2::new(sw, sh),
+            ));
+            let shot = app
+                .projectiles
+                .slots()
+                .iter()
+                .find(|p| p.active && p.kind == 10)
+                .expect("the Purification Powder shot spawned");
+            assert!(
+                (shot.vel.length() - want).abs() < 1e-3,
+                "infected={infected}: vel {:?} != shootSpeed {want}",
+                shot.vel
+            );
+        }
     }
 
     /// The same-kind cull (`:48563-48581`): a second use kills the owner's

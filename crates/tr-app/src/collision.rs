@@ -544,7 +544,7 @@ pub fn slope_collision_opts(
 /// the pass only fires while the body falls at EXACTLY the tick's
 /// gravity — a settled walker's `vy == 0` skips it. The support scan
 /// (`:1707-1757`) reads `nactive() && (tileSolid || tileSolidTop)` (the
-/// RUNTIME table — leaf 192 solid, `WorldGen.cs:19447`; the solidTop half
+/// RUNTIME table — leaf 192 solid, `WorldGen.cs:19609`; the solidTop half
 /// carries NO frameY gate here, unlike `solid()`), the half-brick +8,
 /// the `(i*16, j*16-17, 16, 16)` probe rect (XNA `Intersects` — strict,
 /// touching edges do NOT count) and the `num5 <= num` ceiling with the

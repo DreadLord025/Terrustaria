@@ -1747,7 +1747,7 @@ fn entry_sheet<'a>(
 }
 
 /// The humanoid icons' draw frame — the C# `NPC.SetFrameSize`
-/// (`NPC.cs:66661-66669`): `frame = (0, 0, TextureAssets.Npc[type].Width(),
+/// (`NPC.cs:67525-67533`): `frame = (0, 0, TextureAssets.Npc[type].Width(),
 /// TextureAssets.Npc[type].Height() / Main.npcFrameCount[type])`. Both terms
 /// are integer (`(170/3) == 56`, the 2 px tail dropped), the sheet's own
 /// width and its row height (56 px for most humanoids, the Tim's 70). The
@@ -1765,7 +1765,7 @@ fn humanoid_frame(
         .unwrap_or((38.0, 48.0))
 }
 
-/// `NPC.SetFrameSize`'s frame (`NPC.cs:66661-66669`) for an entry whose sheet
+/// `NPC.SetFrameSize`'s frame (`NPC.cs:67525-67533`) for an entry whose sheet
 /// is loaded: `frame = (0, 0, tex.Width(), tex.Height() / npcFrameCount)`.
 /// The division is integer (`(170/3) == 56`), the same form as
 /// `humanoid_frame`. `fallback` is the `SetDefaults` box that stays as the
@@ -1796,6 +1796,19 @@ fn portrait_rows(net_id: i32) -> u32 {
         _ => return 1,
     };
     crate::render::entities::npc_rows(base).max(1)
+}
+
+/// c21960 — `UnlockableNPCEntryIcon.Update` (`UnlockableNPCEntryIcon.cs:52-59`):
+/// the cache is `new NPC(); SetDefaults(netId)` (`:26-28`), so without an
+/// `NPCBestiaryDrawOffset` row its `scale` keeps the `SetDefaults` value
+/// (`NPC.cs:9017` 16 = 1.25f, `:9566` 59 = 1.1f, `:9750` 71 = 1.25f,
+/// `:9890` 81 = 1.1f, `:10801` 138 = 1.05f, `:10828` 141 = 1.1f,
+/// `:11384` 183 = 1.1f, `:11394` 184 = 1.1f, `:11659` 204 = 1.15f), never
+/// a flat 1.0. `Npc::new` applies the same kind-level SetDefaults rows.
+fn default_portrait_scale(net_id: i32) -> f32 {
+    crate::npc::kind_from_net_id(net_id)
+        .map(|(kind, _)| crate::npc::Npc::new(kind, 0.0, 0.0, 1, 0.0).scale)
+        .unwrap_or(1.0)
 }
 
 /// The entry button's inner container — `Width/Height (-4, 1)` centred in
@@ -1830,7 +1843,9 @@ fn portrait_layout(
     iconbox: [f32; 4],
     is_portrait: bool,
 ) -> ([f32; 2], f32, usize) {
-    let mut scale = 1.0;
+    // c21960 — with no `NPCBestiaryDrawOffset` row the cache keeps the
+    // `SetDefaults` scale (`UnlockableNPCEntryIcon.cs:52-59`), not 1.0.
+    let mut scale = default_portrait_scale(net_id);
     let mut offset = [0.0f32; 2];
     let mut frame_override: Option<i32> = None;
     let mut is_wet = false;
@@ -2092,7 +2107,53 @@ fn draw_portrait(
         let icon_scale = mods.map(|_| scale);
         portrait_anchor_nudge(entry.kind, icon_scale)
     };
-    let (x, y) = (x + (hit_w - dw) * 0.5, y + hit_h - dh + 4.0 + nudge);
+    // c21962 — `Main.cs:23609-23869`: the afterglow types never reach the
+    // generic arm; they draw the body at `rCurrentNPC.Center` with
+    // `origin = halfSize` (so `Center - frame*scale/2 + nudge`, no `+4`), and
+    // `:23772` shifts the Goblin Shark's origin X by `-4 * spriteDirection`
+    // (the top-left moves `+4 * spriteDirection * scale`). The 568-571 XOR
+    // flip is applied below. The trail/glow rings `:23836-23965` ride
+    // `GlobalTimeWrappedHourly`, which this pure portrait draw does not own.
+    let afterglow = matches!(
+        entry.net_id,
+        426..=428
+            | 521
+            | 523
+            | 541..=546
+            | 552..=563
+            | 566..=575
+            | 578
+            | 581
+            | 583..=585
+            | 618
+            | 620
+            | 661
+    );
+    let sprite_dir = mods
+        .and_then(|m| m.sprite_direction.or(m.direction))
+        .unwrap_or(-1);
+    let shark_x = if entry.net_id == 620 {
+        4.0 * sprite_dir as f32 * scale
+    } else {
+        0.0
+    };
+    // `NPC.position` (the floored cache position) for the 124 headgear
+    // overlay below (`NPC.Bottom`); `x`/`y` are overwritten with the draw
+    // top-left right here.
+    let (npc_x, npc_y) = (x, y);
+    let (x, y) = if afterglow {
+        (
+            x + hit_w * 0.5 - dw * 0.5 + shark_x,
+            y + hit_h * 0.5 - dh * 0.5 + nudge,
+        )
+    } else {
+        // c21961 — `Main.cs:26088`: `(float)(rCurrentNPC.width / 2)` truncates
+        // the integer half; the Y keeps the hitbox-bottom anchor.
+        (
+            x + (hit_w as i32 / 2) as f32 - dw * 0.5,
+            y + hit_h - dh + 4.0 + nudge,
+        )
+    };
     // `DrawNPCDirect`'s `case 694` (`Main.cs:23100-23114`): `num46 -= 2` and
     // `num45 += direction`; the icon's default direction is -1
     // (`UnlockableNPCEntryIcon.cs:92-96`). `ai[3] == 0` (the icon's ctor), so
@@ -2112,10 +2173,63 @@ fn draw_portrait(
     // `UnlockableNPCEntryIcon.Update` sets `spriteDirection = SpriteDirection ??
     // Direction ?? -1` (`:92-96`); `DrawNPCDirect` flips the sprite when it is
     // 1 (`Main.cs:23124-23128`, K6-23).
-    if portrait_flip(entry.net_id) {
+    // `Main.cs:23681/23686`: the afterglow arm unconditionally xors
+    // FlipHorizontally for 568-571 (c21962).
+    if portrait_flip(entry.net_id) ^ (afterglow && matches!(entry.net_id, 568..=571)) {
         uv = crate::render::entities::flip_uv(uv, true);
     }
     let rotation = mods.map(|m| m.rotation).unwrap_or(0.0);
+    // c21963 — `Main.cs:23571-23607`: the Mechanic cache is
+    // `SetDefaults(124)` (`localAI[0] == 0`, `townNpcVariationIndex == 0`), so
+    // `DrawNPCDirect` draws the Projectile[582] headgear before the body at
+    // `NPC.Bottom + zero3` with origin `(0, texH / 2)`, the same scale/flip.
+    if entry.net_id == 124 {
+        if let Some(p) = lookups.proj_sheets.get(&582) {
+            let sd = sprite_dir as f32;
+            let tex_w = p.width as f32;
+            let tex_h = p.height as f32;
+            // frame.Y == 0 -> `OffsetsPlayerHeadgear[0].Y`.
+            let headgear = crate::player::offsets_player_headgear_y(0);
+            let mut zero_x = -((p.width / 2) as f32) - 3.0 * sd;
+            let mut zero_y = nudge + headgear - ((hit_h as i32 / 2) as f32) - 1.0;
+            zero_x *= scale;
+            zero_y *= scale;
+            if scale == 2.0 {
+                zero_y -= 6.0;
+            } else if scale == 3.0 {
+                zero_y -= 12.0;
+            }
+            let dst = [
+                npc_x + hit_w + zero_x,
+                npc_y + hit_h + zero_y - tex_h * 0.5 * scale,
+            ];
+            let (aw, ah) = (
+                lookups.atlas_size.0 as f32,
+                lookups.atlas_size.1 as f32,
+            );
+            let mut p_uv = [
+                p.x as f32 / aw,
+                p.y as f32 / ah,
+                (p.x + p.width) as f32 / aw,
+                (p.y + p.height) as f32 / ah,
+            ];
+            if portrait_flip(entry.net_id) {
+                p_uv = crate::render::entities::flip_uv(p_uv, true);
+            }
+            let sz = [tex_w * scale, tex_h * scale];
+            if rotation == 0.0 {
+                r.push_ui_sprite(dst, sz, p_uv, tint);
+            } else {
+                let orig = [0.0, tex_h * 0.5 * scale];
+                let (s, c) = rotation.sin_cos();
+                let tl = [
+                    dst[0] + orig[0] - (orig[0] * c - orig[1] * s),
+                    dst[1] + orig[1] - (orig[0] * s + orig[1] * c),
+                ];
+                r.push_ui_sprite_rot(tl, sz, p_uv, tint, rotation);
+            }
+        }
+    }
     if rotation == 0.0 {
         r.push_ui_sprite([x, y], [dw, dh], uv, tint);
     } else {
@@ -2132,6 +2246,9 @@ fn draw_portrait(
             // `halfSize = new Vector2(55f, 107f)` (`Main.cs:23491-23498`); XNA
             // applies `npc.scale` to the origin, so both axes scale.
             [55.0 * scale, 107.0 * scale]
+        } else if entry.net_id == 620 {
+            // `Main.cs:23772`: `frame.Size() * 0.5 + (-4 * spriteDirection, 0)`.
+            [dw * 0.5 - shark_x, dh * 0.5]
         } else {
             [dw * 0.5, dh * 0.5]
         };
@@ -2350,7 +2467,7 @@ fn portrait_data(
                 .unwrap_or(24.0);
             (sheet_i, h, 38.0, h, white)
         }
-        // F1 — the humanoids ride the C# `SetFrameSize` (`NPC.cs:66661-66669`):
+        // F1 — the humanoids ride the C# `SetFrameSize` (`NPC.cs:67525-67533`):
         // the sheet's own width and its integer `height / Main.npcFrameCount`
         // row (56 px for most, the Tim's 70), never the retired v1 38x48
         // (40x38) box. One body for every walker; the old per-kind arms and
@@ -2492,7 +2609,7 @@ fn portrait_data(
                 .unwrap_or((38.0, 48.0));
             (sheet_i, fh, fw, fh, white)
         }
-        // `SetFrameSize` (`NPC.cs:66661-66669`) + `Main.cs:25179`: the draw
+        // `SetFrameSize` (`NPC.cs:67525-67533`) + `Main.cs:25179`: the draw
         // frame is the SHEET's own width and `height / npcFrameCount`, not the
         // `SetDefaults` hitbox the old literals carried (a09/best-03-1).
         (NpcKind::QueenBee, _) => {
@@ -2590,15 +2707,20 @@ fn portrait_data(
             (sheet_i, h, 26.0, h, white)
         }
         // The martians: the 9-frame strips over the 18x40 frames (the
-        // walker's 11-frame 34x110 sheet).
+        // walker's 8-frame 34x110 sheet, `Main.npcFrameCount[520]` = 8).
         (NpcKind::MartianOfficer, _)
         | (NpcKind::GrayGrunt, _)
-        | (NpcKind::MartianEngineer, _)
         | (NpcKind::GigaZapper, _) => {
             let h = entry_sheet(lookups, entry)
                 .map(|s| (s.height / 9) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 18.0, h, white)
+        }
+        // c21966 — `Main.npcFrameCount[386]` = 11 (`Main.cs:2087`), unlike
+        // the other martians' 9 rows: `NPC.SetFrameSize` divides by 11.
+        (NpcKind::MartianEngineer, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (18.0, 40.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::MartianWalker, _) => {
             let h = entry_sheet(lookups, entry)

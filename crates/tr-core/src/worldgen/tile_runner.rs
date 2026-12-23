@@ -451,7 +451,7 @@ pub(crate) fn tile_runner(
                     continue;
                 }
                 let (existing, was_active) = (tile.kind, tile.active());
-                // The `GenVars.mudWall` wall arm (`WorldGen.cs:76875-76888`):
+                // The `GenVars.mudWall` wall arm (`WorldGen.cs:78003-78016`):
                 // the mud body's inner lining. Every gate short-circuits in
                 // order — `Next(3)` draws only past the surface with a
                 // non-dirt wall above, the 0.45-disc wobble only past that,
@@ -490,7 +490,7 @@ pub(crate) fn tile_runner(
                         place_mud_arm_wall(world, k, l, WALL_JUNGLE_UNSAFE);
                     }
                 }
-                // The `type < 0` liquid-carving path (`WorldGen.cs:76889-76913`):
+                // The `type < 0` liquid-carving path (`WorldGen.cs:78017-78041`):
                 // -1 hollows empty pockets, -2 fills them; sand survives both.
                 if kind < 0 {
                     if was_active && existing == TILE_SAND {
@@ -504,7 +504,7 @@ pub(crate) fn tile_runner(
                             (world.height, world.world_surface, world.rock_layer, world.width);
                         if let Some(tile) = world.tile_mut(k, l) {
                             tile.liquid = u8::MAX;
-                            // `liquidType(num3)` (`:76898`) — the lottery's
+                            // `liquidType(num3)` (`:78026`) — the lottery's
                             // winner: water on a classic world (and after the
                             // beach reset), lava with For The Worthy, honey
                             // with not-the-bees + don't starve, shimmer with
@@ -515,7 +515,7 @@ pub(crate) fn tile_runner(
                                 3 => LiquidKind::Shimmer,
                                 _ => LiquidKind::Water,
                             });
-                            // The lava split (`:76899-76909`): a remix world
+                            // The lava split (`:78027-78033`): a remix world
                             // limits it to the two deep bands and excludes the
                             // ocean columns (`oceanDepths`); a classic world
                             // laves everything below `lavaLine`.
@@ -543,7 +543,7 @@ pub(crate) fn tile_runner(
                     }
                     continue;
                 }
-                // The 367/368 shell walls (`:76914-76921`): each draws its
+                // The 367/368 shell walls (`:78042-78049`): each draws its
                 // own 0.3-disc wobble and places a wall on the empty cells.
                 // No current caller passes these kinds, so the draws stay
                 // latent until the first shell caller.
@@ -559,15 +559,15 @@ pub(crate) fn tile_runner(
                         place_wall(world, k, l, 178);
                     }
                 }
-                // The `flag4` protection chain (`:76924-76975`).
+                // The `flag4` protection chain (`:78050-78104`).
                 let mut protected = false;
                 if opts.over_ride && was_active {
-                    // `Main.tileStone[type] && tile.type != 1` (`:76926`) —
+                    // `Main.tileStone[type] && tile.type != 1` (`:78054`) —
                     // `TILE_STONE` (the `Main.tileStone` array) holds only the
                     // gems and mosses, never an ore kind, so the first half is
                     // false for every current runner.
                     protected = TILE_STONE.has(kind as u16) && existing != 1;
-                    // The ebonstone-family arm (`:76947-76957`).
+                    // The ebonstone-family arm (`:78075-78084`).
                     if protected_stone_family(existing) {
                         protected = true;
                     }
@@ -597,11 +597,11 @@ pub(crate) fn tile_runner(
                             }
                         }
                         // Sandstone/hardened sand yield to ore runners only
-                        // (`:76958-76961`).
+                        // (`:78086-78089`).
                         396 | 397 => protected = !SET_ORE.has(kind as u16),
                         // Stone: the kind-59 case draws `Next(-50, 50)` for
                         // every active stone candidate and protects the band
-                        // just under the surface (`WorldGen.cs:76962-76967`).
+                        // just under the surface (`WorldGen.cs:78090-78094`).
                         1 => {
                             if kind == 59 {
                                 let stone_wobble = rng.range(-50, 50) as f64;
@@ -625,7 +625,7 @@ pub(crate) fn tile_runner(
                     tile.kind = kind as u16;
                     if clears_slope {
                         // `Tile.ClearSlope` (`Tile.cs:130-134`): slope 0 + no
-                        // half-brick (`WorldGen.cs:76980-76983`).
+                        // half-brick (`WorldGen.cs:78108-78111`).
                         tile.set_slope(0);
                         tile.flags &= !FLAG_HALF_BRICK;
                     }
@@ -635,11 +635,11 @@ pub(crate) fn tile_runner(
                     tile.liquid = 0;
                     tile.flags &= !FLAG_LIQUID_LAVA;
                 }
-                // The `no_y_change` dirt-wall lining (`:76991-76994`).
+                // The `no_y_change` dirt-wall lining (`:78119-78122`).
                 if opts.no_y_change && (l as f64) < world_surface && kind != 59 {
                     tile.wall = 2;
                 }
-                // The kind-59 liquid clear (`WorldGen.cs:76995-76999`): mud
+                // The kind-59 liquid clear (`WorldGen.cs:78123-78127`): mud
                 // displaces every liquid at or below `GenVars.waterLine` —
                 // even on a protected tile, since it runs after the flag4
                 // chain.
@@ -651,7 +651,7 @@ pub(crate) fn tile_runner(
         }
         x += vel_x;
         y += vel_y;
-        // The drunk ladder gate (`:77003`): in a drunk world the `Next(3)`
+        // The drunk ladder gate (`:78131`): in a drunk world the `Next(3)`
         // draw is evaluated *before* the `num > 50` test, so it fires once per
         // step whether or not the ladder runs, and a hit skips every tier.
         let drunk_ladder_skipped = flags.contains(SeedFlags::DRUNK) && rng.range(0, 3) == 0;
@@ -665,10 +665,10 @@ pub(crate) fn tile_runner(
             vel_y += rng.range(-10, 11) as f64 * 0.05;
             vel_x += rng.range(-10, 11) as f64 * 0.05;
         }
-        // The velocity drift (`:77087-77110`): X always, Y when the walker is
+        // The velocity drift (`:78215-78239`): X always, Y when the walker is
         // allowed to change depth; both clamp to ±1.
         vel_x += rng.range(-10, 11) as f64 * 0.05;
-        // The drunk extra X nudge (`:77088-77091`), before the clamp.
+        // The drunk extra X nudge (`:78216-78219`), before the clamp.
         if flags.contains(SeedFlags::DRUNK) {
             vel_x += rng.range(-10, 11) as f64 * 0.25;
         }
@@ -679,7 +679,7 @@ pub(crate) fn tile_runner(
         } else if kind != 59 && num < 3.0 {
             vel_y = vel_y.clamp(-1.0, 1.0);
         }
-        // The kind-59 depth clamps (`WorldGen.cs:77123-77141`): the mud walk
+        // The kind-59 depth clamps (`WorldGen.cs:78251-78270`): the mud walk
         // drifts at most half a tile per step, dives straight down while
         // above `Main.rockLayer + 100` and climbs straight up near the world
         // bottom. The forces override the clamp after it.

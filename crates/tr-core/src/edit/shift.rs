@@ -128,6 +128,7 @@ pub fn shift_trapdoor(
     cell_blocked: &dyn Fn(i32, i32) -> bool,
     can_kill: &dyn Fn(&World, i32, i32) -> bool,
     drops: &mut Vec<ObjectDrop>,
+    cell_kills: &mut Vec<super::CellKillEvent>,
     mut wire_skips: Option<&mut Vec<(i32, i32)>>,
     cues: &mut Vec<(bool, i32, i32)>,
     rng: &mut UnifiedRandom,
@@ -258,8 +259,25 @@ pub fn shift_trapdoor(
                         || crate::tileobject::is_drip_tile(t.kind))
             });
             if cut {
-                if let Some(kill) = kill_tile(world, x + num5, y + num3, false, rng) {
-                    drops.extend(kill.object_drops);
+                // c27867 — `KillTile(x + num5, y + num3)` runs with default
+                // `noItem: false`, so its `KillTile_DropItems`
+                // (`WorldGen.cs:64489-64493`) drops the hit cell AND the
+                // nested cascade cells. The hit cell's pre-kill state and the
+                // nested `cell_kills` ride out to the app's `cell_drops`.
+                if let Some(&t) = world.tile(x + num5, y + num3) {
+                    if let Some(kill) = kill_tile(world, x + num5, y + num3, false, rng) {
+                        if !kill.survived && !kill.suppress_cell_drop {
+                            cell_kills.push(super::CellKillEvent {
+                                x: x + num5,
+                                y: y + num3,
+                                kind: t.kind,
+                                frame_x: t.frame_x,
+                                frame_y: t.frame_y,
+                            });
+                        }
+                        cell_kills.extend(kill.cell_kills);
+                        drops.extend(kill.object_drops);
+                    }
                 }
             }
         }
@@ -519,6 +537,7 @@ mod tests {
             &free,
             &can_kill,
             &mut drops,
+            &mut Vec::new(),
             None,
             &mut cues,
             &mut rng,
@@ -561,6 +580,7 @@ mod tests {
             &free,
             &can_kill,
             &mut drops,
+            &mut Vec::new(),
             None,
             &mut cues,
             &mut rng,
@@ -616,7 +636,8 @@ mod tests {
         let mut cues = Vec::new();
         let can_kill = |_: &World, _: i32, _: i32| true;
         assert!(shift_trapdoor(
-            &mut w, 10, 18, true, -1, &free, &can_kill, &mut drops, None, &mut cues, &mut rng,
+            &mut w, 10, 18, true, -1, &free, &can_kill, &mut drops, &mut Vec::new(), None, &mut cues,
+            &mut rng,
         ));
         assert!(
             w.tile(10, 19).is_none_or(|t| !t.active()),
@@ -625,6 +646,52 @@ mod tests {
         assert!(
             drops.iter().any(|d| d.item == Some(3239)),
             "the trapdoor drops 3239: {drops:?}"
+        );
+    }
+
+    #[test]
+    fn c27867_trapdoor_close_records_the_cut_and_drip_cell_drops() {
+        // `WorldGen.cs:52094-52100`: a cut/drip tile in the closing row dies
+        // through `KillTile(x + num5, y + num3)` with `noItem: false`, so its
+        // `KillTile_DropItems` (`:64489-64493`) drops. The record rides
+        // `cell_kills` (the app resolves it through `cell_drops`).
+        let mut w = test_world();
+        set_cell(&mut w, 10, 19, 387, 0, 0);
+        set_cell(&mut w, 11, 19, 387, 18, 0);
+        // `CheckTrapDoor`'s side `SolidTile` anchors for the closed 386.
+        set_solid(&mut w, 9, 19);
+        set_solid(&mut w, 12, 19);
+        // A cut tile (3 = grass, frameX 0) in the destination row (row 20).
+        set_cell(&mut w, 10, 20, 3, 0, 0);
+        let mut drops = Vec::new();
+        let mut cell_kills = Vec::new();
+        let mut cues = Vec::new();
+        let mut rng = UnifiedRandom::new(0);
+        let free = |_: i32, _: i32| false;
+        let can_kill = |_: &World, _: i32, _: i32| true;
+        assert!(shift_trapdoor(
+            &mut w,
+            10,
+            19,
+            true,
+            -1,
+            &free,
+            &can_kill,
+            &mut drops,
+            &mut cell_kills,
+            None,
+            &mut cues,
+            &mut rng,
+        ));
+        assert!(
+            cell_kills.contains(&crate::edit::CellKillEvent {
+                x: 10,
+                y: 20,
+                kind: 3,
+                frame_x: 0,
+                frame_y: 0,
+            }),
+            "the cut cell's KillTile_DropItems source rides cell_kills: {cell_kills:?}"
         );
     }
 }

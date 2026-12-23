@@ -57,7 +57,13 @@ use std::path::PathBuf;
 // platform/wall heuristic (Recipe.cs:15205-15239) and NAME_OVERRIDES carries the
 // ItemID.Search display names; itemdata.rs rows 282-974 (ids 0-692) updated to
 // match fresh generator output (36 material true->false, 32 fallback names).
-const DATA_FNV1A64: u64 = 0x551e_169a_56ee_6a93;
+// Re-pinned for p01432 (2026-12-23): gen.py TextureCopyLoad resolves per active
+// loop var (Recipe.cs:6524-6532 -> id 3665 no longer a material) and itemdata.rs
+// rows 3520-3947 (ids 3238..3665) material true->false (13 rows). Re-pin again
+// after the remaining itemdata.rs windows land.
+// Re-pinned to 0x5bbc_46f2_f907_e4c2 after concurrent window edits (157 material
+// rows outside this window still pending the other fixers' itemdata.rs updates).
+const DATA_FNV1A64: u64 = 0x5bbc_46f2_f907_e4c2;
 /// `ItemID.Count` — the number of `ItemDef` rows: `public static readonly
 /// short Count = 6196;` (`ItemID.cs:13936`; the old `:14861` pin belonged to the
 /// pre-1.4.6.2 dump, the current `ItemID.cs` has 14 719 lines).

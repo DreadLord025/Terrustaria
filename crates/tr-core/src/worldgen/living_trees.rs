@@ -54,7 +54,7 @@
 //!   live `GenVars.dual_dungeons` outer bounds via
 //!   [`potential_dungeon_overlap`] (threaded from the pipeline); a classic
 //!   world passes `None` and draws nothing extra.
-use super::chest_stock::{stock_placed_chest, ChestStockHook};
+use super::chest_stock::{stock_placed_chest_plain, ChestStockHook};
 use super::dungeon_bounds::Rect;
 use super::dungeon_genvars::DualDungeonSetup;
 use super::noise::Rng;
@@ -1886,16 +1886,18 @@ fn grow_living_tree_passage_room(
                         &[],
                         rng,
                     ) {
-                        stock_placed_chest(
+                        stock_placed_chest_plain(
                             world,
                             stock.as_deref_mut(),
                             rng,
                             p.x,
                             p.y,
                             p.style,
+                            p.style,
                             p.kind,
                             p.main_item,
                             false,
+                            Some(p.plain_wood),
                         );
                         placed = true;
                     }
@@ -1923,16 +1925,18 @@ fn grow_living_tree_passage_room(
             &[],
             rng,
         ) {
-            stock_placed_chest(
+            stock_placed_chest_plain(
                 world,
                 stock.as_deref_mut(),
                 rng,
                 p.x,
                 p.y,
                 p.style,
+                p.style,
                 p.kind,
                 p.main_item,
                 false,
+                Some(p.plain_wood),
             );
         }
     } else {
@@ -2154,16 +2158,18 @@ fn place_room_chest(
         rng,
     );
     if let Some(p) = placed {
-        stock_placed_chest(
+        stock_placed_chest_plain(
             world,
             stock.as_deref_mut(),
             rng,
             p.x,
             p.y,
             p.style,
+            p.style,
             p.kind,
             p.main_item,
             false,
+            Some(p.plain_wood),
         );
     }
 }

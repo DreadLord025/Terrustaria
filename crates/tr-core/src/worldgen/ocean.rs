@@ -1815,7 +1815,7 @@ pub(crate) fn place_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut Rng) -
         }
         l += 1;
     }
-    // `WorldGen.catTailDistance` = 8 (`:86957`).
+    // `WorldGen.catTailDistance` = 8 (`:4305`).
     if l - num > 8 - 1 || l - num < 2 {
         return fail;
     }

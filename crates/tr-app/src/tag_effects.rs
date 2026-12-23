@@ -422,7 +422,7 @@ impl TagEffectStack {
                         rng,
                         hit,
                         chain,
-                        |npc, v, v2, dmg, r| on_bolt(npc, v, v2, dmg, r),
+                        |npc, v, v2, dmg, r| on_bolt(npc, v, v2, dmg, &mut *r),
                         changes,
                     );
                 }

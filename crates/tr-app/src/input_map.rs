@@ -2,12 +2,12 @@
 //! keyboard bind table the settings screens edit and the input pass reads.
 //!
 //! The vanilla keeps the 14 gameplay binds and the 6 map binds as plain
-//! strings (`Main.cs:67163-67176` / `:67190-67195`) and hands them to
-//! `PlayerInput.CurrentProfile`'s `KeyStatus` map (`Main.cs:4602-4625`), so a
+//! strings (`Main.cs:2161-2187` / `:2233-2243`) and hands them to
+//! `PlayerInput.CurrentProfile`'s `KeyStatus` map (`Main.cs:4860-4879`), so a
 //! rebind is just a string swap. The port keeps the same shape: the strings
 //! live in [`crate::settings::Settings`] (persisted under the vanilla
 //! `config.json` names, which `Main.LoadSettings` reads back at
-//! `Main.cs:4582-4600`), and every input site asks this module whether a
+//! `Main.cs:4840-4859`), and every input site asks this module whether a
 //! `KeyCode` is bound to an [`Action`].
 //!
 //! The names are XNA `Microsoft.Xna.Framework.Input.Keys` spellings ("W",
@@ -19,16 +19,16 @@ use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
 /// The 14 gameplay rows of the menuMode 27 list, in the vanilla's own **UI**
-/// order (`Main.cs:50505-50520`'s `array11` and the `Main.setKey` chain at
-/// `:50577-50628`): `cUp, cDown, cLeft, cRight, cJump, cThrowItem, cInv,
+/// order (`Main.cs:51866-51870`'s `array11` and the `Main.setKey` chain at
+/// `:51925-51980`): `cUp, cDown, cLeft, cRight, cJump, cThrowItem, cInv,
 /// cHeal, cMana, cBuff, cHook, cTorch, cSmart, cMount`.
 ///
 /// That is *not* the declaration order of the static seed
-/// (`Main.cs:67163-67176`, which assigns `cUp, cLeft, cDown, cRight`); the
+/// (`Main.cs:2161-2187`, which assigns `cUp, cLeft, cDown, cRight`); the
 /// screen's row indices — and therefore `Main.setKey` — follow `array11`.
 pub const BIND_COUNT: usize = 14;
 
-/// The 6 map rows of the menuMode 272727 list (`Main.cs:67190-67195`):
+/// The 6 map rows of the menuMode 272727 list (`Main.cs:2233-2243`):
 /// `cMapStyle, cMapFull, cMapZoomIn, cMapZoomOut, cMapAlphaUp, cMapAlphaDown`.
 pub const MAP_BIND_COUNT: usize = 6;
 
@@ -69,7 +69,7 @@ pub enum Action {
 }
 
 impl Action {
-    /// The row order of the menuMode 27 list (`Main.cs:50505-50520`) — the
+    /// The row order of the menuMode 27 list (`Main.cs:51866-51870`) — the
     /// order the screen prints and `Main.setKey` writes back.
     pub const ALL: [Action; BIND_COUNT] = [
         Action::Up,
@@ -89,7 +89,7 @@ impl Action {
     ];
 
     /// The `config.json` key `Main.LoadSettings` reads this row from
-    /// (`Main.cs:4582-4595`), in the same order as [`Action::ALL`].
+    /// (`Main.cs:4840-4853`), in the same order as [`Action::ALL`].
     pub const CONFIG_KEYS: [&'static str; BIND_COUNT] = [
         "KeyUp",
         "KeyDown",
@@ -113,7 +113,7 @@ impl Action {
     }
 }
 
-/// One map bind row, in the menuMode 272727 order (`Main.cs:67190-67195`).
+/// One map bind row, in the menuMode 272727 order (`Main.cs:2233-2243`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MapAction {
     /// `Main.cMapStyle` — the map's frame style cycle.
@@ -140,7 +140,7 @@ impl MapAction {
         MapAction::AlphaDown,
     ];
 
-    /// The `config.json` keys (`Main.cs:4596-4600`).
+    /// The `config.json` keys (`Main.cs:4854-4859`).
     pub const CONFIG_KEYS: [&'static str; MAP_BIND_COUNT] = [
         "KeyMapStyle",
         "KeyFullscreenMap",
@@ -155,7 +155,7 @@ impl MapAction {
     }
 }
 
-/// `Main.cUp`..`Main.cMount`'s static seed (`Main.cs:1979-2005`), arranged in
+/// `Main.cUp`..`Main.cMount`'s static seed (`Main.cs:2161-2187`), arranged in
 /// the menuMode 27 row order (`array11`, `Main.cs:51866-51870`): `W, S, A, D`
 /// — the source assigns `cUp = "W"`, `cLeft = "A"`, `cDown = "S"`,
 /// `cRight = "D"`, and the screen lists Up, Down, Left, Right.
@@ -188,7 +188,7 @@ pub fn default_binds() -> [String; BIND_COUNT] {
     .map(String::from)
 }
 
-/// `Main.cMapStyle`..`Main.cMapAlphaDown`'s static seed (`Main.cs:67190-67195`).
+/// `Main.cMapStyle`..`Main.cMapAlphaDown`'s static seed (`Main.cs:2233-2243`).
 pub fn default_map_binds() -> [String; MAP_BIND_COUNT] {
     ["Tab", "M", "Add", "Subtract", "PageUp", "PageDown"].map(String::from)
 }
@@ -201,7 +201,7 @@ pub fn default_map_binds() -> [String; MAP_BIND_COUNT] {
 ///
 /// The name is the XNA `Keys` member when the framework has a distinct key for
 /// it — vanilla persists `Keys.ToString()` (`string.Concat(pressedKeys[0])`,
-/// `Main.cs:50574`), so a `config.json` written by the C# is read back verbatim.
+/// `Main.cs:51922`), so a `config.json` written by the C# is read back verbatim.
 /// A winit-only key with no `Keys` member keeps its winit spelling.
 const EXTRA_KEY_NAMES: &[(KeyCode, &str)] = &[
     // The OEM keys XNA names but the compact match omits.
@@ -414,7 +414,7 @@ pub fn key_name(code: KeyCode) -> String {
 
 /// The inverse of [`key_name`]. It accepts every spelling [`key_name`] produces
 /// — including the [`EXTRA_KEY_NAMES`] table — so a rebind captured by the
-/// settings screen survives the `config.json` round trip (`Main.cs:4582`).
+/// settings screen survives the `config.json` round trip (`Main.cs:4838-4859`).
 /// A name the port does not know returns `None`, which the settings parser
 /// treats as "keep the default" (the vanilla's `Get` leaves the field untouched
 /// when the key is absent).
@@ -563,14 +563,20 @@ pub fn parse_key(name: &str) -> Option<KeyCode> {
 }
 
 /// Is `name` a bind string the input map can hold? A keyboard name that
-/// [`parse_key`] reads back, or one of the mouse names `PlayerInput.MouseKeys`
-/// pushes into the rebind capture (`PlayerInput.cs:1416-1436`: `Mouse1`-`Mouse5`).
+/// [`parse_key`] reads back, one of the mouse names `PlayerInput.MouseKeys`
+/// pushes into the rebind capture (`GameInput/PlayerInput.cs:1435-1459`:
+/// `Mouse1`-`Mouse5`), or the empty string (an explicitly unbound row: the
+/// vanilla `KeyStatus` then holds `{ "" }`, which `List.Contains` never matches,
+/// so a Manage-Controls unbind / a legacy `Key* = ""` row round-trips instead
+/// of reverting to the default).
 /// The settings parser gates on this so a manage-controls mouse rebind survives
 /// the `config.json` load instead of reverting to the default — `Mouse1`/`Mouse2`
 /// are written by the port's own capture (`app/loop.rs:1036`, `:1285`).
 pub fn is_bind_name(name: &str) -> bool {
     let n = name.trim();
-    parse_key(n).is_some() || matches!(n, "Mouse1" | "Mouse2" | "Mouse3" | "Mouse4" | "Mouse5")
+    n.is_empty()
+        || parse_key(n).is_some()
+        || matches!(n, "Mouse1" | "Mouse2" | "Mouse3" | "Mouse4" | "Mouse5")
 }
 
 /// The gameplay action bound to `code`, if any. A row whose string does not
@@ -677,7 +683,7 @@ mod tests {
     use super::*;
 
     /// The default table is the vanilla's own seed, in the vanilla's own
-    /// declaration order (`Main.cs:1979-2005`) — `cUp = "W"`, `cLeft = "A"`,
+    /// declaration order (`Main.cs:2161-2187`) — `cUp = "W"`, `cLeft = "A"`,
     /// `cDown = "S"`, `cRight = "D"`, and `cSmart` is **LeftControl** while
     /// `cTorch` is **LeftShift** (the port had them swapped).
     #[test]
@@ -706,7 +712,7 @@ mod tests {
         assert_eq!(b[Action::Inventory.index()], "Escape");
         assert_eq!(b[Action::Smart.index()], "LeftControl");
         assert_eq!(b[Action::Mount.index()], "R");
-        // The map rows (`Main.cs:67190-67195`).
+        // The map rows (`Main.cs:2233-2243`).
         let m = default_map_binds();
         assert_eq!(m[MapAction::Style.index()], "Tab");
         assert_eq!(m[MapAction::Full.index()], "M");
@@ -863,5 +869,27 @@ mod tests {
         assert!(is_bound_hold(
             &b, Action::Jump, idle.iter(), MouseHeld { forward: true, ..Default::default() }
         ));
+    }
+
+    /// c5721/c5722 — the empty string is a valid bind value (an unbound row):
+    /// C# stores `KeyStatus["Up"] = { "" }` for a legacy `KeyUp = ""` row
+    /// (`Main.cs:4840-4859`) and keeps a Manage-Controls unbind empty across a
+    /// restart (`PlayerInputProfile.ReadPreferences` into `PresetProfiles.None`),
+    /// so the settings round trip must not revert an empty row to the default.
+    #[test]
+    fn c5722_empty_bind_is_valid_and_round_trips() {
+        assert!(is_bind_name(""));
+        assert!(is_bind_name("  "));
+        assert!(!is_bind_name("NotAKey"));
+        let mut s = crate::settings::Settings::default();
+        s.keybinds[Action::Jump.index()] = String::new();
+        let back = crate::settings::Settings::parse(&s.to_json());
+        assert_eq!(back.keybinds[Action::Jump.index()], "");
+        assert!(!is_bound(&back.keybinds, Action::Jump, KeyCode::Space));
+        // A legacy vanilla config row with an empty value unbinds the action.
+        let back = crate::settings::Settings::parse("{\n  \"KeyUp\": \"\"\n}");
+        assert_eq!(back.keybinds[Action::Up.index()], "");
+        assert!(!is_bound(&back.keybinds, Action::Up, KeyCode::KeyW));
+        assert_eq!(action_for(&back.keybinds, KeyCode::KeyW), None);
     }
 }

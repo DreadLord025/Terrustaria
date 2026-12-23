@@ -2308,6 +2308,12 @@ fn frame_of_variant_with_show_invisible(
     if !tile.active() {
         return None;
     }
+    // `TileFrameCosmetic`'s border guard (`WorldGen.cs:82901`): the C# returns
+    // without touching the frame on the outer ring (i <= 0 || j <= 0 ||
+    // i >= maxTilesX - 1 || j >= maxTilesY - 1).
+    if x <= 0 || y <= 0 || x >= world.width - 1 || y >= world.height - 1 {
+        return None;
+    }
     // B19: the five liquid-drip kinds became frame-important at boot
     // (`Main.cs:9777-9782`); their draw arm only emits drops
     // (`TileDrawing.cs:688-694`) and never reads a frame, so the canonical
@@ -2317,16 +2323,27 @@ fn frame_of_variant_with_show_invisible(
     if matches!(tile.kind, 373 | 374 | 375 | 461 | 709) {
         return Some((0, 0));
     }
+    // `TileFrameCosmetic`'s frame-important guard (`WorldGen.cs:82906-82909`):
+    // `if (Main.tileFrameImportant[num]) return;`. OR the compiled boot table
+    // in ([`crate::tileobject::frame_important`]): the per-world mirror is
+    // only a partial boot-statics subset, so a generated/fixture world would
+    // otherwise generic-frame a frame-important tile and clobber its stored
+    // frames.
+    if world.frame_important.get(tile.kind as usize).copied().unwrap_or(false)
+        || crate::tileobject::frame_important(tile.kind)
+    {
+        return None;
+    }
     // `TileFrameCosmetic`'s `case 80` (`WorldGen.cs:82912-82914`): the cactus
     // 80 is NOT frame-important and never takes the generic merge/transition
     // chain; the C# dispatches it to `CactusFrame` (`:56899-57127`) instead.
     if tile.kind == 80 {
         return cactus_frame_of(world, x, y);
     }
-    // The `TileFrameCosmetic` switch arm (WorldGen.cs:84819-84833): the
+    // The `TileFrameCosmetic` switch arm (WorldGen.cs:82918-82922): the
     // gemspark ids bypass the merge chain entirely; 385/446/447/448 reach
     // the same arm through the inner-switch break + `goto case 255`
-    // (WorldGen.cs:81409-81413, :84818).
+    // (WorldGen.cs:82918-82922, :86329-86344).
     if uses_self_frame_8way(tile.kind) {
         return self_frame_8way(world, x, y, variant);
     }
@@ -2342,7 +2359,7 @@ fn frame_of_variant_with_show_invisible(
     blend_all_merge(&mut n, me, num);
 
     // The grass family branches off here with the neighbour types the directed
-    // phase left (`WorldGen.cs:82184`): its chains compare against the bare
+    // phase left (`WorldGen.cs:83696`): its chains compare against the bare
     // base-dirt id, which the generic merges below would fold away.
     if is_grass_family(me) {
         // `WorldGen.cs:83726` — the grass path culls echo-hidden neighbours
@@ -2428,7 +2445,7 @@ fn frame_of_variant_with_show_invisible(
         None
     };
 
-    // `WorldGen.cs:84244-84388` — the `HasSlopeFrames` arm runs between the
+    // `WorldGen.cs:85756-85900` — the `HasSlopeFrames` arm runs between the
     // type-specific rectangle chain and the generic rule fallback. 421/422 are
     // in neither `tileMergeDirt` nor `ChecksForMerge`, so the C#'s "rectangle
     // already set" guard on the blockType >= 2 half is always satisfied
@@ -2492,11 +2509,11 @@ fn frame_of_variant_with_show_invisible(
         }
         match found {
             Some(rect) => rect,
-            // `WorldGen.cs:84767-84784`: the interior fallback.
+            // `WorldGen.cs:86278-86294`: the interior fallback.
             None => ([18, 36, 54][lookup], 18),
         }
     };
-    // `:84785-84792` — `Main.tileLargeFrames[num] == 1 || == 2` and
+    // `:86296-86303` — `Main.tileLargeFrames[num] == 1 || == 2` and
     // `num6 == 3` shifts the selected rectangle down one 90-px band.
     if variant == 3 && (large == 1 || large == 2) {
         fy += 90;
@@ -2543,7 +2560,7 @@ pub fn frame_world(world: &mut World) -> usize {
                 let y = (y0 + row_i) as i32;
                 // One roll stream per row: the port's stand-in for the C#'s
                 // `WorldGen.genRand.Next(0, 3)` draws interleaved with worldgen
-                // (`WorldGen.cs:81705-81709` — vanilla frames incrementally, the
+                // (`WorldGen.cs:83215-83219` — vanilla frames incrementally, the
                 // port frames in this one pass). The seed is the ABSOLUTE row
                 // `y`: a band-only seed replayed one sequence per band (F7), and
                 // the old `(y0 / BAND) + row_i` offset collided across bands
@@ -2559,16 +2576,31 @@ pub fn frame_world(world: &mut World) -> usize {
                     // frame is 0/0 — frame them anyway so `frame_of_variant`'s
                     // heal reaches pre-fix saves.
                     let drip = matches!(t.kind, 373 | 374 | 375 | 461 | 709);
-                    if !t.active()
-                        || (!drip && important.get(t.kind as usize).copied().unwrap_or(false))
+                    // `TileFrame`'s inactive head (`WorldGen.cs:82847-82852`):
+                    // `halfBrick(false); ClearBlockPaintAndCoating(); slope(0)`.
+                    // The scan borrows the world immutably, so mark the cell
+                    // (i16::MAX) and clear it in the serial copy phase below.
+                    if !t.active() {
+                        row[x] = (i16::MAX, 0, 0);
+                        continue;
+                    }
+                    // `Main.tileFrameImportant[type]` is the compiled boot
+                    // table, while the per-world mirror is only the sparse
+                    // boot-statics subset — OR the compiled truth in (as
+                    // `reframe_area_inner`/`section_tile_frame` do), otherwise
+                    // a generated/fixture world clobbers the stored frames of
+                    // frame-important tiles.
+                    if !drip
+                        && (important.get(t.kind as usize).copied().unwrap_or(false)
+                            || crate::tileobject::frame_important(t.kind))
                     {
                         continue;
                     }
                     // Slopes and half bricks frame exactly like full blocks; the draw
                     // pass clips the sprite into the slope/half silhouette.
                     // W4-d109: a `.trwld` v18 load restored the variants — reuse
-                    // them (`TileFrame` resetFrame:false, WorldGen.cs:81713);
-                    // otherwise the reset roll (`:81705-81709`).
+                    // them (`TileFrame` resetFrame:false, WorldGen.cs:83222);
+                    // otherwise the reset roll (`:83215-83219`).
                     let rolled = if world.variants_from_save {
                         world.frame_number(y as usize * w + x) as usize
                     } else {
@@ -2588,6 +2620,12 @@ pub fn frame_world(world: &mut World) -> usize {
                     continue;
                 }
                 let idx = y * w + x;
+                if fx == i16::MAX {
+                    // Inactive cell: `TileFrame`'s head cleanup
+                    // (`WorldGen.cs:82847-82852`).
+                    clear_inactive_tile_frame(world, idx, x as i32, y as i32);
+                    continue;
+                }
                 let t = &mut world.tiles[idx];
                 t.frame_x = fx;
                 t.frame_y = fy;
@@ -2604,9 +2642,9 @@ pub fn frame_world(world: &mut World) -> usize {
 
 /// `Framing.wallFrameLookup` — `(column, row)` cells of the 36 px wall grid for each
 /// neighbour mask, with the four `wallFrameNumber` variants. Ported from
-/// `Framing.AddWallFrameLookup` (`Framing.cs:163-176`) — the fourth point of each row
+/// `Framing.AddWallFrameLookup` (`Framing.cs:119-177`) — the fourth point of each row
 /// serves the lazure large-frame walls, whose lookup yields 3
-/// (`Framing.cs:385-387`, `lazureTileFrameNumberLookup` − 1).
+/// (`Framing.cs:383-387`, `lazureTileFrameNumberLookup` − 1).
 static WALL_FRAMES: [[(u8, u8); 4]; 20] = [
     [(9, 3), (10, 3), (11, 3), (6, 6)],
     [(6, 3), (7, 3), (8, 3), (4, 6)],
@@ -2641,7 +2679,7 @@ static PHLEBAS_WALL_VARIANTS: [[usize; 3]; 4] = [[2, 4, 2], [1, 3, 1], [2, 2, 4]
 /// `wallLargeFrames == 2` variant override, indexed `[i % 2][j % 2]`, 1-based.
 static LAZURE_WALL_VARIANTS: [[usize; 2]; 2] = [[1, 3], [2, 4]];
 
-/// The `Framing.WallFrame` variant selection (`Framing.cs:376-399`): the
+/// The `Framing.WallFrame` variant selection (`Framing.cs:377-400`): the
 /// `Main.wallLargeFrames` lookups replace the caller's variant for the large
 /// walls (1 = phlebas, 2 = lazure); every other wall keeps it. The caller
 /// stores the returned value — the C# re-stores the lookup for large walls and
@@ -2659,7 +2697,7 @@ fn wall_variant_of(world: &World, x: i32, y: i32, wall: u16, variant: usize) -> 
     }
 }
 
-/// The reset roll of `Framing.WallFrame` (`Framing.cs:389-395`):
+/// The reset roll of `Framing.WallFrame` (`Framing.cs:388-395`):
 /// `genRand.Next(0, 3)`, with the wall-21 quirk — a second `Next(2)` draw
 /// forces variant 2 half the time. Wall 21 is the wood fence's wall id, whose
 /// sheet carries no first-variant column.
@@ -2688,12 +2726,12 @@ fn wall_reset_variant(rng: &mut crate::unified_random::UnifiedRandom, wall: u16)
     }
 }
 
-/// `Framing.WallFrame`'s neighbour test (`Framing.cs:345-376`): a neighbour
+/// `Framing.WallFrame`'s neighbour test (`Framing.cs:343-376`): a neighbour
 /// joins the mask when it carries a wall OR is an active `TruncatesWalls`
-/// tile (`TileID.cs:595`: 54/328/459/748 — glass & co. cut the wall edge), and
+/// tile (`TileID.cs:365`: 54/328/459/748 — glass & co. cut the wall edge), and
 /// is not echo-coated invisible (`tile2.invisibleWall()`, `Tile.cs:545-548`).
 /// `show_invisible` is `Main.ShouldShowInvisibleBlocksAndWalls()` (`Main.cs:
-/// 58023-58030`: the EchoMonolith / the 4409 accessory); the signal lives in
+/// 59650-59657`: the EchoMonolith / the 4409 accessory); the signal lives in
 /// the app layer, so the plain entry points read it as false (the
 /// `render/tile_cracks.rs` precedent) and the visible-wall mask is reachable
 /// through [`wall_frame_of_showing_invisible`].
@@ -2745,6 +2783,10 @@ fn wall_frame_of_variant(
     variant: usize,
     show_invisible: bool,
 ) -> Option<((u8, u8), usize)> {
+    // `Framing.cs:328-331`: the world border (and null cells) return early.
+    if x <= 0 || y <= 0 || x >= world.width - 1 || y >= world.height - 1 {
+        return None;
+    }
     let tile = world.tile(x, y)?;
     if tile.wall == 0 || tile.wall as usize >= td::WALL_COUNT {
         // The clamp/reset mutation lives in `wall_frame_head`; this pure
@@ -2776,6 +2818,10 @@ fn wall_frame_of_variant(
 /// `Main.ShouldShowInvisibleBlocksAndWalls()` is read as false here; see
 /// [`wall_frame_of_showing_invisible`] for the echo-monolith mask.
 pub fn wall_frame_of(world: &World, x: i32, y: i32) -> Option<(u8, u8)> {
+    // `Framing.cs:328-331` — the border guard runs before the index read.
+    if x <= 0 || y <= 0 || x >= world.width - 1 || y >= world.height - 1 {
+        return None;
+    }
     let variant = world.wall_frame_number(world.index(x, y)) as usize;
     Some(wall_frame_of_variant(world, x, y, variant, false)?.0)
 }
@@ -2786,6 +2832,9 @@ pub fn wall_frame_of(world: &World, x: i32, y: i32) -> Option<(u8, u8)> {
 /// (`render/tile_cracks.rs`-style `show_invisible`), so the callers that hold
 /// it pass it here; the plain entry stays the hidden-echo path.
 pub fn wall_frame_of_showing_invisible(world: &World, x: i32, y: i32) -> Option<(u8, u8)> {
+    if x <= 0 || y <= 0 || x >= world.width - 1 || y >= world.height - 1 {
+        return None;
+    }
     let variant = world.wall_frame_number(world.index(x, y)) as usize;
     Some(wall_frame_of_variant(world, x, y, variant, true)?.0)
 }
@@ -2794,10 +2843,10 @@ pub fn wall_frame_of_showing_invisible(world: &World, x: i32, y: i32) -> Option<
 /// mining/placing does not need a full-world framing pass.
 ///
 /// The `reset` flag is `SquareTileFrame(i, j, resetFrame)`'s (default `true`,
-/// `WorldGen.cs:80185`): the centre tile re-rolls its variant from the world's
-/// framing stream when set (`TileFrame(i, j, resetFrame)` at `:80191` /
-/// `Framing.WallFrame(i, j, resetFrame)` at `:80204`), while the ring re-frames
-/// with the stored variants (the `TileFrame`/`WallFrame` calls at `:80180-80208`
+/// `WorldGen.cs:81694-81705`): the centre tile re-rolls its variant from the world's
+/// framing stream when set (`TileFrame(i, j, resetFrame)` at `:81700` /
+/// `Framing.WallFrame(i, j, resetFrame)` at `:81713`), while the ring re-frames
+/// with the stored variants (the `TileFrame`/`WallFrame` calls at `:81696-81717`
 /// default to `resetFrame: false`). The square stays a superset of the C#
 /// 3×3 ring; the edit callers pass radius 1-4, while the desert `CleanupArea`
 /// pass uses [`reframe_rect_cross`] for its non-square hive rectangle.
@@ -2817,9 +2866,9 @@ pub fn reframe_area(world: &mut World, cx: i32, cy: i32, radius: i32, reset: boo
     )
 }
 
-/// The `WorldGen.SquareTileFrame`-only half (`:80185-80196`): it walks
+/// The `WorldGen.SquareTileFrame`-only half (`WorldGen.cs:81694-81705`): it walks
 /// `WorldGen.TileFrame` nine times and NEVER calls `Framing.WallFrame`
-/// (that is the separate `SquareWallFrame`, `:80198-80209`). The wall behind
+/// (that is the separate `SquareWallFrame`, `WorldGen.cs:81707-81718`). The wall behind
 /// an edited tile therefore keeps its id, paint and `wallFrame*`. Use this
 /// where the C# path is a bare `SquareTileFrame` (tile edits, growth arms);
 /// [`reframe_area`] stays the combined tile+wall helper the wall-edit
@@ -2856,7 +2905,7 @@ pub fn reframe_tiles_rect(
     reframe_area_inner(world, x0, y0, x1, y1, None, false, true, false, false)
 }
 
-/// The `WorldGen.SquareWallFrame`-only half (`:80198-80209`): it walks
+/// The `WorldGen.SquareWallFrame`-only half (`WorldGen.cs:81707-81718`): it walks
 /// `Framing.WallFrame` nine times and NEVER frames the tiles — the wall
 /// edit/refusal tails of `WorldGen.KillWall` use it (`:60396` success,
 /// `:60397` fail). B3-14: the failed hammer tick still reframes the wall.
@@ -2956,14 +3005,14 @@ pub fn reframe_rect_cross(
     torch_kills
 }
 
-/// `WorldGen.TileFrame`'s five-tile edge guard (`WorldGen.cs:81330`): no
+/// `WorldGen.TileFrame`'s five-tile edge guard (`WorldGen.cs:82839`): no
 /// framing, inactive clear or torch check within five tiles of any edge.
 #[inline]
 fn tile_frame_edge(x: i32, y: i32, world: &World) -> bool {
     x <= 5 || y <= 5 || x >= world.width - 5 || y >= world.height - 5
 }
 
-/// `WorldGen.TileFrame`'s inactive head (`WorldGen.cs:81338-81343`):
+/// `WorldGen.TileFrame`'s inactive head (`WorldGen.cs:82847-82852`):
 /// `halfBrick(false); ClearBlockPaintAndCoating(); slope(0)`. The port has no
 /// `invisibleBlock` tile bit — Echo rides the world's sparse extras byte.
 fn clear_inactive_tile_frame(world: &mut World, idx: usize, x: i32, y: i32) {

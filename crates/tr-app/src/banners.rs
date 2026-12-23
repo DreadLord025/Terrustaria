@@ -823,6 +823,7 @@ fn deliver_claimed_banner(app: &mut crate::app::App, item: u16, amount: u16) {
                     Some(&mut carry),
                     audio,
                     rng,
+                    Some(&mut app.favorite_slots),
                 );
                 // The vault fills' `ItemPickupToVoidContainer` popup (the fills
                 // merge in the pool to one popup whose stack is the total moved).

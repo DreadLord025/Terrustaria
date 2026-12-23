@@ -585,7 +585,7 @@ pub(crate) fn pick_item_movement_action(
                 result = 1;
             }
         }
-        // `:1586-1597`, `:1610-1615` — the `checkItem.mountType` gates
+        // `:1564-1569`, `:1588-1593` — the `checkItem.mountType` gates
         // (`Item.mountType` = `ItemDef.mount_type`, `MountID.Sets.Cart` =
         // `crate::mount::is_cart`).
         17 => {
@@ -605,7 +605,7 @@ pub(crate) fn pick_item_movement_action(
                 result = 1;
             }
         }
-        // `:1604-1609`, `:1616-1621` — `Main.vanityPet` / `Main.lightPet`
+        // `:1582-1587`, `:1594-1599` — `Main.vanityPet` / `Main.lightPet`
         // over `checkItem.buffType` (`ItemDef.buff_type`).
         19 => {
             if air
@@ -627,7 +627,7 @@ pub(crate) fn pick_item_movement_action(
                 result = 1;
             }
         }
-        // `:1539-1544`
+        // `:1517-1522`
         23 => {
             if air
                 || (slot == 0 && def.is_some_and(|d| d.head_slot > 0))
@@ -637,7 +637,7 @@ pub(crate) fn pick_item_movement_action(
                 result = 1;
             }
         }
-        // `:1551-1559` — `CanEquipAccessoryInSlot` over the display doll's
+        // `:1529-1537` — `CanEquipAccessoryInSlot` over the display doll's
         // `AccSlots` is not modelled (that table has no consumer in the
         // port); the `accessory` flag is the whole port test.
         24 => {
@@ -645,21 +645,21 @@ pub(crate) fn pick_item_movement_action(
                 result = 1;
             }
         }
-        // `:1545-1550`
+        // `:1523-1528`
         26 => {
             if air || def.is_some_and(|d| d.head_slot > 0) {
                 result = 1;
             }
         }
-        // `:1622-1627`
+        // `:1600-1605`
         29 => {
             if air && target.kind > 0 {
                 result = 5;
             }
         }
-        // `:1629-1632`
+        // `:1607-1610`
         30 => result = 0,
-        // `:1598-1603` — `TEDisplayDoll.AcceptedInWeaponSlot`
+        // `:1576-1581` — `TEDisplayDoll.AcceptedInWeaponSlot`
         // (`TEDisplayDoll.cs:687-694`).
         38 => {
             if air || doll_accepted_in_weapon_slot(check.kind) {
@@ -701,7 +701,7 @@ pub(crate) fn context_accepts(context: i32, kind: u16) -> bool {
 }
 
 /// `Main.DrawInventory`'s misc-equip context -> `Player.miscEquips` index
-/// (`Main.cs:41196-41215`: 19 pet, 20 light, 18 cart, 17 mount, 16 grapple —
+/// (`Main.cs:42282-42302`: 19 pet, 20 light, 18 cart, 17 mount, 16 grapple —
 /// the same `MISC_CONTEXT` the draw lays out).
 fn misc_index(context: i32) -> Option<usize> {
     Some(match context {
@@ -714,7 +714,7 @@ fn misc_index(context: i32) -> Option<usize> {
     })
 }
 
-/// `Item.IsNotTheSameAs` (`Item.cs:49847-49854`): different type, or the same
+/// `Item.IsNotTheSameAs` (`Item.cs:42039-42046`): different type, or the same
 /// count and a different prefix.
 fn is_not_the_same_as(a: &ItemSlot, b: &ItemSlot) -> bool {
     if a.kind == b.kind && a.count == b.count {
@@ -826,11 +826,11 @@ pub(crate) fn slot_at_mouse_fields(
     if inventory_open {
         inventory_grid_slot_at(m)
     } else {
-        // `GUIHotbarDrawInner` (`Main.cs:43614-43639`): same per-slot geometry
+        // `GUIHotbarDrawInner` (`Main.cs:44731-44798`): same per-slot geometry
         // as the draw pass — row `y` `(int)(20 + 22 * (1 - scale))`, x advance
         // `(int)(Width * scale) + 4`, hover size the untruncated `Width * scale`
         // (`ui::slot::closed_hotbar_metrics`).
-        // The ghost early-return (`Main.cs:43588`) — the live twin
+        // The ghost early-return (`Main.cs:44733-44736`) — the live twin
         // (`App::slot_at_mouse`) carries it; no hotbar hover while the
         // hardcore ghost flies.
         if ghost {
@@ -870,11 +870,11 @@ impl App {
         if self.inventory_open {
             inventory_grid_slot_at(m)
         } else {
-            // `GUIHotbarDrawInner` (`Main.cs:43614-43639`): same per-slot geometry
+            // `GUIHotbarDrawInner` (`Main.cs:44731-44798`): same per-slot geometry
             // as the draw pass — row `y` `(int)(20 + 22 * (1 - scale))`, x advance
             // `(int)(Width * scale) + 4`, hover size the untruncated `Width * scale`
             // (`ui::slot::closed_hotbar_metrics`).
-            // W4-c46 final — the ghost early-return (`Main.cs:43588`): no hotbar
+            // W4-c46 final — the ghost early-return (`Main.cs:44733-44736`): no hotbar
             // hover/click while the hardcore ghost flies (the whole function
             // returns before the slot loop).
             if self.player.as_ref().is_some_and(|p| p.ghost) {
@@ -894,11 +894,11 @@ impl App {
     }
 
     /// The shop grid's cell under the cursor — `Main.DrawInventory`'s shop
-    /// block (`Main.cs:41798-41818`): 10×4 cells at `(int)(73 + i*56*0.755)`,
+    /// block (`Main.cs:42895-42916`): 10×4 cells at `(int)(73 + i*56*0.755)`,
     /// `(int)(invBottom + j*56*0.755)` with `Main.invBottom = 258`
-    /// (`Main.cs:6608`), the hit rect the `InventoryBack` size × 0.755
-    /// (`:41811`, inclusive on all four edges). `None` while no shop draws
-    /// (`npcShop > 0 && playerInventory`, the `:41784-41788` gate).
+    /// (`Main.cs:6893`), the hit rect the `InventoryBack` size × 0.755
+    /// (`:42908`, inclusive on all four edges). `None` while no shop draws
+    /// (`npcShop > 0 && !PipsUseGrid`, the `:42882` gate).
     pub(crate) fn shop_slot_at_mouse(&self) -> Option<usize> {
         if self.shop_npc.is_none() || !self.inventory_open {
             return None;
@@ -3480,48 +3480,37 @@ impl App {
         }
         let (sw, sh) = self.hud_screen_size();
         let screen = Vec2::new(sw, sh);
-        // `ReportHappiness.Condition` (`NPCInteractions.cs:291-298`).
-        let happiness = !crate::happiness::can_show_homeless_text(
-            self.talk_npc.and_then(|i| self.npcs.get(i)),
-        ) && !self.shopping_settings.happiness_report.is_empty();
-        // W4-f30 — the Dryad's Stardew bit (`NPCInteractions.cs:79-103`): the
-        // "Purify" button shows while the cola is held (`CanDryadPlayStardew-
-        // Animation`).
-        let held = self.inventory.get(self.selected).map_or(0, |s| s.kind);
-        let stardew = crate::dryad_stardew::can_dryad_play_stardew_animation(
-            held,
-            self.talk_npc.and_then(|i| self.npcs.get(i)),
-        );
-        // The live label list in `NPCInteractions.All` registration order
-        // (`NPCInteractions.cs:513-530`, preserved by `NPCChatPanel.
-        // PrepareInteractions` `:164-175`): CloseChat (`:515`) first, then
-        // OpenSign (`:516`), StardewValleyBit (`:517`), ... ReportHappiness
-        // (`:529`). `ui::npc_chat::interactions` is the same list the draw
-        // walks (`draw_interactions`), so the click rects match the row.
-        let mut labels = ui::npc_chat::interactions(sign_open, self.sign_editing());
-        let close_index = 0usize;
-        let sign_index = sign_open.then_some(1usize);
-        let stardew_index = if stardew {
-            labels.push(crate::dryad_stardew::give_cola_button_text());
-            Some(labels.len() - 1)
-        } else {
-            None
+        let talk = self.talk_npc.and_then(|i| self.npcs.get(i));
+        // `PrepareInteractions` (`NPCChatPanel.cs:164-175`) over the full
+        // `NPCInteractions.All` registry: the ONE live row the draw
+        // (`ui::npc_chat::live_interactions`) and these clicks share.
+        let ctx = ui::npc_chat::InteractionCtx {
+            sign_open,
+            edit_sign: self.sign_editing(),
+            talk_kind: talk.map(|n| n.kind),
+            talk_type: talk.map_or(0, |n| n.kind.cs_id() as i32),
+            stardew: crate::dryad_stardew::can_dryad_play_stardew_animation_slot(
+                self.inventory.get(self.selected),
+                talk,
+            ),
+            pet: ui::npc_chat::is_town_pet_interaction(&self.npcs, self.talk_npc),
+            happiness: !crate::happiness::can_show_homeless_text(talk)
+                && !self.shopping_settings.happiness_report.is_empty(),
+            can_show_homeless: crate::happiness::can_show_homeless_text(talk),
+            angler_quest_finished: self.world.angler_quest_finished,
+            hard_mode: self.world.hard_mode,
+            is_day: self.world.day_time,
+            transformed_zoologist: crate::happiness::should_bestiary_girl_be_lycantrope(
+                self.world.blood_moon,
+                self.world.day_time,
+                self.world.moon_phase,
+            ),
         };
-        let pet_index = if ui::npc_chat::is_town_pet_interaction(&self.npcs, self.talk_npc) {
-            // `PetAnimal.Condition` (`NPCInteractions.cs:155-158`): registered
-            // at `:521`, AFTER StardewValleyBit and BEFORE ReportHappiness
-            // (`:530`) — so the button sits between them.
-            labels.push(ui::npc_chat::pet_label());
-            Some(labels.len() - 1)
-        } else {
-            None
-        };
-        let happiness_index = if happiness {
-            labels.push(ui::npc_chat::happiness_label());
-            Some(labels.len() - 1)
-        } else {
-            None
-        };
+        let kinds = ui::npc_chat::live_interactions(&ctx);
+        let labels: Vec<String> = kinds
+            .iter()
+            .map(|k| ui::npc_chat::interaction_label(*k, ctx.edit_sign))
+            .collect();
         let rects =
             ui::npc_chat::interaction_rects(&self.lookups, screen, self.chat_display_text(), &labels);
         let hovered = rects
@@ -3538,71 +3527,158 @@ impl App {
             return;
         }
         let hit = hovered as usize;
+        let Some(&kind) = kinds.get(hit) else {
+            return;
+        };
         self.ui_left_press = false; // `:152` — `Main.mouseLeftRelease = false`
-        // `Actions.OpenSign.Interact` (`NPCInteractions.cs:31-41`): the edit
-        // toggle.
-        if Some(hit) == sign_index {
-            if self.sign_editing() {
-                let text = self.sign_edit_text().to_string();
-                crate::signs::submit_sign_text(self, &text); // `:35`
-            } else {
-                crate::signs::open_sign_keyboard(self); // `:39`
-            }
-            return;
-        }
-        // `StardewValleyBit.Interact` (`NPCInteractions.cs:97-102`): the
-        // portrait hop + sound 12, then the gift. The hop is the deferred
-        // portrait system; the sound plays here.
-        if Some(hit) == stardew_index {
-            crate::chest::play_menu_sound(self, 12);
-            crate::dryad_stardew::dryad_do_stardew_valley_bit(self);
-            return;
-        }
-        // `PetAnimal.Interact` (`NPCInteractions.cs:165-168`):
-        // `LocalPlayer.PetAnimal(Main.npc[LocalPlayer.talkNPC].GetPettingInfo(LocalPlayer))`.
-        // `GetPettingInfo` (`NPC.cs:81837`) reads the pet's side vs the
-        // player's centre; `PetAnimal` (`Player.cs:33358-33399`) runs the
-        // snap/stop gates and queues the `PET_THE_PET` achievement (drained
-        // by the sim seam).
-        if Some(hit) == pet_index {
-            if let Some(i) = self.talk_npc {
-                let cx = self.player.as_ref().map_or(0.0, |p| p.center().0);
-                let info = self
-                    .npcs
-                    .get(i)
-                    .map(|n| crate::player_petting::get_petting_info(n, i as i32, cx));
-                if let (Some(info), Some(pl)) = (info, self.player.as_mut()) {
-                    let _ = pl.pet_animal(&self.world, &self.npcs, info, None);
+        match kind {
+            // `OpenShop.Interact` (`NPCInteractions.cs:73-76`) → `Main.OpenShop`.
+            ui::npc_chat::NpcChatInteraction::OpenShop(shop) => {
+                if let Some(i) = self.talk_npc {
+                    crate::world_sim::npcs::open_shop_for_npc(self, i, shop);
                 }
             }
-            return;
+            // `TaxCollectorCollectTaxes.Interact` → `Main.NPCChatText_DoTaxCollector`.
+            ui::npc_chat::NpcChatInteraction::TaxCollectorCollectTaxes => {
+                if let Some(i) = self.talk_npc {
+                    crate::world_sim::npcs::tax_collector_payout(self, i);
+                }
+            }
+            // `NurseHeal.Interact` → `Main.NPCChatText_DoNurseHeal(GetNurseHealCost())`.
+            ui::npc_chat::NpcChatInteraction::NurseHeal => {
+                self.nurse_heal();
+                crate::ui::npc_chat::do_npc_portrait_hop(self); // `:40177`
+            }
+            // `CloseChat.Interact` / `Main.CloseNPCChatOrSign`
+            // (`NPCInteractions.cs:283-286`, `Main.cs:40680-40692`).
+            ui::npc_chat::NpcChatInteraction::CloseChat => {
+                crate::signs::close_sign(self, true); // `:40682`
+                self.set_talk_npc(None); // `:40683`
+                self.npc_chat_text.clear(); // `:40685`
+                crate::chest::play_menu_sound(self, 11); // `:40688`
+                self.npc_chat_last_hovered = -1;
+            }
+            // `OpenSign.Interact` (`NPCInteractions.cs:31-41`).
+            ui::npc_chat::NpcChatInteraction::OpenSign => {
+                if self.sign_editing() {
+                    let text = self.sign_edit_text().to_string();
+                    crate::signs::submit_sign_text(self, &text); // `:35`
+                } else {
+                    crate::signs::open_sign_keyboard(self); // `:39`
+                }
+            }
+            // `StardewValleyBit.Interact` (`NPCInteractions.cs:97-102`).
+            ui::npc_chat::NpcChatInteraction::StardewValleyBit => {
+                crate::chest::play_menu_sound(self, 12);
+                crate::dryad_stardew::dryad_do_stardew_valley_bit(self);
+            }
+            // `DryadPurification.Interact` (`NPCInteractions.cs:121-130`):
+            // hop + sound 12, `Main.npcChatText = Lang.GetDryadWorldStatusDialog`,
+            // achievement 27 (`PURIFY_ENTIRE_WORLD`) when entirely pure.
+            ui::npc_chat::NpcChatInteraction::DryadPurification => {
+                crate::ui::npc_chat::do_npc_portrait_hop(self);
+                crate::chest::play_menu_sound(self, 12);
+                let (text, pure) = crate::lang::dryad_world_status_dialog(
+                    &self.world.name,
+                    self.world.t_good,
+                    self.world.t_evil,
+                    self.world.t_blood,
+                );
+                self.npc_chat_text = text;
+                if pure {
+                    let _ = self.achievements.handle_special_event(27);
+                }
+            }
+            // `AnglerQuest.Interact` → `Main.NPCChatText_DoAnglerQuest`.
+            ui::npc_chat::NpcChatInteraction::AnglerQuest => {
+                if let Some(i) = self.talk_npc {
+                    crate::world_sim::npcs::angler_turn_in(self, i);
+                }
+            }
+            // `PetAnimal.Interact` (`NPCInteractions.cs:165-168`):
+            // `LocalPlayer.PetAnimal(Main.npc[LocalPlayer.talkNPC].GetPettingInfo(LocalPlayer))`.
+            ui::npc_chat::NpcChatInteraction::PetAnimal => {
+                if let Some(i) = self.talk_npc {
+                    let cx = self.player.as_ref().map_or(0.0, |p| p.center().0);
+                    let info = self
+                        .npcs
+                        .get(i)
+                        .map(|n| crate::player_petting::get_petting_info(n, i as i32, cx));
+                    if let (Some(info), Some(pl)) = (info, self.player.as_mut()) {
+                        let _ = pl.pet_animal(&self.world, &self.npcs, info, None);
+                    }
+                }
+            }
+            // `OldManCurse.Interact` (`NPCInteractions.cs:187-198`): the chat
+            // text clears; `NPC.SpawnSkeletron` / the 51 relay stay unported
+            // (`npc.rs:30200`).
+            ui::npc_chat::NpcChatInteraction::OldManCurse => {
+                self.npc_chat_text.clear();
+            }
+            // `GuideTip.Interact` (`NPCInteractions.cs:213-218`): sound 12,
+            // `Main.HelpText()` (the tutorial ladder is unported), hop.
+            ui::npc_chat::NpcChatInteraction::GuideTip => {
+                crate::chest::play_menu_sound(self, 12);
+                crate::ui::npc_chat::do_npc_portrait_hop(self);
+            }
+            // `PartyGirlMusicSwap.Interact` → `Main.NPCChatText_PartyGirlSwapMusic`
+            // (`Main.cs:41113-41120`): sound 12, `Main.rand.Next(1, 4)`.
+            ui::npc_chat::NpcChatInteraction::PartyGirlMusicSwap => {
+                crate::chest::play_menu_sound(self, 12);
+                let num = self.rngs.global().next_range(1, 4);
+                self.npc_chat_text =
+                    crate::lang::text(&format!("PartyGirlSpecialText.Music{num}"));
+                self.music.toggle_swap_music();
+                crate::ui::npc_chat::do_npc_portrait_hop(self);
+            }
+            // `GuideReverseCrafting.Interact` (`Main.cs:41099-41111`).
+            ui::npc_chat::NpcChatInteraction::GuideReverseCrafting => {
+                self.inventory_open = true;
+                self.npc_chat_text.clear();
+                crate::chest::play_menu_sound(self, 12);
+                self.crafting_open = true; // `InGuideCraftMenu` + `NewCraftingUI.Open`
+            }
+            // `TinkererReforge.Interact` (`Main.cs:41090-41097`).
+            ui::npc_chat::NpcChatInteraction::TinkererReforge => {
+                self.inventory_open = true;
+                self.npc_chat_text.clear();
+                crate::chest::play_menu_sound(self, 12);
+                self.in_reforge_menu = true;
+            }
+            // `StylistHairWindow.Interact` → `Main.OpenHairWindow`.
+            ui::npc_chat::NpcChatInteraction::StylistHairWindow => {
+                crate::hair_window::open(self);
+            }
+            // `DyeTraderRarePlant.Interact` → `Main.NPCChatText_DyeTraderRarePlant`.
+            ui::npc_chat::NpcChatInteraction::DyeTraderRarePlant => {
+                if let Some(i) = self.talk_npc {
+                    crate::world_sim::npcs::dye_trader_turn_in(self, i);
+                }
+            }
+            // `TavernkeepAdvice.Interact` (`Main.cs:41062-41068`): sound 12,
+            // `HelpText` + `Lang.BartenderHelpText` (unported: the player's
+            // `bartenderQuestLog` static has no port field), hop.
+            ui::npc_chat::NpcChatInteraction::TavernkeepAdvice => {
+                crate::chest::play_menu_sound(self, 12);
+                crate::ui::npc_chat::do_npc_portrait_hop(self);
+            }
+            // `ReportHappiness.Interact` (`NPCInteractions.cs:305-311`):
+            // `npcChatCornerItem = 0` (unported) + sound 12 +
+            // `npcChatText = currentShoppingSettings.HappinessReport`
+            // (the report REPLACES the chat line — the talk latch stays).
+            ui::npc_chat::NpcChatInteraction::ReportHappiness => {
+                crate::chest::play_menu_sound(self, 12);
+                self.npc_chat_text = self.shopping_settings.happiness_report.clone();
+                // `Main.DoNPCPortraitHop` (`:310`) — the hop counter resets.
+                ui::npc_chat::do_npc_portrait_hop(self);
+            }
+            // `RequestHome.Interact` (`NPCInteractions.cs:328-369`).
+            ui::npc_chat::NpcChatInteraction::RequestHome => {
+                crate::chest::play_menu_sound(self, 12);
+                ui::npc_chat::do_npc_portrait_hop(self);
+                self.npc_chat_text = ui::npc_chat::request_home_text(&ctx);
+            }
         }
-        // `ReportHappiness.Interact` (`NPCInteractions.cs:305-311`):
-        // `npcChatCornerItem = 0` (unported) + sound 12 +
-        // `npcChatText = currentShoppingSettings.HappinessReport`
-        // (the report REPLACES the chat line — the talk latch stays).
-        if Some(hit) == happiness_index {
-            crate::chest::play_menu_sound(self, 12);
-            self.npc_chat_text = self.shopping_settings.happiness_report.clone();
-            // `Main.DoNPCPortraitHop` (`:310`) — the hop counter resets
-            // (the portrait draw stays deferred, S1-E-10b).
-            ui::npc_chat::do_npc_portrait_hop(self);
-            return;
-        }
-        if hit != close_index {
-            return;
-        }
-        // `Main.CloseNPCChatOrSign` (`Main.cs:40680-40692`):
-        // `CloseSign(quiet: true)` + `SetTalkNPC(-1)` + the text clear +
-        // sound 11 + the panel's `Close` reset (`NPCChatPanel.cs:265-269`).
-        crate::signs::close_sign(self, true); // `:40682`
-        self.set_talk_npc(None); // `:40683` + the W4-f37 mood reset
-        self.npc_chat_text.clear(); // `:40685`
-        crate::chest::play_menu_sound(self, 11); // `:40688`
-        self.npc_chat_last_hovered = -1;
-        // `Main.CloseNPCChatOrSign` (`Main.cs:41760-41772`) does not touch the
-        // Joja latches; they clear only at the `NPC.GetChat` head
-        // (`NPC.cs:95052-95059`).
     }
 
     /// `FillInfoForEntry(null)` (`UIBestiaryEntryInfoPage.cs:111-119`) empties
@@ -4768,10 +4844,10 @@ impl App {
             ui::achievements::scroll_wheel(self.achievements_scroll, notches, rows, &list);
     }
 
-    /// `DrawNPCHousesInWorld`'s right-click kick-out (`Main.cs:40824-40829`,
+    /// `DrawNPCHousesInWorld`'s right-click kick-out (`Main.cs:41907-41911`,
     /// W4-g21 batch 4 host 53): while the housing tab is up, a right press on
-    /// a banner's hover box runs `WorldGen.kickOut(num)` (`WorldGen.cs:4869-4879`)
-    /// and plays `SoundEngine.PlaySound(12)` (`:40828`). The banner boxes are
+    /// a banner's hover box runs `WorldGen.kickOut(num)` (`WorldGen.cs:4776-4786`)
+    /// and plays `SoundEngine.PlaySound(12)` (`:41911`). The banner boxes are
     /// rebuilt each draw (`house_banners`); the press is consumed.
     pub(crate) fn handle_house_banner_clicks(&mut self) {
         if !self.ui_right_press || self.equip_page != 1 || self.house_banners.is_empty() {
@@ -4780,7 +4856,7 @@ impl App {
         let Some(npc_idx) = crate::house_banners::banner_at(&self.house_banners, self.mouse_pos) else {
             return;
         };
-        self.ui_right_press = false; // `Main.mouseRightRelease = false` (`:40826`)
+        self.ui_right_press = false; // `Main.mouseRightRelease = false` (`:41909`)
         // `WorldGen.kickOut` (`WorldGen.cs:4776-4786`): the client arm
         // (`Main.netMode == 1`, `:4778-4782`) sends message 60 (`n`, x 0, y 0,
         // status 1) and returns WITHOUT mutating the local NPC/room — the host
@@ -4800,7 +4876,7 @@ impl App {
             // the look-for-home timer arms (3600), the registered room drops.
             crate::town::kick_out(&mut self.town_rooms, npc);
         }
-        self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:40828`)
+        self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:41911`)
     }
 
     /// `DrawInterface_38_MouseCarriedObject`'s click tail
@@ -5779,6 +5855,7 @@ impl App {
                                         &fav,
                                         &mut self.audio,
                                         &mut rng,
+                                        &mut self.favorite_slots,
                                     );
                                 }
                             }
@@ -7752,6 +7829,7 @@ impl App {
                 &fav,
                 &mut self.audio,
                 &mut rng,
+                &mut self.favorite_slots,
             ),
             // `ChestUI.DepositAll` (`:540-659`) — the MoveCoins pre-pass runs
             // for every container kind (`:543-562`).
@@ -15712,7 +15790,7 @@ mod housing_query_tests {
     }
 
     /// W4-g21 batch 4 host 53 — `DrawNPCHousesInWorld`'s right-click kick-out
-    /// (`Main.cs:40824-40829`): a right press on a banner's hover box runs
+    /// (`Main.cs:41907-41911`): a right press on a banner's hover box runs
     /// `WorldGen.kickOut` (the NPC goes homeless, the room drops) + sound 12.
     #[test]
     fn w4_g21_the_banner_right_click_kicks_the_npc_out() {
@@ -15735,7 +15813,7 @@ mod housing_query_tests {
             "the 3600-tick timer armed"
         );
         assert!(!app.town_rooms.has_room_quick(22), "the registered room dropped");
-        assert_eq!(app.audio.played_count(), before + 1, "`PlaySound(12)` (`:40828`)");
+        assert_eq!(app.audio.played_count(), before + 1, "`PlaySound(12)` (`:41911`)");
         assert!(!app.ui_right_press, "the press is consumed");
     }
 

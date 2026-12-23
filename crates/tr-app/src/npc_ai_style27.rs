@@ -1,5 +1,5 @@
 //! The aiStyle-27 arm — the Wall of Flesh (`NPC.AI()`'s
-//! `else if (this.aiStyle == 27)` block, `NPC.cs:25635-26052`, 418 lines).
+//! `else if (this.aiStyle == 27)` block, `NPC.cs:25805-26227`, 423 lines).
 //!
 //! S1-D-3 (aiStyle-27 round): this module is the faithful 1:1 port of the
 //! arm as a pure function over `Npc` + a small context seam.
@@ -9,14 +9,14 @@
 //! every-tick eye/Hungry respawn loop is replaced by the one-shot init
 //! drain (`world_sim/npcs.rs`, the `wof_spawns` resolve). The wiring
 //! passes the `UpdateNPCs` stream as `ctx.rng` (the roar cadence's draws
-//! ride the C#'s `Main.rand` swap, `Main.cs:17767-17769`), the World's
+//! ride the C#'s `Main.rand` swap, `Main.cs:18047`), the World's
 //! INT band statics through the in-out seam and the sim pre-pass's live
 //! counts; the spawn requests resolve with the `NewNPC` Bottom placement.
 //!
 //! The only type on this style is `NPCID.WallOfFlesh` (113); its
-//! `SetDefaults` row (`NPC.cs:10342-10360`): 100×100 base × scale 1.2 →
-//! the scaled 120×120 hitbox (`ScaleStats`, `NPC.cs:17885-17889` +
-//! `:17926-17927` — the port's static table already carries (120, 120)),
+//! `SetDefaults` row (`NPC.cs:10382-10400`): 100×100 base × scale 1.2 →
+//! the scaled 120×120 hitbox (`SetDefaults` scale, `NPC.cs:17854-17855`
+//! — the port's static table already carries (120, 120)),
 //! aiStyle 27, damage 50, defense 12, lifeMax 8000,
 //! `SoundID.NPCHit8`/`NPCDeath10`, noGravity, noTileCollide, behindTiles,
 //! knockBackResist 0, boss. There are no per-type branches inside the
@@ -1546,6 +1546,13 @@ mod tests {
     /// (`NPC.cs:25834-25840`) therefore keeps descending an out-of-world
     /// column to `maxTilesY - 10`, steps back once and spawns the demon at
     /// `maxTilesY - 11`.
+    ///
+    /// `NPC.cs:25826-25832`: `if (target >= 0)` reads
+    /// `Main.player[target].Center`; a fresh `Npc::new` (the `NewNPC`
+    /// default `Target = 255`, `NPC.cs:81729`) therefore uses the 256-slot
+    /// table's dummy `Main.player[255]` at (0,0), 20x42 → Center (10,21)
+    /// → base column 0 / row 1, NOT the wall Centre. A real target reads
+    /// `players[target]`.
     #[test]
     fn the_good_world_demon_spawn_accepts_an_out_of_world_column() {
         let w = underworld();
@@ -1563,9 +1570,11 @@ mod tests {
             .expect("a seed with Next(180) == 0");
         let mut probe = rng.clone();
         assert_eq!(probe.next_max(180), 0);
-        // Wall at x = 5000 → column 316; the ±50 jitter stays ≥ 266, all
-        // beyond the 200-column world.
+        // Fresh `Npc::new` → target 255; C# `if (target >= 0)` reads the
+        // dummy `Main.player[255]` → base column 0, row 1 (NOT the wall
+        // Centre at column 316).
         let mut n = wall(5000.0, 220.0 * 16.0);
+        assert_eq!(n.target, 255);
         n.local_ai[0] = 2.0;
         let players = [cand(1200.0, 220.0 * 16.0)];
         let mut spawns = Vec::new();
@@ -1589,16 +1598,56 @@ mod tests {
             spawns: &mut spawns,
         };
         style27_step(&mut n, &w, &mut ctx);
-        let (nw, _) = n.size();
-        let col = ((5000.0f32 + nw * 0.5) / 16.0) as i32 + probe.next_range(-50, 51);
+        let col = probe.next_range(-50, 51);
         let _row_jitter = probe.next_range(-50, 51);
-        assert!(col >= w.width, "the test column is outside the world");
-        assert_eq!(spawns.len(), 1, "first attempt succeeds for an OOB column");
+        assert!((-50..=50).contains(&col), "base column 0 + jitter");
+        assert_eq!(spawns.len(), 1, "first attempt succeeds for the column");
         assert_eq!(spawns[0].npc_type, 24);
         assert_eq!(spawns[0].x, col * 16 + 8);
         assert_eq!(spawns[0].y, (w.height - 11) * 16, "maxTilesY - 10 - 1 row");
         assert_eq!(spawns[0].start, 0);
         assert_eq!(spawns[0].ai0, 0.0);
         assert_eq!(spawns[0].vx, None);
+
+        // Real target 0: the same branch reads `players[0].Center`.
+        // Player at Centre (5000, 220*16) → base column 312, row 220; the
+        // ±50 jitter stays ≥ 262, all beyond the 200-column world, so the
+        // out-of-world column walk runs to `maxTilesY - 11`.
+        let mut rng0 = rng.clone();
+        let mut probe0 = rng0.clone();
+        assert_eq!(probe0.next_max(180), 0);
+        let mut n0 = wall(5000.0, 220.0 * 16.0);
+        n0.target = 0;
+        n0.local_ai[0] = 2.0;
+        let far = [cand(5000.0 - 10.0, 220.0 * 16.0 - 21.0)];
+        let mut spawns0 = Vec::new();
+        let mut top0 = -1;
+        let mut bottom0 = -1;
+        let mut index0 = -1;
+        let mut ctx0 = Style27Context {
+            wof_draw_top: &mut top0,
+            wof_draw_bottom: &mut bottom0,
+            wof_npc_index: &mut index0,
+            expert: false,
+            get_good_world: true,
+            not_client: true,
+            leech_head_count: 0,
+            demon_count: 0,
+            hungry_ai0s: &[],
+            players: &far,
+            player_gross: GROSS,
+            ticker: 0,
+            rng: &mut rng0,
+            spawns: &mut spawns0,
+        };
+        style27_step(&mut n0, &w, &mut ctx0);
+        let col0 = ((far[0].x + far[0].width as f32 / 2.0) / 16.0) as i32
+            + probe0.next_range(-50, 51);
+        let _row_jitter0 = probe0.next_range(-50, 51);
+        assert!(col0 >= w.width, "the player column is outside the world");
+        assert_eq!(spawns0.len(), 1);
+        assert_eq!(spawns0[0].npc_type, 24);
+        assert_eq!(spawns0[0].x, col0 * 16 + 8);
+        assert_eq!(spawns0[0].y, (w.height - 11) * 16);
     }
 }

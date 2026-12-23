@@ -12697,7 +12697,8 @@ impl Projectile {
         // remap never fires вЂ” ported for its shape, pinned by the tests.
         if self.kind == PURPLE_LASER {
             if self.ai[0] != 0.0 {
-                self.extra_updates = self.ai[0].min(15.0) as u32;
+                // `:54963-54966` — `extraUpdates = (int)ai[0]`, unclamped.
+                self.extra_updates = self.ai[0] as u32;
             }
             if self.scale < 4.0 {
                 self.scale = (self.scale + 0.053).min(4.0);
@@ -12730,8 +12731,9 @@ impl Projectile {
         }
         // The SkyFracture's first-tick marker (`:55676-55687`): the light
         // plot (`Utils.PlotTileLine` в†’ `CastLightOpen`), the
-        // `SoundID.Item9` cue, the `frame` roll and the 16Г— dust 180 are
-        // SKIPPED; the alpha/scale/frame writes are the state the port keeps.
+        // `SoundID.Item9` cue queues on `wants_sound` below); the `frame` roll
+        // and the 16Г— dust 180 are SKIPPED; the alpha/scale/frame writes are
+        // the state the port keeps.
         if self.kind == SKY_FRACTURE && self.alpha > 0 {
             // `Projectile.cs:56625-56627`: SoundEngine.PlaySound(SoundID.Item9, Center)
             // ahead of the Next(14) roll.
@@ -12741,6 +12743,37 @@ impl Projectile {
             self.scale = 1.1;
             // `:56621-56643`: the first-tick `frame = Main.rand.Next(14)` roll.
             self.frame = rng.next_range(0, 14);
+            // `:56631-56642` — the 16-dust 180 ring: `spinningpoint5 =
+            // (-UnitY.RotatedBy(i * 2PI/16) * (1, 4)).RotatedBy(velocity.ToRotation())`,
+            // `Dust.NewDust(Center, 0, 0, 180)` with scale 1.5, noGravity,
+            // position = Center + spinningpoint5 and velocity =
+            // spinningpoint5.SafeNormalize(UnitY) * 1f.
+            let center = Vec2::new(cx, cy);
+            let vel_rot = self.vel.y.atan2(self.vel.x) as f64;
+            for i in 0..16 {
+                let a = i as f32 * (std::f32::consts::PI * 2.0 / 16.0);
+                let u = crate::bow_launch::rotated_by(Vec2::new(0.0, -1.0), a as f64);
+                let spin = crate::bow_launch::rotated_by(Vec2::new(u.x, u.y * 4.0), vel_rot);
+                let idx = dust.new_dust(
+                    &mut crate::projectile_trail_dust::DustDraw(rng),
+                    dust_ctx,
+                    world,
+                    center,
+                    0,
+                    0,
+                    180,
+                    0.0,
+                    0.0,
+                    0,
+                    tr_core::particles::Color::default(),
+                    1.0,
+                );
+                let d = dust.slot_mut(idx);
+                d.scale = 1.5;
+                d.no_gravity = true;
+                d.position = center + spin;
+                d.velocity = crate::bow_launch::safe_normalize(spin, Vec2::new(0.0, 1.0));
+            }
         }
         // The PurpleLaser's alpha fade (`:56893-56901`).
         if self.kind == PURPLE_LASER {
@@ -12796,8 +12829,8 @@ impl Projectile {
             }
         }
         // The BulletSnowman 110 (S1-D-3q): the first-tick `ai[1] = 1f` latch
-        // (`:56193-56197`; the `SoundID.Item11` cue is SKIPPED вЂ” no sound
-        // engine) and the `alpha -= 15` fade (`:55603-55634`, the case-110
+        // (`:56193-56197`: the `SoundID.Item11` cue queues on `wants_sound`
+        // here) and the `alpha -= 15` fade (`:55603-55634`, the case-110
         // arm of the per-type alpha switch). 110 is on the `flag3 = false`
         // list (`:55962`), so the flight below runs with a resting counter
         // and no gravity вЂ” the bottle flies dead straight while it fades.
@@ -13413,11 +13446,11 @@ impl Projectile {
     /// rotates by `ai[0]` each sub-step; the opacity ramps in over 12 ticks
     /// and out over the last 12; the rotation faces the flight + ПЂ/4В·facing
     /// (+ПЂ when facing left). The `manualDirectionChange` row keeps the
-    /// direction the AI writes (`:46552`), NOT the velocity-sign tail.
+    /// direction the AI writes (`:47382`), NOT the velocity-sign tail.
     ///
-    /// RNG: the first tick's `Next(15)` (`:46548`); past `localAI[0] > 7`
-    /// the `Next(15)` dust gate (`:46562`) вЂ” a taken gate draws ONE
-    /// `NextFloat` for the colour's `Color.Lerp` amount (`:46564`, the
+    /// RNG: the first tick's `Next(15)` (`:47378`); past `localAI[0] > 7`
+    /// the `Next(15)` dust gate (`:47393`) вЂ” a taken gate draws ONE
+    /// `NextFloat` for the colour's `Color.Lerp` amount (`:47395`, the
     /// `Main.rand.NextFloat() * 0.3f` argument) then runs
     /// `Dust.NewDustPerfect(Center, 278, ...)` on the pool (`:47395-47399`:
     /// its `NewDust` internals, then scale 0.7 / noGravity / velocity*0.5 +
@@ -13429,7 +13462,7 @@ impl Projectile {
         dust: &mut tr_core::particles::DustPool,
         dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
-        // `:46539-46544` вЂ” the 60-tick life.
+        // `:47369-47374` вЂ” the 60-tick life.
         let num = 60.0;
         self.local_ai[0] += 1.0;
         if self.local_ai[0] >= num - 1.0 {
@@ -13438,42 +13471,73 @@ impl Projectile {
             self.time_left = 0;
             return;
         }
-        // `:46545-46549` вЂ” the first-tick frame roll.
+        // `:47375-47379` вЂ” the first-tick frame roll.
         if self.frame_counter == 0 {
             self.frame_counter = 1;
             self.frame = rng.next_range(0, 15);
         }
-        // `:46550` вЂ” the velocity spin by ai[0].
+        // `:47380` вЂ” the velocity spin by ai[0].
         self.vel = rotate(self.vel, self.ai[0]);
-        // `:46551` вЂ” the opacity ramp: in over 12, out from 60 to 48.
+        // `:47381` вЂ” the opacity ramp: in over 12, out from 60 to 48.
         let opacity = get_lerp_value(0.0, 12.0, self.local_ai[0])
             * get_lerp_value(num, num - 12.0, self.local_ai[0]);
         self.alpha = alpha_of(opacity);
-        // `:46552-46553` вЂ” the direction + sprite face the flight.
+        // `:47382-47383` вЂ” the direction + sprite face the flight.
         self.direction = if self.vel.x > 0.0 { 1 } else { -1 };
         self.sprite_direction = self.direction;
-        // `:46554-46558` вЂ” the rotation: ПЂ/4В·facing + the flight angle,
+        // `:47384-47388` вЂ” the rotation: ПЂ/4В·facing + the flight angle,
         // +ПЂ when facing left.
         self.rot = std::f32::consts::FRAC_PI_4 * self.sprite_direction as f32
             + self.vel.y.atan2(self.vel.x);
         if self.sprite_direction == -1 {
             self.rot += std::f32::consts::PI;
         }
-        // `:46559-46570` вЂ” the dust gate past tick 7. The body skips; the
-        // gate + the taken colour float stay (module doc).
+        // `:47389-47401` вЂ” the dust gate past tick 7: the taken gate draws
+        // the colour float, then `Dust.NewDustPerfect(Center, 278, null, 100,
+        // Color.Lerp(GetFirstFractalColor(), White, t))` on the pool and the
+        // scale/noGravity/velocity writes (`:47395-47399`).
         if self.local_ai[0] > 7.0 {
             if rng.next_range(0, 15) == 0 {
-                let _ = rng.next_float(); // the colour lerp amount (`:46564`)
+                let t = rng.next_float() * 0.3; // the colour lerp amount (`:47395`)
+                let base = crate::ui::color::hsl_to_rgb(self.ai[1] as f64, 1.0, 0.5, 255);
+                let amt = t.clamp(0.0, 1.0);
+                let ch = |a: u8, b: u8| {
+                    ((a as f32 + (b as f32 - a as f32) * amt) as i32).clamp(0, 255) as u8
+                };
+                let color = tr_core::particles::Color::new(
+                    ch(base[0], 255),
+                    ch(base[1], 255),
+                    ch(base[2], 255),
+                    255,
+                );
+                let center =
+                    Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
+                let idx = dust.new_dust_perfect(
+                    &mut crate::proj_trail_dust::DustDraw(rng),
+                    dust_ctx,
+                    world,
+                    center,
+                    278,
+                    None,
+                    100,
+                    color,
+                    1.0,
+                );
+                let d = dust.slot_mut(idx);
+                d.scale = 0.7;
+                d.no_gravity = true;
+                d.velocity *= 0.5;
+                d.velocity += self.vel * 2.0;
             }
         }
     }
 
     /// `AI_167_SparkleGuitar` (`Projectile.cs:47404-47425`): the 856's note
     /// arcs from the owner to the control point (`ai[0]/ai[1]`) over 90
-    /// ticks via CatmullRom, then dies. The light write (`:46588`) is
-    /// SKIPPED; the rotation spins `2ПЂВ·progress` (`:46589`).
+    /// ticks via CatmullRom, then dies. The light write (`:47422`) is
+    /// SKIPPED; the rotation spins `2ПЂВ·progress` (`:47423`).
     fn ai_sparkle_guitar(&mut self, owner: Option<(f32, f32)>) {
-        // `:46575-46580` вЂ” `++localAI[0] >= 89` kills.
+        // `:47406-47411` вЂ” `++localAI[0] >= 89` kills.
         self.local_ai[0] += 1.0;
         if self.local_ai[0] >= 89.0 {
             self.active = false;
@@ -13481,7 +13545,7 @@ impl Projectile {
             return;
         }
         let t = self.local_ai[0] / 90.0;
-        // `:46582-46585` вЂ” the CatmullRom arc. `center` is the owner's centre
+        // `:47412-47418` вЂ” the CatmullRom arc. `center` is the owner's centre
         // (the pool's `Main.player[owner]` stand-in); no owner в†’ the note's
         // own spawn centre is the anchor's stand-in (recorded).
         let center = owner
@@ -13495,7 +13559,7 @@ impl Projectile {
         let p3 = ctrl + back * (1.0 - t * 3.0);
         let new_center = catmull_rom(p0, p1, p2, p3, t);
         self.pos = new_center - Vec2::new(self.w * 0.5, self.h * 0.5);
-        // `:46589` вЂ” `rotation = 2ПЂВ·num2В·1`.
+        // `:47423` вЂ” `rotation = 2ПЂВ·num2В·1`.
         self.rot = std::f32::consts::TAU * t;
         // NO movement integration: the 856 is on `UpdatePosition`'s skip list
         // (`:20456`) вЂ” the CatmullRom arc IS the position.
@@ -13820,6 +13884,8 @@ impl Projectile {
         world: &World,
         npcs: &[Npc],
         rng: &mut dyn tr_core::loot::DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
         // `:56794-56800`: inside a solid tile the skull burns 33 ticks off
         // its own life (the tile-collide false flight passes through).
@@ -14296,7 +14362,7 @@ impl Projectile {
             let cy = ((self.pos.y + self.h * 0.5) / TILE_PX) as i32;
             let in_lava = world
                 .tile(cx, cy)
-                .is_some_and(|t| t.liquid_kind() == tr_core::tile::LiquidKind::Lava);
+                .is_some_and(|t| t.liquid > 0 && t.liquid_kind() == tr_core::tile::LiquidKind::Lava);
             if in_lava {
                 let mut lcg = Lcg32Random::new(self.ai[2] as u32);
                 self.vel.y = lcg.next_float() * -4.0 - 4.0;
@@ -39377,7 +39443,7 @@ fn colliding_special_arm(
             // rejects every ported shot until M4-PROJ-8, the synthetic tests
             // set the slot flag directly. The tag's forced crit wins.
             let mut chain_hits: Vec<(usize, i32, u8)> = Vec::new();
-            let (mut dmg, mut hit_crit) = self.tag_damage_for(
+            let (mut dmg, mut hit_crit, add_projectile_tag_damage) = self.tag_damage_for(
                 slot,
                 idx as u16,
                 damage,
@@ -39948,6 +40014,50 @@ fn colliding_special_arm(
                 let dir = if npc_cx < owner_cx { -1 } else { 1 };
                 p.direction = dir;
                 from_x = npc_cx - dir as f32 * 1000.0;
+            }
+            // `Projectile.cs:13366-13377` — the three accessory strike procs
+            // on PVE hits (Pyroclast type 1, Snapping Stone type 0, Armlet of
+            // Ruin type 2), after the yoyo doublings (`:13352-13365`) and
+            // before the `:13378` kind switch (the hit-time damage decay
+            // below). The targeter is this projectile (`FindTargetWithLineOfSight`
+            // reads its `localNPCImmunity` row, `:46461-46464`); the three
+            // `& ownedBySomeone` gates are `pve_strike_types`, and the first
+            // landed strike arms the 360-tick cooldown so the later ones fold
+            // (`:14280`/`:14311-14312`).
+            if owned_by_someone && owner_idx < 255 {
+                if let Some(pl) = player.as_deref_mut() {
+                    let (strike_melee, strike_ranged, strike_box) = {
+                        let p = &self.slots[slot];
+                        (p.melee, p.ranged, (p.pos.x, p.pos.y, p.w, p.h))
+                    };
+                    let types = crate::snapping_stone::pve_strike_types(
+                        pl,
+                        owned_by_someone,
+                        strike_melee,
+                        strike_ranged,
+                        add_projectile_tag_damage,
+                    );
+                    if !types.is_empty() {
+                        let targeter_immunity: Vec<i32> =
+                            self.local_immunity_slice(slot).to_vec();
+                        for snapping_type in types {
+                            crate::snapping_stone::try_making_snapping_stone_strike_with_immunity(
+                                &mut *self,
+                                world,
+                                npcs,
+                                &mut *pl,
+                                owner_idx as u8,
+                                strike_box,
+                                &targeter_immunity,
+                                idx,
+                                &mut dmg,
+                                snapping_type,
+                                None,
+                                &mut *rng,
+                            );
+                        }
+                    }
+                }
             }
             // `:13579-13584` — `SpawnHitVisuals` + `StatusNPC` (the whip
             // debuffs, `ApplyWhipDebuffs` `:11667-11690`) and the tag
@@ -77079,7 +77189,8 @@ mod magic_ai_tests {
 
     #[test]
     fn test_dw_3_2_the_venom_fang_fades_and_the_sky_fracture_marks_its_first_tick() {
-        // `:56728-56747` (VenomFang: `alpha -= 50`, the dust at 0 SKIPPED) and
+        // `Projectile.cs:57691-57708` (VenomFang: `alpha -= 50`, the dust 205
+        // at 0 via `venom_fang_dust`) and
         // `:55676-55687` + `:57650-57652` (SkyFracture's first-tick marker and
         // its `velocity.ToRotation() + ПЂ/4` tail).
         let mut pool = ProjectilePool::new();
@@ -109412,16 +109523,16 @@ mod f087_audit_fixes_tests {
             tile_collide: false,
             ..Default::default()
         };
-        p.ai_book_of_skulls(&w, &[]);
+        p.ai_book_of_skulls(&w, &[], &mut rng);
         assert_eq!(p.alpha, 180, "255 - 50 - 25");
         assert_eq!(p.frame, 1, "frame++");
-        p.ai_book_of_skulls(&w, &[]);
+        p.ai_book_of_skulls(&w, &[], &mut rng);
         assert_eq!(p.alpha, 105, "180 - 50 - 25");
         assert_eq!(p.frame, 2);
-        p.ai_book_of_skulls(&w, &[]);
+        p.ai_book_of_skulls(&w, &[], &mut rng);
         assert_eq!(p.alpha, 30, "105 - 50 - 25");
         assert_eq!(p.frame, 0, "frame > 2 wraps to 0");
-        p.ai_book_of_skulls(&w, &[]);
+        p.ai_book_of_skulls(&w, &[], &mut rng);
         assert_eq!(p.alpha, 0, "the floor holds");
         assert_eq!(p.frame, 1);
     }
@@ -114873,6 +114984,7 @@ mod f490_tests {
     #[test]
     fn f490_c1563_rotation_reads_the_pre_clamp_velocity() {
         let w = world();
+        let mut rng = tr_core::UnifiedRandom::new(7);
         let mut p = Projectile {
             active: true,
             kind: 1,
@@ -114885,7 +114997,7 @@ mod f490_tests {
             tile_collide: false,
             ..Default::default()
         };
-        p.ai_style1_flight(&w, false, &[], &[]);
+        p.ai_style1_flight(&w, false, &[], &[], &mut rng);
         assert_eq!(p.vel.y, 16.0, "the `velocity.Y > 16f` clamp (`:58730-58733`)");
         let want = 20.0f32.atan2(1.0) + 1.57;
         assert!(
@@ -114913,7 +115025,7 @@ mod f490_tests {
             tile_collide: false,
             ..Default::default()
         };
-        q.ai_style1_flight(&w, false, &[], &[]);
+        q.ai_style1_flight(&w, false, &[], &[], &mut rng);
         assert_eq!(q.vel.y, -16.0, "the 1006 `velocity.Y < -16f` floor (`:58726-58729`)");
         let want_q = (-20.0f32).atan2(1.0) + 1.57;
         assert!(

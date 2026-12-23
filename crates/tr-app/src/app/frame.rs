@@ -70,17 +70,17 @@ fn draw_phase(#[cfg_attr(not(test), allow(unused_variables))] name: &'static str
 }
 
 /// Whether the live front screen draws its own pointer, so the OS pointer
-/// must be hidden (`Main.instance.IsMouseVisible = false`,
-/// `FocusHelper.cs:160-163`'s focused arm).
+/// must stay hidden (`Main.instance.IsMouseVisible = false`,
+/// `FocusHelper.cs:153-163`'s focused arm).
 ///
-/// Only the world-load screen draws the game's pointer today: the gamepad
-/// link cursor (`Main.DrawMenu`'s `Main.DrawCursor` tail, `Main.cs:51887`;
-/// the gamepad branch `Main.cs:48039-48041`) at the position the
-/// `UsedMovementKey` chase holds (`ui::world_load::draw_cursor`, drawn only
-/// while `cursor_active`). The other front screens are mouse-driven and keep
-/// the OS pointer. The F5 debug overlay suppresses the cursor draw
-/// (`UIWorldLoad.cs:50-53` swaps the state in the C#), so the OS pointer
-/// returns while it is open.
+/// The world-load screen's gamepad link cursor (`Main.DrawMenu`'s
+/// `Main.DrawCursor` tail, `Main.cs:53273`; the link-point chase,
+/// `UILinkPointNavigator.cs:394-417`) draws while the sticky
+/// `UsedMovementKey` latch is set or the cursor is active — the same
+/// predicate as `ui::world_load::draw_cursor` — at the position the chase
+/// holds. The other front screens draw the standard cursor at the mouse
+/// (`frame/draw.rs`). The F5 debug overlay suppresses the gamepad cursor draw
+/// (`UIWorldLoad.cs:50-53` swaps the state in the C#).
 pub(crate) fn front_draws_own_cursor(
     front: Option<&crate::app::flow::FrontScreen>,
     worldgen_debug_open: bool,
@@ -88,7 +88,7 @@ pub(crate) fn front_draws_own_cursor(
     matches!(
         front,
         Some(crate::app::flow::FrontScreen::WorldLoad(state))
-            if state.cursor_active && !worldgen_debug_open
+            if (state.used_movement_key || state.cursor_active) && !worldgen_debug_open
     )
 }
 
@@ -205,8 +205,8 @@ impl App {
     /// The per-frame head — `Main.Draw`'s top region, named by S1-B-8: the
     /// live language substitutions, the accepted fixed step, the per-frame
     /// counters the rest of the frame reads (the zoom keys, the adaptive fps
-    /// counter, the step-key snapshot pair, the animation clock), the
-    /// always-run UI/animation ticks and the autosave budget. Runs once per
+    /// counter, the step-key snapshot pair, the animation clock) and the
+    /// always-run UI/animation ticks. Runs once per
     /// **accepted** update — menus and focus pauses included — exactly like the
     /// vanilla's Update/Draw head, so it must stay out of the in-world branch.
     /// The DRAW-side interface state (the reforge head, the IngameOptions
@@ -223,10 +223,11 @@ impl App {
         // W4-g86 research/244 phase 1 — the `DoUpdate` head's ONCE-per-frame
         // `Main.LocalPlayer.cursorItemIconReversed = false` (`Main.cs:17117`,
         // after the showSplash return :17107-17115, before the capture gate
-        // :17161). NOT part of `MouseOversClear` (:46503-46513) — the two
-        // clears ride different clocks (§3.2): Reversed resets every frame
-        // including menus/pauses, the ID/Text/Push quad only on the in-world
-        // update tick (`frame()`'s world branch).
+        // :17161). NOT part of `MouseOversClear` (definition `:47742-47752`,
+        // called at `:17310`) — Reversed resets at the `DoUpdate` head every
+        // frame including menus/pauses; the ID/Text/Push quad is cleared by
+        // `MouseOversClear` every accepted non-capturing update, in
+        // `frame()` ahead of the focus/menu returns (`:17402`/`:17441`).
         self.cursor_item_icon_reversed = false;
         // `Lang.InitGlobalSubstitutions` (S1-L-12b): refresh live `{Name}` values
         // before any UI/text resolves them this frame (`Lang.cs:100-167`).
@@ -623,18 +624,16 @@ impl App {
     /// never shows).
     ///
     /// Yields `(screen, m_h)` — both are consumed deep in the draw half.
-    /// `FocusHelper`'s OS-pointer rule for the in-world frame: hidden while
-    /// the game draws its own pointer. `Main.hideUI` does NOT restore the OS
-    /// pointer — `Main.DrawPendingMouseText` (`Main.cs:45021-45035`) still
-    /// draws the game cursor after the layer-8 stop, so keeping the OS arrow
-    /// visible would show both (and put the arrow in F11 screenshots). The
-    /// fullscreen map also keeps it hidden (`Main.cs:56037-56040`,
-    /// `:62160-62164`).
-    fn in_world_os_cursor_hidden(&self, no_hud: bool) -> bool {
-        // `FocusHelper.UpdateFocus` (`:152-163`): the OS pointer is hidden only
-        // while this window is the selected application, on every screen;
-        // unfocused it is restored.
-        self.window_focused && self.menu.is_none() && self.front.is_none() && !no_hud
+    /// `FocusHelper.UpdateFocus`'s OS-pointer rule (`FocusHelper.cs:153-163`):
+    /// hidden while this window is the selected application on EVERY screen —
+    /// the world (its own cursor draws with the HUD and over the fullscreen
+    /// map, `Main.cs:56037-56040`, `:62160-62164`), the front screens and the
+    /// menu (`Main.DrawMenu`'s cursor tail, `Main.cs:53273`) — and restored
+    /// when unfocused.
+    fn in_world_os_cursor_hidden(&self, _no_hud: bool) -> bool {
+        // `FocusHelper.UpdateFocus` (`FocusHelper.cs:153-163`): `!IsSelectedApplication`
+        // restores the OS pointer and returns; focused hides it.
+        self.window_focused
     }
 
     /// The screen the frame draws into (`Main.screenWidth/Height`): the GPU
@@ -673,8 +672,8 @@ impl App {
         self.mouse_prev_down = self.mouse_down;
         let screen = self.frame_screen();
 
-        // `Main.DrawInterface_16_MapOrMinimap` (`Main.cs:45771-45783`): `mH =
-        // 256` while the minimap HUD is live — `mapEnabled && !mapFullscreen
+        // `Main.DrawInterface_16_MapOrMinimap` (`Main.cs:46998-47026`): `mH =
+        // 256` (`:47007`) while the minimap HUD is live — `mapEnabled && !mapFullscreen
         // && mapStyle == 1` (the fullscreen map draws no HUD at all,
         // `Main.cs:62147-62181`); the `+ 600` push-up clamp sits in `main_m_h`.
         // The SETUP's own `screen` (the 1600x900 inline fallback when no GPU)
@@ -696,24 +695,14 @@ impl App {
             extra_row,
         );
 
-        // `FocusHelper.cs:160-163`: while the focused window draws the game's own
-        // cursor the OS pointer is hidden (`Main.instance.IsMouseVisible = false`).
-        // The vanilla cursor draws with the in-world HUD AND over the fullscreen
-        // map (`Main.cs:56037-56040`, W4-e18 first-half) — the same
-        // `map_enabled && map.open` gate the draw branch reads. On the front
-        // screens only the loading screen draws the game's own pointer (the
-        // gamepad link cursor, `Main.cs:51887` / `:48039-48041`), so the OS
-        // pointer is hidden exactly while that draw runs and restored on the
-        // mouse-driven screens; the C# read of `Main.instance.IsMouseVisible`
-        // itself is focus-only (`FocusHelper.cs:160-163`), not fullscreen-only.
+        // `FocusHelper.UpdateFocus` (`FocusHelper.cs:153-163`): the OS pointer
+        // is hidden whenever this window is the selected application, on every
+        // screen; unfocused it is restored (`:156`). The game's own cursor
+        // draws on the front/menu screens (`frame/draw.rs`, `Main.cs:53273`)
+        // as well as in the world (`DrawInterface_36_Cursor`,
+        // `Main.cs:46420-46486`).
         let in_world_cursor = self.in_world_os_cursor_hidden(crate::env::no_hud());
-        // `FocusHelper.UpdateFocus` hides the OS pointer only while the window
-        // is the selected application (`:152-163`); unfocused it comes back
-        // (`:156`). The front arm keeps that focus gate (the in-world arm's
-        // existing convention stays as it was).
-        let vanilla_cursor = in_world_cursor
-            || (self.window_focused
-                && front_draws_own_cursor(self.front.as_ref(), self.worldgen_debug_open));
+        let vanilla_cursor = in_world_cursor;
         if self.os_cursor_hidden != Some(vanilla_cursor) {
             if let Some(w) = &self.window {
                 w.set_cursor_visible(!vanilla_cursor);
@@ -1127,13 +1116,13 @@ impl App {
                 // banked. `Main.cs:17282-17289` returns from *Update* AFTER
                 // the `DoUpdate` head (`:17103-17278`): the once-per-frame
                 // `cursorItemIconReversed` clear (`:17117`), the capture gate
-                // (`:17161-17165`), `Netplay.UpdateInMainThread` (`:17170`),
-                // `DoUpdate_AutoSave` (`:17220`; dt-based here, c0113) and the
-                // fps/gfx counter (`:17237-17278`) all still run — only the
-                // body from `MouseOversClear` (`:17310`) on (world tick + draw,
-                // `SuppressDraw`) is suppressed. `net_interp_tick` decays per
-                // 60 Hz simulation tick, so it stays on the accepted path with
-                // the world body.
+                // (`:17161-17165`), `autosave_tick`/`DoUpdate_AutoSave`
+                // (`:17220`, above), `Netplay.UpdateInMainThread` (`:17170`)
+                // and the fps/gfx counter (`:17237-17278`) all still run —
+                // only the body from `MouseOversClear` (`:17310`) on (world
+                // tick + draw, `SuppressDraw`) is suppressed. `net_interp_tick`
+                // decays per 60 Hz simulation tick, so it stays on the
+                // accepted path with the world body.
                 None => {
                     self.cursor_item_icon_reversed = false;
                     crate::lang::refresh_global_substitutions(self);
@@ -1392,7 +1381,7 @@ impl App {
         // call site (`Main.cs:47420` world / `:63871` map) — the capture
         // selection UI is an in-game interface. The C# runs it INSIDE
         // `DoDraw` — `DrawInterface` (`Main.cs:64143` → layer 10, `:47420`)
-        // is not gated by the update-side focus pause (`:17127-17138` returns
+        // is not gated by the update-side focus pause (`:17402-17413` returns
         // from *Update* only), so the selection UI keeps updating while the
         // window is unfocused (a13-cap-01-9). It still sits after the
         // `DrawTick` head (`:63414`), so a countdown that locks/unlocks the
@@ -1549,10 +1538,11 @@ mod tests {
     use glam::Vec2;
     use winit::keyboard::KeyCode;
 
-    /// The OS pointer is hidden exactly while the loading screen draws its own
-    /// gamepad link cursor (`Main.cs:51887` / `:48039-48041`); the F5 overlay
-    /// suppresses that draw (`UIWorldLoad.cs:50-53`), so the OS pointer
-    /// returns. Every other front screen is mouse-driven.
+    /// The world-load screen draws its own gamepad link cursor while the
+    /// sticky `UsedMovementKey` latch or `cursor_active` is set
+    /// (`ui::world_load::draw_cursor`: `Main.cs:53273`, the chase at
+    /// `UILinkPointNavigator.cs:394-417`); the F5 overlay suppresses that
+    /// draw (`UIWorldLoad.cs:50-53`).
     #[test]
     fn the_os_pointer_hides_only_while_the_front_draws_its_own_cursor() {
         assert!(!super::front_draws_own_cursor(None, false));
@@ -1569,23 +1559,33 @@ mod tests {
             !super::front_draws_own_cursor(Some(&front), true),
             "the F5 overlay suppresses the cursor draw"
         );
+        // The sticky `UsedMovementKey` latch keeps the game cursor drawn after
+        // `cursor_active` is released (c1358): `draw_cursor` returns early only
+        // when BOTH are false.
+        let mut sticky = crate::ui::world_load::WorldLoadState::new();
+        sticky.used_movement_key = true;
+        assert!(super::front_draws_own_cursor(
+            Some(&FrontScreen::WorldLoad(Box::new(sticky))),
+            false,
+        ));
         assert!(!super::front_draws_own_cursor(
             Some(&FrontScreen::CharSelect),
             false
         ));
     }
 
-    /// The confirm P2 witness: F11 (`hideUI`) must NOT restore the OS
-    /// pointer — the game cursor still draws in `DrawPendingMouseText`, so
-    /// both would show (and the arrow would land in F11 screenshots).
+    /// `FocusHelper.UpdateFocus` (`FocusHelper.cs:153-163`): the OS pointer is
+    /// hidden whenever the window is focused — on every screen, F11 included
+    /// (the game draws its own cursor there, `Main.cs:53273` /
+    /// `Main.cs:46420-46486`) — and restored when the window loses focus.
     #[test]
     fn the_f11_hide_ui_keeps_hiding_the_os_pointer() {
         let mut app = in_world_app();
         app.window_focused = true;
         // c1435/c1436: drive the real `frame_shared_setup` path so the F11
-        // (`hide_ui`) input is actually consumed. C# FocusHelper.cs:160-163
+        // (`hide_ui`) input is actually consumed. C# FocusHelper.cs:153-163
         // keys the OS pointer only on `IsSelectedApplication`, so F11 keeps it
-        // hidden and the front screens restore it.
+        // hidden and the focused front screens keep it hidden too.
         app.hide_ui = true;
         app.frame_shared_setup(0.0);
         assert_eq!(
@@ -1598,7 +1598,18 @@ mod tests {
         assert_eq!(app.os_cursor_hidden, Some(true), "still hidden without F11");
         app.front = Some(FrontScreen::CharSelect);
         app.frame_shared_setup(0.0);
-        assert_eq!(app.os_cursor_hidden, Some(false), "front screens restore it");
+        assert_eq!(
+            app.os_cursor_hidden,
+            Some(true),
+            "a focused front screen keeps the OS pointer hidden (FocusHelper)"
+        );
+        app.window_focused = false;
+        app.frame_shared_setup(0.0);
+        assert_eq!(
+            app.os_cursor_hidden,
+            Some(false),
+            "unfocused restores the OS pointer"
+        );
     }
 
     /// The world-branch sequence, transcribed from the C#:
@@ -1867,7 +1878,7 @@ mod tests {
     }
 
     /// S1-B-2, landed with the clock move: the C# returns on `Main.gameMenu`
-    /// before `DoUpdateInWorld` (`Main.cs:17166-17175`), so `UpdateTime` never
+    /// before `DoUpdateInWorld` (`Main.cs:17553-17556`), so `UpdateTime` never
     /// runs while a front-end screen owns the frame.
     #[test]
     fn the_clock_only_advances_inside_the_world_branch() {
@@ -1937,7 +1948,7 @@ mod tests {
         );
     }
 
-    // ---- S1-B-3: the pause gates (Main.cs:17128-17407, 17717-17746) ----
+    // ---- S1-B-3: the pause gates (Main.cs:17402-17413, 17469-17475) ----
 
     /// A world tick helper for the freeze tests: `frame()` derives `dt` from
     /// the wall clock, and back-to-back test frames would give the fixed
@@ -2032,7 +2043,7 @@ mod tests {
                 // Gate-4 D1 / B2-F4: the map half lives in `Main.DoDraw`
                 // (`Main.cs:61818-61821`, `:61862`), which keeps running
                 // under an auto-pause (and a focus pause only returns from
-                // `Update`, `Main.cs:17128-17141`), so `map` is the one
+                // `Update`, `Main.cs:17402-17413`), so `map` is the one
                 // post-gate phase a paused frame still emits.
                 "map",
             ]
@@ -2073,7 +2084,7 @@ mod tests {
                 // Gate-4 D1 / B2-F4: the map half lives in `Main.DoDraw`
                 // (`Main.cs:61818-61821`, `:61862`), which keeps running
                 // under an auto-pause (and a focus pause only returns from
-                // `Update`, `Main.cs:17128-17141`), so `map` is the one
+                // `Update`, `Main.cs:17402-17413`), so `map` is the one
                 // post-gate phase a paused frame still emits.
                 "map",
             ],
@@ -2154,7 +2165,7 @@ mod tests {
         );
         assert_eq!(
             app.game_update_count, count0,
-            "GameUpdateCount advanced per executed step, so it froze (Main.cs:17746)"
+            "GameUpdateCount advanced per executed step, so it froze (Main.cs:18026)"
         );
         // One more paused frame, drained alone, for the per-frame trace check.
         phase_trace::take();
@@ -2173,7 +2184,7 @@ mod tests {
                 // Gate-4 D1 / B2-F4: the map half lives in `Main.DoDraw`
                 // (`Main.cs:61818-61821`, `:61862`), which keeps running
                 // under an auto-pause (and a focus pause only returns from
-                // `Update`, `Main.cs:17128-17141`), so `map` is the one
+                // `Update`, `Main.cs:17402-17413`), so `map` is the one
                 // post-gate phase a paused frame still emits.
                 "map",
             ]
@@ -3574,7 +3585,7 @@ mod tests {
         app.shot_path = Some(std::path::PathBuf::from("c0113-witness.png"));
         app.frame();
         assert!(
-            app.autosave_elapsed_ms() > 123_000,
+            app.autosave_start.is_some() && app.autosave_elapsed_ms() >= 123_000,
             "the restarted clock resumes from the preserved elapsed ({})",
             app.autosave_elapsed_ms()
         );

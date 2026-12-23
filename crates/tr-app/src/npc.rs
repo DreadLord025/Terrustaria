@@ -3827,6 +3827,14 @@ pub enum NpcSoundCue {
     /// Detonating Bubble's EVERY-strike HitEffect cue (`:84231`,
     /// style 3, W4-c13); case 4's one pitch draw, NO NextFloat.
     NpcDeath(i32),
+    /// `PlaySound(4, pos, 10)` — the Wall of Flesh's roar (`NPC.cs:25890`):
+    /// the style-10 case-4 pitch roll `Main.rand.Next(-10, 11)`
+    /// (`LegacySoundPlayer.cs:693`) was already consumed at the call site
+    /// (`npc_ai_style27.rs::style27_step`, BEFORE the expert cadence roll
+    /// `:26172`): the drain replays that roll
+    /// (`Audio::play_npc_death_int_prepitched`) and draws no second
+    /// `Main.rand` value — the `Item8Pitched` convention.
+    NpcDeath10Pitched(i32),
     /// W4-f2 reconcile (e9 union) — `PlaySound(SoundID.NPCDeath55,
     /// (int)Center.X, (int)Center.Y)` — the Ghost's flee cry
     /// (`NPC.cs:24693`, the aiStyle-22 type-316 `localAI[3]` 0→1 latch,
@@ -17432,7 +17440,7 @@ impl Npc {
         }
     }
 
-    /// The `AI()` aiStyle-86 arm (`NPC.cs:37221-37470`), the shadow-flame
+    /// The `AI()` aiStyle-86 arm (`NPC.cs:37623-37881`), the shadow-flame
     /// apparitions. W3 arch wiring: the landed `npc_ai_style86` machine was
     /// zero-reference; the style axis now claims it.
     fn axis_style86(
@@ -18158,7 +18166,7 @@ impl Npc {
         self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
     }
 
-    /// The `AI()` aiStyle-111 arm (`NPC.cs:66188-66393`), the DD2 Lightning Bug.
+    /// The `AI()` aiStyle-111 arm (`NPC.cs:67046-67255`), the DD2 Lightning Bug.
     fn axis_style111(
         &mut self,
         world: &World,
@@ -18554,7 +18562,7 @@ impl Npc {
         self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
     }
 
-    /// The `AI()` aiStyle-117 arm (`NPC.cs:47703-48096`), the Blood Nautilus.
+    /// The `AI()` aiStyle-117 arm (`NPC.cs:47703-48051`), the Blood Nautilus.
     fn axis_style117(
         &mut self,
         world: &World,
@@ -18663,7 +18671,7 @@ impl Npc {
         self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
     }
 
-    /// The `AI()` aiStyle-121 arm (`NPC.cs:45758-46391`), the Queen Slime.
+    /// The `AI()` aiStyle-121 arm (`NPC.cs:45758-46373`), the Queen Slime.
     fn axis_style121(
         &mut self,
         world: &World,
@@ -21541,7 +21549,7 @@ impl Npc {
                     self.frame = 0;
                 }
             }
-            // W4-c8 — `case 375` (`NPC.cs:71109-71120`): the digger's
+            // W4-c8 — `case 375` (`NPC.cs:72027-72038`): the digger's
             // 4-tick cycle over the 4-frame strip — the counter resets
             // at > 4 and the row wraps at `num * 4` back to 0.
             NpcKind::TruffleWormDigger => {
@@ -21554,7 +21562,7 @@ impl Npc {
                     }
                 }
             }
-            // W4-c8 — `case 374` (`NPC.cs:71121-71155`): the TruffleWorm.
+            // W4-c8 — `case 374` (`NPC.cs:72039-72073`): the TruffleWorm.
             // `localAI[0] = -2f` every tick; grounded + still pins row 0
             // and zeroes the counter; grounded + moving runs the 6-tick
             // cycle wrapping to row 1 (NOT 0); airborne adds the
@@ -21621,8 +21629,8 @@ impl Npc {
             // The Prime's limbs: `Main.npcFrameCount` 128 = 1, 129 = 2,
             // 130 = 2, 131 = 1 (`Main.cs:67082`) — the cannon and the
             // laser have NO `FindFrame` case at all (row 0 forever), while
-            // the saw (`case 129`, `NPC.cs:74539-74554`) and the vice
-            // (`case 130`, `NPC.cs:74555-74570`) spin their 2-row strips.
+            // the saw (`case 129`, `NPC.cs:75487-75502`) and the vice
+            // (`case 130`, `NPC.cs:75503-75518`) spin their 2-row strips.
             // The v1 forced row 0 on all four ("the limbs' single frame").
             NpcKind::PrimeCannon | NpcKind::PrimeLaser => {
                 // No `case 128`/`case 131` exists in `NPC.cs:66684-77370`
@@ -21659,7 +21667,7 @@ impl Npc {
                 }
             }
             // The frost trio: `FindFrame`'s cases 143/144/145
-            // (`NPC.cs:73268-73379`) — the vy-driven frameCounter bands
+            // (`NPC.cs:74216-74327`) — the vy-driven frameCounter bands
             // over the 4/5/7-frame strips (`Main.npcFrameCount`,
             // `Main.cs:67082`), the 144 idle blink and the 145 windup row.
             NpcKind::SnowmanGangsta | NpcKind::SnowBalla | NpcKind::MysterySnowman => {
@@ -21973,7 +21981,7 @@ impl Npc {
                 };
             }
             // The DD2 goblins: the faithful 14-row machine
-            // (`npc_findframe_extra11`, `NPC.cs:67452-67492`).
+            // (`npc_findframe_extra11`, `NPC.cs:68329-68369`).
             NpcKind::DD2GoblinT1 => {
                 self.find_frame_extra11(
                     crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2GoblinT1,
@@ -21994,7 +22002,7 @@ impl Npc {
             }
             // The bombers/javelineers/skeletons: the faithful attack + walk
             // machines exist in the extra11/extra12 bridges
-            // (`NPC.cs:67797-67841`, `:67559-67583`).
+            // (`NPC.cs:68675-68715`, `:68634-68674`, `:68436-68460`).
             NpcKind::DD2GoblinBomberT1 => {
                 self.find_frame_extra11(
                     crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2GoblinBomberT1,
@@ -22041,19 +22049,19 @@ impl Npc {
                     crate::npc_findframe_extra12::FindFrameExtra12Kind::DD2SkeletonT3,
                 )
             }
-            // Betsy: the 11-row dragon phase ladders (`NPC.cs:67258`).
+            // Betsy: the 11-row dragon phase ladders (`NPC.cs:68133`).
             NpcKind::DD2Betsy => {
                 self.find_frame_extra12(
                     crate::npc_findframe_extra12::FindFrameExtra12Kind::DD2Betsy,
                 )
             }
-            // The WitherBeast: the aura ladder + walk (`NPC.cs:67025`).
+            // The WitherBeast: the aura ladder + walk (`NPC.cs:67900`).
             NpcKind::DD2WitherBeast => {
                 self.find_frame_extra12(
                     crate::npc_findframe_extra12::FindFrameExtra12Kind::DD2WitherBeastT2,
                 )
             }
-            // The tavernkeeper: the shared town walk (`NPC.cs:68616`).
+            // The tavernkeeper: the shared town walk (`NPC.cs:69495`).
             NpcKind::DD2Bartender => {
                 self.find_frame_extra11(
                     crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2Bartender,
@@ -22256,7 +22264,7 @@ impl Npc {
             | NpcKind::SolarTower => {
                 self.frame = 0;
             }
-            // The Old One's Army's lane gate (`NPC.cs:67980-67992`): the
+            // The Old One's Army's lane gate (`NPC.cs:68859-68871`): the
             // sprite=1 + rotation=0 snap every tick and the 6-tick step over
             // the full 8 rows (`npc_findframe_extra10`, the bridge arm).
             // `ai[1]` drives its scale fade in the sim's gate pass.
@@ -22268,7 +22276,7 @@ impl Npc {
             // hand-written row count, so the walk cadences, the air rows and
             // the attack bands were all invented.
             //
-            // 405/406 (the star cells, `NPC.cs:70727-70740`): a 4-tick full
+            // 405/406 (the star cells, `NPC.cs:71643-71654`): a 4-tick full
             // wrap over the strip.
             NpcKind::StardustCellBig | NpcKind::StardustCellSmall => {
                 self.frame_counter += 1.0;
@@ -22277,7 +22285,7 @@ impl Npc {
                     self.frame = self.next_row(1);
                 }
             }
-            // 407 (the big jellyfish, `:70716-70726`): the same wrap at 6
+            // 407 (the big jellyfish, `:71632-71642`): the same wrap at 6
             // ticks.
             NpcKind::StardustJellyfishBig => {
                 self.frame_counter += 1.0;
@@ -22286,7 +22294,7 @@ impl Npc {
                     self.frame = self.next_row(1);
                 }
             }
-            // 409 (the big stardust spider, `NPC.cs:70683-70703`): the
+            // 409 (the big stardust spider, `NPC.cs:71599-71619`): the
             // `ai[1]` 1..30 attack band pins the last row, otherwise the walk
             // steps every 6 ticks and wraps two rows before the sheet's end
             // (the last two rows are the attack band).
@@ -22308,16 +22316,24 @@ impl Npc {
                     }
                 }
             }
-            // 410 (the small spider, `:70704-70715`): the walk accumulator
+            // 410 (the small spider, `:71620-71631`): the walk accumulator
             // folds the row on every 10 px of horizontal speed.
             NpcKind::StardustSpiderSmall => {
-                self.frame_counter += self.vx.abs();
-                if self.frame_counter >= 10.0 {
-                    self.frame_counter -= 10.0;
+                // `NPC.cs:71620-71631`: `frameCounter` is a `double`
+                // (`NPC.cs:6499`) — `Math.Abs(velocity.X)` (float) widens
+                // into it, and the strict `>= 10.0` gate/subtract runs in
+                // f64 (an f32 accumulator can lag a tick at vx=0.2f).
+                if self.frame_counter_f64 as f32 != self.frame_counter {
+                    self.frame_counter_f64 = self.frame_counter as f64;
+                }
+                self.frame_counter_f64 += self.vx.abs() as f64;
+                if self.frame_counter_f64 >= 10.0 {
+                    self.frame_counter_f64 -= 10.0;
                     self.frame = self.next_row(1);
                 }
+                self.frame_counter = self.frame_counter_f64 as f32;
             }
-            // 411 (the stardust soldier, `:70642-70682`): the `ai[1]`
+            // 411 (the stardust soldier, `:71558-71598`): the `ai[1]`
             // 120..240 channel pins the last row (the arm-raised band), and
             // the walk otherwise starts on row 2 and wraps one row before the
             // end.
@@ -22337,10 +22353,23 @@ impl Npc {
                         if self.frame < 2 {
                             self.frame = 2;
                         }
-                        self.frame_counter += self.vx.abs() + 1.0;
-                        if self.frame_counter > 6.0 {
+                        // `NPC.cs:71581-71590`: `frameCounter` is a `double`
+                        // (`NPC.cs:6499`): `+= |vx|*1f` (float product widened)
+                        // then `++`, strict `> 6.0`. `frame.Y += num` without
+                        // modulo, then `frame.Y/num >= count-1 -> row 2`
+                        // (so from the last row the C# lands on row 2, not
+                        // the wrapped row 0).
+                        if self.frame_counter_f64 as f32 != self.frame_counter {
+                            self.frame_counter_f64 = self.frame_counter as f64;
+                        }
+                        let c = self.frame_counter_f64 + (self.vx.abs() * 1.0f32) as f64 + 1.0;
+                        if c > 6.0 {
+                            self.frame_counter_f64 = 0.0;
                             self.frame_counter = 0.0;
-                            self.frame = self.next_row(1);
+                            self.frame += 1;
+                        } else {
+                            self.frame_counter_f64 = c;
+                            self.frame_counter = c as f32;
                         }
                         if self.frame >= self.last_row(1) {
                             self.frame = 2;
@@ -22366,7 +22395,7 @@ impl Npc {
                     self.frame = row;
                 }
             }
-            // 417 (the solar sroller, `NPC.cs:70195-70263`): `ai[0] == 0`
+            // 417 (the solar sroller, `NPC.cs:71111-71145`): `ai[0] == 0`
             // rolls rows `(counter / 6)` over the 48-tick loop, the `ai[0] ==
             // 1` / `5` attack states climb 9..14 off `ai[1] / 6`, and every
             // other state pins row 14.
@@ -22395,7 +22424,7 @@ impl Npc {
                     self.frame = 14.min(self.rows() - 1);
                 }
             }
-            // 418 (the solar corite, `NPC.cs:70758-70800`): the idle/hover
+            // 418 (the solar corite, `NPC.cs:71673-71715`): the idle/hover
             // states (`ai[0]` 0, +/-1) walk rows 0..4 at the STRICT > 6
             // counter, the `ai[0] == 2` dive splits `ai[1]` into rows
             // 5/6/7, the `ai[0] == -2` death spin walks 5..7 at > 12;
@@ -22410,7 +22439,7 @@ impl Npc {
                 self.frame = row;
                 self.frame_counter = counter;
             }
-            // 419 (the solar selenian, `NPC.cs:70266-70330`): the `ai[2] < 0`
+            // 419 (the solar selenian, `NPC.cs:71181-71246`): the `ai[2] < 0`
             // charge band rides rows 2..4 off the 6-tick counter and then
             // wraps into 4..8; the grounded walk climbs from row 9 and wraps
             // at the sheet's end; the air holds row 1.
@@ -22458,7 +22487,7 @@ impl Npc {
                     self.frame_counter = 0.0;
                 }
             }
-            // 425 (the vortex rifleman, `NPC.cs:70331-70372`): the `ai[2] ==
+            // 425 (the vortex rifleman, `NPC.cs:71247-71288`): the `ai[2] ==
             // 1` firing band cycles rows 10..12 at 3 ticks, the air holds row
             // 1 and the walk runs rows 2..9 off `|vx|`.
             NpcKind::VortexRifleman => {
@@ -22491,7 +22520,7 @@ impl Npc {
                     }
                 }
             }
-            // 426 (the vortex hornet queen, `:70410-70464`): the `ai[1] >=
+            // 426 (the vortex hornet queen, `:71326-71380`): the `ai[1] >=
             // 45` dive band cycles 12..15 at 2 ticks (row 8 on the ground),
             // the plain air band 9..11, the walk 1..7 off `|vx|`.
             NpcKind::VortexHunter => {
@@ -22534,7 +22563,7 @@ impl Npc {
                     }
                 }
             }
-            // 427 (the vortex hornet, `:70373-70409`): the air band cycles
+            // 427 (the vortex hornet, `:71289-71325`): the air band cycles
             // 6..8 at 2 ticks, the walk 1..5 off `|vx|`.
             NpcKind::VortexAlien => {
                 if self.facing != 0 {
@@ -22563,7 +22592,7 @@ impl Npc {
                     }
                 }
             }
-            // 428 (the vortex larva, `:70500-70536`): the grounded walk steps
+            // 428 (the vortex larva, `:71416-71452`): the grounded walk steps
             // at 10 px and wraps one row before the end; the air folds into
             // the single row 4 sprite after 10 ticks of falling.
             NpcKind::VortexHeadcrab => {
@@ -22596,7 +22625,7 @@ impl Npc {
                     }
                 }
             }
-            // 429 (the vortex soldier, `:70465-70499`): the grounded walk
+            // 429 (the vortex soldier, `:71381-71415`): the grounded walk
             // starts on row 2 and wraps at the sheet's end; the air holds row
             // 1.
             NpcKind::VortexSoldier => {
@@ -22625,7 +22654,7 @@ impl Npc {
                     self.frame_counter = 0.0;
                 }
             }
-            // 518 (the solar spearman, `NPC.cs:70265`): the grounded walk
+            // 518 (the solar spearman, `NPC.cs:71146-71180`): the grounded walk
             // starts on row 2 and wraps at the sheet's end with the doubled
             // `|vx| + 1` accumulator; the air holds row 1.
             NpcKind::SolarSpearman => {
@@ -22663,8 +22692,8 @@ impl Npc {
             | NpcKind::StardustWormHead => {
                 self.frame = 0;
             }
-            // 420 (the nebula floater, `:70631-70641`) and 421 (the brain
-            // suckler, `:70577-70591`): the plain 5-tick wrap, the suckler's
+            // 420 (the nebula floater, `:71547-71557`) and 421 (the brain
+            // suckler, `:71493-71507`): the plain 5-tick wrap, the suckler's
             // `ai[0] == 5` state double-ticking the counter.
             NpcKind::NebulaFloater => {
                 self.frame_counter += 1.0;
@@ -22683,7 +22712,7 @@ impl Npc {
                     self.frame = self.next_row(1);
                 }
             }
-            // 423 (the nebula beast, `:70537-70576`): the `ai[2] == 1` charge
+            // 423 (the nebula beast, `:71453-71492`): the `ai[2] == 1` charge
             // band pins rows 2/3 off `ai[1]` 30..45, the air pins row 1, the
             // walk runs rows 4.. off `1 + |vx| / 2` and wraps at the end.
             NpcKind::NebulaBeast => {
@@ -22712,7 +22741,7 @@ impl Npc {
                     }
                 }
             }
-            // 424 (the nebula predictor, `:70592-70630`): the grounded
+            // 424 (the nebula predictor, `:71508-71546`): the grounded
             // `ai[2] > 0` aim band pins the last two rows off `ai[1]`, the walk
             // runs rows 2..(count-2) off `|vx|`, the air holds row 1.
             NpcKind::Predictor => {
@@ -22805,7 +22834,7 @@ impl Npc {
             NpcKind::DD2EterniaCrystal => {
                 self.frame = 0;
             }
-            // The Dark Mage: `NPC.FindFrame` case 564 (`NPC.cs:67998-68421`) —
+            // The Dark Mage: `NPC.FindFrame` case 564 (`NPC.cs:68877-69301`) —
             // the 5x9 grid's pose ladder (idle 0..4, attack 5..12, heal
             // 13..25, summon 26..40). F040 c0892: route through the verified
             // extra12 machine (the same one T3 565 rides); the legacy
@@ -22833,7 +22862,7 @@ impl Npc {
             // (`:76017-76058`, the SkeletonCommando arm below).
             NpcKind::PirateDeckhand | NpcKind::PirateCaptainsMate => self.humanoid_town_frame(),
             // The Goblin Summoner: `FindFrame` case 471's ai[3] phase
-            // machine (`NPC.cs:75532-75617`) — the shadowflame bands /
+            // machine (`NPC.cs:76484-76569`) — the shadowflame bands /
             // the summoning row-16 pin / the grounded walk / the air
             // row 1. The v1 free strip never pinned those rows; the
             // extra9 machine (line-faithful) now runs live.
@@ -22843,7 +22872,7 @@ impl Npc {
                 );
             }
             // The hungry (3 frames) / the leech segments (1).
-            // Case 115 — the Hungry (`NPC.cs:74995-75017`): the 3-row
+            // Case 115 — the Hungry (`NPC.cs:75945-75967`): the 3-row
             // strip (`Main.npcFrameCount[115]` = 3, `Main.cs:67082`) rides
             // a 15-tick sequence 0/1/2/1 (the bands at 3/6/12/15) — not
             // the v1's free 8-tick strip.

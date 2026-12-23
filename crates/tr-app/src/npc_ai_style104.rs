@@ -6,10 +6,10 @@
 //! ## Census
 //!
 //! The family has exactly ONE vanilla member: the DD2AttackerTest 547
-//! (`NPCID.DD2AttackerTest`, `ID/NPCID.cs:11771`; `SetDefaults` row
-//! `NPC.cs:15985-15997`). The census of `this.aiStyle = 104;` across the
-//! decompiled tree returns two hits: `NPC.cs:15989` (the `type == 547`
-//! branch) and `Projectile.cs:6165` (the projectile-space 565 row — a
+//! (`NPCID.DD2AttackerTest`, `ID/NPCID.cs:12165`; `SetDefaults` row
+//! `NPC.cs:16025-16037`). The census of `this.aiStyle = 104;` across the
+//! decompiled tree returns two hits: `NPC.cs:16029` (the `type == 547`
+//! branch) and `Projectile.cs:6205` (the projectile-space 565 row — a
 //! different machine, out of NPC scope). The roster has no DD2AttackerTest
 //! kind yet, so no `NpcKind`'s `ai_style()` returns 104 (`npc/data.rs`);
 //! the module IS registered (`main.rs:304`) and IS dispatched
@@ -19,7 +19,7 @@
 //!
 //! ## The machine
 //!
-//! The WHOLE arm is one line (`:40726`): `this.active = false;` — the
+//! The WHOLE arm is one line (`:41173`): `this.active = false;` — the
 //! developer's DD2 attacker test dummy despawns on its first AI tick.
 //! No movement, no draws, no sounds, no netUpdate. The port's `Npc`
 //! has no `active` field: [`style104_step`] arms `encourage_despawn(0)`
@@ -42,7 +42,7 @@
 
 use crate::npc::Npc;
 
-/// The type-547 `SetDefaults` row (`NPC.cs:15985-15997`), verbatim.
+/// The type-547 `SetDefaults` row (`NPC.cs:16025-16037`), verbatim.
 /// The row writes NO damage (the `SetDefaults` head default 0 stands).
 pub struct Dd2AttackerTestDefaults {
     pub width: i32,
@@ -59,7 +59,7 @@ pub struct Dd2AttackerTestDefaults {
     pub no_tile_collide: bool,
 }
 
-/// `NPC.cs:15985-15997` — `else if (this.type == 547)`.
+/// `NPC.cs:16025-16037` — `else if (this.type == 547)`.
 pub const DD2_ATTACKER_TEST: Dd2AttackerTestDefaults = Dd2AttackerTestDefaults {
     width: 16,
     height: 16,
@@ -79,7 +79,7 @@ pub const DD2_ATTACKER_TEST_FRAME_COUNT: u32 = 1;
 /// The arm's per-tick side effects beyond the NPC state.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Style104Outcome {
-    /// The `active = false` deactivation (`:40726`) — ALWAYS true. The
+    /// The `active = false` deactivation (`:41173`) — ALWAYS true. The
     /// step already arms the port's `active` analogue
     /// (`encourage_despawn(0)` → the `despawn_timer == 0` silent cull);
     /// this flag records the deactivation for the caller.

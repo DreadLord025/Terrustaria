@@ -464,6 +464,7 @@ pub(crate) fn draw_capture_entity_tail(
                 r, cw.lookups, cw.light, cw.style, cw.anim_time, cw.mouse_text_color,
                 cw.ess_scale, cw.params.disco,
                 ents.player.map_or(0, |p| p.misc_counter),
+                crate::ui::PlayerColors::from_player(ents.player),
             );
         }
     });

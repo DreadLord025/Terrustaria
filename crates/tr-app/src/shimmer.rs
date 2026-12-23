@@ -510,6 +510,17 @@ pub(crate) fn apply_due_transforms(app: &mut App, indices: &[u32]) {
         let Some(drop) = app.items.get(idx as usize).cloned() else {
             continue;
         };
+        // The inline transform (`WorldItem.cs:540-544`): `ItemDrop::update_shimmer`
+        // already applied the Transform arm's in-place state (`:1720-1726`)
+        // and the shared tail state (`:1867-1877`) BEFORE this tick's
+        // `MoveInWorld` (the repulsion scan and movement saw the transformed
+        // drop). Only the tail's app-side effects remain: `ShimmerEffect(Center)`
+        // (`:1878`) and progression 27 (`:1880`).
+        if drop.shimmer_pending && drop.shimmered {
+            shimmer_effect(app, drop.center(), crate::app::RngKey::UpdateItems);
+            let _ = app.notify_progression_net(27);
+            continue;
+        }
         // `Item.makeNPC` — the generated item data carries the column
         // (`registry::make_npc`, S1-P-i36); the release arm fires for the
         // critter/bait kinds whose NPC the roster models (the rest consume

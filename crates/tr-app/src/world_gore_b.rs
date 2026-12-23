@@ -1,31 +1,29 @@
 //! World-side `Gore.NewGore*` sites, wave B: the `WorldGen.CheckPot`
-//! gore switch (`WorldGen.cs:57434-57510`). **Port status (c2647): NOT
-//! WIRED** — the intended drain, `world_sim::editing::pot_gore_drain`
-//! (which calls [`pot_break_gores`] per `PotEvent`), has NO caller in
-//! `world_sim/editing.rs`: `break_tile_inner` must invoke it after the pot
-//! break sound and BEFORE the loot loop (`break_drop_events`). The C#
-//! `CheckPot` order is sound → kill loop → gore switch → `SpawnThingsFromPot`
-//! (`:57414-57433` → `:57434-57510` → `:57569`). Until that call lands,
-//! pots spawn no gore.
+//! gore switch (`WorldGen.cs:57352-57510`, switch `:57434-57510`).
+//! WIRED — `world_sim::editing::pot_gore_drain` calls [`pot_break_gores`]
+//! per `PotEvent` from `break_tile_inner`, after the pot break sound and
+//! BEFORE the loot loop (`break_drop_events`). The C# `CheckPot` order is
+//! sound → kill loop → gore switch → `SpawnThingsFromPot`
+//! (`:57414-57433` → `:57434-57510` → `:57569`).
 //!
 //! ## Scope — this wave's sites so far (source order)
 //!
 //! | # | C# site | arm |
 //! | --- | --- | --- |
-//! | 1-3 | `:56881`-`:56883` | style 0 — the clay pot 51/52/53 |
-//! | 4-6 | `:56886`-`:56888` | style 1 — 166/167/168 |
-//! | 7-9 | `:56891`-`:56893` | style 2 — 169/170/171 |
-//! | 10-12 | `:56896`-`:56898` | style 3 — 172/173/174 |
-//! | 13-14 | `:56903`-`:56904` | styles 4-6 — 197/198 |
-//! | 15-16 | `:56909`-`:56910` | styles 7-9 — 199/200 |
-//! | 17-18 | `:56914`-`:56915` | styles 10-12 — 201/202 |
-//! | 19-20 | `:56919`-`:56920` | styles 13-15 — 203/204 |
-//! | 21-22 | `:56930`-`:56931` | styles 25-27 — 2× genRand.Next(217,220) |
-//! | 23-24 | `:56935`-`:56936` | styles 28-30 — 2× genRand.Next(315,317) |
-//! | 25 | `:56943` | styles 31-33 — genRand.Next(2,5) gores of 698+Next(6) |
-//! | 26-28 | `:56948`-`:56950` | styles 34-36 — 1122/1123/1124 |
+//! | 1-3 | `:57437`-`:57439` | style 0 — the clay pot 51/52/53 |
+//! | 4-6 | `:57442`-`:57444` | style 1 — 166/167/168 |
+//! | 7-9 | `:57447`-`:57449` | style 2 — 169/170/171 |
+//! | 10-12 | `:57452`-`:57454` | style 3 — 172/173/174 |
+//! | 13-14 | `:57459`-`:57460` | styles 4-6 — 197/198 |
+//! | 15-16 | `:57465`-`:57466` | styles 7-9 — 199/200 |
+//! | 17-18 | `:57470`-`:57471` | styles 10-12 — 201/202 |
+//! | 19-20 | `:57475`-`:57476` | styles 13-15 — 203/204 |
+//! | 21-22 | `:57486`-`:57487` | styles 25-27 — 2× genRand.Next(217,220) |
+//! | 23-24 | `:57491`-`:57492` | styles 28-30 — 2× genRand.Next(315,317) |
+//! | 25 | `:57496`-`:57499` | styles 31-33 — genRand.Next(2,5) gores of 698+Next(6) |
+//! | 26-28 | `:57504`-`:57506` | styles 34-36 — 1122/1123/1124 |
 //!
-//! Styles 16-24 spawn NOTHING (`:56924-56927`'s break). The switch is
+//! Styles 16-24 spawn NOTHING (`:57480-57483`'s break). The switch is
 //! COMPLETE with this commit.
 //!
 //! ## RNG contract
@@ -33,22 +31,19 @@
 //! The fixed-type rows draw NOTHING at the arm level — the types are
 //! data; each spawn's kicks roll inside `GorePool::new_gore` on the
 //! caller's `Main.rand` stream (Y `Next(10,31)` then X `Next(-20,21)`,
-//! `Gore.cs:1327-1328`). The `genRand` rows (styles 25-33) draw their
-//! type picks on `WorldGen.genRand` — a SEPARATE stream from the
-//! kicks' `Main.rand`. The wiring threads the edit lane's
-//! `FastRandom` genRand stand-in directly (one `Main.rand` throw
-//! seeds it, the `spawn_things_from_pot` owner's convention,
-//! `editing.rs:5989`). The type draw is an ARGUMENT: it rides
-//! genRand BEFORE that gore's kicks; the styles 31-33 count roll
-//! (`Next(2,5)`) rides genRand FIRST.
+//! `Gore.cs:1401-1402`). `WorldGen.genRand` IS `Main.rand`
+//! (`WorldGen.cs:4349`), so the `genRand` rows (styles 25-33) draw their
+//! type picks on the SAME `UnifiedRandom` as the kicks. The type draw is
+//! an ARGUMENT: it rides `rand` BEFORE that gore's kicks; the styles
+//! 31-33 count roll (`Next(2,5)`) rides `rand` FIRST.
 //!
 //! ## Documented drops / stand-ins (this wave)
 //!
 //! * `CheckPot`'s 2x2 validation, the `destroyObject` latch, the
-//!   break-sound pick (`:56856-56867`, already ported as
+//!   break-sound pick (`:57412-57423`, already ported as
 //!   `tr_core::edit::kill::pot_break_sound`), the `KillTile` loop and
 //!   the `SpawnThingsFromPot` loot tail are the edit lane's — this
-//!   module takes the resolved `style` (`frameY / 36`, `:56810-56816`)
+//!   module takes the resolved `style` (`frameY / 36`, `:57366-57372`)
 //!   and the TRIGGER cell `(i, j)` (the C# spawns at `i*16, j*16`,
 //!   NOT the pot's 2x2 origin).
 //! * The post-spawn writes land on the returned slot, the sentinel
@@ -61,15 +56,13 @@ use glam::Vec2;
 use tr_core::gore::GorePool;
 use tr_core::{UnifiedRandom, World};
 
-/// `WorldGen.CheckPot`'s gore switch (`WorldGen.cs:56878-56954`) —
-/// COMPLETE. `style` is the pot's `frameY / 36` row (`:56810-56816`);
-/// `(i, j)` is the trigger cell — the C# spawns every gore at
-/// `(i*16, j*16)` with zero velocity and scale 1. `rand` is the
-/// kicks' `Main.rand` stream; `gen_rand` is `WorldGen.genRand` — the
-/// SEPARATE stream the styles 25-33 type picks draw on. The wiring
-/// hands the edit lane's `FastRandom` stand-in (one `Main.rand` throw
-/// seeds it, the `spawn_things_from_pot` convention,
-/// `editing.rs:5989`); the record tests drive it directly too.
+/// `WorldGen.CheckPot`'s gore switch (`WorldGen.cs:57352-57510`, switch
+/// `:57434-57510`) — COMPLETE. `style` is the pot's `frameY / 36` row
+/// (`:57366-57372`); `(i, j)` is the trigger cell — the C# spawns every
+/// gore at `(i*16, j*16)` with zero velocity and scale 1. `rand` is the
+/// caller's `Main.rand` stream (`WorldGen.genRand` IS `Main.rand`,
+/// `WorldGen.cs:4349`): the styles 25-33 type picks and the kicks draw
+/// on the same `UnifiedRandom` in source order.
 pub fn pot_break_gores(
     style: i32,
     i: i32,
@@ -79,11 +72,11 @@ pub fn pot_break_gores(
     world: &World,
 ) {
     let pos = Vec2::new((i * 16) as f32, (j * 16) as f32);
-    // `:56878-56921` — the fixed-type rows (3-gore styles 0-3, then
+    // `:57437-57476` — the fixed-type rows (3-gore styles 0-3, then
     // the 2-gore bands 4-6 / 7-9 / 10-12 / 13-15).
     let types: &[i32] = match style {
-        0 => &[51, 52, 53],     // :56881-56883
-        1 => &[166, 167, 168],  // :56886-56888
+        0 => &[51, 52, 53],     // :57437-57439
+        1 => &[166, 167, 168],  // :57442-57444
         2 => &[169, 170, 171],  // :56891-56893
         3 => &[172, 173, 174],  // :56896-56898
         4..=6 => &[197, 198],   // :56903-56904
@@ -92,33 +85,34 @@ pub fn pot_break_gores(
         13..=15 => &[203, 204], // :56919-56920
         // `:56924-56927` — styles 16-24 break with NO gores.
         16..=24 => return,
-        // `:56928-56937` — the genRand type-pick pairs. The type draw
-        // is an ARGUMENT: it rides genRand BEFORE the kicks' Main.rand.
+        // `:56928-56937` — the genRand type-pick pairs (`genRand` IS
+        // `Main.rand`, `:4349`). The type draw is an ARGUMENT: it rides
+        // `rand` BEFORE the same gore's kicks.
         25..=27 => {
             for _ in 0..2 {
-                let ty = rand.next_range(217, 220); // :56930-56931
+                let ty = rand.next_range(217, 220); // :57486-57487
                 gore.new_gore(rand, world, pos, Vec2::ZERO, ty, 1.0);
             }
             return;
         }
         28..=30 => {
             for _ in 0..2 {
-                let ty = rand.next_range(315, 317); // :56935-56936
+                let ty = rand.next_range(315, 317); // :57491-57492
                 gore.new_gore(rand, world, pos, Vec2::ZERO, ty, 1.0);
             }
             return;
         }
-        // `:56938-56945` — the count roll FIRST, then per gore the
-        // 698+Next(6) type (genRand) + the kicks (Main.rand).
+        // `:57494-57501` — the count roll FIRST, then per gore the
+        // 698+Next(6) type + the kicks, all on the one `rand` stream.
         31..=33 => {
-            let num6 = rand.next_range(2, 5); // :56940
+            let num6 = rand.next_range(2, 5); // :57496
             for _ in 0..num6 {
-                let ty = 698 + rand.next_max(6); // :56943
+                let ty = 698 + rand.next_max(6); // :57499
                 gore.new_gore(rand, world, pos, Vec2::ZERO, ty, 1.0);
             }
             return;
         }
-        34..=36 => &[1122, 1123, 1124], // :56948-56950
+        34..=36 => &[1122, 1123, 1124], // :57504-57506
         _ => return,
     };
     for &ty in types {
@@ -144,7 +138,7 @@ mod tests {
         twin
     }
 
-    /// `WorldGen.cs:56881-56898` — the four 3-gore rows, the types in
+    /// `WorldGen.cs:57437-57454` — the four 3-gore rows, the types in
     /// source order, every gore at the trigger cell's top-left.
     #[test]
     fn w4_g17_the_pot_rows_match_the_csharp() {
@@ -183,7 +177,7 @@ mod tests {
         assert_eq!(rand.peek(), twin.peek(), "kicks only");
     }
 
-    /// `WorldGen.cs:56900-56920` — the 2-gore bands: styles 4-6 share
+    /// `WorldGen.cs:57456-57476` — the 2-gore bands: styles 4-6 share
     /// 197/198, 7-9 share 199/200, 10-12 share 201/202, 13-15 share
     /// 203/204 (the C# range guards, not per-style rows).
     #[test]
@@ -205,7 +199,7 @@ mod tests {
         }
     }
 
-    /// `WorldGen.cs:56924-56927` — styles 16-24 break with NO gores
+    /// `WorldGen.cs:57480-57483` — styles 16-24 break with NO gores
     /// and draw nothing on the shared stream; unknown styles too.
     #[test]
     fn w4_g17_the_no_gore_styles_spawn_nothing() {
@@ -220,7 +214,7 @@ mod tests {
         }
     }
 
-    /// `WorldGen.cs:56928-56937` — styles 25-27 pick TWO types from
+    /// `WorldGen.cs:57484-57492` — styles 25-27 pick TWO types from
     /// genRand.Next(217,220), styles 28-30 from Next(315,317). `genRand` IS
     /// `Main.rand` (`WorldGen.cs:4349`), so the type draw and the kicks share
     /// `rand` in source order (type first, then the gore's kicks).
@@ -245,7 +239,7 @@ mod tests {
         }
     }
 
-    /// `WorldGen.cs:56938-56945` — styles 31-33 roll the COUNT first
+    /// `WorldGen.cs:57494-57501` — styles 31-33 roll the COUNT first
     /// (genRand.Next(2,5) → 2..4 gores), then per gore 698+Next(6), all on the
     /// single `Main.rand` stream interleaved with the kicks.
     #[test]
@@ -270,7 +264,7 @@ mod tests {
         }
     }
 
-    /// `WorldGen.cs:56946-56951` — styles 34-36 spawn the fixed
+    /// `WorldGen.cs:57502-57506` — styles 34-36 spawn the fixed
     /// 1122/1123/1124 trio (no genRand draws, only the kicks).
     #[test]
     fn w4_g17_the_high_style_trio_is_fixed() {

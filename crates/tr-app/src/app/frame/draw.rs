@@ -1439,21 +1439,7 @@ impl App {
                     // night→day lerp bypassed the ramps and the moon-phase floor).
                     let override_day = crate::env::day_override();
                     let (is_day, natural_time) = match override_day {
-                        Some(d) => {
-                            let is_day = d >= 0.5;
-                            // Pin safely INSIDE the half: the old endpoints sat on the
-                            // day/night boundaries (54000/32400), and one tick of the
-                            // live clock flipped the freshly-ported `SetBackColor`
-                            // ramps into the other half mid-shot.
-                            let clock = if is_day {
-                                // [13500 dawn .. 27000 noon] — `TR_DAY=1.0` = noon.
-                                13500.0 + d as f64 * 13500.0
-                            } else {
-                                // [16215 midnight .. 30800 late night].
-                                16200.0 + (0.5 - d) as f64 * 29200.0
-                            };
-                            (is_day, clock)
-                        }
+                        Some(d) => crate::env::day_clock(d),
                         None => (world.day_time, world.time),
                     };
                     // `Main.SetBackColor` + `ApplyColorOfTheSkiesToTiles`:
@@ -4674,7 +4660,13 @@ impl App {
                             );
                         }
                         draw_phase("items");
-                        for it in items.iter() {
+                        let item_player_colors =
+                            crate::ui::PlayerColors::from_player(player.as_ref());
+                        for it in items.iter_mut() {
+                            // `Main.DrawItem_AnimateSlot` (`Main.cs:39634-39640`):
+                            // the frame counter advances per RENDERED drop,
+                            // before `draw` reads the frame (`:39600-39601`).
+                            it.advance_render_frame();
                             let _ = it.draw(
                                 renderer,
                                 lookups,
@@ -4685,6 +4677,7 @@ impl App {
                                 self.ess_scale,
                                 params.disco,
                                 self.player.as_ref().map_or(0, |p| p.misc_counter),
+                                item_player_colors,
                             );
                         }
                         retag_world_range_to_fx(
@@ -5224,6 +5217,8 @@ impl App {
                             draw_cam,
                             world_zoom,
                             screen,
+                            // `Main.cs:41874-41881`: the local player's `gravDir == -1`.
+                            player.as_ref().is_some_and(|p| p.grav_dir == -1.0),
                         );
                         if renderer.fx.len() > house_fx_start {
                             let moved: Vec<_> =
@@ -5386,37 +5381,31 @@ impl App {
                             ],
                             tower_zones,
                         };
-                        // a13-draw-05-2 + F497 c2383 — `BigProgressBarSystem.
+                        // a13-draw-05-2 + F497 c2383 + c1685 — `BigProgressBarSystem.
                         // Update` (`BigProgressBarSystem.cs:82-92`): only
                         // re-scan while the latch is empty; otherwise
-                        // re-validate the latched target. The `Option<usize>`
-                        // cell carries the stable `Npc.uid` (`NPC.whoAmI`, not a
-                        // `Vec` position, which compaction shifts); the
-                        // `_currentBar` class field of `BossBarLatch` needs the
-                        // `App.tracked_boss` type change in `app/mod.rs`
-                        // (outside this bin), so a vanished aimed NPC falls back
-                        // to the nearest-scan below and the redirect rewrite is
-                        // propagated through `bar_for_npc_index_tracked`'s
-                        // resolved slot -> its uid.
+                        // re-validate the latched target. A latched bar that
+                        // fails validation (or whose NPC vanished) is cleared
+                        // and NOTHING is re-selected in the same call — the
+                        // next tick's `_currentBar == null` arm runs
+                        // `TryFindingNPCToTrack`. The `Option<usize>` cell
+                        // carries the stable `Npc.uid` (`NPC.whoAmI`, not a
+                        // `Vec` position, which compaction shifts).
                         if let Some(u) = tracked_boss.get().filter(|&u| u != 0) {
                             let uid = u as u32;
-                            if let Some(i) = npcs.iter().position(|n| n.uid == uid) {
-                                if let Some((resolved, bar)) =
-                                    ui::bars::bar_for_npc_index_tracked(
-                                        npcs,
-                                        i,
-                                        screen_top_left,
-                                        screen_size,
-                                        &env,
-                                    )
-                                {
-                                    let next = npcs.get(resolved).map_or(0, |n| n.uid);
-                                    return Some((
-                                        bar,
-                                        (next != 0).then_some(next as usize),
-                                    ));
-                                }
-                            }
+                            let bar = npcs.iter().position(|n| n.uid == uid).and_then(|i| {
+                                ui::bars::bar_for_npc_index_tracked(
+                                    npcs,
+                                    i,
+                                    screen_top_left,
+                                    screen_size,
+                                    &env,
+                                )
+                            });
+                            return bar.map(|(resolved, bar)| {
+                                let next = npcs.get(resolved).map_or(0, |n| n.uid);
+                                (bar, (next != 0).then_some(next as usize))
+                            });
                         }
                         let hit = ui::bars::select_boss_index(
                             npcs,
@@ -5552,19 +5541,14 @@ impl App {
                             // MapAlphaUp/Down keys step it — W4-g53).
                             ui::minimap::draw_background(renderer, lookups, pos, m.minimap_alpha, map_scale);
                             m.draw_minimap(renderer, world, screen, view_center, map_scale);
-                            // `Main.cs:55703` (minimap branch): the layer walk
-                            // gets `mapPosition = (num12, num13)` (tile-space
-                            // top-left, `:57059-57060`), `mapOffset = (num3 +
-                            // num10, num4 + num11)` and the folded `MapScale`
-                            // (`:55309-55329`) — `minimap_icon_frame` below
-                            // computes those; the clip stays the tile-pass rect.
-                            let q = map::map_minimap_quad(
-                                view_center,
-                                m.minimap_scale,
-                                map_scale,
-                                screen,
-                                world,
-                            );
+                            // `Main.cs:55703` + the `MapIcons.Draw` site
+                            // (`:57223`): the layer walk gets the folded
+                            // `mapPosition` / `mapOffset` / `MapScale` frame
+                            // and the fixed 240x240 panel clip
+                            // (`new Rectangle(miniMapX, miniMapY, miniMapWidth,
+                            // miniMapHeight)`), NOT the world-clamped tile quad
+                            // (`c1693`). `minimap_icon_frame` below computes
+                            // the frame + `mm_panel`.
                             let num46 = ((m.minimap_scale * 0.25 * 2.0 + 1.0) / 3.0).min(1.0);
                             // `Main.cs:55537-55544` (`num12/num13`, `num10/num11`)
                             // + `:55703` folded with `Main.MapScale`
@@ -5609,12 +5593,7 @@ impl App {
                                 },
                                 misc_top_left,
                                 misc_offset,
-                                Some([
-                                    q.dest[0],
-                                    q.dest[1],
-                                    q.dest[0] + q.dest[2],
-                                    q.dest[1] + q.dest[3],
-                                ]),
+                                Some(mm_panel),
                                 misc_scale,
                                 num46 * map_scale,
                                 m.minimap_alpha, // `b` (`Main.cs:55532` → `:55703`)
@@ -5738,127 +5717,194 @@ impl App {
                             let mut pin_hover: Option<String> = None;
                             let mut death_hover: Option<String> = None;
                             let mut death_hovered = false;
-                            // The local player first (`Main.myPlayer` is
-                            // slot 0 in the port).
-                            if let Some(p) = player.as_ref() {
-                                let center = [
-                                    p.x + p.width * 0.5,
-                                    p.y + p.gfx_off_y + p.height * 0.5,
-                                ];
-                                let pin = minimap_scaled_pos(
-                                    crate::map_player_icons::minimap_pin_pos(
+                            // `Main.cs:57232-57288`: one ascending slot walk
+                            // (0..254) — the local player (`Main.myPlayer`)
+                            // and the peers interleaved by slot id, the highest
+                            // overlapping slot winning the hover. The port's
+                            // `remote_players` is a std HashMap (randomized
+                            // iteration order), so the slots are collected and
+                            // sorted (`c1697`/`c1699`-`c1702`).
+                            let local_slot = self.local_id;
+                            let mut slots: Vec<(u32, bool)> =
+                                Vec::with_capacity(remote_players.len() + 1);
+                            if player.is_some() {
+                                slots.push((local_slot, true));
+                            }
+                            for &id in remote_players.keys() {
+                                if id != local_slot || player.is_none() {
+                                    slots.push((id, false));
+                                }
+                            }
+                            slots.sort_unstable_by_key(|&(slot, _)| slot);
+                            for (slot, is_local) in slots {
+                                if is_local {
+                                    let Some(p) = player.as_ref() else {
+                                        continue;
+                                    };
+                                    let center = [
+                                        p.x + p.width * 0.5,
+                                        p.y + p.gfx_off_y + p.height * 0.5,
+                                    ];
+                                    let pin_raw = crate::map_player_icons::minimap_pin_pos(
                                         center,
                                         [left, top],
                                         mm_origin,
                                         sub,
                                         mm_scale,
-                                    ),
-                                    map_scale,
-                                );
-                                if !p.dead
-                                    && crate::map_player_icons::minimap_head_gate(pin, mm_panel)
-                                {
-                                    let border = crate::map_player_icons::player_head_borders_color(
-                                        p.dead, p.team, p.hostile, true, local_team, net_mode,
                                     );
-                                    // `b/255` (`Main.cs:55729`, D17).
-                                    draw_player_map_icon(renderer, player_assets, p, pin, mm_hs, border, m.minimap_alpha);
-                                }
-                                if p.show_last_death {
-                                    if let Some(d) = p.last_death_position {
-                                        let dp_raw = crate::map_player_icons::death_marker_pos(
-                                            [d.0, d.1],
-                                            [left, top],
-                                            mm_origin,
-                                            mm_scale,
-                                            [-sub[0], -sub[1]],
+                                    let pin = minimap_scaled_pos(pin_raw, map_scale);
+                                    if !p.dead
+                                        && crate::map_player_icons::minimap_head_gate(pin, mm_panel)
+                                    {
+                                        let border = crate::map_player_icons::player_head_borders_color(
+                                            p.dead, p.team, p.hostile, true, local_team, net_mode,
                                         );
-                                        let dp = minimap_scaled_pos(dp_raw, map_scale);
-                                        // `:55746-55751`: the minimap death
-                                        // position adds `num10/num11` (the
-                                        // sub-offset) — the inset pair is
-                                        // the negated sub, not 10*scale.
-                                        if crate::map_player_icons::minimap_death_gate(dp, mm_panel)
-                                            && crate::map_player_icons::draw_death_marker(
-                                                // `White * b/255` (`:55754`, D17).
-                                                renderer, lookups, dp, mm_hs, m.minimap_alpha, ui_mouse,
-                                                // `:55755-55758`: the minimap
-                                                // inline copy's extra -4/-4
-                                                // hover shift (W4-f29 F5).
-                                                true,
-                                            )
-                                        {
-                                            // `Main.cs:57277-57286`: the minimap
-                                            // death hover box is raw (`num49/num50`
-                                            // + (4,2) - 14*num48 - 4), compared with
-                                            // the raw-truncated mouse (`:57028-57029`);
-                                            // evaluate both in raw space (c1705/c1706).
-                                            let hr = crate::map_player_icons::death_hover_rect(
-                                                dp_raw, num46, true,
+                                        // `b/255` (`Main.cs:55729`, D17).
+                                        draw_player_map_icon(renderer, player_assets, p, pin, mm_hs, border, m.minimap_alpha);
+                                        // `Main.cs:57251-57261`: the hover name
+                                        // is peers only (`j != myPlayer`).
+                                    }
+                                    if p.show_last_death {
+                                        if let Some(d) = p.last_death_position {
+                                            let dp_raw = crate::map_player_icons::death_marker_pos(
+                                                [d.0, d.1],
+                                                [left, top],
+                                                mm_origin,
+                                                mm_scale,
+                                                [-sub[0], -sub[1]],
                                             );
-                                            let raw_mouse = Vec2::new(
-                                                ((ui_mouse.x * (1.0 / map_scale)) as i32) as f32,
-                                                ((ui_mouse.y * (1.0 / map_scale)) as i32) as f32,
-                                            );
-                                            if crate::map_player_icons::hover_inclusive(hr, raw_mouse) {
-                                                death_hovered = true;
-                                                if let Some(t) = p.last_death_time {
-                                                    death_hover = Some(
-                                                        crate::map_player_icons::death_hover_text(
-                                                            &self.player_name, t,
-                                                        ),
-                                                    );
+                                            let dp = minimap_scaled_pos(dp_raw, map_scale);
+                                            // `:55746-55751`: the minimap death
+                                            // position adds `num10/num11` (the
+                                            // sub-offset) — the inset pair is
+                                            // the negated sub, not 10*scale.
+                                            if crate::map_player_icons::minimap_death_gate(dp, mm_panel)
+                                                && crate::map_player_icons::draw_death_marker(
+                                                    // `White * b/255` (`:55754`, D17).
+                                                    renderer, lookups, dp, mm_hs, m.minimap_alpha, ui_mouse,
+                                                    // `:55755-55758`: the minimap
+                                                    // inline copy's extra -4/-4
+                                                    // hover shift (W4-f29 F5).
+                                                    true,
+                                                )
+                                            {
+                                                // `Main.cs:57277-57286`: the minimap
+                                                // death hover box is raw (`num49/num50`
+                                                // + (4,2) - 14*num48 - 4), compared with
+                                                // the raw-truncated mouse (`:57028-57029`);
+                                                // evaluate both in raw space (c1705/c1706).
+                                                let hr = crate::map_player_icons::death_hover_rect(
+                                                    dp_raw, num46, true,
+                                                );
+                                                let raw_mouse = Vec2::new(
+                                                    ((ui_mouse.x * (1.0 / map_scale)) as i32) as f32,
+                                                    ((ui_mouse.y * (1.0 / map_scale)) as i32) as f32,
+                                                );
+                                                if crate::map_player_icons::hover_inclusive(hr, raw_mouse) {
+                                                    death_hovered = true;
+                                                    if let Some(t) = p.last_death_time {
+                                                        death_hover = Some(
+                                                            crate::map_player_icons::death_hover_text(
+                                                                &self.player_name, t,
+                                                            ),
+                                                        );
+                                                    }
                                                 }
                                             }
                                         }
                                     }
-                                }
-                            }
-                            // The remote peers (`Main.player[j]`, j !=
-                            // myPlayer): the snapshot players. Hover = the name.
-                            for rp in remote_players.values() {
-                                // `Main.cs:57234-57247`: `DrawPlayerMapIcon_CanBeSeen(j)`
-                                // with the peer's own hostile/team state and the
-                                // `!player[j].dead` gate (`c0144`).
-                                if rp.dead
-                                    || !crate::map_player_icons::player_map_icon_can_be_seen(
+                                } else {
+                                    // The remote peers (`Main.player[j]`, j !=
+                                    // myPlayer): the snapshot players. Hover = the name.
+                                    let Some(rp) = remote_players.get(&slot) else {
+                                        continue;
+                                    };
+                                    // `Main.cs:57234-57237`: `DrawPlayerMapIcon_CanBeSeen(j)`
+                                    // with the peer's own hostile/team state (`c0144`).
+                                    if !crate::map_player_icons::player_map_icon_can_be_seen(
                                         false, rp.hostile, rp.team, local_hostile, local_team,
-                                    )
-                                {
-                                    continue;
-                                }
-                                let pp = crate::map_player_icons::remote_pin_player(world, rp);
-                                let center = [
-                                    pp.x + pp.width * 0.5,
-                                    pp.y + pp.gfx_off_y + pp.height * 0.5,
-                                ];
-                                let pin_raw = crate::map_player_icons::minimap_pin_pos(
-                                    center,
-                                    [left, top],
-                                    mm_origin,
-                                    sub,
-                                    mm_scale,
-                                );
-                                let pin = minimap_scaled_pos(pin_raw, map_scale);
-                                if crate::map_player_icons::minimap_head_gate(pin, mm_panel) {
-                                    let border = crate::map_player_icons::player_head_borders_color(
-                                        rp.dead, rp.team, rp.hostile, false, local_team, net_mode,
+                                    ) {
+                                        continue;
+                                    }
+                                    let pp = crate::map_player_icons::remote_pin_player(world, rp);
+                                    let center = [
+                                        pp.x + pp.width * 0.5,
+                                        pp.y + pp.gfx_off_y + pp.height * 0.5,
+                                    ];
+                                    let pin_raw = crate::map_player_icons::minimap_pin_pos(
+                                        center,
+                                        [left, top],
+                                        mm_origin,
+                                        sub,
+                                        mm_scale,
                                     );
-                                    // `b/255` (`Main.cs:55729`, D17).
-                                    draw_player_map_icon(renderer, player_assets, &pp, pin, mm_hs, border, m.minimap_alpha);
-                                    // `:55730-55740` / `Main.cs:57253-57257`: the peer hover
-                                    // rect is built in the RAW transform space (`num49 + 4f
-                                    // - 14f*num48`, constants unscaled) and compared against
-                                    // the mouse already divided by `MapScale` and truncated
-                                    // (`Main.cs:57028-57029`); evaluate both in raw space
-                                    // (c1704).
-                                    let hr = crate::map_player_icons::head_hover_rect(pin_raw, num46);
-                                    let raw_mouse = Vec2::new(
-                                        ((ui_mouse.x * (1.0 / map_scale)) as i32) as f32,
-                                        ((ui_mouse.y * (1.0 / map_scale)) as i32) as f32,
-                                    );
-                                    if crate::map_player_icons::hover_inclusive(hr, raw_mouse) {
-                                        pin_hover = Some(rp.name.clone());
+                                    let pin = minimap_scaled_pos(pin_raw, map_scale);
+                                    // `Main.cs:57247`: `!dead` gates only the
+                                    // HEAD; the `showLastDeath` marker below
+                                    // still draws for a dead peer
+                                    // (`c1695`/`c1696`/`c1698`).
+                                    if !rp.dead
+                                        && crate::map_player_icons::minimap_head_gate(pin, mm_panel)
+                                    {
+                                        let border = crate::map_player_icons::player_head_borders_color(
+                                            rp.dead, rp.team, rp.hostile, false, local_team, net_mode,
+                                        );
+                                        // `b/255` (`Main.cs:55729`, D17).
+                                        draw_player_map_icon(renderer, player_assets, &pp, pin, mm_hs, border, m.minimap_alpha);
+                                        // `:55730-55740` / `Main.cs:57253-57257`: the peer hover
+                                        // rect is built in the RAW transform space (`num49 + 4f
+                                        // - 14f*num48`, constants unscaled) and compared against
+                                        // the mouse already divided by `MapScale` and truncated
+                                        // (`Main.cs:57028-57029`); evaluate both in raw space
+                                        // (c1704).
+                                        let hr = crate::map_player_icons::head_hover_rect(pin_raw, num46);
+                                        let raw_mouse = Vec2::new(
+                                            ((ui_mouse.x * (1.0 / map_scale)) as i32) as f32,
+                                            ((ui_mouse.y * (1.0 / map_scale)) as i32) as f32,
+                                        );
+                                        if crate::map_player_icons::hover_inclusive(hr, raw_mouse) {
+                                            pin_hover = Some(rp.name.clone());
+                                        }
+                                    }
+                                    // `Main.cs:57263-57287`: the peer's own
+                                    // `showLastDeath` marker + death hover,
+                                    // outside the `!dead` head gate
+                                    // (`c1695`/`c1696`/`c1698`/`c1703`).
+                                    if rp.show_last_death {
+                                        if let Some(d) = rp.last_death_position {
+                                            let dp_raw = crate::map_player_icons::death_marker_pos(
+                                                [d.0, d.1],
+                                                [left, top],
+                                                mm_origin,
+                                                mm_scale,
+                                                [-sub[0], -sub[1]],
+                                            );
+                                            let dp = minimap_scaled_pos(dp_raw, map_scale);
+                                            if crate::map_player_icons::minimap_death_gate(dp, mm_panel)
+                                                && crate::map_player_icons::draw_death_marker(
+                                                    renderer, lookups, dp, mm_hs, m.minimap_alpha, ui_mouse,
+                                                    true,
+                                                )
+                                            {
+                                                let hr = crate::map_player_icons::death_hover_rect(
+                                                    dp_raw, num46, true,
+                                                );
+                                                let raw_mouse = Vec2::new(
+                                                    ((ui_mouse.x * (1.0 / map_scale)) as i32) as f32,
+                                                    ((ui_mouse.y * (1.0 / map_scale)) as i32) as f32,
+                                                );
+                                                if crate::map_player_icons::hover_inclusive(hr, raw_mouse) {
+                                                    death_hovered = true;
+                                                    if let Some(t) = rp.last_death_time {
+                                                        death_hover = Some(
+                                                            crate::map_player_icons::death_hover_text(
+                                                                &rp.name, t,
+                                                            ),
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -6130,64 +6176,96 @@ impl App {
                             // (UIScale-scaled) batch they divide by `ui_scale`
                             // like `num5` already does (c1719).
                             let inv = 1.0 / ui_scale.max(1e-6);
-                            // `Main.cs:57171-57189`: C# walks the 255 slots in
-                            // fixed index order — draw the peers sorted by id,
-                            // not in HashMap iteration order, so overlapping
-                            // pins/hover order are deterministic (c1715/c1717).
-                            let mut ov_ids: Vec<u32> = remote_players.keys().copied().collect();
-                            ov_ids.sort_unstable();
-                            for id in ov_ids {
-                                let rp = &remote_players[&id];
-                                // `Main.cs:57173-57188`: the peer's own
-                                // `CanBeSeen` state, `!dead` gate and
-                                // `GetPlayerHeadBordersColor` inputs (`c0144`).
-                                if rp.dead
-                                    || !crate::map_player_icons::player_map_icon_can_be_seen(
-                                        false, rp.hostile, rp.team, ov_local_hostile, ov_local_team,
-                                    )
-                                {
+                            // `Main.cs:57171-57212`: C# walks the 255 slots in
+                            // fixed index order and draws each slot's head then
+                            // its death marker — merge the local slot
+                            // (`Main.myPlayer`, marker only) with the peers
+                            // sorted by slot id (`c1702`/`c1703`).
+                            let ov_local_slot = self.local_id;
+                            let mut ov_slots: Vec<(u32, bool)> =
+                                Vec::with_capacity(remote_players.len() + 1);
+                            if player.is_some() {
+                                ov_slots.push((ov_local_slot, true));
+                            }
+                            for &id in remote_players.keys() {
+                                if id != ov_local_slot || player.is_none() {
+                                    ov_slots.push((id, false));
+                                }
+                            }
+                            ov_slots.sort_unstable_by_key(|&(slot, _)| slot);
+                            for (slot, is_local) in ov_slots {
+                                if is_local {
+                                    // The local player's death marker
+                                    // (`i == myPlayer` still runs `:57200`).
+                                    // c0146 — the style-2 arm's loop only
+                                    // stores `num19 = i` on hover
+                                    // (`Main.cs:57207-57210`) and never
+                                    // converts `num19` to `text` before the
+                                    // arm ends (`:57215`); the death-time
+                                    // conversion lives only in the minimap
+                                    // (`:57294-57297`) and fullscreen
+                                    // (`:57515-57518`) arms, so no hover text
+                                    // is derived here.
+                                    if let Some(p) = player.as_ref() {
+                                        if p.show_last_death {
+                                            if let Some(d) = p.last_death_position {
+                                                // `Main.cs:57193-57199`: the death
+                                                // marker's `-(2 - num5/5*2)` carries the
+                                                // same physical `2` literal; the extra
+                                                // `2*inv - 2` in the inset folds it into
+                                                // the scaled batch's `inv` space (c1719).
+                                                let dp = crate::map_player_icons::death_marker_pos(
+                                                    [d.0, d.1],
+                                                    [0.0, 0.0],
+                                                    ov_origin,
+                                                    num5,
+                                                    [10.0 * num5, 10.0 * num5 + (2.0 * inv - 2.0)],
+                                                );
+                                                crate::map_player_icons::draw_death_marker(
+                                                    renderer, lookups, dp, num37, alpha, ui_mouse,
+                                                    true,
+                                                );
+                                            }
+                                        }
+                                    }
                                     continue;
                                 }
-                                let pp = crate::map_player_icons::remote_pin_player(world, rp);
-                                // `:57179-57187`: `(position + (width/2, 0))
-                                // /16*num5 + origin - (6, 2 + (2 - num5/5*2))
-                                // - 10*num5` — the head Y has NO gfxOffY /
-                                // height-half (unlike fullscreen `:57467-57468`).
-                                // The literal `6`/`2`/`2` scale by `inv`
-                                // (c1719).
-                                let ov_pin = [
-                                    (pp.x + pp.width * 0.5) / 16.0 * num5 + ov_origin[0]
-                                        - 6.0 * inv - 10.0 * num5,
-                                    pp.y / 16.0 * num5 + ov_origin[1]
-                                        - 2.0 * inv - (2.0 * inv - num5 / 5.0 * 2.0)
-                                        - 10.0 * num5,
-                                ];
-                                let border = crate::map_player_icons::player_head_borders_color(
-                                    rp.dead, rp.team, rp.hostile, false, ov_local_team, ov_net_mode,
-                                );
-                                draw_player_map_icon(renderer, player_assets, &pp, ov_pin, num37, border, alpha);
-                                // The peers' `showLastDeath`/`lastDeath`
-                                // have no net sync (the fullscreen loop's
-                                // recorded deviation) — only the local
-                                // player's death marker draws below.
-                            }
-                            // The local player's death marker (`i ==
-                            // myPlayer` still runs `:57200`). c0146 — the
-                            // style-2 arm's loop only stores `num19 = i` on
-                            // hover (`Main.cs:57207-57210`) and never converts
-                            // `num19` to `text` before the arm ends (`:57215`);
-                            // the death-time conversion lives only in the
-                            // minimap (`:57294-57297`) and fullscreen
-                            // (`:57515-57518`) arms, so no hover text is
-                            // derived here.
-                            if let Some(p) = player.as_ref() {
-                                if p.show_last_death {
-                                    if let Some(d) = p.last_death_position {
-                                        // `Main.cs:57193-57199`: the death
-                                        // marker's `-(2 - num5/5*2)` carries the
-                                        // same physical `2` literal; the extra
-                                        // `2*inv - 2` in the inset folds it into
-                                        // the scaled batch's `inv` space (c1719).
+                                let Some(rp) = remote_players.get(&slot) else {
+                                    continue;
+                                };
+                                // `Main.cs:57173-57188`: the peer's own
+                                // `CanBeSeen` state and `!dead` head gate
+                                // (`c0144`).
+                                if !crate::map_player_icons::player_map_icon_can_be_seen(
+                                    false, rp.hostile, rp.team, ov_local_hostile, ov_local_team,
+                                ) {
+                                    continue;
+                                }
+                                if !rp.dead {
+                                    let pp = crate::map_player_icons::remote_pin_player(world, rp);
+                                    // `:57179-57187`: `(position + (width/2, 0))
+                                    // /16*num5 + origin - (6, 2 + (2 - num5/5*2))
+                                    // - 10*num5` — the head Y has NO gfxOffY /
+                                    // height-half (unlike fullscreen `:57467-57468`).
+                                    // The literal `6`/`2`/`2` scale by `inv`
+                                    // (c1719).
+                                    let ov_pin = [
+                                        (pp.x + pp.width * 0.5) / 16.0 * num5 + ov_origin[0]
+                                            - 6.0 * inv - 10.0 * num5,
+                                        pp.y / 16.0 * num5 + ov_origin[1]
+                                            - 2.0 * inv - (2.0 * inv - num5 / 5.0 * 2.0)
+                                            - 10.0 * num5,
+                                    ];
+                                    let border = crate::map_player_icons::player_head_borders_color(
+                                        rp.dead, rp.team, rp.hostile, false, ov_local_team, ov_net_mode,
+                                    );
+                                    draw_player_map_icon(renderer, player_assets, &pp, ov_pin, num37, border, alpha);
+                                }
+                                // `Main.cs:57191-57200`: the peer's death
+                                // marker draws outside the `!dead` head gate
+                                // (`c1695`/`c1696`/`c1698`/`c1703`).
+                                if rp.show_last_death {
+                                    if let Some(d) = rp.last_death_position {
                                         let dp = crate::map_player_icons::death_marker_pos(
                                             [d.0, d.1],
                                             [0.0, 0.0],
@@ -7537,6 +7615,23 @@ impl App {
                                 _ => "Menu_Tick", // 12
                             });
                         }
+                        // `Main.DrawMenu`'s cursor tail (`Main.cs:53273`): the
+                        // game draws its own cursor on the menu screens too
+                        // (`FocusHelper.cs:153-163` hides the OS pointer on
+                        // every focused screen).
+                        ui::cursor::draw_thick_cursor(
+                            renderer,
+                            lookups,
+                            &self.cursor,
+                            ui_mouse,
+                            ui::has_rainbow_cursor(
+                                player.as_ref(),
+                                &self.equip,
+                                &hide_visible_accessory,
+                            ),
+                            anim_time % 3600.0,
+                            settings.mouse_border_color,
+                        );
                     }
                     // c0152 — `CoinSlot.UpdateSlotAnims()` (`Main.cs:46100`,
                     // S1-H-9) runs right after the layer walk unconditionally:
@@ -8512,7 +8607,8 @@ impl App {
                             };
                             // The skyTarget gate (`Main.cs:62021-62027`):
                             // `CanCapture || ForegroundSunlightEffects` (the
-                            // retail default true, `:66574`) AND the target
+                            // live setting `Main.cs:441`, default true
+                            // `:66574`) AND the target
                             // path / not-fullscreen-map / not-fancy-UI /
                             // not-Retro. The port's `onlyDrawFancyUI` is false.
                             let can_capture = tr_core::scene::FilterId::ALL
@@ -8527,7 +8623,7 @@ impl App {
                                 settings.map_enabled && map.as_ref().is_some_and(|m| m.open);
                             let sky_active = tr_render::sky_target_active(
                                 can_capture,
-                                true,
+                                settings.foreground_sunlight,
                                 false,
                                 map_fullscreen,
                                 false,
@@ -9089,7 +9185,7 @@ mod w4_g12_martian_light_tests {
             "LiquidRenderer.Update skips while PauseLiquidRenderer"
         );
         let scan_at = src.find("remote_players.values().filter(|rp| !rp.dead)").unwrap();
-        let sw = &src[scan_at.saturating_sub(1024)..scan_at];
+        let sw = &src[src[..scan_at].rfind("if wind.sway_enabled").unwrap()..scan_at];
         assert!(
             sw.contains("crate::app::NetRole::Client(_)"),
             "client mode scans the remote peers (WindGrid.ScanPlayers)"

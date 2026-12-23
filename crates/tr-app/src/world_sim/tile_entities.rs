@@ -62,6 +62,14 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
         // `Wiring.HitSwitch`, whose gates read the live entity boxes — so the
         // trip flush and the entity-box stamp come AFTER the training dummies'
         // `Update` (which spawns NPC 488), never before it (c26953/c26954).
+        // The pre-dummy snapshot still serves the `Kill` path's `HitSwitch`
+        // (`:343-368`), which the C# fires during `Update`.
+        let start_boxes = crate::world_sim::wiring::collect_entity_boxes(
+            app.player.as_ref(),
+            &app.npcs,
+            &app.remote_players,
+        );
+        wiring.set_entity_boxes(start_boxes);
         let pending = tr_core::tile_entities::scan_logic_sensors(world, wiring, day, &boxes);
         // `TELogicSensor.Kill` (`:338-369`) fires its `HitSwitch` during
         // `Update`, so its switch/door cues drain here, before the dummies.

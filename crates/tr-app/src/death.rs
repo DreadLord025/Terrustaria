@@ -1312,20 +1312,30 @@ fn death_pipeline(
     // a non-gem cursor stack (the `:55035` filter), so it returns here; the
     // mediumcore walk already dropped + aired it (`inventory[58]` is part of
     // the 59-slot walk), so this is a no-op there. The return's inventory
-    // fill plays the `IsACoin ? 38 : 7` chime
-    // (`GetItem_FillIntoOccupiedSlot` `Player.cs:39881` —
-    // `ReturnItemFromSlot` is NOT NoSound, `GetItemSettings.cs:17`), on the
-    // `KillMe` stream (`stream`, c0594), once per pickup event (the port's
-    // merged-fill convention, `world_sim/items.rs`'s pickup chime).
+    // fill plays the `IsACoin ? 38 : 7` chime at EVERY accepted fill site
+    // (`GetItem_FillIntoOccupiedSlot` `Player.cs:39881`, a partial merge
+    // included, and `GetItem_FillEmptyInventorySlot` `:39949`;
+    // `ReturnItemFromSlot` is NOT NoSound, `GetItemSettings.cs:17`), each
+    // drawing its pitch on the `KillMe` stream (`stream`, c0594).
     if app.mouse_item.count > 0 {
         let it = app.mouse_item;
-        let pending = app.fill_pickup(it.kind, it.prefix, it.count);
-        if it.count > pending {
-            app.audio.play_pickup_sound(
-                crate::registry::is_coin(it.kind),
-                stream.rngs(&mut app.rngs),
-            );
-        }
+        let favorite_slots = app.favorite_slots.clone();
+        let audio = &mut app.audio;
+        let rngs = &mut app.rngs;
+        let pending = crate::item::fill_pickup_with_sound(
+            &mut app.inventory,
+            &mut app.equip.coins,
+            &mut app.equip.ammo,
+            it.kind,
+            it.prefix,
+            it.count,
+            false,
+            |i| favorite_slots.contains(&i),
+            Some(&mut app.favorite_slots),
+            |is_coin| {
+                audio.play_pickup_sound(is_coin, stream.rngs(rngs));
+            },
+        );
         // The remainder stays on the cursor (`Main.mouseItem = inventory[58]`).
         app.mouse_item.count = pending;
         if pending == 0 {
@@ -1337,12 +1347,10 @@ fn death_pipeline(
     // scatter/kind nor the launch draws and spawns no tombstone; the host's
     // `KillMe` owns it (`MessageBuffer.cs:4001`, netMode 2).
     if crate::bug_net::app_net_mode(app) != 1 {
-    let mut tomb = {
+    let tomb = {
         let rng = stream.rngs(&mut app.rngs);
         roll_tombstone(rng, coins_owned)
     };
-    tomb.pos = Vec2::new(x, y);
-    tomb.text = death_text.clone();
     // W4-f30 — `Player.DropTombstone` (`Player.cs:39489-39526`): the REAL
     // aiStyle-17 gravestone projectile. The scatter vx + the kind already
     // rolled above (`roll_tombstone`, the same `Next(-35,36)` retry / `Next(6)`
@@ -1373,12 +1381,17 @@ fn death_pipeline(
         }
     };
     let kind = tomb.kind;
-    app.tomb_falls.push(tomb);
     let owner = app.local_id as u8;
     // `NewProjectile`'s X/Y overload centres the box on the player centre
-    // (`Player.cs:39516`'s `position.X + width/2, position.Y + height/2`).
-    let cx = x + crate::player::WIDTH * 0.5;
-    let cy = y + crate::player::HEIGHT * 0.5;
+    // (`Player.cs:39516`'s `position.X + width/2, position.Y + height/2`):
+    // the LIVE player width/height (`(float)(width / 2)`, integer division),
+    // falling back to the base box only when there is no player.
+    let (pw, ph) = app.player.as_ref().map_or(
+        (crate::player::WIDTH, crate::player::HEIGHT),
+        |p| (p.width, p.height),
+    );
+    let cx = x + (pw / 2.0).floor();
+    let cy = y + (ph / 2.0).floor();
     if let Some(slot) = app.projectiles.spawn_with_data_ai_owned(
         kind, owner, cx - 12.0, cy - 12.0, vx, vy, damage, kb, owner as f32, 0.0,
     ) {

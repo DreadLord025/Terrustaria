@@ -89,8 +89,9 @@ pub(crate) fn pass_water_chests(
                     gv.desert_hive_high, gv.desert_hive_low,
                     &mut gv.hell_chest, &gv.hell_chest_item, rng,
                 ) {
-                    super::chest_stock::stock_placed_chest(
-                        world, stock.as_deref_mut(), rng, p.x, p.y, p.style, p.kind, main, false,
+                    super::chest_stock::stock_placed_chest_plain(
+                        world, stock.as_deref_mut(), rng, p.x, p.y, p.style, p.style, p.kind, main,
+                        false, Some(p.plain_wood),
                     );
                     flag = true;
                 }
@@ -159,8 +160,9 @@ pub(crate) fn pass_water_chests(
                 gv.desert_hive_high, gv.desert_hive_low,
                 &mut gv.hell_chest, &gv.hell_chest_item, rng,
             ) {
-                super::chest_stock::stock_placed_chest(
-                    world, stock.as_deref_mut(), rng, p.x, p.y, p.style, p.kind, num6, false,
+                super::chest_stock::stock_placed_chest_plain(
+                    world, stock.as_deref_mut(), rng, p.x, p.y, p.style, p.style, p.kind, num6,
+                    false, Some(p.plain_wood),
                 );
                 flag2 = true;
             }
@@ -194,8 +196,9 @@ pub(crate) fn pass_water_chests(
                 gv.desert_hive_high, gv.desert_hive_low,
                 &mut gv.hell_chest, &gv.hell_chest_item, rng,
             ) {
-                super::chest_stock::stock_placed_chest(
-                    world, stock.as_deref_mut(), rng, p.x, p.y, p.style, p.kind, num6, false,
+                super::chest_stock::stock_placed_chest_plain(
+                    world, stock.as_deref_mut(), rng, p.x, p.y, p.style, p.style, p.kind, num6,
+                    false, Some(p.plain_wood),
                 );
                 flag2 = true;
             }

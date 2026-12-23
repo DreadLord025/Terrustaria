@@ -17,15 +17,15 @@
 //!   BODIES, the g64 seam), the 1054 cobweb trail (`WorldGen.PlaceTile(51)`),
 //!   the 1047 frame machine + `tileCollide` pin + smart-bounce gates, the
 //!   1055 rotation wrap + player-chase flight, the wall-nudge ladder
-//!   (`:26248-26331`), the rotation/gravity/accel tail and the wet kills
-//!   (`:26400-26414`);
+//!   (`:26534-26617`), the rotation/gravity/accel tail and the wet kills
+//!   (`:26687-26701`);
 //! * the Shimmer anti-gravity arm (`Shimmer()` `:22504-22515`, called from
 //!   `Update` `:17009-17012` — the style-25/17 exemption at `:22363` means
 //!   even the hostile boulders float);
 //! * `HandleMovement`'s collision + per-kind bounce ladder
-//!   (`:18941-19277`) with the slope pass (`:17656-17698`/`:17744-17845`/
+//!   (`:18960-19296`) with the slope pass (`:17656-17698`/`:17744-17845`/
 //!   `:17850-17892`) and the blocked-move tile-cut prologue
-//!   (`:17910-17984`, the 484 cut + the `Next(3)` cracked-brick cut). The
+//!   (`:17926-18001`, the 484 cut + the `Next(3)` cracked-brick cut). The
 //!   two movement-dust sites THIS task owns: the 1053 bounce 10×2 burst
 //!   (`:18947-18956`) and the 1048 bounce 10-dust ring (`:19242-19246`);
 //! * the RainbowBoulder smart-bounce machine (`:20024-20315`):
@@ -4068,6 +4068,50 @@ mod tests {
         assert_eq!(q.wants_dart_spawns.len(), 1, "the 736 shard request");
         assert_eq!(q.wants_dart_spawns[0].0, 736);
         assert_eq!((q.wants_dart_spawns[0].1, q.wants_dart_spawns[0].2), (1603.0, 1603.0));
+    }
+
+    /// c17927/c17928 — `GetTileCutIgnorance(allowRegrowth: false, trap)`
+    /// (`Player.cs:45090-45102`): `!fromTrap && dontHurtNature` returns
+    /// `IgnoreDontHurtNature` (which holds 484 and 481-483), so a non-trap
+    /// boulder owned by a dontHurtNature player cuts neither; a trap
+    /// projectile (`fromTrap`) keeps `None` and still cuts 484.
+    #[test]
+    fn c17927_the_tile_cut_honours_dont_hurt_nature_for_non_traps() {
+        let c = ctx();
+        let mut w = world();
+        let mut pl = Player::spawn(&w);
+        pl.dont_hurt_nature = true;
+        for (tx, ty, kind) in [(100i32, 100i32, 484u16), (102, 100, 481)] {
+            let idx = w.index(tx, ty);
+            w.tiles[idx].kind = kind;
+            w.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut p = proj(MOON_BOULDER);
+        p.damage = 30;
+        p.pos = Vec2::new(1600.0, 1600.0);
+        p.vel = Vec2::ZERO;
+        p.trap = false;
+        let mut dust = DustPool::new();
+        let mut rng = ScriptRng::new(&[0], &[]);
+        tile_cut_prologue(&mut p, &mut w, &mut rng, 0, Some(&pl), &mut dust, &c);
+        assert_eq!(rng.draws, vec![(0, 3)], "the Next(3) gate still draws");
+        assert!(w.tile(100, 100).unwrap().active(), "484 ignored under dontHurtNature");
+        assert!(w.tile(102, 100).unwrap().active(), "481 ignored under dontHurtNature");
+        assert!(p.wants_dart_spawns.is_empty(), "no cut, no debris");
+        // Trap projectile: `fromTrap` skips the dontHurtNature arm -> cuts 484.
+        let mut w2 = world();
+        let idx = w2.index(100, 100);
+        w2.tiles[idx].kind = 484;
+        w2.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut q = proj(MOON_BOULDER);
+        q.damage = 30;
+        q.pos = Vec2::new(1600.0, 1600.0);
+        q.vel = Vec2::ZERO;
+        q.trap = true;
+        let mut dust2 = DustPool::new();
+        let mut rng2 = ScriptRng::new(&[0], &[]);
+        tile_cut_prologue(&mut q, &mut w2, &mut rng2, 0, Some(&pl), &mut dust2, &c);
+        assert!(!w2.tile(100, 100).unwrap().active(), "trap boulder still cuts 484");
     }
 
     /// `SpreadTile`'s post-PlaceTile tail (`DelegateMethods.cs:531-578`,

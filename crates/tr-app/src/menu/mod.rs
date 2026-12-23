@@ -195,8 +195,8 @@ impl Page {
             }
             // menuMode 889 (`Main.cs:48726-48809`).
             Page::ServerSettings => Layout { y0: 200.0, row: 60.0, scale: 1.0 },
-            // menuModes 5 / 9 / 40 (`Main.cs:49420-49439`, `:49674-49692`,
-            // `:49440-49467`) do not override `num2`/`num4`, so the vanilla
+            // menuModes 5 / 9 / 40 (`Main.cs:50766-50785`, `:51039-51057`,
+            // `:50806-50833`) do not override `num2`/`num4`, so the vanilla
             // defaults of 250/80 hold (`:48419 = int num2 = 250`, `:48421 =
             // int num4 = 80`) — rows at y 250/330/410. (220/52 is mode 0's
             // override, `:48911-48913`.)
@@ -206,7 +206,7 @@ impl Page {
             // menuMode 3000 (`Main.cs:51058-51063`): `num5 = 1`, `num2 = 500`,
             // `array7[0] = 0.9f`; `num4` stays at the 80 default (`:48421`).
             Page::Credits => Layout { y0: 500.0, row: 80.0, scale: 0.9 },
-            // menuModes 200/201 (`Main.cs:48829-48834`, `:48864-48870`):
+            // menuModes 200/201 (`Main.cs:50172-50206`, `:50207-50225`):
             // `num2 -= 30` over the 250 default -> 220, `num4 = 80` keeps;
             // the second row sits at `array4[1]` 70 (200) / -30 (201), the
             // third at `array4[2] = 50`.
@@ -265,15 +265,15 @@ impl Item {
     }
 
     /// `array8[i] = true` (`Main.cs:50543` / `:50433`): draw and hit-test from
-    /// the left edge `num3 + array5` instead of centred (`Main.cs:51773`,
-    /// `:51797-51806`).
+    /// the left edge `num3 + array5` instead of centred (`Main.cs:53166`,
+    /// `:53195-53218`).
     fn left(mut self) -> Self {
         self.left_aligned = true;
         self
     }
 
     /// `array[i] = true`: drawn but not clickable (screen titles,
-    /// `Main.cs:51790-51796`).
+    /// `Main.cs:53176-53180`).
     fn heading(mut self) -> Self {
         self.header = true;
         self
@@ -599,6 +599,11 @@ pub struct Menu {
     /// grab — 0 music, 1 sound, 2 ambient, 3 parallax (`rightLock` 3/2/4 and
     /// the parallax block's 2). Cleared on release and on page changes.
     pub bar_grab: Option<u8>,
+    /// Whether the current value-bar grab is a real press-drag (`mouse_down`
+    /// holds a bar): set only while the button is down, cleared on release.
+    /// Hover re-latches `bar_grab` every frame (`Main.cs:52955-52958`), so
+    /// this gate keeps `config.json` writes to once per drag on release.
+    bar_dragging: bool,
     /// `IngameOptions.rightHover` (`Main.cs:51527-51528`): the persistent
     /// static the volume block captures at its head, resets to -1 and lets
     /// the bars re-fill (port ids 0/1/2, parallax 3). W4-g23: the `:51573`
@@ -761,6 +766,7 @@ impl Menu {
             mouse: Vec2::ZERO,
             mouse_down: false,
             bar_grab: None,
+            bar_dragging: false,
             bar_right_hover: -1, // `IngameOptions.rightHover` (`IngameOptions.cs:32`, -1)
             color_grab: 0,
             hsl_bars: sliders::HslBars { h: -1.0, s: -1.0, l: -1.0, a: -1.0 },
@@ -886,9 +892,9 @@ impl Menu {
 
     /// menuMode 3000 (`Main.cs:51058-51070`): the credits' single Back row at
     /// `num2 = 500`. The `SkyManager.Activate("CreditsRoll")` cinematic that
-    /// vanilla runs alongside (`Main.cs:48967-48969`'s entry) is the
-    /// documented deviation — the port's credits page draws over the world
-    /// backdrop.
+    /// vanilla runs alongside (`Main.cs:48967-48969`'s entry) is drawn by
+    /// [`Menu::draw_credits`] as the unclipped text roll over the world
+    /// backdrop; the composer's scene sprites/NPCs remain unported.
     pub fn open_credits(settings: Settings) -> Self {
         let mut me = Self::new(settings, String::new());
         me.page = Page::Credits;
@@ -1533,7 +1539,7 @@ impl Menu {
     /// labels and the three value bars, drawn before the rows like `DrawMenu`'s
     /// `flag2` block. The drag pass runs after the bar draws, mirroring the C#
     /// order — `DrawValueBar` renders the stored value, then
-    /// `Main.musicVolume = num86` stores (`:51535-51543` and the twins) — so
+    /// `Main.musicVolume = num89` stores (`:52921-52929` and the twins) — so
     /// the knob follows the pointer exactly one frame behind, like the
     /// original.
     fn draw_volume_chrome(
@@ -1628,12 +1634,15 @@ impl Menu {
         self.drag_parallax_screen(screen.x);
     }
 
-    /// The volume drag (`Main.cs:51527-51572`): `rightLock` sticks while the
+    /// The volume drag (`Main.cs:52913-52958`): `rightLock` sticks while the
     /// button is held and the value follows the mouse (Review Focus 1). Writes
-    /// `config.json` once per drag, on release — the port's write-per-edit
-    /// rule (`Menu::toggle`), not per frame.
+    /// `config.json` once per press-drag, on release — the port's write-per-edit
+    /// rule (`Menu::toggle`), not per frame. Hover alone re-latches `bar_grab`
+    /// (`:52955-52958`) without being a drag, so the save is gated on
+    /// `bar_dragging` (set only while `mouse_down` holds a bar).
     fn drag_volume_screen(&mut self, screen_w: f32) {
         if self.page != Page::Volume {
+            self.bar_dragging = false;
             return; // `flag2` (`Main.cs:52864`).
         }
         let mut volumes = [
@@ -1641,7 +1650,7 @@ impl Menu {
             self.settings.sound_volume,
             self.settings.ambient_volume,
         ];
-        let had_grab = self.bar_grab.is_some();
+        let was_dragging = self.bar_dragging;
         let tick = volume_drag_pass(
             screen_w,
             self.mouse,
@@ -1650,27 +1659,29 @@ impl Menu {
             &mut volumes,
             &mut self.bar_right_hover,
         );
-        // W4-g23 — the `:51575` tick, queued for the frame loop's drain.
+        // W4-g23 — the `:52961` tick, queued for the frame loop's drain.
         if tick {
-            self.pending_ticks.push(12); // `Main.cs:51575`
+            self.pending_ticks.push(12); // `Main.cs:52961`
         }
         self.settings.music_volume = volumes[0];
         self.settings.sound_volume = volumes[1];
         self.settings.ambient_volume = volumes[2];
-        if had_grab && !self.mouse_down && self.persist {
+        self.bar_dragging = self.mouse_down && self.bar_grab.is_some();
+        if was_dragging && !self.mouse_down && self.persist {
             let _ = self.settings.save();
         }
     }
 
-    /// The parallax drag (`Main.cs:51598-51652`): the same sticky `rightLock`
-    /// pattern, storing `bgScroll = (int)(value * 100f)` (`:51642`).
+    /// The parallax drag (`Main.cs:53014-53035`): the same sticky `rightLock`
+    /// pattern, storing `bgScroll = (int)(value * 100f)` (`:53028`).
     fn drag_parallax_screen(&mut self, screen_w: f32) {
         if self.page != Page::Parallax {
+            self.bar_dragging = false;
             return; // `flag3` (`Main.cs:52964`).
         }
-        // `Main.caveParallax = 1f - (float)Main.bgScroll / 500f` (`:50382`,
-        // `:51643`) is recomputed where the backdrop reads the scroll.
-        let had_grab = self.bar_grab.is_some();
+        // `Main.caveParallax = 1f - (float)Main.bgScroll / 500f` (`:51753`,
+        // `:53029`) is recomputed where the backdrop reads the scroll.
+        let was_dragging = self.bar_dragging;
         parallax_drag_pass(
             screen_w,
             self.mouse,
@@ -1679,19 +1690,20 @@ impl Menu {
             &mut self.settings.parallax_scroll,
             &mut self.bar_right_hover,
         );
-        if had_grab && !self.mouse_down && self.persist {
+        self.bar_dragging = self.mouse_down && self.bar_grab.is_some();
+        if was_dragging && !self.mouse_down && self.persist {
             let _ = self.settings.save();
         }
     }
 
-    /// The menuMode 25/252 HSL block (`Main.cs:51102-51284`), drawn before the
+    /// The menuMode 25/252 HSL block (`Main.cs:52489-52668`), drawn before the
     /// rows like the volume chrome. One frame runs in the original order: the
     /// menuMode branch stores `selColor` into the page's colour
-    /// (`Main.cs:50324` / `:50346`), the `-1f` bars seed from
-    /// `rgbToHsl(selColor)` (`:51118-51131`), [`sliders::draw_color_sliders`]
-    /// draws and drags in one pass (Review Focus 1), and `selColor` recomposes
-    /// from the bars (`:51279-51284`) — so the stored colour trails the knobs by
-    /// one frame, like the original.
+    /// (`Main.cs:51694` / `:51716`), the `-1f` bars seed from
+    /// `rgbToHsl(selColor)` (`:52501-52512`), [`sliders::draw_color_sliders`]
+    /// draws each row before applying that row's drag (Review Focus 1), and
+    /// `selColor` recomposes from the bars (`:52664-52668`) — so the stored
+    /// colour trails the knobs by one frame, like the original.
     fn draw_color_screen_chrome(
         &mut self,
         r: &mut SpriteRenderer,
@@ -1699,26 +1711,26 @@ impl Menu {
         screen: Vec2,
     ) {
         let alpha_bar = self.page == Page::BorderColor;
-        // The branch copy (`Main.cs:50324` / `:50346`).
+        // The branch copy (`Main.cs:51694` / `:51716`).
         if alpha_bar {
             self.settings.mouse_border_color = self.sel_color;
         } else {
             self.settings.mouse_color = self.sel_color;
         }
-        // The seeding (`Main.cs:51118-51131`).
+        // The seeding (`Main.cs:52501-52512`).
         seed_hsl_bars(self.sel_color, &mut self.hsl_bars);
-        // `num59 = 0.15f` (`Main.cs:51238-51239`), `0f` for 252 (`:51240-51241`).
+        // `num60 = 0.15f` (`Main.cs:52583-52587`), `0f` for 252.
         let lum_floor = if alpha_bar { 0.0 } else { 0.15 };
         let had_grab = self.color_grab != 0;
-        // `int num51 = Main.focusColor; Main.focusColor = 0;`
-        // (`Main.cs:51117-51118`): the block-head capture, then the reset.
+        // `int num52 = focusColor; focusColor = 0;`
+        // (`Main.cs:52496-52497`): the block-head capture, then the reset.
         let focus_before = self.focus_color;
         self.focus_color = 0;
         let highlight = sliders::draw_color_sliders(
             r,
             lookups,
             screen.x,
-            320.0, // `num9` (`Main.cs:50319` / `:50341`)
+            320.0, // `num9` (`Main.cs:51691` / `:51713`)
             &mut self.hsl_bars,
             lum_floor,
             alpha_bar,
@@ -1726,22 +1738,22 @@ impl Menu {
             self.mouse_down,
             &mut self.color_grab,
         );
-        // `Main.focusColor = 1/2/3/4` (`:51149`/`:51181`/`:51218`/`:51255`):
+        // `Main.focusColor = 1/2/3/4` (`:52528`/`:52562`/`:52601`/`:52640`):
         // the active row's id — the highlight flags ARE the focus conditions.
         for (i, hl) in highlight.iter().enumerate() {
             if *hl {
                 self.focus_color = (i + 1) as i32;
             }
         }
-        // W4-g23 — `if (num51 != Main.focusColor) SoundEngine.PlaySound(12)`
-        // (`Main.cs:51274-51277`): the pure decision half, wired here; the
+        // W4-g23 — `if (num52 != focusColor) SoundEngine.PlaySound(12)`
+        // (`Main.cs:52660-52663`): the pure decision half, wired here; the
         // frame loop drains `pending_ticks` after the draw (no `Audio` borrow
         // inside the draw half).
         if crate::main_sounds_batch3::color_focus_tick(focus_before, self.focus_color) {
-            self.pending_ticks.push(12); // `:51276`
+            self.pending_ticks.push(12); // `:52662`
         }
         // `Main.selColor = Main.hslToRgb(Main.hBar, Main.sBar, Main.lBar)`
-        // (`Main.cs:51279-51284`).
+        // (`Main.cs:52664-52668`).
         self.sel_color = recompose_sel_color(alpha_bar, &self.hsl_bars);
         // One config write per drag, on release — the Task 2 write-per-edit
         // rule, not per frame.
@@ -1751,7 +1763,7 @@ impl Menu {
     }
 }
 
-/// The `-1f` seeding of the HSL bars (`Main.cs:51118-51131`): on the first
+/// The `-1f` seeding of the HSL bars (`Main.cs:52501-52512`): on the first
 /// slider frame the four bars take `rgbToHsl(selColor)` — the `Vector3` fields
 /// stored into the `float` bars — and `selColor.A / 255f`. Any bar still at
 
@@ -1762,15 +1774,15 @@ fn seed_hsl_bars(sel_color: [u8; 4], bars: &mut sliders::HslBars) {
             h: h as f32,
             s: s as f32,
             l: l as f32,
-            // `float num57 = (float)(int)Main.selColor.A / 255f` (`Main.cs:51122`).
+            // `float num58 = (float)(int)selColor.A / 255f` (`Main.cs:52505`).
             a: sel_color[3] as f32 / 255.0,
         };
     }
 }
 
 /// `Main.selColor = Main.hslToRgb(Main.hBar, Main.sBar, Main.lBar)`
-/// (`Main.cs:51279-51282`); the menuMode 252 twin also stores the alpha bar,
-/// `selColor.A = (byte)(Main.aBar * 255f)` (`:51282-51284` — truncation).
+/// (`Main.cs:52664-52665`); the menuMode 252 twin also stores the alpha bar,
+/// `selColor.A = (byte)(Main.aBar * 255f)` (`:52665-52668` — truncation).
 fn recompose_sel_color(alpha_bar: bool, bars: &sliders::HslBars) -> [u8; 4] {
     let mut c = color::hsl_to_rgb(bars.h as f64, bars.s as f64, bars.l as f64, 255);
     if alpha_bar {
@@ -1785,13 +1797,13 @@ fn rect_contains(rect: [f32; 4], p: Vec2) -> bool {
     p.x >= rect[0] && p.x < rect[0] + rect[2] && p.y >= rect[1] && p.y < rect[1] + rect[3]
 }
 
-/// One `IngameOptions.DrawValueBar` row (`Main.cs:51533-51543` and the
-/// sound/ambient twins, `:51635-51646` for parallax) as a pure pass: hover is
-/// `inBar || rightLock == id` (`:51536`) and the value follows the mouse while
-/// `flag7 && rightLock == id` (`:51540`), the sticky lock keeping the drag
+/// One `IngameOptions.DrawValueBar` row (`Main.cs:52921-52929` and the
+/// sound/ambient twins, `:53019-53031` for parallax) as a pure pass: hover is
+/// `inBar || rightLock == id` (`:52922`) and the value follows the mouse while
+/// `flag7 && rightLock == id` (`:52926`), the sticky lock keeping the drag
 /// alive outside the bar while the button is held (Review Focus 1). `grab`
 /// mirrors `rightLock`; the caller clears it when the button is up
-/// (`:51529-51531`) and re-sets it from the last hover (`:51570-51572`).
+/// (`:52915-52918`) and re-sets it from the last hover (`:52955-52958`).
 /// Returns `(hovered, Some(stored))` — `stored` only when the value moved.
 fn value_bar_drag(
     right_x: f32,
@@ -1806,7 +1818,7 @@ fn value_bar_drag(
     // post-`Inflate(-5, 0)` rect (`IngameOptions.cs:1556-1559`).
     let in_bar = rect_contains(hit, mouse);
     let hovered = in_bar || grab == Some(id);
-    // `Main.musicVolume = num86` (`Main.cs:51540-51541` and the twins): the
+    // `Main.musicVolume = num89` (`Main.cs:52926-52928` and the twins): the
     // ratio over the inflated hit geometry.
     let stored = if hovered && mouse_down && grab == Some(id) {
         Some(sliders::value_bar_value(rect, mouse.x))
@@ -1816,13 +1828,13 @@ fn value_bar_drag(
     (hovered, stored)
 }
 
-/// The menuMode 26 drag pass (`Main.cs:51527-51572`): clears the sticky lock on
+/// The menuMode 26 drag pass (`Main.cs:52913-52958`): clears the sticky lock on
 /// release, lets the last hovered-or-grabbed bar win `rightHover` (music →
-/// sound → ambient, `:51570-51572`) and stores the dragged volumes.
+/// sound → ambient, `:52955-52958`) and stores the dragged volumes.
 /// `right_hover` mirrors the persistent `IngameOptions.rightHover` static
-/// (`:51527-51528` head capture + reset). Returns the hover-change tick
+/// (`:52913-52914` head capture + reset). Returns the hover-change tick
 /// decision (W4-g23): `if (IngameOptions.rightHover != rightHover)
-/// SoundEngine.PlaySound(12)` (`:51573-51576`), via the pure half.
+/// SoundEngine.PlaySound(12)` (`:52959-52962`), via the pure half.
 fn volume_drag_pass(
     screen_w: f32,
     mouse: Vec2,
@@ -1832,18 +1844,18 @@ fn volume_drag_pass(
     right_hover: &mut i32,
 ) -> bool {
     // `int rightHover = IngameOptions.rightHover; IngameOptions.rightHover =
-    // -1;` (`Main.cs:51527-51528`).
+    // -1;` (`Main.cs:52913-52914`).
     let hover_before = *right_hover;
     *right_hover = -1;
-    // `if (!Main.mouseLeft) { IngameOptions.rightLock = -1; }` (`Main.cs:51529-51531`).
+    // `if (!Main.mouseLeft) { IngameOptions.rightLock = -1; }` (`Main.cs:52915-52918`).
     if !mouse_down {
         *grab = None;
     }
     // `float x = Main.screenWidth / 2 - 40 + 37` (`Main.cs:51479`).
     let right_x = screen_w / 2.0 - 40.0 + 37.0;
     let mut hover: Option<u8> = None;
-    // `num80 - 18 + {30, 60, 90}` (`Main.cs:51480`, `:51533`, `:51545`,
-    // `:51557`); `rightLock` 3/2/4 are the port's 0/1/2. Later matches
+    // `num83 - 18 + {30, 60, 90}` (`Main.cs:52867`, `:52919`, `:52931`,
+    // `:52943`); `rightLock` 3/2/4 are the port's 0/1/2. Later matches
     // overwrite `rightHover`, like the C# sequence.
     for (i, dy, id) in [(0usize, 30.0f32, 0u8), (1, 60.0, 1), (2, 90.0, 2)] {
         let (hovered, stored) =
@@ -1855,25 +1867,25 @@ fn volume_drag_pass(
             hover = Some(id);
         }
     }
-    // `IngameOptions.rightHover = 3/2/4` (`:51539`/`:51551`/`:51563`) — the
+    // `IngameOptions.rightHover = 3/2/4` (`:52925`/`:52937`/`:52949`) — the
     // port ids ride the same persistent static.
     *right_hover = hover.map_or(-1, |h| h as i32);
     // `if (IngameOptions.rightHover != -1) IngameOptions.rightLock =
-    // IngameOptions.rightHover` (`Main.cs:51570-51572`).
+    // IngameOptions.rightHover` (`Main.cs:52955-52958`).
     if let Some(h) = hover {
         *grab = Some(h);
     }
-    // W4-g23 — `:51573`'s change-edge decision (fires on ENTER and LEAVE,
+    // W4-g23 — `:52959`'s change-edge decision (fires on ENTER and LEAVE,
     // including bar-to-bar moves; the pure half keeps the exact comparison).
     crate::main_sounds_batch3::value_bar_hover_tick(hover_before, *right_hover)
 }
 
-/// The menuMode 28 drag pass (`Main.cs:51598-51652`): the parallax bar reuses
+/// The menuMode 28 drag pass (`Main.cs:53014-53035`): the parallax bar reuses
 /// the value-bar mechanics, storing `bgScroll = (int)(value * 100f)`
-/// (`Main.cs:51642`) into the 0..=100 slider. `right_hover` rides the same
-/// persistent static — the block resets it (`:51628`) and refills it while
-/// hovered (`:51639`) but has NO `PlaySound` of its own (the whole
-/// `:51578-51653` block is cue-less; the W4-g23 census correction).
+/// (`Main.cs:53028`) into the 0..=100 slider. `right_hover` rides the same
+/// persistent static — the block resets it (`:53014`) and refills it while
+/// hovered (`:53025`) but has NO `PlaySound` of its own (the whole
+/// `:52964-53035` block is cue-less; the W4-g23 census correction).
 fn parallax_drag_pass(
     screen_w: f32,
     mouse: Vec2,
@@ -1882,38 +1894,38 @@ fn parallax_drag_pass(
     parallax_scroll: &mut i32,
     right_hover: &mut i32,
 ) {
-    // `IngameOptions.rightHover = -1;` (`Main.cs:51628`): the block clears the
+    // `IngameOptions.rightHover = -1;` (`Main.cs:53014`): the block clears the
     // shared static every frame before re-deriving it from the pointer, like
-    // the Volume pass (`:51528`); otherwise the parallax id 3 leaks into the
+    // the Volume pass (`:52914`); otherwise the parallax id 3 leaks into the
     // next Volume frame and fires a spurious hover tick.
     *right_hover = -1;
-    // `if (!Main.mouseLeft) { IngameOptions.rightLock = -1; }` (`Main.cs:51601-51603`).
+    // `if (!Main.mouseLeft) { IngameOptions.rightLock = -1; }` (`Main.cs:53015-53018`).
     if !mouse_down {
         *grab = None;
     }
     // `IngameOptions.valuePosition = new Vector2(Main.screenWidth / 2 - 40,
-    // num89 + 12)` (`Main.cs:51633`); the bar value is `bgScroll / 100`
-    // (`:51635`).
+    // num92 + 12)` (`Main.cs:53019`); the bar value is `bgScroll / 100`
+    // (`:53021`).
     let (hovered, stored) = value_bar_drag(screen_w / 2.0 - 40.0, 412.0, mouse, mouse_down, *grab, 3);
     if let Some(v) = stored {
-        // `Main.bgScroll = (int)(num98 * 100f)` (`Main.cs:51642`).
+        // `Main.bgScroll = (int)(num101 * 100f)` (`Main.cs:53028`).
         *parallax_scroll = (v * 100.0) as i32;
     }
-    // `IngameOptions.rightHover = 2` (`:51639`) — the port's parallax id 3.
+    // `IngameOptions.rightHover = 2` (`:53025`) — the port's parallax id 3.
     if hovered {
         *right_hover = 3;
     }
     // `if (IngameOptions.rightHover != -1) IngameOptions.rightLock =
-    // IngameOptions.rightHover` (`Main.cs:51650-51652`).
+    // IngameOptions.rightHover` (`Main.cs:53032-53035`).
     if hovered {
         *grab = Some(3);
     }
 }
 
 /// `Utils.DrawBorderStringFourWay` (`Utils.cs:2464-2494`) at the volume block's
-/// `scale: 0.5f` (`Main.cs:51525`, `:51628`): four black passes at ±2 px and
+/// `scale: 0.5f` (`Main.cs:52911`, `:53011`): four black passes at ±2 px and
 /// the coloured centre pass, origin zero. The parallax label inlines the same
-/// five passes (`Main.cs:51589-51631`).
+/// five passes (`Main.cs:52968-53012`).
 fn border_string_four_way(
     r: &mut SpriteRenderer,
     font: &assets::UiFont,
@@ -1928,10 +1940,13 @@ fn border_string_four_way(
     push_font_text(r, font, x, y, 0.5, tint, text);
 }
 
-/// `Player.name` style random character names ("Zealot", "Terra", …): two syllables
-/// from the game's name lists, so every launch shows a different character. The
-/// draw rides the shared xorshift64 core (`tr_core::rng::Xorshift64`) with this
-/// function's seed prep, so the streams stay byte-identical to the inline triple.
+/// Port-only debug helper: a two-syllable random character name from invented
+/// syllable tables (time^pid seeded `Xorshift64`), with NO C# 1.4.6.2
+/// counterpart (`Player.name = ""` at `Player.cs:812`, `PendingPlayer.name = ""`
+/// at `Main.cs:50466`; the name comes from the file or the naming keyboard).
+/// The session fallback in `app/mod.rs` uses the empty string instead; this
+/// stays for tests/debug only.
+#[allow(dead_code)]
 pub fn random_name() -> String {
     const A: &[&str] = &[
         "Al", "Ai", "Ar", "Bel", "Bra", "Ca", "Cle", "Da", "Dra", "E", "El", "Fa", "Fi", "Ga",
@@ -2391,7 +2406,7 @@ mod tests {
     #[test]
     fn headings_never_take_the_hover_focus() {
         // The C# hit-test answers `focusMenu = -1` for the non-clickable rows
-        // (`if (array[num99] || array2[num99])`, `Main.cs:51790-51796`), so a
+        // (`if (array[num99] || array2[num99])`, `Main.cs:53176-53180`), so a
         // pointer over a title neither highlights it nor moves the cursor.
         let mut m = menu(Page::Parallax);
         m.selected = 0;
@@ -4371,7 +4386,7 @@ mod tests {
         assert_eq!(m.take_pending_ticks(), vec![12], "the leave edge");
     }
 
-    /// W4-g23 — the parallax block is CUE-LESS (`Main.cs:51578-51653` has no
+    /// W4-g23 - the parallax block is CUE-LESS (`Main.cs:52964-53035` has no
     /// `PlaySound`; the batch-3 doc's "same shape covers parallax" is the
     /// census correction): the pass fills the shared `rightHover` static
     /// but never queues a tick.
@@ -4789,7 +4804,7 @@ mod menu_header_focus_tests {
     /// The Video→Effects page's row 0 is the `UI.Effects` title
     /// (`array[0] = true`, `Main.cs:50108-50111`); the vanilla navigator only
     /// adds clickable rows to `GamepadMainMenuHandler.MenuItemPositions`
-    /// (`:51776-51779`), so the title never highlights or opens the page
+    /// (`:53162-53164`), so the title never highlights or opens the page
     /// focused on itself.
     #[test]
     fn the_effects_header_is_skipped_by_focus_and_navigation() {
@@ -4805,7 +4820,7 @@ mod menu_header_focus_tests {
         assert_ne!(m.next_selectable(1, -1), 0);
     }
 
-    /// `Main.cs:51785`/`:51810` compare the left/top edges with a strict
+    /// `Main.cs:53171`/`:53196` compare the left/top edges with a strict
     /// `>`: the exact left/top pixel is not a hover (unlike
     /// `Rectangle.Contains`, which `ui::in_rect` ports).
     #[test]

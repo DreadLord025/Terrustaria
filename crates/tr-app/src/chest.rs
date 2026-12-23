@@ -1351,6 +1351,12 @@ pub(crate) fn unlock_chest_and_notify(app: &mut App, x: i32, y: i32, plant_boss:
         if let Some(id) = progression {
             let _ = app.notify_progression_net(id);
         }
+        // `Chest.cs:404` тАФ `SoundEngine.PlaySound(22, X * 16, Y * 16)`.
+        app.audio
+            .play_single_voice("Unlock", x as f32 * 16.0, y as f32 * 16.0);
+        // `Chest.cs:414-417` тАФ 4 dusts per matched 2×2 tile on the
+        // message-time bare `Main.rand` stream (c3024/c3025).
+        unlock_dust(app, x, y, true);
     }
     unlocked
 }
@@ -2845,7 +2851,7 @@ pub(crate) fn quick_transfer_from_slot(app: &mut App, chest_slot_idx: usize) {
                 // `AchievementsHelper.NotifyItemPickup` (`Player.cs:39895`/`:39900`)
                 let _ = achievements
                     .notify(crate::achievements::CondKind::ItemPickup(src.kind));
-                crate::item::do_coins(&mut slots, i); // `:39503`/`:39519`
+                crate::item::do_coins_fav(&mut slots, i, Some(&mut *favorite_slots)); // `:39893`/`:39909`
             }
         }
         // Empty pass, C# `i = 53..0` DESCENDING (`:39387-39394`; the
@@ -2859,7 +2865,7 @@ pub(crate) fn quick_transfer_from_slot(app: &mut App, chest_slot_idx: usize) {
                 // `NotifyItemPickup` (`Player.cs:39961`)
                 let _ = achievements
                     .notify(crate::achievements::CondKind::ItemPickup(src.kind));
-                crate::item::do_coins(&mut slots, i); // `:39569`
+                crate::item::do_coins_fav(&mut slots, i, Some(&mut *favorite_slots)); // `:39959`
                 break;
             }
         }

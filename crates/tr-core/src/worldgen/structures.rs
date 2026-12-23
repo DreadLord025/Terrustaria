@@ -2524,10 +2524,10 @@ fn add_hell_houses_tail(world: &mut World, rng: &mut super::Rng) {
         if num24 > 100000 {
             continue;
         }
-        let mut num27;
-        let mut num28;
-        let mut num29;
-        let mut num30;
+        let mut num27 = 0i32;
+        let mut num28 = 0i32;
+        let mut num29 = 0i32;
+        let mut num30 = 0i32;
         for _ in 0..2 {
             num27 = num25;
             num28 = num25;
@@ -2639,8 +2639,8 @@ fn add_hell_houses_tail(world: &mut World, rng: &mut super::Rng) {
     while (num35 as f64) < num9 {
         num35 += 1;
         let mut num36 = 0i32;
-        let mut num37;
-        let mut num38;
+        let mut num37 = 0i32;
+        let mut num38 = 0i32;
         loop {
             num37 = rng.range(num, width - num);
             num38 = rng.range(height - 250, height - 20);
@@ -5018,9 +5018,13 @@ pub(crate) fn pass_traps(
 // * `:18923-18933` clears `tileSolid` for {379, 229, 190, 196, 189, 717, 718,
 //   719, 202, 460, 484}; `:18934-18937` also clears the boulder family on
 //   the no-traps seed (`SetBoulderSolidity(false)`, `:11035-11046`).
-// * `192` (LeafBlock, `:16708`) and `225` (Hive, `:18569`) are cleared by
-//   the earlier Leaf/Hive passes and restored only at the Piles tail
-//   (`:19608-19619`), so they read non-solid for this pass too.
+// * `192`/`225` (Leaf/Hive, `:16708`/`:18569`), `481-483` (cracked bricks,
+//   `:16709`), `162`/`232` (`:17835-17837`, restored `:21064-21065`) and
+//   `659` (`:11511`) were cleared by earlier passes and are restored only
+//   after Piles (`:19608-19619` / post-Piles), so they read non-solid here.
+// * `56` is cleared on FTW (`:16869-16871`, restored `:21074`) and the
+//   boulder family also on errorWorld (`:18138-18201`, guarded by
+//   `actuallyNoTrapsForRealIMeanIt`).
 // * `pile_solid2` is the `SolidTile2(int,int)` read under that window — the
 //   floor tests in `Place3x2`/`PlaceSmallPile`/`InvalidTileForPiles...`.
 // * `:19608-19619` restores everything (190/192/196/189/717-719/202/225/460/
@@ -5036,15 +5040,22 @@ pub(crate) fn pass_traps(
 // non-empty ranges — the C# `Next` throws on a collapsed band; the port
 // skips the ladder after the count (the mining-explosives precedent).
 
-/// The pass-window non-solid kinds (`:18923-18933`, plus the 192/225 that
-/// earlier passes left non-solid — `Main.tileSolid[192] = false` at
-/// `:16708` and `[225] = false` at `:18569`, restored only at the Piles
-/// pass's own tail `:19608-19619`).
-const PILE_NONSOLID: [u16; 13] = [379, 229, 190, 196, 189, 717, 718, 719, 202, 460, 484, 192, 225];
+/// The pass-window non-solid kinds (`:18923-18933`, plus the kinds earlier
+/// passes left non-solid and restore only after Piles):
+/// * 192/225 — `Main.tileSolid[192] = false` at `:16708`, `[225] = false` at
+///   `:18569`, restored only at the Piles tail `:19608-19619`;
+/// * 481/482/483 — `SetCrackedBrickSolidity(solid: false)` at `:16709`,
+///   never restored before Piles;
+/// * 162/232 — cleared at `:17835-17837`, restored only at `:21064-21065`;
+/// * 659 — `Main.tileSolid[659] = false` at `:11511` (never restored).
+const PILE_NONSOLID: [u16; 19] = [
+    379, 229, 190, 196, 189, 717, 718, 719, 202, 460, 484, 192, 225, 481, 482, 483, 162, 232, 659,
+];
 
 /// `WorldGen.SolidTile2(int, int)` (`WorldGen.cs:71253-71270`) under the
-/// Piles pass's tileSolid window: the cleared kinds (plus the no-traps
-/// boulder family) read non-solid; everything else is the static set.
+/// Piles pass's tileSolid window: the cleared kinds (plus the no-traps /
+/// errorWorld boulder family and the FTW type 56) read non-solid; everything
+/// else is the static set.
 fn pile_solid2(world: &World, x: i32, y: i32, no_traps: bool) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
@@ -5052,7 +5063,18 @@ fn pile_solid2(world: &World, x: i32, y: i32, no_traps: bool) -> bool {
     if PILE_NONSOLID.contains(&t.kind) {
         return false;
     }
-    if no_traps && TRAP_BOULDERS.contains(&t.kind) && t.kind != 665 {
+    // `:16869-16871`: FTW clears `Main.tileSolid[56]` at LifeCrystals, restored
+    // only at `:21074` (after Piles).
+    if t.kind == 56 && world.seeds.contains(SeedFlags::FOR_THE_WORTHY) {
+        return false;
+    }
+    // `SetBoulderSolidity(solid: false)` persists into Piles on the no-traps
+    // seed (`:18934-18937`) and on errorWorld (`:18138-18201`, guarded by
+    // `actuallyNoTrapsForRealIMeanIt`).
+    let boulders_off = no_traps
+        || (world.micro_seeds.contains(MicroSeedFlags::ERROR_WORLD)
+            && !super::pipeline::actually_no_traps_for_real(world.micro_seeds));
+    if boulders_off && TRAP_BOULDERS.contains(&t.kind) && t.kind != 665 {
         // `SetBoulderSolidity` (`:11035-11046`) touches 138/484/664/711-716
         // — 665 is in `Sets.Boulders` but not in the solidity toggle, and
         // 484 is already in PILE_NONSOLID.
@@ -5877,6 +5899,24 @@ mod pile_tests {
         w.tiles[i].kind = 138;
         assert!(pile_solid2(&w, 60, 40, false));
         assert!(!pile_solid2(&w, 60, 40, true));
+        // `:16869-16871`: FTW clears type 56 until `:21074` (after Piles).
+        w.tiles[i].kind = 56;
+        assert!(pile_solid2(&w, 60, 40, false), "56 solid on classic");
+        w.seeds |= SeedFlags::FOR_THE_WORTHY;
+        assert!(!pile_solid2(&w, 60, 40, false), "56 windowed on FTW");
+        w.seeds = SeedFlags::none();
+        // `:18138-18201`: errorWorld leaves the boulder family non-solid,
+        // unless actuallyNoTrapsForRealIMeanIt vetoes the pass.
+        w.tiles[i].kind = 138;
+        w.micro_seeds = MicroSeedFlags::from_sum(MicroSeedFlags::ERROR_WORLD);
+        assert!(!pile_solid2(&w, 60, 40, false), "errorWorld boulders are off");
+        w.micro_seeds.insert(MicroSeedFlags::ACTUALLY_NO_TRAPS);
+        assert!(pile_solid2(&w, 60, 40, false), "actuallyNoTraps skips the clear");
+        w.micro_seeds = MicroSeedFlags::none();
+        // The expanded static window: 481-483, 162, 232, 659 read non-solid.
+        for k in [481u16, 482, 483, 162, 232, 659] {
+            assert!(PILE_NONSOLID.contains(&k), "{k} in PILE_NONSOLID");
+        }
     }
 
     /// W4-g38 C3: `pile_place_3x2` writes the 3×2 frames
@@ -7081,9 +7121,20 @@ fn pile_floor(world: &World, x: i32, y: i32, no_traps: bool, piles_window: bool)
     if piles_window && PILE_NONSOLID.contains(&t.kind) {
         return false;
     }
-    // `SetBoulderSolidity(solid: false)` (`:18934-18937`): on the no-traps
-    // seed the boulder family (665 excepted) reads non-solid (Piles pass).
-    if piles_window && no_traps && TRAP_BOULDERS.contains(&t.kind) && t.kind != 665 {
+    // `:16869-16871`: FTW type 56 stays non-solid through Piles (`:21074`).
+    if piles_window
+        && t.kind == 56
+        && world.seeds.contains(SeedFlags::FOR_THE_WORTHY)
+    {
+        return false;
+    }
+    // `SetBoulderSolidity(solid: false)` (`:18934-18937`, plus the errorWorld
+    // arm `:18138-18201`): the boulder family (665 excepted) reads non-solid
+    // in the Piles pass.
+    let boulders_off = no_traps
+        || (world.micro_seeds.contains(MicroSeedFlags::ERROR_WORLD)
+            && !super::pipeline::actually_no_traps_for_real(world.micro_seeds));
+    if piles_window && boulders_off && TRAP_BOULDERS.contains(&t.kind) && t.kind != 665 {
         return false;
     }
     t.active()
@@ -8414,6 +8465,19 @@ mod hell_fort_tests {
                         flags: FLAG_ACTIVE,
                         ..Default::default()
                     };
+                }
+            }
+            // The AddHellHouses tail (`:32482-32992`) probes hell walls
+            // 13/14 over y in [height-250, height-20) = [350, 580): give the
+            // inactive cells of rows 350..400 a hell wall (above the
+            // underworld-layer cull row 400, so the fort scan is unaffected)
+            // so the tail's 100000-attempt retry ladder does not spin here.
+            for x in 0..1200 {
+                for y in 350..400 {
+                    let i = w.index(x, y);
+                    if !w.tiles[i].active() {
+                        w.tiles[i].wall = 13;
+                    }
                 }
             }
             pass_hell_forts(&mut w, 300, &mut super::super::Rng(0x1234), None)

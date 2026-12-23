@@ -39,11 +39,17 @@
 //!   returns true for this body twice over (`NPC.cs:94231-94234` aiStyle 22,
 //!   `:94299-94302` type 490), and `Collision_MoveNormal` forwards it to BOTH
 //!   arguments (`:94008`), so wood platforms are fallen through, not floors.
-//!   The slope/stair step-up (`:93917-94005`, `Collision_MoveSlopesAndStairFall`)
-//!   and the conveyor test stay the shared crate-wide fold (ANALYSIS).
+//!   The slope/stair passes ride the shared helpers in this tail:
+//!   `walk_down_slope` (`:93807`, `:94625-94633`) and `slope_collision`
+//!   plus the `gfx_off_y`/`step_speed` stair response (`:93855-93857`,
+//!   `:93964-93984`). The conveyor test stays absent (`ConveyorBeltCollision`
+//!   is false for 490 — `NPCID.cs:4793`).
 //! - The target reads (`Main.player[this.target]`) ride the single
-//!   session player (the `npc_ai_unicorn.rs:74` stand-in): a still-255
-//!   target reads the session player for exactly the first tick.
+//!   session player (the `npc_ai_unicorn.rs:74` stand-in), except a
+//!   still-255 target: the day flee branch never runs `TargetClosest`, so
+//!   `target` stays 255 for the whole day and reads the blank
+//!   `Main.player[255]` slot (`new Player()`: 20x42 at (0,0), Center
+//!   (10,21), Top.Y 0 — `Main.cs:6986-6990`, `Player.cs:56763-56766`).
 
 use crate::npc::{Npc, NpcKind};
 use crate::player::Player;
@@ -140,10 +146,19 @@ pub fn drippler_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unif
     // `:24945` + `:25125-25138` — num294: the 490 row is 4 plus the
     // distance-scaled reach (dist/70 capped at 8, truncated to int).
     let mut num294 = 4;
-    if npc.target >= 0 {
+    // `:25125-25138` — `Main.player[target]`. A still-255 target (the day
+    // flee branch never runs `TargetClosest`) reads the blank slot: Center
+    // (10,21), Top.Y 0.
+    let (tgt_cx, tgt_cy, tgt_top) = if npc.target == 255 {
+        (10.0f32, 21.0f32, 0.0f32)
+    } else {
         let (pcx, pcy) = player.center();
+        (pcx, pcy, player.y)
+    };
+    if npc.target >= 0 {
         let (cx, cy) = npc.center();
-        let mut num316 = ((pcx - cx) * (pcx - cx) + (pcy - cy) * (pcy - cy)).sqrt() / 70.0;
+        let mut num316 =
+            ((tgt_cx - cx) * (tgt_cx - cx) + (tgt_cy - cy) * (tgt_cy - cy)).sqrt() / 70.0;
         if num316 > 8.0 {
             num316 = 8.0;
         }
@@ -153,7 +168,7 @@ pub fn drippler_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unif
     // probe num294 rows down the ahead column; a solid/liquid cell kills
     // the fall, and one within the first two rows arms the rise brake.
     // (The 330 skip-floor branch `:25141-25144` is the poltergeist's.)
-    if npc.y + h > player.y {
+    if npc.y + h > tgt_top {
         for num317 in num293..num293 + num294 {
             let t = world.tile(num292, num317);
             let blocked = t.is_some_and(|t| {
@@ -274,6 +289,17 @@ pub fn drippler_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unif
     // `Collision_MoveNormal` (`:94006-94009`) forwards it as BOTH
     // `fallThrough` and `fall2` — platform rows are fallen through. The
     // shared `TileCollision` port also carries the slope-triangle branches.
+    // `NPC.cs:91712-91715` — the shared post-AI X dead-band (double f64
+    // compare, before UpdateCollision): a sub-0.005 vx snaps to an exact stop.
+    if (npc.vx as f64) < 0.005 && (npc.vx as f64) > -0.005 {
+        npc.vx = 0.0;
+    }
+    // `Collision_WalkDownSlopes` (`:93807`, `:94625-94633`) — the
+    // velocity-only slope snap BEFORE the oldVelocity capture. 490's gravity
+    // is the stock 0.3f (`:92137`).
+    let v = crate::collision::walk_down_slope(world, [npc.x, npc.y], [npc.vx, npc.vy], w, h, 0.3);
+    npc.vx = v[0];
+    npc.vy = v[1];
     // `:93821-93823` — `oldVelocity` captured, the collide flags reset.
     npc.old_vx = npc.vx;
     npc.old_vy = npc.vy;
@@ -332,6 +358,19 @@ pub fn drippler_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unif
         npc.x += npc.vx;
         npc.y += npc.vy;
     }
+    // `:93855-93857` + `:93964-93984` — `Collision_MoveSlopesAndStairFall(fall)`:
+    // 490 is not in the `:93855` exclusion list and `fall` is TRUE for it
+    // (`DecideFallThroughPlatforms`, `:94231-94234` and `:94299-94302`), so
+    // `Collision.SlopeCollision` runs with `stairFall` latched true.
+    let sc = crate::collision::slope_collision(world, [npc.x, npc.y], [npc.vx, npc.vy], w, h, true);
+    if sc.stair && (sc.pos[1] - npc.y).abs() > 8.0 {
+        npc.gfx_off_y -= sc.pos[1] - npc.y;
+        npc.step_speed = 2.0;
+    }
+    npc.x = sc.pos[0];
+    npc.y = sc.pos[1];
+    npc.vx = sc.vel[0];
+    npc.vy = sc.vel[1];
     npc.on_ground = npc.collide_y && npc.vy >= 0.0;
 }
 
@@ -425,9 +464,52 @@ mod tests {
         n.vy = 0.74;
         let mut rng = UnifiedRandom::new(7);
         drippler_ai(&mut n, &w, &p, &mut rng);
-        // 0.74 + 0.03 = 0.77 → capped 0.75 (the Y approach may nudge it,
-        // but the cap holds the fall).
-        assert!(n.vy <= 0.75 + 0.04, "the 0.75 fall cap, got {}", n.vy);
+        // 0.74 + 0.03 = 0.77 → capped 0.75 (`:25219-25222`), then the
+        // directionY == 1 Y approach (`:25369-25401`) adds 0.04: the tick
+        // ends at exactly 0.79 (the old `<= 0.75 + 0.04` bound was 0.79).
+        assert_eq!(n.vy, 0.75 + 0.04, "cap 0.75 then the +0.04 Y approach");
+    }
+
+    /// `NPC.cs:91712-91715`: the post-AI X dead-band snaps |vx| < 0.005 to
+    /// an exact stop before the collision tail (`facing = 0` skips the X
+    /// approach so the dead-band is the only vx write).
+    #[test]
+    fn the_x_dead_band_snaps_sub_005_to_zero() {
+        let mut w = ground();
+        w.day_time = true;
+        let p = player(&w);
+        let mut n = Npc::new(NpcKind::Drippler, 20.0 * TILE_PX, 20.0 * TILE_PX, 1, 0.0);
+        n.facing = 0;
+        n.vx = 0.0049;
+        let mut rng = UnifiedRandom::new(7);
+        drippler_ai(&mut n, &w, &p, &mut rng);
+        assert_eq!(n.vx, 0.0, "0.0049 snaps to 0");
+        let mut n2 = Npc::new(NpcKind::Drippler, 20.0 * TILE_PX, 20.0 * TILE_PX, 1, 0.0);
+        n2.facing = 0;
+        n2.vx = 0.0051;
+        let mut rng2 = UnifiedRandom::new(7);
+        drippler_ai(&mut n2, &w, &p, &mut rng2);
+        assert_eq!(n2.vx, 0.0051, "0.0051 stays");
+    }
+
+    /// `NPC.cs:25125-25139`: a still-255 target reads the blank
+    /// `Main.player[255]` (Center (10,21), Top.Y 0), not the session player.
+    /// From (20*16, 20*16) the blank slot's distance gives num294 = 10, so
+    /// the probe reaches the ground row 30 (fall = false → the rise-brake
+    /// arm, no +0.03); the session-player read (num294 = 8) missed it.
+    #[test]
+    fn a_blank_255_target_probes_with_the_blank_slot() {
+        let mut w = ground();
+        w.day_time = true;
+        let p = player(&w);
+        let mut n = Npc::new(NpcKind::Drippler, 20.0 * TILE_PX, 20.0 * TILE_PX, 1, 0.0);
+        n.target = 255;
+        n.facing = 1;
+        let mut rng = UnifiedRandom::new(7);
+        drippler_ai(&mut n, &w, &p, &mut rng);
+        // fall = false: no +0.03 gravity; direction_y = 1 → no rise brake;
+        // the Y approach adds 0.04.
+        assert_eq!(n.vy, 0.04, "the blank-slot probe hit the floor");
     }
 
     /// The X cap (`NPC.cs:25312-25315`): the 490 approach clamps at 1.5.

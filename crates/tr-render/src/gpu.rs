@@ -113,7 +113,11 @@ impl Gpu {
             color_space: wgpu::SurfaceColorSpace::Auto,
             width: size.width.max(1),
             height: size.height.max(1),
-            present_mode: if std::env::var("TR_BENCH").is_ok() {
+            present_mode: if std::env::var("TR_BENCH")
+                .ok()
+                .and_then(|v| v.parse::<u32>().ok())
+                .is_some()
+            {
                 wgpu::PresentMode::AutoNoVsync
             } else {
                 wgpu::PresentMode::AutoVsync

@@ -2011,10 +2011,10 @@ impl FrontScreenBehaviours for FrontScreen {
                             draft.difficulty = difficulty;
                         }
                         ui::world_creation::Click::Evil(evil) => draft.evil = evil,
-                        // `Click_SetName` (`:689-695`): `Lang.menu[48]`,
+                        // `Click_SetName` (`:693-699`): `Lang.menu[48]`,
                         // `allowEmpty: true`, the 27 cap (`:693`).
                         ui::world_creation::Click::Name => nav = Nav::Name(draft.clone()),
-                        // `Click_SetSeed` -> `OpenSeedInputMenu` (`:697-708`):
+                        // `Click_SetSeed` -> `OpenSeedInputMenu` (`:706-712`):
                         // "UI.EnterSeed", `allowEmpty: true`, no cap (the
                         // source's `int.MaxValue`).
                         ui::world_creation::Click::Seed => nav = Nav::Seed(draft.clone()),
@@ -2041,7 +2041,7 @@ impl FrontScreenBehaviours for FrontScreen {
                             }
                         }
                         // `Click_GoBack` -> `GoBack` -> `OpenWorldSelectUI`
-                        // (`:665-674`) — no discard confirm on this screen.
+                        // (`:669-678`) — no discard confirm on this screen.
                         ui::world_creation::Click::Back => {
                             flow = Some(FlowClick::WorldCreateBack);
                         }
@@ -2096,7 +2096,7 @@ impl FrontScreenBehaviours for FrontScreen {
                         );
                     }
                 }
-                // `FinishCreatingWorld` (`UIWorldCreation.cs:977-1000`) →
+                // `FinishCreatingWorld` (`UIWorldCreation.cs:981-1005`) →
                 // `WorldGen.CreateNewWorld`: the generation runs on the
                 // worker task and the loading screen opens (S1-E-17); the
                 // completion tail hops to the world select, so no table row
@@ -2421,7 +2421,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     // the same keyboard the base screen opens, returning
                     // to the Advanced tab (`GoBackHere` → `_goBackTarget`).
                     // L2-2 — `OpenSeedInputMenu` plays 10 itself
-                    // (`UIWorldCreation.cs:702-708`).
+                    // (`UIWorldCreation.cs:706-712`).
                     ui::world_creation_advanced::Click::Seed => {
                         app.audio.play_menu("Menu_Open");
                         // `_goBackTarget` is the SAME live Advanced instance
@@ -5361,7 +5361,7 @@ pub(crate) mod front_flow_tests {
     /// L2-2 — the Advanced tab's randomize icon is a `GroupOptionButton`
     /// (`LeftMouseDown` → 12, `UIWorldCreationAdvanced.cs:406-419`,
     /// `GroupOptionButton.cs:253-256`) and the seed plate's
-    /// `OpenSeedInputMenu` plays 10 (`UIWorldCreation.cs:702-708`). Both were
+    /// `OpenSeedInputMenu` plays 10 (`UIWorldCreation.cs:706-712`). Both were
     /// silent in the port.
     #[test]
     fn l2_2_the_advanced_randomize_and_seed_play_their_cues() {
@@ -7432,7 +7432,7 @@ pub(crate) mod front_flow_tests {
             // The pre-world bootstrap stream; crafting needs a loaded world —
             // `enter_loaded_world` re-seeds it from the world seed
             // (`app/mod.rs`).
-            craft_rng: tr_core::unified_random::UnifiedRandom::new(1),
+            craft_rng: tr_core::unified_random::UnifiedRandom::new(world_seed as i32 | 1),
             coin_slot: crate::ui::coin_slot::CoinSlotState::new(),
             menu: None,
             front,
@@ -7589,8 +7589,8 @@ pub(crate) mod front_flow_tests {
             mine_hardness: 0.0,
             mine_wall_hits: 0,
             mine_crack_styles: crate::render::tile_cracks::CrackStyles::new(),
-            mine_crack_rng: tr_core::UnifiedRandom::new(0),
-            tile_draw_rand: tr_core::UnifiedRandom::new(0),
+            mine_crack_rng: tr_core::UnifiedRandom::new(world_seed as i32),
+            tile_draw_rand: tr_core::UnifiedRandom::new(world_seed as i32),
             place_prev_down: false,
             place_released: false,
             mine_prev_down: false,
@@ -7616,7 +7616,7 @@ pub(crate) mod front_flow_tests {
             gfx_quality: Default::default(),
             world_events: Default::default(),
             debug_shared: Default::default(),
-            event_skies: Default::default(),
+            event_skies: crate::event_skies::EventSkies::new(world_seed),
             event_skies_accumulator: 0.0,
             zoom: 1.0,
             last_draw_zoom: 1.0,
@@ -7693,7 +7693,7 @@ pub(crate) mod front_flow_tests {
             martian_light_dir: 1.0,
             disco: [255, 0, 0],
             disco_style: 0,
-            light_rng_seed: 1,
+            light_rng_seed: world_seed | 1,
             anim_time: 0.0,
             time_for_visuals: 0.0,
             liquids,
@@ -7704,7 +7704,7 @@ pub(crate) mod front_flow_tests {
             tile_anim: tr_core::drawdata_anim::TileAnimator::new(),
             tile_anim_step: FixedStepper::new(1.0 / 60.0, 8),
             temporary_animations: crate::drawdata_cases_b::TemporaryAnimations::new(),
-            cages: tr_core::drawdata_cages::CritterCageAnimator::new(1),
+            cages: tr_core::drawdata_cages::CritterCageAnimator::new(world_seed as i32),
             critter_cage: false,
             wiring: tr_core::wiring::Wiring::new(),
             golf_state: tr_core::golf_state::GolfState::new(),
@@ -7712,7 +7712,7 @@ pub(crate) mod front_flow_tests {
             te_step: FixedStepper::new(1.0 / 60.0, 8),
             growth_step: FixedStepper::new(1.0 / 60.0, 8),
             ore_tiers: tr_core::ores::SavedOreTiers::new(),
-            rain: Rain::new(1),
+            rain: Rain::new(world_seed),
             sand: crate::sand::Sand::new(1),
             dust: {
                 // The `Main.dust[6001]` init with the type-34 wet probe (see
@@ -7723,7 +7723,7 @@ pub(crate) mod front_flow_tests {
             },
             // `Main.waterStyle`'s static default (research/116 gap 4).
             water_style: 0,
-            wind: tr_core::wind::Wind::new(1),
+            wind: tr_core::wind::Wind::new(world_seed as u32),
             world_tick_step: FixedStepper::new(1.0 / 60.0, 8),
             time_step: FixedStepper::new(1.0 / 60.0, 8),
             world_phase_step: FixedStepper::new(1.0 / 60.0, 8),
@@ -7732,7 +7732,7 @@ pub(crate) mod front_flow_tests {
             atmo: 1.0,
             scene_metrics: tr_core::scene::SceneMetrics::new(),
             ambience,
-            slime_sky: crate::slime_sky::SlimeSky::new(0),
+            slime_sky: crate::slime_sky::SlimeSky::new(world_seed),
             lantern_sky: crate::render::lantern_sky::LanternSky::new(world_seed),
             lantern_sky_step: FixedStepper::new(1.0 / 60.0, 8),
             tree_wind_counter: 0.0,
@@ -8137,18 +8137,20 @@ pub(crate) mod front_flow_tests {
     fn world_new_click_opens_the_creator_with_the_composed_name() {
         // `NewWorldClick` (`UIWorldSelect.cs:110-116`) -> `SetDefaultOptions`
         // (`UIWorldCreation.cs:313-326`): the draft's name is the vanilla
-        // `AssignRandomWorldName` composition (`:1002-1022`), not the old
+        // `AssignRandomWorldName` composition (`:1007-1028`), not the old
         // `World N` stand-in. `TR_SHOT` pins the composition seed to the
-        // world-list count (`pinned_world_name_rng`), so the expectation is
-        // exact; the same public `assign_random_world_name_with` seam supplies
-        // it. The composition pools need the shipped resources loaded.
+        // world-list count (`pinned_world_name_rng`), so seed 3 is fixed: the
+        // literal golden below comes independently from the C# draw order
+        // (English `RandomWorldName_*` pools, 4 x `Next(n)` then `Next(10000)`).
+        // The seam call stays only as a wiring check. The composition pools
+        // need the shipped resources loaded.
         let _lang = crate::lang::test_lock()
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
         let worlds = vec![world_entry("Alpha"), world_entry("Beta")];
-        let mut expected = ui::world_creation::NewWorldDraft::new(worlds.len(), 0);
-        expected.assign_random_world_name_with(&mut tr_core::UnifiedRandom::new(
+        let mut wiring = ui::world_creation::NewWorldDraft::new(worlds.len(), 0);
+        wiring.assign_random_world_name_with(&mut tr_core::UnifiedRandom::new(
             worlds.len() as i32 + 1,
         ));
         let mut app = flow_app(Some(FrontScreen::WorldSelect), vec![], worlds);
@@ -8163,7 +8165,11 @@ pub(crate) mod front_flow_tests {
         let Some(FrontScreen::WorldCreation(draft)) = app.front.as_ref() else {
             panic!("the New click opens the world creator");
         };
-        assert_eq!(draft.name, expected.name, "the vanilla composition lands");
+        assert_eq!(
+            draft.name, "Fragile Cosmos",
+            "golden for pinned seed 3: composition 6 + adjective Fragile + location Cosmos"
+        );
+        assert_eq!(draft.name, wiring.name, "wiring: the pinned seed reaches the seam");
         assert_ne!(draft.name, ui::world_creation::NewWorldDraft::stand_in_name(2));
         // `SetDefaultOptions` (`UIWorldCreation.cs:313-326`): the Classic
         // session player seeds Normal/Medium/Random.
@@ -8219,7 +8225,7 @@ pub(crate) mod front_flow_tests {
     #[test]
     fn world_creation_back_click_reopens_world_select() {
         // `Click_GoBack` -> `GoBack` -> `OpenWorldSelectUI`
-        // (`UIWorldCreation.cs:665-674`) — no discard confirm on this screen.
+        // (`UIWorldCreation.cs:669-678`) — no discard confirm on this screen.
         let mut app = world_creation_app();
         let l = world_creation_layout(&app);
         app.mouse_pos = Vec2::new(l.back[0] + l.back[2] * 0.5, l.back[1] + l.back[3] * 0.5);
@@ -8253,12 +8259,21 @@ pub(crate) mod front_flow_tests {
         assert_eq!(draft.difficulty, 1);
         assert_eq!(draft.size, 2);
         assert_eq!(draft.evil, 1);
+        // Give the draft a non-default name so a no-op click cannot match the
+        // golden reroll below.
+        if let Some(FrontScreen::WorldCreation(draft)) = app.front.as_mut() {
+            draft.name = "Stale Name".into();
+        }
         // `ClickRandomizeName` (`UIWorldCreation.cs:497-503`) draws a fresh
-        // `AssignRandomWorldName` (`:1002-1022`); `TR_SHOT` pins the
-        // composition seed to the list count (`pinned_world_name_rng`), so the
-        // exact rerolled name is computable through the same public seam.
-        let mut expected: ui::world_creation::NewWorldDraft = (*draft).clone();
-        expected.assign_random_world_name_with(&mut tr_core::UnifiedRandom::new(
+        // `AssignRandomWorldName` (`:1007-1028`); `TR_SHOT` pins the
+        // composition seed to the list count (`pinned_world_name_rng`), so
+        // seed 2's golden is literal — derived from the C# draw order, not
+        // from calling the seam under test.
+        let mut wiring: ui::world_creation::NewWorldDraft = match app.front.as_ref() {
+            Some(FrontScreen::WorldCreation(d)) => (*d).clone(),
+            _ => unreachable!(),
+        };
+        wiring.assign_random_world_name_with(&mut tr_core::UnifiedRandom::new(
             app.worlds.len() as i32 + 1,
         ));
         app.mouse_pos = centre(l.random_name_icon);
@@ -8266,13 +8281,18 @@ pub(crate) mod front_flow_tests {
         let Some(FrontScreen::WorldCreation(draft)) = app.front.as_ref() else {
             panic!("the creator stays live");
         };
-        assert_eq!(draft.name, expected.name, "the randomize icon rerolls the name");
+        assert_eq!(
+            draft.name, "The Repugnant Slice of Ale",
+            "golden for pinned seed 2: composition 1 + Repugnant + Slice + Ale"
+        );
+        assert_ne!(draft.name, "Stale Name", "the icon actually rerolls");
+        assert_eq!(draft.name, wiring.name, "wiring: the pinned seed reaches the seam");
         assert_ne!(draft.name, ui::world_creation::NewWorldDraft::stand_in_name(1));
     }
 
     #[test]
     fn world_creation_name_click_opens_the_naming_keyboard() {
-        // `Click_SetName` (`UIWorldCreation.cs:689-695`): `Lang.menu[48]`,
+        // `Click_SetName` (`UIWorldCreation.cs:693-699`): `Lang.menu[48]`,
         // empty start, `allowEmpty: true`, the 27 cap; the tail lands the
         // trimmed name back in the draft (`OnFinishedSettingName`, `:726-731`).
         let mut app = world_creation_app();

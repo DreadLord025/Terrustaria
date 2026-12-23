@@ -414,11 +414,15 @@ mod tests {
         // composite by (screen/2)*(zoom - 1) = 480 px, 270 px vertically).
         let cam = composite_cam([1920.0, 1080.0], 1.5, [0.0, 0.0]);
         assert_eq!(cam, [960.0, 540.0]);
-        // The centre q = [960, 540] projects onto itself.
-        for (q, c) in [960.0f32, 540.0].into_iter().zip(cam) {
-            let mapped = (q - c) * 1.5 + q;
-            assert!((mapped - q).abs() < 1e-3, "centre {q} -> {mapped}");
-        }
+        // The centre q = [960, 540] projects onto itself through the shader's
+        // `(q - cam) * zoom + screen * 0.5`.
+        let half = [960.0f32, 540.0];
+        let mapped = [
+            (half[0] - cam[0]) * 1.5 + half[0],
+            (half[1] - cam[1]) * 1.5 + half[1],
+        ];
+        assert!((mapped[0] - half[0]).abs() < 1e-3, "centre x -> {}", mapped[0]);
+        assert!((mapped[1] - half[1]).abs() < 1e-3, "centre y -> {}", mapped[1]);
         assert_eq!(
             composite_cam([1920.0, 1080.0], 1.0, [0.0, 0.0]),
             [960.0, 540.0]

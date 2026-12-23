@@ -1717,16 +1717,18 @@ fn island_house(
         rng,
     );
     if let Some(p) = placed {
-        super::chest_stock::stock_placed_chest(
+        super::chest_stock::stock_placed_chest_plain(
             world,
             stock.as_deref_mut(),
             rng,
             p.x,
             p.y,
             p.style,
+            p.style,
             p.kind,
             main,
             false,
+            Some(p.plain_wood),
         );
     }
     // `:79377-79392`: the fountain scatter (islandStyle > 0 — the drunk

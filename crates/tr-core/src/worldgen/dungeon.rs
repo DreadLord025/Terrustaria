@@ -800,15 +800,16 @@ fn hall_can_remove_tile(t: &Tile, cracked: u16, dual: bool) -> bool {
     !(dual && t.kind == cracked)
 }
 
-/// `LegacyDungeonRoom.LegacyRoom` (`Rooms/LegacyDungeonRoom.cs:87-233`): the
+/// `LegacyDungeonRoom.LegacyRoom` (`Rooms/LegacyDungeonRoom.cs:104-308`): the
 /// walk that paints the room. `num4 = (int)(10 * roomStepScalar) + Next(10)`
-/// steps (`:128`), an `0.8 * diameter + 5` brick box and an inner
+/// steps (`:204`), an `0.8 * diameter + 5` brick box and an inner
 /// `diameter * ratio` carve per step, `Next(-10, 11)` on both slant axes
-/// each step (`:223-224`), closing on the final centre. `starting` is the
+/// each step (`:299-300`), closing on the final centre. `starting` is the
 /// `StartingRoom` arm (strength and step scalar both forced to 1.0).
 #[allow(clippy::too_many_arguments)]
 fn generate_room(
     world: &mut World,
+    ctx: &DungeonPlaceCtx,
     cx: i32,
     cy: i32,
     strength: f64,
@@ -820,7 +821,7 @@ fn generate_room(
 ) -> DungeonRoomRecord {
     let strength_scalar = if starting { 1.0 } else { strength };
     let diameter = (15.0 * strength_scalar) as i32 + r.next(15) as i32;
-    // `:101-114` — the ±1.0 slant vector.
+    // `:177-190` — the ±1.0 slant vector.
     let mut slant_x = (r.range_i(-10, 11) as f32 * 0.1f32) as f64 * ROOM_SLANT_VARIANT_SCALAR;
     let mut slant_y = (r.range_i(-10, 11) as f32 * 0.1f32) as f64 * ROOM_SLANT_VARIANT_SCALAR;
     if slant_x == 0.0 && slant_y == 0.0 {
@@ -839,19 +840,19 @@ fn generate_room(
     let mut inner: Option<(i32, i32, i32, i32)> = None;
     while steps > 0 {
         steps -= 1;
-        // `:159-162` — the brick box corners.
+        // `:235-238` — the brick box corners.
         let x0 = clamp_f(center.0 - diameter as f64 * ROOM_BRICK_BOX - 5.0, 0, world.width - 1);
         let x1 = clamp_f(center.0 + diameter as f64 * ROOM_BRICK_BOX + 5.0, 0, world.width - 1);
         let y0 = clamp_f(center.1 - diameter as f64 * ROOM_BRICK_BOX - 5.0, 0, world.height - 1);
         let y1 = clamp_f(center.1 + diameter as f64 * ROOM_BRICK_BOX + 5.0, 0, world.height - 1);
         union_rect(&mut outer, (x0, y0, x1 - 1, y1 - 1));
-        // `:169-172` — the interior rect.
+        // `:245-248` — the interior rect.
         let ix0 = clamp_f(center.0 - diameter as f64 * ratio, 0, world.width - 1);
         let ix1 = clamp_f(center.0 + diameter as f64 * ratio, 0, world.width - 1);
         let iy0 = clamp_f(center.1 - diameter as f64 * ratio, 0, world.height - 1);
         let iy1 = clamp_f(center.1 + diameter as f64 * ratio, 0, world.height - 1);
         union_rect(&mut inner, (ix0, iy0, ix1 - 1, iy1 - 1));
-        // `:174-194` — the brick shell (`k < num8`, `l < num10`).
+        // `:250-270` — the brick shell (`k < num8`, `l < num10`).
         for k in x0..x1 {
             for l in y0..y1 {
                 if !in_world(world, k, l, 0) {
@@ -860,9 +861,9 @@ fn generate_room(
                 let reset = k >= x0 + 1 && k < x1 - 1 && l >= y0 + 1 && l < y1 - 1;
                 let can = {
                     let t = &world.tiles[world.index(k, l)];
-                    room_can_place_tile(t, wall)
+                    room_can_place_tile(ctx, t, wall)
                 };
-                // `LegacyDungeonRoom.cs:187` — the liquid is cleared on EVERY
+                // `LegacyDungeonRoom.cs:263` — the liquid is cleared on EVERY
                 // shell cell before the place gate.
                 tile_mut_at(world, k, l).liquid = 0;
                 if can {
@@ -870,7 +871,7 @@ fn generate_room(
                 }
             }
         }
-        // `:195-207` — the wall fill inside the shell.
+        // `:271-283` — the wall fill inside the shell.
         for m in (x0 + 1)..(x1 - 1) {
             for n in (y0 + 1)..(y1 - 1) {
                 if !in_world(world, m, n, 0) {
@@ -882,7 +883,7 @@ fn generate_room(
                 }
             }
         }
-        // `:208-221` — the inner carve (clear + wall) over the interior rect.
+        // `:288-297` — the inner carve (clear + wall) over the interior rect.
         for num15 in ix0..ix1 {
             for num16 in iy0..iy1 {
                 if !in_world(world, num15, num16, 0) {
@@ -893,7 +894,7 @@ fn generate_room(
         }
         center.0 += slant_x;
         center.1 += slant_y;
-        // `:223-224` — the per-step slant jitter (clamped to ±1).
+        // `:299-300` — the per-step slant jitter (clamped to ±1).
         slant_x = (slant_x
             + (r.range_i(-10, 11) as f32 * 0.05f32) as f64 * ROOM_SLANT_VARIANT_SCALAR)
             .max(-1.0)
@@ -918,9 +919,9 @@ fn generate_room(
     }
 }
 
-/// `LegacyDungeonHall.LegacyHall` (`Halls/LegacyDungeonHall.cs:60-747`) for
+/// `LegacyDungeonHall.LegacyHall` (`Halls/LegacyDungeonHall.cs:66-881`) for
 /// the generating, un-overridden arm the layout uses. Draws the width/steps,
-/// the cracked chance BEFORE the `Next(5)` shape variant (`:79-103`), the
+/// the cracked chance BEFORE the `Next(5)` shape variant (`:209-212`), the
 /// direction-selection loop (the four directional dungeon-wall scans), the
 /// world-bound override, then the step walk with the four independent edge
 /// jitters and the `num*ratio` interior carve. Returns the record and the
@@ -928,6 +929,7 @@ fn generate_room(
 #[allow(clippy::too_many_arguments)]
 fn generate_hall(
     world: &mut World,
+    ctx: &DungeonPlaceCtx,
     from_x: i32,
     from_y: i32,
     brick: u16,
@@ -937,20 +939,20 @@ fn generate_hall(
     r: &mut HallSeed,
     last_hall: &mut (f64, f64),
 ) -> (DungeonHallRecord, (f64, f64)) {
-    // `:72-77` — width and steps.
+    // `:202-207` — width and steps.
     let mut width = (4.0 * HALL_STRENGTH_SCALAR) as i32 + r.next(2) as i32;
     let mut num3 = (35.0 * HALL_STEP_SCALAR) as i32 + r.next(45) as i32;
-    // `:79-82` — the cracked-brick roll BEFORE the wide-short variant.
+    // `:209-212` — the cracked-brick roll BEFORE the wide-short variant.
     let cracked_flag = super::dungeon_room_content::roll_cracked_brick(
         r,
         super::dungeon_room_content::CRACKED_BRICK_CHANCE,
     );
-    // `:90-103` — the wide-short variant (ForceHorizontal off).
+    // `:218-233` — the wide-short variant (ForceHorizontal off).
     if r.next(5) == 0 {
         width *= 2;
         num3 /= 2;
     }
-    // `:95-102` — `SecretSeed.errorWorld`: two independent `Next(2)` draws,
+    // `:225-232` — `SecretSeed.errorWorld`: two independent `Next(2)` draws,
     // doubling the width then the step count. They sit AFTER the `Next(5)`
     // variant, so skipping them shifted every later hall draw.
     let error_world = world
@@ -964,7 +966,7 @@ fn generate_hall(
             num3 *= 2;
         }
     }
-    // `:113-114`.
+    // `:243-244`.
     let steps_saved = num3;
     let width_saved = width;
     let dual = world
@@ -980,7 +982,7 @@ fn generate_hall(
     let mut zigzag = false;
     let num6 = underworld_layer(max_y) - 100;
     let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
-    // The direction-selection loop (`:151-378`). The override arm never
+    // The direction-selection loop (`:277-440`). The override arm never
     // runs (the layout passes x/y and the layout provider does not
     // precalculate the entrance for a classic world).
     let mut flag4 = false;
@@ -1003,7 +1005,7 @@ fn generate_hall(
                     flag7 = false;
                     break;
                 }
-                if super::dungeon_features::is_dungeon_wall(world.tiles[world.index(from_x, k)].wall) {
+                if super::dungeon_room_content::is_considered_dungeon_wall(&ctx.sets, 0, world.tiles[world.index(from_x, k)].wall, false) {
                     if flag12 {
                         flag7 = false;
                         break;
@@ -1025,7 +1027,7 @@ fn generate_hall(
                     flag8 = false;
                     break;
                 }
-                if super::dungeon_features::is_dungeon_wall(world.tiles[world.index(from_x, k)].wall) {
+                if super::dungeon_room_content::is_considered_dungeon_wall(&ctx.sets, 0, world.tiles[world.index(from_x, k)].wall, false) {
                     if flag12 {
                         flag8 = false;
                         break;
@@ -1042,7 +1044,7 @@ fn generate_hall(
                     flag9 = false;
                     break;
                 }
-                if super::dungeon_features::is_dungeon_wall(world.tiles[world.index(k, from_y)].wall) {
+                if super::dungeon_room_content::is_considered_dungeon_wall(&ctx.sets, 0, world.tiles[world.index(k, from_y)].wall, false) {
                     if flag12 {
                         flag9 = false;
                         break;
@@ -1059,7 +1061,7 @@ fn generate_hall(
                     flag10 = false;
                     break;
                 }
-                if super::dungeon_features::is_dungeon_wall(world.tiles[world.index(k, from_y)].wall) {
+                if super::dungeon_room_content::is_considered_dungeon_wall(&ctx.sets, 0, world.tiles[world.index(k, from_y)].wall, false) {
                     if flag12 {
                         flag10 = false;
                         break;
@@ -1110,7 +1112,7 @@ fn generate_hall(
                 }
             }
         } else {
-            // `:299-311`.
+            // `:429-439`.
             num2 = if r.next(2) != 0 { 1 } else { -1 };
             if r.next(2) == 0 {
                 flag6 = true;
@@ -1158,7 +1160,7 @@ fn generate_hall(
                 num3 /= 2;
             }
         }
-        // `:322-323`/`:344-345`/`:374-377` — reject an immediate reversal:
+        // `:504` — reject an immediate reversal:
         // C# compares `lastDungeonHall != zero2` where `zero2 = -vector2D2`
         // (the candidate's OPPOSITE). The old port compared against
         // `last_hall` itself, so it rejected "keep straight" instead.
@@ -1166,22 +1168,25 @@ fn generate_hall(
             flag4 = true;
         }
     }
-    // `:380-394` — the region flags.
+    // `:510-524` — the region flags.
     let flag13 = if remix {
         vy < world.world_surface + 100.0
     } else {
         vy < world.rock_layer + 100.0
     };
     let half = (world.width / 2) as f64;
-    // `:383-387` — `SecretSeed.errorWorld` narrows the region bands to 0.4/0.6.
+    // `:511-517` — `SecretSeed.errorWorld` narrows the region bands to 0.4f/0.6f
+    // (the product is computed in f32 like C# and then widened to f64).
     let (band_lo, band_hi) = if error_world {
-        (0.4, 0.6)
+        (0.4f32, 0.6f32)
     } else {
-        (0.25, 0.75)
+        (0.25f32, 0.75f32)
     };
-    let flag14 = vx < half && vx > world.width as f64 * band_lo;
-    let flag15 = vx > half && vx < world.width as f64 * band_hi;
-    // `:395-548` — the world-bound / region override.
+    let band_lo = (world.width as f32 * band_lo) as f64;
+    let band_hi = (world.width as f32 * band_hi) as f64;
+    let flag14 = vx < half && vx > band_lo;
+    let flag15 = vx > half && vx < band_hi;
+    // `:525-678` — the world-bound / region override.
     if vx > (world.width - 200) as f64 {
         num2 = -1;
         dirx = num2 as f64;
@@ -1253,7 +1258,7 @@ fn generate_hall(
                 -(r.range(10, 20) as f64) * 0.1 * HALL_SLANT_VARIANT_SCALAR
             };
         } else if r.next(2) == 0 {
-            // `:497-507` — the source's inner `Next(2)` is consumed and both
+            // `:627-637` — the source's inner `Next(2)` is consumed and both
             // its arms add (the decompiled sign bug kept verbatim).
             let _ = r.next(2);
             dx = r.range(20, 50) as f64 * 0.01 * HALL_SLANT_VARIANT_SCALAR;
@@ -1287,11 +1292,11 @@ fn generate_hall(
     }
     let start_dir = (dirx, diry);
     *last_hall = (dirx, diry);
-    // `:551-554` — the width shrink for a mostly-horizontal hall.
+    // `:681-684` — the width shrink for a mostly-horizontal hall.
     if dx.abs() > dy.abs() && r.next(3) != 0 {
         width = (width_saved as f32 * (r.range(110, 150) as f32 * 0.01f32)) as i32;
     }
-    // `:555-558` — the start bounds.
+    // `:685-688` — the start bounds.
     let start_x = vx as i32;
     let start_y = vy as i32;
     let mut bounds: Option<(i32, i32, i32, i32)> = Some((start_x, start_y, start_x, start_y));
@@ -1299,7 +1304,7 @@ fn generate_hall(
     let mut num12 = 0i32;
     while num3 > 0 {
         num12 += 1;
-        // `:566-597` — the stop conditions read `zero` (the unslanted
+        // `:696-730` — the stop conditions read `zero` (the unslanted
         // direction), not the slanted `vector2D2`. C# zeroes `num3` and
         // CONTINUES (it still draws/writes this final segment), so the port
         // sets the counter to 0 and falls through the body exactly once.
@@ -1317,7 +1322,7 @@ fn generate_hall(
             num3 = 0;
         }
         num3 -= 1;
-        // `:598-601` — four independent edge jitters (x-, x+, y-, y+).
+        // `:731-734` — four independent edge jitters (x-, x+, y-, y+).
         let j = r.next(6) as f64;
         let x0 = clamp_f(vx - width as f64 - 4.0 - j, 0, world.width - 1);
         let j = r.next(6) as f64;
@@ -1327,7 +1332,7 @@ fn generate_hall(
         let j = r.next(6) as f64;
         let y1 = clamp_f(vy + width as f64 + 4.0 + j, 0, world.height - 1);
         union_rect(&mut bounds, (x0, y0, x1, y1));
-        // `:607-654` — the brick shell (`m < num16`, `n < num18`).
+        // `:740-763` — the brick shell (`m < num16`, `n < num18`).
         for m in x0..x1 {
             for n in y0..y1 {
                 if !in_world(world, m, n, 0) {
@@ -1336,23 +1341,28 @@ fn generate_hall(
                 let t = tile_mut_at(world, m, n);
                 t.liquid = 0;
                 let reset = m >= x0 + 1 && m < x1 - 1 && n >= y0 + 1 && n < y1 - 1;
-                if n <= uw + 7 && hall_can_place_tile(world, m, n, brick, cracked) {
+                if n <= uw + 7 && hall_can_place_tile(ctx, world, m, n, brick, cracked) {
                     change_tile_type(tile_mut_at(world, m, n), brick, reset);
                 }
             }
         }
-        // `:631-653` — the wall fill in the inner rect.
+        // `:764-786` — the wall fill in the inner rect.
         for m in (x0 + 1)..(x1 - 1) {
             for n in (y0 + 1)..(y1 - 1) {
                 if !in_world(world, m, n, 0) || n >= uw + 7 {
                     continue;
                 }
-                if !super::dungeon_features::is_dungeon_wall(world.tiles[world.index(m, n)].wall) {
+                if !super::dungeon_room_content::is_considered_dungeon_wall(
+                    &ctx.sets,
+                    0,
+                    world.tiles[world.index(m, n)].wall,
+                    false,
+                ) {
                     change_wall_type(tile_mut_at(world, m, n), wall, false);
                 }
             }
         }
-        // `:656-669` — the interior bump: the C# single 3-term else-if chain.
+        // `:788-802` — the interior bump: the C# single 3-term else-if chain.
         // When `dy == 0` and `dx == 0` (a degenerate (0,0) slant, should not
         // happen after the override arms) the C# still evaluates the
         // `dx == 0` arm and draws `Next(width-1)` before the `Next(width*3)`;
@@ -1379,7 +1389,7 @@ fn generate_hall(
         } else if r.next((width * 3) as u32) == 0 {
             num21 = r.range(1, 3) as i32;
         }
-        // `:670-724` — the interior carve.
+        // `:803-855` — the interior carve.
         let iw = width as f64 * HALL_INTERIOR_TO_EXTERIOR_RATIO;
         let ix0 = clamp_f(vx - iw - num21 as f64, 0, world.width - 1);
         let ix1 = clamp_f(vx + iw + num21 as f64, 0, world.width - 1);
@@ -2351,6 +2361,31 @@ fn place_platforms(world: &mut World, platforms: &[DungeonPlatformRecord], platf
                 break;
             }
         }
+        // `DungeonGlobalPlatforms.cs:188-217` — `IsAShelf` is true whenever any
+        // placement chance is > 0 (`DungeonPlatformData.cs:36-46`); the only
+        // shelf records the crawler builds are the entrance-hall ones with
+        // `PlacePotsChance = 0.25` (`LegacyEntranceDungeonHall.cs:327-333`), so
+        // only the 25% pot scatter arm is live. The left/right plateau loops
+        // above leave `num12`/`num14` on the first active cells (the
+        // `for (m = num13; m < num15; m++)` span).
+        if p.place_pots_chance <= 0.0 {
+            continue;
+        }
+        let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
+        for m in num12..num14 {
+            if r.next_double() < p.place_pots_chance {
+                let inner = r.take_inner();
+                let mut pr = super::noise::PassRng(inner);
+                super::dungeon_room_content::generate_dungeon_pot(
+                    world,
+                    &mut pr,
+                    m,
+                    num13 - 1,
+                    remix,
+                );
+                r.restore_inner(pr.0);
+            }
+        }
     }
 }
 
@@ -2515,16 +2550,18 @@ fn generate_regular_chest(
     if let Some(p) = placed {
         let inner = r.take_inner();
         let mut pr = super::noise::PassRng(inner);
-        super::chest_stock::stock_placed_chest(
+        super::chest_stock::stock_placed_chest_plain(
             world,
             stock.as_deref_mut(),
             &mut pr,
             p.x,
             p.y,
             p.style,
+            p.style,
             p.kind,
             p.main_item,
             false,
+            Some(p.plain_wood),
         );
         r.restore_inner(pr.0);
         return true;
@@ -2677,16 +2714,18 @@ fn place_biome_chests(
             if let Some(p) = placed {
                 let inner = r.take_inner();
                 let mut pr = super::noise::PassRng(inner);
-                super::chest_stock::stock_placed_chest(
+                super::chest_stock::stock_placed_chest_plain(
                     world,
                     stock.as_deref_mut(),
                     &mut pr,
                     p.x,
                     p.y,
                     p.style,
+                    p.style,
                     p.kind,
                     p.main_item,
                     false,
+                    Some(p.plain_wood),
                 );
                 r.restore_inner(pr.0);
             }
@@ -2848,16 +2887,18 @@ fn try_generate_biome_chest_in_room(
     if let Some(p) = placed {
         let inner = r.take_inner();
         let mut pr = super::noise::PassRng(inner);
-        super::chest_stock::stock_placed_chest(
+        super::chest_stock::stock_placed_chest_plain(
             world,
             stock.as_deref_mut(),
             &mut pr,
             p.x,
             p.y,
             p.style,
+            p.style,
             p.kind,
             p.main_item,
             false,
+            Some(p.plain_wood),
         );
         r.restore_inner(pr.0);
         return true;
@@ -3476,6 +3517,7 @@ pub fn generate_dungeon_with_data_variables(
             y,
             in_hallway: false,
             height_fluff: 5,
+            place_pots_chance: 0.0,
         });
     }
     // `MakeDungeon`'s feature tail (`:477-505`).
@@ -3641,7 +3683,18 @@ pub fn generate_dungeon_with_data_variables(
     place_platforms(world, &platforms, colour_platform_style(color), r);
     if let Some(fp) = fp {
         // `:487` — Biome chests.
-        place_biome_chests(world, &fp, entrance, r, stock.as_deref_mut());
+        // `:507` — Biome chests (`DungeonGlobalBiomeChests.cs:15-28`: a
+        // `DualDungeon` runs `BiomeChests_DualDungeons`, the rest
+        // `BiomeChests`).
+        place_biome_chests(
+            world,
+            &fp,
+            &rooms,
+            entrance,
+            entrance_type,
+            r,
+            stock.as_deref_mut(),
+        );
         // `:489` — Bookshelves (the `dungeon_room_content` port).
         let style0 = super::dungeon_room_content::current_dungeon_style(
             brick,
@@ -4047,6 +4100,7 @@ fn generate_entrance_hall(
     wall: u16,
     max_y: i32,
     bounds: &mut Option<(i32, i32, i32, i32)>,
+    platforms: &mut Vec<DungeonPlatformRecord>,
     r: &mut HallSeed,
 ) {
     // `LegacyEntranceDungeonHall.cs:33`/`:38`: the per-hall `UnifiedRandom`
@@ -4078,6 +4132,9 @@ fn generate_entrance_hall(
     let underworld = max_y - 220;
     let (mut px, mut py) = from;
     let mut steps = steps;
+    // `LegacyEntranceDungeonHall.cs:232-233` — the every-10-steps shelf
+    // counter (`num7 = 10`, `num8 = 0`).
+    let mut shelf_delay = 0i32;
     while steps > 0 {
         steps -= 1;
         // `!WorldGen.InWorld(x, y, 35)` (:137-140).
@@ -4142,6 +4199,21 @@ fn generate_entrance_hall(
         // the cell already had a dungeon wall (the `flag4` `Walls`-protection
         // arm, approximated as in the wall rect above).
         let bump = if r.next(strength as u32) == 0 { r.range(1, 3) as f64 } else { 0.0 };
+        // `LegacyEntranceDungeonHall.cs:319-335` — every generating step of a
+        // precalculated entrance (`flag` true) decrements the counter and, at
+        // `<= 0`, appends a `DungeonPlatformData` shelf record at the step-start
+        // `(int)val` with `PlacePotsChance = 0.25, InAHallway = true`.
+        shelf_delay -= 1;
+        if shelf_delay <= 0 {
+            shelf_delay = 10;
+            platforms.push(DungeonPlatformRecord {
+                x: px as i32,
+                y: py as i32,
+                in_hallway: true,
+                height_fluff: 5,
+                place_pots_chance: 0.25,
+            });
+        }
         let rw = n * HALL_INTERIOR_TO_EXTERIOR_RATIO;
         let ix0 = (px - rw - bump).max(30.0) as i32;
         let ix1 = (px + rw + bump).min((world.width - 31) as f64) as i32;
@@ -4206,6 +4278,7 @@ fn walk_entrance_hall(
     wall: u16,
     max_y: i32,
     bounds: &mut Option<(i32, i32, i32, i32)>,
+    platforms: &mut Vec<DungeonPlatformRecord>,
     gen_rand: &mut HallSeed,
 ) -> ((f64, f64), bool) {
     let mut num = gen_rand.range(10, 30) as i32;
@@ -4236,6 +4309,7 @@ fn walk_entrance_hall(
         wall,
         max_y,
         bounds,
+        platforms,
         &mut hall,
     );
     *amount_passed -= num;
@@ -6529,7 +6603,7 @@ mod tests {
                 ));
                 Vec::new()
             };
-            place_biome_chests(&mut w, &fp, None, &mut r, Some(&mut hook));
+            place_biome_chests(&mut w, &fp, &[], None, DungeonEntranceType::Legacy, &mut r, Some(&mut hook));
         }
         assert_eq!(
             events,

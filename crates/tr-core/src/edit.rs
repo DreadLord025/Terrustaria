@@ -12,7 +12,7 @@ mod place;
 pub use place::{
     place_alch, place_chest, place_item_tile, place_item_tile_kills,
     place_item_tile_kills_with_rng, place_item_tile_kills_with_rng_players,
-    place_item_tile_kills_with_rng_players_full, place_object,
+    place_item_tile_kills_with_rng_players_full, place_item_tile_with_rng, place_object,
     place_object_with_landed, place_object_with_landed_rng, place_tile, place_tile_forced,
     place_torch,
 };
@@ -97,14 +97,14 @@ const ALCH_SOILS: [&[u16]; 7] = [
     &[78, 380, 147, 161, 163, 164, 200],
 ];
 
-/// `WorldGen.PlaceTile`'s tail sound switch (`WorldGen.cs:60263-60282`,
-/// S1-E-21 wave B): 127 → `SoundID.Item30` (`SoundID.cs:1413`), 314 →
-/// `SoundID.Item52` (`:1435`), 330-333 → the legacy id 18 (Coins), the
+/// `WorldGen.PlaceTile`'s tail sound switch (`WorldGen.cs:60862-60879`,
+/// S1-E-21 wave B): 127 → `SoundID.Item30` (`SoundID.cs:474`), 314 →
+/// `SoundID.Item52` (`:518`), 330-333 → the legacy id 18 (Coins), the
 /// default → the legacy id 0 (Dig). The `TileObject`-routed placements play
-/// the plain 0 instead (`Player.cs:40124`, `WorldGen.PlaceObject` `:51441`);
+/// the plain 0 instead (`Player.cs:40521`, `WorldGen.PlaceObject` `:51970`);
 /// none of the special kinds above is a `CustomPlace` kind (the registry's
 /// `BY_KIND` has no def for them), so this switch covers both routes.
-/// `WorldGen.PlaceWall` plays the 0 as well (`:75141`).
+/// `WorldGen.PlaceWall` plays the 0 as well (`:75973`).
 pub fn place_tile_sound(kind: u16) -> SoundCue {
     match kind {
         127 => (2, 30),
@@ -115,10 +115,11 @@ pub fn place_tile_sound(kind: u16) -> SoundCue {
 }
 
 /// `WorldGen.PlaceWire` / `PlaceWire2` / `PlaceWire3` / `PlaceWire4`
-/// (`WorldGen.cs:58111-58218`): the four wire colours' placement. The C# has
-/// one one-line function per `Tile.wire*` bit (`Tile.cs:623-657`); the port
-/// keeps the wires in the side table ([`crate::wiring::WireState`]), so the
-/// colour is a parameter and the four functions are one.
+/// (`WorldGen.cs:58700`/`:58730`/`:58760`/`:58790`): the four wire colours'
+/// placement. The C# has one one-line function per `Tile.wire*` bit
+/// (`Tile.cs:623-657`); the port keeps the wires in the side table
+/// ([`crate::wiring::WireState`]), so the colour is a parameter and the four
+/// functions are one.
 ///
 /// The C#'s sound (`SoundEngine.PlaySound(0, i * 16, j * 16)`) and its net
 /// message are app-side.
@@ -139,9 +140,9 @@ pub fn place_wire(
 }
 
 /// `WorldGen.KillWire` / `KillWire2` / `KillWire3` / `KillWire4`
-/// (`WorldGen.cs:58122-58230`): the wire comes off the tile. The C#'s item
-/// drop (`Item.NewItem(..., 530)`) and its dust are app-side — the core has
-/// no item pool.
+/// (`WorldGen.cs:58711`/`:58741`/`:58771`/`:58801`): the wire comes off the
+/// tile. The C#'s item drop (`Item.NewItem(..., 530)`) and its dust are
+/// app-side — the core has no item pool.
 pub fn kill_wire(
     world: &mut World,
     x: i32,
@@ -158,7 +159,7 @@ pub fn kill_wire(
     true
 }
 
-/// `WorldGen.PlaceActuator` (`WorldGen.cs:58011-58020`): the actuator bit on
+/// `WorldGen.PlaceActuator` (`WorldGen.cs:58600-58609`): the actuator bit on
 /// the tile (`Tile.actuator`, `Tile.cs:691-694`).
 pub fn place_actuator(world: &mut World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
@@ -175,7 +176,7 @@ pub fn place_actuator(world: &mut World, x: i32, y: i32) -> bool {
     true
 }
 
-/// `WorldGen.KillActuator` (`WorldGen.cs:58022-58040`): the actuator bit
+/// `WorldGen.KillActuator` (`WorldGen.cs:58611-58625`): the actuator bit
 /// comes off. The C#'s item drop (849) and its dust are app-side.
 pub fn kill_actuator(world: &mut World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
@@ -191,11 +192,11 @@ pub fn kill_actuator(world: &mut World, x: i32, y: i32) -> bool {
     true
 }
 
-/// `WorldGen.paintTile` (`WorldGen.cs:44110-44132`): the active tile's paint
+/// `WorldGen.paintTile` (`WorldGen.cs:44548-44570`): the active tile's paint
 /// colour becomes `color`. Returns false on a null/inactive cell or when the
-/// colour already matches (`b == color`, `:44118-44121`). The C#'s
-/// `paintEffect` dust (`:44122-44125`) and the `NetMessage.SendData(63)`
-/// broadcast (`:44127-44130`) are app-side — the core writes the colour only.
+/// colour already matches (`b == color`, `:44556-44559`). The C#'s
+/// `paintEffect` dust (`:44562`) and the `NetMessage.SendData(63)`
+/// broadcast (`:44567`) are app-side — the core writes the colour only.
 ///
 /// ONE implementation: the `_opt` body in [`paint`] (which also returns the
 /// pre-write colour the dust needs); this bool facade is the
@@ -204,24 +205,24 @@ pub fn paint_tile(world: &mut World, x: i32, y: i32, color: u8) -> bool {
     paint::paint_tile(world, x, y, color).is_some()
 }
 
-/// `WorldGen.paintWall` (`WorldGen.cs:44230-44252`): the wall's paint colour
+/// `WorldGen.paintWall` (`WorldGen.cs:44668-44690`): the wall's paint colour
 /// becomes `color`. Returns false on a null/wall-less cell or when the colour
-/// already matches (`b == color`, `:44238-44241`). The C#'s `paintEffect` dust
-/// (`:44247-44250`) and the `NetMessage.SendData(64)` broadcast (`:44243-44246`)
+/// already matches (`b == color`, `:44676-44679`). The C#'s `paintEffect` dust
+/// (`:44687`) and the `NetMessage.SendData(64)` broadcast (`:44683`)
 /// are app-side.
 pub fn paint_wall(world: &mut World, x: i32, y: i32, color: u8) -> bool {
     // ONE implementation — the `_opt` body in [`paint`] (a18-e1-1).
     paint::paint_wall(world, x, y, color).is_some()
 }
 
-/// `WorldGen.paintCoatTile` (`WorldGen.cs:44134-44180`): the active tile's
+/// `WorldGen.paintCoatTile` (`WorldGen.cs:44572-44618`): the active tile's
 /// Glow/Echo coating bits. `paint_coat_id` 0 clears both (only when at least
 /// one is set), 1 sets Glow (`fullbrightBlock`), 2 sets Echo (`invisibleBlock`);
 /// any other id returns false (`default:` arm). The id-0/id-2 arms re-frame the
-/// 3×3 neighbourhood (`SquareTileFrame(x, y, resetFrame: false)`, `:44153`/
-/// `:44168`); the id-1 arm does not. The C#'s `paintCoatEffect` dust
-/// (`:44175-44178`) and the `NetMessage.SendData(63, …, 1f)` broadcast
-/// (`:44171-44174`) are app-side.
+/// 3×3 neighbourhood (`SquareTileFrame(x, y, resetFrame: false)`, `:44591`/
+/// `:44606`); the id-1 arm does not. The C#'s `paintCoatEffect` dust
+/// (`:44615`) and the `NetMessage.SendData(63, …, 1f)` broadcast
+/// (`:44611`) are app-side.
 ///
 /// ONE implementation: the body lives in [`paint`] (a18-e1-1), and its
 /// 0/2 arms run the port's full `SquareTileFrame` tail
@@ -245,13 +246,13 @@ pub fn paint_coat_tile(
     applied
 }
 
-/// `WorldGen.paintCoatWall` (`WorldGen.cs:44182-44228`): the wall's Glow/Echo
+/// `WorldGen.paintCoatWall` (`WorldGen.cs:44620-44666`): the wall's Glow/Echo
 /// coating bits. `paint_coat_id` 0 clears both (only when at least one is set),
 /// 1 sets Glow (`fullbrightWall`), 2 sets Echo (`invisibleWall`); any other id
 /// returns false. The id-0/id-2 arms re-frame the 3×3 neighbourhood
-/// (`SquareWallFrame(x, y, resetFrame: false)`, `:44201`/`:44216`); the id-1 arm
-/// does not. The C#'s `paintCoatEffect` dust (`:44223-44226`) and the
-/// `NetMessage.SendData(64, …, 1f)` broadcast (`:44219-44222`) are app-side.
+/// (`SquareWallFrame(x, y, resetFrame: false)`, `:44639`/`:44654`); the id-1 arm
+/// does not. The C#'s `paintCoatEffect` dust (`:44663`) and the
+/// `NetMessage.SendData(64, …, 1f)` broadcast (`:44659`) are app-side.
 ///
 /// ONE implementation — the body in [`paint`] (a18-e1-1).
 pub fn paint_coat_wall(world: &mut World, x: i32, y: i32, paint_coat_id: u8) -> bool {
@@ -266,40 +267,40 @@ pub fn paint_coat_wall(world: &mut World, x: i32, y: i32, paint_coat_id: u8) -> 
 #[derive(Debug)]
 pub enum TileInteraction {
     None,
-    /// `Player.cs:33279-33284` — the unconditional tail of
+    /// `Player.cs:33597-33603` — the unconditional tail of
     /// `TileInteractionsUse`: every tile that reaches it hands the click to
-    /// `GetCraftingFilterForTile` (`:33312-33335`); the app layer decides
+    /// `GetCraftingFilterForTile` (`:33623-33643`); the app layer decides
     /// whether the kind is a crafting station (`TileUsedInRecipes`, the
     /// `TileCountsAs` inheritance included) or a water source, and only a
     /// resolved filter consumes the click (the C#'s `flag2 = true` under
     /// the non-null check).
     StationInteract { kind: u16 },
-    /// `WorldGen.OpenDoor` succeeded (`SoundEngine.PlaySound(8)`, `:37732`).
+    /// `WorldGen.OpenDoor` succeeded (`SoundEngine.PlaySound(8)`, `:38143`).
     DoorOpened {
         object_drops: Vec<ObjectDrop>,
     },
-    /// `WorldGen.CloseDoor` succeeded (`SoundEngine.PlaySound(9)`, `:31906`).
+    /// `WorldGen.CloseDoor` succeeded (`SoundEngine.PlaySound(9)`, `:32218`).
     DoorClosed {
         object_drops: Vec<ObjectDrop>,
     },
     /// The door branch ran but the toggle was refused (blocked, partial
-    /// door). Vanilla still consumes the click (`Player.cs:32836` sets
+    /// door). Vanilla still consumes the click (`Player.cs:33107` sets
     /// `flag2` before attempting) and the validate-cleanup kills may have
-    /// dropped objects; no sound plays on this path (`:37732`/`:31906` sit
+    /// dropped objects; no sound plays on this path (`:38143`/`:32218` sit
     /// behind every failure return).
     DoorBlocked {
         object_drops: Vec<ObjectDrop>,
     },
-    /// The bank open ran (`Player.cs:33122-33138`'s num73 switch): `bank`
+    /// The bank open ran (`Player.cs:33374-33453`'s num74 switch): `bank`
     /// is the chest index -2..-5. No sound on the open path in the port's
     /// cue set (`OpenChest`'s SoundID 10/11/12 keys are absent).
     BankOpen {
         bank: i32,
     },
     /// The dial branch fired: `Main.Sundialing()`/`Moondialing()` armed the
-    /// fast-forward (`Main.cs:6178-6180`/:6192-6194, SP branch). `sundial`
+    /// fast-forward (`Main.cs:6461-6463`/:6476-6478, SP branch). `sundial`
     /// picks which dial — the cue is the same `SoundID.Item4` for both
-    /// (`Player.cs:32642`/:32652).
+    /// (`Player.cs:32943`/:32952).
     DialStarted {
         sundial: bool,
     },
@@ -307,12 +308,12 @@ pub enum TileInteraction {
     /// (frameX > 0) ? -18 : 18`. No sound; the flame overlay and the light
     /// emission follow the frame.
     CandleToggled,
-    /// `Player.cs:32174-32178`: the used tile is a lever (132), a switch
+    /// `Player.cs:32473-32478`: the used tile is a lever (132), a switch
     /// (136) or a timer (144) - `Wiring.HitSwitch` fires and the click is
     /// consumed. The wiring itself is app-side (the core has no wiring
     /// state), so the interaction carries the cell.
     HitSwitch { x: i32, y: i32 },
-    /// `Player.cs:32271-32277` (W4-c42 final, the g78 research/76 contested
+    /// `Player.cs:32572-32578` (W4-c42 final, the g78 research/76 contested
     /// seam request): the used tile is one of the nine monolith kinds
     /// (410/480/509/657/658/720/721/725/733) - `PlaySound(28)` +
     /// `GamepadEnableGrappleCooldown` + `WorldGen.SwitchMonolith(myX, myY)`.
@@ -321,31 +322,31 @@ pub enum TileInteraction {
     /// the cell like `HitSwitch`.
     MonolithToggle { x: i32, y: i32 },
     /// The chair sit decoded (`PlayerSittingHelper.GetSittingTargetInfo`'s
-    /// case 15, `PlayerSittingHelper.cs:163-182`): the seat world position is
-    /// the chair's bottom-centre shifted `targetDirection * 6` px, the
-    /// facing flips with `frameX`. `seat_offset` is the per-style
-    /// `seatDownOffset` (`:158` out param) the renderer's seat drop reads.
+    /// case 15, `GameContent/PlayerSittingHelper.cs:164-184`): the seat world
+    /// position is the chair's bottom-centre shifted `targetDirection * 6` px,
+    /// the facing flips with `frameX`. `seat_offset` is the per-style
+    /// `seatDownOffset` (`:159` out param) the renderer's seat drop reads.
     ChairSit {
         seat_x: f32,
         seat_y: f32,
         direction: i32,
         seat_offset: (f32, f32),
     },
-    /// The bed branch (`Player.cs:32654-32692`). `set_spawn` picks the half:
+    /// The bed branch (`Player.cs:32955-33002`). `set_spawn` picks the half:
     /// the bottom side (`IsHoveringOverABottomSideOfABed`) runs
     /// `FindSpawn`/`CheckSpawn`/`ChangeSpawn`; the top half is
-    /// `sleeping.StartSleeping` (`:32669-32677`), decoded by
+    /// `sleeping.StartSleeping` (`:32981-32986`), decoded by
     /// [`sleeping_target_info`] — the anchor the player's bottom snaps to,
     /// the facing the bed imposes and the `frameY / 36` style the visual
-    /// offset table (`SetOffsetbyBed`, `PlayerSleepingHelper.cs:226-279`)
+    /// offset table (`SetOffsetbyBed`, `GameContent/PlayerSleepingHelper.cs:227-279`)
     /// keys on.
     BedInteract {
         set_spawn: bool,
         spawn_x: i32,
         spawn_y: i32,
     },
-    /// The sleep half of the bed branch (`Player.cs:32669-32677` →
-    /// `PlayerSleepingHelper.StartSleeping`, `PlayerSleepingHelper.cs:155-190`).
+    /// The sleep half of the bed branch (`Player.cs:32981-32986` →
+    /// `PlayerSleepingHelper.StartSleeping`, `GameContent/PlayerSleepingHelper.cs:155-191`).
     /// The 96-px snap gate (`IsWithinSnappngRangeToTile(myX, myY, 96)`) is the
     /// caller's, like the sit gate.
     BedSleep {
@@ -354,13 +355,13 @@ pub enum TileInteraction {
         direction: i32,
         bed_style: u32,
     },
-    /// The grandfather clock's time read (`Player.cs:32725-32759`).
+    /// The grandfather clock's time read (`Player.cs:33035-33071`).
     ClockRead {
         text: String,
     },
     /// The dial branch ran but the gate refused (already fast-forwarding to
-    /// that target or the cooldown is running, `Player.cs:32638`/:32648).
-    /// Vanilla still consumes the click (`flag2 = true`, `:32637`); no state
+    /// that target or the cooldown is running, `Player.cs:32940`/:32949).
+    /// Vanilla still consumes the click (`flag2 = true`, `:32939`); no state
     /// changes and no sound plays. No object drops — the dial arms kill no
     /// tiles.
     DialRefused,
@@ -372,13 +373,13 @@ pub enum TileInteraction {
     /// the consumption). No world write here — the extraction only consumes the
     /// held item and spawns the output.
     Extractinator,
-    /// The right-click toggle family (`Player.cs:32228-32284`): the music
+    /// The right-click toggle family (`Player.cs:32529-32585`): the music
     /// box 139 (`SwitchMB`), the `TileID.Sets.Campfires` set (the 3×2
     /// frameY ±36 flip), the fountain 207 (`SwitchFountain`), the nine
     /// monolith kinds (`SwitchMonolith`) and the party centre 455
     /// (`BirthdayParty.ToggleManualParty`). ALL five arms play
     /// `SoundEngine.PlaySound(28, myX * 16, myY * 16, 0)` BEFORE the
-    /// toggle (`:32231`/`:32237`/`:32268`/`:32274`/`:32281` — W4-e10);
+    /// toggle (`:32532`/`:32538`/`:32569`/`:32575`/`:32582` — W4-e10);
     /// the wiring halves are app-side (the core has no wiring state), so
     /// the interaction carries the clicked cell + the kind. The campfire
     /// flip is pure tile state — the core runs it here, and
@@ -412,20 +413,20 @@ pub enum TileInteraction {
 }
 
 /// The world-interaction dispatcher — the port of the right-click tile hook:
-/// `Player.LookForTileInteractions` (`Player.cs:31937`) →
-/// `TileInteractionsCheck` (`:32031`, active tiles only) →
-/// `TileInteractionsUse` (`:32118`), whose type chain routes tile 10/11
-/// through the door branch (`:32835-32865`) and tiles 356/663 through the
-/// dial branches (`:32636-32653`). The port dispatches the doors on the
+/// `Player.LookForTileInteractions` (`Player.cs:32215`) →
+/// `TileInteractionsCheck` (`:32326`, active tiles only) →
+/// `TileInteractionsUse` (`:32414`), whose type chain routes tile 10/11
+/// through the door branch (`:33105-33174`) and tiles 356/663 through the
+/// dial branches (`:32937-32954`). The port dispatches the doors on the
 /// registry def's `interaction` tag instead of a type chain (Decision #3) so
 /// chests/signs can join as data later; the dials keep the C# kind-literal
 /// shape (see the arm below). `direction` is `Player.direction`
-/// (`:32841`), `cell_blocked` the entity half of `Collision.EmptyTile`
-/// (`Collision.cs:1359`, called with `ignoreTiles: true` — the door ops port
+/// (`:33153`/`:33173`), `cell_blocked` the entity half of `Collision.EmptyTile`
+/// (`Collision.cs:1361`, called with `ignoreTiles: true` — the door ops port
 /// the tile half themselves and delegate entities to the caller).
 /// `rng` is the ACTIVE `genRand` stream of the caller's context (W4-g83
 /// contract §2 — the tile use runs under the `UpdatePlayers` swap,
-/// `Main.cs:17754`): the door ops' validate-cleanup `KillTile`s run their
+/// `Main.cs:18034`): the door ops' validate-cleanup `KillTile`s run their
 /// framing dispatch on it.
 ///
 /// The clock read's chat line is localized through the `Game.Time` /
@@ -1080,6 +1081,11 @@ pub fn unlock_door(world: &mut World, i: i32, j: i32) -> Option<i32> {
 pub struct ShiftResult {
     pub shifted: bool,
     pub object_drops: Vec<ObjectDrop>,
+    /// c27867 — the hit cells + nested `KillTile` cascade cells of the
+    /// closing row's cut/drip kills (`WorldGen.cs:52094-52100` runs
+    /// `KillTile` with `noItem: false`): the app resolves them through
+    /// `cell_drops` (the per-cell `KillTile_DropItems` table).
+    pub cell_kills: Vec<CellKillEvent>,
     pub refuse_cue: Option<(i32, i32)>,
     pub wire_skips: Vec<(i32, i32)>,
 }
@@ -1133,6 +1139,7 @@ pub fn shift_trapdoor(
         cell_blocked,
         &can_kill,
         &mut out.object_drops,
+        &mut out.cell_kills,
         Some(&mut out.wire_skips),
         &mut cues,
         rng,

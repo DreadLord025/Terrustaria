@@ -499,6 +499,17 @@ mod tests {
         w.into_inner()
     }
 
+    #[test]
+    fn c29652_legacy_item_names_resolve_for_pre_38_chests() {
+        assert_eq!(legacy_item_kind("Iron Pickaxe", 37), 1);
+        assert_eq!(legacy_item_kind("Torch", 37), 8);
+        assert_eq!(legacy_item_kind("Cobalt Helmet", 5), 372);
+        assert_eq!(legacy_item_kind("Cobalt Helmet", 4), 228); // -> Jungle Hat
+        assert_eq!(legacy_item_kind("Gills potion", 20), 291);
+        assert_eq!(legacy_item_kind("Ball 'O Hurt", 20), 162);
+        assert_eq!(legacy_item_kind("No Such Item", 37), 0);
+    }
+
     fn slot(kind: i32, stack: i16, prefix: u8) -> WldChestSlot {
         WldChestSlot {
             stack,

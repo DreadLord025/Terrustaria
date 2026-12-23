@@ -136,10 +136,10 @@ fn run_favor_arm(app: &mut App, held: ItemSlot) -> bool {
         app.broadcast_bestiary_kill(664, app.bestiary.kills.get_kill_count("TorchGod"));
     }
     // `:45712` — SendData(4): the identity re-push carries the biome-torch
-    // trio (bitsByte16 bits 0/1/2, `NetMessage.cs:183-186`) — the port's
-    // `client_send_identity` reads the live flags on every push; the use's
-    // re-announce rides the next identity sync (the port has no per-use
-    // SendData(4) seam — the flags are state, not an event, recorded fold).
+    // trio (bitsByte16 bits 0/1/2, `NetMessage.cs:183-186`): a client sends
+    // its live `4 PlayerInfo` to the server, a host broadcasts it to every
+    // client; single-player is a no-op.
+    app.send_player_identity_push();
     // `:45713` — SendData(51, …, 5f): a CLIENT asks the server to register
     // the 664 kill (`MessageBuffer.cs:2589-2596`).
     app.send_torch_god_bestiary_request();
@@ -194,8 +194,11 @@ pub(crate) fn torch_gods_favor_item_check(app: &mut App, press_edge: bool) -> bo
         return false;
     }
     // `Player.cs:43257` — the `!JustDroppedAnItem && IsAllowedToHoldItems`
-    // head gate on `ItemCheck_OwnerOnlyCode` (`:43257-43265`): a drop-tick
-    // press starts and pays nothing (a08-pw01-1).
+    // head gate on `ItemCheck_OwnerOnlyCode` (`:43257-43265`). `JustDroppedAnItem`
+    // is only ever raised together with a 10-tick drop animation (`:5207-5208`)
+    // and `dropItemCheck` runs before `ItemCheck` (`:25395` < `:28498`), so the
+    // press-edge gate `itemAnimation == 0` (`:43143`) fails on the drop tick
+    // too — skipping the whole machine here matches C#.
     if app.player.as_ref().is_some_and(|p| p.just_dropped_an_item) {
         return false;
     }
@@ -209,9 +212,14 @@ pub(crate) fn torch_gods_favor_item_check(app: &mut App, press_edge: bool) -> bo
     if app.mine_down && !app.inventory_open && press_edge {
         // `ItemCheck_StartActualUse` → ApplyItemAnimation (`:52404`): the
         // swing lasts useAnimation; the use-start sound (Item4) plays through
-        // `start_swing_extras` (`:52405-52422`).
+        // `start_swing_extras` (`:52405-52422`). `Player.cs:43194` arms
+        // `itemAnimation = itemAnimationMax` (30), then the SAME ItemCheck's
+        // `itemAnimation--` (`:43224`) leaves `max - 1` (29) on the press
+        // tick (the `start_use_timers` fold, `editing.rs:594-601`); the port's
+        // head decay already ran earlier this tick while swing was 0, so
+        // subtract that one tick here.
         app.swing_max = crate::item::use_animation_secs_of(held.kind, held.prefix);
-        app.swing = app.swing_max;
+        app.swing = (app.swing_max - ONE_TICK_SECS).max(0.0);
         start_swing_extras(app, held.kind);
         app.attack_cd = app.swing_max;
         // The C# start tick sees itemTime == 0 (StartActualUse leaves it; the
@@ -285,8 +293,10 @@ mod tests {
         assert_eq!(p.builder_acc_status[11], 0);
         // ApplyItemTime: itemTime = useTime = 30 ticks (0.5 s).
         assert_eq!(ticks_of(app.item_time), 30);
-        // The swing is the 30-tick animation; the stack paid one (2 → 1).
-        assert_eq!(ticks_of(app.swing), 30);
+        // The press tick ends at itemAnimation = max - 1 = 29 ticks (ApplyItemAnimation
+        // 30 then the same ItemCheck's itemAnimation--, Player.cs:43224); the
+        // stack paid one (2 → 1).
+        assert_eq!(ticks_of(app.swing), 29);
         assert_eq!(app.inventory[app.selected].count, 1);
         assert_eq!(app.inventory[app.selected].kind, TORCH_GODS_FAVOR);
     }

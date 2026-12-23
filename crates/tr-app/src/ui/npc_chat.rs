@@ -995,6 +995,47 @@ mod tests {
     use super::*;
     use crate::assets;
 
+    /// The live button rect for `kind` over the app's current talk state —
+    /// the same `InteractionCtx` `app/clicks.rs` builds.
+    fn live_button_rect(
+        app: &crate::app::App,
+        screen: Vec2,
+        kind: NpcChatInteraction,
+    ) -> Option<[f32; 4]> {
+        let talk = app.talk_npc.and_then(|i| app.npcs.get(i));
+        let ctx = InteractionCtx {
+            sign_open: app.player.as_ref().is_some_and(|p| p.sign >= 0),
+            edit_sign: app.sign_editing(),
+            talk_kind: talk.map(|n| n.kind),
+            talk_type: talk.map_or(0, |n| n.kind.cs_id() as i32),
+            stardew: crate::dryad_stardew::can_dryad_play_stardew_animation_slot(
+                app.inventory.get(app.selected),
+                talk,
+            ),
+            pet: is_town_pet_interaction(&app.npcs, app.talk_npc),
+            happiness: !crate::happiness::can_show_homeless_text(talk)
+                && !app.shopping_settings.happiness_report.is_empty(),
+            can_show_homeless: crate::happiness::can_show_homeless_text(talk),
+            angler_quest_finished: app.world.angler_quest_finished,
+            hard_mode: app.world.hard_mode,
+            is_day: app.world.day_time,
+            transformed_zoologist: crate::happiness::should_bestiary_girl_be_lycantrope(
+                app.world.blood_moon,
+                app.world.day_time,
+                app.world.moon_phase,
+            ),
+        };
+        let kinds = live_interactions(&ctx);
+        let labels: Vec<String> = kinds
+            .iter()
+            .map(|k| interaction_label(*k, ctx.edit_sign))
+            .collect();
+        let i = kinds.iter().position(|k| *k == kind)?;
+        interaction_rects(&app.lookups, screen, &app.npc_chat_text, &labels)
+            .get(i)
+            .copied()
+    }
+
     /// `NPCChatPanel.cs:65-68` + `:93` — with one interaction line the
     /// panel is `30 + 30·lines + 30` tall and the Close row sits at
     /// `bottom − 22 − 4`, 30 px in from the left edge.
@@ -1074,24 +1115,46 @@ mod tests {
         assert_eq!(app.npc_chat_last_hovered, -1, "Close resets _lastHovered (`:267`)");
     }
 
-    /// c2549 (`NPCInteractions.cs:516`/`:518`, `NPCChatPanel.cs:135`):
-    /// CloseChat is registered before StardewValleyBit, so Close is index 0
-    /// at the row origin and Purify follows at Close's width + 30.
+    /// `NPCInteractions.Initialize` + `DrawButtons` (`NPCInteractions.cs:518`,
+    /// `NPCChatPanel.cs:135`): the Dryad is a shop NPC (`Shop(20, 3)`) before
+    /// Close; with the Stardew bit the Purify button follows Close at Close's
+    /// width + 30.
     #[test]
     fn the_purify_button_follows_close_in_the_button_rects_helper() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
         let lookups = assets::Lookups::default();
         let screen = Vec2::new(1920.0, 1080.0);
-        let close = close_button_rect(&lookups, screen, "Hello there");
-        // No Stardew bit: no Purify rect, Close at the row origin.
-        assert_eq!(
-            button_rects(&lookups, screen, "Hello there", false),
-            ([0.0; 4], close)
+        let dryad = crate::npc::NpcKind::Dryad;
+        // No Stardew bit: the purify button is absent.
+        let no = interaction_row(&InteractionCtx {
+            talk_kind: Some(dryad),
+            talk_type: 20,
+            ..Default::default()
+        });
+        assert!(
+            !no.iter().any(|(l, _)| *l == crate::lang::inter(49)),
+            "no Purify without the Stardew bit"
         );
-        // The Dryad's Purify row: Close stays first, Purify second (`:135`).
-        let (purify, close_row) = button_rects(&lookups, screen, "Hello there", true);
-        assert_eq!(close_row, close, "Close is index 0 at the row origin");
+        // The Dryad's Stardew row: Close stays first of the named actions,
+        // the Stardew bit follows at Close's right edge + 30 (`:135`).
+        let ctx = InteractionCtx {
+            talk_kind: Some(dryad),
+            talk_type: 20,
+            stardew: true,
+            ..Default::default()
+        };
+        let row = interaction_row(&ctx);
+        let labels: Vec<String> = row.iter().map(|(l, _)| l.clone()).collect();
+        let rects = interaction_rects(&lookups, screen, "Hello there", &labels);
+        let close_i = labels.iter().position(|l| *l == crate::lang::inter(52)).unwrap();
+        let purify_i = labels
+            .iter()
+            .position(|l| *l == crate::dryad_stardew::give_cola_button_text())
+            .unwrap();
+        assert_eq!(purify_i, close_i + 1, "Stardew follows Close");
+        let close = rects[close_i];
+        let purify = rects[purify_i];
         assert_eq!(purify[0], close[0] + close[2] + 30.0, "`:135`");
         assert_eq!(purify[1], close[1]);
         assert_eq!(purify[3], 22.0);
@@ -1107,14 +1170,26 @@ mod tests {
     fn the_stardew_button_is_the_only_exclamation_and_its_icon_rides_the_hover_scale() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
-        // Flags: only the Stardew entry (index 1, after Close) is flagged.
-        let row = interaction_row(false, false, true, true, true);
-        assert_eq!(row.len(), 4, "Close, Stardew, Pet, Happiness");
+        // Flags: Shop, Close, Stardew, Pet, Happiness — only Stardew is flagged.
+        let ctx = InteractionCtx {
+            talk_kind: Some(crate::npc::NpcKind::Dryad),
+            talk_type: 20,
+            stardew: true,
+            pet: true,
+            happiness: true,
+            ..Default::default()
+        };
+        let row = interaction_row(&ctx);
+        assert_eq!(row.len(), 5, "Shop, Close, Stardew, Pet, Happiness");
         assert_eq!(
             row.iter().map(|(_, e)| *e).collect::<Vec<_>>(),
-            vec![false, true, false, false]
+            vec![false, false, true, false, false]
         );
-        let plain = interaction_row(true, true, false, false, false);
+        let plain = interaction_row(&InteractionCtx {
+            sign_open: true,
+            edit_sign: true,
+            ..Default::default()
+        });
         assert!(plain.iter().all(|(_, e)| !*e), "sign row has no exclamation");
         // Icon anchor: rect (100, 200, 72, 22), w0 = 72 at 0.9, shrink 1.
         let rect = [100.0, 200.0, 72.0, 22.0];
@@ -1256,10 +1331,9 @@ mod tests {
         let (sw, sh) = app.screen_size();
         let screen = Vec2::new(sw, sh);
         let close = close_button_rect(&app.lookups, screen, &app.npc_chat_text);
-        let happy = happiness_button_rect(&app.lookups, screen, &app.npc_chat_text, true)
+        let happy = live_button_rect(&app, screen, NpcChatInteraction::ReportHappiness)
             .expect("the Condition holds");
-        // `:135` — the next button starts at Close's right edge + 30.
-        assert_eq!(happy[0], close[0] + close[2] + 30.0);
+        // `:103-107` — the same row as Close (four buttons fit one row).
         assert_eq!(happy[1], close[1], "the same row (`:103-107`)");
         app.mouse_pos = Vec2::new(happy[0] + 2.0, happy[1] + 2.0);
         app.ui_left_press = true;
@@ -1291,10 +1365,16 @@ mod tests {
         let cond = !crate::happiness::can_show_homeless_text(app.npcs.get(0))
             && !app.shopping_settings.happiness_report.is_empty();
         assert!(!cond);
-        assert!(
-            happiness_button_rect(&app.lookups, Vec2::new(sw, sh), &app.npc_chat_text, cond)
-                .is_none()
-        );
+        let off = live_interactions(&InteractionCtx {
+            talk_kind: Some(crate::npc::NpcKind::Guide),
+            talk_type: 22,
+            happiness: cond,
+            can_show_homeless: true,
+            ..Default::default()
+        });
+        assert!(!off.contains(&NpcChatInteraction::ReportHappiness));
+        // A homeless town NPC offers the housing button instead.
+        assert!(off.contains(&NpcChatInteraction::RequestHome));
         // The Travelling Merchant is excluded from the homeless text
         // (`NPC.cs:94836-94838`) but his report is empty (`ProcessMood`'s
         // early return) — the second arm hides the button.
@@ -1318,10 +1398,15 @@ mod tests {
         assert!(is_town_pet_interaction(&npcs, Some(0)), "a town cat offers Pet");
         assert!(!is_town_pet_interaction(&npcs, Some(1)), "the Guide does not");
         assert!(!is_town_pet_interaction(&npcs, None));
-        assert_eq!(interactions_with_pet(false, false, false), interactions(false, false));
-        let with = interactions_with_pet(false, false, true);
-        assert_eq!(with.len(), 2, "Close + Pet");
-        assert_eq!(with[1], pet_label());
+        let none = live_interactions(&InteractionCtx::default());
+        assert!(!none.contains(&NpcChatInteraction::PetAnimal));
+        let with = live_interactions(&InteractionCtx {
+            talk_kind: Some(crate::npc::NpcKind::TownCat),
+            talk_type: 637,
+            pet: true,
+            ..Default::default()
+        });
+        assert!(with.contains(&NpcChatInteraction::PetAnimal), "Close + Pet");
         assert_eq!(pet_label(), crate::lang::text("UI.PetTheAnimal"));
     }
 
@@ -1401,13 +1486,9 @@ mod tests {
         app.npc_chat_portrait_frame_counter = 42;
         app.npc_chat_text = "Hello there".to_string();
         let (sw, sh) = app.screen_size();
-        let happy = happiness_button_rect(
-            &app.lookups,
-            Vec2::new(sw, sh),
-            &app.npc_chat_text,
-            true,
-        )
-        .expect("the Condition holds");
+        let screen = Vec2::new(sw, sh);
+        let happy = live_button_rect(&app, screen, NpcChatInteraction::ReportHappiness)
+            .expect("the Condition holds");
         app.mouse_pos = Vec2::new(happy[0] + 2.0, happy[1] + 2.0);
         app.ui_left_press = true;
         app.handle_npc_chat_clicks();

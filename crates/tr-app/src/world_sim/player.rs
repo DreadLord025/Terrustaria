@@ -2375,8 +2375,8 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // stepper; the in-tick call is gone (it ran once per stepped tick).
             // `player.itemAnimation > 0` for the sleeping state — the same
             // gate the swing render uses (`self.swing > 0.0` with a held
-            // item, `frame.rs:483`). The danger gate rides the M2-DEATH-2
-            // stand-in (no `DangerThatPreventsOtherDangers` members yet).
+            // item, `frame.rs:483`). The sleeping danger gate is the live
+            // `world_sim::npcs::any_danger` (`NPC.AnyDanger(quickBossNPCCheck: true)`).
             let item_in_use = app.swing > 0.0 && app.inventory[app.selected].count > 0;
             // `Player.miscCounter++` (`Player.UpdateMiscCounter`,
             // `Player.cs:29295-29302`): the sandstorm leg pose's 4-tick turn
@@ -2564,12 +2564,18 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // reads `settings.smart_doors` (`ShouldTryOpeningDoors`).
             crate::world_sim::door_helper::update(app, p);
             p.update_minion_target(&app.npcs);
+            // `PlayerSleepingHelper.DoesPlayerHaveReasonToActUpInBed`
+            // (`PlayerSleepingHelper.cs:47`): `NPC.AnyDanger(quickBossNPCCheck: true)`
+            // — the live `world_sim::npcs::any_danger` predicate (countdown,
+            // invasion, moon/DD2 events, active boss / DangerThatPreventsOtherDangers
+            // NPCs; `AnyActiveBossNPC` is the same roster check, `Main.cs:18233`).
+            let danger_near = crate::world_sim::npcs::any_danger(app);
             p.update_with_grapple_pooled(
                 &app.world,
                 input,
                 &grapple_for_tick,
                 item_in_use,
-                false,
+                danger_near,
                 app.rain.is_raining(),
                 Some(&app.wind),
                 app.rngs.stream(crate::app::RngKey::UpdatePlayers),
@@ -4838,15 +4844,51 @@ mod tests {
         let hp_0 = app.player.as_ref().unwrap().hp;
         update_player(&mut app, 1.0 / 60.0);
 
-        // The twin: `DamageVar`'s draw, then the bleeding arm's duration roll
-        // (both off the pristine seed-0 stream).
+        // audit-4 c26669 — the twin in C# order: `ApplyTouchDamage` runs `Hurt`
+        // INLINE (`Player.cs:29223`) and only then rolls the bleeding duration
+        // (`Main.rand.Next(600, 1200)`, `:29236`). `Hurt`'s draws on the same
+        // stream are: the hurt combat text's jitter pair (`CombatText.cs:88-89`,
+        // the player's box), the case-1 hurt-sound slot pick
+        // (`LegacySoundPlayer.cs:505`, `Next(0, 3)`) and the hit-dust loop
+        // (`num2 / statLifeMax2 * 100` = 60 type-5 particles, each one
+        // `NextFloat` plus `Dust.NewDust`'s internal rolls). All off the
+        // pristine seed-0 stream.
         let mut expect = UnifiedRandom::new(0);
         let expected_dmg = tr_core::damage::damage_var(&mut expect, 60.0, 0.0);
-        let expected_bleed = expect.next_range(600, 1200);
-        // S1-E-21f — the hurt tail's case-1 slot pick (`LegacySoundPlayer
-        // .cs:505`) rides the same stream AFTER the damage draws (the
-        // `Hurt` tail runs last).
+        let p_now = app.player.as_ref().unwrap();
+        let _ = expect.next_range(
+            -((p_now.width * 0.5) as i32),
+            (p_now.width * 0.5) as i32 + 1,
+        );
+        let _ = expect.next_range(
+            -((p_now.height * 0.5) as i32),
+            (p_now.height * 0.5) as i32 + 1,
+        );
         let _expected_hit_slot = expect.next_range(0, 3);
+        let twin_ctx = app.spawn_ctx();
+        let mut twin_dust = tr_core::particles::DustPool::new();
+        let dust_count = 60.0 / p_now.stat_life_max2.max(1) as f64 * 100.0;
+        let mut num23 = 0.0f64;
+        while num23 < dust_count {
+            let _ = expect.next_float();
+            let _ = twin_dust.new_dust(
+                &mut expect,
+                &twin_ctx,
+                &app.world,
+                glam::Vec2::new(p_now.x, p_now.y),
+                p_now.width as i32,
+                p_now.height as i32,
+                5,
+                0.0,
+                -2.0,
+                0,
+                tr_core::particles::Color::default(),
+                1.0,
+            );
+            num23 += 1.0;
+        }
+        // The bleeding arm's duration roll — AFTER the inline Hurt draws.
+        let expected_bleed = expect.next_range(600, 1200);
         // S1-P-i14 — the Revolver per-tick `Next(3)` decay draw
         // (`Player.cs:43105-43108`) runs in `ItemCheck` AFTER the hurt draws,
         // for EVERY held item (the empty hand included). It was MISSING from
@@ -8084,18 +8126,18 @@ mod tests {
     /// W4-e10 — `Player.UpdatePet` (`Player.cs:17399-17410`): an equipped
     /// pet with no live buff re-grants it at 3600 ticks and plays the
     /// item's UseSound once (`:17406-17407`); a live buff refuses both;
-    /// `hideMisc[0]` refuses the whole arm. The Carrot 603 grants (the CE
-    /// gate folds true — the retail copy ships the CE content).
+    /// `hideMisc[0]` refuses the whole arm. The Jumino pet 5276 (buff 345;
+    /// the Carrot 603 refuses without the CE flag, `:17404`).
     #[test]
     fn w4_e10_the_pet_grant_rebuffs_and_plays_the_use_sound_once() {
         let mut app = ammo_app();
-        app.equip.misc_equips[0] = pet_slot(603); // the Carrot, buff 40
+        app.equip.misc_equips[0] = pet_slot(5276); // the Jumino, buff 345
         let before = app.audio.played_count();
         tick_ammo(&mut app);
         let p = app.player.as_ref().unwrap();
-        assert!(p.buffs.find_buff_index(40).is_some(), "`:17406` AddBuff");
+        assert!(p.buffs.find_buff_index(345).is_some(), "`:17406` AddBuff");
         assert!(
-            (3590..=3600).contains(&p.buffs.buff_time[p.buffs.find_buff_index(40).unwrap()]),
+            (3590..=3600).contains(&p.buffs.buff_time[p.buffs.find_buff_index(345).unwrap()]),
             "the 3600 grant (the tick's timers may spend a few)"
         );
         assert_eq!(app.audio.played_count(), before + 1, "`:17407` once");
@@ -8105,11 +8147,11 @@ mod tests {
         assert_eq!(app.audio.played_count(), mid, "`FindBuffIndex != -1`");
         // The hide refusal (`:17404` !hideMisc[0]): clear the buff, hide,
         // and the arm stays silent.
-        app.player.as_mut().unwrap().buffs.clear_buff(40);
+        app.player.as_mut().unwrap().buffs.clear_buff(345);
         app.player.as_mut().unwrap().hide_misc[0] = true;
         tick_ammo(&mut app);
         let p = app.player.as_ref().unwrap();
-        assert_eq!(p.buffs.find_buff_index(40), None, "the hide refused");
+        assert_eq!(p.buffs.find_buff_index(345), None, "the hide refused");
         assert_eq!(app.audio.played_count(), mid, "no cue while hidden");
     }
 
@@ -8158,10 +8200,10 @@ mod tests {
         let mut rng = UnifiedRandom::new(7);
         let peek = rng.peek();
         assert_eq!(
-            p.update_pet_grant(&pet_slot(603)),
-            crate::registry::get(603).unwrap().use_sound
+            p.update_pet_grant(&pet_slot(5276)),
+            crate::registry::get(5276).unwrap().use_sound
         );
-        assert!(p.buffs.find_buff_index(40).is_some());
+        assert!(p.buffs.find_buff_index(345).is_some());
         assert_eq!(rng.peek(), peek, "UpdatePet draws nothing itself");
     }
 
@@ -8411,9 +8453,9 @@ mod tests {
     }
 
     /// The Carrot (603) gate (`type != 603 || runningCollectorsEdition`,
-    /// `:17404`): the retail copy ships the CE content, so
-    /// `Main.runningCollectorsEdition` folds TRUE (F5-7 unified the old
-    /// FALSE fold) and the Carrot DOES re-grant its vanity-pet buff.
+    /// `:17404`): `Main.runningCollectorsEdition` is the `TR_CE` env
+    /// stand-in (the `starter_inventory` convention), unset on plain
+    /// retail, so the Carrot refuses the re-grant.
     #[test]
     fn w4_d20_t4b_the_carrot_regrants_on_the_retail_ce_fold() {
         let mut misc = [EMPTY_SLOT; MISC];
@@ -8422,8 +8464,8 @@ mod tests {
         let carrot_buff = crate::registry::get(603).unwrap().buff_type;
         let _ = p.update_pet_grant(&misc[0]);
         assert!(
-            p.buffs.find_buff_index(carrot_buff).is_some(),
-            "the retail CE fold lets the Carrot re-grant"
+            p.buffs.find_buff_index(carrot_buff).is_none(),
+            "without the CE flag the Carrot refuses the re-grant (:17404)"
         );
     }
 

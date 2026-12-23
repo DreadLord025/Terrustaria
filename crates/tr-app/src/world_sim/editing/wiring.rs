@@ -1,6 +1,6 @@
 //! The actuation/wire tool family of the editing loop (S1-K-4d): the wrench
 //! family, the wire cutter, the Actuator item and the Actuation Rod
-//! (`Player.ItemCheck_UseWiringTools`, `Player.cs:46749-46920`), moved verbatim
+//! (`Player.ItemCheck_UseWiringTools`, `Player.cs:47243-47412`), moved verbatim
 //! out of `world_sim/editing.rs`; `use_wiring_tool` is re-exported from
 //! `editing`, so the `update_editing` caller seam is unchanged.
 
@@ -8,25 +8,25 @@ use tr_core::{TILE_PX, edit};
 
 use crate::app::App;
 
-use super::super::items::spawn_item_drop;
+use super::super::items::spawn_item_drop_centre;
 
 /// `ItemID.Wire` (530) (`ID/ItemID.cs:2743`) — the resource the wiring
 /// tools consume: the wrenches place wires and burn a Wire item from the
-/// inventory, never the tool itself (`Player.cs:46790-46799`).
+/// inventory, never the tool itself (`Player.cs:47263-47270`).
 pub(crate) const WIRE_ITEM: u16 = 530;
 
 /// `ItemID.Actuator` (849) (`ID/ItemID.cs`) — the item the wire cutter drops
-/// when it removes an actuator (`WorldGen.KillActuator`, `WorldGen.cs:58030`)
+/// when it removes an actuator (`WorldGen.KillActuator`, `WorldGen.cs:58619`)
 /// and the resource the Actuator tool consumes on placement.
 pub(crate) const ACTUATOR_ITEM: u16 = 849;
 
 /// The wiring tools of `Player.ItemCheck_UseWiringTools`
-/// (`Player.cs:46749-46920`) — the wrench family, the cutter, the actuator
+/// (`Player.cs:47243-47412`) — the wrench family, the cutter, the actuator
 /// and (W4-f11, fold-133) the Multicolor Wrench's single-cell mass operation.
 ///
 /// The Grand Design (3611) drag rides projectile 651
 /// (`Projectile.cs:72053-72066`) — the projectile family is unported, so
-/// only the 3625 click arm (`Player.cs:46903-46918`) lands here.
+/// only the 3625 click arm (`Player.cs:47396-47411`) lands here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WiringTool {
     /// The wrench family: 509 red, 850 blue, 851 green, 3612 yellow.
@@ -37,7 +37,7 @@ pub(crate) enum WiringTool {
     Actuator,
     /// 3620 — the Actuation Rod.
     ActuationRod,
-    /// 3625 — the Multicolor Wrench (`Player.cs:46903-46918`).
+    /// 3625 — the Multicolor Wrench (`Player.cs:47396-47411`).
     MulticolorWrench,
 }
 
@@ -58,7 +58,41 @@ fn wiring_tool(kind: u16) -> Option<WiringTool> {
     })
 }
 
-/// `Player.CanDoWireStuffHere` (`Player.cs:46920-46943`): the wire may go on
+/// Whether `kind` is one of the wiring tools of `ItemCheck_UseWiringTools`
+/// (`Player.cs:47245`): the wrench family, the wire cutter, the Actuator, the
+/// Actuation Rod and the Multicolor Wrench.
+pub(crate) fn is_wiring_tool(kind: u16) -> bool {
+    wiring_tool(kind).is_some()
+}
+
+/// The C# wire-stock scan (`Player.cs:47263-47270`, the same loop at
+/// `:47285`/`:47307`/`:47329`): `for (int i = 0; i < 58; i++)` over the 50
+/// grid slots and the 4 coin + 4 ammo cells (C# indices 50..57, `app.equip`).
+/// Returns `(which, index)`: 0 grid, 1 coin, 2 ammo.
+fn wire_slot(app: &App) -> Option<(u8, usize)> {
+    if let Some(i) = app
+        .inventory
+        .iter()
+        .position(|s| s.kind == WIRE_ITEM && s.count > 0)
+    {
+        return Some((0, i));
+    }
+    if let Some(i) = app
+        .equip
+        .coins
+        .iter()
+        .position(|s| s.kind == WIRE_ITEM && s.count > 0)
+    {
+        return Some((1, i));
+    }
+    app.equip
+        .ammo
+        .iter()
+        .position(|s| s.kind == WIRE_ITEM && s.count > 0)
+        .map(|i| (2, i))
+}
+
+/// `Player.CanDoWireStuffHere` (`Player.cs:47414-47437`): the wire may go on
 /// any tile in the world except the unbreakable wall (350) and — while the
 /// Golem still lives — the temple's own wall (87).
 fn can_do_wire_stuff_here(app: &App, tx: i32, ty: i32) -> bool {
@@ -71,7 +105,7 @@ fn can_do_wire_stuff_here(app: &App, tx: i32, ty: i32) -> bool {
     if t.wall == 350 {
         return false;
     }
-    // `!NPC.downedGolemBoss` (`Player.cs:46932-46942`): in a dual-dungeons
+    // `!NPC.downedGolemBoss` (`Player.cs:47425-47435`): in a dual-dungeons
     // world a temple-style wall above the surface refuses the wires, and the
     // plain wall-87 arm covers the classic world. S1-D-3: the flag DOES exist
     // (`world.downed_golem`, the body's death chain writes it).
@@ -92,7 +126,7 @@ fn can_do_wire_stuff_here(app: &App, tx: i32, ty: i32) -> bool {
     true
 }
 
-/// `Player.ItemCheck_UseWiringTools` (`Player.cs:46749-46920`): the wrench
+/// `Player.ItemCheck_UseWiringTools` (`Player.cs:47243-47412`): the wrench
 /// family places the wires, the cutter takes them off and the Actuator item
 /// turns the tile into an actuator. The tools consume a Wire item (530) from
 /// the inventory — never the tool itself.
@@ -109,38 +143,52 @@ pub(crate) fn use_wiring_tool(app: &mut App, tx: i32, ty: i32) -> bool {
     match tool {
         WiringTool::Place(color) => {
             // The C#'s inventory scan for the Wire item (530)
-            // (`Player.cs:46791-46798`) — the first slot that holds one.
-            let Some(slot) = app
-                .inventory
-                .iter()
-                .position(|s| s.kind == WIRE_ITEM && s.count > 0)
-            else {
+            // (`Player.cs:47263-47270` — `for (int i = 0; i < 58; i++)`): the
+            // first carry slot that holds one — the 50 grid slots, then the
+            // 4 coin + 4 ammo cells the port keeps in `app.equip` (C#
+            // indices 50..57).
+            let Some((which, slot)) = wire_slot(app) else {
                 return false;
             };
             if !edit::place_wire(&mut app.world, tx, ty, color) {
                 return false;
             }
-            app.inventory[slot].count -= 1;
-            if app.inventory[slot].count == 0 {
-                app.inventory[slot] = crate::item::EMPTY_SLOT;
+            let cell = match which {
+                0 => &mut app.inventory[slot],
+                1 => &mut app.equip.coins[slot],
+                _ => &mut app.equip.ammo[slot],
+            };
+            cell.count -= 1;
+            if cell.count == 0 {
+                *cell = crate::item::EMPTY_SLOT;
             }
             wire_placed_feedback(app, tx, ty);
             true
         }
         WiringTool::Cut => {
-            // The C#'s cutter order (`Player.cs:46855-46881`): the ACTUATOR
-            // first (`KillActuator`, :46857), then the yellow wire, the green,
+            // The C#'s cutter order (`Player.cs:47348-47375`): the ACTUATOR
+            // first (`KillActuator`, :47350), then the yellow wire, the green,
             // the blue and the red. Each successful kill is its own arm.
             if edit::kill_actuator(&mut app.world, tx, ty) {
-                // `WorldGen.KillActuator` (`WorldGen.cs:58022-58039`): the
+                // `WorldGen.KillActuator` (`WorldGen.cs:58611-58628`): the
                 // `PlaySound(0)` (case-0 variation + pitch draws) FIRST, then
-                // the drop (`Item.NewItem(..., 849)`, `:58030`), then the five
-                // type-50 dust puffs (`:58032-58035`). The cutter runs in
-                // `Player.ItemCheck` (`Player.cs:46857`) — every draw rides
+                // the drop (`Item.NewItem(..., 849)`, `:58619`), then the five
+                // type-50 dust puffs (`:58621-58624`). The cutter runs in
+                // `Player.ItemCheck` (`Player.cs:47350`) — every draw rides
                 // the `UpdatePlayers` stream in that order.
                 wire_cut_feedback(app, tx, ty);
                 let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                spawn_item_drop(&mut app.items, rng, ACTUATOR_ITEM, 1, tx, ty);
+                // `Item.NewItem(source, i * 16, j * 16, 16, 16, 849)`: the
+                // rect overload centres the 16×16 `WorldItem` at
+                // `(i*16+8, j*16+8)` (`Item.cs:41841-41843`) -> the box left
+                // edge is `i*16` (c25071; the old tile entry added +1 px).
+                spawn_item_drop_centre(
+                    &mut app.items,
+                    rng,
+                    ACTUATOR_ITEM,
+                    1,
+                    glam::Vec2::new(tx as f32 * TILE_PX + 8.0, ty as f32 * TILE_PX + 8.0),
+                );
                 let ctx = app.spawn_ctx();
                 let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
                 tr_core::worldgen_dust::kill_actuator_dust(tx, ty, rng, &mut app.dust, &ctx, &app.world);
@@ -154,16 +202,24 @@ pub(crate) fn use_wiring_tool(app: &mut App, tx: i32, ty: i32) -> bool {
                 WireColor::Red,
             ] {
                 if edit::kill_wire(&mut app.world, tx, ty, color) {
-                    // `WorldGen.KillWire` (`WorldGen.cs:58122-58139`): the
+                    // `WorldGen.KillWire` (`WorldGen.cs:58711-58728`): the
                     // `PlaySound(0)` (case-0 variation + pitch draws) FIRST,
-                    // then the drop (`Item.NewItem(..., 530)`, `:58130`),
-                    // then the five type-50 dust puffs (`:58132-58135`; the
+                    // then the drop (`Item.NewItem(..., 530)`, `:58719`),
+                    // then the five type-50 dust puffs (`:58721-58724`; the
                     // 2/3/4 twins are byte-identical). The cutter runs in
-                    // `Player.ItemCheck` (`Player.cs:46862-46880`) — every
+                    // `Player.ItemCheck` (`Player.cs:47355-47374`) — every
                     // draw rides `UpdatePlayers` in that order.
                     wire_cut_feedback(app, tx, ty);
                     let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                    spawn_item_drop(&mut app.items, rng, WIRE_ITEM, 1, tx, ty);
+                    // Same rect-centre spawn as the actuator drop (`:58719`,
+                    // `Item.cs:41841-41843`): box left = `i*16` (c25071).
+                    spawn_item_drop_centre(
+                        &mut app.items,
+                        rng,
+                        WIRE_ITEM,
+                        1,
+                        glam::Vec2::new(tx as f32 * TILE_PX + 8.0, ty as f32 * TILE_PX + 8.0),
+                    );
                     let ctx = app.spawn_ctx();
                     let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
                     tr_core::worldgen_dust::kill_wire_dust(tx, ty, rng, &mut app.dust, &ctx, &app.world);
@@ -173,10 +229,10 @@ pub(crate) fn use_wiring_tool(app: &mut App, tx: i32, ty: i32) -> bool {
             false
         }
         WiringTool::ActuationRod => {
-            // `Player.cs:46888-46901`: the rod flips the tile's actuator
+            // `Player.cs:47381-47395`: the rod flips the tile's actuator
             // state — the tile must carry the actuator bit, and the lock
             // keeps the rod to one actuation per HOLD (the lock clears only
-            // on `releaseUseItem`, `Player.cs:18802-18804`, run at the
+            // on `releaseUseItem`, `Player.cs:18903-18906`, run at the
             // `update_player` seam — not per tick).
             let Some(inactive) = app.world.tile(tx, ty).map(|t| t.inactive()) else {
                 return false;
@@ -184,28 +240,49 @@ pub(crate) fn use_wiring_tool(app: &mut App, tx: i32, ty: i32) -> bool {
             let Some(p) = app.player.as_mut() else {
                 return false;
             };
-            // The C#'s gate (`Player.cs:46894`): the rod acts when the lock
+            // The C#'s gate (`Player.cs:47387`): the rod acts when the lock
             // is free or when the lock's setting matches the tile's current
             // state — the lock keeps one tile from flipping twice.
             if p.actuation_rod_lock && p.actuation_rod_lock_setting != inactive {
                 return false;
             }
-            if !app.wiring.actuate(&mut app.world, tx, ty) {
+            // c25072 — `Player.ItemCheck` runs under the `UpdatePlayers` swap
+            // (`Main.cs:17754-17757`): `Wiring.Actuate` -> `DeActive`/
+            // `ReActive` -> `WorldGen.SquareTileFrame`'s `genRand` is
+            // `Main.rand` (`WorldGen.cs:4349`) and the `KillTile`/
+            // `Item.NewItem` drops spawn INLINE on that same stream — never
+            // the wiring tick's own stream / the deferred `UpdateWorldGen`
+            // drain.
+            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            let Some(drops) = app.wiring.actuate_with_rng(&mut app.world, tx, ty, rng) else {
                 return false;
+            };
+            for drop in drops {
+                if let Some(id) = crate::registry::object_drop(drop.tile_kind, drop.style) {
+                    let (cx, cy) = drop.spawn_center_px();
+                    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                    crate::world_sim::items::spawn_item_drop_centre(
+                        &mut app.items,
+                        rng,
+                        id,
+                        1,
+                        glam::Vec2::new(cx, cy),
+                    );
+                }
             }
             let now_inactive = app.world.tile(tx, ty).map_or(inactive, |t| t.inactive());
             if now_inactive == inactive {
                 return false;
             }
             p.actuation_rod_lock = true;
-            // `Player.cs:46897`: the lock remembers the state the tile had
+            // `Player.cs:47390`: the lock remembers the state the tile had
             // before the actuation.
             p.actuation_rod_lock_setting = inactive;
             true
         }
         WiringTool::MulticolorWrench => {
-            // `Player.cs:46903-46918` (W4-f11, fold-133): the single-cell mass
-            // operation. The `CanUseItem` throttle (`:52075-52078`) refuses
+            // `Player.cs:47396-47411` (W4-f11, fold-133): the single-cell mass
+            // operation. The `CheckCanUse_Inner` throttle (`:52735-52738`) refuses
             // 3611/3625 while `wireOperationsCooldown` stands — no positive
             // setter exists in 1.4.5.8, but the gate keeps the shape.
             if app
@@ -269,35 +346,18 @@ pub(crate) fn use_wiring_tool(app: &mut App, tx: i32, ty: i32) -> bool {
     }
 }
 
-/// The wiring tools' placement feedback (W4-c14): the C#'s
-/// `SoundEngine.PlaySound(0, i * 16, j * 16)` inside `WorldGen.PlaceWire`
-/// / `PlaceWire2` / `PlaceWire3` / `PlaceWire4` (`WorldGen.cs:58115`/
-/// `:58145`/`:58175`/`:58205`) and `PlaceActuator` (`:58015`) - the case-0
-/// `Next(3)` Dig variation + `Next(-10, 11) * 0.01` pitch
-/// (`LegacySoundPlayer.cs:442-450`) ride the `UpdatePlayers` stream (the
-/// tools run in `Player.ItemCheck`, `Player.cs:46789-46886`, under the
-/// `Main.cs:17754` swap) and only after the attenuation gate passed. The
-/// v1 port pinned a flat `Dig_1` - the pitched case-0 path replaces it.
-/// The net message 17 has no wire flavour in the port (the local wire
-/// state is the truth).
-/// The wiring tools' feedback: the C#'s `SoundEngine.PlaySound(0, i * 16,
-/// j * 16)` — the ten identical sites inside `PlaceActuator`/`KillActuator`
-/// and the four `PlaceWireN`/`KillWireN` pairs (`WorldGen.cs:58015`/
-/// `:58026`/`:58115`/`:58126`/`:58145`/`:58156`/`:58175`/`:58186`/
-/// `:58205`/`:58216`). W4-g24: the v1 stand-in played a pinned `Dig_1`
-/// with NO draws; the faithful case 0 (`LegacySoundPlayer.cs:440-452`)
-/// draws the `Next(3)` variation + the `Next(-10, 11) * 0.01` pitch on the
-/// caller's stream — the tools run in `Player.ItemCheck` under the
-/// `Main.cs:17754` `UpdatePlayers` swap — only AFTER the attenuation gate
-/// (`play_place_sound`, the S1-E-21b path). The net message 17 the port
-/// has no wire flavour for (the local wire state is the truth).
-/// j * 16)` (`WorldGen.PlaceWire` `WorldGen.cs:58115`, `KillWire` `:58126`,
-/// `PlaceActuator` `:58015`, `KillActuator` `:58026`) — the int overload's
-/// case 0: the `Next(3)` Dig variation pick + the `Next(-10, 11) * 0.01`
-/// pitch ride the caller's `UpdatePlayers` stream (the tools run in
-/// `Player.ItemCheck_UseWiringTools`, `Main.cs:17754`), the Dig slot
-/// Stop/re-creates (research/32 D1/D4). The net message 17 the port has
-/// no wire flavour for (the local wire state is the truth).
+/// The wiring tools' placement/cut feedback (W4-c14/W4-g24, c25077): the
+/// ten identical `SoundEngine.PlaySound(0, i * 16, j * 16)` sites inside
+/// `WorldGen.PlaceActuator`/`KillActuator` (`WorldGen.cs:58604`/`:58615`)
+/// and the four `PlaceWireN`/`KillWireN` pairs (`:58704`/`:58715`/`:58734`/
+/// `:58745`/`:58764`/`:58775`/`:58794`/`:58805`) — every one is the same
+/// int-overload case 0 (`LegacySoundPlayer.cs:440-452`): the `Next(3)` Dig
+/// variation pick + the `Next(-10, 11) * 0.01` pitch on the caller's
+/// `UpdatePlayers` stream (the tools run in `Player.ItemCheck_UseWiringTools`,
+/// `Player.cs:46749-46920`, under the `Main.cs:17754` swap), only AFTER the
+/// attenuation gate (`play_place_sound`, the S1-E-21b path). The Dig slot
+/// Stop/re-creates (research/32 D1/D4); the net message 17 has no wire
+/// flavour in the port (the local wire state is the truth).
 pub(super) fn wire_placed_feedback(app: &mut App, tx: i32, ty: i32) {
     app.audio.play_place_sound(
         (0, 1),
@@ -307,19 +367,11 @@ pub(super) fn wire_placed_feedback(app: &mut App, tx: i32, ty: i32) {
     );
 }
 
-/// The cutter's feedback (W4-c14): `WorldGen.KillActuator` (`:58026`) and
-/// `KillWire` / `KillWire2` / `KillWire3` / `KillWire4` (`:58126`/`:58156`/
-/// `:58186`/`:58216`) play the same Dig-0 site family BEFORE the drop -
-/// the case-0 variation + pitch draws ride the `UpdatePlayers` stream
-/// (the cutter runs in `Player.ItemCheck`, `Player.cs:46855-46881`), only
-/// when audible. The v1 pinned `Dig_1` stand-in is gone.
+/// The cutter's feedback: the byte-identical Dig-0 site family
+/// (`WorldGen.KillActuator`/`KillWire` — `WorldGen.cs:58615`/`:58715`/...)
+/// BEFORE the drop; one shared helper body (c25077).
 fn wire_cut_feedback(app: &mut App, tx: i32, ty: i32) {
-    app.audio.play_place_sound(
-        (0, 1),
-        tx as f32 * TILE_PX,
-        ty as f32 * TILE_PX,
-        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-    );
+    wire_placed_feedback(app, tx, ty);
 }
 
 #[cfg(test)]
@@ -564,11 +616,11 @@ mod tests {
     }
 
     /// The Actuator item turns the tile into an actuator (`WorldGen.
-    /// PlaceActuator`, `WorldGen.cs:58011-58020`) and burns ONE from the stack:
+    /// PlaceActuator`, `WorldGen.cs:58600-58609`) and burns ONE from the stack:
     /// the branch (`Player.cs:46883-46886`) decrements nothing itself, but the
     /// Actuator is `consumable` (`Item.cs:11331`) and `ApplyItemTime` sets
     /// `itemTime == itemTimeMax`, so the generic consumable block
-    /// (`Player.cs:43280-43325`) spends one the same tick. The v1 port kept the
+    /// (`Player.cs:43691-43736`) spends one the same tick. The v1 port kept the
     /// stack whole — that was WRONG.
     #[test]
     fn the_actuator_item_marks_the_tile_and_consumes_one() {
@@ -579,12 +631,18 @@ mod tests {
         let t = app.world.tile(10, 19).unwrap();
         assert!(t.flags & tr_core::tile::FLAG_ACTUATOR != 0, "the actuator bit");
         assert_eq!(app.inventory[app.selected].count, 2, "one actuator consumed");
-        // The last one empties the slot to air (`SetDefaults(0)`, `:43321-43324`).
+        // c25076: the last one leaves kind 849 / count 0 (IsAir) through the
+        // swing (`Player.cs:43728-43735`); `TurnToAir` runs at the
+        // animation-zero head (`:43234-43238`).
         app.inventory[app.selected] = slot(849, 1);
         let j = app.world.index(11, 19);
         app.world.tiles[j].kind = 1;
         app.world.tiles[j].flags |= FLAG_ACTIVE;
         assert!(use_wiring_tool(&mut app, 11, 19));
+        assert_eq!(app.inventory[app.selected].kind, 849, "type kept through the swing");
+        assert_eq!(app.inventory[app.selected].count, 0, "0-stack is IsAir");
+        // The animation is over (`swing == 0`): the next check TurnsToAir.
+        assert!(!use_wiring_tool(&mut app, 11, 19));
         assert_eq!(app.inventory[app.selected].kind, 0, "the slot went to air");
     }
 

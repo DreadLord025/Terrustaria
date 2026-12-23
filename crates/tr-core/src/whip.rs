@@ -736,7 +736,7 @@ pub fn electric_eel_lightning_blast(
         num += 1;
         let vector = next_vector2_from_rectangle(rng, npc_hit.hitbox);
         let vector2 = next_vector2_from_rectangle(rng, npc.hitbox);
-        on_bolt(npc, vector, vector2, PROC_EEL_BOLT_DAMAGE, rng);
+        on_bolt(npc, vector, vector2, PROC_EEL_BOLT_DAMAGE, &mut *rng);
     }
     changes.added_flat_damage += PROC_EEL_FLAT + num * PROC_EEL_FLAT;
 }

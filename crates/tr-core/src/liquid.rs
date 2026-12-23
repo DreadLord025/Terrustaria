@@ -247,6 +247,11 @@ pub struct LiquidSystem {
     /// (`:11035-11046`) restores; boots solid (`Main.cs:7750`). Seeded from
     /// the world slot in [`Self::new`].
     boulder_484_solid: bool,
+    /// `Main.tileSolid[225]` (Hive): the live slot the remix Spreading Grass
+    /// arm leaves false after its `QuickWater(-2)` (`WorldGen.cs:18569`) and
+    /// the Piles tail restores (`:19616`); boots solid (`Main.cs:10522`).
+    /// Seeded from the world slot in [`Self::new`].
+    hive_225_solid: bool,
     /// `Main.UnderworldLayer` (`Main.cs:2790`, `maxTilesY - 200`) — the depth
     /// gate of the water evaporation (`Liquid.cs:468`). Production seeds it
     /// from the world height in [`Self::new`]; the flow witnesses pin it to
@@ -562,6 +567,7 @@ impl LiquidSystem {
             gen_ignore_water: false,
             bubble_solid: true,
             boulder_484_solid: world.tile_solid_484,
+            hive_225_solid: world.tile_solid_225,
             // `Main.UnderworldLayer = maxTilesY - 200` (`Main.cs:2790`).
             underworld_layer: world.height - 200,
         }
@@ -2841,6 +2847,9 @@ impl LiquidSystem {
             return false;
         }
         if kind == 484 && !self.boulder_484_solid {
+            return false;
+        }
+        if kind == 225 && !self.hive_225_solid {
             return false;
         }
         if kind == 379 {

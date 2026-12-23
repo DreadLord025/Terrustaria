@@ -347,9 +347,13 @@ pub struct SpriteRenderer {
     pub(crate) pipelines: [wgpu::RenderPipeline; 3],
     pub(crate) bgl: wgpu::BindGroupLayout,
     pub(crate) sampler: wgpu::Sampler,
-    /// The linear-clamp sampler (`CaptureCamera._downscaleSampleState`,
-    /// `CaptureCamera.cs:107`) — the capture downscale's composite only.
+    /// The linear-clamp sampler (`Main.DefaultSamplerState`'s `drawToScreen`
+    /// arm `Main.cs:2988-2992` and `MountedSamplerState`,
+    /// `LegacyPlayerRenderer.cs:26-30`).
     pub(crate) linear_sampler: wgpu::Sampler,
+    /// XNA `SamplerState.AnisotropicClamp`: the capture downscale's sampler
+    /// (`CaptureCamera._downscaleSampleState`, `CaptureCamera.cs:107`).
+    pub(crate) anisotropic_sampler: wgpu::Sampler,
     /// World-range bind groups indexed by [`AtlasSampler::index`]: the C#
     /// `Main.DefaultSamplerState` (`Main.cs:2984-2994`) is `LinearClamp` under
     /// `drawToScreen` and `PointClamp` otherwise. Index 0 is the frozen default
@@ -596,12 +600,7 @@ pub(crate) fn atlas_sampler_descriptor_for(
 
 /// The linear-clamp sampler: XNA `SamplerState.LinearClamp` (the
 /// `drawToScreen` arm of `Main.DefaultSamplerState`, `Main.cs:2988-2992`,
-/// and of `MountedSamplerState`, `LegacyPlayerRenderer.cs:26-30`) and the
-/// capture downscale: XNA `SamplerState.AnisotropicClamp`
-/// (`CaptureCamera.cs:107`, `_downscaleSampleState`, `:198-199`) — the one
-/// non-atlas sprite draw. It stays a linear min/mag + clamp stand-in for the
-/// capture downscale (a real anisotropic sampler is
-/// [`anisotropic_clamp_sampler_descriptor`]).
+/// and of `MountedSamplerState`, `LegacyPlayerRenderer.cs:26-30`).
 pub(crate) fn linear_clamp_sampler_descriptor() -> wgpu::SamplerDescriptor<'static> {
     wgpu::SamplerDescriptor {
         label: Some("linear-clamp-sampler"),
@@ -615,9 +614,10 @@ pub(crate) fn linear_clamp_sampler_descriptor() -> wgpu::SamplerDescriptor<'stat
 }
 
 /// XNA `SamplerState.AnisotropicClamp` (`MountedSamplerState`,
-/// `LegacyPlayerRenderer.cs:22-32`): anisotropic min/mag/mip with clamp
-/// addressing. wgpu 30 exposes `SamplerDescriptor::anisotropy_clamp` on every
-/// backend (`wgpu_types::Features::ANISOTROPIC_FILTERING`: "All backends and
+/// `LegacyPlayerRenderer.cs:22-32`, and the capture downscale
+/// `CaptureCamera._downscaleSampleState`, `CaptureCamera.cs:107`):
+/// anisotropic min/mag/mip with clamp addressing. wgpu 30 exposes
+/// `SamplerDescriptor::anisotropy_clamp` on every backend (`wgpu_types::Features::ANISOTROPIC_FILTERING`: "All backends and
 /// all devices support anisotropic filtering"); `anisotropy_clamp > 1`
 /// requires linear min/mag/mip filters, matching XNA's
 /// `TextureFilter.Anisotropic`. `MaxAnisotropy` is XNA's default 4.
@@ -1079,6 +1079,7 @@ impl SpriteRenderer {
             bgl: layout,
             sampler,
             linear_sampler,
+            anisotropic_sampler,
             bind_world,
             bind_ui,
             font_view,

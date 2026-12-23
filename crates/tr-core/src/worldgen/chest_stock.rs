@@ -454,19 +454,14 @@ pub type ChestPrefixSweepHook<'a> =
 /// tests' `generate` path) only the empty anchor record is pushed — no
 /// stocking draws, and `World.chests` still matches the placement count.
 ///
-/// NOTE (c3236 / a19-022): the C# rolls the family main-item draws
-/// (`SelectRandom` at `:36459`/`:36491`, the getGood `Next(num)` overrides
-/// at `:36460`/`:36500`/`:36526`/`:36537`/`:36545`/`:36561`/`:36570`)
-/// INSIDE the placement loop, BEFORE `PlaceChest` (`:36622`), so a failed
-/// attempt (`num8 < 0`, `:36623`) still consumes them. The port draws them
-/// in the hook, once per successful placement — moving them before
-/// `PlaceChest` needs `buried_chest.rs`'s loop and `chest_gen.rs`'s tables
-/// (cross-file, outside F168).
-///
-/// The `plain_wood` half of the `flag` (`WorldGen.cs:36435-36438`) is derived
-/// from the ARGUMENTS here; callers that hold the resolved flag
+/// The `flag` half (`WorldGen.cs:36435-36438`) is derived from the
+/// site's ARGUMENTS here; callers that hold the resolved flag
 /// (`buried_chest.rs`'s `BuriedChestPlace::plain_wood`) use
-/// [`stock_placed_chest_plain`] instead.
+/// [`stock_placed_chest_plain`] instead. The pre-`PlaceChest` family draws
+/// (desert/ice `SelectRandom`, the getGood `Next(num)` overrides at
+/// `:36460`/`:36500`/`:36526`/`:36537`/`:36545`/`:36561`/`:36570`, the 939
+/// override) run in `buried_chest.rs` on every placement attempt and the
+/// resolved `main_item` rides `ChestSiteEvent`; the hook consumes it.
 pub fn stock_placed_chest(
     world: &mut World,
     hook: Option<&mut ChestStockHook<'_>>,

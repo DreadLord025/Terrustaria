@@ -1086,7 +1086,7 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
     if env.net_mode != 2 {
         if let Some((lx, ly, lw, lh, dead)) = env.local_player {
             if !dead {
-                // HitboxForBestiaryNearbyCheck (Player.cs:3313-3321):
+                // HitboxForBestiaryNearbyCheck (Player.cs:3300-3308):
                 // the hitbox inflated +300/+200.
                 let near = (lx as i32 - 300, ly as i32 - 200, lw + 600, lh + 400);
                 let hitbox = (npc.x as i32, npc.y as i32, w as i32, h as i32);
@@ -1793,5 +1793,24 @@ mod tests {
         expect(585, [65, 105, 225]); // RoyalBlue
         expect(586, [255, 105, 180]); // HotPink — the old clamp hit index 2
         expect(582, [255, 105, 180]); // HotPink — below the family
+    }
+
+    /// c10443 — `GetFairyCircleOffset` (`NPC.cs:49294-49297`) feeds the
+    /// angle through `ToRotationVector2` = `(float)Math.Cos(f)`,
+    /// `(float)Math.Sin(f)` (`Utils.cs:1733-1736`): cos/sin in double,
+    /// cast to f32, not the f32 intrinsics. Pin the bits at t = 68
+    /// (cos differs by 1 ulp) and t = 89 (sin differs by 1 ulp).
+    #[test]
+    fn s112_the_circle_offset_is_double_cos_sin() {
+        for t in [68.0f32, 89.0f32] {
+            let elapsed = t / 65.0;
+            let a = std::f32::consts::PI * 2.0 * elapsed + std::f32::consts::FRAC_PI_2;
+            let cf = (a as f64).cos() as f32;
+            let sf = (a as f64).sin() as f32;
+            let got = fairy_circle_offset(elapsed, 0.0, 14.0, 1);
+            let want = Vec2::new(cf, sf - 1.0) * Vec2::new(-6.0, 14.0);
+            assert_eq!(got.x.to_bits(), want.x.to_bits(), "cos @t={t}");
+            assert_eq!(got.y.to_bits(), want.y.to_bits(), "sin @t={t}");
+        }
     }
 }

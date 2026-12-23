@@ -93,7 +93,7 @@ pub(super) fn underground_grass_tail(
                     }
                 }
                 if flag4 {
-                    super::jungle::place_jungle_plant(world, i, min_j, 238, 0, 0, true);
+                    super::jungle::place_jungle_plant(world, i, min_j, 238, 0, 0, true, rng);
                     // `:75272-75274`: frame the bulb and its neighbours —
                     // `SquareTileFrame(238)` → `CheckJunglePlant` re-derives
                     // the 2×2 patch (and would summon Plantera on a break);
@@ -142,6 +142,7 @@ pub(super) fn underground_grass_tail(
                         rng.next_max(3),
                         0,
                         true,
+                        rng,
                     );
                     // `:75304-75305`: the fruit's reframes (`CheckJunglePlant`
                     // re-validates the 2×2 patch; a break drops item 1291) on
@@ -153,9 +154,9 @@ pub(super) fn underground_grass_tail(
             }
             // `:75313-75327`: the jungle rose 233 — the 3-wide Next(8)
             // style, the 2-wide Next(12)/styleY-1 fallback.
-            super::jungle::place_jungle_plant(world, i, min_j, 233, rng.next_max(8), 0, true);
+            super::jungle::place_jungle_plant(world, i, min_j, 233, rng.next_max(8), 0, true, rng);
             if !world.tile(i, min_j).is_some_and(|t| t.kind == 233) {
-                super::jungle::place_jungle_plant(world, i, min_j, 233, rng.next_max(12), 1, true);
+                super::jungle::place_jungle_plant(world, i, min_j, 233, rng.next_max(12), 1, true, rng);
             }
         }
         _ => {}

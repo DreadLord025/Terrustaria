@@ -5292,6 +5292,7 @@ pub(crate) fn draw_tiles(
                 *ess_scale,
                 params.disco,
                 player.map_or(0, |pl| pl.misc_counter),
+                crate::ui::PlayerColors::from_player(player),
             );
         }
     }

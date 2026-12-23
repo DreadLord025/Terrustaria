@@ -8104,7 +8104,9 @@ impl App {
             platform: 9,
             player_id: String::new(),
             platform_name: None,
-            host: false,
+            // `NetMessage.cs:1778`: `Main.netMode == 2 &&
+            // Netplay.DoesPlayerSlotCountAsAHost(number)` (c2899/c2901).
+            host: snap.counts_as_host,
         }));
         let mut ps = self.player_state_of(snap);
         if snap.id == self.local_id {
@@ -8247,7 +8249,7 @@ impl App {
                 player_item_slot::ARMOR_0 + i as i16,
                 net::NetItem {
                     kind: p.equipped[i] as i16,
-                    stack: 1,
+                    stack: i16::from(p.equipped[i] != 0),
                     prefix: p.equipped_prefix[i].min(255) as u8,
                     favorited: false,
                     blocked: false,
@@ -8259,7 +8261,7 @@ impl App {
                 player_item_slot::DYE_0 + i as i16,
                 net::NetItem {
                     kind: p.dye_slots[i] as i16,
-                    stack: 1,
+                    stack: i16::from(p.dye_slots[i] != 0),
                     prefix: 0,
                     favorited: false,
                     blocked: false,
@@ -8271,7 +8273,7 @@ impl App {
                 player_item_slot::MISC_DYE_0 + i as i16,
                 net::NetItem {
                     kind: p.misc_dye_slots[i] as i16,
-                    stack: 1,
+                    stack: i16::from(p.misc_dye_slots[i] != 0),
                     prefix: 0,
                     favorited: false,
                     blocked: false,
@@ -8320,7 +8322,10 @@ impl App {
             vx: p.vx,
             vy: p.vy,
             hp: p.hp,
-            max_hp: p.max_hp,
+            // `NetMessage.cs:527-528`/`:972-973`: 16/42 carry the base
+            // `statLifeMax`/`statManaMax` (`life_max_base`/`mana_max_base`),
+            // not the effective `statLifeMax2`/`statManaMax2` (c2904).
+            max_hp: p.life_max_base,
             facing: p.facing,
             selected: self.selected as u16,
             on_ground: p.on_ground,
@@ -8333,7 +8338,7 @@ impl App {
             stat_life_max2: p.stat_life_max2,
             hostile: p.hostile,
             mana: p.mana,
-            max_mana: p.mana_max,
+            max_mana: p.mana_max_base,
             buffs: p
                 .buffs
                 .buff_type
@@ -8347,6 +8352,21 @@ impl App {
                 loadout: p.current_loadout_index.clamp(0, u8::MAX as usize) as u8,
                 hide_accessory: accessory_visibility_mask(&p.hide_visible_accessory),
             }),
+            // `NetMessage.cs:1639-1645`: the live `piggyBankProjTracker` /
+            // `voidLensChest` (c2905; the port has no piggy-bank tracker, so
+            // that half stays default).
+            trackers: Some(net::ProjectileTrackers {
+                player_id: 0,
+                piggy_bank: net::TrackedProjectileRef::default(),
+                void_lens: net::TrackedProjectileRef {
+                    key: p.void_lens_chest.key,
+                    kind: p.void_lens_chest.kind,
+                },
+            }),
+            // The host-and-play local player is the loopback client, which
+            // `Netplay.DoesPlayerSlotCountAsAHost(0)` counts as a host
+            // (`Netplay.cs:432-439`; c2899/c2901).
+            counts_as_host: true,
             inventory,
             ..Default::default()
         })
@@ -8719,6 +8739,22 @@ impl App {
         }
     }
 
+    /// `Player.Hooks.PlayerConnect` (`Player.cs:296-299`, fired by `case 14`'s
+    /// false->true active flip, `MessageBuffer.cs:1134-1144`):
+    /// `PressurePlateHelper.ResetPlayer(playerIndex)` only.
+    fn client_player_connect(&mut self, id: u32) {
+        self.wiring.release_player_plates(&mut self.world, id as u8);
+    }
+
+    /// `Player.Hooks.PlayerDisconnect` (`Player.cs:301-305`, fired by `case
+    /// 14`'s active->false flip / the port's `S2c::Left`):
+    /// `PressurePlateHelper.ResetPlayer` + `Projectile.ResetPlayer` (every
+    /// active projectile owned or key-spawned by the slot deactivates).
+    fn client_player_disconnect(&mut self, id: u32) {
+        self.wiring.release_player_plates(&mut self.world, id as u8);
+        self.projectiles.reset_player(id as u8);
+    }
+
     /// Client side: the state machine walk, the world install and the
     /// in-world relays.
     fn client_event(&mut self, client: &net::Client, ev: net::ClientEvent) {
@@ -9071,7 +9107,7 @@ impl App {
                         p.hair = pi.hair;
                         p.hair_dye = pi.hair_dye;
                         p.hide_visible_accessory = pi.hide_visible_accessory;
-                        p.hide_misc = std::array::from_fn(|i| (pi.hide_misc >> i) & 1 != 0);
+                        p.hide_misc = pi.hide_misc;
                         p.hair_color = pi.hair_color;
                         p.skin_color = pi.skin_color;
                         p.eye_color = pi.eye_color;
@@ -9116,8 +9152,18 @@ impl App {
                             name: format!("Player {}", player_id),
                             ..Default::default()
                         });
+                    // `MessageBuffer.cs:1134-1144`: a false->true active flip
+                    // runs `Player.Hooks.PlayerConnect` (`Player.cs:296-299`):
+                    // `PressurePlateHelper.ResetPlayer`.
+                    self.client_player_connect(player_id as u32);
                 } else {
-                    self.remote_players.remove(&(player_id as u32));
+                    let was_active = self.remote_players.remove(&(player_id as u32)).is_some();
+                    // `MessageBuffer.cs:1134-1144`: only an active->inactive
+                    // flip runs `Player.Hooks.PlayerDisconnect`
+                    // (`Player.cs:301-305`: plate reset + projectile reset).
+                    if !active && was_active {
+                        self.client_player_disconnect(player_id as u32);
+                    }
                 }
             }
             // Disconnects: the C# sets statusText and reopens the menu
@@ -9144,6 +9190,10 @@ impl App {
             }
             S2c::Left { id } => {
                 self.remote_players.remove(&id);
+                // The host's `Left` is the inactive `14` (`NetMessage.cs:2950`,
+                // `MessageBuffer.cs:1131-1144`): the active->inactive flip runs
+                // `Player.Hooks.PlayerDisconnect` (`Player.cs:301-305`).
+                self.client_player_disconnect(id);
             }
             // `case 13` тАФ a peer's per-tick state. The client discards its
             // own echo (`MessageBuffer.cs:955`) and applies the C#'s
@@ -9364,6 +9414,18 @@ impl App {
             // knockback rides the `23` snapshots.
             S2c::NpcStrike(st) => {
                 let slot = st.npc as u32;
+                // `MessageBuffer.cs:1868`: the client `Invariant.Assert`s the
+                // struck slot's generation (`Invariant.cs:14-42` logs and
+                // continues, so a mismatch is diagnostic only, not a drop gate).
+                if let Some(&(_, tracked_gen)) = self.net_npc_gen.get(&slot) {
+                    if tracked_gen != u32::from(st.generation) {
+                        log::warn!(
+                            "NPC Generation desync slot: {} type: {}",
+                            slot,
+                            st.generation
+                        );
+                    }
+                }
                 // `MessageBuffer.cs:1851`: `int num218 = reader.ReadByte() - 1`
                 // (`-1..=254`). The wire byte is `hit_direction.wrapping_add(1)`
                 // (`net.rs`), so rebuild the C# int from the i8 field.
@@ -9520,6 +9582,10 @@ impl App {
                 if let Some(npc) = self.net_npcs.get_mut(&slot) {
                     npc.hurt_cd = 0.18;
                     npc.just_hit = true;
+                    // `NPC.cs:82258`/`:82480`: the accepted strike records the
+                    // raw hitDirection (`num218`, `-1..=254`) for HitEffect/the
+                    // batched death feed.
+                    npc.last_hit_dir = hit_dir;
                 }
                 self.net_npcs_dirty = true;
                 // The C# runs the full `StrikeNPC_Inner` on the client
@@ -9545,16 +9611,12 @@ impl App {
             S2c::NpcInfo(info) => {
                 let slot = info.slot as u32;
                 let prev_gen = self.net_npc_gen.get(&slot).map(|(_, g)| *g);
-                // `MessageBuffer.cs:1661-1672`: the C# recreates the slot on a
-                // generation mismatch and THEN deactivates a life-0 body, so the
-                // despawn is unconditional; the old guard could leave a ghost
-                // (a14-g22-1).
-                if !info.life_full && info.hp <= 0 {
-                    self.net_npcs.remove(&slot);
-                    self.net_npc_gen.remove(&slot);
-                    self.net_npcs_dirty = true;
-                    return;
-                }
+                // `MessageBuffer.cs:1661-1717`: the C# keeps the inactive
+                // instance in its slot (`life <= 0` -> `active = false`) with
+                // its generation intact and still applies position/velocity/
+                // target/statue/shimmer/releaseOwner; only the spawn bit or a
+                // generation mismatch recreates the slot. A later same-gen
+                // packet merely flips `active` back on (`:1683-1686`).
                 // The slot's generation rides back on this client's strikes.
                 // The first tuple field is the instance identity on the HOST
                 // (the uid); the client stores the wire kind here in the same
@@ -9576,9 +9638,14 @@ impl App {
                 let recreate = !self.net_npcs.contains_key(&slot)
                     || info.spawn
                     || prev_gen != Some(info.generation as u32);
+                // `MessageBuffer.cs:1688-1690`: the smoothing delta reads the
+                // instance's position BEFORE this packet (a same-generation
+                // kind change runs SetDefaults without touching position).
+                let old_pos = self.net_npcs.get(&slot).map(|npc| (npc.x, npc.y));
                 let live_cs_ids: Vec<i32> = self
                     .net_npcs
                     .values()
+                    .filter(|npc| npc.hp > 0)
                     .map(|npc| npc.kind.cs_id() as i32)
                     .collect();
                 let mut npc = if recreate {
@@ -9621,11 +9688,13 @@ impl App {
                 // (`net.rs`), so `old - info` is the C#
                 // `position + anchor - vector7`.
                 if !recreate {
-                    let dx = npc.x - info.x;
-                    let dy = npc.y - info.y;
-                    if dx * dx + dy * dy <= SMOOTHING_RANGE * SMOOTHING_RANGE {
-                        npc.net_offset.x += dx;
-                        npc.net_offset.y += dy;
+                    if let Some((old_x, old_y)) = old_pos {
+                        let dx = old_x - info.x;
+                        let dy = old_y - info.y;
+                        if dx * dx + dy * dy <= SMOOTHING_RANGE * SMOOTHING_RANGE {
+                            npc.net_offset.x += dx;
+                            npc.net_offset.y += dy;
+                        }
                     }
                 }
                 npc.x = info.x;
@@ -9637,18 +9706,14 @@ impl App {
                 // ride flags1 b1/b6; the target the ushort (`:1649-1653`).
                 npc.direction_y = if info.dir_y_down { 1 } else { -1 };
                 npc.sprite_dir = if info.sprite_right { 1 } else { -1 };
-                // `MessageBuffer.cs:1651-1656`/`:1730-1734`: a changed target
-                // stamps `targetSetFrame = Main.EverLastingTicker` (a14-g27-6);
-                // the `65535` sentinel (`-1` on the wire) normalises to 0.
-                let target = if info.target == 65535 {
-                    0
-                } else {
-                    info.target as i32
-                };
-                if npc.target != target {
+                // `MessageBuffer.cs:1701-1705`: compare/store the RAW ushort
+                // (65535 kept); the sentinel resets to 0 only for an ACTIVE NPC
+                // at `:1730-1734`, after the life branch.
+                let raw_target = info.target as i32;
+                if npc.target != raw_target {
                     npc.target_set_frame = u64::from(self.game_update_count);
                 }
-                npc.target = target;
+                npc.target = raw_target;
                 // `MessageBuffer.cs:1735-1739`: the statue flag zeroes
                 // `NPC.value` (`value_override`), NOT `extraValue`; the
                 // shimmer flag sets full transparency.
@@ -9670,21 +9735,31 @@ impl App {
                 // and `SetStrikePhaseChange` has no ported trigger yet тАФ the
                 // flag stays false, the subtraction always runs).
                 let wire_life = if info.life_full { npc.max_hp } else { info.hp };
-                let (pending, phase_change) = crate::app::net_npc_sync::get_pending_damage(
-                    &self.net_pending_damages,
-                    info.slot as i16,
-                    info.generation,
-                );
-                if !phase_change {
-                    npc.hp = wire_life - pending; // `:1671`
-                    // `MessageBuffer.cs:1672-1675` тАФ the ai[] copy rides the
-                    // same !phaseChange gate (the g48 wire body carries ai).
-                    npc.ai = npc_ai_from_wire(npc.kind, info.ai);
+                if wire_life <= 0 {
+                    // `MessageBuffer.cs:1713-1717`: the inactive instance stays
+                    // in the slot (`life = num241; active = false`, the port's
+                    // `hp <= 0` liveness filter in `net_rebuild_lists`); no
+                    // pending-damage subtraction and no ai[] copy.
+                    npc.hp = wire_life;
+                } else {
+                    let (pending, phase_change) =
+                        crate::app::net_npc_sync::get_pending_damage(
+                            &self.net_pending_damages,
+                            info.slot as i16,
+                            info.generation,
+                        );
+                    if !phase_change {
+                        npc.hp = wire_life - pending; // `:1671`
+                        // `MessageBuffer.cs:1672-1675` тАФ the ai[] copy rides the
+                        // same !phaseChange gate (the g48 wire body carries ai).
+                        npc.ai = npc_ai_from_wire(npc.kind, info.ai);
+                    }
                 }
-                // The C#'s despawn gate (`:1661`) reads the WIRE life
-                // (`num175`), not the reconciled one тАФ a predicted-to-death
-                // NPC stays active until the host's own death `23` lands
-                // (the early-despawn branch above handles wire тЙд 0).
+                // `MessageBuffer.cs:1730-1734`: `if (num238 == 65535 &&
+                // nPC8.active) nPC8.target = 0;` тАФ an inactive slot keeps 65535.
+                if info.target == 65535 && wire_life > 0 {
+                    npc.target = 0;
+                }
                 self.net_npcs.insert(slot, npc);
                 self.net_npcs_dirty = true;
             }
@@ -12447,6 +12522,26 @@ impl App {
         if let NetRole::Client(client) = &self.net {
             let info = self.own_player_info(self.local_id as u8);
             client.send(&C2s::PlayerInfo(info));
+        }
+    }
+
+    /// `NetMessage.SendData(4, -1, -1, null, whoAmI)` from the 5043 use arm
+    /// (`Player.cs:45712`, W4-f33): a client re-sends its live `4 PlayerInfo`
+    /// (carrying the biome-torch trio, `NetMessage.cs:183-186`) to the
+    /// server; a host broadcasts its own `4` to every connected client
+    /// (`NetMessage.cs:1906-1915` default broadcast arm); single-player is
+    /// a no-op.
+    pub(crate) fn send_player_identity_push(&self) {
+        match &self.net {
+            NetRole::Client(client) => {
+                let info = self.own_player_info(self.local_id as u8);
+                client.send(&C2s::PlayerInfo(info));
+            }
+            NetRole::Host(server) => {
+                let info = self.own_player_info(0);
+                server.broadcast(&S2c::PlayerInfo(info));
+            }
+            NetRole::Off => {}
         }
     }
 

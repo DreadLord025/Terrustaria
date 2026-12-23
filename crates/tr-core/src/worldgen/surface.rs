@@ -1504,9 +1504,11 @@ pub(crate) fn pass_spreading_grass_remix(
     }
     // `:18553-18571` — `Main.tileSolid[225] = true` ... `QuickWater(-2)` ...
     // the liquid-box drain ... `tileSolid[225] = false` / `[484] = false`.
-    // In the port 225 is already solid in the generated `TILE_SOLID` table
-    // (`Main.cs:10522`) and 484's false poke is the known static-table
-    // deviation (`settle_liquids.rs:174-175`), so both toggles are no-ops.
+    // The Hive 225 and RollingCactus 484 slots are the live
+    // `World::tile_solid_225`/`tile_solid_484` mirrors (read by
+    // `LiquidSystem::kind_solid`): force 225 solid for the QuickWater, then
+    // leave both non-solid for every later pass, as the C# does.
+    world.tile_solid_225 = true;
     {
         let mut sys = crate::liquid::LiquidSystem::new(world);
         sys.set_gen_settle_context(water_line, world.lava_line, true);
@@ -1528,6 +1530,10 @@ pub(crate) fn pass_spreading_grass_remix(
             }
         }
     }
+    // `:18569-18570` — after the drain the C# leaves Hive 225 and
+    // RollingCactus 484 non-solid for the following passes.
+    world.tile_solid_225 = false;
+    world.tile_solid_484 = false;
 }
 
 // --- Surface Ore and Stone (W4-d104 pass 32) --------------------------------

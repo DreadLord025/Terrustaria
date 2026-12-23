@@ -3990,10 +3990,16 @@ mod tests {
         );
         // The weather stream is untouched by the kill path (the two callers'
         // streams differ exactly as the C#'s swaps make them).
+        // c25807 — the `npcs` phase pre-draws the daytime homeless roll
+        // (`Main.cs:66896`) ahead of the Old Man/party draws, so the stream
+        // sits exactly one `Next((int)(27000/dayRate))` past the seed.
+        let mut expected = UnifiedRandom::new(app.world.seed as i32);
+        let day_rate = super::weather_day_rate(&app).max(1);
+        let _ = expected.next_max((27000.0 / day_rate as f64) as i32);
         assert_eq!(
             *app.rngs.stream(crate::app::RngKey::UpdateTime),
-            UnifiedRandom::new(app.world.seed as i32),
-            "UpdateTime untouched by the King's death"
+            expected,
+            "only the npcs-phase pre-drawn homeless roll (c25807)"
         );
     }
 

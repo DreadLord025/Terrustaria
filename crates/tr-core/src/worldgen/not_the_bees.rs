@@ -262,7 +262,7 @@ pub(crate) fn dual_dungeon_tile_sets(gv: &GenVars) -> Option<DungeonTileSets> {
 /// dual-dungeon world's cell sits inside a potential outer dungeon rect and
 /// carries a considered dungeon tile/cracked tile or a considered dungeon
 /// wall/edge/glass wall (`allDungeons: true`, the prebuilt `sets`).
-fn skip_on_dual_dungeons(
+pub(crate) fn skip_on_dual_dungeons(
     world: &World,
     gv: &GenVars,
     x: i32,

@@ -318,17 +318,17 @@ impl Menu {
     fn settings_items(&self) -> Vec<Item> {
         vec![
             // `Lang.menu[114]`/`[210]`/`[63]`/`[65]`/`[218]`/`[219]`/`[103]`/`[5]`
-            // (`Main.cs:49710-49768`).
+            // (`Main.cs:51082-51131`).
             Item::new(crate::lang::menu(114), Act::Nav(Page::General)).scaled(0.75),
             Item::new(crate::lang::menu(210), Act::Nav(Page::Interface)).scaled(0.75),
             Item::new(crate::lang::menu(63), Act::Nav(Page::Video)).scaled(0.75),
             Item::new(crate::lang::menu(65), Act::Nav(Page::Volume)).scaled(0.75),
-            // menuMode 11 row 4 (`Main.cs:49753-49759`): opens 1125
-            // (`Main.cs:50309-50316` is the 1125 Back twin).
+            // menuMode 11 row 4 (`Main.cs:51110-51115`): opens 1125
+            // (`Main.cs:51680-51686` is the 1125 Back twin).
             Item::new(crate::lang::menu(218), Act::Nav(Page::Cursor)).scaled(0.75),
-            // Row 5 (`Main.cs:49752-49758`): `Lang.menu[219]` opens 1127.
+            // Row 5 (`Main.cs:51117-51122`): `Lang.menu[219]` opens 1127.
             Item::new(crate::lang::menu(219), Act::Nav(Page::Controls)).scaled(0.75),
-            // Row 6 (`Main.cs:49759-49763`): `Lang.menu[103]` opens 1213.
+            // Row 6 (`Main.cs:51124-51129`): `Lang.menu[103]` opens 1213.
             Item::new(crate::lang::menu(103), Act::Nav(Page::Language)).scaled(0.75),
             Item::new(crate::lang::menu(5), Act::Nav(Page::Main)).scaled(0.75).at(8.0),
         ]
@@ -355,14 +355,24 @@ impl Menu {
         vec![
             Item::new(on_off(s.pickup_text, &crate::lang::menu(71), &crate::lang::menu(72)), Act::Toggle(Toggle::PickupText)).scaled(0.6),
             Item::new(
-                format!("{} {}", crate::lang::menu(123), crate::lang::menu(124 + s.event_progress.min(2) as usize)),
+                format!(
+                    "{} {}",
+                    crate::lang::menu(123),
+                    crate::lang::menu({
+                        // C# indexes `Lang.menu[124 + invasionProgressMode]`
+                        // unchecked (`Main.cs:51268`): 3 reads [127], -1 reads
+                        // [123]; a value below the table falls back to 0.
+                        let idx = 124i32.wrapping_add(s.event_progress);
+                        if idx < 0 { 0 } else { idx as usize }
+                    })
+                ),
                 Act::Toggle(Toggle::EventProgress),
             ).scaled(0.6),
             Item::new(on_off(s.placement_preview, &crate::lang::menu(128), &crate::lang::menu(129)), Act::Toggle(Toggle::PlacementPreview)).scaled(0.6),
             Item::new(on_off(s.highlight_new_items, &crate::lang::text("LegacyInterface.117"), &crate::lang::text("LegacyInterface.116")), Act::Toggle(Toggle::HighlightNew)).scaled(0.6),
             Item::new(on_off(s.tile_grid, &crate::lang::menu(229), &crate::lang::menu(230)), Act::Toggle(Toggle::TileGrid)).scaled(0.6),
             Item::new(on_off(s.gamepad_instructions, &crate::lang::menu(242), &crate::lang::menu(241)), Act::Toggle(Toggle::GamepadInstructions)).scaled(0.6),
-            // Row 6 (`Main.cs:49941-49946`): `UI.SelectMapBorder`
+            // Row 6 (`Main.cs:51307-51312`): `UI.SelectMapBorder`
             // ("Minimap Border: {0}") with the active `UI.MinimapFrame_*`
             // name; the click calls `CycleSelection` with no sound. The
             // stored key feeds `ui::minimap::style_index` live, so the
@@ -382,16 +392,16 @@ impl Menu {
                 Act::Toggle(Toggle::MinimapFrame),
             )
             .scaled(0.6),
-            // Row 7 (`Main.cs:49947-49952`): `UI.SelectHealthStyle` with
+            // Row 7 (`Main.cs:51314-51320`): `UI.SelectHealthStyle` with
             // `UI.HealthManaStyle_{ActiveSetKeyName}`; no click sound.
             Item::new(
                 crate::lang::text_args("UI.SelectHealthStyle", &[crate::lang::text(&format!("UI.HealthManaStyle_{}", resource_set_label_name(&s.resource_sets)))]),
                 Act::Toggle(Toggle::ResourceSets),
             )
             .scaled(0.6),
-            // Row 8 (`Main.cs:49953-49965`): the plain `UI.Portraits*`
+            // Row 8 (`Main.cs:51322-51333`): the plain `UI.Portraits*`
             // labels — the `switch`'s `_` arm reads Detailed; the click
-            // runs `CycleNPCPortraitMode` (`Main.cs:40297-40315`).
+            // runs `CycleNPCPortraitMode` (`Main.cs:41367-41386`).
             Item::new(
                 crate::lang::text(match s.portrait_preference {
                     1 => "UI.PortraitsCloseUp",
@@ -402,7 +412,7 @@ impl Menu {
                 Act::Toggle(Toggle::PortraitPreference),
             )
             .scaled(0.6),
-            // Row 9 (`Main.cs:49966-49971`): `BigProgressBarSystem.
+            // Row 9 (`Main.cs:51335-51339`): `BigProgressBarSystem.
             // ToggleShowText()` with no sound. The flag is stored only —
             // P4's boss bar owns the numbers rendering.
             Item::new(
@@ -414,7 +424,7 @@ impl Menu {
                 Act::Toggle(Toggle::BossBarText),
             )
             .scaled(0.6),
-            // Row 10 (`Main.cs:49972-49979`): the
+            // Row 10 (`Main.cs:51341-51346`): the
             // `UI.FlashyEffectsInterfaceOn/Off` pair.
             Item::new(
                 on_off(
@@ -430,15 +440,15 @@ impl Menu {
     }
 
     // `menuMode == 1111` (`Main.cs:51356-51465`): `num2 = 186`, `num4 = 30`,
-    // nine 0.6 rows plus the `Lang.menu[5]` Back at `array4[9] = 8`
+    // ten 0.6 rows plus the `Lang.menu[5]` Back at index 10, `array4[10] = 8`
     // (`:51447-51464`). The Back row keeps the 1.0 default — only the first
-    // nine `array7` entries are set to 0.6 — so Back is bigger.
+    // ten `array7` entries are set to 0.6 (`array7[0..9]`) — so Back is bigger.
     fn video_items(&self) -> Vec<Item> {
         let s = &self.settings;
         vec![
-            // Row 0 (`Main.cs:49992-49996`): `Lang.menu[51]` opens 111.
+            // Row 0 (`Main.cs:51360-51365`): `Lang.menu[51]` opens 111.
             Item::new(crate::lang::menu(51), Act::Nav(Page::Resolution)).scaled(0.6),
-            // menuMode 1111 row 1 (`Main.cs:49996-50002`): `Lang.menu[52]`
+            // menuMode 1111 row 1 (`Main.cs:51367-51372`): `Lang.menu[52]`
             // opens the parallax slider (28).
             Item::new(crate::lang::menu(52), Act::Nav(Page::Parallax)).scaled(0.6),
             Item::new(crate::lang::menu(247 + s.frame_skip.min(2) as usize), Act::Toggle(Toggle::FrameSkip)).scaled(0.6),
@@ -465,7 +475,7 @@ impl Menu {
             Item::new(on_off(s.blood, &crate::lang::menu(132), &crate::lang::menu(133)), Act::Toggle(Toggle::Blood)).scaled(0.6),
             Item::new(on_off(s.miners_wobble, &crate::lang::menu(250), &crate::lang::menu(251)), Act::Toggle(Toggle::MinersWobble)).scaled(0.6),
             Item::new(on_off(s.tiles_sway, &crate::lang::text("UI.TilesSwayInWindOn"), &crate::lang::text("UI.TilesSwayInWindOff")), Act::Toggle(Toggle::TilesSway)).scaled(0.6),
-            // Row 9 (`Main.cs:50072-50077`): `UI.Effects` opens 2008.
+            // Row 9 (`Main.cs:51440-51445`): `UI.Effects` opens 2008.
             Item::new(crate::lang::text("UI.Effects"), Act::Nav(Page::Effects)).scaled(0.6),
             Item::new(crate::lang::menu(5), Act::Nav(Page::Settings)).at(8.0),
         ]
@@ -677,19 +687,19 @@ impl Menu {
         ]
     }
 
-    // menuMode 111 (`Main.cs:50169-50241`): `num2 = 210`, `num4 = 55`
-    // (`:50175-50176`), every `array7` 0.85 (`:50170-50174`), `array4 = 100`
-    // on Apply (`:50212`) and Back (`:50230`). The rows read the shared
+    // menuMode 111 (`Main.cs:51538-51611`): `num2 = 210`, `num4 = 55`
+    // (`:51544-51545`), every `array7` 0.85 (`:51540-51543`), `array4 = 100`
+    // on Apply (`:51581`) and Back (`:51599`). The rows read the shared
     // `ui::ingame_options::DisplayState` (`Main.PendingResolutionWidth/Height`
     // + `PendingBorderlessState` + `graphics.IsFullScreen`, `Main.cs:1901-1905`)
     // and emit display actions the App forwards to the in-game page's helpers,
     // so both screens drive one implementation.
     fn resolution_items(&self) -> Vec<Item> {
         vec![
-            // Row 0 (`Main.cs:50177-50195`): `Lang.menu[73] + ": " +
+            // Row 0 (`Main.cs:51547-51563`): `Lang.menu[73] + ": " +
             // PendingResolutionWidth + "x" + PendingResolutionHeight`; the
             // click cycles the display modes (`Main.SetResolution` via the
-            // shared `cycle_resolution`) and plays 12 (`:50181`).
+            // shared `cycle_resolution`) and plays 12 (`:51550`).
             Item::new(
                 format!(
                     "{}: {}x{}",
@@ -700,17 +710,17 @@ impl Menu {
                 Act::Out(Action::CycleResolution),
             )
             .scaled(0.85),
-            // Row 1 (`Main.cs:50196-50205`): `Lang.menu[245]` while
+            // Row 1 (`Main.cs:51565-51573`): `Lang.menu[245]` while
             // `PendingBorderlessState`, else `[246]`; the click toggles it
-            // and plays 12 (`:50201`). `IsBorderlessDisplayAvailable` is
-            // `Platform.IsWindows` (`:52305-52312`); the port's presentation
+            // and plays 12 (`:51570`). `IsBorderlessDisplayAvailable` is
+            // `Platform.IsWindows` (`:53707-53715`); the port's presentation
             // targets Windows, so the row stays (the plan's documented note).
             Item::new(
                 crate::lang::menu(if self.display.borderless { 245 } else { 246 }),
                 Act::Out(Action::ToggleBorderless),
             )
             .scaled(0.85),
-            // Row 2 (`Main.cs:50206-50210`): `Lang.menu[49]` while
+            // Row 2 (`Main.cs:51575-51580`): `Lang.menu[49]` while
             // fullscreen, else `[50]`; the click calls `ToggleFullScreen` ->
             // `SetDisplayMode`, which has NO `PlaySound`.
             Item::new(
@@ -718,16 +728,16 @@ impl Menu {
                 Act::Out(Action::ToggleFullscreen),
             )
             .scaled(0.85),
-            // Row 3 (`Main.cs:50212-50227`): `array4 = 100`, label
+            // Row 3 (`Main.cs:51581-51596`): `array4 = 100`, label
             // `Lang.menu[134]` "Apply"; applies the pending mode
             // (`Main.SetResolution` with `PendingBorderlessState`,
-            // `:50216-50224`), plays 11 (`:50225`) and opens 1111.
+            // `:51587-51592`), plays 11 (`:51594`) and opens 1111.
             Item::new(crate::lang::menu(134), Act::Out(Action::ApplyDisplay))
                 .scaled(0.85)
                 .at(100.0),
-            // Row 4 (`Main.cs:50229-50239`): `array4 = 100`; Back resets
-            // the pending state to the live window and opens 1111 (`:50237`),
-            // playing 11 (`:50238`).
+            // Row 4 (`Main.cs:51598-51608`): `array4 = 100`; Back resets
+            // the pending state to the live window and opens 1111 (`:51606`),
+            // playing 11 (`:51607`).
             Item::new(crate::lang::menu(5), Act::Nav(Page::Video)).scaled(0.85).at(100.0),
         ]
     }
@@ -739,29 +749,29 @@ impl Menu {
     fn effects_items(&self) -> Vec<Item> {
         let s = &self.settings;
         vec![
-            // Row 0 (`Main.cs:50108-50111`): the `UI.Effects` header,
+            // Row 0 (`Main.cs:51477-51480`): the `UI.Effects` header,
             // `array[0] = true`, `array7 = 0.7`, `array4 -= 8`.
             Item::new(crate::lang::text("UI.Effects"), Act::None).at(-8.0).heading().scaled(0.7),
-            // Row 1 (`Main.cs:50113-50118`):
+            // Row 1 (`Main.cs:51482-51487`):
             // `GameUI.StormEffects` with `GameUI.Enabled`/`Disabled`.
             Item::new(
                 crate::lang::text_args("GameUI.StormEffects", &[crate::lang::text(on_off_key(s.use_storm_effects, "GameUI.Enabled", "GameUI.Disabled"))]),
                 Act::Toggle(Toggle::UseStormEffects),
             )
             .scaled(0.6),
-            // Row 2 (`Main.cs:50120-50125`): `GameUI.ForegroundSunlightEffects`.
+            // Row 2 (`Main.cs:51489-51494`): `GameUI.ForegroundSunlightEffects`.
             Item::new(
                 crate::lang::text_args("GameUI.ForegroundSunlightEffects", &[crate::lang::text(on_off_key(s.foreground_sunlight, "GameUI.Enabled", "GameUI.Disabled"))]),
                 Act::Toggle(Toggle::ForegroundSunlight),
             )
             .scaled(0.6),
-            // Row 3 (`Main.cs:50127-50132`): `GameUI.HeatDistortion`.
+            // Row 3 (`Main.cs:51496-51501`): `GameUI.HeatDistortion`.
             Item::new(
                 crate::lang::text_args("GameUI.HeatDistortion", &[crate::lang::text(on_off_key(s.use_heat_distortion, "GameUI.Enabled", "GameUI.Disabled"))]),
                 Act::Toggle(Toggle::UseHeatDistortion),
             )
             .scaled(0.6),
-            // Row 4 (`Main.cs:50134-50146`): `GameUI.WaveQuality` with
+            // Row 4 (`Main.cs:51503-51514`): `GameUI.WaveQuality` with
             // 1 Low, 2 Medium, 3 High, anything else Off (`_` arm).
             Item::new(
                 crate::lang::text_args(
@@ -776,20 +786,20 @@ impl Menu {
                 Act::Toggle(Toggle::WaveQuality),
             )
             .scaled(0.6),
-            // Row 5 (`Main.cs:50150-50155`): `GameUI.ScreenShake`.
+            // Row 5 (`Main.cs:51516-51521`): `GameUI.ScreenShake`.
             Item::new(
                 crate::lang::text_args("GameUI.ScreenShake", &[crate::lang::text(on_off_key(s.use_screen_shake, "GameUI.Enabled", "GameUI.Disabled"))]),
                 Act::Toggle(Toggle::UseScreenShake),
             )
             .scaled(0.6),
-            // Row 6 (`Main.cs:50157-50162`): `UI.FlashyEffectsWorldOn` /
+            // Row 6 (`Main.cs:51523-51528`): `UI.FlashyEffectsWorldOn` /
             // `UI.FlashyEffectsWorldOff` ("Thunder Effects: On/Reduced").
             Item::new(
                 on_off(s.flashy_effects_world, &crate::lang::text("UI.FlashyEffectsWorldOn"), &crate::lang::text("UI.FlashyEffectsWorldOff")),
                 Act::Toggle(Toggle::FlashyEffectsWorld),
             )
             .scaled(0.6),
-            // Row 7 (`Main.cs:50164-50169`): Back opens 1111.
+            // Row 7 (`Main.cs:51530-51535`): Back opens 1111.
             Item::new(crate::lang::menu(5), Act::Nav(Page::Video)).scaled(0.6),
         ]
     }
@@ -801,10 +811,10 @@ impl Menu {
     // `array7` 0.65, header 0.85, Back 0.8 (`:49875-49880`). A row calls
     // `LanguageManager.SetLanguage` (`:49864-49870`).
     fn language_items(&self) -> Vec<Item> {
-        // `array9[0] = Lang.menu[102]` (`Main.cs:48495`) and the twelve
-        // `Language.GetTextValue("Language.*")` rows in the `:48497-48508`
-        // order, then `Lang.menu[5]` Back (`:48510`). A row calls
-        // `LanguageManager.SetLanguage(selectedMenu)` (`:48520`) — the
+        // `array9[0] = Lang.menu[102]` (`Main.cs:49841`) and the twelve
+        // `Language.GetTextValue("Language.*")` rows in the `:49843-49854`
+        // order, then `Lang.menu[5]` Back (`:49856`). A row calls
+        // `LanguageManager.SetLanguage(selectedMenu)` (`:49864-49869`) — the
         // `GameCulture` legacy id — and the page stays up so the rows redraw
         // localized.
         let mut rows = vec![
@@ -834,9 +844,9 @@ impl Menu {
     // via `TR_PAGE=1212`. A row `SetLanguage`s and jumps to menuMode 0
     // (`:49830-49837`).
     fn language_initial_items(&self) -> Vec<Item> {
-        // menuMode 1212 (`Main.cs:48458-48491`): the same `Lang.menu[102]`
+        // menuMode 1212 (`Main.cs:49804-49838`): the same `Lang.menu[102]`
         // header and twelve `Language.*` rows, no Back row; a row
-        // `SetLanguage`s and jumps to the title (`:48484-48490`).
+        // `SetLanguage`s and jumps to the title (`:49830-49837`).
         let mut rows = vec![
             Item::new(crate::lang::menu(102), Act::None).at(-20.0).heading(),
         ];
@@ -860,7 +870,7 @@ impl Menu {
     fn controls_items(&self) -> Vec<Item> {
         let s = &self.settings;
         vec![
-            // Row 0 (`Main.cs:50647-50656`):
+            // Row 0 (`Main.cs:51997-52002`):
             // `ReversedUpDownArmorSetBonuses ? [220] : [221]`.
             Item::new(
                 on_off(
@@ -871,7 +881,7 @@ impl Menu {
                 Act::Toggle(Toggle::ReversedArmorBonuses),
             )
             .scaled(0.78),
-            // Row 1 (`Main.cs:50656-50687`): the three-state quick-trash
+            // Row 1 (`Main.cs:52004-52029`): the three-state quick-trash
             // cycle — `DisableQuickTrash ? [253] : (DisableLeftShiftTrashCan
             // ? [224] : [223])`.
             Item::new(
@@ -885,15 +895,15 @@ impl Menu {
                 Act::Toggle(Toggle::QuickTrash),
             )
             .scaled(0.78),
-            // Row 2 (`Main.cs:50688-50694`): `Lang.menu[222]` opens the
-            // menuMode 888 `ManageControlsMenu` UIState (`:50661-50666`) —
+            // Row 2 (`Main.cs:52031-52037`): `Lang.menu[222]` opens the
+            // menuMode 888 `ManageControlsMenu` UIState (`:52032-52037`) —
             // out of scope (spec §9.1), so the row shows the notice.
             Item::new(
                 crate::lang::menu(222),
                 Act::Hint("The manage-controls screen is not ported yet"),
             )
             .scaled(0.78),
-            // Row 3 (`Main.cs:50695-50698`): Back opens 11.
+            // Row 3 (`Main.cs:52039-52045`): Back opens 11.
             Item::new(crate::lang::menu(5), Act::Nav(Page::Settings)).scaled(0.78).at(18.0),
         ]
     }
@@ -921,13 +931,13 @@ impl Menu {
                         .left(),
                 );
             }
-            // Row 14 (`Main.cs:50547-50549`): `array7` 0.8,
+            // Row 14 (`Main.cs:51895-51897`): `array7` 0.8,
             // `array4 = 6`; resets the binds and closes the capture
-            // (`:50559-50564`).
+            // (`:51907-51912`).
             rows.push(
                 Item::new(crate::lang::menu(86), Act::ResetKeys { map: false }).scaled(0.8).at(6.0),
             );
-            // Row 15 (`Main.cs:50550-50552`): Back opens 11.
+            // Row 15 (`Main.cs:51898-51905`): Back opens 11.
             rows.push(Item::new(crate::lang::menu(5), Act::Nav(Page::Settings)).scaled(0.8).at(16.0));
             rows
     }

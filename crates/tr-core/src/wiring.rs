@@ -332,6 +332,11 @@ pub struct Wiring {
     /// `SquareTileFrame(resetFrame: false)` inside `DeActive`/`ReActive`
     /// popping unsupported objects). The app layer drains and spawns them.
     actuation_drops: Vec<crate::edit::ObjectDrop>,
+    /// The cut/drip cells the trapdoor close killed with `noItem: false`
+    /// (`WorldGen.cs:52094-52100`, c27867): the hit cell + nested cascade
+    /// cells whose per-cell `KillTile_DropItems` the app resolves through
+    /// `cell_drops`. The app layer drains and spawns them.
+    actuation_cell_kills: Vec<crate::edit::CellKillEvent>,
     /// The trap emission requests from the last flood (the case-137 trap
     /// family). The app layer spawns the projectiles.
     trap_requests: Vec<TrapRequest>,
@@ -839,6 +844,32 @@ impl Wiring {
         true
     }
 
+    /// `Wiring.Actuate` on the CALLER's `Main.rand` stream (c25072): the
+    /// Actuation Rod runs in `Player.ItemCheck` under the `UpdatePlayers`
+    /// swap (`Main.cs:17754-17757`), so `DeActive`/`ReActive` ->
+    /// `WorldGen.SquareTileFrame`'s `genRand` (`Main.rand`, `WorldGen.cs:4349`)
+    /// and the `KillTile`/`Item.NewItem` drops draw and spawn inline on THAT
+    /// stream (not the wiring tick's own stream with a deferred drain).
+    /// Returns the object drops for the caller to spawn immediately, or
+    /// `None` when the tile carried no actuator bit.
+    pub fn actuate_with_rng(
+        &mut self,
+        world: &mut World,
+        i: i32,
+        j: i32,
+        rng: &mut UnifiedRandom,
+    ) -> Option<Vec<crate::edit::ObjectDrop>> {
+        let t = world.tile(i, j)?;
+        if t.flags & crate::tile::FLAG_ACTUATOR == 0 {
+            return None;
+        }
+        Some(if t.inactive() {
+            re_active_body(world, i, j, rng)
+        } else {
+            de_active_body(world, i, j, rng)
+        })
+    }
+
     /// `PressurePlateHelper.MoveInto` (`PressurePlateHelper.cs:118-133`):
     /// `player` takes the weighted plate down — the switch fires once, on
     /// the FIRST presser (`PokeLocation`, `:157-165`). A second player on an
@@ -1207,6 +1238,12 @@ impl Wiring {
     /// [`Self::actuation_drops`]).
     pub fn take_actuation_drops(&mut self) -> Vec<crate::edit::ObjectDrop> {
         std::mem::take(&mut self.actuation_drops)
+    }
+
+    /// The per-cell drops the shift kills produced (see
+    /// [`Self::actuation_cell_kills`]).
+    pub fn take_actuation_cell_kills(&mut self) -> Vec<crate::edit::CellKillEvent> {
+        std::mem::take(&mut self.actuation_cell_kills)
     }
 
     /// Drains the `XferWater` post-transfer reframe wakes (see
@@ -3092,6 +3129,7 @@ impl Wiring {
             // the flood's own `CanKillTile` slice (the DeActive keep-one).
             386 | 387 => {
                 let mut drops = Vec::new();
+                let mut cell_kills = Vec::new();
                 let mut skips = Vec::new();
                 let mut cues = Vec::new();
                 let boxes = self.entity_boxes.clone();
@@ -3109,6 +3147,7 @@ impl Wiring {
                     &blocked,
                     &can_kill,
                     &mut drops,
+                    &mut cell_kills,
                     if self.running { Some(&mut skips) } else { None },
                     &mut cues,
                     &mut self.rand,
@@ -3128,6 +3167,7 @@ impl Wiring {
                         &blocked,
                         &can_kill,
                         &mut drops,
+                        &mut cell_kills,
                         if self.running { Some(&mut skips) } else { None },
                         &mut cues,
                         &mut self.rand,
@@ -3141,6 +3181,7 @@ impl Wiring {
                     self.door_echoes.push((3 - value, i, j, num66));
                 }
                 self.actuation_drops.extend(drops);
+                self.actuation_cell_kills.extend(cell_kills);
                 for cell in skips {
                     self.skip.insert(cell);
                 }
@@ -3809,52 +3850,14 @@ impl Wiring {
     /// the inactive bit sets and `SquareTileFrame(resetFrame: false)` runs —
     /// here the port's object-cascade slice, whose drops queue as events.
     fn de_active(&mut self, world: &mut World, i: i32, j: i32) {
-        let Some(t) = world.tile(i, j) else {
-            return;
-        };
-        if !t.active() {
-            return;
-        }
-        // `Main.tile[i, j].type == 226 && j > worldSurface &&
-        // !NPC.downedPlantBoss` (`:3280`): the Plantera bulb guard — the
-        // flag lives on `World` (save.rs:461/:533).
-        if t.kind == 226 && j as f64 > world.world_surface && !world.downed_plant_boss {
-            return;
-        }
-        let mut flag =
-            crate::tiledata::TILE_SOLID.has(t.kind) && !NOT_REALLY_SOLID.contains(&t.kind);
-        if DEACTIVE_SOLID_EXCEPTIONS.contains(&t.kind) {
-            flag = false;
-        }
-        // `(!Main.tile[i, j - 1].active() ||
-        // (!TileID.Sets.PreventsActuationUnder[above] && CanKillTile(i, j)))`
-        // (`:3297`).
-        let above_free = match world.tile(i, j - 1) {
-            Some(above) if above.active() => {
-                !PREVENTS_ACTUATION_UNDER.contains(&above.kind) && self.can_kill_tile(world, i, j)
-            }
-            _ => true,
-        };
-        if !flag || !above_free {
-            return;
-        }
-        if let Some(t) = world.tile_mut(i, j) {
-            t.flags |= FLAG_INACTIVE;
-        }
-        // W4-g83: the actuation wake's framing dispatch (the seaweed tip
-        // re-rolls) rides the wiring stream — the active genRand of the
-        // wiring tick (`Wiring.cs:3300` runs under the wiring `Main.rand`).
-        let drops = crate::edit::actuation_square_frame(world, i, j, self.rand_mut());
+        let drops = de_active_body(world, i, j, &mut self.rand);
         self.actuation_drops.extend(drops);
     }
 
     /// `Wiring.ReActive` (`Wiring.cs:3308-3316`): the unconditional
     /// re-activation plus the same `SquareTileFrame(resetFrame: false)`.
     fn re_active(&mut self, world: &mut World, i: i32, j: i32) {
-        if let Some(t) = world.tile_mut(i, j) {
-            t.flags &= !FLAG_INACTIVE;
-        }
-        let drops = crate::edit::actuation_square_frame(world, i, j, self.rand_mut());
+        let drops = re_active_body(world, i, j, &mut self.rand);
         self.actuation_drops.extend(drops);
     }
 
@@ -3873,6 +3876,69 @@ impl Wiring {
     pub(crate) fn can_kill_tile(&self, world: &World, i: i32, j: i32) -> bool {
         crate::edit::can_kill_tile(world, i, j, |_, _| false)
     }
+}
+
+/// `Wiring.DeActive`'s body (`Wiring.cs:3278-3306`) on the CALLER's RNG
+/// stream: the guarded deactivation, then `SquareTileFrame(resetFrame:
+/// false)`. Returns the object drops the cascade produced (the C# `KillTile`/
+/// `Item.NewItem` spawns happen inline on that same stream).
+fn de_active_body(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    rng: &mut UnifiedRandom,
+) -> Vec<crate::edit::ObjectDrop> {
+    let Some(t) = world.tile(i, j) else {
+        return Vec::new();
+    };
+    if !t.active() {
+        return Vec::new();
+    }
+    // `Main.tile[i, j].type == 226 && j > worldSurface &&
+    // !NPC.downedPlantBoss` (`:3280`): the Plantera bulb guard — the
+    // flag lives on `World` (save.rs:461/:533).
+    if t.kind == 226 && j as f64 > world.world_surface && !world.downed_plant_boss {
+        return Vec::new();
+    }
+    let mut flag = crate::tiledata::TILE_SOLID.has(t.kind) && !NOT_REALLY_SOLID.contains(&t.kind);
+    if DEACTIVE_SOLID_EXCEPTIONS.contains(&t.kind) {
+        flag = false;
+    }
+    // `(!Main.tile[i, j - 1].active() ||
+    // (!TileID.Sets.PreventsActuationUnder[above] && CanKillTile(i, j)))`
+    // (`:3297`).
+    let above_free = match world.tile(i, j - 1) {
+        Some(above) if above.active() => {
+            !PREVENTS_ACTUATION_UNDER.contains(&above.kind)
+                && crate::edit::can_kill_tile(world, i, j, |_, _| false)
+        }
+        _ => true,
+    };
+    if !flag || !above_free {
+        return Vec::new();
+    }
+    if let Some(t) = world.tile_mut(i, j) {
+        t.flags |= FLAG_INACTIVE;
+    }
+    // W4-g83: the actuation wake's framing dispatch (the seaweed tip
+    // re-rolls) rides the caller's active genRand (`Wiring.cs:3300` runs
+    // under the caller's `Main.rand`).
+    crate::edit::actuation_square_frame(world, i, j, rng)
+}
+
+/// `Wiring.ReActive`'s body (`Wiring.cs:3308-3316`) on the CALLER's RNG
+/// stream: the unconditional re-activation plus the same
+/// `SquareTileFrame(resetFrame: false)`.
+fn re_active_body(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    rng: &mut UnifiedRandom,
+) -> Vec<crate::edit::ObjectDrop> {
+    if let Some(t) = world.tile_mut(i, j) {
+        t.flags &= !FLAG_INACTIVE;
+    }
+    crate::edit::actuation_square_frame(world, i, j, rng)
 }
 
 /// `HitSwitch`'s negative-frame corner arithmetic (`Wiring.cs:300-314`):
@@ -9558,11 +9624,12 @@ mod w4_c42_batch2_tests {
         let mut w = world();
         closed_trapdoor(&mut w);
         let mut drops = Vec::new();
+        let mut cell_kills = Vec::new();
         let mut cues = Vec::new();
         let mut rng = test_rng();
         let ok = crate::edit::shift_trapdoor_wired(
             &mut w, 10, 20, true, 1, &|_, _| false,
-            &|_, _, _| true, &mut drops, None, &mut cues, &mut rng,
+            &|_, _, _| true, &mut drops, &mut cell_kills, None, &mut cues, &mut rng,
         );
         assert!(!ok);
         assert!(w.tile(10, 20).is_some_and(|t| t.active() && t.kind == 386));
@@ -9574,7 +9641,7 @@ mod w4_c42_batch2_tests {
         let mut cues2 = Vec::new();
         let ok2 = crate::edit::shift_trapdoor_wired(
             &mut w2, 10, 20, true, 0, &|_, _| false,
-            &|_, _, _| true, &mut drops, None, &mut cues2, &mut rng,
+            &|_, _, _| true, &mut drops, &mut cell_kills, None, &mut cues2, &mut rng,
         );
         assert!(!ok2);
         assert!(w2.tile(10, 20).is_some_and(|t| t.active() && t.kind == 387));
@@ -9585,7 +9652,7 @@ mod w4_c42_batch2_tests {
         let mut cues3 = Vec::new();
         let ok3 = crate::edit::shift_trapdoor_wired(
             &mut w3, 10, 20, true, 0, &|_, _| false,
-            &|_, _, _| true, &mut drops, None, &mut cues3, &mut rng,
+            &|_, _, _| true, &mut drops, &mut cell_kills, None, &mut cues3, &mut rng,
         );
         assert!(ok3, "0 must not gate the OPEN");
         assert!(w3.tile(10, 21).is_some_and(|t| t.active() && t.kind == 387));
@@ -9600,7 +9667,7 @@ mod w4_c42_batch2_tests {
         let mut cues4 = Vec::new();
         let ok4 = crate::edit::shift_trapdoor_wired(
             &mut w4, 10, 20, true, 1, &|_, _| false,
-            &|_, _, _| true, &mut drops, None, &mut cues4, &mut rng,
+            &|_, _, _| true, &mut drops, &mut cell_kills, None, &mut cues4, &mut rng,
         );
         assert!(ok4, "1 must not gate the CLOSE");
         assert!(w4.tile(10, 20).is_some_and(|t| t.active() && t.kind == 386));
@@ -9610,7 +9677,7 @@ mod w4_c42_batch2_tests {
         closed_trapdoor(&mut w5);
         assert!(crate::edit::shift_trapdoor_wired(
             &mut w5, 10, 20, true, -1, &|_, _| false,
-            &|_, _, _| true, &mut drops, None, &mut cues2, &mut rng,
+            &|_, _, _| true, &mut drops, &mut cell_kills, None, &mut cues2, &mut rng,
         ));
     }
 

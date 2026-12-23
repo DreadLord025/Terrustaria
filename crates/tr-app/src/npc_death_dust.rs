@@ -3489,12 +3489,12 @@ pub fn death_dust(
         // ACTIVATIONS-2 newly-rowed set COMPLETE at 17 kinds; 158 rides
         // the extended 82 wraith arm above, 179 the extended 83/84
         // cursed arm above — the same 6 gore-ARGUMENT draws).
-        // `NPC.cs:88272-88275` / `:88438-88441` — the Truffle (160) /
+        // `NPC.cs:89410-89429` / `:89576-89595` — the Truffle (160) /
         // Cyborg (209): 50 puffs at 2.5×dir/-2.5 (the town shape; d120's
         // hand rows). 160's dust is type 26 (the mushroom spore), 209's
         // type 5 — separate arms, the C# writes them separately. The
-        // shimmer gore ladders (`:88276-88280` 1366/188 + 1367/189×2 +
-        // 1368/190×2; `:88442-88446` 1294/289 + 1295/290×2 + 1296/291×2)
+        // shimmer gore ladders (`:89424-89428` 1366/188 + 1367/189×2 +
+        // 1368/190×2; `:89590-89594` 1294/289 + 1295/290×2 + 1296/291×2)
         // are field reads + constants, no argument draws.
         160 => {
             for _ in 0..50 {
@@ -3512,12 +3512,13 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:86419-86422` — the Herpling (174) / Floaty Gross (182) /
+        // `NPC.cs:87554-87557` — the Herpling (174) / Floaty Gross (182) /
         // Crimera (173) / Face Monster (181): 50 type-5 puffs at 2×dir/-2,
-        // `this.alpha` (the shared `:86409` 173/174/181/182/268 arm; the
-        // 173/181 sibling rows land here, 268 stays g60's). The 223/224,
-        // 225/226, 237 and 238/239 gore tails `:86423-86441` are constant
-        // types, no argument draws.
+        // `this.alpha` (the shared `NPC.cs:87544` 173/174/181/182/268 arm;
+        // the 173/181 sibling rows land here, 268 shares the C# arm too but
+        // its Rust row stays g60's). The 223/224, 225/226, 237, 238/239
+        // and 268 (403/404/405) gore tails `NPC.cs:87558-87582` are
+        // constant types, no argument draws.
         173 | 174 | 181 | 182 => {
             for _ in 0..50 {
                 dust.new_dust(
@@ -3526,9 +3527,9 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:85733-85736` — the Derpling (177): 15 type-5 puffs at
+        // `NPC.cs:86867-86870` — the Derpling (177): 15 type-5 puffs at
         // 2×dir/-2 (g8's row). The 234/235/236/236 gore tail
-        // `:85737-85740` is constant types, no argument draws.
+        // `NPC.cs:86871-86874` is constant types, no argument draws.
         177 => {
             for _ in 0..15 {
                 dust.new_dust(
@@ -3537,7 +3538,7 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:88830-88836` — the Ice Elemental (169): 100 type-92
+        // `NPC.cs:89992-89999` — the Ice Elemental (169): 100 type-92
         // frost puffs at (0,0), scale = 1.5 (the post-write OVERRIDES the
         // pool jitter), velocity×2 + noGravity (g8's row). Dust-only,
         // zero gore — the whole census.
@@ -3553,10 +3554,10 @@ pub fn death_dust(
                 d.no_gravity = true;
             }
         }
-        // `NPC.cs:86797-86800` — the Lost Girl (195) / Nymph (196): 75
+        // `NPC.cs:87932-87935` — the Lost Girl (195) / Nymph (196): 75
         // type-5 puffs at 2×dir/-2 (g8's rows — the 195→196 Transform
         // keeps both kinds rowed). The 254/255×2/256×2 gore ladder
-        // `:86801-86805` is constant types + `this.scale`, no argument
+        // `NPC.cs:87936-87940` is constant types + `this.scale`, no argument
         // draws.
         195 | 196 => {
             for _ in 0..75 {
@@ -3568,9 +3569,9 @@ pub fn death_dust(
         }
         // ---- batch 13 (the d37 tail: the sea pair + the pirate, 3 kinds
         // — the lane's newly-rowed set COMPLETE at 23 activations).
-        // `NPC.cs:88513-88516` — the Sea Snail (220) / Squid (221): 20
+        // `NPC.cs:89661-89664` — the Sea Snail (220) / Squid (221): 20
         // type-151 puffs at 2.5×dir/-2.5, alpha 0, scale 0.7 (d37's rows).
-        // The 297 / 298/299 gore tail `:88517-88525` is constant types +
+        // The 297 / 298/299 gore tail `NPC.cs:89665-89673` is constant types +
         // `this.scale`, no argument draws.
         220 | 221 => {
             for _ in 0..20 {
@@ -3580,14 +3581,14 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:88129-88143` — the Pirate (229): the `IsShimmerVariant`
-        // gate (`NPC.cs:6713-6723`: variation_index == 1 AND
+        // `NPC.cs:89266-89300` — the Pirate (229): the `IsShimmerVariant`
+        // gate (`NPC.cs:6744-6754`: variation_index == 1 AND
         // `ShimmerTownTransform[229]`, true in the set) selects the
         // dust branch — the shimmer death draws 50 type-180 puffs at
         // the corpse's velocity, vel×2 + noGravity + scale = 1.4
-        // (`:88131-88137`); the plain death draws 50 type-5 puffs at
-        // 2.5×dir/-2.5 (`:88140-88143`, the town shape). The altTexture
-        // gore gate `:88144-88151` (328/329/329/330/330) is a field read
+        // (`NPC.cs:89276-89286`); the plain death draws 50 type-5 puffs at
+        // 2.5×dir/-2.5 (`NPC.cs:89288-89291`, the town shape). The altTexture
+        // gore gate `NPC.cs:89292-89299` (328/329/329/330/330) is a field read
         // + constants, no argument draws. d37's row.
         229 => {
             if npc.variation_index == 1
@@ -3724,7 +3725,7 @@ mod tests_union_b {
         n
     }
 
-    /// `NPC.cs:85065-85077` — the bees' death: 6 type-150 puffs, each the
+    /// `NPC.cs:86179-86194` — the bees' death: 6 type-150 puffs, each the
     /// 6 default-block rolls then the Next(2) gate (noGravity+1.5 vs 0.8).
     /// The hand-rolled ladder pins the exact draw order on the stream.
     #[test]
@@ -3763,7 +3764,7 @@ mod tests_union_b {
         }
     }
 
-    /// `NPC.cs:89487-89501` — the Meteor Head: the 50-puff selector loop
+    /// `NPC.cs:90722-90755` — the Meteor Head: the 50-puff selector loop
     /// then the 50-ember loop, replayed on a twin pool (the type-6 tweak
     /// draw rides inside `new_dust`). 100 slots, the embers noGravity.
     #[test]
@@ -3805,7 +3806,7 @@ mod tests_union_b {
         assert!(live[50..].iter().all(|d| d.dust_type == 6 && d.no_gravity));
     }
 
-    /// `NPC.cs:85370-85375` — the snowman trio: all three ids draw the
+    /// `NPC.cs:86477-86497` — the snowman trio: all three ids draw the
     /// SAME 50×76 census (noGravity, scale×1.2, SpeedY -1).
     #[test]
     fn w4_g59_the_snowman_trio_shares_one_death_census() {
@@ -3838,12 +3839,13 @@ mod tests_union_b {
                 assert_eq!(d.scale, base * 1.2);
             }
             assert_eq!(rng, twin_rng);
+            assert_eq!(dust.slots(), twin.slots(), "production matches the twin's ×1.2 scale");
             states.push(rng.peek());
         }
         assert!(states.windows(2).all(|p| p[0] == p[1]), "one arm, three ids");
     }
 
-    /// `NPC.cs:85350-85355` — the 147/184 pair: 30 × (76 + 4) pairs, the
+    /// `NPC.cs:86456-86476` — the 147/184 pair: 30 × (76 + 4) pairs, the
     /// 4s tinted (97,200,255,100) alpha 100, both SpeedY -2.
     #[test]
     fn w4_g59_the_ice_slime_death_draws_thirty_pairs() {
@@ -3872,17 +3874,17 @@ mod tests_union_b {
         assert_eq!(dust.slots(), dust2.slots());
     }
 
-    /// `NPC.cs:85420-85424` — the Crimslime: 50 type-136 puffs at
+    /// `NPC.cs:86533-86551` — the Crimslime: 50 type-136 puffs at
     /// `this.alpha` (the ctor's 55 row) with velocity×2; the color
     /// stand-in is default (the module doc).
     #[test]
     fn w4_g59_the_crimslime_death_reads_the_alpha_row() {
         let w = air();
         let mut n = corpse(NpcKind::Crimslime);
-        // The live alpha the death arm reads. The `NPC.cs:11342` alpha 55
+        // The live alpha the death arm reads. The `NPC.cs:11382` alpha 55
         // SetDefaults row is npc/data's (still unrowed); pin the input here.
         n.alpha = 55;
-        assert_eq!(n.alpha, 55, "the SetDefaults alpha row (`:11342`)");
+        assert_eq!(n.alpha, 55, "the SetDefaults alpha row (`:11382`)");
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(9);
         assert!(death_dust(&n, 183, &mut dust, &ctx(), &mut rng, &w));
@@ -3904,7 +3906,7 @@ mod tests_union_b {
         assert_eq!(rng, twin_rng);
     }
 
-    /// `NPC.cs:85490-85494` — the Illuminant Slime (138): 50 type-71
+    /// `NPC.cs:86605-86625` — the Illuminant Slime (138): 50 type-71
     /// puffs, alpha 200, velocity×1.5.
     #[test]
     fn w4_g59_the_illuminant_death_draws_fifty_seventy_ones() {
@@ -3969,8 +3971,8 @@ mod tests_union_b {
         assert!(dust.slots().iter().all(|d| !d.active));
     }
 
-    /// `NPC.cs:86459-86462` — the Demon Eye: 50 type-5 puffs at
-    /// 2×hitDirection/-2; the gore tail (1 + 2, `:86500-86501`) draws no
+    /// `NPC.cs:87594-87596` — the Demon Eye: 50 type-5 puffs at
+    /// 2×hitDirection/-2; the gore tail (1 + 2, `NPC.cs:87633-87637`) draws no
     /// arguments, so the twin replay is the dust loop alone.
     #[test]
     fn w4_g59_the_demon_eye_death_draws_fifty_type_fives() {
@@ -3995,7 +3997,7 @@ mod tests_union_b {
         assert!(live.iter().all(|d| d.dust_type == 5));
     }
 
-    /// `NPC.cs:87512-87515` / `:87566-87569` / `:87632-87635` — the
+    /// `NPC.cs:88648-88681` / `:88702-88717` / `:88768-88796` — the
     /// type-18 trio (6/7/13): 50 puffs at `this.alpha`/`this.scale`,
     /// SpeedX = hitDirection (NOT doubled), SpeedY -2. All three ids draw
     /// the identical census on the same ctor state.
@@ -4023,7 +4025,7 @@ mod tests_union_b {
         assert!(states.windows(2).all(|p| p[0] == p[1]), "one shape, three ids");
     }
 
-    /// `NPC.cs:87600-87603` — the Giant Worm head: 10 type-5 puffs at
+    /// `NPC.cs:88736-88751` — the Giant Worm head: 10 type-5 puffs at
     /// 2.5×dir/-2.5 (the 2.5 multiplier, NOT 2 — the worm family's own
     /// arm, `this.type - 7 + 18` gore draws nothing).
     #[test]

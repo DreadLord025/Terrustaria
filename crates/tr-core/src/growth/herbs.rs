@@ -1,8 +1,8 @@
 //! The herbs family of the world-growth ticks (S1-K-3d split out of
 //! `growth.rs`; behaviour frozen - verbatim move). The alch-seed gate
-//! (`WorldGen.cs:71606-71614`), `GrowAlch` (`:45777-45890`) and the
-//! harvestability predicates `IsAlchemyPlantHarvestable` (`:66148-66175`)
-//! + `IsHarvestableHerbWithSeed` (`:66118-66138`) over the caller-passed
+//! (`WorldGen.cs:72334-72341`), `GrowAlch` (`:46218-46340`) and the
+//! harvestability predicates `IsAlchemyPlantHarvestable` (`:66779-66811`)
+//! + `IsHarvestableHerbWithSeed` (`:66754-66777`) over the caller-passed
 //! `WeatherCtx` seam. The public seams stay re-exported from `growth`.
 
 use crate::UnifiedRandom;
@@ -11,7 +11,7 @@ use crate::world::World;
 /// `TileID.Sets.tileAlch` (`TileID.cs`) — the herb tiles GrowAlch runs on.
 pub const TILE_ALCH: [u16; 3] = [82, 83, 84];
 
-/// The alch-seed gate (`:71570-71573`): `Main.rand.Next(num7·100) == 0`
+/// The alch-seed gate (`:72338-72341`): `Main.rand.Next(num7·100) == 0`
 /// calls `PlantAlch()` and then **continues** the iteration (the pick and the
 /// tile update still run). `num7 = Lerp(151, 151·2.8, clamp(maxTilesX/4200 −
 /// 1, 0, 1))`. Returns whether the gate fired.
@@ -19,7 +19,7 @@ pub fn alch_seed_skips(world: &World, rng: &mut UnifiedRandom) -> bool {
     rng.next_max(alch_gate_modulus(world)) == 0
 }
 
-/// `num7 * 100` (`WorldGen.cs:71567`/`:71570`): `int num7 = (int)Utils.Lerp(...)`
+/// `num7 * 100` (`WorldGen.cs:72334-72335`/`:72338`): `int num7 = (int)Utils.Lerp(...)`
 /// truncates the lerp BEFORE the ×100. `(lerp * 100.0) as i32` would fold the
 /// fractional part into the modulus (42280 instead of 42200 at t=1).
 fn alch_gate_modulus(world: &World) -> i32 {
@@ -28,8 +28,8 @@ fn alch_gate_modulus(world: &World) -> i32 {
     num7 * 100
 }
 
-/// `WorldGen.PlantAlch` (`WorldGen.cs:45901-45938`): the in-game herb-seed
-/// sprinkle behind `UpdateWorld`'s gate (`:71570-71573`). The worldgen copy
+/// `WorldGen.PlantAlch` (`WorldGen.cs:46342-46391`): the in-game herb-seed
+/// sprinkle behind `UpdateWorld`'s gate (`:72338-72341`). The worldgen copy
 /// (`worldgen/surface.rs::plant_alch`) rides the pass `Rng`; this is the
 /// runtime `genRand` twin. A remix world (`Main.remixWorld` ≈
 /// `SeedFlags::REMIX`) takes the single full-height y draw (`Next(20,
@@ -40,9 +40,9 @@ pub fn plant_alch(world: &mut World, rng: &mut UnifiedRandom) {
     if world.width <= 40 || world.height <= 40 {
         return;
     }
-    // `:45903` — the column.
+    // `:46344` — the column.
     let x = rng.next_range(20, world.width - 20);
-    // `:45905` — the depth pick: a remix world draws one full-height y; the
+    // `:46346-46357` — the depth pick: a remix world draws one full-height y; the
     // classic world runs the ladder (`Next(40)==0` → the deep band, else
     // `Next(10)!=0` → the surface band, else anywhere).
     let hi = world.height - 20;
@@ -64,11 +64,11 @@ pub fn plant_alch(world: &mut World, rng: &mut UnifiedRandom) {
     } else {
         rng.next_range(20, hi)
     };
-    // `:45905-45907` — scan down to the first active cell.
+    // `:46358-46360` — scan down to the first active cell.
     while y < hi && !world.tile(x, y).is_some_and(|t| t.active()) {
         y += 1;
     }
-    // `:45908-45911` — the floor must be `nactive`, the cell above free and
+    // `:46361-46364` — the floor must be `nactive`, the cell above free and
     // dry. An out-of-world floor reads inactive (the C# null tile).
     let floor_ok = world
         .tile(x, y)
@@ -80,7 +80,7 @@ pub fn plant_alch(world: &mut World, rng: &mut UnifiedRandom) {
     {
         return;
     }
-    // `:45912-45929` — the density box: 15 scaled by width/4200 (truncated),
+    // `:46365-46382` — the density box: 15 scaled by width/4200 (truncated),
     // counting `tileAlch` types (inactive cells included — the C# tests the
     // type field with no active gate).
     let radius = (15.0 * (world.width as f64 / 4200.0)) as i32;
@@ -99,7 +99,7 @@ pub fn plant_alch(world: &mut World, rng: &mut UnifiedRandom) {
             }
         }
     }
-    // `:45930-45937` — at most 5 herbs in the box; then the soil pick.
+    // `:46383-46390` — at most 5 herbs in the box; then the soil pick.
     if herbs < 5 {
         crate::worldgen::place_suitable_herb_here(world, x, y);
     }
@@ -112,8 +112,7 @@ pub fn plant_alch(world: &mut World, rng: &mut UnifiedRandom) {
 /// The liquid kill runs `KillTile(x, y)` with `noItem = false`
 /// (`WorldGen.cs:46229`), so its drop record must reach the caller's
 /// `growth_kills` queue: `Some(TileKill)` is the returned record (the caller
-/// pushes it; `None` = no kill record). The growth.rs call sites still
-/// discard the return (not assigned to F308; see report).
+/// pushes it; `None` = no kill record). The growth.rs call sites queue it.
 pub fn grow_alch(
     world: &mut World,
     x: i32,
@@ -128,6 +127,7 @@ pub fn grow_alch(
     if !t.active() {
         return None;
     }
+    let mut killed: Option<crate::edit::TileKill> = None;
     // `:46224-46235`: the liquid kill — the wrong liquid for the stage
     // destroys the herb (the lava keeps only the stage-5 cactus-stem shape).
     if t.liquid > 0 {
@@ -140,10 +140,17 @@ pub fn grow_alch(
             // ACTIVE genRand stream (the growth tick's UpdateWorldGen).
             // `GrowAlch`'s `KillTile(x, y)` uses the default `noItem = false`,
             // so the record carries the drowned herb's drops.
-            return crate::edit::kill_tile(world, x, y, false, rng);
+            killed = crate::edit::kill_tile(world, x, y, false, rng);
+            // `:46234`: the C# calls `SquareTileFrame(x, y)` right after
+            // `KillTile` and does NOT return — `KillTile` cleared the cell to
+            // type 0 / frameX -1 (`:64546`), so the chain below re-reads the
+            // live cell, matches no arm and draws nothing.
+            let _ = crate::edit::square_tile_frame_default(world, x, y, rng);
         }
     }
-    if t.kind == 82 {
+    // `:46237`: the C# reads `Main.tile[x, y].type` live after the kill.
+    let live_kind = world.tile(x, y).map(|t| t.kind).unwrap_or(0);
+    if live_kind == 82 {
         // The sprout matures: the special cues bloom straight into 83.
         let frame_x = world.tile(x, y).map(|t| t.frame_x).unwrap_or(0);
         let below_surface = y as f64 > world.world_surface;
