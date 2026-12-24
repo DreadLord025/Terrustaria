@@ -11511,19 +11511,21 @@ mod tests {
             let _kx = twin.next_range(-20, 21);
             assert_eq!(rng.peek(), twin.peek(), "serpent {kind} mirrors the C# draws");
         }
-        // The live dispatcher passes `kind.cs_id()`, which folds Body/Tail
-        // onto the head's 39; the gore still reads the real segment off the
-        // kind (67 Head / 68 Body / 69 Tail, `NPC.cs:90316`).
-        for (kind, want) in [
-            (NpcKind::BoneSerpentHead, 67),
-            (NpcKind::BoneSerpentBody, 68),
-            (NpcKind::BoneSerpentTail, 69),
+        // The live dispatcher passes `kind.cs_id()`: Audit 4 c8960 — the
+        // Bone Serpent segments keep their own vanilla `NPC.type` (39/40/41,
+        // only the bestiary CREDIT folds onto the head); the dispatcher arm
+        // `matches!(npc_type, 39 | 40 | 41)` and the gore still reads the real
+        // segment off the kind (67 Head / 68 Body / 69 Tail, `NPC.cs:90316`).
+        for (kind, ty_want, want) in [
+            (NpcKind::BoneSerpentHead, 39, 67),
+            (NpcKind::BoneSerpentBody, 40, 68),
+            (NpcKind::BoneSerpentTail, 41, 69),
         ] {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(773);
             let ty = kind.cs_id() as i32;
-            assert_eq!(ty, 39, "the folded dispatcher key");
+            assert_eq!(ty, ty_want, "the vanilla dispatcher key");
             prepay(&mut rng, ty, 20, 40, 40, false);
             let mut npc = mob(100.0, 100.0, 40.0, 40.0);
             npc.kind = kind;

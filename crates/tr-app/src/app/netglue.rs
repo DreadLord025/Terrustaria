@@ -23802,6 +23802,9 @@ mod handshake_tests {
         let mut p = player::Player::spawn(&client_app.world);
         p.mana = 180;
         p.mana_max = 200;
+        // `42` sends the base `statManaMax` (`NetMessage.cs:972-973`,
+        // `MessageBuffer.cs:275`), not the derived effective `manaMax`.
+        p.mana_max_base = 200;
         p.buffs.add_buff(59, 600);
         p.buffs.add_buff(31, 600);
         p.current_loadout_index = 1;
@@ -25659,11 +25662,16 @@ mod message_family_tests {
             "the tombstoned id refuses the interaction"
         );
         assert!(!client_app.net_te_anchors.contains_key(&1));
-        // The dead slot's payload stays tombstoned (no hat-rack write).
-        assert_eq!(
-            host_app.world.tile_entities.get_by_id(rack_id).unwrap().data,
-            tr_core::tile_entities::TeData::None
-        );
+        // The dead slot's payload stays tombstoned (no hat-rack write): the
+        // removed `ByID` entry reads as missing (`TileEntity.cs:126`), so the
+        // tombstoned id is neither resolvable by id nor at its old cell.
+        assert!(host_app.world.tile_entities.get_by_id(rack_id).is_none());
+        assert!(host_app.world.tile_entities.get_at(x, y).is_none());
+        assert!(host_app
+            .world
+            .tile_entities
+            .live_entities()
+            .all(|e| e.id != rack_id));
     }
 
     /// `124` hat-rack sync: the dye fold routes to the dye array; the host

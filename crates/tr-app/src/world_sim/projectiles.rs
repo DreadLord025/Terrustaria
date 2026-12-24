@@ -4418,12 +4418,25 @@ mod w4_c15_wall_drain_tests {
         for y in 14..34 {
             for x in 10..40 {
                 let i = app.world.index(x, y);
-                app.world.tiles[i] = Tile { kind: 1, wall: 21, ..Default::default() };
-                app.world.tiles[i].flags |= FLAG_ACTIVE;
+                // Walls only (no active tiles): the wall walk runs for every
+                // in-radius air cell (`flag` default true) and its cue census
+                // is the whole blasts's randomness; keeping the crater tile
+                // free also keeps the post-drain `resolve_projectile_cut_kills`
+                // drop draws out of the stream after the audio draws.
+                app.world.tiles[i] = Tile { wall: 21, ..Default::default() };
             }
         }
         let i = app.world.index(20, 20);
         app.world.tiles[i].wall = 7;
+        // A non-explodable LihzahrdBrick (226) floor under the bomb so it rests
+        // inside the slab instead of falling out of the blast radius; the
+        // `can_explode_tile` refusal (`Projectile.cs:80403-80420`) keeps the
+        // crater from killing it (no `TileKill` drops, no post-drain drop draws).
+        for x in 10..40 {
+            let f = app.world.index(x, 22);
+            app.world.tiles[f] = Tile { kind: 226, wall: 21, ..Default::default() };
+            app.world.tiles[f].flags |= FLAG_ACTIVE;
+        }
         // `ShouldWallExplode` (`Projectile.cs:80366-80383`): the crater only
         // breaks walls when some in-radius tile has an EMPTY wall. Leave one
         // background-less cell beside the blast so the wall walk arms.
@@ -4457,7 +4470,7 @@ mod w4_c15_wall_drain_tests {
                 None,
                 YoyoInputs::default(),
                 FlailInputs::default(),
-                &mut tr_core::tile_light::FastRandom::new(7),
+                census.rngs.stream(crate::app::RngKey::UpdateProjectiles),
                 0,
                 true,
             );
@@ -4885,20 +4898,28 @@ mod s1_p_i09_yoyo_snapshot_tests {
         );
     }
 
-    /// Item 11 — the pointer over the inventory grid sets `mouseInterface`,
-    /// so the channel DOES release (`TriggersSet.cs:837-843`).
+    /// Item 11 — `PlayerInput.IgnoreMouseInterface`
+    /// (`PlayerInput.cs:406-421`): while the channel is held
+    /// `UsingOrReusingItem` is true, so `IgnoreMouseInterface` is true and
+    /// `Main.DrawInventory`'s grid rect (`Main.cs:42104`) does NOT set
+    /// `player.mouseInterface`; `controlUseItem` stays armed and the yoyo
+    /// keeps its aim instead of taking the `ai[0] = -1` release arm.
     #[test]
     fn s1_p_i09_the_inventory_panel_hover_releases_the_yoyo() {
         let mut app = yoyo_channel_app();
         app.inventory_open = true;
         app.mouse_pos = Vec2::new(30.0, 30.0); // inside the grid rect
-        update_projectiles(&mut app, 1.0 / 60.0);
-        assert_eq!(
-            app.projectiles.slots()[0].ai[0],
-            -1.0,
-            "the UI hover clears the use input"
+        assert!(
+            !app.mouse_interface_now(),
+            "IgnoreMouseInterface suppresses the inventory grid mouseInterface claim"
         );
-        assert_eq!(app.projectiles.slots()[0].ai[1], 0.0);
+        update_projectiles(&mut app, 1.0 / 60.0);
+        let yoyo = &app.projectiles.slots()[0];
+        assert!(
+            !(yoyo.ai[0] == -1.0 && yoyo.ai[1] == 0.0),
+            "the grid hover does not clear the use input while channeling: {:?}",
+            (yoyo.ai[0], yoyo.ai[1])
+        );
     }
 
     #[test]
@@ -5981,7 +6002,10 @@ mod a06_new_npc_ftw_drain_tests {
         assert!(control.npcs.iter().any(|n| n.kind == NpcKind::Sharkron));
 
         // The drains are draw-free: the producer draws the FTW Next(3) at
-        // the spawn site (`NPC.cs:81731`), one per NewNPC call.
+        // the spawn site (`NPC.cs:81731`), one per NewNPC call. Compare against
+        // the non-FTW control's tick stream (the inert marker's own tick is
+        // identical across the pair; the manual payloads bypass the producers).
+        let mut expect = control.rngs.stream(RngKey::UpdateProjectiles).clone();
         let (mut ftw, slot) = marker_app();
         ftw.world
             .seeds
@@ -5993,10 +6017,11 @@ mod a06_new_npc_ftw_drain_tests {
         update_projectiles(&mut ftw, 1.0 / 60.0);
         assert_eq!(
             *ftw.rngs.stream(RngKey::UpdateProjectiles),
-            before,
+            expect,
             "the ritual/shark drains draw nothing on UpdateProjectiles"
         );
-        let mut probe = before.clone();
+        expect = before.clone();
+        let mut probe = expect.clone();
         let _ = new_npc_ftw_type(true, &mut probe, 454);
         let mut probe2 = before.clone();
         let _ = probe2.next_max(3);

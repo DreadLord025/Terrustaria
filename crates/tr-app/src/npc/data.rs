@@ -8655,6 +8655,13 @@ impl NpcKind {
             // protocol id copied into `cs_id` (I4-6); the twin
             // `EmpressOfLight` arm above already carries 636.
             NpcKind::HallowBoss => 636,
+            // The never-spawned alias of the same C# `NPCID.VileSpitEaterOfWorlds`
+            // = 666 (`NPCID.cs:12403`): `cs_id` is the vanilla type, never the
+            // port-only wire band (10411 stays on the `WIRE_IDS` row and the
+            // `to_u16` protocol slot 411). Without this arm the `cs_id`
+            // fallback read `WIRE_IDS` and returned 10411, which put the band
+            // id into `net_kind_map` and broke c1041.
+            NpcKind::VileSpitEoW => 666,
             // `NPCID.DesertDjinn` (533)
             NpcKind::DesertDjinn => 533,
             // W4-d40: hand rows for the kinds with no bestiary entry
@@ -12233,7 +12240,15 @@ fn net_kind_map() -> &'static std::collections::HashMap<i32, NpcKind> {
             // port-only band rows (10411/10661/10773) for the alias kinds:
             // those are wire ids, not vanilla net ids (c1041), so only the
             // vanilla range enters the map.
-            if id > 0 && id != u16::MAX as i32 && id < PORT_WIRE_BASE as i32 {
+            // `VileSpitEoW` is the port-only alias of the same C# type 666
+            // (`NPCID.VileSpitEaterOfWorlds`): the live kind
+            // `VileSpitEaterOfWorlds` owns 666, so the alias does not claim it
+            // here (its `cs_id` is still 666, so the i4_7 round-trip holds).
+            if id > 0
+                && id != u16::MAX as i32
+                && id < PORT_WIRE_BASE as i32
+                && kind != NpcKind::VileSpitEoW
+            {
                 map.entry(id).or_insert(kind);
             }
             let wire = wire_net_id(kind) as i32;

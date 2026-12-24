@@ -46987,7 +46987,8 @@ mod empress_wiring_tests {
         });
         app.npcs.push(n);
         *app.rngs.stream(RngKey::UpdateNpcs) = UnifiedRandom::new(4242);
-        app.anim_time = 1.0; // tve = 60 → hue base 60/300 = 0.2
+        app.anim_time = 1.0;
+        app.time_for_visuals = 60.0; // C# `Main.timeForVisualEffects` (ticks) → hue base 60/300 = 0.2
         // Park the camera on the dust so the NewDust cull passes (the
         // flow_app default camera sits at the origin).
         app.camera = Vec2::new(484.0, 1602.0);

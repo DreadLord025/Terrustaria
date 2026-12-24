@@ -5922,8 +5922,9 @@ impl App {
                         // does not draw under it. c1676: layer 12 returns false
                         // under `inFancyUI` (`Main.cs:47381-47391`), stopping
                         // the walk before layer 16 (`fancy_ui_open` included).
-                        // Not gated on `ingame_options.open`: C# layer 11 draws
-                        // DrawInterface_16_MapOrMinimap itself (`Main.cs:47397`).
+                        // Not gated on the Ingame Options window: C# layer 11
+                        // draws DrawInterface_16_MapOrMinimap itself
+                        // (`Main.cs:47397`).
                         && !self.bestiary_open
                         && !fancy_ui_open
                         && self.map_style == 1

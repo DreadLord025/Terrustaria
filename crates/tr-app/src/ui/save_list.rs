@@ -876,11 +876,13 @@ pub fn erase_world(path: &Path) -> std::io::Result<()> {
 fn move_to_recycle_bin(path: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
 
-    /// `SHFILEOPSTRUCTW` (`shellapi.h`, declared inside `pshpack1.h`): the
-    /// 1-byte-packed field order the shell reads (`hwnd`, `wFunc`, `pFrom`,
-    /// `pTo`, `fFlags`, `fAnyOperationsAborted`, `hNameMappings`,
-    /// `lpszProgressTitle`).
-    #[repr(C, packed(1))]
+    /// `SHFILEOPSTRUCTW` (`shellapi.h`): the natural `C` layout the Win32
+    /// header declares (8-byte aligned on x64: `hwnd`, `wFunc`, `pFrom`, `pTo`,
+    /// `fFlags`, `fAnyOperationsAborted`, `hNameMappings`,
+    /// `lpszProgressTitle`). Reading its fields from a 1-byte-packed struct
+    /// misreads `pFrom` at offset 16 as null, so the shell dereferences a null
+    /// path and aborts (0xc0000005) — do NOT pack this struct.
+    #[repr(C)]
     struct ShFileOpStructW {
         hwnd: *mut core::ffi::c_void,
         w_func: u32,

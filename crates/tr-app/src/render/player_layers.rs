@@ -15796,12 +15796,14 @@ mod player_draw_tests {
             "wolf held projectile (5462): {wolf_proj:?}"
         );
         s.selected_drawn_projectile = None;
-        s.item_type = 0;
         // c20290: `Directions = (direction, gravDir)` — under gravDir −1 the
-        // 5462 `vector2` (12, −14) flips its Y to +14.
+        // 5462 `vector2` (12, −14) flips its Y to +14. The 5462 arm is keyed
+        // by the drawn item kind, so keep the item on 5462 for this probe.
+        s.item_type = 5462;
         s.grav_dir = -1.0;
         let (off_up, _) = item_draw_offset_color(&s, 1.0, [1.0, 1.0, 1.0, 1.0]);
         assert_eq!(off_up, [12.0, 14.0], "5462 offset under gravDir -1");
+        s.item_type = 0;
         s.grav_dir = 1.0;
         // Velociraptor (54): `ApplyItemPositionOffsetFromMount`, useStyle 2
         // adds (7, -4) mid-swing; the weapon slot stays BehindFrontArm.

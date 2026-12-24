@@ -13121,7 +13121,11 @@ mod audit4_render_zoom_bg_style_tests {
     #[test]
     fn preferred_bg_style_reads_zone_glowshroom_not_the_raw_tile_count() {
         let mut app = flow_app(None, vec![], vec![]);
-        app.camera = Vec2::new(900.0 * TILE_PX, 0.0);
+        // `flow_app`'s world is 8×8 with the reset dividers `tree_x = [8, 8, 8]`
+        // (`WorldGen.ClearWorld`, `WorldGen.cs:7073-7075`), so the centre
+        // column must sit left of `tree_x[0]` for the forest ladder's base set
+        // 0 to answer (`Main.cs:66002-66016`).
+        app.camera = Vec2::new(4.0 * TILE_PX, 0.0);
         app.scene_metrics.mushroom_tile_count = 500;
         assert!(app.scene_metrics.enough_tiles_for_glowing_mushroom());
         app.scene_metrics.zone_glowshroom = false;

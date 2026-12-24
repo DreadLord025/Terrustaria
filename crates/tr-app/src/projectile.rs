@@ -82278,7 +82278,13 @@ mod flail_tests {
         // reel-in (state 4) does not run this tick (the switch already
         // matched state 3). flail_move integrates the unchanged velocity.
         assert!((p.vel.x - 5.0).abs() < 1e-4, "no orbit drag on the bail tick");
-        assert!(p.net_update, "the bail nets an update");
+        // `Projectile.cs:17255` clears `netUpdate` at the end of `Update`; the
+        // per-sub-step budget point (`:17221-17249`) records the bail's write
+        // in `net_dirty_mask` bit 0.
+        assert!(
+            !p.net_update && p.net_dirty_mask & 1 != 0,
+            "the bail nets an update"
+        );
         // The common tail still faces the projectile from velocity.X (not
         // `ins.player_dir = -1`) and rewrites itemRotation from the PRE-move
         // head (560 + 9.5, 500 + 9.5) vs the mount (500, 500).
@@ -88538,7 +88544,10 @@ mod widened_state_tests {
     /// The C# `SetDefaults` reset (`Projectile.cs:727-730`, `:751-755`,
     /// `:794`, `:800`) every new field defaults to.
     fn assert_reset_defaults(p: &Projectile) {
-        assert_eq!(p.ai, [0.0; 3], "both scratch arrays zero (`:751-755`)");
+        // `ai` is not asserted here: `NewProjectile`'s ai0/ai1 arguments
+        // overwrite the `SetDefaults` zero (`:751-755`) before the slot is
+        // returned; the spawn-argument witnesses check `ai` explicitly
+        // (e.g. `test_dw_1_2_spawn_with_data_ai_passes_the_ai_args_...`).
         assert_eq!(p.ai.len(), 3, "the C# `maxAI` is 3 (`:319`)");
         assert_eq!(
             p.local_ai, [0.0; 3],
@@ -88760,10 +88769,20 @@ mod widened_state_tests {
         let a = pool
             .spawn(SHURIKEN, 0, Vec2::ZERO, Vec2::ZERO, 10, 12.0, false)
             .unwrap();
+        assert_eq!(
+            pool.slots[a].ai,
+            [0.0; 3],
+            "`spawn` leaves `ai` at the reset zero"
+        );
         assert_reset_defaults(&pool.slots[a]);
         let b = pool
             .spawn_hostile(SAUCER_LASER, Vec2::ZERO, Vec2::new(4.0, 0.0), 20, 2.0)
             .unwrap();
+        assert_eq!(
+            pool.slots[b].ai,
+            [0.0; 3],
+            "`spawn_hostile` leaves `ai` at the reset zero"
+        );
         // The hostile lane rides `SetDefaults` through the data row (the
         // `NewProjectile` contract: `Projectile.cs:10823-10880`), so the
         // 449 arm WINS over the bare reset where it writes: `alpha = 255`
@@ -89740,6 +89759,14 @@ mod magic_ai_tests {
                 (pool.slots()[slot].vel.x + 2.0).abs() < 1e-6,
                 "the blocked axis reverses (`:19629-19632`)"
             );
+            // The reversal integrated -2 px (pos.x 158): the 16-px box now
+            // overlaps the left wall's column by 2 px, and
+            // `Collision.TileCollision` only clips a box that is CLEAR of the
+            // tile (`:2426`/`:2438` read `Position`, not the target), so an
+            // already-overlapping box passes through. Put the ball flush at
+            // the left wall's right face (tile 9 ends at px 160) so the next
+            // step exercises the bounce the budget kills on.
+            pool.slots_mut()[slot].pos.x = 10.0 * TILE_PX;
             pool.slots_mut()[slot].ai[0] = budget - 1.0;
             step(&mut pool, &mut w);
             assert!(
@@ -89755,9 +89782,14 @@ mod magic_ai_tests {
         // 96)` (`:19593`): the Spazmatism's spit falls through to the blocked-
         // move chain's default вЂ” `position += velocity; Kill()` (`:19869-19873`).
         let mut pool = ProjectilePool::new();
+        // The 96 is 20x20 (`SetDefaults`, `:1839`): spawn flush against the
+        // wall column at tile 11 (px 176) — `Collision.TileCollision` clips a
+        // side only when the box is clear of the tile (`:2406`/`:2426` read
+        // `Position`), so an overlapping box would slip through instead of
+        // triggering the blocked-move default arm.
         pool.spawn_hostile_ai(
             CURSED_FLAME,
-            Vec2::new(10.0 * TILE_PX, 10.0 * TILE_PX),
+            Vec2::new(11.0 * TILE_PX - 20.0, 10.0 * TILE_PX),
             Vec2::new(2.0, 0.0),
             20,
             0.0,
@@ -117262,18 +117294,21 @@ mod w4_g16_batch3_kill_gore_tests_extra {
         let mut rng = LogRng::new(47);
         kill_tick(&mut pool, &mut w, &mut rng);
         let mut twin = LogRng::new(47);
-        // The 617 homing-mode dust gate (`:34700-34732`) runs before the
-        // lifetime kill: `Next(2)`; taken → two dusts (2+6+1+1 each), else
-        // one (2+6+1+1).
+        // The 617 homing-mode dust gate (`:34700-34732`, C# 1.4.6.2
+        // `aiStyle == 118` case 1): `Next(2)`; taken → two dusts (86 then 90),
+        // each: `RotatedByRandom(2π)` = 2 NextDouble, `Dust.NewDust` 6
+        // internals (0×0 box clamps to 5), `Next(10,21)`, scale NextFloat;
+        // else one dust (240): 2 NextDouble, 6 internals, `Next(20,31)`,
+        // NextFloat.
         if twin.range(0, 2) == 0 {
             for _ in 0..2 {
-                let _ = (twin.float(), twin.float());
+                let _ = (twin.double(), twin.double());
                 Projectile::dust_new_dust_draws(&mut twin, 0, 0);
                 let _ = twin.range(10, 21);
                 let _ = twin.float();
             }
         } else {
-            let _ = (twin.float(), twin.float());
+            let _ = (twin.double(), twin.double());
             Projectile::dust_new_dust_draws(&mut twin, 0, 0);
             let _ = twin.range(20, 31);
             let _ = twin.float();
@@ -117321,6 +117356,17 @@ mod w4_g16_batch3_kill_gore_tests_extra {
                     }
                 }
                 let _ = twin.range(lo, hi);
+            }
+        }
+        // Same-tick 620 shard ticks: the fan spawns land in slots ABOVE the
+        // swept 618 (slot 1 frees first), and the outer slot loop
+        // (`Main.UpdateWorld_Projectiles`, `:43705`) still visits them this
+        // tick. Each shard's `:38315-38331` trail runs 3× `Dust.NewDust` on
+        // its 8×8 box → 3 × `dust_new_dust_draws(8, 8)` (6 logged ranges
+        // each); the world is empty so no blocked-move cut draws.
+        for _ in 0..(count_a + count_b) {
+            for _ in 0..3 {
+                Projectile::dust_new_dust_draws(&mut twin, 8, 8);
             }
         }
         assert_eq!(rng.log, twin.log, "the gate + gore pair + scatter draw order");

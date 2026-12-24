@@ -2049,9 +2049,12 @@ mod entity_gate_peer_tests {
             cell_blocked_by_entity_peers(None, &peers, &[], 10, 19),
             "a live remote peer inside the cell blocks it"
         );
+        // A player box is `WIDTH`×`HEIGHT` = 20×42 (`Player.cs:1812-1813`), so
+        // `x = 160` spans 160..180 and still overlaps the neighbouring 16-px
+        // cell column 11; the next column (12, 192..208) is free.
         assert!(
-            !cell_blocked_by_entity_peers(None, &peers, &[], 11, 19),
-            "an adjacent cell is free"
+            !cell_blocked_by_entity_peers(None, &peers, &[], 12, 19),
+            "a non-overlapping cell is free"
         );
         peers.get_mut(&3).unwrap().dead = true;
         assert!(
