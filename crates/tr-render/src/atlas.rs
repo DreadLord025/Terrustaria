@@ -543,18 +543,38 @@ struct PagePlan {
 fn plan_pages(rects: &[(u32, u32)], max_width: u32) -> PagePlan {
     let mut page_width = max_width.max(1);
     loop {
-        let plan = plan_pages_at(rects, page_width);
+        let plan = plan_pages_at(rects, page_width, false);
         // Virtual grid: `cols * page_width <= 16384` (by `max_cols`) and
         // `rows * page_height <= 16384`. When the height bound cannot be met
         // at this page width, repack at half the width for more columns.
         if plan.rows.saturating_mul(plan.page_height) <= 16384 || page_width <= 64 {
-            return plan;
+            if plan.rows.saturating_mul(plan.page_height) <= 16384 {
+                return plan;
+            }
+            // The set's pixel area exceeds the 16384x16384 virtual uv address
+            // space at EVERY page width (the full retail set plus a large
+            // world's 190 tile sheets crosses it). The virtual grid is only
+            // the uv denominator, never a texture: keep the widest page (it
+            // needs the fewest array layers) and let the HEIGHT exceed 16384
+            // while the width stays inside it and every layer is still
+            // <= max_width tall (`count` stays far below the GPU's
+            // `max_texture_array_layers` = 256).
+            let fallback = plan_pages_at(rects, max_width.max(1), true);
+            log::warn!(
+                "atlas virtual grid {}x{} exceeds 16384 px ({} layers of {}x{}): uv height bound relaxed",
+                fallback.cols * fallback.page_width,
+                fallback.rows * fallback.page_height,
+                fallback.count,
+                fallback.page_width,
+                fallback.page_height
+            );
+            return fallback;
         }
         page_width = (page_width / 2).max(64);
     }
 }
 
-fn plan_pages_at(rects: &[(u32, u32)], page_width: u32) -> PagePlan {
+fn plan_pages_at(rects: &[(u32, u32)], page_width: u32, allow_tall: bool) -> PagePlan {
     let page_width = page_width.max(1);
     let bin_width = page_width.saturating_sub(PAD).max(1);
     // B05: the page HEIGHT is bounded independently of the width — a 16384 px
@@ -602,7 +622,11 @@ fn plan_pages_at(rects: &[(u32, u32)], page_width: u32) -> PagePlan {
     // the square grid; `plan_pages` repacks at a smaller width if even
     // `max_cols` cannot hold the needed columns.
     let max_cols = (16384 / page_width).max(1);
-    let max_rows = (16384 / page_height).max(1);
+    let max_rows = if allow_tall {
+        count
+    } else {
+        (16384 / page_height).max(1)
+    };
     let cols = if count <= 1 {
         1
     } else {
@@ -1259,6 +1283,37 @@ mod tests {
                 plan.rows * plan.page_height
             );
         }
+    }
+
+    /// A set whose pixel area exceeds the 16384x16384 virtual uv space (the
+    /// full retail sheets plus a large world's 190 tile sheets — ~1.5 GB RGBA)
+    /// must not degrade into 64 px pages with thousands of array layers (the
+    /// 8505-layer `Texture` validation crash: `max_texture_array_layers` is
+    /// 256). The plan keeps the widest page, lets the virtual grid HEIGHT
+    /// exceed 16384 (the grid is only the uv denominator) and stays inside the
+    /// layer budget and the width bound.
+    #[test]
+    fn oversized_set_relaxes_the_virtual_height_instead_of_shattering_pages() {
+        let rects = vec![(602u32, 2052u32); 2000]; // 1.2G px > 16384^2
+        let plan = plan_pages(&rects, 16384);
+        assert_eq!(plan.page_width, 16384, "the widest page is kept");
+        assert!(plan.page_height <= 8192, "page layer stays <= 8192 tall");
+        assert!(
+            plan.count <= 256,
+            "layers stay under max_texture_array_layers: {}",
+            plan.count
+        );
+        assert!(
+            plan.cols * plan.page_width <= 16384,
+            "the virtual width stays inside 16384: {}x{}",
+            plan.cols * plan.page_width,
+            plan.rows * plan.page_height
+        );
+        assert!(
+            plan.rows * plan.page_height > 16384,
+            "the height bound was relaxed for the oversized set"
+        );
+        assert_eq!(plan.placements.len(), rects.len(), "every rect placed");
     }
 
     /// c3431 — the `plan_pages` defensive oversize fallback lands the sheet
