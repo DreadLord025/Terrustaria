@@ -7503,8 +7503,10 @@ mod tests {
             arm.contains("521..=527") && arm.contains("freeze"),
             "the dragonfly jars freeze (num = 0, flag = false, :9131-9140)"
         );
-        // Exactly one family dispatch site (+ the `special_chain` predicate).
-        assert_eq!(body.matches("236 | 238 | 702 | 485").count(), 2);
+        // One family dispatch site; the `special_chain` predicate lists the
+        // roster in a different order (`238 | 236 | 702 | 485 ...`).
+        assert_eq!(body.matches("236 | 238 | 702 | 485").count(), 1);
+        assert_eq!(body.matches("238 | 236 | 702 | 485").count(), 1);
         assert_eq!(body.matches("tile.kind == 238").count(), 0);
     }
 
@@ -7559,10 +7561,13 @@ mod tests {
             "the recorded hanging-object cells draw at the seam"
         );
         // c20994-c20996: MultiTileGrass/sunflower record into `deferred_grass`
-        // and replay at the seam between vines and trees.
-        let grass_deferred = body
-            .find("deferred_grass.push(MultiGrassCellDeferred")
-            .expect("deferred MultiTileGrass record");
+        // and replay at the seam between vines and trees. The sunflower arm
+        // (before the family) pushes first, so anchor the family's own push
+        // from the family dispatch site.
+        let grass_deferred = grass
+            + body[grass..]
+                .find("deferred_grass.push(MultiGrassCellDeferred")
+                .expect("deferred MultiTileGrass record");
         assert!(
             grass < grass_deferred && grass_deferred < raised,
             "the bulb family records its deferred PostDrawTiles(false) cell"
@@ -8309,11 +8314,12 @@ mod tests {
         // c20971-c20975: `cell_light` now takes the brightness-applied
         // `Lighting.GetColor` bytes; the pre-ghost `own` is the exact C#
         // `tileLight` byte Colour ([120,240,255] @ br 1.2 -> breathe 1.15f ->
-        // [137,255,255], FNA truncation + clamp).
+        // [138,255,255], FNA f32 product rounds 120*1.15f to 138.0 then
+        // truncates + clamps).
         let (final_bytes, raw_bytes, _) =
             cell_light(481, 0, 0, false, [120, 240, 255, 255], 225, 0.375, false, true, 0.0, 1.2, [1.0, 0.5, 1.0]);
-        assert_eq!(raw_bytes, [137, 255, 255, 255], "own = the pre-ghost override (c21015/c21016: clamped, byte-space breathe)");
-        assert_eq!(final_bytes, [54, 102, 102, 255], "final = actColor(own)");
+        assert_eq!(raw_bytes, [138, 255, 255, 255], "own = the pre-ghost override (c21015/c21016: clamped, byte-space breathe)");
+        assert_eq!(final_bytes, [55, 102, 102, 255], "final = actColor(own)");
         let own = [
             raw_bytes[0] as f32 / 255.0,
             raw_bytes[1] as f32 / 255.0,
@@ -8951,8 +8957,8 @@ mod tests {
         let body = &body[..body.find("#[cfg(test)]").unwrap()];
         assert_eq!(
             body.matches("scratch.leaf_rng = Some(leaf_rng);").count(),
-            3,
-            "all three exits (halves, extras, tail) park the stream"
+            4,
+            "all four exits (the early ScreenBehindNonSolid return, halves, extras, tail) park the stream"
         );
     }
 
@@ -9098,20 +9104,21 @@ mod tests {
         );
         // The cracked-brick breathe (`TileDrawing.cs:6800-6809`): the byte
         // rewrite on the brightness-applied bytes (clamped, c21015/c21016;
-        // c20971: [120,240,255] × 1.15f = [137,255,255]), then the
+        // c20971: [120,240,255] x 1.15f -> [138,255,255]: the f32 product
+        // 120*1.15f rounds to 138.0 before the `(int)` truncation), then the
         // `GetFinalLight` actuation ghost (`:4394-4427`, `actColor` `:4420`;
         // the Vector3 overload is `:4429-4440`).
         let (bytes, _, l) = cell_light(481, 0, 0, false, [120, 240, 255, 255], 225, 0.375, false, false, 0.0, 1.2, [1.0, 0.5, 1.0]);
-        assert_eq!(bytes, [137, 255, 255, 255]);
+        assert_eq!(bytes, [138, 255, 255, 255]);
         assert!(
-            (l[0] * 1.2 * 255.0 - 137.0).abs() < 0.01
+            (l[0] * 1.2 * 255.0 - 138.0).abs() < 0.01
                 && (l[1] * 1.2 * 255.0 - 255.0).abs() < 0.01
                 && (l[2] * 1.2 * 255.0 - 255.0).abs() < 0.01,
             "no raw-space /br round-trip (c20972): {l:?}"
         );
         let (_, raw_ghost, ghost) = cell_light(481, 0, 0, false, [120, 240, 255, 255], 225, 0.375, false, true, 0.0, 1.2, [1.0, 0.5, 1.0]);
-        assert_eq!(raw_ghost, [137, 255, 255, 255], "pre-ghost C# tileLight bytes");
-        assert!((ghost[0] * 1.2 * 255.0 - 54.0).abs() < 0.01);
+        assert_eq!(raw_ghost, [138, 255, 255, 255], "pre-ghost C# tileLight bytes");
+        assert!((ghost[0] * 1.2 * 255.0 - 55.0).abs() < 0.01);
         // The three sprite arms consume the shared `l`.
         let raw = include_str!("tiles.rs");
         let src = raw.replace("\r\n", "\n");
@@ -9864,15 +9871,34 @@ mod audit3_fix_tests {
                 "if !windy_grass && !crate::render::multi_tile_vines::is_multi_tile_vine(tile.kind) {",
             )
             .expect("the generic glow gate skips the vine kinds");
-        let bind = gate
-            + body[gate..]
-                .find("if let Some(g) = glow")
-                .expect("the glow bind");
-        let call = bind
-            + body[bind..]
-                .find("tile_glow::draw_tile_glow(")
-                .expect("the gated glow call");
-        assert!(call > bind && call - bind < 600, "the vine gate guards the glow bind");
+        // Walk the gate's brace-matched block (c21024: no fixed byte window;
+        // c20942 added the platform anchor logic between the bind and call).
+        let tail = &body[gate..];
+        let mut depth = 0i32;
+        let mut gate_end = 0usize;
+        for (i, ch) in tail.char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        gate_end = gate + i;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert!(gate_end > gate, "the glow gate has a closed block");
+        let block = &body[gate..gate_end];
+        let bind = block.find("if let Some(g) = glow").expect("the glow bind");
+        let call = block
+            .find("tile_glow::draw_tile_glow(")
+            .expect("the gated glow call");
+        assert!(
+            call > bind,
+            "the vine gate guards the glow bind and its draw_tile_glow call"
+        );
         // Only one generic bind site (the bucket's own jar glow lives in
         // `multi_tile_vines.rs`).
         assert_eq!(body.matches("tile_glow::draw_tile_glow").count(), 1);

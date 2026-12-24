@@ -3191,15 +3191,20 @@ mod tests {
         input.mouse_raw_y = 492.0;
         i.update(SelectionContext::Map, &input, &inf);
         assert_eq!(i.edge_b, (121, 121));
-        // Goal 1 back to screen px: (110,110) -> (820,470), (121,121) -> (842,492).
+        // Goal 1 back to screen px: (110,110) -> (820,470),
+        // (121+11+1, 121+11+1) -> (844,494) => the rect spans 24 px (C#
+        // DrawMarkedArea `:160-162` builds the second corner from
+        // `num + num3 + 1`, then `Rectangle(r2.X, r2.Y, r3.X - r2.X, ...)`).
         assert_eq!(
             i.marked_area_screen_rect(&inf, false, true),
-            Some(CaptureRect::new(820, 470, 22, 22))
+            Some(CaptureRect::new(820, 470, 24, 24))
         );
         // DragBounds: the map pin and the drag point both come from GetMapCoords.
         let mut d = CaptureInterface::default();
         d.active = true;
         d.selected_mode = 1;
+        d.edge_a_pinned = true;
+        d.edge_b_pinned = true;
         d.edge_a = (110, 110);
         d.edge_b = (121, 121);
         d.drag_bounds.current_aim = 3;

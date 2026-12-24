@@ -1312,8 +1312,8 @@ mod tests {
         assert_eq!(rng.peek(), probe.peek(), "landing stream");
         assert_eq!(dust.slots().iter().filter(|s| s.active).count(), 32);
         // One gore per column (`:19768-19769`): 8 live gores, the first
-        // at `(l - 20 = 1580, y + height - 8 = 1632)` with the type draw
-        // and the NewGore kicks * 0.4.
+        // at `(l - 20 = 1580 - 20 = 1560, y + height - 8 = 1632)` with the
+        // type draw and the NewGore kicks * 0.4.
         assert_eq!(
             gore.slots().iter().filter(|g| g.active).count(),
             8,
@@ -1328,7 +1328,7 @@ mod tests {
         let g_kx = probe3.next_range(-20, 21) as f32 * 0.1;
         let g = gore.slot(0);
         assert_eq!(g.gore_type, g_type);
-        assert_eq!((g.position.x, g.position.y), (1580.0, 1600.0 + 40.0 - 8.0));
+        assert_eq!((g.position.x, g.position.y), (1560.0, 1600.0 + 40.0 - 8.0));
         assert!((g.velocity.x - g_kx * 0.4).abs() < 1e-5);
         assert!((g.velocity.y - (-g_ky * 0.4)).abs() < 1e-5);
         // The first puff's fields: the block rolls replayed, velocity

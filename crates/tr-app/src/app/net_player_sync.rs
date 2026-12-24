@@ -1325,7 +1325,7 @@ mod tests {
         c.shield_raised = true;
         c.snap_stone_light = true;
         let mut out = Vec::new();
-        let call = |clone: &mut ClientClone, out: &mut Vec<PlayerSend>| {
+        let call = |clone: &mut ClientClone, synced: bool, out: &mut Vec<PlayerSend>| {
             try_syncing_my_player_tail(
                 clone,
                 (1, 2, 3, 4, 5, 6),
@@ -1341,13 +1341,13 @@ mod tests {
                 (1.0, 2.0),
                 7,
                 &c,
-                true,
+                synced,
                 ClientAnchorState::default(),
                 1,
                 out,
             );
         };
-        call(&mut clone, &mut out);
+        call(&mut clone, true, &mut out);
         // C# order (`Main.cs:17856-17982`): 33, 40, 36, 16, 42, 50+13, 99,
         // 115, (no second 13: the buffs' 13 synced the clone), 138.
         assert_eq!(
@@ -1371,9 +1371,11 @@ mod tests {
         assert_eq!((clone.chest, clone.talk_npc), (-1, 5));
         assert_eq!(clone.buff_type[0], 20);
         assert_eq!((clone.minion_rest, clone.minion_attack), ((1.0, 2.0), 7));
-        // The next tick with the same state: only the throttle countdown.
+        // The next tick with the same state and no item-array diff
+        // (`syncedAnyInventoryContents == false`, `Main.cs:17828`): only the
+        // throttle countdown, no repeated 138.
         out.clear();
-        call(&mut clone, &mut out);
+        call(&mut clone, false, &mut out);
         assert!(out.is_empty(), "the clone absorbed every arm: {:?}", out);
         assert_eq!((clone.life.time, clone.mana_throttle.time), (59, 59));
     }

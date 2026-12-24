@@ -120,6 +120,10 @@ pub struct DustChildSpawn {
     pub width: i32,
     pub height: i32,
     pub dust_type: i32,
+    /// The emitter's `dust.scale` at the C# `NewDust` call
+    /// (`Dust.cs:1162`/`:1200`/`:1229`/`:1305` read `dust.scale * 2.5f` /
+    /// `* 1.5f` BEFORE the later burn-out tail `:2196-2206` steps the parent).
+    pub parent_scale: f32,
     /// The post-write scale multiplier (`2.5` / `1.5` / `1.0`).
     pub scale_mul: f32,
 }
@@ -726,6 +730,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
                     width: 4,
                     height: 4,
                     dust_type: ty,
+                    parent_scale: d.scale,
                     scale_mul: 2.5,
                 });
             }
@@ -754,6 +759,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
                     width: 4,
                     height: 4,
                     dust_type: ty,
+                    parent_scale: d.scale,
                     scale_mul: 2.5,
                 });
             }
@@ -777,6 +783,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
                     width: 4,
                     height: 4,
                     dust_type: ty,
+                    parent_scale: d.scale,
                     scale_mul: 1.0,
                 });
             }
@@ -841,6 +848,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
                     width: 1,
                     height: 1,
                     dust_type: ty,
+                    parent_scale: d.scale,
                     scale_mul: 1.5,
                 });
             }
@@ -3180,7 +3188,7 @@ mod tests {
             );
             let d = pool.slot_mut(idx);
             d.no_gravity = true;
-            d.scale = s.scale_mul;
+            d.scale = s.parent_scale * s.scale_mul;
         }
     }
 

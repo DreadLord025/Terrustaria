@@ -6422,6 +6422,7 @@ mod tests {
         n.ai = [25.0, 0.0, 0.0, 0.0];
         n.wet = true;
         n.shimmer_wet = true;
+        n.net_update = false; // SetDefaults starts it true (`NPC.cs:8570`); clear to see the scan latch it
         let mut rng = UnifiedRandom::new(21);
         let before = rng.clone();
         let mut out = TownOutputs::default();

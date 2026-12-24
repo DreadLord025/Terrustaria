@@ -1655,6 +1655,15 @@ mod tests {
         // intensity to its target and the skip flag flipped (`:62`).
         assert_eq!(app.scene_state.graveyard_visual_intensity, 1.0);
         assert!(!app.scene_state.skip_transitions);
+        // Activation frame: `Filter.Activate` latches `_globalOpacity` 0
+        // (`Filter.cs:37-42`), so nothing renders yet.
+        assert!(
+            app.filter_driver.output.is_none(),
+            "activation frame draws no filter (`Filter.cs:37-42`)"
+        );
+        // Next frame `Filter.Update` pushes the snapped Opacity into
+        // `_globalOpacity` (`Filter.cs:20-24`, `FilterManager.cs:105`).
+        update_scene(&mut app, 1.0 / 60.0, SCREEN);
         // -> driver: the graveyard filter won, centred on the scan centre.
         let out = app.filter_driver.output.expect("graveyard filter runs");
         assert_eq!(out.pass_index, tr_render::PassId::GRAVEYARD.0);
@@ -1695,17 +1704,44 @@ mod tests {
 
     #[test]
     fn update_scene_hands_the_pre_update_skip_flag_to_the_driver() {
-        // The load frame snaps the fade (skip is read BEFORE `update` flips
-        // it): opacity is already 1. A later activation fades in from 0.
+        // The load frame snaps `Filter.Opacity` to 1 (`SceneState.cs:401-411`)
+        // and clears `skipTransitions` after `update`; the activation frame
+        // still latches `_globalOpacity` 0 (`Filter.cs:37-42`), so the snap
+        // becomes visible on the next `Filter.Update` (`Filter.cs:20-24`).
         let mut app = graveyard_app();
+        update_scene(&mut app, 1.0 / 60.0, SCREEN);
+        assert!(
+            app.filter_driver.output.is_none(),
+            "activation frame latches global opacity 0"
+        );
+        assert_eq!(
+            app.filter_driver
+                .board
+                .state_opacity(tr_core::scene::FilterId::Graveyard),
+            1.0,
+            "skipTransitions snapped the live Opacity"
+        );
         update_scene(&mut app, 1.0 / 60.0, SCREEN);
         assert_eq!(app.filter_driver.output.unwrap().opacity, 1.0, "snap");
 
         let mut app = graveyard_app();
         app.scene_state.skip_transitions = false; // not the load frame
         update_scene(&mut app, 1.0 / 60.0, SCREEN);
-        let fading = app.filter_driver.output.map_or(0.0, |p| p.opacity);
-        assert!(fading < 1.0, "no snap without skipTransitions: {fading}");
+        assert!(
+            app.filter_driver.output.is_none(),
+            "activation frame latches global opacity 0"
+        );
+        update_scene(&mut app, 1.0 / 60.0, SCREEN);
+        assert!(
+            app.filter_driver.output.is_none(),
+            "one-frame `_globalOpacity` lag (`Filter.cs:20-24`)"
+        );
+        update_scene(&mut app, 1.0 / 60.0, SCREEN);
+        let fading = app.filter_driver.output.expect("fade-in visible").opacity;
+        assert!(
+            fading > 0.0 && fading < 1.0,
+            "no snap without skipTransitions: {fading}"
+        );
     }
 
     #[test]

@@ -792,10 +792,12 @@ mod tests {
         let p = [cand(2600.0, 1000.0)];
         let mut rng = UnifiedRandom::new(1);
         let mut n = crawler();
+        n.net_update = false; // `SetDefaults` arms it; the step must re-arm it
         n.old_vx = -1.0; // the chase makes vx positive → the flip
         style40_step(&mut n, &w, &p, &ctx(Style40Type::WallCreeperWall), &mut rng);
         assert!(n.net_update);
         let mut n2 = crawler();
+        n2.net_update = false; // the fresh-NPC `SetDefaults` flag is already synced
         n2.old_vx = -1.0;
         let mut c = ctx(Style40Type::WallCreeperWall);
         c.just_hit = true;

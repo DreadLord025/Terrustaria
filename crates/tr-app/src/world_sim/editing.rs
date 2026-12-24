@@ -5299,7 +5299,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     if held.kind == 4715
         && held.count > 0
         && app.mine_down
-        && !app.mine_prev_down
+        && !prev_mine_down
         && !app.mouse_interface_now()
         && ticks_of(app.swing) > 0
     {
@@ -6151,7 +6151,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         if ticks_of(app.swing) > 0
             && held.count > 0
             && app.mine_down
-            && !app.mine_prev_down
+            && !prev_mine_down
             && !app.mouse_interface_now()
         {
             let (sw, sh) = app.screen_size();
@@ -6202,7 +6202,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             && held.count > 0
             && ticks_of(app.swing) > 0
             && !app.mouse_interface_now()
-            && ((app.mine_down && !app.mine_prev_down)
+            && ((app.mine_down && !prev_mine_down)
                 || (app.place_down && !prev_place_down))
         {
             let (sw, sh) = app.screen_size();
@@ -12422,12 +12422,17 @@ pub(crate) fn play_kill_fail_cue(app: &mut App, tx: i32, ty: i32) {
             cell.kind = 38;
         }
     }
-    let _ = edit::square_tile_frame_default(
+    // `WorldGen.cs:64364` — the fail branch's `SquareTileFrame(i, j)`: the
+    // 3x3 reframe's `Check*` kills are real nested `KillTile`s in C# and
+    // drop their loot (e.g. `CheckCactus` killing an unsupported cactus), so
+    // resolve the whole reframe record instead of discarding it.
+    let reframe = tr_core::edit::square_tile_frame_record(
         &mut app.world,
         tx,
         ty,
         app.rngs.stream(crate::app::RngKey::UpdatePlayers),
     );
+    resolve_placement_edit_kills(app, vec![reframe]);
     app.queue_map_ring(tx, ty);
     app.world_key = None;
 }
@@ -24181,7 +24186,10 @@ mod tests {
         assert_eq!(one(149, 90, 0), vec![(598, 1, 1, 2)]);
         assert_eq!(one(324, 0, 3 * 22), vec![(4073, 1, 1, 2)]);
         assert_eq!(one(419, 36, 0), vec![(3663, 1, 1, 2)]);
-        assert_eq!(one(650, 18 * 13, 0), vec![(150, 1, 1, 2)]);
+        // C# `case 650` (`WorldGen.cs:65984-66005`): `num < 20` and
+        // `num < 28` both drop 154; `num < 54` drops 150 (`num = 50`).
+        assert_eq!(one(650, 18 * 13, 0), vec![(154, 1, 1, 2)]);
+        assert_eq!(one(650, 18 * 50, 0), vec![(150, 1, 1, 2)]);
         assert_eq!(one(650, 18 * 79, 0), vec![(169, 1, 1, 2)]);
         assert_eq!(one(693, 18 * 12, 0), vec![(409, 1, 1, 2)]);
         assert_eq!(one(693, 18 * 40, 0), Vec::new());
@@ -24393,9 +24401,28 @@ mod tests {
             vec![(96, 1, 176.0, 320.0), (97, 0, 176.0, 320.0)],
             "the gun event then the deferred stack marker"
         );
-        // Replay the spawn loop order: gun draws -> Next(100,101) -> ball draws.
+        // Replay the spawn loop order: gun draws -> Next(100,101) -> ball
+        // draws. The live stream runs the loop; `want` is an explicit mirror
+        // of the C# order (`WorldGen.cs:54797-54800`), so the deferred draw
+        // must sit between the two `Item.NewItem` spawns on the stream.
         let mut items = Vec::new();
-        let mut want = mirror;
+        let mut want = mirror.clone();
+        let mut want_items = Vec::new();
+        crate::world_sim::items::spawn_item_drop_centre(
+            &mut want_items,
+            &mut want,
+            96,
+            1,
+            Vec2::new(176.0, 320.0),
+        );
+        let stack = want.next_range(100, 101) as u32;
+        crate::world_sim::items::spawn_item_drop_centre(
+            &mut want_items,
+            &mut want,
+            97,
+            stack,
+            Vec2::new(176.0, 320.0),
+        );
         for (id, count, px, py) in drops {
             let count = if id == 97 && count == 0 {
                 main.next_range(100, 101) as u32
@@ -24404,7 +24431,7 @@ mod tests {
             };
             crate::world_sim::items::spawn_item_drop_centre(
                 &mut items,
-                &mut want,
+                &mut main,
                 id,
                 count,
                 Vec2::new(px, py),
@@ -24412,6 +24439,7 @@ mod tests {
         }
         assert_eq!(main, want, "gun draws -> Next(100,101) -> ball draws");
         assert_eq!(items.len(), 2);
+        assert_eq!(want_items.len(), 2);
         assert_eq!(items[1].kind, 97);
         assert_eq!(items[1].count, 100, "Next(100,101) stack kept");
     }
@@ -26131,9 +26159,11 @@ mod tests {
         // the pick rotates behind the offset, and every successful pick without
         // `dontConsume` advances it. Two arrow stacks in the ammo slots: the
         // picks alternate 0/1/0/1 as the offset grows and wraps modulo the
-        // count — the drain shows which stack was picked.
+        // count — the drain shows which stack was picked. The cycler lives in
+        // the functional accessory row (`armor[3..10]`, `Player.cs:13029-13035`)
+        // — the C# `miscEquips` (pet/light/cart/mount/hook) is not a host.
         let mut app = shooter_rig(435, "Cobalt Repeater", &[(0, 40, 12), (1, 40, 12)]);
-        app.equip.misc_equips[0] = crate::item::ItemSlot {
+        app.equip.armor[3] = crate::item::ItemSlot {
             kind: 6168, // the Ammo Cycler → AmmoSlots (`Player.cs:14621-14636`)
             name: "Ammo Cycler",
             count: 1,
@@ -26160,9 +26190,10 @@ mod tests {
         // successful non-dontConsume pick arms `cooldown = useAnimation + 120`
         // and advances the offset; the per-tick pass decrements the cooldown and
         // resets the offset at zero — so an idle cycler returns to the first
-        // stack instead of freezing mid-rotation.
+        // stack instead of freezing mid-rotation. The cycler rides the
+        // functional accessory row (`armor[3..10]`, `Player.cs:13029-13035`).
         let mut app = shooter_rig(435, "Cobalt Repeater", &[(0, 40, 12), (1, 40, 12)]);
-        app.equip.misc_equips[0] = crate::item::ItemSlot {
+        app.equip.armor[3] = crate::item::ItemSlot {
             kind: 6168,
             name: "Ammo Cycler",
             count: 1,
@@ -26269,7 +26300,7 @@ mod tests {
         // the Player instead of caching it. The offset is armed by hand here so
         // the two reads differ observably with ONE pick each.
         let mut app = shooter_rig(435, "Cobalt Repeater", &[(0, 40, 12), (1, 40, 12)]);
-        app.equip.misc_equips[0] = crate::item::ItemSlot {
+        app.equip.armor[3] = crate::item::ItemSlot {
             kind: 6168,
             name: "Ammo Cycler",
             count: 1,
@@ -26339,7 +26370,7 @@ mod tests {
         );
         // With the Random cycler: the cycler's draw is the only one.
         let mut random = shooter_rig(435, "Cobalt Repeater", &[(0, 40, 12)]);
-        random.equip.misc_equips[0] = crate::item::ItemSlot {
+        random.equip.armor[3] = crate::item::ItemSlot {
             kind: 6193, // the Ammo Cycler (Random) (`Player.cs:14629`)
             name: "Ammo Cycler",
             count: 1,
@@ -27119,6 +27150,16 @@ mod tests {
     #[test]
     fn w4_g85_orb_hammer_break_needs_three_hits() {
         let mut app = pick_world_at(31, 30, 260);
+        // The orb is a 2x2 object (`WorldGen.CheckOrb`, `:54713-54759`): the
+        // fail tick's `SquareTileFrame` reframes the 3x3 and destroys a lone
+        // cell, so the rig carries the full 2x2 with its frames.
+        for (dx, dy, fx, fy) in [(0, 0, 0i16, 0i16), (1, 0, 18, 0), (0, 1, 0, 18), (1, 1, 18, 18)] {
+            let t = app.world.tile_mut(30 + dx, 260 + dy).unwrap();
+            t.kind = 31;
+            t.flags |= FLAG_ACTIVE;
+            t.frame_x = fx;
+            t.frame_y = fy;
+        }
         assert!(tr_core::tool::is_hammer_tile(31));
         assert!(tr_core::tool::is_hammer_tile(696));
         assert!(!tr_core::tool::is_no_fail_tile(31));
@@ -27142,8 +27183,7 @@ mod tests {
         );
         let id = app.hit_tile.hit_object(30, 260, tr_core::hit_tile::TILE);
         hammer_tile_hit(&mut app, 30, 260, 31, 40, id, held);
-        // Hit 3 breaks the cell — the single-cell world has no 2x2 to
-        // cascade, the smash flag stays down (CheckOrb needs the object).
+        // Hit 3 breaks the cell (`CheckOrb` then destroys the rest of the 2x2).
         assert!(!app.world.tile(30, 260).unwrap().active(), "hit 3 breaks");
         // The break tick adds `KillTile`'s 10-dust burst
         // (`KillTile_GetTileDustAmount` default arm, `WorldGen.cs:67235-67244`;
@@ -28095,6 +28135,20 @@ mod tests {
     #[test]
     fn s1_p_i31_the_hammer_breaks_the_orb_the_pick_never_does() {
         let mut app = hammer_world_at(31, 30, 260);
+        // A real Shadow Orb is a 2x2 object (`CheckOrb`,
+        // `WorldGen.cs:54713-54757`): the fail tick's `SquareTileFrame`
+        // (`:64364`) re-runs the integrity scan, so the fixture needs all
+        // four cells with their 2x2 frames.
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let k = app.world.index(30 + dx, 260 + dy);
+            app.world.tiles[k] = Tile {
+                kind: 31,
+                frame_x: (dx * 18) as i16,
+                frame_y: (dy * 18) as i16,
+                ..Default::default()
+            };
+            app.world.tiles[k].flags |= FLAG_ACTIVE;
+        }
         mine_frames(&mut app, 2);
         assert!(app.world.tile(30, 260).unwrap().active(), "the orb stands after hit 1");
         assert_eq!(hit_damage(&app, 30, 260), 35);
@@ -28104,6 +28158,16 @@ mod tests {
         assert!(!app.world.tile(30, 260).unwrap().active(), "the third hit breaks the orb");
         // The pick refuses the hammer tile.
         let mut pick = pick_world_at(31, 30, 260);
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let k = pick.world.index(30 + dx, 260 + dy);
+            pick.world.tiles[k] = Tile {
+                kind: 31,
+                frame_x: (dx * 18) as i16,
+                frame_y: (dy * 18) as i16,
+                ..Default::default()
+            };
+            pick.world.tiles[k].flags |= FLAG_ACTIVE;
+        }
         mine_frames(&mut pick, 60);
         assert!(pick.world.tile(30, 260).unwrap().active(), "a pick never breaks the orb");
         assert_eq!(hit_damage(&pick, 30, 260), 0);
@@ -28116,9 +28180,25 @@ mod tests {
     #[test]
     fn s1_p_i31_the_refused_altar_hit_halves_the_smashers_life() {
         let mut w = World::new("t".into(), 64, 800);
-        let i = w.index(30, 260);
-        w.tiles[i] = Tile { kind: 26, ..Default::default() };
-        w.tiles[i].flags |= FLAG_ACTIVE;
+        // A real altar is a 3x2 object on solid ground (`Check3x2`,
+        // `WorldGen.cs:49762-49771`/`:49869`): the refusal's fail tick still
+        // runs `SquareTileFrame` (`:64364`), which tears down a partial or
+        // unsupported altar. Build the full 3x2 with its three solid footings.
+        for dx in 0..3i32 {
+            for dy in 0..2i32 {
+                let k = w.index(30 + dx, 260 + dy);
+                w.tiles[k] = Tile {
+                    kind: 26,
+                    frame_x: (dx * 18) as i16,
+                    frame_y: (dy * 18) as i16,
+                    ..Default::default()
+                };
+                w.tiles[k].flags |= FLAG_ACTIVE;
+            }
+            let foot = w.index(30 + dx, 262);
+            w.tiles[foot] = Tile { kind: 1, ..Default::default() };
+            w.tiles[foot].flags |= FLAG_ACTIVE;
+        }
         w.compute_column_surface();
         let mut app = mining_app(w, 30, 260);
         app.inventory[app.selected].kind = 367; // the Pwnhammer
@@ -28643,8 +28723,14 @@ mod tests {
         // The swing timer matches the item's `useAnimation` (30 ticks = 0.5 s).
         assert!((app.swing_max - 0.5).abs() < 1e-6, "the 30-tick swing");
         // The reuse lock: a held press does not throw a second whip. Step the
-        // 60 held frames one at a time and follow the single 841's lifetime
-        // tick by tick (`ai[0]` is its flight age, `timeToFlyOut` 60): the
+        // 60 held frames one at a time — each fixed step is the editing pass
+        // plus the projectile pass — and follow the single 841's lifetime tick
+        // by tick. `DefaultToWhip` sets `extraUpdates = 1` (`Projectile.cs:
+        // 10771`), so each fixed tick runs `MaxUpdates = 2` AI sub-steps
+        // (`Projectile.cs:16709-16712`'s `while (numUpdates >= 0)` loop) and
+        // `AI_165_Whip` bumps `ai[0]` once per sub-step (`:48524`): the flight
+        // ages 2, 4, ..., 58 and dies when `ai[0] >= timeToFlyOut` (60) on the
+        // 30th tick — the same 30-tick life as the `useAnimation` swing. The
         // same whip only ages and expires, so exactly ONE whip was ever
         // spawned — a re-throw after expiry would reset the age to 0.
         app.mine_released = false;
@@ -28652,6 +28738,7 @@ mod tests {
         let mut expired = false;
         for tick in 0..60 {
             mine_frames(&mut app, 1);
+            crate::world_sim::projectiles::update_projectiles(&mut app, ONE_TICK_SECS);
             let live: Vec<_> = app
                 .projectiles
                 .slots()
@@ -28679,8 +28766,12 @@ mod tests {
                 None => expired = true,
             }
         }
-        assert!(expired, "the single whip ran its 60-tick flight and ended");
-        assert_eq!(last_age, Some(59), "exactly one whip lived ai[0] 0..59");
+        assert!(expired, "the single whip ran its 60-sub-step flight and ended");
+        assert_eq!(
+            last_age,
+            Some(58),
+            "exactly one whip lived ai[0] 2,4,..,58 (MaxUpdates 2 sub-steps per tick, timeToFlyOut 60)"
+        );
     }
 
     #[test]
@@ -33772,17 +33863,41 @@ mod tests {
         // The 20% gate splits the spawn (`Player.cs:47614-47625`): the miss
         // keeps 634 at the plain weapon damage with the decremented speed
         // (`else speed--`), the hit upgrades to 635 at the int ×3 with the
-        // full speed; the pre-pass is the stream's FIRST draw (the crit is
-        // per-hit now, no spawn draw), the multiplier the third, and the
-        // angle stays inside ±(π/8 · 0.7) (`Player.cs:49374-49388`).
+        // full speed. The crit is per-hit now (no spawn draw); the held-item
+        // beacon loop precedes the pre-pass, the multiplier follows the angle
+        // draw inside ±(π/8 · 0.7) (`Player.cs:49374-49388`).
         let mut saw_miss = false;
         let mut saw_hit = false;
         for seed in 0..40u64 {
             let s = (seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)) as i32;
-            // The replay: draw 1 is the pre-pass's `Main.rand.Next(100)` —
-            // the kind must follow it.
+            // The replay: the tick's `ItemCheck_EmitHeldItemLight` dust half runs
+            // BEFORE `ItemCheck_Shoot` (`Player.cs:50429-50433` → `:50847-50867`):
+            // `flag = stealth >= 1f` (the `:1546` default 1f) and `HandPosition`
+            // is always present, so item 3542 spends four `Dust.NewDust` calls on
+            // `Main.rand` — 7 draws each (the default block's pos×2, vel×2,
+            // frame.Y, scale + the type-242 `velocity.Y` tweak of `Dust.cs`'s
+            // per-type chain) — and a `Next(2)` roll per dust; a hit on that
+            // roll spends `RandomVector2` (2) + the scale `NextFloat` (1) + the
+            // nested `Next(2)` (1). The pre-pass's `Main.rand.Next(100)` is the
+            // next draw.
             let mut state = tr_core::UnifiedRandom::new(s);
+            let mut draws = 0usize;
+            for _ in 0..4 {
+                for _ in 0..7 {
+                    let _ = state.next();
+                    draws += 1;
+                }
+                if state.next_max(2) == 0 {
+                    let _ = state.next_float();
+                    let _ = state.next_float();
+                    let _ = state.next_float();
+                    let _ = state.next_max(2);
+                    draws += 4;
+                }
+                draws += 1;
+            }
             let hit = state.next_range(0, 100) < 20;
+            draws += 1;
             let mut app = staff_app(3542, "Nebula Blaze");
             seed_stream(&mut app, s);
             fire_once(&mut app);
@@ -33806,13 +33921,12 @@ mod tests {
                 saw_miss = true;
                 assert_eq!(bolt.damage, 130, "the plain weapon damage");
             }
-            // The multiplier is the stream's third draw (0.95 + rand·0.3)
+            // The multiplier is the pre-pass's NEXT draws (0.95 + rand·0.3)
             // over the pre-pass's speed decision; the angle draw (second) is
             // consumed between them.
-            let mut state = tr_core::UnifiedRandom::new(s);
-            let _ = state.next_range(0, 100);
             let _angle = state.next_float();
             let mult = 0.95 + state.next_float() * 0.3;
+            draws += 2;
             let want = if hit { 6.0 } else { 5.0 } * mult;
             assert!(
                 (bolt.vel.length() - want).abs() < 1e-3,
@@ -33833,8 +33947,8 @@ mod tests {
             );
             assert_eq!(
                 stream_of(&mut app),
-                draws_after(s, 3),
-                "seed {seed}: exactly pre-pass, angle, multiplier"
+                draws_after(s, draws),
+                "seed {seed}: exactly the held-dust beacon draws + pre-pass, angle, multiplier"
             );
         }
         assert!(
@@ -34825,7 +34939,9 @@ mod tests {
     /// fires its own `ItemCheck_Shoot` arm: 3 draws (circular = angle +
     /// radial, edge = angle), the upward Y flip, the spawn at
     /// `MountedCenter + (direction*15, gravDir*3)` with `NewProjectile`'s
-    /// half-box centring, `ai0 = -1`, `ai1 = num60 % 1`.
+    /// half-box centring, `ai0 = -1`, `ai1 = num60 % 1`. The tick also
+    /// carries the `ItemCheck` head's non-Revolver `Main.rand.Next(3)`
+    /// (`Player.cs:43082-43108`) ahead of the shot's 3 draws.
     #[test]
     fn s14_the_fairy_queen_item_4952_spawns_the_931_with_the_three_draw_vec() {
         let mut app = staff_app(4952, "Fairy Queen Magic Item");
@@ -34862,8 +34978,8 @@ mod tests {
         );
         assert_eq!(
             stream_of(&mut app),
-            draws_after(seed, 3),
-            "circular (angle, radial) + edge (angle) = 3 draws"
+            draws_after(seed, 4),
+            "Revolver-block Next(3) (Player.cs:43082-43108) + circular (angle, radial) + edge (angle) = 4 draws"
         );
     }
 
@@ -36338,6 +36454,10 @@ mod loot_summon_tests {
         let mut player = crate::player::Player::spawn(&app.world);
         player.x = 64.0;
         player.y = 64.0;
+        // `Player.Spawn(spawnMax)` seeds the live pool from the cap
+        // (`Player.cs:37954-37958`: `statMana = statManaMax2` = 20); the
+        // bare ctor leaves `statMana` at 0 (`:6856-6860`).
+        player.mana = player.mana_max;
         app.player = Some(player);
         let done = |app: &crate::app::App, name: &str| {
             app.achievements.list.iter().any(|a| a.name == name && a.completed)
@@ -38249,13 +38369,17 @@ mod use_loop_tests {
     #[test]
     fn i25_the_spider_staff_cycles_its_three_kinds() {
         let mut app = app_with_staff(2551); // Spider Staff — shoot 390
+        // One released tick settles the per-app `controlUseItem` head state.
+        app.mine_down = false;
+        crate::world_sim::editing::update_editing(&mut app, 1.0 / 60.0, Vec2::new(800.0, 600.0));
         let mut seen = Vec::new();
         for _ in 0..4 {
             app.mine_down = true;
             app.mine_prev_down = false;
             crate::world_sim::editing::update_editing(&mut app, 1.0 / 60.0, Vec2::new(800.0, 600.0));
-            // Record the newest spider kind, then clear the pool + swing so the
-            // next press is a fresh use (the autoReuse repeat needs a release).
+            // Record the newest spider kind, then clear the pool + swing +
+            // action cadence (`ItemTimeIsZero`) so the next press is a fresh
+            // use (the autoReuse repeat needs a release).
             let kind = app
                 .projectiles
                 .slots()
@@ -38271,6 +38395,8 @@ mod use_loop_tests {
             app.swing = 0.0;
             app.attack_cd = 0.0;
             app.reuse_delay = 0.0;
+            app.item_time = 0.0;
+            app.item_time_max = 0.0;
             app.mine_down = false;
         }
         assert_eq!(seen, vec![390, 391, 392, 390], "the mod-3 cycle");
@@ -39442,6 +39568,10 @@ mod moon_item_tests {
     #[test]
     fn the_medallion_at_night_starts_the_pumpkin_moon() {
         let mut app = night_app(1844);
+        // The press tick's live swing: `ItemCheck_StartActualUse` arms
+        // `itemAnimation = 45` (useAnimation, `Item.cs`'s 1844 row) and the
+        // same tick's decrement (`Player.cs:43224`) leaves 44.
+        app.swing = 44.0 / 60.0;
         assert!(use_pumpkin_moon_medallion(&mut app));
         assert!(app.world.pumpkin_moon && !app.world.snow_moon);
         assert_eq!(
@@ -39454,14 +39584,13 @@ mod moon_item_tests {
             "Main.cs:11282-11298's single-player resets"
         );
         assert_eq!(app.inventory[app.selected].count, 0, "the use paid one");
-        // `ApplyItemTime` (`Player.cs:44405` → `SetItemTime(useTime)`,
-        // `:4404-4407`) re-arms the ACTION cadence — `itemTime`, not the
-        // animation: the C# gate is `ItemTimeIsZero && itemAnimation > 0`,
-        // the swing itself is untouched. The medallion's useTime is 45
-        // (`Item.cs`'s 1844 row).
+        // `ApplyItemTime` (`Player.cs:44405` → `SetItemTime(useTime = 45)`,
+        // `:4404-4407`) runs, but the last-stack generic consumable tail
+        // (`:43732-43735`) then latches `itemTime = itemAnimation` — the
+        // post-decrement 44, not 45. The swing itself is untouched.
         assert!(
-            (app.item_time - 45.0 / 60.0).abs() < 1e-6,
-            "ApplyItemTime armed the action cadence (itemTime = {})",
+            (app.item_time - 44.0 / 60.0).abs() < 1e-6,
+            "the last-stack tail latched itemTime = itemAnimation (itemTime = {})",
             app.item_time
         );
     }
@@ -39542,12 +39671,20 @@ mod moon_item_tests {
         let mut app = night_app(2767);
         app.world.day_time = true;
         app.world.hard_mode = true;
+        // The press tick's live swing: `ItemCheck_StartActualUse` arms
+        // `itemAnimation = 45` (useAnimation, `Item.cs`'s 2767 row) and the
+        // same tick's decrement (`Player.cs:43224`) leaves 44.
+        app.swing = 44.0 / 60.0;
         assert!(use_solar_tablet(&mut app));
         assert!(app.world.eclipse, "Main.eclipse = true (:44423)");
         assert_eq!(app.inventory[app.selected].count, 0, "the use paid one");
+        // `ApplyItemTime` (`Player.cs:44420` → `SetItemTime(useTime = 45)`,
+        // `:4404-4407`) runs, but the last-stack generic consumable tail
+        // (`:43732-43735`) latches `itemTime = itemAnimation` — the 44 the
+        // same-tick decrement left, not 45.
         assert!(
-            (app.item_time - 45.0 / 60.0).abs() < 1e-6,
-            "ApplyItemTime armed the cadence (itemTime = {})",
+            (app.item_time - 44.0 / 60.0).abs() < 1e-6,
+            "the last-stack tail latched itemTime = itemAnimation (itemTime = {})",
             app.item_time
         );
         assert!(
@@ -41255,11 +41392,30 @@ mod s1_p_i08_throw_tests {
             let p = &app.projectiles.slots()[first_slot];
             (p.damage, p.knock_back)
         };
-        // The next tick drains one (:43240-43243); counter 92 > 0 so the shot
-        // takes the non-empowered arm (`flag11 = false`, `:49500-49510`):
-        // plain damage/knockback, velocity `(dir, 1)` and no counter add.
+        // The Claymore is non-autoReuse + `shootsEveryUse` (`Item.cs:12716-
+        // 12731`): `ItemCheck_Shoot` fires only on `ItemAnimationJustStarted`
+        // (`Player.cs:43972-43975`), so the next swing waits out the full
+        // 32-tick animation (`:43224`) while the counter drains once per tick
+        // (`:43240-43243`, outside the animation guard): 93 - 31 = 62 at the
+        // tick the animation ends. The button is released during the wait
+        // (the press edge re-arms the next use).
+        app.mine_down = false;
+        app.mine_prev_down = false;
+        for _ in 0..31 {
+            fire_once(&mut app);
+        }
+        assert_eq!(app.player.as_ref().unwrap().chlorophyte_blade_counter, 62);
+        assert_eq!(ticks_of(app.swing), 0, "the 32-tick swing has ended");
+        // The fresh press edge: the counter is 62 > 0 so the shot takes the
+        // non-empowered arm (`flag11 = false`, `:49500-49510`): plain damage
+        // and knockback, velocity `(dir, 1)` and no counter add; the press
+        // tick's own drain (`:43240-43243`) leaves 61. The rig calls
+        // `update_editing` directly, which never decays `attack_cd` (that
+        // pass lives in `world_sim/npcs.rs`), so clear the start lock by hand.
+        app.attack_cd = 0.0;
+        app.mine_down = true;
         fire_once(&mut app);
-        assert_eq!(app.player.as_ref().unwrap().chlorophyte_blade_counter, 92);
+        assert_eq!(app.player.as_ref().unwrap().chlorophyte_blade_counter, 61);
         let second = app
             .projectiles
             .slots()
@@ -42675,6 +42831,16 @@ mod wall_placement_tests {
                 };
                 w.tiles[k].flags |= FLAG_ACTIVE;
             }
+        }
+        // The open 387's `CheckTrapDoor` side anchors (`WorldGen.cs:52144`,
+        // `CheckTileAnchors(x, y, 2, 1, 1, SolidTile)` at `:52340-52354`): the
+        // trailing TileFrame tears an anchorless trapdoor down, so the columns
+        // flanking the 2x1 open body (and the closed 386's bottom row) carry
+        // solid blocks.
+        for ax in [13, 16] {
+            let k = w.index(ax, 20);
+            w.tiles[k] = Tile { kind: 1, ..Default::default() };
+            w.tiles[k].flags |= FLAG_ACTIVE;
         }
         // The red line: plate → row 20 → the trapdoor's left body cell.
         for x in 10..=14 {

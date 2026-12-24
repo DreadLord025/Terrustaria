@@ -664,9 +664,13 @@ mod tests {
     }
 
     /// `UpdateCollision` wall contact clamp (`NPC.cs:93805-93827` +
-    /// `ApplyTileCollision`/`TileCollision`): a fighter pushed into a solid
-    /// wall stops flush at the tile edge (x = 22*16 - 18 = 334), not up to
-    /// |vx| short of it, and its vx clips to 0.
+    /// `ApplyTileCollision`/`TileCollision` `Collision.cs:2406-2419` +
+    /// `Collision_MoveWhileDry` `NPC.cs:93874-93891`): a fighter pushed
+    /// into a solid wall stops flush at the tile edge (x = 22*16 - 18 =
+    /// 334), not up to |vx| short of it; `TileCollision` returns the
+    /// trimmed contact delta as the velocity (result.X = tile edge -
+    /// (x + width) = 14), which the dry move integrates, and the
+    /// `oldVelocity.X != velocity.X` test raises `collide_x`.
     #[test]
     fn the_integrate_tail_clamps_flush_to_the_wall() {
         let mut w = ground();
@@ -680,7 +684,8 @@ mod tests {
         let (width, height) = n.size();
         integrate(&mut n, &w, width, height);
         assert!((n.x - 334.0).abs() < 0.01, "flush at the wall: {}", n.x);
-        assert_eq!(n.vx, 0.0, "the wall clips vx");
+        assert_eq!(n.vx, 334.0 - 320.0, "the wall trims vx to the contact delta");
+        assert!(n.collide_x, "the trimmed vx raises collide_x");
     }
 
     /// `CanBeBusyWithAction` (`NPC.cs:61027-61034`): the listed types

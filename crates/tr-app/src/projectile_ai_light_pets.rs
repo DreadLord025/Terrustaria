@@ -502,14 +502,14 @@ mod tests {
             let _ = mirror.next_range(0, 6);
         }
         assert_eq!(rng, mirror, "60 gates + 6 × 6 internals = 96 draws");
-        // First accepted hit (tick 17): box draws 1/1, velocity 11/4, frame 1,
+        // First accepted hit (tick 17): box draws 0/1, velocity 11/4, frame 1,
         // scale draw −15 (all hand-pinned from seed 1234).
         let d = pool.slot(0);
         assert!(d.active, "the first accepted puff occupies slot 0");
         assert_eq!(d.dust_type, 74, "GREEN_FAIRY → num80 74 (`:24615-24623`)");
         assert!(
-            (d.position - (first_spawn_pos + Vec2::new(5.0, 5.0))).length() < 1e-3,
-            "`:24624` base.position + Next(14)=1 + 4 on both axes, got {:?}",
+            (d.position - (first_spawn_pos + Vec2::new(4.0, 5.0))).length() < 1e-3,
+            "`:24624` base.position + Next(10)=(0,1) + 4 (fairy box 14) -> (4,5), got {:?}",
             d.position
         );
         assert_eq!(d.frame_y, 10, "`:182` 10 * Next(3) with Next(3)=1");
@@ -553,7 +553,7 @@ mod tests {
             p.pos = Vec2::new(240.0, 240.0);
             let mut pool = tr_core::particles::DustPool::new();
             // gate 0 (hit), then the six NewDust internals: pos.X 5, pos.Y 7,
-            // vel.X 10, vel.Y -5, frame 2, scale-draw 5 (18 − 4 = 14 box).
+            // vel.X 10, vel.Y -5, frame 2, scale-draw 5 (14 - 4 = 10 box).
             let mut rng = Scripted {
                 draws: Vec::new(),
                 values: vec![0, 5, 7, 10, -5, 2, 5],
@@ -564,8 +564,8 @@ mod tests {
                 rng.draws,
                 vec![
                     (0, 6),    // `:24613` gate
-                    (0, 14),   // `Dust.cs:177` position.X (18 − 4)
-                    (0, 14),   // `:178` position.Y
+                    (0, 10),   // `Dust.cs:177` position.X (14 - 4; runtime width = (int)(18*0.8))
+                    (0, 10),   // `:178` position.Y
                     (-20, 21), // `:179` velocity.X
                     (-20, 21), // `:180` velocity.Y
                     (0, 3),    // `:182` frame.Y
@@ -668,10 +668,11 @@ mod tests {
         p.pos = Vec2::new(330.0 + 900.0, 341.0); // 900 px right
         let mut rng = Recorder { draws: Vec::new(), next: 1 };
         light_pet_step(&mut p, Some(&pl), &mut rng);
-        // The teleport lands at (330−9, 341−9) = (321, 332); the velocity
+        // The teleport lands at (330−7, 341−7) = (323, 334) — runtime box
+        // 14×14 (`width = (int)(18*0.8)`, `:10727-10728`), half 7; the velocity
         // is UNTOUCHED by the teleport arm (the C# writes position only),
         // so the integration adds the stock zero.
-        assert_eq!(p.pos, Vec2::new(321.0, 332.0));
+        assert_eq!(p.pos, Vec2::new(323.0, 334.0));
         assert_eq!(p.vel, Vec2::ZERO);
     }
 
@@ -680,18 +681,19 @@ mod tests {
         // `:24478-24485` — 70 < dist ≤ 800 → velocity = delta·(speed/dist).
         let mut p = pet(BLUE_FAIRY);
         let pl = owner(); // centre (330, 341)
-        // Centre at (330+100, 341): dist 100 (> band 50, < 800).
-        p.pos = Vec2::new(421.0, 332.0);
+        // Centre at (430, 341): pos (423,334) + box/2 (7,7) → dist 100
+        // (> band 50, < 800).
+        p.pos = Vec2::new(423.0, 334.0);
         let mut rng = Recorder { draws: Vec::new(), next: 1 };
         light_pet_step(&mut p, Some(&pl), &mut rng);
         // delta = (−100, 0), speed 6 → vel (−6, 0); overshoot 50 > 6 so
-        // the cap does not fire. Integration: pos.x 421 − 6 = 415.
+        // the cap does not fire. Integration: pos.x 423 − 6 = 417.
         assert_eq!(p.vel, Vec2::new(-6.0, 0.0));
-        assert_eq!(p.pos, Vec2::new(415.0, 332.0));
+        assert_eq!(p.pos, Vec2::new(417.0, 334.0));
         assert_eq!(p.direction, -1, "the X sign flips the direction");
-        // The orb seeks at 3 with the 70-px band.
+        // The orb seeks at 3 with the 70-px band. Orb box 25×25 → half 12.5.
         let mut q = pet(SHADOW_ORB);
-        q.pos = Vec2::new(414.0, 325.0); // centre (430, 341), dist 100
+        q.pos = Vec2::new(417.5, 328.5); // centre (430, 341), dist 100
         light_pet_step(&mut q, Some(&pl), &mut rng);
         assert_eq!(q.vel, Vec2::new(-3.0, 0.0));
     }
@@ -701,11 +703,12 @@ mod tests {
         // `:24486-24489` — fairy && |vel| > dist − 50 → normalize·(dist−50).
         let mut p = pet(PINK_FAIRY);
         let pl = owner();
-        // Centre 53 px right of the owner: dist 53, band 50 → cap 3 (< 6).
-        p.pos = Vec2::new(374.0, 332.0);
+        // Centre 51 px right of the owner (box 14 + half 7): dist 51,
+        // band 50 → cap 1 (< 6).
+        p.pos = Vec2::new(374.0, 334.0);
         let mut rng = Recorder { draws: Vec::new(), next: 1 };
         light_pet_step(&mut p, Some(&pl), &mut rng);
-        assert!((p.vel.x + 3.0).abs() < 1e-4, "capped to −3, got {}", p.vel.x);
+        assert!((p.vel.x + 1.0).abs() < 1e-4, "capped to -1, got {}", p.vel.x);
         assert!(p.vel.y.abs() < 1e-6);
     }
 
@@ -731,15 +734,16 @@ mod tests {
         let mut p = pet(SHADOW_ORB);
         let mut pl = owner();
         pl.control_up = true;
-        // Centre (324, 330): shifted target (324, 280) → dist 50 > 4.
-        p.pos = Vec2::new(308.0, 314.0);
+        // Centre (324, 330): pos (311.5, 317.5) + box/2 (12.5, 12.5) (orb
+        // 25×25) → shifted target (324, 280) → dist 50 > 4.
+        p.pos = Vec2::new(311.5, 317.5);
         let mut rng = Recorder { draws: Vec::new(), next: 1 };
         light_pet_step(&mut p, Some(&pl), &mut rng);
         assert_eq!(p.vel, Vec2::new(0.0, -3.0), "the shifted target seeks up");
         // Without the control the same centre is ~12.5 px from the owner
         // centre — inside the 70-px band, so the velocity zeroes.
         pl.control_up = false;
-        p.pos = Vec2::new(308.0, 314.0);
+        p.pos = Vec2::new(311.5, 317.5);
         p.vel = Vec2::new(2.0, 0.0);
         light_pet_step(&mut p, Some(&pl), &mut rng);
         assert_eq!(p.vel, Vec2::ZERO, "the unshifted band rests the orb");

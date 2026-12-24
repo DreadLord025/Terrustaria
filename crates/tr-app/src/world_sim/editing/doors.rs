@@ -2616,6 +2616,11 @@ mod tests {
         }
         app.world.frame_important[386] = true;
         app.world.frame_important[387] = true;
+        // `CheckTrapDoor`'s side `SolidTile` anchors for the open 387
+        // (`WorldGen.cs:52144`): the trailing `TileFrame` tears an anchorless
+        // trapdoor down.
+        set_tile(&mut app.world, 9, 19, 1);
+        set_tile(&mut app.world, 12, 19, 1);
         // Park the player well clear (left of the door, same height) so the
         // entity gate passes; `player_above` reads false (centre below the
         // clicked row); the X==0 arm ignores `playerAbove` and writes 387 at
@@ -2632,8 +2637,11 @@ mod tests {
         });
         assert!(closed, "the trapdoor shifted");
         assert!(app.audio.played_count() > before, "the pitched cue played");
-        // The tall gate: a closed 388 column at (15, 14-18).
-        let fys = [0i16, 18, 34, 50, 66];
+        // The tall gate: a closed 388 column at (15, 14-18), the registry
+        // `CoordinateHeights {18,16,16,16,18}` + 2 px padding frame grid, with
+        // the top/bottom `SolidTile` anchors `CheckTallGate` requires
+        // (`WorldGen.cs:52221-52242`).
+        let fys = [0i16, 20, 38, 56, 74];
         for (row, fy) in fys.iter().enumerate() {
             let i = app.world.index(15, 14 + row as i32);
             app.world.tiles[i] = Tile {
@@ -2644,6 +2652,8 @@ mod tests {
                 ..Default::default()
             };
         }
+        set_tile(&mut app.world, 15, 13, 1);
+        set_tile(&mut app.world, 15, 19, 1);
         app.world.frame_important[388] = true;
         app.world.frame_important[389] = true;
         let before = app.audio.played_count();
@@ -2714,7 +2724,9 @@ mod tests {
         assert_eq!(app.world.tile(10, 18).unwrap().kind, 10, "the door closed");
         // The tall gate: a closed 388 column at (15, 14-18) opens through
         // the adapter (the core port, the pitched-8 cue at the gate centre).
-        let fys = [0i16, 18, 34, 50, 66];
+        // Frame grid `0,20,38,56,74` + the top/bottom `SolidTile` anchors
+        // (`WorldGen.cs:52221-52242`) so the trailing `TileFrame` keeps it.
+        let fys = [0i16, 20, 38, 56, 74];
         for (row, fy) in fys.iter().enumerate() {
             let i = app.world.index(15, 14 + row as i32);
             app.world.tiles[i] = Tile {
@@ -2725,6 +2737,8 @@ mod tests {
                 ..Default::default()
             };
         }
+        set_tile(&mut app.world, 15, 13, 1);
+        set_tile(&mut app.world, 15, 19, 1);
         app.world.frame_important[388] = true;
         app.world.frame_important[389] = true;
         let before = app.audio.played_count();

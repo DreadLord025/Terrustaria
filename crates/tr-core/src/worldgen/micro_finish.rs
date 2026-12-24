@@ -1395,14 +1395,17 @@ mod tests {
         w.set_invisible_block(10, 10, true);
 
         let mut rng = crate::worldgen::noise::Rng(3);
-        // genRand ledger: the arm's `frameY = Next(3) * 18`, then the arm's
-        // `SquareTileFrame` and `PlaceTile`'s tail `SquareTileFrame`, each
-        // running `TileFrameImportant` case 184's unconditional `Next(3)`
+        // genRand ledger: the arm's `frameY = Next(3) * 18` (roll 1), then the
+        // arm's `SquareTileFrame` and `PlaceTile`'s tail `SquareTileFrame`,
+        // each running `TileFrameImportant` case 184's unconditional `Next(3)`
         // (`:86686`) on the just-placed centre (the 179 neighbour draws
-        // nothing in `TileFrame`).
+        // nothing in `TileFrame`). The only moss neighbour is ABOVE (10, 9),
+        // so case 184's `else if (num17 >= 0 ...)` arm (`:86695-86702`)
+        // re-bands the arm's 0..=36 row to `54 + num20` (roll 2); the tail
+        // frame finds `frameY` inside `54..=90` and keeps it.
         let mut probe = crate::worldgen::noise::Rng(3);
-        let expected_frame_y = (probe.next_max(3) * 18) as i16;
-        let _ = probe.next_max(3); // arm SquareTileFrame case 184
+        let _ = probe.next_max(3); // arm's frameY roll (replaced by the band)
+        let above_roll = (probe.next_max(3) * 18) as i16; // arm SquareTileFrame case 184
         let _ = probe.next_max(3); // tail SquareTileFrame case 184
         assert!(place_moss_184(&mut w, 10, 10, 10, &mut rng));
         let got = *w.tile(10, 10).unwrap();
@@ -1417,8 +1420,9 @@ mod tests {
             "case 184: frameX = 22 * GetTileMossColor(179) = 22 * 0"
         );
         assert_eq!(
-            got.frame_y, expected_frame_y,
-            "frameY keeps the arm's band (0..=36) value"
+            got.frame_y,
+            54 + above_roll,
+            "case 184: the above moss arm re-bands frameY to 54 + Next(3) * 18"
         );
         assert_eq!(
             rng.next(),

@@ -4791,10 +4791,16 @@ mod tests_union_b {
         assert_eq!(crate::teleport_dust::portal_color(2, 0), p0);
         assert_eq!(crate::teleport_dust::portal_color(3, 0), p1);
         // Multiplayer (`netMode != 0`, `PortalHelper.cs:389-390`): the
-        // player/portal hue formula instead of the parity colours.
+        // player/portal hue formula instead of the parity colours. With
+        // `color_index = 2` → player = 2/2 = 1, portal = 2%2 = 0 →
+        // hue = (0.5 + 1*0.16 + 0*0.08) % 1 = 0.66.
         let mp = crate::teleport_dust::portal_color(2, 1);
-        let want = crate::ui::color::hsl_to_rgb(0.58, 1.0, 0.5, 66);
+        let want = crate::ui::color::hsl_to_rgb(0.66, 1.0, 0.5, 66);
         assert_eq!((mp.r, mp.g, mp.b, mp.a), (want[0], want[1], want[2], 66));
+        // `color_index = 1` → player = 0, portal = 1 → hue = 0.5 + 0.08 = 0.58.
+        let mp1 = crate::teleport_dust::portal_color(1, 1);
+        let want1 = crate::ui::color::hsl_to_rgb(0.58, 1.0, 0.5, 66);
+        assert_eq!((mp1.r, mp1.g, mp1.b, mp1.a), (want1[0], want1[1], want1[2], 66));
     }
 }
 

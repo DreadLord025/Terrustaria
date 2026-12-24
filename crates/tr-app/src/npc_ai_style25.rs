@@ -351,6 +351,10 @@ mod tests {
         // Untouched: stays asleep (ai3 pre-latched to skip the nudge).
         let mut n = chest(1000.0, 1600.0);
         n.ai[3] = 1.0;
+        // `SetDefaults` sets `netUpdate = true` (`NPC.cs:8570`);
+        // clear that constructor default so the assert observes only
+        // this idle tick's flag.
+        n.net_update = false;
         // The `NPC.Update` pre-AI latch (`NPC.cs:90393-90395`) — the AI
         // body runs after it, so the pure machine's witness supplies it
         // (a fresh update copies the current values into the old fields).

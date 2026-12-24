@@ -4404,46 +4404,24 @@ pub(crate) fn ai_true_nights_edge(
 }
 
 /// The 985 TerraBlade2Shot's blocked-move arm (`HandleMovement`
-/// `Projectile.cs:17888`, `:18120-18126`). `TileCollision` clips `velocity`
-/// to the free gap before the wall before the type
-/// arm adds `velocity` (`:18122`), so a hit advances by that residual; the
-/// arm then restores `lastVelocity * 0.01`, sets the `localAI[1]` retract
-/// latch, and the `UpdatePosition` tail (`:20466`) adds that velocity to
-/// `position` too. The port uses `collision::tile_collision` for the clipped
-/// residual.
-pub(crate) fn terra_blade_move(p: &mut Projectile, world: &World) {
-    if !p.tile_collide {
-        let free_disp = crate::projectile_wet::free_move_velocity(p);
-        p.pos += free_disp;
-        return;
-    }
-    let last = p.vel;
-    // `:17865` — `Collision.TileCollision(vector, velocity, colWidth,
-    // colHeight, flag6, flag6, 1, ignoreDoors)` with `flag6 = true`
-    // (`:17492`): velocity clips per axis to the free gap before the wall, so
-    // `:18122`'s `position += velocity` advances by that residual.
-    let tc = crate::collision::tile_collision(
-        world,
-        [p.pos.x, p.pos.y],
-        [last.x, last.y],
-        p.w,
-        p.h,
-        true,
-        true,
-    );
-    let clipped = Vec2::new(tc.vel[0], tc.vel[1]);
-    if clipped != last {
-        // `:18120-18126` — `position += velocity` (the clipped residual);
-        // `velocity = lastVelocity * 0.01f`; `localAI[1] = 1f`. Then
-        // `UpdatePosition` (`:19878` -> `:20466`) adds that velocity to
-        // `position` on the same tick.
-        p.pos += clipped;
-        p.vel = last * 0.01;
-        p.local_ai[1] = 1.0;
-        p.pos += p.vel;
-    } else {
-        p.pos += p.vel;
-    }
+/// `Projectile.cs:17888`, `:18120-18126`). The 985 is NOT special-cased in
+/// `HandleMovement`: it walks the shared dry branch — the hoik sub-step loop
+/// (`:17725-17818`: a speed above `Clamp(min(colWidth, colHeight), 3, 16)` is
+/// walked in steps of at most that length, each a `Collision.TileCollision`
+/// with `hoik = true`) and the slope post-pass (`:17819-17861`) — then the
+/// blocked branch (`:17920`, whose `:17964` `Main.rand.Next(3)` cut roll is
+/// always spent on a blocked move) and its type-985 arm
+/// (`:18120-18126`: `position += velocity; velocity = lastVelocity * 0.01f;
+/// localAI[1] = 1f;`, never `Kill()`), and the trailing `UpdatePosition` add
+/// (`:20466`). The shared pool `kill_step` owns that whole
+/// chain (its blocked branch carries the 985 arm), so this is the thin 985
+/// seam (dispatch + witness) over it: a blocked move lands
+/// `position += clipped`, `velocity = lastVelocity * 0.01` and the tail add,
+/// e.g. the witness: wall at tile 102, pos 1600, vel 40, 8×8 box → the
+/// sub-step loop sums 24 px, `:18122` adds 24 → 1624, vel 0.4, tail +0.4 →
+/// 1624.4.
+pub(crate) fn terra_blade_move(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
+    p.kill_step(world, rng);
 }
 
 
@@ -5263,7 +5241,11 @@ mod tests {
 
     /// The pool death hook: a rocket killed by the tile contact resizes
     /// to the 128 box, deals its death Damage through the resized box and
-    /// rolls the state-0 explosion census (271 ranges).
+    /// rolls the state-0 explosion census. The stream is the blocked-move
+    /// cut roll (`HandleMovement` `:17964` — `Main.rand.Next(3)` is the
+    /// first `&&` operand, so a blocked move always spends it, one
+    /// `Next(0,3)`) followed by the 271-range state-0 explosion
+    /// (4 dust-31 + 20×2 dust-130 internals + the 7-range gore row).
     #[test]
     fn s1_d_4_unarmed_the_death_hook_resizes_and_bursts() {
         let mut w = world();
@@ -5292,8 +5274,13 @@ mod tests {
         let p = &pool.slots()[slot];
         assert!(!p.active, "the tile contact killed it");
         assert_eq!((p.w, p.h), (128.0, 128.0), "the Kill resize (`:75052`)");
-        // The state-0 burst internals + gore row rode the stream.
-        assert_eq!(rng.ranges.len(), 4 * 6 + 20 * 2 * 6 + 7);
+        // `:17964` blocked-move cut roll + the state-0 burst internals + gore row.
+        assert_eq!(
+            rng.ranges.len(),
+            1 + 4 * 6 + 20 * 2 * 6 + 7,
+            "the :17964 Next(3) blocked roll + the 271-range state-0 explosion"
+        );
+        assert_eq!(rng.ranges[0], (0, 3), "the :17964 blocked-move cut roll");
         assert_eq!(
             &rng.ranges[rng.ranges.len() - 7..],
             &[
@@ -6861,8 +6848,10 @@ mod tests {
         assert_eq!(p.damage, 0, "the late damage-zero");
     }
 
-    /// The 985 retract move (`:18120-18126`): a blocked move steps once,
-    /// restores lastVelocity * 0.01 and sets localAI[1] = 1.
+    /// The 985 retract move (`:18120-18126`): the shared `HandleMovement` hoik
+    /// sub-step loop (`:17725-17818`) sums the 24 px gap, `:18122` adds it, the
+    /// arm restores lastVelocity * 0.01 and sets localAI[1] = 1, and the
+    /// `UpdatePosition` tail (`:20466`) adds the restored velocity again.
     #[test]
     fn w4_d20_the_terra_blade_retract_move() {
         let mut w = world();
@@ -6870,10 +6859,12 @@ mod tests {
         let mut p = proj(985);
         p.pos = Vec2::new(1600.0, 800.0);
         p.vel = Vec2::new(40.0, 0.0); // right edge 1608 + 40 = 1648 overlaps
-        terra_blade_move(&mut p, &w);
+        // The 985 walks the shared HandleMovement (hoik sub-step loop, `:17725-17818`):
+        // 40 px at an 8-px step lands `position += velocity` on the 24-px gap.
+        terra_blade_move(&mut p, &w, &mut census());
         assert_eq!(p.local_ai[1], 1.0, "the retract latch");
         assert!((p.vel.x - 40.0 * 0.01).abs() < 1e-6, "lastVelocity * 0.01");
-        // `:17865` clips to the 24 px gap (1632 - 1608), `:18122` adds it and
+        // `:17811` keeps the summed 24 px residual, `:18122` adds it and
         // `:20466` adds the restored 0.4 afterwards: 1600 + 24 + 0.4.
         assert!((p.pos.x - 1624.4).abs() < 1e-3, "clipped residual + 0.01 tail, got {}", p.pos.x);
     }

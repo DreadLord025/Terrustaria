@@ -336,6 +336,10 @@ mod tests {
         n.ai[1] = 40.0;
         n.vx = 9.0;
         n.vy = 0.0;
+        // `SetDefaults` (`NPC.cs:8570`) seeds `netUpdate = true`; the drift
+        // tick below 100 only *omits* the write, so seed it clear to prove
+        // the branch never raises it (same pattern as the spin expiry test).
+        n.net_update = false;
         ai_style23(84, &mut n, &w, &[cand(1300.0, 1000.0)], 0);
         assert_eq!(n.vx, 9.0f32 * 0.99);
         assert_eq!(n.vy, 0.0);

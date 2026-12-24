@@ -2351,6 +2351,9 @@ mod tests {
         let mut rng_old = UnifiedRandom::new(12345);
         let mut rng_new = UnifiedRandom::new(12345);
         for tick in 0..240 {
+            // `NPC.cs:78717-78724` / `:58048-58051` write directionY BEFORE
+            // the integration, from the pre-move bottom; capture it first.
+            let pre_bottom = new.y + npc_size_h(&new);
             if ladder {
                 walker_step_ladder(
                     &mut old, &w, pcx, pcy, params, 0.4, 8.0, player.dead,
@@ -2360,13 +2363,27 @@ mod tests {
             }
             walker_step_fighter(&mut new, &w, &player, params, 0.4, 8.0);
             assert_step_eq(&old, &new, tick);
-            // `NPC.cs:78717-78724` — the aiStyle-3 bottom-edge compare:
-            // the player's bottom (1846 + 42 = 1888) equals the NPC's
-            // bottom (118*16 = 1888), so the fighter path writes
-            // directionY = -1 every tick (the gap-leap gate `:60829`).
+            // `NPC.cs:78717-78724` — the aiStyle-3 bottom-edge compare
+            // (`TargetClosest` -> `SetTargetTrackingValues`): the tracked
+            // rect's bottom (1846 + 42 = 1888) <= the NPC's bottom -> -1,
+            // else +1; then `:58048-58051` flips a +1 back to -1 while the
+            // player's centre (1867) is still <= the NPC's bottom. On the
+            // row-120 fixture floor (bottom 1920) directionY is -1; while
+            // the probe jump over the 2-tall x=75 obstacle lifts the bottom
+            // above 1867 the C# writes +1 (the old "always -1" pin only
+            // held for a never-jumping fixture).
+            let target_bottom = player.y + player.height;
+            let target_center_y = player.center().1;
+            let expected_dy = if target_bottom <= pre_bottom {
+                -1
+            } else if target_center_y <= pre_bottom {
+                -1
+            } else {
+                1
+            };
             assert_eq!(
-                new.direction_y, -1,
-                "tick {tick}: direction_y (NPC.cs:78717-78724)"
+                new.direction_y, expected_dy,
+                "tick {tick}: direction_y (NPC.cs:78717-78724 / :58048-58051)"
             );
             // The new path's selection outputs: the session player is
             // slot 0 and the rect tracks it every tick. (The facing is NOT

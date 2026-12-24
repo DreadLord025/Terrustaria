@@ -4611,9 +4611,18 @@ mod d53_tests {
                 YoyoInputs::default(), FlailInputs::default(), &mut rng, 0, false,
             );
         }
+        // `Projectile.cs:19829-19834`: the 30-puff type-64 burst runs INLINE at
+        // the bounce (`sword_beam_burst_live`): it spends the pass stream's
+        // draws at the bounce (30 x (NewDust internals + the type-64 tweak +
+        // the `Next(1,7)` kick)) and is not queued for the pass tail.
+        assert_ne!(
+            rng.peek(),
+            UnifiedRandom::new(53).peek(),
+            "the Sword Beam impact burst draws inline on the pass stream"
+        );
         assert!(
-            pool.drain_dust_bursts().iter().any(|b| matches!(b, DustBurst::SwordBeam { .. })),
-            "the Sword Beam impact burst queued"
+            !pool.drain_dust_bursts().iter().any(|b| matches!(b, DustBurst::SwordBeam { .. })),
+            "the Sword Beam impact burst is inline, not queued"
         );
         // The Light Disc: same wall, outbound (ai0 = 0).
         let mut pool2 = ProjectilePool::new();
@@ -5006,8 +5015,11 @@ mod d53_tests {
         }
         let mut pool = ProjectilePool::new();
         // The shuriken (3): aiStyle 2, tileCollide, no liquid kill arm —
-        // parked inside the pond at zero velocity.
-        pool.spawn_with_data_owned(3, 0, 60.0 * 16.0, 100.0 * 16.0, 0.0, 0.0, 10, 4.0, 0.0, 0.0);
+        // spawned DRY just above the pond (`Projectile.cs:10952-10958` seeds
+        // `wet` from `WetCollision` at spawn, so a spawn inside the water starts
+        // already wet and has no entry edge), moving down fast enough that the
+        // first tick's move lands the 22x22 box in the pond's top row.
+        pool.spawn_with_data_owned(3, 0, 60.0 * 16.0, 95.0 * 16.0, 0.0, 32.0, 10, 4.0, 0.0, 0.0);
         let mut rng = UnifiedRandom::new(53);
         pool.update(
             &mut w.clone(), &mut [], None, None, None,

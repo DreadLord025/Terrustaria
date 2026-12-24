@@ -5618,10 +5618,13 @@ mod s1_p_i47_tests {
         assert!(d.shimmer_wet && d.wet, "tail sets both wet flags");
         assert!(d.shimmer_pending, "the post-loop side-effect pass is armed");
         // This tick's MoveInWorld saw the transform: the x0.1 velocity cut
-        // (`:1877`) then the x0.95 friction → vel.x = 8 * 0.1 * 0.95 = 0.76;
-        // gravity 0.065 (the shimmerWet ladder read pre-tick, `:389-393`).
+        // (`:1877`) then the x0.95 friction → vel.x = 8 * 0.1 * 0.95 = 0.76.
+        // The gravity 0.065 (the shimmerWet ladder read pre-tick, `:389-393`)
+        // is consumed by the floor at row 20 below the (non-solid) shimmer
+        // pool rows 18-19: TileCollision blocks the descent and zeroes vel.y
+        // (`WorldItem.cs:1058-1077`), the drop landing flush on the floor.
         assert!((d.vel.x - 0.76).abs() < 1e-4, "tick-N x cut: {}", d.vel.x);
-        assert!((d.vel.y - 0.065).abs() < 1e-4, "tick-N gravity: {}", d.vel.y);
+        assert_eq!(d.vel.y, 0.0, "tick-N landing: the floor at row 20 blocks the 0.065 fall");
         // Next tick: the shimmered drop does not re-ramp; pending clears and
         // the 1.0 ramp dries back by 0.01 (`:547-554`).
         d.shimmer_wet = false;

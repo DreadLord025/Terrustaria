@@ -3891,9 +3891,13 @@ mod tests {
             "open window: `pos = screen - (110, 20)` (`Main.cs:46721-46722`)"
         );
         assert!(!app.ingame_options.button_layout.pushed_to_side);
-        assert_eq!(
-            app.ingame_options.button_scale,
-            crate::ui::ingame_options::BUTTON_SCALE_MIN
+        // `Main.DrawSettingButton`'s `(double)scale > 0.8` guard (`Main.cs:46773-46783`):
+        // 0.8f as a double is 0.8000000119 > 0.8, so the first resting frame
+        // steps the f32 accumulation one step down and it settles at ~0.78.
+        let resting = app.ingame_options.button_scale;
+        assert!(
+            (resting - 0.78).abs() < 0.001,
+            "resting f32 accumulation settles one step below 0.8 (got {resting})"
         );
         // The hover latch animates the scale while the panel is up.
         let layout = app.ingame_options.button_layout;
@@ -3905,7 +3909,7 @@ mod tests {
         );
         app.frame_draw_side_state();
         assert!(
-            app.ingame_options.button_scale > crate::ui::ingame_options::BUTTON_SCALE_MIN,
+            app.ingame_options.button_scale > resting,
             "the scale steps up while the options window is open"
         );
     }
@@ -4001,8 +4005,9 @@ mod tests {
     /// (`PlayerInput.cs:2572-2575`) `(int)`-truncates both zoom-scaled
     /// coordinates before `Projectile.cs:68564` subtracts them, and the
     /// divisor is the 1/128-snapped `RenderZoom` (`SpriteViewMatrix.cs:149`):
-    /// zoom 1.503 snaps to 1.5 and the 11 px motion truncates to (7, 8), not
-    /// the un-truncated (7.33, 7.33).
+    /// zoom 1.503 snaps to 1.5. The headless frame's screen is the draw's
+    /// 1600x900 fallback (`frame_screen`), centre (800, 450): the 11 px
+    /// motion truncates to (8, 8), not the un-truncated (7.33, 7.33).
     #[test]
     fn c0120_mouse_tick_delta_truncates_the_zoomed_ints() {
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
@@ -4012,7 +4017,7 @@ mod tests {
         app.frame_head(super::TARGET_FRAME_TIME);
         assert_eq!(
             app.mouse_tick_delta,
-            Vec2::new(7.0, 8.0),
+            Vec2::new(8.0, 8.0),
             "truncated zoomed ints differenced (PlayerInput.cs:2572-2575, Projectile.cs:68564)"
         );
     }

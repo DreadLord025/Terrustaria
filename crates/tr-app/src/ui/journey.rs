@@ -3876,6 +3876,29 @@ mod tests {
     /// the FTW Hellstone-block row match only under the true world flags.
     #[test]
     fn c22664_duplication_search_reads_the_live_world_flags() {
+        // The tooltip scan needs the language rows registered (otherwise
+        // `item_tooltip_text` sees the bare key and emits no tooltip text);
+        // hold the lang lock so a parallel culture-switch test cannot reset
+        // the rows between `tip()` and `search_fits_world`.
+        let _g = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::test_register_source(
+            "Terraria.Localization.Content.en-US.Items.json",
+            r#"{
+                "ItemName": { "JungleKey": "Jungle Key" },
+                "ItemTooltip": {
+                    "JungleKey": "Unlocks a Jungle Chest in the dungeon"
+                },
+                "LegacyTooltip": { "59": "Cursed by Plantera" }
+            }"#,
+        );
+        crate::lang::test_register_source(
+            "Terraria.Localization.Content.en-US.Game.json",
+            r#"{
+                "CommonItemTooltip": {
+                    "BurningBlock": "Burns you when touched without special protection"
+                }
+            }"#,
+        );
         let t = ResearchTracker::default();
         let cursed = crate::lang::tip(59);
         let stock = super::super::tooltip_lines2::TooltipWorld::STOCK;

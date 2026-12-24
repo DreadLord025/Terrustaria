@@ -820,9 +820,10 @@ mod tests {
 
     /// c31476 — `IsConsideredAnyDungeonWall(wall, allDungeons: true)`
     /// (`DungeonUtils.cs:1912-1934`) covers every dual style's
-    /// `isDungeonWall`/`isDungeonWallEdge`/`isDungeonWallGlass` rows, not
-    /// just the brick wall: a glass-wall cavity under `DUAL_DUNGEONS` +
-    /// `EXTRA_LIQUID` is skipped with no RNG draw.
+    /// `isDungeonWall`/`isDungeonWallEdge`/`isDungeonWallGlass` rows (sub-styles
+    /// included, `DungeonCrawler.cs:147-182`: JUNGLE's BEEHIVE sub-style brings
+    /// brick wall 86 in), not just the brick wall: a glass-wall cavity under
+    /// `DUAL_DUNGEONS` + `EXTRA_LIQUID` is skipped with no RNG draw.
     #[test]
     fn c31476_extra_liquid_skips_dual_dungeon_glass_walls() {
         use crate::worldgen::dungeon::DungeonColor;
@@ -848,7 +849,8 @@ mod tests {
             .expect("a dual style/extra wall outside the base set");
         assert!(is_considered_any_dungeon_wall(glass, Some(&sets)));
         assert!(is_considered_any_dungeon_wall(style_wall, Some(&sets)));
-        assert!(!is_considered_any_dungeon_wall(86, Some(&sets)));
+        // A plain stone wall (1) is in none of the dual sets.
+        assert!(!is_considered_any_dungeon_wall(1, Some(&sets)));
         let mut w = World::new("extra-dual".into(), 82, 240);
         for x in 0..82 {
             for y in 0..240 {

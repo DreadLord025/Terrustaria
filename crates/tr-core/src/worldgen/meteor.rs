@@ -294,14 +294,13 @@ fn meteor_stamp(
             }
             // `:6434-6435` / `:6459`/`:6484` — the C# re-frames BOTH the tile
             // and the wall for every cell in the sweep (`SquareTileFrame` then
-            // `SquareWallFrame`). `SquareTileFrame` also runs the
-            // frame-important cascade on the caller's `genRand` stream
-            // (`Check*` draws ride `Main.rand` too), whose check-level drops
-            // ride the returned record; the centre tile/wall variant rolls
-            // (`genRand.Next(0, 3)` at `:83217` and `Framing.cs:390`) come
-            // from the same caller stream, aliased into `frame_rng` for the
-            // call (c3285): tile centre roll first, then wall centre roll, per
-            // cell as in the C#. `SquareWallFrame` (`:81707-81718`) is the 3x3
+            // `SquareWallFrame`). `square_tile_frame_record` IS `SquareTileFrame`
+            // (the frame-important cascade + the generic 3x3 reframe with the
+            // centre reset roll `genRand.Next(0, 3)` at `:83217`), drawing the
+            // caller's `genRand` stream `rng`; the wall half's centre reset
+            // roll (`Framing.cs:390`) is aliased into `frame_rng` for the call
+            // (c3285), so tile centre roll then wall centre roll, per cell as
+            // in the C#. `SquareWallFrame` (`:81707-81718`) is the 3x3
             // (radius 1), not a 5x5 superset.
             let frame_kill = crate::edit::with_generating_or_loading(|| {
                 crate::edit::square_tile_frame_record(world, x, y, rng)
@@ -309,9 +308,6 @@ fn meteor_stamp(
             if !frame_kill.is_blank() {
                 kills.push(frame_kill);
             }
-            frame_on_gen_rng(world, rng, |w| {
-                crate::framing::reframe_tiles_area(w, x, y, 1, true);
-            });
             frame_on_gen_rng(world, rng, |w| {
                 crate::framing::reframe_walls_area(w, x, y, 1, true);
             });
@@ -363,20 +359,18 @@ fn meteor_stamp(
                 // `:6455-6458` — the C# also runs `paintCoatTile(..., 0)`
                 // (Glow/Echo coating clears) before the frame write.
                 crate::edit::paint_coat_tile_opt(world, x, y, 0, rng);
-                // `:6459`/`:6484` — the `SquareTileFrame` half: the frame
-                // cascade on the caller's `genRand` stream, then the centre
-                // tile variant roll (`TileFrameCosmetic` `genRand.Next(0, 3)`,
-                // `:83217`) from that same stream (c3285; no wall frame in
-                // this phase).
+                // `:6459`/`:6484` — the `SquareTileFrame` half:
+                // `square_tile_frame_record` runs the frame-important cascade
+                // and the generic 3x3 reframe with the centre tile variant roll
+                // (`TileFrameCosmetic` `genRand.Next(0, 3)`, `:83217`) on the
+                // caller's `genRand` stream `rng` (c3285; no wall frame in this
+                // phase).
                 let frame_kill = crate::edit::with_generating_or_loading(|| {
                     crate::edit::square_tile_frame_record(world, x, y, rng)
                 });
                 if !frame_kill.is_blank() {
                     kills.push(frame_kill);
                 }
-                frame_on_gen_rng(world, rng, |w| {
-                    crate::framing::reframe_tiles_area(w, x, y, 1, true);
-                });
             }
         }
     }

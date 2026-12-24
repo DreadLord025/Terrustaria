@@ -15477,8 +15477,8 @@ mod anchor_tests {
     /// truncation (`PlayerDrawLayers.cs:1907/1939`) over the `(int)`-truncated
     /// `Main.screenPosition` (`Main.cs:62646-62647`) under `PointClamp`
     /// (`Camera.cs:44`, `Main.cs:2774-2784`) — whole pixels + nearest sampling
-    /// = pixel-perfect motion. The snap moves the sprite by at most half a
-    /// screen pixel per axis.
+    /// = pixel-perfect motion. The `(int)` cast truncates toward zero, so
+    /// the snap moves the sprite by under one screen pixel per axis.
     #[test]
     fn entity_sprites_snap_to_whole_screen_pixels() {
         let screen = Vec2::new(1280.0, 720.0);
@@ -15498,9 +15498,17 @@ mod anchor_tests {
                 );
                 let raw_sx = (pos[0] - cam.x) * zoom + screen.x * 0.5;
                 let raw_sy = (pos[1] - cam.y) * zoom + screen.y * 0.5;
+                // The C# casts with `(int)` (`PlayerDrawLayers.cs:2617-
+                // 2618`), which TRUNCATES toward zero: the snapped screen
+                // pixel is `raw.trunc()` and the move is strictly under one
+                // screen pixel per axis (not the old half-pixel round).
                 assert!(
-                    (sx - raw_sx).abs() <= 0.5 + 1e-3 && (sy - raw_sy).abs() <= 0.5 + 1e-3,
-                    "the snap never moves a sprite more than half a screen pixel"
+                    (sx - raw_sx.trunc()).abs() < 1e-3 && (sy - raw_sy.trunc()).abs() < 1e-3,
+                    "zoom {zoom}, cam {cam:?}: snapped ({sx}, {sy}) must be trunc({raw_sx}, {raw_sy})"
+                );
+                assert!(
+                    (sx - raw_sx).abs() < 1.0 + 1e-3 && (sy - raw_sy).abs() < 1.0 + 1e-3,
+                    "the (int) cast never moves a sprite a full screen pixel"
                 );
             }
         }
@@ -17389,6 +17397,11 @@ mod offset_fix {
         // Cthulhu loses its bar in expert/master worlds.
         let mut b = bare(NpcKind::BrainOfCthulhu);
         b.hp = b.max_hp - 1;
+        // `NPC.cs:12480` SetDefaults sets `dontTakeDamage = true` (the
+        // Creeper shield, ShowLife false); the AI clears it once the
+        // creepers are gone, which is when the bar shows.
+        assert!(!npc_shows_health_bar(&b), "shielded Brain hides its bar");
+        b.dont_take_damage = false;
         assert!(npc_shows_health_bar(&b));
         assert!(!npc_shows_health_bar_expert(&b, true));
         // c19858: the skip list / worm dispatch key on the vanilla NPC.type
@@ -17772,12 +17785,16 @@ mod hide_layer_tests {
         assert!(!npc_in_pass(&suckler, &[], 0, NpcDrawPass::Front));
         // The C# gate is `type == 421 && ai[0] == 5f` (`Main.cs:39166`), not
         // `hide`: an attached suckler whose hide is false still draws over
-        // players, and a hidden suckler with ai[0] != 5 does not.
+        // players, and a hidden suckler with ai[0] != 5 does not. The
+        // Front pass itself (`Main.cs:22748-22754`) only tests
+        // `!hide && behindTiles == behindTiles`, so that hand-made
+        // ai[0] == 5 / hide == false NPC stays in Front too (the real AI
+        // latches hide, `NPC.cs:37195`).
         let mut visible = mk(BrainSuckler, 9);
         visible.ai[0] = 5.0;
         visible.hide = false;
         assert!(npc_in_pass(&visible, &[], 0, NpcDrawPass::OverPlayers));
-        assert!(!npc_in_pass(&visible, &[], 0, NpcDrawPass::Front));
+        assert!(npc_in_pass(&visible, &[], 0, NpcDrawPass::Front));
         let mut hidden = mk(BrainSuckler, 10);
         hidden.ai[0] = 0.0;
         hidden.hide = true;
@@ -18024,8 +18041,12 @@ mod f460_tests {
             );
         }
         // The credit fold itself is unchanged: only the DRAW sheet is fixed.
-        assert_eq!(GolemHead.net_id(), 245);
-        assert_eq!(GolemFistRight.net_id(), 245);
+        // `net_id()` is `NPC.netID`: the Golem parts are not remapped by
+        // `ContentSamples.ModifyNPCIds`, so they read their own vanilla type
+        // (246/248), while the worm segments still fold onto their heads
+        // (Devourer 7, Leech 117) — the bestiary credit fold.
+        assert_eq!(GolemHead.net_id(), 246);
+        assert_eq!(GolemFistRight.net_id(), 248);
         assert_eq!(DevourerBody.net_id(), 7);
         assert_eq!(LeechTail.net_id(), 117);
     }

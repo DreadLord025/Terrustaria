@@ -11943,9 +11943,18 @@ mod audit3_f551_tests {
         assert!(src.contains(dbg.as_str()), "debug commands respects both gates");
         assert!(src.contains(load.as_str()), "debug loadouts respects both gates");
         let bare = ["if self.debug_commands_open", " {"].concat();
-        assert!(!src.contains(bare.as_str()), "ungated debug overlay is gone");
         let bare2 = ["if self.debug_loadouts_open", " {"].concat();
-        assert!(!src.contains(bare2.as_str()), "ungated loadouts overlay is gone");
+        // The `over_overlay` hover chain (`IngameFancyUI.MouseOver`,
+        // `IngameFancyUI.cs:232-238`) legitimately spells
+        // `else if self.debug_commands_open {` inside the gated fancy branch;
+        // only a bare statement-level `if self.xxx_open {` is the regression.
+        for pat in [bare.as_str(), bare2.as_str()] {
+            let hits = src
+                .match_indices(pat)
+                .filter(|(at, _)| !src[..*at].ends_with("else "))
+                .count();
+            assert_eq!(hits, 0, "ungated overlay `{pat}` is gone");
+        }
     }
 
     /// c0155 — the fancy-UI tail follows C#'s cursor order

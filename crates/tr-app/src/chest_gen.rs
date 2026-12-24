@@ -1424,7 +1424,12 @@ fn stock_chest(
     // C# position and returns the pick as the event's `main_item`; recognise
     // those picks so the family flags still classify a resolved chest.
     let desert_resolved = matches!(main_item, 4056 | 4055 | 4262 | 4263 | 4061 | 4062 | 4276);
-    let ice_resolved = matches!(main_item, 670 | 724 | 950 | 1319 | 725 | 987 | 1579 | 6153 | 997);
+    // 997 is NOT in the resolved-ice set: the Extractinator is only an ice
+    // PICK's 1/20 override (`:36496-36499`); a preset 997 main on another
+    // style never lights `flag2` in C# (the arm's `num10 == 0` probe fails
+    // and the style pair does not match). A core-resolved ice 997 carries
+    // `ctx.flag2` from the placement core instead.
+    let ice_resolved = matches!(main_item, 670 | 724 | 950 | 1319 | 725 | 987 | 1579 | 6153);
     let desert_probe = main_item == 0
         && y <= ev.height - 205
         && (y as f64) >= ev.world_surface
@@ -1435,9 +1440,10 @@ fn stock_chest(
         || desert_resolved
         || desert_probe;
     let mut chest_kind = chest_kind;
-    // The desert arm overwrites `num10` with its own desert pick; the event's
-    // `main_item` already carries that resolved pick (the core drew it), so
-    // the value stays — only a mainless synthetic event rolls below.
+    // The desert arm overwrites `num10` with its own desert pick; a
+    // core-resolved pick already rides `main_item` (the core drew it), while
+    // a mainless or preset-main style-arm event rolls it in `main_pick`
+    // below (C# assigns `num10` unconditionally in the arm, `:36439-36459`).
     // `flag11` (`:36588`) and `flag12` (`:36592`) are evaluated AFTER the
     // desert retype in the C#; with the kind at 467 (or 21 / num9 42 for the
     // anniversary branch) neither can hold once the desert arm fired.
@@ -1560,41 +1566,56 @@ fn stock_chest(
     // A core-resolved `:36537` getGood override (52) wins over the hell pick.
     let flag8_overwrites_preset =
         flag8 && main_item != 0 && main_item != GET_GOOD_ITEM && !is_hell_main(main_item);
+    // `:36439` (`467:10` / `21:42 & flag16`), `:36480` (`21:11` / `467:24`)
+    // and `:36531` (`21:4`) assign `num10` UNCONDITIONALLY — a preset main on
+    // one of those style arms is overwritten by the arm's own pick (the
+    // `num10 == 0` probes never light on a preset main, so only the style
+    // disjuncts reach here with `main_item != 0`). A core-resolved pick
+    // (`*_resolved`, hell pick, or getGood 52) rides `main_item` unredrawn.
+    let family_overwrites_preset = flag8_overwrites_preset
+        || (flag3 && main_item != 0 && main_item != GET_GOOD_ITEM && !desert_resolved)
+        || (flag2 && main_item != 0 && main_item != GET_GOOD_ITEM && !ice_resolved);
     // The main ITEM (`num10`) is resolved BEFORE the retry loop (the C#
     // family arms assign `num10` before `PlaceChest`, `:36439-36541`); its
     // `Prefix(-1)` is rolled inside the loop at the top of the band arm
     // (`:36648`/`:36929`/`:37224`/`:37583`) and repeats with it (F024 c0552).
-    let mut main_pick: Option<u16> = if flag8_overwrites_preset {
-        // `:36533-36534`: the style-4 hell arm replaces a preset main.
-        Some(hell_pick)
-    } else if main_item != 0 {
+    let mut main_pick: Option<u16> = if main_item != 0 && !family_overwrites_preset {
         // The remaining mains — the jungle family's `GetNextJungleChestItem`
         // pick (`:17219-17220`), the Pyramid's Pharaoh double-roll
         // (`:28131-28152`), the Water Chests (style 17, `:17252`/`:17287-17316`),
         // the sky-house cycle (`:80746-80766`), the spider-cave web chest's
-        // 939 (`:17412`), and the hell arm's `GenVars.hellChestItem[hellChest]`
-        // the core resolved (F024 c0562).
+        // 939 (`:17412`), the core-resolved desert/ice/hell picks (F024 c0562)
+        // and a core-resolved getGood 52.
         Some(main_item)
     } else if family_main {
-        // The desert/ice family mains (`:36459`/`:36491`), or the style-15
-        // web-chest 939 override (`:36197` — it only fires on `num10 == 0`,
-        // i.e. after the desert/ice/hell arms all failed). F8: the C#
-        // evaluates the arms in SOURCE order so a later match overwrites an
-        // earlier one (hell > ice > desert); the desert arm flips the kind to
-        // 467, which blocks the later hell `kind == 21` gate, so a fired
-        // desert pick is final; the ice pick is not. Draw each true flag in
-        // order and keep the last write.
+        // The desert/ice family mains (`:36459`/`:36491`), the style-4 hell
+        // pick (`:36534`) or the style-15 web-chest 939 override (`:36197` —
+        // it only fires on `num10 == 0`, i.e. after the desert/ice/hell arms
+        // all failed). F8: the C# evaluates the arms in SOURCE order so a
+        // later match overwrites an earlier one (hell > ice > desert); the
+        // desert arm flips the kind to 467, which blocks the later hell
+        // `kind == 21` gate, so a fired desert pick is final; the ice pick is
+        // not. Draw each true flag in order and keep the last write; a
+        // core-resolved pick rides `main_item` without a second draw.
         let mut picked: Option<u16> = None;
         if flag3 {
-            picked = Some(desert_chest_main(
-                rng,
-                deep_desert_chest_bounds(ctx.desert_hive_high, ctx.desert_hive_low, y),
-                get_good,
-                anniversary,
-            ));
+            picked = Some(if desert_resolved {
+                main_item
+            } else {
+                desert_chest_main(
+                    rng,
+                    deep_desert_chest_bounds(ctx.desert_hive_high, ctx.desert_hive_low, y),
+                    get_good,
+                    anniversary,
+                )
+            });
         }
         if flag2 {
-            picked = Some(ice_chest_main(rng, remix, get_good, anniversary));
+            picked = Some(if ice_resolved {
+                main_item
+            } else {
+                ice_chest_main(rng, remix, get_good, anniversary)
+            });
         }
         // `:36533-36534`: the hell arm assigns the shuffled table's pick —
         // the core-resolved main rides the event (above); a synthetic
@@ -4387,7 +4408,11 @@ mod tests {
         put_chest(&mut w, 100, 340);
         // The water mains are accessories/weapons — rollable. Across the
         // sweep EACH main lands a non-zero prefix (the 3/4 roll gate).
-        for main in [863u16, 186, 277, 187, 4404, 268] {
+        // 268 Diving Helmet is ARMOR (`accessory == false`, `headSlot == 27`,
+        // `Item.cs:1145-1152` -> `GetRollablePrefixes() == null`), so the C#
+        // `Prefix(-1)` is the `CanHavePrefixes` early return with NO draw and
+        // the prefix stays 0 (`Item.cs:509-512`).
+        for main in [863u16, 186, 277, 187, 4404] {
             let mut prefixed = 0u32;
             for seed in 1u64..60 {
                 let mut stock = ChestStock::new(seed, false);
@@ -4402,6 +4427,16 @@ mod tests {
             assert!(
                 prefixed > 0,
                 "water main {main} rolls its slot-0 prefix ({prefixed})"
+            );
+        }
+        for seed in 1u64..60 {
+            let mut stock = ChestStock::new(seed, false);
+            let mut rng = tr_core::UnifiedRandom::new(seed as i32);
+            let rows = stock_chest_at(&mut stock, &w, 100, 340, false, 17, 21, 268, &mut rng);
+            assert_eq!(rows[0].kind, 268, "the Diving Helmet main still stocks slot 0");
+            assert_eq!(
+                rows[0].prefix, 0,
+                "armor 268 is not prefixable — Prefix(-1) is a no-op ({seed})"
             );
         }
         // The sky mains (159 balloon / 65 Starfury / 158 horseshoe / 2219

@@ -3479,9 +3479,12 @@ mod tests {
         );
         assert_ne!(app.rngs.global().peek(), rng_before);
 
-        // Host success: wall 1 -> drop 26 (`KillWall_GetItemDrops(1) == 26`)
-        // plus the re-frame torch kill's style item (523, frameY 22*8),
-        // no dust (`Dust.cs:94-97`).
+        // Host success: wall 1 -> drop 26 (`KillWall_GetItemDrops(1) == 26`),
+        // no dust (`Dust.cs:94-97`). The re-frame torch kill does NOT run
+        // here: `flow_app`'s 8x8 world puts (4, 3) inside the five-tile edge
+        // band, and `WorldGen.TileFrame` returns early there before the
+        // `CheckTorch` dispatch (`WorldGen.cs:82839-82842`, c27879), so the
+        // torch's style item 523 is not dropped.
         let server = net::Server::start(0, String::new()).unwrap();
         // The `17` reader forces `flag23 = true` when the sender's section was
         // never streamed (`Netplay.Clients[whoAmI].TileSections[...]`,
@@ -3528,8 +3531,8 @@ mod tests {
             "KillWall_DropItems(1) -> item 26"
         );
         assert!(
-            host.items.iter().any(|d| d.kind == 523),
-            "the re-frame torch kill drops its style item 523 (ED-06)"
+            !host.items.iter().any(|d| d.kind == 523),
+            "the five-tile edge guard skips the re-frame CheckTorch (WorldGen.cs:82839-82842, c27879)"
         );
         assert_eq!(
             host.dust.slots().iter().filter(|d| d.active).count(),

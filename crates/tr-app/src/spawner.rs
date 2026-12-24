@@ -978,33 +978,34 @@ mod spawn_area_inputs_tests {
         let (spawn, safe) = spawn_area_rects_for(&w, pos, SpawnAreaInputs::default());
         assert_eq!((spawn.left, spawn.right, spawn.top, spawn.bottom), (116, 284, 248, 352));
         assert_eq!((safe.left, safe.right, safe.top, safe.bottom), (138, 262, 261, 339));
-        // Sniper (1254) alone: num3 = 1.5 -> +20 / +25.
+        // Sniper (1254) alone: num3 = 1.5 -> +40 / +25
+        // (`(int)((1920/16)*0.5/1.5)=40`, `(int)((1200/16)*0.5/1.5)=25`).
         let sniper = SpawnAreaInputs { selected_item: 1254, ..Default::default() };
         let (spawn, safe) = spawn_area_rects_for(&w, pos, sniper);
-        assert_eq!((spawn.left, spawn.right), (96, 304));
+        assert_eq!((spawn.left, spawn.right), (76, 324));
         assert_eq!((spawn.top, spawn.bottom), (223, 377));
-        assert_eq!((safe.left, safe.right, safe.top, safe.bottom), (118, 282, 236, 364));
-        // Sniper + scope: num3 = 1.25 -> +24 / +30.
+        assert_eq!((safe.left, safe.right, safe.top, safe.bottom), (98, 302, 236, 364));
+        // Sniper + scope: num3 = 1.25 -> +48 / +30.
         let both = SpawnAreaInputs { selected_item: 1254, scope: true, ..Default::default() };
         let (spawn, safe) = spawn_area_rects_for(&w, pos, both);
-        assert_eq!((spawn.left, spawn.right), (92, 308));
+        assert_eq!((spawn.left, spawn.right), (68, 332));
         assert_eq!((safe.top, safe.bottom), (231, 369));
         // Binoculars (1299): num3 = 1.5 like the sniper alone.
         let binoc = SpawnAreaInputs { selected_item: 1299, ..Default::default() };
         let (b_spawn, b_safe) = spawn_area_rects_for(&w, pos, binoc);
         assert_eq!(
             (b_spawn.left, b_spawn.right, b_spawn.top, b_spawn.bottom),
-            (96, 304, 223, 377)
+            (76, 324, 223, 377)
         );
         assert_eq!(
             (b_safe.left, b_safe.right, b_safe.top, b_safe.bottom),
-            (118, 282, 236, 364)
+            (98, 302, 236, 364)
         );
-        // Scope alone: num3 = 2.0 -> +15 / +18.
+        // Scope alone: num3 = 2.0 -> +30 / +18.
         let scoped = SpawnAreaInputs { scope: true, ..Default::default() };
         let (spawn, safe) = spawn_area_rects_for(&w, pos, scoped);
-        assert_eq!((spawn.left, spawn.right, spawn.top, spawn.bottom), (101, 299, 230, 370));
-        assert_eq!((safe.left, safe.right, safe.top, safe.bottom), (123, 277, 243, 357));
+        assert_eq!((spawn.left, spawn.right, spawn.top, spawn.bottom), (86, 314, 230, 370));
+        assert_eq!((safe.left, safe.right, safe.top, safe.bottom), (108, 292, 243, 357));
         // Dual dungeons underground (neither overworld nor sky): half safe
         // rect (62 x 39 -> left 169..231, top 281..320 with the int /2).
         let dual = SpawnAreaInputs {
@@ -6179,10 +6180,7 @@ fn spawn_npc_at_raw(
                 return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::SpikedIceSlime);
             }
             if rng.next_max(3) == 0 {
-                return slime_at_tile(
-                    Npc::spawn_slime_variant(ctx.world, x, SlimeVariant::Black),
-                    y / 16,
-                );
+                return spawn_slime_row(x, y / 16, SlimeVariant::Black);
             }
             return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::MotherSlime);
         }
@@ -6190,18 +6188,12 @@ fn spawn_npc_at_raw(
         // Next(4) == 0`: jungle -10, snow/tile 161/147 184, else -6.
         if (!ctx.flags.hard_mode || ctx.world.skyblock_low_tiles) && rng.next_max(4) == 0 {
             if ctx.flags.zone_jungle {
-                return slime_at_tile(
-                    Npc::spawn_slime_variant(ctx.world, x, SlimeVariant::Jungle),
-                    y / 16,
-                );
+                return spawn_slime_row(x, y / 16, SlimeVariant::Jungle);
             }
             if ctx.flags.zone_snow || matches!(tile_kind, 161 | 147) {
                 return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::SpikedIceSlime);
             }
-            return slime_at_tile(
-                Npc::spawn_slime_variant(ctx.world, x, SlimeVariant::Black),
-                y / 16,
-            );
+            return spawn_slime_row(x, y / 16, SlimeVariant::Black);
         }
         // `NPC.cs:5012-5206` — the outer `else if (Main.rand.Next(2) == 0)`
         // block: the inner if-chain runs sequentially, each arm returning on
@@ -6331,7 +6323,9 @@ fn spawn_npc_at_raw(
                 let col = rng.next_max(3) as usize;
                 let ty = ctx.world.cavern_monster_type[row][col];
                 if let Some((kind, _)) = crate::npc::kind_from_net_id(ty) {
-                    return Npc::spawn_cave_walker(ctx.world, x, kind);
+                    // `SpawnNPC(spawnTileX * 16 + 8, spawnTileY * 16, ty)`
+                    // (`NPC.cs:5112-5116`): Bottom on the spawn tile's top.
+                    return Npc::spawn_caster(ctx.world, x, y / 16, kind);
                 }
                 // Unmodelled grid type: the C# spawns it; the port falls
                 // through (documented roster gap, W4-g51 id-136).
@@ -8327,6 +8321,29 @@ fn spawn_basic_slime(
 /// (`:81749`). `Npc::spawn_slime_variant` resolves the COLUMN surface
 /// instead, so the spawner re-seats the hit on the actual row here
 /// (`spawnTileY * 16 - height`).
+/// `SpawnNPC(spawnTileX * 16 + 8, spawnTileY * 16, type)` for a cavern-ladder
+/// slime type (`NPC.cs:4990`, `:4994`, `:5001`, `:5009`): `NewNPC`'s
+/// `Bottom = (X, Y)` (`:81749-81759`) seats the body on the SPAWN row - no
+/// column-surface resolve and no collision refusal (`spawn_slime_variant` is
+/// the surface helper and refuses a carved cave row whose column surface is
+/// solid).
+fn spawn_slime_row(x_tile: i32, y_tile: i32, variant: SlimeVariant) -> Option<Npc> {
+    let (bw, bh) = variant.hitbox();
+    let (w, h) = (bw as f32, bh as f32);
+    let stats = variant.stats();
+    let mut npc = Npc::new(
+        NpcKind::Slime,
+        x_tile as f32 * TILE_PX + 8.0 - w * 0.5,
+        y_tile as f32 * TILE_PX - h,
+        0,
+        0.0,
+    );
+    npc.set_slime_variant(variant);
+    npc.max_hp = stats.life;
+    npc.hp = stats.life;
+    Some(npc)
+}
+
 fn slime_at_tile(slime: Option<Npc>, y_tile: i32) -> Option<Npc> {
     slime.map(|mut npc| {
         npc.y = y_tile as f32 * TILE_PX - npc.size().1;
@@ -8725,8 +8742,11 @@ mod tests {
     #[test]
     fn sandstorm_pre_hardmode_picks_the_desert_trio() {
         use tr_core::tile::{Tile, FLAG_ACTIVE};
-        let mut w = World::new("t".into(), 400, 700);
-        for x in 0..400 {
+        // 1000 wide so the spawn column 500 is inland (outside the 380-tile
+        // beach bands: the dry-beach Sleeping Angler arm, `NPC.cs:1935-1938`,
+        // sits ahead of the sandstorm arm and would claim an edge column).
+        let mut w = World::new("t".into(), 1000, 700);
+        for x in 0..1000 {
             for y in 300..700 {
                 let i = w.index(x, y);
                 w.tiles[i] = Tile { kind: 53, ..Default::default() };
@@ -8736,13 +8756,15 @@ mod tests {
         w.world_surface = 310.0;
         w.rock_layer = 320.0;
         w.compute_column_surface();
-        let mut c = ctx(&w, 290.0 * 16.0, true);
+        // Night so the sandstorm-off gate arm lands in the night ladder
+        // (the day surface ladder itself spawns Antlion/Vulture on tile 53).
+        let mut c = ctx(&w, 290.0 * 16.0, false);
         c.sandstorm_happening = true;
         c.flags.zone_sandstorm = true;
         let mut seen = [false; 3];
         for seed in 0..300u64 {
             let mut rng = UnifiedRandom::new(seed as i32);
-            let Some(n) = spawn_npc_at(&c, &mut rng, 210, 300 * 16, false, false, false) else {
+            let Some(n) = spawn_npc_at(&c, &mut rng, 500, 300 * 16, false, false, false) else {
                 continue;
             };
             let idx = match n.kind {
@@ -8755,17 +8777,16 @@ mod tests {
             // `SpawnNPC(spawnTileX * 16 + 8, spawnTileY * 16, kind)` →
             // `NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:81749`).
             let (nw, nh) = n.kind.size();
-            assert_eq!(n.x, 210.0 * TILE_PX + 8.0 - nw * 0.5);
+            assert_eq!(n.x, 500.0 * TILE_PX + 8.0 - nw * 0.5);
             assert_eq!(n.y, 300.0 * TILE_PX - nh);
             assert_eq!(n.hp, n.max_hp);
         }
         assert!(seen.iter().all(|&s| s), "all three pre-hardmode kinds spawn");
-        // The event gate: no sandstorm → the arm never fires (the day
-        // ladder's slime fallthrough takes over).
+        // The event gate: no sandstorm → the arm never fires.
         c.sandstorm_happening = false;
         for seed in 0..50u64 {
             let mut rng = UnifiedRandom::new(seed as i32);
-            if let Some(n) = spawn_npc_at(&c, &mut rng, 210, 300 * 16, false, false, false) {
+            if let Some(n) = spawn_npc_at(&c, &mut rng, 500, 300 * 16, false, false, false) {
                 assert!(
                     !matches!(n.kind, NpcKind::Tumbleweed | NpcKind::Vulture | NpcKind::Antlion),
                     "seed {seed}: the desert arm fired without the event"
@@ -8782,8 +8803,10 @@ mod tests {
     #[test]
     fn sandstorm_hardmode_picks_the_mummies_and_antlions() {
         use tr_core::tile::{Tile, FLAG_ACTIVE};
-        let mut w = World::new("t".into(), 400, 700);
-        for x in 0..400 {
+        // 1000 wide with the spawn column 500 inland (the dry-beach Sleeping
+        // Angler arm sits ahead of the sandstorm arm and claims edge columns).
+        let mut w = World::new("t".into(), 1000, 700);
+        for x in 0..1000 {
             for y in 300..700 {
                 let i = w.index(x, y);
                 w.tiles[i] = Tile { kind: 53, ..Default::default() };
@@ -8800,7 +8823,7 @@ mod tests {
         let mut kinds = std::collections::HashSet::new();
         for seed in 0..600u64 {
             let mut rng = UnifiedRandom::new(seed as i32);
-            if let Some(n) = spawn_npc_at(&c, &mut rng, 210, 300 * 16, false, false, false) {
+            if let Some(n) = spawn_npc_at(&c, &mut rng, 500, 300 * 16, false, false, false) {
                 assert!(
                     matches!(
                         n.kind,
@@ -8826,7 +8849,7 @@ mod tests {
         assert!(kinds.contains(&NpcKind::WalkingAntlion.to_u16()));
         assert!(kinds.contains(&NpcKind::FlyingAntlion.to_u16()));
         // The 112 row spawns the DarkMummy.
-        for x in 206..=214 {
+        for x in 496..=504 {
             for y in 300..308 {
                 let i = w.index(x, y);
                 w.tiles[i] = Tile { kind: 112, ..Default::default() };
@@ -8840,7 +8863,7 @@ mod tests {
         let mut dark = false;
         for seed in 0..600u64 {
             let mut rng = UnifiedRandom::new(seed as i32);
-            if let Some(n) = spawn_npc_at(&c, &mut rng, 210, 300 * 16, false, false, false) {
+            if let Some(n) = spawn_npc_at(&c, &mut rng, 500, 300 * 16, false, false, false) {
                 if n.kind == NpcKind::DarkMummy {
                     dark = true;
                     break;
@@ -8866,8 +8889,8 @@ mod tests {
             (234, NpcKind::BloodMummy, 2),
             (116, NpcKind::LightMummy, 2),
         ] {
-            let mut w = World::new("t".into(), 400, 700);
-            for x in 0..400 {
+            let mut w = World::new("t".into(), 1000, 700);
+            for x in 0..1000 {
                 for y in 300..700 {
                     let i = w.index(x, y);
                     w.tiles[i] = Tile { kind: tile, ..Default::default() };
@@ -8885,7 +8908,7 @@ mod tests {
             let mut hits = 0;
             for seed in 0..400u64 {
                 let mut replay = UnifiedRandom::new(seed as i32);
-                replay_chosen_tile_head(&c, 210, 300, &mut replay);
+                replay_chosen_tile_head(&c, 500, 300, &mut replay);
                 let _ = replay.next_max(7); // the zombie-style roll
                 // `NPC.cs:2098` — the bound Wizard's `else if (Main.hardMode
                 // && RollLuck(20) == 0 && ...)` is an arm of the SAME chain
@@ -8904,12 +8927,12 @@ mod tests {
                 }
                 let expect = replay.next_max(denom) == 0;
                 let mut rng = UnifiedRandom::new(seed as i32);
-                let got = spawn_npc_at(&c, &mut rng, 210, 300 * 16, false, false, false);
+                let got = spawn_npc_at(&c, &mut rng, 500, 300 * 16, false, false, false);
                 if expect {
                     let n = got.unwrap_or_else(|| panic!("tile {tile} seed {seed}: the arm's roll hit but nothing spawned"));
                     assert_eq!(n.kind, kind, "tile {tile} seed {seed}");
                     let (nw, nh) = kind.size();
-                    assert_eq!(n.x, 210.0 * TILE_PX + 8.0 - nw * 0.5);
+                    assert_eq!(n.x, 500.0 * TILE_PX + 8.0 - nw * 0.5);
                     assert_eq!(n.y, 300.0 * TILE_PX - nh);
                     hits += 1;
                 } else if let Some(n) = got {
@@ -8921,7 +8944,7 @@ mod tests {
             c.flags.hard_mode = false;
             for seed in 0..100u64 {
                 let mut rng = UnifiedRandom::new(seed as i32);
-                if let Some(n) = spawn_npc_at(&c, &mut rng, 210, 300 * 16, false, false, false) {
+                if let Some(n) = spawn_npc_at(&c, &mut rng, 500, 300 * 16, false, false, false) {
                     assert_ne!(n.kind, kind, "tile {tile} seed {seed}: pre-hardmode mummy");
                 }
             }
@@ -11033,9 +11056,14 @@ mod tests {
         // draws NO `Next(2)`; the expert world draws exactly one extra
         // `Next(2)` on the same seeds and only the armed split differs.
         let mut wc = ground_tall();
+        // Active so `FindGroundTile` (`NPC.cs:5886-5905`) lands on the ice
+        // tile itself; the spawn ladder reads `tileType` from that ground row
+        // (`NPC.cs:329-337`).
         wc.tile_mut(210, 295).unwrap().kind = 147; // TileID.Sets.IcesSnow (NPC.cs:4662)
+        wc.tile_mut(210, 295).unwrap().flags |= FLAG_ACTIVE;
         let mut we = ground_tall();
         we.tile_mut(210, 295).unwrap().kind = 147;
+        we.tile_mut(210, 295).unwrap().flags |= FLAG_ACTIVE;
         we.game_mode = 1; // Expert (`npc_expert_mode` = true)
         let cc = night_ctx_flags(&wc, false, false);
         let ce = night_ctx_flags(&we, false, false);
@@ -11086,6 +11114,7 @@ mod tests {
         // Hardmode classic difficulty: 169 / 155 / 161 (no armed split).
         let mut wh = ground_tall();
         wh.tile_mut(210, 295).unwrap().kind = 147;
+        wh.tile_mut(210, 295).unwrap().flags |= FLAG_ACTIVE;
         let ch = night_ctx_flags(&wh, true, false);
         let (mut ice, mut wolf, mut eski) = (0, 0, 0);
         for seed in 1..=3000u64 {
@@ -11193,6 +11222,10 @@ mod tests {
         // chain are the leading `:4982` (`-6` Black / MotherSlime) and
         // `:4997` arms.
         let mut w = ground_tall();
+        // A real cavern grid (494-506 Crawdads/Shellies/Salamanders): the
+        // fresh `World::new` grid is all 0, which resolves to Slime (0) and
+        // would leak a slime into this no-surface-slime-tail sweep.
+        w.cavern_monster_type = [[494, 495, 494], [499, 502, 506]];
         // The C# spawn tile is a SCAN result: a solid ground row with open
         // air above (`NPC.cs:1086-1145`, `spawnTileY`). `ground_tall` is solid
         // from y=300 down, so a spawn at y=350 had no clearance and the
@@ -11216,7 +11249,15 @@ mod tests {
                 None => none_count += 1,
             }
         }
-        assert_eq!(none_count, 0, "{none_count} spawns failed to place");
+        // No-spawn seeds are the unported arms the C# spawns here through
+        // `post_devourer_arms`: the `:3798-3808` 300 Mouse (a 1/13 deep-critter
+        // roll) and the `:3744-3770` hardmode 85 Mimic roll (1/75), both
+        // `Some(None)` in the port. Their combined share stays under 1/8; the
+        // witness is that the cavern ladder never adds a surface slime tail.
+        assert!(
+            none_count * 8 < 4000,
+            "{none_count} spawns failed to place beyond the unported Mouse/Mimic arms"
+        );
         // `:5058-5084` hardmode arm + `:5148-5206` switch + `:5208-5249`
         // gate-miss bats are all present in the sweep.
         assert!(
@@ -11274,10 +11315,22 @@ mod tests {
             }
         }
         assert!(slimes > 0, "the band's terminal slime never spawned");
+        // The pre-split arms (`NPC.cs:3787-3812`) legitimately precede the
+        // `underGround` band on every `spawnTileY > worldSurface` column:
+        // the deep-critter 357 Worm / 448 GoldWorm / 447 GoldMouse and the
+        // shallow-cave 359 Snail rows. The shallow band itself only adds
+        // its terminal slime or the worm head; the deep-cavern ladder
+        // (`:4928+`: beetles, Rock Golem, skeletons, bats) never runs here.
         assert!(
-            kinds
-                .iter()
-                .all(|k| matches!(k, NpcKind::Slime | NpcKind::GiantWormHead)),
+            kinds.iter().all(|k| matches!(
+                k,
+                NpcKind::Slime
+                    | NpcKind::GiantWormHead
+                    | NpcKind::Worm
+                    | NpcKind::GoldWorm
+                    | NpcKind::GoldMouse
+                    | NpcKind::Snail
+            )),
             "the shallow band reached a cavern kind: {kinds:?}"
         );
     }
@@ -12886,26 +12939,26 @@ mod tests {
         // The spawn area spans rows 0..~77 (the player at row 30) — every
         // candidate is either a sky-band latch (j < 70 outside the middle
         // cut) or a descender that never reaches the ground (row 400 is
-        // far below the area's bottom). The dispatch tail spawns nothing
-        // (probe closed: no golem; wyvern closed: no hardmode; the Harpy
-        // default is terminal) — so the sweep yields ZERO spawns. Before
-        // the terminal-default fix the sky candidates fell through to the
-        // day surface ladder and dropped slimes into the air.
-        for seed in 0..600u64 {
+        // far below the area's bottom). A landed attempt runs the sky
+        // dispatch tail (probe closed: no golem; wyvern closed: no hardmode;
+        // the Harpy default is terminal), so every spawn is the Harpy or the
+        // town-slime (686); an attempt can still fail before that at the
+        // `GetSpawnRate` roll or exhaust the 50 `FindSpawnTile` candidates
+        // (`NPC.cs:969-1010` -> false, no spawn). A latched sky candidate
+        // never reaches the ground ladders.
+        let mut saw_sky = 0usize;
+        for seed in 0..10000u64 {
             let mut rng = UnifiedRandom::new(seed as i32);
             let n = try_spawn_an_npc(&c, &mut rng);
             // c1160 F2: the Harpy is the sky arm's terminal default and the
-            // town-slime (686) the only other sky outcome. A latched sky
-            // candidate never reaches the ground ladders.
-            assert!(
-                matches!(
-                    n.as_ref().map(|x| x.kind),
-                    Some(NpcKind::Harpy) | Some(NpcKind::BoundTownSlimePurple)
-                ),
-                "seed {seed}: no sky fallthrough, got {:?}",
-                n.map(|x| x.kind)
-            );
+            // town-slime (686) the only other sky outcome.
+            match n.as_ref().map(|x| x.kind) {
+                Some(NpcKind::Harpy) | Some(NpcKind::BoundTownSlimePurple) => saw_sky += 1,
+                None => {}
+                other => panic!("seed {seed}: no sky fallthrough, got {other:?}"),
+            }
         }
+        assert!(saw_sky > 0, "the sky dispatch tail never spawned across the sweep");
     }
 
     #[test]
@@ -13012,12 +13065,13 @@ mod tests {
         assert_eq!(big.damage_override, Some(22));
         assert_eq!(big.defense(), 8);
         assert!((big.knock_back_resist() - 0.45).abs() < 1e-5);
-        // -46 Small Skeleton: 0.9x -> 16x35, life (int)(60 * 0.9f) = 53.
+        // -46 Small Skeleton: 0.9x -> 16x36 (`(int)(40f * 0.9f)` = 36 in
+        // f32), life (int)(60 * 0.9f) = 54.
         let small = spawn_net_id_variant(&w, 32, 100, NpcKind::Skeleton, -46).unwrap();
         assert_eq!(small.scale, 0.9);
-        assert_eq!(small.size(), (16.0, 35.0));
+        assert_eq!(small.size(), (16.0, 36.0));
         assert_eq!(small.max_hp, (60.0f32 * 0.9f32) as i32);
-        assert_eq!(small.max_hp, 53);
+        assert_eq!(small.max_hp, 54);
         // -15 Heavy Skeleton (base 77: 260 hp / 40 dmg / 28 def / 400 value /
         // 0.4 kb).
         let heavy = spawn_net_id_variant(&w, 32, 100, NpcKind::ArmoredSkeleton, -15).unwrap();
@@ -14644,11 +14698,18 @@ mod tests {
         // Case 18: Next(7)==0 && CountNPCS(327)<2 → 327, then the chain
         // Next(7) 325 / Next(7) 315 / else 330 — all rolls drawn and both
         // spawns placed: the lead 327 rides `extras` ahead of the chain pick.
-        let hit_seed = (1..=100u64)
-            .find(|&s| UnifiedRandom::new(s as i32).next_max(7) == 0)
-            .unwrap();
+        // The seed is chosen on the ACTUAL lead roll (after the chosen-tile
+        // head and the GetZombieSettings style roll), not the seed's first draw.
         let w = moon_world(18, false);
         let c = ctx(&w, 25.0 * 16.0, false);
+        let hit_seed = (1..=500u64)
+            .find(|&s| {
+                let mut r = UnifiedRandom::new(s as i32);
+                replay_chosen_tile_head(&c, 210, 25, &mut r);
+                let _style = r.next_max(7);
+                r.next_max(7) == 0
+            })
+            .unwrap();
         let mut rng = UnifiedRandom::new(hit_seed as i32);
         let mut extras = Vec::new();
         let primary = spawn_npc_at_extras(

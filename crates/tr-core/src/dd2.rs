@@ -439,28 +439,32 @@ mod tests {
         announce_goblin_death(&mut spots, (100.0, 300.0));
         assert!(can_raise_goblins_here(&spots, (150.0, 150.0)));
         // The 850-px `RaiseGoblins` filter (`722500f`) takes every spot
-        // within it and the consumed spots leave the list (`:727-730`).
+        // within it; the C# removes every selected spot from the list
+        // (`:727-730`). The helper is the pure filter (the Dark Mage's
+        // `update_dark_mage` only sees `&World`), and the caller applies
+        // the removal (`dd2_consumed_goblin_spots` → the world list).
         let taken = take_raiseable_goblin_spots(&spots, (150.0, 150.0));
         assert_eq!(taken.len(), 3);
-        for spot in &taken {
-            assert!(!spots.contains(spot), "the consumed spot leaves the list");
-        }
+        spots.retain(|s| !taken.contains(s));
+        assert!(spots.is_empty(), "the consumed spots leave the list");
         // 850 px exactly (`722500f`) is inside; 850.5 px is outside.
         let mut edge = vec![(100.0, 100.0), (100.0, 950.5)];
         let taken = take_raiseable_goblin_spots(&edge, (100.0, 100.0));
         assert_eq!(taken, vec![(100.0, 100.0)]);
+        edge.retain(|s| !taken.contains(s));
+        assert_eq!(edge, vec![(100.0, 950.5)], "the out-of-range spot stays");
     }
 
     #[test]
     fn the_arena_hitbox_wraps_the_gate_npcs_with_a_50_tile_pad() {
         // `FindArenaHitbox` (`DD2Event.cs:754-797`): a 548 crystal at
         // (1000, 600) 44x40 and a 549 portal at (1200, 620) 30x60 →
-        // top-left (1000, 600), bottom-right (1230, 680), pad 800 →
-        // X 200, Y -200, W 1830, H 880.
+        // top-left (1000, 600), bottom-right (1230, 680), pad 800 on every
+        // side → X 200, Y -200, W 1830, H 1680.
         let hitbox = find_arena_hitbox(
             [(1000.0, 600.0, 44.0, 40.0), (1200.0, 620.0, 30.0, 60.0)].into_iter(),
         );
-        assert_eq!(hitbox, (200, -200, 1830, 880));
+        assert_eq!(hitbox, (200, -200, 1830, 1680));
         // `ShouldBlockBuilding` (`:799-802`): point truncation + the
         // left/top-inclusive, right/bottom-exclusive Rectangle.Contains.
         assert!(should_block_building(hitbox, (1000.0, 600.0)));

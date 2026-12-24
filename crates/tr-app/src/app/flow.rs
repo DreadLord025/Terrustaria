@@ -10709,7 +10709,12 @@ pub(crate) mod front_flow_tests {
         let mut app = reforge_app();
         app.player = Some(crate::player::Player::spawn(&app.world));
         let (cx, cy) = app.player.as_ref().unwrap().center();
-        let mut expect = tr_core::UnifiedRandom::new(0);
+        // The pristine baseline is the fixture's OWN bare-`Main.rand` stand-in:
+        // `flow_app` already paid the world-load `AmbienceServer` ctor draw
+        // (`AmbienceServer.cs:57-59`: `Next(600, 7200)`) on `global()`, so a
+        // fresh `new(0)` stream is not the pre-click state (same as
+        // `the_reforge_roll_consumes_the_global_stand_in`).
+        let mut expect = app.rngs.global().clone();
         let (expected, top) = crate::prefix::reforge_roll(app.reforge_slot.kind, &mut expect);
         let mut expect_audio = crate::audio::Audio::new(None);
         crate::prefix::reforge_presentation_tail(top, &mut expect, &mut expect_audio);

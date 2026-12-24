@@ -1358,7 +1358,9 @@ mod tests {
     #[test]
     fn the_first_tick_latch_on_a_client_skips_ai0_and_net_update() {
         // `:49462-49472`: a client (Main.netMode == 1) sets localAI[0],
-        // alpha, rotation but leaves ai[0] and netUpdate untouched.
+        // alpha, rotation (then the `:49473-49560` tracking turns rotation
+        // toward the player, since ai[0] stays 10 → num23 = 0.04) but
+        // leaves ai[0] and netUpdate untouched.
         let mut s = state_at(0.0, 0.0);
         s.ai0 = 10.0;
         let mut env = env_at(400.0, 0.0);
@@ -1366,7 +1368,13 @@ mod tests {
         let out = fishron_ai_step(&mut s, &env);
         assert_eq!(s.local_ai0, 1.0);
         assert_eq!(s.alpha, 255);
-        assert_eq!(s.rotation, 0.0);
+        // Latch zeroes rotation (:49466), then the tracking step
+        // 0 → -0.04 (diff > π) wraps to 2π - 0.04.
+        assert!(
+            (s.rotation - (PI * 2.0 - 0.04)).abs() < 1e-4,
+            "rotation after the latch tracking step: {}",
+            s.rotation
+        );
         assert_eq!(s.ai0, 10.0);
         assert!(!out.net_update);
     }

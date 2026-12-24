@@ -3731,6 +3731,7 @@ impl Audio {
         // cue, `Projectile.cs:48572`); the gate above read the unscaled volume.
         let volume_scale = volume_scale * call_volume_scale;
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.record_cue(cue);
         if style.sound_id == 4 {
             // `:690` — the array entry is replaced with no Stop.
             if let Some(sink) = self.emit(cue, x, y, volume_scale, pitch) {
@@ -11281,8 +11282,10 @@ mod tests {
     /// W4-d21 fold 2 — the digtoise joy cue (`SoundID.PalDigtoiseJoy`,
     /// `Projectile.cs:39171`, style 289 / id 42): the trackable case-42
     /// path plays the pinned single variation, NO gameplay draw (the
-    /// GetRandomPitch NextFloat rides the audio-only stream). An unlanded
-    /// id-42 style (the achievement, style 0) still refuses draw-free.
+    /// GetRandomPitch NextFloat rides the audio-only stream). The landed
+    /// `achievement_complete` row `(42, 0)` now plays through the widened
+    /// trackable gate (AUDIT-4 c3941; C# case 42 plays every TrackableSounds
+    /// row, `LegacySoundPlayer.cs:1376-1381`).
     /// WRITTEN NOT RUN.
     #[test]
     fn w4_d21_the_digtoise_joy_cue_plays_the_trackable() {
@@ -11295,8 +11298,7 @@ mod tests {
         assert_eq!(rng.peek(), peek, "the trackable draws no gameplay roll");
         assert!(PROJ_CUSTOM_CUES.contains(&"pal_digtoise_joy"));
         assert_eq!(sound_type("pal_digtoise_joy"), 42);
-        // AUDIT-19 `a19-audio-tests-2-7`: the unlanded `(42, 0)` refusal is
-        // witnessed once, in
+        // The landed `(42, 0)` row is witnessed once, in
         // `s1_e_21h_the_proj_sound_draws_ride_the_passed_stream_only_when_audible`.
     }
 

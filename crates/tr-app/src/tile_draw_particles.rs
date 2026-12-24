@@ -2084,9 +2084,11 @@ mod tests {
         let mut expected = UnifiedRandom::new(7);
         let mut want = DustPool::new();
         let c = dust_ctx();
-        // The ladder's genRand draw precedes the two spawn internals.
-        let ty = if expected.next_max(6) != 0 { 237 } else { 36 };
+        // Each `KillTile_MakeTileDust` call runs the kind-633 `Next(6)` ladder
+        // (`WorldGen.cs:67702-67704`, `genRand => Main.rand`) and then its
+        // `Dust.NewDust` internals, so the two spawn bodies draw twice in turn.
         for _ in 0..2 {
+            let ty = if expected.next_max(6) != 0 { 237 } else { 36 };
             want.new_dust(
                 &mut expected,
                 &c,

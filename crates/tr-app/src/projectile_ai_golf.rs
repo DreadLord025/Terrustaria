@@ -885,10 +885,21 @@ pub(crate) fn simple_tee_reach(
 ) -> (i32, i32, i32, i32) {
     let x = (tile_range_x as i32).min(20);
     let y = (tile_range_y as i32).min(20);
-    let lx = ((player_pos.x / 16.0) as i32 - x).clamp(10, world_w - 10);
-    let hx = (((player_pos.x + player_size.x) / 16.0).ceil() as i32 - 1 + x).clamp(10, world_w - 10);
-    let ly = ((player_pos.y / 16.0) as i32 - y).clamp(10, world_h - 10);
-    let hy = (((player_pos.y + player_size.y) / 16.0).ceil() as i32 - 1 + y).clamp(10, world_h - 10);
+    // `Utils.Clamp` (`Utils.cs:223-233`) checks the upper bound FIRST
+    // (`if (value > max) return max; if (value < min) return min;`). Rust's
+    // `Ord::clamp` panics when `max < min` — which a sub-20-tile fixture
+    // world produces (`maxTiles - 10 < 10`) — so mirror the C# order.
+    let clamp = |v: i32, max: i32| if v > max { max } else if v < 10 { 10 } else { v };
+    let lx = clamp((player_pos.x / 16.0) as i32 - x, world_w - 10);
+    let hx = clamp(
+        (((player_pos.x + player_size.x) / 16.0).ceil() as i32) - 1 + x,
+        world_w - 10,
+    );
+    let ly = clamp((player_pos.y / 16.0) as i32 - y, world_h - 10);
+    let hy = clamp(
+        (((player_pos.y + player_size.y) / 16.0).ceil() as i32) - 1 + y,
+        world_h - 10,
+    );
     (lx, ly, hx, hy)
 }
 

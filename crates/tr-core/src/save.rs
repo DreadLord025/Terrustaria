@@ -719,11 +719,12 @@ pub fn downgrade_trwld_header(bytes: &mut Vec<u8>, version: u32) {
     // v24 changed the tile body (and dropped the v18 dense variants block).
     // The old-version readers below only know the pre-v24 layout, so re-encode
     // before patching the version. A complete buffer is re-serialised at the
-    // requested v25/v24 layout (which restores the variants block for a
-    // v18..v23 target); the older-version tests truncate their tails first, so
-    // their buffer is not parseable — those fall back to the in-place tile-body
-    // rebase only for a pre-v18 target, whose reader never looks at the v18+
-    // trailers.
+    // requested v25/v24/v23 layout (which restores the variants block for a
+    // v18..v23 target and emits the target's version-gated body, e.g. the v28
+    // chest `max_items` is dropped for a pre-v28 reader); the older-version
+    // tests truncate their tails first, so their buffer is not parseable —
+    // those fall back to the in-place tile-body rebase only for a pre-v18
+    // target, whose reader never looks at the v18+ trailers.
     if current >= 24 && version < current {
         let target = if version >= 26 {
             26
@@ -735,9 +736,7 @@ pub fn downgrade_trwld_header(bytes: &mut Vec<u8>, version: u32) {
             23
         };
         let mut reserialised = false;
-        if version >= 18
-            && let Ok((world, side)) = parse(bytes)
-        {
+        if let Ok((world, side)) = parse(bytes) {
             let mut out = Vec::new();
             if write_world_at(&mut out, &world, &side, target).is_ok() {
                 *bytes = out;

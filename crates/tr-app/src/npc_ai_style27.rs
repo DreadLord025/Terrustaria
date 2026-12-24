@@ -1572,13 +1572,13 @@ mod tests {
         assert!(!solid_tile(&w, 5, w.height));
         assert!(!solid_tile(&w, 5, 5), "in-world empty tile is not solid");
         // A seed whose first draw (the Next(180) gate) is 0.
-        let mut rng = (1..=10_000i32)
+        let seed = (1..=10_000i32)
             .find(|&s| {
                 let mut r = UnifiedRandom::new(s);
                 r.next_max(180) == 0
             })
-            .map(UnifiedRandom::new)
             .expect("a seed with Next(180) == 0");
+        let mut rng = UnifiedRandom::new(seed);
         let mut probe = rng.clone();
         assert_eq!(probe.next_max(180), 0);
         // Fresh `Npc::new` → target 255; C# `if (target >= 0)` reads the
@@ -1624,7 +1624,10 @@ mod tests {
         // Player at Centre (5000, 220*16) → base column 312, row 220; the
         // ±50 jitter stays ≥ 262, all beyond the 200-column world, so the
         // out-of-world column walk runs to `maxTilesY - 11`.
-        let mut rng0 = rng.clone();
+        // A fresh stream from the same seed (the first step consumed
+        // gate + 2 jitters + the roar Next(1000), so the continued stream's
+        // next Next(180) is not 0): its first draw is the gate again.
+        let mut rng0 = UnifiedRandom::new(seed);
         let mut probe0 = rng0.clone();
         assert_eq!(probe0.next_max(180), 0);
         let mut n0 = wall(5000.0, 220.0 * 16.0);

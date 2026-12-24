@@ -8523,10 +8523,12 @@ impl NpcKind {
             NpcKind::ManEater => 43,
             NpcKind::Bunny => 46,
             NpcKind::BoneSerpentHead => 39,
-            // The Bone Serpent's body/tail keep NO hand row — like every
-            // folded segment family they fall through to the bestiary net id
-            // (the head's 39; the s1_f_3 cs_id==net_id invariant, the
-            // Destroyer precedent).
+            // Audit 4 c8960: the Bone Serpent's body/tail keep their own
+            // vanilla `NPC.type` (40/41, `NPC.cs:17861` `netID = type`); only
+            // the bestiary CREDIT folds onto the head (the `bestiary.rs` fold),
+            // so `net_id()`'s segment arm returns 40/41 too.
+            NpcKind::BoneSerpentBody => 40,
+            NpcKind::BoneSerpentTail => 41,
             NpcKind::CorruptBunny => 47,
             NpcKind::Snatcher => 56,
             NpcKind::CorruptGoldfish => 57,
@@ -12227,7 +12229,11 @@ fn net_kind_map() -> &'static std::collections::HashMap<i32, NpcKind> {
                 continue;
             };
             let id = kind.cs_id() as i32;
-            if id > 0 && id != u16::MAX as i32 {
+            // The `cs_id` fallback reads `WIRE_IDS`, which carries the
+            // port-only band rows (10411/10661/10773) for the alias kinds:
+            // those are wire ids, not vanilla net ids (c1041), so only the
+            // vanilla range enters the map.
+            if id > 0 && id != u16::MAX as i32 && id < PORT_WIRE_BASE as i32 {
                 map.entry(id).or_insert(kind);
             }
             let wire = wire_net_id(kind) as i32;

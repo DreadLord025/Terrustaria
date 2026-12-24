@@ -4246,7 +4246,10 @@ mod tests {
         // growth pick bands need a width past the 50/100 tile insets.
         app.world = World::new("rain-coin".into(), 200, 150);
         app.rngs.reset(app.world.seed as i32);
-        app.world.world_surface = 200.0;
+        // `isThereAWorldSurface` needs >50, but the growth pass also draws
+        // `Next((int)worldSurface - 1, maxTilesY - 20)` (`WorldGen.cs:72388`),
+        // so the surface must stay below `height - 20` (130 here).
+        app.world.world_surface = 100.0;
         app.wind.storming = false;
         app.rain.raining = true;
         app.world.coin_rain = 1_000_000;

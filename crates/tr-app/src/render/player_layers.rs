@@ -8293,17 +8293,17 @@ fn apply_dye(layers: &mut [LayerSprite], s: &PlayerCompositeState) {
             // (`PlayerDrawLayers.cs:672` and the whole wing band).
             PlayerPart::Wings => s.c_wings,
             // `PlayerDrawSet.cs:386-391` + `PlayerDrawHelper.cs:38-48`:
-            // the hair shader (`hairDyePacked`); with no head armor
+            // the hair shader (`hairDyePacked`); with the Familiar Wig
             // (`drawPlayer.head == 0`) the HairShader case applies
-            // `Armor.Apply(cHead)` instead of the hair shader, and with a
-            // helmet `GameShaders.Hair.Apply(localShaderIndex)`. (The port has
-            // no hair-shader pass yet, so a nonzero `hair_dye` with a helmet
-            // still rides the armor dye channel.)
+            // `Armor.Apply(cHead)`, and for any other head (including `-1`,
+            // no headgear) it applies `Hair.Apply(hairDye)`. (The port has
+            // no hair-shader pass yet, so a nonzero `hair_dye` rides the
+            // armor dye channel when `head == 0`.)
             PlayerPart::Hair | PlayerPart::BackHair => {
-                if s.head_armor > 0 {
-                    s.hair_dye
-                } else {
+                if s.head_armor == 0 {
                     s.c_head
+                } else {
+                    s.hair_dye
                 }
             }
             PlayerPart::Beard => s.c_beard,
@@ -12003,7 +12003,11 @@ mod tests {
             .find(|l| l.part == PlayerPart::ArmorTorso)
             .expect("female legacy torso")
             .uv;
-        assert_eq!(uv, [0.0, 0.0, 1.0, 1.0], "plain body frame row 0");
+        assert_eq!(
+            uv,
+            [0.0, 0.0, 1.0, 56.0 / 224.0],
+            "plain body frame row 0 (56-px row of the 360x224 dummy sheet)"
+        );
     }
 
     fn fixture() -> PlayerAssets {
@@ -13389,14 +13393,17 @@ mod tests {
     }
 
     /// F6-17 - `PlayerDrawSet.cs:386-391`: the hair layer carries the
-    /// `hairDye` shader (`PackShader`), and with no head armor
-    /// (`PlayerDrawHelper.cs:38-42`) the `cHead` armor dye.
+    /// `hairDye` shader (`PackShader`), and with the Familiar Wig (`head == 0`)
+    /// `PlayerDrawHelper.cs:38-42` applies the `cHead` armor dye; with no
+    /// headgear (`head == -1`) or any helmet the hair dye wins.
     #[test]
     fn f6_17_hair_dye_reaches_the_hair_layer() {
         let a = fixture();
+        // Full-hair helmet (head 10, `fullHair`): the hair strip still draws
+        // under the helmet and takes the hair dye (`head != 0`).
         let s = PlayerCompositeState {
             hair_dye: 7,
-            head_armor: 2,
+            head_armor: 10,
             ..state()
         };
         let hair = assemble_layers(&s, &a)
@@ -13404,6 +13411,20 @@ mod tests {
             .find(|l| l.part == PlayerPart::Hair)
             .expect("hair layer");
         assert_eq!(hair.dye, 7);
+        // Familiar Wig (`head == 0`): the HairShader case falls back to
+        // `Armor.Apply(cHead)`.
+        let s = PlayerCompositeState {
+            hair_dye: 7,
+            head_armor: 0,
+            c_head: 5,
+            ..state()
+        };
+        let hair = assemble_layers(&s, &a)
+            .into_iter()
+            .find(|l| l.part == PlayerPart::Hair)
+            .expect("hair layer");
+        assert_eq!(hair.dye, 5);
+        // No headgear (`head == -1`): `head != 0`, so the hair shader applies.
         let s = PlayerCompositeState {
             hair_dye: 7,
             head_armor: -1,
@@ -13414,7 +13435,7 @@ mod tests {
             .into_iter()
             .find(|l| l.part == PlayerPart::Hair)
             .expect("hair layer");
-        assert_eq!(hair.dye, 5);
+        assert_eq!(hair.dye, 7);
     }
 
     /// F6-23 — the slot-driven accessory layers and their dyes
@@ -14970,6 +14991,9 @@ mod player_draw_tests {
         s.light = [0.4, 0.4, 0.4];
         s.shadow = 0.0;
         // 28: frame from miscCounter / 5 % 4, not wingFrame; + Extra[38].
+        // Ghost Wings gate on ShouldDrawWingsThatAreAlwaysAnimated
+        // (`PlayerDrawLayers.cs:707`), so arm the airborne flag first.
+        s.wing_animated = true;
         s.wings = 28;
         s.wing_frame = 0;
         s.misc_counter = 12; // 12 / 5 = 2
@@ -16815,8 +16839,11 @@ mod w5_player_visual_tests {
         assert_eq!(layers.len(), 3, "base + two GlowMask[372] passes");
         let g1 = layers[1];
         let g2 = layers[2];
-        assert!((g1.color[0] - 25.0 / 255.0).abs() < 1e-6, "{:?}", g1.color);
-        assert!((g1.color[1] - 127.0 / 255.0).abs() < 1e-6);
+        // `Item.GetPhaseColorDirect` (`Item.cs:41302-41359`): `new Color(float,
+        // float, float)` rounds (banker's) 0.1*255 = 25.5 -> 26 and
+        // 0.5*255 = 127.5 -> 128, so `MultiLerp(0)` is (26, 128, 255, 255).
+        assert!((g1.color[0] - 26.0 / 255.0).abs() < 1e-6, "{:?}", g1.color);
+        assert!((g1.color[1] - 128.0 / 255.0).abs() < 1e-6);
         assert!((g1.color[2] - 1.0).abs() < 1e-6);
         assert!((g1.color[3] - 1.0).abs() < 1e-6);
         assert!((g2.color[3] - 127.0 / 255.0).abs() < 1e-6, "{:?}", g2.color);

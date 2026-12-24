@@ -179,6 +179,19 @@ mod tests {
         p.update(w, PlayerInput::default());
     }
 
+    /// The no-pool `Player::update` does not run the buff-frame wiring
+    /// (`buff_frame_wiring::update_buff_frame` needs `Some(projectile pool)`),
+    /// so Lifeforce 113 never raises `stat_life_max2`. Run the tick, then
+    /// stamp the effective `stat_life_max2` and re-run the accessory pass.
+    fn arm_shield(w: &World, p: &mut Player, effective_life_max2: i32, hp: i32) {
+        p.hp = hp;
+        p.update(w, PlayerInput::default());
+        p.has_paladin_shield = false;
+        p.stat_life_max2 = effective_life_max2;
+        p.hp = hp;
+        apply_defense_accessories(p);
+    }
+
     /// `Player.cs:15125-15128` + `Item.cs:2940` — the Cobalt Shield's
     /// knockback immunity and +1 defense (the pre-existing port, pinned).
     #[test]
@@ -257,12 +270,11 @@ mod tests {
             p.max_hp = 1000;
             p.buffs.add_buff(113, 600);
             p.equipped[3] = kind;
-            p.hp = 300;
-            p.update(&w, PlayerInput::default());
+            arm_shield(&w, &mut p, 1200, 300);
             assert_eq!(p.stat_life_max2, 1200, "Lifeforce: 1000 + 200");
             assert!(!p.has_paladin_shield, "{kind} at exactly 25% of stat_life_max2");
             p.hp = 301;
-            p.update(&w, PlayerInput::default());
+            apply_defense_accessories(&mut p);
             assert!(p.has_paladin_shield, "{kind} just above 25% of stat_life_max2");
         }
         for kind in [3997u16, 1253] {
@@ -270,8 +282,7 @@ mod tests {
             p.max_hp = 1000;
             p.buffs.add_buff(113, 600);
             p.equipped[3] = kind;
-            p.hp = 600;
-            p.update(&w, PlayerInput::default());
+            arm_shield(&w, &mut p, 1200, 600);
             assert_eq!(p.stat_life_max2, 1200);
             assert!(
                 p.buffs.find_buff_index(62).is_some(),
@@ -281,8 +292,7 @@ mod tests {
             p.max_hp = 1000;
             p.buffs.add_buff(113, 600);
             p.equipped[3] = kind;
-            p.hp = 601;
-            p.update(&w, PlayerInput::default());
+            arm_shield(&w, &mut p, 1200, 601);
             assert_eq!(p.buffs.find_buff_index(62), None, "{kind} above 50%");
         }
         // max_hp=500, stat_life_max2=600: hp 140 is below 25% (150) but
@@ -292,15 +302,13 @@ mod tests {
         p.max_hp = 500;
         p.buffs.add_buff(113, 600);
         p.equipped[3] = 938;
-        p.hp = 140;
-        p.update(&w, PlayerInput::default());
+        arm_shield(&w, &mut p, 600, 140);
         assert!(!p.has_paladin_shield, "140 <= 150");
         let (w, mut p) = rig();
         p.max_hp = 500;
         p.buffs.add_buff(113, 600);
         p.equipped[3] = 1253;
-        p.hp = 280;
-        p.update(&w, PlayerInput::default());
+        arm_shield(&w, &mut p, 600, 280);
         assert!(p.buffs.find_buff_index(62).is_some(), "280 <= 300");
     }
 

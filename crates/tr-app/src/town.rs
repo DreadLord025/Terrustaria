@@ -1685,6 +1685,10 @@ mod tests {
         // tile outside walks the ±10 ring and the later failures clear it.
         let mut guide = town_npc(crate::npc::NpcKind::Guide, 65.0 * 16.0, 106.0 * 16.0, None);
         guide.hp = guide.max_hp;
+        // A genuinely homeless resident (the state the removed periodic scan
+        // targeted): QuickFindHome's success arm clears `homeless`, so the
+        // flag staying set is the witness that no scan ran.
+        guide.homeless = true;
         guide.look_for_home_timeout = 3;
         app.npcs.push(guide);
         // Three ticks: 3 → 2 → 1 → 0, one per tick.
@@ -1692,15 +1696,38 @@ mod tests {
             crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
             assert_eq!(app.npcs[0].look_for_home_timeout, expected);
         }
-        // The 2 s `town_look_timer` cadence only re-arms the timer (it drives
-        // the sleeping-Angler/Golfer draws): a homeless Guide is NOT re-homed
-        // by a periodic QuickFindHome scan — C# has no such call site
-        // (`Main.cs:67452-67454` only scans housed residents at 7200/rate).
+        // The 2 s `town_look_timer` cadence only re-arms the timer: a homeless
+        // / un-homed Guide is NOT re-homed by a periodic QuickFindHome scan —
+        // C# has no such call site (`Main.cs:67452-67454` only scans housed
+        // residents at 7200/rate). What writes `home` here is the town AI's
+        // own-position stamp `UpdateHomeTileState(homeless, Center.X/16,
+        // (Y + H + 4)/16)` (`NPC.cs:53909-53911`, the C# `homeTileX == -1 &&
+        // homeTileY == -1` guard is the port's `home.is_none()`): the Guide's
+        // own tiles `(65, 106)` at 16 px with the 18×40 box give
+        // `(65*16 + 9)/16 = 65` and `(106*16 + 40 + 4)/16 = 108` — that is a
+        // position stamp, not a QuickFindHome room-spot scan.
         app.npcs[0].look_for_home_timeout = 0;
         app.town_look_timer = 1.99;
+        let stamped_home = app.npcs[0].home;
         crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
         assert!(app.town_look_timer < 0.1, "the 2 s cadence re-armed");
-        assert_eq!(app.npcs[0].home, None, "no periodic homeless home scan");
+        assert_eq!(
+            stamped_home,
+            Some((65, 108)),
+            "the own-position UpdateHomeTileState stamp"
+        );
+        assert_eq!(
+            app.npcs[0].home, stamped_home,
+            "no periodic homeless home scan: the 2 s tick rewrites no home"
+        );
+        assert!(
+            app.npcs[0].home_anchor.is_none(),
+            "no QuickFindHome scan ran on the 2 s cadence"
+        );
+        assert!(
+            app.npcs[0].homeless,
+            "no periodic homeless home scan: QuickFindHome would clear homeless"
+        );
     }
 
     #[test]

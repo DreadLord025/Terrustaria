@@ -458,13 +458,17 @@ mod tests {
         let screen = Vec2::new(2560.0, 1440.0);
         app.mouse_pos = Vec2::new(1380.0, 820.0); // +100 px from centre
         let world = lens_mouse_world(&app, screen);
-        // offset 100 / (4/3) = 75 -> (175, 275); bare app.zoom gives (200, 300).
+        // RenderZoom = 1/128-snapped ForcedMinimumZoom (`SpriteViewMatrix.cs:149`):
+        // round(4/3 * 128) / 128 = 171/128 = 1.3359375 (not 4/3 bare, c2222).
+        // offset 100 / (171/128) = 74.85 -> screen 1280 + 74.85 = 1354.85 -> int
+        // 1354 -> 100 + (1354 - 1280) = 174 (and 274); unsnapped 4/3 gives
+        // (175, 275), bare app.zoom gives (200, 300).
         assert!(
-            (world.x - 175.0).abs() < 1e-4 && (world.y - 275.0).abs() < 1e-4,
+            (world.x - 174.0).abs() < 1e-4 && (world.y - 274.0).abs() < 1e-4,
             "{world:?}"
         );
         assert_ne!(world, Vec2::new(200.0, 300.0), "bare app.zoom is not RenderZoom");
-        // The zoom-space truncation: 1 px off-centre / (4/3) = 0.75 -> 0.
+        // The zoom-space truncation: 1 px off-centre / (171/128) = 0.748 -> 0.
         app.mouse_pos = Vec2::new(1281.0, 721.0);
         assert_eq!(lens_mouse_world(&app, screen), Vec2::new(100.0, 200.0));
     }

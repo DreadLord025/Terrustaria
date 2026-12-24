@@ -2135,11 +2135,12 @@ impl PlayerNet {
     /// synced inventory. The port does not simulate remote equips, so the flag
     /// is re-derived from the `5 PlayerInventory` copies.
     pub fn paladin_shield(&self) -> bool {
-        let life_max2 = if self.stat_life_max2 > 0 {
-            self.stat_life_max2
-        } else {
-            self.max_hp
-        };
+        // C# `statLifeMax2 >= statLifeMax` (`ResetEffects` rebases it to
+        // `statLifeMax` then adds the bonuses, `Player.cs:18489`); the port's
+        // synced `max_hp` (the effective max mirror) can outrun a stale
+        // `stat_life_max2`, so floor at `max_hp` like the HealPlayer arms do
+        // (`MessageBuffer.cs:3126-3129`).
+        let life_max2 = self.stat_life_max2.max(self.max_hp);
         if !(self.hp as f32 > life_max2 as f32 * 0.25) {
             return false;
         }
@@ -2486,12 +2487,18 @@ impl NpcInfo {
             flags1.set(i + 2, self.ai[i] != 0.0);
         }
         flags1.set(6, self.sprite_right);
-        // `NetMessage.cs:700-704`, `:715`: `num2 = nPC.life; if (!nPC.active)
-        // num2 = 0; bitsByte2[7] = num2 == nPC.lifeMax` — the full-health bit
-        // is derived from life == lifeMax, not an independent flag. A decoded
-        // full-health body carries `hp = -1` ("keep local lifeMax"), which
-        // counts as full so the re-encode stays byte-identical.
-        let life_full = self.hp < 0 || self.hp == self.life_max;
+        // `NetMessage.cs:700-715`, `:740`: the full-health bit is
+        // `num2 = active ? life : 0; num2 == lifeMax` — a dead NPC
+        // (`life <= 0`/inactive) writes its zeroed life block (never the
+        // full-health omission). The decoded full-health sentinel
+        // (`read_from` sets `hp = -1`, `life_full = true`) is the only
+        // negative-hp case that keeps bit 7 set so a re-encode stays
+        // byte-identical.
+        let life_full = if self.hp > 0 {
+            self.hp == self.life_max
+        } else {
+            self.hp == -1 && self.life_full
+        };
         flags1.set(7, life_full);
         let mut flags2 = BitsByte::new();
         // b0 `statsAreScaledForThisManyPlayers > 1`: `NetMessage.cs:718`.
@@ -7374,13 +7381,17 @@ impl S2c {
             // `MessageBuffer.cs:858`: the server sends `Lang.inter[44]`
             // (`LegacyInterface.44`) as a `NetworkText` LocalizationKey (mode
             // 2), not a literal; other Status texts stay mode 0 (c6949).
+            // `NetMessage.cs:422-428`: `writer.Write(number)` (the count) first,
+            // then `text.Serialize`, then the special-flags byte; the reader
+            // (`MessageBuffer.cs:927-929`) reads the int before the text.
             Self::Status { text, max, flags } => {
+                let w = w.i32(*max);
                 let w = if *text == crate::lang::inter(44) {
                     write_keyed_text(w, "LegacyInterface.44", &[])
                 } else {
                     w.u8(0).str(text)
                 };
-                w.i32(*max).u8(*flags)
+                w.u8(*flags)
             }
             // `NetMessage.cs:427-432` — four (short)s, verbatim order.
             Self::TileFrameSection(t) => w.i16(t.start_x).i16(t.start_y).i16(t.end_x).i16(t.end_y),
@@ -11960,7 +11971,11 @@ mod tests {
         );
         let (rec520, b0) = read_record(&mut r520).expect("record");
         assert!(!rec520.active);
-        assert_eq!(rec520.kind, 520);
+        // `NetMessage.cs:2067-2077` writes the type only inside the `active()`
+        // arm and `NetMessage.cs:2421-2436` reads it only under `(b4 & 2) == 2`
+        // (c7094), so an inactive record carries no type on the wire and the
+        // decoded kind is the default 0, never 520.
+        assert_eq!(rec520.kind, 0, "an inactive record has no type on the wire");
         assert_eq!(b0 & 0x20, 0, "inactive kind > 255 sets no type-high bit");
         assert_eq!(run_count(&pack(vec![nb(520), nb(520)])), 2);
         assert_eq!(

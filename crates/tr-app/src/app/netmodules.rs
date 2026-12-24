@@ -2506,7 +2506,7 @@ mod tests {
         assert_eq!(body[0], 255);
         assert_eq!(body[1], 1, "Help compose is FromFormattable");
         assert_eq!(body[2], 50);
-        assert_eq!(&body[3..13], b"{0}\n{1}\n{2}");
+        assert_eq!(&body[3..14], b"{0}\n{1}\n{2}");
         assert_eq!(body[53], 12, "one substitution per command row");
         assert_eq!(body[54], 2, "First sub is FromKey");
         assert_eq!(body[55], 28);

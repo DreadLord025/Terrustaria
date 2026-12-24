@@ -31,6 +31,14 @@ use crate::player::Player;
 pub(crate) fn stamp_wiring_entity_boxes(app: &mut App) {
     let boxes = collect_entity_boxes(app.player.as_ref(), &app.npcs, &app.remote_players);
     app.wiring.set_entity_boxes(boxes);
+    // `BirthdayParty.PartyIsUp` (`GenuineParty || ManualParty`,
+    // `BirthdayParty.cs:23-33`) is read LIVE at the `HitWireSingle` statue
+    // site (`Wiring.cs:2376-2388`); mirror the app's `WorldEvents` book at the
+    // same pre-trip stamp as the entity boxes so a trip that runs before the
+    // next `update_wiring` tick (net/save party toggle, genuine-party start)
+    // sees the current state.
+    app.wiring
+        .set_party_state(app.world_events.manual_party, app.world_events.genuine_party);
     stamp_wiring_projectiles(&mut app.wiring, &app.projectiles);
     // The `NPC.MechSpawn` NPC snapshot for the core style-28 cap
     // (`Wiring.cs:2427`): `(x, y, cs_id)` of the active NPCs, stamped at the
@@ -2195,6 +2203,15 @@ mod tests {
                 app.world.tiles[i].flags |= FLAG_ACTIVE;
                 fy += steps[dy as usize] as i16;
             }
+            // `WorldGen.CheckTallGate` (`WorldGen.cs:52190-52252`): the
+            // trailing `TileFrame` (`:52299-52305`) tears an unanchored gate
+            // down — the 1x5 column needs `SolidTile` anchors above (10, 19)
+            // and below (10, 25).
+            for ay in [19, 25] {
+                let i = app.world.index(10, ay);
+                app.world.tiles[i] = Tile { kind: 1, ..Default::default() };
+                app.world.tiles[i].flags |= FLAG_ACTIVE;
+            }
             app
         };
         // An NPC parked over row 22 (its box intersects the gate column).
@@ -2242,6 +2259,16 @@ mod tests {
             // cell (a stand-in switch).
             for wx in [x, x + 1, x + 2] {
                 app.world.wires.set(wx, y, tr_core::wiring::WireColor::Red, true);
+            }
+            // `WorldGen.CheckTrapDoor` for the open 387
+            // (`WorldGen.cs:52139-52145`): `CheckTileAnchors(x, y + 1, 2, 1,
+            // 1, SolidTile)` — the trailing `TileFrame` destroys an unanchored
+            // open trapdoor, so the bottom row at `y + 1` needs solid side
+            // anchors at `(x - 1, y + 1)` and `(x + 2, y + 1)`.
+            for ax in [x - 1, x + 2] {
+                let i = app.world.index(ax, y + 1);
+                app.world.tiles[i] = Tile { kind: 1, ..Default::default() };
+                app.world.tiles[i].flags |= FLAG_ACTIVE;
             }
             stamp_wiring_entity_boxes(app);
             app.wiring
@@ -2587,12 +2614,13 @@ mod tests {
 
     #[test]
     fn w4_e21_the_bunny_statue_spawns_the_party_bunny_while_the_party_is_up() {
-        // `BirthdayParty.PartyIsUp` (`Wiring.cs:2379-2382`): the party bunny
-        // 540 replaces the plain bunny 46. The app mirrors the party state in
-        // before the wiring step (`set_party_is_up`), so the request id — and
-        // the spawned kind — follow it.
+        // `BirthdayParty.PartyIsUp` (`Wiring.cs:2376-2388`): the party bunny
+        // 540 replaces the plain bunny 46. The core reads the live mirror at
+        // the `HitWireSingle` site (`Wiring.cs:2304-2307`), so the app mirrors
+        // the party state in at the pre-trip stamp (`set_party_state`).
         let mut app = app_with(105, 9 * 36, 0);
         app.world_events.manual_party = true;
+        stamp_wiring_entity_boxes(&mut app);
         trip_and_tick(&mut app);
         assert_eq!(app.npcs.len(), 1, "the party bunny spawns");
         let npc = &app.npcs[0];

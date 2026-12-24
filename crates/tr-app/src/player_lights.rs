@@ -1553,7 +1553,19 @@ mod tests {
         p.facing = 1;
         p.vx = 0.0;
         p.vy = 0.0;
-        let w = World::new("t".into(), 64, 800);
+        let mut w = World::new("t".into(), 64, 800);
+        // `SpreadLightOpen_StopForSolids` (`DelegateMethods.cs:812`) refuses
+        // an inactive solid-type tile and the default tile is inactive dirt
+        // (type 0, `tileSolid[0] == true`), so open the area around the hand:
+        // active non-solid tiles (type 4, torch) are what the 4776 flood
+        // spreads through.
+        for y in 0..24 {
+            for x in 0..24 {
+                let t = w.tile_mut(x, y).unwrap();
+                t.kind = 4;
+                t.flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
         let lights = held_item_lights(&p, 4776, 20.0, zones(), &w, &params());
         assert!(lights.len() > 1, "the radius-4.5 flood fills multiple tiles");
         assert!(lights.iter().all(|(_, _, c)| *c == [0.9, 0.35, 1.0]));
@@ -1669,12 +1681,18 @@ mod tests {
         let lights = magiluminescence_lights(&p, &w);
         assert!(!lights.is_empty(), "the Left->Right line casts");
         assert!(lights.iter().all(|l| l.2 == [0.9, 0.8, 0.5]));
-        assert!(lights.iter().any(|l| (l.0, l.1) == (10, 12)));
-        assert!(lights.iter().any(|l| (l.0, l.1) == (11, 12)));
-        // Moving adds the tail line (Center -> Center + velocity * 6).
-        p.vx = 2.0;
+        // `Utils.PlotLine` (`Utils.cs:2351-2405`) walks the end EXCLUSIVE and
+        // the inner `jump: false` pass over the (0, +10) perpendicular band of
+        // the line (160, 197) -> (180, 197) has a zero minor step: its
+        // accumulator never goes negative, so only the start cell `(10, 11)`
+        // is plotted (the outer walk runs tile 10 and stops before 11).
+        assert_eq!(lights, vec![(10, 11, [0.9, 0.8, 0.5])]);
+        // Moving adds the tail line (Center -> Center + velocity * 6): at
+        // 20 px/tick the 120 px line spans tiles 10..=17 (still end-exclusive).
+        p.vx = 20.0;
         let moving = magiluminescence_lights(&p, &w);
         assert!(moving.len() > lights.len(), "the velocity tail casts too");
+        assert!(moving.iter().any(|l| (l.0, l.1) == (17, 11)));
     }
 
     #[test]

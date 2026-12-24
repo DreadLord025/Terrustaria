@@ -1037,10 +1037,11 @@ mod tests {
         let shifted = [list[0], list[1] - 20.0, list[2], ROW_H];
         assert!(!row_hover(&list, shifted, Vec2::new(500.0, 280.0)));
         assert!(row_hover(&list, shifted, Vec2::new(500.0, 295.0)));
-        // A fully visible row keeps its whole rect.
+        // A fully visible row (307..337, inside the 292..778 viewport) keeps its
+        // whole rect: hovered inside it, not in the 15 px gap above it.
         let row1 = [list[0], list[1] + 15.0, list[2], ROW_H];
-        assert!(row_hover(&list, row1, Vec2::new(500.0, 300.0)));
-        assert!(!row_hover(&list, row1, Vec2::new(500.0, 312.0)));
+        assert!(!row_hover(&list, row1, Vec2::new(500.0, 300.0)));
+        assert!(row_hover(&list, row1, Vec2::new(500.0, 312.0)));
     }
 
     /// c22402 — the hover-sound hit rects of the magnifier and cancel

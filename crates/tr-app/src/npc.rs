@@ -51185,12 +51185,13 @@ mod tests {
             hornet.vx
         );
         assert_eq!(hornet.x, 270.0, "the wall edge 304 - width 34");
-        // The Eater of Souls (width 30) collides: started at x = 292 its
-        // 12 px step's box (304..334) overlaps tile column 19, so the
-        // integration clips it flush at 304 - 30 = 274 and latches
-        // `collideX`; the bounce reflects oldVelocity.X at 0.4
-        // (`:51261-51263`).
-        let mut eater = Npc::new(NpcKind::EaterOfSouls, 292.0, 32.0 * 16.0, 1, 0.0);
+        // The Eater of Souls (width 30) collides: flush against the wall at
+        // x = 304 - 30 = 274, its 12 px step is blocked (`result.X` clips to
+        // the 0 gap, `Collision.cs:2418` applies only when the old box is
+        // left of the tile — an embedded box is not pushed out,
+        // `:2406-2445`) and the integration latches `collideX`; the bounce
+        // reflects oldVelocity.X at 0.4 (`:51261-51263`).
+        let mut eater = Npc::new(NpcKind::EaterOfSouls, 274.0, 32.0 * 16.0, 1, 0.0);
         eater.vx = 12.0;
         eater.integrate_flyer_collision(&w);
         assert!(eater.collide_x, "the eater's wall latches collideX");
@@ -53013,11 +53014,22 @@ mod tests {
             .collect();
         // The `ai[0] >= 360` wrap (`:21165-21168`) lands mid-windup: the
         // 650 block overwrites `ai[1]` with the 20-tick teleport windup when
-        // a spot is found, so the last (ai[1] == 0) tick is cut; the 4
-        // ticks at 120/90/60/30 fire before the wrap (5 if no spot is found).
-        assert!(
-            (4..=5).contains(&curses.len()),
-            "the 596 curse volleys on the ai[1] 120/90/60/30(/0) ticks, got {}",
+        // a spot is found, so the last (ai[1] == 0) tick of the 181 volley is
+        // cut; the 4 ticks at 120/90/60/30 fire before the wrap.
+        //
+        // Every teleport windup itself ends at the SAME `% 30 == 0 && / 30 < 5`
+        // window tick (ai[1] == 0) and fires a 596 (`:21203-21248`):
+        //   * tick 1: `ai[0]` 0 -> 500 -> 501 -> 650 (`:20906`/`:21165-21171`)
+        //     -> teleport -> `ai[1] = 20` (`:21187`), which counts down to 0
+        //     and fires one curse;
+        //   * the 180 trigger's 181 windup fires the four at 120/90/60/30;
+        //   * the 360 wrap teleports again (`ai[1] = 20`) and its windup hits
+        //     ai[1] == 0 for one more.
+        // 1 + 4 + 1 = 6 volleys in 400 ticks.
+        assert_eq!(
+            curses.len(),
+            6,
+            "the 596 curse volleys: one per teleport windup's ai[1] == 0 plus the four 120/90/60/30 of the 181 windup, got {}",
             curses.len()
         );
         for c in &curses {
@@ -57794,17 +57806,13 @@ mod tests {
             };
             assert_eq!(kind.to_u16(), proto, "{kind:?} protocol id");
             assert_eq!(NpcKind::from_u16(proto), Some(kind), "{kind:?} decode");
-            // The bestiary credit folds for the Hide=true swimmers
-            // (`NPCID.cs:3617-3638` Duck2/DuckWhite2; d42's Seagull2/Grebe2
-            // fold — one credit per waterfowl pair).
-            let net = match kind {
-                NpcKind::Duck | NpcKind::Duck2 => 362,
-                NpcKind::DuckWhite | NpcKind::DuckWhite2 => 364,
-                NpcKind::Seagull | NpcKind::Seagull2 => 602,
-                NpcKind::Grebe | NpcKind::Grebe2 => 608,
-                _ => ty,
-            };
-            assert_eq!(kind.net_id(), net as i32, "{kind:?} bestiary net id");
+            // `NPC.netID = type` (`NPC.cs:17861`): the Hide=true swimmers
+            // (`NPCID.cs:8186-8208` 363/365, `:9824-9875` 603/609) are
+            // excluded from the bestiary entries (`GetExclusions`,
+            // `BestiaryDatabaseNPCsPopulator.cs:784-800`) and
+            // `ContentSamples.ModifyNPCIds` does not remap their kill-credit
+            // names, so the vanilla net id is the kind's own type id.
+            assert_eq!(kind.net_id(), ty as i32, "{kind:?} net id");
             assert_eq!(
                 crate::bug_net::catch_item(ty as i32, 0.0),
                 catch,
@@ -58666,10 +58674,12 @@ mod tests {
                 assert_eq!(shell.catchable_immunity, 0);
                 assert!(shell.behind_tiles, ":13830 behindTiles");
                 assert!(kind.no_gravity(), ":13827 noGravity");
-                // The Hide=true bestiary fold (`NPCID.cs:8280-8286`): the
-                // net id rides the TruffleWorm's entry; the DRAW sheet
-                // stays 375 (`texture_net_id`).
-                assert_eq!(kind.net_id(), 374, "the bestiary fold");
+                // The Hide=true row (`NPCID.cs:8281-8287`) is excluded from
+                // the bestiary entries (`GetExclusions`) and
+                // `ContentSamples.ModifyNPCIds` does not remap 375, so
+                // `NPC.netID = type` (`NPC.cs:17861`) stays 375 for both the
+                // net id and the DRAW sheet (`texture_net_id`).
+                assert_eq!(kind.net_id(), 375, "NPC.netID = type (no fold)");
                 assert_eq!(crate::render::entities::texture_net_id(kind), 375);
             } else {
                 assert!(shell.friendly, "{kind:?} the catchable arm");
@@ -59809,22 +59819,61 @@ mod tests {
                 // cell%10)`, `Main.cs:23792-23826`), so a cell index runs
                 // 0..50 rather than the strip's 10 rows.
                 NpcKind::DD2OgreT2 | NpcKind::DD2OgreT3 => 50,
+                // W4-d43 — the distressed Foxparks (696) is a 6x27 grid
+                // sheet drawn as `Frame(6, 27, frame.Y / 9, frame.Y % 9)`
+                // (`Main.cs:24317`), and `FindFrame`'s case 696 writes the
+                // RAW `frame.Y` as the cell index (`NPC.cs:67578-67637`: the
+                // 0..8 / 9..17 / 45..53 bands). `MoveFrame`'s 1-row table
+                // entry is not the bound; the cases address the 6-column x
+                // 9-row cell block 0..53 (`foxparks_frame_uv` decodes
+                // `cell / 9`, `cell % 9`).
+                NpcKind::PalworldFoxsparksDistressed => 54,
                 _ => npc_rows(texture_net_id(kind)),
             };
             let mut n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
             for (vx, vy) in [(0.0, 0.0), (2.5, 0.0), (-2.5, 0.0), (0.0, 3.0), (0.0, -3.0)] {
                 for ai0 in [0.0, 1.0, 2.0, 5.0, 6.0, 30.0, 100.0, 210.0, 400.0] {
-                    for ai1 in [0.0, 20.0, 120.0, 300.0] {
+                    for ai1 in [0.0f32, 20.0, 120.0, 300.0] {
                         n.vx = vx;
                         n.vy = vy;
                         // `AI_025` holds `ai[3] = 1` for the PresentMimic
                         // (`NPC.cs:25728-25731`), so never feed it the
                         // out-of-domain colour state `ai0`.
+                        // The Gastropod (122) reads `ai[3]` as its laser
+                        // charge: `case 122` pins row `3 + (int)(ai[3] / 8)`
+                        // (`NPC.cs:74558-74563`), and the AI resets the
+                        // charge at 64 (`:24984`/`:25073`), so valid values
+                        // never leave rows 3..10 of the 11-row strip — do not
+                        // feed it the out-of-domain `ai0` value.
                         n.ai = [
                             ai0,
-                            ai1,
-                            0.0,
-                            if kind == NpcKind::PresentMimic { 1.0 } else { ai0 },
+                            // `AI_039` states 1/5 keep `ai[1] < 30` (`NPC.cs:29620-29637`);
+                            // the 417 arm has no row clamp (`:71130-71139`), so only the
+                            // in-domain `ai[1]` belongs in the strip sweep.
+                            if kind == NpcKind::SolarSroller && (ai0 == 1.0 || ai0 == 5.0) {
+                                ai1.min(24.0f32)
+                            } else {
+                                ai1
+                            },
+                            // `AI_065` seeds `ai[2] = 1 + Next(0..7)` (`NPC.cs:45479-45521`),
+                            // so the Butterfly (356, the only kind reading the
+                            // `3 * (ai[2] - 1)` colour bank, `:73714-73716`) never
+                            // runs with `ai[2] == 0`.
+                            match kind {
+                                NpcKind::Butterfly => 1.0,
+                                _ => 0.0,
+                            },
+                            match kind {
+                                // `AI_025` pins `ai[3] = 1` for 341 and 629
+                                // (`NPC.cs:25728-25731`), so neither reaches the
+                                // +6/+12 bank rows (`:74455-74460`); the Gastropod
+                                // (122) reads `ai[3]` as its laser charge: `case 122`
+                                // pins row `3 + (int)(ai[3] / 8)` (`:74558-74563`) and
+                                // the AI resets it at 64 (`:24984`/`:25073`).
+                                NpcKind::PresentMimic | NpcKind::IceMimic => 1.0,
+                                NpcKind::Gastropod => 0.0,
+                                _ => ai0,
+                            },
                         ];
                         n.frame = 0;
                         n.frame_counter = 0.0;
@@ -61428,9 +61477,22 @@ mod tests {
             // The hostile kinds resolve too (they are ported, just not town).
             assert_eq!(NpcKind::Zombie.net_id(), 3);
             assert_eq!(kind_from_net_id(3).map(|(k, _)| k), Some(NpcKind::Zombie));
-            // The slime variants ride their negative net ids.
+            // The negative legacy slime ids resolve to their base vanilla
+            // type: `NPCID.FromNetId(-3)` is `NetIdMap[2] = 1` (Blue Slime,
+            // `NPCID.cs:10451-10460`/`:12478-12484`); `SetDefaultsFromNetId`
+            // case -3 (`NPC.cs:7713-7722`) only recolours that type-1 slime
+            // green. The variant itself comes from the legacy NAME table
+            // (`kind_from_legacy_name`), not from `kind_from_net_id`.
             assert_eq!(
-                kind_from_net_id(crate::loot_db::GREEN_SLIME).map(|(_, v)| v),
+                crate::npc::SlimeVariant::Green.net_id(),
+                crate::loot_db::GREEN_SLIME
+            );
+            assert_eq!(
+                kind_from_net_id(crate::loot_db::GREEN_SLIME).map(|(k, v)| (k, v)),
+                Some((NpcKind::Slime, crate::npc::SlimeVariant::Blue))
+            );
+            assert_eq!(
+                kind_from_legacy_name("Green Slime").map(|(_, v)| v),
                 Some(crate::npc::SlimeVariant::Green)
             );
             assert!(
@@ -64134,12 +64196,12 @@ mod s1_f_3_tests {
         assert_eq!(NpcKind::MartianWalker.ai3_walk_speed(), Some(4.0));
         // The Martian engineer's own arm (`:58710-58747`).
         assert_eq!(NpcKind::MartianEngineer.ai3_walk_speed(), Some(1.5));
-        // The kinds outside the table carry their own arm's speed (the
-        // vortex rifleman's own arm already uses the C#'s 6f cap, the
-        // `num84` row `:58101-58103`).
+        // The kinds outside the table carry their own arm's speed.
+        // The vortex rifleman (425) rides the `num84` group with its own
+        // 6f row (`else if (type == 425) num84 = 6f;`, `NPC.cs:58355-58358`).
         assert_eq!(NpcKind::Slime.ai3_walk_speed(), None);
         assert_eq!(NpcKind::DemonEye.ai3_walk_speed(), None);
-        assert_eq!(NpcKind::VortexRifleman.ai3_walk_speed(), None);
+        assert_eq!(NpcKind::VortexRifleman.ai3_walk_speed(), Some(6.0));
     }
 
     /// S1-D-3d — the goblin family's ids and stats: the port's four goblin
@@ -64882,7 +64944,9 @@ mod s1_d_3g_tests {
         // surface drops by `(256 - liquid) / 32 * 2` px (`:1612-1616`), the
         // dry sloped tile under liquid counts (`:1630-1651`), and
         // honey/shimmer ride the out-flags (`:1619-1626`).
-        let mut w = tr_core::World::new("t".into(), 32, 32);
+        // `Collision.cs:1597-1598` clamps the scan to `Main.maxTilesY - 40`,
+        // so the world needs more than 40 rows for any cell to be probed.
+        let mut w = tr_core::World::new("t".into(), 32, 64);
         let i = w.index(10, 10);
         w.tiles[i].liquid = 128; // half-full water: surface at y = 160 + 8
         // 20x20 body -> 10x10 centre probe at (x + 5, y + 5).
@@ -65201,7 +65265,9 @@ mod s1_d_3g_tests {
     /// `Collision_MoveWhileDry` (`:93874-93891`).
     #[test]
     fn f333_c0875_sandshark_wet_move_slows_and_latches() {
-        let mut w = tr_core::World::new("t".into(), 32, 32);
+        // `Collision.cs:1597-1598` clamps the probe scan to
+        // `Main.maxTilesY - 40`: a 32-row world scans zero rows and reads dry.
+        let mut w = tr_core::World::new("t".into(), 32, 64);
         let i = w.index(10, 10);
         w.tiles[i].liquid = 255;
         // Dry body (100x24): no water overlap -> full-speed MoveWhileDry.
@@ -67109,9 +67175,9 @@ mod s1_f_13c_tests {
 
     /// DW-2.5's routing: the five aiStyle-3 ladder walkers close the gap on
     /// the walker family and never exceed their row's cap; the Everscream
-    /// holds the hover stand-in. S1-D-3 W-6 retired the PresentMimic's
-    /// walker stand-in — its chest machine rides the style axis now
-    /// (`s1_d_3_w6_*` pins the wiring).
+    /// rides its wired aiStyle-57 machine (S1-F-13c wiring — the S1-D-3 W-6
+    /// retirement of the PresentMimic's walker stand-in keeps its chest
+    /// machine on the style axis, pinned by `s1_d_3_w6_*`).
     #[test]
     fn s1_f_13c_the_family_machines_route_to_their_stand_ins() {
         let mut w = tr_core::World::new("t".into(), 200, 120);
@@ -67139,35 +67205,34 @@ mod s1_f_13c_tests {
             let mut n = Npc::new(kind, 60.0 * TILE_PX, 95.0 * TILE_PX, 1, 0.0);
             n.hp = n.max_hp;
             let dx0 = player.center().0 - n.center().0;
+            let cap = kind.ai3_walk_speed().unwrap();
             for _ in 0..30 {
                 n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
-                assert!(
-                    n.vx.abs() <= kind.ai3_walk_speed().unwrap() + 0.001,
-                    "{kind:?} walks past its cap"
-                );
+                // `NPC.cs:60829-60834`: the gap leap multiplies vx by 1.5 with
+                // no cap for every fighter but the Face Monster (67), and it
+                // launches the jumper (vy = -8), so a leap tick may run at
+                // cap * 1.5; grounded ticks stay on the row's cap.
+                let bound = if n.vy < 0.0 { cap * 1.5 } else { cap } + 0.001;
+                assert!(n.vx.abs() <= bound, "{kind:?} walks past its cap");
             }
             assert!(
                 player.center().0 - n.center().0 < dx0,
                 "{kind:?} never closed the gap"
             );
         }
-        // The Everscream: the Mourning Wood hover stand-in — it flies toward
-        // the player through the air.
+        // The Everscream (344): the S1-F-13c wiring retired the Mourning Wood
+        // hover stand-in for the named aiStyle-57 machine
+        // (`npc_ai_frost_boss_b::frost_boss_b_step`): the idle counter
+        // advances 1/tick at full hp and no attack is picked before 300
+        // (the behaviour is pinned in `s1_f_13c2_tests`).
+        w.day_time = false;
         let mut boss = Npc::new(NpcKind::Everscream, 60.0 * TILE_PX, 60.0 * TILE_PX, 1, 0.0);
         boss.hp = boss.max_hp;
-        let (dx0, dy0) = {
-            let (pcx, pcy) = player.center();
-            (pcx - boss.center().0, pcy - boss.center().1)
-        };
         for _ in 0..30 {
             boss.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
         }
-        let (pcx, pcy) = player.center();
-        let (dx1, dy1) = (pcx - boss.center().0, pcy - boss.center().1);
-        assert!(
-            (dx1 * dx1 + dy1 * dy1) < (dx0 * dx0 + dy0 * dy0),
-            "the Everscream never flew toward the player"
-        );
+        assert_eq!(boss.ai[1], 30.0, "the Everscream idle counter runs 1/tick at full hp");
+        assert_eq!(boss.ai[0], 0.0, "no attack pick before 300");
     }
 
     /// DW-2.6: each kind's render sheet row resolves — the atlas pack list,
@@ -70458,33 +70523,64 @@ mod s1_d_3_s76_audit_tests {
         assert_eq!((n.x, n.y), (x0 + 10.0, y0), "tick 2 integrates too");
     }
 
-    /// RNG by construction — the whole arm (`NPC.cs:36461-36912`) draws
-    /// NO `Main.rand`: no Next/NextFloat in the block; `NewNPC`'s only
-    /// draw is the getGoodWorld gate (`:81731`, constants-off);
-    /// `TargetClosest` is the deterministic scan;
-    /// `EncourageDespawn` (`:7283-7290`) and the 9999 instant-kill
-    /// StrikeNPC path draw nothing. Pin a `UnifiedRandom` state across
-    /// every phase so no stream can shift when the wiring lands.
+    /// RNG accounting for the whole arm (`NPC.cs:36461-36912`): the ONLY
+    /// `Main.rand` draw is the `SoundEngine.PlaySound(SoundID.Item12, Center)`
+    /// at the firing window's rising edge (`:36831`), whose case-2 pitch roll
+    /// `Main.rand.Next(-6, 7)` (`LegacySoundPlayer.cs:632`) is consumed
+    /// in-step and replayed from `wants_sound` (audit 4 p01526 c8601/c8602).
+    /// The scan, the wobble, the closed window, the despawn rides and the
+    /// dead-player ride all draw nothing (`EncourageDespawn` `:7283-7290`,
+    /// the 9999 instant-kill strike and `TargetClosest` are deterministic);
+    /// each window opening spends exactly one `Next(-6, 7)`.
     #[test]
     fn s1_d_3_s76_audit_the_arm_draws_no_rng() {
         let w = air();
         let (mut n, mut p) = rig(&w);
         let mut rng = UnifiedRandom::new(12345);
         let witness = rng.clone();
-        // The scan (all six bands), the wobble, the gun, the rides.
+        // The scan (all six bands): no draws.
         for _ in 0..700 {
             n.update_saucer_core(&w, &p, &mut rng);
         }
+        // The wobble: 150 ticks flip ai[0] to 2 on the last one (`:36790`),
+        // ai[3] is still 0 — no draws.
         n.ai[0] = 1.0;
         n.ai[1] = 0.0;
-        for _ in 0..160 {
+        for _ in 0..150 {
             n.update_saucer_core(&w, &p, &mut rng);
         }
-        n.ai[0] = 2.0;
+        assert_eq!(n.ai[0], 2.0, "the 150th wobble tick flips to the gun phase");
+        assert_eq!(rng, witness, "the scan and the wobble draw no Next/NextFloat");
+        // Park the gun phase's counter at 0 (as the original pin did); the
+        // scan left ai[3] mid-cycle.
         n.ai[3] = 0.0;
-        for _ in 0..200 {
+        // ai[3] 1..59: the window is closed (`ai[3] % 120 >= 60`), no draw.
+        for _ in 0..59 {
             n.update_saucer_core(&w, &p, &mut rng);
         }
+        assert_eq!(rng, witness, "the closed firing window draws nothing");
+        assert!(n.wants_sound.is_empty(), "no sound before the rising edge");
+        // Tick 60: the window opens (`:36821-36831`) — one Item12 play and
+        // exactly one `Next(-6, 7)` pitch roll (`LegacySoundPlayer.cs:632`).
+        n.update_saucer_core(&w, &p, &mut rng);
+        let mut expected = witness.clone();
+        let pitch0 = expected.next_range(-6, 7);
+        assert_eq!(n.wants_sound.len(), 1, "the Item12 play at the rising edge");
+        assert_eq!(n.wants_sound[0].cue, NpcSoundCue::Item12Pitched(pitch0));
+        assert_eq!(rng, expected, "exactly one Next(-6, 7) pitch roll");
+        // The closing edge (ai[3] = 120) and the closed ticks draw nothing.
+        for _ in 0..119 {
+            n.update_saucer_core(&w, &p, &mut rng);
+        }
+        assert_eq!(rng, expected, "the closing edge and the closed ticks draw nothing");
+        // Tick 180: the window reopens — one more roll, nothing else.
+        n.update_saucer_core(&w, &p, &mut rng);
+        let pitch1 = expected.next_range(-6, 7);
+        assert_eq!(n.wants_sound.len(), 2, "the second window opening");
+        assert_eq!(n.wants_sound[1].cue, NpcSoundCue::Item12Pitched(pitch1));
+        assert_eq!(rng, expected, "one roll for the second opening");
+        // The far ride and the dead-player ride draw nothing.
+        let witness = rng.clone();
         p.x += 7000.0;
         for _ in 0..20 {
             n.update_saucer_core(&w, &p, &mut rng);
@@ -70493,7 +70589,7 @@ mod s1_d_3_s76_audit_tests {
         for _ in 0..20 {
             n.update_saucer_core(&w, &p, &mut rng);
         }
-        assert_eq!(rng, witness, "no Next/NextFloat anywhere in the arm");
+        assert_eq!(rng, witness, "the despawn rides draw no Next/NextFloat");
     }
 }
 
@@ -80235,7 +80331,11 @@ mod f008_tests {
             "flag5 damps vx *= 0.9 and skips the walk accel: {}",
             n.vx
         );
-        assert_eq!(n.ai[3], 0.0, "flag5 zeroes ai[3]");
+        // Flag5 zeroes ai[3] (`NPC.cs:64679`) — but `flag18` was latched
+        // BEFORE the arming (`:64647` vs `:64666`), so the shared stall
+        // block (`:64734`) still runs this tick: position.X == oldPosition.X
+        // increments it back to 1.
+        assert_eq!(n.ai[3], 1.0, "flag5 zeroes ai[3], the same-tick stall block steps it to 1");
         assert!(n.net_update, "flag5 sets netUpdate");
         // The stall counter climbs while the body is stuck (x == old_x) and
         // at exactly 30 fires the flag30 portal teleport.
@@ -81945,7 +82045,14 @@ mod f204_tests {
         assert_eq!(live[0].dust_type, 6, "type 6 `:75790`");
         assert!(live[0].no_gravity, "noGravity `:75791`");
         assert_eq!(live[0].alpha, 100, "alpha 100 `:75790`");
-        assert!((live[0].scale - 2.0).abs() < 1e-5, "scale 2 `:75790`");
+        // The `Scale = 2f` argument (`:75790`) rides `Dust.cs:197-198,221-226`:
+        // `scale = (1 + Next(-20,21)*0.01) * 2`, then the type-6 tweak
+        // multiplies by 0.7 → [2*0.8*0.7, 2*1.2*0.7] = [1.12, 1.68].
+        let s = live[0].scale;
+        assert!(
+            (1.12 - 1e-5..=1.68 + 1e-5).contains(&s),
+            "scale = 2 * (1 + k*0.01) * 0.7 in [1.12, 1.68] `:75790`/Dust.cs:225, got {s}"
+        );
         // Second tick: another dust (unconditional, no gate draw).
         let mut dust2 = tr_core::particles::DustPool::new();
         b.find_frame_dust(&w, &mut rng, &mut dust2, &ctx, &mut gore);
@@ -82251,8 +82358,10 @@ mod f617_tests {
         let mut player = Player::spawn(&w);
         player.x = 100.0;
         player.y = 100.0;
-        // Center (1594 + 9, 1850 + 9) = (1603, 1859): the quotient truncates
-        // to tile (100, 116) — the old pixel push queued (1603, 1859). The
+        // Center (1594 + 9, 1850 + 9.3) = (1603, 1859.3): the quotient truncates
+        // to tile (100, 116). C# `AI_127_Pal_GiveRewerd` passes Vector2 `Center`
+        // to `Item.NewItem(..., Center, ...)` -> `worldItem.Center = center`
+        // (`Item.cs:41928`), so the f32 y 1859.3 is kept, not truncated. The
         // floor scan reads the centre tile (100, 116): the two spots at
         // columns 94/106 land on the y = 120 surface row.
         let mut n = Npc::new(NpcKind::PalworldFoxsparksDistressed, 1594.0, 1850.0, 1, 0.0);
@@ -82312,7 +82421,7 @@ mod f617_tests {
         assert_eq!(drop.item_type, 5664, "696 -> 5664 (:43516-43520)");
         assert_eq!(
             drop.centre,
-            Some((1603.0, 1859.0)),
+            Some((1603.0, 1859.3)),
             "Vector2 Center kept as f32 (Item.cs:41928; c7786)"
         );
         assert_eq!((drop.width, drop.height), (0, 0));
@@ -82447,16 +82556,20 @@ mod f334_tests {
         assert_eq!(g.frame, 9, "row advanced 8 -> 9");
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
         assert_eq!(active.len(), 4, "4x Dust.NewDust(type 32)");
+        // `Dust.NewDust(vector, 1, 1, 32)` runs the default block
+        // (`Dust.cs:160-178`): Width/Height clamp to 5, so the jitter is
+        // `Next(5 - 4) = Next(1) = 0` and the dust lands at `vector + 4` on
+        // both axes — x = 100 + 30 + 4 = 134, y = 120 + height - 6 + 4.
         for d in &active {
             assert_eq!(d.dust_type, 32);
             assert!(
-                (d.position.x - 130.0).abs() <= 2.0,
-                "x + 30 for direction 1: {}",
+                (d.position.x - 134.0).abs() < 1e-3,
+                "x + 30 + 4 for direction 1: {}",
                 d.position.x
             );
             assert!(
-                (d.position.y - (120.0 + gh - 6.0)).abs() <= 2.0,
-                "y + height - 6: {}",
+                (d.position.y - (120.0 + gh - 6.0 + 4.0)).abs() < 1e-3,
+                "y + height - 6 + 4: {}",
                 d.position.y
             );
         }

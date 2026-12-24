@@ -1137,15 +1137,33 @@ mod tests {
             "no body spawned off-screen"
         );
 
-        // Pressure band 0.9: maxDustToDraw = 0 puts slot 0 past it, so the
-        // `Next(4)` gate runs before the six defaults + type-6 `Next(-10, 6)`.
-        let tight = SpawnCtx {
+        // C# `i > maxDustToDraw * 0.9` (`Dust.cs:121`): slot 0 vs max 0 is
+        // `0 > 0` = false, so the fresh pool spends only the default block +
+        // type-6 `Next(-10, 6)` (seven draws, no pressure roll).
+        let no_pressure = SpawnCtx {
             max_dust_to_draw: 0,
             ..c
         };
         let mut p = proj(HELLWING, 8.0, 0.0);
         let mut r = CountRng { draws: 0 };
         let mut dust = DustPool::new();
+        step(&mut p, &w, &[], &[], &mut r, &mut dust, &no_pressure);
+        assert_eq!(
+            r.draws,
+            7,
+            "485: fresh slot 0 is not past the 0.9 band (`Dust.cs:121`); six rolls + type-6 roll"
+        );
+        // Pressure band 0.9: with slot 0 filled and maxDustToDraw = 1, the
+        // next free slot 1 is past `1 * 0.9`, so the `Next(4)` gate runs
+        // before the six defaults + type-6 `Next(-10, 6)`.
+        let tight = SpawnCtx {
+            max_dust_to_draw: 1,
+            ..c
+        };
+        let mut p = proj(HELLWING, 8.0, 0.0);
+        let mut r = CountRng { draws: 0 };
+        let mut dust = DustPool::new();
+        dust.slots_mut()[0].active = true;
         step(&mut p, &w, &[], &[], &mut r, &mut dust, &tight);
         assert_eq!(
             r.draws,

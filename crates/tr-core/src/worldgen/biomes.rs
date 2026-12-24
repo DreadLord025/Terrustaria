@@ -2957,14 +2957,6 @@ mod tests {
     #[test]
     fn jungle_pass_places_the_vanilla_substance() {
         let (mut world, ws_surf, rock) = flat_world(200, 512, 512);
-        // `flat_world` already fills every row >= rock_layer (280) with
-        // active stone (kind 1), so snapshot that baseline first: only the
-        // tiles the pass newly turns to stone count as finishing pockets.
-        let baseline_stone: Vec<bool> = world
-            .tiles
-            .iter()
-            .map(|t| t.active() && t.kind == 1)
-            .collect();
         pass_jungle(
             &mut world,
             102,
@@ -2999,13 +2991,38 @@ mod tests {
         let holes = count(&|t: &Tile| t.wall == 0 && t.active() && t.kind == TILE_MUD);
         assert!(holes > 20, "the mud-wall holes ({holes})");
         // The finishing stone pockets (`JunglePass.cs:264-273`, `TileRunner`
-        // type 1) inside the mud body: count the delta against the baseline
-        // (a plain kind-1 count would pass on the fixture's own stone rows).
-        let stone_pockets = world
-            .tiles
-            .iter()
-            .zip(&baseline_stone)
-            .filter(|(t, was_stone)| t.active() && t.kind == 1 && !**was_stone)
+        // type 1 on a picked mud spot) inside the mud body. `flat_world`
+        // already holds active stone below the rock layer, so a before/after
+        // stone delta cannot see a pocket re-stoning a former baseline tile
+        // (the pockets pick mud near `oldY`, well below rock); count the
+        // active stone cells enclosed by active mud on all four rays instead
+        // — untouched baseline stone only borders the mud body on one side.
+        let enclosed_by_mud = |x: i32, y: i32, dx: i32, dy: i32| {
+            let (mut k, mut l) = (x + dx, y + dy);
+            for _ in 0..64 {
+                let Some(t) = world.tile(k, l) else { return false };
+                if !t.active() {
+                    return false;
+                }
+                if t.kind == TILE_MUD {
+                    return true;
+                }
+                k += dx;
+                l += dy;
+            }
+            false
+        };
+        let stone_pockets = (0..world.width)
+            .flat_map(|x| (0..world.height).map(move |y| (x, y)))
+            .filter(|&(x, y)| {
+                world
+                    .tile(x, y)
+                    .is_some_and(|t| t.active() && t.kind == 1)
+                    && enclosed_by_mud(x, y, 1, 0)
+                    && enclosed_by_mud(x, y, -1, 0)
+                    && enclosed_by_mud(x, y, 0, 1)
+                    && enclosed_by_mud(x, y, 0, -1)
+            })
             .count();
         assert!(stone_pockets > 50, "the stone pockets ({stone_pockets})");
         let gems: usize = (63..=68)
@@ -3582,7 +3599,7 @@ mod tests {
             (SlabState::HalfBrick, [[F, F, F], [T, T, T], [T, T, T]]),
             (SlabState::BottomRightFilled, [[F, F, F], [F, F, T], [F, T, T]]),
             (SlabState::BottomLeftFilled, [[F, F, F], [T, F, F], [T, T, F]]),
-            (SlabState::TopRightFilled, [[T, T, T], [F, T, T], [F, F, T]]),
+            (SlabState::TopRightFilled, [[F, T, T], [F, F, T], [F, F, F]]),
             (SlabState::TopLeftFilled, [[T, T, T], [T, T, F], [T, F, F]]),
         ];
         for (pattern, want) in cases {
@@ -4243,6 +4260,13 @@ mod tests {
         put(&mut w2, 19, 20, TILE_MUSHROOM_GRASS);
         put(&mut w2, 20, 20, TILE_MUSHROOM_GRASS);
         put(&mut w2, 22, 20, TILE_MUD);
+        // The rail-shaped kill arms clear any active cell lacking a vertical
+        // neighbour (`!active(k, l-1) && !active(k, l+1)`, `:12766`), which
+        // would wipe the whole unsupported row before the re-mud arm reaches
+        // the gap at (21, 20). One active mud cell above each survivor keeps
+        // (19, 20)/(20, 20)/(22, 20) active until the scan hits k = 21.
+        put(&mut w2, 19, 19, TILE_MUD);
+        put(&mut w2, 20, 19, TILE_MUD);
         let gap = w2.index(21, 20);
         w2.tiles[gap].kind = TILE_MUSHROOM_GRASS;
         w2.tiles[gap].flags |= FLAG_HALF_BRICK | FLAG_FULLBRIGHT;

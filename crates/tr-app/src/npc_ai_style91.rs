@@ -593,6 +593,9 @@ mod tests {
         let mut n = flyer(100.0, 100.0);
         n.just_hit = true;
         n.ai[0] = 1.0;
+        // `SetDefaults` starts the fresh NPC with `netUpdate = true`
+        // (`NPC.cs:8570`); observe only what this step sets.
+        n.net_update = false;
         let mut e = env(&w, &players, &mut rng);
         e.expert = true;
         e.net_mode = 1;

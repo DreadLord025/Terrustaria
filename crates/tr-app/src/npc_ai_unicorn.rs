@@ -814,7 +814,11 @@ mod tests {
         n.old_direction_y = 1;
         let mut rng = UnifiedRandom::new(0);
         unicorn_step(&mut n, &w, &p, &mut rng);
-        assert_eq!(n.ai[3], 10.0, "the origin dummy is >200 px away: no clear");
+        // `:63189-63197`: flag3 is false (moved, ai[3] 10 < 30), so the
+        // counter decrements 10 -> 9. The origin dummy is >200 px away, so
+        // the `<200 && !flag3` clear (`:63214`) does NOT fire (reading the
+        // session player instead would clear it to 0).
+        assert_eq!(n.ai[3], 9.0, "the origin dummy is >200 px away: no clear, only the decrement");
         assert_eq!(n.target, 0, "TargetClosest lands on the session player");
     }
 

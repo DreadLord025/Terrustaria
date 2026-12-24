@@ -880,7 +880,10 @@ mod tests {
         let p = rest.rotated_relative_point([120.0, 230.0]);
         assert_eq!(p, [120.0, 236.0], "gfxOffY adds to Y (`:4225`)");
 
-        // Quarter turn about Bottom + (0, gfxOffY): (10,-12) -> (12,10).
+        // Quarter turn about Bottom + (0, gfxOffY): the rotated delta is
+        // (10,-12) -> (12,10), and `vector2 = (0,-num2) + (0,num2).RotatedBy(num)`
+        // with the unmounted `mount.PlayerOffset == 0` (num2 = 0/2 + 4 = 4,
+        // `:4220-4222`) adds (-4,-4): 110+12-4 = 118, 242+10-4 = 248.
         let turned = SwungPathPose {
             rotation: std::f32::consts::FRAC_PI_2,
             bottom: [110.0, 242.0],
@@ -889,8 +892,17 @@ mod tests {
         };
         let q = turned.rotated_relative_point([120.0, 230.0]);
         // C# RotatedBy uses the f32-rounded PI/2 cos (~-4.37e-8), not exact 0.
-        assert!((q[0] - 122.0).abs() < 1e-4, "x {q:?}");
-        assert!((q[1] - 252.0).abs() < 1e-4, "y {q:?}");
+        assert!((q[0] - 118.0).abs() < 1e-4, "x {q:?}");
+        assert!((q[1] - 248.0).abs() < 1e-4, "y {q:?}");
+        // A mount shifts num2 (`mount.PlayerOffset / 2 + 4`, integer div):
+        // PlayerOffset = 8 -> num2 = 8 -> vector2 = (-8,-8) -> (114, 244).
+        let mounted = SwungPathPose {
+            mount_player_offset: 8,
+            ..turned
+        };
+        let m = mounted.rotated_relative_point([120.0, 230.0]);
+        assert!((m[0] - 114.0).abs() < 1e-4, "x {m:?}");
+        assert!((m[1] - 244.0).abs() < 1e-4, "y {m:?}");
 
         // Sleeping: fullRotation is forced to 0 (`:4215-4218`), pose offset adds.
         let asleep = SwungPathPose {

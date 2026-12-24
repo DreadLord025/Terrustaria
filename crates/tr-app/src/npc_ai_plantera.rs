@@ -1191,9 +1191,12 @@ mod tests {
         assert_eq!(plf.wants_plantera_tentacles, 14);
         assert_eq!(plf.wants_plantera_linked_tentacles, vec![7.0; 6]);
         // Per-tick expert roll after the batch (localAI[0] == 2).
+        // The second gate is `Next(40) <= 1` (~5%), so a hit needs ~1200
+        // seeds on average; the first double-hit is seed 1105. 200 seeds
+        // only saw the Next(60) hits, never the spawn.
         let mut spawned = false;
         let mut gated = false;
-        for seed in 0..200 {
+        for seed in 0..2000 {
             let mut p = Npc::new(NpcKind::Plantera, 100.0 * 16.0, 150.0 * 16.0, 1, 0.0);
             p.local_ai[0] = 2.0;
             p.local_ai[2] = 1.0;

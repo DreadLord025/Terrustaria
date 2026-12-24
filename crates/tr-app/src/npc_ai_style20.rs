@@ -271,6 +271,9 @@ mod tests {
     fn the_client_init_only_latches_the_anchor() {
         let w = air();
         let mut n = ball(1000.0, 1000.0);
+        // `SetDefaults` seeds `netUpdate = true` (`NPC.cs:8570`); clear it so
+        // the assertion below measures only what the client init writes.
+        n.net_update = false;
         let mut rng = UnifiedRandom::new(3);
         let witness = rng.clone();
         ai_style20(&mut n, &w, &[cand(1100.0, 1100.0)], 7, &mut rng, 1);

@@ -3103,7 +3103,7 @@ mod tests {
         {
             let mut w = World::new("t".into(), 64, 64);
             set_kind(&mut w, 30, 30, 184, true);
-            tile_mut(&mut w, 30, 30).frame_y = 0;
+            tile_mut(&mut w, 30, 30).frame_y = 54; // out of the below band (0..=36)
             set_kind(&mut w, 30, 31, 180, true); // below → colour 1
             set_kind(&mut w, 30, 29, 179, true); // above → colour 0
             set_kind(&mut w, 29, 30, 181, true); // left → colour 2

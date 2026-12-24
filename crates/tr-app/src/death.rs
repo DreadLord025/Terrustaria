@@ -2155,11 +2155,14 @@ mod revenge_tests {
         app.player_name = "Tester".into();
         app.coins = 0;
         let mut p = crate::player::Player::spawn(&app.world);
+        // Inside the 8x8 `flow_app` stub world: `Gore.NewGore` deactivates a
+        // gore spawned outside `InWorld` (`Gore.cs:1531-1534`), so a spot past
+        // tile row 7 would silence the 40-gore count.
         p.x = 100.0;
-        p.y = 200.0;
+        p.y = 100.0;
         app.player = Some(p);
         *app.rngs.stream(RngKey::UpdatePlayers) = UnifiedRandom::new(777);
-        on_player_death(&mut app, 100.0, 200.0, "Tester was slain...");
+        on_player_death(&mut app, 100.0, 100.0, "Tester was slain...");
         let mut expect = UnifiedRandom::new(777);
         death_confetti_draws(&mut expect);
         killme_post_drop_draws(&mut expect);

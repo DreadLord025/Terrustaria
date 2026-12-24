@@ -461,13 +461,40 @@ mod tests {
             g.position,
             Vec2::new(1590.0, 790.0) + Vec2::new(6.0, -4.0) * 1.25
         );
-        // The draw-only test path consumes the identical stream (3 draws).
-        let mut rng_t = UnifiedRandom::new(49);
-        let mut q = bunny();
-        for _ in 0..3 {
-            bunny_step(&mut q, &mut rng_t);
+        // The live tick-3 path also emits the 10 smoke puffs (dust 31) + 5
+        // ember pairs (dust 6) through `bunny_burst_dust` BEFORE the gore
+        // (`Projectile.cs:28630-28651` then `:28652-28661`): each `NewDust`
+        // rolls 6 draws on the passed stream (pos x/y `Next(24)` for the 28x28
+        // box, velocity x/y `Next(-20,21)`, frame `Next(3)`, scale
+        // `Next(-20,21)`) and the type-6 tweak adds its `Next(-10,6)`
+        // (`Dust.cs:221-259`); then the gore type `Next(61,64)` + its two
+        // `Gore.NewGore` kicks (`Next(10,31)`, `Next(-20,21)`).
+        let mut oracle = UnifiedRandom::new(49);
+        for _ in 0..10 {
+            oracle.next_range(0, 24);
+            oracle.next_range(0, 24);
+            oracle.next_range(-20, 21);
+            oracle.next_range(-20, 21);
+            oracle.next_range(0, 3);
+            oracle.next_range(-20, 21);
         }
-        assert_eq!(rng.next_range(0, 999), rng_t.next_range(0, 999), "3 gore draws");
+        for _ in 0..10 {
+            oracle.next_range(0, 24);
+            oracle.next_range(0, 24);
+            oracle.next_range(-20, 21);
+            oracle.next_range(-20, 21);
+            oracle.next_range(0, 3);
+            oracle.next_range(-20, 21);
+            oracle.next_range(-10, 6);
+        }
+        oracle.next_range(61, 64);
+        oracle.next_range(10, 31);
+        oracle.next_range(-20, 21);
+        assert_eq!(
+            rng.next_range(0, 999),
+            oracle.next_range(0, 999),
+            "130 dust draws + 3 gore draws on the live tick-3 path"
+        );
     }
 
     /// `:28614-28622` — the 18-tick gravity and the DOUBLE-compare cap:

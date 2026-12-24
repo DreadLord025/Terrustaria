@@ -1851,11 +1851,17 @@ mod tests {
         app.place_down = true;
         let text = crate::world_sim::npcs::talk_to_npc(&mut app, false)
             .expect("the cake dialogue answers");
-        let n = tr_core::UnifiedRandom::new(0).next_range(1, 4);
+        // `flow_app`'s world-load `AmbienceServer` ctor already paid
+        // `Main.rand.Next(600, 7200)` (`Main.cs:6763-6765`,
+        // `AmbienceServer.cs:133` → `Ambience::new_at_world_load`), so the
+        // text draw is the stream's second value.
+        let mut stream = tr_core::UnifiedRandom::new(0);
+        stream.next_range(600, 7200); // the world-load ambience re-arm
+        let n = stream.next_range(1, 4);
         assert_eq!(
             text,
             crate::lang::text(&format!("PartyGirlSpecialText.Cake{n}")),
-            "the Next(1, 4) text draw rides the seed-0 global stream"
+            "the Next(1, 4) text draw rides the global stream after the world-load draw"
         );
         assert!(!app.world_events.free_cake, "`:51` clears the latch");
         assert_eq!(app.inventory[0].kind, 3750, "the hotbar forward pass");
@@ -1958,8 +1964,12 @@ mod tests {
         // The overflow drop pays the scatter's TWO integer draws
         // (`Item.cs:41941-41942`: Next(-30,31) then Next(-40,-15)); the cake
         // is not prefixable — `roll_prefix` draws nothing — THEN the text's
-        // Next(1, 4) — all on the same seed-0 global stream.
+        // Next(1, 4) — all on the same global stream. The stream is NOT at its
+        // seed-0 start: `flow_app` already paid the world-load `AmbienceServer`
+        // ctor draw `Main.rand.Next(600, 7200)` (`Main.cs:6763-6765`,
+        // `AmbienceServer.cs:133` → `Ambience::new_at_world_load`).
         let mut expect = tr_core::UnifiedRandom::new(0);
+        expect.next_range(600, 7200); // the world-load ambience re-arm
         expect.next_range(-30, 31);
         expect.next_range(-40, -15);
         let n = expect.next_range(1, 4);
@@ -2497,11 +2507,17 @@ mod tests {
         app.place_down = true;
         let text = crate::world_sim::npcs::talk_to_npc(&mut app, false)
             .expect("the cake dialogue answers");
-        let n = tr_core::UnifiedRandom::new(0).next_range(1, 4);
+        // `flow_app`'s world-load `AmbienceServer` ctor already paid
+        // `Main.rand.Next(600, 7200)` (`Main.cs:6763-6765`,
+        // `AmbienceServer.cs:133` → `Ambience::new_at_world_load`), so the
+        // text draw is the stream's second value.
+        let mut stream = tr_core::UnifiedRandom::new(0);
+        stream.next_range(600, 7200); // the world-load ambience re-arm
+        let n = stream.next_range(1, 4);
         assert_eq!(
             text,
             crate::lang::text(&format!("PartyGirlSpecialText.Cake{n}")),
-            "the Next(1, 4) text draw rides the seed-0 global stream"
+            "the Next(1, 4) text draw rides the global stream after the world-load draw"
         );
         assert!(!app.world_events.free_cake, "`:51` clears the latch");
         assert_eq!(app.inventory[0].kind, 3750, "the hotbar forward pass");
@@ -2540,8 +2556,12 @@ mod tests {
         // The overflow drop pays the scatter's TWO integer draws
         // (`Item.cs:41941-41942`: Next(-30,31) then Next(-40,-15)); the cake
         // is not prefixable — `roll_prefix` draws nothing — THEN the text's
-        // Next(1, 4) — all on the same seed-0 global stream.
+        // Next(1, 4) — all on the same global stream. The stream is NOT at its
+        // seed-0 start: `flow_app` already paid the world-load `AmbienceServer`
+        // ctor draw `Main.rand.Next(600, 7200)` (`Main.cs:6763-6765`,
+        // `AmbienceServer.cs:133` → `Ambience::new_at_world_load`).
         let mut expect = tr_core::UnifiedRandom::new(0);
+        expect.next_range(600, 7200); // the world-load ambience re-arm
         expect.next_range(-30, 31);
         expect.next_range(-40, -15);
         let n = expect.next_range(1, 4);

@@ -11421,11 +11421,10 @@ mod tests {
         assert_eq!(names[pos("ores and gems") + 1], "webs");
         assert_eq!(names[pos("webs") + 1], "ash blobs");
         // The vanilla chain carries both passes in the same relative order.
-        let chain: Vec<&str> = VANILLA_CHAIN
-            .iter()
-            .filter(|p| p.gate.is_empty())
-            .map(|p| p.name)
-            .collect();
+        // Every declaration is included: `Jungle` carries the classic
+        // registration gate `!Skyblock.denyAllGeneration` (non-empty), so an
+        // empty-gate filter drops it from the chain entirely.
+        let chain: Vec<&str> = VANILLA_CHAIN.iter().map(|p| p.name).collect();
         let cpos = |n: &str| chain.iter().position(|s| *s == n).unwrap();
         assert!(cpos("Mud Caves To Grass") == cpos("Jungle") + 1);
         assert!(cpos("Dirt To Mud") < cpos("Shinies") && cpos("Dirt To Mud") < cpos("Underworld"));
@@ -12728,16 +12727,34 @@ mod tests {
         crate::framing::frame_world(&mut w);
         let t = w.tile(8, 8).unwrap();
         assert_eq!((t.frame_x, t.frame_y), (0, 0), "the anchor frames survive");
-        // The control: the same world with the bit cleared re-frames the tile
-        // through its object def тАФ the anchor is lost.
+        // `frame_world` honours the compiled `Main.tileFrameImportant` table
+        // on top of the per-world mirror (`framing.rs:2609-2611`), so clearing
+        // only the mirror cannot unframe a chest: the compiled static is the
+        // C# boot truth (`Main.cs:7655-7659`).
         let mut control = w.clone();
         control.frame_important[21] = false;
+        assert!(crate::tileobject::frame_important(21));
         crate::framing::frame_world(&mut control);
         let c = control.tile(8, 8).unwrap();
-        assert_ne!(
+        assert_eq!(
             (c.frame_x, c.frame_y),
             (0, 0),
-            "without the bit the framer rewrites the chest tile"
+            "the compiled table still protects the chest anchor"
+        );
+        // Negative control: the same framer rewrites a non-frame-important
+        // tile's stored frames, so it is not a no-op.
+        let mut plain = w.clone();
+        let p = plain.index(8, 8);
+        assert!(!crate::tileobject::frame_important(1));
+        plain.tiles[p].kind = 1;
+        plain.tiles[p].frame_x = 99;
+        plain.tiles[p].frame_y = 99;
+        crate::framing::frame_world(&mut plain);
+        let pt = plain.tile(8, 8).unwrap();
+        assert_ne!(
+            (pt.frame_x, pt.frame_y),
+            (99, 99),
+            "without the frame-important bit the framer rewrites the tile"
         );
     }
 
@@ -13640,13 +13657,12 @@ mod tests {
         assert!(walk.num5 <= walk.num6 && walk.num7 <= walk.num8);
         // `:117-147`: the clamp band keeps `num3` in [0.17 H, 0.26 H]
         // (inside the beach bands the `:136` clamp ceiling is 0.23 H).
-        let lo = height as f64 * 0.17;
-        let hi = height as f64 * 0.26;
+        // `surface` stores `(int)num3` (`FillColumn`'s truncating cast,
+        // `:248`/`:254`), so the integer bounds are the truncated band.
+        let lo = (height as f64 * 0.17) as i32;
+        let hi = (height as f64 * 0.26) as i32;
         assert!(walk.rock.iter().all(|r| r.is_finite() && *r > 0.0));
-        assert!(walk
-            .surface
-            .iter()
-            .all(|&s| s as f64 >= lo && s as f64 <= hi));
+        assert!(walk.surface.iter().all(|&s| s >= lo && s <= hi));
         // Deterministic replay of the walked state.
         let mut b = Rng::from_seed(42);
         let again = replay_terrain_walk(&mut b, width, height, 300, width - 300, 5, &opts);

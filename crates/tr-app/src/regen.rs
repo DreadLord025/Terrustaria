@@ -1327,7 +1327,7 @@ mod tests {
             },
         ));
         assert_eq!(drank, 1, "QuickMana ran once");
-        assert_eq!(mana, 17, "refilled to 20, then paid 9");
+        assert_eq!(mana, 11, "refilled to 20, then paid 9");
         assert!(!slow, "the post-drink pay never arms slowMagicUse");
         // A drink that still cannot cover the cost falls to the flower lane's
         // ManaV2 empty arm (`:53263-53268`): drain to 0 + slow cast.

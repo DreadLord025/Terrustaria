@@ -1741,6 +1741,7 @@ mod tests {
             crate::npc::Npc::new(crate::npc::NpcKind::Nurse, 70.0 * 16.0, 90.0 * 16.0, 1, 0.0);
         nurse.given_name = "Nurse".into();
         nurse.home = None; // homeless
+        nurse.homeless = true; // `NPC.homeless` (`SaveNPCs:1750`) is its own flag
         nurse.homeless_despawn = true;
         app.npcs = vec![merchant, nurse];
         app.shimmered_npcs.set_shimmered(17, true);
@@ -2762,7 +2763,7 @@ mod chest_save_tests {
                     kind: 3507,
                     name: registry::name(3507),
                     count: 1,
-                    prefix: 84,
+                    prefix: 81,
                 },
             ),
         ] {
@@ -2838,7 +2839,7 @@ mod chest_save_tests {
                     kind: 3507,
                     name: registry::name(3507),
                     count: 1,
-                    prefix: 84
+                    prefix: 81
                 },
             ],
             "the seeded slots replace the roll exactly — no band rows appended"

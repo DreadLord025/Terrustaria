@@ -601,8 +601,12 @@ mod tests {
     #[test]
     fn cast_light_line_walks_the_width_band_and_lights_solids() {
         // `Utils.cs:2445-2485` + `DelegateMethods.cs:715-727`: a 16-px ray at
-        // y=160 (tile row 10) from x=160 to 176, width 8 -> the band spans
-        // rows 9..=10 on x 10..=11; CastLight lights solids too.
+        // y=160 (tile row 10) from x=160 to 176, width 8 -> band corners
+        // (160,156)=(10,9) and (160,164)=(10,10) around start (10,10), end
+        // (11,10). `PlotLine` (`Utils.cs:2369`) is END-EXCLUSIVE (`i != x1`),
+        // so the outer walk plots x=10 only and its jump:false inner walk
+        // (`(10,9)->(10,10)`, swapped to y-major) plots y=9 only -> (10,9).
+        // CastLight lights solids too (the stone at (10,10) is never visited).
         let w = cast_world();
         let mut out = Vec::new();
         cast_light_line(
@@ -615,9 +619,11 @@ mod tests {
         );
         let mut cells: Vec<(i32, i32)> = out.iter().map(|&(x, y, _)| (x, y)).collect();
         cells.sort();
-        assert_eq!(cells, vec![(10, 9), (10, 10), (11, 9), (11, 10)]);
+        assert_eq!(cells, vec![(10, 9)]);
         assert!(out.iter().all(|&(_, _, c)| c == [0.3, 0.6, 0.9]));
-        // Off-array: `CastLight` returns false -> the walk aborts, no push.
+        // Out of the 64-wide array: the ray's tiles are x 62..=67 at y=62;
+        // (62,62) and (63,62) are in bounds and light, then `CastLight`
+        // returns false at x=64 -> the walk aborts, nothing past it lights.
         let mut oob = Vec::new();
         cast_light_line(
             &w,
@@ -627,7 +633,10 @@ mod tests {
             [0.3, 0.6, 0.9],
             &mut oob,
         );
-        assert!(oob.is_empty());
+        assert_eq!(
+            oob.iter().map(|&(x, y, _)| (x, y)).collect::<Vec<_>>(),
+            vec![(62, 62), (63, 62)]
+        );
     }
 
     #[test]

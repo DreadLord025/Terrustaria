@@ -290,16 +290,18 @@ mod tests {
         assert_eq!(samples.len(), 128 * 2 + 4 + 6 * 2);
         assert_eq!(&samples[256..262], &[7000, 8000, 5000, 6000, 5000, 6000]);
 
-        // Mono: a 10-byte block (7 header + 3 nibble) then an 11-byte tail.
+        // Mono: a 10-byte block (7 header + 3 nibble) then a 9-byte tail
+        // (7 header + 2 nibble), which is shorter than `block_align` = 10.
         let mut mono = vec![0u8; 10];
         mono[3..5].copy_from_slice(&100i16.to_le_bytes());
         mono[5..7].copy_from_slice(&200i16.to_le_bytes());
-        let mut mono_tail = vec![0u8; 11];
+        let mut mono_tail = vec![0u8; 9];
         mono_tail[3..5].copy_from_slice(&100i16.to_le_bytes());
         mono_tail[5..7].copy_from_slice(&200i16.to_le_bytes());
         mono.extend_from_slice(&mono_tail);
         let samples = decode_msadpcm(&mono, 44100, 1, 10).expect("decode");
-        assert_eq!(samples.len(), 8 + 10);
+        // 8 samples for the full block + 2 seed samples + 4 nibbles from the tail.
+        assert_eq!(samples.len(), 8 + 6);
         assert_eq!(&samples[8..12], &[200, 100, 100, 100]);
     }
 

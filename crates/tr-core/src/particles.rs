@@ -587,7 +587,11 @@ impl DustPool {
                             // own scale (`:1162` `* 2.5f`).
                             child.scale *= s.scale_mul;
                         } else {
-                            child.scale = dust.scale * s.scale_mul;
+                            // `Dust.cs:1161-1162`: `dust.scale` is read at the
+                            // `NewDust` call (before the burn-out tail
+                            // `:2196-2206` steps the parent), so the child uses
+                            // the push-time parent scale recorded on the request.
+                            child.scale = s.parent_scale * s.scale_mul;
                         }
                     }
                     if idx == i {
@@ -2870,6 +2874,7 @@ pub(crate) mod tests {
                         width: 10,
                         height: 10,
                         dust_type: 60,
+                        parent_scale: 1.0,
                         scale_mul: 1.0,
                     });
                 }
@@ -2974,6 +2979,7 @@ pub(crate) mod tests {
                 width: 10,
                 height: 10,
                 dust_type: 60,
+                parent_scale: 1.0,
                 scale_mul: 1.0,
             });
             false
@@ -2985,9 +2991,22 @@ pub(crate) mod tests {
         );
         assert_eq!(child.dust_type, 60);
         assert!(child.no_gravity, "the child post-write (`:1161-1162`)");
+        // The fresh child `NewDust(..., 60)` gets the default-block scale
+        // `1f + Next(-20,21) * 0.01f` (`Dust.cs:197`) and then the type-60
+        // tweak `*= 0.7f` (`:225`), both on the same seed-42 stream — so a
+        // reference spawn on an empty pool yields the exact fresh scale.
+        let mut ref_pool = new_pool();
+        let mut ref_rng = UnifiedRandom::new(42);
+        let ref_idx = spawn(&mut ref_pool, &mut ref_rng, &world, &sc, 60);
+        let fresh_scale = ref_pool.slot(ref_idx).scale;
+        // `Main.dust[num63].scale = dust.scale * 2.5f` (`:1160-1162`) with
+        // `dust` aliasing `Main.dust[i]`: on self-reuse the `scale_mul`
+        // (1.0 here) multiplies the fresh child's own scale, and then the
+        // live-child tail subtracts 0.04 (`:2414`).
+        let expected_scale = fresh_scale * 1.0f32 - 0.04f32;
         assert!(
-            (child.scale - 0.96).abs() < 1e-6,
-            "the tail ran on the live child: scale 1.0 - 0.04 = {}",
+            (child.scale - expected_scale).abs() < 1e-6,
+            "the tail ran on the live child: fresh {fresh_scale} - 0.04 = {} (want {expected_scale})",
             child.scale
         );
         assert!(!pool.slot(1).active, "no child landed in the next slot");

@@ -141,10 +141,11 @@ fn w4_d129_the_rain_start_gate_shares_the_same_flag() {
     app.world.world_surface = 200.0;
     // A first `Next(8280)` draw of 0 — dayRate 60's
     // `86400 / 60 * 5.75` denominator (`rain.rs:1280/1291`) — so only the
-    // gate decides whether the roll is reached. The replay is `Rain`'s own
-    // seed mix + splitmix stream (`rain.rs` test `StreamReplay`).
+    // gate decides whether the roll is reached. The replay is the C#
+    // `UnifiedRandom::new(seed as i32)` + `next_range(0, 8280)` the legacy
+    // `Rain::range` draws (`rain.rs` test `StreamReplay`).
     let seed = (1..2_000_000u64)
-        .find(|&s| d129_first_draw(s) % 8280 == 0)
+        .find(|&s| tr_core::UnifiedRandom::new(s as i32).next_range(0, 8280) == 0)
         .expect("a ×5.75 seed exists");
     // No 120-HP player: `flag = false` is `rain.rs:1283-1287`, the whole `if
     // flag` block is skipped — no draw, no `StartRain`.
@@ -198,16 +199,4 @@ fn w4_d129_update_time_rescans_players_independently_of_the_wind_flag() {
         high_no_flag, low_no_flag,
         "max_hp 120 spends the ×5.75 roll from UpdateTime's own scan"
     );
-}
-
-/// `Rain::with_forced`'s seed mix plus `Rain`'s first `next_u64` draw —
-/// the splitmix64 the `rain.rs` test `StreamReplay` mirrors, so a seed whose
-/// first draw is `≡ 0 (mod 8280)` can be found without touching the pool.
-fn d129_first_draw(seed: u64) -> u64 {
-    let mut s = (seed ^ 0x2545_F491_4F6C_DD1D).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-    s = s.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = s;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
 }

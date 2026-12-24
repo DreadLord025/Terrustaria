@@ -432,6 +432,10 @@ fn solar_flare_step(
         if tc.up {
             npc.vy = 0.01;
         }
+        // `:93888-93890` — `position += velocity` uses the post-snap
+        // velocity (my was captured before the 0.01 ceiling snap).
+        mx = npc.vx;
+        my = npc.vy;
         npc.collide_x = npc.old_vx != npc.vx;
         npc.collide_y = npc.old_vy != npc.vy;
     }

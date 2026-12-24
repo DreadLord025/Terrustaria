@@ -652,12 +652,10 @@ mod tests {
         assert_eq!(r.ranges, vec![(0, 4); 15], "15 Next(4) gates `:56738`");
 
         // 706 play tick, every gate hits and SelectRandom picks index 1
-        // (type 31: the 33x33 NewDustDirect internals are 6 draws).
-        let mut script = Vec::new();
-        for _ in 0..15 {
-            script.push(1); // Next(4) != 0
-            script.push(1); // SelectRandom index 1 -> type 31
-        }
+        // (type 31: the 33x33 NewDustDirect internals are 6 draws). `TraceRng`
+        // pops one scripted value per DRAW (including the 6 internals), so a
+        // successful iteration consumes 1 + 1 + 6 scripted values.
+        let script = vec![1i32; 15 * 8];
         let mut p31 = proj(PHANTOM_PHOENIX);
         let mut r31 = TraceRng::new(script);
         step(&mut p31, &w, &mut r31);
@@ -721,9 +719,12 @@ mod tests {
     fn c18089_the_706_tile_hit_advances_by_the_clipped_residual_twice() {
         let mut w = world();
         // 706 probes the centred 10x10 box (`:19967-19971`): at pos
-        // (1600, 800) the box is x 1628..1638, y 828..838. The wall at col
+        // (1590, 800) the box is x 1618..1628, y 828..838. The wall at col
         // 102 (x 1632..1648), rows 51..52 (y 816..848) cuts the 8 px +X
-        // step at x = 1632 — a 4 px residual.
+        // step at x = 1632 — a 4 px residual. The box must START fully left
+        // of the wall: `Collision.TileCollision` clips only through
+        // `vector3.X + Width <= rx` (`Collision.cs:2406/2418`), so the
+        // default pos.x 1600 (box 1628..1638) already straddles x 1632.
         for ty in [51i32, 52] {
             let i = w.index(102, ty);
             w.tiles[i] = Tile { kind: 1, ..Default::default() };
@@ -731,6 +732,7 @@ mod tests {
         }
         let mut rng = tr_core::UnifiedRandom::new(0);
         let mut p = proj(PHANTOM_PHOENIX);
+        p.pos.x = 100.0 * 16.0 - 10.0;
         let before = p.pos.x;
         step(&mut p, &w, &mut rng);
         assert!(!p.active, "the blocked default arm kills (`:19872`)");

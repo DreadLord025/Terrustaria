@@ -789,6 +789,13 @@ impl App {
         }
         if let NetRole::Client(client) = &role {
             for ev in client_events {
+                // A kick's `2 Disconnect` and the socket EOF (`Closed`) can
+                // arrive in the same poll batch; once the first one drops the
+                // session (`net_dropped`), later events from the dead socket
+                // must not overwrite the reason (`MessageBuffer.cs:224-249`).
+                if self.net_dropped {
+                    break;
+                }
                 self.client_event(client, ev);
             }
             // S1-I-4d: the `23` stream is now event-driven (the faithful
@@ -3340,9 +3347,10 @@ impl App {
             // clients spawn it.
             C2s::ManaEffect(mut m) => {
                 m.player_id = id as u8; // `:2385`
-                if m.player_id as u32 != self.local_id {
-                    self.spawn_peer_mana_text(m.player_id, m.amount as i32); // netMode 2 no-op
-                }
+                // `CombatText.NewText` returns 100 on the netMode == 2 host
+                // (`CombatText.cs:59-64`), so the host never spawns the
+                // HealMana text here even though `self.net` is swapped to
+                // `Off` during `host_event`; only the relayed clients do.
                 server.broadcast_except(&S2c::ManaEffect(m), id); // `:2394`
             }
             // `case 51` — a client's misc request (`MessageBuffer.cs:2557-2612`).
@@ -3714,8 +3722,14 @@ impl App {
                     // `SendData(7)` — the full world header re-push.
                     server.broadcast(&S2c::WorldInfo(Box::new(self.world_info_synced())));
                     if now_up {
-                        // `NotifyProgressionEvent(25)` — the 98 fan-out.
-                        let _ = self.notify_progression_net(25);
+                        // `NotifyProgressionEvent(25)` — the 98 fan-out to every
+                        // client (no local listener on a host,
+                        // `AchievementsHelper.cs:227-237`). Broadcast through the
+                        // passed `server`: `poll_net` dispatches `host_event`
+                        // with `self.net` swapped to `Off`, so a
+                        // `self.notify_progression_net` call would miss the Host
+                        // arm and credit the host locally instead of fanning out.
+                        server.broadcast(&S2c::ProgressionEvent { event_id: 25 });
                     }
                 }
             }
@@ -14148,10 +14162,12 @@ impl App {
             dir_right: npc.facing > 0,
             dir_y_down: npc.direction_y > 0,
             sprite_right: npc.sprite_dir > 0,
-            // `NetMessage.cs:700-704`, `:715`: the full-health bit is
-            // `(active ? life : 0) == lifeMax`.
+            // `NetMessage.cs:700-704`, `:715`: `num2 = nPC.life; if (!nPC.active)
+            // num2 = 0; bits[7] = num2 == lifeMax`. A dead NPC (`hp <= 0`)
+            // is inactive in the port and must carry the zeroed life block,
+            // never the full-health omission.
             life_full: npc.hp > 0 && npc.hp == npc.max_hp,
-            hp: npc.hp,
+            hp: if npc.hp > 0 { npc.hp } else { 0 },
             life_max: npc.max_hp,
             ai: npc_ai_to_wire(npc.kind, npc.ai),
             spawned_from_statue: npc.spawned_from_statue,
@@ -22206,6 +22222,17 @@ mod handshake_tests {
         }
         let client_pre = client_app.rngs.global().clone();
         pump(&mut host_app, &mut client_app, 25);
+        // `NetAmbienceModule.Deserialize` queues the spawn into
+        // `Main._mainThreadActions` (`NetAmbienceModule.cs:34-37`); the frame
+        // drains it at the end of the world tick (`ambience_spawn_drain`,
+        // `Main.cs:17063-17065`). The net-only pump never runs a frame, so
+        // perform that end-of-tick drain here.
+        {
+            let mut amb = std::mem::take(&mut client_app.ambience);
+            let ctx = client_app.ambience_ctx();
+            amb.drain_pending_spawns(&ctx);
+            client_app.ambience = amb;
+        }
         assert!(
             !client_app.ambience.entities.is_empty(),
             "the client spawned the relayed entity: {}",
@@ -28179,19 +28206,24 @@ mod message_family_tests {
     fn w4_g50_the_113_crystal_summon_starts_the_invasion() {
         // The crystal stand at x=100 needs a world wider than the flow fixture
         // and >= 60 arena tiles on EACH side (`WouldFailSpawningHere`,
-        // `DD2Event.cs:604-613`), so the stand is not warned.
+        // `DD2Event.cs:604-613`), so the stand is not warned. It also has to
+        // sit below the 10-tile `WorldGen.InWorld(..., 10)` border that
+        // `Collision.ExpandVertically` (`Collision.cs:4407-4410`) enforces, or
+        // the arena walk is refused at the start.
         let (mut host_app, mut client_app) = big_world_pair();
-        // An eternia crystal stand (466) at (100, 4) with a wide arena floor.
+        // An eternia crystal stand (466) at (100, 28) with a wide arena floor
+        // at row 30 (headroom 10 fits under the border gate: `bottomY - topY`
+        // = 10 >= 9, `SendWalker` `StrayMethods.cs:137-140`).
         for app in [&mut host_app, &mut client_app] {
             for x in 0..app.world.width {
-                let i = app.world.index(x, 6);
+                let i = app.world.index(x, 30);
                 app.world.tiles[i] = tr_core::Tile {
                     kind: 1,
                     ..Default::default()
                 };
                 app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
             }
-            let i = app.world.index(100, 4);
+            let i = app.world.index(100, 28);
             app.world.tiles[i] = tr_core::Tile {
                 kind: 466,
                 ..Default::default()
@@ -28200,7 +28232,7 @@ mod message_family_tests {
         }
         let (left, right) = tr_core::stray::check_arena_score(
             &host_app.world,
-            (100.0 * 16.0 + 8.0, 4.0 * 16.0 + 8.0),
+            (100.0 * 16.0 + 8.0, 28.0 * 16.0 + 8.0),
         );
         assert!(
             100 - left.0 >= 60 && right.0 - 100 >= 60,
@@ -28209,7 +28241,7 @@ mod message_family_tests {
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::CrystalInvasionStart(net::CrystalInvasionStart {
                 x: 100,
-                y: 4,
+                y: 28,
             }));
         }
         pump(&mut host_app, &mut client_app, 15);
@@ -28780,6 +28812,14 @@ mod message_family_tests {
             count: 50,
             prefix: 0,
         };
+        // The client's clone baseline (`clientCloneItem`, `Player.cs:55237-
+        // 55243` / `Main.cs:17545-17556`) already holds the synced slot: the C#
+        // `SendQuickStackToNearbyChests` sends the slot's `5` BEFORE the `85`
+        // (`QuickStacking.cs:292-298`), so no stale `5` follows the request.
+        client_app.net_clone_items.insert(
+            10,
+            crate::app::net_player_sync::item_net_state(&client_app.inventory[10], false),
+        );
         // `SendQuickStackToNearbyChests` (`QuickStacking.cs:289-299`): the
         // client arms `player.LockNetSlot(slotId)` (`Player.cs:23300`
         // `inventoryChestStack[slot] = true`) before the `85`, so the host's
@@ -29280,6 +29320,10 @@ mod message_family_tests {
         let (mut host_app, mut client_app) = in_world_pair();
         let mut second = join_client(&mut host_app, "second");
         let sender = client_app.local_id;
+        // Drain the joining client's queued `host_slot_join_complete` burst:
+        // its `SyncOnePlayer` 13 snapshot re-stamps the sender's stored slot
+        // position over anything seeded before it lands.
+        pump3(&mut host_app, &mut client_app, &mut second, 12);
         // Seed the observer's peer record for the sender so the text has a spot.
         second.remote_players.insert(
             sender,
@@ -30734,6 +30778,17 @@ mod message_family_tests {
             assert!(
                 p.take_dodge_gores().is_some(),
                 "the local dodge queued its gore burst"
+            );
+            // audit4 c26577: the gore queue is a FIFO Vec (one burst per
+            // dodge), and the first hurt queued its own burst too — drain it
+            // here so the post-pump check detects only a self-echo.
+            assert!(
+                p.take_dodge_gores().is_some(),
+                "the first hurt's burst was queued too"
+            );
+            assert!(
+                p.take_dodge_gores().is_none(),
+                "both local bursts were drained"
             );
             p.immune = false;
             p.immune_time = 0;
@@ -34644,7 +34699,13 @@ mod f213_fix_tests {
                 C2s::SpawnBossEvent(net::SpawnBossEvent { player: 0, event: -1 }),
             );
         };
-        host_app.player.as_mut().unwrap().max_hp = 100;
+        {
+            // c2904: the StartInvasion gate reads the persistent `statLifeMax`
+            // (`life_max_base`); keep the live `max_hp` mirror in sync.
+            let host_p = host_app.player.as_mut().unwrap();
+            host_p.max_hp = 100;
+            host_p.life_max_base = 100;
+        }
         host_app.remote_players.get_mut(&1).unwrap().max_hp = 100;
         reset(&mut host_app);
         // (a) No slot reaches 200: the host is NOT an unconditional +1.
@@ -34662,7 +34723,11 @@ mod f213_fix_tests {
         assert_eq!(host_app.world.invasion_type, 1);
         assert_eq!(host_app.world.invasion_size, 120, "only the peer counts");
         // (c) Host and peer both qualify: 80 + 40 * 2 = 160.
-        host_app.player.as_mut().unwrap().max_hp = 200;
+        {
+            let host_p = host_app.player.as_mut().unwrap();
+            host_p.max_hp = 200;
+            host_p.life_max_base = 200;
+        }
         reset(&mut host_app);
         send(&mut host_app);
         assert_eq!(host_app.world.invasion_size, 160, "host + peer both count");

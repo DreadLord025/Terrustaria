@@ -6024,6 +6024,7 @@ mod tests {
             height: 16,
         };
         let npc_blocked = Lookup {
+            smart_blocks_enabled: true,
             npc_hitboxes: vec![npc],
             ..lookup(placeable(1, 1), mouse_at(25, 19))
         };
@@ -6038,6 +6039,7 @@ mod tests {
             height: 42,
         };
         let peer_blocked = Lookup {
+            smart_blocks_enabled: true,
             player_hitboxes: vec![
                 PlayerHitbox {
                     position: blocks.player_position,

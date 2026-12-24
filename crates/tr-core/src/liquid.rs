@@ -2113,7 +2113,34 @@ impl LiquidSystem {
                         // records ride the same `edit_kills` seam the fallback
                         // kill below uses.
                         for (_, _, kill) in std::mem::take(&mut plan.kills) {
-                            self.queue_edit_kill(world, rng, Some(kill), sink);
+                            // `SquareTileFrame` returns a framing record even when
+                            // nothing inside it died (only `kind` set); the C#
+                            // has no kill/drop there, so a blank one is skipped.
+                            // A framing-only record (the generic 3x3 reframe's
+                            // `cell_kills`, no loot/cue/event channel) is likewise
+                            // not a C# kill (`WorldGen.cs:63256` only Check*/
+                            // torch kills drop anything), so it is skipped too.
+                            let framing_only = kill.object_drops.is_empty()
+                                && kill.events.is_empty()
+                                && kill.herb_events.is_empty()
+                                && kill.pile_events.is_empty()
+                                && kill.pigronata_events.is_empty()
+                                && kill.brick_debris.is_empty()
+                                && kill.mannequin_drops.is_empty()
+                                && kill.tree_events.is_empty()
+                                && kill.bulb_summons.is_empty()
+                                && kill.check_sounds.is_empty()
+                                && kill.check_cues.is_empty()
+                                && kill.poke_gates.is_empty()
+                                && kill.sensor_pulses.is_empty()
+                                && kill.ghost_summons.is_empty()
+                                && kill.super_npc_spawns.is_empty()
+                                && kill.super_projectile_spawns.is_empty()
+                                && kill.boulder_projectiles.is_empty()
+                                && kill.hit_cells.is_empty();
+                            if !kill.is_blank() && !framing_only {
+                                self.queue_edit_kill(world, rng, Some(kill), sink);
+                            }
                         }
                         true
                     }
@@ -7146,8 +7173,8 @@ mod cworld_p1_liquid_tests {
         let kills = sys.drain_edit_kills();
         assert_eq!(
             kills.len(),
-            2,
-            "the replaced cell's drop record + the extras kill"
+            3,
+            "the replaced cell's drop record + the extras kill + the tail framing kill"
         );
         assert_eq!(kills[0].kind, 1, "the replaced stone cell drops item 3");
         assert_eq!(
@@ -7162,6 +7189,16 @@ mod cworld_p1_liquid_tests {
             "the old stone cell rides cell_kills (`KillTile_DropItems`)"
         );
         assert_eq!(kills[1].kind, 52, "the record is the killed lane cell");
+        // `WorldGen.cs:63256` — the tail `SquareTileFrame(topLeftX, topLeftY)`
+        // walks the 3x3 around the replaced cell and reaches the fixture's lone
+        // chest (10,10): `CheckChest` (`:58536-58543`) sees a broken 2x2 body /
+        // missing solid floor (the vine below is not solid, `:57956-57963`) and
+        // kills it, so the tail record carries the chest drop.
+        assert_eq!(kills[2].kind, 56, "the tail record is the SquareTileFrame at the merge cell");
+        assert!(
+            kills[2].object_drops.iter().any(|d| d.tile_kind == 21),
+            "the tail framing sweep drops the broken fixture chest"
+        );
     }
 
     /// C3-1 (`Liquid.cs:1458`): the 7×7 underground-desert lava strip is

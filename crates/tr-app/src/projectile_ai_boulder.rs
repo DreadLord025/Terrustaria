@@ -1418,11 +1418,14 @@ pub(crate) fn cut_tile_kill(
 /// boulder on the `:15329` refusal list), `friendly || hostile` true,
 /// `GetTileCutIgnorance(allowRegrowth: false, trap)` (`Player.cs:45090-45102`)
 /// = `TileCutIgnore.IgnoreDontHurtNature` when `!fromTrap && dontHurtNature`
-/// (`TileID.cs:86`: 484 + the cracked bricks 481-483 and the other
-/// nature tiles), else `TileCutIgnore.None` (always the case for a trap
-/// projectile — `fromTrap` skips the dontHurtNature arm). Both scans skip
-/// cells of the ignore set, so a non-trap 1021/1047 owner with the
-/// dontHurtNature accessory (5309/5323) cuts neither 484 nor 481-483.
+/// (`TileID.cs:86`) else `TileCutIgnore.None`. It is built with
+/// `Factory.CreateBoolSet(true, 654, 444, 485, 231, 484, 32, 352, 655, 69,
+/// 51, 481, 482, 483)` (`SetFactory.cs:97-109`): every entry is `true`
+/// EXCEPT the listed kinds, which are set `false` (= NOT ignored). 484 and
+/// the cracked bricks 481-483 are in that false list, so the `!ignore[kind]`
+/// scan never skips them: a non-trap 1021/1047 owner with dontHurtNature
+/// still cuts 484 and 481-483 (the ignore set would only skip other kinds,
+/// which neither scan targets). Trap projectiles get `None` as well.
 /// The owner gate and `damage > 0` stay live. Each cut runs the C#
 /// `WorldGen.KillTile` (`cut_tile_kill`): the breakability gate + sound +
 /// dust loop + full kill on the passed stream, the 736-738 debris intent and
@@ -1443,7 +1446,8 @@ fn tile_cut_prologue(
     let gate = p.owner == local_owner && p.damage > 0;
     // `:17948`/`:17986` — `Main.player[owner].GetTileCutIgnorance(false, trap)`:
     // `!fromTrap && dontHurtNature` → `TileCutIgnore.IgnoreDontHurtNature`
-    // (484 and 481-483 are in it), otherwise `None`.
+    // (`CreateBoolSet(true, ...)`: 484 and 481-483 are the false/exempt
+    // entries, so they are not skipped), otherwise `None`.
     let ignore_dont_hurt_nature = !p.trap && player.is_some_and(|pl| pl.dont_hurt_nature);
     // `WorldGen.genRand`'s port mirror (`World::frame_rng`): snapshot before
     // the cascade and write the advanced state back before every return
@@ -4291,9 +4295,11 @@ mod tests {
 
     /// c17927/c17928 — `GetTileCutIgnorance(allowRegrowth: false, trap)`
     /// (`Player.cs:45090-45102`): `!fromTrap && dontHurtNature` returns
-    /// `IgnoreDontHurtNature` (which holds 484 and 481-483), so a non-trap
-    /// boulder owned by a dontHurtNature player cuts neither; a trap
-    /// projectile (`fromTrap`) keeps `None` and still cuts 484.
+    /// `IgnoreDontHurtNature` = `Factory.CreateBoolSet(true, 654, 444, 485,
+    /// 231, 484, 32, 352, 655, 69, 51, 481, 482, 483)` (`TileID.cs:86`,
+    /// `SetFactory.cs:97-109`): the listed kinds are `false` (= NOT ignored),
+    /// so 484 and 481-483 remain cuttable under dontHurtNature; a trap
+    /// projectile (`fromTrap`) gets `None` and cuts 484 too.
     #[test]
     fn c17927_the_tile_cut_honours_dont_hurt_nature_for_non_traps() {
         let c = ctx();
@@ -4314,10 +4320,24 @@ mod tests {
         let mut rng = ScriptRng::new(&[0], &[]);
         tile_cut_prologue(&mut p, &mut w, &mut rng, 0, Some(&pl), &mut dust, &c);
         assert_eq!(rng.draws, vec![(0, 3)], "the Next(3) gate still draws");
-        assert!(w.tile(100, 100).unwrap().active(), "484 ignored under dontHurtNature");
-        assert!(w.tile(102, 100).unwrap().active(), "481 ignored under dontHurtNature");
-        assert!(p.wants_dart_spawns.is_empty(), "no cut, no debris");
-        // Trap projectile: `fromTrap` skips the dontHurtNature arm -> cuts 484.
+        assert!(!w.tile(100, 100).unwrap().active(), "484 stays cut under dontHurtNature (false entry in IgnoreDontHurtNature)");
+        assert!(!w.tile(102, 100).unwrap().active(), "481 stays cut under dontHurtNature (false entry in IgnoreDontHurtNature)");
+        let reqs: Vec<_> = p
+            .wants_dart_spawns
+            .iter()
+            .map(|r| (r.0, r.1, r.2, r.3, r.4, r.5, r.6))
+            .collect();
+        assert_eq!(
+            reqs,
+            vec![(736, 1635.0, 1603.0, 0.0, 0.41, 20, 0.0)],
+            "the 481 shard (the isolated 484 has no remaining 2x2 cell to collapse)"
+        );
+        assert_eq!(
+            p.wants_sounds.iter().map(|s| (s.0, s.1)).collect::<Vec<_>>(),
+            vec![(0, 1), (2, 127)],
+            "the 484 Dig cue + the 481 Item127 cue"
+        );
+        // Trap projectile: `fromTrap` also returns `None` -> cuts 484.
         let mut w2 = world();
         let idx = w2.index(100, 100);
         w2.tiles[idx].kind = 484;

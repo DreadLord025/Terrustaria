@@ -687,6 +687,7 @@ mod tests {
     fn net_update_arms_on_change_unless_colliding() {
         let w = air();
         let mut n = zombie(1000.0, 1000.0);
+        n.net_update = false; // SetDefaults arms it (`NPC.cs:8570`)
         n.old_target = 255;
         n.old_direction = n.facing;
         n.old_direction_y = n.direction_y;
@@ -704,6 +705,7 @@ mod tests {
         assert!(!n2.net_update);
         // A change while collideX holds: suppressed.
         let mut n3 = zombie(1000.0, 1000.0);
+        n3.net_update = false; // SetDefaults arms it (`NPC.cs:8570`)
         n3.old_target = 255;
         n3.collide_x = true;
         target_closest(&mut n3, &w, &[p], true, 3, 0);

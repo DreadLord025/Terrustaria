@@ -1902,7 +1902,9 @@ mod tests {
         assert!(d.uses_local_immunity && !d.uses_id_static_immunity, ":7548");
         assert_eq!(d.local_hit_cooldown, 6, ":7549");
         let d = proj_data(MONK_STAFF_T3_ALT_SHOT).expect("the 709 row");
-        assert_eq!((d.w, d.h, d.ai_style), (12.0, 12.0, 1), ":7554-7556");
+        // 12x12 scaled by 0.6 and truncated in the `SetDefaults` tail
+        // (`Projectile.cs:10727-10728`: `(int)(12 * 0.6) = 7`).
+        assert_eq!((d.w, d.h, d.ai_style), (7.0, 7.0, 1), ":7554-7556, :10727-10728");
         assert_eq!(d.alpha, 255, ":7559");
         assert_eq!(d.extra_updates, 1, ":7561");
         assert_eq!(d.scale, 0.6, ":7563");

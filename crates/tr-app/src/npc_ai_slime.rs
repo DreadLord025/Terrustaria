@@ -3717,6 +3717,9 @@ mod tests {
         assert!(slime_can_contain_items(cs_type(&n)), "537 is in the set");
         n.value_override = Some(0.0);
         assert_eq!(n.value(), 0.0, "the synthetic zero value");
+        // `SetDefaults` already latched `netUpdate = true` (`NPC.cs:8570`);
+        // clear it so the assertion below sees only what the init gate does.
+        n.net_update = false;
         let mut rng = UnifiedRandom::new(42);
         let mirror = rng.clone();
         init_slime_item(&mut n, &w, &ctx, &mut rng);

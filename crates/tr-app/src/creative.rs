@@ -1069,9 +1069,9 @@ mod tests {
     fn test_DW_6_3_the_persistent_powers_seam_round_trips_the_ported_values() {
         // The ported persistent values: the freeze toggle, the time rate at
         // its maximum, the biome-spread freeze off — plus the weather
-        // freezes and the difficulty strength at their fresh defaults
-        // (`FreezeRainPower.Reset` false, `DifficultySliderPower.Reset`
-        // cache 0 → strength 0.5).
+        // freezes and the difficulty slider at their fresh defaults
+        // (`FreezeRainPower.Reset` false, `DifficultySliderPower.Reset`:
+        // raw `_sliderCurrentValueCache` 0 → strength 0.5).
         let mut powers = CreativePowers::new();
         powers.set(PowerId::FreezeTime, PowerState::Toggle(true));
         powers.set(PowerId::TimeRate, PowerState::Slider(24.0));
@@ -1086,7 +1086,10 @@ mod tests {
                 (8, WldCreativeValue::F32(1.0)),
                 (9, WldCreativeValue::Bool(false)),
                 (10, WldCreativeValue::Bool(false)),
-                (12, WldCreativeValue::F32(0.5)),
+                // c5073/c5074: the difficulty record is also the raw `[0,1]`
+                // cache (`DifficultySliderPower.Save:1181-1184`); the fresh
+                // `Reset` cache 0 writes 0.0, not the derived 0.5 strength.
+                (12, WldCreativeValue::F32(0.0)),
                 (13, WldCreativeValue::Bool(false)),
             ],
             "all six per-world powers, ascending"
@@ -1348,7 +1351,7 @@ mod tests {
             "WorldGen.cs:72270-72275",
             "CreativePowers.cs:740",
             "`:754-757`",
-            "`:469-472`",
+            "CreativePowers.cs:469-472",
             "`:1017-1021`",
             "`:1603`",
             "`:1351-1354`",

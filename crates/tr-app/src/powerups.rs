@@ -674,7 +674,10 @@ mod tests {
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.mana_max_base, 40, "statManaMax += 20");
         assert_eq!(p.mana_max, 40, "statManaMax2 += 20");
-        assert_eq!(p.mana, 40, "statMana += 20");
+        // `Player.statMana` has no initializer (`Player.cs:1914`) and the ctor
+        // only sets `statManaMax = 20` (`:56802`): a fresh character starts at
+        // 0 mana, so the crystal's raw +20 (`:45281`) lands on 20.
+        assert_eq!(p.mana, 20, "statMana += 20 from the fresh 0");
         assert_eq!(app.inventory[app.selected].count, 2);
         // `Player.cs:45756` -> `ManaEffect` `:4520-4522`: the HealMana
         // `CombatText.NewText` fires inline inside `ItemCheck_UseManaCrystal`

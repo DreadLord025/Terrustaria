@@ -1147,9 +1147,8 @@ mod tests {
         let mut frng = UnifiedRandom::new(109);
         let mut fmain = UnifiedRandom::new(109);
         assert_eq!(lava_bubbles((10, 10), 200, &mut frng, &mut fmain, &mut full, &c, &w), 0);
-        let mut probe = UnifiedRandom::new(109);
-        assert_eq!(frng.next(), probe.next());
-        assert_eq!(fmain.next(), probe.next());
+        assert_eq!(frng.next(), UnifiedRandom::new(109).next(), "private stream untouched at >= 200");
+        assert_eq!(fmain.next(), UnifiedRandom::new(109).next(), "Main.rand untouched at >= 200");
 
         // The 199 boundary still rolls BOTH gates (a wrong `>=` guard would
         // return before the first roll and desync the mirror).

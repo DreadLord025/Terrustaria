@@ -7370,7 +7370,14 @@ mod tests {
         hit_effect_c(&mut n, 378, 0.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
         let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
         assert_eq!(live.len(), 20);
-        assert!(live.iter().all(|d| d.dust_type == 7 && d.scale == 1.0));
+        // `Dust.cs:197-198`: the Scale arg (1) multiplies the NewDust roll
+        // `1 + Next(-20, 21) * 0.01`, so the stored scale is in [0.8, 1.2].
+        assert!(live.iter().all(|d| d.dust_type == 7 && d.alpha == 0));
+        assert!(
+            live.iter().all(|d| (0.8..=1.2).contains(&d.scale)),
+            "scale is the NewDust roll 1 + Next(-20, 21) * 0.01"
+        );
+        assert!(live.iter().any(|d| d.scale != 1.0), "the roll was applied");
         assert_eq!(gore.slots().iter().filter(|g| g.active).count(), 0);
     }
 }

@@ -756,10 +756,19 @@ mod tests {
             max_items: 80,
             ..Default::default()
         }];
+        // `ChestUI.cs:309-316`: `mouseWheel > 0` is wheel up (`row--`), so a
+        // notch up at the top row is still consumed (`Main.cs:17723` sets
+        // `flag = false`) but cannot move; a wheel-down notch (`< 0`) advances
+        // a row and an outside pointer (`Main.cs:17721`) falls through at the
+        // rect gate without moving or consuming.
         assert!(scroll(&mut app, 1, inside));
+        assert_eq!(app.chest_scroll_row, 0);
+        assert!(scroll(&mut app, -1, inside));
         assert_eq!(app.chest_scroll_row, 1);
-        assert!(!scroll(&mut app, 1, Vec2::new(600.0, 300.0)));
+        assert!(!scroll(&mut app, -1, Vec2::new(600.0, 300.0)));
         assert_eq!(app.chest_scroll_row, 1);
+        assert!(scroll(&mut app, 1, inside));
+        assert_eq!(app.chest_scroll_row, 0);
     }
 
     #[test]
@@ -895,11 +904,19 @@ mod tests {
         assert_eq!(slot_at(Vec2::new(460.0, 390.0), 0), Some(39)); // cell (9,3)
         assert_eq!(slot_at(Vec2::new(60.0, 260.0), 0), None); // left of the grid
         assert_eq!(slot_at(Vec2::new(200.0, 250.0), 0), None); // above the grid
-        // A scrolled window shows the later slots: cell (0,0) of row 1 is
-        // chest slot 10. The `num4 < item.Length` bound (`:373`) still cuts
-        // the cells past 40 — row 1's bottom-right cell would be slot 49.
-        assert_eq!(slot_at(Vec2::new(75.0, 260.0), 1), Some(10));
-        assert_eq!(slot_at(Vec2::new(460.0, 390.0), 1), None);
+        // `ChestUI.cs:364-366`: `DrawSlots` clamps `StartingRowForDrawing` to
+        // `0..=num3` before the cell loop, so on the default 40-slot chest
+        // (highest row 0) a stale row 1 lands on row 0: cell (0,0) = slot 0,
+        // cell (9,3) = slot 39. The `num4 < item.Length` bound (`:373`) still
+        // cuts the cells past 40 on the scrolling window.
+        assert_eq!(slot_at(Vec2::new(75.0, 260.0), 1), Some(0));
+        assert_eq!(slot_at(Vec2::new(460.0, 390.0), 1), Some(39));
+        // An 80-slot chest can show row 1: cell (0,0) is chest slot 10 and
+        // cell (9,3) is slot 49 (`ChestUI.cs:372`).
+        assert_eq!(slot_at_with_max_items(Vec2::new(75.0, 260.0), 1, 80), Some(10));
+        assert_eq!(slot_at_with_max_items(Vec2::new(460.0, 390.0), 1, 80), Some(49));
+        // Row 4 (the bottom of the 80-slot bound) starts at slot 40.
+        assert_eq!(slot_at_with_max_items(Vec2::new(75.0, 260.0), 4, 80), Some(40));
     }
 
     #[test]

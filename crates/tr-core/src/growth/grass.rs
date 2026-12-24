@@ -1561,17 +1561,20 @@ mod tests {
     }
 
     /// The growth-tick 3×3 scan (`UpdateWorld_GrassGrowth` `:75209-75240` →
-    /// `SpreadGrass`) never converts enclosed subsoil, and the pass consumes
-    /// the same RNG draws whether a neighbour converts or not — the plant
-    /// roll (`:75188`) fires before the scan and `SpreadGrass` itself draws
-    /// nothing, so the draw count/order is independent of the eligibility
-    /// outcome.
+    /// `SpreadGrass`) never converts enclosed subsoil, and the refusal is
+    /// draw-free (`:76034` returns before the frame/colour tail). The
+    /// conversion path is NOT draw-free: `SpreadGrass`'s plain write runs
+    /// `SquareTileFrame` (`:76056`, centre `genRand.Next(0, 3)`) and the scan
+    /// re-frames the converted cell (`:75226`/`:75232`, another centre roll —
+    /// `c3050`), so the open world's stream runs ahead by exactly the two
+    /// centre rolls of its one extra converted cell.
     #[test]
     fn the_grass_scan_leaves_buried_soil_and_the_draw_count_is_outcome_independent() {
         // Two identical dirt massifs with a corrupt-grass source on top; the
         // cell below the source is exposed to a cave pocket in one world and
-        // fully buried in the other. The cell above the SOURCE stays open in
-        // both, so the plant-above roll (`Next(2)`, plant 24) draws the same.
+        // fully buried in the other. The plant-above roll cell is blocked
+        // (active stone) in both so the stream-dependent `PlaceTile` flower
+        // ladder (`:60108-60176`) cannot mask the scan's draw accounting.
         let build = |pocket: bool| {
             let mut w = World::new("t".into(), 200, 200);
             w.world_surface = 150.0;
@@ -1582,6 +1585,8 @@ mod tests {
                         Tile { kind: 0, flags: FLAG_ACTIVE, ..Default::default() };
                 }
             }
+            let i = w.index(100, 99);
+            w.tiles[i] = Tile { kind: 1, flags: FLAG_ACTIVE, ..Default::default() };
             let i = w.index(100, 100);
             w.tiles[i].kind = 23; // the corrupt-grass source on the surface
             if pocket {
@@ -1615,10 +1620,27 @@ mod tests {
                 assert_eq!(buried.tile(x, y).unwrap().kind, 0, "buried subsoil ({x},{y})");
             }
         }
-        // The streams advanced identically: same draw count AND same values.
-        for _ in 0..16 {
-            assert_eq!(rng_a.next(), rng_b.next(), "the draw streams stay in lockstep");
+        // The scan's draw accounting (`:76056` + `:75226`/`:75232`): every
+        // converted cell rolls its centre variant twice (the inner
+        // `SpreadGrass` frame, then the caller's post-conversion frame). The
+        // buried world converts only the two shared top-row cells
+        // (99,100)/(101,100) and every later refusal returns at `:76034`
+        // before any draw, so its stream sits at exactly four rolls; the open
+        // world's extra conversion (100,101) puts it two rolls ahead.
+        let mut mirror = UnifiedRandom::new(77);
+        for _ in 0..4 {
+            let _ = mirror.next();
         }
+        assert_eq!(
+            mirror, rng_b,
+            "the buried world drew only its two shared conversions (2 centre rolls each)"
+        );
+        let _ = mirror.next();
+        let _ = mirror.next();
+        assert_eq!(
+            mirror, rng_a,
+            "the open world drew the two centre rolls of its extra converted cell"
+        );
     }
 
     /// The surface rule's infection exemption (`WorldGen.cs:75994`): the

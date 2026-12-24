@@ -9774,8 +9774,12 @@ mod tests {
             (Some(NpcKind::GiantWormBody), 10, 22, false),
             (Some(NpcKind::GiantWormTail), 10, 23, false),
             (Some(NpcKind::DiggerHead), 95, 111, false),
-            (Some(NpcKind::DiggerBody), 95, 112, false),
-            (Some(NpcKind::DiggerTail), 95, 113, false),
+            // Audit 4 p00322: the Hide Digger segments 96/97 are not folded by
+            // `cs_id()` (no `try_entry_for_npc` entry; the WIRE_IDS row keeps
+            // the real type 96/97), and `digger_death` reads the rank off
+            // `npc.kind`, so the gore is still 112/113.
+            (Some(NpcKind::DiggerBody), 96, 112, false),
+            (Some(NpcKind::DiggerTail), 97, 113, false),
         ];
         for (real, folded_want, want, dye) in cases {
             let mut n = mob(100.0, 100.0, 26.0, 26.0);

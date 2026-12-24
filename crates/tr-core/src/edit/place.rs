@@ -4493,9 +4493,16 @@ mod tests {
     #[test]
     fn place_torch_removed_by_check_torch_emits_the_drop_record() {
         let mut w = object_world();
-        // Door 10: solid (gate below_ok passes) but `tileNoAttach`, so
-        // CheckTorch's below arm fails and it kills the torch.
-        set_active(&mut w, 10, 11, 10);
+        // Right-side tree-trunk triple: the PlaceTile gate reads raw types
+        // (`tile8.type`/`tile6.type`), so the active trunk (11,10) with type-5
+        // neighbours at (11,9) (INACTIVE) and (11,11) passes `right_ok`. The
+        // CheckTorch tree arm (`WorldGen.cs:87746-87758`) only takes ACTIVE
+        // neighbours (`tree4=-1` above), so the placed torch is killed; the
+        // kill rides the `kills` sink as a type-4/style-5 drop record.
+        set_active(&mut w, 11, 10, 5);
+        set_active(&mut w, 11, 11, 5);
+        let tree_cell = w.index(11, 9);
+        w.tiles[tree_cell].kind = 5; // inactive raw tree kind
         let (placed, kills) = place_item_tile_kills_with_rng_players_full(
             &mut w,
             10,

@@ -1048,8 +1048,11 @@ pub fn square_tile_frame_record(
     // ED-06: the `SquareTileFrame` tail's `CheckTorch` removes a
     // support-less torch with a full `KillTile`; its `KillTile_DropItems`
     // item must not be lost, so the removed cells ride `cell_kills` (the
-    // `kill_tile_cascading` fold, a18-e4-1).
-    for tk in after_edit_3x3_with(world, x, y, true) {
+    // `kill_tile_cascading` fold, a18-e4-1). The generic 3x3 reframe's centre
+    // reset roll (`TileFrameCosmetic` `genRand.Next(0, 3)`, `:83217`) draws the
+    // caller's `genRand` stream `rng`, never `world.frame_rng` (c3285).
+    world.recompute_column_surface(x);
+    for tk in crate::framing::reframe_tiles_area_with_rng(world, x, y, 1, true, rng) {
         kill.cell_kills.push(CellKillEvent {
             x: tk.x,
             y: tk.y,
@@ -2718,13 +2721,28 @@ fn square_tile_frame_ordered(
                 // (`WorldGen.cs:39463-39468`, `:39501-39507`, `:39551-39560`,
                 // `:39599-39608`), i.e. it always leaves the flag false. Drive
                 // the caller's flag through the parameter instead of a shadow.
-                for (row, pre) in before {
+                // c2988 — only the cells THIS `CheckStalactite` call cleared are
+                // replayed. A sibling hanging cell the call left active is
+                // killed by the replayed `KillTile`'s own `SquareTileFrame` ->
+                // `CheckStalactite` (`:39599-39608` -> `:64514` ring walk) and
+                // recorded there; replaying the stale snapshot cell again would
+                // record (and drop) the same cell twice.
+                let cleared_by_check: Vec<bool> = before
+                    .iter()
+                    .map(|(row, pre)| {
+                        pre.is_some_and(|p| p.active() && p.kind == 165)
+                            && world.tile(cx, *row).is_some_and(|t| !t.active())
+                    })
+                    .collect();
+                for ((row, pre), cleared) in before.into_iter().zip(cleared_by_check) {
+                    if !cleared {
+                        continue;
+                    }
                     let Some(pre) = pre else { continue };
                     if !pre.active() || pre.kind != 165 {
                         continue;
                     }
-                    let cleared = world.tile(cx, row).is_some_and(|t| !t.active());
-                    if cleared {
+                    {
                         let idx = world.index(cx, row);
                         world.tiles[idx] = pre;
                         touch(world, cx, row);
@@ -12419,21 +12437,28 @@ mod tests {
             "the refused cell stays"
         );
         // num == 1: a locked golden door hit keeps the cell (fail branch).
+        // `IsLockedDoor` (`WorldGen.cs:69947-69954`) is `frameY` 594..646, so
+        // a full golden door's every cell hits the locked-below (:62999-63002)
+        // or locked-above (:63068-63070) refusal first (num == 2); only the
+        // bottom locked frame 630 under the door's non-locked upper frames
+        // reaches the `:63038-63041` fail arm. The fail branch's 3x3
+        // `SquareTileFrame` then finds the door intact (`CheckDoorClosed`:
+        // both supports solid, three type-10 cells), so the cell stays.
         let mut w = object_world();
         set_active(&mut w, 10, 19, 1);
-        set_object_cell(&mut w, 10, 20, 10, 0, 594);
-        set_object_cell(&mut w, 10, 21, 10, 0, 612);
+        set_object_cell(&mut w, 10, 20, 10, 0, 0);
+        set_object_cell(&mut w, 10, 21, 10, 0, 18);
         set_object_cell(&mut w, 10, 22, 10, 0, 630);
         set_active(&mut w, 10, 23, 1);
         assert_eq!(
-            check_tile_breakability(&w, 10, 20),
+            check_tile_breakability(&w, 10, 22),
             1,
             "the locked door hit is the fail tick"
         );
-        let kill = kill_tile_rng(&mut w, 10, 20, false).expect("the fail branch records");
+        let kill = kill_tile_rng(&mut w, 10, 22, false).expect("the fail branch records");
         assert!(kill.survived, "the fail tick does not destroy the cell");
         assert!(
-            w.tile(10, 20).is_some_and(|t| t.active() && t.kind == 10),
+            w.tile(10, 22).is_some_and(|t| t.active() && t.kind == 10),
             "the locked door stays"
         );
     }
@@ -12973,8 +12998,13 @@ mod tests {
             assert!(w.tile(x, 17).unwrap().active(), "table {x}");
         }
         // Killing the platform under the chest's left column pops the chest;
-        // the table keeps its platform.
-        let kill = kill_tile_rng(&mut w, 10, 19, false).unwrap();
+        // the table keeps its platform. The platform cell itself cannot be hit
+        // directly under the chest (`CheckTileBreakability` :63028-63029
+        // refuses: num == 2), so the support cell is cleared and the neighbour
+        // platform break at (9, 19) frames the chest cell (10, 18) →
+        // `CheckChest` sees the missing support and pops it.
+        clear_cell(&mut w, 10, 19);
+        let kill = kill_tile_rng(&mut w, 9, 19, false).unwrap();
         assert_all_gone(&w, &[(10, 17), (11, 17), (10, 18), (11, 18)]);
         assert_eq!(kill.object_drops.len(), 1);
         assert_eq!(kill.object_drops[0].tile_kind, 21);
@@ -16031,38 +16061,38 @@ mod tests {
         // The full `Check3x3` bottom-support group (`WorldGen.cs:53654`):
         // 106/212/219/220/228/231/243/247/283, 300-308, 354/355/499/406/412/
         // 452/455/491/642/733. Every member breaks with no floor and records
-        // its `ObjectDrop`; the three in-core ids (`:53710-53715`,
-        // `:53764-53766`) carry the item, the rest resolve through the app's
-        // `by_tile` (`item: None`, pinned by the tr-app `kt5_7` witness).
+        // its `ObjectDrop`; the item table is the C# switch (`:53699-53807`),
+        // 231's larva arm spawning gore 300/301/302 + `SpawnOnPlayer(222)`
+        // with no item (`:53770-53798`).
         for (kind, item) in [
-            (106u16, None::<i32>),
-            (212, None),
-            (219, Some(997i32)),
-            (220, None),
-            (228, None),
+            (106u16, Some(363i32)),
+            (212, Some(951)),
+            (219, Some(997)),
+            (220, Some(998)),
+            (228, Some(1120)),
             (231, None),
-            (243, None),
-            (247, None),
-            (283, None),
-            (300, None),
-            (301, None),
-            (302, None),
-            (303, None),
-            (304, None),
-            (305, None),
-            (306, None),
-            (307, None),
-            (308, None),
-            (354, None),
-            (355, None),
-            (499, None),
-            (406, None),
-            (412, None),
-            (452, None),
-            (455, Some(3747i32)),
-            (491, None),
-            (642, Some(5296i32)),
-            (733, None),
+            (243, Some(1430)),
+            (247, Some(1551)),
+            (283, Some(2172)),
+            (300, Some(2192)),
+            (301, Some(2193)),
+            (302, Some(2194)),
+            (303, Some(2195)),
+            (304, Some(2196)),
+            (305, Some(2197)),
+            (306, Some(2198)),
+            (307, Some(2203)),
+            (308, Some(2204)),
+            (354, Some(2999)),
+            (355, Some(3000)),
+            (499, Some(4142)),
+            (406, Some(3365)),
+            (412, Some(3549)),
+            (452, Some(3742)),
+            (455, Some(3747)),
+            (491, Some(4076)),
+            (642, Some(5296)),
+            (733, Some(5113)),
         ] {
             let mut w = object_world();
             place_3x3(&mut w, kind);
@@ -16289,12 +16319,16 @@ mod tests {
                 }
             }
             assert!(w.tile(12, 20).is_some_and(|t| !t.active()), "the hit block");
-            // Positive control: the dispatch route must be live. Break the
-            // chest's own floor cell — `CheckChest`'s support arm then refuses
-            // to keep it and the chest pops with its record.
+            // Positive control: the dispatch route must be live. The floor
+            // cell under the chest cannot be hit directly (`CheckTileBreakability`
+            // :63028-63029 refuses it: num == 2), so it is cleared and the
+            // neighbour floor break at (9, 20) frames the chest cell (10, 19) —
+            // `CheckChest`'s support arm refuses to keep it and the chest pops
+            // with its record.
             let mut w = object_world();
             set_chest(&mut w, 10, 18, 21, style);
-            let kill = kill_tile_rng(&mut w, 10, 20, false).unwrap();
+            clear_cell(&mut w, 10, 20);
+            let kill = kill_tile_rng(&mut w, 9, 20, false).unwrap();
             assert_eq!(kill.kind, 1);
             assert!(
                 kill.object_drops.iter().any(|d| d.tile_kind == 21),
@@ -18408,7 +18442,11 @@ mod tests {
             check_object(&mut w, 10, 12, &mut rng(), false, &|_, _| false).expect("171 breaks");
         assert_eq!(plan.drop.unwrap().item, Some(1873));
 
-        // TE 470 framing: floor break kills the 2x3 doll and drops 498.
+        // TE 470 framing: a direct break of the floor under the doll is refused
+        // (`CheckTileBreakability` -> 2: 470 is a container above the solid,
+        // `WorldGen.cs:63007-63019`, `IsAContainer` `:49298-49305`), so the
+        // doll falls to its framing check (`TEDisplayDoll.Framing_CheckTile`):
+        // the missing floor kills the 2x3 doll and drops 498.
         let mut w = object_world();
         for k in 0..2 {
             for l in 0..3 {
@@ -18416,7 +18454,13 @@ mod tests {
             }
         }
         w.tile_entities.place_unchecked(TeKind::DisplayDoll, 10, 17);
-        let kill = kill_tile(&mut w, 10, 20, false, &mut rng()).expect("floor dies");
+        assert!(
+            kill_tile(&mut w, 10, 20, false, &mut rng()).is_none(),
+            "a direct floor break under the container 470 is refused"
+        );
+        clear_cell(&mut w, 10, 20);
+        clear_cell(&mut w, 11, 20);
+        let kill = square_tile_frame_record(&mut w, 10, 19, &mut rng());
         let doll = kill
             .object_drops
             .iter()

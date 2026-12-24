@@ -5243,27 +5243,29 @@ mod d105_tests {
 
     /// c31749/c31750: the `:16611-16651` hollow-fill else-if belongs to the
     /// inner `SolidTile && CanBeClearedDuringGeneration` if (`:16531`), not
-    /// to the outer `:16529` branch. An empty cell over a solid
-    /// floor (30, 29) under inactive air therefore fills its right neighbour
-    /// (31, 29) with the floor's kind and draws the `Next(2)` slope roll.
+    /// to the outer `:16529` branch. An empty cell (30, 29) over a solid
+    /// floor (30, 30), with the `:16613` arm-1 shoulders — solid right
+    /// (31, 29) and lower-left (29, 30), inactive left (29, 29) and
+    /// upper-right (31, 28) — therefore fills itself with the floor's kind
+    /// and draws the `Next(2)` slope roll.
     #[test]
     fn w4_a19_smooth_world_hollow_fill_is_else_of_inner_if() {
         let mut w = World::new("sm".into(), 60, 60);
-        for (x, y, k) in [(29, 30, 1u16), (30, 30, 1), (32, 29, 3)] {
+        for (x, y, k) in [(29, 30, 1u16), (30, 30, 1), (31, 29, 1)] {
             let i = w.index(x, y);
             w.tiles[i].kind = k;
             w.tiles[i].flags |= FLAG_ACTIVE;
         }
         let mut rng = Rng::from_seed(7);
         pass_smooth_world(&mut w, &mut rng);
-        let filled = w.tile(31, 29).unwrap();
+        let filled = w.tile(30, 29).unwrap();
         assert!(
             filled.active() && filled.kind == 1,
-            "the hollow fill copies the floor kind into (31, 29)"
+            "the hollow fill copies the floor kind into (30, 29)"
         );
         // Sweep 1: the hollow-fill `Next(2)` at (30, 29) plus the four
         // `:16653` cells whose above neighbour is active ((29, 31), (30, 31),
-        // (31, 30), (32, 30)); sweep 2: 400 rolls.
+        // (31, 30), and (30, 30) once (30, 29) is filled); sweep 2: 400 rolls.
         let mut replay = Rng::from_seed(7);
         for _ in 0..405 {
             let _ = replay.range(0, 2);

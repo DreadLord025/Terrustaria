@@ -977,6 +977,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(476);
         let mut oracle = UnifiedRandom::new(476);
         let mut n = mimic(100.0, 100.0);
+        n.target = 0; // `Main.player[target]` — the live slot the aim reads
         n.ai[0] = 8.0;
         n.ai[1] = 19.0; // the bump makes 20 → the burst
         let mut e = env(&w, &players, &mut rng);

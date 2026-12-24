@@ -370,7 +370,10 @@ fn pylon_spawn_in_world_dust(
         8 => (0.7, 0.7, 0.7),
         _ => (1.0, 1.0, 1.0),
     };
-    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
+    // `new Color(r,g,b,1f)` (FNA `Color.cs`: `Math.Round(MathHelper.Clamp(v,0f,1f) * byte.MaxValue)`):
+    // f32 multiply, clamp [0,1], round half-to-even — NOT a truncation
+    // (0.05 → 12.75 → 13, 0.3 → 76.5f → 76; mirrors `teleport_dust.rs:482-507`).
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8;
     let idx = nd(
         rng, dust, ctx, world, Vec2::new(rect.0 as f32, rect.1 as f32), rect.2, rect.3,
         43, 0.0, 0.0, 254, Color::new(byte(r), byte(g), byte(b), 255), 0.5,
@@ -969,8 +972,10 @@ mod tests {
 
     /// W4-e1 site 16768 — style 9 (pylon) gate pass replays
     /// `TeleportPylonsSystem.SpawnInWorldDust`: type 43 in the Inflate(5,5)
-    /// hitbox, colour table from `lastTeleportPylonStyleUsed`, alpha 254,
-    /// scale 0.5, velocity ×0.1 then Y −0.2, on the same RNG stream.
+    /// hitbox, colour table from `lastTeleportPylonStyleUsed` (FNA half-to-even
+    /// colour ctor), alpha 254, scale ARG 0.5 (× the `Dust.cs:197-198`
+    /// `1 + Next(-20,21)*0.01` roll), velocity ×0.1 then Y −0.2, on the same
+    /// RNG stream.
     #[test]
     fn w4_e1_teleport_pylon_dust_and_stream() {
         let w = world();
@@ -988,7 +993,7 @@ mod tests {
         let _ = mirror.next_max(100);
         let idx = mpool.new_dust(
             &mut mirror, &c, &w, Vec2::new(95.0, 195.0), 30, 50, 43,
-            0.0, 0.0, 254, Color::new(12, 204, 76, 255), 0.5,
+            0.0, 0.0, 254, Color::new(13, 204, 76, 255), 0.5,
         );
         let md = mpool.slot_mut(idx);
         md.velocity *= 0.1;
@@ -996,12 +1001,34 @@ mod tests {
         let d = pool.slot(0);
         assert_eq!(d.dust_type, 43);
         assert_eq!(d.alpha, 254);
-        assert_eq!(d.scale, 0.5);
+        // FNA float-ctor colour: `(0.05, 0.8, 0.3)` → `(13, 204, 76)`, alpha 1 → 255.
+        assert_eq!(d.color, Color::new(13, 204, 76, 255));
+        // `Dust.cs:197-198`: the final scale is the 0.5 Scale arg times the
+        // `1 + Next(-20,21)*0.01` roll ([0.8, 1.2]) — not a flat 0.5.
+        assert_eq!(d.scale, md.scale);
+        assert!(
+            d.scale >= 0.4 && d.scale <= 0.6,
+            "Scale 0.5 × the [0.8, 1.2] roll, got {}",
+            d.scale
+        );
         assert_eq!(d.position, md.position);
         assert_eq!(d.velocity, md.velocity);
         assert!(d.position.x >= 95.0 && d.position.x < 125.0);
         assert!(d.position.y >= 195.0 && d.position.y < 245.0);
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
+        // Independent oracle for the Scale arg: replay the pool's default-block
+        // draws (`Dust.cs:177-198`) with literal arithmetic, then the pylon tail.
+        let mut probe = UnifiedRandom::new(5);
+        let _gate = probe.next_max(100);
+        let dx = probe.next_max(30 - 4) as f32 + 4.0;
+        let dy = probe.next_max(50 - 4) as f32 + 4.0;
+        let vx = probe.next_range(-20, 21) as f32 * 0.1;
+        let vy = probe.next_range(-20, 21) as f32 * 0.1;
+        let _frame_y = probe.next_max(3);
+        let want_scale = (1.0 + probe.next_range(-20, 21) as f32 * 0.01) * 0.5;
+        assert_eq!(d.position, Vec2::new(95.0 + dx, 195.0 + dy));
+        assert!((d.velocity - Vec2::new(vx * 0.1, vy * 0.1 - 0.2)).length() < 1e-5);
+        assert!((d.scale - want_scale).abs() < 1e-6);
         // Colour table: Snow (6) blue 1.2 clamps to 255; unknown (42 byte) white.
         let b6 = TeleportVisualsDust { pylon_style: 6, ..b };
         let mut pool = DustPool::new();

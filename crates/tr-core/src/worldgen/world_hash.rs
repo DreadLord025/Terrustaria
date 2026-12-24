@@ -1164,9 +1164,9 @@ mod tests {
     // test on the current tree: the `assert_eq!(a, b)` determinism half
     // passed in the same run and the pin assert failed with the new value
     // only. Old -> new: 3439261134 -> 1011882219. (SUPERSEDED by the
-    // 2026-12-20 re-pin note at the end of this block: the current pin is
-    // 2639310795.)
-    const SEED42_512: u32 = 2639310795;
+    // 2026-12-23 audit-4 re-pin note at the end of this block: the current
+    // pin is 1065938588.)
+    const SEED42_512: u32 = 1065938588;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1827,9 +1827,10 @@ mod tests {
     // The full-size world definitely places the new decor and the dungeon,
     // so its tile bytes move BY DESIGN. Measured by running THIS test on the
     // current tree: `a == b` held in the same run, only the pin assert moved.
-    // Old -> new: 3427507758 -> 4055068289. (SUPERSEDED by the 2026-12-20
-    // re-pin note at the end of this block: the current pin is 3426488749.)
-    const DEFAULT_WORLD: u32 = 3426488749;
+    // Old -> new: 3427507758 -> 4055068289. (SUPERSEDED by the 2026-12-23
+    // audit-4 re-pin note at the end of this block: the current pin is
+    // 1899784966.)
+    const DEFAULT_WORLD: u32 = 1899784966;
     // Audit-4 p01105 (code-only): the deterministically flattened near-spawn
     // lake shelf is gone from `terrain.rs::surface_height_map_impl` (69
     // columns at spawn+150 written to one level; C# `TerrainPass.cs` has no
@@ -2072,6 +2073,28 @@ mod tests {
     // 1734584670 / DEFAULT_WORLD 575994316 at GATE-MAHOGANY; the
     // 2026-12-14 note directly above the SEED42_512 constant is the
     // 1011882219 step superseded here).
+    // 2026-12-23 audit-4 re-pin (FIXES/_tests_run1.log, the audit-4 test
+    // run on the current tree): the audit-4 worldgen fidelity fixes
+    // (p01105 terrain lake-shelf removal, p01160 FillColumn truncation +
+    // baked desert-band removal, and the other merged worldgen movers)
+    // moved both generated worlds BY DESIGN. The `assert_eq!(a, b)`
+    // determinism halves passed in the same run (the failure was the pin
+    // assert only: 1981839122 vs 2639310795 and 3485188697 vs 3426488749);
+    // the hash algorithm itself is unchanged. New pins:
+    // SEED42_512 -> 1981839122, DEFAULT_WORLD -> 3485188697. This entry
+    // supersedes every logged value before it.
+    // 2026-12-23 round-2 re-pin (FIXES/failing_by_lead/lead-10-r2.txt, the
+    // central run on the merged audit-4 tree): the wave's C#-faithful fixes
+    // landed after the audit-4 pin measurement and moved both generated
+    // worlds BY DESIGN — the liquid-merge `ReplaceTile` path (F438 c3081,
+    // `liquid.rs`), plus the worldgen/biome/settle-liquids pass fixes
+    // (`biomes.rs`, `biome_detail.rs`, `settle_liquids.rs`, `surface.rs`,
+    // `micro_finish.rs`, `pipeline.rs`, `meteor.rs`, `edit/place.rs`). None
+    // is a hash-algorithm change: both `assert_eq!(a, b)` determinism halves
+    // passed in the same run (the failure was the pin assert only:
+    // 1065938588 vs 1981839122 and 1899784966 vs 3485188697). New pins:
+    // SEED42_512 -> 1065938588, DEFAULT_WORLD -> 1899784966. This entry
+    // supersedes every logged value before it.
     #[test]
     fn the_512_seed_42_world_hashes_to_the_pinned_constant() {
         let opts = GenOptions {

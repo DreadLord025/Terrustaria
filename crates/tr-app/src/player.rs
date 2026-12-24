@@ -16970,6 +16970,8 @@ impl Player {
         self.grav_control = false;
         // `:18488` — `gravControl2 = false`; the 1131 equip row re-arms it.
         self.grav_control2 = false;
+        // `:18795` — Bleeding (30) sets it in UpdateBuffs (`:10106`).
+        self.bleed = false;
         self.confused = false;
         self.silence = false;
         self.dazed = false;
@@ -35864,15 +35866,21 @@ mod tests {
     fn s1_e_7a_featherfall_caps_the_fall_and_refreshes_the_fall_origin() {
         // `Player.cs:10054` + `:27555-27562`: the /3 cap, the hover-up /10
         // tighten; `:25560-25563`: slowFall keeps the fall origin at the row.
-        let w = ground_world();
+        let w = fall_world();
         let mut p = Player::spawn(&w);
         // audit3 c1243 — `Player::spawn` now runs `Spawn_SetPositionAtWorldSpawn`
         // (`Player.cs:38154-38164`), whose descent lands ground_world's raw
         // row-40 spawn on the row-60 floor; lift the witness into the air
         // (`Spawn_GetPositionAtSpawn`'s old raw cell) to exercise the fall cap.
-        p.y = 40.0 * TILE_PX - HEIGHT;
+        // The drop must sit below the `num6 < 0.8` space band (`:25560`):
+        // fall_world's surface row 400 puts row 300 in full gravity.
+        p.y = 300.0 * TILE_PX - HEIGHT;
         p.fall_start = (p.y / TILE_PX) as i32;
-        p.buffs.add_buff(8, 600);
+        // The drop from the row-300 start to fall_world's row-400 floor is
+        // ~100 tiles: after the hover latch (~1 px/tick) the refresh must
+        // outlast the whole descent (C# `:25560-25563`), so hold the buff
+        // longer than the landing loop.
+        p.buffs.add_buff(8, 4000);
         for _ in 0..40 {
             p.update(&w, PlayerInput::default());
         }
@@ -35888,7 +35896,7 @@ mod tests {
         p.update(&w, PlayerInput::default());
         assert!((p.vy - cap / 10.0).abs() < 1e-4, "vy {}", p.vy);
         // Let it land — the refreshed origin means no fall damage.
-        for _ in 0..600 {
+        for _ in 0..2500 {
             p.update(&w, PlayerInput::default());
         }
         assert!(p.on_ground);
@@ -38189,6 +38197,10 @@ mod tests {
             right: true,
             ..Default::default()
         };
+        // `releaseRight` starts false (`Player.cs:1758`, refreshed at tick end
+        // `:27812-27818`): one released tick makes the first press a real
+        // double-tap edge (it only ARMS `dashTime = 15`).
+        p.update(&w, PlayerInput::default());
         p.update(&w, held);
         p.update(&w, PlayerInput::default());
         for _ in 0..3 {
@@ -41555,7 +41567,11 @@ mod tests {
         p.pulley = true;
         p.pulley_dir = 2;
         p.x = 160.0;
-        let i = w.index(9, 118);
+        // The snap box now uses the player's own rows (the settled fixture is
+        // not grounded in this 200-tall world), so the tile overlaps the box
+        // only after the snap to x 158.
+        let ty = (p.y / 16.0) as i32 + 1;
+        let i = w.index(9, ty);
         w.tiles[i] = Tile { kind: 1, ..Default::default() };
         w.tiles[i].flags |= FLAG_ACTIVE;
         p.change_dir(&w, -1);
@@ -42111,7 +42127,7 @@ mod tests {
     /// (worldSurface/6))`, `Player.cs:24846-24868`) is 1.0 there, so falls keep
     /// full gravity and take fall damage. The resting feet row is 397
     /// (`400*16 - HEIGHT`).
-    fn fall_world() -> World {
+    pub(super) fn fall_world() -> World {
         let mut w = World::new("t".into(), 64, 1200);
         for x in 0..64 {
             for y in 400..1200 {
@@ -42232,18 +42248,20 @@ mod tests {
         let mut p = Player::spawn(&w);
         p.max_hp = 1000;
         p.hp = 1000;
-        p.buffs.add_buff(156, 600); // Petrified
+        p.buffs.add_buff(156, 600); // Petrified — armed by the UpdateBuffs wiring pass
         p.y = 365.0 * TILE_PX;
         p.fall_start = 365;
         for _ in 0..600 {
-            p.update(&w, PlayerInput::default());
+            // The production tick owns the 156 debuff flag in `buff_frame_wiring`
+            // (the plain `update` wrapper never sets `stoned`).
+            update_with_pool(&mut p, &w);
             if p.on_ground {
                 break;
             }
         }
         // `:25479` — the petrified branch of the same rest block runs on the
         // tick after the landing collision (`velocity.Y` is read pre-gravity).
-        p.update(&w, PlayerInput::default());
+        update_with_pool(&mut p, &w);
         let landed = (p.y / TILE_PX) as i32;
         // (fell - 2) * 20 = (32 - 2) * 20 = 600, minus the flat petrify hit of
         // 20 taken the moment the buff appeared.
@@ -42882,24 +42900,24 @@ mod tests {
         // `Player.cs:38071-38152`, `Spawn_DescendFromDefaultSpace`), so the
         // spawn cell no longer sets the drop height: place the body at the
         // drop row and pin `fallStart` there (the C# `:25487` subtraction).
-        let w = ground_world();
+        let w = fall_world();
         let mut p = Player::spawn(&w);
-        p.y = 30.0 * TILE_PX;
-        p.fall_start = 30;
-        p.fall_start2 = 30;
+        p.y = 370.0 * TILE_PX;
+        p.fall_start = 370;
+        p.fall_start2 = 370;
         for _ in 0..300 {
             p.update(&w, PlayerInput::default());
         }
-        // The hitbox top lands at 60 - 42/16 = 57.4 tiles, so the drop is ~27:
-        // 2.4 tiles over the safe distance.
+        // The hitbox top lands at 400 - 42/16 = 397.4 tiles, so the drop is ~27:
+        // 2.4 tiles over the safe distance. (fall_world: below the space band.)
         assert!(p.on_ground);
         assert!(p.hp < 90 && p.hp > 0, "hp {}", p.hp);
 
-        let w = ground_world();
+        let w = fall_world();
         let mut p = Player::spawn(&w);
-        p.y = 50.0 * TILE_PX;
-        p.fall_start = 50;
-        p.fall_start2 = 50;
+        p.y = 390.0 * TILE_PX;
+        p.fall_start = 390;
+        p.fall_start2 = 390;
         for _ in 0..200 {
             p.update(&w, PlayerInput::default());
         }
@@ -43307,8 +43325,10 @@ mod tests {
         p.jump = 0;
         p.update(&w, PlayerInput { jump: true, ..Default::default() });
         assert_eq!(p.swim_time, 29, "flag4 arms the window (30, then the frame tick)");
-        // The ascent velocity: −6.01 + the tick's 0.2 gravity.
-        assert!((p.vy - -5.81).abs() < 1e-3, "the full wet ascent: {}", p.vy);
+        // The ascent velocity: −6.01 + the tick's 0.2 wet gravity, scaled by
+        // the C# space fade (`Player.cs:24846-24868`: `(Y/16 - 60) /
+        // (worldSurface/6)` clamps to 0.25 here, worldSurface 32 at y 800).
+        assert!((p.vy - (-6.01 + 0.2 * 0.25)).abs() < 1e-3, "the full wet ascent: {}", p.vy);
         assert_eq!(p.jump, 30, "the hold boost arms");
         // Without the flipper the wet player does NOT swim (no −2 stand-in).
         let mut q = Player::spawn(&w);
@@ -44756,12 +44776,15 @@ mod tests {
     /// edge dismounts (`:26857-26860` → `Mount.TryDismount`).
     #[test]
     fn off_track_friction_is_point_two_and_direction_press_dismounts() {
-        let mut w = cart_world();
-        rail_run(&mut w, 40, 30, 44); // the run ends in open air
+        // Row 130 in a 320-tall world sits in the full 0.4-gravity band
+        // (Player.cs:24846-24868); `cart_world`'s 0.25 floor stretches the
+        // 3-row fall to ~28 ticks and bleeds the roll below 1 px/tick.
+        let mut w = World::new("cart".into(), 200, 320);
+        rail_run(&mut w, 130, 30, 44); // the run ends in open air
         for x in 36..80 {
-            place_stone(&mut w, x, 43); // the landing floor 3 rows down
+            place_stone(&mut w, x, 133); // the landing floor 3 rows down
         }
-        let mut p = cart_on_rail(&w, 40, 35.0 * 16.0 + 8.0, 6.0);
+        let mut p = cart_on_rail(&w, 130, 35.0 * 16.0 + 8.0, 6.0);
         // Ride off the end and fall to the floor; the settle is complete when
         // the off-track-at-rest flag is up with the body at rest.
         for _ in 0..90 {
@@ -44807,9 +44830,13 @@ mod tests {
     /// leaves the rail, the mount stays, and the rider lands back.
     #[test]
     fn jump_from_the_cart_uses_the_cart_jump_stats() {
-        let mut w = cart_world();
-        rail_run(&mut w, 40, 30, 120);
-        let mut p = cart_on_rail(&w, 40, 35.0 * 16.0 + 8.0, 6.0);
+        // Row 130 in a 320-tall world (worldSurface 80) sits in the full
+        // 0.4-gravity band (Player.cs:24846-24868 reaches 1.0 at row 60 +
+        // worldSurface/6 = 73.3); the 200-tall `cart_world` caps gravity at
+        // its 0.25 floor around row 40.
+        let mut w = World::new("cart".into(), 200, 320);
+        rail_run(&mut w, 130, 30, 120);
+        let mut p = cart_on_rail(&w, 130, 35.0 * 16.0 + 8.0, 6.0);
         p.update(&w, PlayerInput::default());
         assert!(p.on_track, "seated");
         p.update(
@@ -44848,15 +44875,17 @@ mod tests {
     /// no fall damage; the same drop onto stone does.
     #[test]
     fn landing_on_rails_zeroes_fall_damage() {
-        // The rail catch: a 30-row drop lands harmlessly.
+        // The rail catch: a 30-row drop lands harmlessly. The rail sits below
+        // the `num6 < 0.8` space band (`:25560`, which resets fallStart every
+        // tick) so the fall actually accrues.
         let mut w = cart_world();
-        rail_run(&mut w, 40, 30, 60);
-        let mut p = cart_on_rail(&w, 40, 40.0 * 16.0 + 8.0, 0.0);
-        p.y = 10.0 * 16.0;
+        rail_run(&mut w, 100, 30, 60);
+        let mut p = cart_on_rail(&w, 100, 40.0 * 16.0 + 8.0, 0.0);
+        p.y = 70.0 * 16.0;
         p.prev_y = p.y;
-        p.fall_start = 10;
-        p.fall_start2 = 10;
-        for _ in 0..90 {
+        p.fall_start = 70;
+        p.fall_start2 = 70;
+        for _ in 0..120 {
             p.update(&w, PlayerInput::default());
         }
         assert!(p.on_track, "landed on the rail");
@@ -44864,16 +44893,16 @@ mod tests {
         // The same drop onto stone hurts.
         let mut w2 = cart_world();
         for x in 30..60 {
-            place_stone(&mut w2, x, 41);
+            place_stone(&mut w2, x, 101);
         }
         let mut p2 = Player::spawn(&w2);
         p2.mount_cart();
         p2.x = 40.0 * 16.0 - 10.0;
-        p2.y = 10.0 * 16.0;
+        p2.y = 70.0 * 16.0;
         p2.prev_y = p2.y;
-        p2.fall_start = 10;
-        p2.fall_start2 = 10;
-        for _ in 0..90 {
+        p2.fall_start = 70;
+        p2.fall_start2 = 70;
+        for _ in 0..120 {
             p2.update(&w2, PlayerInput::default());
         }
         assert!(p2.hp < 100, "the same drop onto stone hurts: {}", p2.hp);
@@ -45836,11 +45865,11 @@ mod tests {
     fn the_bunny_nullifies_fall_damage_and_the_unicorn_scales_it() {
         // DW-2.4 — `Player.cs:25496-25499` (bunny zero) + `:25545-25548`
         // (the FallDamage multiplier) + `:25488-25491` (CanFly zero).
-        let w = ground_world();
+        let w = fall_world();
         let mut p = Player::spawn(&w);
         p.set_mount(1, false); // Bunny — the nullify
-        p.y = 25.0 * TILE_PX;
-        p.fall_start = 25;
+        p.y = 365.0 * TILE_PX;
+        p.fall_start = 365;
         for _ in 0..600 {
             p.update(&w, PlayerInput::default());
             if p.on_ground {
@@ -45854,8 +45883,8 @@ mod tests {
         // Rudolph can fly — `CanFly` zeroes the fall distance too
         p.dismount(&w, false);
         p.set_mount(0, false);
-        p.y = 25.0 * TILE_PX;
-        p.fall_start = 25;
+        p.y = 365.0 * TILE_PX;
+        p.fall_start = 365;
         p.hp = 100;
         for _ in 0..600 {
             p.update(&w, PlayerInput::default());
@@ -45869,8 +45898,8 @@ mod tests {
         // Unicorn — 0.2x: (30 - 25) * 10 = 50 -> x0.2 = 10
         p.dismount(&w, false);
         p.set_mount(10, false);
-        p.y = 25.0 * TILE_PX;
-        p.fall_start = 25;
+        p.y = 365.0 * TILE_PX;
+        p.fall_start = 365;
         p.hp = 100;
         for _ in 0..600 {
             p.update(&w, PlayerInput::default());
@@ -45891,11 +45920,11 @@ mod tests {
         // mount.ExtraFall`) + `Mount.cs:869-872` (heightBoost 20, fallDamage
         // 0.5, extraFall 10): a 30-tile fall with the Slime mount stays under
         // `25 + 10`.
-        let w = ground_world();
+        let w = fall_world();
         let mut p = Player::spawn(&w);
         p.set_mount(3, false);
-        p.y = 30.0 * TILE_PX;
-        p.fall_start = 30;
+        p.y = 370.0 * TILE_PX;
+        p.fall_start = 370;
         for _ in 0..600 {
             p.update(&w, PlayerInput::default());
             if p.on_ground {
@@ -45911,8 +45940,8 @@ mod tests {
         // 0.5 = 55`). Proves the extraFall row feeds the threshold.
         let mut q = Player::spawn(&w);
         q.set_mount(3, false);
-        q.y = 20.0 * TILE_PX;
-        q.fall_start = 20;
+        q.y = 360.0 * TILE_PX;
+        q.fall_start = 360;
         for _ in 0..600 {
             q.update(&w, PlayerInput::default());
             if q.on_ground {
@@ -45995,7 +46024,24 @@ mod tests {
     /// jump on every grounded, held tick (the vanilla bounce).
     #[test]
     fn f1_9_constant_jump_mounts_bounce_while_jump_is_held() {
-        let w = ground_world();
+        // Full-gravity ground: the 128-tall `ground_world` puts its floor at
+        // row 60 inside the Space-layer fade (Player.cs:24846-24868), so its
+        // gravity is 0.25x and one Slime hop lasts ~185 ticks. Floor at row
+        // 120 in a 256-tall world (worldSurface 64 -> fade ends at row 70.7)
+        // keeps gravity at 0.4.
+        let mut w = World::new("t".into(), 64, 256);
+        for x in 0..64 {
+            for y in 120..256 {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        w.spawn_x = 10;
+        w.spawn_y = 100;
         let mut p = Player::spawn(&w);
         for _ in 0..60 {
             p.update(&w, PlayerInput::default());
@@ -46009,7 +46055,7 @@ mod tests {
         };
         let mut bounces = 0;
         let mut prev_vy = 0.0;
-        for _ in 0..180 {
+        for _ in 0..240 {
             p.update(&w, held);
             if p.vy < 0.0 && prev_vy >= 0.0 {
                 bounces += 1; // a fresh jump (rising from rest/apex)
@@ -48812,21 +48858,21 @@ mod tests {
         /// forced BEFORE the Hurt (`:25543`) so a fall lands through i-frames.
         #[test]
         fn fall_damage_threshold_and_curve() {
-            let w = ground_world();
-            // The feet rest on row 57 in `ground_world`.
-            let (lost, landed) = drop_and_settle(&w, 32); // fell 25
-            assert_eq!((lost, landed), (0, 57), "25 tiles is the free edge");
-            assert_eq!(drop_and_settle(&w, 31).0, 10, "fell 26 -> 1 tile * 10");
-            assert_eq!(drop_and_settle(&w, 25).0, 70, "fell 32 -> 7 tiles * 10");
-            assert_eq!(drop_and_settle(&w, 23).0, 90, "fell 34 -> 9 tiles * 10");
+            let w = fall_world();
+            // The feet rest on row 397 in `fall_world` (below the space band).
+            let (lost, landed) = drop_and_settle(&w, 372); // fell 25
+            assert_eq!((lost, landed), (0, 397), "25 tiles is the free edge");
+            assert_eq!(drop_and_settle(&w, 371).0, 10, "fell 26 -> 1 tile * 10");
+            assert_eq!(drop_and_settle(&w, 365).0, 70, "fell 32 -> 7 tiles * 10");
+            assert_eq!(drop_and_settle(&w, 363).0, 90, "fell 34 -> 9 tiles * 10");
             // Mid-iframes (a contact hit landed a moment ago): `:25543`
             // clears `immune` before the Hurt, so the fall still lands.
             let mut p = Player::spawn(&w);
             p.immune = true;
             p.immune_time = 600;
             p.hurt_cd = 10.0;
-            p.y = 25.0 * TILE_PX;
-            p.fall_start = 25;
+            p.y = 365.0 * TILE_PX;
+            p.fall_start = 365;
             for _ in 0..600 {
                 p.update(&w, PlayerInput::default());
                 if p.on_ground {
@@ -53318,10 +53364,11 @@ mod w4_f3_wall_stealth_tests {
         // no step request. Facing -1 vs push +1: penalty, request fires.
         // (The C# reads `direction`, not the keys.) The over-max left arm
         // (`:20076-20089`) runs only `runAcceleration * 0.2` for negative
-        // vx (`velocity.X > runSlowdown` is false), so vx moves from mid
-        // to mid - 0.02 (more negative): start mid-band so the post-step
-        // value still straddles the two thresholds.
+        // vx (`velocity.X > runSlowdown` is false), then the flag2 wind tail
+        // (`:20212-20218`) adds the positive num2 (no clamp crossing):
+        // mid - 0.02 + 0.06576 stays mid-band and straddles the two thresholds.
         let mid = -(lowered + normal) / 2.0; // -3.1848
+        let expected_vx = mid - p.run_acceleration * 0.2 + num2;
         p.vx = mid;
         p.facing = 1;
         p.run_sound_delay = 0;
@@ -53329,8 +53376,8 @@ mod w4_f3_wall_stealth_tests {
         p.horizontal_movement(&w, PlayerInput { left: true, ..Default::default() }, 0.7);
         let same_dir = p.pending_step_sound.is_some();
         assert!(
-            (p.vx - (mid - p.run_acceleration * 0.2)).abs() < 1e-5,
-            "negative vx gets the accel*0.2 step (:20084), not a runSlowdown decay"
+            (p.vx - expected_vx).abs() < 1e-5,
+            "negative vx gets the accel*0.2 step (:20084) plus the wind tail (:20212-20218), not a runSlowdown decay"
         );
         p.vx = mid;
         p.facing = -1;
@@ -55188,7 +55235,7 @@ mod princess_weapon_use_tests {
 /// AUDIT 3 — F085 witnesses (`crates/tr-app/src/player.rs` clusters).
 #[cfg(test)]
 mod audit3_f085_tests {
-    use super::tests::{ground_world, liquid_pool_world};
+    use super::tests::{fall_world, ground_world, liquid_pool_world};
     use super::*;
     use tr_core::tile::{FLAG_ACTIVE, Tile};
 
@@ -55282,6 +55329,11 @@ mod audit3_f085_tests {
         let w = ground_world();
         let mut p = Player::spawn(&w);
         assert!(p.set_mount(43, false));
+        // `Player::spawn` puts the player on the floor; lift it into the air
+        // so this tick's vy != 0 survives (Mount.UpdateFrame clears the trick
+        // latch when velocity.Y == 0, Mount.cs:3749-3752).
+        p.y = 40.0 * TILE_PX;
+        p.prev_y = p.y;
         p.vy = 3.0;
         p.on_ground = false;
         p.jump = 0;
@@ -55354,8 +55406,10 @@ mod audit3_f085_tests {
         assert!(p.set_mount(57, false), "the roller-skate mount row");
         let x = 35.0 * 16.0 + 8.0 - 10.0;
         // MinecartSettings::default magnet = (x + 10, y + height/2 + 26);
-        // the rail magnet line is row * 16 + 6 (frame 1).
-        let y = 40.0 * 16.0 + 6.0 - (p.body_height() / 2.0 + 26.0);
+        // the rail magnet line is row * 16 + 6 (frame 1). Roller skates
+        // override it (Mount.cs:5233-5242): MagnetOffset (2, 21), texture
+        // width 4 -> magnet = (x + 10, y + height/2 + 21).
+        let y = 40.0 * 16.0 + 6.0 - (p.body_height() / 2.0 + 21.0);
         p.x = x;
         p.y = y;
         p.prev_x = x;
@@ -55409,19 +55463,19 @@ mod audit3_f085_tests {
     /// the fall distance on the landing rest tick.
     #[test]
     fn audit3_c1320_down_dash_zeroes_fall_damage() {
-        let w = ground_world();
+        let w = fall_world();
         let run = |down_dash: bool| {
             let mut p = Player::spawn(&w);
             p.x = 100.0;
-            p.y = 10.0 * TILE_PX;
+            p.y = 365.0 * TILE_PX;
             p.prev_y = p.y;
             p.vx = 0.0;
             // Airborne: the `:26241-26244` rest arm would `RefreshDoubleJumps`
             // (`:23040` clears `isPerformingJump_DownDash`) on a `vy == 0`
             // tick, so a Ram Rune dash only exists on a falling player.
             p.vy = 6.0;
-            p.fall_start = 10;
-            p.fall_start2 = 10;
+            p.fall_start = 365;
+            p.fall_start2 = 365;
             p.is_performing_jump_down_dash = down_dash;
             for _ in 0..150 {
                 p.update(&w, PlayerInput::default());
@@ -56363,7 +56417,7 @@ mod audit3_f131_tests {
 
 #[cfg(test)]
 mod audit3_f340_tests {
-    use super::tests::ground_world;
+    use super::tests::{fall_world, ground_world};
     use super::*;
 
     /// The production tick (`update_with_grapple_pooled` with the live pool),
@@ -56399,15 +56453,15 @@ mod audit3_f340_tests {
     /// `max_hp / 10`.
     #[test]
     fn audit3_c1321_lucky_break_uses_effective_stat_life_max2() {
-        let w = ground_world();
-        // Drop from tile 25 onto the row-57 surface: fell = 32, damage = 70.
+        let w = fall_world();
+        // Drop from tile 365 onto the row-397 surface: fell = 32, damage = 70.
         let drop = |hp: i32| -> Player {
             let mut p = Player::spawn(&w);
             p.max_hp = 1000;
             p.hp = hp;
             p.buffs.add_buff(113, 600); // Lifeforce: statLifeMax2 += 1000/5 = 200
-            p.y = 25.0 * TILE_PX;
-            p.fall_start = 25;
+            p.y = 365.0 * TILE_PX;
+            p.fall_start = 365;
             for _ in 0..600 {
                 update_with_pool(&mut p, &w);
                 if p.on_ground {

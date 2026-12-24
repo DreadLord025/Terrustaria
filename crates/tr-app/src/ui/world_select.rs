@@ -2493,16 +2493,18 @@ mod tests {
         // allowCropping: true) — exact 4200x1200 small / gameMode 0 + 1 /
         // evil 1 / seeds 0 / the header's seed text tail.
         assert_eq!(seed_hover_label(&e, measure), "Copy Seed: 1.1.1.0.0");
-        // Large crimson Master world with drunk|remix|zenith (1+32+128=161):
-        // size 3, gameMode 2 + 1 = 3, crimson overwrites corruption = 2.
+        // Large crimson Master world with drunk|remix|zenith: zenith is the
+        // "Everything" option (`WorldSeedOption_Everything.cs:22-34`), so its
+        // seven dependencies join the flags → sum 1+2+4+8+16+32+64+128 = 255.
+        // Size 3, gameMode 2 + 1 = 3, crimson overwrites corruption = 2.
         let mut big = world("B", 2, false, false);
         big.size_id = 2;
         big.width = 8400;
         big.height = 2400;
         big.crimson = true;
         big.seeds = F::DRUNK | F::REMIX | F::ZENITH;
-        assert_eq!(full_seed_text_from_entry(&big, ""), "3.3.2.161.");
-        assert_eq!(seed_hover_label(&big, measure), "Copy Seed: 3.3.2.161.");
+        assert_eq!(full_seed_text_from_entry(&big, ""), "3.3.2.255.");
+        assert_eq!(seed_hover_label(&big, measure), "Copy Seed: 3.3.2.255.");
         // Width bucket 0 (4200) with a non-standard height: the exact pair
         // `WorldFileData.cs:137-148` matches, so the size code is 0, not 1.
         let mut odd = world("D", 0, false, false);

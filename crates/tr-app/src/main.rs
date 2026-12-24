@@ -1413,8 +1413,11 @@ fn parse_arguments(args: &[String]) -> std::collections::HashMap<String, String>
         if a.starts_with('-') || a.starts_with('+') {
             if let Some(prev) = key.take() {
                 map.entry(prev).or_insert_with(|| value.clone());
-                value.clear();
             }
+            // `Utils.cs:197`: `text2 = ""` on EVERY flag token — the first
+            // flag also discards the leading non-flag tokens collected while
+            // `text` was still null (`Utils.cs:180-205`).
+            value.clear();
             key = Some(a.to_lowercase());
         } else {
             if !value.is_empty() {
@@ -1590,7 +1593,7 @@ const CRASH_LOG_NEWLINE: &str = if cfg!(windows) { "\r\n" } else { "\n" };
 /// (`tr_core::clock`'s module doc; docs/ANALYSIS.md "Crash-log write failure").
 fn crash_log_entry(unix_secs: u64, msg: &str) -> String {
     let nl = CRASH_LOG_NEWLINE;
-    format!("{}{msg}{nl}{nl}", crash_log_timestamp(unix_secs))
+    format!("{}{nl}{msg}{nl}{nl}", crash_log_timestamp(unix_secs))
 }
 
 /// `DateTime.Now` rendered `YYYY-MM-DD HH:MM:SS UTC` (Hinnant's
@@ -1824,7 +1827,15 @@ mod launch_args_tests {
         let args = argv(&["", "world.wld", "-j", "1.2.3.4", "extra"]);
         let p = client_launch_params(&args);
         assert_eq!(p.positional.as_deref(), Some("world.wld"));
-        assert_eq!(p.join.as_deref(), Some("1.2.3.4:7777"));
+        // `Utils.ParseArguements` resets the value on the first flag
+        // (`Utils.cs:197`) and then joins every following non-flag token onto
+        // that flag (`:199-206`): `-j` = "1.2.3.4 extra" (the leading
+        // "world.wld" does not leak into the value).
+        assert_eq!(
+            parse_arguments(&args).get("-j").map(String::as_str),
+            Some("1.2.3.4 extra")
+        );
+        assert_eq!(p.join.as_deref(), Some("1.2.3.4 extra:7777"));
         let only_flags = argv(&["-world", "My", "World.wld"]);
         assert_eq!(client_launch_params(&only_flags).positional, None);
         let empty = argv(&["", ""]);

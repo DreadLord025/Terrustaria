@@ -1213,8 +1213,12 @@ mod tests {
     /// `:17604-17606` exemptions — the latch gate (440/449/606 `ai[1] == 1` /
     /// 466 `localAI[1] == 1` / 580/640 `localAI[1] > 0`) and the aiStyle-10
     /// falling-block arm (`:17606-17625`, its own `TileCollision` chain never
-    /// writes `wetVelocity`) skip the drag: the helper keeps the un-scaled
-    /// velocity. All of these kinds set `ignoreWater = true` in `SetDefaults`
+    /// writes `wetVelocity`) skip the drag. The 440/449/606 `ai[1] == 1`
+    /// state is ALSO the `:20456` `UpdatePosition` skip, so its displacement
+    /// is zero (`HandleMovement`'s latch gate closes the whole wet arm too,
+    /// so `vel` is untouched); 466/580/640 latches are not skip-listed and
+    /// integrate the `:16775` pre-AI capture (the un-scaled velocity). All of
+    /// these kinds set `ignoreWater = true` in `SetDefaults`
     /// (`Projectile.cs:5151`/`:5255`/`:6581`/`:5436`/`:6341`/`:6940`), so the
     /// `wet = true` states below are forced (synthetic helper-level shapes;
     /// the machine never latches them wet).
@@ -1239,8 +1243,8 @@ mod tests {
             assert!(update_position_skips(&p), "kind {kind}: latch is in the skip list");
             assert_eq!(
                 wet_velocity(&p, &w),
-                Vec2::new(8.0, 4.0),
-                "kind {kind}: the ai[1] latch exempts"
+                Vec2::ZERO,
+                "kind {kind}: the ai[1] latch is also the :20456 skip — no wetVelocity integrate"
             );
             // Unlatched (ai[1] == 0) it drags normally.
             p.ai[1] = 0.0;

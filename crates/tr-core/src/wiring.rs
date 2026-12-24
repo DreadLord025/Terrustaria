@@ -3328,14 +3328,15 @@ impl Wiring {
         if self.net_mode == 1 {
             return;
         }
-        // The per-pass resets: the teleport pads (`:554-557`) and the pump
-        // queues (`:129-134`).
+        // The per-pass resets: the teleport pads (`:554-557`, unconditional);
+        // the pump queues reset only for a pass that has wires
+        // (`:559-563` `if (_wireList.Count > 0) { _numInPump = 0; _numOutPump = 0; … }`).
         self.teleport = [(-1.0, -1.0); 2];
-        self.in_pumps.clear();
-        self.out_pumps.clear();
         if !world.wires.any_in_rect(left, top, width, height, color) {
             return;
         }
+        self.in_pumps.clear();
+        self.out_pumps.clear();
         let seeds: Vec<(i32, i32)> = (left..left + width)
             .flat_map(|i| (top..top + height).map(move |j| (i, j)))
             .filter(|&(i, j)| world.wires.get(i, j, color))
@@ -8494,10 +8495,13 @@ mod device_tests {
     fn dw_3_1_the_bunny_cannon_emits_the_bunny_projectile() {
         // `Wiring.cs:1291-1301`: style 1 (`frameX = 72`) is the bunny — 350 dmg,
         // 8 knockback, `CheckMech(3600)`, `bunnyCannonCoolDown = 480`; the ammo
-        // map (`WorldGen.cs:51118-51121`) gives projectile 281 with the port's
-        // owner-0 `ai1 = owner + 1 = 1`. The firing column needs
-        // `frameX % 72 == 18`, so style 1's hit cell is `frameX = 90`.
+        // map (`WorldGen.cs:51118-51145`) gives projectile 281 with `ai1 = owner + 1`
+        // (`Wiring.cs:1330` passes `CurrentUser`; single-player forces
+        // `Main.myPlayer` = 0 at `Wiring.cs:83-86`/`:159`, so `ai1 = 1`).
+        // The firing column needs `frameX % 72 == 18`, so style 1's hit cell is
+        // `frameX = 90`.
         let (mut wiring, mut w) = rig(209, 72 + 18, 54);
+        wiring.set_current_user(0); // single-player owner: `Main.myPlayer` (0)
         let shots = trip(&mut wiring, &mut w);
         assert_eq!(shots.len(), 1);
         let shot = shots[0];
@@ -9789,16 +9793,20 @@ mod w4_c42_batch1_tests {
                 }
             }
         }
-        // The kills run (the cells die): the first kill (10, 20) runs the
-        // 3×2 `check_object` arm and queues the campfire's own drop
-        // (`WorldGen.cs:49559` GetCampfireItemDrop style 0 → item 966) at
-        // the anchor; later cells are already inactive, so exactly one drop
-        // is expected.
+        // The kills run (the cells die): the first kill (10, 20) clears the
+        // anchor cell and its `SquareTileFrame` walk (`WorldGen.cs:81694-81705`,
+        // 3×3 starting at (9, 19)) reaches the surviving cell (10, 21) first;
+        // `Check3x2(10, 21, 215)` (`WorldGen.cs:49678`) fails the square and
+        // spawns the campfire drop (`WorldGen.cs:50066-50068`
+        // GetCampfireItemDrop(0) → item 966, 32×32 rect) at the CHECK's
+        // trigger cell `(i, j) = (10, 21)`, then kills the rest under
+        // `destroyObject`; later cells are already inactive, so exactly one
+        // drop is expected.
         let drops = wiring.take_actuation_drops();
         assert_eq!(drops.len(), 1, "one campfire drop queued: {drops:?}");
         assert_eq!(drops[0].tile_kind, 215);
         assert_eq!(drops[0].item, Some(966), "GetCampfireItemDrop style 0");
-        assert_eq!((drops[0].x, drops[0].y), (10, 20), "drop at the anchor");
+        assert_eq!((drops[0].x, drops[0].y), (10, 21), "drop at the Check3x2 trigger cell");
     }
 
     #[test]
@@ -10435,6 +10443,10 @@ mod w4_f11_witness_legs {
             put(&mut w, 10, 17 + dy, 388, 0, fy);
             fy += steps[dy as usize] as i16;
         }
+        // `CheckTallGate`'s top/bottom `SolidTile` anchors (`WorldGen.cs:52221`):
+        // the trailing `TileFrame` tears down an anchorless gate.
+        put(&mut w, 10, 16, 1, 0, 0);
+        put(&mut w, 10, 22, 1, 0, 0);
         let mut wiring = Wiring::new();
         wiring.hit_wire_single(&mut w, 10, 17);
         assert_eq!(wiring.take_door_echoes(), vec![(4, 10, 17, 0)]);
@@ -10836,6 +10848,10 @@ mod w4_c42_final_seam_tests {
                 put(&mut w, 10 + col, 20 + row, 386, (col * 18) as i16, (row * 18) as i16);
             }
         }
+        // The opened 387's `CheckTrapDoor` side anchors (`WorldGen.cs:52144`):
+        // the trailing `TileFrame` tears an anchorless trapdoor down.
+        put(&mut w, 9, 21, 1, 0, 0);
+        put(&mut w, 12, 21, 1, 0, 0);
         let mut wiring = Wiring::new();
         // A box over EXACTLY the destination cell (10, 21). The C# gate
         // reads only `x`/`x + 1` at `y + 1` (`WorldGen.cs:51995`).
@@ -10854,6 +10870,8 @@ mod w4_c42_final_seam_tests {
                 put(&mut w2, 10 + col, 20 + row, 386, (col * 18) as i16, (row * 18) as i16);
             }
         }
+        put(&mut w2, 9, 21, 1, 0, 0);
+        put(&mut w2, 12, 21, 1, 0, 0);
         let mut wiring2 = Wiring::new();
         wiring2.set_entity_boxes(vec![(160.0, 352.0, 16.0, 16.0)]);
         wiring2.hit_wire_single(&mut w2, 10, 20);
@@ -10876,6 +10894,10 @@ mod w4_c42_final_seam_tests {
             for (k, y) in (14..=18).enumerate() {
                 put(w, 10, y, 388, 0, [0i16, 20, 38, 56, 74][k]);
             }
+            // `CheckTallGate`'s top/bottom `SolidTile` anchors (`WorldGen.cs:52221`):
+            // the trailing `TileFrame` tears down an anchorless gate.
+            put(w, 10, 13, 1, 0, 0);
+            put(w, 10, 19, 1, 0, 0);
         };
         // A box over EXACTLY the gate's LAST scanned row (18, y 288..304);
         // the pixel box is one cell, so only the decoded row set can hit it.
@@ -10951,6 +10973,10 @@ mod w4_c42_final_seam_tests {
                 put(&mut w, 10 + col, 20 + row, 386, (col * 18) as i16, (row * 18) as i16);
             }
         }
+        // The opened 387's `CheckTrapDoor` side anchors (`WorldGen.cs:52144`):
+        // the trailing `TileFrame` tears an anchorless trapdoor down.
+        put(&mut w, 9, 21, 1, 0, 0);
+        put(&mut w, 12, 21, 1, 0, 0);
         let mut wiring = Wiring::new();
         wiring.hit_wire_single(&mut w, 10, 20);
         assert_eq!(wiring.take_door_echoes(), vec![(3, 10, 20, 1)]);

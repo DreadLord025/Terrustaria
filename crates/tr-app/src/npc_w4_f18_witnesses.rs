@@ -12,10 +12,10 @@
 //! dontTakeDamageFromHostiles flags, the protocol-id round-trip and the
 //! bestiary resolution. (`netAlways` lives in `app::netglue`'s table.) The folded
 //! kinds (the Duck2 363 / DuckWhite2 365 / TruffleWormDigger 375 /
-//! CultistArcherWhite 380 — Hide=true) resolve their bestiary credit onto
-//! the walker/head row for the CREDIT, while `cs_id` keeps the variant's
-//! own vanilla type (the s1_f_3 exemption the walk applies); the draw
-//! sheet keeps the true vanilla type (`render_key` / `texture_net_id`).
+//! CultistArcherWhite 380 — Hide=true) have no bestiary `ENTRIES` row in
+//! 1.4.6.2 (`GetExclusions` skips every Hide row; `ModifyNPCIds` never
+//! remaps them), and `cs_id` keeps the variant's own vanilla type; the
+//! draw sheet keeps the true vanilla type (`render_key` / `texture_net_id`).
 //!
 //! The stat values are the `f18_stats.json` census (the exact `SetDefaults`
 //! fields, read arm-by-arm from `NPC.cs`); the citations below name each
@@ -97,16 +97,40 @@ fn pin(
     assert_eq!(kind.death_sound(), Some(death), "{kind:?} death sound");
     // The protocol id round-trips (the S1-F-1 bijection).
     assert_eq!(NpcKind::from_u16(kind.to_u16()), Some(kind), "{kind:?} round-trip");
-    // The bestiary resolves (the entry_for_npc expect never panics).
-    let entry = crate::bestiary::entry_for_npc(kind, SlimeVariant::Blue);
-    // The s1_f_3 invariant: cs_id == the entry's net_id only when the kind
-    // OWNS its entry. The Hide=true folded kinds (ArmedZombie 430, Duck2
-    // 363, DuckWhite2 365, CultistArcherWhite 380, TruffleWormDigger 375)
-    // keep their TRUE vanilla `NPC.type` in `cs_id` (the AI/type gates read
-    // it) while the bestiary credit folds onto the twin — the documented
-    // exemption the s1_f_3 walk applies too.
-    if entry.kind == kind {
-        assert_eq!(kind.cs_id() as i32, entry.net_id, "{kind:?} cs_id == entry net");
+    // The bestiary resolution: the four Hide=true variants (Duck2 363,
+    // DuckWhite2 365, TruffleWormDigger 375, CultistArcherWhite 380) have
+    // no `ENTRIES` row in 1.4.6.2 (`GetExclusions` skips every Hide row,
+    // `BestiaryDatabaseNPCsPopulator.cs:784-800`, and `ContentSamples.
+    // ModifyNPCIds` never remaps their credit ids, `ContentSamples.cs:949-
+    // 1067`), so `try_entry_for_npc` returns None; every other pinned kind
+    // resolves its entry (the `entry_for_npc` expect never panics).
+    match crate::bestiary::try_entry_for_npc(kind, SlimeVariant::Blue) {
+        Some(entry) => {
+            // The s1_f_3 invariant: cs_id == the entry's net_id only when the
+            // kind OWNS its entry. The Hide=true folded kinds (ArmedZombie
+            // 430, Seagull2/Grebe2 etc.) keep their TRUE vanilla `NPC.type`
+            // in `cs_id` (the AI/type gates read it) while the credit folds
+            // onto the twin — the documented exemption the s1_f_3 walk applies.
+            if entry.kind == kind {
+                assert_eq!(kind.cs_id() as i32, entry.net_id, "{kind:?} cs_id == entry net");
+            }
+        }
+        None => {
+            assert!(
+                matches!(
+                    kind,
+                    NpcKind::Duck2
+                        | NpcKind::DuckWhite2
+                        | NpcKind::TruffleWormDigger
+                        | NpcKind::CultistArcherWhite
+                ),
+                "{kind:?} must resolve a bestiary entry"
+            );
+            assert!(
+                !crate::bestiary::has_entry(kind, SlimeVariant::Blue),
+                "{kind:?} is Hide=true and has no ENTRIES row"
+            );
+        }
     }
 }
 
@@ -188,9 +212,9 @@ fn w4_f18_duck_362_full_row() {
 #[test]
 fn w4_f18_duck2_363_full_row() {
     // `NPC.cs:13665-13676` — 28x22, aiStyle 68, the zero-stat row, kb 1,
-    // value 0, NPCHit1/NPCDeath1, catchItem 2122. Hide=true: the bestiary
-    // folds onto the Duck 362 (the credit), while `cs_id` keeps the true
-    // NPC.type 363 (the s1_f_3 exemption); the draw sheet keeps 363.
+    // value 0, NPCHit1/NPCDeath1, catchItem 2122. Hide=true: no bestiary
+    // entry of its own (`ModifyNPCIds` never remaps 363), while `cs_id`
+    // keeps the true NPC.type 363; the draw sheet keeps 363.
     pin(NpcKind::Duck2, 363, 68, 28.0, 22.0, 0, 0, 5, 1.0, 0.0, "NPC_Hit_1", "NPC_Killed_1");
     assert_eq!(NpcKind::Duck2.cs_id(), 363, "the true NPC.type (the credit folds)");
     assert_eq!(crate::render::entities::texture_net_id(NpcKind::Duck2), 363, "the own draw sheet");
@@ -209,9 +233,9 @@ fn w4_f18_duck_white_364_full_row() {
 #[test]
 fn w4_f18_duck_white2_365_full_row() {
     // `NPC.cs:13689-13700` — 28x22, aiStyle 68, the zero-stat row, kb 1,
-    // value 0, NPCHit1/NPCDeath1, catchItem 2123. Hide=true: folds onto the
-    // DuckWhite 364 (the credit), while `cs_id` keeps 365; the draw sheet
-    // keeps 365.
+    // value 0, NPCHit1/NPCDeath1, catchItem 2123. Hide=true: no bestiary
+    // entry of its own (`ModifyNPCIds` never remaps 365), while `cs_id`
+    // keeps 365; the draw sheet keeps 365.
     pin(NpcKind::DuckWhite2, 365, 68, 28.0, 22.0, 0, 0, 5, 1.0, 0.0, "NPC_Hit_1", "NPC_Killed_1");
     assert_eq!(NpcKind::DuckWhite2.cs_id(), 365, "the true NPC.type (the credit folds)");
     assert_eq!(crate::render::entities::texture_net_id(NpcKind::DuckWhite2), 365);
@@ -247,9 +271,9 @@ fn w4_f18_truffle_worm_374_full_row() {
 fn w4_f18_truffle_worm_digger_375_full_row() {
     // `NPC.cs:13817-13835` — 10x10, aiStyle 6 (the lone worm head), the
     // zero-stat row, kb 0, value 0, NPCHit1/NPCDeath1, catchItem 2673,
-    // rarity 4, noGravity/noTileCollide/behindTiles. Hide=true: folds onto
-    // the TruffleWorm 374 (the credit), while `cs_id` keeps 375; the draw
-    // sheet keeps 375. The
+    // rarity 4, noGravity/noTileCollide/behindTiles. Hide=true: no bestiary
+    // entry of its own (`ModifyNPCIds` never remaps 375), while `cs_id`
+    // keeps 375; the draw sheet keeps 375. The
     // strike-time `no_gravity` carries the true `:13827` row (the kb-0
     // strike never reaches the Y-pop, so the flag is inert either way).
     pin(NpcKind::TruffleWormDigger, 375, 6, 10.0, 10.0, 0, 0, 5, 0.0, 0.0, "NPC_Hit_1", "NPC_Killed_1");
@@ -337,9 +361,9 @@ fn w4_f18_cultist_archer_blue_379_full_row() {
 fn w4_f18_cultist_archer_white_380_full_row() {
     // `NPC.cs:13879-13895` (the shared 379/380 arm) — 18x40, aiStyle 3,
     // dmg 45, def 14, lifeMax 210, kb 0.55, value 1000, NPCHit1/NPCDeath1,
-    // lavaImmune, chaseable false, netAlways. Hide=true: folds onto the
-    // CultistArcherBlue 379 (the credit), while `cs_id` keeps 380; the draw
-    // sheet keeps 380.
+    // lavaImmune, chaseable false, netAlways. Hide=true: no bestiary entry
+    // of its own (`ModifyNPCIds` never remaps 380), while `cs_id` keeps
+    // 380; the draw sheet keeps 380.
     pin(NpcKind::CultistArcherWhite, 380, 3, 18.0, 40.0, 45, 14, 210, 0.55, 1000.0, "NPC_Hit_1", "NPC_Killed_1");
     assert_eq!(NpcKind::CultistArcherWhite.cs_id(), 380, "the true NPC.type (the credit folds)");
     assert_eq!(crate::render::entities::texture_net_id(NpcKind::CultistArcherWhite), 380);
@@ -366,7 +390,8 @@ fn w4_f18_armed_zombie_430_full_row() {
 #[test]
 fn w4_f18_the_twenty_kinds_round_trip_and_resolve() {
     // Every one of the twenty kinds round-trips its protocol id, resolves
-    // a bestiary entry, and keeps its FindFrame inside its vanilla strip
+    // its bestiary entry (the four Hide=true variants resolve none — see
+    // below), and keeps its FindFrame inside its vanilla strip
     // (the M4-NPC-3t invariant, the per-kind frame counts).
     let kinds = [
         NpcKind::Firefly, NpcKind::Butterfly, NpcKind::Worm, NpcKind::LightningBug, NpcKind::Snail,
@@ -376,7 +401,29 @@ fn w4_f18_the_twenty_kinds_round_trip_and_resolve() {
     ];
     for kind in kinds {
         assert_eq!(NpcKind::from_u16(kind.to_u16()), Some(kind), "{kind:?} round-trip");
-        assert!(crate::bestiary::has_entry(kind, SlimeVariant::Blue) || crate::bestiary::try_entry_for_npc(kind, SlimeVariant::Blue).is_some(), "{kind:?} resolves an entry");
+        // 1.4.6.2: the four Hide=true variants (Duck2 363, DuckWhite2 365,
+        // TruffleWormDigger 375, CultistArcherWhite 380) are excluded from
+        // `ENTRIES` (`GetExclusions`) and `ContentSamples.ModifyNPCIds`
+        // never remaps their credit ids (`ContentSamples.cs:949-1067`), so
+        // they resolve no entry; the other sixteen do.
+        let no_entry = matches!(
+            kind,
+            NpcKind::Duck2
+                | NpcKind::DuckWhite2
+                | NpcKind::TruffleWormDigger
+                | NpcKind::CultistArcherWhite
+        );
+        assert_eq!(
+            crate::bestiary::try_entry_for_npc(kind, SlimeVariant::Blue).is_some(),
+            !no_entry,
+            "{kind:?} resolves an entry"
+        );
+        if no_entry {
+            assert!(
+                !crate::bestiary::has_entry(kind, SlimeVariant::Blue),
+                "{kind:?} has no own ENTRIES row"
+            );
+        }
         let rows = crate::render::entities::npc_rows(crate::render::entities::texture_net_id(kind));
         let mut n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
         // The butterfly's colour-bank input is `ai[2]` (1..8 in vanilla,

@@ -1068,9 +1068,20 @@ mod tests {
         g.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
         assert_eq!(g.ai[0], 1001.0, "ai[0] set to 1000 then incremented");
         assert_eq!(g.facing, 1, "faces the owner (owner.Center.X > Center.X)");
-        assert!((g.vx - 1.86).abs() < 1e-5, "vx *= 0.93");
+        // NPC.cs:57671-57676 — the direction change zeroes velocity.X (after
+        // the 0.93 damp), so a flip always ends at vx == 0.
+        assert_eq!(g.vx, 0.0, "direction flip zeroes vx");
         assert!(g.wants_hostile_shot.is_empty(), "no shot while held");
         assert_eq!(g.direction_y, -1);
+        // Already facing the owner: no flip, so the 0.93 damp survives.
+        let mut g = Npc::new(NpcKind::GoblinArcher, 100.0, 100.0, 1, 0.0);
+        g.ai[3] = -3.0;
+        g.captor_owner_center_x = Some(200.0);
+        g.facing = 1;
+        g.vx = 2.0;
+        g.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(g.facing, 1, "no flip when already facing the owner");
+        assert!((g.vx - 1.86).abs() < 1e-5, "vx *= 0.93");
         // The 1300 wrap.
         g.ai[0] = 1299.0;
         g.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);

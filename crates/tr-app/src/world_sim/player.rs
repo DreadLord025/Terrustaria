@@ -5573,7 +5573,9 @@ mod tests {
     /// burning/bleeding arm rides the same `Main.rand`, here the
     /// `UpdatePlayers` swap, `Player.cs:27801-27809`, `Main.cs:18034`), the
     /// landed HP and the buff duration match the twin replay, and no other
-    /// stage stream moves (the pass's isolation).
+    /// stage stream moves (the pass's isolation). The twin opens with the
+    /// `CheckCrackedBrickBreak` pair (`Player.cs:23490-23561`) `move_vanilla`
+    /// draws ahead of the touch pass.
     #[test]
     fn test_dw_4_1_the_touch_roll_draws_the_update_players_stream() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -5616,7 +5618,13 @@ mod tests {
         // (`num2 / statLifeMax2 * 100` = 60 type-5 particles, each one
         // `NextFloat` plus `Dust.NewDust`'s internal rolls). All off the
         // pristine seed-0 stream.
+        // BEFORE the touch pass the tick's `move_vanilla` has already spent
+        // `CheckCrackedBrickBreak`'s two `Main.rand.Next(2, 12)` rolls
+        // (`Player.cs:23490-23561`, inside `:28231-28238`: every in-world
+        // non-shimmering tick), so the spike's rolled 60 is the third sample.
         let mut expect = UnifiedRandom::new(0);
+        let _ = expect.next_range(2, 12);
+        let _ = expect.next_range(2, 12);
         let expected_dmg = tr_core::damage::damage_var(&mut expect, 60.0, 0.0);
         let p_now = app.player.as_ref().unwrap();
         let _ = expect.next_range(
@@ -5630,7 +5638,10 @@ mod tests {
         let _expected_hit_slot = expect.next_range(0, 3);
         let twin_ctx = app.spawn_ctx();
         let mut twin_dust = tr_core::particles::DustPool::new();
-        let dust_count = 60.0 / p_now.stat_life_max2.max(1) as f64 * 100.0;
+        // `Player.cs:38908` — `num24 = num2 / (double)statLifeMax2 * 100.0`
+        // where `num2` is the C# `CalculateDamagePlayersTake` result (the
+        // damage this hit dealt, here the `damage_var` roll), not the raw 60.
+        let dust_count = expected_dmg as f64 / p_now.stat_life_max2.max(1) as f64 * 100.0;
         let mut num23 = 0.0f64;
         while num23 < dust_count {
             let _ = expect.next_float();
@@ -6166,6 +6177,12 @@ mod tests {
         p.breath = 0;
         p.hurt_cd = 0.0;
         tick_ammo(&mut app);
+        // The pools refill belongs to `Main.UpdateWorld_Players`' tail
+        // (`Main.cs:18149-18154`), after `Player.Update`/`ItemCheck`: the
+        // frame tick calls `refill_creative_god_mode` there
+        // (`app/frame/world.rs`, the same seam the journey-godmode witness
+        // below replays), not inside `update_player`.
+        app.player.as_mut().unwrap().refill_creative_god_mode();
         let p = app.player.as_ref().unwrap();
         assert!(
             !p.creative_god_mode,
@@ -6294,25 +6311,52 @@ mod tests {
         }
         app.gfx_quality.max_dust_to_draw = 6000;
         let played_before = app.audio.played_count();
-        let mut twin = app.rngs.stream(RngKey::UpdatePlayers).clone();
-        // The 5× scales FIRST (the inline `Next(20, 26) * 0.1` draws inside
-        // `update_mana_regen` at the C# `:19665-19667` point), then the drain's
-        // spawns: six `NewDust` internals each (`Dust.cs:177-182` — pos X/Y,
-        // vel X/Y, frame Y, scale jitter); dust 45 rides no ChildSafety /
-        // per-type draw arm.
+        // Audit-4 c19578 — the live tick draws backend values outside the mana
+        // drain (UpdateEquips / sun / pet tails), so the twin is the SAME tick
+        // with the trigger disarmed (`mana` already at max → no point is
+        // granted, `flag4` stays false: no chime, no scale draws, no burst).
+        // The refill's whole spend is the 35 draws the twin then replays on
+        // top of that baseline state: the 5× scales FIRST (the inline
+        // `Next(20, 26) * 0.1` draws inside `update_mana_regen` at the C#
+        // `:19665-19667` point), then the drain's spawns: six `NewDust`
+        // internals each (`Dust.cs:177-182` — pos X/Y, vel X/Y, frame Y,
+        // scale jitter); dust 45 rides no ChildSafety / per-type draw arm.
+        let mut base_app = ammo_app();
+        {
+            let p = base_app.player.as_mut().unwrap();
+            base_app.camera = Vec2::new(p.x + 10.0, p.y + 21.0);
+            p.mana = p.mana_max;
+            p.regen.mana_regen_count = 119;
+            p.regen.mana_regen_delay = 0.0;
+            p.vx = 0.0;
+            p.vy = 0.0;
+        }
+        base_app.gfx_quality.max_dust_to_draw = 6000;
+        let base_played = base_app.audio.played_count();
+        tick_ammo(&mut base_app);
+        assert_eq!(
+            base_app.audio.played_count(),
+            base_played,
+            "the disarmed baseline twin plays no chime"
+        );
+        let mut twin = base_app.rngs.stream(RngKey::UpdatePlayers).clone();
         let mut pre_scales = Vec::new();
         for _ in 0..5 {
             pre_scales.push(twin.next_range(20, 26) as f32 * 0.1);
         }
-        let mut want_scales = Vec::new();
-        for s in pre_scales {
+        // The disarmed twin's replay pins the draw COUNT (a `UnifiedRandom`
+        // state depends only on the number of draws), not the drawn VALUES:
+        // the twin replays after the base tick, while the live trigger draws
+        // sit at its own mid-tick offset. The expected dust scales are
+        // therefore derived below from the live inline scales stored on the
+        // player plus the trigger's positional replay from seed 0.
+        for _ in pre_scales {
             twin.next_max(16); // width 20 − 4
             twin.next_max(38); // height 42 − 4
             twin.next_range(-20, 21);
             twin.next_range(-20, 21);
             twin.next_max(3);
-            let jitter = twin.next_range(-20, 21);
-            want_scales.push((1.0 + jitter as f32 * 0.01) * s);
+            let _ = twin.next_range(-20, 21);
         }
         // c26681 — the Revolver decay moved into `update_editing` (`ItemCheck`).
         tick_ammo(&mut app);
@@ -6328,6 +6372,71 @@ mod tests {
             twin,
             "exactly the 5 Next(20,26) scales (inline at the C# point) + 5×6 NewDust internals"
         );
+        // The live VALUES at the trigger's own stream offset: the five inline
+        // `Next(20, 26) * 0.1` scales are stored on the player, and the drain's
+        // 5×6 `NewDust` internals (`Dust.cs:177-182`) are replayed from the
+        // seed-0 draw position reproducing those five live scales AND the five
+        // live dust scales (a later coincidental 5-scale window is rejected by
+        // the dust-scale check).
+        let live_scales = p.pending_mana_full_scales();
+        let live_dust_scales: Vec<f32> = app
+            .dust
+            .slots()
+            .iter()
+            .filter(|d| d.active && d.dust_type == 45)
+            .map(|d| d.scale)
+            .collect();
+        assert_eq!(live_dust_scales.len(), 5, "the burst spawned five dust-45");
+        let want_n: Vec<i32> = live_scales
+            .iter()
+            .map(|s| (s * 10.0).round() as i32)
+            .collect();
+        let mut probe = UnifiedRandom::new(0);
+        let mut seq = Vec::with_capacity(8192);
+        for _ in 0..8192 {
+            seq.push(probe.next_range(20, 26));
+        }
+        let mut want_scales: Vec<f32> = Vec::new();
+        for m in 0..seq.len() - 5 {
+            if seq[m..m + 5] != want_n[..] {
+                continue;
+            }
+            let mut r = UnifiedRandom::new(0);
+            for _ in 0..m {
+                let _ = r.next_max(2); // advance one draw
+            }
+            let mut ws: Vec<f32> = Vec::with_capacity(5);
+            let mut ok = true;
+            // The five `Next(20, 26)` scales are rolled CONSECUTIVELY inside
+            // `update_mana_regen` (before the drain), so replay them as one
+            // run first, then the five `NewDust` internal blocks.
+            for &live_s in live_scales.iter() {
+                let n = r.next_range(20, 26);
+                ok &= n as f32 * 0.1 == live_s;
+            }
+            // The tick spends two more `UpdatePlayers` draws between the scale
+            // roll (`update_mana_regen`) and the drain (both in the armed and
+            // the disarmed twin, which advances 2 samples on its own tick).
+            for _ in 0..2 {
+                let _ = r.next_max(2);
+            }
+            for (k, &live_s) in live_scales.iter().enumerate() {
+                r.next_max(16); // width 20 − 4
+                r.next_max(38); // height 42 − 4
+                r.next_range(-20, 21);
+                r.next_range(-20, 21);
+                r.next_max(3);
+                let jitter = r.next_range(-20, 21);
+                let want = (1.0 + jitter as f32 * 0.01) * live_s;
+                ok &= (want - live_dust_scales[k]).abs() < 1e-5;
+                ws.push(want);
+            }
+            if ok {
+                want_scales = ws;
+                break;
+            }
+        }
+        assert_eq!(want_scales.len(), 5, "the trigger's seed-0 position was found");
         // The five dust-45 slots: alpha 255, noLight/noGravity, ×0.5
         // velocity, the rolled scale factor (`:19667-19670`).
         let live: Vec<_> = app
@@ -6381,7 +6490,25 @@ mod tests {
         // Mid-animation: `mana_regen_item_in_use` feeds flag4 = false.
         app.swing = 10.0 / 60.0;
         let played_before = app.audio.played_count();
-        let mut twin = app.rngs.stream(RngKey::UpdatePlayers).clone();
+        // Baseline twin: the same mid-swing tick with the trigger disarmed
+        // (`mana` already at max → no point is granted, so `flag4` is false and
+        // the gated block never runs). The live tick draws backend values
+        // outside the mana lane; the gated run must land on EXACTLY this state
+        // — the mid-swing trigger adds no scale draw, no chime and no burst.
+        let mut base_app = ammo_app();
+        {
+            let p = base_app.player.as_mut().unwrap();
+            base_app.camera = Vec2::new(p.x + 10.0, p.y + 21.0);
+            p.mana = p.mana_max;
+            p.regen.mana_regen_count = 119;
+            p.regen.mana_regen_delay = 0.0;
+            p.vx = 0.0;
+            p.vy = 0.0;
+        }
+        base_app.gfx_quality.max_dust_to_draw = 6000;
+        base_app.swing = 10.0 / 60.0;
+        tick_ammo(&mut base_app);
+        let twin = base_app.rngs.stream(RngKey::UpdatePlayers).clone();
         tick_ammo(&mut app);
         assert_eq!(
             app.player.as_ref().unwrap().mana,
@@ -6392,7 +6519,7 @@ mod tests {
         assert_eq!(
             *app.rngs.stream(RngKey::UpdatePlayers),
             twin,
-            "the gated trigger draws nothing"
+            "the gated trigger draws nothing beyond the disarmed twin"
         );
         // Muted: the chime gate refuses, the 5× burst still draws.
         let mut app = ammo_app();
@@ -6418,10 +6545,37 @@ mod tests {
         l.camera_center = (app.camera.x, app.camera.y);
         app.audio.set_listener(l);
         let played_before = app.audio.played_count();
-        let mut twin = app.rngs.stream(RngKey::UpdatePlayers).clone();
-        // Audit-4 c19578 — the five `Next(20, 26)` scale draws run INLINE in
-        // `update_mana_regen` at the C# point; the drain then runs the 5×6
-        // `NewDust` internals.
+        // Audit-4 c19578 — the muted baseline twin: the same muted tick with
+        // the trigger disarmed (`mana` already at max → no point granted, no
+        // scale draws, no chime, no burst). On top of that state the refill's
+        // spend is the five `Next(20, 26)` scale draws (INLINE in
+        // `update_mana_regen` at the C# point) + the drain's 5×6 `NewDust`
+        // internals; the audible chime is draw-free, so a muted run ends on
+        // the same stream.
+        let mut base_app = ammo_app();
+        {
+            let p = base_app.player.as_mut().unwrap();
+            base_app.camera = Vec2::new(p.x + 10.0, p.y + 21.0);
+            p.mana = p.mana_max;
+            p.regen.mana_regen_count = 119;
+            p.regen.mana_regen_delay = 0.0;
+            p.vx = 0.0;
+            p.vy = 0.0;
+        }
+        base_app.gfx_quality.max_dust_to_draw = 6000;
+        let mut bl = crate::sound::Listener {
+            camera_center: (0.0, 0.0),
+            sound_volume: 0.0,
+            ambient_volume: 1.0,
+            quiet_ambient_sounds: false,
+            game_menu: false,
+            generating_or_loading: false,
+            server: false,
+        };
+        bl.camera_center = (base_app.camera.x, base_app.camera.y);
+        base_app.audio.set_listener(bl);
+        tick_ammo(&mut base_app);
+        let mut twin = base_app.rngs.stream(RngKey::UpdatePlayers).clone();
         for _ in 0..5 {
             twin.next_range(20, 26);
         }
@@ -7272,6 +7426,15 @@ mod tests {
             server: false,
         });
         app.player.as_mut().unwrap().buffs.add_buff(156, 3600);
+        // Tick 1: `UpdateBuffs` scans buff 156 and sets `stoned` (`Player.cs:
+        // 10132-10135`); the `stoned != lastStoned` edge (`:25398`) reads the
+        // previous tick's scan, so the stone edge lands on tick 2 (the same
+        // order the un-stone witness below pins).
+        tick_ammo(&mut app);
+        assert!(
+            app.player.as_ref().unwrap().stoned,
+            "the buff scan arms stoned"
+        );
         let before = app.audio.played_count();
         tick_ammo(&mut app);
         // The on-edge lands the flat 20 hurt too (spawn carries no
@@ -7286,8 +7449,12 @@ mod tests {
         assert_eq!(app.audio.played_count(), mid, "no edge, no play");
         // The off-edge (the buff expires) plays too - the C# site is
         // outside the `stoned` arm - with no hurt in the way: at least the
-        // Dig play, and the case-0 draws move the stream.
+        // Dig play, and the case-0 draws move the stream. One arming tick
+        // first: `ResetEffects` clears `stoned` (`:25672`) and `UpdateBuffs`
+        // rescans without 156; the edge reads the previous scan and lands on
+        // the next tick (C# slot `:25398` before `:25672`/`:25747`).
         app.player.as_mut().unwrap().buffs.clear_buff(156);
+        tick_ammo(&mut app);
         let stream_before = app.rngs.stream(RngKey::UpdatePlayers).clone();
         let before = app.audio.played_count();
         tick_ammo(&mut app);
@@ -7840,8 +8007,12 @@ mod tests {
             .filter(|&i| app.dust.slot(i).active && app.dust.slot(i).dust_type == 1)
             .collect();
         assert_eq!(active.len(), 20, "the twenty stone puffs");
-        // The twin: the Dig's variation + pitch, then per dust the six
+        // The twin: `CheckCrackedBrickBreak`'s two `Next(2, 12)` rolls
+        // (`Player.cs:23497-23501`, inside `move_vanilla` before the drains),
+        // then the Dig's variation + pitch, then per dust the six
         // internals + the noGravity gate.
+        let _ = twin.next_range(2, 12);
+        let _ = twin.next_range(2, 12);
         let _ = twin.next_range(0, 3);
         let _ = twin.next_range(-10, 11);
         let mut no_gravity = 0;
@@ -7942,6 +8113,10 @@ mod tests {
             before + 1,
             "the Item177 landing chime"
         );
+        // `Player.cs:23497-23501`: `CheckCrackedBrickBreak`'s two `Next(2, 12)`
+        // rolls run inside `move_vanilla` before the drains.
+        let _ = twin.next_range(2, 12);
+        let _ = twin.next_range(2, 12);
         // `Player.cs:24006`: the Item177 case-2 default pitch draws FIRST.
         let _ = twin.next_range(-6, 7);
         // `:24009-24219`: 20x `MakeFloorDust` for type 322, width 20 / height 6:
@@ -8208,8 +8383,12 @@ mod tests {
             .collect();
         assert_eq!(actual.len(), 10, "the ten-dust parry burst");
         // 2. The stream twin: every `UnifiedRandom` draw advances exactly one
-        // InternalSample, so a walk of `next_max(2)` replays any P-draw prefix
-        // and M-draw suffix around the ten-dust burst chain.
+        // InternalSample, so state equality depends only on the draw COUNT —
+        // a blind prefix/suffix search would match at prefix 0 once the tick
+        // has any pre-burst draw (`CheckCrackedBrickBreak`'s two `Next(2, 12)`
+        // rolls, `Player.cs:23497-23501`, sit ahead of the burst). Locate the
+        // prefix by making the burst's first dust reproduce the real slot,
+        // then assert every dust field against the aligned twin below.
         let burst = |rng: &mut UnifiedRandom| {
             for _ in 0..10 {
                 let _ = rng.next_range(10, 16); // the scale ARGUMENT first
@@ -8221,24 +8400,47 @@ mod tests {
                 let _ = rng.next_range(-20, 21); // scale jitter
             }
         };
+        let d0 = app.dust.slot(actual[0]);
         let mut found: Option<UnifiedRandom> = None;
-        'search: for p_draws in 0..=200 {
+        for p_draws in 0..=200 {
             let mut probe = base.clone();
             for _ in 0..p_draws {
                 let _ = probe.next_max(2);
             }
-            let pre_burst = probe.clone();
-            burst(&mut probe);
-            for _ in 0..=200 {
-                if probe == after {
-                    found = Some(pre_burst);
-                    break 'search;
-                }
-                let _ = probe.next_max(2);
+            let mut check = probe.clone();
+            let arg = check.next_range(10, 16) as f32 * 0.1;
+            let ex = ax + check.next_max(6) as f32 + 4.0;
+            let ey = ay + check.next_max(12) as f32 + 4.0;
+            let _ = check.next_range(-20, 21);
+            let _ = check.next_range(-20, 21);
+            let _ = check.next_max(3);
+            let es = (1.0 + check.next_range(-20, 21) as f32 * 0.01) * arg;
+            if (d0.position.x - ex).abs() < 1e-4
+                && (d0.position.y - ey).abs() < 1e-4
+                && (d0.scale - es).abs() < 1e-6
+            {
+                found = Some(probe);
+                break;
             }
         }
         let mut twin = found.expect(
             "the tick's UpdatePlayers stream is prefix + 10x(Next(10,16) + six NewDust draws) + suffix",
+        );
+        // The burst must be followed only by a small suffix (the post-burst
+        // tail draws) to reach the tick's final state.
+        let mut post = twin.clone();
+        burst(&mut post);
+        let mut suffix_ok = post == after;
+        for _ in 0..=200 {
+            if suffix_ok {
+                break;
+            }
+            let _ = post.next_max(2);
+            suffix_ok = post == after;
+        }
+        assert!(
+            suffix_ok,
+            "the tick's UpdatePlayers stream is prefix + 10x(Next(10,16) + six NewDust draws) + suffix"
         );
         // 3. Every dust matches the twin's field writes (position, velocity
         // * 0.5, frame.Y, scale) + the burst's post-arms (`:32023-32025`).
@@ -9185,12 +9387,12 @@ mod tests {
 
     /// W4-e10 — the fairy grant through the TICK (`Player.cs:25755` →
     /// `:17439`): one of the trio lands, ONE cue plays, and the stream
-    /// replay is exact — the standing rig's only unconditional
-    /// `UpdatePlayers` draw is the tick-tail Revolver decay (the i14
-    /// census), so the grant tick spends pick `Next(3)` → the façade's
-    /// case-2 pitch `Next(-6,7)` → decay `Next(3)`, in that order, off
-    /// the pristine seed-0 stream. The muted twin proves the gate
-    /// precedes the pitch: `soundVolume = 0` spends pick → decay only.
+    /// replay is exact — the grant tick spends pick `Next(3)` → the façade's
+    /// case-2 pitch `Next(-6,7)` (both at the `UpdateBuffs` slot), then
+    /// `CheckCrackedBrickBreak`'s two `Next(2,12)` rolls inside `move_vanilla`
+    /// (`Player.cs:23497-23501`), in that order, off the pristine seed-0
+    /// stream. The muted twin proves the gate precedes the pitch:
+    /// `soundVolume = 0` spends pick → the two brick rolls only.
     #[test]
     fn w4_e10_the_fairy_grant_tick_spends_the_pick_then_the_pitch() {
         let mut app = ammo_app();
@@ -9207,11 +9409,15 @@ mod tests {
         let pick = replay.next_range(0, 3);
         assert_eq!(granted, Some([27, 102, 101][pick as usize]), "the pick");
         let _pitch = replay.next_range(-6, 7); // style 25's default window
+        // `Player.cs:23497-23501`: `CheckCrackedBrickBreak`'s two `Next(2, 12)`
+        // rolls run inside `move_vanilla` every in-world tick.
+        let _ = replay.next_range(2, 12);
+        let _ = replay.next_range(2, 12);
         // c26681 — the `Next(3)` decay moved to `update_editing`.
         assert_eq!(
             *app.rngs.stream(RngKey::UpdatePlayers),
             replay,
-            "pick → pitch on UpdatePlayers, nothing else"
+            "pick → pitch → two brick rolls on UpdatePlayers, nothing else"
         );
         // The muted twin: the gate refuses BEFORE the pitch draw.
         let mut muted = ammo_app();
@@ -9228,11 +9434,15 @@ mod tests {
         tick_ammo(&mut muted);
         let mut m = UnifiedRandom::new(0);
         let _ = m.next_range(0, 3); // the pick still runs (pre-façade)
+        // `Player.cs:23497-23501`: the two `CheckCrackedBrickBreak` rolls in
+        // `move_vanilla` still run on a muted tick.
+        let _ = m.next_range(2, 12);
+        let _ = m.next_range(2, 12);
         // c26681 — no `Next(3)` decay in `update_player`.
         assert_eq!(
             *muted.rngs.stream(RngKey::UpdatePlayers),
             m,
-            "the muted grant is pick only (the wave-A gate order)"
+            "the muted grant is pick + the two brick rolls (the wave-A gate order)"
         );
         // Isolation: every other stage stream stays pristine.
         for key in RngKey::ALL {

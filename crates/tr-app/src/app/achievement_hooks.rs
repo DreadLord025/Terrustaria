@@ -637,9 +637,15 @@ mod tests {
         assert!(done(&edge, "ALL_TOWN_SLIMES"));
         // `NPC.cs:8554` defaults `homeless = false` on `SetDefaults`, so a
         // freshly spawned town slime with no home tile yet (`home == None`)
-        // still counts (NewNPC 670/681 call the check immediately).
+        // still counts (NewNPC 670/681 call the check immediately). The other
+        // seven slimes are housed; the fresh Rainbow (681) supplies the eighth.
         let mut fresh = app_with_player();
-        push_housed(&mut fresh, &slimes[..7], 40);
+        let without_rainbow: Vec<NpcKind> = slimes
+            .iter()
+            .copied()
+            .filter(|k| *k != NpcKind::TownSlimeRainbow)
+            .collect();
+        push_housed(&mut fresh, &without_rainbow, 40);
         let mut born = crate::npc::Npc::new(NpcKind::TownSlimeRainbow, 32.0, 100.0, 1, 0.0);
         born.hp = born.max_hp;
         assert!(born.home.is_none() && !born.homeless);

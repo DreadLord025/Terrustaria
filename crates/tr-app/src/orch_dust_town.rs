@@ -807,22 +807,32 @@ mod tests {
         assert!(g.active, "the gore spawned into the pool");
         assert_eq!(g.gore_type, ty);
         let mut v = Vec2::new(kx as f32 * 0.1, -(ky as f32 * 0.1));
-        assert!((g.velocity.x - v.x).abs() < 1e-5 && (g.velocity.y - v.y).abs() < 1e-5);
         v /= 2.0;
         v.y = v.y.abs();
         v.x = -v.x.abs() * num as f32;
         assert!((g.velocity.x - v.x).abs() < 1e-5, "velocity.X = -abs(X) * num");
         assert!((g.velocity.y - v.y).abs() < 1e-5, "velocity.Y = abs(Y), /2");
         // Paused / generating: 600 with NO kicks — only the type roll.
+        // Paused `Dust.NewDust` returns 6000 with zero draws (`Dust.cs:86-93`),
+        // so the paused stream is `Next(4)` -> `Next(30)` (the gore gate) ->
+        // `Next(580, 583)` (the type argument) — the `3 + Next(4)` dust block
+        // draws are skipped entirely.
+        let paused_seed = (0..2000i32)
+            .find(|&s| {
+                let mut p = UnifiedRandom::new(s);
+                let _ = p.next_max(4);
+                p.next_max(30) == 0
+            })
+            .expect("a paused-stream Next(30) == 0 seed");
         for (paused, generating) in [(true, false), (false, true)] {
             let mut c = dust_ctx(&w);
             c.game_paused = paused;
             c.generating = generating;
             let mut gp = GorePool::new();
-            let mut r = UnifiedRandom::new(seed);
-            let mut p = UnifiedRandom::new(seed);
+            let mut r = UnifiedRandom::new(paused_seed);
+            let mut p = UnifiedRandom::new(paused_seed);
             let _ = p.next_max(4);
-            let _ = p.next_max(30);
+            assert_eq!(p.next_max(30), 0);
             let _ = p.next_range(580, 583);
             let mut d = DustPool::new();
             digestion(&mut r, &mut d, &c, &w, pos, -3.0, None, Some(&mut gp));

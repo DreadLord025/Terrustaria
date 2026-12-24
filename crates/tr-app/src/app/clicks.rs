@@ -10998,7 +10998,10 @@ mod tests {
         app.ui_left_press = true;
         app.handle_bestiary_clicks();
         assert!(app.emotes.menu_open, "the bestiary's box is not the wheel's");
-        assert!(app.ui_left_press, "the press stays unconsumed");
+        // c0618/c0619 — the open wheel is an `IngameFancyUI` state: its layer
+        // stops the interface, so a press that misses every wheel element is
+        // swallowed and never reaches the closed hotbar beneath it.
+        assert!(!app.ui_left_press, "the open overlay swallows the press");
     }
 
     /// W4-g53 witness: the achievements scrollbar is a real `UIScrollbar`
@@ -11389,16 +11392,25 @@ mod tests {
         app.evaluate_cursor_override();
         assert_eq!(app.cursor_override, CURSOR_TRASH, "the trash cursor lights");
         let before = app.audio.played_cues().len();
+        let played_before = app.audio.played_count();
         app.handle_inventory_clicks();
         assert_eq!(app.equip.trash.kind, 3, "the trash takes the stack");
         assert_eq!(app.equip.trash.count, 7);
         assert_eq!(app.inventory[0].count, 0, "the slot is emptied");
+        // `SoundID.TrashItem` is the case-42 trackable style played through
+        // `play_use_sound` (it bumps `played_count` but not the cue journal),
+        // then `PlaySound(7)` journals its Grab (`ItemSlot.cs:736`/`:738`).
+        assert_eq!(
+            app.audio.played_count(),
+            played_before + 2,
+            "`SoundID.TrashItem` then `PlaySound(7)` (`ItemSlot.cs:736`/`:738`)"
+        );
         let cues = app.audio.played_cues();
         let fired: Vec<&str> = cues[before..].iter().map(String::as_str).collect();
         assert_eq!(
             fired,
-            ["TrashItem", "Grab"],
-            "`SoundID.TrashItem` then `PlaySound(7)` (`ItemSlot.cs:736`/`:738`)"
+            ["Grab"],
+            "the case-7 Grab follows the unjournaled TrashItem style"
         );
 
         // With `DisableLeftShiftTrashCan` OFF and `DisableQuickTrash` OFF
@@ -13274,7 +13286,10 @@ mod tests {
         let mut app = inv_app();
         app.world_chests.push(WorldChest {
             tile: (20, 10),
-            slots: vec![EMPTY_SLOT, EMPTY_SLOT],
+            // A non-empty chest is the quick-stack destination: C#
+            // `Transfer` skips an empty chest (`QuickStacking.cs:415`), so
+            // seed one partial wood stack for the vault row to merge into.
+            slots: vec![slot(9, 5), EMPTY_SLOT],
             name: String::new(),
             max_items: crate::chest::DEFAULT_MAX_ITEMS as usize,
             ..Default::default()
@@ -13296,7 +13311,11 @@ mod tests {
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.banks[3][0], slot(9, 40), "the starred vault stack stayed");
         assert_eq!(p.banks[3][1], EMPTY_SLOT, "the unstarred vault stack packed");
-        assert_eq!(app.world_chests[0].slots[0], slot(9, 30), "the chest took it");
+        assert_eq!(
+            app.world_chests[0].slots[0],
+            slot(9, 35),
+            "the chest stack took the unstarred vault wood"
+        );
     }
 
     /// F033/a13-064 — `Main.cs:42939`/`:42976` gate the Quick Stack All and
@@ -14550,8 +14569,8 @@ mod tests {
     /// F033/a13-145 — `MouseItemSwap` clears `favorited` on both sides unless
     /// `retainFavoriteOnMoveAt[context]` (`ItemSlot.cs:1230-1234`), and the
     /// table holds only 0/1/2/32/5 (`:362-366`): a ctx-4 (piggy/safe/forge)
-    /// move clears, so the positional favorite index of the lifted inventory
-    /// slot must not stay behind as a stale empty-slot flag.
+    /// move clears, so the cursor item's favorite bit must not survive into
+    /// the bank or stay behind as a stale empty-slot flag.
     #[test]
     fn the_ctx4_bank_move_clears_the_stale_favorite() {
         let mut app = bank_app();
@@ -14561,7 +14580,10 @@ mod tests {
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         assert_eq!(app.mouse_item, slot(9, 6), "the stack lifted onto the cursor");
-        assert_eq!(app.favorite_slots, vec![3], "ctx 0 retains the favorite");
+        // `MouseItemSwap` with `retainFavoriteOnMoveAt[0]` (`ItemSlot.cs:362`):
+        // the favorite bit travels with the lifted stack onto the cursor.
+        assert!(app.favorite_slots.is_empty(), "the emptied slot drops its index");
+        assert!(app.mouse_favorited, "ctx 0 carries the favorite onto the cursor");
         // Place it into the ctx-4 piggy bank cell: `retainFavoriteOnMoveAt[4]`
         // is false, so the move clears the flag.
         app.mouse_pos = Vec2::new(83.0, 278.0); // bank grid row 0
@@ -15200,9 +15222,10 @@ mod tests {
         app.inventory[3] = slot(9, 6);
         app.inventory_open = false;
         app.keys.insert(KeyCode::AltLeft);
-        // Inside closed-hotbar slot 3 (x 20 + 3·43 = 149..188, y 25..64 at
-        // the 0.75 idle scale — `ui::slot::closed_hotbar_metrics`).
-        app.mouse_pos = Vec2::new(160.0, 40.0);
+        // Inside closed-hotbar slot 3 (slot 0 advances 56, slots 1-2 by 43 at
+        // the 0.75 idle scale -> 162..201, y 25..64 —
+        // `ui::slot::closed_hotbar_metrics`).
+        app.mouse_pos = Vec2::new(175.0, 40.0);
         app.ui_left_press = true;
         app.mine_down = true; // held `Main.mouseLeft` (`Main.cs:44766`)
         app.handle_chest_clicks();
@@ -15221,7 +15244,7 @@ mod tests {
     /// action: `GetAlternateClickAction`'s head guard (`ItemSlot.cs:604-607`)
     /// keeps cursor 9 dark, so the cursor-9 transfer never fires. The click
     /// then falls through to the C# movement arm (the override returned
-    /// false) — a plain pickup, with the favorite retained on the slot
+    /// false) — a plain pickup whose favorite moves onto the cursor item
     /// (context 0 is in `retainFavoriteOnMoveAt`).
     #[test]
     fn test_DW_4_3_shift_click_on_favorited_slot_is_noop() {
@@ -15243,18 +15266,21 @@ mod tests {
         );
         app.handle_inventory_clicks();
         assert_eq!(app.mouse_item, slot(3, 10), "the fall-through pickup ran");
-        assert_eq!(
-            app.favorite_slots,
-            vec![5],
-            "context 0 retains the favorite"
+        // `MouseItemSwap` (`ItemSlot.cs:1227-1235`) with context 0's
+        // `retainFavoriteOnMoveAt[0]` (`:362`): the favorite bit travels with
+        // the picked-up stack onto the cursor.
+        assert!(
+            app.favorite_slots.is_empty(),
+            "the emptied slot drops its index"
         );
+        assert!(app.mouse_favorited, "context 0 carries the favorite onto the cursor");
     }
 
     /// DW-4.3 — direct moves on favorited slots work (the C# has no
-    /// immovability rule for direct clicks) and the retain table leaves the
-    /// favorite in place: context 0 retains, so nothing clears on the move
-    /// (the slot-positional v1 model — the `ItemSlot.cs:1728-1734` flag-carry
-    /// is unrepresentable, Phase 5's ANALYSIS note).
+    /// immovability rule for direct clicks) and the retain table carries the
+    /// favorite with the stack: context 0 is in `retainFavoriteOnMoveAt`, so
+    /// `MouseItemSwap` (`ItemSlot.cs:1227-1235`) moves the `favorited` flag
+    /// onto the cursor item and back when the stack returns.
     #[test]
     fn test_DW_4_3_direct_moves_work_and_favorite_stays_on_the_slot() {
         let mut app = inv_app();
@@ -15265,7 +15291,17 @@ mod tests {
         app.handle_chest_clicks();
         app.handle_inventory_clicks();
         assert_eq!(app.mouse_item, slot(9, 6), "the direct move worked");
-        assert_eq!(app.favorite_slots, vec![5], "retain[0]: nothing cleared");
+        // `MouseItemSwap` (`ItemSlot.cs:1227-1235`) swaps the stacks whole,
+        // so the favorite bit travels with the item onto the cursor; the
+        // emptied slot's positional index clears.
+        assert!(app.favorite_slots.is_empty(), "the emptied slot drops its index");
+        assert!(app.mouse_favorited, "retain[0]: the favorite moved onto the cursor");
+        // Putting it back returns the favorite to the slot.
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.inventory[5], slot(9, 6), "the stack returned to slot 5");
+        assert!(!app.mouse_favorited, "the cursor item emptied");
+        assert_eq!(app.favorite_slots, vec![5], "the favorite returned with the stack");
     }
 
     /// DW-4.4 — the trash slot's left click is the `MouseItemSwap`
@@ -16243,14 +16279,16 @@ mod tests {
         app.handle_inventory_clicks();
         assert_eq!(app.equip.armor[3], slot(212, 1), "locked: the :3643 fallback");
         assert_eq!(app.inventory[0].kind, 15, "the old row-3 item came back");
-        // Unlock and retry with a fresh accessory.
+        // Unlock and retry with a fresh accessory (Depth Meter 18 — 285 Aglet
+        // is still worn in slot 5, so `ArmorSwap`'s `HasSameItemInSlot` guard
+        // would collide there instead of scanning on, `ItemSlot.cs:3614`).
         let p = app.player.as_mut().unwrap();
         p.extra_accessory = true;
         p.buffs.expert_mode = true;
-        app.inventory[0] = slot(285, 1);
+        app.inventory[0] = slot(18, 1);
         app.ui_right_press = true;
         app.handle_inventory_clicks();
-        assert_eq!(app.equip.armor[8], slot(285, 1), "row 8 joined the scan");
+        assert_eq!(app.equip.armor[8], slot(18, 1), "row 8 joined the scan");
         assert_eq!(app.inventory[0].count, 0);
     }
 
@@ -19654,7 +19692,7 @@ mod w4_g21_sound_site_tests {
             count: 6,
             prefix: 0,
         };
-        app.mouse_pos = Vec2::new(160.0, 40.0); // closed-hotbar slot 3
+        app.mouse_pos = Vec2::new(175.0, 40.0); // closed-hotbar slot 3
         app.ui_left_press = true;
         app.mine_down = true;
         app.handle_inventory_clicks();
@@ -19666,7 +19704,7 @@ mod w4_g21_sound_site_tests {
         app.handle_inventory_clicks();
         assert!(!app.player.as_ref().unwrap().hb_locked, "unlocked");
         app.inventory_open = false;
-        app.mouse_pos = Vec2::new(160.0, 40.0);
+        app.mouse_pos = Vec2::new(175.0, 40.0);
         app.ui_left_press = true;
         app.mine_down = true;
         app.handle_inventory_clicks();

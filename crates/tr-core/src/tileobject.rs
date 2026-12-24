@@ -65,8 +65,9 @@
 //!   with `hook: None` — a documented callback seam. The bodies read runtime
 //!   state (chests, tile entities) outside this unit; the hook *branches* in
 //!   `can_place`/`place` are ported. `Chest.FindEmptyChest` runs at the app
-//!   boundary (`chest::placement_free`, audit 4 c29295/c29353) because the
-//!   chest store lives on `App`. B2-4 installs the read-only bodies
+//!   boundary (`chest::placement_free`, the M3-CHEST-UI store; audit 4
+//!   c29295/c29353) because the chest store lives on `App`. B2-4 installs the
+//!   read-only bodies
 //!   (`WorldGen.CanPlaceProjectilePressurePad` for pad 442, the pylon 597
 //!   duplicate check, and audit 4 c29325/c29361
 //!   `WorldGen.PlantCheck_CanPlaceHook` for the 10 plant defs) via
@@ -3358,13 +3359,14 @@ mod tests {
                 continue;
             }
             if !tok.is_empty() {
-                let rest_colon = {
-                    let mut it = chars.clone();
-                    while it.peek().is_some_and(|c| c.is_whitespace()) {
-                        it.next();
-                    }
-                    it.peek() == Some(&':')
-                };
+                let rest_colon = ch == ':'
+                    || {
+                        let mut it = chars.clone();
+                        while it.peek().is_some_and(|c| c.is_whitespace()) {
+                            it.next();
+                        }
+                        it.peek() == Some(&':')
+                    };
                 let word = std::mem::take(&mut tok);
                 if rest_colon || keywords.contains(&prev.as_str()) {
                     decls.push(word.clone());

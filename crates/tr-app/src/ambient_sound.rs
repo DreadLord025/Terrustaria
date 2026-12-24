@@ -3515,10 +3515,9 @@ mod tests {
         let capped = fighter_idle_counter(3, 0.0, 59.0, 0.0, 0.0, 1, 100.0, 100.0, false, false);
         assert_eq!(capped.ai3, 60.0);
         assert!(capped.net_update, "ai[3] == 60 flags netUpdate");
-        assert!(
-            !fighter_idle_counter(3, 0.0, 59.0, 0.0, 0.0, 1, 100.0, 100.0, false, true).net_update,
-            "the player-hitbox reset fires after the flag check"
-        );
+        let hit = fighter_idle_counter(3, 0.0, 59.0, 0.0, 0.0, 1, 100.0, 100.0, false, true);
+        assert_eq!(hit.ai3, 0.0, "the player-hitbox reset zeroes ai[3]");
+        assert!(hit.net_update, "the flag check precedes the hitbox reset");
         assert!(
             !fighter_idle_counter(3, 0.0, 59.0, 0.0, 0.0, 1, 100.0, 100.0, true, false).net_update,
             "justHit zeroes before the flag check"

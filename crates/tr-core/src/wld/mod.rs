@@ -3959,7 +3959,7 @@ mod tests {
         world.combat_book_was_used = true;
         world.unlocked_slime_red_spawn = true;
         // W4-a6: the combat book vol.2 byte (WorldFile.cs:1424, v259) and
-        // the peddler's satchel byte (`:1425`, v260).
+        // the peddler's satchel byte (WorldFile.cs:1425, v260).
         world.combat_book_volume_two_was_used = true;
         world.peddlers_satchel_was_used = true;
         // W4-a6: the three bought-pet bytes (WorldFile.cs:1409-1411, v217).

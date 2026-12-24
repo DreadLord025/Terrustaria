@@ -1519,11 +1519,17 @@ mod tests {
             ticker: 7,
         };
         let _ = style121_step(&mut n, &mut env);
-        let d = pool.slot(tr_core::particles::DUST_SENTINEL);
-        assert_eq!(d.custom_npc, Some(5), "customData = this (`NPC.cs:46294`)");
-        assert!(d.no_gravity);
-        assert_eq!(d.alpha, 250);
-        assert_eq!(d.dust_type, 31);
+        let orbit: Vec<_> = pool
+            .slots()
+            .iter()
+            .filter(|d| d.active && d.dust_type == 31)
+            .collect();
+        assert_eq!(orbit.len(), 4, "the state-5 orbit loop spawns 4 dusts");
+        for d in orbit {
+            assert_eq!(d.custom_npc, Some(5), "customData = this (`NPC.cs:46294`)");
+            assert!(d.no_gravity);
+            assert_eq!(d.alpha, 250);
+        }
     }
 
     /// The full-pool stream parity: 40 ticks on the REAL dust ctx must

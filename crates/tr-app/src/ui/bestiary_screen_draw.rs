@@ -555,9 +555,11 @@ mod tests {
         assert!(!body.contains("bf::filter_available"));
         // c22076 — the only production caller (`ui/bestiary.rs`) already calls
         // the pulsed entry point with the live pulse; the old
-        // `draw_option_grid` wrapper is gone.
-        assert!(src.contains("pub fn draw_option_grid_pulsed("));
-        assert!(!src.contains("fn draw_option_grid("));
+        // `draw_option_grid` wrapper is gone. Check the production half only:
+        // the test literal below would otherwise match itself.
+        let prod = &src[..src.find("#[cfg(test)]").unwrap_or(src.len())];
+        assert!(prod.contains("pub fn draw_option_grid_pulsed("));
+        assert!(!prod.contains("fn draw_option_grid("));
         assert!(include_str!("bestiary.rs")
             .contains("super::bestiary_screen_draw::draw_option_grid_pulsed("));
     }

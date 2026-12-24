@@ -1172,8 +1172,11 @@ mod tests {
             Some([0.0, 54.0, 16.0, 16.0])
         );
         // An active block covers the wall crack even when the wall itself is
-        // visible.
+        // visible (`invisible_block` is still set from above: an echo-coated
+        // block does not draw, so it must be cleared to test the covering
+        // case).
         w.set_invisible_wall(3, 3, false);
+        w.set_invisible_block(3, 3, false);
         w.tile_mut(3, 3).unwrap().flags |= FLAG_ACTIVE;
         assert_eq!(
             crack_draw_plan(&w, &rec(3, 3, 85, CRACK_WALL, 0), CRACK_WALL, false),

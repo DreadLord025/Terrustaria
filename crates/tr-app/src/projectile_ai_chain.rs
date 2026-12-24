@@ -1018,12 +1018,16 @@ mod tests {
         step(&mut p, &mut w, Some(&pl), true, None, false);
         assert_eq!(p.ai[0], 1.0);
         // `Collision.TileCollision` (`:17865`) clamps the blocked axis to the
-        // wall face: rx - (vector.x + width) = 352 - 345 = 7.
-        assert_eq!(p.vel.x, 7.0, "the blocked axis clamps to the wall face");
+        // wall face on the 10x10 probe box centred in the 24x24 glove:
+        // vector.x = 330 + (24 - 10) / 2 = 337; rx - (vector.x + width)
+        // = 352 - (337 + 10) = 5. No slopes: SlopeCollision returns the
+        // original position (330, 320), then UpdatePosition adds the
+        // clamped velocity.
+        assert_eq!(p.vel.x, 5.0, "the blocked axis clamps to the wall face");
         // The Dig thud records the PRE-integration position (`:19591`), then
         // UpdatePosition adds the clamped velocity (`:20466`).
         assert_eq!(p.wants_sound, Some((0, 0, 330.0, 320.0, 0.0, 1.0)));
-        assert_eq!(p.pos, Vec2::new(337.0, 320.0));
+        assert_eq!(p.pos, Vec2::new(335.0, 320.0));
         // The harpoon sticks fully (its 4-px box must reach the wall:
         // pos.x 346 + vel 10 → 356 inside 352..368).
         let mut h = chain(HARPOON);
@@ -1125,9 +1129,13 @@ mod tests {
         );
         // A solid wall at tile x = 22 (px 352..368): the blocked tick draws
         // the Next(3) cut roll first, then the HitTiles dust of the hit cell.
+        // Tile 2 (dirt): the scripted Recorder stream replays the genRand
+        // `KillTile_MakeTileDust` type picks (3 x Next(2) per dust, 3 dusts
+        // on the fail:true amount); plain stone's NewDust-only dust is
+        // replayed only on a real UnifiedRandom stream.
         for y in 18..24 {
             let i = w.index(22, y);
-            w.tiles[i] = Tile { kind: 1, ..Default::default() };
+            w.tiles[i] = Tile { kind: 2, ..Default::default() };
             w.tiles[i].flags |= FLAG_ACTIVE;
         }
         let mut p = chain(BOXING_GLOVE);

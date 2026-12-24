@@ -107,10 +107,19 @@ fn the_registry_lookup_covers_every_registered_tile() {
     assert_eq!(TABLE.len(), TILES, "the registered tile count");
     for def in TABLE {
         let resolved = def_for_tile(def.kind).expect("every TABLE kind resolves");
-        // `_data[type]` returns the exact def, not a same-shape copy (`TileObjectData.cs:5136`).
+        // `_data[type]` returns the canonical per-kind def (`&D_n`, the
+        // BY_KIND slot), not a same-shape copy. The generated TABLE slice
+        // holds value copies of those statics, so identity is checked
+        // against the BY_KIND slot, not against the TABLE element.
+        assert_eq!(resolved.kind, def.kind, "def_for_tile({}) kind", def.kind);
+        let slot = BY_KIND
+            .get(def.kind as usize)
+            .copied()
+            .flatten()
+            .unwrap_or_else(|| panic!("BY_KIND[{}] has no slot", def.kind));
         assert!(
-            std::ptr::eq(resolved, def),
-            "BY_KIND[{}] must point at the TABLE entry itself, not a same-shape def",
+            std::ptr::eq(resolved, slot),
+            "def_for_tile({}) must return the BY_KIND slot def itself, not a same-shape copy",
             def.kind
         );
     }

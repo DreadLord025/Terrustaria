@@ -58,7 +58,9 @@ Main.cs:6612-6624).
 """
 
 from pathlib import Path
+import math
 import re
+import struct
 import sys
 import tempfile
 
@@ -212,6 +214,10 @@ def parse_soundid():
             return float(a.strip().rstrip("f")) / float(b.strip().rstrip("f"))
         return float(tok)
 
+    def f32(x):
+        # C# `float` operand: round to IEEE single precision.
+        return struct.unpack("<f", struct.pack("<f", x))[0]
+
     def apply_mods(st, rhs):
         # chained .WithVolume / .WithVolumePerceived / .WithPitchVariance
         for m in re.finditer(r"\.(WithVolume|WithVolumePerceived|WithPitchVariance)\(([^)]*)\)", rhs):
@@ -219,7 +225,11 @@ def parse_soundid():
             if kind == "WithVolume":
                 st["volume"] = arg
             elif kind == "WithVolumePerceived":
-                st["volume"] = arg ** 1.6608999967575073
+                # `LegacySoundStyle.cs:70-75`: `float num = 1.6609f;
+                # float volume2 = (float)Math.Pow(volume, num);` — both float32
+                # operands widen to double for the pow, then the result is cast
+                # once to float32 (plain f64 `**` is 1 ULP off for 2/3 and 0.65).
+                st["volume"] = f32(math.pow(f32(arg), f32(1.6609)))
             else:
                 st["pitch_variance"] = arg
         return st

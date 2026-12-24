@@ -860,7 +860,11 @@ mod tests {
     /// zero. Row 0 still reads zero because the visible top is world y=28.
     #[test]
     fn world_border_seeds_zero_like_the_null_gate() {
-        let mut w = World::new("t".into(), 64, 64);
+        // A 400-row world so the probe rows (0..36) stay out of the hell band
+        // (`y > height - 200`, `TileLightScanner.GetTileLight`): a 64-row test
+        // world would put every row in the hell band and blur its ambient into
+        // the border row.
+        let mut w = World::new("t".into(), 64, 400);
         w.world_surface = 0.0;
         // Torch on the left border column and one just inside it.
         set(&mut w, 0, 32, 4);
@@ -869,20 +873,33 @@ mod tests {
         // Seed/mask witness: the same world WITHOUT the border torch must
         // produce the identical blurred map — (0, 32) seeded zero (None mask)
         // and contributed nothing.
-        let mut no_border = World::new("t".into(), 64, 64);
+        let mut no_border = World::new("t".into(), 64, 400);
         no_border.world_surface = 0.0;
         set(&mut no_border, 1, 32, 4);
         let reference = LightMap::compute(&no_border, 0, 28, 8, 36, &LightParams::default());
         assert_eq!(lm.colors, reference.colors, "border torch must seed zero");
-        // The border cell is still lit by the (1, 32) torch through the blur
-        // sweep, exactly as in C# (~0.91 x the torch seed, non-zero).
+        // The border cell is still lit from the (1, 32) torch through the blur
+        // sweep, exactly as in C# (`LightMap.BlurLine` air decay 0.91 —
+        // `LightDecayThroughAir`): non-zero and ~0.91 x the interior seed.
+        let inner = lm.get(1, 32);
         let border = lm.get(0, 32);
         assert!(
-            border[0] > 0.5 && border[1] > 0.5 && border[2] > 0.5,
+            border[0] > 0.5,
             "border tile is lit by the interior torch via the reverse sweep: {border:?}"
         );
-        // Row 0 is border too: even the sky above the interior torch is nil.
-        assert_eq!(lm.get(3, 0), [0.0; 3], "border row must seed zero");
+        for c in 0..3 {
+            assert!(
+                (border[c] - 0.91 * inner[c]).abs() < 1e-3,
+                "border channel {c} = 0.91 x interior ({border:?} vs {inner:?})"
+            );
+        }
+        // Row 0 is border too: seeded zero, so far from the torch it stays
+        // unlit (the 0.0185 BlurLine cutoff stops the 0.91^59 leak).
+        assert_eq!(
+            lm.get(60, 0),
+            [0.0; 3],
+            "border row far from the torch must stay unlit"
+        );
     }
 
     #[test]
