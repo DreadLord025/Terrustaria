@@ -1,5 +1,9 @@
 # AGENTS.md — working rules for this repository
 
+See [Contributing](CONTRIBUTING.md) for setup and the [agent workflow](docs/engineering/AGENT_WORKFLOW.md)
+for scope and handoff. Apply the steps below only within the assignment:
+preparing a change for review does not authorize publishing, landing or cleanup.
+
 ## ⚠️ READ THIS FIRST — Branch-per-task workflow
 
 **Tasks are taken from `docs/ROADMAP.md` → section "Task catalog"** (or from a direct
@@ -11,11 +15,13 @@ record of who is working on what.
 1. **Sync first — always, in every scenario.** Before ANY other action
    (taking a task, resuming, finishing, merging, after a pull): bring the code
    and the graph to the same state. **Do this from your own worktree, never by
-   checking out in the primary checkout:**
+   checking out in the primary checkout.** For a new task, fetch and check
+   branch claims first, then create the worktree in step 2 before continuing.
    ```powershell
    git fetch origin --prune               # refresh the branch list + origin/main
-   git merge --ff-only origin/main        # inside YOUR worktree's branch
+   git merge --ff-only origin/main        # if histories diverged, see step 4
    graphify update .                      # rebuild the Rust graph from crates/
+   # Only when both local reference graphs are present:
    graphify merge-graphs decompiled/graphify-out/graph.json `
            decompiled-libs/graphify-out/graph.json graphify-out/graph.json `
            --out graphify-out/merged-graph.json
@@ -27,100 +33,35 @@ record of who is working on what.
    origin/main` (the primary checkout is NEVER used for task work). Branch name = the
    task, in slug form: `M1.4-BG-11-cloud-parallax`, `M2-DRAW-1-player-layers`,
    `refactor-app-env-flags`, `fix-crafting-scrollbar`. One branch = one task; do not
-   stack unrelated work. A FRESH worktree lacks the gitignored trees — create the
-   symlinks before the first build or the **localization** tests fail with false
-   "unknown key" errors: the language JSON lives in the **`decompiled/`** junction
-   (there is none under `assets/`, which supplies fonts and content):
-   ```powershell
-   cd ..\{task-dir}
-   cmd /c mklink /J assets ..\Terraria-Rust\assets
-   cmd /c mklink /J decompiled ..\Terraria-Rust\decompiled
-   cmd /c mklink /J decompiled-libs ..\Terraria-Rust\decompiled-libs
-   ```
+   stack unrelated work. A fresh worktree lacks the gitignored trees. Set up
+   [local inputs](CONTRIBUTING.md#local-inputs-and-first-run) before running
+   the app or full tests. Localization JSON lives in `decompiled/`, not in
+   `assets/Content/`. Keep generated fixtures local to the task.
 3. **Work.** Commit early and often on the branch with imperative messages. Keep the
    rules below (golden rule, tests green, no fmt noise). The rule "never work on the
    same task as another agent" still applies — pick a catalog task nobody's branch
    covers (check `git branch -a` first). If your change moves or renames code (a
    refactor-shaped task), run `graphify update .` again before committing so the
    branch's last state is graphed.
-4. **Re-sync before merging.** Bring the branch up to date with the remote main
-   (`git merge origin/main` inside the branch, or rebase if you prefer linear
-   history) and resolve everything there, not in the final merge. Then repeat
-   step 1's graphify update on the synced branch.
-5. **Verify the merge result.** `cargo test --workspace` must be green **on
-   the branch after the sync** (see the exit-code gotcha below). For visual work also re-take the
-   deterministic screenshots on the merged state.
-6. **Merge into main — by ref update, never by checkout.** The primary checkout
-   stays on `main`, clean, and unoccupied. From YOUR worktree, after step 4's sync:
-   ```powershell
-   # set your identity first if needed (git config user.name / user.email)
-   $m = git commit-tree "$(git rev-parse HEAD)^{tree}" -p origin/main -p HEAD `
-        -m "Merge branch '<branch-name>'
-   <one-line scope>"
-   # the ref race: if another agent merged in the meantime the update-ref
-   # (or the push) fails — re-fetch, re-sync your branch onto the new main
-   # (step 4) and retry. Never force main.
-   git update-ref refs/heads/main $m $(git rev-parse main)
-   git push origin main
-   ```
-   **Then verify the merge actually landed** — a successful push is not proof that
-   your work survives. Several agents rewrite `main` by ref update, and a later
-   merge made from a tree that predates yours silently reverts it (no merge base is
-   recorded for a `commit-tree` merge, so git cannot even show it as a conflict).
-   This has already eaten BUG-21 twice and M4-NPC-3m once. So, immediately after
-   the push:
-   ```powershell
-   git fetch origin
-   git merge-base --is-ancestor $m origin/main   # exit 0 = your merge is in
-   # and check a SYMBOL from your change, not just the commit:
-   git show origin/main:crates/tr-app/src/app/mod.rs | Select-String 'enter_loaded_world'
-   ```
-   If either check fails, your merge was overwritten: re-fetch, rebuild the merge on
-   top of the new `origin/main` (`git merge origin/main` in your worktree, then the
-   `commit-tree` above again) and push again. Re-run these two checks once more after
-   `graphify` step 7 — and re-check them if you are still around when another agent
-   pushes main.
-
-   **The tree-wide canary**: `anchors.txt` at the repo root lists one row per
-   landed feature, `path|marker|feature name`. Two checks read it:
-   * `crates/tr-core/build.rs` — **the build fails** when a marker disappears
-     (escape hatch: `TR_SKIP_ANCHORS=1`), so a lossy merge cannot ship, and
-   * `cargo test -p tr-app --test main_anchors` — the same rows with a readable
-     failure inside the test run.
-
-   The failure names the lost feature, e.g.
-   `M5-DUNGEON — the DungeonGlobalWallVariants pass: ... no longer contains "fn wall_variants"`.
-   That means *some other agent's* merge dropped it — it has happened to BUG-21
-   twice and to the whole `dungeon_features.rs` twice (`9f89c99`, `cc6298a`).
-   Do not "fix" it by deleting rows from `anchors.txt`.
-
-   Recovery, without disturbing whoever is working in the primary checkout:
-   ```powershell
-   git log --oneline --all -- <dropped-file>            # find the commit that had it
-   git worktree add ../TR-RELAND -b RELAND origin/main
-   cd ../TR-RELAND                                     # (+ the two mklink junctions)
-   git cherry-pick <original-commit>                   # or -m 1 <merge-commit>
-   cargo test --workspace
-   # push through the merge procedure above, then re-run the canary
-   ```
-   Add a row to `anchors.txt` for every feature you land (one line: path,
-   marker, name).
-   Conflicts (when the merge is done as `git merge origin/main` inside the branch)
-   must be resolved **thoughtfully**: a conflict means two tasks touched the same
-   system — re-read the C# source for that system and decide what the *port* needs,
-   rather than picking "mine" or "theirs" blindly. Never take `--ours`/`--theirs`
-   wholesale; never use `git merge -X ours/theirs`. If a conflict is semantic (two
-   agents changed the same behaviour differently), stop and reconcile the intent
-   first — the merged result must still be 1:1 with the source.
-   **Before you land anything, read `docs/MAIN-RULES.md`** — the short version of
-   steps 1-6 above plus the four documented work-losses, the banned merge forms
-   (`commit-tree`, `read-tree`, `-s ours`, `-X ours/theirs`, force-push) and a
-   copy-paste prompt for an AI agent.
-7. **Merge graphify, then clean up.** Immediately after the merge, on main, re-run
-   step 1's graphify update + merge-graphs so main's graph includes the branch's
-   code — this is the step that "pulls not only the code but the graph". Then delete
-   the branch (`git branch -d`). The task is recorded by its merge commit, its
-   branch name and its docs updates.
+4. **Re-sync before merging.** Fetch again and merge `origin/main` into the
+   task branch. Resolve conflicts there, not in the final merge. Re-read the
+   C# and both changes; never pick `--ours`/`--theirs` wholesale or use
+   `-X ours/theirs`. If two tasks change the same behavior differently, stop
+   and reconcile intent. Repeat step 1's graph update on the synced branch.
+5. **Verify the merge result.** `cargo test --workspace` must be green **on the branch after the
+   sync** (see the exit-code gotcha below). Run `cargo test -p tr-app --test main_anchors`
+   and repeat deterministic screenshots for visual work. Add a row for each
+   feature and update renamed markers in the same commit. Never remove a row
+   to silence a failure. See [anchors and recovery](docs/MAIN-RULES.md#3-the-tripwire-anchorstxt).
+6. **Hand off for review, or land only when explicitly assigned.** Before
+   landing, read [MAIN-RULES](docs/MAIN-RULES.md). Its [sole merge procedure](docs/MAIN-RULES.md#1-the-only-merge-procedure)
+   uses a real `--no-ff` merge with the latest `origin/main` as first parent.
+   Never build a merge from a saved tree or move the primary checkout's ref.
+   If the remote advances, fetch, sync and verify again. Never force-push.
+   After pushing, fetch and verify ancestry **and** the changed content,
+   including the feature's anchor where applicable.
+7. **After landing**, refresh the graph on the verified merged revision and
+   repeat the remote checks. Only then proceed to authorized cleanup below.
 
 **Practical limits:** keep branches short-lived (merge within a day of work) — long-
 lived branches are where painful conflicts come from. Two or three parallel branches
@@ -132,38 +73,29 @@ push `main` by agreement, never force-push.
 
 ### Branch & worktree lifecycle — after a merge, clean up (2026-11-02 rules)
 
-A merged branch and its worktree are garbage. Leaving them behind makes the branch
-list lie about who is working on what. After step 7 of the loop, always:
+After step 7, retire only your own completed task when authorized. A branch
+still listed as active can look like an outstanding claim.
 
-1. **Verify before deleting a branch.** The tip must be fully in main:
-   `git log main..<branch> --oneline` shows 0 commits (or `git branch --merged main`
-   lists the branch). Never delete a branch with unique commits — merge it first.
-2. **Delete the branch both locally and on the remote:**
-   `git branch -d <branch>` + `git push origin --delete <branch>`, then
-   `git fetch --prune` (delete one branch per command — a batch fails whole if any
-   ref is already gone).
-3. **Worktrees are temporary, never permanent.** Each worktree is created for one
-   task (`git worktree add <path> <branch>` from `origin/main`) and removed as soon
-   as its branch is merged: `git worktree remove <path>` (add `--force` only after
-   inspecting it), then `git worktree prune`. The removal must run from another
-   checkout — you cannot remove the worktree you are standing in. Before removing,
-   run `git -C <path> status --porcelain` — if there are uncommitted or untracked
-   files, resolve them first: commit what is real, and for an untracked file that
-   duplicates a committed one (compare `sha256sum` with the tracked copy) discard it.
-   A `crash.log`/log file is junk.
+1. **Verify against the fetched `origin/main`.** Local `main` can still point
+   at the old revision. Check every tip being retired, including the remote
+   task branch: `git merge-base --is-ancestor <tip> origin/main` must exit 0.
+   Stop if any tip has unique work or the remote content check failed.
+2. **Release the worktree before deleting its checked-out branch.** Confirm
+   the exact path with `git worktree list`. Inspect `git -C <path> status
+   --porcelain`, ignored local inputs and junctions. Preserve anything still
+   needed. From another checkout use `git worktree remove <path>` only for
+   a clean, inactive worktree. If Git refuses, investigate rather than force.
+3. **Retire the verified branches.** Use `git branch -d <branch>` locally,
+   then `git push origin --delete <branch>` only for a published branch
+   covered by the cleanup request. Fetch with `--prune` and verify the result.
 4. **Nobody occupies the primary checkout (2026-11-08).** The primary checkout
    (`Terraria-Rust`) is a shared, always-clean, always-on-`main` repository — it is
    NOT anyone's workspace and no agent checks out a task branch in it, stages, or
-   commits there. Task work happens ONLY in per-task worktrees; merges are ref
-   updates (step 6). If the primary's `git status --porcelain` is non-empty,
-   something bypassed this rule — recover per the 2026-11-08 rules below and NEVER
-   commit the foreign state. Before `git worktree add`, `git status --porcelain` in
-   the primary must be empty.
-5. **End state after a cleanup pass:** `git branch -a` shows only `main` (local +
-   `origin/main`) plus branches that are genuinely in flight, `git worktree list`
-   shows only the primary checkout (on `main`, pushed), and no `../TR-*` task
-   directories or stray scratch files (`*.rs`, `*.patch`, screenshots outside
-   `docs/screenshots/`) remain on the Desktop.
+   commits there. Task work and the maintainer merge (step 6) happen outside
+   the primary. Before `git worktree add`, `git status --porcelain` in the
+   primary must be empty. If not, stop and report it; never commit foreign state.
+5. **Verify cleanup** with `git branch -a` and `git worktree list`. Leave the
+   primary and other tasks intact.
 
 ### Mandatory safety checks — the 2026-11-08 incidents
 
@@ -183,21 +115,15 @@ primary.
    touched mean the branch base or the merge is wrong — fix it before pushing.
 3. **Verify the merge after every merge.** Run the catalog command
    (`cargo test --workspace`) after
-   merging `origin/main` into your branch or merging your branch into main. A
-   previously-green test that now fails = the auto-resolution is wrong: `git merge
-   --abort`, redo the merge, resolve the hot files (`npc.rs`, `render/entities.rs`,
-   `world_sim/npcs.rs`, `world.rs`, `app/mod.rs`) by re-reading the C# — a semantic
-   conflict there means two tasks touched one system.
-4. **Stale-index recovery (primary only).** If the primary's index/worktree drifted
-   from HEAD through merges, preserve it BEFORE resetting:
-   `git branch backup-stale-index-<date> "$(git commit-tree "$(git write-tree)" -p
-   HEAD -m "backup: stale staged index")"` → `git reset --hard HEAD` → confirm the
-   stale tree was a subset of HEAD (no unique content) → run the tests → delete the
-   backup branch once confirmed. This is a recovery path, not a workflow: with rule 4
-   of the lifecycle section it should never be needed again.
-5. **Never delete another agent's branch.** Delete only your own, only after
-   `git log main..<branch>` is empty, and delete local + remote + prune in that
-   order.
+   merging `origin/main` into your branch or merging your branch into main.
+   On a new failure, stop. Compare with both parents and check overlapping
+   changes against the C# before blaming conflict resolution. `git merge
+   --abort` only applies to a merge still in progress.
+4. **Suspected stale index in the primary.** Report the discrepancy to its
+   owner. A saved index alone does not preserve unstaged or untracked files.
+   Do not reset the primary as part of a task or merge.
+5. **Never delete another agent's branch.** Follow the lifecycle checks above
+   even when the task looks merged.
 
 ---
 
@@ -352,13 +278,9 @@ pausing or finishing work). The commands live there; this section is the rationa
   locations (the pre-refactor map, moved functions), which silently misroutes work.
 - `graphify update .` is AST-only and cheap (no API cost); the merge-graphs step only
   re-stitches the three graphs.
-- **Never run two graphify updates concurrently** (two agents racing on
-  `graphify-out/` corrupt the output); refresh on main after merging a branch, or on
-  your branch before the merge if the change is code-shape relevant.
-
-Run the update/merge **on main after merging a branch** (or on your branch before the
-merge if the change is code-shape relevant); avoid two agents racing on
-`graphify-out/` at the same time.
+- **Never run two graphify updates concurrently** against the same `graphify-out/`.
+  After landing, refresh from the verified revision in the merge worktree,
+  not by switching branches in the primary checkout.
 
 ## Assets
 
