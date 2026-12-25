@@ -5562,6 +5562,14 @@ pub(crate) fn draw_wall_layer_with_sight(
     if !crate::env::walls_enabled() {
         return;
     }
+    // `Main.DrawWalls` runs on `Main.tileBatch` as its own batch (`SetLayer`/
+    // `Draw` per cell, `WallDrawing.cs:108-176`), closed by the
+    // `RestartLayeredBatch` (`:205`). In the port's fused world range the
+    // pre-wall passes (background water / Moon Moon NPCs) already pushed
+    // unlayered sprites, so the wall pass opens its own TileBatch pass here �?"
+    // without it the first dark strip's `SetLayer` (`emit_dark_run`) trips
+    // the first-layer-after-sprites guard (`TileBatch.cs:246-250`).
+    r.begin_tile_batch();
     // c20962/c20963: `Main.DoUpdate_AnimateWalls` (`Main.cs:19611-19823`)
     // ticks once per fixed 60 Hz update (frozen on focus-pause/capture), so
     // the wall phase reads the update counter, never `anim_time`.
@@ -5763,6 +5771,10 @@ pub(crate) fn draw_wall_layer_with_sight(
             emit_dark_run(r, white, run_start, x1 - 1, ty, stats, black_off);
         }
     }
+    // `RestartLayeredBatch` (`WallDrawing.cs:205`) = `Main.tileBatch.Restart()`
+    // (`End`): close the wall pass so the tile passes that follow keep their
+    // own TileBatch state and epoch (C# `TileDrawing.Draw`'s fresh batch).
+    r.end_tile_batch();
 }
 
 /// `WallDrawing.DrawWalls`: a 32x32 wall sprite lit by the cell's four corner
@@ -7834,6 +7846,36 @@ mod tests {
         assert!(!body.contains("if world.invisible_wall(tx, ty) {"));
         // The vine strips receive the same sight value.
         assert!(body.contains("&vine_roots,\n            show_invisible_blocks,"));
+    }
+
+    /// The wall pass owns a `TileBatch` cycle (`WallDrawing.cs:108-205`,
+    /// closed by `RestartLayeredBatch`): the fused `All` walk pushes
+    /// background liquid/NPC sprites into the world range BEFORE the wall
+    /// layer (`render/tiles.rs:1849-1946`), so without the `begin_tile_batch`
+    /// the wall black's `SetLayer` (`emit_dark_run`) trips `TileBatch`'s
+    /// first-layer-after-sprites guard (`TileBatch.cs:246-250`) — the
+    /// play-session panic "Sprites have already been added before setting the
+    /// first layer" when the camera reaches a dark-walled area.
+    #[test]
+    fn the_wall_pass_opens_and_closes_its_own_tile_batch() {
+        let raw = include_str!("tiles.rs");
+        let src = raw.replace("\r\n", "\n");
+        let wall_layer =
+            &src[src.find("pub(crate) fn draw_wall_layer_with_sight(").unwrap()..];
+        let wall_layer =
+            &wall_layer[..wall_layer.find("#[cfg(test)]").unwrap_or(wall_layer.len())];
+        let begin = wall_layer
+            .find("r.begin_tile_batch();")
+            .expect("the wall pass opens a TileBatch pass");
+        let end = wall_layer
+            .find("r.end_tile_batch();")
+            .expect("the wall pass closes its TileBatch pass");
+        assert!(begin < end, "begin precedes end");
+        let first_emit = wall_layer.find("emit_dark_run(").unwrap();
+        assert!(
+            begin < first_emit,
+            "the pass opens before the first black-strip SetLayer"
+        );
     }
 
     /// W4-g78: the shown echo wall (318) draws WHITE and never merges into
