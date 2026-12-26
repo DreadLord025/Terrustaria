@@ -937,13 +937,14 @@ pub fn quick_mana_get_item_to_use(app: &App) -> Option<QuickSlot> {
 /// achievement. Returns true when a potion was drunk.
 pub fn quick_heal(app: &mut App) -> bool {
     // The gates (`:5498`): `Main.LocalPlayerHasPendingInventoryActions()` —
-    // the port's cursor item (`Main.mouseItem`) is the stand-in; cursed =
+    // an armed `FakeCursorItem` only, NOT a held `Main.mouseItem`
+    // (`Main.cs:43731-43738`, `FakeCursorItem.cs:17-32`; A01-0002); cursed =
     // the live buff-23 slot.
     {
         let Some(p) = app.player.as_ref() else {
             return false;
         };
-        if app.mouse_item.count > 0
+        if crate::app::clicks::local_player_has_pending_inventory_actions(app)
             || p.cursed
             || !p.can_use_item_past_no_items(&app.world, false)
             || p.cced()
@@ -1070,7 +1071,7 @@ pub fn quick_mana_on(app: &mut App, key: crate::app::RngKey) -> bool {
         let Some(p) = app.player.as_ref() else {
             return false;
         };
-        if app.mouse_item.count > 0
+        if crate::app::clicks::local_player_has_pending_inventory_actions(app)
             || p.cursed
             || !p.can_use_item_past_no_items(&app.world, false)
             || p.cced()
@@ -1543,8 +1544,9 @@ fn quick_buff_bar_full(app: &App) -> bool {
 }
 
 /// `Player.QuickBuff` (`Player.cs:5763-5843`): the B-key buff hotkey. The
-/// gates (`:5765`): pending inventory actions (the cursor-stack stand-in)
-/// / cursed / CCed / dead / spectating (no port field — single-player,
+/// gates (`:5765`): pending inventory actions (an armed `FakeCursorItem`,
+/// not a held `Main.mouseItem` — A01-0002) / cursed / CCed / dead /
+/// spectating (no port field — single-player,
 /// constants-off like `recall_teleport.rs`'s note) / the full buff bar.
 /// Then the best food (`:5774-5796`, the TryStartUse gate, the early
 /// dismount, the buff grant WITH the 3600 fallback, the consume), the
@@ -1558,7 +1560,7 @@ pub fn quick_buff(app: &mut App) -> bool {
         let Some(p) = app.player.as_ref() else {
             return false;
         };
-        if app.mouse_item.count > 0
+        if crate::app::clicks::local_player_has_pending_inventory_actions(app)
             || p.cursed
             || p.cced()
             || p.dead
@@ -3170,11 +3172,12 @@ mod tests {
         p.hp = 50;
         p.no_items = true;
         assert!(!quick_heal(&mut app6));
-        // The cursor stack (LocalPlayerHasPendingInventoryActions stand-in).
+        // Pending inventory actions: an armed FakeCursorItem (not a held
+        // mouseItem) refuses (`Main.cs:43731-43738`; A01-0002).
         let mut app5 = drink_app();
         app5.inventory[0] = slot(188, 1);
         app5.player.as_mut().unwrap().hp = 50;
-        app5.mouse_item = slot(2, 1);
+        app5.fake_cursor.add(99, 1, 0);
         assert!(!quick_heal(&mut app5));
     }
 
@@ -3371,8 +3374,9 @@ mod tests {
         assert_eq!(app.inventory[0].count, 0);
     }
 
-    /// The gates (`:5765-5775`): dead / cursed / CCed / cursor stack /
-    /// the full buff bar (CountBuffs' leading-run quirk included).
+    /// The gates (`:5765-5775`): dead / cursed / CCed / pending inventory
+    /// (an armed fake cursor) / the full buff bar (CountBuffs' leading-run
+    /// quirk included).
     #[test]
     fn quick_buff_gates_dead_cursed_cced_cursor_and_the_full_bar() {
         let mut app = drink_app();
@@ -3405,8 +3409,8 @@ mod tests {
         assert!(!quick_buff(&mut app3), "CCed (frozen) blocks");
         let mut app4 = drink_app();
         app4.inventory[0] = slot(292, 1);
-        app4.mouse_item = slot(2, 1);
-        assert!(!quick_buff(&mut app4));
+        app4.fake_cursor.add(99, 1, 0);
+        assert!(!quick_buff(&mut app4), "pending inventory (fake cursor) blocks");
         // The full bar: 44 leading non-empty slots (CountBuffs == 44).
         let mut app5 = drink_app();
         app5.inventory[0] = slot(292, 1);
@@ -3419,6 +3423,54 @@ mod tests {
         }
         assert!(!quick_buff(&mut app5), "the full bar refuses");
         assert_eq!(app5.inventory[0].count, 1);
+    }
+
+    /// A01-0002 — QuickHeal/QuickMana/QuickBuff gate on
+    /// `Main.LocalPlayerHasPendingInventoryActions` (`Main.cs:43731-43738`):
+    /// an armed `FakeCursorItem` refuses, a held `Main.mouseItem` does NOT
+    /// (`FakeCursorItem.cs:17-32`, `Item.cs:379-387`; `Player.cs:5498`,
+    /// `:5595`, `:5765`).
+    #[test]
+    fn a01_0002_quick_hotkeys_gate_on_fake_cursor_not_mouse_item() {
+        // QuickHeal.
+        let mut app = drink_app();
+        app.inventory[0] = slot(188, 1);
+        app.player.as_mut().unwrap().hp = 50;
+        app.mouse_item = slot(2, 1);
+        assert!(
+            quick_heal(&mut app),
+            "a held mouseItem does not block QuickHeal"
+        );
+        let mut app = drink_app();
+        app.inventory[0] = slot(188, 1);
+        app.player.as_mut().unwrap().hp = 50;
+        app.fake_cursor.add(99, 1, 0);
+        assert!(!quick_heal(&mut app), "an armed fake cursor blocks QuickHeal");
+        // QuickMana.
+        let mut app = drink_app();
+        app.inventory[0] = slot(110, 1);
+        app.mouse_item = slot(2, 1);
+        assert!(
+            quick_mana(&mut app),
+            "a held mouseItem does not block QuickMana"
+        );
+        let mut app = drink_app();
+        app.inventory[0] = slot(110, 1);
+        app.fake_cursor.add(99, 1, 0);
+        assert!(!quick_mana(&mut app), "an armed fake cursor blocks QuickMana");
+        // QuickBuff.
+        let mut app = drink_app();
+        app.inventory[0] = slot(292, 1);
+        app.mouse_item = slot(2, 1);
+        assert!(
+            quick_buff(&mut app),
+            "a held mouseItem does not block QuickBuff"
+        );
+        let mut app = drink_app();
+        app.inventory[0] = slot(292, 1);
+        app.fake_cursor.add(99, 1, 0);
+        assert!(!quick_buff(&mut app), "an armed fake cursor blocks QuickBuff");
+        assert_eq!(app.inventory[0].count, 1, "refused buff consumes nothing");
     }
 
     // ---- QuickBuff phase 2 (W4-a5, Player.cs:5863-6002) ----

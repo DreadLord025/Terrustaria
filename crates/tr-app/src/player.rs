@@ -1855,6 +1855,11 @@ pub struct Player {
     /// pool and read by `DropTombstone`'s launch (`:39127`). `0` for a
     /// self/fall death (the C# passes `0` there, e.g. `:25370`), else `±1`.
     pub death_hit_dir: i32,
+    /// `Player.KillMe`'s `dmg` argument (`Player.cs:39186`, A10-0002): the
+    /// `(int)num2` of the killing `Hurt` (`:38938` `KillMe(damageSource, num2,
+    /// hitDirection, pvp)`), latched when the hit zeroes the life pool. The
+    /// client's `118 SendPlayerDeath` (`:39304`) sends it as `(int)dmg`.
+    pub death_damage: i32,
     /// `Player.aggro` (`Player.cs:1430`, the int default 0): the stealth
     /// offset the shared NPC target scan subtracts (`NPC.cs:77688`) and
     /// the facing-inheritance gate reads (`:77749`). ResetEffects zeroes
@@ -4006,10 +4011,13 @@ pub struct Player {
     /// `Player.hasJumpOption_*` / `canJumpAgain_*` / `isPerformingJump_*`
     /// (`Player.cs:2664-2716`), indexed by [`ExtraJump::index`]. The has
     /// flags re-derive per tick from the equipment; the can flags re-arm on
-    /// the ground (`RefreshDoubleJumps`, `Player.cs:22869-22908`).
+    /// the ground (`RefreshDoubleJumps`, `Player.cs:22869-22908`). The
+    /// performing flags are independent sticky bools (A01-0001): each jump
+    /// sets its own, and only `CancelAllJumpVisualEffects` clears the seven
+    /// Cloud..Santank ones (`Player.cs:36994-37000`); Goat/Basilisk stay.
     pub has_jump_options: [bool; 9],
     pub can_jump_again: [bool; 9],
-    pub(crate) performing_jump: Option<ExtraJump>,
+    pub(crate) is_performing_jump: [bool; 9],
     /// `Player.hasDeadCellsDownDash` (`Player.cs:928`): the Dead Cells Ram
     /// Rune 5465 (`ApplyEquipFunctional` `:14486-14488`, the equipped slot
     /// only — NOT the held item), cleared by `ResetEffects` (`:18591`).
@@ -4685,7 +4693,10 @@ pub struct Player {
     /// (`Player.cs:22057-22186`): one snapshot per performing-jump tick, drained
     /// on the `UpdatePlayers` stream after the dash dust
     /// (`player_dust::drain_double_jump_dust`).
-    pending_double_jump_dust: Option<DoubleJumpDust>,
+    /// `Player.cs:22057-22186`: the arms fire in the C# source order. A01-0001:
+    /// every independent `isPerformingJump_*` flag can queue its own arm, so
+    /// several dust snapshots may land in one tick.
+    pending_double_jump_dust: Vec<DoubleJumpDust>,
     /// W4-f3 — the tick's queued wall-climb/wallslide dust puff
     /// (`Player.cs:21654-21826`, five sites): at most one per tick (the machines
     /// are exclusive — the Rat mount runs `WallClimbMovement`, everyone else
@@ -5864,9 +5875,10 @@ const SUMMON_BUFF_ARMS: [SummonBuffArm; 29] = [
 /// c26615/c26616 — the App-side inputs the `QuickGrapple` call site
 /// (`Player.cs:27670-27681`, inside `Player.Update`) needs while the tick
 /// body runs in `update_with_grapple_pooled`: the `&mut Audio` for the
-/// fire's `UseSound`, the mouse world aim, the owner index, and the port's
-/// `Main.LocalPlayerHasPendingInventoryActions` stand-in
-/// (`editing.rs:3775-3776`).
+/// fire's `UseSound`, the mouse world aim, the owner index, and
+/// `Main.LocalPlayerHasPendingInventoryActions` (`Main.cs:43731-43738`: an
+/// armed fake cursor only, not a held mouseItem — A01-0002;
+/// `clicks::local_player_has_pending_inventory_actions`).
 pub(crate) struct QuickGrappleInputs<'a> {
     pub(crate) audio: &'a mut crate::audio::Audio,
     pub(crate) mouse_world: Vec2,
@@ -6482,6 +6494,7 @@ impl Player {
             cordage: false,
             death_source_projectile: None,
             death_hit_dir: 0,
+            death_damage: 0,
             // The S1-D-3p stock values (`Player.cs:1446`/`:2994`/`:870`'s
             // field defaults): no stealth, no per-type calm, no tank pet.
             aggro: 0,
@@ -7049,7 +7062,7 @@ impl Player {
             bone_glove_item: false,
             bone_glove_timer: 0,
             is_performing_jump_down_dash: false,
-            performing_jump: None,
+            is_performing_jump: [false; 9],
             jump_boost: false,
             frog_leg_jump_boost: false,
             moon_lord_legs: false,
@@ -7191,7 +7204,7 @@ impl Player {
             pending_jump_dust: None,
             pending_dash_dust: None,
             pending_fast_run_dust: None,
-            pending_double_jump_dust: None,
+            pending_double_jump_dust: Vec::new(),
             pending_vortex_stealth_dust: None,
             pending_floor_dust: Vec::new(),
             pending_wing_glide_dust: None,
@@ -8791,11 +8804,13 @@ impl Player {
         self.pending_fast_run_dust.take()
     }
 
-    /// W4-f3 — takes the `DoubleJumpVisuals` trail snapshot
+    /// W4-f3 — takes the `DoubleJumpVisuals` trail snapshots
     /// (`Player.cs:22057-22186`); the caller owns `Main.dust` and the
     /// `UpdatePlayers` stream (`player_dust::drain_double_jump_dust`).
-    pub(crate) fn take_double_jump_dust(&mut self) -> Option<DoubleJumpDust> {
-        self.pending_double_jump_dust.take()
+    /// A01-0001: several independent performing flags may queue several arms
+    /// in one tick, in C# order.
+    pub(crate) fn take_double_jump_dust(&mut self) -> Vec<DoubleJumpDust> {
+        std::mem::take(&mut self.pending_double_jump_dust)
     }
 
 
@@ -9190,6 +9205,7 @@ impl Player {
         // death latches its own).
         self.death_source_projectile = None;
         self.death_hit_dir = 0;
+        self.death_damage = 0;
         self.fall_start = (self.y / TILE_PX) as i32;
         self.wet = false;
         self.lava_wet = false;
@@ -9223,7 +9239,7 @@ impl Player {
         self.pending_jump_dust = None;
         self.pending_dash_dust = None;
         self.pending_fast_run_dust = None;
-        self.pending_double_jump_dust = None;
+        self.pending_double_jump_dust.clear();
         self.pending_wall_dust = None;
         self.pending_vortex_stealth_dust = None;
         self.pending_floor_dust.clear();
@@ -12047,6 +12063,12 @@ impl Player {
             // pvp)`) — ±1 for a knockback hit (NPC contact tie -1,
             // projectile tie +1), 0 for the hitDirection-0 lanes.
             self.death_hit_dir = hit_dir;
+            // A10-0002 / `Player.cs:38938` — `KillMe(damageSource, num2,
+            // hitDirection, pvp)`: the `(int)dmg` the client's `SendPlayerDeath`
+            // (`:39304`) carries is this defense-reduced, min-1 integer. The
+            // C# also forwards `pvp`; the port's `Hurt` has no pvp argument yet
+            // (the pipeline's pvp is false until that separate lane lands).
+            self.death_damage = amount;
         }
         // `Player.Hurt`'s immunity window (`Player.cs:38741-38753`):
         // `int num7 = (pvp ? 8 : ((num2 != 1.0) ? (this.longInvince ? 80 : 40)
@@ -15775,8 +15797,9 @@ impl Player {
         // `:6324-6327` — `if (!ItemCheck_TryStartUse(item)) return;`. For a
         // hook item the TryStartUse cascade (`:52681-52700`) reduces to
         // `ItemCheck_CheckCanUse_Inner`'s pending-inventory refusal
-        // (`:52704-52707`, port stand-in `pending_inventory_actions`: cursor
-        // stack / armed fake cursor) plus the noItems gate (`:52801-52809`);
+        // (`:52704-52707`, `pending_inventory_actions`: an armed fake cursor
+        // only, not a held mouseItem — A01-0002) plus the noItems gate
+        // (`:52801-52809`);
         // hook items carry no mana, potion, tile-wand or fishing-pole arms,
         // so ActuallyPayMana / KillDirtBlock / PullFishingBobbers never trip.
         // A refusal exits QuickGrapple ONLY — the rest of Player.Update runs.
@@ -19455,7 +19478,7 @@ impl Player {
                 (ExtraJump::Basilisk, 3.0, 1.5),
                 (ExtraJump::Sail, 1.5, 1.25),
             ] {
-                if self.performing_jump == Some(kind) && self.has_jump_options[kind.index()] {
+                if self.is_performing_jump[kind.index()] && self.has_jump_options[kind.index()] {
                     self.run_acceleration *= acc;
                     self.max_run_speed *= max;
                 }
@@ -19714,7 +19737,10 @@ impl Player {
                         });
                         if let Some(j) = jumped {
                             self.can_jump_again[j.index()] = false;
-                            self.performing_jump = Some(j);
+                            // `Player.cs:20947-21158`: each arm sets its OWN
+                            // `isPerformingJump_* = true` and never clears the
+                            // others (A01-0001).
+                            self.is_performing_jump[j.index()] = true;
                         } else if let Some(cloud) = self.can_jump_again.get_mut(0) {
                             // `:20904-20906`: the chain's final else clears Cloud.
                             *cloud = false;
@@ -22389,8 +22415,9 @@ impl Player {
     /// the wings-3/rocket-6, sailDash, shoe-dye arms) are visual seams.
     /// `Player.CancelAllJumpVisualEffects(bool includeDownDash = true)`
     /// (`Player.cs:36988-37001`): the DownDash flag clears only under the
-    /// default `includeDownDash` (c1351), then `performing_jump` stands in for
-    /// the seven Cloud..Santank `isPerformingJump_*` flags. The C# call sites
+    /// default `includeDownDash` (c1351), then the seven Cloud..Santank
+    /// `isPerformingJump_*` flags clear independently (A01-0001); the C#
+    /// never clears the sticky Goat/Basilisk flags. The C# call sites
     /// are the pulley block (`:26319`, W4-f3 — the host now fires, see
     /// `update_pulley_direction`), the `jump == 0` gate with
     /// `includeDownDash: false` (`:26938-26941`), the CCed flight arm
@@ -22400,64 +22427,73 @@ impl Player {
         if include_down_dash {
             self.is_performing_jump_down_dash = false;
         }
-        // `Player.cs:36994-37000` — the seven Cloud..Santank cancel rows; the
-        // vanilla NEVER clears WallOfFleshGoat/Basilisk (their only writes
-        // are `= true`, `:21055`/`:21083`), so keep those two sticky
-        // (a08-p38-2).
-        self.performing_jump = match self.performing_jump {
-            Some(ExtraJump::WallOfFleshGoat) | Some(ExtraJump::Basilisk) => self.performing_jump,
-            _ => None,
-        };
+        // `Player.cs:36994-37000` — the seven Cloud..Santank cancel rows
+        // (indices 0..=6); the vanilla NEVER clears WallOfFleshGoat/Basilisk
+        // (their only writes are `= true`, `:21055`/`:21083`), so keep those
+        // two sticky (a08-p38-2, A01-0001).
+        self.is_performing_jump[..=ExtraJump::Santank.index()].fill(false);
     }
 
     /// `Player.DoubleJumpVisuals` (`Player.cs:22057-22186`): the per-tick dust
-    /// trail of the performing extra jump. Each arm gates on the performing
-    /// flag + the granted option + the spent can-flag + the ascent direction
-    /// (`velocity.Y < 0`, gravDir 1); the Cloud arm additionally needs the
-    /// Sandstorm option spent-or-absent (`:22059`). The tick snapshots the
-    /// box/velocity/jump-counter at the C# read moment; the drain
-    /// (`player_dust::drain_double_jump_dust`) replays the arm's chain on the
-    /// `UpdatePlayers` stream. The Sandstorm arm re-arms `sandStorm` (`:22084`);
-    /// its `Gore.NewGore` sibling (`:22087`) is the gore lane's (W4-d55 skip).
-    /// The Santank / WallOfFleshGoat / Basilisk mount jumps have no visual arm.
+    /// trail of every performing extra jump. Each arm gates on its own
+    /// performing flag + the granted option + the spent can-flag + the ascent
+    /// direction (`velocity.Y < 0`, gravDir 1); the Cloud arm additionally
+    /// needs the Sandstorm option spent-or-absent (`:22059`). A01-0001: the
+    /// arms are independent (`if`s, not `else if`s) and run in the C# source
+    /// order Cloud, Sandstorm, Fart, Unicorn, Sail, Blizzard, so several
+    /// snapshots can queue in one tick. The drain
+    /// (`player_dust::drain_double_jump_dust`) replays each arm's chain in
+    /// queue order on the `UpdatePlayers` stream. The Sandstorm arm re-arms
+    /// `sandStorm` (`:22084`); its `Gore.NewGore` sibling (`:22087`) is the
+    /// gore lane's (W4-d55 skip). The Santank / WallOfFleshGoat / Basilisk
+    /// mount jumps have no visual arm.
     fn double_jump_visuals(&mut self) {
-        let Some(kind) = self.performing_jump else { return };
-        let i = kind.index();
-        if !self.has_jump_options[i] || self.can_jump_again[i] {
-            return;
+        self.pending_double_jump_dust.clear();
+        for kind in [
+            ExtraJump::Cloud,     // `:22059`
+            ExtraJump::Sandstorm, // `:22070`
+            ExtraJump::Fart,      // `:22092`
+            ExtraJump::Unicorn,   // `:22104`
+            ExtraJump::Sail,      // `:22113`
+            ExtraJump::Blizzard,  // `:22143`
+        ] {
+            let i = kind.index();
+            if !self.is_performing_jump[i] || !self.has_jump_options[i] || self.can_jump_again[i] {
+                continue;
+            }
+            // The gravDir-1 ascent gate (the gravDir == -1 mirror is unported).
+            let ascending = match kind {
+                // The Sail's gate is `velocity.Y < 1` (`:22113`), not `< 0`.
+                ExtraJump::Sail => self.vy < 1.0,
+                _ => self.vy < 0.0,
+            };
+            if !ascending {
+                continue;
+            }
+            // `:22059`: the Cloud arm also needs the Sandstorm option spent-or-absent —
+            // `canJumpAgain_Sandstorm || !hasJumpOption_Sandstorm`. Only an
+            // ARMED and UNSPENT Sandstorm (has && !can) suppresses the puff.
+            if kind == ExtraJump::Cloud
+                && self.has_jump_options[ExtraJump::Sandstorm.index()]
+                && !self.can_jump_again[ExtraJump::Sandstorm.index()]
+            {
+                continue;
+            }
+            if kind == ExtraJump::Sandstorm {
+                self.sand_storm = true; // `:22084`
+            }
+            self.pending_double_jump_dust.push(DoubleJumpDust {
+                kind,
+                x: self.x,
+                y: self.y,
+                width: self.width,
+                height: self.height,
+                vx: self.vx,
+                vy: self.vy,
+                jump: self.jump,
+                sandstorm_gore_gate: self.misc_counter % 3 == 0,
+            });
         }
-        // The gravDir-1 ascent gate (the gravDir == -1 mirror is unported).
-        let ascending = match kind {
-            // The Sail's gate is `velocity.Y < 1` (`:22113`), not `< 0`.
-            ExtraJump::Sail => self.vy < 1.0,
-            _ => self.vy < 0.0,
-        };
-        if !ascending {
-            return;
-        }
-        // `:22059`: the Cloud arm also needs the Sandstorm option spent-or-absent —
-        // `canJumpAgain_Sandstorm || !hasJumpOption_Sandstorm`. Only an
-        // ARMED and UNSPENT Sandstorm (has && !can) suppresses the puff.
-        if kind == ExtraJump::Cloud
-            && self.has_jump_options[ExtraJump::Sandstorm.index()]
-            && !self.can_jump_again[ExtraJump::Sandstorm.index()]
-        {
-            return;
-        }
-        if kind == ExtraJump::Sandstorm {
-            self.sand_storm = true; // `:22084`
-        }
-        self.pending_double_jump_dust = Some(DoubleJumpDust {
-            kind,
-            x: self.x,
-            y: self.y,
-            width: self.width,
-            height: self.height,
-            vx: self.vx,
-            vy: self.vy,
-            jump: self.jump,
-            sandstorm_gore_gate: self.misc_counter % 3 == 0,
-        });
     }
 
     /// `Player.SpawnFastRunParticles` (`Player.cs:20336-20430`): the fast-run
@@ -41855,12 +41891,12 @@ mod tests {
             p.can_jump_again[ExtraJump::Cloud.index()],
             "cloud still armed"
         );
-        assert_eq!(p.performing_jump, Some(ExtraJump::Sandstorm));
+        assert!(p.is_performing_jump[ExtraJump::Sandstorm.index()]);
         // The hold-boost counter: jumpHeight (15) x 3 = 45.
         assert_eq!(p.jump, 45, "sandstorm 3x boost");
         // The next tap: the Cloud fall-through (0.75x = 11).
         tap_air(&w, &mut p);
-        assert_eq!(p.performing_jump, Some(ExtraJump::Cloud));
+        assert!(p.is_performing_jump[ExtraJump::Cloud.index()]);
         assert_eq!(p.jump, (15.0 * 0.75) as i32, "cloud 0.75x boost");
     }
 
@@ -41880,14 +41916,16 @@ mod tests {
         // `controlJump` held AND the release latch).
         p.update(&w, PlayerInput { jump: true, ..Default::default() });
         tap_air(&w, &mut p);
-        assert_eq!(p.performing_jump, Some(ExtraJump::Sandstorm));
+        assert!(p.is_performing_jump[ExtraJump::Sandstorm.index()]);
         assert!(p.vy < 0.0, "ascending");
         assert!(p.sand_storm, "the visual set the flag (:22084)");
         // The live `DoubleJumpVisuals` queue (`player_dust::drain_double_jump_dust`)
         // snapshots the box/velocity at the `DoubleJumpVisuals()` call
         // (`Player.cs:26952`; implementation `:22057-22091`) — before
         // `position += velocity` at `Player.cs:28385`.
-        let v = p.take_double_jump_dust().expect("the visual queued");
+        let mut queued = p.take_double_jump_dust();
+        assert_eq!(queued.len(), 1, "the visual queued");
+        let v = queued.remove(0);
         assert_eq!(v.kind, ExtraJump::Sandstorm);
         // num4 = (jump/75 + 1)/2 — jump 45 → (0.6 + 1)/2 = 0.8.
         let num4 = (v.jump as f32 / 75.0 + 1.0) / 2.0;
@@ -41899,7 +41937,9 @@ mod tests {
         // A non-zero residue closes the gate (`Player.cs:22085`).
         p.misc_counter = 1;
         p.double_jump_visuals();
-        let v_closed = p.take_double_jump_dust().expect("the visual queues again");
+        let mut queued = p.take_double_jump_dust();
+        assert_eq!(queued.len(), 1, "the visual queues again");
+        let v_closed = queued.remove(0);
         assert!(
             !v_closed.sandstorm_gore_gate,
             "misc_counter 1 % 3 != 0 closes the gore gate"
@@ -41915,7 +41955,7 @@ mod tests {
         assert!(!p.sand_storm, "the per-tick clear dropped the flag");
         p.double_jump_visuals();
         assert!(
-            p.pending_double_jump_dust.is_none(),
+            p.pending_double_jump_dust.is_empty(),
             "no visual at rest"
         );
     }
@@ -41963,6 +42003,84 @@ mod tests {
         // slot read it — the boost applied exactly this tick.
         assert!(!boosted.sand_storm, "the per-tick clear ran");
         assert!(!plain.sand_storm);
+    }
+
+    /// A01-0001 — `Player.cs:22059-22186`, `:26762-26796`, `:36994-37000`:
+    /// the nine `isPerformingJump_*` flags are independent. With Blizzard and
+    /// Fart both active in one flight: the run block applies both boosts
+    /// (x3*x3 accel, x1.5*x1.75 max) and DoubleJumpVisuals queues both arms
+    /// in C# source order (Fart before Blizzard); CancelAllJumpVisualEffects
+    /// clears Cloud..Santank but keeps the sticky Goat/Basilisk flags.
+    #[test]
+    fn a01_0001_extra_jump_flags_are_independent() {
+        let w = ground_world();
+        // 1. Run boost: Blizzard x3/x1.5 and Fart x3/x1.75 multiply together.
+        let mut plain = Player::spawn(&w);
+        let mut boosted = Player::spawn(&w);
+        for _ in 0..120 {
+            plain.update(&w, PlayerInput::default());
+            boosted.update(&w, PlayerInput::default());
+        }
+        for kind in [ExtraJump::Blizzard, ExtraJump::Fart] {
+            boosted.pinned_jumps[kind.index()] = true; // the per-tick has grant
+            boosted.is_performing_jump[kind.index()] = true;
+            boosted.can_jump_again[kind.index()] = false;
+        }
+        let right = PlayerInput { right: true, ..Default::default() };
+        plain.update(&w, right);
+        boosted.update(&w, right);
+        let plain_acc = plain.run_acceleration_value();
+        let plain_max = plain.max_run_speed_value();
+        assert!(plain_acc > 0.0 && plain_max > 0.0, "the plain tick has stats");
+        assert!(
+            (boosted.run_acceleration_value() - plain_acc * 9.0).abs() < 1e-4,
+            "runAcceleration x3 (Blizzard) x3 (Fart): {} vs {}",
+            boosted.run_acceleration_value(),
+            plain_acc * 9.0
+        );
+        assert!(
+            (boosted.max_run_speed_value() - plain_max * 2.625).abs() < 1e-4,
+            "maxRunSpeed x1.5 (Blizzard) x1.75 (Fart): {} vs {}",
+            boosted.max_run_speed_value(),
+            plain_max * 2.625
+        );
+        // The run block runs BEFORE the `jump == 0` cancel (`:26762` vs
+        // `:26938-26941`): this released tick still boosted both flags, then
+        // the same tick's cancel cleared the Cloud..Santank ones.
+        assert!(!boosted.is_performing_jump[ExtraJump::Blizzard.index()]);
+        assert!(!boosted.is_performing_jump[ExtraJump::Fart.index()]);
+
+        // 2. DoubleJumpVisuals fires every active arm in C# order.
+        let mut p = Player::spawn(&w);
+        p.vy = -2.0; // ascending
+        for kind in [ExtraJump::Blizzard, ExtraJump::Fart, ExtraJump::Cloud] {
+            p.has_jump_options[kind.index()] = true;
+            p.can_jump_again[kind.index()] = false;
+            p.is_performing_jump[kind.index()] = true;
+        }
+        // Sandstorm's option is absent, so the Cloud arm is not suppressed
+        // (`:22059`); the C# order is Cloud, ..., Fart, ..., Blizzard.
+        p.double_jump_visuals();
+        let queued = p.take_double_jump_dust();
+        assert_eq!(
+            queued.iter().map(|d| d.kind).collect::<Vec<_>>(),
+            vec![ExtraJump::Cloud, ExtraJump::Fart, ExtraJump::Blizzard],
+            "all active arms queue in C# source order"
+        );
+
+        // 3. CancelAllJumpVisualEffects clears Cloud..Santank (0..=6) and
+        //    keeps the sticky Goat/Basilisk flags (7, 8).
+        for flag in p.is_performing_jump.iter_mut() {
+            *flag = true;
+        }
+        p.cancel_all_jump_visual_effects(false);
+        for (i, &flag) in p.is_performing_jump.iter().enumerate() {
+            assert_eq!(
+                flag,
+                i == ExtraJump::WallOfFleshGoat.index() || i == ExtraJump::Basilisk.index(),
+                "flag {i}: only Goat/Basilisk survive the cancel"
+            );
+        }
     }
 
     /// `Player.cs:20915-20918`: the ground jump re-arms every granted option.
@@ -45853,9 +45971,8 @@ mod tests {
         let release = PlayerInput::default();
         p.update(&w, release);
         p.update(&w, press);
-        assert_eq!(
-            p.performing_jump,
-            Some(ExtraJump::Unicorn),
+        assert!(
+            p.is_performing_jump[ExtraJump::Unicorn.index()],
             "the mount jump consumed"
         );
         assert!(!p.can_jump_again[ExtraJump::Unicorn.index()]);
@@ -52815,20 +52932,20 @@ mod w4_e1b_witness_tests {
     fn w4_e1b_cloud_visual_suppressed_by_unspent_sandstorm() {
         let w = ground_world();
         let mut p = Player::spawn(&w);
-        p.performing_jump = Some(ExtraJump::Cloud);
+        p.is_performing_jump[ExtraJump::Cloud.index()] = true;
         p.has_jump_options[ExtraJump::Cloud.index()] = true;
         p.can_jump_again[ExtraJump::Cloud.index()] = false;
         p.vy = -2.0; // ascending
         // Sandstorm armed AND unspent → the Cloud puff is suppressed.
         p.has_jump_options[ExtraJump::Sandstorm.index()] = true;
         p.can_jump_again[ExtraJump::Sandstorm.index()] = false;
-        p.pending_double_jump_dust = None;
+        p.pending_double_jump_dust.clear();
         p.double_jump_visuals();
-        assert!(p.pending_double_jump_dust.is_none(), ":22059 the unspent Sandstorm suppresses Cloud");
+        assert!(p.pending_double_jump_dust.is_empty(), ":22059 the unspent Sandstorm suppresses Cloud");
         // Sandstorm spent → the Cloud puff fires.
         p.can_jump_again[ExtraJump::Sandstorm.index()] = true;
         p.double_jump_visuals();
-        assert!(p.pending_double_jump_dust.is_some(), "the spent Sandstorm frees the Cloud puff");
+        assert!(!p.pending_double_jump_dust.is_empty(), "the spent Sandstorm frees the Cloud puff");
     }
 
     /// KEEP-E1 — an active dash cancels the Vortex stealth (`:21541`).
@@ -52853,18 +52970,18 @@ mod w4_e1b_witness_tests {
     #[test]
     fn w4_e1b_wall_block_gated_on_grapple_and_tongue() {
         let (w, mut p) = wall_world_and_player();
-        p.performing_jump = Some(ExtraJump::Cloud);
+        p.is_performing_jump[ExtraJump::Cloud.index()] = true;
         p.jump = 0; // the :26938 cancel trigger
         p.tongued = false;
         p.update(&w, PlayerInput::default());
-        assert!(p.performing_jump.is_none(), "the ungated tick cancels the jump visual (:26940)");
+        assert!(!p.is_performing_jump[ExtraJump::Cloud.index()], "the ungated tick cancels the jump visual (:26940)");
         // Tongued: the block is skipped — the performing jump survives.
         let (w2, mut q) = wall_world_and_player();
-        q.performing_jump = Some(ExtraJump::Cloud);
+        q.is_performing_jump[ExtraJump::Cloud.index()] = true;
         q.jump = 0;
         q.tongued = true;
         q.update(&w2, PlayerInput::default());
-        assert!(q.performing_jump.is_some(), "the tongued player skips the wall/visual block (:26678)");
+        assert!(q.is_performing_jump[ExtraJump::Cloud.index()], "the tongued player skips the wall/visual block (:26678)");
     }
 }
 
@@ -53461,7 +53578,7 @@ mod w4_f3_wall_stealth_tests {
         assert!(!p.sand_storm, "the ground jump is not the bottle");
         // Release + gap + air tap: the Sandstorm consumes (3x = 45).
         tap_air(&w, &mut p);
-        assert_eq!(p.performing_jump, Some(ExtraJump::Sandstorm));
+        assert!(p.is_performing_jump[ExtraJump::Sandstorm.index()]);
         assert_eq!(p.jump, 45);
         assert!(p.sand_storm, "the ascending bottle arms the flag");
         // Hold the jump: the counter drains one per tick while ascending;
@@ -53482,7 +53599,10 @@ mod w4_f3_wall_stealth_tests {
             p.update(&w, PlayerInput::default());
         }
         assert!(!p.sand_storm, "the flag expires with the jump");
-        assert_eq!(p.performing_jump, None, "the performing state cancelled");
+        assert!(
+            p.is_performing_jump.iter().all(|&f| !f),
+            "the performing state cancelled"
+        );
     }
 }
 
@@ -53583,14 +53703,14 @@ mod w4_f3_pulley_tests {
         let mut p = on_rope(&w);
         p.find_pulley(&w);
         assert!(p.pulley);
-        p.performing_jump = Some(ExtraJump::Cloud);
+        p.is_performing_jump[ExtraJump::Cloud.index()] = true;
         p.control_jump = true;
         p.control_up = false;
         p.update_pulley_direction(&w, GRAVITY);
         assert!(!p.pulley, "the jump-off detaches (:26467)");
         assert_eq!(p.jump, p.jump_height, "(:26468)");
         assert_eq!(p.vy, -p.jump_speed, "(:26469)");
-        assert_eq!(p.performing_jump, None, "the :26319 cancel host fires");
+        assert!(!p.is_performing_jump[ExtraJump::Cloud.index()], "the :26319 cancel host fires");
     }
 
     /// `:26441-26444` — a non-zero vx steps off the rope. `:26445-26452` —
@@ -56176,14 +56296,14 @@ mod audit3_f131_tests {
         assert!(p.can_jump_again[0], "the option still re-arms");
 
         p.is_performing_jump_down_dash = true;
-        p.performing_jump = Some(ExtraJump::Cloud);
+        p.is_performing_jump[ExtraJump::Cloud.index()] = true;
         p.cancel_all_jump_visual_effects(true);
         assert!(
             !p.is_performing_jump_down_dash,
             "the default includeDownDash true clears it (Player.cs:36990-36993)"
         );
         assert!(
-            p.performing_jump.is_none(),
+            !p.is_performing_jump[ExtraJump::Cloud.index()],
             "Cloud is one of the seven cancelled performing flags"
         );
 
@@ -56408,8 +56528,8 @@ mod audit3_f131_tests {
             !p.can_jump_again[ExtraJump::Cloud.index()],
             "the stale can-flag cleared at the :26229 slot"
         );
-        assert_eq!(
-            p.performing_jump, None,
+        assert!(
+            p.is_performing_jump.iter().all(|&f| !f),
             "JumpMovement never consumed the cleared jump"
         );
     }
@@ -56850,7 +56970,7 @@ mod audit3_f342_tests {
             let w = ground_world();
             let mut p = Player::spawn(&w);
             p.frozen = true; // CCed
-            p.performing_jump = Some(kind);
+            p.is_performing_jump[kind.index()] = true;
             p.is_performing_jump_down_dash = true;
             p.vy = 0.0;
             let mut g = GRAVITY;
@@ -56861,14 +56981,13 @@ mod audit3_f342_tests {
                 "includeDownDash clears the down-dash flag (:36990-36993)"
             );
             if kept {
-                assert_eq!(
-                    p.performing_jump,
-                    Some(kind),
+                assert!(
+                    p.is_performing_jump[kind.index()],
                     "sticky {:?} survives the CCed cancel (:36994-37000)",
                     kind
                 );
             } else {
-                assert_eq!(p.performing_jump, None, "Cloud is cleared (:36994)");
+                assert!(!p.is_performing_jump[ExtraJump::Cloud.index()], "Cloud is cleared (:36994)");
             }
         }
     }

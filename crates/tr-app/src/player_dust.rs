@@ -740,9 +740,9 @@ fn fast_run_plain(app: &mut App, b: &FastRunDust) {
 /// after the dash dust on the `UpdatePlayers` stream (the C# runs
 /// `DoubleJumpVisuals` at `:26952`, right after `DashMovement` `:26942`). The
 /// tick snapshotted the box/velocity/jump-counter at the C# read moment; each
-/// arm replays its `Dust.NewDust` chain in source order. The performing flag is
-/// the single active arm (the C#'s `isPerformingJump_*` flags are mutually
-/// exclusive — one extra jump per ascent).
+/// arm replays its `Dust.NewDust` chain in source order. The queued arms are
+/// drained in order: A01-0001, the `isPerformingJump_*` flags are independent
+/// sticky bools, so several arms can fire in the same tick.
 pub(crate) fn drain_double_jump_dust(app: &mut App, b: DoubleJumpDust) {
     match b.kind {
         ExtraJump::Cloud => dj_cloud(app, &b),
