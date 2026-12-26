@@ -36281,6 +36281,11 @@ mod f154_fix_tests {
         // Part 1 — the real poll_net window: the host relays a `118` for a
         // peer to the joined client, whose dispatch runs with `self.net = Off`.
         let (mut host_app, mut client_app) = in_world_pair();
+        // The join tail (`12 PlayerSpawn` completes on the host's extra
+        // `drive_to` polls) queues `greetPlayer`'s two TEXT lines (MOTD +
+        // JoinGreeting, `NetMessage.cs:2906-2925`) to the joiner; they land on
+        // the next client polls, so flush them before taking the chat baseline.
+        pump(&mut host_app, &mut client_app, 8);
         let peer = 7u8;
         let mut inventory = std::collections::HashMap::new();
         inventory.insert(
@@ -36726,9 +36731,15 @@ mod f213_fix_tests {
             drop.grab_delay_player, 0,
             "fresh WorldItem.grabDelayPlayer default (WorldItem.cs:24)"
         );
+        // A09-0020: the host's 60 Hz `Main.UpdateServer` FindOwner pass
+        // (`Main.cs:66412-66422`) still hands the unreserved drop to the
+        // nearest active player with `ReserveFor`'s 15-tick hold, so after 15
+        // pumped ticks `net_reserved` may carry that short reservation; the
+        // `noBroadcast` spawn itself never sent the 100-tick `22`.
         assert!(
-            host_app.net_reserved.is_empty(),
-            "noBroadcast sends no 22 reservation"
+            host_app.net_reserved.values().all(|&(_, hold)| hold <= 15),
+            "noBroadcast sends no 100-tick spawn reservation: {:?}",
+            host_app.net_reserved
         );
     }
 

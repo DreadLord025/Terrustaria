@@ -3696,10 +3696,14 @@ mod tests {
             w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
             w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
         };
-        // 496: 10×10 centred box at (1615, 815) moving +4 into tile (101, 50).
+        // 496: 40x40 projectile whose 10x10 centred box sits at (1604, 815)
+        // moving +4 into tile (101, 50) at px 1616 (the pre-collision box
+        // 1604..1614 is clear of the wall face, the target 1608..1618 overlaps
+        // it; the clipped velocity is 2).
         let mut w = World::new("t".into(), 300, 200);
         solid(&mut w, 101, 50);
         let mut p = proj(496);
+        p.pos = Vec2::new(1589.0, 800.0);
         p.vel = Vec2::new(4.0, 0.0);
         let mut rng = RollRng::default();
         shadowflame_move(&mut p, &mut w, 0, &mut rng);

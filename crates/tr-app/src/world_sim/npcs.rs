@@ -45527,28 +45527,34 @@ mod dw3_tests {
     #[test]
     fn a03_0016_door_bash_dust_loop_counts_match_kill_tile() {
         // A03-0016 — `WorldGen.KillTile`'s dust loop (`WorldGen.cs:64328-
-        // 64332`): the door-bash thud (`fail: true`) draws 3 dusts, the
-        // GoblinPeon smash (`fail: false`) draws 10; the door (10) and the
-        // tall gate (388) sit in `KillTile_GetTileDustAmount`'s default arm
-        // (`:67239-67244`).
+        // 64332`): the door-bash thud (`fail: true`) calls the loop 3 times,
+        // the GoblinPeon smash (`fail: false`) 10 times; the door (10) and
+        // the tall gate (388) sit in `KillTile_GetTileDustAmount`'s default
+        // arm (`:67239-67244`). What the per-call `KillTile_MakeTileDust`
+        // does differs by tile: door 10 is in the type ladder's `num = -1`
+        // list (`WorldGen.cs:67486` -> `return 6000`), so no `Dust.NewDust`
+        // runs; the gate 388 has no ladder arm and `num` stays 0, falling
+        // through to the plain tail `Dust.NewDust(..., 0)` (`:69922`).
         assert_eq!(crate::collision::tile_dust_amount(10, true, 0), 3);
         assert_eq!(crate::collision::tile_dust_amount(10, false, 0), 10);
         assert_eq!(crate::collision::tile_dust_amount(388, true, 0), 3);
         assert_eq!(crate::collision::tile_dust_amount(388, false, 0), 10);
         use tr_core::tile::{Tile, FLAG_ACTIVE};
-        let build = || {
+        let build = |kind: u16| {
             let mut world = crate::test_world_helpers::ground();
             world.compute_column_surface();
             for (dy, frame_y) in [(117i32, 0i16), (118, 18), (119, 36)] {
                 let i = world.index(30, dy);
-                world.tiles[i] = Tile { kind: 10, frame_x: 0, frame_y, ..Default::default() };
+                world.tiles[i] = Tile { kind, frame_x: 0, frame_y, ..Default::default() };
                 world.tiles[i].flags |= FLAG_ACTIVE;
             }
             world
         };
-        let ctx = crate::npc::permissive_dust_ctx(&build());
-        // The thud (open = false): 3 fail dusts and the door stays closed.
-        let mut world = build();
+        let ctx = crate::npc::permissive_dust_ctx(&build(10));
+        // The door thud (open = false): 3 fail-loop calls, all return the
+        // 6000 sentinel (`num = -1`), so no dust slot activates and the door
+        // stays closed.
+        let mut world = build(10);
         let mut zombie = Npc::new(NpcKind::Zombie, 28.0 * 16.0, 116.0 * 16.0, 1, 0.0);
         zombie.hp = zombie.max_hp;
         zombie.wants_door_bash = Some((30, 118, 1, false));
@@ -45576,11 +45582,11 @@ mod dw3_tests {
             &mut edits,
         );
         let live = dust.slots().iter().filter(|d| d.active).count();
-        assert_eq!(live, 3, "the thud spawns 3 fail dusts");
+        assert_eq!(live, 0, "door tile 10: KillTile_MakeTileDust returns 6000 (num = -1)");
         assert_eq!(world.tile(30, 118).map(|t| t.kind), Some(10), "the door stays closed");
         // Replay the C# order on a twin stream: `KillTile_PlaySounds` (the cue
-        // + `play_kill_cue` draws) then the 3-dust fail loop
-        // (`KillTile_MakeTileDust` draws on the same `Main.rand`).
+        // + `play_kill_cue` draws) then the 3-call fail loop
+        // (`KillTile_MakeTileDust` on the same `Main.rand`).
         let thud_tile = *world.tile(30, 118).expect("the door cell");
         let mut twin = UnifiedRandom::new(11);
         let mut audio2 = crate::audio::Audio::new(None);
@@ -45604,10 +45610,38 @@ mod dw3_tests {
             &thud_tile,
             true,
         );
-        assert_eq!(rng, twin, "thud cue draws + the 3-dust loop, in C# order");
-        // The GoblinPeon smash: `KillTile(fail: false)` clears the door and
-        // spawns 10 dusts.
-        let mut world = build();
+        assert_eq!(rng, twin, "thud cue draws + the 3-call fail loop, in C# order");
+        // Positive control: the tall gate (388) is not in the `num = -1`
+        // ladder list, so the same 3-call fail loop reaches the plain tail
+        // (`Dust.NewDust(..., 0)`) and activates 3 dust slots.
+        let mut gate_world = build(388);
+        let mut gate_npc = Npc::new(NpcKind::Zombie, 28.0 * 16.0, 116.0 * 16.0, 1, 0.0);
+        gate_npc.hp = gate_npc.max_hp;
+        gate_npc.wants_door_bash = Some((30, 118, 1, false));
+        let mut gate_npcs = vec![gate_npc];
+        let mut gate_rng = UnifiedRandom::new(11);
+        let mut gate_dust = tr_core::particles::DustPool::new();
+        let _ = drain_door_bash_at(
+            &mut gate_npcs,
+            0,
+            &mut gate_world,
+            &mut audio,
+            &mut items,
+            None,
+            &peers,
+            &mut gate_rng,
+            &mut gate_dust,
+            &ctx,
+            [255, 0, 0],
+            &mut sends,
+            &mut edits,
+        );
+        let gate_live = gate_dust.slots().iter().filter(|d| d.active).count();
+        assert_eq!(gate_live, 3, "the tall gate thud spawns 3 dusts (plain tail, type 0)");
+        assert_eq!(gate_world.tile(30, 118).map(|t| t.kind), Some(388), "the gate stays closed");
+        // The GoblinPeon smash: `KillTile(fail: false)` clears the door; the
+        // 10-call dust loop again returns 6000 for tile 10 (no dust).
+        let mut world = build(10);
         let mut peon = Npc::new(NpcKind::GoblinPeon, 28.0 * 16.0, 116.0 * 16.0, 1, 0.0);
         peon.hp = peon.max_hp;
         peon.wants_door_bash = Some((30, 118, 1, true));
@@ -45631,7 +45665,7 @@ mod dw3_tests {
             &mut edits,
         );
         let live = dust.slots().iter().filter(|d| d.active).count();
-        assert_eq!(live, 10, "the Peon smash spawns 10 break dusts");
+        assert_eq!(live, 0, "door tile 10: the 10 break-loop calls return 6000");
         assert_eq!(world.tile(30, 118).map(|t| t.kind), Some(0), "the door was smashed");
     }
 
@@ -52434,7 +52468,8 @@ mod a03_p026_tests {
             prod.contains("npcs[i].find_frame_dust(world, npcs_rng, dust, &dust_spawn_ctx, gore);"),
             "frame_tail == 2 runs the dust-aware FindFrame seam"
         );
-        let npc_src = include_str!("../npc.rs");
+        // `npc.rs` is CRLF; normalise so the pin matches its line endings.
+        let npc_src = include_str!("../npc.rs").replace("\r\n", "\n");
         assert!(
             npc_src.contains(
                 "if self.kind == NpcKind::Cyborg {\n            self.find_frame_cyborg(world, rng, dust, dust_ctx, gore);"

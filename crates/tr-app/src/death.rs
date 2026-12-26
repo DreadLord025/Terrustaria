@@ -1578,6 +1578,39 @@ fn death_pipeline(
     // lethal `Hurt`'s integer damage (`death_damage`), or the C# DoT constants
     // 10 / 1 (chaos-state teleport, `:46002`).
     if crate::bug_net::app_net_mode(app) == 1 {
+        // `Player.cs:38724-38732` -> `:39302-39305`: the C# `Hurt` sends the
+        // `13`/`16` tail (the PRE-subtraction life) and `117` synchronously
+        // BEFORE `statLife -=`, and only the lethal branch then sends `118`.
+        // The port defers the hurt tail to the 60 Hz player cadence while the
+        // death pipeline can queue `Death` first (npcs-pass order); that put
+        // `118` on the wire ahead of its own `16`/`117`, and the host's `16`
+        // then revived the dead peer copy (`dead = statLife <= 0`,
+        // `MessageBuffer.cs:1111`; the peer-`117` arm keeps `dead` untouched).
+        // Flush the pending hurt tail into the outbox first so the wire order
+        // is the C# one: `13`/`16` -> `117` -> `118`.
+        if let Some(hurt) = app.player.as_mut().and_then(|p| p.take_hurt_net()) {
+            use crate::app::net_player_sync::{hurt_sends, PlayerSend};
+            let mut tail = Vec::new();
+            hurt_sends(
+                1,
+                false,
+                !hurt.knockback_13,
+                if hurt.knockback_13 { 1 } else { 0 },
+                hurt.hp,
+                hurt.max_hp,
+                &mut tail,
+            );
+            tail.push(PlayerSend::HurtV2 {
+                reason: hurt.reason,
+                damage: hurt.damage as i16,
+                hit_direction: hurt.hit_direction as i16,
+                crit: hurt.crit,
+                pvp: hurt.pvp,
+                dodgeable: hurt.dodgeable,
+                cooldown_counter: hurt.cooldown_counter,
+            });
+            app.net_player_outbox.extend(tail);
+        }
         let death_damage = app.player.as_ref().map_or(0, |p| p.death_damage);
         let (reason, damage) = match pending {
             Some(PendingDeath::Reason(r)) | Some(PendingDeath::LocalReason(r)) => {

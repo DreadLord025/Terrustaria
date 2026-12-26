@@ -11726,10 +11726,11 @@ mod tests {
         assert!(slimes > 0, "the band's terminal slime never spawned");
         // The pre-split arms (`NPC.cs:3787-3812`) legitimately precede the
         // `underGround` band on every `spawnTileY > worldSurface` column:
-        // the deep-critter 357 Worm / 448 GoldWorm / 447 GoldMouse and the
-        // shallow-cave 359 Snail rows. The shallow band itself only adds
-        // its terminal slime or the worm head; the deep-cavern ladder
-        // (`:4928+`: beetles, Rock Golem, skeletons, bats) never runs here.
+        // the deep-critter 357 Worm / 448 GoldWorm and 447 GoldMouse /
+        // 300 Mouse (`:3787-3808`) and the shallow-cave 359 Snail rows.
+        // The shallow band itself only adds its terminal slime or the worm
+        // head; the deep-cavern ladder (`:4928+`: beetles, Rock Golem,
+        // skeletons, bats) never runs here.
         assert!(
             kinds.iter().all(|k| matches!(
                 k,
@@ -11738,6 +11739,7 @@ mod tests {
                     | NpcKind::Worm
                     | NpcKind::GoldWorm
                     | NpcKind::GoldMouse
+                    | NpcKind::Mouse
                     | NpcKind::Snail
             )),
             "the shallow band reached a cavern kind: {kinds:?}"

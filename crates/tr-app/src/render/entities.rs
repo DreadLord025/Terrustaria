@@ -17555,7 +17555,10 @@ mod d38_sheet_tests {
             let (_, dfh, size, pos) = pumpkin_moon_draw(Some(&t), rows, &n, bw, bh);
             assert_eq!(dfh, fh, "{kind:?}: draw row == SetFrameSize row");
             assert_eq!(size, [w, fh], "{kind:?}: the frame keeps the sheet width");
-            assert_eq!(pos, [100.0 + bw * 0.5 - w * 0.5, 100.0 + bh * 0.5 - fh * 0.5]);
+            // `Main.cs:25179`: `(float)(rCurrentNPC.width / 2)` — integer
+            // division (`HoppinJack`'s 37-wide box halves to 18, not 18.5).
+            let half_w = (bw as i32 / 2) as f32;
+            assert_eq!(pos, [100.0 + half_w - w * 0.5, 100.0 + bh * 0.5 - fh * 0.5]);
             // The frame the machine walks stays inside the strip.
             let uv = npc_frame_uv(&t, fh, rows - 1);
             assert!(uv[3] <= 1.0 + 1e-6, "{kind:?}: the last row stays in-bounds");

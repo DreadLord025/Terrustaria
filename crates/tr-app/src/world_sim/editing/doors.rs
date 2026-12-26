@@ -5304,6 +5304,11 @@ mod tests {
                     let i = w.index(x, y);
                     w.tiles[i].frame_x = (dx * 18) as i16;
                     w.tiles[i].frame_y = (dy * 18) as i16;
+                    // `Check3x3Wall` requires a wall-backed 3x3 (`tile2.wall > 0`,
+                    // `WorldGen.cs:44768`): `ToggleGemLock` ends with
+                    // `SquareTileFrame(i, j)`, and a wall-less gem lock would be
+                    // killed there (frame_y = -1) instead of flipping to row 54.
+                    w.tiles[i].wall = 2;
                 }
             }
             w.frame_important[440] = true;

@@ -1610,10 +1610,12 @@ mod tests {
         assert_eq!(s.mana[2].sheet, FC_STAR_BOTTOM);
         assert_eq!(s.mana[2].pos, [1560.0, 52.0]);
         // Star fills at (1575, 38), origin (8, 8), advance y += 16 - 2 = 14;
-        // 40 mana fills stars 0 and 1, star 2 is empty.
+        // 40 mana fills stars 0 and 1, star 2 is empty (`drawScale` 0 applies
+        // to both axes, so the empty star has a 0x0 quad; its hover box stays
+        // the unscaled 16x16).
         assert_eq!(s.mana[3].pos, [1567.0, 30.0]);
         assert_eq!(s.mana[4].pos, [1567.0, 44.0]);
-        assert_eq!(s.mana[5].size, [0.0, 16.0]);
+        assert_eq!(s.mana[5].size, [0.0, 0.0]);
         assert_eq!(s.mana[5].hover, [1567, 58, 16, 16]);
 
         // `rectangle2.Contains(ToPoint())`: inclusive left/top, exclusive
@@ -1650,9 +1652,12 @@ mod tests {
     #[test]
     fn a08_0017_horizontal_bars_sprites_and_fill_slices() {
         // `FillBarByValues`: fillPercent 0.5 over 5 segments -> 0.6..0.8 is
-        // 0.5 filled (4 of 8 px), 1..2 full, 3..4 empty.
+        // 0.5 filled, 1..2 full, 3..4 empty. The partially filled segment
+        // truncates: in f32 `(0.5 - 0.4f) / (0.6f - 0.4f)` lands just under
+        // 0.5, so `(int)(8 * lerp)` is 3 (the C# expression has the same
+        // rounding/truncation).
         assert_eq!(fill_bar_by_values(0, 8, 20, 5, 0.5), (8, [8, 0, 0, 20]));
-        assert_eq!(fill_bar_by_values(2, 8, 20, 5, 0.5), (4, [4, 0, 4, 20]));
+        assert_eq!(fill_bar_by_values(2, 8, 20, 5, 0.5), (3, [3, 0, 5, 20]));
         assert_eq!(fill_bar_by_values(3, 8, 20, 5, 0.5), (0, [0, 0, 8, 20]));
         assert_eq!(fill_bar_by_values(0, 8, 20, 5, 1.0), (0, [0, 0, 8, 20]));
         assert_eq!(fill_bar_by_values(4, 8, 20, 5, 0.0), (8, [8, 0, 0, 20]));
@@ -1696,10 +1701,10 @@ mod tests {
         // Fill anchor = vector + (6, 6) = (1420, 24), 8 px per segment.
         assert_eq!((s.life[7].sheet, s.life[7].pos), (HB_HP_FILL, [1428.0, 24.0]));
         assert_eq!(s.life[7].src, [8, 0, 0, 20]);
-        assert_eq!(s.life[9].src, [4, 0, 4, 20]);
-        assert_eq!((s.life[9].pos, s.life[9].size), ([1440.0, 24.0], [4.0, 20.0]));
+        assert_eq!(s.life[9].src, [3, 0, 5, 20]);
+        assert_eq!((s.life[9].pos, s.life[9].size), ([1439.0, 24.0], [5.0, 20.0]));
         // Hover box = sourceRect.X/Y + (int)position (ResourceDrawSettings.cs:43-46).
-        assert_eq!(s.life[9].hover, [1444, 24, 4, 20]);
+        assert_eq!(s.life[9].hover, [1442, 24, 5, 20]);
         assert_eq!(s.life[10].pos, [1444.0, 24.0]);
         assert_eq!(s.life[10].hover, [1444, 24, 8, 20]);
         // Mana: vector2 = (1294 - 10 + (20-2)*8, 18 + 24) = (1428, 42);

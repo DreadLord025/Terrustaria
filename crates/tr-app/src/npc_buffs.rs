@@ -2857,9 +2857,15 @@ mod tests {
         // (world credit), capped at the pre-chunk life (`NPCDamageTracker.cs:227`).
         use crate::npc::Npc;
         use crate::npc_damage_tracker::NpcDamageTrackerSet;
-        let mut boss = Npc::new(NpcKind::KingSlime, 0.0, 0.0, 1, 0.0);
+        // Eye of Cthulhu is a boss with no Bleeding immunity (King Slime's
+        // `[20, 31]` row derives immunity to 30 and would reject the add).
+        let mut boss = Npc::new(NpcKind::EyeOfCthulhu, 0.0, 0.0, 1, 0.0);
         let boss_hp = boss.hp;
         assert!(boss.boss && boss_hp > 4, "a live boss NPC");
+        assert!(
+            !boss.buffs.buff_immune[30],
+            "the test boss must accept Bleeding"
+        );
         boss.buffs.add_buff(30, 1000);
         let mut hp_b = boss_hp;
         for _ in 0..20 {

@@ -900,34 +900,34 @@ fn card_hit_tiles_dust(
             continue;
         }
         let amount = crate::collision::tile_dust_amount(tile.kind, true, tile.frame_x);
-        for _ in 0..amount {
-            let mut pooled = false;
-            if let StickerDust::Pool { dust, ctx } = sink {
-                if let Some(ur) = rng.as_unified_random() {
-                    // The pool's initial `Main.DiscoR/G/B` (no disco access on
-                    // this entry; the disco arms only colour the dust).
-                    crate::world_dust_tile::tile_break_burst(
-                        ur,
-                        [255, 0, 0],
-                        &mut **dust,
-                        &**ctx,
-                        world,
-                        x,
-                        y,
-                        &tile,
-                        true,
-                    );
-                    pooled = true;
-                }
-            }
-            if !pooled {
-                let dust_type = crate::projectile_ai_misc::kill_tile_make_tile_dust_replay(
-                    tile.kind,
-                    tile.frame_x,
-                    rng,
+        // The full `tile_break_burst` port already runs the amount loop
+        // (`tile_dust_amount` calls of `KillTile_MakeTileDust`), so call it
+        // ONCE per hit cell — the draw-only fallback replays `amount` bodies.
+        if let StickerDust::Pool { dust, ctx } = sink {
+            if let Some(ur) = rng.as_unified_random() {
+                // The pool's initial `Main.DiscoR/G/B` (no disco access on
+                // this entry; the disco arms only colour the dust).
+                crate::world_dust_tile::tile_break_burst(
+                    ur,
+                    [255, 0, 0],
+                    &mut **dust,
+                    &**ctx,
+                    world,
+                    x,
+                    y,
+                    &tile,
+                    true,
                 );
-                crate::projectile_ai_201_210::new_dust_direct_draws(rng, dust_type, 16, 16);
+                continue;
             }
+        }
+        for _ in 0..amount {
+            let dust_type = crate::projectile_ai_misc::kill_tile_make_tile_dust_replay(
+                tile.kind,
+                tile.frame_x,
+                rng,
+            );
+            crate::projectile_ai_201_210::new_dust_direct_draws(rng, dust_type, 16, 16);
         }
     }
 }

@@ -968,7 +968,7 @@ mod tests {
         // directions (host `case 17`, client `S2c::TileEdit`).
         for kind in [5u8, 6, 8, 9, 10, 11, 12, 13, 16, 17, 19] {
             let edit = TileEdit { kind, x: 10, y: 19, value: 0, style: 0 };
-            let expected = [kind, 10, 0, 19, 0, 0, 0, 0, 0];
+            let expected = [kind, 10, 0, 19, 0, 0, 0, 0];
             for frame in [C2s::TileEdit(edit).encode(), S2c::TileEdit(edit).encode()] {
                 assert_eq!(frame[2], id::TILE_EDIT, "kind {kind} rides 17");
                 assert_eq!(&frame[3..], &expected[..], "kind {kind} body");

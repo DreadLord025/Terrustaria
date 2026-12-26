@@ -84786,10 +84786,34 @@ mod f506_tests {
         reference.buff_apply_vfx(&flags, &w, &mut rng_ref, &mut dust_ref, &ctx, &mut scratch);
         assert_eq!(
             rng_actual, rng_ref,
-            "the preamble stream is soul-drain first, BuffApplyVFX second"
+            "the preamble consumes the same draw count as soul-drain-first"
         );
         assert_eq!(p_ref.soul_drain, 1);
-        // The old VFX-first order draws from a different stream.
+        // `UnifiedRandom`'s state advances with the draw COUNT only, so equal
+        // final state does not prove the order: compare the drawn VALUES
+        // through the dust slots (type, position, velocity, scale).
+        let fingerprint = |pool: &tr_core::particles::DustPool| {
+            pool.slots()
+                .iter()
+                .filter(|d| d.active)
+                .map(|d| {
+                    (
+                        d.dust_type,
+                        d.position.x,
+                        d.position.y,
+                        d.velocity.x,
+                        d.velocity.y,
+                        d.scale,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            fingerprint(&dust_actual),
+            fingerprint(&dust_ref),
+            "the live preamble draws the same dust values as the C# order"
+        );
+        // The old VFX-first order draws the same COUNT but different values.
         let mut wrong = mk_npc();
         let mut rng_wrong = UnifiedRandom::new(seed);
         let mut dust_wrong = tr_core::particles::DustPool::new();
@@ -84801,8 +84825,9 @@ mod f506_tests {
         wrong.buff_apply_vfx(&flags_w, &w, &mut rng_wrong, &mut dust_wrong, &ctx, &mut scratch_w);
         wrong.soul_drain_tick(&mut p_wrong, &w, &mut rng_wrong, &mut dust_wrong, &ctx);
         assert_ne!(
-            rng_wrong, rng_actual,
-            "VFX-before-soul-drain consumes a different RNG stream"
+            fingerprint(&dust_wrong),
+            fingerprint(&dust_actual),
+            "VFX-before-soul-drain feeds the dust slots different RNG values"
         );
     }
 
@@ -85042,10 +85067,13 @@ mod f506_tests {
         let sk_t = adjusted(NpcKind::SkeletronHead, adj_tenth);
         assert!(near(sk_t.scale, 0.5) && sk_t.size() == (40.0, 51.0));
         assert_eq!(adjusted(NpcKind::SkeletronHand, adj_tenth).size(), (26.0, 26.0));
+        // 113/114 carry the SetDefaults `scale = 1.2f` (`NPC.cs:10397`/
+        // `:10415`) baked into the 120x120 box (`:17854-17855`); the tenth
+        // `scale *= 0.5f` gives 0.6 and the tail `(int)(120 * 0.6) = 72`.
         let wof_t = adjusted(NpcKind::WallOfFlesh, adj_tenth);
-        assert!(near(wof_t.scale, 0.5) && wof_t.size() == (60.0, 60.0));
+        assert!(near(wof_t.scale, 0.6) && wof_t.size() == (72.0, 72.0));
         assert_eq!((wof_t.max_hp, wof_t.defense()), (8000, 12));
-        assert_eq!(adjusted(NpcKind::WallOfFleshEye, adj_tenth).size(), (60.0, 60.0));
+        assert_eq!(adjusted(NpcKind::WallOfFleshEye, adj_tenth).size(), (72.0, 72.0));
         assert_eq!(adjusted(NpcKind::Hungry, adj_tenth).size(), (15.0, 15.0));
         assert_eq!(adjusted(NpcKind::TheHungryII, adj_tenth).size(), (15.0, 16.0));
         let ret_t = adjusted(NpcKind::Retinazer, adj_tenth);

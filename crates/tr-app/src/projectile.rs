@@ -33167,11 +33167,15 @@ mod a04_p033_tests {
         // Source pin: the boxed walk carries the restored arms in order
         // (the structural witness for the parts needing a full world/player).
         let src = include_str!("projectile.rs").replace("\r\n", "\n");
+        // Anchor on the real function declarations (leading newline + the
+        // 4-space method indent): a bare `fn damage_pve_boxed_world(` would
+        // first match this test's own string literal earlier in the file.
         let start = src
-            .find("fn damage_pve_boxed_world(")
-            .expect("the boxed walk");
+            .find("\n    fn damage_pve_boxed_world(")
+            .expect("the boxed walk")
+            + 1;
         let end = src[start..]
-            .find("fn damage_evp_boxed(")
+            .find("\n    fn damage_evp_boxed(")
             .map(|i| start + i)
             .unwrap_or(src.len());
         let body = &src[start..end];
@@ -84715,9 +84719,9 @@ mod s1_p_i08_boomerang_tests {
         // the pass stream (`Projectile.cs:19533-19537` -> `:20338-20350`):
         // 4 iterations x 15 draws (NextFloatDirection + NextFloat + the
         // type-306 Perfect's 6 + the colour NextFloat + the CloneDust's 6)
-        // = 60 draws per bounce, at the disc's update-order position. (The
-        // same tick's `Collision.HitTiles` tile dust is the port gap noted
-        // above.)
+        // = 60 draws per bounce, at the disc's update-order position, PLUS the
+        // HandleMovement blocked-move prologue's unconditional `Main.rand.Next(3)`
+        // draw (`Projectile.cs:17964`, A04-0001) = 61 draws per wall bounce.
         let mut w = world();
         for y in 12..24 {
             for x in 40..46 {
@@ -84731,8 +84735,8 @@ mod s1_p_i08_boomerang_tests {
             tick(&mut pool, &mut w, Some((300.0, 900.0)), 1.0, &mut census);
         }
         assert!(
-            census.draws >= 60 && census.draws % 60 == 0,
-            "the wall hit spends the inline 4 x 15 LightDisc_Bounce block (got {})",
+            census.draws >= 61 && census.draws % 61 == 0,
+            "the wall hit spends 60 inline LightDisc_Bounce draws + 1 Next(3) cut roll (got {})",
             census.draws
         );
         assert!(
@@ -134963,11 +134967,13 @@ mod f490_tests {
         assert_eq!(p.pos.x, 122.0, "single reflected step (130 - 8)");
         assert!((p.rot - 0.16).abs() < 1e-5, "rot += vel.x * 0.02");
         assert_eq!(p.alpha, 255, "ai[0] < 5 keeps the alpha");
-        let (cx, cy) = p.center();
+        // The AddLight runs inside AI_001, before HandleMovement's
+        // UpdatePosition step: the tile is the PRE-move centre
+        // (130+16, 80+16) = (146, 96) -> (9, 6).
         assert_eq!(
             p.wants_ai_light,
-            Some(((cx as i32) / 16, (cy as i32) / 16, [0.6, 0.4, 0.3])),
-            "Lighting.AddLight(Center, 0.6, 0.4, 0.3)"
+            Some((9, 6, [0.6, 0.4, 0.3])),
+            "Lighting.AddLight(Center, 0.6, 0.4, 0.3) at the pre-move centre"
         );
         // Run to tick 20: alpha clears at ai[0] == 5, then ai[0] pins at 30
         // with +0.5 gravity only (no generic 0.1 tail).
@@ -134978,12 +134984,14 @@ mod f490_tests {
         assert_eq!(p.ai[0], 30.0, "ai[0] >= 20 pins to 30");
         assert_eq!(p.alpha, 0, "ai[0] >= 5 clears the alpha");
         assert_eq!(p.vel.y, 0.5, "0.5/tick, not the generic 0.1");
-        // Y-block: pos y 86..118 already reaches the floor at ny=91.
+        // Y-block: over the floor columns (tiles x 8..11), the 32x32 box at
+        // y 80..112 sits flush on the floor top (px 112) and the +5 step
+        // probes y 85..117 into the floor row.
         let mut q = Projectile {
             active: true,
             kind: 312,
             owner: 0,
-            pos: Vec2::new(80.0, 86.0),
+            pos: Vec2::new(128.0, 80.0),
             w: 32.0,
             h: 32.0,
             vel: Vec2::new(0.0, 5.0),
@@ -134995,7 +135003,7 @@ mod f490_tests {
         assert!(q.active);
         assert_eq!(q.vel.y, -5.0);
         assert_eq!(q.ai[1], 1.0, "the Y axis counts too");
-        assert_eq!(q.pos.y, 81.0, "reflected step 86 - 5");
+        assert_eq!(q.pos.y, 75.0, "reflected step 80 - 5");
         // Corner: both axes blocked -> both reflect and ai[1] += 2.
         let mut r = Projectile {
             active: true,
@@ -138554,8 +138562,11 @@ mod a04_p028_tests {
 
     #[test]
     fn a04_0001_blocked_move_next3_cut_roll_in_fused_arms() {
-        // Boomerang (52): wall at tile (6,5), 484 RollingCactus in the cut box
-        // at (5,4), CrackedBricks 481 at (5,5).
+        // Boomerang (52): wall at tile (6,5); the shrunk 10x10 collision box
+        // sits at (83, 83) and moves +10 into the wall face at px 96 (the
+        // pre-collision target box 93..103 overlaps the tile; the clipped
+        // velocity is 3, so the cut box reaches tiles x 5..6, y 4..6 with
+        // the 484 RollingCactus at (5,4) and CrackedBricks 481 at (5,5)).
         let run_boomerang = |miss: bool| -> (bool, bool, Vec<(i32, i32)>) {
             let mut w = World::new("a04_boom".into(), 64, 64);
             put_tile(&mut w, 6, 5, 1);
@@ -138567,10 +138578,10 @@ mod a04_p028_tests {
                 owner: 0,
                 friendly: true,
                 damage: 10,
-                pos: Vec2::new(64.0, 80.0),
+                pos: Vec2::new(80.0, 80.0),
                 w: 16.0,
                 h: 16.0,
-                vel: Vec2::new(40.0, 0.0),
+                vel: Vec2::new(10.0, 0.0),
                 tile_collide: true,
                 ..Default::default()
             };

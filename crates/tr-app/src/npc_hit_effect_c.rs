@@ -7652,7 +7652,15 @@ mod tests {
                 assert_eq!(d.alpha, 200, "fairy {ty} alpha");
                 assert_eq!(d.color.a, 255, "fairy {ty} tint alpha");
                 assert!(d.no_gravity, "fairy {ty} noGravity");
-                assert!((d.scale - 0.65).abs() < 1e-6, "fairy {ty} scale");
+                // `Dust.NewDust` sets `scale = (1 + Next(-20,21)*0.01) * Scale`
+                // (`Dust.cs:197-198`), so the 0.65 argument jitters 0.52..0.78.
+                let lo = 0.65 * 0.8 - 1e-5;
+                let hi = 0.65 * 1.2 + 1e-5;
+                assert!(
+                    d.scale >= lo && d.scale <= hi,
+                    "fairy {ty} scale {} outside 0.65 * [0.8, 1.2]",
+                    d.scale
+                );
             }
         }
 
