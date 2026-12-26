@@ -606,7 +606,9 @@ mod tests {
                 0.0,
             )
             .expect("spawn");
-        // Without exclusions: the 3×3 box around section (0, 0) clamps to 0..=1 × 0..=2.
+        // Without exclusions: the 3×3 box around section (0, 0) is
+        // -1..=1 on both axes and clamps to 0..=1 × 0..=1 (the 2×3 grid's
+        // row 2 is never reached from the corner section).
         let got = sync_portals_on_player_join(
             app.projectiles.slots(),
             app.world.width,
@@ -614,10 +616,7 @@ mod tests {
             &[],
             |_, _| false,
         );
-        assert_eq!(
-            got,
-            vec![(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)]
-        );
+        assert_eq!(got, vec![(0, 0), (0, 1), (1, 0), (1, 1)]);
         // Already listed in dont_include or already latched: skipped.
         let got = sync_portals_on_player_join(
             app.projectiles.slots(),
@@ -626,6 +625,6 @@ mod tests {
             &[(0, 0)],
             |sx, sy| (sx, sy) == (0, 1),
         );
-        assert_eq!(got, vec![(0, 2), (1, 0), (1, 1), (1, 2)]);
+        assert_eq!(got, vec![(1, 0), (1, 1)]);
     }
 }

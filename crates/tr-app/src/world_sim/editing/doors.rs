@@ -5340,15 +5340,18 @@ mod tests {
         // --- 334 weapon rack: the held sword goes onto the rack, then an
         // empty hand removes it through the fail-hit decode.
         let mut w = object_world();
-        for (x, y, fx, fy) in [
-            (10, 19, 0i16, 0i16),
-            (10, 20, 0, 18),
-            (11, 20, 18, 18),
-        ] {
-            set_tile(&mut w, x, y, 334);
-            let i = w.index(x, y);
-            w.tiles[i].frame_x = fx;
-            w.tiles[i].frame_y = fy;
+        // The old weapon rack 334 is a `Place3x3Wall` object (3x3 cells, frame
+        // columns/rows 0/18/36); an incomplete fixture is killed by the
+        // post-placement `SquareTileFrame` instead of keeping the sword.
+        for dx in 0..3i32 {
+            for dy in 0..3i32 {
+                let (x, y) = (10 + dx, 19 + dy);
+                set_tile(&mut w, x, y, 334);
+                let i = w.index(x, y);
+                w.tiles[i].frame_x = (dx * 18) as i16;
+                w.tiles[i].frame_y = (dy * 18) as i16;
+                w.tiles[i].wall = 2;
+            }
         }
         w.frame_important[334] = true;
         let mut app = flow_app(None, vec![], vec![]);
