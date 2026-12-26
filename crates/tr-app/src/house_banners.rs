@@ -60,7 +60,9 @@ fn banner_npcs(npcs: &[Npc]) -> Vec<usize> {
                 // set (`is_town_npc`): the housed Princess/Golfer/Zoologist/
                 // DyeTrader reach this filter and must draw (`Main.cs:41797`).
                 && n.kind.is_town_npc_flag()
-                && n.home.is_some()
+                // A03-0001 / `!npc[i].homeless` (`Main.cs:41797`): a homeless
+                // NPC keeps its stale home tile pair; only the flag gates.
+                && !n.homeless
                 && n.kind.net_id() != 37
                 && n.home.map_or(false, |(x, y)| x > 0 && y > 0)
         })
@@ -321,6 +323,21 @@ mod tests {
         let npcs = vec![guide, homeless];
         let idx = banner_npcs(&npcs);
         assert_eq!(idx, vec![0], "only the housed Guide draws");
+    }
+
+    /// A03-0001 / `Main.cs:41797`: `!npc[i].homeless` is the housing gate, not
+    /// the presence of a home tile pair. A homeless NPC keeps its stale pair
+    /// (e.g. a loaded .wld record or the departed Traveller) and draws no
+    /// banner; a housed NPC with the `(-1, -1)` sentinel draws none either.
+    #[test]
+    fn a03_0001_homeless_with_stale_home_draws_no_banner() {
+        let guide = housed_npc(NpcKind::Guide, (60, 100));
+        let mut homeless = housed_npc(NpcKind::Merchant, (70, 100));
+        homeless.homeless = true; // stale home pair stays `Some((70, 100))`
+        let mut sentinel = housed_npc(NpcKind::Nurse, (0, 0));
+        sentinel.home = None; // homeTileX/Y = (-1, -1), not homeless
+        let npcs = vec![guide, homeless, sentinel];
+        assert_eq!(banner_npcs(&npcs), vec![0], "only the non-homeless Guide draws");
     }
 
     /// `banner_anchor_row` walks up to the first solid tile; a home with no

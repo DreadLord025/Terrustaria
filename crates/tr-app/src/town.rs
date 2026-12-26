@@ -192,6 +192,11 @@ pub(crate) fn room_occupancy(
         if !npc.kind.is_town_npc_like() || npc.kind.net_id() == 453 {
             continue;
         }
+        // A03-0009 / `!nPC.homeless` (`WorldGen.cs:5728`): a homeless NPC can
+        // still carry a raw (stale) home tile pair; it is not an occupant.
+        if npc.homeless {
+            continue;
+        }
         let Some((hx, hy)) = npc.home else {
             continue;
         };
@@ -266,6 +271,10 @@ pub fn is_room_considered_occupied_for_npc_index(
         if !npc.kind.is_town_npc_like() || npc.kind.net_id() == 453 {
             continue;
         }
+        // A03-0009 / `!nPC.homeless` (`WorldGen.cs:5713`).
+        if npc.homeless {
+            continue;
+        }
         let Some((hx, hy)) = npc.home else {
             continue; // `!homeless`
         };
@@ -299,6 +308,10 @@ pub fn is_room_considered_already_occupied(
         // `active && townNPC` (`:5559`) — the full vanilla flag (I8-1), minus
         // 453 (`isLikeATownNPC` only).
         if !npc.kind.is_town_npc_like() || npc.kind.net_id() == 453 {
+            continue;
+        }
+        // A03-0009 / `!nPC.homeless` (`WorldGen.cs:5559`).
+        if npc.homeless {
             continue;
         }
         let Some((hx, hy)) = npc.home else {
@@ -1008,6 +1021,80 @@ mod tests {
             quick_find_home(&w, &[], 65, 108, None, GUIDE_ID, false).is_some(),
             "the empty room still answers"
         );
+    }
+
+    /// A03-0009 (`WorldGen.cs:5559`, `:5713`, `:5728`): a homeless NPC that
+    /// still carries a raw home tile pair is not a housed occupant in any of
+    /// the three occupancy scans.
+    #[test]
+    fn a03_0009_homeless_npc_with_home_coords_is_not_an_occupant() {
+        let mut w = ground();
+        build_furnished_room(&mut w, 60, 100, 12, 9);
+        let make = |homeless: bool| {
+            let mut npc = town_npc(
+                crate::npc::NpcKind::Guide,
+                65.0 * 16.0,
+                106.0 * 16.0,
+                Some((65, 106)),
+            );
+            npc.homeless = homeless;
+            npc
+        };
+        let stale = make(true);
+        let scan = check_room(&w, 65, 105).unwrap();
+        // `ScoreRoom_IsThisRoomOccupiedBySomeone` (`:5728`).
+        assert_eq!(
+            room_occupancy(&scan, std::slice::from_ref(&stale), None, GUIDE_ID),
+            (false, None),
+            "a homeless NPC with a stale home pair does not occupy the room"
+        );
+        // `IsRoomConsideredOccupiedForNPCIndex` (`:5713`).
+        assert!(
+            is_room_considered_occupied_for_npc_index(
+                std::slice::from_ref(&stale),
+                None,
+                65,
+                106,
+                GUIDE_ID,
+            ),
+            "the stale home does not block the best spot"
+        );
+        // `IsRoomConsideredAlreadyOccupied` (`:5559`).
+        assert!(
+            !is_room_considered_already_occupied(
+                std::slice::from_ref(&stale),
+                65,
+                106,
+                GUIDE_ID,
+            ),
+            "the stale home does not block the spawn tile"
+        );
+        // The furnished room is offered to a Guide despite the stale record.
+        assert!(
+            quick_find_home(&w, std::slice::from_ref(&stale), 65, 108, None, GUIDE_ID, false)
+                .is_some(),
+            "QuickFindHome accepts the room"
+        );
+
+        // Control: the same NPC with `homeless = false` occupies all three.
+        let housed = make(false);
+        assert_eq!(
+            room_occupancy(&scan, std::slice::from_ref(&housed), None, GUIDE_ID),
+            (true, None)
+        );
+        assert!(!is_room_considered_occupied_for_npc_index(
+            std::slice::from_ref(&housed),
+            None,
+            65,
+            106,
+            GUIDE_ID,
+        ));
+        assert!(is_room_considered_already_occupied(
+            std::slice::from_ref(&housed),
+            65,
+            106,
+            GUIDE_ID,
+        ));
     }
 
     /// I8-1 — every occupancy/relocation scan reads the vanilla `townNPC`
@@ -1794,7 +1881,7 @@ mod tests {
         app.npcs.push(guide);
         // Arm the 7200-tick check boundary.
         app.town_arrival.check_for_spawns = 7199;
-        crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
+        crate::world_sim::npcs::update_time_spawn_town_npcs_day_branch(&mut app, true);
         assert!(app.npcs[0].home.is_some(), "the intact room keeps the Guide housed");
         // Destroy the room: strip the walls and the furniture so no scan in
         // the ±10 passes furnishes.
@@ -1808,7 +1895,7 @@ mod tests {
             }
         }
         app.town_arrival.check_for_spawns = 7199;
-        crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
+        crate::world_sim::npcs::update_time_spawn_town_npcs_day_branch(&mut app, true);
         assert!(app.npcs[0].home.is_none(), "the destroyed room unhouses the Guide");
     }
 
@@ -1828,7 +1915,7 @@ mod tests {
         guide.hp = guide.max_hp;
         app.npcs.push(guide);
         app.town_arrival.check_for_spawns = 7199;
-        crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
+        crate::world_sim::npcs::update_time_spawn_town_npcs_day_branch(&mut app, true);
         assert_eq!(app.npcs[0].home, Some((5, 106)), "the out-of-range home survives");
     }
 }

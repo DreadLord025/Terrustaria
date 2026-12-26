@@ -724,6 +724,7 @@ pub(crate) fn spawn_town_npc(
             state.clear_can_spawn(k); // `:5363`
         }
         npcs[mover].home = Some((best_x, best_y));
+        npcs[mover].homeless = false; // A03-0011 / `WorldGen.cs:5366`
         npcs[mover].homeless_despawn = false;
         // NO_HOBO (8) — the caller fires it (`:5368`).
         state.prioritized = None; // `:5369`
@@ -996,12 +997,13 @@ pub(crate) fn spawn_homeless_npc(
     }
     // `:4949-4957`: the housed-resident count (37/453/368 excluded; the
     // port's `is_town_resident` carries 368, so it is filtered here).
+    // A03-0001 / `WorldGen.cs:4953`: `!nPC.homeless` is the housing gate.
     let housed = npcs
         .iter()
         .filter(|n| {
             n.hp > 0
                 && n.kind.is_town_resident()
-                && n.home.is_some()
+                && !n.homeless
                 && !matches!(n.kind.net_id(), 37 | 453 | 368)
         })
         .count();
@@ -1275,6 +1277,28 @@ mod tests {
         h.spawn();
         assert_eq!(h.rng, pristine);
         assert_eq!(h.npcs.len(), 2);
+    }
+
+    /// A03-0001 / `WorldGen.cs:4953`: the housed-resident census reads
+    /// `!nPC.homeless`, not the presence of a home tile pair. A homeless
+    /// Truffle (160 is excluded from `FindAnyHomelessTownNPC`) that still
+    /// carries a stale home pair is NOT a housed resident: the `num == 0`
+    /// gate refuses before any draw.
+    #[test]
+    fn a03_0001_homeless_with_stale_home_is_not_a_housed_resident() {
+        let mut h = Harness::new();
+        h.world.day_time = true;
+        h.statics.homeless_spawn_timeout = 0;
+        h.arrival.prioritized = Some(NpcKind::Merchant);
+        let mut truffle = Npc::new(NpcKind::Truffle, 65.0 * 16.0, 106.0 * 16.0, 1, 0.0);
+        truffle.home = Some((65, 106)); // stale pair stays on a homeless NPC
+        truffle.homeless = true;
+        truffle.hp = truffle.max_hp;
+        h.npcs.push(truffle);
+        let pristine = h.rng.clone();
+        h.spawn();
+        assert_eq!(h.rng, pristine, "zero housed residents: no draw");
+        assert_eq!(h.npcs.len(), 1, "no arrival through the empty census");
     }
 
     /// `WorldGen.cs:5001-5111`'s RNG census: the full edge-arrival arm draws
@@ -1866,5 +1890,34 @@ mod tests {
             &w, &scan, &mut state, &rooms, &npcs, (65, 106), false,
         );
         assert_eq!(got, Some(17));
+    }
+
+    /// A03-0011 / `WorldGen.cs:5364-5367`: the relocation arm clears BOTH
+    /// `homeless` and `homelessDespawn` alongside the new home tiles.
+    #[test]
+    fn a03_0011_spawn_town_npc_relocation_clears_homeless() {
+        let mut w = ground();
+        build_furnished_room(&mut w, 60, 100, 12, 9);
+        let mut mover = guide(None);
+        mover.homeless = true;
+        mover.homeless_despawn = true;
+        let mut npcs = vec![mover];
+        let mut rooms = TownRooms::new();
+        let mut state = ArrivalState::new();
+        state.prioritized = Some(NpcKind::Guide);
+        state.set_can_spawn(NpcKind::Guide);
+        let mut statics = TownSpawnStatics::default();
+        let mut chat = crate::chat::ChatMonitor::default();
+        let out = spawn_town_npc(
+            &mut w, &mut npcs, &mut rooms, &mut state, &mut statics,
+            65, 105, false, None, false, &mut chat, None,
+        );
+        assert_eq!(out, TownNpcSpawnResult::RelocatedHomeless);
+        assert_eq!(npcs.len(), 1, "no new NPC spawned");
+        assert!(npcs[0].home.is_some(), "the relocation writes the new home");
+        assert!(!npcs[0].homeless, "homeless clears (`WorldGen.cs:5366`)");
+        assert!(!npcs[0].homeless_despawn, "homelessDespawn clears (`:5367`)");
+        assert!(!state.can_spawn(NpcKind::Guide), "the entry closed");
+        assert_eq!(state.prioritized, None, "the prioritized slot zeroed");
     }
 }

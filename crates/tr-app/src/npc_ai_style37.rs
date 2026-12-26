@@ -33,7 +33,7 @@
 //! the slice reads as "missing link" (the C#'s `try/catch` at `:50592-50600`
 //! swallows the same failure and keeps the pre-branch aim).
 
-use crate::npc::{Npc, NpcKind};
+use crate::npc::{Npc, NpcKind, SeedAdjust};
 use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::tiledata as td;
@@ -431,18 +431,13 @@ pub fn destroyer_step(
 ) -> DestroyerEvents {
     let mut ev = DestroyerEvents::default();
     let npc_type = ctx.npc_type;
-    // `getGoodAdjustments()` under `Main.getGoodWorld` (`NPC.cs:17887-17890`,
-    // `:18109-18135`): types 134/135/136 do `scale *= 1.3f` (1.25 -> 1.625)
-    // then `width = height = (int)((float)width * scale)` = (int)(47 * 1.625)
-    // = 76. One-shot (size_override latches the adjusted box).
-    if ctx.get_good_world
-        && (134..=136).contains(&npc_type)
-        && npcs[me].size_override.is_none()
-    {
-        let scale = npcs[me].scale * 1.3;
-        npcs[me].scale = scale;
-        let side = (47.0 * scale) as i32 as f32;
-        npcs[me].size_override = Some((side, side));
+    // A03-0002 — `SetDefaults`' seed tail (`NPC.cs:17883-18136`) for a
+    // Destroyer built outside the spawn helper (tests / direct AI callers):
+    // FTW 134-136 `scale *= 1.3f` over base 1.25 -> 1.625 and the
+    // (int)(47 * 1.625) = 76 box; tenth 0.5x; zenith life *0.8. Spawned
+    // links already carry it (`size_override` is the tail-applied marker).
+    if npcs[me].size_override.is_none() {
+        npcs[me].apply_seed_adjustments(SeedAdjust::from_world(world));
     }
     // `:50346-50347` — `num` (the Mech Queen chain depth) and `num2` (10).
     let mut num = 0i32;
@@ -1150,16 +1145,13 @@ pub fn probe_step_with_env(
     players: &[TargetCandidate],
     env: &ProbeEnv,
 ) -> Option<ProbeShot> {
-    // `getGoodAdjustments` (`NPC.cs:18121-18135`): in a For-the-Worthy world
-    // type 139 does `scale *= 1.6f` then `width = height = (int)(30 * 1.6)
-    // = 48` inside `SetDefaults`. One-shot (size_override latches the box).
-    if world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
-        && n.size_override.is_none()
-    {
-        let scale = n.scale * 1.6;
-        n.scale = scale;
-        let side = (n.size().0 * scale) as i32 as f32;
-        n.size_override = Some((side, side));
+    // A03-0002 — `SetDefaults`' seed tail (`NPC.cs:17883-18136`) for a Probe
+    // built outside the spawn helper (tests / direct AI callers): FTW 139
+    // `scale *= 1.6f` + the (int)(30 * 1.6) = 48 box, tenth 0.5x, zenith
+    // life *0.8. `size_override == None` is the "tail not applied" marker;
+    // spawned Probes already carry it from `Npc::spawn_seed_adjusted`.
+    if n.size_override.is_none() {
+        n.apply_seed_adjustments(SeedAdjust::from_world(world));
     }
     // `:50847-50849` — `target < 0 || target <= 255 || dead`: the middle
     // term is ALWAYS true (the 255-slot array), so AI_005 re-picks the
@@ -1563,15 +1555,11 @@ pub fn destroyer_family_step_with_net_mode(
         // index + 1, never the compacting index (`npcs[0]` would give 0).
         let who = (head + 1) as f32;
         npcs[head].ai[3] = who;
-        // `NPC.cs:81747` + `:18109-18112` — in getGoodWorld the head's
-        // `SetDefaults` already applied `getGoodAdjustments` (scale 1.625,
-        // (int)(47 * 1.625) = 76 box), so the chain anchor (`:50435`) uses
-        // the scaled box. One-shot (size_override latches the box).
-        if get_good_world && npcs[head].size_override.is_none() {
-            let scale = npcs[head].scale * 1.3;
-            npcs[head].scale = scale;
-            let side = (npcs[head].size().0 * scale) as i32 as f32;
-            npcs[head].size_override = Some((side, side));
+        // A03-0002 — `SetDefaults`' seed tail for a head built outside the
+        // spawn helper (tests / direct calls): FTW 134 FTW 1.3x -> 1.625 /
+        // 76 box; spawned heads already carry it (`size_override` marker).
+        if npcs[head].size_override.is_none() {
+            npcs[head].apply_seed_adjustments(SeedAdjust::from_world(world));
         }
         let (hw, hh) = npcs[head].size();
         // `:50435` — the bottom-centre anchor (the integer casts;
@@ -1587,25 +1575,18 @@ pub fn destroyer_family_step_with_net_mode(
             } else {
                 NpcKind::TheDestroyerBody
             };
-            let (bw, bh) = kind.size();
-            // `NPC.cs:81747` + `:18113-18119`, `:18134-18135` — in
-            // getGoodWorld `SetDefaults` scales 135/136 by 1.3 (1.25 ->
-            // 1.625) with the (int)(47 * 1.625) = 76 box, so NewNPC's
-            // bottom-centre anchor (`:81749`) uses the scaled box.
-            let (cw, ch, gscale) = if get_good_world {
-                let cap = 1.25f32 * 1.3;
-                let side = (bw * cap) as i32 as f32;
-                (side, side, Some(cap))
-            } else {
-                (bw, bh, None)
-            };
-            // `NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:81749`): the box's
-            // bottom-centre lands on the anchor.
-            let mut link = Npc::new(kind, spawn_x - cw * 0.5, spawn_y - ch, 1, 0.0);
-            if let Some(scale) = gscale {
-                link.scale = scale;
-                link.size_override = Some((cw, ch));
-            }
+            // `NPC.cs:81747` + `:18113-18119`, `:18134-18135` — each link is a
+            // `NewNPC` whose `SetDefaults` runs the seed tail (A03-0002: FTW
+            // 135/136 scale 1.625 / 76 box, tenth 0.5x; zenith life *0.8)
+            // and places `Bottom = (X, Y)` (`:81749`) on the chain anchor.
+            let mut link = Npc::spawn_seed_adjusted(
+                kind,
+                spawn_x,
+                spawn_y,
+                1,
+                0.0,
+                SeedAdjust::from_world(world),
+            );
             link.hp = link.max_hp;
             link.worm_id = wid;
             link.seg_index = (j + 1) as u32;

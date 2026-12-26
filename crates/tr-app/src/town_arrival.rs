@@ -90,23 +90,6 @@ pub(crate) struct ArrivalState {
     pub(crate) check_for_spawns: i32,
     /// `WorldGen.prioritizedTownNPCType`, as a kind.
     pub(crate) prioritized: Option<NpcKind>,
-    /// I8-19 — the `prioritized` value the 7200-check saw BEFORE it
-    /// rewrote the slot. In the C# the homeless block runs earlier in
-    /// `Main.UpdateTime` (`Main.cs:66884-66900` vs `:66994`), so it gates
-    /// on the PRE-check value; the port's phases run the check first.
-    /// `update_time_spawn_town_npcs` snapshots it on the check tick and
-    /// the weather homeless arm swaps it in for the duration of
-    /// `SpawnHomelessNPC`.
-    pub(crate) priority_before_check: Option<NpcKind>,
-    /// True on the tick the 7200-check body ran (so the homeless arm knows
-    /// whether `priority_before_check` is this tick's snapshot).
-    pub(crate) check_ran: bool,
-    /// c25807 — the daytime homeless roll (`Main.cs:66896`
-    /// `Next((int)(27000.0 / dayRate)) == 0`), pre-drawn in the `npcs` phase
-    /// ahead of the Old Man FTW `Next(3)` and the party `Next(40)` so the
-    /// `UpdateTime` stream order matches `Main.UpdateTime`; consumed by
-    /// `weather::update_world_time`'s homeless arm.
-    pub(crate) pending_homeless_roll: Option<bool>,
     /// `Main.townNPCCanSpawn`, indexed by [`LADDER`] position so the table
     /// stays checkable in the ladder's order (`NpcKind` has no stable index).
     pub(crate) can_spawn: [bool; LADDER.len()],
@@ -123,9 +106,6 @@ impl ArrivalState {
         Self {
             check_for_spawns: 0,
             prioritized: None,
-            priority_before_check: None,
-            check_ran: false,
-            pending_homeless_roll: None,
             can_spawn: [false; LADDER.len()],
         }
     }
@@ -165,6 +145,20 @@ pub(crate) const BOMB_IDS: [u16; 21] = [
 
 /// `AmmoID.Bullet` (`AmmoID.cs:122`).
 pub(crate) const AMMOID_BULLET: i32 = 97;
+
+/// `Player.inventory[0..58]` in the C# index order (A03-0010 /
+/// `NPC.cs:7114-7250`): the 50-slot grid, the four coin slots
+/// (`equip.coins`, `inventory[50..53]`) and the four ammo slots
+/// (`equip.ammo`, `inventory[54..57]`). Every `SpawnAllowed_*` gate below
+/// scans all 58 slots, while the port keeps coins/ammo split out of
+/// `App.inventory`; the caller chains them through this helper.
+pub(crate) fn carry_slots(
+    inventory: &[ItemSlot],
+    coins: &[ItemSlot],
+    ammo: &[ItemSlot],
+) -> Vec<ItemSlot> {
+    inventory.iter().chain(coins).chain(ammo).copied().collect()
+}
 
 /// `NPC.SpawnAllowed_Merchant` (`NPC.cs:7209-7246`): 5000 copper across the
 /// inventory (`unlockedMerchantSpawn` overrides; the port has no unlock, so
@@ -456,7 +450,6 @@ pub(crate) fn update_time_spawn_town_npcs(
     // rate-0 skip and the tick gate: `checkForSpawns < 7200 /
     // worldUpdateRate` (W4-d119 phase 2b — the landed core folded the rate
     // to 1; the journey time-rate slider / all-asleep x5 now divide it).
-    state.check_ran = false;
     if ctx.world_update_rate <= 0 {
         return None;
     }
@@ -465,11 +458,6 @@ pub(crate) fn update_time_spawn_town_npcs(
         return None;
     }
     state.check_for_spawns = 0;
-    // I8-19 — the C# homeless block runs before this check, so it gates
-    // on the PRE-check `prioritizedTownNPCType`. Snapshot it for the
-    // weather arm (the port's phase order runs `npcs` before `weather`).
-    state.priority_before_check = state.prioritized;
-    state.check_ran = true;
 
     let count = resident_counts(npcs);
     state.can_spawn = [false; LADDER.len()];
@@ -577,32 +565,25 @@ mod tests {
     }
 
     /// `Main.cs:67389-67396`: the check runs every 7200 ticks and then resets
-    /// the counter — `check_ran` is the per-call gate flag the C# body's
-    /// `checkForSpawns == 0` arm sets (`state.check_for_spawns` itself is the
-    /// live countdown, so it is 0 on every tick between checks too).
+    /// the counter (`state.check_for_spawns` is the live countdown, so it is 0
+    /// on every tick between checks too).
     #[test]
     fn the_arrival_check_runs_every_seven_thousand_two_hundred_ticks() {
         let world = World::new("t".into(), 50, 50);
         let inv = [slot(71, 5000)];
         let npcs = Vec::new();
         let mut state = ArrivalState::new();
-        // A prior check's parked winner must survive into the snapshot
-        // (`priority_before_check`) before the new check overwrites it.
+        // A prior check's parked winner must be overwritten by the new check.
         state.prioritized = Some(NpcKind::TravellingMerchant);
         let mut checks = 0;
         for _ in 0..7200 {
             update_time_spawn_town_npcs(&mut state, &ctx(&world, &inv), &npcs);
-            if state.check_ran {
+            if state.prioritized != Some(NpcKind::TravellingMerchant) {
                 checks += 1;
             }
         }
         assert_eq!(checks, 1, "one check per 7200 ticks");
         assert_eq!(state.check_for_spawns, 0, "the counter resets on the check");
-        assert_eq!(
-            state.priority_before_check,
-            Some(NpcKind::TravellingMerchant),
-            "the pre-check prioritized value is snapshotted"
-        );
         assert_eq!(
             state.prioritized,
             Some(NpcKind::Guide),
@@ -719,6 +700,43 @@ mod tests {
         assert!(!spawn_allowed_dye_trader(&[], &[slot(1109, 1)]));
         // The same band item DOES open the inventory loop (`:7167`).
         assert!(spawn_allowed_dye_trader(&[slot(1109, 1)], &[]));
+    }
+
+    /// A03-0010 / `NPC.cs:7114-7250`: every `SpawnAllowed_*` scans
+    /// `player.inventory[0..58]` — the 50-slot grid plus the four coin slots
+    /// (`inventory[50..53]`, `equip.coins`) and four ammo slots
+    /// (`inventory[54..57]`, `equip.ammo`). `carry_slots` rebuilds that
+    /// C#-ordered span from the port's split arrays.
+    #[test]
+    fn a03_0010_coins_and_ammo_in_slots_50_to_57_open_the_gates() {
+        let grid = [EMPTY_SLOT; 50];
+        let mut coins = [EMPTY_SLOT; 4];
+        coins[0] = slot(72, 50); // 50 silver = 5000 copper at `inventory[50]`
+        let mut ammo = [EMPTY_SLOT; 4];
+        ammo[3] = slot(97, 20); // Musket Balls at `inventory[57]`
+        let carry = carry_slots(&grid, &coins, &ammo);
+        assert_eq!(carry.len(), 58, "the C# 0..58 carry span");
+        assert_eq!(carry[crate::inv::coin_slot_index(0)].kind, 72);
+        assert_eq!(carry[crate::inv::ammo_slot_index(3)].kind, 97);
+        // The 50-slot grid alone keeps the gates shut; the coin/ammo tail opens them.
+        assert!(!spawn_allowed_merchant(&grid));
+        assert!(spawn_allowed_merchant(&carry), "Merchant reads coin slot 50");
+        assert!(
+            spawn_allowed_arms_dealer(&carry),
+            "ArmsDealer reads ammo slot 57"
+        );
+        // Demolitionist and DyeTrader scan the same 0..58 span in C#.
+        let mut coin_bomb = [EMPTY_SLOT; 4];
+        coin_bomb[3] = slot(166, 1); // a Bomb at `inventory[53]`
+        let mut ammo_dye = [EMPTY_SLOT; 4];
+        ammo_dye[2] = slot(1007, 1); // Red Dye at `inventory[56]`
+        let tail = carry_slots(&grid, &coin_bomb, &ammo_dye);
+        assert!(spawn_allowed_demolitionist(&tail));
+        assert!(spawn_allowed_dye_trader(&tail, &[]));
+        // The live condition table opens on the same carry span.
+        let w = World::new("t".into(), 50, 50);
+        assert!(condition_holds(NpcKind::Merchant, &ctx(&w, &carry)));
+        assert!(condition_holds(NpcKind::ArmsDealer, &ctx(&w, &carry)));
     }
 
     /// I8-6 — the six seller arrival arms the ladder was missing

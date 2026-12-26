@@ -1135,6 +1135,59 @@ impl App {
             }
             return false;
         }
+        // A08-0001 / `NPCChatPanel.cs:66-68`, `:81-84`: while the NPC/sign
+        // dialog panel is on screen, a pointer inside its rect sets
+        // `LocalPlayer.mouseInterface = true` (`!PlayerInput.IgnoreMouseInterface`
+        // is the early return above). Same predicate/geometry the `ui/mod.rs`
+        // sign-preview suppression reads (`ui::npc_chat::panel_claims_pointer`).
+        {
+            let sign_open = self.player.as_ref().is_some_and(|p| p.sign >= 0);
+            let talk = self.talk_npc.and_then(|i| self.npcs.get(i));
+            let (sw, sh) = self.hud_screen_size();
+            let stardew = crate::dryad_stardew::can_dryad_play_stardew_animation_slot(
+                self.inventory.get(self.selected),
+                talk,
+            );
+            let happiness = !crate::happiness::can_show_homeless_text(talk)
+                && !self.shopping_settings.happiness_report.is_empty();
+            if ui::npc_chat::panel_claims_pointer(
+                &self.lookups,
+                Vec2::new(sw, sh),
+                self.hud_pointer(),
+                self.chat_display_text(),
+                &self.world,
+                &self.npcs,
+                self.talk_npc,
+                sign_open,
+                self.sign_editing(),
+                stardew,
+                happiness,
+                self.chest_editing(),
+                self.ingame_options.open,
+            ) {
+                return true;
+            }
+        }
+        // A08-0013 — `Main.DrawHairWindow` (`Main.cs:44893-44896`): the
+        // pointer strictly inside the HairStyleBack panel sets
+        // `player.mouseInterface = true` (`mouseX > num2 && mouseX < num2 +
+        // Width && mouseY > num && mouseY < num + Height`).
+        if self.hair_window {
+            let (sw, sh) = self.hud_screen_size();
+            let (bw, bh) = crate::hair_window::back_size(self);
+            let l = crate::hair_window::layout(Vec2::new(sw, sh), bw, bh);
+            if crate::ui::in_rect_strict(self.hud_pointer(), l.panel) {
+                return true;
+            }
+        }
+        // A08-0002 / `Main.cs:46347-46388` (`DrawInterface_38_MouseCarriedObject`):
+        // a carried housing head (`mouseNPCType > -1`, the housing query's 0
+        // included) sets `player[myPlayer].mouseInterface = true`; the
+        // `PlayerInput.IgnoreMouseInterface` return (`:46383-46386`) is the
+        // early return above.
+        if self.mouse_npc_type > -1 {
+            return true;
+        }
         // The minimap hover only exists while `MinimapFrame.Update` runs
         // (`Main.cs:55546`'s `DrawTo` gate); `handle_minimap_clicks` clears the
         // latch on a not-live frame, so this claim and the world-use
@@ -1211,6 +1264,25 @@ impl App {
             self.ignore_mouse_interface(),
         ) {
             return true;
+        }
+        // A08-0016 — `AchievementAdvisor.DrawCard` (`AchievementAdvisor.cs:139-143`):
+        // the hovered advisor card (large above the coins or small beside the
+        // accessory column) sets `Main.LocalPlayer.mouseInterface = true`.
+        // `active_card` is the same seat/visibility resolution the draw uses.
+        if let Some(active) = ui::achievement_advisor::active_card(
+            Vec2::new(sw, sh),
+            self.main_m_h(),
+            self.equip_page,
+            ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()),
+            self.player.as_ref().is_some_and(|p| p.dead),
+            &self.achievements,
+            self.world.crimson,
+            self.world.seeds.bits() != 0,
+            ui::ingame_options::steam_deck_used(),
+        ) {
+            if ui::achievement_advisor::card_hovered(active.pos, active.scale, pointer, false) {
+                return true;
+            }
         }
         // `Main.cs:42930-42956` (Quick Stack All at `(498, 244)`) and
         // `:42967-42988` (Sort Inventory at `(534, 244)`): both buttons sit
@@ -2610,43 +2682,126 @@ impl App {
                 if let Some(m) = self.map.as_mut() {
                     m.set_open(false);
                 }
-                self.request_pylon_teleport(info);
+                // A08-0003 / `TeleportPylonsSystem.RequestTeleportation`
+                // (`:249-252`) → `NetManager.SendToServerOrLoopback(
+                // NetTeleportPylonModule.SerializeUseRequest(info))`: a client
+                // sends module 8 `PlayerRequestsTeleport` to the host and never
+                // runs the gate ladder or teleports locally (the host's
+                // module-8 arm + msg-65 broadcast are the server half, P081).
+                if self.is_client() {
+                    self.send_module(
+                        crate::app::netmodules::module_id::TELEPORT_PYLON,
+                        &Self::pylon_use_request_body(&info),
+                    );
+                } else {
+                    self.request_pylon_teleport(info);
+                }
                 self.audio.play_menu("Menu_Close"); // `SoundEngine.PlaySound(11)`
             }
         }
     }
 
-    /// `TeleportPylonsSystem.HandleTeleportRequest` (`:100-205`) — the gate
-    /// ladder over `tr_core::pylons::handle_teleport_request`, then the
-    /// teleport (`Player.Teleport(newPos, 9, pylonType)` + `velocity = 0`,
-    /// `:189-194`) or the refusal chat line (`:203`). The destination metrics
-    /// scan is `SceneMetrics.Scan(BiomeScanCenterPositionInWorld = pylon)`
+    /// `NetTeleportPylonModule.SerializeUseRequest`
+    /// (`NetTeleportPylonModule.cs:26-34`): `[byte PlayerRequestsTeleport=2]
+    /// [short x][short y][byte type]`.
+    fn pylon_use_request_body(info: &tr_core::pylons::PylonInfo) -> Vec<u8> {
+        let mut body = Vec::with_capacity(6);
+        body.push(2);
+        body.extend_from_slice(&info.x.to_le_bytes());
+        body.extend_from_slice(&info.y.to_le_bytes());
+        body.push(info.pylon_type.style());
+        body
+    }
+
+    /// `TeleportPylonsSystem.HandleTeleportRequest` (`:203-205`) refusal keys:
+    /// `NetworkText.FromKey(key)` for each failed gate of the ladder.
+    pub(crate) fn pylon_refusal_key(outcome: tr_core::pylons::TeleportOutcome) -> &'static str {
+        use tr_core::pylons::TeleportOutcome;
+        match outcome {
+            TeleportOutcome::NotNear => {
+                "Net.CannotTeleportToPylonBecausePlayerIsNotNearAPylon"
+            }
+            TeleportOutcome::NotEnoughNPCs => {
+                "Net.CannotTeleportToPylonBecauseNotEnoughNPCs"
+            }
+            TeleportOutcome::Temple => {
+                "Net.CannotTeleportToPylonBecauseAccessingLihzahrdTempleEarly"
+            }
+            TeleportOutcome::Biome => {
+                "Net.CannotTeleportToPylonBecauseNotMeetingBiomeRequirements"
+            }
+            TeleportOutcome::NoUsablePylon(1) => {
+                "Net.CannotTeleportToPylonBecauseNotEnoughNPCsAtCurrentPylon"
+            }
+            TeleportOutcome::NoUsablePylon(2) => {
+                "Net.CannotTeleportToPylonBecauseNotMeetingBiomeRequirements"
+            }
+            TeleportOutcome::NoUsablePylon(_) => {
+                "Net.CannotTeleportToPylonBecausePlayerIsNotNearAPylon"
+            }
+            TeleportOutcome::Teleported => unreachable!(),
+        }
+    }
+
+    /// A08-0004 — the gate ladder of `TeleportPylonsSystem.HandleTeleportRequest`
+    /// (`TeleportPylonsSystem.cs:100-188`) for the player in `slot` (the local
+    /// player or the host's remote-peer snapshot). Shared by the SP/host-local
+    /// click path and the host's module-8 `PlayerRequestsTeleport` arm. Returns
+    /// the outcome plus `newPos` (`:191`: `PositionInTiles.ToWorldCoordinates()
+    /// - (0, player.HeightOffsetBoost)`). `homes` come from the HOST's
+    /// simulated NPCs (`self.npcs`): a client's own `self.npcs` is cleared at
+    /// join (NPCs live in `net_npcs` there) and its click now sends module 8
+    /// instead of running this ladder. The destination metrics scan is
+    /// `SceneMetrics.Scan(BiomeScanCenterPositionInWorld = pylon)`
     /// (`:134-137`/`:165-168`); the port's `scan_scene_at` is that scan.
-    fn request_pylon_teleport(&mut self, info: tr_core::pylons::PylonInfo) {
-        let Some(player) = self.player.as_ref() else {
-            return;
+    pub(crate) fn pylon_teleport_gates(
+        &self,
+        info: tr_core::pylons::PylonInfo,
+        slot: u32,
+    ) -> Option<(tr_core::pylons::TeleportOutcome, f32, f32)> {
+        let (player_rect, boost) = if slot == self.local_id {
+            let player = self.player.as_ref()?;
+            // `InTileEntityInteractionRange`'s reach comes from the player BODY
+            // (`TileReachCheckSettings.GetTileRegion`, `TileReachCheckSettings.cs:
+            // 53-62`), so the ladder gets the live rect, not the centre tile
+            // (audit a20-s32-2).
+            (
+                (player.x, player.y, player.width, player.height),
+                player.height_offset_boost(),
+            )
+        } else {
+            let p = self.remote_players.get(&slot)?;
+            let (_, _, w, h) = p.hitbox();
+            // `Player.HeightOffsetBoost` (`Player.cs:3268-3282`) on the
+            // unsimulated peer: the mounted boost only (`mount.Active` is
+            // `control_flags_b` bit 7, `MessageBuffer.cs:1039`; the portable
+            // stool is not carried on `PlayerNet`).
+            let boost = if p.control_flags_b.get(7) {
+                crate::mount::mount_data(p.mount_type as i32).map_or(0, |d| d.height_boost)
+            } else {
+                0
+            };
+            ((p.x, p.y, w as f32, h as f32), boost)
         };
-        // `InTileEntityInteractionRange`'s reach comes from the player BODY
-        // (`TileReachCheckSettings.GetTileRegion`, `TileReachCheckSettings.cs:
-        // 53-62`), so the ladder gets the live rect, not the centre tile
-        // (audit a20-s32-2).
-        let player_rect = (player.x, player.y, player.width, player.height);
         // `IsPlayerNearAPylon` (`TeleportPylonsSystem.cs:211`) scans the
         // player's BODY rect, not the centre tile (audit a20-s32-1).
         let near = tr_core::pylons::is_player_near_a_pylon(
             &self.world,
-            (player.x, player.y),
-            player.width,
-            player.height,
+            (player_rect.0, player_rect.1),
+            player_rect.2,
+            player_rect.3,
         );
         // `DoesPositionHaveEnoughNPCs`'s homes (`:221-238`): the
         // `isLikeATownNPC && !homeless` NPCs' (homeTile, Center/16) pairs.
+        // A03-0001 / `TeleportPylonsSystem.cs:231`: `!nPC.homeless` is the
+        // gate (a homeless NPC's stale home pair must not count); a missing
+        // home is the `(-1, -1)` sentinel and never lies in the zone rect.
         let homes: Vec<((i32, i32), (f32, f32))> = self
             .npcs
             .iter()
-            .filter(|n| n.hp > 0 && n.kind.is_town_npc_like() && n.home.is_some())
+            .filter(|n| n.hp > 0 && n.kind.is_town_npc_like() && !n.homeless)
             .map(|n| {
-                let (hx, hy) = n.home.unwrap();
+                let (hx, hy) = n.home.unwrap_or((-1, -1));
                 let (ncx, ncy) = n.center();
                 ((hx, hy), (ncx / TILE_PX, ncy / TILE_PX))
             })
@@ -2684,15 +2839,28 @@ impl App {
                 )
             },
         );
+        // `:189-194`: `newPos = PositionInTiles.ToWorldCoordinates() -
+        // (0, HeightOffsetBoost)` (`Player.cs:3268-3282`: mount, else
+        // portable stool, else 0).
+        let new_x = info.x as f32 * TILE_PX + 8.0;
+        let new_y = info.y as f32 * TILE_PX + 8.0 - boost as f32;
+        Some((outcome, new_x, new_y))
+    }
+
+    /// `TeleportPylonsSystem.HandleTeleportRequest` (`:100-205`) for the
+    /// SP / host-local click: the ladder over [`Self::pylon_teleport_gates`],
+    /// then the teleport (`Player.Teleport(newPos, 9, pylonType)` +
+    /// `velocity = 0`, `:189-194`) or the refusal chat line (`:203`). On a
+    /// host (`Main.netMode == 2`) the success also broadcasts the kind-0
+    /// `65 TeleportEntity` (`:197-201`) so the other clients see the host's
+    /// teleport (A08-0004).
+    fn request_pylon_teleport(&mut self, info: tr_core::pylons::PylonInfo) {
+        let slot = self.local_id;
+        let Some((outcome, new_x, new_y)) = self.pylon_teleport_gates(info, slot) else {
+            return;
+        };
         use tr_core::pylons::TeleportOutcome;
         if outcome == TeleportOutcome::Teleported {
-            // `:189-194`: `newPos = PositionInTiles.ToWorldCoordinates() -
-            // (0, HeightOffsetBoost)` (`Player.cs:3268-3282`: mount, else
-            // portable stool, else 0); `Teleport(newPos, 9, typeOfPylon)`;
-            // `velocity = Vector2.Zero`.
-            let boost = player.height_offset_boost();
-            let new_x = info.x as f32 * TILE_PX + 8.0;
-            let new_y = info.y as f32 * TILE_PX + 8.0 - boost as f32;
             if let Some(p) = self.player.as_mut() {
                 // `:189-194`: `Teleport(newPos, 9, (int)info.TypeOfPylon)` —
                 // the pylon type rides `extraInfo`, so `lastTeleportPylon-
@@ -2706,34 +2874,32 @@ impl App {
                 p.vx = 0.0;
                 p.vy = 0.0;
             }
+            // `:197-201`: `if (Main.netMode == 2) { RemoteClient.CheckSection(
+            // player.whoAmI, player.position); NetMessage.SendData(65, -1, -1,
+            // null, 0, player.whoAmI, newPos.X, newPos.Y, num2, number,
+            // typeOfPylon); }` — the host's local player already owns its
+            // sections, so only the broadcast (+ the ack counter) remains.
+            if matches!(&self.net, NetRole::Host(_)) {
+                let out = net::TeleportEntity {
+                    entity: slot as i16,
+                    x: new_x,
+                    y: new_y,
+                    style: 9,
+                    kind: 0,
+                    get_pos_from_player: false,
+                    extra_info: Some(info.pylon_type.style() as i32),
+                };
+                if let NetRole::Host(server) = &self.net {
+                    server.broadcast(&crate::net::S2c::TeleportEntity(out));
+                }
+                self.note_teleport_broadcast(&out, None);
+            }
         } else {
             // `:203`: the refusal chat line (`ChatColors.ServerMessage`).
-            let key = match outcome {
-                TeleportOutcome::NotNear => {
-                    "Net.CannotTeleportToPylonBecausePlayerIsNotNearAPylon"
-                }
-                TeleportOutcome::NotEnoughNPCs => {
-                    "Net.CannotTeleportToPylonBecauseNotEnoughNPCs"
-                }
-                TeleportOutcome::Temple => {
-                    "Net.CannotTeleportToPylonBecauseAccessingLihzahrdTempleEarly"
-                }
-                TeleportOutcome::Biome => {
-                    "Net.CannotTeleportToPylonBecauseNotMeetingBiomeRequirements"
-                }
-                TeleportOutcome::NoUsablePylon(1) => {
-                    "Net.CannotTeleportToPylonBecauseNotEnoughNPCsAtCurrentPylon"
-                }
-                TeleportOutcome::NoUsablePylon(2) => {
-                    "Net.CannotTeleportToPylonBecauseNotMeetingBiomeRequirements"
-                }
-                TeleportOutcome::NoUsablePylon(_) => {
-                    "Net.CannotTeleportToPylonBecausePlayerIsNotNearAPylon"
-                }
-                TeleportOutcome::Teleported => unreachable!(),
-            };
-            self.chat
-                .new_text(crate::lang::text(key), crate::chat::COLOR_SERVER_MESSAGE);
+            self.chat.new_text(
+                crate::lang::text(Self::pylon_refusal_key(outcome)),
+                crate::chat::COLOR_SERVER_MESSAGE,
+            );
         }
     }
 
@@ -3376,11 +3542,28 @@ impl App {
         // newly craftable recipes that pass `FitsFilter` (tab + search +
         // station `_filter.Accepts`, `:636-647`) in first-seen order. Lapsed
         // recipes stay in the grid as unavailable (grey) until the next reset.
+        // A08-0005 / `NewCraftingUI.cs:589-595`: `UpdateContents` runs
+        // `ResetRecipes()` when `Main.InGuideCraftMenu && Main.guideItem !=
+        // _resetForGuideItem` — entering the Guide's crafting menu with the
+        // panel already open, or a changed `guideItem`, must drop the cache
+        // (`ResetRecipes` also re-snapshots `_resetForGuideItem = (Main.
+        // InGuideCraftMenu ? Main.guideItem : null)`, `:577`).
+        let guide_reset = self.in_guide_craft_menu
+            && self.craft_reset_for_guide_item != Some(self.guide_item);
         let reset_pending = CRAFT_RESET_PENDING.with(|c| c.replace(false));
-        if just_opened || reset_pending {
+        let reset_recipes = just_opened || reset_pending || guide_reset;
+        if reset_recipes {
             self.craft_grid_entries.clear();
             self.craft_grid_shown.clear();
+            self.craft_reset_for_guide_item = self.in_guide_craft_menu.then_some(self.guide_item);
         }
+        // `NewCraftingUI.GetNumRecipes` (`:254-262`): the lookup is rebuilt for
+        // the shown rows only (`0` while the guide menu has an air guideItem).
+        let shown_rows = craft::num_recipes_to_display(
+            raw_available.len(),
+            self.in_guide_craft_menu,
+            self.guide_item.is_air(),
+        );
         self.craft_grid_sync(&raw_available);
         let available: Vec<usize> = self.craft_grid_shown.clone();
         if just_opened {
@@ -3408,7 +3591,14 @@ impl App {
                 .is_some_and(|sel| !f.accepts(&craft::RECIPES[sel]))
         });
         if let Some(sel) = self.selected_recipe {
-            let dropped = (reset_pending || just_opened) && !raw_available.contains(&sel);
+            // After `ResetRecipes` `_recipeListLookup` is empty and refilled
+            // for `GetNumRecipes()` rows only (`:600-617`): a selection whose
+            // recipe is outside that rebuilt lookup is dropped (`SelectedEntry
+            // == null`, `:618-621`) — with an air guideItem in the guide menu
+            // that is every recipe (0 rows), even though `availableRecipe`
+            // holds the normal list.
+            let in_lookup = raw_available[..shown_rows].contains(&sel);
+            let dropped = reset_recipes && !in_lookup;
             if filter_rejects || dropped {
                 self.selected_recipe = None;
             }
@@ -3422,6 +3612,23 @@ impl App {
             if pos >= 0 {
                 self.focus_recipe = pos;
             }
+        }
+        // `DrawChildren`'s Guide slot (`NewCraftingUI.cs:441-446`): in the
+        // Guide's crafting menu `DrawRecipeSlot(spriteBatch, Main.guideItem, 7,
+        // vector + new Vector2(0f, 58f), enabled: true, 1f)` hit-tests the
+        // 52x52 rect at `detail + (0, 58)` and runs `ItemSlot.Handle(ref
+        // Main.guideItem, 7)` — the slot before the craft slot and before
+        // anything else in the detail area (A08-0006).
+        if self.in_guide_craft_menu
+            && ui::crafting::guide_slot_hit(
+                screen,
+                &self.lookups,
+                self.hud_pointer(),
+                self.in_guide_craft_menu,
+            )
+        {
+            self.guide_slot_handle_click();
+            return true;
         }
         // `DrawChildren`'s craft slot (`NewCraftingUI.cs:456-459`): a click inside
         // `DrawRecipeSlot(..., recipe.createItem, 42, vector, ...)`'s 52x52 hit
@@ -3659,6 +3866,51 @@ impl App {
                 // The crafted result is a fresh item (`Main.CraftItem_GrantItem`
                 // `:43740-43761`): `mouseItem = result` carries no favourited.
                 self.mouse_favorited = false;
+                // `CraftingEffects.OnCraftItemGranted` → `PopupText.NewText(
+                // PopupTextContext.ItemCraft, result, Main.LocalPlayer.Center,
+                // recipe.createItem.stack)` (`CraftingEffects.cs:29`,
+                // `Main.cs:43757`, A08-0014): runs right after `mouseItem =
+                // result` and before `HandleWeirdCrafts`. `showItemText` is
+                // the `settings.pickup_text` gate; the spawn draws no
+                // `Main.rand` (the frame-8 flash dust does, in the update).
+                if self.settings.pickup_text {
+                    let name = crate::lang::item_name(made.kind);
+                    let affix_name = crate::lang::prefixed_item_name(made.kind, made.prefix);
+                    let rare = crate::prefix::prefixed_stats(made.kind, made.prefix)
+                        .map_or(0, |s| s.rare);
+                    let item = crate::popup_text::ItemPopup {
+                        name: &name,
+                        affix_name: &affix_name,
+                        type_id: i32::from(made.kind),
+                        rare,
+                        expert: crate::registry::expert(made.kind), // `PrepareEffects` (`PopupText.cs:401`)
+                    };
+                    let (cx, cy) = self
+                        .player
+                        .as_ref()
+                        .map(|p| p.center())
+                        .unwrap_or((0.0, 0.0));
+                    let lookups = &self.lookups;
+                    let mut measure = |s: &str| -> [f32; 2] {
+                        [
+                            crate::ui::text::ui_font_width(lookups, s, 1.0)
+                                .unwrap_or(s.chars().count() as f32 * 8.0),
+                            crate::ui::text::ui_font_height(lookups, 1.0).unwrap_or(8.0),
+                        ]
+                    };
+                    let _ = crate::popup_text::spawn_item_pickup(
+                        &mut self.popup_texts,
+                        crate::popup_text::Context::ItemCraft,
+                        &item,
+                        [cx, cy],
+                        recipe.create.1 as i32, // `recipe.createItem.stack`
+                        false,                   // noStack: false
+                        false,                   // longText: false
+                        true,                    // Main.showItemText (gated above)
+                        self.world.height as f32 * 16.0, // `Main.bottomWorld`
+                        &mut measure,
+                    );
+                }
                 // `HandleWeirdCrafts` (`Main.cs:43763-43785`):
                 // `KillProjectilesOfTypeForLocalPlayer` over `recipe.createItem.type`.
                 let kill_kind = match recipe.create.0 {
@@ -3704,6 +3956,129 @@ impl App {
         // crafting through `flag2` (`:42255`) like the held left.
         self.ui_right_press = false;
         true
+    }
+
+    /// `ItemSlot.Handle(ref Main.guideItem, 7)` (`NewCraftingUI.cs:441-446`,
+    /// `ItemSlot.cs:560-569`) — the Guide's crafting slot (context 7).
+    /// `LeftClick` then `RightClick` on the live `guide_item` / `mouse_item`:
+    /// - `LeftClick` (`:886-990`): the cursor-2 chat-share (`OverrideLeftClick`
+    ///   `:709-715`) and cursor-7 quick transfer to the backpack (`:749-771`,
+    ///   `GetItem(QuickTransferFromSlot)`) arms consume the press, as does the
+    ///   cursor-6 trash arm (`:731-748`, the Control `GetSellOrTrash` path);
+    ///   otherwise `PickItemMovementAction` (`:1502-1507`) accepts only an air
+    ///   cursor or an `item.material` cursor (action 0) and the action-0
+    ///   swap/merge runs. `retainFavoriteOnMoveAt[7]` is false (`:362-366`),
+    ///   so both favourite bits clear (`MouseItemSwap` `:1227-1235`); sound 7
+    ///   when an item sits on either side (`:976-983`).
+    /// - `RightClick` (`:1614-1693`): context 7 passes `:1632`, has no swap
+    ///   arm (`:1654-1676`), and reaches the `stackSplit <= 1` pickup split
+    ///   (`:1678-1691` → `PickupItemIntoMouse` `:1695-1750`), sound 12 per
+    ///   transfer + split-cooldown refresh.
+    /// A08-0006.
+    fn guide_slot_handle_click(&mut self) {
+        // `ItemSlot.LeftClick`/`RightClick` head (`ItemSlot.cs:888-891`,
+        // `:1616-1619`): pending inventory actions refuse every slot click.
+        if local_player_has_pending_inventory_actions(self) {
+            return;
+        }
+        let left = self.ui_left_press;
+        let right_edge = self.ui_right_press;
+        // `ItemSlot.RightClick` reads `Main.mouseRight` (`:1632`), not the
+        // press edge: `right_edge || place_down` is the port's held right.
+        let right = right_edge || self.place_down;
+        if left {
+            if self.cursor_override == CURSOR_CHAT {
+                let item = self.guide_item;
+                self.share_item_to_chat(&item);
+            } else if self.cursor_override == CURSOR_UNEQUIP {
+                // `:749-771`: `inv[slot] = LocalPlayer.GetItem(inv[slot],
+                // QuickTransferFromSlot)` + sound 12.
+                let mut item = self.guide_item;
+                self.quick_transfer_slot_to_backpack(&mut item);
+                self.guide_item = item;
+            } else if self.cursor_override == CURSOR_TRASH {
+                // `:731-748`: the research pre-step, then the stack replaces
+                // the trash slot and the cell turns to air (`TrashItem` cue
+                // when nothing researched, then the Grab cue).
+                let item = self.guide_item;
+                let researched = self.cursor_trash_research(item);
+                self.equip.trash = self.guide_item;
+                self.guide_item = EMPTY_SLOT;
+                if !researched {
+                    if let Some(idx) = crate::soundid::SOUND_STYLES
+                        .iter()
+                        .position(|s| s.name == "TrashItem")
+                    {
+                        self.audio.play_use_sound(
+                            idx as u16,
+                            -1.0,
+                            -1.0,
+                            0.0,
+                            self.rngs.global(),
+                        );
+                    }
+                }
+                self.audio
+                    .play_grab_sound(-1.0, -1.0, self.rngs.global());
+            } else if self.swing <= 0.0 && self.item_time <= 0.0 {
+                // `:894-898` — `itemAnimation != 0 || itemTime != 0` refuses
+                // the movement; `:899` `PickItemMovementAction(inv, 7, 0,
+                // mouseItem)` (`:1502-1507`: `checkItem.material ||
+                // checkItem.type == 0` → 0, else -1).
+                let action = pick_item_movement_action(
+                    7,
+                    &self.mouse_item,
+                    0,
+                    &self.guide_item,
+                    None,
+                    false,
+                );
+                if action == 0 {
+                    // `:906-989` case 0: `MouseItemSwap` (`:1227-1235`,
+                    // `retainFavoriteOnMoveAt[7]` false → both bits clear) then
+                    // the `CanStack` merge (`:952-971`).
+                    let mut held = self.mouse_item;
+                    let mut target = self.guide_item;
+                    let (moved, _, cursor_fav) = left_click_movement_fav(
+                        &mut held,
+                        &mut target,
+                        self.mouse_favorited,
+                        false,
+                        false,
+                    );
+                    if moved {
+                        self.audio
+                            .play_grab_sound(-1.0, -1.0, self.rngs.global());
+                    }
+                    self.mouse_item = held;
+                    self.mouse_favorited = cursor_fav;
+                    self.guide_item = target;
+                }
+            }
+        }
+        // `RightClick` (`:1614-1693`) runs after `LeftClick` on the post-move
+        // state (`ItemSlot.Handle` `:560-569`).
+        if right && self.swing <= 0.0 {
+            let held = self.mouse_item;
+            let target = self.guide_item;
+            // `:1636-1677`: with an air cursor or one that cannot stack with
+            // the cell, ctx 7 has no bag/swap/vanity arm — it falls through to
+            // the pickup block.
+            let can_stack = crate::bank::can_stack(&held, &target);
+            let can_take = held.count == 0
+                || (can_stack && held.count < registry::max_stack(target.kind));
+            if can_take && self.stack_split <= 1 && !target.is_air() {
+                self.guide_item = self.right_click_split(target, 7, 0);
+            }
+        }
+        // The press edges this slot saw are consumed: the panel's other arms
+        // and the inventory handler must not also fire on this click.
+        if left {
+            self.ui_left_press = false;
+        }
+        if right_edge {
+            self.ui_right_press = false;
+        }
     }
 
     /// The full live `TooltipContext` matching `ui::mod.rs`'s `base_tooltip_ctx`
@@ -6515,6 +6890,39 @@ impl App {
         let right = right_edge || self.place_down;
         self.ui_left_press = false;
         self.ui_right_press = false;
+        // A08-0016 — `AchievementAdvisor.DrawOneAchievement`'s click arm
+        // (`UI/AchievementAdvisor.cs:64-74`, drawn at `Main.cs:42135-42140` /
+        // `:42505-42508`): `Main.mouseLeft && Main.mouseLeftRelease` over the
+        // hovered card closes the in-game options, opens the achievements menu
+        // at that row (`OpenAchievementsAndGoto`) and plays sound 12. It is not
+        // an `ItemSlot` click, so it runs before the pending-actions refusal.
+        if left && self.inventory_open {
+            let (sw, sh) = self.hud_screen_size();
+            if let Some(active) = ui::achievement_advisor::active_card(
+                Vec2::new(sw, sh),
+                self.main_m_h(),
+                self.equip_page,
+                ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()),
+                self.player.as_ref().is_some_and(|p| p.dead),
+                &self.achievements,
+                self.world.crimson,
+                self.world.seeds.bits() != 0,
+                ui::ingame_options::steam_deck_used(),
+            ) {
+                if ui::achievement_advisor::card_hovered(
+                    active.pos,
+                    active.scale,
+                    self.hud_pointer(),
+                    self.ignoring_mouse_interface(),
+                ) {
+                    // `Main.ingameOptionsWindow = false` is
+                    // `open_achievements_and_goto`'s `ingame_options.close()`.
+                    self.open_achievements_and_goto(active.card.name);
+                    self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)`
+                    return;
+                }
+            }
+        }
         // `ItemSlot.LeftClick`/`RightClick` refuse every slot interaction while
         // `Main.LocalPlayerHasPendingInventoryActions()` (`ItemSlot.cs:888-891`,
         // `:1616-1619`; `Main.cs:43731-43738` — an armed banner-claim
@@ -8717,6 +9125,27 @@ impl App {
                     self.cursor_override = CURSOR_CHAT;
                     return;
                 }
+                // A08-0006 — `NewCraftingUI.cs:441-446` guide slot (context 7
+                // is in `canShareAt[7]`, `ItemSlot.cs:381`): Alt+hover with the
+                // chat open over a non-air guide item lights the chat-share
+                // cursor; the left press runs `OverrideLeftClick` cursor 2.
+                if self.crafting_open
+                    && self.in_guide_craft_menu
+                    && !self.guide_item.is_air()
+                    && self.chat.open
+                    && chest::can_share_at(7)
+                {
+                    let (sw, sh) = self.hud_screen_size();
+                    if ui::crafting::guide_slot_hit(
+                        Vec2::new(sw, sh),
+                        &self.lookups,
+                        mouse,
+                        true,
+                    ) {
+                        self.cursor_override = CURSOR_CHAT;
+                        return;
+                    }
+                }
             }
             // `ItemSlot.cs:403-404` + `:583-586`: the Journey duplication
             // grid's contexts 29/34 (`UICreativeItemGrid.cs:21`) are in
@@ -8873,12 +9302,13 @@ impl App {
             }
         }
         // `GetAlternateClickAction`'s TransferToBackpack arm (`ItemSlot.cs:688-696`,
-        // F499 c0075): a hovered ctx-5 reforge slot (`Main.cs:42771`) or ctx-6
-        // trash slot (`Main.cs:43497`) with a non-air stack the backpack can
-        // take lights cursor 7 (`AlternateClickAction.TransferToBackpack`,
-        // `:176`). The ctx-7 guide slot has no App twin (`Main.guideItem` —
-        // `app/mod.rs:7249`); the ctx-29 duplication grid's shift-click runs
-        // in `journey_clicks.rs` (`journey_duplication_clicks`).
+        // F499 c0075): a hovered ctx-5 reforge slot (`Main.cs:42771`), ctx-6
+        // trash slot (`Main.cs:43497`) or ctx-7 guide slot
+        // (`NewCraftingUI.cs:441-446`, A08-0006) with a non-air stack the
+        // backpack can take lights cursor 7
+        // (`AlternateClickAction.TransferToBackpack`, `:176`). The ctx-29
+        // duplication grid's shift-click runs in `journey_clicks.rs`
+        // (`journey_duplication_clicks`).
         {
             let cell = self.lookups.ui_back.map_or(52.0, |b| b.width as f32);
             let mouse = self.hud_pointer();
@@ -8911,6 +9341,29 @@ impl App {
                     self.cursor_override = CURSOR_UNEQUIP;
                 }
                 return;
+            }
+            // A08-0006 — the ctx-7 guide slot (`ItemSlot.cs:690-696`): a
+            // non-air guide item the backpack can take lights cursor 7.
+            if self.crafting_open
+                && self.in_guide_craft_menu
+                && !self.guide_item.is_air()
+            {
+                let (sw, sh) = self.hud_screen_size();
+                if ui::crafting::guide_slot_hit(
+                    Vec2::new(sw, sh),
+                    &self.lookups,
+                    mouse,
+                    true,
+                ) {
+                    if chest::inventory_has_room_for_prefixed(
+                        self,
+                        self.guide_item.kind,
+                        self.guide_item.prefix,
+                    ) {
+                        self.cursor_override = CURSOR_UNEQUIP;
+                    }
+                    return;
+                }
             }
         }
         // The Journey research menu's ctx-0 arm (`ItemSlot.cs:659-665`):
@@ -9165,6 +9618,28 @@ impl App {
                     }
                     return;
                 }
+            }
+        }
+        // A08-0006 — the ctx-7 guide slot (`ItemSlot.cs:611`'s `context == 7`
+        // arm): a non-air guide item under the pointer answers GetSellOrTrash.
+        // The guide menu only lives while no shop is open (a shop clears
+        // `in_guide_craft_menu` in `handle_crafting_clicks`), so the Trash arm
+        // is the live one; the Trash cursor runs `OverrideLeftClick` cursor 6
+        // in `guide_slot_handle_click`.
+        if self.crafting_open
+            && self.in_guide_craft_menu
+            && !self.guide_item.is_air()
+            && self.shop_npc.is_none()
+        {
+            let (sw, sh) = self.hud_screen_size();
+            if ui::crafting::guide_slot_hit(
+                Vec2::new(sw, sh),
+                &self.lookups,
+                self.hud_pointer(),
+                true,
+            ) {
+                self.cursor_override = CURSOR_TRASH;
+                return;
             }
         }
         if let Some(slot) = self.slot_at_mouse() {
@@ -20554,6 +21029,343 @@ mod f499_fix_tests {
             app.player.as_ref().unwrap().banks[0][0].count,
             250,
             "the inactive bank tile still counts"
+        );
+    }
+}
+
+#[cfg(test)]
+mod a08_fix_tests {
+    //! AUDIT 8 HIGH wave — P080: the NPC/sign dialog panel and the carried
+    //! housing head claim `mouseInterface` (`NPCChatPanel.cs:81-84`,
+    //! `Main.cs:46385-46388`) and the pylon map click sends the module-8
+    //! `PlayerRequestsTeleport` from a client (`NetTeleportPylonModule.cs:26-34`).
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+
+    fn fresh_app() -> App {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.settings.ui_scale = 1.0;
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app
+    }
+
+    fn dialog_center(app: &App, chat_text: &str, sign_open: bool) -> Vec2 {
+        let (sw, sh) = app.hud_screen_size();
+        let count = ui::npc_chat::hud_interaction_count(
+            &app.world,
+            &app.npcs,
+            app.talk_npc,
+            sign_open,
+            app.sign_editing(),
+            false,
+            false,
+        );
+        let r = ui::npc_chat::panel_rect(&app.lookups, Vec2::new(sw, sh), chat_text, count);
+        Vec2::new(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5)
+    }
+
+    /// A08-0001 — `NPCChatPanel.Draw` (`NPCChatPanel.cs:66-68`, `:81-84`):
+    /// while the dialog/sign panel is drawn, a pointer inside its rect sets
+    /// `LocalPlayer.mouseInterface = true`; a blank world point stays free.
+    #[test]
+    fn a08_0001_mouse_interface_claims_npc_chat_panel() {
+        let mut app = fresh_app();
+        app.mouse_pos = Vec2::new(300.0, 500.0);
+        assert!(!app.mouse_interface_now(), "no dialog, no claim");
+        // NPC dialog: `talk_npc >= 0` with text (`CanHoldConversation`).
+        app.talk_npc = Some(0);
+        app.npc_chat_text = "Hello there".into();
+        app.mouse_pos = dialog_center(&app, "Hello there", false);
+        assert!(
+            app.mouse_interface_now(),
+            "the dialog panel claims the mouse (`NPCChatPanel.cs:81-84`)"
+        );
+        app.mouse_pos = Vec2::new(300.0, 500.0);
+        assert!(!app.mouse_interface_now(), "outside the panel stays free");
+        // `GUIChatDraw`'s gate (`Main.cs:47953`): the options window hides the
+        // panel; `IgnoreMouseInterface` (`NPCChatPanel.cs:81`) drops the claim.
+        app.mouse_pos = dialog_center(&app, "Hello there", false);
+        app.ingame_options.open = true;
+        assert!(!app.mouse_interface_now(), "the options window hides the dialog");
+        app.ingame_options.open = false;
+        app.swing = 1.0;
+        assert!(
+            !app.mouse_interface_now(),
+            "IgnoreMouseInterface suppresses the dialog claim"
+        );
+        app.swing = 0.0;
+        // A sign panel draws (`sign != -1`) even with empty `npcChatText`.
+        app.talk_npc = None;
+        app.npc_chat_text.clear();
+        app.player.as_mut().unwrap().sign = 0;
+        app.mouse_pos = dialog_center(&app, "", true);
+        assert!(app.mouse_interface_now(), "an open sign panel claims the mouse");
+        // No conversation (`talk_npc == None && sign < 0`) -> no panel.
+        app.player.as_mut().unwrap().sign = -1;
+        app.npc_chat_text = "stale".into();
+        app.mouse_pos = dialog_center(&app, "stale", false);
+        assert!(!app.mouse_interface_now(), "no live conversation, no claim");
+    }
+
+    /// A08-0002 — `DrawInterface_38_MouseCarriedObject` (`Main.cs:46347-46388`):
+    /// a carried housing head (`mouseNPCType > -1`, the query's 0 included)
+    /// sets `mouseInterface = true` anywhere; `IgnoreMouseInterface` returns
+    /// before the claim and `-1` leaves the cursor free.
+    #[test]
+    fn a08_0002_mouse_interface_claims_carried_housing_head() {
+        let mut app = fresh_app();
+        app.inventory_open = true; // the carried head only lives on the open inventory
+        app.mouse_pos = Vec2::new(300.0, 500.0);
+        assert!(!app.mouse_interface_now(), "no carried head, no claim");
+        // `SetMouseNPC_ToHousingQuery()` (`Main.cs:3394-3397`): type 0.
+        app.mouse_npc_type = 0;
+        assert!(
+            app.mouse_interface_now(),
+            "the housing query head claims the mouse (`Main.cs:46387`)"
+        );
+        // A carried resident head (`SetMouseNPC(i, type)`, `:3388-3392`).
+        app.mouse_npc_type = 22;
+        app.mouse_npc_index = 0;
+        assert!(app.mouse_interface_now(), "a carried resident head claims the mouse");
+        // `if (PlayerInput.IgnoreMouseInterface) return;` (`:46383-46386`).
+        app.swing = 1.0;
+        assert!(
+            !app.mouse_interface_now(),
+            "IgnoreMouseInterface drops the carried-head claim"
+        );
+        app.swing = 0.0;
+        // `SetMouseNPC(-1, -1)`: nothing carried, empty world point is free.
+        app.mouse_npc_type = -1;
+        app.mouse_npc_index = -1;
+        assert!(!app.mouse_interface_now(), "an empty cursor is free");
+    }
+
+    /// A08-0003 — `TeleportPylonsMapLayer.cs:95-100` → `TeleportPylonsSystem.
+    /// RequestTeleportation` (`:249-252`) → `NetTeleportPylonModule.
+    /// SerializeUseRequest` (`:26-34`): a client's pylon click sends the
+    /// module-8 `PlayerRequestsTeleport` body `[byte 2][short x][short y]
+    /// [byte type]` to the host instead of running the local ladder.
+    #[test]
+    fn a08_0003_pylon_client_sends_use_request_instead_of_local_teleport() {
+        let info = tr_core::pylons::PylonInfo {
+            x: 0x1234,
+            y: -2,
+            pylon_type: tr_core::pylons::PylonType::Jungle,
+        };
+        assert_eq!(
+            App::pylon_use_request_body(&info),
+            vec![2, 0x34, 0x12, 0xFE, 0xFF, 1],
+            "SerializeUseRequest: sub 2, short x, short y, byte type"
+        );
+        let src = include_str!("clicks.rs");
+        let start = src
+            .find("pub(crate) fn handle_pylon_map_click(")
+            .expect("handle_pylon_map_click");
+        // Through `request_pylon_teleport` to the next method: the client
+        // branch may sit in either of the two (P081 owns the host half).
+        let end = src[start..]
+            .find("fn crafting_filter_can_remain_open(")
+            .expect("next method")
+            + start;
+        let region = &src[start..end];
+        assert!(
+            region.contains("TELEPORT_PYLON")
+                && (region.contains("send_module(") || region.contains("C2s::NetModule")),
+            "the pylon click path sends module 8 PlayerRequestsTeleport from a client"
+        );
+        assert!(
+            region.contains("is_client()") || region.contains("NetRole::Client"),
+            "the send is gated on the client role (Main.netMode == 1)"
+        );
+        assert!(
+            region.contains("pylon_use_request_body"),
+            "the use-request body serializes the clicked pylon"
+        );
+    }
+
+    fn stack(kind: u16, count: u32) -> ItemSlot {
+        ItemSlot {
+            kind,
+            name: registry::name(kind),
+            count,
+            prefix: 0,
+        }
+    }
+
+    /// A08-0005 — `NewCraftingUI.UpdateContents` (`NewCraftingUI.cs:589-595`):
+    /// `if (Main.InGuideCraftMenu && Main.guideItem != _resetForGuideItem)
+    /// ResetRecipes()` — entering the Guide's crafting menu while the modern
+    /// panel is already visible (or changing `guideItem` while it is open)
+    /// clears the `_recipes`/`_filteredRecipes` cache and re-snapshots
+    /// `_resetForGuideItem = (Main.InGuideCraftMenu ? Main.guideItem : null)`
+    /// (`:577`). Without it the old normal recipe list stayed shown/clickable
+    /// in the Guide menu and the stale selection survived.
+    #[test]
+    fn a08_0005_guide_menu_entry_and_guide_item_change_reset_recipes() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut app = fresh_app();
+        app.crafting_open = true;
+        app.inventory_open = true;
+        // `Main.cs:42778`: the guide menu stays open only with a live talkNPC.
+        app.talk_npc = Some(0);
+        app.mouse_pos = Vec2::new(-100.0, -100.0);
+        app.inventory[0] = stack(9, 30); // Wood (material)
+        app.inventory[1] = stack(23, 30); // Gel (material)
+        // Normal panel first: the grid caches the normal raw list.
+        app.handle_crafting_clicks();
+        assert!(
+            !app.craft_grid_shown.is_empty(),
+            "the normal grid cached the craftable recipes"
+        );
+        assert_eq!(app.craft_reset_for_guide_item, None, "outside the guide menu");
+        app.selected_recipe = Some(0);
+
+        // Enter the Guide's crafting menu with an AIR guideItem while the
+        // panel is already visible: ResetRecipes clears the cache and
+        // GetNumRecipes returns 0 rows (`NewCraftingUI.cs:254-262`).
+        app.in_guide_craft_menu = true;
+        app.guide_item = EMPTY_SLOT;
+        app.handle_crafting_clicks();
+        assert!(
+            app.craft_grid_shown.is_empty() && app.craft_grid_entries.is_empty(),
+            "entering the guide menu cleared the stale normal-list cache"
+        );
+        assert_eq!(app.selected_recipe, None, "the stale selection was dropped");
+        assert_eq!(app.craft_reset_for_guide_item, Some(EMPTY_SLOT));
+
+        // Put a material into the Guide slot: `guideItem != _resetForGuideItem`
+        // -> ResetRecipes, then the Wood guide recipe list is shown.
+        let wood_expected: Vec<usize> = craft::RECIPES
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.required.iter().any(|q| q.matches(9)))
+            .map(|(i, _)| i)
+            .collect();
+        assert!(wood_expected.contains(&0), "the torch recipe names Wood");
+        app.guide_item = stack(9, 10);
+        app.handle_crafting_clicks();
+        assert_eq!(
+            app.craft_grid_shown, wood_expected,
+            "the guide recipes for Wood rebuilt the shown list"
+        );
+        assert_eq!(app.craft_reset_for_guide_item, Some(stack(9, 10)));
+
+        // Select the torch, then change guideItem to Iron Bar (22): ResetRecipes
+        // rebuilds the lookup for the new guide list and drops the old
+        // selection that is no longer in it (`UpdateContents :618-621`).
+        let iron_expected: Vec<usize> = craft::RECIPES
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.required.iter().any(|q| q.matches(22)))
+            .map(|(i, _)| i)
+            .collect();
+        assert!(!iron_expected.is_empty(), "Iron Bar names at least one recipe");
+        assert!(!iron_expected.contains(&0), "the torch does not name Iron Bar");
+        app.selected_recipe = Some(0);
+        app.guide_item = stack(22, 5);
+        app.handle_crafting_clicks();
+        assert_eq!(app.craft_grid_shown, iron_expected, "the Iron Bar guide list");
+        assert_eq!(
+            app.selected_recipe, None,
+            "the torch selection left the rebuilt lookup"
+        );
+        assert_eq!(app.craft_reset_for_guide_item, Some(stack(22, 5)));
+    }
+
+    /// A08-0006 — `NewCraftingUI.DrawChildren`'s Guide slot
+    /// (`NewCraftingUI.cs:441-446`): `DrawRecipeSlot(spriteBatch,
+    /// Main.guideItem, 7, vector + new Vector2(0f, 58f), enabled: true, 1f)`
+    /// hit-tests the 52x52 rect at `detail + (0, 58)` and runs
+    /// `ItemSlot.Handle(ref Main.guideItem, 7)`: `PickItemMovementAction`
+    /// (`ItemSlot.cs:1502-1507`) accepts an air/material cursor (action 0:
+    /// swap/merge) and refuses anything else, right click splits one item per
+    /// transfer (`:1678-1691`), and the cursor-7 `OverrideLeftClick` arm
+    /// quick-transfers the stack to the backpack (`:749-771`).
+    #[test]
+    fn a08_0006_guide_slot_handles_ctx7_clicks() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut app = fresh_app();
+        app.crafting_open = true;
+        app.inventory_open = true;
+        app.in_guide_craft_menu = true;
+        // `Main.cs:42778`: the guide menu stays open only with a live talkNPC.
+        app.talk_npc = Some(0);
+        let (sw, sh) = app.hud_screen_size();
+        let screen = Vec2::new(sw, sh);
+        let l = ui::crafting::layout_with_guide(
+            screen,
+            ui::crafting::title_width_for(&app.lookups, None),
+            false,
+            true,
+        );
+        let r = ui::crafting::guide_slot_rect(&l);
+        app.mouse_pos = Vec2::new(r[0] + 10.0, r[1] + 10.0);
+        assert!(
+            ui::crafting::guide_slot_hit(screen, &app.lookups, app.hud_pointer(), true),
+            "the pointer is inside the guide slot rect"
+        );
+
+        // Place a material stack from the cursor: action 0, swap/merge.
+        app.mouse_item = stack(9, 7); // Wood (material)
+        app.ui_left_press = true;
+        assert!(app.handle_crafting_clicks());
+        assert_eq!(app.guide_item, stack(9, 7), "the material went into guide_item");
+        assert_eq!(app.mouse_item, EMPTY_SLOT, "the cursor emptied");
+        assert!(!app.ui_left_press, "the press was consumed");
+
+        // A merge with the same kind tops the slot up (action 0, CanStack).
+        app.mouse_item = stack(9, 3);
+        app.ui_left_press = true;
+        app.handle_crafting_clicks();
+        assert_eq!(app.guide_item, stack(9, 10), "merged into the guide slot");
+        assert_eq!(app.mouse_item, EMPTY_SLOT);
+
+        // A non-material cursor is refused by PickItemMovementAction ctx 7.
+        app.mouse_item = stack(4, 1); // Iron Broadsword (not material)
+        app.ui_left_press = true;
+        app.handle_crafting_clicks();
+        assert_eq!(app.guide_item, stack(9, 10), "non-material cursor refused");
+        assert_eq!(app.mouse_item, stack(4, 1), "the cursor keeps the sword");
+        assert!(!app.ui_left_press, "the click was consumed by the slot");
+
+        // Right click picks one item onto the empty cursor (`PickupItemIntoMouse`).
+        app.mouse_item = EMPTY_SLOT;
+        app.stack_split = 0;
+        app.place_down = true;
+        app.ui_right_press = true;
+        app.handle_crafting_clicks();
+        assert_eq!(app.mouse_item, stack(9, 1), "right click picked one");
+        assert_eq!(app.guide_item, stack(9, 9));
+        assert_eq!(app.stack_split, 30, "RefreshStackSplitCooldown");
+        // The next held frame is paced by stackSplit > 1: no second pickup.
+        app.ui_right_press = false;
+        app.handle_crafting_clicks();
+        assert_eq!(app.mouse_item, stack(9, 1), "stack-split pacing held");
+        assert_eq!(app.guide_item, stack(9, 9));
+        app.place_down = false;
+        app.stack_split = 0;
+        app.mouse_item = EMPTY_SLOT;
+
+        // Left click with an air cursor takes the guide stack onto the cursor,
+        // the next left click puts it back.
+        app.ui_left_press = true;
+        app.handle_crafting_clicks();
+        assert_eq!(app.guide_item, EMPTY_SLOT, "empty cursor took the stack");
+        assert_eq!(app.mouse_item, stack(9, 9));
+        app.ui_left_press = true;
+        app.handle_crafting_clicks();
+        assert_eq!(app.guide_item, stack(9, 9), "placed back into the guide slot");
+        assert_eq!(app.mouse_item, EMPTY_SLOT);
+
+        // Shift quick-transfer (`OverrideLeftClick` cursor 7): the stack moves
+        // into the backpack and the slot turns to air.
+        app.cursor_override = CURSOR_UNEQUIP;
+        app.ui_left_press = true;
+        app.handle_crafting_clicks();
+        assert!(app.guide_item.is_air(), "cursor 7 emptied the guide slot");
+        assert!(
+            app.inventory.iter().any(|s| s.kind == 9 && s.count == 9),
+            "the wood landed in the backpack"
         );
     }
 }

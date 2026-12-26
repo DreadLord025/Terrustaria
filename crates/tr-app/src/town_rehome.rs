@@ -179,6 +179,7 @@ fn spawn_town_npc_relocate(
         state.clear_can_spawn(kind); // `:5363`
     }
     npcs[mover].home = Some((bx, by));
+    npcs[mover].homeless = false; // A03-0011 / `WorldGen.cs:5366`
     npcs[mover].homeless_despawn = false;
     // I8-21 — `WorldGen.cs:5361-5370` writes only
     // `townNPCCanSpawn[type]`, `homeTileX/Y`, `homeless`, `homelessDespawn`,
@@ -587,5 +588,31 @@ mod tests {
         // inflated right edge is 620 + 20 + 960 = 1600, not > the tile's 1600.
         let fractional = Some((620.9, 1600.0, 20.0, 40.0));
         assert!(!is_npc_evictable(0, fractional, home));
+    }
+
+    /// A03-0011 / `WorldGen.cs:5364-5367`: the relocation arm clears BOTH
+    /// `homeless` and `homelessDespawn` alongside the new home tiles.
+    #[test]
+    fn a03_0011_relocation_clears_homeless_and_despawn() {
+        let mut w = ground();
+        build_furnished_room(&mut w, 60, 100, 12, 9);
+        let center = (66.0 * 16.0, 104.0 * 16.0);
+        let mut mover = guide(66.0 * 16.0, 104.0 * 16.0, None);
+        mover.homeless = true;
+        mover.homeless_despawn = true;
+        let mut npcs = vec![mover];
+        let mut rooms = TownRooms::new();
+        let mut state = ArrivalState::new();
+        state.prioritized = Some(NpcKind::Guide);
+        let mut statics = TownSpawnStatics::default();
+        let mut rng = UnifiedRandom::new(1234);
+        let moved = check_for_houses_near_a_player(
+            &w, &mut npcs, &mut rooms, &mut state, &mut statics,
+            Some(center), false, &mut rng,
+        );
+        let i = moved.expect("a house-wall pick relocates the Guide");
+        assert!(npcs[i].home.is_some(), "the Guide is housed");
+        assert!(!npcs[i].homeless, "homeless clears (`WorldGen.cs:5366`)");
+        assert!(!npcs[i].homeless_despawn, "homelessDespawn clears (`:5367`)");
     }
 }

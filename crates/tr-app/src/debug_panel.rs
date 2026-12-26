@@ -1120,9 +1120,16 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
             };
             let mut king = placed.unwrap_or_else(|| {
                 // `NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:81749`): the tile
-                // anchor `(x*16+8, y*16)` is the bottom-centre.
-                let (w, h) = kind.size();
-                Npc::new(kind, x_px + 8.0 - w * 0.5, y_px - h, 1, 0.0)
+                // anchor `(x*16+8, y*16)` is the bottom-centre. A03-0002 —
+                // `SetDefaults`' seed tail over the adjusted box.
+                Npc::spawn_seed_adjusted(
+                    kind,
+                    x_px + 8.0,
+                    y_px,
+                    1,
+                    0.0,
+                    crate::npc::SeedAdjust::from_world(&app.world),
+                )
             });
             king.hp = king.max_hp;
             spawned.push(king);
@@ -1205,13 +1212,16 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
                     }
                 }
             }
-            let get_good_world = app
-                .world
-                .seeds
-                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
-            let (w, h) = Npc::spawn_box(kind, get_good_world);
-            let mut body = Npc::new(NpcKind::Golem, anchor.0 - w * 0.5, anchor.1 - h, 1, 0.0);
-            body.apply_good_world_scale(get_good_world);
+            // A03-0002 — `SetDefaults`' seed tail (245 Golem: FTW 0.5x / 70
+            // box, tenth 0.5x) over the `NewNPC` bottom anchor.
+            let mut body = Npc::spawn_seed_adjusted(
+                NpcKind::Golem,
+                anchor.0,
+                anchor.1,
+                1,
+                0.0,
+                crate::npc::SeedAdjust::from_world(&app.world),
+            );
             body.hp = body.max_hp;
             spawned.push(body);
         }
@@ -1242,8 +1252,16 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
                 let (bcx, bcy) = p.center();
                 anchor = ((bcx as i32) as f32, (bcy as i32) as f32 + 100.0);
             }
-            let (w, h) = kind.size();
-            let mut b = Npc::new(kind, anchor.0 - w * 0.5, anchor.1 - h, 1, 0.0);
+            // A03-0002 — `SetDefaults`' seed tail over the `NewNPC` bottom
+            // anchor (370 Duke: tenth-anniversary 0.5x).
+            let mut b = Npc::spawn_seed_adjusted(
+                kind,
+                anchor.0,
+                anchor.1,
+                1,
+                0.0,
+                crate::npc::SeedAdjust::from_world(&app.world),
+            );
             b.hp = b.max_hp;
             spawned.push(b);
         }
@@ -1287,8 +1305,17 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
             // spawn-area scan (`NPC.cs:81542-81611`: 500x50 attempts, 200x30
             // for 82/316, `Main.rand` draws, spawning nothing when no spot is
             // found) and places the boss at the fixed debug anchor instead.
-            let (w, h) = kind.size();
-            let mut b = Npc::new(kind, x_px + 8.0 - w * 0.5, y_px - h, 1, 0.0);
+            // A03-0002 — `SetDefaults`' seed tail over the `NewNPC` bottom
+            // anchor (EoC 4 tenth 0.5x, 266 Brain / 125-131 mechs / 222 etc.
+            // FTW rows, 636 tenth 0.5x).
+            let mut b = Npc::spawn_seed_adjusted(
+                kind,
+                x_px + 8.0,
+                y_px,
+                1,
+                0.0,
+                crate::npc::SeedAdjust::from_world(&app.world),
+            );
             b.hp = b.max_hp;
             spawned.push(b);
         }

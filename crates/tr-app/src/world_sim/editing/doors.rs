@@ -266,16 +266,18 @@ fn spawn_golem_on_altar(app: &mut App) -> bool {
         }
     }
     // `:81503` — NewNPC(X: num4*16+8, Y: (num6+num6+num7)/3*16): the BOTTOM
-    // centre (`:81749`), so the top-left comes off half the box / the height.
+    // centre (`:81749`), resolved over the seed-adjusted `SetDefaults` box
+    // (A03-0002: 245 Golem FTW 0.5x / 70 box, tenth 0.5x).
     let spawn_x = ax as f32 * TILE_PX + 8.0;
     let spawn_y = ((up + up + down) / 3) as f32 * TILE_PX;
-    let get_good_world = app
-        .world
-        .seeds
-        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
-    let (gw, gh) = Npc::spawn_box(NpcKind::Golem, get_good_world);
-    let mut golem = Npc::new(NpcKind::Golem, spawn_x - gw * 0.5, spawn_y - gh, 1, 0.0);
-    golem.apply_good_world_scale(get_good_world);
+    let mut golem = Npc::spawn_seed_adjusted(
+        NpcKind::Golem,
+        spawn_x,
+        spawn_y,
+        1,
+        0.0,
+        crate::npc::SeedAdjust::from_world(&app.world),
+    );
     golem.hp = golem.max_hp;
     // `:81505-81506` — the target latch (the solo player is slot 0; the
     // EverLastingTicker stand-in is the port's frame counter convention).
@@ -350,6 +352,420 @@ fn unlock_temple_door(app: &mut App, tx: i32, ty: i32) {
 
 // B5-12 - the app-side `UnlockDoor` copy lived here; `fire_unlock_door`
 // (the core `edit::unlock_door` + tail) is the single implementation.
+
+/// `Player.UsingOrReusingItem` (`Player.cs:4055-4065`): `itemAnimation > 0 ||
+/// reuseDelay > 0 || channel || pendingItemReuse` — the `!UsingOrReusingItem`
+/// arm gates on tiles 334/395/698 (`Player.cs:32749`/`:32865`/`:32870`).
+fn using_or_reusing_item(app: &App) -> bool {
+    app.swing > 0.0
+        || app.reuse_delay > 0.0
+        || app.pending_item_reuse
+        || app.player.as_ref().is_some_and(|p| p.channel)
+}
+
+/// `Player.ItemFitsWeaponRack` (`Player.cs:54771-54788`): the old 334
+/// weapon-rack fit gate.
+fn item_fits_weapon_rack(held: &crate::item::ItemSlot) -> bool {
+    let Some(def) = registry::get(held.kind) else {
+        return false;
+    };
+    let flag = def.fishing_pole > 0 || matches!(held.kind, 905 | 1326 | 5335);
+    ((def.damage > 0) || flag) && def.use_style != 0 && held.count > 0
+}
+
+/// `TEWeaponsRack.FitsWeaponFrame` (`TEWeaponsRack.cs:178-189`).
+fn fits_weapon_frame(held: &crate::item::ItemSlot) -> bool {
+    if held.is_air() {
+        return false;
+    }
+    let Some(def) = registry::get(held.kind) else {
+        return false;
+    };
+    if def.fishing_pole > 0
+        || crate::sortdata::CAN_BE_PLACED_ON_WEAPON_RACKS.get(held.kind)
+    {
+        return true;
+    }
+    def.damage > 0 && def.use_style != 0 && held.count > 0
+}
+
+/// `TEDisplayDoll`/`TEHatRack` and the item-holding TEs decode the entity
+/// anchor from the clicked cell's frame (`TEItemFrame.cs:98-105`,
+/// `TEDeadCellsDisplayJar.cs:98-105`, `TEWeaponsRack.cs:165-166`,
+/// `TEDisplayDoll.cs:517-521`, `TEHatRack.cs:235-236`).
+fn te_anchor_cell(app: &App, kind: u16, click_x: i32, click_y: i32) -> (i32, i32) {
+    let (fx, fy) = app
+        .world
+        .tile(click_x, click_y)
+        .map_or((0i32, 0i32), |t| (i32::from(t.frame_x), i32::from(t.frame_y)));
+    match kind {
+        395 => (
+            click_x - i32::from(fx % 36 != 0),
+            click_y - i32::from(fy % 36 != 0),
+        ),
+        698 => (
+            click_x - i32::from(fx % 18 != 0),
+            click_y - i32::from(fy % 36 != 0),
+        ),
+        471 => (click_x - (fx % 54 / 18), click_y - (fy % 54 / 18)),
+        470 => (click_x - i32::from(fx % 36 != 0), click_y - fy / 18),
+        475 => (click_x - (fx % 54 / 18), click_y - fy / 18),
+        _ => (click_x, click_y),
+    }
+}
+
+/// `TEItemFrame.TryPlacing` (`TEItemFrame.cs:69-86`) and the three twins
+/// (`TEFoodPlatter.cs:70-87`, `TEWeaponsRack.cs:136-153`,
+/// `TEDeadCellsDisplayJar.cs:69-86`) on the local SP/host path: RangeFrame,
+/// refund when the entity is missing, old-item `DropItem`, then the new slot
+/// write. Returns the entity id when the slot was written (host `86` echo).
+fn te_placing_local(
+    app: &mut App,
+    te_kind: tr_core::tile_entities::TeKind,
+    x: i32,
+    y: i32,
+    item_kind: u16,
+    prefix: u8,
+    stack: u16,
+) -> Option<u32> {
+    let (end_x, end_y) = match te_kind {
+        tr_core::tile_entities::TeKind::ItemFrame => (x + 2, y + 2),
+        tr_core::tile_entities::TeKind::WeaponsRack => (x + 3, y + 3),
+        tr_core::tile_entities::TeKind::DeadCellsDisplayJar => (x + 1, y + 2),
+        _ => (x + 1, y + 1),
+    };
+    // `WorldGen.RangeFrame(x, y, x+N, y+N)` (`WorldGen.cs:81909-81922`).
+    let _ = tr_core::framing::reframe_rect(
+        &mut app.world,
+        x - 1,
+        y - 1,
+        end_x + 1,
+        end_y + 1,
+        false,
+    );
+    app.queue_map_range_frame(x, y, end_x, end_y);
+    app.world.revision = app.world.revision.wrapping_add(1);
+    app.world_key = None;
+    let entity_id = app
+        .world
+        .tile_entities
+        .get_at(x as i16, y as i16)
+        .filter(|e| e.kind == te_kind)
+        .map(|e| e.id);
+    let Some(entity_id) = entity_id else {
+        // `Item.NewItem(source, x*16, y*16, box, box, type, stack, prefix)`
+        // (`TEItemFrame.cs:74` etc.): the 16x16 rect centres at +8, the jar's
+        // 32x32 at +16.
+        let box_px = if te_kind == tr_core::tile_entities::TeKind::DeadCellsDisplayJar {
+            32.0
+        } else {
+            16.0
+        };
+        let centre = Vec2::new(
+            x as f32 * TILE_PX + box_px * 0.5,
+            y as f32 * TILE_PX + box_px * 0.5,
+        );
+        if stack > 0 && item_kind != 0 {
+            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            spawn_item_drop_centre_prefix(
+                &mut app.items,
+                rng,
+                item_kind,
+                u32::from(stack),
+                centre,
+                u16::from(prefix),
+            );
+        }
+        return None;
+    };
+    // `if (result.item.stack > 0) result.DropItem()` (`TEItemFrame.cs:77-80`).
+    let old = app
+        .world
+        .tile_entities
+        .get_at(x as i16, y as i16)
+        .and_then(|e| match &e.data {
+            tr_core::tile_entities::TeData::Item(Some(it)) if it.stack > 0 => Some(*it),
+            _ => None,
+        });
+    if let Some(old) = old {
+        // `DropItem`'s rect: 32x32 for the frame / rack / jar, 16x16 for the
+        // platter (`TEItemFrame.cs:64`, `TEWeaponsRack.cs:131`,
+        // `TEDeadCellsDisplayJar.cs:64`, `TEFoodPlatter.cs:65`).
+        let box_px = if te_kind == tr_core::tile_entities::TeKind::FoodPlatter {
+            16.0
+        } else {
+            32.0
+        };
+        let centre = Vec2::new(
+            x as f32 * TILE_PX + box_px * 0.5,
+            y as f32 * TILE_PX + box_px * 0.5,
+        );
+        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        spawn_item_drop_centre_prefix(&mut app.items, rng, old.kind, 1, centre, u16::from(old.prefix));
+    }
+    let new_item = tr_core::tile_entities::TeItem {
+        kind: item_kind,
+        prefix,
+        stack,
+    };
+    app.world.tile_entities.set_item(entity_id, Some(new_item));
+    app.world_key = None;
+    Some(entity_id)
+}
+
+/// `TEItemFrame.PlaceItemInFrame` (`TEItemFrame.cs:122-170`) and the three
+/// twins on the right-click path: item-time gate, old-item fail hit, client
+/// `89/123/133/149` request or local `TryPlacing`, then one held item spent.
+fn te_place_item_in_frame(
+    app: &mut App,
+    kind: u16,
+    te_kind: tr_core::tile_entities::TeKind,
+    click_x: i32,
+    click_y: i32,
+) {
+    // `if (!player.ItemTimeIsZero) return;` (`TEItemFrame.cs:124`).
+    if app.item_time > 0.0 {
+        return;
+    }
+    let (ax, ay) = te_anchor_cell(app, kind, click_x, click_y);
+    let exists = app
+        .world
+        .tile_entities
+        .get_at(ax as i16, ay as i16)
+        .is_some_and(|e| e.kind == te_kind);
+    if !exists {
+        return;
+    }
+    let stocked = app
+        .world
+        .tile_entities
+        .get_at(ax as i16, ay as i16)
+        .is_some_and(|e| {
+            matches!(
+                &e.data,
+                tr_core::tile_entities::TeData::Item(Some(it)) if it.stack > 0
+            )
+        });
+    if stocked {
+        // `WorldGen.KillTile(x, y, fail: true)` (`TEItemFrame.cs:142`): the
+        // fail tick drops the stored item and keeps the tile.
+        super::play_kill_fail_cue(app, ax, ay);
+        if app.is_client() {
+            app.request_edit(ax, ay, 0, 1);
+        }
+    }
+    let held = app.inventory[app.selected];
+    if app.is_client() {
+        // `NetMessage.SendData(89/123/133/149, ..., x, y, selectedItem, ...)`:
+        // the host runs `TryPlacing` (`world_sim`'s `host_try_placing`).
+        let item = crate::net::TryPlacingItem {
+            x: ax as i16,
+            y: ay as i16,
+            kind: held.kind as i16,
+            prefix: held.prefix as u8,
+            stack: 1,
+        };
+        if let crate::app::NetRole::Client(client) = &app.net {
+            match kind {
+                395 => client.send(&crate::net::C2s::ItemFrameTryPlacing(item)),
+                698 => client.send(&crate::net::C2s::DeadCellsJarTryPlacing(item)),
+                520 => client.send(&crate::net::C2s::FoodPlatterTryPlacing(item)),
+                _ => client.send(&crate::net::C2s::WeaponsRackTryPlacing(item)),
+            }
+        }
+    } else if let Some(id) = te_placing_local(
+        app,
+        te_kind,
+        ax,
+        ay,
+        held.kind,
+        held.prefix as u8,
+        1,
+    ) {
+        app.sync_tile_entity_net(id);
+    }
+    let slot = app.selected;
+    if app.inventory[slot].count > 0 {
+        app.inventory[slot].count -= 1;
+        if app.inventory[slot].count == 0 {
+            app.inventory[slot] = crate::item::EMPTY_SLOT;
+            app.mouse_item = crate::item::EMPTY_SLOT;
+        }
+    }
+    if slot == 58 {
+        app.mouse_item = app.inventory[slot].clone_item();
+    }
+    app.mine_released = false; // `releaseUseItem = false` (`TEItemFrame.cs:166`)
+}
+
+/// `TEItemFrame.OnPlayerInteraction` (`TEItemFrame.cs:88-115`) /
+/// `TEDeadCellsDisplayJar.cs:88-115` / `TEFoodPlatter.cs:89-106` /
+/// `TEWeaponsRack.cs:155-176`: place the held item (fit + not favorited) or
+/// remove the stored one with a fail hit. The click is consumed either way.
+fn te_on_player_interaction(app: &mut App, kind: u16, click_x: i32, click_y: i32) {
+    let held = app.inventory[app.selected];
+    let favorited = app.is_favorite(app.selected);
+    let fits = match kind {
+        395 | 698 => held.count > 0,
+        520 => held.count > 0 && crate::sortdata::IS_FOOD.get(held.kind),
+        471 => fits_weapon_frame(&held),
+        _ => false,
+    };
+    let te_kind = match kind {
+        395 => tr_core::tile_entities::TeKind::ItemFrame,
+        698 => tr_core::tile_entities::TeKind::DeadCellsDisplayJar,
+        520 => tr_core::tile_entities::TeKind::FoodPlatter,
+        _ => tr_core::tile_entities::TeKind::WeaponsRack,
+    };
+    if fits && !favorited {
+        if let Some(p) = app.player.as_mut() {
+            p.gamepad_enable_grapple_cooldown();
+        }
+        te_place_item_in_frame(app, kind, te_kind, click_x, click_y);
+        return;
+    }
+    let (ax, ay) = te_anchor_cell(app, kind, click_x, click_y);
+    let stocked = app
+        .world
+        .tile_entities
+        .get_at(ax as i16, ay as i16)
+        .filter(|e| e.kind == te_kind)
+        .is_some_and(|e| {
+            matches!(
+                &e.data,
+                tr_core::tile_entities::TeData::Item(Some(it)) if it.stack > 0
+            )
+        });
+    if stocked {
+        if let Some(p) = app.player.as_mut() {
+            p.gamepad_enable_grapple_cooldown();
+        }
+        let (kx, ky) = if kind == 471 {
+            (ax, ay)
+        } else {
+            (click_x, click_y)
+        };
+        super::play_kill_fail_cue(app, kx, ky);
+        if app.is_client() {
+            app.request_edit(ax, ay, 0, 1);
+        }
+    }
+}
+
+/// `Player.PlaceWeapon` (`Player.cs:54790-54872`): the old 334 weapon rack
+/// stores the held item into the 2-row frame `(frameX = type + 5000/20000 +
+/// 100, prefix + 10000/25000)`; the old weapon (if any) returns through the
+/// `KillTile(fail: true)` tick.
+fn place_weapon_334(app: &mut App, x: i32, y: i32) {
+    if !app
+        .world
+        .tile(x, y)
+        .is_some_and(|t| t.active() && t.kind == 334)
+    {
+        return;
+    }
+    let mut yy = y;
+    let mut frame_y = i32::from(app.world.tile(x, yy).map_or(0, |t| t.frame_y)) / 18;
+    while 1 > frame_y {
+        yy += 1;
+        frame_y = i32::from(app.world.tile(x, yy).map_or(0, |t| t.frame_y)) / 18;
+    }
+    while 1 < frame_y {
+        yy -= 1;
+        frame_y = i32::from(app.world.tile(x, yy).map_or(0, |t| t.frame_y)) / 18;
+    }
+    let mut num2 = i32::from(app.world.tile(x, yy).map_or(0, |t| t.frame_x));
+    let mut num3 = 0;
+    while num2 >= 5000 {
+        num2 -= 5000;
+        num3 += 1;
+    }
+    if num3 != 0 {
+        num2 = (num3 - 1) * 18;
+    }
+    let mut flag = false;
+    if num2 >= 54 {
+        num2 -= 54;
+        flag = true;
+    }
+    let xx = x - num2 / 18;
+    // `int num4 = Main.tile[x, y].frameX; ... while (num4 >= 5000) num4 -= 5000;`
+    // is read but never used after the reduction — not carried.
+    super::play_kill_fail_cue(app, xx, yy);
+    if app.is_client() {
+        app.request_edit(xx, yy, 0, 1);
+        app.request_edit(xx + 1, yy, 0, 1);
+    }
+    app.block_mouse = true; // `Main.blockMouse = true` (`:54841`)
+    let (num5, num6) = if flag { (20000, 25000) } else { (5000, 10000) };
+    let held = app.inventory[app.selected];
+    let left_frame = held.kind as i32 + num5 + 100;
+    let right_frame = i32::from(held.prefix) + num6;
+    if let Some(t) = app.world.tile_mut(xx, yy) {
+        t.frame_x = left_frame as i16;
+    }
+    if let Some(t) = app.world.tile_mut(xx + 1, yy) {
+        t.frame_x = right_frame as i16;
+    }
+    if app.is_client() {
+        // `SendTileSquare(-1, x, y)` / `SendTileSquare(-1, x+1, y)`: the
+        // frameX pair rides the port's internal frame edit (kind 24).
+        app.request_edit(xx, yy, 24, left_frame as u16);
+        app.request_edit(xx + 1, yy, 24, right_frame as u16);
+    } else {
+        app.send_tile_square_echo(xx, yy, 1, 1);
+        app.send_tile_square_echo(xx + 1, yy, 1, 1);
+    }
+    let slot = app.selected;
+    if app.inventory[slot].count > 0 {
+        app.inventory[slot].count -= 1;
+        if app.inventory[slot].count == 0 {
+            app.inventory[slot] = crate::item::EMPTY_SLOT;
+            app.mouse_item = crate::item::EMPTY_SLOT;
+        }
+    }
+    if slot == 58 {
+        app.mouse_item = app.inventory[slot].clone_item();
+    }
+    app.mine_released = false; // `releaseUseItem = false` (`:54869`)
+    app.world_key = None;
+}
+
+/// `Player.ConsumeItem` (`Player.cs` — the first 0..58 slot matching `kind`):
+/// the port's inventory + coins + ammo arrays in that order.
+fn consume_item_anywhere(app: &mut App, kind: u16) -> bool {
+    for slot in app
+        .inventory
+        .iter_mut()
+        .chain(app.equip.coins.iter_mut())
+        .chain(app.equip.ammo.iter_mut())
+    {
+        if slot.kind == kind && slot.count > 0 {
+            slot.count -= 1;
+            if slot.count == 0 {
+                *slot = crate::item::EMPTY_SLOT;
+            }
+            return true;
+        }
+    }
+    false
+}
+
+/// `Player.cs:32840-32861`: the gem-lock toggle — `netMode != 1` runs
+/// `WorldGen.ToggleGemLock` locally; a client sends `105 GemLockToggle`.
+fn gem_lock_activate(app: &mut App, x: i32, y: i32, on: bool) {
+    if app.is_client() {
+        if let crate::app::NetRole::Client(client) = &app.net {
+            client.send(&crate::net::C2s::GemLockToggle(crate::net::GemLockToggle {
+                x: x.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+                y: y.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+                on,
+            }));
+        }
+    } else {
+        app.toggle_gem_lock_local(x, y, on);
+    }
+}
 
 pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
     // `Player.cs:32416-32419`: `if (WiresUI.Open ||
@@ -1573,6 +1989,126 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         // f34's shared `StationBuff` arm is the survivor (the same unpitched
         // Item_2 stand-in; f41's pitched seam stays research/70 §1f's
         // recorded follow-up). f41c `f1f95be4` is canonical.
+        // A06-0002 / `Player.cs:32749-32802`: the old weapon rack (334).
+        // The C# arm is gated on `!UsingOrReusingItem`: while a swing runs
+        // the chain falls through to the station tail and does NOT consume.
+        edit::TileInteraction::WeaponRackUse { x, y } => {
+            if using_or_reusing_item(app) {
+                return false;
+            }
+            let held = app.inventory[app.selected];
+            if item_fits_weapon_rack(&held) {
+                if let Some(p) = app.player.as_mut() {
+                    p.gamepad_enable_grapple_cooldown(); // `:32754`
+                }
+                place_weapon_334(app, *x, *y);
+            } else {
+                // `:32759-32800`: decode the rack anchor from the clicked
+                // cell; only a stocked rack (`frameX >= 5000`) gets the fail
+                // hit (`KillTile(myX, num30, fail: true)`).
+                let tile = app.world.tile(*x, *y).copied().unwrap_or_default();
+                let mut num30 = *y;
+                if tile.frame_y == 0 {
+                    num30 += 1;
+                }
+                if tile.frame_y == 36 {
+                    num30 -= 1;
+                }
+                let cell_fx = app
+                    .world
+                    .tile(*x, num30)
+                    .map_or(0, |t| i32::from(t.frame_x));
+                let mut num31 = cell_fx;
+                let mut num32 = 0;
+                while num31 >= 5000 {
+                    num31 -= 5000;
+                    num32 += 1;
+                }
+                if num32 != 0 {
+                    num31 = (num32 - 1) * 18;
+                }
+                num31 %= 54;
+                let mut frame_x = cell_fx;
+                if num31 == 18 {
+                    frame_x = app
+                        .world
+                        .tile(*x - 1, num30)
+                        .map_or(0, |t| i32::from(t.frame_x));
+                }
+                if num31 == 36 {
+                    frame_x = app
+                        .world
+                        .tile(*x - 2, num30)
+                        .map_or(0, |t| i32::from(t.frame_x));
+                }
+                if frame_x >= 5000 {
+                    if let Some(p) = app.player.as_mut() {
+                        p.gamepad_enable_grapple_cooldown(); // `:32794`
+                    }
+                    super::play_kill_fail_cue(app, *x, num30);
+                    if app.is_client() {
+                        // `:32796-32799` — SendData(17, ..., (myX, num30, 1f)).
+                        app.request_edit(*x, num30, 0, 1);
+                    }
+                }
+            }
+            app.world_key = None;
+            return true;
+        }
+        // A06-0002 / `Player.cs:32803-32864`: the gem lock (440). The arm
+        // always consumes the click; the on row needs the matching gem in
+        // the 58-slot inventory (`HasItem`) and `selectedItem != 58`.
+        edit::TileInteraction::GemLockUse { x, y, row, gem } => {
+            if let Some(gem) = *gem {
+                if *row == 0 {
+                    let has = app
+                        .inventory
+                        .iter()
+                        .chain(app.equip.coins.iter())
+                        .chain(app.equip.ammo.iter())
+                        .any(|s| s.kind == gem && s.count > 0);
+                    if has && app.selected != 58 {
+                        if let Some(p) = app.player.as_mut() {
+                            p.gamepad_enable_grapple_cooldown(); // `:32839`
+                        }
+                        consume_item_anywhere(app, gem); // `:32842`/`:32847`
+                        gem_lock_activate(app, *x, *y, true);
+                    }
+                } else if *row == 1 {
+                    if let Some(p) = app.player.as_mut() {
+                        p.gamepad_enable_grapple_cooldown(); // `:32853`
+                    }
+                    gem_lock_activate(app, *x, *y, false);
+                }
+            }
+            app.world_key = None;
+            return true;
+        }
+        // A06-0002 / `Player.cs:32865-32894`: the six tile-entity arms.
+        // 395/698 keep the `!UsingOrReusingItem` gate (a swing falls through
+        // unconsumed); 520/471/470/475 consume unconditionally. The doll and
+        // hat rack only open the `TileEntity.BasicOpenCloseInteraction`
+        // anchor UI, which the port has not ported: the click is consumed
+        // with the grapple-cooldown arm (`TileEntity.cs:256-258`), no UI.
+        edit::TileInteraction::TileEntityUse { x, y, kind } => {
+            match kind {
+                395 | 698 => {
+                    if using_or_reusing_item(app) {
+                        return false;
+                    }
+                    te_on_player_interaction(app, *kind, *x, *y);
+                }
+                520 | 471 => te_on_player_interaction(app, *kind, *x, *y),
+                470 | 475 => {
+                    if let Some(p) = app.player.as_mut() {
+                        p.gamepad_enable_grapple_cooldown();
+                    }
+                }
+                _ => {}
+            }
+            app.world_key = None;
+            return true;
+        }
         edit::TileInteraction::StationInteract { kind } => {
             // `Player.cs:33597-33603` (the `TileInteractionsUse` tail — the
             // 1.4.5.8 `:33279-33284`): the clicked tile's filter lands in
@@ -4743,5 +5279,159 @@ mod tests {
             Vec2::new(cx, cy),
             "town door cleanup drop centred on the Item.NewItem rect"
         );
+    }
+
+    /// A06-0002 — `Player.cs:32749-32894`: right-clicking a gem lock, an old
+    /// 334 weapon rack, an item frame or a tile-entity tile is consumed and
+    /// runs the arm instead of falling into `StationInteract`.
+    #[test]
+    fn a06_0002_interact_tile_gem_lock_weapon_rack_and_te_interactions() {
+        // --- 440 gem lock: on row + matching gem consumes the gem and flips
+        // the 3x3 frameY to the on row (54). A full 3x3 at (10..12, 19..21),
+        // anchor (10, 19) with style frames (dx*18, dy*18), column 0 = gem 1526.
+        let gem_lock_world = || {
+            let mut w = object_world();
+            for dx in 0..3i32 {
+                for dy in 0..3i32 {
+                    let (x, y) = (10 + dx, 19 + dy);
+                    set_tile(&mut w, x, y, 440);
+                    let i = w.index(x, y);
+                    w.tiles[i].frame_x = (dx * 18) as i16;
+                    w.tiles[i].frame_y = (dy * 18) as i16;
+                }
+            }
+            w.frame_important[440] = true;
+            w
+        };
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = gem_lock_world();
+        app.player = Some(Player::spawn(&app.world));
+        app.selected = 0;
+        app.inventory[0] = slot(1526, 1);
+        assert!(interact_tile(&mut app, 10, 19), "gem lock click consumed");
+        assert!(app.inventory[0].is_air(), "the gem was consumed");
+        assert_eq!(app.world.tile(10, 19).unwrap().frame_y, 54, "lock turned on");
+        // Re-click on the on row: the off branch consumes the click, flips
+        // the frame back to 0 and drops the lock's gem (no gem needed).
+        assert!(interact_tile(&mut app, 10, 19), "gem lock off click consumed");
+        assert_eq!(app.world.tile(10, 19).unwrap().frame_y, 0, "lock turned off");
+        assert!(
+            app.items.iter().any(|it| it.kind == 1526),
+            "the gem dropped on the off toggle"
+        );
+        // Off row without the matching gem: still consumed, no world change.
+        let mut app2 = flow_app(None, vec![], vec![]);
+        app2.world = gem_lock_world();
+        app2.player = Some(Player::spawn(&app2.world));
+        assert!(interact_tile(&mut app2, 10, 19), "empty gem lock consumed");
+        assert_eq!(app2.world.tile(10, 19).unwrap().frame_y, 0);
+
+        // --- 334 weapon rack: the held sword goes onto the rack, then an
+        // empty hand removes it through the fail-hit decode.
+        let mut w = object_world();
+        for (x, y, fx, fy) in [
+            (10, 19, 0i16, 0i16),
+            (10, 20, 0, 18),
+            (11, 20, 18, 18),
+        ] {
+            set_tile(&mut w, x, y, 334);
+            let i = w.index(x, y);
+            w.tiles[i].frame_x = fx;
+            w.tiles[i].frame_y = fy;
+        }
+        w.frame_important[334] = true;
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        app.player = Some(Player::spawn(&app.world));
+        app.selected = 0;
+        app.inventory[0] = slot(24, 1); // Wooden Sword: damage 7, useStyle 1
+        app.item_time = 0.0;
+        assert!(interact_tile(&mut app, 10, 19), "rack click consumed");
+        assert!(app.inventory[0].is_air(), "the weapon left the hand");
+        assert_eq!(
+            app.world.tile(10, 20).unwrap().frame_x,
+            24 + 5000 + 100,
+            "type + 5100 on the left cell"
+        );
+        assert_eq!(
+            app.world.tile(11, 20).unwrap().frame_x,
+            10000,
+            "prefix 0 + 10000 on the right cell"
+        );
+        // Empty hand on the stocked rack: fail-hit decode drops the sword and
+        // resets the two frames.
+        assert!(interact_tile(&mut app, 10, 19), "removal click consumed");
+        assert_eq!(app.world.tile(10, 20).unwrap().frame_x, 0, "rack freed");
+        assert_eq!(app.world.tile(11, 20).unwrap().frame_x, 18, "rack freed");
+        assert!(
+            app.items.iter().any(|it| it.kind == 24),
+            "the stored sword returned as a drop"
+        );
+
+        // --- 395 item frame: held stone goes into the frame entity, then an
+        // empty hand removes it.
+        let mut w = object_world();
+        for (x, y, fx, fy) in [
+            (10, 19, 0i16, 0i16),
+            (11, 19, 18, 0),
+            (10, 20, 0, 18),
+            (11, 20, 18, 18),
+        ] {
+            set_tile(&mut w, x, y, 395);
+            let i = w.index(x, y);
+            w.tiles[i].frame_x = fx;
+            w.tiles[i].frame_y = fy;
+        }
+        w.frame_important[395] = true;
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        app.player = Some(Player::spawn(&app.world));
+        app.world
+            .tile_entities
+            .place_unchecked(tr_core::tile_entities::TeKind::ItemFrame, 10, 19);
+        app.selected = 0;
+        app.inventory[0] = slot(3, 2); // Stone Block x2
+        app.item_time = 0.0;
+        assert!(interact_tile(&mut app, 10, 19), "frame click consumed");
+        {
+            let e = app.world.tile_entities.get_at(10, 19).expect("frame TE");
+            match &e.data {
+                tr_core::tile_entities::TeData::Item(Some(it)) => {
+                    assert_eq!((it.kind, it.stack), (3, 1), "one stone stored");
+                }
+                other => panic!("expected stored item, got {other:?}"),
+            }
+        }
+        assert_eq!(app.inventory[0].count, 1, "one stone spent");
+        app.inventory[0] = ItemSlot {
+            kind: 0,
+            name: "",
+            count: 0,
+            prefix: 0,
+        };
+        assert!(interact_tile(&mut app, 10, 19), "removal click consumed");
+        {
+            let e = app.world.tile_entities.get_at(10, 19).expect("frame TE");
+            assert!(matches!(
+                &e.data,
+                tr_core::tile_entities::TeData::Item(None)
+            ));
+        }
+        assert!(
+            app.items.iter().any(|it| it.kind == 3),
+            "the stored stone dropped"
+        );
+
+        // --- 470 display doll / 475 hat rack consume the click even though
+        // the anchor UI is unported.
+        for kind in [470u16, 475] {
+            let mut w = object_world();
+            set_tile(&mut w, 10, 19, kind);
+            w.frame_important[kind as usize] = true;
+            let mut app = flow_app(None, vec![], vec![]);
+            app.world = w;
+            app.player = Some(Player::spawn(&app.world));
+            assert!(interact_tile(&mut app, 10, 19), "kind {kind} consumed");
+        }
     }
 }
