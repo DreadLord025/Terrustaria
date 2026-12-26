@@ -2054,22 +2054,12 @@ impl App {
                     return; // `num146 >= 0 && num146 < 8000` (`:1979`)
                 }
                 let slot = ci.slot as usize;
-                let value = if ci.kind <= 0 || ci.stack <= 0 {
-                    crate::item::EMPTY_SLOT
-                } else {
-                    let kind = ci.kind as u16;
-                    // `MessageBuffer.cs:1986` `Item.Prefix(prefixWeWant3)`
-                    // (`Item.cs:498-568`): un-prefixable kinds get 0 and a
-                    // prefix the item rejects is rerolled on `Main.rand`.
-                    let prefix =
-                        crate::prefix::roll_prefix(kind, ci.prefix as i32, self.rngs.global());
-                    crate::item::ItemSlot {
-                        kind,
-                        name: crate::registry::name(kind),
-                        count: ci.stack.max(0) as u32,
-                        prefix,
-                    }
-                };
+                let value = Self::net_item_slot(
+                    ci.kind as i32,
+                    ci.stack as i32,
+                    ci.prefix as i32,
+                    self.rngs.global(),
+                );
                 // `MessageBuffer.cs:1979-1991`: the write and the relay sit
                 // inside the chest guard, and `NetMessage.TrySendData(32)`
                 // re-reads the stored slot (`NetMessage.cs:872-886`): a
@@ -10648,19 +10638,12 @@ impl App {
                     // `roll_prefix` (0/non-prefixable kinds stay 0, an explicit
                     // valid prefix is kept, a rejected one rerolls on the bare
                     // `Main.rand`).
-                    let value = if item.kind <= 0 || item.stack <= 0 {
-                        crate::item::EMPTY_SLOT
-                    } else {
-                        let kind = item.kind as u16;
-                        let prefix =
-                            crate::prefix::roll_prefix(kind, item.prefix as i32, self.rngs.global());
-                        crate::item::ItemSlot {
-                            kind,
-                            name: crate::registry::name(kind),
-                            count: item.stack.max(0) as u32,
-                            prefix,
-                        }
-                    };
+                    let value = Self::net_item_slot(
+                        item.kind as i32,
+                        item.stack as i32,
+                        item.prefix as i32,
+                        self.rngs.global(),
+                    );
                     // `MessageBuffer.cs:457-463`: a Bank4_0..Loadout1_Armor_0
                     // echo (`700..900`: Bank4 allocates 200 ids) clears the
                     // local `disableVoidBag` lock when it matches the locked
@@ -10846,6 +10829,32 @@ impl App {
                     return;
                 }
                 let peer = player_id as u32;
+                // A09-0004: the peer's copy runs the same `SetDefaults` clamp
+                // (`MessageBuffer.cs:448-451` covers every player id): an
+                // out-of-table kind becomes air 0 and a rejected prefix is
+                // re-rolled, so the remote inventory copy never carries a
+                // kind that would index `ITEMS` out of bounds.
+                let item = if item.kind > 0 && item.stack > 0 {
+                    let v = Self::net_item_slot(
+                        item.kind as i32,
+                        item.stack as i32,
+                        item.prefix as i32,
+                        self.rngs.global(),
+                    );
+                    net::NetItem {
+                        kind: v.kind as i16,
+                        stack: v.count.min(i16::MAX as u32) as i16,
+                        prefix: v.prefix.min(u8::MAX as u16) as u8,
+                        favorited: item.favorited,
+                        blocked: item.blocked,
+                    }
+                } else {
+                    net::NetItem {
+                        favorited: item.favorited,
+                        blocked: item.blocked,
+                        ..Default::default()
+                    }
+                };
                 self.remote_players
                     .entry(peer)
                     .or_insert_with(|| net::PlayerNet {
@@ -10874,20 +10883,12 @@ impl App {
                 if ci.slot as usize >= max_items {
                     return;
                 }
-                let value = if ci.kind <= 0 || ci.stack <= 0 {
-                    crate::item::EMPTY_SLOT
-                } else {
-                    crate::item::ItemSlot {
-                        kind: ci.kind as u16,
-                        name: crate::registry::name(ci.kind as u16),
-                        count: ci.stack.max(0) as u32,
-                        prefix: crate::prefix::roll_prefix(
-                            ci.kind as u16,
-                            ci.prefix as i32,
-                            self.rngs.global(),
-                        ),
-                    }
-                };
+                let value = Self::net_item_slot(
+                    ci.kind as i32,
+                    ci.stack as i32,
+                    ci.prefix as i32,
+                    self.rngs.global(),
+                );
                 crate::chest::set_chest_slot(&mut self.world_chests, idx, ci.slot as usize, value);
             }
             // `case 33` — the chest this client opened
@@ -13435,6 +13436,34 @@ impl App {
         }
     }
 
+    /// A09-0004 / `Item.SetDefaults` (`Item.cs:40853-40878`): a wire item
+    /// (`MessageBuffer.cs:448-451`, `:1985`) runs `SetDefaults(type)` first —
+    /// a kind at or above `ItemID.Count` (6196) or unknown to the registry
+    /// resets to air 0, and air/zero-stack is `EMPTY_SLOT`. The prefix then
+    /// goes through `Item.Prefix` (`roll_prefix`, no draws for air).
+    fn net_item_slot<R: crate::prefix::PrefixRandom + ?Sized>(
+        kind: i32,
+        stack: i32,
+        prefix: i32,
+        rng: &mut R,
+    ) -> crate::item::ItemSlot {
+        const ITEM_COUNT: i32 = 6196; // ItemID.Count
+        if kind <= 0
+            || kind >= ITEM_COUNT
+            || stack <= 0
+            || crate::registry::item(kind as u16).is_none()
+        {
+            return crate::item::EMPTY_SLOT;
+        }
+        let kind = kind as u16;
+        crate::item::ItemSlot {
+            kind,
+            name: crate::registry::name(kind),
+            count: stack as u32,
+            prefix: crate::prefix::roll_prefix(kind, prefix, rng),
+        }
+    }
+
     /// The in-process world install: every world-derived system rebuilds here
     /// without touching the renderer (the C# `WorldGen.clearWorld` +
     /// `Main.Map.Load` arm of `Netplay.cs:737-753`).
@@ -13447,6 +13476,17 @@ impl App {
             log::warn!("no WorldInfo header: cannot install the world");
             return false;
         };
+        // A09-0005 / `MessageBuffer.cs:510-511`: the C# writes the two wire
+        // i16s into `Main.maxTilesX/Y` over the engine's fixed 8400x2400 tile
+        // array (an out-of-range access throws a catchable exception), while
+        // the port allocates `World::new` from the header. Reject an
+        // implausible size before the allocation (same ceiling as
+        // `tr-core/save.rs`'s untrusted file header guard).
+        let (wire_w, wire_h) = (info.max_tiles_x as i32, info.max_tiles_y as i32);
+        if wire_w <= 0 || wire_h <= 0 || wire_w > 8400 || wire_h > 2400 {
+            log::warn!("implausible WorldInfo size {wire_w}x{wire_h}: refusing the world install");
+            return false;
+        }
         let mut world = World::new(
             info.world_name.clone(),
             info.max_tiles_x as i32,
@@ -13601,6 +13641,19 @@ impl App {
         self.world_key = None;
         self.net_info = None;
         self.net_pending_sections.clear();
+        // A09-0001: a pure Multiplayer Join never rebuilds through
+        // `App::new`, so the boot-default body (starter kit, 100 HP) stayed
+        // live through the install while the join burst had already gone out
+        // from it. Hydrate from the chosen card's `.plr` here as well (the
+        // CharPlay path already applied it via `apply_loaded_character`; this
+        // covers a client built without the front-end flow, e.g. a direct
+        // `play_player` park).
+        if let Some(path) = self.play_player.clone() {
+            match crate::player_file::read_player_file_with_rng(&path, self.rngs.global()) {
+                Ok(file) => self.apply_loaded_character(&file),
+                Err(e) => log::warn!("character load failed: {e}"),
+            }
+        }
         if let Some(p) = self.player.as_mut() {
             // The C# client keeps the SAME `Main.player[Main.myPlayer]`
             // across the world install (`MessageBuffer.cs:264-271`, case 7
@@ -21135,6 +21188,117 @@ mod handshake_tests {
             host_app.items.is_empty(),
             "reservation == sender wins regardless of the grab delay"
         );
+    }
+
+    /// A09-0003: the MP picker receives the item — the client's `PickupItem`
+    /// grants `GetItem(..., PickupItemFromWorld)` locally (`Player.cs:35438-35446`)
+    /// and the host's `151` only kills the world drop (`MessageBuffer.cs:1589-1602`).
+    #[test]
+    fn a09_0003_client_pickup_grants_the_drop_into_the_inventory() {
+        let (mut host_app, mut client_app) = in_world_pair();
+        // `in_world_pair` spawns only the host's player; the joining client
+        // carries a `Player::spawn` body in the real install.
+        client_app.player = Some(player::Player::spawn(&client_app.world));
+        let (px, py) = {
+            let p = client_app.player.as_ref().expect("the client player");
+            (p.x, p.y)
+        };
+        let mut drop = item::ItemDrop::new(7, 3, 0, px, py, 0.0, 0.0, 0.0);
+        drop.age = 60.0;
+        host_app.net_reserved.insert(0, (1, 100));
+        host_app.items.push(drop);
+        pump(&mut host_app, &mut client_app, 15);
+        assert_eq!(client_app.items.len(), 1, "the drop streamed to the client");
+        crate::world_sim::items::update_items(&mut client_app, 1.0 / 60.0);
+        let got: u32 = client_app
+            .inventory
+            .iter()
+            .filter(|s| s.kind == 7)
+            .map(|s| s.count)
+            .sum();
+        assert_eq!(got, 3, "the client granted the pickup into the inventory");
+        pump(&mut host_app, &mut client_app, 15);
+        assert!(host_app.items.is_empty(), "the host accepted the 151");
+        assert!(client_app.items.is_empty(), "the drop is hidden locally");
+    }
+
+    /// A09-0004: a wire item kind at/above `ItemID.Count` (6196) resets to air
+    /// like `Item.SetDefaults` (`Item.cs:40860-40864`), so `ITEMS[kind]` can
+    /// never index out of bounds; the same clamp covers the peer copy.
+    #[test]
+    fn a09_0004_wire_item_kinds_above_item_count_clamp_to_air() {
+        let (mut host_app, mut client_app) = in_world_pair();
+        // Lock the client's inventory so the self-echo arm applies the slot
+        // (`Player.HasLockedInventory` → `disableVoidBag >= 0`).
+        client_app.player = Some(player::Player::spawn(&client_app.world));
+        client_app.player.as_mut().unwrap().disable_void_bag = 0;
+        let server = match &host_app.net {
+            NetRole::Host(server) => server,
+            _ => panic!("host role"),
+        };
+        server.send(
+            1,
+            &S2c::Inventory {
+                player_id: 1,
+                slot: 0,
+                item: net::NetItem {
+                    kind: 7000,
+                    stack: 1,
+                    prefix: 0,
+                    favorited: false,
+                    blocked: false,
+                },
+            },
+        );
+        server.send(
+            1,
+            &S2c::Inventory {
+                player_id: 2,
+                slot: 0,
+                item: net::NetItem {
+                    kind: 8000,
+                    stack: 2,
+                    prefix: 0,
+                    favorited: false,
+                    blocked: false,
+                },
+            },
+        );
+        pump(&mut host_app, &mut client_app, 15);
+        assert_eq!(
+            client_app.inventory[0].kind, 0,
+            "an out-of-table self kind resets to air"
+        );
+        let peer = client_app.remote_players.get(&2).expect("peer copy stored");
+        assert_eq!(
+            peer.inventory.get(&0).map(|i| i.kind),
+            Some(0),
+            "an out-of-table peer kind resets to air"
+        );
+    }
+
+    /// A09-0005: `WorldInfo` max_tiles_x/y are wire i16s handed to `World::new`;
+    /// a negative/huge header is refused before allocation (`MessageBuffer.cs:510-511`
+    /// writes into the fixed 8400x2400 C# array; the port validates like save.rs).
+    #[test]
+    fn a09_0005_client_install_world_rejects_an_implausible_wire_size() {
+        let mut client_app = apps().1;
+        let before = (client_app.world.width, client_app.world.height);
+        for (w, h) in [(-1i16, 100i16), (100, -5), (32767, 100), (100, 32767)] {
+            let mut info = client_app.world_info();
+            info.max_tiles_x = w;
+            info.max_tiles_y = h;
+            client_app.net_info = Some(info);
+            assert!(
+                !client_app.client_install_world(Vec::new()),
+                "size {w}x{h} must be refused"
+            );
+            assert_eq!(
+                (client_app.world.width, client_app.world.height),
+                before,
+                "the old world stays untouched for {w}x{h}"
+            );
+        }
     }
 
     #[test]

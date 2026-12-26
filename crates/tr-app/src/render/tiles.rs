@@ -5664,6 +5664,17 @@ pub(crate) fn draw_wall_layer_with_sight(
                 && !td::WALL_LIGHT[tile.wall as usize]
                 && !wall_transparent(tile.wall)
                 && !solid_cell);
+            // A07-0001 / `WallDrawing.cs:119`: every drawn wall arms its own
+            // batch layer `(solid << 21) | (paint << 16) | wall` BEFORE the
+            // quad push. Without it the first lit wall after the pass opened
+            // leaves the batch cursor unarmed and the next dark run's
+            // `SetLayer` trips the first-layer guard; the 347 glitter then
+            // rides the texture-change auto-increment (no second SetLayer).
+            let wall_paint = world.wall_paint(tx, ty);
+            r.set_tile_layer(
+                ((solid_cell as u32) << 21) | ((wall_paint as u32) << 16) | (tile.wall as u32),
+                0,
+            );
             stats.quads += push_wall_lit(
                 r,
                 [tx as f32 * TILE_PX - 8.0, ty as f32 * TILE_PX - 8.0],
@@ -5673,7 +5684,7 @@ pub(crate) fn draw_wall_layer_with_sight(
                 tx,
                 ty,
                 anim_time,
-                world.wall_paint(tx, ty),
+                wall_paint,
                 wall_white,
                 tile.wall,
                 disco,
@@ -7876,6 +7887,28 @@ mod tests {
             begin < first_emit,
             "the pass opens before the first black-strip SetLayer"
         );
+    }
+
+    /// A07-0001: `WallDrawing.cs:119` arms a per-wall `TileBatch.SetLayer`
+    /// `(solid << 21) | (paint << 16) | wall` before the wall quad. Without
+    /// it a lit wall leaves the batch cursor unarmed and the next dark strip
+    /// panics on the first-layer guard, and overlapping walls lose the C#
+    /// z-order (`(solid<<21)|(paint<<16)|wall`, not the sheet auto-increment).
+    #[test]
+    fn a07_0001_wall_pass_arms_the_per_cell_wall_layer() {
+        let raw = include_str!("tiles.rs");
+        let src = raw.replace("\r\n", "\n");
+        let wall = &src[src.find("pub(crate) fn draw_wall_layer_with_sight(").unwrap()..];
+        let wall = &wall[..wall.find("#[cfg(test)]").unwrap_or(wall.len())];
+        let set = wall
+            .find("((solid_cell as u32) << 21) | ((wall_paint as u32) << 16) | (tile.wall as u32)")
+            .expect("per-wall SetLayer key");
+        let quad = wall.find("stats.quads += push_wall_lit(").expect("wall quad");
+        let glitter = wall.find("if tile.wall == 347 {").expect("347 glitter");
+        assert!(set < quad, "the layer is armed before the wall quad push");
+        assert!(quad < glitter, "one SetLayer per wall; glitter auto-increments");
+        assert!(wall.contains("let wall_paint = world.wall_paint(tx, ty);"));
+        assert!(wall.contains("wall_paint,\n                wall_white,"));
     }
 
     /// W4-g78: the shown echo wall (318) draws WHITE and never merges into

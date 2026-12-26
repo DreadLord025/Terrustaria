@@ -2836,9 +2836,22 @@ fn is_sign_kind(kind: u16) -> bool {
 }
 
 fn read_tile(r: &mut Reader) -> Result<Tile> {
+    let kind = r.u16()?;
+    // A09-0007 / `WorldFile.cs:2592,2614`: an active kind at/above
+    // `TileID.Count` throws in the C# importance/TileID tables, and a wall at
+    // or above `WallID.Count` clamps to 0. The pre-v24 RLE path skipped both.
+    if kind as usize >= crate::tiledata::TILE_COUNT {
+        bail!("tile kind {kind} outside the tile table");
+    }
+    let wall_raw = r.u16()?;
+    let wall = if wall_raw as usize >= crate::tiledata::WALL_COUNT {
+        0
+    } else {
+        wall_raw
+    };
     let mut tile = Tile {
-        kind: r.u16()?,
-        wall: r.u16()?,
+        kind,
+        wall,
         frame_x: r.i16()?,
         frame_y: r.i16()?,
         liquid: r.u8()?,
@@ -2928,6 +2941,28 @@ mod tests {
     use crate::tile::FLAG_ACTIVE;
     use crate::tile_entities::{TeData, TeItem, TeKind};
     use crate::wiring::WireColor;
+
+    /// A09-0007: the pre-v24 RLE `read_tile` rejects kinds outside the tile
+    /// table (C# `importance[num2]`/`TileID.Count`) and clamps an oversized
+    /// wall to 0 (`WorldFile.cs:2614`).
+    #[test]
+    fn a09_0007_legacy_rle_tile_kind_is_validated_and_wall_clamped() {
+        let mut bad = Vec::new();
+        bad.extend_from_slice(&(crate::tiledata::TILE_COUNT as u16).to_le_bytes());
+        bad.extend_from_slice(&5u16.to_le_bytes());
+        bad.extend_from_slice(&[0u8; 10]);
+        let mut r = Reader::new(&bad);
+        assert!(read_tile(&mut r).is_err(), "kind >= TILE_COUNT must bail");
+
+        let mut ok = Vec::new();
+        ok.extend_from_slice(&5u16.to_le_bytes());
+        ok.extend_from_slice(&(crate::tiledata::WALL_COUNT as u16 + 7).to_le_bytes());
+        ok.extend_from_slice(&[0u8; 10]);
+        let mut r = Reader::new(&ok);
+        let t = read_tile(&mut r).unwrap();
+        assert_eq!(t.kind, 5);
+        assert_eq!(t.wall, 0, "wall >= WALL_COUNT clamps to 0");
+    }
 
     #[test]
     fn round_trips_tiles_and_header() {

@@ -5192,29 +5192,14 @@ impl App {
                 if let Ok(file) =
                     crate::player_file::read_player_file_with_rng(&path, self.rngs.global())
                 {
-                    self.research.load_pairs(&file.research);
-                    self.hydrate_favorites(file.inv_favorites);
-                    self.player_name = file.name.clone();
-                    // The per-player powers hydrate the registry
-                    // (`CreativePowerManager.LoadToPlayer`'s effect).
-                    self.creative_powers.set(
-                        crate::creative::PowerId::Godmode,
-                        crate::creative::PowerState::Toggle(file.powers.godmode),
-                    );
-                    self.creative_powers.set(
-                        crate::creative::PowerId::FarPlacementRange,
-                        crate::creative::PowerState::Toggle(file.powers.far_placement),
-                    );
-                    self.creative_powers.set(
-                        crate::creative::PowerId::SpawnRate,
-                        crate::creative::PowerState::Slider(file.powers.spawn_rate),
-                    );
-                    self.journey.spawn_rate_cache = file.powers.spawn_rate;
-                    // The session difficulty stand-in follows the card
-                    // (`Main.ActivePlayerFileData.Player.difficulty`).
-                    if let Some(draft) = self.session_draft.as_mut() {
-                        draft.difficulty = file.difficulty;
-                    }
+                    // A09-0001: `SelectPlayer` → `SetAsActive()` puts the loaded
+                    // `.plr` Player on `Main.player[Main.myPlayer]` BEFORE the
+                    // join burst (`Main.cs:68049-68057`, `PlayerFileData.cs:62-66`).
+                    // A Multiplayer Join never rebuilds through `App::new`, so the
+                    // live body, inventory, equipment, banks, purse, favourites,
+                    // research and powers all hydrate here (research/creative
+                    // powers/name/difficulty also rode this file before).
+                    self.apply_loaded_character(&file);
                 }
             }
         }
@@ -10131,6 +10116,44 @@ pub(crate) mod front_flow_tests {
         app.apply_front_flow(FrontScreen::CharSelect, FlowClick::CharBack);
         assert!(!app.pending_mp_join);
         assert_eq!(app.menu.as_ref().map(|m| m.page), Some(menu::Page::Main));
+    }
+
+    /// A09-0001: `CharPlay` hydrates the live body from the card's `.plr`
+    /// (`Main.SelectPlayer` → `data.SetAsActive()` → `Main.player[Main.myPlayer]
+    /// = Player`, `Main.cs:68049-68057`): a pure Multiplayer Join never
+    /// rebuilds through `App::new`, so the boot-default body (100 HP, starter
+    /// kit) must be replaced here — before the join burst and the world
+    /// install.
+    #[test]
+    fn a09_0001_char_play_hydrates_the_live_player_from_the_plr() {
+        let dir = crate::test_world_helpers::test_scratch("a09-0001-charplay");
+        let plr = dir.join("Bee.plr");
+        let mut file = crate::player_file::PlayerFileWrite {
+            name: "Bee".into(),
+            life: 300,
+            life_max: 320,
+            mana: 80,
+            mana_max: 100,
+            ..Default::default()
+        };
+        file.inventory[0] = (24, 1, 0);
+        file.inventory[50] = (73, 5, 0); // 5 gold in coin slot 0
+        crate::player_file::write_player_file(&plr, &file).expect("the .plr writes");
+        let mut card = entry("Bee", true);
+        card.path = Some(plr.clone());
+        let mut app = flow_app(Some(FrontScreen::CharSelect), vec![card], vec![]);
+        // A real boot App carries the fresh spawn (`App::new` sets `player`);
+        // `flow_app` leaves it None.
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app.apply_front_flow(FrontScreen::CharSelect, FlowClick::CharPlay(0));
+        let p = app.player.as_ref().expect("the player");
+        assert_eq!((p.hp, p.life_max_base, p.max_hp), (300, 320, 320));
+        assert_eq!((p.mana, p.mana_max), (80, 100));
+        assert_eq!(app.inventory[0].kind, 24, "grid slot 0 hydrated from the .plr");
+        assert_eq!((app.equip.coins[0].kind, app.equip.coins[0].count), (73, 5));
+        assert_eq!(app.coins, 50_000, "the aggregate purse follows the coin stacks");
+        assert_eq!(app.play_player.as_deref(), Some(plr.as_path()));
+        crate::test_world_helpers::remove_scratch(&dir);
     }
 
     #[test]

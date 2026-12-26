@@ -1012,11 +1012,24 @@ impl App {
                     (slot.kind as i32, slot.count as i32, slot.prefix as u8);
             }
         }
-        for (k, slot) in self.equip.coins.iter().enumerate() {
+        // A09-0006: `App.coins` is the live aggregate purse (the shop, the
+        // forge, the nurse and the Stylist charge it directly) while the coin
+        // stacks in `EquipSlots::coins` can be stale after those transactions.
+        // The `.plr` stores money ONLY as inventory slots 50..53
+        // (`Player.cs:55547-55553`, `:56082-56083`), so materialise the purse
+        // with `Utils.CoinsSplit` before the write; a reload otherwise
+        // recomputes the wallet from the stale stacks (purchases refunded,
+        // sale proceeds lost).
+        let coin_split =
+            crate::map_player_icons::coins_split(self.coins.min(i64::MAX as u64) as i64);
+        for (k, &count) in coin_split.iter().enumerate() {
             let i = crate::item::INV + k;
-            if slot.kind != 0 && slot.count > 0 {
-                live_inventory[i] =
-                    (slot.kind as i32, slot.count as i32, slot.prefix as u8);
+            if count > 0 {
+                live_inventory[i] = (
+                    crate::registry::coin_id(k) as i32,
+                    count.min(i32::MAX as i64) as i32,
+                    0,
+                );
             }
         }
         for (k, slot) in self.equip.ammo.iter().enumerate() {
@@ -4244,6 +4257,80 @@ mod chest_save_tests {
         assert!(back.extra_accessory, "live extraAccessory");
         assert!(back.unlocked_biome_torches, "live unlockedBiomeTorches");
         assert!(back.using_biome_torches, "live UsingBiomeTorches getter");
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A09-0006: the live `App.coins` purse is materialised into the `.plr`
+    /// coin stacks 50..53 on save (`Utils.CoinsSplit`, `Player.cs:55547-55553`);
+    /// a purchase that only debited the aggregate purse stays debited on the
+    /// next load instead of being refunded from the stale stacks.
+    #[test]
+    fn a09_0006_resave_materialises_the_live_purse_into_coin_stacks() {
+        let dir = scratch("live-purse");
+        let bound = dir.join("Purse.plr");
+        let stale = crate::player_file::PlayerFileWrite {
+            name: "Purse".into(),
+            ..Default::default()
+        };
+        crate::player_file::write_player_file(&bound, &stale).expect("the stale .plr writes");
+        let mut app = app_for(
+            chest_rig(),
+            WorldSections::native(tr_core::save::WorldSide::default()),
+            dir.join("w.trwld"),
+        );
+        app.play_player = Some(bound.clone());
+        app.coins = 1_234_567;
+        app.save_player_plr();
+        let back = crate::player_file::read_player_file(&bound).expect("reads back");
+        assert_eq!(back.inventory[50], (71, 67, 0), "copper");
+        assert_eq!(back.inventory[51], (72, 45, 0), "silver");
+        assert_eq!(back.inventory[52], (73, 23, 0), "gold");
+        assert_eq!(back.inventory[53], (74, 1, 0), "platinum");
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A09-0002: the `.plr` bank/bank2/bank3/bank4 blocks (`Player.cs:56175-56224`)
+    /// hydrate `Player.banks` at `App::new`; a save then keeps the items
+    /// instead of overwriting the file with the live empty banks.
+    #[test]
+    fn a09_0002_app_new_hydrates_the_plr_banks_and_resaves_them() {
+        let dir = scratch("bank-hydration");
+        let plr = dir.join("Banker.plr");
+        let mut file = crate::player_file::PlayerFileWrite {
+            name: "Banker".into(),
+            ..Default::default()
+        };
+        file.bank[0] = (9, 5, 0);
+        file.bank2[1] = (3, 7, 0);
+        file.bank3[2] = (4, 2, 0);
+        file.bank4[3] = (5, 1, 0, true);
+        crate::player_file::write_player_file(&plr, &file).expect("the .plr writes");
+        let world_path = dir.join("w.trwld");
+        let app = App::new(
+            settings::Settings::default(),
+            chest_rig(),
+            WorldSections::native(save::WorldSide::default()),
+            world_path,
+            tr_render::Atlas::build(Vec::new(), 8192),
+            None,
+            assets::Lookups::default(),
+            (0, 0, 0, 0),
+            Some(plr.clone()),
+            crate::audio::Audio::default(),
+            crate::audio::MusicSystem::default(),
+        );
+        let p = app.player.as_ref().expect("the player");
+        assert_eq!((p.banks[0][0].kind, p.banks[0][0].count), (9, 5));
+        assert_eq!((p.banks[1][1].kind, p.banks[1][1].count), (3, 7));
+        assert_eq!((p.banks[2][2].kind, p.banks[2][2].count), (4, 2));
+        assert_eq!((p.banks[3][3].kind, p.banks[3][3].count), (5, 1));
+        assert!(p.vault_favorites[3], "bank4 favorited bit");
+        app.save_player_plr();
+        let back = crate::player_file::read_player_file(&plr).expect("reads back");
+        assert_eq!(back.bank[0], (9, 5, 0));
+        assert_eq!(back.bank2[1], (3, 7, 0));
+        assert_eq!(back.bank3[2], (4, 2, 0));
+        assert_eq!(back.bank4[3], (5, 1, 0, true));
         crate::test_world_helpers::remove_scratch(&dir);
     }
 

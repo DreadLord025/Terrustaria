@@ -2981,6 +2981,23 @@ fn apply_file_loadouts(p: &mut crate::player::Player, file: &crate::player_file:
     });
 }
 
+/// A09-0002 — `Player.Deserialize`'s four bank blocks (`Player.cs:56175-56224`):
+/// bank/bank2/bank3 (`type stack prefix` x 40) and bank4 (`type stack prefix
+/// favorited` x 40) land in `Player.banks[0..4]`, and the bank4 favorite bits
+/// in `vault_favorites`. Without it `App::new` kept the live empty banks and
+/// the next save overwrote the stored bank items with air.
+fn apply_file_banks(p: &mut crate::player::Player, file: &crate::player_file::PlayerFile) {
+    for (b, rows) in [&file.bank, &file.bank2, &file.bank3].into_iter().enumerate() {
+        for (i, &(kind, stack, prefix)) in rows.iter().enumerate() {
+            p.banks[b][i] = plr_inventory_slot(kind, stack, prefix);
+        }
+    }
+    for (i, &(kind, stack, prefix, favorited)) in file.bank4.iter().enumerate() {
+        p.banks[3][i] = plr_inventory_slot(kind, stack, prefix);
+        p.vault_favorites[i] = favorited;
+    }
+}
+
 /// W4-g88 — the sidecar's permanent life/mana cap pair (`Player.Deserialize`'s
 /// `statLifeMax` / `statManaMax` read, `Player.cs:55943-55954`): the life pair
 /// (`:55943-55948`) and the mana pair (`:55950-55954`). `App::new` applies it
@@ -4584,6 +4601,118 @@ impl App {
 
     pub(crate) fn is_favorite(&self, idx: usize) -> bool {
         self.favorite_slots.contains(&idx)
+    }
+
+    /// A09-0001 — apply a read `.plr` to the live App state: the
+    /// character-load half of `App::new` (`Main.SelectPlayer` →
+    /// `data.SetAsActive()` → `Main.player[Main.myPlayer] = Player`,
+    /// `Main.cs:68049-68057`, `PlayerFileData.cs:62-66`), reusable outside a
+    /// world rebuild. A pure Multiplayer Join never runs `App::new`, so the
+    /// boot-default body (starter kit, 100 HP) and its join burst must be
+    /// replaced by the chosen card's character before `client_send_identity`
+    /// (`MessageBuffer.cs:264-282` sends that loaded Player).
+    pub(crate) fn apply_loaded_character(&mut self, file: &crate::player_file::PlayerFile) {
+        if let Some(p) = self.player.as_mut() {
+            p.hydrate_from_file(file);
+            apply_file_loadouts(p, file);
+            apply_file_banks(p, file);
+        }
+        for (slot, &(kind, stack, prefix)) in self.inventory.iter_mut().zip(file.inventory.iter()) {
+            *slot = plr_inventory_slot(kind, stack, prefix);
+        }
+        let mut file_share_flags = 0u32;
+        for (i, (slot, &(kind, prefix, favorited))) in self
+            .equip
+            .armor
+            .iter_mut()
+            .zip(file.armor.iter())
+            .enumerate()
+        {
+            *slot = plr_inventory_slot(kind, 1, prefix);
+            if favorited {
+                file_share_flags |= 1u32 << i;
+            }
+        }
+        for (j, (slot, &(kind, prefix, favorited))) in self
+            .equip
+            .dye
+            .iter_mut()
+            .zip(file.dye.iter())
+            .enumerate()
+        {
+            *slot = plr_inventory_slot(kind, 1, prefix);
+            if favorited {
+                file_share_flags |= 1u32 << (crate::inv::ARMOR + j);
+            }
+        }
+        self.equip_share_flags = file_share_flags;
+        for (i, &(kind, prefix, dye_kind, dye_prefix)) in file.misc.iter().enumerate() {
+            self.equip.misc_equips[i] = plr_inventory_slot(kind, 1, prefix);
+            self.equip.misc_dyes[i] = plr_inventory_slot(dye_kind, 1, dye_prefix);
+        }
+        for (k, &(kind, stack, prefix)) in file
+            .inventory
+            .iter()
+            .skip(INV)
+            .take(inv::COINS)
+            .enumerate()
+        {
+            self.equip.coins[k] = plr_inventory_slot(kind, stack, prefix);
+        }
+        for (k, &(kind, stack, prefix)) in file
+            .inventory
+            .iter()
+            .skip(INV + inv::COINS)
+            .take(inv::AMMO)
+            .enumerate()
+        {
+            self.equip.ammo[k] = plr_inventory_slot(kind, stack, prefix);
+        }
+        // `FixLoadedData_EliminiateDuplicateAccessories` (`Player.cs:56524-56542`):
+        // a duplicate accessory in armor[3..10] turns to air.
+        for i in 3..10 {
+            if self.equip.armor[i].kind == 0 {
+                continue;
+            }
+            for j in i + 1..10 {
+                if self.equip.armor[j].kind == self.equip.armor[i].kind {
+                    self.equip.armor[j] = crate::item::EMPTY_SLOT;
+                }
+            }
+        }
+        // c2294: the aggregate purse mirrors the file's coin stacks
+        // (`Player.cs:56067-56090` loads inventory slots 50-53).
+        self.coins = file
+            .inventory
+            .iter()
+            .skip(INV)
+            .take(inv::COINS)
+            .map(|&(kind, stack, _)| {
+                u16::try_from(kind).map_or(0, |k| {
+                    registry::coin_value(k).saturating_mul(stack.max(0) as u64)
+                })
+            })
+            .sum();
+        self.hydrate_favorites(file.inv_favorites);
+        self.research.load_pairs(&file.research);
+        self.player_name = file.name.clone();
+        self.play_time_base_ticks = file.play_time_ticks;
+        self.creative_powers.set(
+            crate::creative::PowerId::Godmode,
+            crate::creative::PowerState::Toggle(file.powers.godmode),
+        );
+        self.creative_powers.set(
+            crate::creative::PowerId::FarPlacementRange,
+            crate::creative::PowerState::Toggle(file.powers.far_placement),
+        );
+        self.creative_powers.set(
+            crate::creative::PowerId::SpawnRate,
+            crate::creative::PowerState::Slider(file.powers.spawn_rate),
+        );
+        self.journey.spawn_rate_cache = file.powers.spawn_rate;
+        if let Some(draft) = self.session_draft.as_mut() {
+            draft.difficulty = file.difficulty;
+        }
     }
 
     /// `ItemSlot.MouseItemSwap` (`ItemSlot.cs:1255-1263`) at context 6 — the
@@ -7018,6 +7147,10 @@ impl App {
                     // a13-216 — the `.plr` loadout block (`Player.cs:56444-56452`)
                     // is not part of `hydrate_from_file`'s scope; map it here.
                     apply_file_loadouts(p, &file);
+                    // A09-0002 — the four banks (`Player.cs:56175-56224`) are
+                    // restored alongside the equip hydration; the sidecar
+                    // below has no bank block, so the `.plr` is their owner.
+                    apply_file_banks(p, &file);
                     // a20-s06-1: the tax purse rides the CHARACTER file
                     // (`Player.cs:55993` `newPlayer.taxMoney = fileIO.
                     // ReadInt32()` — the read half of `:55511`'s write), while
@@ -7313,6 +7446,7 @@ impl App {
                     if let Some(file) = loaded_character.as_ref() {
                         p.hydrate_from_file(file);
                         apply_file_loadouts(p, file);
+                        apply_file_banks(p, file);
                     }
                 }
                 // `NPCKillsTracker.Load` — the bestiary kill pairs ride the

@@ -128,6 +128,48 @@ pub(crate) fn spawn_pickup_popup(
     );
 }
 
+/// A09-0003 — the asking client's half of `PickupItem` (`Player.cs:35438-35446`):
+/// `GetItem(itemToPickUp.inner, GetItemSettings.PickupItemFromWorld)` runs
+/// LOCALLY on the picker (the host's `151` handler only turns the world drop
+/// to air, `MessageBuffer.cs:1589-1602`). The deposit walk is `App::fill_pickup`
+/// (grid/coin/ammo carry slots), the coin purse mirror follows the inventory
+/// take, and the Void Vault is the last resort (`GetItemSettings.cs:13`
+/// `CanGoIntoVoidVault`). Returns the count that did NOT fit; the caller keeps
+/// it in the local drop (C# `ReplaceWith`).
+fn grant_client_pickup(app: &mut App, drop: &ItemDrop) -> u32 {
+    let is_coin = registry::is_coin(drop.kind);
+    let before = drop.count;
+    let mut remaining = app.fill_pickup(drop.kind, drop.prefix, before);
+    if is_coin {
+        let into_inventory = before - remaining;
+        if into_inventory > 0 {
+            app.coins = app
+                .coins
+                .saturating_add(registry::coin_value(drop.kind) * into_inventory as u64);
+        }
+    }
+    let vault_enabled = app.player.as_ref().is_some_and(|p| p.void_vault_enabled);
+    if remaining > 0 && vault_enabled && crate::bank::can_void_vault_accept(drop.kind) {
+        let cap = registry::max_stack(drop.kind);
+        let mut carry =
+            crate::item::carry_slots_mut(&mut app.inventory, &mut app.equip.coins, None);
+        let taken = crate::bank::void_vault_take(
+            &mut app.player.as_mut().unwrap().banks[3],
+            drop.kind,
+            drop.prefix,
+            remaining,
+            cap,
+            is_coin,
+            Some(&mut carry),
+            &mut app.audio,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            Some(&mut app.favorite_slots),
+        );
+        remaining -= taken;
+    }
+    remaining
+}
+
 pub(crate) fn update_items(app: &mut App, dt: f32) {
     if app.is_client() {
         // `Player.GrabItems` (`Player.cs:35237-35308`) also runs on the
@@ -218,21 +260,38 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             })
             .map(|(i, _)| i)
             .collect();
-        if let NetRole::Client(client) = &app.net {
-            for &i in &ids {
-                client.send(&crate::net::C2s::Pickup { drop: slot_of(i) as u32 });
+        if matches!(app.net, NetRole::Client(_)) {
+            let host_slot: Vec<i16> = (0..ids.len()).map(|k| slot_of(ids[k])).collect();
+            let mut asked: Vec<(usize, i16)> = Vec::new();
+            for (k, &i) in ids.iter().enumerate() {
+                // A09-0003: the local `GetItem` grant runs BEFORE the request
+                // (the C# `PickupItem` picks into the inventory on the asking
+                // client); a fully consumed drop sends `151` and hides
+                // locally, a partial take leaves the leftover in the drop.
+                let drop = app.items[i].clone();
+                let leftover = grant_client_pickup(app, &drop);
+                if leftover == 0 {
+                    asked.push((i, host_slot[k]));
+                } else {
+                    app.items[i].count = leftover;
+                }
             }
+            if let NetRole::Client(client) = &app.net {
+                for &(_, slot) in &asked {
+                    client.send(&crate::net::C2s::Pickup { drop: slot as u32 });
+                }
+            }
+            // Only the REQUESTED drops hide locally — a delayed/reserved drop
+            // stays visible until its lock expires (the C# keeps it in
+            // `Main.item`; the grab gate just refuses it, S1-P-i51). Hide them
+            // IN PLACE as air tombstones: removing from the Vec would shift
+            // every later drop down and renumber the host-slot keys
+            // (`Main.item[400]` keeps fixed slots, `whoAmI == j`).
+            for &(i, _) in &asked {
+                app.items[i] = ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+            }
+            return;
         }
-        // Only the REQUESTED drops hide locally — a delayed/reserved drop
-        // stays visible until its lock expires (the C# keeps it in
-        // `Main.item`; the grab gate just refuses it, S1-P-i51). Hide them IN
-        // PLACE as air tombstones: removing from the Vec would shift every
-        // later drop down and renumber the host-slot keys (`Main.item[400]`
-        // keeps fixed slots, `whoAmI == j`).
-        for &i in &ids {
-            app.items[i] = ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
-        }
-        return;
     }
     // The splash drain's cull ctx + water style (doc-sweep lane 36,
     // `WorldItem.cs:886-954`/`:965-1033`) — computed BEFORE the mutable
