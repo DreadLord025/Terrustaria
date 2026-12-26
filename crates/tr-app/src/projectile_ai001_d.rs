@@ -600,7 +600,8 @@ fn finish(
 
 /// The movement stand-in — a verbatim replication of `ai_style1_flight`'s
 /// integration (the `HandleMovement` default arm `Projectile.cs:19869-
-/// 19873`, slices A/B/C's `move_only`).
+/// 19873`, slices A/B/C's `move_only`), plus the 357 PulseBolt ricochet arm
+/// (A04-0025 / `Projectile.cs:18924-18939`).
 fn move_only(p: &mut Projectile, world: &World) {
     if p.tile_collide {
         let nx = p.pos.x + p.vel.x;
@@ -608,8 +609,35 @@ fn move_only(p: &mut Projectile, world: &World) {
         let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
         let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
         if hit_x || hit_y {
-            p.active = false;
-            p.time_left = 0;
+            let last_vel = p.vel;
+            // `HandleMovement` overwrites `velocity` with the collision-resolved
+            // vector before the per-type chain (`:17865` `Collision.TileCollision`
+            // — a blocked axis is zeroed; the slice-C/E `move_only` shape).
+            p.vel = Vec2::new(
+                if hit_x { 0.0 } else { last_vel.x },
+                if hit_y { 0.0 } else { last_vel.y },
+            );
+            if p.kind == PULSE_BOLT && p.penetrate > 0 {
+                // A04-0025 / `Projectile.cs:18924-18939` — the 357 ricochet:
+                // `damage = (int)((double)damage * 0.9)`, `penetrate--`, reflect
+                // each blocked axis from `lastVelocity`; `UpdatePosition`
+                // (`:20466`) then integrates the bounced step, bolt stays alive.
+                p.damage = (p.damage as f64 * 0.9) as i32;
+                p.penetrate -= 1;
+                if p.vel.x != last_vel.x {
+                    p.vel.x = -last_vel.x;
+                }
+                if p.vel.y != last_vel.y {
+                    p.vel.y = -last_vel.y;
+                }
+                p.pos += p.vel;
+            } else {
+                // `:19869-19873` — `position += velocity; Kill();` with the
+                // collision-resolved velocity.
+                p.pos += p.vel;
+                p.active = false;
+                p.time_left = 0;
+            }
         } else {
             // S1-P-i57 / B484-6 — the `ai_style1_flight` swap rides here
             // too, as slices A/B/C do: `:20460-20467`'s `wet ? wetVelocity :
@@ -1193,5 +1221,71 @@ mod tests {
         assert_eq!(dust.slots()[0].dust_type, 6, "the sparkle is dust 6");
         assert!(dust.slots()[0].active);
         assert!(dust.slots()[0].no_gravity, "`dust.noGravity = true` (`:54948`)");
+    }
+
+    /// A04-0025 — the 357 PulseBolt ricochet arm (`Projectile.cs:18924-18939`):
+    /// a blocked move with `penetrate > 0` decays damage by 10% (truncated),
+    /// decrements `penetrate`, reflects the blocked axis from `lastVelocity`
+    /// and integrates the bounced step (`:20466`), staying active; only with
+    /// `penetrate <= 0` does the default arm (`:19869-19873`) kill it with the
+    /// collision-clipped displacement. Other slice-D kinds still die on hit.
+    #[test]
+    fn a04_0025_pulse_bolt_ricochets_and_loses_ten_percent_damage() {
+        let mut w = world();
+        // Solid tile (11,10) spans px 176..192 × 160..176. The 4×4 bolt at
+        // (160,160) = x 160..164, y 160..164 is clear; velocity (20,0) steps
+        // x to 180..184 → blocked on X only.
+        let i = w.index(11, 10);
+        w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+
+        let mut p = proj(PULSE_BOLT, 20.0, 0.0);
+        p.damage = 100;
+        tick(&mut p, &w);
+        assert!(p.active, "penetrate 6 > 0 → bounce, not kill");
+        assert_eq!(p.penetrate, 5, "penetrate-- (`:18930`)");
+        assert_eq!(p.damage, 90, "(int)((double)100 * 0.9) (`:18928`)");
+        assert_eq!(p.vel, Vec2::new(-20.0, 0.0), "blocked X reverses (`:18933`)");
+        assert_eq!(
+            p.pos,
+            Vec2::new(140.0, 160.0),
+            "UpdatePosition adds the bounced step (`:20466`)"
+        );
+
+        // Five more bounces (penetrate 5..1) stay alive; penetrate 6 → 0.
+        for want in (0..=4).rev() {
+            p.pos = Vec2::new(160.0, 160.0);
+            p.vel = Vec2::new(20.0, 0.0);
+            let before = p.damage;
+            tick(&mut p, &w);
+            assert!(p.active, "penetrate {} → bounce", want + 1);
+            assert_eq!(p.penetrate, want);
+            assert_eq!(
+                p.damage,
+                (before as f64 * 0.9) as i32,
+                "10% decay per bounce (`:18928`)"
+            );
+            assert_eq!(p.vel, Vec2::new(-20.0, 0.0));
+        }
+        assert_eq!(p.penetrate, 0);
+        // Spent: the next blocked move falls to the default kill arm with the
+        // collision-clipped displacement (`position += velocity; Kill();`).
+        p.pos = Vec2::new(160.0, 160.0);
+        p.vel = Vec2::new(20.0, 4.0); // X blocked, Y clear → clip keeps 4
+        tick(&mut p, &w);
+        assert!(!p.active, "penetrate 0 → default kill (`:19869-19873`)");
+        assert_eq!(p.time_left, 0);
+        assert_eq!(
+            p.pos,
+            Vec2::new(160.0, 164.0),
+            "clipped Y step integrated (`:19871`)"
+        );
+        assert_eq!(p.vel, Vec2::new(0.0, 4.0));
+
+        // A non-357 slice-D kind still dies on its first tile hit.
+        let mut s = proj(STAKE, 20.0, 0.0);
+        tick(&mut s, &w);
+        assert!(!s.active, "323 has no bounce arm");
+        assert_eq!(s.time_left, 0);
     }
 }

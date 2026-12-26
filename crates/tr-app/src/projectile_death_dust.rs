@@ -591,6 +591,10 @@ pub(crate) struct DeathSnapshot {
     /// passes damage 1000, `:54042`). The field is read by the witnesses
     /// only (the 12 dead-gate pin + the 281 damage-neutrality pin).
     pub damage: i32,
+    /// `this.noDropItem` — the 12 Fallen Star drop gate (`:79355`, inside
+    /// `Kill_ExplodeTiles`'s `!noDropItem` block, the coil-refund precedent).
+    /// A04-0034.
+    pub no_drop_item: bool,
     /// `this.oldPos` (`Projectile.cs:391`) — the per-kind trail ring
     /// (`TrailCacheLength[type]` deep: 30 for 16/34, 25 for 1047, 60 for 79,
     /// 20 for 711/686/931/1039, …; `p.trail_len`). The pool fills it via
@@ -646,6 +650,7 @@ impl DeathSnapshot {
             owner: p.owner,
             net_mode: 0,
             damage: p.damage,
+            no_drop_item: p.no_drop_item,
             old_pos_ring: p.old_pos,
             trail_len: p.trail_len,
             player_dev_name: None,
@@ -655,11 +660,25 @@ impl DeathSnapshot {
     }
 }
 
+/// A `Kill()` world-item drop rolled on the death-dust stream (A04-0034):
+/// the arm has already spent the C# selection draws (`DropGeodeGems` picks /
+/// stacks, the 1078 `Next(16)` + `Next(2,7)` gate, the 723 `ai[2]==1` return,
+/// the 12 `damage > 500` star); the caller parks it on the pool's pending-drop
+/// lane, whose drain draws the `Item.NewItem` scatter pair.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DeathLoot {
+    pub item: u16,
+    pub stack: i32,
+    pub x: f32,
+    pub y: f32,
+}
+
 /// Drain the tick's death snapshots onto the dust pool, in slot order, on the
 /// live `UpdateProjectiles` stream (`rng`). Each arm takes its explicit C#
 /// draws then its `new_dust` internals + post-spawn writes. `ctx` is the App's
 /// per-call `SpawnCtx` (the `Dust.cs:77-101` guards/cull); `world` feeds the
-/// type-34 wet probe.
+/// type-34 wet probe. Returns the Kill-loot events rolled while draining
+/// (A04-0034: 772 gems, 1078 meteorite, 723 mana star, 12 fallen star).
 pub(crate) fn drain(
     snapshots: &[DeathSnapshot],
     dust: &mut DustPool,
@@ -668,10 +687,12 @@ pub(crate) fn drain(
     world: &World,
     disco: [u8; 3],
     mut gore: Option<&mut GorePool>,
-) {
+) -> Vec<DeathLoot> {
+    let mut loot = Vec::new();
     for s in snapshots {
-        death_bursts(s, dust, rng, ctx, world, disco, gore.as_deref_mut());
+        death_bursts(s, dust, rng, ctx, world, disco, gore.as_deref_mut(), &mut loot);
     }
+    loot
 }
 
 /// `Projectile.SpawnWebs()` (`Projectile.cs:71677-71716`), called by
@@ -720,6 +741,7 @@ fn death_bursts(
     world: &World,
     disco: [u8; 3],
     gore: Option<&mut GorePool>,
+    loot: &mut Vec<DeathLoot>,
 ) {
     match s.kind {
         // `:77814-77821` — the 17: 5 plain dust-0 (no explicit draw).
@@ -2712,7 +2734,8 @@ fn death_bursts(
         // 7× dust-31 alpha 100 scale 1.5 vel×0.9 scale 0.9 (gravity ON);
         // 3 PAIRS dust-6 alpha 100 (scale 2.5 noGravity vel×3, then scale
         // 1.5 vel×2 GRAVITY ON). The owner-gated +100 inflate + Damage
-        // (`:74629-74638`) stay unported state.
+        // (`:74629-74638`) is `seedler_nut_death_damage` in the pool death
+        // hook, after the gore.
         483 => {
             for _ in 0..20 {
                 let idx = dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 78, 0.0, 0.0, 0, Color::default(), 1.0);
@@ -3173,10 +3196,11 @@ fn death_bursts(
         // base.velocity×1.9 mutation); then 20 + 7 dust-NextFromList(86,
         // 87,88,89,90) Direct alpha 0 scale 0.7 noGravity vel×2.9 Y×0.8
         // fadeIn 1.1 (the last 7 also noLight). The owner-gated
-        // DropGeodeGems loot (`:76606-76609`, helper `:80311-80322`) draws
-        // FOUR (the two item picks Next(7)/Next(6) + the two stacks
-        // Next(3,7)) ONLY when `owner == Main.myPlayer` — the census runs
-        // behind `s.owner_is_local` (the bodies are the loot lane's).
+        // DropGeodeGems loot (`:76606-76609`, helper `:80311-80322`): FOUR
+        // draws (pick Next(7), stack Next(3,7), pick Next(6) from the list
+        // minus the first pick, stack Next(3,7)) ONLY when
+        // `owner == Main.myPlayer`; the two gem drops are returned as loot
+        // (`s.owner_is_local`, A04-0034).
         772 => {
             for _ in 0..6 {
                 dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 1, 0.0, 0.0, 0, Color::default(), 1.0);
@@ -3194,10 +3218,19 @@ fn death_bursts(
                 }
             }
             if s.owner_is_local {
-                let _ = rng.next_max(7); // the first gem pick
-                let _ = rng.next_range(3, 7); // the first stack
-                let _ = rng.next_max(6); // the second gem pick (one removed)
-                let _ = rng.next_range(3, 7); // the second stack
+                // A04-0034 / `Projectile.cs:76606-76609` + `DropGeodeGems`
+                // `:80311-80322`: `list[Next(7)]`, `list.Remove`, `Next(3,7)`,
+                // `list[Next(6)]`, `Next(3,7)` — the C# draw order.
+                const GEMS: [u16; 7] = [181, 182, 180, 178, 179, 177, 999];
+                let cx = s.pos.x + s.w as f32 * 0.5;
+                let cy = s.pos.y + s.h as f32 * 0.5;
+                let item = GEMS[rng.next_max(7) as usize];
+                let stack = rng.next_range(3, 7);
+                let rest: Vec<u16> = GEMS.iter().copied().filter(|&g| g != item).collect();
+                let item2 = rest[rng.next_max(6) as usize];
+                let stack2 = rng.next_range(3, 7);
+                loot.push(DeathLoot { item, stack, x: cx, y: cy });
+                loot.push(DeathLoot { item: item2, stack: stack2, x: cx, y: cy });
             }
         }
         // `:76611-76624` — the 763: 4× dust-40 defaults, a Next(2) gate →
@@ -3216,14 +3249,25 @@ fn death_bursts(
         // 150 scale 1.2 noGravity X×2; the 3 gore-Direct rows
         // (`:76717-76722`, `Next(3)` SelectRandom(16,17,17) + kicks) are
         // `gore_death_arms`'s 723 arm (`projectile_gore_i::shadow_kill_gores`),
-        // so this arm must not census them;
-        // the owner-gated ai[2]==1 item request draws nothing.
+        // so this arm must not census them; the owner-gated `ai[2] == 1f`
+        // Mana Cloak return (`:76723-76726`, item 4143) draws nothing and is
+        // returned as loot (A04-0034).
         723 => {
             for _ in 0..10 {
                 let idx = dust.new_dust_direct(rng, ctx, world, s.pos, s.w, s.h, 88, s.vel.x * 0.1, s.vel.y * 0.1, 150, Color::default(), 1.2);
                 let d = dust.slot_mut(idx);
                 d.no_gravity = true;
                 d.velocity.x *= 2.0;
+            }
+            // A04-0034 / `Projectile.cs:76723-76726` — `owner == Main.myPlayer
+            // && ai[2] == 1f` → `RequestNewItem(..., Center, 4143)`.
+            if s.owner_is_local && s.ai2 == 1.0 {
+                loot.push(DeathLoot {
+                    item: 4143,
+                    stack: 1,
+                    x: s.pos.x + s.w as f32 * 0.5,
+                    y: s.pos.y + s.h as f32 * 0.5,
+                });
             }
         }
         // `:76728-76762` — the 724/725/726/907/1133: 10× dust-58 (1133 →
@@ -3755,15 +3799,22 @@ fn death_bursts(
             }
         }
         // `:76519-76578` — the 1078 meteor: a Next(16)==0 loot gate (→ a
-        // Next(2,7) stack draw); a Next(1,4) sound-count (no draws);
+        // Next(2,7) stack draw) under `Main.netMode != 1`, returning item 116
+        // (A04-0034); a Next(1,4) sound-count (no draws);
         // 6× dust-31 alpha 100 scale 1.5; the !wet-gated 24 pairs dust-6 +
         // 4 SelectRandom fan. The 192×scale + 64 resize, the owner-gated
         // Damage and the 3 circular-scatter gores (`:76536-76540`,
         // `:76569-76577`) are `gore_death_arms`'s 1078 arm
         // (`kill1078_gores`) — no census here (c18896-c18900).
         1078 => {
-            if rng.next_max(16) == 0 {
-                let _ = rng.next_range(2, 7);
+            if s.net_mode != 1 && rng.next_max(16) == 0 {
+                let stack = rng.next_range(2, 7);
+                loot.push(DeathLoot {
+                    item: 116,
+                    stack,
+                    x: s.pos.x + s.w as f32 * 0.5,
+                    y: s.pos.y + s.h as f32 * 0.5,
+                });
             }
             let _ = rng.next_range(1, 4); // the tracked-sound count
             // `:76530-76536`: the inline 192×scale resize runs through integer
@@ -3879,6 +3930,16 @@ fn death_bursts(
             // (`:77276-77305`; 9/503 only), so `type == 12` never holds
             // there — and the only live type-12 spawn passes damage 1000,
             // `:54042`.)
+            // A04-0034 / `Projectile.cs:79355-79358` — the Falling Star item 75
+            // drop (`Kill_ExplodeTiles`: owner == myPlayer, !noDropItem,
+            // damage > 500, !remixWorld).
+            if s.owner_is_local
+                && !s.no_drop_item
+                && s.damage > 500
+                && !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX)
+            {
+                loot.push(DeathLoot { item: 75, stack: 1, x: center.x, y: center.y });
+            }
         }
         // `:77527-77594` — the 283 VenomBullet: THREE 10-dust-171 loops
         // alpha 100 scale Next(1,10)×0.1 noGravity fadeIn 1.5; loop 1
@@ -4569,8 +4630,8 @@ fn death_bursts(
         // noGravity scale×1.15 vel×1.8 += dir×1.5 vel×=NextFloat; 30× more
         // (noGravity=Next(12)!=0, scale×=1+0.6×NextFloat, vel×4.2, the
         // gravity ones scale×0.4 fadeIn 0 noLight, vel×=NextFloat). The
-        // 112/22 resizes + Damage AFTER the dust stay unported (the dust
-        // reads the ORIGINAL box).
+        // 112/22 resizes + Damage AFTER the dust live in `projectile.rs`'s
+        // `gem_bolt_aoe` 1120 arm (A04-0012); the dust reads the ORIGINAL box.
         1120 => {
             let mut dir = safe_normalize(s.vel);
             if s.vel.length() < 1.0 {
@@ -5389,6 +5450,7 @@ mod tests {
             owner: 0,
             net_mode: 0,
             damage: 0,
+            no_drop_item: false,
             old_pos_ring: [Vec2::ZERO; TRAIL_RING_CAP],
             trail_len: crate::projectile::trail_cache_length(kind),
             player_dev_name: None,
@@ -8461,5 +8523,120 @@ mod tests {
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
         assert_eq!(active.len(), 20);
         assert!(active.iter().all(|d| d.dust_type == 3));
+    }
+
+    /// A04-0034 — the Kill-loot events rolled by the death-dust drain:
+    /// 772 DropGeodeGems (2 distinct gems from the 7-list, stacks 3..6),
+    /// 1078 meteorite 116 (`Next(16)==0` gate, skipped on the netMode==1
+    /// client), 723 mana star 4143 (owner && ai[2]==1), 12 Falling Star 75
+    /// (owner && !noDropItem && damage > 500 && !remixWorld).
+    /// `Projectile.cs:76606-76609`, `:80311-80322`, `:76521-76524`,
+    /// `:76723-76726`, `:79355-79358`.
+    #[test]
+    fn a04_0034_kill_loot_events_are_rolled_and_returned() {
+        const GEMS: [u16; 7] = [181, 182, 180, 178, 179, 177, 999];
+        let w = world();
+        let c = ctx();
+
+        // --- 772 Geode, local owner: two gems, exact replay of the 4 draws ---
+        let mut local = snap(772);
+        local.owner_is_local = true;
+        let mut dust_l = DustPool::new();
+        let mut rng_l = UnifiedRandom::new(7);
+        let loot_772 = super::drain(&[local], &mut dust_l, &mut rng_l, &c, &w, [255, 0, 0], None);
+        let mut dust_f = DustPool::new();
+        let mut rng_f = UnifiedRandom::new(7);
+        let loot_foreign = super::drain(&[snap(772)], &mut dust_f, &mut rng_f, &c, &w, [255, 0, 0], None);
+        assert!(loot_foreign.is_empty(), "772 foreign owner: no DropGeodeGems");
+        assert_eq!(dust_l.slots(), dust_f.slots(), "the dust body is unchanged");
+        let mut pick = rng_f.clone();
+        let i1 = pick.next_max(7) as usize;
+        let s1 = pick.next_range(3, 7);
+        let rest: Vec<u16> = GEMS.iter().copied().filter(|&g| g != GEMS[i1]).collect();
+        let i2 = pick.next_max(6) as usize;
+        let s2 = pick.next_range(3, 7);
+        assert_eq!(
+            loot_772,
+            vec![
+                DeathLoot { item: GEMS[i1], stack: s1, x: 105.0, y: 105.0 },
+                DeathLoot { item: rest[i2], stack: s2, x: 105.0, y: 105.0 },
+            ],
+            "772: pick/stack/pick/stack order (list.Remove semantics), Center"
+        );
+        assert_ne!(loot_772[0].item, loot_772[1].item, "the first gem is removed");
+        assert_eq!(rng_l.peek(), pick.peek(), "772 local spends exactly 4 loot draws");
+        assert!((3..=6).contains(&s1) && (3..=6).contains(&s2), "Next(3,7) stacks");
+
+        // --- 1078 meteorite: a seed whose first Next(16) is 0 ---
+        let seed = (0..200)
+            .find(|&sd| UnifiedRandom::new(sd).next_max(16) == 0)
+            .expect("a Next(16)==0 seed");
+        let mut probe = UnifiedRandom::new(seed);
+        assert_eq!(probe.next_max(16), 0);
+        let want_stack = probe.next_range(2, 7);
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(seed);
+        let loot = super::drain(&[snap(1078)], &mut dust, &mut rng, &c, &w, [255, 0, 0], None);
+        assert_eq!(
+            loot,
+            vec![DeathLoot { item: 116, stack: want_stack, x: 105.0, y: 105.0 }],
+            "1078: the Next(16)==0 gate yields item 116 with Next(2,7)"
+        );
+        let no_gate = (0..200)
+            .find(|&sd| UnifiedRandom::new(sd).next_max(16) != 0)
+            .expect("a Next(16)!=0 seed");
+        let mut rng_ng = UnifiedRandom::new(no_gate);
+        let loot_ng = super::drain(&[snap(1078)], &mut DustPool::new(), &mut rng_ng, &c, &w, [255, 0, 0], None);
+        assert!(loot_ng.is_empty(), "1078: a non-zero gate drops nothing");
+        let mut client = snap(1078);
+        client.net_mode = 1;
+        let mut rng_c = UnifiedRandom::new(seed);
+        let loot_c = super::drain(&[client], &mut DustPool::new(), &mut rng_c, &c, &w, [255, 0, 0], None);
+        assert!(loot_c.is_empty(), "1078: netMode==1 (client) short-circuits the gate");
+        assert_ne!(rng_c, rng, "netMode==1 skips the Next(16) draw (C# && short-circuit)");
+
+        // --- 723 mana star: owner && ai[2] == 1 -> item 4143 ---
+        let mut star = snap(723);
+        star.owner_is_local = true;
+        star.ai2 = 1.0;
+        let mut rng_star = UnifiedRandom::new(11);
+        let loot_star = super::drain(&[star], &mut DustPool::new(), &mut rng_star, &c, &w, [255, 0, 0], None);
+        assert_eq!(
+            loot_star,
+            vec![DeathLoot { item: 4143, stack: 1, x: 105.0, y: 105.0 }],
+            "723: the Mana Cloak star returns as 4143"
+        );
+        let mut rng_plain = UnifiedRandom::new(11);
+        let _ = super::drain(&[snap(723)], &mut DustPool::new(), &mut rng_plain, &c, &w, [255, 0, 0], None);
+        assert_eq!(rng_star, rng_plain, "723: the 4143 request draws nothing itself");
+        let mut foreign = star;
+        foreign.owner_is_local = false;
+        assert!(super::drain(&[foreign], &mut DustPool::new(), &mut UnifiedRandom::new(11), &c, &w, [255, 0, 0], None).is_empty(), "723 foreign owner");
+        let mut plain = star;
+        plain.ai2 = 0.0;
+        assert!(super::drain(&[plain], &mut DustPool::new(), &mut UnifiedRandom::new(11), &c, &w, [255, 0, 0], None).is_empty(), "723 ai[2] != 1");
+
+        // --- 12 Falling Star: owner && !noDropItem && damage > 500 && !remix ---
+        let mut arc = snap(12);
+        arc.owner_is_local = true;
+        arc.damage = 1000;
+        let loot_arc = super::drain(&[arc], &mut DustPool::new(), &mut UnifiedRandom::new(13), &c, &w, [255, 0, 0], None);
+        assert_eq!(
+            loot_arc,
+            vec![DeathLoot { item: 75, stack: 1, x: 105.0, y: 105.0 }],
+            "12: damage 1000 drops the Fallen Star 75"
+        );
+        let mut low = arc;
+        low.damage = 500;
+        assert!(super::drain(&[low], &mut DustPool::new(), &mut UnifiedRandom::new(13), &c, &w, [255, 0, 0], None).is_empty(), "12: damage 500 not > 500");
+        let mut nodrop = arc;
+        nodrop.no_drop_item = true;
+        assert!(super::drain(&[nodrop], &mut DustPool::new(), &mut UnifiedRandom::new(13), &c, &w, [255, 0, 0], None).is_empty(), "12: noDropItem suppresses the drop");
+        let mut f12 = arc;
+        f12.owner_is_local = false;
+        assert!(super::drain(&[f12], &mut DustPool::new(), &mut UnifiedRandom::new(13), &c, &w, [255, 0, 0], None).is_empty(), "12: foreign owner");
+        let mut wr = world();
+        wr.seeds |= tr_core::seeds::SeedFlags::REMIX;
+        assert!(super::drain(&[arc], &mut DustPool::new(), &mut UnifiedRandom::new(13), &c, &wr, [255, 0, 0], None).is_empty(), "12: remixWorld suppresses the drop");
     }
 }

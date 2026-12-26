@@ -1543,7 +1543,7 @@ mod tests {
         };
         let mut rng = FastRandom::new(3);
         let r = set_fishing_check_results(
-            &attempt, &z, &rules, 2674, 2289, false, true, false, false, false, false, &mut rng,
+            &attempt, &z, &rules, 2674, 2289, false, true, false, false, false, false, false, &mut rng,
         );
         assert_eq!(r.rolled_item, 2300);
         assert_eq!(r.local_ai1, 2300.0);
@@ -1568,7 +1568,7 @@ mod tests {
         }
         let mut s = Script(vec![0, 1, 1, -200, -150], 0);
         let r = set_fishing_check_results(
-            &attempt, &z, &rules, 2674, 2289, true, false, false, false, false, false, &mut s,
+            &attempt, &z, &rules, 2674, 2289, true, false, false, false, false, false, false, &mut s,
         );
         assert_eq!(r.rolled_enemy, 587);
         assert_eq!(r.rolled_item, 2300);
@@ -1584,7 +1584,7 @@ mod tests {
         // BEFORE Next(maxValue) — the empty script panics on any draw.
         let mut s = Script(vec![], 0);
         let r = set_fishing_check_results(
-            &attempt_lava, &z, &empty, 4849, 2422, true, false, false, false, true, true, &mut s,
+            &attempt_lava, &z, &empty, 4849, 2422, true, false, false, false, true, true, false, &mut s,
         );
         assert_eq!(r.local_ai1, 480.0, "the 3-count lava fallback");
         assert_eq!(s.1, 0, "the in-lava early-out draws nothing");
@@ -1593,10 +1593,175 @@ mod tests {
         assert!(r.lava_fishing_achievement);
         let mut s = Script(vec![1], 0); // Next(6)!=0 → no enemy
         let r = set_fishing_check_results(
-            &attempt, &z, &empty, 4849, 2422, true, false, false, false, true, true, &mut s,
+            &attempt, &z, &empty, 4849, 2422, true, false, false, false, true, true, false, &mut s,
         );
         assert_eq!(s.1, 1, "the water pond enemy gate drew Next(6) once");
         assert!(!r.lava_fishing_achievement, "a water pond fires nothing");
+    }
+
+    /// A04-0032 — `FishingCheck_RollItemDrop`'s sonar branch
+    /// (`Projectile.cs:20864-20882`): with the Sonar Potion on and an item
+    /// rolled, `RequestParticleSpawn(clientOnly: true, FakeFish, ...)` runs
+    /// BEFORE the item arm's `Next(-240,-90)` — the settings'
+    /// `NextVector2Circular(16f, 0f)` pair, then the synchronous
+    /// `Spawn_FakeFish` + `FakeFishParticle.Prepare` body
+    /// (`ParticleOrchestrator.cs:1355-1370`, `FakeFishParticle.cs:415-434`).
+    /// Without the potion, or with no item rolled, the branch draws nothing.
+    #[test]
+    fn a04_0032_sonar_item_catch_takes_the_fake_fish_draws() {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum Draw {
+            Range(i32, i32),
+            Float,
+        }
+        /// Logs every caller-stream draw; `next_range` answers `min` except
+        /// the `Next(3)` state roll, which answers `state_roll`.
+        struct Log {
+            draws: Vec<Draw>,
+            state_roll: i32,
+        }
+        impl DropRng for Log {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                self.draws.push(Draw::Range(min, max));
+                if (min, max) == (0, 3) {
+                    self.state_roll
+                } else {
+                    min
+                }
+            }
+            fn next_float(&mut self) -> f32 {
+                self.draws.push(Draw::Float);
+                0.0
+            }
+        }
+        let attempt = FishingAttempt {
+            x: 30,
+            y: 110,
+            water_tiles_count: 200,
+            in_lava: false,
+            in_honey: false,
+            can_fish_in_lava: false,
+            fishing_level: 100,
+            water_needed: 300,
+            water_quality: 0.33,
+            junk: false,
+            height_level: 2,
+            common: true,
+            uncommon: false,
+            rare: false,
+            very_rare: false,
+            legendary: false,
+            crate_hit: false,
+            quest_fish: -1,
+        };
+        let z = zones();
+        let fish_rules = FishDropRuleList {
+            rules: vec![FishRule {
+                items: &[2300],
+                num: 1,
+                den: 1,
+                rarity: FishRarity::Any,
+                conditions: &[],
+            }],
+        };
+        let crate_rules = FishDropRuleList {
+            rules: vec![FishRule {
+                items: &[2334],
+                num: 1,
+                den: 1,
+                rarity: FishRarity::Any,
+                conditions: &[],
+            }],
+        };
+        let empty_rules = FishDropRuleList { rules: vec![] };
+        let run = |rules: &FishDropRuleList,
+                   sonar: bool,
+                   state_roll: i32,
+                   blood_moon: bool|
+         -> (FishingResults, Vec<Draw>) {
+            let mut log = Log { draws: Vec::new(), state_roll };
+            let r = set_fishing_check_results(
+                &attempt,
+                &z,
+                rules,
+                2674,
+                2289,
+                blood_moon,
+                !blood_moon,
+                false,
+                true,
+                false,
+                false,
+                sonar,
+                &mut log,
+            );
+            (r, log.draws)
+        };
+        // The FakeFish spawn body (plain fish 2300 is not inanimate): the
+        // settings pair, Next(240,421), the scale float, Next(3)=1
+        // (InterestedInBobber) → the circular pair + the interested float,
+        // Next(30,121).
+        let interested_body = vec![
+            Draw::Float,
+            Draw::Float,
+            Draw::Range(240, 421),
+            Draw::Float,
+            Draw::Range(0, 3),
+            Draw::Float,
+            Draw::Float,
+            Draw::Float,
+            Draw::Range(30, 121),
+        ];
+        // No potion: only the item arm's countdown draw.
+        let (r, draws) = run(&fish_rules, false, 1, false);
+        assert_eq!(r.rolled_item, 2300);
+        assert_eq!(
+            draws,
+            vec![Draw::Range(-240, -90)],
+            "no sonar → only the item arm's countdown draw"
+        );
+        // Potion on, Next(3) != 0: the full FakeFish census precedes the
+        // item arm's Next(-240,-90).
+        let (r, draws) = run(&fish_rules, true, 1, false);
+        let mut expected = interested_body.clone();
+        expected.push(Draw::Range(-240, -90));
+        assert_eq!(
+            draws, expected,
+            "sonar item catch: FakeFish draws before Next(-240,-90)"
+        );
+        assert_eq!(r.ai1, -340.0);
+        // Potion on, Next(3) == 0 (FreeRoaming): no interested float.
+        let (_, draws) = run(&fish_rules, true, 0, false);
+        let mut expected = interested_body.clone();
+        expected.remove(7); // the InterestedInBobber `:407` NextFloat
+        expected.push(Draw::Range(-240, -90));
+        assert_eq!(draws, expected, "FreeRoaming skips the interested NextFloat");
+        // Potion on, a fishing crate (2334, IsFishingCrate): inanimate forces
+        // FreeRoaming even when Next(3) != 0 — same draw list as FreeRoaming.
+        let (r, draws) = run(&crate_rules, true, 1, false);
+        assert_eq!(r.rolled_item, 2334);
+        let mut expected = interested_body.clone();
+        expected.remove(7);
+        expected.push(Draw::Range(-240, -90));
+        assert_eq!(
+            draws, expected,
+            "inanimate crate skips the interested NextFloat"
+        );
+        // Potion on, enemy + item both rolled: the enemy roll draws come
+        // first, then the sonar body, then the item arm's and the enemy
+        // arm's Next(-240,-90) (the verbatim overwrite quirk).
+        let (r, draws) = run(&fish_rules, true, 1, true);
+        assert_eq!(r.rolled_enemy, 586);
+        let mut expected = vec![Draw::Range(0, 6), Draw::Range(0, 2)];
+        expected.extend(interested_body);
+        expected.push(Draw::Range(-240, -90));
+        expected.push(Draw::Range(-240, -90));
+        assert_eq!(draws, expected);
+        assert_eq!(r.local_ai1, -586.0, "the enemy arm overwrites the item");
+        // Potion on but no item rolled: the branch never runs (no draws).
+        let (r, draws) = run(&empty_rules, true, 1, false);
+        assert_eq!(r.rolled_item, 0);
+        assert!(draws.is_empty(), "no rolled item → no sonar particle draws");
     }
 }
 
@@ -2355,12 +2520,25 @@ pub struct FishingResults {
     pub lava_fishing_achievement: bool,
 }
 
-/// `SetFishingCheckResults` (`Projectile.cs:20766-20829`): the enemy roll,
-/// the item roll, the bite-countdown writes and the lava fallback. Draw
-/// order: enemy roll (`:20768`) → item roll (`:20769`) → the item arm's
-/// `Next(-240,-90)` (`:20781`) → the enemy arm's `Next(-240,-90)` (`:20795`,
-/// OVERWRITES the item arm when both landed — the verbatim quirk). The lava
-/// fallback (`:20801-20824`) fires only when NEITHER landed.
+/// `ItemID.Sets.IsFishingCrate` (`ItemID.cs:1084`) + `ItemID.Sets.FakeFishInanimate`
+/// (`ItemID.cs:1080`, 2423): the item ids whose `FakeFishParticle.Prepare`
+/// forces `FreeRoaming` (`FakeFishParticle.cs:424-429`) and so skips the
+/// `InterestedInBobber` extra `NextFloat` (`:405-408`).
+const FAKE_FISH_INANIMATE: &[u16] = &[
+    2334, 2335, 2336, 3203, 3204, 3205, 3206, 3207, 3208, 4405, 4407, 4877, 5002, 3979, 3980, 3981,
+    3982, 3983, 3984, 3985, 3986, 3987, 4406, 4408, 4878, 5003, 2423,
+];
+
+/// `SetFishingCheckResults` (`Projectile.cs:20766-20829`) +
+/// `FishingCheck_RollItemDrop` (`:20864-20882`): the enemy roll, the item
+/// roll, the sonar fake-fish draws, the bite-countdown writes and the lava
+/// fallback. Draw order: enemy roll (`:20768`) → item roll (`:20769`) →
+/// [item rolled + `sonar_potion`]: the sonar branch's `NextVector2Circular(16f,0f)`
+/// pair + the synchronous `Spawn_FakeFish` body (`:20869-20879`, see the item
+/// arm) → the item arm's `Next(-240,-90)` (`:20781`) → the enemy arm's
+/// `Next(-240,-90)` (`:20795`, OVERWRITES the item arm when both landed — the
+/// verbatim quirk). The lava fallback (`:20801-20824`) fires only when NEITHER
+/// landed.
 pub fn set_fishing_check_results(
     attempt: &FishingAttempt,
     zones: &FishingContext,
@@ -2373,6 +2551,7 @@ pub fn set_fishing_check_results(
     unlocked_slime_red_spawn: bool,
     is_lava_bait: bool,
     acc_lava_fishing: bool,
+    sonar_potion: bool,
     rng: &mut dyn DropRng,
 ) -> FishingResults {
     // `:20768` — the enemy roll.
@@ -2408,6 +2587,42 @@ pub fn set_fishing_check_results(
     let mut flag = false;
     // `:20771-20786` — the item arm.
     if rolled_item > 0 {
+        // A04-0032 / `Projectile.cs:20869-20879` — `FishingCheck_RollItemDrop`'s
+        // sonar branch runs BEFORE the item arm's `Next(-240,-90)`:
+        // 1) the `FakeFish` settings initializer's
+        //    `Main.rand.NextVector2Circular(16f, 0f)` (`Utils.cs:1293-1296`:
+        //    `NextVector2Unit` NextFloat + the radius `NextFloat` = 2 draws);
+        // 2) `RequestParticleSpawn(clientOnly: true, FakeFish, ...)` spawns
+        //    synchronously (`ParticleOrchestrator.cs:52-59`, `:333-335` →
+        //    `Spawn_FakeFish` `:1355-1370` → `FakeFishParticle.Prepare`
+        //    `FakeFishParticle.cs:415-434`): `Next(240,421)`, the scale
+        //    `NextFloat` (`:418`), `Next(3)` state (`:422`), the
+        //    `NextVector2Circular(1.5,0.6)` pair (`:404`), the
+        //    `InterestedInBobber` extra `NextFloat` (`:405-408`, skipped for
+        //    the inanimate crates / 2423, `:424-429`), `Next(30,121)` (`:431`);
+        // 3) `PingFakeFish` / `MagnetFakeFish` draw nothing; `PushAwayFakeFish`
+        //    (`ParticleOrchestrator.cs:1401-1409` → `TryToPushAway`
+        //    `FakeFishParticle.cs:93-109`) draws one `NextFloat` per EXISTING
+        //    fake-fish particle that is not Jumping, has a different item
+        //    type, is within 80 px (`CanHit` ignores the 160f allowedRange,
+        //    `:131`) and passes `Collision.CanHitLine`. The port does not model
+        //    the particle pool, so those state-dependent PushAway draws stay
+        //    unmodelled (0 when no other fake-fish particle is in range).
+        if sonar_potion {
+            let _sonar_angle = rng.next_float(); // `:20873` NextVector2Unit
+            let _sonar_radius = rng.next_float(); // `:20873` * NextFloat()
+            let _fish_life = rng.next_range(240, 421); // `:1360`
+            let _fish_scale = rng.next_float(); // `FakeFishParticle.cs:418`
+            let fish_state_roll = rng.next_range(0, 3); // `:422` Next(3)
+            let inanimate = FAKE_FISH_INANIMATE.contains(&rolled_item); // `:424`
+            let interested = fish_state_roll != 0 && !inanimate; // `:422-429`
+            let _fish_vel_x = rng.next_float(); // `:404` NextVector2Circular(1.5,0.6)
+            let _fish_vel_y = rng.next_float(); // `:404`
+            if interested {
+                let _fish_speed = rng.next_float(); // `:407`
+            }
+            let _fish_steer = rng.next_range(30, 121); // `:431`
+        }
         out.ai1 = rng.next_range(-240, -90) as f32 - attempt.fishing_level as f32;
         out.local_ai1 = rolled_item as f32;
         out.local_ai2 = bait_type as f32;

@@ -44,7 +44,7 @@ use tr_core::loot::DropRng;
 /// The `BuffHandle_SpawnPetIfNeededAndSetTime` rows
 /// (`Player.cs:11108-11328`, `:11272-11276`): `(buff id, pet projectile)`.
 /// Verbatim order of the C# chain; buff 341 is special-cased (two pets).
-const PET_BUFF_ARMS: &[(i32, u16)] = &[
+pub(crate) const PET_BUFF_ARMS: &[(i32, u16)] = &[
     (191, 653), // :11110 companionCube
     (202, 701), // :11114 petFlagDD2Dragon
     (217, 764), // :11118 petFlagUpbeatStar
@@ -119,10 +119,13 @@ const IMBUE_ARMS: &[(i32, u8)] = &[
     (79, 8), // :12116 WeaponImbuePoison
 ];
 
-/// The rowless pet kinds' `Projectile.SetDefaults` slice (c0493):
-/// `(kind, width, height)`. Every arm is the same shape — aiStyle 26,
-/// netImportant, friendly, `penetrate = -1`, `timeLeft *= 5` (3600 to 18000)
-/// and the stock `tileCollide = true` (`Projectile.cs:790`).
+/// The pet kinds' `Projectile.SetDefaults` slice (c0493): `(kind, width,
+/// height)`. Every arm is the same shape — aiStyle 26, netImportant,
+/// friendly, `penetrate = -1`, `timeLeft *= 5` (3600 to 18000) and the
+/// stock `tileCollide = true` (`Projectile.cs:790`). A04-0027: all 26 now
+/// have `proj_data` rows with aiStyle 26 (`data.rs:8489-8598`), so the
+/// spawn path takes the rowed `proj_data` branch; this table is the
+/// fallback slice.
 pub(crate) const PET_ROW_DEFAULTS: &[(u16, f32, f32)] = &[
     (111, 18.0, 18.0),  // `Projectile.cs:2023-2032` Bunny
     (112, 18.0, 18.0),  // `:2033-2042` Penguin

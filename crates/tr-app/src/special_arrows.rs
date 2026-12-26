@@ -78,9 +78,9 @@ use tr_core::loot::DropRng;
 use crate::npc::Npc;
 use crate::projectile::{
     Projectile, BEE, BEE_ARROW, BONE_ARROW, BONE_ARROW_MERCHANT, CASCADE_EXPLOSION, CASCADE_YOYO,
-    CHLOROPHYTE_ARROW, CURSED_ARROW, FALLING_STAR, FLAME_ARROW, FROSTBURN_ARROW, FROST_ARROW,
-    GIANT_BEE, HELLFIRE_ARROW, HOLY_ARROW, ICHOR_ARROW, JESTERS_ARROW, SHADOWFLAME_ARROW,
-    SHIMMER_ARROW, UNHOLY_ARROW, VENOM_ARROW,
+    CHLOROPHYTE_ARROW, CURSED_ARROW, CURSED_FLAME_FRIENDLY, FALLING_STAR, FLAME_ARROW,
+    FROSTBURN_ARROW, FROST_ARROW, GIANT_BEE, GOLDEN_SHOWER, HELLFIRE_ARROW, HOLY_ARROW,
+    ICHOR_ARROW, JESTERS_ARROW, SHADOWFLAME_ARROW, SHIMMER_ARROW, UNHOLY_ARROW, VENOM_ARROW,
 };
 
 /// The aiStyle-1 per-type kind set this module owns. Disjoint from
@@ -1099,12 +1099,14 @@ pub(crate) fn status_npc_flags(
     } else if kind == 188 {
         // `:11601-11604` — Flames Trap: Hellfire 323, 1200.
         npc.buffs.add_buff(323, 1200);
-    } else if kind == CURSED_ARROW {
+    } else if kind == CURSED_ARROW || kind == CURSED_FLAME_FRIENDLY {
         // `:11605-11608` — the 95/103/104/482 group: CursedInferno (39)
-        // 420, unconditional.
+        // 420, unconditional. A04-0036 / Projectile.cs:11605: 95 (Cursed
+        // Flame Friendly) shares the arm; 104/482 live in sibling helpers.
         npc.buffs.add_buff(39, 420);
-    } else if kind == ICHOR_ARROW {
+    } else if kind == ICHOR_ARROW || kind == GOLDEN_SHOWER {
         // `:11609-11612` — the 278/279/280 group: Ichor (69) 600.
+        // A04-0036 / Projectile.cs:11609: 280 (Golden Shower) shares the arm.
         npc.buffs.add_buff(69, 600);
     } else if kind == VENOM_ARROW {
         // `:11613-11617` — the 282/283 group: Venom (70) 600 AND
@@ -1928,6 +1930,27 @@ mod tests {
         assert_eq!(n.buffs.buff_time[i], 300);
         assert!(n.buffs.find_buff_index(20).is_none());
         assert!(n.buffs.find_buff_index(324).is_none());
+    }
+
+    /// A04-0036 / `Projectile.cs:11605-11612` — the StatusNPC chain:
+    /// 95 CursedFlameFriendly joins the 103 arm (CursedInferno 39/420) and
+    /// 280 GoldenShower joins the 278 arm (Ichor 69/600); both draw-free.
+    #[test]
+    fn a04_0036_cursed_flame_friendly_and_golden_shower_debuffs() {
+        let mut n = npc_at(0.0, 0.0);
+        let mut r = ScriptRng::new(vec![]);
+        status_npc(CURSED_FLAME_FRIENDLY, &mut n, &mut r);
+        assert!(r.ranges.is_empty(), "95 draws nothing");
+        let i = n.buffs.find_buff_index(39).expect("cursed inferno");
+        assert_eq!(n.buffs.buff_time[i], 420);
+        assert!(n.buffs.find_buff_index(69).is_none(), "95 is not Ichor");
+        let mut n = npc_at(0.0, 0.0);
+        let mut r = ScriptRng::new(vec![]);
+        status_npc(GOLDEN_SHOWER, &mut n, &mut r);
+        assert!(r.ranges.is_empty(), "280 draws nothing");
+        let i = n.buffs.find_buff_index(69).expect("ichor");
+        assert_eq!(n.buffs.buff_time[i], 600);
+        assert!(n.buffs.find_buff_index(39).is_none(), "280 is not CursedInferno");
     }
 
     /// The Hellfire clamp (`:13213-13216`): the first hit pins timeLeft

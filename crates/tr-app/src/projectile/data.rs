@@ -3042,6 +3042,18 @@ pub(crate) fn set_defaults_light(kind: u16) -> f32 {
         QUARTER_NOTE | EIGHTH_NOTE | TIED_EIGHTH_NOTE => 0.3,
         MUSHROOM_SPORE => 0.5,
         STAR_CANNON_STAR => 1.0,
+        // a10-0003 — the seven remaining `SetDefaults` light writes of the
+        // newly rowed kinds: Flamarang 19 (`Projectile.cs:1030`),
+        // PossessedHatchet 182 (`:2722`), FrostBeam 257 (`:3443`),
+        // Shroomerang 867 (`:8384`), Zapinator 876 (`:8474`),
+        // Trimarang 1000 (`:9553`), SoundGun 1099 (`:10313`).
+        19 => 1.0,
+        182 => 0.15,
+        257 => 0.75,
+        867 => 0.6,
+        876 => 0.75,
+        1000 => 0.6,
+        1099 => 0.75,
         _ => 0.0,
     }
 }
@@ -4921,6 +4933,10 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             STICKY_BOMB => (22.0, 22.0, 16, -1, 180, 0, false, false, false, RESET_STATE),
             BOMB_FISH => (24.0, 24.0, 16, -1, 180, 0, false, false, false, RESET_STATE),
             DYNAMITE => (10.0, 10.0, 16, -1, 300, 0, true, false, false, RESET_STATE),
+            // A04-0014: the 470/637/773/903-906/910/911/1077/1086/1087 rows
+            // are the a10-0003 `SetDefaults` sweep entries deeper in the match
+            // (`data.rs` "a10-0003 — the 113 SetDefaults arms" block): one row
+            // per id, the arm there carries the C# line map.
             // S1-D-5: the `SCRAMBLER_SHOT` arm that sat here is deleted —
             // `SCRAMBLER_SHOT` = 436 = `BRAIN_SCRAMBLER` (the same-id alias,
             // `ProjectileID.BrainScramblerBolt`), so the arm above already
@@ -8464,6 +8480,127 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 10.0, 10.0, 2, 2, TIME_LEFT_DEFAULT, 0, true, false, false,
                 (false, -2, true, 10, 255, 1.0),
             ),
+            // a10-0003 — the 113 `Projectile.SetDefaults` arms that had no
+            // row (`Projectile.cs:1023-10730`). Each tuple is `(w, h, aiStyle,
+            // penetrate, timeLeft, extraUpdates, tileCollide, arrow, trap,
+            // state)` with `w`/`h` post-scale (`:10727-10728`); the trailing
+            // `:a-b` is the C# branch. 936's alpha 101 is `Opacity = 0.6f`
+            // (`:8957` → `(int)((1f - 0.6f) * 255f)`); 616's 270 life is
+            // `90 * MaxUpdates` (extraUpdates 2, `:6683`); 902's
+            // `MaxUpdates = 2` (`:8658`) is extraUpdates 1.
+            19 => (22.0, 22.0, 3, -1, 3600, 0, true, false, false, RESET_STATE), // :1023-1032
+            21 => (19.0, 19.0, 2, 1, 3600, 0, true, false, false, (false, -2, false, -1, 0, 1.2)), // :1046-1054
+            111 => (18.0, 18.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :2023-2032
+            112 => (18.0, 18.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :2033-2042
+            118 => (10.0, 10.0, 28, 1, 3600, 0, true, false, false, (false, -2, false, -1, 255, 1.0)), // :2100-2110
+            119 => (14.0, 14.0, 28, 3, 3600, 0, true, false, false, (false, -2, true, 10, 255, 1.0)), // :2111-2123
+            174 => (6.0, 6.0, 1, -1, 3600, 0, true, false, false, (false, -2, false, -1, 255, 1.0)), // :2636-2645
+            182 => (30.0, 30.0, 3, 10, 3600, 1, true, false, false, RESET_STATE), // :2720-2730
+            196 => (12.0, 12.0, 14, -1, 3600, 0, true, false, false, (false, -2, false, -1, 0, 0.8)), // :2857-2864
+            257 => (4.0, 4.0, 1, -1, 600, 1, true, false, false, (false, -2, false, -1, 255, 1.2)), // :3435-3450
+            289 => (10.0, 10.0, 1, -1, 2, 0, true, false, false, (false, -2, false, -1, 255, 1.0)), // :3818-3826
+            300 => (38.0, 38.0, 2, -1, 3600, 0, false, false, false, RESET_STATE), // :3940-3949
+            301 => (38.0, 38.0, 3, 1000, 3600, 2, true, false, false, (true, 10, false, -1, 0, 1.0)), // :3950-3961
+            303 => (14.0, 14.0, 16, -1, 3600, 0, true, false, false, RESET_STATE), // :3977-3985
+            306 => (14.0, 14.0, 2, 1, 3600, 1, true, false, false, (false, -2, false, -1, 255, 1.0)), // :4008-4019
+            311 => (10.0, 12.0, 1, 3, 300, 0, true, false, false, (true, 10, false, -1, 255, 1.0)), // :4067-4079
+            318 => (12.0, 14.0, 2, 1, 3600, 0, true, false, false, RESET_STATE), // :4146-4153
+            320 => (34.0, 34.0, 3, -1, 3600, 0, true, false, false, RESET_STATE), // :4164-4172
+            330 => (22.0, 22.0, 2, 6, 3600, 0, true, false, false, RESET_STATE), // :4260-4268
+            333 => (34.0, 34.0, 3, -1, 3600, 0, true, false, false, (false, -2, false, -1, 0, 0.9)), // :4292-4301
+            334 => (28.0, 28.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :4302-4311
+            353 => (18.0, 28.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :4464-4473
+            370 => (14.0, 14.0, 2, 1, 3600, 0, true, false, false, RESET_STATE), // :4570-4577
+            371 => (14.0, 14.0, 2, 1, 3600, 0, true, false, false, RESET_STATE), // :4578-4585
+            383 => (34.0, 34.0, 3, -1, 3600, 0, true, false, false, RESET_STATE), // :4689-4697
+            424 => (24.0, 24.0, 1, 1, 3600, 2, false, false, false, RESET_STATE), // :5009-5018
+            425 => (24.0, 24.0, 1, 1, 3600, 2, false, false, false, RESET_STATE), // :5009-5018
+            426 => (24.0, 24.0, 1, 1, 3600, 2, false, false, false, RESET_STATE), // :5009-5018
+            437 => (10.0, 10.0, 1, 1, 3600, 2, true, false, false, RESET_STATE), // :5108-5116
+            470 => (10.0, 10.0, 16, -1, 300, 0, false, false, false, RESET_STATE), // :5483-5492
+            471 => (19.0, 19.0, 2, 1, 3600, 0, true, false, false, (false, -2, false, -1, 0, 1.2)), // :5493-5500
+            483 => (14.0, 14.0, 14, 1, 3600, 0, true, false, false, RESET_STATE), // :5625-5632
+            497 => (30.0, 30.0, 2, 3, 3600, 0, true, false, false, RESET_STATE), // :5742-5750
+            498 => (6.0, 6.0, 1, -1, 180, 0, true, false, false, RESET_STATE), // :5751-5759
+            501 => (15.0, 15.0, 2, 1, 3600, 0, true, false, false, (false, -2, false, -1, 0, 1.1)), // :5760-5768
+            508 => (16.0, 16.0, 1, -1, 3600, 0, true, false, false, RESET_STATE), // :5816-5823
+            510 => (18.0, 18.0, 2, 1, 3600, 0, true, false, false, RESET_STATE), // :5833-5841
+            520 => (22.0, 22.0, 2, 3, 3600, 0, true, false, false, RESET_STATE), // :5938-5947
+            538 => (12.0, 12.0, 14, -1, 120, 1, true, false, false, (false, -2, false, -1, 255, 1.0)), // :6171-6181
+            577 => (4.0, 4.0, 1, -1, 600, 2, true, false, false, (false, -2, false, -1, 255, 1.2)), // :6310-6321
+            583 => (8.0, 8.0, 2, 1, 3600, 0, true, false, false, (false, -2, false, -1, 0, 0.8)), // :6365-6372
+            585 => (26.0, 26.0, 1, 3, 3600, 0, true, false, false, (false, -2, false, -1, 255, 1.0)), // :6389-6397
+            587 => (10.0, 10.0, 1, 1, 3600, 0, true, false, false, (false, -2, false, -1, 255, 1.0)), // :6407-6415
+            588 => (14.0, 14.0, 16, -1, 180, 0, true, false, false, RESET_STATE), // :6416-6425
+            589 => (10.0, 10.0, 2, 1, 3600, 0, true, false, false, RESET_STATE), // :6373-6379
+            592 => (8.0, 8.0, 1, 1, 3600, 3, true, false, false, (false, -2, false, -1, 255, 1.0)), // :6450-6459
+            593 => (16.0, 16.0, 1, 1, 3600, 1, true, false, false, (false, -2, false, -1, 255, 1.0)), // :6460-6469
+            594 => (40.0, 40.0, 1, 1, 3600, 2, true, false, false, (false, -2, false, -1, 255, 1.0)), // :6470-6477
+            599 => (22.0, 22.0, 2, 6, 3600, 0, true, false, false, RESET_STATE), // :6522-6530
+            616 => (14.0, 14.0, 1, 1, 270, 2, true, false, false, (false, -2, false, -1, 255, 1.0)), // :6673-6684
+            619 => (14.0, 14.0, 29, 1, 3600, 0, true, false, false, (false, -2, false, -1, 255, 1.0)), // :6712-6721
+            631 => (10.0, 10.0, 122, 1, 1200, 1, false, true, false, (false, -2, false, -1, 255, 1.0)), // :6820-6833
+            637 => (10.0, 10.0, 16, -1, 300, 0, true, false, false, RESET_STATE), // :6891-6899
+            671 => (10.0, 10.0, 1, -1, 3600, 0, true, false, false, (false, -2, false, -1, 255, 1.0)), // :7228-7237
+            676 => (10.0, 10.0, 1, -1, 3600, 0, true, false, false, (false, -2, false, -1, 255, 1.0)), // :7273-7282
+            682 => (12.0, 12.0, 1, 1, 30, 0, true, false, false, (false, -2, false, -1, 0, 1.2)), // :7315-7324
+            684 => (16.0, 16.0, 1, 5, 60, 0, false, false, false, (false, -2, false, -1, 255, 1.0)), // :7337-7348
+            711 => (21.0, 21.0, 1, 1, 3600, 1, true, false, false, (true, -1, false, -1, 255, 0.7)), // :7580-7592
+            712 => (10.0, 10.0, 1, 1, 600, 1, true, false, false, (false, -2, false, -1, 255, 1.0)), // :7593-7603
+            731 => (10.0, 10.0, 29, 1, 90, 1, true, false, false, (false, -2, false, -1, 255, 1.0)), // :7738-7748
+            756 => (32.0, 32.0, 157, 4, 3600, 0, false, false, false, (true, 25, false, -1, 255, 1.0)), // :7837-7850
+            765 => (18.0, 18.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :7923-7932
+            772 => (22.0, 22.0, 1, 1, 3600, 1, true, false, false, RESET_STATE), // :7937-7945
+            773 => (22.0, 22.0, 16, -1, 180, 0, false, false, false, RESET_STATE), // :7946-7955
+            814 => (10.0, 10.0, 1, -1, 3600, 0, false, false, false, (false, -2, false, -1, 255, 1.0)), // :7970-7983
+            816 => (26.0, 32.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :8023-8032
+            821 => (20.0, 36.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :8080-8089
+            825 => (26.0, 32.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :8095-8104
+            854 => (26.0, 32.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :8237-8246
+            858 => (26.0, 20.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :8287-8296
+            859 => (20.0, 32.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :8297-8306
+            860 => (20.0, 20.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :8307-8316
+            861 => (10.0, 10.0, 2, 1, 3600, 0, true, false, false, RESET_STATE), // :8317-8324
+            867 => (22.0, 22.0, 3, -1, 3600, 0, true, false, false, RESET_STATE), // :8376-8385
+            868 => (18.0, 18.0, 2, 1, 3600, 0, true, false, false, RESET_STATE), // :8386-8393
+            869 => (18.0, 18.0, 2, 1, 3600, 0, true, false, false, RESET_STATE), // :8386-8393
+            875 => (20.0, 20.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :8444-8453
+            876 => (5.0, 5.0, 1, 8, 3600, 3, true, false, false, (false, -2, false, -1, 255, 1.4)), // :8467-8480
+            884 => (20.0, 20.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :8537-8546
+            890 => (20.0, 20.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :8572-8581
+            891 => (20.0, 20.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :8572-8581
+            897 => (20.0, 20.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :8617-8626
+            899 => (20.0, 20.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :8640-8649
+            900 => (20.0, 20.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :8640-8649
+            902 => (20.0, 20.0, 3, -1, 3600, 1, true, false, false, RESET_STATE), // :8650-8659
+            903 => (22.0, 22.0, 16, -1, 180, 0, true, false, false, RESET_STATE), // :8660-8668
+            904 => (22.0, 22.0, 16, -1, 180, 0, true, false, false, RESET_STATE), // :8660-8668
+            905 => (22.0, 22.0, 16, -1, 180, 0, true, false, false, RESET_STATE), // :8660-8668
+            906 => (22.0, 22.0, 16, -1, 180, 0, true, false, false, RESET_STATE), // :8660-8668
+            909 => (12.0, 12.0, 2, 1, 3600, 0, true, false, false, RESET_STATE), // :8690-8698
+            910 => (22.0, 22.0, 16, -1, 180, 0, true, false, false, RESET_STATE), // :8699-8707
+            911 => (22.0, 22.0, 16, -1, 180, 0, false, false, false, RESET_STATE), // :8708-8717
+            936 => (14.0, 14.0, 2, 1, 3600, 0, true, false, false, (false, -2, false, -1, 101, 1.0)), // :8950-8958
+            958 => (20.0, 20.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :9101-9110
+            959 => (20.0, 20.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :9111-9120
+            960 => (20.0, 20.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :9121-9131
+            979 => (10.0, 10.0, 2, 2, 3600, 0, true, false, false, (false, -2, false, -1, 255, 1.0)), // :9279-9290
+            996 => (18.0, 18.0, 2, 1, 3600, 0, true, false, false, RESET_STATE), // :9512-9519
+            998 => (20.0, 20.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :9555-9564
+            1000 => (22.0, 22.0, 3, -1, 3600, 0, true, false, false, RESET_STATE), // :9545-9554
+            1002 => (260.0, 260.0, 16, -1, 2, 0, false, false, true, (false, -2, true, 15, 255, 1.0)), // :9577-9591
+            1003 => (26.0, 26.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :9592-9601
+            1004 => (26.0, 26.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :9602-9611
+            1012 => (18.0, 18.0, 2, 1, 3600, 0, true, false, false, RESET_STATE), // :9678-9686
+            1023 => (26.0, 26.0, 1, 1, 180, 0, true, false, false, (true, -1, false, -1, 255, 1.0)), // :9735-9746
+            1027 => (26.0, 26.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :9779-9788
+            1052 => (22.0, 22.0, 3, -1, 3600, 0, true, false, false, RESET_STATE), // :10031-10039
+            1077 => (22.0, 22.0, 16, -1, 180, 0, true, false, false, RESET_STATE), // :10112-10120
+            1086 => (22.0, 22.0, 16, -1, 300, 0, true, false, false, RESET_STATE), // :10187-10199
+            1087 => (22.0, 22.0, 16, -1, 300, 0, false, false, false, RESET_STATE), // :10187-10199
+            1095 => (20.0, 20.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :10277-10286
+            1096 => (20.0, 20.0, 26, -1, 18000, 0, true, false, false, RESET_STATE), // :10277-10286
+            1099 => (39.0, 39.0, 1, -1, 600, 0, false, false, false, (false, -2, false, -1, 255, 0.6)), // :10306-10319
             _ => return None,
         };
     let (state_local, state_local_cooldown) = match kind {
@@ -12265,5 +12402,215 @@ mod tests {
             "friendly=true (:4934), hostile stock false"
         );
         assert!(!d.minion && !d.sentry);
+    }
+
+    /// a04-0024 / a10-0003 — the 17 melee projectile kinds the audit listed
+    /// as row-less (19 Flamarang `Projectile.cs:1023-1032`, 118 `:2100`,
+    /// 119 `:2111`, 182 `:2720`, 301 `:3950`, 306 `:4008`, 320 `:4164`,
+    /// 333 `:4292`, 383 `:4689`, 483 `:5625`, 497 `:5742`, 684 `:7337`,
+    /// 867 `:8376`, 902 `:8650`, 1000 `:9545`, 1012 `:9678`, 1052 `:10031`):
+    /// every one has a `proj_data` row with its SetDefaults box / aiStyle /
+    /// penetrate / updates and the `melee` flag, so `spawn_with_data_ai`
+    /// no longer returns None.
+    #[test]
+    fn a04_0024_proj_data_rows_for_the_17_melee_kinds_match_set_defaults() {
+        // (kind, w, h, aiStyle, penetrate, timeLeft, extraUpdates, tileCollide)
+        const ROWS: [(u16, f32, f32, u8, i32, i32, u32, bool); 17] = [
+            (19, 22.0, 22.0, 3, -1, 3600, 0, true),
+            (118, 10.0, 10.0, 28, 1, 3600, 0, true),
+            (119, 14.0, 14.0, 28, 3, 3600, 0, true),
+            (182, 30.0, 30.0, 3, 10, 3600, 1, true),
+            (301, 38.0, 38.0, 3, 1000, 3600, 2, true),
+            (306, 14.0, 14.0, 2, 1, 3600, 1, true),
+            (320, 34.0, 34.0, 3, -1, 3600, 0, true),
+            (333, 34.0, 34.0, 3, -1, 3600, 0, true), // 38 * scale 0.9
+            (383, 34.0, 34.0, 3, -1, 3600, 0, true),
+            (483, 14.0, 14.0, 14, 1, 3600, 0, true),
+            (497, 30.0, 30.0, 2, 3, 3600, 0, true),
+            (684, 16.0, 16.0, 1, 5, 60, 0, false),
+            (867, 22.0, 22.0, 3, -1, 3600, 0, true),
+            (902, 20.0, 20.0, 3, -1, 3600, 1, true),
+            (1000, 22.0, 22.0, 3, -1, 3600, 0, true),
+            (1012, 18.0, 18.0, 2, 1, 3600, 0, true),
+            (1052, 22.0, 22.0, 3, -1, 3600, 0, true),
+        ];
+        for (k, w, h, ai, pen, life, extra, tile) in ROWS {
+            let d = proj_data(k).unwrap_or_else(|| panic!("kind {k} must have a row"));
+            assert_eq!((d.w, d.h), (w, h), "kind {k}");
+            assert_eq!(d.ai_style, ai, "kind {k}");
+            assert_eq!(d.penetrate, pen, "kind {k}");
+            assert_eq!(d.time_left, life, "kind {k}");
+            assert_eq!(d.extra_updates, extra, "kind {k}");
+            assert_eq!(d.tile_collide, tile, "kind {k}");
+            assert!(d.melee, "kind {k} melee = true in SetDefaults");
+        }
+        let d119 = proj_data(119).unwrap();
+        assert!(d119.uses_id_static_immunity, "(:2121)");
+        assert_eq!(d119.id_static_hit_cooldown, 10, "(:2122)");
+        let d301 = proj_data(301).unwrap();
+        assert!(d301.uses_local_immunity, "(:3959)");
+        assert_eq!(d301.local_hit_cooldown, 10, "(:3960)");
+        assert_eq!(proj_data(684).unwrap().alpha, 255, "(:7344)");
+        assert_eq!(proj_data(333).unwrap().scale, 0.9, "(:4298)");
+        assert_eq!(set_defaults_light(19), 1.0, "(:1030)");
+        assert_eq!(set_defaults_light(182), 0.15, "(:2722)");
+        assert_eq!(set_defaults_light(867), 0.6, "(:8384)");
+        assert_eq!(set_defaults_light(1000), 0.6, "(:9553)");
+    }
+
+    /// a10-0003 — the 113 `Projectile.SetDefaults` arms that had no `proj_data`
+    /// row (`Projectile.cs:1023-10730`).
+    const A10_0003_ROWS: [u16; 113] = [
+        19, 21, 111, 112, 118, 119, 174, 182, 196, 257, 289, 300, 301, 303, 306, 311, 318, 320,
+        330, 333, 334, 353, 370, 371, 383, 424, 425, 426, 437, 470, 471, 483, 497, 498, 501,
+        508, 510, 520, 538, 577, 583, 585, 587, 588, 589, 592, 593, 594, 599, 616, 619, 631,
+        637, 671, 676, 682, 684, 711, 712, 731, 756, 765, 772, 773, 814, 816, 821, 825, 854,
+        858, 859, 860, 861, 867, 868, 869, 875, 876, 884, 890, 891, 897, 899, 900, 902, 903,
+        904, 905, 906, 909, 910, 911, 936, 958, 959, 960, 979, 996, 998, 1000, 1002, 1003,
+        1004, 1012, 1023, 1027, 1052, 1077, 1086, 1087, 1095, 1096, 1099,
+    ];
+
+    /// Every kind of the 113-row set resolves `proj_data`, spawns through the
+    /// pool seam (no silent `None`), and packs its `Projectile_<id>` sheet via
+    /// `spawnable_kinds()`.
+    #[test]
+    fn a10_0003_the_113_setdefaults_rows_resolve_and_spawn() {
+        let spawnable = spawnable_kinds();
+        for k in A10_0003_ROWS {
+            let d = proj_data(k).unwrap_or_else(|| panic!("kind {k} has no row"));
+            assert!(d.w > 0.0 && d.h > 0.0, "kind {k} box");
+            assert!(spawnable.contains(&k), "kind {k} not in spawnable_kinds()");
+            let mut pool = crate::projectile::ProjectilePool::new();
+            assert!(
+                pool.spawn_with_data(k, 10.0, 10.0, 1.0, 0.0, 15, 3.0).is_some(),
+                "kind {k} dropped by spawn_with_data"
+            );
+        }
+        // Spot checks of the C# `SetDefaults` constants (post-scale box,
+        // `Projectile.cs:10727-10728`).
+        let flamarang = proj_data(19).unwrap();
+        assert_eq!(
+            (flamarang.w, flamarang.h, flamarang.ai_style, flamarang.penetrate),
+            (22.0, 22.0, 3, -1),
+            ":1023-1032"
+        );
+        assert!(flamarang.melee && !flamarang.ranged);
+        assert!((flamarang.light - 1.0).abs() < 1e-6, ":1030 light = 1f");
+        let hatchet = proj_data(182).unwrap();
+        assert_eq!(
+            (hatchet.w, hatchet.h, hatchet.ai_style, hatchet.penetrate, hatchet.extra_updates),
+            (30.0, 30.0, 3, 10, 1),
+            ":2720-2730"
+        );
+        assert!(hatchet.melee);
+        assert!((hatchet.light - 0.15).abs() < 1e-6, ":2722 light = 0.15f");
+        let knife = proj_data(497).unwrap();
+        assert_eq!(
+            (knife.w, knife.h, knife.ai_style, knife.penetrate),
+            (30.0, 30.0, 2, 3),
+            ":5742-5750"
+        );
+        assert!(knife.melee);
+        let frostbeam = proj_data(257).unwrap();
+        assert_eq!(
+            (frostbeam.w, frostbeam.h, frostbeam.ai_style, frostbeam.penetrate,
+             frostbeam.time_left, frostbeam.extra_updates),
+            (4.0, 4.0, 1, -1, 600, 1),
+            ":3435-3450"
+        );
+        assert!(frostbeam.alpha == 255 && frostbeam.scale == 1.2);
+        assert!(frostbeam.magic && frostbeam.ignore_water);
+        assert!((frostbeam.light - 0.75).abs() < 1e-6, ":3443");
+        let ice_bolt = proj_data(118).unwrap();
+        assert_eq!(
+            (ice_bolt.w, ice_bolt.h, ice_bolt.ai_style, ice_bolt.penetrate, ice_bolt.alpha),
+            (10.0, 10.0, 28, 1, 255),
+            ":2100-2110"
+        );
+        assert!(ice_bolt.melee);
+        let frostbrand = proj_data(119).unwrap();
+        assert_eq!(
+            (frostbrand.w, frostbrand.h, frostbrand.ai_style, frostbrand.penetrate),
+            (14.0, 14.0, 28, 3),
+            ":2111-2123"
+        );
+        assert!(frostbrand.melee);
+        assert!(frostbrand.uses_id_static_immunity && frostbrand.id_static_hit_cooldown == 10);
+        let ice_spike = proj_data(174).unwrap();
+        assert_eq!(
+            (ice_spike.w, ice_spike.h, ice_spike.ai_style, ice_spike.penetrate, ice_spike.alpha),
+            (6.0, 6.0, 1, -1, 255),
+            ":2636-2645"
+        );
+        assert_eq!(set_defaults_loyalty(174), (false, true), "174 hostile-only");
+        // Post-scale: 21 (16 x 1.2 = 19), 333 (38 x 0.9 = 34), 876 (4 x 1.4 = 5),
+        // 1099 (66 x 0.6 = 39); 936 alpha 101 from Opacity 0.6f; 616 life 270.
+        assert_eq!((proj_data(21).unwrap().w, proj_data(21).unwrap().scale), (19.0, 1.2));
+        assert_eq!((proj_data(333).unwrap().w, proj_data(333).unwrap().scale), (34.0, 0.9));
+        assert_eq!((proj_data(876).unwrap().w, proj_data(876).unwrap().scale), (5.0, 1.4));
+        assert_eq!((proj_data(1099).unwrap().w, proj_data(1099).unwrap().scale), (39.0, 0.6));
+        assert!(proj_data(876).unwrap().magic, ":8477");
+        assert_eq!(proj_data(936).unwrap().alpha, 101, ":8957 Opacity = 0.6f");
+        assert_eq!(proj_data(616).unwrap().time_left, 270, ":6683 90 * MaxUpdates");
+        assert_eq!(proj_data(902).unwrap().extra_updates, 1, ":8658 MaxUpdates = 2");
+        // 631 PhantasmArrow: arrow + ranged, tileCollide false, ignoreWater.
+        let arrow = proj_data(631).unwrap();
+        assert!(arrow.arrow && arrow.ranged && !arrow.tile_collide && arrow.ignore_water);
+        assert_eq!((arrow.ai_style, arrow.time_left, arrow.extra_updates), (122, 1200, 1));
+        // Pet rows: timeLeft *= 5 and netImportant (`:2023-2032` etc.).
+        for k in [111u16, 112, 334, 353, 765, 816, 821, 825, 854, 858, 859, 860, 875, 884, 890,
+                  891, 897, 899, 900, 958, 959, 960, 998, 1003, 1004, 1027, 1095, 1096] {
+            let d = proj_data(k).unwrap();
+            assert_eq!(d.ai_style, 26, "kind {k}");
+            assert_eq!((d.penetrate, d.time_left), (-1, 18000), "kind {k}");
+            assert!(d.net_important, "kind {k} netImportant");
+        }
+        // 861 is netImportant without being a pet (`:8317-8324`).
+        assert!(proj_data(861).unwrap().net_important, ":8319");
+        // 1002 Trap: friendly + hostile + trap, idStatic 15, 260x260.
+        let trap = proj_data(1002).unwrap();
+        assert!(trap.trap && trap.uses_id_static_immunity && trap.id_static_hit_cooldown == 15);
+        assert_eq!((trap.w, trap.h, trap.time_left), (260.0, 260.0, 2));
+        assert_eq!(set_defaults_loyalty(1002), (true, true), "1002 friendly+hostile");
+        // 1086 / 1087 bombs: only 1087 clears tileCollide.
+        assert!(proj_data(1086).unwrap().tile_collide);
+        assert!(!proj_data(1087).unwrap().tile_collide);
+    }
+
+    /// Every item whose `projectile` falls in the 113-kind set (81 distinct
+    /// kinds: Flamarang 119 -> 19, Possessed Hatchet 1122 -> 182, Shadow Flame
+    /// Knife 3054 -> 497, ...) now resolves `proj_data`; the 41 other itemdata
+    /// shoot ids (kites etc.) stay out of this set's scope.
+    #[test]
+    fn a10_0003_itemdata_shots_in_the_113_set_resolve() {
+        let mut referenced = [false; 113];
+        for it in crate::itemdata::ITEMS.iter() {
+            if let Some(k) = it.projectile {
+                if let Some(pos) = A10_0003_ROWS.iter().position(|&r| r == k) {
+                    referenced[pos] = true;
+                    assert!(
+                        proj_data(k).is_some(),
+                        "item {} ({}) shoots rowless kind {k}",
+                        it.id,
+                        it.name
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            referenced.iter().filter(|&&b| b).count(),
+            81,
+            "the 81 distinct itemdata-referenced kinds of the 113-row set"
+        );
+        for (item_id, kind) in [
+            (119u16, 19u16), (1122, 182), (3054, 497), (724, 118), (676, 119), (1825, 320),
+            (1918, 333), (4764, 867), (5298, 1000), (5519, 1052), (1782, 311), (2750, 424),
+            (3018, 483), (3105, 510), (3379, 599), (4347, 876), (5147, 979), (5460, 1023),
+            (5594, 1086), (5595, 1087),
+        ] {
+            let it = crate::registry::item(item_id).unwrap_or_else(|| panic!("item {item_id}"));
+            assert_eq!(it.projectile, Some(kind), "item {item_id} ({})", it.name);
+            assert!(proj_data(kind).is_some(), "item {item_id} shoots rowless kind {kind}");
+        }
     }
 }

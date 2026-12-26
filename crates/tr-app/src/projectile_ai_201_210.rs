@@ -196,13 +196,16 @@ pub(crate) fn ai_thrown_melee(p: &mut Projectile, rng: &mut dyn DropRng) {
 /// and the velocity is RESTORED to `lastVelocity` (the weapon bounces back,
 /// then the AI's return state fades it).
 pub(crate) fn thrown_melee_collision(p: &mut Projectile, world: &World) {
+    let old_pos = p.pos; // A04-0005 — the `:17023` latch before HandleMovement
     if !p.tile_collide {
         let free_disp = crate::projectile_wet::free_move_velocity(p);
         p.pos += free_disp;
+        p.park_tail_switch(old_pos, false);
         return;
     }
     let last_velocity = p.vel;
-    let (flag, wet_vel) = crate::projectile_ai_91_100::handle_movement_slice(p, world, true);
+    let (flag, wet_vel, hoik_ran) =
+        crate::projectile_ai_91_100::handle_movement_slice(p, world, true);
     if flag {
         // `:19820-19821` — arm the return, restore the velocity.
         p.ai[1] = 1.0;
@@ -215,6 +218,7 @@ pub(crate) fn thrown_melee_collision(p: &mut Projectile, world: &World) {
     } else {
         p.vel
     };
+    p.park_tail_switch(old_pos, hoik_ran);
 }
 
 /// `AI_202_TorchGodHelper` (`Projectile.cs:40581-40621`) — the Torch God's

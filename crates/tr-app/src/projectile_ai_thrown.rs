@@ -858,6 +858,80 @@ fn update_113_draw_layer(p: &mut Projectile, npcs: &[Npc]) {
     }
 }
 
+/// `Collision.HitTiles(position, lastVelocity, width, height)`
+/// (`Collision.cs:3076-3121`) as called by the 1024 card's tile-stick arm
+/// (`Projectile.cs:18307`): the swept-box solid scan
+/// ([`crate::collision::hit_tiles`]) then, per hit cell,
+/// `WorldGen.KillTile(i, j, fail: true, effectOnly: true)` — the
+/// `CheckTileBreakability == 2` refusal (`WorldGen.cs:64165-64173`) and the
+/// 470/475 `| fail` refusal (`:64324-64327`) return before the dust loop
+/// (`:64328-64336`), which runs `KillTile_GetTileDustAmount(fail: true)` ×
+/// `KillTile_MakeTileDust` on `Main.rand` (= `genRand`). Production streams
+/// (a concrete `UnifiedRandom` + the live pool) run the full
+/// `world_dust_tile::tile_break_burst` port; the draw-only sink / scripted
+/// streams replay the ladder picks + the `Dust.NewDust` six-draw body.
+/// A04-0031 / Projectile.cs:18307.
+fn card_hit_tiles_dust(
+    p: &Projectile,
+    world: &World,
+    rng: &mut dyn DropRng,
+    sink: &mut StickerDust<'_>,
+) {
+    // `HitTiles` reads the pre-collision velocity (`lastVelocity`) and the
+    // full projectile box at the pre-move position.
+    let hits = crate::collision::hit_tiles(
+        world,
+        [p.pos.x, p.pos.y],
+        [p.vel.x, p.vel.y],
+        p.w as i32,
+        p.h as i32,
+    );
+    for (x, y) in hits {
+        // `:64165-64173` — the unbreakable refusal returns before the dust.
+        if tr_core::edit::check_tile_breakability(world, x, y) == 2 {
+            continue;
+        }
+        let Some(tile) = world.tile(x, y).copied() else {
+            continue;
+        };
+        // `:64324-64327` — `CheckTileBreakability2_ShouldTileSurvive | fail`
+        // holds for `fail = true`: 470/475 return without dust.
+        if matches!(tile.kind, 470 | 475) {
+            continue;
+        }
+        let amount = crate::collision::tile_dust_amount(tile.kind, true, tile.frame_x);
+        for _ in 0..amount {
+            let mut pooled = false;
+            if let StickerDust::Pool { dust, ctx } = sink {
+                if let Some(ur) = rng.as_unified_random() {
+                    // The pool's initial `Main.DiscoR/G/B` (no disco access on
+                    // this entry; the disco arms only colour the dust).
+                    crate::world_dust_tile::tile_break_burst(
+                        ur,
+                        [255, 0, 0],
+                        &mut **dust,
+                        &**ctx,
+                        world,
+                        x,
+                        y,
+                        &tile,
+                        true,
+                    );
+                    pooled = true;
+                }
+            }
+            if !pooled {
+                let dust_type = crate::projectile_ai_misc::kill_tile_make_tile_dust_replay(
+                    tile.kind,
+                    tile.frame_x,
+                    rng,
+                );
+                crate::projectile_ai_201_210::new_dust_direct_draws(rng, dust_type, 16, 16);
+            }
+        }
+    }
+}
+
 fn target_sticker_step_body(
     p: &mut Projectile,
     world: &World,
@@ -1314,7 +1388,11 @@ fn target_sticker_step_body(
         let hit_y = crate::player::collides_rect(world, ox, ny, cw, ch);
         if hit_x || hit_y {
             if p.ai[0] == 0.0 {
-                // `:18307-18309` — HitTiles (skip) + the Item10 cue, then
+                // `:18307` — Collision.HitTiles(position, lastVelocity,
+                // width, height): the KillTile effectOnly dust draws on the
+                // same Main.rand stream BEFORE the Item10 cue (A04-0031).
+                card_hit_tiles_dust(p, world, rng, sink);
+                // `:18308-18309` — the Item10 cue, then
                 // `position += velocity` with the TileCollision-resolved
                 // velocity (the blocked axis zeroed).
                 p.wants_sound = Some((2, 10, p.pos.x, p.pos.y, 0.0, 1.0));
@@ -3349,5 +3427,71 @@ mod tests {
             (b.vel.x - 9.9).abs() < 1e-5,
             "the 181 refuses the wet NPC and steers to the ahead aim (:27708)"
         );
+    }
+
+    /// A04-0031 — the 1024 card's tile-stick arm (`Projectile.cs:18303-18318`)
+    /// calls `Collision.HitTiles(position, lastVelocity, width, height)`
+    /// (`:18307`) BEFORE the Item10 cue: per hit solid cell
+    /// `WorldGen.KillTile(i, j, fail: true, effectOnly: true)`
+    /// (`Collision.cs:3116`) runs the `KillTile_GetTileDustAmount(fail: true)`
+    /// × `KillTile_MakeTileDust` loop (`WorldGen.cs:64328-64332`) on the same
+    /// `Main.rand` stream. Stone (kind 1) = 3 dusts × the six
+    /// `Dust.NewDust(..., 16, 16, 1)` internals (`Dust.cs:177-197`) = 18 ints
+    /// spent before the sound; a non-colliding step spends none, and the live
+    /// pool path spawns the three type-1 dusts.
+    #[test]
+    fn a04_0031_card_hit_tiles_draws_kill_tile_dust() {
+        let mut w = empty_world();
+        let i = w.index(31, 30); // px 496..512 × 480..496
+        w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        // 16×16 card at (480, 482) moving (10, 0): the 4×4 centred collision
+        // box (486..490 × 488..492) enters tile (31, 30); HitTiles scans the
+        // full 16×16 row box at position + lastVelocity.
+        let mut p = proj(crate::projectile::DEAD_CELLS_KILLING_DECK_CARD);
+        p.active = true;
+        p.ai[0] = 0.0;
+        p.ai[1] = 10.0; // past tick 1: no tick-1 frame/dust fan
+        p.ai[2] = 0.0; // no sine flutter
+        p.pos = Vec2::new(480.0, 482.0);
+        p.vel = Vec2::new(10.0, 0.0);
+        let mut rng = census();
+        target_sticker_step(&mut p, &w, &[], &mut rng, None);
+        assert_eq!(p.ai[0], 1.0, "the card pins to the tile (:18311-18315)");
+        assert_eq!(p.ai[1], -1.0);
+        assert_eq!(p.wants_sound, Some((2, 10, 480.0, 482.0, 0.0, 1.0)));
+        // Fail amount 3 (`:67239-67244`), the stone ladder draws no genRand
+        // pick, type 1 has no NewDust tweak: 3 × 6 = 18 int draws.
+        assert_eq!(
+            (rng.ints, rng.floats, rng.doubles),
+            (18, 0, 0),
+            "3 KillTile dusts × 6 Dust.NewDust internals before the Item10 cue"
+        );
+        // A miss (card left of the tile, slow step) draws nothing.
+        let mut m = proj(crate::projectile::DEAD_CELLS_KILLING_DECK_CARD);
+        m.active = true;
+        m.ai[0] = 0.0;
+        m.ai[1] = 10.0;
+        m.pos = Vec2::new(400.0, 482.0);
+        m.vel = Vec2::new(1.0, 0.0);
+        let mut rng_m = census();
+        target_sticker_step(&mut m, &w, &[], &mut rng_m, None);
+        assert_eq!(m.ai[0], 0.0, "no contact: the card keeps flying");
+        assert_eq!((rng_m.ints, rng_m.floats, rng_m.doubles), (0, 0, 0));
+        // Live pool + concrete stream: the full KillTile_MakeTileDust port
+        // lands the three type-1 dusts on the pool stream.
+        let (mut dust, dctx) = scratch_dust(&w);
+        let mut p2 = proj(crate::projectile::DEAD_CELLS_KILLING_DECK_CARD);
+        p2.active = true;
+        p2.ai[0] = 0.0;
+        p2.ai[1] = 10.0;
+        p2.pos = Vec2::new(480.0, 482.0);
+        p2.vel = Vec2::new(10.0, 0.0);
+        let mut ur = tr_core::UnifiedRandom::new(12345);
+        target_sticker_step_dusted_to_return(&mut p2, &w, &[], &mut ur, None, &mut dust, &dctx);
+        assert_eq!(p2.ai[0], 1.0);
+        let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(live.len(), 3, "3 stone dusts from the tile hit");
+        assert!(live.iter().all(|d| d.dust_type == 1), "stone dust type 1");
     }
 }

@@ -544,6 +544,9 @@ fn fishing_check(
                     inputs.unlocked_slime_red_spawn,
                     is_lava_bait(inputs.bait_type),
                     inputs.acc_lava_fishing,
+                    // A04-0032 / `:20869-20879` — `FishingCheck_RollItemDrop`'s
+                    // sonar branch's `Main.rand` draws ride the caller stream.
+                    inputs.sonar_potion,
                     rng,
                 );
                 p.ai[1] = res.ai1;
@@ -1063,5 +1066,23 @@ mod tests {
         let mut rng = LogRng(Vec::new());
         fishing::spawn_fake_fish_in_water(&w, &ctx, &none, 30, 10, &mut rng);
         assert!(rng.0.is_empty(), "empty displayable list: no draws");
+    }
+
+    /// A04-0032 — `FishingCheck`'s wiring forwards the player's sonar flag
+    /// into `fishing::set_fishing_check_results`, where the
+    /// `FishingCheck_RollItemDrop` sonar branch (`Projectile.cs:20869-20879`)
+    /// consumes its `Main.rand` draws on the pass stream.
+    #[test]
+    fn a04_0032_fishing_check_forwards_the_sonar_flag() {
+        let src = include_str!("projectile_bobber.rs");
+        let start = src
+            .find("fishing::set_fishing_check_results(")
+            .expect("the call site exists");
+        let call = &src[start..];
+        let args = &call[..call.find(");").expect("the call closes")];
+        assert!(
+            args.contains("inputs.sonar_potion"),
+            "the sonar flag must reach set_fishing_check_results"
+        );
     }
 }

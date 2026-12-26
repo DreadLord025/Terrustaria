@@ -70,9 +70,11 @@
 //! * `Player.mount.Active && mount.CanFly` → `mount.is_active() &&
 //!   mount.can_fly()` (the port's `CanFly(player)` overload folds to the
 //!   table check, `mount.rs:2450`).
-//! * The pet keep-alive flags' GRANT side (the pet buff/item pass) is
-//!   unported — the flags stay false until it lands; the AI-side
-//!   clear/pin behaviour is exact.
+//! * A04-0026: the pet keep-alive flags' grant/clear store is
+//!   `Player.pet_flags[kind]` — the buff pass grants it (`buff_effects_accessory`
+//!   `PET_BUFF_ARMS`, `buff_frame_wiring` `apply_status_slot`) and the
+//!   keep-alive below clears/pins on it (the C# per-type bools are not the
+//!   port's live store).
 
 use glam::Vec2;
 use tr_core::World;
@@ -219,64 +221,21 @@ pub(crate) fn ai026_a_tick(
 
 /// The per-type pet keep-alive block — death clears the player flag, a
 /// live flag pins `timeLeft = 2`. The C# clears the flag *first*, then a
-/// second `if` re-reads it (`Projectile.cs:59259-59269`), so a flag
+/// second `if` re-reads it (`Projectile.cs:59259-59885`), so a flag
 /// standing on the death tick is already false and does **not** pin.
+/// A04-0026: the flags live in `Player::pet_flags`, indexed by the pet
+/// projectile id (the buff pass grants `pet_flags[kind]`; the C# per-type
+/// bools were never set in the port) — the slice-B shape
+/// (`projectile_ai026_b.rs:180-188`).
 fn keep_alive(p: &mut Projectile, player: &mut Player) {
-    let dead = player.dead;
-    if dead {
-        match p.kind {
-            // `:59259-59269`
-            BABY_EATER => player.eater = false,
-            // `:59270-59280`
-            BABY_SKELETRON_HEAD => player.skeletron = false,
-            // `:59281-59291`
-            BABY_HORNET => player.hornet = false,
-            // `:59292-59302`
-            TIKI_SPIRIT => player.tiki = false,
-            // `:59380-59390`
-            WISP => player.wisp = false,
-            // `:59468-59478`
-            ZEPHYR_FISH => player.zephyrfish = false,
-            // `:59501-59511`
-            SHARK_PUP => player.pet_flag_baby_shark = false,
-            // `:59512-59522`
-            LIL_HARPY => player.pet_flag_lil_harpy = false,
-            // `:59534-59544`
-            GLITTERY_BUTTERFLY => player.pet_flag_glittery_butterfly = false,
-            // `:59655-59665`
-            QUEEN_BEE_PET => player.pet_flag_queen_bee_pet = false,
-            // `:59699-59709`
-            DUKE_FISHRON_PET => player.pet_flag_duke_fishron_pet = false,
-            // `:59710-59720`
-            MOON_LORD_PET => player.pet_flag_moon_lord_pet = false,
-            // `:59754-59764`
-            DD2_BETSY_PET => player.pet_flag_dd2_betsy_pet = false,
-            // `:59875-59885`
-            PUFFERFISH => player.pet_flag_pufferfish = false,
-            _ => {}
-        }
+    let idx = usize::from(p.kind);
+    if player.dead {
+        player.pet_flags[idx] = false;
     }
     // The flag is re-read *after* the death clear (the C# reads it in the
     // second `if`), so a standing flag on the death tick sees the cleared
     // value and does not pin.
-    let held = match p.kind {
-        BABY_EATER => player.eater,
-        BABY_SKELETRON_HEAD => player.skeletron,
-        BABY_HORNET => player.hornet,
-        TIKI_SPIRIT => player.tiki,
-        WISP => player.wisp,
-        ZEPHYR_FISH => player.zephyrfish,
-        SHARK_PUP => player.pet_flag_baby_shark,
-        LIL_HARPY => player.pet_flag_lil_harpy,
-        GLITTERY_BUTTERFLY => player.pet_flag_glittery_butterfly,
-        QUEEN_BEE_PET => player.pet_flag_queen_bee_pet,
-        DUKE_FISHRON_PET => player.pet_flag_duke_fishron_pet,
-        MOON_LORD_PET => player.pet_flag_moon_lord_pet,
-        DD2_BETSY_PET => player.pet_flag_dd2_betsy_pet,
-        PUFFERFISH => player.pet_flag_pufferfish,
-        _ => return,
-    };
-    if held {
+    if player.pet_flags[idx] {
         p.time_left = 2;
     }
 }
@@ -1341,7 +1300,7 @@ mod tests {
     fn the_keep_alive_flag_pins_and_death_clears() {
         let w = world();
         let mut p = owner(&w);
-        p.eater = true;
+        p.pet_flags[usize::from(BABY_EATER)] = true;
         let mut pet = pet(BABY_EATER, 480.0, 480.0);
         pet.time_left = 500;
         let mut rng = RecordRng::default();
@@ -1350,11 +1309,52 @@ mod tests {
         p.dead = true;
         pet.time_left = 500;
         pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
-        assert!(!p.eater, "death clears the flag");
+        assert!(
+            !p.pet_flags[usize::from(BABY_EATER)],
+            "death clears the flag"
+        );
         assert_eq!(pet.time_left, 500, "the cleared flag does not pin (`:59261-59267`)");
         pet.time_left = 500;
         pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
         assert_eq!(pet.time_left, 500, "the cleared flag no longer pins");
+    }
+
+    /// A04-0026 / `Projectile.cs:59259-59885` — every slice-A keep-alive
+    /// block reads the live `pet_flags[kind]` map (the grant side writes
+    /// `pet_flags[usize::from(proj)]`), not the dead C#-named bool fields:
+    /// a live flag pins `timeLeft = 2`, death clears it first and the
+    /// cleared flag does not pin; another pet's flag never pins.
+    #[test]
+    fn a04_0026_keep_alive_blocks_ride_pet_flags() {
+        let w = world();
+        for kind in AI_026_A_KINDS {
+            let mut pl = owner(&w);
+            pl.pet_flags[usize::from(kind)] = true;
+            let mut p = pet(kind, 480.0, 480.0);
+            p.time_left = 500;
+            let mut rng = RecordRng::default();
+            assert!(pet_tick(&mut p, &w, Some(&mut pl), &mut rng));
+            assert_eq!(p.time_left, 2, "kind {kind}: live pet flag pins");
+            pl.dead = true;
+            p.time_left = 500;
+            pet_tick(&mut p, &w, Some(&mut pl), &mut rng);
+            assert!(
+                !pl.pet_flags[usize::from(kind)],
+                "kind {kind}: death clears the pet flag"
+            );
+            assert_eq!(
+                p.time_left, 500,
+                "kind {kind}: cleared flag does not pin"
+            );
+        }
+        // A different pet's flag does not pin this one.
+        let mut pl = owner(&w);
+        pl.pet_flags[usize::from(BABY_EATER)] = true;
+        let mut p = pet(BABY_HORNET, 480.0, 480.0);
+        p.time_left = 500;
+        let mut rng = RecordRng::default();
+        pet_tick(&mut p, &w, Some(&mut pl), &mut rng);
+        assert_eq!(p.time_left, 500, "BABY_EATER flag does not pin the hornet");
     }
 
     /// `:59919-59922` — `ai[0] == -1/-2` (flag11, `:59175`) pins timeLeft = 2.

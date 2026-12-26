@@ -80,6 +80,12 @@
 //!   `Next(4)` + `RotatedByRandom` pair + `NextFloat` (`:45399`) are rolled
 //!   by the pool AFTER the top-3 strike rays' `Damage()` walks — the C#
 //!   order (`:45373-45387` strikes, then `:45396-45401` scatter).
+//! - shared (A04-0028): every `flag` blocked move of the movement wrappers
+//!   (`shadowflame_move`, `nail_move`, `toxic_bubble_move`,
+//!   `ichor_splash_move`, `counterweight_move`) runs
+//!   `blocked_move_cut_prologue` (`Projectile.cs:17926-18001`): the 484
+//!   walk, the unconditional `Next(3)` draw, then on 0 the CrackedBricks
+//!   walk.
 //!
 //! Documented deviations (the module-wide folds, ANALYSIS "W4-d10"):
 //! - `Lighting.AddLight` (`:33512`, `:45408`) — no per-tick AI light layer
@@ -177,19 +183,31 @@ pub(crate) fn ai_shadowflame(p: &mut Projectile) {
 /// (`:19977-19981`), centered (`resizeAnchor` 0.5), and the collision core
 /// is the shared [`handle_movement_slice`] (the hoik sub-step sweep + slope
 /// pass, c17856).
-pub(crate) fn shadowflame_move(p: &mut Projectile, world: &World) {
+pub(crate) fn shadowflame_move(
+    p: &mut Projectile,
+    world: &mut World,
+    local_owner: u8,
+    rng: &mut dyn DropRng,
+) {
+    let old_pos = p.pos; // A04-0005 — the `:17023` latch before HandleMovement
     if !p.tile_collide {
         // `:17490` gate closed — `UpdatePosition` integrates the wet
         // capture while wet, else the velocity.
         let free_disp = crate::projectile_wet::free_move_velocity(p);
         p.pos += free_disp;
+        p.park_tail_switch(old_pos, false);
         p.direction = if p.vel.x < 0.0 { -1 } else { 1 };
         return;
     }
     let last = p.vel;
     // `:17601-17910` — the shared HandleMovement collision slice (hoik
     // sub-step sweep + slope pass).
-    let (_flag, wet_vel) = handle_movement_slice(p, world, true);
+    let (flag, wet_vel, hoik_ran) = handle_movement_slice(p, world, true);
+    if flag {
+        // A04-0028 — `:17926-18001` the blocked-move tile-cut prologue runs
+        // before the 496 arm (`:18727-18751`).
+        blocked_move_cut_prologue(p, world, local_owner, rng);
+    }
     // `:18729-18739` — the X axis.
     if p.vel.x != last.x {
         if p.vel.x.abs() < 1.0 {
@@ -213,6 +231,7 @@ pub(crate) fn shadowflame_move(p: &mut Projectile, world: &World) {
     // `UpdatePosition` (`:20466`) + `AutomaticallyChangesDirection`
     // (`:17292-17299`, called at `:17026` — aiStyle 91 is not excluded).
     p.pos += if p.wet { wet_vel.unwrap_or(p.vel) } else { p.vel };
+    p.park_tail_switch(old_pos, hoik_ran);
     p.direction = if p.vel.x < 0.0 { -1 } else { 1 };
 }
 
@@ -318,16 +337,29 @@ pub(crate) fn ai_nail(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn DropRng) {
 /// sub-step sweep + slope pass, c17856).
 /// `UpdatePosition` (`:20456`) SKIPS the integrate while stuck
 /// (`aiStyle == 93 && ai[0] < 0`); the free/wall states integrate.
-pub(crate) fn nail_move(p: &mut Projectile, world: &World) {
+pub(crate) fn nail_move(
+    p: &mut Projectile,
+    world: &mut World,
+    local_owner: u8,
+    rng: &mut dyn DropRng,
+) {
+    let old_pos = p.pos; // A04-0005 — the `:17023` latch before HandleMovement
     let last = p.vel;
+    let mut hoik_ran = false;
     let mut wet_disp: Option<Vec2> = if p.wet {
         Some(p.wet_capture.unwrap_or(p.vel))
     } else {
         None
     };
     if p.tile_collide {
-        let (_flag, wd) = handle_movement_slice(p, world, true);
+        let (flag, wd, ran) = handle_movement_slice(p, world, true);
+        hoik_ran = ran;
         wet_disp = wd;
+        if flag {
+            // A04-0028 — `:17926-18001` the blocked-move tile-cut prologue
+            // runs before the aiStyle-93 arm (`:18836-18849`).
+            blocked_move_cut_prologue(p, world, local_owner, rng);
+        }
         if p.vel != last {
             // `:18838-18848` — the wall-stuck re-arm.
             p.ai[1] = 0.0;
@@ -345,6 +377,7 @@ pub(crate) fn nail_move(p: &mut Projectile, world: &World) {
         let disp = wet_disp.unwrap_or(p.vel);
         p.pos += disp;
     }
+    p.park_tail_switch(old_pos, hoik_ran);
     // `AutomaticallyChangesDirection` (`:17292-17299` — 93 not excluded).
     p.direction = if p.vel.x < 0.0 { -1 } else { 1 };
 }
@@ -536,6 +569,29 @@ pub(crate) fn ai_toxic_bubble(p: &mut Projectile) {
     }
 }
 
+/// A04-0028 — `HandleMovement`'s blocked-move tile-cut prologue
+/// (`Projectile.cs:17926-18001`), the shared prelude of the `if (flag)`
+/// block: the 484 rolling-cactus walk on every blocked move, then the
+/// unconditional `Main.rand.Next(3)` draw (the first `&&` operand) and the
+/// CrackedBricks (481-483) walk on a 0 roll. The
+/// `owner == local_owner && CanCutTiles() && (friendly || hostile) &&
+/// damage > 0` gate lives in `cut_tiles_in_flight_box` (`CanCutTiles` is
+/// true for every served aiStyle 91-100 kind: 91/93/95/96/99 are not on
+/// the `:15342` refusal list). `p.pos`/`p.vel` are the post-collision
+/// values the C# box reads.
+pub(crate) fn blocked_move_cut_prologue(
+    p: &mut Projectile,
+    world: &mut World,
+    local_owner: u8,
+    rng: &mut dyn DropRng,
+) {
+    crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, rng, false);
+    let cut_roll = rng.next_range(0, 3);
+    if cut_roll == 0 {
+        crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, rng, true);
+    }
+}
+
 /// `HandleMovement`'s collision slice (`Projectile.cs:17483-17915`) for the
 /// non-pet, `!correctSlopeCollision` kinds here (523, 524, 556-561/1079):
 /// the wet arm (`:17626-17713`) or the dry `TileCollision` + hoik sub-step
@@ -546,7 +602,11 @@ pub(crate) fn ai_toxic_bubble(p: &mut Projectile) {
 /// velocity, `p.pos` the slope-adjusted position; returns `(flag, wet_vel)`
 /// for the caller's blocked-move arm and `UpdatePosition` integrate
 /// (`wet ? wetVelocity : velocity`, `:20454-20467`).
-pub(crate) fn handle_movement_slice(p: &mut Projectile, world: &World, flag6: bool) -> (bool, Option<Vec2>) {
+pub(crate) fn handle_movement_slice(p: &mut Projectile, world: &World, flag6: bool) -> (bool, Option<Vec2>, bool) {
+    // A04-0005 — `flag2` (`Projectile.cs:17802`): true once the hoik sub-step
+    // loop runs; the caller passes it to `Projectile::park_tail_switch` after
+    // the `UpdatePosition` integrate for the `:19879-19884` tail plate scan.
+    let mut hoik_ran = false;
     let last = p.vel;
     let (w, h, ox, oy) = p.collision_params();
     let mut vector = Vec2::new(p.pos.x + ox, p.pos.y + oy);
@@ -622,6 +682,8 @@ pub(crate) fn handle_movement_slice(p: &mut Projectile, world: &World, flag6: bo
                 if steps > 300 {
                     break;
                 }
+                // A04-0005 — `:17748` `vector9 = vector` (the pre-step box).
+                let vector9 = vector;
                 let num6 = num3.min(num2);
                 num3 -= num6;
                 let chunk = dir * num6;
@@ -656,6 +718,25 @@ pub(crate) fn handle_movement_slice(p: &mut Projectile, world: &World, flag6: bo
                 vector = Vec2::new(sc.pos[0], sc.pos[1]);
                 p.pos = vector + delta;
                 velocity = Vec2::new(sc.vel[0], sc.vel[1]);
+                // A04-0005 — `:17802-17806`: `flag2 = true`; the per-step
+                // `Collision.SwitchTiles(..., 4)` for the local owner, a moved
+                // box and `!flag4` (`ForcePlateDetection` not false). Parked
+                // for the world-sim drain (the boulder/kite precedent).
+                hoik_ran = true;
+                if p.owner == p.local_owner
+                    && vector != vector9
+                    && !crate::projectile_ai_boulder::force_plate_detection_false(p.kind)
+                {
+                    p.wants_boulder_switches.push((
+                        vector.x,
+                        vector.y,
+                        vector9.x,
+                        vector9.y,
+                        w as i32,
+                        h as i32,
+                        4,
+                    ));
+                }
                 zero += velocity;
             }
             velocity = zero;
@@ -724,7 +805,7 @@ pub(crate) fn handle_movement_slice(p: &mut Projectile, world: &World, flag6: bo
         flag = true;
     }
     p.vel = velocity;
-    (flag, wet_vel)
+    (flag, wet_vel, hoik_ran)
 }
 
 /// The bubble's movement: no per-type `HandleMovement` arm exists for the
@@ -733,15 +814,25 @@ pub(crate) fn handle_movement_slice(p: &mut Projectile, world: &World, flag6: bo
 /// `GetCollisionParams` box (`:19977-19981`), with the swept `TileCollision`
 /// + `SlopeCollision` movement slice above. The free move integrates
 /// (`UpdatePosition` `:20454-20467` — the 523 is not on the skip list).
-pub(crate) fn toxic_bubble_move(p: &mut Projectile, world: &World) {
+pub(crate) fn toxic_bubble_move(
+    p: &mut Projectile,
+    world: &mut World,
+    local_owner: u8,
+    rng: &mut dyn DropRng,
+) {
+    let old_pos = p.pos; // A04-0005 — the `:17023` latch before HandleMovement
     if !p.tile_collide {
         let free_disp = crate::projectile_wet::free_move_velocity(p);
         p.pos += free_disp;
+        p.park_tail_switch(old_pos, false);
         return;
     }
-    let (flag, wet_vel) = handle_movement_slice(p, world, true);
+    let (flag, wet_vel, hoik_ran) = handle_movement_slice(p, world, true);
     // `:19869-19873` — the blocked-move chain's default arm.
     if flag {
+        // A04-0028 — `:17926-18001` the blocked-move tile-cut prologue runs
+        // before the default kill arm.
+        blocked_move_cut_prologue(p, world, local_owner, rng);
         p.pos += p.vel;
         p.kill_time_left = p.time_left;
         p.active = false;
@@ -750,6 +841,7 @@ pub(crate) fn toxic_bubble_move(p: &mut Projectile, world: &World) {
     // `UpdatePosition` (`:20454-20467`) — wet integrates `wetVelocity`, dry
     // the post-arm `velocity`.
     p.pos += if p.wet { wet_vel.unwrap_or(p.vel) } else { p.vel };
+    p.park_tail_switch(old_pos, hoik_ran);
     p.direction = if p.vel.x < 0.0 { -1 } else { 1 };
 }
 
@@ -804,11 +896,20 @@ pub(crate) fn ai_ichor_splash(
 /// axis whose velocity changed off the pre-collision velocity. The free move
 /// integrates; the collision box is the slot's own 10×10 (no
 /// `GetCollisionParams` override for 524).
-pub(crate) fn ichor_splash_move(p: &mut Projectile, world: &World) {
+pub(crate) fn ichor_splash_move(
+    p: &mut Projectile,
+    world: &mut World,
+    local_owner: u8,
+    rng: &mut dyn DropRng,
+) {
+    let old_pos = p.pos; // A04-0005 — the `:17023` latch before HandleMovement
     if p.tile_collide {
         let last = p.vel;
-        let (flag, wet_vel) = handle_movement_slice(p, world, true);
+        let (flag, wet_vel, hoik_ran) = handle_movement_slice(p, world, true);
         if flag {
+            // A04-0028 — `:17926-18001` the blocked-move tile-cut prologue
+            // runs before the 524 arm (`:18824-18835`).
+            blocked_move_cut_prologue(p, world, local_owner, rng);
             p.ai[0] += 100.0;
             if p.vel.x != last.x {
                 p.vel.x = -last.x;
@@ -818,9 +919,11 @@ pub(crate) fn ichor_splash_move(p: &mut Projectile, world: &World) {
             }
         }
         p.pos += if p.wet { wet_vel.unwrap_or(p.vel) } else { p.vel };
+        p.park_tail_switch(old_pos, hoik_ran);
     } else {
         let free_disp = crate::projectile_wet::free_move_velocity(p);
         p.pos += free_disp;
+        p.park_tail_switch(old_pos, false);
     }
     p.direction = if p.vel.x < 0.0 { -1 } else { 1 };
 }
@@ -1310,20 +1413,28 @@ pub(crate) fn ai_counterweight(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn counterweight_move(
     p: &mut Projectile,
-    world: &World,
+    world: &mut World,
     owner_center: Option<(f32, f32)>,
+    local_owner: u8,
     rng: &mut dyn DropRng,
     gen_rng: &mut tr_core::UnifiedRandom,
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
+    let old_pos = p.pos; // A04-0005 — the `:17023` latch before HandleMovement
     if p.tile_collide {
         let last = p.vel;
         // `:17566-17569` — `if (aiStyle == 99 && ai[0] == -2f) { flag6 = false; }`:
         // the dropped twin's TileCollision calls pass `flag6, flag6`, so
         // solid-top tiles (platforms) collide for the twin only.
         let fall_through = p.ai[0] != -2.0;
-        let (flag, wet_vel) = handle_movement_slice(p, world, fall_through);
+        let (flag, wet_vel, hoik_ran) = handle_movement_slice(p, world, fall_through);
+        if flag {
+            // A04-0028 — `:17926-18001` the blocked-move tile-cut prologue
+            // runs before the aiStyle-99 arms (`:18416-18456`), for the live
+            // weight and the dropped `ai[0] == -2` twin (damage 0.75x > 0).
+            blocked_move_cut_prologue(p, world, local_owner, rng);
+        }
         let tail = if p.wet { wet_vel.unwrap_or(p.vel) } else { p.vel };
         // `:18418-18430` — the magic-string dropped twin (`ai[0] == -2`):
         // a fast downward bounce keeps 60% of its pre-collision Y; an X block
@@ -1353,6 +1464,7 @@ pub(crate) fn counterweight_move(
                 }
             }
             p.pos += if p.wet { tail } else { p.vel };
+            p.park_tail_switch(old_pos, hoik_ran);
             return;
         }
         // `:18431-18456` — the live counterweight's bounce arm (inside the
@@ -1387,6 +1499,7 @@ pub(crate) fn counterweight_move(
     } else {
         p.pos += crate::projectile_wet::free_move_velocity(p);
     }
+    p.park_tail_switch(old_pos, hoik_ran);
 }
 
 /// One `Player.Counterweight` spawn request (`Player.cs:12391`/`:12408`/
@@ -1929,11 +2042,12 @@ mod tests {
     /// hard block kills. Open air keeps the velocity.
     #[test]
     fn w4_d10_s91_the_bounce_reverses_soft_and_kills_hard() {
-        let w = World::new("t".into(), 300, 200);
+        let mut w = World::new("t".into(), 300, 200);
         let mut p = proj(496);
         p.vel = Vec2::new(4.0, 0.0);
         let before = p.pos;
-        shadowflame_move(&mut p, &w);
+        let mut rng = CensusRng::default();
+        shadowflame_move(&mut p, &mut w, 0, &mut rng);
         assert_eq!(p.pos, before + Vec2::new(4.0, 0.0), "the free integrate");
         assert!(p.active);
         assert_eq!(p.direction, 1);
@@ -1948,8 +2062,10 @@ mod tests {
         let mut q = proj(496);
         q.pos = p.pos;
         q.vel = Vec2::new(4.0, 0.0);
-        shadowflame_move(&mut q, &w2);
+        shadowflame_move(&mut q, &mut w2, 0, &mut rng);
         assert!(!q.active, "the hard block kills (`:18737`)");
+        // A04-0028 — the blocked move draws the prologue's `Next(3)`.
+        assert_eq!(rng.ranges, vec![(0, 3)]);
     }
 
     /// The style-92 rows (`Projectile.cs:5842-5877`, `:9612-9623`,
@@ -2192,17 +2308,20 @@ mod tests {
         let i = w.index(tx, ty);
         w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
         w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
-        nail_move(&mut p, &w);
+        let mut rng = CensusRng::default();
+        nail_move(&mut p, &mut w, 0, &mut rng);
         assert_eq!(p.ai[0], 1.0, "the wall-stuck re-arm");
         assert_eq!(p.ai[1], 0.0);
         assert!(!p.tile_collide);
         assert!((p.vel.length() - 3.0).abs() < 1e-4, "the 3-speed restore");
+        // A04-0028 — the blocked move draws the prologue's `Next(3)`.
+        assert_eq!(rng.ranges, vec![(0, 3)]);
         // The NPC-stuck skip: ai[0] < 0 holds the position.
         let mut q = proj(514);
         q.ai[0] = -1.0;
         q.vel = Vec2::new(4.0, 0.0);
         let before = q.pos;
-        nail_move(&mut q, &w);
+        nail_move(&mut q, &mut w, 0, &mut rng);
         assert_eq!(q.pos, before, ":20456 — the stuck nail holds");
     }
 
@@ -2485,13 +2604,16 @@ mod tests {
     /// generic blocked-move default, `:19869-19873`).
     #[test]
     fn w4_d10_s95_the_bubble_dies_on_tiles() {
-        let w = World::new("t".into(), 300, 200);
+        let mut w = World::new("t".into(), 300, 200);
         let mut p = proj(523);
         p.vel = Vec2::new(3.0, -1.0);
         let before = p.pos;
-        toxic_bubble_move(&mut p, &w);
+        let mut rng = CensusRng::default();
+        toxic_bubble_move(&mut p, &mut w, 0, &mut rng);
         assert_eq!(p.pos, before + Vec2::new(3.0, -1.0));
         assert!(p.active);
+        // A04-0028 — the free move spends no prologue draw.
+        assert!(rng.ranges.is_empty(), "free move has no tile-cut roll");
         // The centered 10x10 box at pos (1589, 800) is [1600..1610]x[811..821];
         // a solid tile at tx 101 (x 1616) / ty 51 (y 816..832) is hit cleanly
         // on the face by an 8-px X move (`pos.X + 10 = 1610 <= 1616`, the
@@ -2503,8 +2625,11 @@ mod tests {
         let mut q = proj(523);
         q.pos = Vec2::new(1589.0, 800.0);
         q.vel = Vec2::new(8.0, 0.0);
-        toxic_bubble_move(&mut q, &w2);
+        toxic_bubble_move(&mut q, &mut w2, 0, &mut rng);
         assert!(!q.active, "the contact kill");
+        // A04-0028 — the blocked move draws the prologue's `Next(3)` first
+        // operand even with the damage-0 gate failing.
+        assert_eq!(rng.ranges, vec![(0, 3)]);
     }
 
     /// c1907 — Living Wood Leaves (192) are solid: `Main.cs:10544` sets
@@ -2534,8 +2659,10 @@ mod tests {
                 < p.vel.x,
             "the swept 10x10 probe sees tile 192 as solid"
         );
-        toxic_bubble_move(&mut p, &w);
+        let mut rng = CensusRng::default();
+        toxic_bubble_move(&mut p, &mut w, 0, &mut rng);
         assert!(!p.active, "192 is solid: the contact kill");
+        assert_eq!(rng.ranges, vec![(0, 3)], "A04-0028 blocked-move roll");
     }
 
     /// The 524 row (`Projectile.cs:5979-5992`): 10×10, aiStyle 96, alpha
@@ -2614,17 +2741,20 @@ mod tests {
         let i = w.index(tx, ty);
         w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
         w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
-        ichor_splash_move(&mut p, &w);
+        let mut rng = CensusRng::default();
+        ichor_splash_move(&mut p, &mut w, 0, &mut rng);
         assert_eq!(p.ai[0], 100.0, "the +100 age");
         assert!(p.vel.x < 0.0, "the X reverse");
-        // Open air: no age, no reverse.
-        let w2 = World::new("t".into(), 300, 200);
+        assert_eq!(rng.ranges, vec![(0, 3)], "A04-0028 blocked-move roll");
+        // Open air: no age, no reverse, no roll.
+        let mut w2 = World::new("t".into(), 300, 200);
         let mut q = proj(524);
         q.vel = Vec2::new(6.0, 2.0);
         let before = q.pos;
-        ichor_splash_move(&mut q, &w2);
+        ichor_splash_move(&mut q, &mut w2, 0, &mut rng);
         assert_eq!(q.ai[0], 0.0);
         assert_eq!(q.pos, before + Vec2::new(6.0, 2.0));
+        assert_eq!(rng.ranges, vec![(0, 3)], "the free move spent no draw");
     }
 
     /// The 525 row (`Projectile.cs:5993-6001`): 30×24, aiStyle 97,
@@ -3150,8 +3280,9 @@ mod tests {
         let dust_ctx = tr_core::particles::SpawnCtx::default();
         counterweight_move(
             &mut p,
-            &w,
+            &mut w,
             Some((1600.0, 800.0)),
+            0,
             &mut rng,
             &mut gen_rng,
             &mut dust,
@@ -3162,6 +3293,8 @@ mod tests {
         // len 7.55 > 6 → the whole velocity halves.
         assert!(p.vel.x < 0.0, "the reverse");
         assert!(p.vel.length() <= 6.0, "the over-6 halving");
+        // A04-0028 — the blocked move draws the prologue's `Next(3)`.
+        assert_eq!(rng.ranges, vec![(0, 3)]);
     }
 
     /// W4-d10 — `Player.Counterweight`'s equip gate + counterweight arm
@@ -3454,5 +3587,182 @@ mod tests {
         // The tail re-anchors Center to the hand (`:45424`): the post-call
         // centre differs, so a post-tail read could not yield `want_num5`.
         assert_ne!(Vec2::from(p.center()), head, "the tail moves Center (:45424)");
+    }
+
+    /// A04-0028 — `HandleMovement`'s blocked-move tile-cut prologue
+    /// (`Projectile.cs:17926-18001`) for the aiStyle 91-100 movement wrappers:
+    /// on every `flag` move the 484 rolling-cactus walk runs first, then the
+    /// unconditional `Main.rand.Next(3)` draw (even when the owner / friendly
+    /// / damage gate fails) and the CrackedBricks (481-483) walk on a 0 roll.
+    /// The gate is `owner == local_owner && (friendly || hostile) && damage > 0`
+    /// and lives in `cut_tiles_in_flight_box`.
+    #[test]
+    fn a04_0028_blocked_move_cut_prologue_rolls_and_cuts() {
+        #[derive(Default)]
+        struct RollRng {
+            roll: i32,
+            ranges: Vec<(i32, i32)>,
+        }
+        impl DropRng for RollRng {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                self.ranges.push((min, max));
+                self.roll.clamp(min, max - 1)
+            }
+            fn next_float(&mut self) -> f32 {
+                0.0
+            }
+        }
+        fn put(w: &mut World, x: i32, y: i32, kind: u16) {
+            let i = w.index(x, y);
+            w.tiles[i] = tr_core::tile::Tile { kind, ..Default::default() };
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        // The 523 fixture: 10×10 box at (326, 320), velocity +20 into the
+        // wall column at tile x=22. Whether or not 481/484 are solid, the
+        // post-collision `pos + vel` flight box covers (21,19) and (21,20).
+        fn bubble_world() -> World {
+            let mut w = World::new("t".into(), 300, 200);
+            for y in 18..24 {
+                let i = w.index(22, y);
+                w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+                w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+            put(&mut w, 21, 19, 484);
+            put(&mut w, 21, 20, 481);
+            w
+        }
+        fn bubble() -> Projectile {
+            let mut p = proj(523);
+            p.pos = Vec2::new(326.0, 320.0);
+            p.vel = Vec2::new(20.0, 0.0);
+            p
+        }
+
+        // 1) The gate fails (damage 0, neither friendly nor hostile): the
+        // blocked move still consumes exactly ONE Next(3), cuts nothing.
+        let mut w = bubble_world();
+        let mut p = bubble();
+        let mut rng = RollRng::default();
+        toxic_bubble_move(&mut p, &mut w, 0, &mut rng);
+        assert!(!p.active, "the blocked bubble dies on the wall");
+        assert_eq!(rng.ranges, vec![(0, 3)], "the unconditional Next(3)");
+        assert!(w.tile(21, 19).is_some_and(|t| t.active()), "damage 0 cuts no 484");
+        assert!(w.tile(21, 20).is_some_and(|t| t.active()), "damage 0 cuts no 481");
+
+        // 2) The gate passes, roll 1: the 484 is cut, the cracked brick stays.
+        let mut w = bubble_world();
+        let mut p = bubble();
+        p.friendly = true;
+        p.damage = 10;
+        let mut rng = RollRng { roll: 1, ranges: Vec::new() };
+        toxic_bubble_move(&mut p, &mut w, 0, &mut rng);
+        assert_eq!(rng.ranges, vec![(0, 3)]);
+        assert!(w.tile(21, 19).is_some_and(|t| !t.active()), "484 cut on every blocked move");
+        assert!(w.tile(21, 20).is_some_and(|t| t.active()), "roll 1 keeps the cracked brick");
+        assert!(
+            p.wants_cut_kill_drops.iter().any(|k| k.kind == 484),
+            "the 484 KillTile record is forwarded"
+        );
+
+        // 3) The gate passes, roll 0: the cracked brick is cut too.
+        let mut w = bubble_world();
+        let mut p = bubble();
+        p.friendly = true;
+        p.damage = 10;
+        let mut rng = RollRng::default();
+        toxic_bubble_move(&mut p, &mut w, 0, &mut rng);
+        assert_eq!(rng.ranges, vec![(0, 3)]);
+        assert!(w.tile(21, 19).is_some_and(|t| !t.active()), "484 cut");
+        assert!(w.tile(21, 20).is_some_and(|t| !t.active()), "roll 0 cuts the cracked brick");
+        assert!(p.wants_cut_kill_drops.iter().any(|k| k.kind == 481), "the 481 record");
+
+        // 4) A foreign owner fails the `owner == local_owner` gate: roll only.
+        let mut w = bubble_world();
+        let mut p = bubble();
+        p.friendly = true;
+        p.damage = 10;
+        p.owner = 1;
+        let mut rng = RollRng::default();
+        toxic_bubble_move(&mut p, &mut w, 0, &mut rng);
+        assert_eq!(rng.ranges, vec![(0, 3)]);
+        assert!(w.tile(21, 19).is_some_and(|t| t.active()), "foreign owner cuts nothing");
+
+        // 5) The other four wrappers consume the same Next(3) on a blocked
+        // move (496 shadowflame, 514 nail, 524 ichor splash, 556 counterweight).
+        let solid = |w: &mut World, x: i32, y: i32| {
+            let i = w.index(x, y);
+            w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        };
+        // 496: 10×10 centred box at (1615, 815) moving +4 into tile (101, 50).
+        let mut w = World::new("t".into(), 300, 200);
+        solid(&mut w, 101, 50);
+        let mut p = proj(496);
+        p.vel = Vec2::new(4.0, 0.0);
+        let mut rng = RollRng::default();
+        shadowflame_move(&mut p, &mut w, 0, &mut rng);
+        assert_eq!(rng.ranges, vec![(0, 3)], "496 blocked move");
+
+        // 514: 4×4 centred box at (1591, 803) moving +8 into tile (100, 50).
+        let mut w = World::new("t".into(), 300, 200);
+        solid(&mut w, 100, 50);
+        let mut p = proj(514);
+        p.pos = Vec2::new(1588.0, 800.0);
+        p.vel = Vec2::new(8.0, 0.0);
+        let mut rng = RollRng::default();
+        nail_move(&mut p, &mut w, 0, &mut rng);
+        assert_eq!(rng.ranges, vec![(0, 3)], "514 blocked move");
+
+        // 524: 10×10 box at (1588, 800) moving (6, 2) into tile (100, 50).
+        let mut w = World::new("t".into(), 300, 200);
+        solid(&mut w, 100, 50);
+        let mut p = proj(524);
+        p.pos = Vec2::new(1588.0, 800.0);
+        p.vel = Vec2::new(6.0, 2.0);
+        let mut rng = RollRng::default();
+        ichor_splash_move(&mut p, &mut w, 0, &mut rng);
+        assert_eq!(rng.ranges, vec![(0, 3)], "524 blocked move");
+
+        // 556: 10×10 counterweight at (1600, 800) moving +8 into tile (101, 50).
+        let mut w = World::new("t".into(), 300, 200);
+        solid(&mut w, 101, 50);
+        let mut p = proj(556);
+        p.vel = Vec2::new(8.0, 0.0);
+        let mut rng = RollRng::default();
+        let mut gen_rng = tr_core::UnifiedRandom::new(0);
+        let mut dust = tr_core::particles::DustPool::new();
+        let dust_ctx = tr_core::particles::SpawnCtx::default();
+        counterweight_move(
+            &mut p,
+            &mut w,
+            Some((1600.0, 800.0)),
+            0,
+            &mut rng,
+            &mut gen_rng,
+            &mut dust,
+            &dust_ctx,
+        );
+        assert_eq!(rng.ranges, vec![(0, 3)], "556 blocked move");
+
+        // 1079's dropped twin (`ai[0] == -2`, damage 0.75x > 0) also rolls
+        // the prologue FIRST, before its `HitTiles` dust draws.
+        let mut w = World::new("t".into(), 300, 200);
+        solid(&mut w, 101, 50);
+        let mut p = proj(1079);
+        p.ai[0] = -2.0;
+        p.vel = Vec2::new(8.0, 0.0);
+        let mut rng = RollRng::default();
+        counterweight_move(
+            &mut p,
+            &mut w,
+            Some((1600.0, 800.0)),
+            0,
+            &mut rng,
+            &mut gen_rng,
+            &mut dust,
+            &dust_ctx,
+        );
+        assert_eq!(rng.ranges.first(), Some(&(0, 3)), "the dropped twin's blocked move");
+        assert!(!p.active, "the X block kills the dropped twin");
     }
 }

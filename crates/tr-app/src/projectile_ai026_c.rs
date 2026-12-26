@@ -31,15 +31,19 @@
 //!   `ai[0] >= 1000` held-flamethrower state `:60003-60092` returns
 //!   early like the flyers).
 //!
-//! Of ALL of those, the port's `proj_data` carries a row for exactly
-//! ONE: **266** (`projectile/data.rs:6565`, `Projectile.cs:3550-3562`:
-//! 24x16, aiStyle 26, penetrate -1, `timeLeft *= 5` -> 18000, `minion =
-//! true`, `minionSlots = 1`, `usesIDStaticNPCImmunity` + cooldown 12,
-//! `netImportant`). The gate routes ONLY the 266; every other type
-//! keeps the byte-identical no-arm fall-through (they cannot spawn
-//! without a row anyway). The remaining types are documented for the
-//! follow-up slices - their per-type tails are catalogued in
-//! [`ground_machine_census`] below and in ANALYSIS "AI_026 slice C".
+//! A04-0027: the census above is stale — `proj_data` now carries aiStyle-26
+//! rows for all 44 spawned ground pets (`data.rs:8432-8444` status pets,
+//! `:8489-8598` the `PET_ROW_DEFAULTS` table) plus the four rowed buff pets
+//! 881/934/994/956 (`data.rs:6904-6910`). The ground-machine tail is still
+//! ported only for the **266** (`projectile/data.rs:6696`,
+//! `Projectile.cs:3550-3562`: 24x16, aiStyle 26, penetrate -1, `timeLeft
+//! *= 5` -> 18000, `minion = true`, `minionSlots = 1`,
+//! `usesIDStaticNPCImmunity` + cooldown 12, `netImportant`), which is what
+//! [`AI_026_C_KINDS`] routes here. The other ground pets run their
+//! keep-alive head instead ([`ai026_c_pet_keepalive`],
+//! [`AI_026_C_PET_KINDS`] — death clear + `timeLeft = 2` pin); their
+//! per-type tails are catalogued in [`ground_machine_census`] below and in
+//! ANALYSIS "AI_026 slice C".
 //!
 //! # RNG order (the golden rule)
 //!
@@ -118,11 +122,47 @@ use crate::projectile::{
     Projectile, SLIME_MINION, box_solid, can_hit, chaseable, proj_frames, solid_tile,
 };
 
-/// The slice-C type set - the 266 slime minion, the only unclaimed
-/// AI_026 type with a `proj_data` row (the census above). Every other
-/// aiStyle-26 kind keeps the pre-existing no-arm fall-through,
-/// byte-identical.
+/// The slice-C type set - the 266 slime minion, the one unclaimed
+/// AI_026 type whose full ground machine is ported here. The other
+/// spawned aiStyle-26 ground pets ride [`ai026_c_pet_keepalive`] instead.
 pub(crate) const AI_026_C_KINDS: [u16; 1] = [SLIME_MINION];
+
+/// A04-0027 / `Projectile.cs:59204-59874` — every spawned aiStyle-26 ground
+/// pet: the `STATUS_PET_ARMS` ground pets (127, 200, 208, 209, 210, 236,
+/// 268, 269, 313, 314, 319, 324, 398, 499), the 26 `PET_ROW_DEFAULTS`
+/// kinds, the four rowed buff pets 881/934/994/956 and the 1095/1096
+/// Chillet pair. Their ground-machine tails are still unported (the
+/// census below), but the keep-alive head runs for all of them.
+pub(crate) const AI_026_C_PET_KINDS: [u16; 46] = [
+    111, 112, 127, 200, 208, 209, 210, 236, 268, 269, 313, 314, 319, 324, 334, 353, 398, 499,
+    765, 816, 821, 825, 854, 858, 859, 860, 875, 881, 884, 890, 891, 897, 899, 900, 934, 956,
+    958, 959, 960, 994, 998, 1003, 1004, 1027, 1095, 1096,
+];
+
+/// The keep-alive head of `AI_026` for the unported ground pets
+/// (`Projectile.cs:59204-59874`, the `if (type == N)` chain): the port's
+/// `pet_flags[kind]` carries the C# per-type bool (the buff pass grants
+/// it), so death clears the flag FIRST and a standing flag pins
+/// `timeLeft = 2`. Returns `true` when `p.kind` is in
+/// [`AI_026_C_PET_KINDS`]; with no owner it takes the `:59079-59083`
+/// inactive-owner kill instead.
+pub(crate) fn ai026_c_pet_keepalive(p: &mut Projectile, player: Option<&mut Player>) -> bool {
+    if !AI_026_C_PET_KINDS.contains(&p.kind) {
+        return false;
+    }
+    let Some(player) = player else {
+        p.active = false;
+        return true;
+    };
+    let idx = usize::from(p.kind);
+    if player.dead {
+        player.pet_flags[idx] = false;
+    }
+    if player.pet_flags[idx] {
+        p.time_left = 2;
+    }
+    true
+}
 
 /// The owner reads the machine shares - a snapshot of
 /// `Main.player[this.owner]` taken once per tick. Nothing in the 266's
@@ -1610,5 +1650,89 @@ mod tests {
             rng.draws.is_empty(),
             "an unblocked move draws no Next(3)"
         );
+    }
+
+    /// A04-0027 / `Projectile.cs:59204-59874`: every aiStyle-26 pet the
+    /// buff pass can spawn is in one of the AI_026 kind sets (A, B, C or
+    /// the ground-pet keep-alive set), every spawned kind carries a real
+    /// aiStyle-26 row (`PROJ_ROW_DEFAULTS` kinds take the rowed spawn
+    /// path), and the keep-alive head clears on death first then pins
+    /// `timeLeft = 2` through `pet_flags[kind]`.
+    #[test]
+    fn a04_0027_all_spawned_ai026_pets_keep_alive() {
+        use crate::buff_effects_accessory::{PET_BUFF_ARMS, PET_ROW_DEFAULTS};
+        use crate::buff_effects_status::STATUS_PET_ARMS;
+        use crate::projectile_ai026_a::AI_026_A_KINDS;
+        use crate::projectile_ai026_b::AI_026_B_KINDS;
+        let covered = |kind: u16| {
+            AI_026_C_PET_KINDS.contains(&kind)
+                || AI_026_C_KINDS.contains(&kind)
+                || AI_026_A_KINDS.contains(&kind)
+                || AI_026_B_KINDS.contains(&kind)
+        };
+        let mut spawned: Vec<u16> = PET_ROW_DEFAULTS.iter().map(|&(k, _, _)| k).collect();
+        spawned.extend([111u16, 112, 881, 934, 994, 956]);
+        for &(_buff, proj) in PET_BUFF_ARMS {
+            if proj_data(proj).is_some_and(|d| d.ai_style == 26) {
+                spawned.push(proj);
+            }
+        }
+        for arm in STATUS_PET_ARMS {
+            if proj_data(arm.proj).is_some_and(|d| d.ai_style == 26) {
+                spawned.push(arm.proj);
+            }
+        }
+        spawned.sort_unstable();
+        spawned.dedup();
+        for &kind in &spawned {
+            let d = proj_data(kind).unwrap_or_else(|| panic!("kind {kind} rowed"));
+            assert_eq!(d.ai_style, 26, "kind {kind} aiStyle");
+            assert!(covered(kind), "kind {kind} in no AI_026 kind set");
+        }
+        // The 30 kinds the finding named all ride the ground-pet set.
+        for kind in [881u16, 934, 994, 956] {
+            assert!(AI_026_C_PET_KINDS.contains(&kind), "{kind}");
+        }
+        for &(kind, _, _) in PET_ROW_DEFAULTS {
+            assert!(AI_026_C_PET_KINDS.contains(&kind), "PET_ROW_DEFAULTS {kind}");
+        }
+        // Keep-alive behaviour over the whole ground-pet set.
+        let w = world();
+        for &kind in &AI_026_C_PET_KINDS {
+            let mut p = owner(&w);
+            let mut slot = Projectile::default();
+            slot.active = true;
+            slot.kind = kind;
+            slot.owner = 0;
+            slot.time_left = 18000;
+            assert!(ai026_c_pet_keepalive(&mut slot, Some(&mut p)), "{kind}");
+            assert_eq!(slot.time_left, 18000, "kind {kind}: no flag, no pin");
+            p.pet_flags[usize::from(kind)] = true;
+            assert!(ai026_c_pet_keepalive(&mut slot, Some(&mut p)), "{kind}");
+            assert_eq!(slot.time_left, 2, "kind {kind}: standing flag pins");
+            slot.time_left = 18000;
+            p.dead = true;
+            assert!(ai026_c_pet_keepalive(&mut slot, Some(&mut p)), "{kind}");
+            assert!(!p.pet_flags[usize::from(kind)], "kind {kind}: death clears");
+            assert_eq!(slot.time_left, 18000, "kind {kind}: death tick does not pin");
+            p.dead = false;
+            assert!(ai026_c_pet_keepalive(&mut slot, Some(&mut p)), "{kind}");
+            assert_eq!(slot.time_left, 18000, "kind {kind}: lapsed flag does not pin");
+        }
+        // `:59079-59083` - no owner kills the pet, as the 266 arm does.
+        let mut orphan = Projectile::default();
+        orphan.active = true;
+        orphan.kind = 881;
+        assert!(ai026_c_pet_keepalive(&mut orphan, None));
+        assert!(!orphan.active, "inactive owner kills the ground pet");
+        // Non-ground kinds are declined untouched (the 266 has its own arm).
+        let mut p = owner(&w);
+        p.pet_flags[usize::from(SLIME_MINION)] = true;
+        let mut other = Projectile::default();
+        other.active = true;
+        other.kind = SLIME_MINION;
+        other.time_left = 18000;
+        assert!(!ai026_c_pet_keepalive(&mut other, Some(&mut p)));
+        assert_eq!(other.time_left, 18000);
     }
 }

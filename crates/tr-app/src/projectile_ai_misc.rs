@@ -30,9 +30,11 @@
 //! kicks DO stay — `Next(10, 31)` on Y first, then `Next(-20, 21)` on X
 //! (`Gore.cs:1401-1402`, the LEAD-REVIEW G3 standard, ANALYSIS "Gore: the
 //! pool"). Per style:
-//! - 31: no EXPLICIT `Main.rand` calls in the arm — the dust ladder rolls
-//!   nothing; the conversion forwards the live `genRand` stream (the types
-//!   1/4 tree cross-kill etc. draw `genRand` like C#'s `WorldGen.Convert`).
+//! - 31: no EXPLICIT `Main.rand` calls in the arm; once `ai[0] > 7` (3 for
+//!   the solution) the `Dust.NewDust` puff spends its 6 internal draws on
+//!   the stream (`Dust.cs:177-197`, A04-0021), and the conversion forwards
+//!   the live `genRand` stream (the types 1/4 tree cross-kill etc. draw
+//!   `genRand` like C#'s `WorldGen.Convert`).
 //! - 181: `Next(6)` every tick (`:43954`); on a hit the
 //!   `Dust.NewDustPerfect(Center, 267)` internals (`:43956`, 6 draws) then
 //!   one `NextFloat` for the dust colour's `lerpToWhite` argument
@@ -101,29 +103,42 @@ use crate::projectile::{
 /// chain 246→352).
 /// converts on this branch — the counter/cap/spin run for every kind.
 ///
-/// The dust-scale ladder (`:26845-26879`: the 7/3 threshold, the
-/// 0.2/0.4/0.6/0.8 fade steps, the flag13 ×1.2 and the `(int)(12·scale)`
-/// box growth) feeds ONLY the skipped `Dust.NewDust` — it rolls nothing and
-/// writes no slot state, so the port keeps just the `ai[0]++` both branches
-/// share. ZERO explicit `Main.rand` calls in the arm (the conversion cells
-/// may draw from `gen_rng`, e.g. the types 1/4 tree cross-kill).
+/// The dust-scale ladder (`Projectile.cs:27153-27199`: the 7/3 threshold,
+/// the 0.2/0.4/0.6/0.8 fade steps, the solution ×1.2 and the
+/// `(int)(12·num252)` box growth) drives ONE `Dust.NewDust` per tick once
+/// `ai[0] > num251`: its 6 internal `Main.rand` draws ride the live
+/// `UpdateProjectiles` stream through `DustPool::new_dust` (A04-0021), in
+/// the C# order (after the conversion, before the spin); the colour is the
+/// per-kind `num249` table (110-114 / 311-313) (`:27102-27138`).
+/// The conversion cells may draw from `gen_rng`, e.g. the types 1/4 tree
+/// cross-kill.
 /// `gen_rng` is the ACTIVE `genRand` stream of the projectile pass (W4-g83
 /// contract §2 — the `UpdateProjectiles` swap): EVERY conversion arm
 /// (0/1/4/2/3/5..7) forwards it (`WorldGen.Convert` runs under that stream,
-/// `Projectile.cs:27147`); the arm's own census stays ZERO explicit
-/// `Main.rand` calls, but the conversion cells may draw from the stream
-/// (e.g. the types 1/4 tree cross-kill, `WorldGen.cs:55532-55599`).
+/// `Projectile.cs:27147`).
 pub(crate) fn ai_spray(
     p: &mut Projectile,
     world: &mut World,
     local_owner: u8,
     gen_rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
-    // `:26788` — the solution flag (`ai[1] == 1` = the wider spray).
+    // `:27101` — the solution flag (`ai[1] == 1` = the wider spray).
     let solution = p.ai[1] == 1.0;
-    // `:26789-26825` — the per-kind conversion ladder. Dust types feed only
-    // the skipped dust bodies; conversion types 1/4 are the d1 powder cells,
-    // while type 0 is the cleanse cell. Other types remain unported here.
+    // `:27102-27138` — the per-kind dust type (`num249`) + conversion type
+    // (`num250`). Conversion types 1/4 are the d1 powder cells, 0 is the
+    // cleanse cell; the 110-114/311-313 dust types feed the `:27186` puff.
+    let dust_type: i32 = match p.kind {
+        147 => 112,
+        146 => 111,
+        148 => 113,
+        149 => 114,
+        1015 => 311,
+        1016 => 312,
+        1017 => 313,
+        _ => 110,
+    };
     let conversion: u8 = match p.kind {
         147 => 1,
         146 => 2,
@@ -191,13 +206,62 @@ pub(crate) fn ai_spray(
             _ => {}
         }
     }
-    // `:26836-26839` — the 133-tick life cap (per sub-step).
+    // `:27149-27152` — the 133-tick life cap (per sub-step).
     if p.time_left > 133 {
         p.time_left = 133;
     }
-    // `:26840-26884` — the counter advances in BOTH branches; the >threshold
-    // branch's scale ladder and single dust are dust-only (module doc).
-    p.ai[0] += 1.0;
+    // `:27153-27199` — `num251` = 7 (3 for the solution): past the threshold
+    // the scale ladder (0.2/0.4/0.6/0.8; ×1.2 and a `(int)(12·num252)` box
+    // growth for the solution) picks the single dust puff, then `ai[0]++`.
+    let num251 = if solution { 3 } else { 7 };
+    if p.ai[0] > num251 as f32 {
+        let mut num252 = 1.0f32;
+        if p.ai[0] == (num251 + 1) as f32 {
+            num252 = 0.2;
+        } else if p.ai[0] == (num251 + 2) as f32 {
+            num252 = 0.4;
+        } else if p.ai[0] == (num251 + 3) as f32 {
+            num252 = 0.6;
+        } else if p.ai[0] == (num251 + 4) as f32 {
+            num252 = 0.8;
+        }
+        let mut num253 = 0i32;
+        if solution {
+            num252 *= 1.2;
+            num253 = (12.0 * num252) as i32;
+        }
+        p.ai[0] += 1.0;
+        // `:27186-27193` — `Dust.NewDust(pos - num253, w + 2·num253,
+        // h + 2·num253, num249, vel·0.2, 100)` with its 6 internal draws on
+        // the live stream, then noGravity / scale ×1.75 / velocity ×2 /
+        // scale ×num252 (A04-0021).
+        let box_pos = Vec2::new(p.pos.x - num253 as f32, p.pos.y - num253 as f32);
+        let box_w = p.w as i32 + num253 * 2;
+        let box_h = p.h as i32 + num253 * 2;
+        let mut r = BlastRng(gen_rng);
+        let idx = dust.new_dust(
+            &mut r,
+            dust_ctx,
+            world,
+            box_pos,
+            box_w,
+            box_h,
+            dust_type,
+            p.vel.x * 0.2,
+            p.vel.y * 0.2,
+            100,
+            tr_core::particles::Color::default(),
+            1.0,
+        );
+        let d = dust.slot_mut(idx);
+        d.no_gravity = true;
+        d.scale *= 1.75;
+        d.velocity.x *= 2.0;
+        d.velocity.y *= 2.0;
+        d.scale *= num252;
+    } else {
+        p.ai[0] += 1.0;
+    }
     // `:27200` — the spin reads the persistent `Projectile.direction` field
     // (default 1, `Entity.cs:20`), updated after movement by the pool's
     // `automatically_changes_direction` pass (`:17026-17036`).
@@ -3851,9 +3915,10 @@ fn tile_frame_important(world: &World, kind: u16) -> bool {
 /// particle burst, reached through `RequestParticleSpawn` →
 /// `SpawnParticlesDirect` (`:52-64`, synchronous). The port keeps the whole
 /// world walk and EVERY `Main.rand` draw — the per-tile
-/// `KillTile_MakeTileDust` type picks ([`kill_tile_make_tile_dust_draws`]),
-/// the per-dust velocity floats (`:1833`, `:1843`), the gore/sparkle rolls
-/// (`:1847-1860`) and the 30-dust ring (`:1879-1887`) — so the shared
+/// `KillTile_MakeTileDust` type picks ([`kill_tile_make_tile_dust_replay`])
+/// + `NewDust` internals ([`new_dust_draws_typed`], A04-0030), the
+/// per-dust velocity floats (`:1839`, `:1849`), the gore/sparkle rolls
+/// (`:1853-1866`) and the 30-dust ring (`:1885-1893`) — so the shared
 /// `UpdateProjectiles` stream stays in step. Only the particle / dust /
 /// sound BODIES are skipped (no particle layer); `gravDir = 1` folds
 /// `MovementVector.Y` to 1 and `Directions` to `(direction, 1)`.
@@ -3913,16 +3978,21 @@ fn dead_cells_flint_particles(
             if i <= px0 + 3 && i >= px0 - 3 && j <= py0 + 3 && j >= py1 - 3 {
                 continue;
             }
-            // `:1828-1846` — the two dust passes; each `MakeTileDust` call
-            // spends its type draws, then the explicit velocity float.
+            // `:1828-1846` — the two dust passes (A04-0030 /
+            // ParticleOrchestrator.cs:1837,1847): each `MakeTileDust` call
+            // spends its type draws + `Dust.NewDust` internals (incl. the
+            // per-type tweak, Dust.cs:221-226), then the explicit velocity
+            // float.
             let num9 = kill_tile_dust_amount_fail(kind, tile.frame_x);
             for _ in 0..num9 {
-                kill_tile_make_tile_dust_draws(kind, rng);
-                let _ = rng.next_float(); // `:1833`
+                let dust_type = kill_tile_make_tile_dust_replay(kind, tile.frame_x, rng);
+                new_dust_draws_typed(rng, 16, 16, dust_type);
+                let _ = rng.next_float(); // `:1839`
             }
             for _ in 0..(num9 - 1) {
-                kill_tile_make_tile_dust_draws(kind, rng);
-                let _ = rng.next_float(); // `:1843`
+                let dust_type = kill_tile_make_tile_dust_replay(kind, tile.frame_x, rng);
+                new_dust_draws_typed(rng, 16, 16, dust_type);
+                let _ = rng.next_float(); // `:1849`
             }
             // `:1847-1870` — the gore gate and its sparkle rolls.
             if num9 > 0 && rng.next_range(0, 2) != 0 {
@@ -4623,7 +4693,7 @@ mod tests {
         let mut p = proj(145);
         p.vel = Vec2::new(-4.0, 0.0);
         p.time_left = 3600;
-        ai_spray(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::new(0));
+        ai_spray(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &blast_ctx());
         assert_eq!(w.tile(100, 50).unwrap().kind, 2, "the grass cleansed");
         assert_eq!(w.tile(101, 50).unwrap().kind, 1, "the stone cleansed");
         assert_eq!(p.time_left, 133, "the cap (`:27149-27152`)");
@@ -4636,14 +4706,14 @@ mod tests {
         // = -1 for vel.x < 0), the next tick spins the other way.
         p.direction = -1;
         p.rot = 0.0;
-        ai_spray(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::new(0));
+        ai_spray(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &blast_ctx());
         assert_eq!(p.rot, -0.3, "direction == -1 spins -0.3");
         // The non-owner refuses the conversion (`:27139`).
         let mut w2 = world();
         put(&mut w2, 100, 50, 23);
         let mut p2 = proj(145);
         p2.owner = 1;
-        ai_spray(&mut p2, &mut w2, 0, &mut tr_core::UnifiedRandom::new(0));
+        ai_spray(&mut p2, &mut w2, 0, &mut tr_core::UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &blast_ctx());
         assert_eq!(w2.tile(100, 50).unwrap().kind, 23, "the owner gate");
         // The solution flag widens the disc to size 3 (`:27141-27145`) —
         // a cell at Manhattan 5 converts only under the flag.
@@ -4651,7 +4721,7 @@ mod tests {
         put(&mut w3, 103, 52, 23); // |3| + |2| = 5 < 6, outside size 2
         let mut p3 = proj(145);
         p3.ai[1] = 1.0;
-        ai_spray(&mut p3, &mut w3, 0, &mut tr_core::UnifiedRandom::new(0));
+        ai_spray(&mut p3, &mut w3, 0, &mut tr_core::UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &blast_ctx());
         assert_eq!(w3.tile(103, 52).unwrap().kind, 2, "the size-3 disc");
     }
 
@@ -4692,7 +4762,7 @@ mod tests {
         put(&mut w, 100, 51, 53);
         let mut p = proj(147);
         p.time_left = 3600;
-        ai_spray(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::new(0));
+        ai_spray(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &blast_ctx());
         assert_eq!(w.tile(100, 50).unwrap().kind, 23, "the grass corrupts");
         assert_eq!(w.tile(101, 50).unwrap().kind, 25, "the stone → ebonstone");
         assert_eq!(w.tile(100, 51).unwrap().kind, 112, "the sand → ebonsand");
@@ -4704,7 +4774,7 @@ mod tests {
         put(&mut w, 101, 50, 1);
         put(&mut w, 100, 51, 53);
         let mut p = proj(149);
-        ai_spray(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::new(0));
+        ai_spray(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &blast_ctx());
         assert_eq!(w.tile(100, 50).unwrap().kind, 199, "the grass crimson");
         assert_eq!(w.tile(101, 50).unwrap().kind, 203, "the stone → crimstone");
         assert_eq!(w.tile(100, 51).unwrap().kind, 234, "the sand → crimsand");
@@ -4714,14 +4784,14 @@ mod tests {
         put(&mut w, 103, 52, 2); // Manhattan 5, outside size 2
         let mut p = proj(147);
         p.ai[1] = 1.0;
-        ai_spray(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::new(0));
+        ai_spray(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &blast_ctx());
         assert_eq!(w.tile(103, 52).unwrap().kind, 23, "the size-3 evil disc");
         // The non-owner refuses (`:27139`).
         let mut w = world();
         put(&mut w, 100, 50, 2);
         let mut p = proj(149);
         p.owner = 1;
-        ai_spray(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::new(0));
+        ai_spray(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &blast_ctx());
         assert_eq!(w.tile(100, 50).unwrap().kind, 2, "the owner gate");
         // The per-kind cells now all land (the union merge carries f25's
         // `convert_sized_hallow`/`convert_sized_spray` and g42's
@@ -4745,7 +4815,7 @@ mod tests {
             let mut w = world();
             put(&mut w, 100, 50, 2);
             let mut p = proj(kind);
-            ai_spray(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::new(0));
+            ai_spray(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &blast_ctx());
             assert_eq!(
                 w.tile(100, 50).unwrap().kind,
                 expected,
@@ -4753,6 +4823,95 @@ mod tests {
             );
             assert_eq!(p.ai[0], 1.0, "kind {kind} counter");
         }
+    }
+
+    /// A04-0021 — `aiStyle == 31`'s dust puff (`Projectile.cs:27153-27199`):
+    /// past `num251` (7; 3 for the solution) the scale ladder drives one
+    /// `Dust.NewDust` whose 6 internal draws ride the live stream; the
+    /// per-kind type (110/112/311/...), the solution's `(int)(12*num252)`
+    /// box growth and the ×1.75/×2/×num252 post-arms all land.
+    #[test]
+    fn a04_0021_ai_spray_dust_branch_draws_six_internals_and_puffs() {
+        let ctx = blast_ctx();
+        // Non-solution, kind 145: ai[0] == 7 is NOT past num251 -> no dust.
+        let mut w = world();
+        let mut p = proj(145);
+        p.vel = Vec2::new(-4.0, 0.0);
+        p.ai[0] = 7.0;
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut rng = census();
+        ai_spray(&mut p, &mut w, 0, &mut rng, &mut dust, &ctx);
+        assert_eq!(p.ai[0], 8.0, "7 + 1 (else branch)");
+        assert!(
+            dust.slots().iter().all(|d| !d.active),
+            "threshold not passed: no dust"
+        );
+        assert!(rng.ranges.is_empty(), "no draws in the else branch");
+        // ai[0] == 8 == num251 + 1 -> num252 = 0.2, one dust-110 puff.
+        let mut rng = census();
+        ai_spray(&mut p, &mut w, 0, &mut rng, &mut dust, &ctx);
+        assert_eq!(p.ai[0], 9.0, "the >threshold branch also ai[0]++");
+        assert_eq!(
+            rng.ranges,
+            vec![(0, 2), (0, 2), (-20, 21), (-20, 21), (0, 3), (-20, 21)],
+            "the 6 Dust.NewDust internals (Dust.cs:177-197)"
+        );
+        assert_eq!((rng.floats, rng.doubles), (0, 0));
+        {
+            let active: Vec<&tr_core::particles::Dust> =
+                dust.slots().iter().filter(|d| d.active).collect();
+            assert_eq!(active.len(), 1, "one puff");
+            let d = active[0];
+            assert_eq!(d.dust_type, 110, "num249 default 110");
+            assert_eq!(d.alpha, 100, "Alpha 100");
+            assert!(d.no_gravity, "noGravity post-arm");
+            assert_eq!((d.position.x, d.position.y), (1604.0, 804.0), "box pos + 4");
+            assert!(
+                (d.scale - 0.8 * 1.75 * 0.2).abs() < 1e-5,
+                "scale 0.8 * 1.75 * 0.2, got {}",
+                d.scale
+            );
+            assert!((d.velocity.x + 5.6).abs() < 1e-4, "(-2.0 + vx*0.2) * 2");
+            assert!((d.velocity.y + 4.0).abs() < 1e-4, "(-2.0 + vy*0.2) * 2");
+        }
+        // Solution (ai[1] == 1): num251 = 3; ai[0] == 4 -> num252 = 0.2*1.2 =
+        // 0.24, num253 = (int)(12*0.24) = 2 -> box grown by 4 and dust 311.
+        let mut w2 = world();
+        let mut p2 = proj(1015);
+        p2.vel = Vec2::new(-4.0, 0.0);
+        p2.ai[1] = 1.0;
+        p2.ai[0] = 3.0;
+        let mut dust2 = tr_core::particles::DustPool::new();
+        let mut rng2 = census();
+        ai_spray(&mut p2, &mut w2, 0, &mut rng2, &mut dust2, &ctx);
+        assert_eq!(p2.ai[0], 4.0, "solution threshold 3: 3 not > 3");
+        assert!(
+            dust2.slots().iter().all(|d| !d.active),
+            "no dust at ai[0] == 3"
+        );
+        let mut rng3 = census();
+        ai_spray(&mut p2, &mut w2, 0, &mut rng3, &mut dust2, &ctx);
+        assert_eq!(p2.ai[0], 5.0);
+        assert_eq!(
+            rng3.ranges,
+            vec![(0, 6), (0, 6), (-20, 21), (-20, 21), (0, 3), (-20, 21)],
+            "box 6 + 2*2 = 10 -> Next(6) box draws"
+        );
+        let active2: Vec<&tr_core::particles::Dust> =
+            dust2.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active2.len(), 1);
+        let d2 = active2[0];
+        assert_eq!(d2.dust_type, 311, "kind 1015 -> num249 311 (:27126-27129)");
+        assert_eq!(d2.alpha, 100);
+        assert!(d2.no_gravity);
+        assert_eq!((d2.position.x, d2.position.y), (1602.0, 802.0), "pos - 2 + 4");
+        assert!(
+            (d2.scale - (0.8f32 * 1.75 * 0.24)).abs() < 1e-5,
+            "scale 0.8 * 1.75 * 0.24, got {}",
+            d2.scale
+        );
+        assert!((d2.velocity.x + 5.6).abs() < 1e-4, "speed_x = vx * 0.2");
+        assert!((d2.velocity.y + 4.0).abs() < 1e-4, "speed_y = 0");
     }
 
     /// Style 193 (`Projectile.cs:42024-42092`, gates `:42061`/`:42081`): the counter, the
@@ -6635,6 +6794,27 @@ mod tests {
         let first = tick.spikes[0];
         assert_eq!(first.4, 0.0, "the first spike ai0 = 0");
         assert!((first.5 - 1.0).abs() < 1e-6, "ai1 = 1 + 0 + 0 (census float 0)");
+    }
+
+    /// A04-0030 (`ParticleOrchestrator.cs:1837,1847`) — every
+    /// `KillTile_MakeTileDust` inside the flint burst's two dust passes
+    /// spends its `genRand` type pick + the six `Dust.NewDust` internals +
+    /// the per-type `Next(-10, 6)` tweak (`Dust.cs:221-226`) before the
+    /// explicit velocity `NextFloat`. One exposed kind-76 block under the
+    /// burst: amount 3 -> 3 + 2 calls, dust pick `Next(2)` = 0 -> type 6
+    /// (tweaked) -> 8 ranges + 1 float each, then the skipped gore gate and
+    /// the 30-dust ring (5 floats + 7 ranges each).
+    #[test]
+    fn a04_0030_flint_tile_dust_spends_new_dust_internals() {
+        let mut w = world();
+        put(&mut w, 101, 51, 76); // exposed solid block, not solid-top/important
+        let mut rng = census();
+        dead_cells_flint_particles(&w, Vec2::new(100.0 * 16.0, 50.0 * 16.0), 1, &mut rng);
+        assert_eq!(rng.floats, 5 + 30 * 5, "5 dust velocity floats + ring");
+        assert_eq!(rng.ranges.len(), 5 * 8 + 1 + 30 * 7);
+        assert_eq!(rng.ranges[0], (0, 2), "the type-76 dust pick");
+        assert_eq!(rng.ranges[1], (0, 12), "the 16x16 NewDust position.X");
+        assert_eq!(rng.ranges[7], (-10, 6), "the type-6 velocity.Y tweak");
     }
 
     /// The follow-through (`:53161-53179`): counts to useAnimation then kills.

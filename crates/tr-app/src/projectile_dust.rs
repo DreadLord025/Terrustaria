@@ -1337,6 +1337,120 @@ pub(crate) fn bomb_family_dust(p: &Projectile, world: &World, d: &mut ProjDust) 
     // `Next(61,64)` values, so the dust lane stops at the `:80099` pair.
 }
 
+/// A04-0014 / `:79389-79434` — the 1077 frost bomb's `Kill_Bombs_DoUsualKillCode`
+/// dust (the arm's `Resize(22, 22)` + Item14 cue run in `ai_bomb`/
+/// `gore_death_arms`): 20× dust-31 (alpha 100, scale 1.5, ×1.4 velocity), then
+/// 10× the dust-135 pair (scale 2.5 noGravity ×5 + scale 1.5 ×3; 135 takes the
+/// `Next(-10, 6)` type tweak). The four corner gores are `frost_bomb_gores`.
+pub(crate) fn frost_bomb_dust(p: &Projectile, world: &World, d: &mut ProjDust) {
+    for _ in 0..20 {
+        let idx = d.new_dust(
+            world, p.pos, p.w as i32, p.h as i32, 31, 0.0, 0.0, 100, Color::default(), 1.5,
+        );
+        d.pool.slot_mut(idx).velocity *= 1.4;
+    }
+    for _ in 0..10 {
+        let idx = d.new_dust(
+            world, p.pos, p.w as i32, p.h as i32, 135, 0.0, 0.0, 100, Color::default(), 2.5,
+        );
+        let dust = d.pool.slot_mut(idx);
+        dust.no_gravity = true;
+        dust.velocity *= 5.0;
+        let idx = d.new_dust(
+            world, p.pos, p.w as i32, p.h as i32, 135, 0.0, 0.0, 100, Color::default(), 1.5,
+        );
+        d.pool.slot_mut(idx).velocity *= 3.0;
+    }
+}
+
+/// A04-0014 / `:79435-79637` — the 910/911 dirt bombs' and the 903-906
+/// wet/lava/honey/dry bombs' `Kill_Bombs_DoUsualKillCode` dust (the caller ran
+/// `Resize(22, 22)` and the Item14 cue): 30× dust-31 (alpha 100, scale 1.5,
+/// ×1.4 velocity), then 80× a dust-type pair:
+/// - 910/911: type 0 (scale 2.2 noGravity Y −1.2 ×4 + scale 1.3 Y −1.2 ×2);
+/// - 903: type 33 (`Dust.dustWater()` default style; scale 2.2 noGravity
+///   Y −1.2 ×7 + scale 1.3 Y −1.2 ×4);
+/// - 904: type 35 (scale 1.2 ×7 + scale 0.3 ×4);
+/// - 905: type 152 (scale 2.2 noGravity Y −1.2 ×7 + scale 1.3 Y −1.2 ×4);
+/// - 906: type 31 (scale 1.2 ×7 + scale 0.3 ×4).
+pub(crate) fn fluid_bomb_kill_dust(p: &Projectile, world: &World, d: &mut ProjDust) {
+    for _ in 0..30 {
+        let idx = d.new_dust_direct(
+            world, p.pos, p.w as i32, p.h as i32, 31, 0.0, 0.0, 100, Color::TRANSPARENT, 1.5,
+        );
+        d.pool.slot_mut(idx).velocity *= 1.4;
+    }
+    for _ in 0..80 {
+        match p.kind {
+            910 | 911 => {
+                let idx = d.new_dust_direct(
+                    world, p.pos, p.w as i32, p.h as i32, 0, 0.0, 0.0, 100, Color::TRANSPARENT, 2.2,
+                );
+                let dust = d.pool.slot_mut(idx);
+                dust.no_gravity = true;
+                dust.velocity.y -= 1.2;
+                dust.velocity *= 4.0;
+                let idx = d.new_dust_direct(
+                    world, p.pos, p.w as i32, p.h as i32, 0, 0.0, 0.0, 100, Color::TRANSPARENT, 1.3,
+                );
+                let dust = d.pool.slot_mut(idx);
+                dust.velocity.y -= 1.2;
+                dust.velocity *= 2.0;
+            }
+            903 => {
+                let idx = d.new_dust_direct(
+                    world, p.pos, p.w as i32, p.h as i32, 33, 0.0, 0.0, 100, Color::TRANSPARENT, 2.2,
+                );
+                let dust = d.pool.slot_mut(idx);
+                dust.no_gravity = true;
+                dust.velocity.y -= 1.2;
+                dust.velocity *= 7.0;
+                let idx = d.new_dust_direct(
+                    world, p.pos, p.w as i32, p.h as i32, 33, 0.0, 0.0, 100, Color::TRANSPARENT, 1.3,
+                );
+                let dust = d.pool.slot_mut(idx);
+                dust.velocity.y -= 1.2;
+                dust.velocity *= 4.0;
+            }
+            904 => {
+                let idx = d.new_dust_direct(
+                    world, p.pos, p.w as i32, p.h as i32, 35, 0.0, 0.0, 100, Color::TRANSPARENT, 1.2,
+                );
+                d.pool.slot_mut(idx).velocity *= 7.0;
+                let idx = d.new_dust_direct(
+                    world, p.pos, p.w as i32, p.h as i32, 35, 0.0, 0.0, 100, Color::TRANSPARENT, 0.3,
+                );
+                d.pool.slot_mut(idx).velocity *= 4.0;
+            }
+            905 => {
+                let idx = d.new_dust_direct(
+                    world, p.pos, p.w as i32, p.h as i32, 152, 0.0, 0.0, 100, Color::TRANSPARENT, 2.2,
+                );
+                let dust = d.pool.slot_mut(idx);
+                dust.no_gravity = true;
+                dust.velocity.y -= 1.2;
+                dust.velocity *= 7.0;
+                let idx = d.new_dust_direct(
+                    world, p.pos, p.w as i32, p.h as i32, 152, 0.0, 0.0, 100, Color::TRANSPARENT, 1.3,
+                );
+                let dust = d.pool.slot_mut(idx);
+                dust.velocity.y -= 1.2;
+                dust.velocity *= 4.0;
+            }
+            _ => {
+                let idx = d.new_dust_direct(
+                    world, p.pos, p.w as i32, p.h as i32, 31, 0.0, 0.0, 100, Color::TRANSPARENT, 1.2,
+                );
+                d.pool.slot_mut(idx).velocity *= 7.0;
+                let idx = d.new_dust_direct(
+                    world, p.pos, p.w as i32, p.h as i32, 31, 0.0, 0.0, 100, Color::TRANSPARENT, 0.3,
+                );
+                d.pool.slot_mut(idx).velocity *= 4.0;
+            }
+        }
+    }
+}
+
 /// `:80154-80166` — the big bomb's dust (the C# `:80133` kind list
 /// 29/108/470/637/1002/1086/1087): 50× dust-31 (scale 2, ×1.4 velocity),
 /// then 80× the pair (dust-6 scale 3 noGravity ×5 + scale 2 ×3). The caller
