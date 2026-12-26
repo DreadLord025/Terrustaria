@@ -484,6 +484,14 @@ pub struct EmoteSystem {
     /// `UIScrollbar._isDragging` (`UIScrollbar.cs:109`/`:123`), synced from
     /// the App's `emote_scroll_drag` latch so a dragged handle draws at 1.0.
     pub scroll_dragging: bool,
+    /// A08-0012: the host-side `91 SyncEmoteBubble` outbox.
+    /// `EmoteBubble.NewBubble`/`NewBubbleNPC` send `NetMessage.SendData(91,
+    /// -1, -1, null, id)` at `netMode == 2` (`EmoteBubble.cs:89-92`,
+    /// `:107-110`), serialising `EmoteBubble.byID[id]` at send time
+    /// (`NetMessage.cs:1320-1348`). The queue carries the bubble ids;
+    /// `App::drain_emote_outbox` (in `net_tick`) resolves the live bubbles
+    /// and broadcasts them.
+    pub emote_outbox: Vec<u32>,
 }
 
 impl EmoteGates {
@@ -633,6 +641,12 @@ impl EmoteSystem {
             frame: 0,
             frame_counter: 0,
         });
+        // `if (Main.netMode == 2) NetMessage.SendData(91, -1, -1, null, id)`
+        // (`EmoteBubble.cs:89-92`, A08-0012): the host queues the bubble for
+        // the client fan-out, drained in `net_tick`.
+        if self.net_mode == 2 {
+            self.emote_outbox.push(id);
+        }
         self.on_bubble_change(id);
         Some(id)
     }
@@ -660,6 +674,12 @@ impl EmoteSystem {
             frame: 0,
             frame_counter: 0,
         });
+        // `if (Main.netMode == 2) NetMessage.SendData(91, -1, -1, null, id)`
+        // (`EmoteBubble.cs:107-110`, A08-0012): the host queues the NPC-anchored
+        // bubble for the client fan-out, drained in `net_tick`.
+        if self.net_mode == 2 {
+            self.emote_outbox.push(id);
+        }
         self.on_bubble_change(id);
     }
 
@@ -1803,6 +1823,28 @@ mod tests {
         sys.net_mode = 0;
         assert_eq!(sys.new_bubble_on(4, 1, 0, 0), Some(0));
         assert_eq!(sys.bubbles.len(), 1);
+    }
+
+    #[test]
+    fn a08_0012_host_queues_91_for_new_bubbles() {
+        // `EmoteBubble.cs:89-92` / `:107-110`: at `netMode == 2` both
+        // `NewBubble` and `NewBubbleNPC` send `91`; single-player and clients
+        // queue nothing.
+        let mut sys = EmoteSystem::default();
+        sys.net_mode = 0;
+        assert_eq!(sys.new_bubble_on(4, 1, 0, 0), Some(0));
+        sys.new_bubble_npc(3, 7, 60);
+        assert!(sys.emote_outbox.is_empty(), "single-player sends no 91");
+
+        sys.net_mode = 2;
+        assert_eq!(sys.new_bubble_on(17, 1, 3, 0), Some(2));
+        sys.new_bubble_npc(3, 7, 60);
+        assert_eq!(sys.emote_outbox, vec![2, 3], "host queues both ids");
+
+        sys.net_mode = 1;
+        assert!(sys.new_bubble_on(5, 1, 0, 0).is_none());
+        sys.new_bubble_npc(5, 1, 60);
+        assert_eq!(sys.emote_outbox, vec![2, 3], "client queues nothing");
     }
 
     #[test]

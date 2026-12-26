@@ -1,15 +1,16 @@
 //! W4-f37 doc-sweep — the Stylist's hair-restyle window STATE machine
 //! (`Main.OpenHairWindow`/`CancelHairWindow`/`BuyHairWindow`/`DrawHairWindow`,
-//! `Main.cs:44800-45293`). The window's DRAW (the HairStyleBack panel, the
-//! 15-cell style grid, the HSL slider rows, the Buy/Cancel labels) is the
-//! recorded M4-TOWN-17 deviation — this module ports the state transitions,
-//! the price read and the force-close gate, the `npc_ai_town` precedent
-//! (the machine lands unwired behind witnesses until the UI wave).
+//! `Main.cs:44800-45293`). A08-0013 wires the full `DrawHairWindow` pass:
+//! this module owns the stateful half (`frame_tick`: gate, scroll/arrows,
+//! hover latches, Buy/Cancel click, slider drags, seed/recompose, grid pick;
+//! `wheel` for the app loop), and `ui::hair_window::draw_hair_window` owns
+//! the paint half (HairStyleBack panel, 15-cell style grid, HSL rows,
+//! Buy/Cancel labels, DrawSavings).
 //!
 //! Lane split: the scroll step (`hair_window_scroll`, `Main.cs:44873-44933`)
 //! and the cell pick (`hair_cell_pick`, `:45265-45275`) are W4-g22's pure
 //! fns (`main_sounds.rs`, its batch-2 census) — this module does NOT
-//! duplicate them; the grid/wheel wiring calls them when the UI lands. The
+//! duplicate them; `frame_tick`/`wheel` call them. The
 //! open/cancel/buy cues (10/11/18) ride the existing `play_menu_sound` /
 //! `Audio::play("Coins")` seams. `Main.UnlockedMaxHair` (`:44842-44854`) is
 //! DEAD CODE in the decompilation (definition only, zero callers — the
@@ -19,8 +20,11 @@
 //! `LegacySoundPlayer.cs:750-782`); the price math is the f32-bits
 //! `shop::hair_restyle_cost` (W4-f37 phase 2, the banker's /10000 round).
 
+use glam::Vec2;
+
 use crate::app::App;
 use crate::npc::NpcKind;
+use crate::ui::{in_rect, in_rect_strict};
 
 /// `Main.Hairstyles.AvailableHairstyles` at the Stylist —
 /// `HairstyleUnlocksHelper.RebuildList`'s `_isAtStylist` branch
@@ -215,21 +219,10 @@ pub fn buy_label(app: &App) -> String {
 /// bar floors at 0.15 (`num29 = 0.15f`, `:45218`): a grab stores
 /// `l = t * (1 - 0.15) + 0.15` (`:45243`). The port reuses the menu's
 /// `seed_hsl_bars`/`recompose_sel_color` shape (`menu/mod.rs:1026-1048`)
-/// through the `ui::color` fns; the slider DRAG itself is the UI wave's
-/// (the `ui::sliders::color_sliders_update` seam, `Main.cs:52489-52668`'s
-/// twin — the hair window's rows are the same grab semantics).
+/// through the `ui::color` fns.
 pub fn seed_and_recompose(app: &mut App) {
-    let Some(p) = app.player.as_ref() else {
-        return;
-    };
-    let sel = [p.hair_color[0], p.hair_color[1], p.hair_color[2], 255];
     // `:45150-45156` — the −1 sentinel seeds from the current colour.
-    if app.hair_h_bar == -1.0 || app.hair_s_bar == -1.0 || app.hair_l_bar == -1.0 {
-        let (h, s, l) = crate::ui::color::rgb_to_hsl(sel);
-        app.hair_h_bar = h as f32;
-        app.hair_s_bar = s as f32;
-        app.hair_l_bar = l as f32;
-    }
+    seed_bars(app);
     // `:45246-45247` — `selColor = hslToRgb(hBar, sBar, lBar)`, then
     // `player.hairColor = selColor`.
     let c = crate::ui::color::hsl_to_rgb(
@@ -241,6 +234,24 @@ pub fn seed_and_recompose(app: &mut App) {
     if let Some(p) = app.player.as_mut() {
         p.hair_color = [c[0], c[1], c[2]];
     }
+}
+
+/// The `-1` sentinel seeding alone (`Main.cs:45150-45156`): all three bars
+/// seed from `rgbToHsl(hairColor)` while any of them is still `-1`. Split out
+/// of [`seed_and_recompose`] so `frame_tick` can seed BEFORE the row drags
+/// (the C# seeds above the three rows; recomposes after them).
+fn seed_bars(app: &mut App) {
+    if app.hair_h_bar != -1.0 && app.hair_s_bar != -1.0 && app.hair_l_bar != -1.0 {
+        return;
+    }
+    let Some(p) = app.player.as_ref() else {
+        return;
+    };
+    let sel = [p.hair_color[0], p.hair_color[1], p.hair_color[2], 255];
+    let (h, s, l) = crate::ui::color::rgb_to_hsl(sel);
+    app.hair_h_bar = h as f32;
+    app.hair_s_bar = s as f32;
+    app.hair_l_bar = l as f32;
 }
 
 /// `Main.DrawHairWindow`'s Buy/Cancel click tail (`Main.cs:45123-45138`):
@@ -271,6 +282,290 @@ pub fn buy_cancel_click(app: &mut App, left_edge: bool) -> bool {
         return true;
     }
     false
+}
+
+/// `Main.DrawHairWindow`'s layout (`Main.cs:44865-44870`, `:44897-44898`,
+/// `:45006-45007`): every draw and hit-test coordinate derives from the
+/// logical screen and the 534x198 `HairStyleBack` sheet. A08-0013.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HairLayout {
+    /// `(num2, num, HairStyleBack.Width, HairStyleBack.Height)` — the panel.
+    pub panel: [f32; 4],
+    /// `num5 = num2 + 234` — the 5x3 hair grid's origin x.
+    pub grid_x: f32,
+    /// `num6 = num + 18` — the grid's origin y.
+    pub grid_y: f32,
+    /// Left arrow rect: `(num9 = num5 - 18, num10 = num6 + 74, 16, 16)`.
+    pub left_arrow: [f32; 4],
+    /// Right arrow rect: `(num9 + 296, num10, 16, 16)`.
+    pub right_arrow: [f32; 4],
+    /// `num4 = num2 + 22` — the three HSL rows' left edge.
+    pub slider_x: f32,
+    /// `num3 = num + 42` — the hue row's top (sat +26, lum +52).
+    pub hue_y: f32,
+    /// `num19 = num2 + 18`, `num20 = num + 156` — the Buy label origin.
+    pub buy_x: f32,
+    pub buy_y: f32,
+    /// `num19 + 130` — the Cancel label origin.
+    pub cancel_x: f32,
+}
+
+/// `Main.DrawHairWindow`'s coordinate math (`Main.cs:44865-44870`). The C#
+/// `screenHeight / 2` / `screenWidth / 2` / `Width() / 2` are integer
+/// divisions (truncating), so the port truncates before the subtraction.
+pub fn layout(screen: Vec2, back_w: f32, back_h: f32) -> HairLayout {
+    let num = (screen.y as i32 / 2 + 60) as f32; // `:44865`
+    let num2 = (screen.x as i32 / 2 - back_w as i32 / 2) as f32; // `:44866`
+    let num3 = num + 42.0; // `:44867`
+    let num4 = num2 + 22.0; // `:44868`
+    let num5 = num2 + 234.0; // `:44869`
+    let num6 = num + 18.0; // `:44870`
+    HairLayout {
+        panel: [num2, num, back_w, back_h],
+        grid_x: num5,
+        grid_y: num6,
+        left_arrow: [num5 - 18.0, num6 + 74.0, 16.0, 16.0], // `:44897-44898`
+        right_arrow: [num5 - 18.0 + 296.0, num6 + 74.0, 16.0, 16.0], // `:44914`
+        slider_x: num4,
+        hue_y: num3,
+        buy_x: num2 + 18.0,           // `:45006`
+        buy_y: num + 156.0,           // `:45007`
+        cancel_x: num2 + 18.0 + 130.0, // `:45068`
+    }
+}
+
+/// One hair cell of the 5x3 grid (`Main.cs:45248-45292`): cells step 56 px
+/// (`num30 += 56`, `num31 += 56`) and are the 52x52 `InventoryBack` sheets.
+pub fn cell_rect(l: &HairLayout, m: i32) -> [f32; 4] {
+    let col = m % 5;
+    let row = m / 5;
+    [
+        l.grid_x + 56.0 * col as f32,
+        l.grid_y + 56.0 * row as f32,
+        52.0,
+        52.0,
+    ]
+}
+
+/// `Main.DrawHairWindow`'s slider drag value (`Main.cs:45174-45183`,
+/// `:45203-45212`): `(mouseX - num4) / Hue.Width()` clamped to 0..1.
+pub fn slider_value(mouse_x: f32, slider_x: f32) -> f32 {
+    ((mouse_x - slider_x) / crate::ui::sliders::BAR_W).clamp(0.0, 1.0)
+}
+
+/// `Main.DrawHairWindow`'s luminosity re-floor (`Main.cs:45243`):
+/// `z = z * (1f - 0.15f) + 0.15f`.
+pub fn lum_from_drag(t: f32) -> f32 {
+    t * (1.0 - 0.15) + 0.15
+}
+
+/// The `HairStyleBack` sheet's dimensions (`TextureAssets.HairStyleBack
+/// .Width()/Height()`, `Main.cs:44866`; 534x198 retail). Falls back to the
+/// retail size when the sheet is absent so the hit rects still line up.
+pub fn back_size(app: &App) -> (f32, f32) {
+    app.lookups
+        .hair_style_back
+        .map_or((534.0, 198.0), |s| (s.width as f32, s.height as f32))
+}
+
+/// `Hairstyles.AvailableHairstyles.Count` at the Stylist (`Main.cs:44864`).
+fn stylist_count(app: &App) -> i32 {
+    stylist_hairstyles(
+        app.world.downed_plant_boss,
+        app.world.downed_martians,
+        app.world.downed_moon_lord,
+    )
+    .len() as i32
+}
+
+/// `Main.cs:44901`'s four-side inclusive test (`>=`/`<=` on both axes) — the
+/// arrow hit boxes, unlike the strict panel/label comparisons.
+fn in_rect_inclusive(mouse: Vec2, r: [f32; 4]) -> bool {
+    mouse.x >= r[0] && mouse.x <= r[0] + r[2] && mouse.y >= r[1] && mouse.y <= r[1] + r[3]
+}
+
+/// `FontAssets.MouseText.MeasureString(text)` at scale 1: the X/Y the Buy and
+/// Cancel hover rects read (`Main.cs:45013`, `:45070`).
+fn label_size(app: &App, text: &str) -> (f32, f32) {
+    let w = crate::ui::text::ui_font_width(&app.lookups, text, 1.0)
+        .unwrap_or(text.chars().count() as f32 * 8.0);
+    let h = crate::ui::text::ui_font_height(&app.lookups, 1.0).unwrap_or(8.0);
+    (w, h)
+}
+
+/// `Main.DrawInterface_21_HairWindow` (`Main.cs:46952-46958`) →
+/// `Main.DrawHairWindow`'s STATEFUL half (`Main.cs:44856-45293`, A08-0013).
+/// Runs once per in-world frame from the pre-gate click cluster, before the
+/// inventory handlers (layer 21 < layer 27). The paint half is
+/// `ui::hair_window::draw_hair_window`.
+pub fn frame_tick(app: &mut App) {
+    if !app.hair_window {
+        return;
+    }
+    // `:44858-44862` — the force-close gate.
+    if force_close_gate(app) {
+        return;
+    }
+    let count = stylist_count(app);
+    let (sw, sh) = app.hud_screen_size();
+    let (back_w, back_h) = back_size(app);
+    let l = layout(Vec2::new(sw, sh), back_w, back_h);
+    let mouse = app.hud_pointer();
+    let press = app.ui_left_press;
+
+    // `:44899-44925` — the two 16x16 scroll arrows on the press edge; the
+    // wheel rides `wheel()` (the app loop's MouseWheel arm) into the same
+    // `hair_window_scroll` step + clamp (`:44926-44933`).
+    let on_left = in_rect_inclusive(mouse, l.left_arrow);
+    let on_right = in_rect_inclusive(mouse, l.right_arrow);
+    let (new_start, ticks) = crate::main_sounds::hair_window_scroll(
+        app.hair_start,
+        count,
+        0,
+        false,
+        press && on_left,
+        press && on_right,
+    );
+    app.hair_start = new_start;
+    for _ in 0..ticks {
+        crate::chest::play_menu_sound(app, 12);
+    }
+
+    // `:44934-45001` — the price (clamped to >= 0: `num11 = num16` `:44961`)
+    // and the Buy label text; the Cancel label is `GameUI.Cancel`.
+    let price = restyle_price(app).max(0);
+    let buy_text = buy_label(app);
+    let cancel_text = crate::lang::game_ui("Cancel");
+    // `:45013-45031` — Buy hover (`num11 > 0` + strict rect), sound 12 on
+    // the hover edge (`npcChatFocus1`).
+    let (bw, bh) = label_size(app, &buy_text);
+    let buy_hover = price > 0 && in_rect_strict(mouse, [l.buy_x, l.buy_y, bw, bh]);
+    if buy_hover != app.hair_buy_hover {
+        crate::chest::play_menu_sound(app, 12);
+    }
+    app.hair_buy_hover = buy_hover;
+    // `:45070-45088` — Cancel hover (`npcChatFocus2`).
+    let (cw, ch) = label_size(app, &cancel_text);
+    let cancel_hover = in_rect_strict(mouse, [l.cancel_x, l.buy_y, cw, ch]);
+    if cancel_hover != app.hair_cancel_hover {
+        crate::chest::play_menu_sound(app, 12);
+    }
+    app.hair_cancel_hover = cancel_hover;
+
+    // `:45123-45138` — the press edge on the hovered label: Buy charges the
+    // clamped price (purse gate) and closes; Cancel restores and closes.
+    if press && buy_cancel_click(app, true) {
+        return; // `BuyHairWindow`/`CancelHairWindow` then `return`
+    }
+
+    // `:45139-45143` — releasing the button drops the slider grab.
+    if !app.mine_down {
+        app.hair_grab_slider = 0;
+    }
+
+    // `:45150-45156` — seed the -1 bars BEFORE the drags (the C# seeds above
+    // the three rows; a drag on the seed frame reads/writes the seeded values).
+    seed_bars(app);
+
+    // `:45171-45185`, `:45200-45214`, `:45230-45245` — the three row drags.
+    // Each row is active while strictly hovered OR carrying its grab, under
+    // `mouseLeft && !blockMouse`; hue/sat clamp to 0..1, lum re-floors 0.15.
+    let held = app.mine_down && !app.block_mouse;
+    let row_hit = |y: f32| {
+        in_rect_strict(
+            mouse,
+            [
+                l.slider_x - 4.0,
+                y - 4.0,
+                crate::ui::sliders::BAR_W + 8.0,
+                crate::ui::sliders::BAR_H + 8.0,
+            ],
+        )
+    };
+    let hue_y = l.hue_y;
+    let sat_y = l.hue_y + 26.0;
+    let lum_y = l.hue_y + 52.0;
+    if held && (row_hit(hue_y) || app.hair_grab_slider == 1) {
+        app.hair_grab_slider = 1;
+        app.hair_h_bar = slider_value(mouse.x, l.slider_x);
+    }
+    if held && (row_hit(sat_y) || app.hair_grab_slider == 2) {
+        app.hair_grab_slider = 2;
+        app.hair_s_bar = slider_value(mouse.x, l.slider_x);
+    }
+    if held && (row_hit(lum_y) || app.hair_grab_slider == 3) {
+        app.hair_grab_slider = 3;
+        app.hair_l_bar = lum_from_drag(slider_value(mouse.x, l.slider_x));
+    }
+    // `:45246-45247` — recompose `selColor = hslToRgb(hBar, sBar, lBar)` into
+    // `player.hairColor` (the bars are seeded by now: pure recompose).
+    seed_and_recompose(app);
+
+    // `:45265-45275` — the 15-cell grid pick: strict cell hover + press edge
+    // sets the preview style, sound 12, consumes the release.
+    if press {
+        let avail = stylist_hairstyles(
+            app.world.downed_plant_boss,
+            app.world.downed_martians,
+            app.world.downed_moon_lord,
+        );
+        for m in 0..15 {
+            let Some(&style) = usize::try_from(app.hair_start + m)
+                .ok()
+                .and_then(|i| avail.get(i))
+            else {
+                continue;
+            };
+            let cell = cell_rect(&l, m);
+            if crate::main_sounds::hair_cell_pick(
+                [mouse.x, mouse.y],
+                [cell[0], cell[1]],
+                cell[2],
+                cell[3],
+                true,
+                true,
+            ) {
+                if let Some(p) = app.player.as_mut() {
+                    p.hair = style; // `:45272`
+                }
+                crate::chest::play_menu_sound(app, 12); // `:45273`
+                app.ui_left_press = false; // `mouseLeftRelease = false` `:45271`
+                break;
+            }
+        }
+    }
+}
+
+/// `Main.DrawHairWindow`'s wheel scroll (`Main.cs:44873-44891`, A08-0013).
+/// `notches` is the port's `world_wheel_step` count (`ScrollWheelDelta/120`);
+/// the raw 120-units-per-notch delta is rebuilt for `hair_window_scroll`.
+/// Only the pointer inside the `HairStyleBack` rect (`Rectangle.Contains`
+/// on `MouseScreen.ToPoint()`) claims the wheel; returns true then so the
+/// caller skips the hotbar cycle.
+pub fn wheel(app: &mut App, notches: i32) -> bool {
+    if !app.hair_window || app.inventory_open || app.hide_ui || notches == 0 {
+        return false;
+    }
+    let (sw, sh) = app.hud_screen_size();
+    let (back_w, back_h) = back_size(app);
+    let l = layout(Vec2::new(sw, sh), back_w, back_h);
+    if !in_rect(app.hud_pointer(), l.panel) {
+        return false;
+    }
+    let count = stylist_count(app);
+    let (new_start, ticks) = crate::main_sounds::hair_window_scroll(
+        app.hair_start,
+        count,
+        notches * 120,
+        true,
+        false,
+        false,
+    );
+    app.hair_start = new_start;
+    for _ in 0..ticks {
+        crate::chest::play_menu_sound(app, 12);
+    }
+    true
 }
 
 #[cfg(test)]
@@ -509,5 +804,160 @@ mod tests {
         let all = stylist_hairstyles(true, true, true);
         assert_eq!(all.len(), 228);
         assert_eq!(all[227], 133);
+    }
+
+    // --- A08-0013 — the wired DrawHairWindow pass -------------------------
+
+    /// A08-0013 — `Main.DrawHairWindow`'s geometry (`Main.cs:44865-44870`,
+    /// `:44897-44898`, `:45006-45007`, `:45068`, `:45174-45243`): at 1600x900
+    /// with the 534x198 HairStyleBack sheet.
+    #[test]
+    fn a08_0013_layout_matches_the_csharp_geometry() {
+        let l = layout(glam::Vec2::new(1600.0, 900.0), 534.0, 198.0);
+        assert_eq!(l.panel, [533.0, 510.0, 534.0, 198.0]);
+        assert_eq!((l.grid_x, l.grid_y), (767.0, 528.0));
+        assert_eq!(l.left_arrow, [749.0, 602.0, 16.0, 16.0]);
+        assert_eq!(l.right_arrow, [1045.0, 602.0, 16.0, 16.0]);
+        assert_eq!((l.slider_x, l.hue_y), (555.0, 552.0));
+        assert_eq!((l.buy_x, l.buy_y, l.cancel_x), (551.0, 666.0, 681.0));
+        // 5x3 grid: 56 px stride, 52x52 cells.
+        assert_eq!(cell_rect(&l, 0), [767.0, 528.0, 52.0, 52.0]);
+        assert_eq!(cell_rect(&l, 6), [823.0, 584.0, 52.0, 52.0]);
+        assert_eq!(cell_rect(&l, 14), [991.0, 640.0, 52.0, 52.0]);
+        // Slider value: (mouseX - num4) / Hue.Width() clamped 0..1.
+        assert_eq!(slider_value(644.0, 555.0), 0.5);
+        assert_eq!(slider_value(0.0, 555.0), 0.0);
+        assert_eq!(slider_value(9999.0, 555.0), 1.0);
+        // Luminosity re-floor: t * (1 - 0.15) + 0.15 (`:45243`).
+        assert!((lum_from_drag(0.0) - 0.15).abs() < 1e-6);
+        assert!((lum_from_drag(1.0) - 1.0).abs() < 1e-6);
+        assert!((lum_from_drag(0.5) - 0.575).abs() < 1e-6);
+    }
+
+    /// A08-0013 — `frame_tick` runs the force-close gate
+    /// (`Main.cs:44858-44862`) and picks a hair cell on the press edge
+    /// (`:45265-45275`): the preview style lands, sound 12, the press is
+    /// consumed.
+    #[test]
+    fn a08_0013_frame_tick_picks_a_hair_cell_and_consumes_the_press() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        // The gate: an open inventory cancels the window.
+        let mut gated = stylist_app();
+        open(&mut gated);
+        gated.inventory_open = true;
+        let before = gated.audio.played_count();
+        frame_tick(&mut gated);
+        assert!(!gated.hair_window, "inventory_open cancels the window");
+        assert_eq!(gated.player.as_ref().unwrap().hair, 5, "cancel restores");
+        assert_eq!(gated.audio.played_count(), before + 1, "loud cancel sound 11");
+
+        // The grid pick: cell 0 center, press edge.
+        let mut app = stylist_app();
+        open(&mut app);
+        let (sw, sh) = app.hud_screen_size();
+        let (bw, bh) = back_size(&app);
+        let l = layout(glam::Vec2::new(sw, sh), bw, bh);
+        let cell = cell_rect(&l, 0);
+        let scale = app.hud_ui_scale();
+        app.mouse_pos = glam::Vec2::new((cell[0] + 26.0) * scale, (cell[1] + 26.0) * scale);
+        app.ui_left_press = true;
+        let before = app.audio.played_count();
+        frame_tick(&mut app);
+        let first = crate::ui::char_creation::HAIRSTYLES[0];
+        assert_eq!(app.player.as_ref().unwrap().hair, first, "cell pick sets hair");
+        assert!(!app.ui_left_press, "the pick consumes mouseLeftRelease");
+        assert_eq!(app.audio.played_count(), before + 1, "pick sound 12");
+        assert!(app.hair_window, "the window stays open");
+    }
+
+    /// A08-0013 — the HSL row drags + seed/recompose (`Main.cs:45150-45247`)
+    /// and the release clears the grab (`:45139-45143`); the wheel scroll
+    /// (`:44873-44891`) claims the pointer inside the HairStyleBack panel.
+    #[test]
+    fn a08_0013_frame_tick_drags_the_hsl_rows_and_the_wheel_scrolls() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut app = stylist_app();
+        open(&mut app);
+        let (sw, sh) = app.hud_screen_size();
+        let (bw, bh) = back_size(&app);
+        let l = layout(glam::Vec2::new(sw, sh), bw, bh);
+        let scale = app.hud_ui_scale();
+        // Press the hue row's middle: value 0.5.
+        app.mouse_pos = glam::Vec2::new(
+            (l.slider_x + 89.0) * scale,
+            (l.hue_y + 8.0) * scale,
+        );
+        app.mine_down = true;
+        frame_tick(&mut app);
+        assert_eq!(app.hair_grab_slider, 1, "hue grab");
+        assert!((app.hair_h_bar - 0.5).abs() < 1e-3, "89/178 = 0.5");
+        assert_ne!(
+            app.player.as_ref().unwrap().hair_color,
+            [10, 20, 30],
+            "recompose writes hslToRgb back into hairColor"
+        );
+        // Release: the grab clears (`:45139-45143`).
+        app.mine_down = false;
+        frame_tick(&mut app);
+        assert_eq!(app.hair_grab_slider, 0, "release clears grabColorSlider");
+
+        // Wheel: +1 notch (wheel up) steps hairStart -5 with one sound 12.
+        app.hair_start = 30;
+        let panel_mid = glam::Vec2::new(
+            (l.panel[0] + 100.0) * scale,
+            (l.panel[1] + 50.0) * scale,
+        );
+        app.mouse_pos = panel_mid;
+        let before = app.audio.played_count();
+        assert!(wheel(&mut app, 1), "inside the panel the window claims the wheel");
+        assert_eq!(app.hair_start, 25);
+        assert_eq!(app.audio.played_count(), before + 1, "one notch, one sound 12");
+        // Wheel down (-1) back up by 5; a far-out pointer does not claim it.
+        assert!(wheel(&mut app, -1));
+        assert_eq!(app.hair_start, 30);
+        app.mouse_pos = glam::Vec2::new(0.0, 0.0);
+        assert!(!wheel(&mut app, -1), "outside the panel the wheel is not ours");
+        assert_eq!(app.hair_start, 30);
+    }
+
+    /// A08-0013 — the Buy hover latch + click (`Main.cs:45013-45031`,
+    /// `:45123-45138`): hover arms `npcChatFocus1` with sound 12 on the edge,
+    /// the press charges the clamped price and `BuyHairWindow` closes.
+    #[test]
+    fn a08_0013_frame_tick_buy_hover_and_click_closes() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut app = stylist_app();
+        open(&mut app);
+        app.player.as_mut().unwrap().hair = 9; // style change: 100000 at mood 1.0
+        app.coins = 100000;
+        let (sw, sh) = app.hud_screen_size();
+        let (bw, bh) = back_size(&app);
+        let l = layout(glam::Vec2::new(sw, sh), bw, bh);
+        let (tw, th) = label_size(&app, &buy_label(&app));
+        assert!(tw > 0.0 && th > 0.0);
+        let scale = app.hud_ui_scale();
+        app.mouse_pos = glam::Vec2::new(
+            (l.buy_x + tw * 0.5) * scale,
+            (l.buy_y + th * 0.5) * scale,
+        );
+        let before = app.audio.played_count();
+        frame_tick(&mut app);
+        assert!(app.hair_buy_hover, "the Buy label hover latch arms");
+        assert!(!app.hair_cancel_hover);
+        assert_eq!(app.audio.played_count(), before + 1, "hover-enter sound 12");
+        // Still hovered, no press: no second edge sound.
+        frame_tick(&mut app);
+        assert_eq!(app.audio.played_count(), before + 1);
+        // Press: the purse is charged, BuyHairWindow closes.
+        app.ui_left_press = true;
+        frame_tick(&mut app);
+        assert!(!app.hair_window, "Buy closes the window");
+        assert_eq!(app.coins, 0, "100000 charged");
+        assert_eq!(app.talk_npc, None);
+        assert_eq!(app.player.as_ref().unwrap().hair, 9, "the bought style stays");
+        assert_eq!(app.audio.played_count(), before + 2, "buy sound 18");
     }
 }

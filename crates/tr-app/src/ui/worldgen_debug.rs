@@ -14,14 +14,22 @@
 //!
 //! Scope (the d85 dev-screens co-lane owns the full `UIWorldGenDebug` screen):
 //! the port lands the driver as an OVERLAY over `FrontScreen::WorldLoad`, not
-//! a new `FrontScreen` variant — the read-only pass-list surface (the rows,
-//! their state colours, icons, titles). The controller actions (pause / step /
-//! reset / snapshots, `UIWorldGenDebug.cs:928-1013`) need the resumable
-//! `GenerationRunner` + the snapshot machinery (d86 scope); the abort rides
-//! the loading screen's own Inventory trigger. The drunk-world `Main.rand`
-//! arms (`UIGenProgressBar.cs:63-67`, `UIWorldLoad.cs:93-103`) stay deferred
-//! with the RNG-order rule (ANALYSIS "The loading screen") — this driver draws
+//! a new `FrontScreen` variant — the pass-list surface (the rows, their state
+//! colours, icons, titles). A08-0020 wires the row/snapshot click entry point
+//! (`hit_at` / `left_click_at` / `right_click_at` + `OverlayState`): Alt+click
+//! toggles the persisted highlight (`dev-worldgen.json`), Enable/Disable
+//! (with Shift ranges) set `GenPass.Enabled` overrides on the live job, and
+//! the snapshot button draw/hit-test is gated by the `Snapshots` slice. The
+//! controller actions that need the resumable `GenerationRunner` + the
+//! snapshot machinery (pause / step / reset / run-to-end / snapshot store,
+//! `UIWorldGenDebug.cs:928-1013`) stay d86 scope; the abort rides the loading
+//! screen's own Inventory trigger. The drunk-world `Main.rand` arms
+//! (`UIGenProgressBar.cs:63-67`, `UIWorldLoad.cs:93-103`) stay deferred with
+//! the RNG-order rule (ANALYSIS "The loading screen") — this driver draws
 //! no RNG.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 use glam::Vec2;
 use tr_render::SpriteRenderer;
@@ -53,6 +61,23 @@ pub(crate) struct DebugFeed {
     /// the registration gates) — a01-s16-3's real-flag skip count.
     pub micro_flags: tr_core::seeds::MicroSeedFlags,
     pub classic_flags: tr_core::seeds::SeedFlags,
+    /// `GenPass.Enabled` overrides clicked on the overlay's pass rows
+    /// (`UIWorldGenDebug.cs:690-713` → `WorldGenJob::set_pass_enabled`),
+    /// `GenPassNameID` → enabled; empty until a row click toggles a pass
+    /// (A08-0020).
+    pub enabled_overrides: Vec<(String, bool)>,
+}
+
+impl DebugFeed {
+    /// The clicked `GenPass.Enabled` override for `name`, `None` when the row
+    /// keeps its seed-derived default (`pass_disabled_by_dual_dungeons`).
+    pub(crate) fn pass_enabled_override(&self, name: &str) -> Option<bool> {
+        self.enabled_overrides
+            .iter()
+            .rev()
+            .find(|(n, _)| n == name)
+            .map(|(_, enabled)| *enabled)
+    }
 }
 
 /// `GenPassElement`'s row geometry as the pass list builds it
@@ -262,17 +287,26 @@ fn pass_registered(step: &ExecutedStep, feed: &DebugFeed) -> bool {
 /// closed it. The skyblock gates are pass-body checks: `apply_step` still
 /// fires the bookends (`WorldGenerator.cs:500`/`:509`), so those steps count.
 fn step_applies(step: &ExecutedStep, feed: &DebugFeed) -> bool {
-    !tr_core::worldgen::pipeline::pass_disabled_by_dual_dungeons(
-        step.vanilla,
-        feed.micro_flags,
-    ) && !tr_core::worldgen::pipeline::pass_registration_gate_closed_for(
-        step.vanilla,
-        feed.micro_flags,
-        feed.classic_flags,
-    ) && !tr_core::worldgen::pipeline::jungle_registration_gate_closed(
-        step.vanilla,
-        feed.classic_flags,
-    )
+    // A08-0020: a row click's `Pass.Enable()`/`Pass.Disable()` override wins
+    // over the dual-dungeons default, exactly like `apply_step` in the worker
+    // (`pipeline.rs`, `UIWorldGenDebug.cs:690-713`).
+    let disabled = match feed.pass_enabled_override(step.vanilla) {
+        Some(enabled) => !enabled,
+        None => tr_core::worldgen::pipeline::pass_disabled_by_dual_dungeons(
+            step.vanilla,
+            feed.micro_flags,
+        ),
+    };
+    !disabled
+        && !tr_core::worldgen::pipeline::pass_registration_gate_closed_for(
+            step.vanilla,
+            feed.micro_flags,
+            feed.classic_flags,
+        )
+        && !tr_core::worldgen::pipeline::jungle_registration_gate_closed(
+            step.vanilla,
+            feed.classic_flags,
+        )
 }
 
 /// The `Controller.Passes` rows derived from the executed pipeline: one per
@@ -292,9 +326,11 @@ pub(crate) fn pass_rows(feed: &DebugFeed) -> Vec<PassRow> {
                 name: step.vanilla,
                 first_step: idx,
                 last_step: idx,
-                enabled: !tr_core::worldgen::pipeline::pass_disabled_by_dual_dungeons(
-                    step.vanilla,
-                    feed.micro_flags,
+                enabled: feed.pass_enabled_override(step.vanilla).unwrap_or(
+                    !tr_core::worldgen::pipeline::pass_disabled_by_dual_dungeons(
+                        step.vanilla,
+                        feed.micro_flags,
+                    ),
                 ),
             });
         }
@@ -335,10 +371,25 @@ fn step_index(feed: &DebugFeed, name: &str) -> Option<usize> {
 /// (`WorldGenerator.cs:451-454`, `:488-497`); the runner skips disabled
 /// steps with no hook, so the row completes once the applied steps ahead of
 /// it ended AND the runner has moved past it (a later step is running or a
-/// later applied step ended). `IsHighlighted` / `CurrentTargetPass` are the
-/// controller's alt-click highlight / pause target — both off in the
-/// read-only driver (d86 scope).
+/// later applied step ended). `IsHighlighted` is
+/// `Config.Instance.HighlightedPassNames.Contains(Pass.Name)` (`:271`) — the
+/// `dev-worldgen.json` set [`pass_state_with`] receives; the bare
+/// [`pass_state`] keeps the empty set (no file loaded). `CurrentTargetPass`
+/// (`:577`, `:597`) is the controller's `PauseAfterPass` — the read-only
+/// driver has no pause target (d86 scope), so `is_target` stays false.
 pub(crate) fn pass_state(row: &PassRow, feed: &DebugFeed, search: &str) -> PassState {
+    pass_state_with(row, feed, search, None)
+}
+
+/// [`pass_state`] with the live `Config.HighlightedPassNames` set (Alt+click
+/// toggles, `UIWorldGenDebug.cs:520-524`, `:715-726`): `PassState.highlighted`
+/// is `set.contains(row.name)` (A08-0020).
+pub(crate) fn pass_state_with(
+    row: &PassRow,
+    feed: &DebugFeed,
+    search: &str,
+    highlighted: Option<&HashSet<String>>,
+) -> PassState {
     let completed = if row.enabled {
         applied_through(feed, row.last_step) <= feed.completed_steps
     } else {
@@ -353,9 +404,497 @@ pub(crate) fn pass_state(row: &PassRow, feed: &DebugFeed, search: &str) -> PassS
         completed,
         skipped: !row.enabled && completed,
         enabled: row.enabled,
-        highlighted: false,
+        highlighted: highlighted.is_some_and(|set| set.contains(row.name)),
         is_target: false,
         matches_search: elements::matches_search(row.name, search),
+    }
+}
+
+/// `Dev-worldgen.json` — `UIWorldGenDebug.Config` (`UIWorldGenDebug.cs:59-85`):
+/// `Path.Combine(Main.SavePath, "dev-worldgen.json")` (`:61`); `Main.SavePath` is
+/// `Main.WorldPath`'s parent (`Main.cs:1993`, `tr_core::save::default_world_dir`).
+pub(crate) fn dev_worldgen_config_path() -> Option<PathBuf> {
+    Some(
+        tr_core::save::default_world_dir()?
+            .parent()?
+            .join("dev-worldgen.json"),
+    )
+}
+
+/// `Config.Load()` (`UIWorldGenDebug.cs:72-84`): reads
+/// `HighlightedPassNames` from `dev-worldgen.json`; a missing or corrupt file
+/// leaves the empty set (the C# swallows the exception at `:81-83`).
+pub(crate) fn load_highlighted(path: &Path) -> HashSet<String> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return HashSet::new();
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return HashSet::new();
+    };
+    v.get("HighlightedPassNames")
+        .and_then(|names| names.as_array())
+        .map(|names| {
+            names
+                .iter()
+                .filter_map(|n| n.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `Config.Save()` (`UIWorldGenDebug.cs:67-70`): writes
+/// `JsonConvert.SerializeObject((object)Instance)` — the single
+/// `HighlightedPassNames` array. The names are sorted so the file bytes are
+/// deterministic (the C# `HashSet` order is arbitrary too).
+pub(crate) fn save_highlighted(path: &Path, names: &HashSet<String>) -> std::io::Result<()> {
+    let mut sorted: Vec<&String> = names.iter().collect();
+    sorted.sort();
+    let json = serde_json::json!({ "HighlightedPassNames": sorted });
+    std::fs::write(path, serde_json::to_string(&json).unwrap_or_else(|_| "{}".to_string()))
+}
+
+/// `RangePassClickEvent`'s action kind (`UIWorldGenDebug.cs:1144-1172`): the C#
+/// compares `Item2.Method` of the two lambdas (`x => x.Enable()` `:527-531` vs
+/// `x => x.Disable()` `:547-551`), so only clicks of the same kind range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RangeClickKind {
+    Enable,
+    Disable,
+}
+
+/// `_previousRangePassClickEvent` (`UIWorldGenDebug.cs:771`): the previous
+/// range-click row (`GenPassElement` — its index in `pass_rows`/`Controller.
+/// Passes`) and the delegate kind it carried.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RangeAnchor {
+    pub row: usize,
+    pub kind: RangeClickKind,
+}
+
+/// The overlay's interactive state — the `UIWorldGenDebug` instance fields that
+/// outlive a frame: the on-disk highlight set (`Config.HighlightedPassNames`,
+/// `UIWorldGenDebug.cs:65`, loaded by `Config.Load` in `OnActivate` `:1184`),
+/// the `_previousRangePassClickEvent` anchor (`:771`) and the per-row
+/// `SuppressPassRightClick` latch (`:235`). `Default` is a freshly opened
+/// screen with no config file.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct OverlayState {
+    /// `Config.Instance.HighlightedPassNames` (`:65`) — `PassState.highlighted`
+    /// reads it (`:271`).
+    pub highlighted: HashSet<String>,
+    /// `_previousRangePassClickEvent` (`:771`).
+    pub range_anchor: Option<RangeAnchor>,
+    /// `GenPassElement.SuppressPassRightClick` (`:235`) — the row whose next
+    /// right click is swallowed after its snapshot icon deleted a snapshot
+    /// (`:506-514`, `:541-544`).
+    pub suppress_right_click: Option<usize>,
+}
+
+impl OverlayState {
+    /// A fresh `UIWorldGenDebug` opened over the loading screen: `OnActivate`
+    /// calls `Config.Load()` (`:1184`), so the highlight set comes from
+    /// `dev-worldgen.json`.
+    pub(crate) fn opened(path: Option<&Path>) -> OverlayState {
+        OverlayState {
+            highlighted: path.map(load_highlighted).unwrap_or_default(),
+            ..Default::default()
+        }
+    }
+
+    /// Persist the highlight set (`Config.Save`, `UIWorldGenDebug.cs:725`).
+    pub(crate) fn save_highlights(&self, path: Option<&Path>) -> std::io::Result<()> {
+        match path {
+            Some(p) => save_highlighted(p, &self.highlighted),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The controller slice the per-row snapshot button reads
+/// (`UIWorldGenDebug.cs:257`, `:472-514`, `:690-713`): `Controller.
+/// GetSnapshot(pass)` per `GenPassNameID`, `Controller.LastCompletedPass ==
+/// Pass` (`:492`), `Controller.CurrentPass != null` (`:496`) and `Controller.
+/// Paused` (`:496`), plus the `ButtonBacking` texture size the button rect is
+/// sized by (`UIImageButton.cs:31-32`). The read-only driver has no snapshot
+/// store and no pause controller (d86 scope), so it passes `None`: with no
+/// snapshot and no paused pass `snapshot_button_enabled` is false and the C#
+/// icon is `NotVisible` (`:496`).
+#[derive(Clone, Debug)]
+pub(crate) struct Snapshots<'a> {
+    /// `Controller.GetSnapshot(pass)`.
+    pub by_pass: &'a std::collections::HashMap<&'static str, elements::SnapshotState>,
+    /// `Controller.LastCompletedPass`'s pass name (`:492`, `:496`, `:664`).
+    pub last_completed_pass: Option<&'static str>,
+    /// `Controller.CurrentPass != null` (`:496`).
+    pub current_pass_active: bool,
+    /// `Controller.Paused` (`:496`).
+    pub paused: bool,
+    /// `Images/UI/ButtonBacking` size (`UIImageButton.cs:31-32`).
+    pub backing_size: [i32; 2],
+}
+
+impl Snapshots<'_> {
+    fn snapshot(&self, pass: &str) -> Option<elements::SnapshotState> {
+        self.by_pass.get(pass).copied()
+    }
+
+    fn is_last_completed(&self, pass: &str) -> bool {
+        self.last_completed_pass == Some(pass)
+    }
+
+    /// `SetButtonState(..., Enabled)` gate (`:496`, `:472-514`).
+    fn button_enabled(&self, row: &PassRow) -> bool {
+        elements::snapshot_button_enabled(
+            row.enabled,
+            self.snapshot(row.name),
+            self.is_last_completed(row.name),
+            self.current_pass_active,
+            self.paused,
+        )
+    }
+}
+
+/// Which overlay element is under the pointer — `UIElement.GetElementAt`
+/// (`UIElement.cs:330-358`) over `GenPassList` → `GenPassElement` → its
+/// snapshot button child. The index is the row's position in [`pass_rows`]
+/// (`GenPassElement.Index`, `UIWorldGenDebug.cs:239`), not the visible slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OverlayHit {
+    None,
+    Row(usize),
+    Snapshot(usize),
+}
+
+/// `GenPassElement.GetInnerDimensions()`: the row rect minus the panel padding
+/// (`SetPadding(2f)` `:445` with `PaddingLeft = 7f` `:1061`) — children (the
+/// snapshot button, `:472`/`:515`) position inside it.
+fn inner_rect(row: [f32; 4]) -> [f32; 4] {
+    [
+        row[0] + ROW_PADDING_LEFT,
+        row[1] + 2.0,
+        (row[2] - ROW_PADDING_LEFT - 2.0).max(0.0),
+        (row[3] - 2.0 - 2.0).max(0.0),
+    ]
+}
+
+/// The overlay's clamped scroll — the same `clamp_scroll` `draw` applies.
+fn overlay_scroll(screen: Vec2, rows: &[PassRow], search: &str, scroll: f32) -> f32 {
+    let l = layout(screen);
+    let visible = rows
+        .iter()
+        .filter(|r| elements::matches_search(r.name, search))
+        .count();
+    super::char_select::clamp_scroll(scroll, l.list[3], content_height(visible))
+}
+
+/// The element under `mouse` (`GetElementAt`, `UIElement.cs:330-358`): a
+/// parent only descends when it contains the point, so the list clip gates
+/// every row ([`draw`]'s `is_hover`); the snapshot button is a child of the
+/// row and wins over it when `snapshot_button_enabled` (otherwise it
+/// `IgnoresMouseInteraction`, `:844`). `A08-0020`.
+pub(crate) fn hit_at(
+    screen: Vec2,
+    mouse: Vec2,
+    rows: &[PassRow],
+    search: &str,
+    scroll: f32,
+    snapshots: Option<&Snapshots<'_>>,
+) -> OverlayHit {
+    let l = layout(screen);
+    if !in_rect(mouse, l.list) {
+        return OverlayHit::None;
+    }
+    let scroll = super::char_select::clamp_scroll(
+        scroll,
+        l.list[3],
+        content_height(
+            rows.iter()
+                .filter(|r| elements::matches_search(r.name, search))
+                .count(),
+        ),
+    );
+    let mut slot = 0usize;
+    for (i, row) in rows.iter().enumerate() {
+        if !elements::matches_search(row.name, search) {
+            continue;
+        }
+        let y = l.list[1] + slot as f32 * ROW_HEIGHT - scroll;
+        slot += 1;
+        if y + ROW_HEIGHT < l.list[1] || y > l.list[1] + l.list[3] {
+            continue;
+        }
+        let rect = [l.list[0], y, l.list[2] - 4.0, ROW_HEIGHT];
+        if !in_rect(mouse, rect) {
+            continue;
+        }
+        if let Some(snaps) = snapshots {
+            if snaps.button_enabled(row) {
+                let btn = elements::snapshot_icon_rect(inner_rect(rect), snaps.backing_size);
+                if in_rect(mouse, btn) {
+                    return OverlayHit::Snapshot(i);
+                }
+            }
+        }
+        return OverlayHit::Row(i);
+    }
+    OverlayHit::None
+}
+
+/// What a left click on the overlay did (`UIWorldGenDebug.cs:472-538`). The
+/// highlight toggle, the range anchor and the suppress latch are applied to
+/// [`OverlayState`] here; the remaining arms are the controller actions the
+/// read-only driver hands to its caller.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LeftClick {
+    /// Nothing was hit, the space guard swallowed the click (`:518`), or the
+    /// snapshot button's Alt arm ignored it (`:474`).
+    None,
+    /// Alt+click: `ToggleHighlight` (`:520-524`, `:715-726`). The set in
+    /// [`OverlayState::highlighted`] changed; the caller runs `Config.Save`
+    /// (`dev-worldgen.json`).
+    Highlight {
+        row: usize,
+        pass: &'static str,
+        highlighted: bool,
+    },
+    /// Disabled row: `RangePassClickEvent(x => x.Enable())` (`:525-531`).
+    /// `rows` are the rows whose `Enable()` guard (`!HasCompleted` and the
+    /// pass lock, `:690-700`) allowed the change — one row, or the Shift range
+    /// (`:1144-1172`).
+    Enable { rows: Vec<usize> },
+    /// Enabled row: `Controller.TryRunToEndOfPass(pass, !PressingShift())`
+    /// (`:533-536`).
+    RunToEnd {
+        row: usize,
+        pass: &'static str,
+        ignore_snapshots: bool,
+    },
+    /// Snapshot icon left click (`:472-485`): create / reset / ignore.
+    Snapshot {
+        row: usize,
+        pass: &'static str,
+        action: elements::SnapshotLeftClick,
+    },
+}
+
+/// What a right click on the overlay did (`UIWorldGenDebug.cs:506-514`,
+/// `:539-553`). The `OnRightClick` event bubbles from the snapshot button to
+/// the row (`UIElement.RightClick`, `UIElement.cs:492-502`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RightClick {
+    None,
+    /// Row right click swallowed by the `SuppressPassRightClick` latch
+    /// (`:541-544`); the latch is cleared.
+    SuppressConsumed { row: usize },
+    /// Enabled row: `RangePassClickEvent(x => x.Disable())` (`:545-551`), after
+    /// the `Disable()` guard (`:702-713`).
+    Disable {
+        row: usize,
+        pass: &'static str,
+        rows: Vec<usize>,
+    },
+    /// Snapshot icon right click with a snapshot (`:506-514`): delete it, then
+    /// set the row's `SuppressPassRightClick` — the bubbling row handler
+    /// consumes the latch (`:541-544`), so the pass stays enabled.
+    SnapshotDelete { row: usize, pass: &'static str },
+}
+
+/// `RangePassClickEvent`'s row set (`UIWorldGenDebug.cs:1144-1172`): when the
+/// previous anchor has the same kind, points at another row and Shift is held,
+/// the visible rows (`GenPassList` children after `UpdateFilter`) from the
+/// anchor to `target` inclusive — walked in list order until both are seen,
+/// so an anchor hidden by the search filter falls through to `target..end`,
+/// exactly like the C# `foreach`. Otherwise just `target`. The anchor is
+/// then stored as `(target, kind)`.
+fn range_rows(
+    rows: &[PassRow],
+    search: &str,
+    overlay: &mut OverlayState,
+    target: usize,
+    kind: RangeClickKind,
+    shift: bool,
+) -> Vec<usize> {
+    let visible: Vec<usize> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| elements::matches_search(r.name, search))
+        .map(|(i, _)| i)
+        .collect();
+    let result = match overlay.range_anchor {
+        Some(anchor) if anchor.kind == kind && anchor.row != target && shift => {
+            let mut out = Vec::new();
+            let mut num = 0;
+            for &idx in &visible {
+                if idx == anchor.row || idx == target {
+                    num += 1;
+                }
+                if num > 0 {
+                    out.push(idx);
+                }
+                if num == 2 {
+                    break;
+                }
+            }
+            out
+        }
+        _ => vec![target],
+    };
+    overlay.range_anchor = Some(RangeAnchor { row: target, kind });
+    result
+}
+
+/// Left click at `mouse` over the overlay (`UIWorldGenDebug.cs:472-538`): the
+/// row handler's `if (genPassElement == evt.Target && !spaceWasPressed)` is
+/// [`elements::pass_left_click`] with `target_is_self = true` (the hit row is
+/// the event target; a press on the snapshot button never reaches the row's
+/// left handler because `evt.Target` is the child, `:518`). Alt+click toggles
+/// the highlight (`:520-524`); a disabled row enables through the range click
+/// (`:525-531`); an enabled row runs to the end of the pass with
+/// `ignoreSnapshots = !shift` (`:533-536`). A snapshot hit runs the child's
+/// `:472-485` (`snapshot_left_click`).
+pub(crate) fn left_click_at(
+    screen: Vec2,
+    mouse: Vec2,
+    feed: &DebugFeed,
+    rows: &[PassRow],
+    overlay: &mut OverlayState,
+    snapshots: Option<&Snapshots<'_>>,
+    search: &str,
+    scroll: f32,
+    space_pressed: bool,
+    alt_pressed: bool,
+    shift_pressed: bool,
+) -> LeftClick {
+    let scroll = overlay_scroll(screen, rows, search, scroll);
+    match hit_at(screen, mouse, rows, search, scroll, snapshots) {
+        OverlayHit::None => LeftClick::None,
+        OverlayHit::Snapshot(i) => {
+            let row = &rows[i];
+            let snap = snapshots.and_then(|s| s.snapshot(row.name));
+            LeftClick::Snapshot {
+                row: i,
+                pass: row.name,
+                action: elements::snapshot_left_click(snap, alt_pressed),
+            }
+        }
+        OverlayHit::Row(i) => {
+            let row = &rows[i];
+            let state = pass_state_with(row, feed, search, Some(&overlay.highlighted));
+            match elements::pass_left_click(&state, true, space_pressed, alt_pressed, shift_pressed) {
+                elements::PassLeftClick::Ignore => LeftClick::None,
+                elements::PassLeftClick::ToggleHighlight => {
+                    // `ToggleHighlight` (`:715-726`): `IsHighlighted` is the
+                    // config set membership, so flip both the PassState bit
+                    // (through the element helper) and the set.
+                    let mut toggled = state;
+                    let highlighted = elements::toggle_highlight(&mut toggled);
+                    if highlighted {
+                        overlay.highlighted.insert(row.name.to_string());
+                    } else {
+                        overlay.highlighted.remove(row.name);
+                    }
+                    LeftClick::Highlight {
+                        row: i,
+                        pass: row.name,
+                        highlighted,
+                    }
+                }
+                elements::PassLeftClick::Enable => {
+                    let range =
+                        range_rows(rows, search, overlay, i, RangeClickKind::Enable, shift_pressed);
+                    // The `x => { x.Enable(); x.RefreshColors(); }` lambda
+                    // (`:527-531`): `Enable` on every row in the range.
+                    let enabled = range
+                        .into_iter()
+                        .filter(|&r| {
+                            let mut st = pass_state_with(
+                                &rows[r],
+                                feed,
+                                search,
+                                Some(&overlay.highlighted),
+                            );
+                            elements::enable_pass(&mut st)
+                        })
+                        .collect();
+                    LeftClick::Enable { rows: enabled }
+                }
+                elements::PassLeftClick::RunToEnd { ignore_snapshots } => LeftClick::RunToEnd {
+                    row: i,
+                    pass: row.name,
+                    ignore_snapshots,
+                },
+            }
+        }
+    }
+}
+
+/// Right click at `mouse` over the overlay (`UIWorldGenDebug.cs:506-514`,
+/// `:539-553`): the snapshot icon's handler first (a live snapshot is deleted,
+/// `UserInterface.ActiveInstance.ClearPointers()` and the row's
+/// `SuppressPassRightClick = true`), then the event bubbles to the row
+/// (`UIElement.RightClick`): a set latch is consumed (`:541-544`), otherwise an
+/// enabled pass disables through the range click (`:545-551`).
+pub(crate) fn right_click_at(
+    screen: Vec2,
+    mouse: Vec2,
+    feed: &DebugFeed,
+    rows: &[PassRow],
+    overlay: &mut OverlayState,
+    snapshots: Option<&Snapshots<'_>>,
+    search: &str,
+    scroll: f32,
+    shift_pressed: bool,
+) -> RightClick {
+    let scroll = overlay_scroll(screen, rows, search, scroll);
+    let hit = hit_at(screen, mouse, rows, search, scroll, snapshots);
+    let i = match hit {
+        OverlayHit::None => return RightClick::None,
+        OverlayHit::Row(i) | OverlayHit::Snapshot(i) => i,
+    };
+    let row = &rows[i];
+    let mut deleted = false;
+    if matches!(hit, OverlayHit::Snapshot(_)) {
+        let snap = snapshots.and_then(|s| s.snapshot(row.name));
+        if elements::snapshot_right_click(snap) {
+            overlay.suppress_right_click = Some(i); // `:512`
+            deleted = true;
+        }
+    }
+    let state = pass_state_with(row, feed, search, Some(&overlay.highlighted));
+    let suppress = overlay.suppress_right_click == Some(i);
+    match elements::pass_right_click(&state, suppress) {
+        elements::PassRightClick::ConsumeSuppress => {
+            overlay.suppress_right_click = None;
+            if deleted {
+                RightClick::SnapshotDelete { row: i, pass: row.name }
+            } else {
+                RightClick::SuppressConsumed { row: i }
+            }
+        }
+        elements::PassRightClick::Disable => {
+            let range =
+                range_rows(rows, search, overlay, i, RangeClickKind::Disable, shift_pressed);
+            let disabled = range
+                .into_iter()
+                .filter(|&r| {
+                    let mut st =
+                        pass_state_with(&rows[r], feed, search, Some(&overlay.highlighted));
+                    elements::disable_pass(&mut st)
+                })
+                .collect();
+            RightClick::Disable {
+                row: i,
+                pass: row.name,
+                rows: disabled,
+            }
+        }
+        elements::PassRightClick::Ignore => {
+            if deleted {
+                RightClick::SnapshotDelete { row: i, pass: row.name }
+            } else {
+                RightClick::None
+            }
+        }
     }
 }
 
@@ -420,12 +959,17 @@ pub(crate) fn default_panel_colors() -> ([f32; 4], [f32; 4]) {
 /// and `handle_hover` the `_isHoveringOverHandle` latch (`UIScrollbar.cs:116-
 /// 123`). Returns the number of hover-enter ticks (`SoundEngine.PlaySound(12)`,
 /// `:118-121`) to play. The drunk-world RNG arms are NOT drawn here (the
-/// RNG-order rule).
+/// RNG-order rule). `overlay` carries the live `Config.HighlightedPassNames`
+/// set (`PassState.highlighted`, `:271`) plus the click latches; `snapshots`
+/// is the controller's snapshot slice (`:472-514`) — `None` in the read-only
+/// driver (no snapshot store/pause controller, d86 scope).
 pub(crate) fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     screen: Vec2,
     feed: &DebugFeed,
+    overlay: &OverlayState,
+    snapshots: Option<&Snapshots<'_>>,
     search: &str,
     scroll: f32,
     mouse: Vec2,
@@ -472,7 +1016,7 @@ pub(crate) fn draw(
         // `GenPassElement.Width = -4f` (`:1059`): each row is the GenPassList
         // width minus 4.
         let row = [l.list[0], y, l.list[2] - 4.0, ROW_HEIGHT];
-        let state = pass_state(pass_row, feed, search);
+        let state = pass_state_with(pass_row, feed, search, Some(&overlay.highlighted));
         // A row can straddle the list edge while scrolled; it draws clipped
         // and cannot be hovered outside the list (`GetElementAt`,
         // `UIElement.cs:330-358`, only descends into a parent that contains
@@ -510,6 +1054,17 @@ pub(crate) fn draw(
             text_col,
             pass_row.name,
         );
+
+        // The snapshot button (`AddButton(...)`, `:472-515`): appended after
+        // the texts, a `UIImageButtonWithExtraIcon` over `ButtonBacking` with
+        // the `Camera_4`/`Camera_7` icon (`:486-505`). It only draws while
+        // `SetButtonState` is `Enabled` (`:496`); `snapshots` is the
+        // controller slice (A08-0020).
+        if let Some(snaps) = snapshots {
+            if snaps.button_enabled(pass_row) {
+                draw_snapshot_icon(r, lookups, row, pass_row, snaps, mouse, l.list);
+            }
+        }
 
         if is_hover {
             // `TooltipElement` (`:41-56`): the title + description publish
@@ -739,6 +1294,64 @@ pub(crate) fn draw_fake_item_tooltip(
     }
 }
 
+/// The per-row snapshot button (`UIWorldGenDebug.cs:472-515`): the
+/// `UIImageButtonWithExtraIcon` base (`Images/UI/ButtonBacking`, `UIImageButton.
+/// cs:50-51`: `White * (hover ? active : inactive)` with the `Enabled`
+/// visibility pair 1 / 0.4, `:837-838`) and its `Camera_4`/`Camera_7` icon
+/// (`snapshot_button_icon` `:488-495`) drawn inside the button rect via
+/// `extra_icon_rect` (`:114-144`) and tinted `snapshot_icon_color`
+/// (`PaleVioletRed` while outdated, `:497-504`) times the visibility pair
+/// (`extra_icon_tint`, `:145`). `A08-0020`.
+fn draw_snapshot_icon(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    row: [f32; 4],
+    pass_row: &PassRow,
+    snaps: &Snapshots<'_>,
+    mouse: Vec2,
+    list: [f32; 4],
+) {
+    let snap = snaps.snapshot(pass_row.name);
+    let last = snaps.is_last_completed(pass_row.name);
+    let btn = elements::snapshot_icon_rect(inner_rect(row), snaps.backing_size);
+    let hovered = in_rect(mouse, list) && in_rect(mouse, btn);
+    // `SetButtonState(state, Enabled)` (`:837-838`, `:844`) — the only state
+    // the button draws in (`:496`).
+    let (active, inactive, _) = elements::set_button_state(true);
+    if let Some(backing) = lookups.ui_button_backing.as_ref() {
+        let visibility = if hovered { active } else { inactive };
+        super::push_whole(
+            r,
+            lookups,
+            backing,
+            btn,
+            color::tint(color::mul([255, 255, 255, 255], visibility)),
+        );
+    }
+    // `snapshotIcon.OnUpdate` (`:486-505`): `Camera_4` with a snapshot,
+    // `Camera_7` on the last completed pass without one.
+    let icon = match elements::snapshot_button_icon(snap, last) {
+        Some("Images/UI/Camera_4") => lookups.ui_camera_4.as_ref(),
+        Some("Images/UI/Camera_7") => lookups.ui_camera_7.as_ref(),
+        _ => None,
+    };
+    let Some(icon) = icon else { return };
+    let dst = elements::extra_icon_rect(btn, None, [icon.width as i32, icon.height as i32]);
+    let tint = elements::extra_icon_tint(
+        elements::snapshot_icon_color(snap),
+        hovered,
+        active,
+        inactive,
+    );
+    super::push_whole(
+        r,
+        lookups,
+        icon,
+        [dst[0] as f32, dst[1] as f32, dst[2] as f32, dst[3] as f32],
+        color::tint(tint),
+    );
+}
+
 /// One pass icon (`AddIcon`'s `UIImage`, `:427-439`): the bestiary specs frame
 /// the `Icon_Tags_Shadow` sheet; the item specs draw the item icon; the
 /// image-frame specs resolve to a 0 px wide `Images/Tiles_3` entry and draw
@@ -807,6 +1420,7 @@ mod tests {
             completed_steps: 0,
             micro_flags,
             classic_flags,
+            enabled_overrides: Vec::new(),
         }
     }
 
@@ -1081,5 +1695,480 @@ mod tests {
         assert_eq!(click_at(screen, Vec2::new(800.0, 500.0)), SearchClick::None);
         assert!(search_box_hit(screen, Vec2::new(sb[0] + 20.0, sb[1] + 14.0)));
         assert!(!search_box_hit(screen, Vec2::new(cancel[0] + 12.0, cancel[1] + 12.0)));
+    }
+
+    /// A08-0020 — `GenPassElement.OnLeftClick` / `OnRightClick`
+    /// (`UIWorldGenDebug.cs:516-553`): Alt+click toggles the highlight (the
+    /// `PassState.highlighted` bit feeds the row colours), the space guard
+    /// swallows the click, a right click disables an enabled pass, and
+    /// Shift+click ranges between the previous same-kind click and the new
+    /// row (`RangePassClickEvent`, `:1144-1172`) while a Shift click of the
+    /// other kind does not range (the `Item2.Method` compare).
+    #[test]
+    fn a08_0020_pass_row_clicks_dispatch_highlight_enable_disable_and_ranges() {
+        let screen = Vec2::new(1600.0, 900.0);
+        let l = layout(screen);
+        let f = feed();
+        let rows = pass_rows(&f);
+        assert_eq!(rows[0].name, "Terrain");
+        let mut overlay = OverlayState::default();
+
+        // Row slot 0 sits at list.y = 120, 32 px tall: (100, 136) is its body.
+        let row0 = Vec2::new(100.0, l.list[1] + 16.0);
+
+        // Alt+click: ToggleHighlight (`:520-524`) → set bit + highlights feed.
+        let click = left_click_at(
+            screen, row0, &f, &rows, &mut overlay, None, "", 0.0, false, true, false,
+        );
+        assert_eq!(
+            click,
+            LeftClick::Highlight { row: 0, pass: "Terrain", highlighted: true }
+        );
+        assert!(overlay.highlighted.contains("Terrain"));
+        assert!(
+            pass_state_with(&rows[0], &f, "", Some(&overlay.highlighted)).highlighted,
+            "PassState.highlighted reads the config set (`:271`)"
+        );
+        assert!(!pass_state(&rows[0], &f, "").highlighted, "bare pass_state = empty set");
+        // Alt+click again toggles it off.
+        let click = left_click_at(
+            screen, row0, &f, &rows, &mut overlay, None, "", 0.0, false, true, false,
+        );
+        assert_eq!(
+            click,
+            LeftClick::Highlight { row: 0, pass: "Terrain", highlighted: false }
+        );
+        assert!(overlay.highlighted.is_empty());
+
+        // The space guard (`!spaceWasPressed`, `:518`) swallows every row click.
+        let click = left_click_at(
+            screen, row0, &f, &rows, &mut overlay, None, "", 0.0, true, true, false,
+        );
+        assert_eq!(click, LeftClick::None);
+        assert!(overlay.highlighted.is_empty());
+        let click = left_click_at(
+            screen, row0, &f, &rows, &mut overlay, None, "", 0.0, true, false, false,
+        );
+        assert_eq!(click, LeftClick::None);
+        assert!(overlay.range_anchor.is_none(), "a swallowed click is no range anchor");
+
+        // Left click on an enabled row: RunToEnd with ignoreSnapshots = !shift
+        // (`:535`); shift only flips ignoreSnapshots, never the action.
+        let click = left_click_at(
+            screen, row0, &f, &rows, &mut overlay, None, "", 0.0, false, false, false,
+        );
+        assert_eq!(
+            click,
+            LeftClick::RunToEnd { row: 0, pass: "Terrain", ignore_snapshots: true }
+        );
+        let click = left_click_at(
+            screen, row0, &f, &rows, &mut overlay, None, "", 0.0, false, false, true,
+        );
+        assert_eq!(
+            click,
+            LeftClick::RunToEnd { row: 0, pass: "Terrain", ignore_snapshots: false }
+        );
+        assert!(overlay.range_anchor.is_none(), "RunToEnd is not a RangePassClickEvent");
+
+        // Right click: disabled-range event (`:545-551`) over enabled rows.
+        let row_at = |slot: usize| Vec2::new(100.0, l.list[1] + slot as f32 * ROW_HEIGHT + 16.0);
+        let click = right_click_at(
+            screen, row_at(0), &f, &rows, &mut overlay, None, "", 0.0, false,
+        );
+        assert_eq!(
+            click,
+            RightClick::Disable { row: 0, pass: "Terrain", rows: vec![0] }
+        );
+        assert_eq!(
+            overlay.range_anchor,
+            Some(RangeAnchor { row: 0, kind: RangeClickKind::Disable })
+        );
+        // Shift+right-click row 3: rows 0..=3 are the range (inclusive).
+        let click = right_click_at(
+            screen, row_at(3), &f, &rows, &mut overlay, None, "", 0.0, true,
+        );
+        assert_eq!(
+            click,
+            RightClick::Disable { row: 3, pass: rows[3].name, rows: vec![0, 1, 2, 3] }
+        );
+        // Shift again from row 3 to row 5: rows 3..=5.
+        let click = right_click_at(
+            screen, row_at(5), &f, &rows, &mut overlay, None, "", 0.0, true,
+        );
+        assert_eq!(
+            click,
+            RightClick::Disable { row: 5, pass: rows[5].name, rows: vec![3, 4, 5] }
+        );
+        // Without Shift a right click is single-row and moves the anchor.
+        let click = right_click_at(
+            screen, row_at(7), &f, &rows, &mut overlay, None, "", 0.0, false,
+        );
+        assert_eq!(
+            click,
+            RightClick::Disable { row: 7, pass: rows[7].name, rows: vec![7] }
+        );
+        // Out-of-list clicks hit nothing.
+        assert_eq!(
+            right_click_at(
+                screen,
+                Vec2::new(800.0, 500.0),
+                &f,
+                &rows,
+                &mut overlay,
+                None,
+                "",
+                0.0,
+                true
+            ),
+            RightClick::None
+        );
+
+        // Enable range on a dual-dungeons world (passes `Disable()`d by
+        // `DisablePassesForSpecialSeeds`, `WorldGen.cs:22702`): click a
+        // disabled row, then Shift+click another disabled row.
+        let dual = feed_with(
+            SeedFlags::none(),
+            MicroSeedFlags::from_sum(MicroSeedFlags::DUAL_DUNGEONS),
+        );
+        let rows = pass_rows(&dual);
+        let disabled: Vec<usize> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| !r.enabled)
+            .map(|(i, _)| i)
+            .collect();
+        assert!(disabled.len() >= 2);
+        let first = disabled[0];
+        let second = *disabled
+            .iter()
+            .find(|&&i| i > first && i - first <= 20)
+            .expect("two disabled passes within one visible window");
+        let scroll = overlay_scroll(screen, &rows, "", first as f32 * ROW_HEIGHT - ROW_HEIGHT);
+        let click_at_row = |idx: usize| {
+            Vec2::new(
+                l.list[0] + 20.0,
+                l.list[1] + idx as f32 * ROW_HEIGHT - scroll + 16.0,
+            )
+        };
+        let mut overlay = OverlayState::default();
+        let click = left_click_at(
+            screen,
+            click_at_row(first),
+            &dual,
+            &rows,
+            &mut overlay,
+            None,
+            "",
+            scroll,
+            false,
+            false,
+            false,
+        );
+        assert_eq!(click, LeftClick::Enable { rows: vec![first] });
+        assert_eq!(
+            overlay.range_anchor,
+            Some(RangeAnchor { row: first, kind: RangeClickKind::Enable })
+        );
+        // A Shift left click on an ENABLED row is RunToEnd, not an enable
+        // range, and never touches the anchor (C# doesn't call
+        // RangePassClickEvent there, `:535`).
+        let enabled_between = (first + 1..second)
+            .find(|&i| rows[i].enabled)
+            .unwrap_or_else(|| second + 1);
+        if rows.get(enabled_between).is_some_and(|r| r.enabled) {
+            let click = left_click_at(
+                screen,
+                click_at_row(enabled_between),
+                &dual,
+                &rows,
+                &mut overlay,
+                None,
+                "",
+                scroll,
+                false,
+                false,
+                true,
+            );
+            assert!(matches!(click, LeftClick::RunToEnd { .. }));
+            assert_eq!(
+                overlay.range_anchor,
+                Some(RangeAnchor { row: first, kind: RangeClickKind::Enable })
+            );
+        }
+        // Shift+left-click the second disabled row: the whole range enables.
+        let click = left_click_at(
+            screen,
+            click_at_row(second),
+            &dual,
+            &rows,
+            &mut overlay,
+            None,
+            "",
+            scroll,
+            false,
+            false,
+            true,
+        );
+        assert_eq!(
+            click,
+            LeftClick::Enable { rows: (first..=second).collect() },
+            "RangePassClickEvent applies Enable to every visible row in the range"
+        );
+        assert_eq!(
+            overlay.range_anchor,
+            Some(RangeAnchor { row: second, kind: RangeClickKind::Enable })
+        );
+        // A right click on a still-disabled row is Ignore (no Disable event,
+        // anchor untouched).
+        let click = right_click_at(
+            screen,
+            click_at_row(second),
+            &dual,
+            &rows,
+            &mut overlay,
+            None,
+            "",
+            scroll,
+            false,
+        );
+        assert_eq!(click, RightClick::None);
+        assert_eq!(
+            overlay.range_anchor,
+            Some(RangeAnchor { row: second, kind: RangeClickKind::Enable })
+        );
+    }
+
+    /// A08-0020 — snapshot icon (`UIWorldGenDebug.cs:472-515`): hit-testing
+    /// only when `snapshot_button_enabled` (`:496`), left create/reset/ignore
+    /// (`:472-485`), right delete + `SuppressPassRightClick` consumed by the
+    /// bubbling row handler (`:506-514`, `:541-544`), and the
+    /// `dev-worldgen.json` highlight round trip (`Config.Load`/`Save`, `:59-85`).
+    #[test]
+    fn a08_0020_snapshot_button_clicks_and_highlight_config_round_trip() {
+        let screen = Vec2::new(1600.0, 900.0);
+        let l = layout(screen);
+        let f = feed();
+        let rows = pass_rows(&f);
+        assert_eq!(rows[0].name, "Terrain");
+        // Row 0 inner rect [21, 122, 259, 28]; snapshot button anchored at
+        // the inner right edge - 28, top + 3 → [252, 125, 24, 24], centre
+        // (264, 137).
+        let btn_centre = Vec2::new(264.0, l.list[1] + 5.0 + 12.0);
+
+        // No snapshot store: the C# `NotVisible` gate leaves the row itself
+        // under the pointer.
+        let mut overlay = OverlayState::default();
+        assert_eq!(hit_at(screen, btn_centre, &rows, "", 0.0, None), OverlayHit::Row(0));
+
+        // A live snapshot on row 0 enables the button (`SetButtonState` gate).
+        let mut map = std::collections::HashMap::new();
+        map.insert(rows[0].name, elements::SnapshotState { outdated: false });
+        let snaps = Snapshots {
+            by_pass: &map,
+            last_completed_pass: None,
+            current_pass_active: false,
+            paused: false,
+            backing_size: [24, 24],
+        };
+        assert_eq!(
+            hit_at(screen, btn_centre, &rows, "", 0.0, Some(&snaps)),
+            OverlayHit::Snapshot(0)
+        );
+        // A point in the row outside the button stays the row.
+        assert_eq!(
+            hit_at(screen, Vec2::new(100.0, l.list[1] + 16.0), &rows, "", 0.0, Some(&snaps)),
+            OverlayHit::Row(0)
+        );
+        // Left click: Alt ignores, otherwise a non-outdated snapshot resets.
+        let click = left_click_at(
+            screen, btn_centre, &f, &rows, &mut overlay, Some(&snaps), "", 0.0, false, false,
+            false,
+        );
+        assert_eq!(
+            click,
+            LeftClick::Snapshot {
+                row: 0,
+                pass: "Terrain",
+                action: elements::SnapshotLeftClick::Reset,
+            }
+        );
+        let click = left_click_at(
+            screen, btn_centre, &f, &rows, &mut overlay, Some(&snaps), "", 0.0, false, true,
+            false,
+        );
+        assert_eq!(
+            click,
+            LeftClick::Snapshot {
+                row: 0,
+                pass: "Terrain",
+                action: elements::SnapshotLeftClick::Ignore,
+            }
+        );
+        // Right click: the child deletes the snapshot, sets
+        // SuppressPassRightClick, and the bubbling row handler consumes it —
+        // the pass is NOT disabled and the latch is cleared.
+        let click = right_click_at(
+            screen, btn_centre, &f, &rows, &mut overlay, Some(&snaps), "", 0.0, false,
+        );
+        assert_eq!(
+            click,
+            RightClick::SnapshotDelete { row: 0, pass: "Terrain" }
+        );
+        assert_eq!(overlay.suppress_right_click, None);
+
+        // Outdated snapshot: left click is inert, right click still deletes.
+        let mut outdated = std::collections::HashMap::new();
+        outdated.insert(rows[0].name, elements::SnapshotState { outdated: true });
+        let snaps_old = Snapshots {
+            by_pass: &outdated,
+            last_completed_pass: None,
+            current_pass_active: false,
+            paused: false,
+            backing_size: [24, 24],
+        };
+        let click = left_click_at(
+            screen, btn_centre, &f, &rows, &mut overlay, Some(&snaps_old), "", 0.0, false, false,
+            false,
+        );
+        assert_eq!(
+            click,
+            LeftClick::Snapshot {
+                row: 0,
+                pass: "Terrain",
+                action: elements::SnapshotLeftClick::Ignore,
+            }
+        );
+        assert_eq!(
+            elements::snapshot_button_icon(Some(elements::SnapshotState { outdated: true }), false),
+            Some("Images/UI/Camera_4")
+        );
+        assert_eq!(
+            elements::snapshot_icon_color(Some(elements::SnapshotState { outdated: true })),
+            [219, 112, 147, 255],
+            "PaleVioletRed (`:499`)"
+        );
+
+        // No snapshot, last completed pass, generator paused with no current
+        // pass: `Camera_7` button is Enabled. Right click has no snapshot to
+        // delete, so the child no-ops and the bubbling row handler disables
+        // the enabled pass (`:545-551`).
+        let empty = std::collections::HashMap::new();
+        let last_done = Snapshots {
+            by_pass: &empty,
+            last_completed_pass: Some(rows[0].name),
+            current_pass_active: false,
+            paused: true,
+            backing_size: [24, 24],
+        };
+        assert_eq!(
+            elements::snapshot_button_icon(None, true),
+            Some("Images/UI/Camera_7")
+        );
+        assert_eq!(
+            hit_at(screen, btn_centre, &rows, "", 0.0, Some(&last_done)),
+            OverlayHit::Snapshot(0)
+        );
+        let click = left_click_at(
+            screen, btn_centre, &f, &rows, &mut overlay, Some(&last_done), "", 0.0, false,
+            false, false,
+        );
+        assert_eq!(
+            click,
+            LeftClick::Snapshot {
+                row: 0,
+                pass: "Terrain",
+                action: elements::SnapshotLeftClick::Create,
+            }
+        );
+        let click = right_click_at(
+            screen, btn_centre, &f, &rows, &mut overlay, Some(&last_done), "", 0.0, false,
+        );
+        assert_eq!(
+            click,
+            RightClick::Disable { row: 0, pass: "Terrain", rows: vec![0] },
+            "RightClick bubbles to the row when the button had no snapshot"
+        );
+        // Not paused: the same last-completed row hides the button
+        // (`snapshot_button_enabled` false) — the click lands on the row.
+        let not_paused = Snapshots { paused: false, ..last_done.clone() };
+        assert_eq!(hit_at(screen, btn_centre, &rows, "", 0.0, Some(&not_paused)), OverlayHit::Row(0));
+
+        // `dev-worldgen.json` round trip (`Config.Load`/`Save`).
+        let path = std::env::temp_dir().join(format!("tr-a08-0020-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        // Missing file → empty set, no panic.
+        let mut overlay = OverlayState::opened(Some(&path));
+        assert!(overlay.highlighted.is_empty());
+        let row0 = Vec2::new(100.0, l.list[1] + 16.0);
+        let click = left_click_at(
+            screen, row0, &f, &rows, &mut overlay, None, "", 0.0, false, true, false,
+        );
+        assert_eq!(
+            click,
+            LeftClick::Highlight { row: 0, pass: "Terrain", highlighted: true }
+        );
+        overlay.save_highlights(Some(&path)).expect("dev-worldgen.json written");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"HighlightedPassNames\""));
+        assert!(text.contains("\"Terrain\""));
+        let loaded = OverlayState::opened(Some(&path));
+        assert!(loaded.highlighted.contains("Terrain"));
+        assert!(!loaded.highlighted.contains("Dunes"));
+        // Corrupt / non-JSON file → empty set (`try/catch` at `:74-83`).
+        std::fs::write(&path, "{not json").unwrap();
+        assert!(load_highlighted(&path).is_empty());
+        // Hand-written file (Newtonsoft's `{"HighlightedPassNames":[...]}`).
+        std::fs::write(&path, r#"{"HighlightedPassNames":["Dunes","Terrain"]}"#).unwrap();
+        let set = load_highlighted(&path);
+        assert!(set.contains("Dunes") && set.contains("Terrain"));
+        let dunes = rows.iter().find(|r| r.name == "Dunes").unwrap();
+        assert!(pass_state_with(dunes, &f, "", Some(&set)).highlighted);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// A08-0020 — the row-click `Pass.Enable()`/`Pass.Disable()` overrides
+    /// (`UIWorldGenDebug.cs:690-713`) feed `PassRow.enabled` and `step_applies`
+    /// (the worker's `apply_step` reads the same override through
+    /// `WorkerHook::pass_enabled_override`, `pipeline.rs`).
+    #[test]
+    fn a08_0020_enabled_overrides_flip_rows_and_applied_steps() {
+        let mut f = feed();
+        let rows = pass_rows(&f);
+        assert!(rows[0].enabled, "Terrain is enabled by default");
+        assert!(step_applies(&f.steps[0], &f));
+        // Disable Terrain: both split steps (`terrain height map` + `terrain
+        // fill`) stop applying and the row turns disabled.
+        f.enabled_overrides = vec![("Terrain".to_string(), false)];
+        let rows = pass_rows(&f);
+        assert!(!rows[0].enabled, "Pass.Disable() (`:708`)");
+        assert!(!step_applies(&f.steps[0], &f));
+        assert!(!step_applies(&f.steps[1], &f));
+        assert!(step_applies(&f.steps[2], &f), "other passes keep applying");
+        // Last override wins (re-enable).
+        f.enabled_overrides.push(("Terrain".to_string(), true));
+        assert!(pass_rows(&f)[0].enabled);
+        assert!(step_applies(&f.steps[0], &f));
+
+        // Dual dungeons: Shimmer is Disabled by special seeds; an Enable
+        // override re-enables both the row and its step.
+        let mut dual = feed_with(
+            SeedFlags::none(),
+            MicroSeedFlags::from_sum(MicroSeedFlags::DUAL_DUNGEONS),
+        );
+        let rows = pass_rows(&dual);
+        let shimmer_idx = rows.iter().position(|r| r.name == "Shimmer").unwrap();
+        let shimmer = rows[shimmer_idx];
+        assert!(!shimmer.enabled);
+        assert!(!step_applies(&dual.steps[shimmer.first_step], &dual));
+        dual.enabled_overrides = vec![("Shimmer".to_string(), true)];
+        let rows = pass_rows(&dual);
+        assert!(rows[shimmer_idx].enabled, "Pass.Enable() (`:696`)");
+        assert!(step_applies(&dual.steps[shimmer.first_step], &dual));
+        // A disabled override on a default-enabled pass skips it as well.
+        dual.enabled_overrides.push(("Dunes".to_string(), false));
+        let rows = pass_rows(&dual);
+        let dunes = *rows.iter().find(|r| r.name == "Dunes").unwrap();
+        assert!(!dunes.enabled);
+        assert!(!step_applies(&dual.steps[dunes.first_step], &dual));
     }
 }

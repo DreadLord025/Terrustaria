@@ -1015,6 +1015,106 @@ pub fn draw_item_tooltip(
     }
 }
 
+/// The `Main.MouseText_DrawItemTooltip` pass for a fake item published by
+/// `Main.DisplayAndGetFakeItem(ItemRarityColor.StrongRed10)` with a
+/// `SetNameOverride` title and a `ToolTip` description
+/// (`Main.cs:20423-20434`, `:20718-20843`; `AchievementAdvisor.cs:123-134`
+/// `DrawMouseHover`): the title draws in the StrongRed10 rarity colour, each
+/// non-empty description line in white, parsed for `[c/HEX:...]` snippets the
+/// way `ChatManager.DrawColorCodedStringWithShadow` renders them (the
+/// `ToolTip` rows are appended at `Main.cs:21362-21374`). Unlike the
+/// front-end `worldgen_debug::draw_fake_item_tooltip` helper this takes the
+/// live `UiPulse` (the `mouseTextColor/255` line tint) and the
+/// `SettingsEnabled_OpaqueBoxBehindTooltips` gate. A08-0016.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_fake_item_tooltip_pulsed(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    mouse: Vec2,
+    title: &str,
+    desc: &str,
+    screen: Vec2,
+    pulse: UiPulse,
+    opaque_box: bool,
+) {
+    // `ItemRarityColor.StrongRed10` (`Enums/ItemRarityColor.cs:17`).
+    let name_color = item_name_color_dyn(10, 0, &TooltipWorld::STOCK);
+    let mut lines: Vec<Vec<(String, [f32; 4])>> = vec![vec![(title.to_string(), name_color)]];
+    for line in desc.split('\n') {
+        if line.is_empty() {
+            continue;
+        }
+        let mut spans: Vec<(String, [f32; 4])> = Vec::new();
+        for span in crate::chat::parse_message(line, [255, 255, 255]) {
+            if span.text.is_empty() {
+                continue;
+            }
+            spans.push((
+                span.text,
+                [
+                    span.color[0] as f32 / 255.0,
+                    span.color[1] as f32 / 255.0,
+                    span.color[2] as f32 / 255.0,
+                    1.0,
+                ],
+            ));
+        }
+        lines.push(spans);
+    }
+    let lh = line_height(lookups);
+    let mut w = 0.0f32;
+    for spans in &lines {
+        let line_w: f32 = spans
+            .iter()
+            .map(|(text, _)| hud_text_width(r, lookups, text, 1.0))
+            .sum();
+        w = w.max(line_w);
+    }
+    let h = lh * lines.len() as f32;
+    // `Main.MouseTextInner` origin shift + `MouseText_DrawItemTooltip` box
+    // layout, the same arm [`draw_item_tooltip`] uses (`Main.cs:20482-20493`,
+    // `:20774-20798`).
+    let thick = if pulse.thick_mouse { 6.0 } else { 0.0 };
+    let hacked_origin = if opaque_box { 2.0 } else { 0.0 };
+    let held = if pulse.holding_item { 34.0 } else { 0.0 };
+    let mouse = mouse + Vec2::new(thick + hacked_origin + held, thick + hacked_origin);
+    let (rect, tx, ty) = item_tooltip_layout(mouse, w, h, screen, opaque_box);
+    if let Some(rect) = rect {
+        draw_inv_bg(r, lookups, rect, TOOLTIP_BG);
+    }
+    let tint = pulse.text;
+    let mut line_y = 0.0;
+    for spans in &lines {
+        let mut pen = tx;
+        for (text, color) in spans {
+            // `Main.cs:20802`: each channel is multiplied by `mouseTextColor/255`
+            // and byte-truncated; the alpha is the raw `mouseTextColor` tint.
+            let line = [
+                (color[0] * 255.0 * tint) as u8 as f32 / 255.0,
+                (color[1] * 255.0 * tint) as u8 as f32 / 255.0,
+                (color[2] * 255.0 * tint) as u8 as f32 / 255.0,
+                tint,
+            ];
+            // `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:333-344`):
+            // four black copies at `shadowDirection * spread` (`spread = 2`).
+            for dir in [(-2.0f32, 0.0f32), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
+                hud_text(
+                    r,
+                    lookups,
+                    pen + dir.0,
+                    ty + line_y + dir.1,
+                    1.0,
+                    [0.0, 0.0, 0.0, tint],
+                    text,
+                );
+            }
+            hud_text(r, lookups, pen, ty + line_y, 1.0, line, text);
+            pen += hud_text_width(r, lookups, text, 1.0);
+        }
+        line_y += lh;
+    }
+}
+
 /// `Main.MouseTextHackZoom(text)` → `Main.MouseText` (`Main.cs:20123-20131`,
 /// `:20138-20210`) for a single uncoloured line: the shadowed text at
 /// `mouse + 14` with **no** opaque box (`MouseTextInner`'s plain arm, K8-4).

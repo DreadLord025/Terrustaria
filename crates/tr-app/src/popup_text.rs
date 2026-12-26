@@ -9,14 +9,20 @@
 //! NPC overload `NewText(SonarAlert, npcNetID, ...)` (`:149-192`) and the item
 //! overload at `noStack: true` (`:194-393`), both through
 //! [`spawn_sonar_item`] / [`spawn_sonar_enemy`] and tracked by
-//! `AssignAsSonarText` / `ClearSonarText`. `ItemCraft` and `Advanced` stay
-//! enum variants only.
+//! `AssignAsSonarText` / `ClearSonarText`. Plus (A08-0014) the `ItemCraft`
+//! context: `CraftingEffects.OnCraftItemGranted` (`CraftingEffects.cs:29`)
+//! spawns it through the same item `NewText`, its `GetEffectDetails` style
+//! and the frame-8 `EmitFancyFlashDust` dust. `Advanced` stays an enum
+//! variant only.
 //!
-//! Scope: the reforge contexts carry `effectStyle == None`
+//! Scope: the reforge/pickup/sonar contexts carry `effectStyle == None`
 //! (`PrepareEffects`, `PopupText.cs:395-412` — the fancy styles are
-//! `ItemCraft`-only), so the `EmitFancyFlashDust` arm (`:674-676`), the
-//! per-char offsets/colours (`:828-916`) and the side textures (`:967-980`,
-//! `texture2D` stays null for these contexts) never run and are not ported.
+//! `ItemCraft`-only), so the `EmitFancyFlashDust` arm (`:681-684`) only
+//! fires for `ItemCraft` popups with a non-None style (it calls
+//! `world_dust::fancy_flash_dust` on the `UpdateFloatingText` stream,
+//! `Main.cs:18071-18073`). The draw-side per-char offsets/colours
+//! (`:828-930`) and side textures (`:967-980`) are not ported — ItemCraft
+//! popups render through the same plain draw path.
 //! The spawn path draws NO `Main.rand` (`PopupText.cs:194-412`; the i45
 //! presentation tail owns the reforge's draws — this module adds none).
 //!
@@ -46,10 +52,10 @@ pub const MAX_COIN_VALUE: i64 = 9_999_999_999;
 /// `PopupTextContext` (`PopupTextContext.cs:3-12`): all seven contexts in the
 /// C# declaration order. Spawned in the port: `ItemReforge` /
 /// `ItemReforgeBest` ([`spawn_reforge`]), `RegularItemPickup` /
-/// `ItemPickupToVoidContainer` ([`spawn_item_pickup`]) and `SonarAlert`
-/// ([`spawn_sonar_item`] / [`spawn_sonar_enemy`]). `ItemCraft` and `Advanced`
-/// exist so the enum mirrors the C#; their spawn paths
-/// (`NewText(AdvancedPopupRequest)`) are unported.
+/// `ItemPickupToVoidContainer` / `ItemCraft` ([`spawn_item_pickup`]) and
+/// `SonarAlert` ([`spawn_sonar_item`] / [`spawn_sonar_enemy`]). `Advanced`
+/// exists so the enum mirrors the C#; its spawn path
+/// (`NewText(AdvancedPopupRequest)`) is unported.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Context {
     #[default]
@@ -62,10 +68,89 @@ pub enum Context {
     ItemReforgeBest,   // `:11` (C# `ItemReforge_Best`)
 }
 
+/// `PopupEffectStyle` (`GameContent/PopupEffectStyle.cs:3-12`) — the C#
+/// declaration order (`None` = no effect; `AnyEffect` is `!= None`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PopupEffectStyle {
+    #[default]
+    None,
+    Metal,
+    Potion,
+    MagicWeapon,
+    RangedWeapon,
+    MeleeWeapon,
+    SummonWeapon,
+}
+
+/// `CraftingEffectDetails` (`GameContent/CraftingEffectDetails.cs:3-10`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CraftingEffectDetails {
+    pub style: PopupEffectStyle,
+    pub intensity: i32,
+    pub rarity: i32,
+}
+
+/// `CraftingEffects.GetEffectDetails(Item)` (`CraftingEffects.cs:64-109`):
+/// the craft popup's effect style/intensity, with `Rarity = newItem.rare`
+/// (`:65-69`). Pure — reads the item defaults row (`ItemDef`) and the static
+/// sets (`IsFood`, `SortingPriorityPotionsBuffs`, `Main.projHook`); no RNG.
+pub fn crafting_effect_details(type_id: i32, rare: i32) -> CraftingEffectDetails {
+    use crate::sortdata::{IS_FOOD, PROJ_HOOK, SORTING_PRIORITY_POTIONS_BUFFS};
+    let mut result = CraftingEffectDetails {
+        style: PopupEffectStyle::None,
+        intensity: 0,
+        rarity: rare,
+    };
+    let kind = type_id as u16;
+    let Some(def) = crate::registry::get(kind) else {
+        return result;
+    };
+    // `:71-75` — the potion gate (`healLife`/`healMana`/`buffType`/food/
+    // potions-buffs priority) AND `consumable`.
+    if (def.heal_life > 0
+        || def.heal_mana > 0
+        || def.buff_type > 0
+        || IS_FOOD.get(kind)
+        || SORTING_PRIORITY_POTIONS_BUFFS.get(kind) != -1)
+        && def.consumable
+    {
+        result.style = PopupEffectStyle::Potion;
+        result.intensity = rare;
+    }
+    // `:76-84` — `!CanHavePrefixes && !accessory && bodySlot/headSlot/legSlot
+    // == -1 && (shoot == 0 || !projHook[shoot])`.
+    let flat = !crate::prefix::can_have_prefixes(kind)
+        && !def.accessory
+        && def.body_slot == -1
+        && def.head_slot == -1
+        && def.leg_slot == -1
+        && def.projectile.map_or(true, |p| !PROJ_HOOK.get(p));
+    // `:79-91` — a flat item only counts as Metal when it is a mount
+    // (`mountType != -1`); anything else gets num = 1 and the Metal style.
+    let num = !flat || def.mount_type != -1;
+    if num {
+        result.style = PopupEffectStyle::Metal; // `:89-90`
+        result.intensity = rare;
+    }
+    if num && def.magic {
+        result.style = PopupEffectStyle::MagicWeapon; // `:93-97`
+        result.intensity = rare;
+    }
+    if num && def.melee {
+        result.style = PopupEffectStyle::MeleeWeapon; // `:98-102`
+        result.intensity = rare;
+    }
+    if num && def.ranged {
+        result.style = PopupEffectStyle::RangedWeapon; // `:103-107`
+        result.intensity = rare;
+    }
+    result
+}
+
 /// `PopupText` (`PopupText.cs:16-72`), reduced to the fields the ported
 /// spawn contexts read (the `SonarAlert`/`Advanced` npc state and the
-/// `ItemCraft` effect arrays are unported). Field defaults mirror the C#
-/// initializers (`alphaDir = 1` `:22`, `scale = 1f` `:30`).
+/// draw-side `charOffsets`/`charColors` arrays are unported). Field defaults
+/// mirror the C# initializers (`alphaDir = 1` `:22`, `scale = 1f` `:30`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PopupText {
     pub position: [f32; 2],
@@ -111,6 +196,19 @@ pub struct PopupText {
     /// `npcNetID != 0` for the ported spawns (`freeAdvanced` unported).
     pub npc_net_id: i32,
     pub context: Context,
+    /// `effectStyle` (`PopupText.cs:70`) — written by `PrepareEffects` only
+    /// for `Context::ItemCraft` (`:407-411`); `AnyEffect` is `!= None` (`:74`).
+    pub effect_style: PopupEffectStyle,
+    /// `effectIntensity` (`PopupText.cs:72`) — `GetEffectDetails`'s
+    /// `Intensity` (= the item's `rare`, `CraftingEffects.cs:74/90/96/...`).
+    pub effect_intensity: i32,
+}
+
+impl PopupText {
+    /// `AnyEffect => effectStyle != PopupEffectStyle.None` (`PopupText.cs:74`).
+    pub fn any_effect(&self) -> bool {
+        self.effect_style != PopupEffectStyle::None
+    }
 }
 
 impl Default for PopupText {
@@ -137,6 +235,8 @@ impl Default for PopupText {
             sonar: false,
             npc_net_id: 0,
             context: Context::RegularItemPickup, // C# enum zero (`:60`)
+            effect_style: PopupEffectStyle::None,
+            effect_intensity: 0,
         }
     }
 }
@@ -200,9 +300,8 @@ pub fn popup_rarity_color(rare: i32) -> [u8; 4] {
 
 /// `PopupText.ResetText` (`PopupText.cs:99-116`): the shared per-slot
 /// resets. `active`/`position`/`name`/`stack`/`velocity`/`lifeTime`/`context`
-/// are left to the caller (`NewText` writes them next). The C# fields the
-/// port does not model (`sonar`, `npcNetID`, `freeAdvanced`, `effectStyle`,
-/// `effectIntensity`) reset to their defaults.
+/// are left to the caller (`NewText` writes them next). The C# field the
+/// port does not model (`freeAdvanced`) stays at its default.
 fn reset_text(t: &mut PopupText) {
     t.no_stack = false; // `:101`
     t.coin_text = false; // `:102`
@@ -216,6 +315,8 @@ fn reset_text(t: &mut PopupText) {
     t.alpha = 1.0; // `:111`
     t.alpha_dir = -1; // `:112`
     t.frames_since_spawn = 0; // `:113`
+    t.effect_style = PopupEffectStyle::None; // `:114`
+    t.effect_intensity = 0; // `:115`
 }
 
 /// `PopupText.AddToCoinValue` (`PopupText.cs:502-506`):
@@ -374,7 +475,9 @@ pub struct ItemPopup<'a> {
 
 /// `PopupText.NewText(PopupTextContext, Item, Vector2, int stack,
 /// noStack, longText)` (`PopupText.cs:194-393`) for the item-pickup
-/// contexts (`RegularItemPickup` / `ItemPickupToVoidContainer`). Mirrors the
+/// contexts (`RegularItemPickup` / `ItemPickupToVoidContainer`) and
+/// `ItemCraft` (`CraftingEffects.OnCraftItemGranted`, `CraftingEffects.cs:29`
+/// — A08-0014). Mirrors the
 /// C# in order: the `showItemText`/name gates (`:196-203`), the stack-merge
 /// loop (`:209-308`; the `no_stack` call flag or a popup's own `NoStack`
 /// skip it), the fresh-slot `ResetText` + centring (`:309-392`), the coin
@@ -465,12 +568,14 @@ pub fn spawn_item_pickup(
         ]; // `:291-292`
         t.velocity[1] = SPAWN_VY; // `:293`
         t.context = context; // `:294`
+        t.effect_style = PopupEffectStyle::None; // `:296`
         if t.coin_text {
             t.stack = 1; // `:297-300`
         }
         prepare_effects(context, item, t); // `:301`
-        // `:302-305` — `AnyEffect` (`effectStyle != None`) never holds for
-        // the ported contexts, so `framesSinceSpawn` is untouched.
+        if t.any_effect() {
+            t.frames_since_spawn = 0; // `:302-305`
+        }
         t.display_text = display_text(&t.name, t.stack); // `:306`
         return Some(i);
     }
@@ -636,17 +741,22 @@ pub fn spawn_sonar_enemy(
     Some(i)
 }
 
-/// `PopupText.PrepareEffects` (`PopupText.cs:395-412`) for the item-pickup
-/// contexts: `CraftingEffects.GetEffectDetails(newItem).Rarity` is
-/// `newItem.rare` (`CraftingEffects.cs:65-69`), and the `ItemCraft`
-/// effect-style/intensity fields (`:407-411`) are unported.
-fn prepare_effects(_context: Context, item: &ItemPopup<'_>, t: &mut PopupText) {
+/// `PopupText.PrepareEffects` (`PopupText.cs:395-412`): master/expert, the
+/// rarity tint through `CraftingEffects.GetEffectDetails(newItem).Rarity` =
+/// `newItem.rare` (`CraftingEffects.cs:65-69`), and the `ItemCraft`-only
+/// effect style/intensity (`:407-411`).
+fn prepare_effects(context: Context, item: &ItemPopup<'_>, t: &mut PopupText) {
     if item.rare == -13 {
         t.master = true; // `:397-400`
     }
     t.expert = item.expert; // `:401`
+    let details = crafting_effect_details(item.type_id, item.rare); // `:402`
     if !t.coin_text {
-        t.color = popup_rarity_color(item.rare); // `:403-406`
+        t.color = popup_rarity_color(details.rarity); // `:403-406`
+    }
+    if context == Context::ItemCraft {
+        t.effect_intensity = details.intensity; // `:409`
+        t.effect_style = details.style; // `:410`
     }
 }
 
@@ -679,20 +789,38 @@ fn rects_intersect(a: [i32; 4], b: [i32; 4]) -> bool {
     b[0] < a[0] + a[2] && a[0] < b[0] + b[2] && b[1] < a[1] + a[3] && a[1] < b[1] + b[3]
 }
 
+/// The `EmitFancyFlashDust(this)` request `Update` produces at
+/// `framesSinceSpawn == 8` for an `AnyEffect` popup (`PopupText.cs:681-684`):
+/// the caller hands it to `world_dust::fancy_flash_dust` (`A08-0014`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FlashDust {
+    /// The popup's pre-move `position` (after the tick's recolour).
+    pub position: [f32; 2],
+    /// `GetTextHitbox() * (1f / scale)` (`PopupText.cs:444-446`).
+    pub text_hitbox: [f32; 2],
+    /// `effectIntensity` (`:447-448`).
+    pub effect_intensity: i32,
+    /// `effectStyle == PopupEffectStyle.Potion` (`:455-459`).
+    pub is_potion: bool,
+    /// The popup's `color` after the expert/master recolour.
+    pub color: [u8; 4],
+}
+
 /// `PopupText.Update(whoAmI)` (`PopupText.cs:651-749`). `target_scale` is
 /// `PopupText.TargetScale` (`:88`, `Main.UIScale / RenderZoom.X`);
 /// `sizes[i]` is the caller's `MeasureString(displayText)` per slot (the
-/// update runs renderer-free). The `AnyEffect` dust arm (`:674-676`) never
-/// fires for the reforge contexts (effectStyle None) — no RNG.
+/// update runs renderer-free). Returns the frame-8 `EmitFancyFlashDust`
+/// request for an `AnyEffect` popup (`:681-684`) — `None` otherwise (the
+/// reforge/pickup/sonar contexts all carry `effectStyle == None`).
 pub fn update(
     pool: &mut Pool,
     who_am_i: usize,
     target_scale: f32,
     env: Env,
     sizes: &[[f32; 2]; MAX_POPUPS],
-) {
+) -> Option<FlashDust> {
     if !pool.texts.get(who_am_i).is_some_and(|t| t.active) {
-        return; // `:646-649`
+        return None; // `:646-649`
     }
     // `:650` — the frame counter.
     pool.texts[who_am_i].frames_since_spawn += 1;
@@ -725,6 +853,29 @@ pub fn update(
             ];
         }
     }
+    // `:681-684` — `if (AnyEffect && framesSinceSpawn == 8) EmitFancyFlashDust(this)`.
+    // Captured here (after the recolour, before the move) with `GetTextHitbox()
+    // * (1f / scale)` (`:444-446`, `:751-758`); the caller owns the dust pool
+    // and the `UpdateFloatingText` RNG stream.
+    let flash = {
+        let t = &pool.texts[who_am_i];
+        if t.any_effect() && t.frames_since_spawn == 8 {
+            let size = sizes[who_am_i];
+            let mut hb = [size[0] * t.scale, size[1] * t.scale * 0.8];
+            let inv = 1.0 / t.scale;
+            hb[0] *= inv;
+            hb[1] *= inv;
+            Some(FlashDust {
+                position: t.position,
+                text_hitbox: hb,
+                effect_intensity: t.effect_intensity,
+                is_potion: t.effect_style == PopupEffectStyle::Potion,
+                color: t.color,
+            })
+        } else {
+            None
+        }
+    };
     // `:672-673` — this popup's hitbox rect (truncating casts).
     let hb = hitbox_from(&pool.texts[who_am_i], sizes[who_am_i]);
     let pos = pool.texts[who_am_i].position;
@@ -797,6 +948,30 @@ pub fn update(
         // `PopupText.cs:731-734`.
         pool.sonar_text = -1;
     }
+    flash
+}
+
+/// The shared `UpdateItemText` walk: tick every active slot in index order,
+/// counting each active slot *before* it is updated, then store that
+/// pre-update count as `numActive` (`PopupText.cs:760-772`), forwarding each
+/// frame-8 `EmitFancyFlashDust` request to `on_flash`.
+fn update_all_collect(
+    pool: &mut Pool,
+    target_scale: f32,
+    env: Env,
+    sizes: &[[f32; 2]; MAX_POPUPS],
+    mut on_flash: impl FnMut(FlashDust),
+) {
+    let mut num_active = 0usize;
+    for i in 0..MAX_POPUPS {
+        if pool.texts.get(i).is_some_and(|t| t.active) {
+            num_active += 1;
+            if let Some(f) = update(pool, i, target_scale, env, sizes) {
+                on_flash(f);
+            }
+        }
+    }
+    pool.num_active = num_active;
 }
 
 /// `PopupText.UpdateItemText` (`PopupText.cs:760-772`): tick every active
@@ -804,15 +979,41 @@ pub fn update(
 /// store that pre-update count as `numActive`. A slot that deactivates inside
 /// `update` (shrink-out, `:717-729`) is therefore still counted for this tick,
 /// matching `int num = 0; ... num++; Update(i);` then `numActive = num`.
+/// Drops the frame-8 fancy flash dust request (renderer-free tests).
 pub fn update_all(pool: &mut Pool, target_scale: f32, env: Env, sizes: &[[f32; 2]; MAX_POPUPS]) {
-    let mut num_active = 0usize;
-    for i in 0..MAX_POPUPS {
-        if pool.texts.get(i).is_some_and(|t| t.active) {
-            num_active += 1;
-            update(pool, i, target_scale, env, sizes);
-        }
-    }
-    pool.num_active = num_active;
+    update_all_collect(pool, target_scale, env, sizes, |_| {});
+}
+
+/// `PopupText.UpdateItemText` with the `EmitFancyFlashDust` body
+/// (`PopupText.cs:442-500`, `:681-684`): every `AnyEffect` popup reaching
+/// `framesSinceSpawn == 8` calls `world_dust::fancy_flash_dust`, which draws
+/// from `rng` — the `SwapRandom("UpdateFloatingText")` stream the C# swap
+/// installs around `UpdateWorld_FloatingText` (`Main.cs:18071-18074`,
+/// A08-0014). `update_all` is the no-dust twin.
+#[allow(clippy::too_many_arguments)]
+pub fn update_all_with_dust(
+    pool: &mut Pool,
+    target_scale: f32,
+    env: Env,
+    sizes: &[[f32; 2]; MAX_POPUPS],
+    rng: &mut tr_core::UnifiedRandom,
+    dust: &mut tr_core::particles::DustPool,
+    ctx: &tr_core::particles::SpawnCtx,
+    world: &tr_core::World,
+) {
+    update_all_collect(pool, target_scale, env, sizes, |f| {
+        crate::world_dust::fancy_flash_dust(
+            Vec2::new(f.position[0], f.position[1]),
+            Vec2::new(f.text_hitbox[0], f.text_hitbox[1]),
+            f.effect_intensity,
+            f.is_potion,
+            tr_core::particles::Color::new(f.color[0], f.color[1], f.color[2], f.color[3]),
+            rng,
+            dust,
+            ctx,
+            world,
+        );
+    });
 }
 
 /// The best-tier popup tint (`DrawItemTextPopups`, `PopupText.cs:820-824`):
@@ -1863,5 +2064,263 @@ mod tests {
             None
         );
         assert_eq!(p2.sonar_text, -1);
+    }
+
+    /// A08-0014 — `CraftingEffects.GetEffectDetails` (`CraftingEffects.cs:64-109`):
+    /// the Potion gate, the flat-item/accessory/mount `num` rule and the
+    /// Metal → Magic → Melee → Ranged override order; `Intensity == rare`.
+    #[test]
+    fn a08_0014_crafting_effect_details_matches_the_csharp() {
+        let d = crafting_effect_details(4, 0); // Iron Broadsword (melee, prefixable)
+        assert_eq!(
+            (d.style, d.intensity, d.rarity),
+            (PopupEffectStyle::MeleeWeapon, 0, 0)
+        );
+        let d = crafting_effect_details(113, 2); // Magic Missile (magic, rare 2)
+        assert_eq!(
+            (d.style, d.intensity, d.rarity),
+            (PopupEffectStyle::MagicWeapon, 2, 2)
+        );
+        let d = crafting_effect_details(39, 0); // Wooden Bow (ranged)
+        assert_eq!(
+            (d.style, d.intensity),
+            (PopupEffectStyle::RangedWeapon, 0)
+        );
+        let d = crafting_effect_details(28, 0); // Lesser Healing Potion
+        assert_eq!((d.style, d.intensity), (PopupEffectStyle::Potion, 0));
+        let d = crafting_effect_details(28, -1); // Intensity rides rare
+        assert_eq!(
+            (d.style, d.intensity, d.rarity),
+            (PopupEffectStyle::Potion, -1, -1)
+        );
+        // Flat non-consumables (no prefix table, no accessory/armor slot, no
+        // hook projectile, not a mount) stay None: dirt block, torch, iron bar.
+        for kind in [2, 8, 22] {
+            let d = crafting_effect_details(kind, 0);
+            assert_eq!(d.style, PopupEffectStyle::None, "kind {kind} is flat");
+            assert_eq!(d.rarity, 0);
+        }
+    }
+
+    /// A08-0014 — the `ItemCraft` spawn through the item `NewText`
+    /// (`CraftingEffects.cs:29`, `PopupText.cs:194-393`, `:395-412`):
+    /// `PrepareEffects` writes `effectStyle`/`effectIntensity`, the merge loop
+    /// resets `framesSinceSpawn` on `AnyEffect` (`:302-305`), and a non-craft
+    /// context keeps `effectStyle == None`.
+    #[test]
+    fn a08_0014_item_craft_spawn_sets_the_effect_style() {
+        let mut pool = Pool::default();
+        let sword = item("Iron Broadsword", 4, 0);
+        let i = spawn_item_pickup(
+            &mut pool,
+            Context::ItemCraft,
+            &sword,
+            [100.0, 200.0],
+            1,
+            false,
+            false,
+            true,
+            10_000.0,
+            &mut measure,
+        )
+        .expect("slot");
+        assert_eq!(i, 0);
+        let t = &pool.texts[i];
+        assert_eq!(t.context, Context::ItemCraft);
+        assert_eq!(t.effect_style, PopupEffectStyle::MeleeWeapon);
+        assert_eq!(t.effect_intensity, 0);
+        assert_eq!(t.frames_since_spawn, 0);
+        assert_eq!(t.color, popup_rarity_color(0));
+        assert_eq!(t.display_text, "Iron Broadsword");
+        // 2 ticks later a second craft merges into the same slot: stack 2,
+        // `PrepareEffects` re-applies the style and `:302-305` resets the clock.
+        update_all(&mut pool, 1.0, env(), &sizes());
+        update_all(&mut pool, 1.0, env(), &sizes());
+        assert_eq!(pool.texts[i].frames_since_spawn, 2);
+        let i2 = spawn_item_pickup(
+            &mut pool,
+            Context::ItemCraft,
+            &sword,
+            [100.0, 200.0],
+            1,
+            false,
+            false,
+            true,
+            10_000.0,
+            &mut measure,
+        )
+        .expect("merged");
+        assert_eq!(i2, i, "same affix name merges");
+        assert_eq!(pool.texts[i].stack, 2);
+        assert_eq!(
+            pool.texts[i].frames_since_spawn, 0,
+            "AnyEffect resets the clock (`:302-305`)"
+        );
+        assert_eq!(pool.texts[i].effect_style, PopupEffectStyle::MeleeWeapon);
+        // A pickup of the same item stays plain (context != ItemCraft).
+        let mut pool2 = Pool::default();
+        spawn_item_pickup(
+            &mut pool2,
+            Context::RegularItemPickup,
+            &sword,
+            [0.0, 0.0],
+            1,
+            false,
+            false,
+            true,
+            10_000.0,
+            &mut measure,
+        )
+        .expect("pickup");
+        assert_eq!(pool2.texts[0].effect_style, PopupEffectStyle::None);
+        assert!(!pool2.texts[0].any_effect());
+    }
+
+    /// A08-0014 — the `Update` frame-8 flash (`PopupText.cs:681-684`): an
+    /// `AnyEffect` popup emits `EmitFancyFlashDust` exactly once, at
+    /// `framesSinceSpawn == 8`, on the dust pool and RNG handed to
+    /// `update_all_with_dust`; a `Potion` popup emits nothing and draws no
+    /// RNG; a plain pickup popup never emits.
+    #[test]
+    fn a08_0014_item_craft_flash_dust_fires_at_frame_8() {
+        use tr_core::particles::{DustPool, SpawnCtx};
+        use tr_core::{UnifiedRandom, World};
+        let ctx = SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(3200.0, 3200.0),
+            max_dust_to_draw: 6000,
+        };
+        let world = World::new("a08-0014".into(), 200, 200);
+        let count_active = |d: &DustPool| (0..6000).filter(|&i| d.slot(i).active).count();
+
+        let mut pool = Pool::default();
+        let sword = item("Iron Broadsword", 4, 0);
+        let i = spawn_item_pickup(
+            &mut pool,
+            Context::ItemCraft,
+            &sword,
+            [100.0, 200.0],
+            1,
+            false,
+            false,
+            true,
+            10_000.0,
+            &mut measure,
+        )
+        .expect("slot");
+        assert!(pool.texts[i].any_effect());
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(77);
+        for _ in 0..7 {
+            update_all_with_dust(
+                &mut pool, 1.0, env(), &sizes(), &mut rng, &mut dust, &ctx, &world,
+            );
+        }
+        assert_eq!(count_active(&dust), 0, "no flash before frame 8");
+        assert_eq!(pool.texts[i].frames_since_spawn, 7);
+        // Capture the pre-tick-8 popup state so the mirror replays
+        // `EmitFancyFlashDust` with the exact position/scale/colour.
+        let pos = pool.texts[i].position;
+        let scale = pool.texts[i].scale;
+        let color = pool.texts[i].color;
+        update_all_with_dust(&mut pool, 1.0, env(), &sizes(), &mut rng, &mut dust, &ctx, &world);
+        assert_eq!(pool.texts[i].frames_since_spawn, 8);
+        assert!(
+            count_active(&dust) >= 6,
+            "intensity 0: loop 1 runs 6 + 0/2 dusts, plus clones"
+        );
+        // The mirror: `GetTextHitbox() * (1f / scale)` = (size.x, size.y*0.8)
+        // at sizes [40, 20], then `world_dust::fancy_flash_dust` with
+        // intensity 0, not potion, the popup colour.
+        let mut mirror_rng = UnifiedRandom::new(77);
+        let mut mirror_dust = DustPool::new();
+        let mut hb = [40.0f32 * scale, 20.0f32 * scale * 0.8];
+        let inv = 1.0 / scale;
+        hb[0] *= inv;
+        hb[1] *= inv;
+        crate::world_dust::fancy_flash_dust(
+            Vec2::new(pos[0], pos[1]),
+            Vec2::new(hb[0], hb[1]),
+            0,
+            false,
+            tr_core::particles::Color::new(color[0], color[1], color[2], color[3]),
+            &mut mirror_rng,
+            &mut mirror_dust,
+            &ctx,
+            &world,
+        );
+        assert_eq!(count_active(&dust), count_active(&mirror_dust));
+        assert_eq!(dust.slot(0).dust_type, 306);
+        assert_eq!(dust.slot(0).velocity, mirror_dust.slot(0).velocity);
+        assert_eq!(dust.slot(0).scale, mirror_dust.slot(0).scale);
+        assert_eq!(dust.slot(0).fade_in, mirror_dust.slot(0).fade_in);
+        assert_eq!(rng.next(), mirror_rng.next(), "same RNG position after frame 8");
+        // Tick 9+ never flashes again: no further draws.
+        for _ in 0..20 {
+            update_all_with_dust(
+                &mut pool, 1.0, env(), &sizes(), &mut rng, &mut dust, &ctx, &world,
+            );
+        }
+        assert_eq!(
+            rng.next(),
+            mirror_rng.next(),
+            "only the frame-8 tick draws RNG"
+        );
+
+        // Potion style: AnyEffect is true, the flash is a no-op (both count
+        // loops zeroed, `PopupText.cs:455-459`): zero dust, zero RNG draws.
+        let mut ppool = Pool::default();
+        let potion = item("Lesser Healing Potion", 28, 0);
+        spawn_item_pickup(
+            &mut ppool,
+            Context::ItemCraft,
+            &potion,
+            [100.0, 200.0],
+            1,
+            false,
+            false,
+            true,
+            10_000.0,
+            &mut measure,
+        )
+        .expect("potion slot");
+        assert_eq!(ppool.texts[0].effect_style, PopupEffectStyle::Potion);
+        let mut pdust = DustPool::new();
+        let mut prng = UnifiedRandom::new(77);
+        for _ in 0..12 {
+            update_all_with_dust(
+                &mut ppool, 1.0, env(), &sizes(), &mut prng, &mut pdust, &ctx, &world,
+            );
+        }
+        assert_eq!(count_active(&pdust), 0);
+        assert_eq!(prng.next(), UnifiedRandom::new(77).next());
+
+        // A plain pickup popup (effectStyle None) never emits, even at frame 8.
+        let mut plain = Pool::default();
+        spawn_item_pickup(
+            &mut plain,
+            Context::RegularItemPickup,
+            &sword,
+            [100.0, 200.0],
+            1,
+            false,
+            false,
+            true,
+            10_000.0,
+            &mut measure,
+        )
+        .expect("pickup slot");
+        let mut ddust = DustPool::new();
+        let mut drng = UnifiedRandom::new(77);
+        for _ in 0..12 {
+            update_all_with_dust(
+                &mut plain, 1.0, env(), &sizes(), &mut drng, &mut ddust, &ctx, &world,
+            );
+        }
+        assert_eq!(count_active(&ddust), 0);
+        assert_eq!(drng.next(), UnifiedRandom::new(77).next());
     }
 }

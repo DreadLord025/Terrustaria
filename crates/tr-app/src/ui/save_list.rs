@@ -957,8 +957,13 @@ fn move_to_recycle_bin(path: &Path) -> std::io::Result<()> {
 /// `GetWorldPathFromName` move is the cloud-save path's
 /// (`WorldFileData.cs:433`), and `RenameWorldCallBack` itself only rewrites
 /// the loaded file. `false` when the header cannot be read (the C#'s
-/// `WorldGen.loadFailed` arm re-lists without writing, `WorldGen.cs:6681-6689`).
-pub fn rename_world(path: &Path, new_name: &str) -> bool {
+/// `WorldGen.loadFailed` arm re-lists without writing, `WorldGen.cs:6681-6689`)
+/// or when the post-write validation/backup walk fails (A08-0018: the rename
+/// saves through `WorldFile.SaveWorld` -> `InternalSaveWorld`, so it validates
+/// the written file, rolls back on a bad write and rotates the `.bak` chain,
+/// `WorldFile.cs:951-979`). `keep` is `Main.WorldRollingBackupsCountToKeep`
+/// clamped to the 1..=9 chain, as in `App::save_world`.
+pub fn rename_world(path: &Path, new_name: &str, keep: usize) -> bool {
     let Ok(raw) = std::fs::read(path) else {
         return false;
     };
@@ -982,7 +987,19 @@ pub fn rename_world(path: &Path, new_name: &str) -> bool {
     // `world.last_played` in the v23 prefix (`save.rs:979`) and the identity
     // block (`:1332`), so the parsed old stamp is replaced before the re-save.
     world.last_played = tr_core::clock::utc_now_binary();
-    tr_core::save::save(path, &world, &side).is_ok()
+    if tr_core::save::save(path, &world, &side).is_err() {
+        return false;
+    }
+    // A08-0018 / `WorldFile.cs:951-979`: `RenameWorldCallBack` saves via
+    // `WorldFile.SaveWorld(resetTime: false, useTemps: true)` (`WorldGen.cs:6692`),
+    // whose `InternalSaveWorld` re-reads the written file and validates it
+    // (`:956-962`), restores the captured pre-write bytes on a bad write
+    // (`:971-979`) and rotates the pre-rename file into the `.bak` chain on
+    // success (`DoRollingBackups`, `:964-969`, `:982-1020`). `raw` is the
+    // C# `array2` captured before the write.
+    crate::app::saveglue::finish_world_write(path, keep.clamp(1, 9), Some(&raw), |b| {
+        tr_core::save::parse(b).is_ok()
+    })
 }
 
 /// The `.trwld` header-name splice [`rename_world`] runs — the same
@@ -1252,7 +1269,7 @@ mod tests {
         saved.last_played = 42; // stale stamp: the rename save must replace it
         tr_core::save::save(&path, &saved, &tr_core::save::WorldSide::default()).unwrap();
         let before = tr_core::clock::utc_now_binary();
-        assert!(rename_world(&path, "Renamed Realm"));
+        assert!(rename_world(&path, "Renamed Realm", 2));
         let after = tr_core::clock::utc_now_binary();
         let listed = list_worlds(&dir, 0, None);
         assert_eq!(listed.len(), 1);
@@ -1298,9 +1315,43 @@ mod tests {
         let dir = temp_dir("rename-world-bad");
         let path = dir.join("junk.trwld");
         std::fs::write(&path, b"not a world at all").unwrap();
-        assert!(!rename_world(&path, "X"));
+        assert!(!rename_world(&path, "X", 2));
         assert_eq!(std::fs::read(&path).unwrap(), b"not a world at all");
-        assert!(!rename_world(&dir.join("absent.trwld"), "X"));
+        assert!(!rename_world(&dir.join("absent.trwld"), "X", 2));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a08_0018_rename_world_validates_and_rotates_the_backup_chain() {
+        // A08-0018 / `WorldGen.cs:6692` -> `WorldFile.SaveWorld(resetTime:
+        // false, useTemps: true)` -> `InternalSaveWorld` (`WorldFile.cs:951-979`):
+        // the rename write is validated and the captured pre-rename bytes are
+        // rolled into `.bak`; a second rename shifts `.bak` to `.bak2` and
+        // writes the new pre-image into `.bak` (`DoRollingBackups`,
+        // `:982-1020`).
+        let dir = temp_dir("a08-0018-rename-backups");
+        let path = dir.join("alpha.trwld");
+        tr_core::save::save(
+            &path,
+            &World::new("Alpha".into(), 64, 48),
+            &tr_core::save::WorldSide::default(),
+        )
+        .unwrap();
+        let raw0 = std::fs::read(&path).unwrap();
+        assert!(rename_world(&path, "Beta", 2));
+        let raw1 = std::fs::read(&path).unwrap();
+        let bak = dir.join("alpha.trwld.bak");
+        let bak2 = dir.join("alpha.trwld.bak2");
+        assert_eq!(std::fs::read(&bak).unwrap(), raw0);
+        assert!(!bak2.exists(), "only slot 1 is filled by the first rename");
+        assert_eq!(tr_core::save::parse(&raw1).unwrap().0.name, "Beta");
+        assert!(rename_world(&path, "Gamma", 2));
+        assert_eq!(std::fs::read(&bak).unwrap(), raw1);
+        assert_eq!(std::fs::read(&bak2).unwrap(), raw0);
+        assert_eq!(
+            tr_core::save::parse(&std::fs::read(&path).unwrap()).unwrap().0.name,
+            "Gamma"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

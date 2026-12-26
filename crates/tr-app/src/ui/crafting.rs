@@ -1071,6 +1071,22 @@ pub fn detail_slot_hit(screen: Vec2, lookups: &assets::Lookups, mouse: Vec2) -> 
     in_rect(mouse, detail_slot_rect(&l))
 }
 
+/// The Guide crafting slot's 52x52 hit rect (`NewCraftingUI.cs:441-446`:
+/// `DrawRecipeSlot(spriteBatch, Main.guideItem, 7, vector + new Vector2(0f,
+/// 58f), enabled: true, 1f)` — `DrawRecipeSlot`'s `scale` argument is 1f, so
+/// the hit rect is `new Rectangle((int)pos.X, (int)pos.Y, 52, 52)` at
+/// `detail + (0, 58)`, `:566-572`). A hit runs `ItemSlot.Handle(ref
+/// Main.guideItem, 7)`. A08-0006.
+pub fn guide_slot_rect(l: &Layout) -> [f32; 4] {
+    [l.detail[0], l.detail[1] + 58.0, 52.0, 52.0]
+}
+
+/// The Guide slot's hit test ([`guide_slot_rect`]).
+pub fn guide_slot_hit(screen: Vec2, lookups: &assets::Lookups, mouse: Vec2, guide_mode: bool) -> bool {
+    let l = layout_with_guide(screen, title_width(lookups, None), false, guide_mode);
+    in_rect(mouse, guide_slot_rect(&l))
+}
+
 /// `NewCraftingUI`'s state rect (`NewCraftingUI.cs:300-306`) — `Draw` sets
 /// `Main.LocalPlayer.mouseInterface` for the whole `base.IsMouseHovering`
 /// region (`:395-400`), so a press anywhere on the panel is swallowed there
@@ -1447,24 +1463,23 @@ fn draw_grid_selection_overlay(
 /// with the selected one as the fallback (K2-2). The fallback entry's
 /// `availableIndex` is resolved against the RAW `availableRecipe` list the
 /// same way `NewCraftingUI.cs:616` stamps it (`>= 0` ⇒ `Available`).
-/// `SelectedEntry` (`:242-250`) is `_recipeListLookup[_selectedRecipeIndex]`,
-/// and that lookup is filled only for entries of the raw list (`:602-617`), so
-/// an index absent from `available` is `null` (nothing drawn) — not a greyed
-/// synthetic entry (c22350).
+/// `SelectedEntry` (`:242-251`) is `_recipeListLookup[_selectedRecipeIndex]`:
+/// `UpdateContents` (`:596-599`) only resets every persistent entry's
+/// `availableIndex` to -1 and keeps lapsed entries in the lookup, so a
+/// selected recipe whose ingredients ran out stays selected with
+/// `Available == false` — drawn grey in the detail (`:460`, DisabledSlotColor)
+/// and its craft-slot click takes the select arm (`HandleCraftSlot`
+/// `:507-522`), not dropped (A08-0015).
 pub(crate) fn detail_recipe_entry(
     hovered: Option<super::crafting_grid::RecipeEntry>,
     selected: Option<usize>,
     available: &[usize],
 ) -> Option<super::crafting_grid::RecipeEntry> {
     hovered.or_else(|| {
-        selected.and_then(|idx| {
-            let available_index = super::crafting_grid::available_position(available, idx);
-            if available_index < 0 {
-                return None;
-            }
+        selected.map(|idx| {
             let mut entry = super::crafting_grid::RecipeEntry::new(idx);
-            entry.available_index = available_index;
-            Some(entry)
+            entry.available_index = super::crafting_grid::available_position(available, idx);
+            entry
         })
     })
 }
@@ -3681,12 +3696,54 @@ mod tests {
         assert_eq!(picked.index, 3);
         assert_eq!(picked.available_index, 1);
         assert!(picked.available());
-        // A selected index never in the raw list has no `_recipeListLookup`
-        // entry: `SelectedEntry` (`NewCraftingUI.cs:242-251`) is null, so the
-        // detail area stays empty (c22350).
-        assert!(detail_recipe_entry(None, Some(99), &available).is_none());
+        // A selected recipe absent from the raw list is still a persistent
+        // `_recipeListLookup` entry with `availableIndex == -1` (`:596-599`):
+        // `SelectedEntry` (`NewCraftingUI.cs:242-251`) stays non-null and
+        // grey (`Available == false`), it is not dropped (A08-0015; supersedes
+        // the earlier c22350 "stays empty" assertion).
+        let lapsed = detail_recipe_entry(None, Some(99), &available).unwrap();
+        assert_eq!(lapsed.index, 99);
+        assert_eq!(lapsed.available_index, -1);
+        assert!(!lapsed.available());
         // No hover and no selection -> the area stays empty (`:451-452`).
         assert!(detail_recipe_entry(None, None, &available).is_none());
+    }
+
+    /// A08-0015 — a selected recipe whose ingredients ran out stays the
+    /// `SelectedEntry` with `Available == false` (`NewCraftingUI.cs:242-251`,
+    /// `:596-629`): the detail keeps its product/materials drawn grey
+    /// (DisabledSlotColor) instead of dropping or jumping to another recipe.
+    #[test]
+    fn a08_0015_lapsed_selected_recipe_stays_in_the_detail_greyed() {
+        use super::super::crafting_grid::{slot_tint, RecipeEntry};
+        let available = [7usize, 3, 12];
+        // Selected recipe 3 is still available: raw position 1, white.
+        let live = detail_recipe_entry(None, Some(3), &available).unwrap();
+        assert_eq!((live.index, live.available_index), (3, 1));
+        assert!(live.available());
+        assert_eq!(slot_tint(&live), [1.0; 4]);
+        // Its ingredients run out: 3 leaves the raw list, the selection stays.
+        let lapsed = detail_recipe_entry(None, Some(3), &[7usize, 12]).unwrap();
+        assert_eq!(
+            lapsed.index, 3,
+            "not dropped nor retargeted to another recipe"
+        );
+        assert_eq!(lapsed.available_index, -1, "unavailable stamp `:598`");
+        assert!(!lapsed.available());
+        assert_eq!(
+            slot_tint(&lapsed),
+            [160.0 / 255.0, 160.0 / 255.0, 160.0 / 255.0, 1.0],
+            "DisabledSlotColor grey (`:228`, `:460`)"
+        );
+        // A hovered cell still wins over the lapsed selection (`:451`).
+        let hovered = RecipeEntry {
+            index: 12,
+            available_index: 1,
+            grid_index: 1,
+        };
+        let picked = detail_recipe_entry(Some(hovered), Some(3), &[7usize, 12]).unwrap();
+        assert_eq!(picked.index, 12);
+        assert!(picked.available());
     }
 
     /// c2460 / c22352 — `ItemFilters.BySearch.FitsFilter` (`ItemFilters.cs:34-46`)

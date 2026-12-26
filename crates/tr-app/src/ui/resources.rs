@@ -1,10 +1,14 @@
-//! Life / mana / breath resources (`ClassicPlayerResourcesDisplaySet`, `Main.cs:43406`).
-//! Ported by Task 3 of the Whole-UI P1 plan.
+//! Life / mana / breath resources (`PlayerResourceSetsManager.cs:40-87`).
+//! Ported by Task 3 of the Whole-UI P1 plan; A08-0017 added the other five
+//! `PlayerResourcesSet` styles.
 //!
 //! Faithful port of `ClassicPlayerResourcesDisplaySet.DrawLife` (lines 33-123) and
 //! `DrawMana` (lines 125-180): the classic hearts anchored to the right edge, the
 //! mana-star column, the breath bubbles above the player and the source-exact
-//! "Life x/y" / "Mana" labels at y = 6.
+//! "Life x/y" / "Mana" labels at y = 6. The `FancyClassic` (`New`/`NewWithText`)
+//! and `HorizontalBars*` sets live below (`fancy_classic_sprites` /
+//! `horizontal_bars_sprites`) and are selected by the `Settings.resource_sets`
+//! key through [`ResourceSet`].
 
 use glam::Vec2;
 use tr_render::SpriteRenderer;
@@ -89,7 +93,14 @@ fn player_mana(p: &Player) -> (i32, i32) {
     (p.mana, p.mana_max)
 }
 
-/// `ClassicPlayerResourcesDisplaySet.Draw` (line 26): life, then mana.
+/// `Main.GUIBarsDrawInner` → `ResourceSetsManager.Draw()` → `_activeSet.Draw()`
+/// (`PlayerResourceSetsManager.cs:84-87`, `Main.cs:44318-44323`): life, then
+/// mana of the configured health/mana style (`resource_set` = the
+/// `Settings.resource_sets` / `PlayerResourcesSet` key), then the breath
+/// meter. `Default` runs `ClassicPlayerResourcesDisplaySet.Draw`;
+/// `New`/`NewWithText` run `FancyClassicPlayerResourcesDisplaySet.Draw`;
+/// `HorizontalBars*` run `HorizontalBarsPlayerResourcesDisplaySet.Draw`.
+/// Unknown keys fall back to `"New"` (`ResourceSet::from_key`).
 ///
 /// `camera`/`zoom` are only used by the breath bubbles, which follow the player rather
 /// than the fixed screen anchor. `inventory_open`/`options_open`/`fancy_ui` feed the
@@ -106,6 +117,7 @@ pub fn draw(
     inventory_open: bool,
     options_open: bool,
     fancy_ui: bool,
+    resource_set: &str,
 ) {
     let Some(p) = player else { return };
     // `ClassicPlayerResourcesDisplaySet.DrawLife`/`DrawMana` both early-return
@@ -115,8 +127,23 @@ pub fn draw(
     // (`ClassicPlayerResourcesDisplaySet.cs:26-31`); the breath bubbles are a
     // separate pass drawn AFTER the resource set (`Main.cs:43179-43184`). Sprite
     // emission order is the port's z-order, so mana must precede breath. B534-2.
-    draw_life(r, lookups, screen, p, pulse);
-    draw_mana(r, lookups, screen, p, pulse);
+    // A08-0017 — `ResourceSetsManager.Draw()` dispatches on the active set
+    // (`PlayerResourceSetsManager.cs:47-54,84-87`); the FancyClassic and
+    // HorizontalBars sets carry no ghost gate in the C# and draw either way.
+    let set = ResourceSet::from_key(resource_set);
+    match set {
+        ResourceSet::Default => {
+            draw_life(r, lookups, screen, p, pulse);
+            draw_mana(r, lookups, screen, p, pulse);
+        }
+        ResourceSet::New => draw_fancy_classic(r, lookups, screen, p, pulse, false),
+        ResourceSet::NewWithText => draw_fancy_classic(r, lookups, screen, p, pulse, true),
+        ResourceSet::HorizontalBars
+        | ResourceSet::HorizontalBarsWithText
+        | ResourceSet::HorizontalBarsWithFullText => {
+            draw_horizontal_bars(r, lookups, screen, p, pulse, set.text_style());
+        }
+    }
     draw_breath(
         r, lookups, screen, p, camera, zoom, inventory_open, options_open, fancy_ui,
     );
@@ -201,6 +228,16 @@ pub(crate) fn resource_hover_text(p: &Player, which: ResourceHover) -> String {
 /// (`Main.cs:44010`) and fold the returned `true` into the port's mouse-text /
 /// cursor-icon suppression bookkeeping (`ui::draw_hud`'s `DrawMouseOver` pass,
 /// which passes `hover_text_claimed` as `mouse_text`).
+///
+/// A08-0017 — `TryToHoverOverResources` forwards to `_activeSet.TryToHover()`
+/// (`PlayerResourceSetsManager.cs:79-82`): the classic hitboxes for `Default`,
+/// the `FancyClassic` `_hoverLife`/`_hoverMana` boxes for `New`/`NewWithText`
+/// (`FancyClassicPlayerResourcesDisplaySet.cs:314-324`) and the `HorizontalBars`
+/// `_hpHovered`/`_mpHovered` boxes for the `HorizontalBars*` keys
+/// (`HorizontalBarsPlayerResourcesDisplaySet.cs:256-266`). The C# latches the
+/// hover flags in the frame's `Draw()`; the port recomputes the same
+/// `ResourceDrawSettings` boxes from the live state (like the classic path).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn try_to_hover(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -209,16 +246,55 @@ pub(crate) fn try_to_hover(
     player: &Player,
     pulse: UiPulse,
     mouse_text: bool,
+    resource_set: &str,
 ) -> bool {
     // `if (!Main.mouseText)` (`CommonResourceBarMethods.cs:7`, `:19`).
     if mouse_text {
         return false;
     }
-    let heart_h = lookups
-        .ui_heart
-        .as_ref()
-        .map_or(22.0, |s| s.height as f32); // `TextureAssets.Heart.Height()`
-    let Some(which) = resource_hover_at(mouse, screen.x, player, heart_h) else {
+    let set = ResourceSet::from_key(resource_set);
+    let which = match set {
+        ResourceSet::Default => {
+            let heart_h = lookups
+                .ui_heart
+                .as_ref()
+                .map_or(22.0, |s| s.height as f32); // `TextureAssets.Heart.Height()`
+            resource_hover_at(mouse, screen.x, player, heart_h)
+        }
+        // `FancyClassicPlayerResourcesDisplaySet.TryToHover`: life first, then
+        // mana (the second `Draw*MouseOver` sees `Main.mouseText` already set).
+        ResourceSet::New | ResourceSet::NewWithText => {
+            let sprites = fancy_classic_sprites(
+                player,
+                screen.x,
+                lookups,
+                pulse.cursor_scale,
+                matches!(set, ResourceSet::NewWithText),
+            );
+            if sprites_hover(&sprites.life, mouse) {
+                Some(ResourceHover::Life)
+            } else if sprites_hover(&sprites.mana, mouse) {
+                Some(ResourceHover::Mana)
+            } else {
+                None
+            }
+        }
+        // `HorizontalBarsPlayerResourcesDisplaySet.TryToHover`: the same
+        // life-then-mana order over the two bar boxes.
+        ResourceSet::HorizontalBars
+        | ResourceSet::HorizontalBarsWithText
+        | ResourceSet::HorizontalBarsWithFullText => {
+            let sprites = horizontal_bars_sprites(player, screen.x, lookups, set.text_style());
+            if sprites_hover(&sprites.life, mouse) {
+                Some(ResourceHover::Life)
+            } else if sprites_hover(&sprites.mana, mouse) {
+                Some(ResourceHover::Mana)
+            } else {
+                None
+            }
+        }
+    };
+    let Some(which) = which else {
         return false;
     };
     let text = resource_hover_text(player, which);
@@ -579,6 +655,719 @@ fn draw_mana(
     }
 }
 
+// --- A08-0017: the non-classic health/mana resource sets ---------------------
+
+/// The six `PlayerResourceSetsManager` sets (`PlayerResourceSetsManager.cs:47-52`),
+/// selected by the `PlayerResourcesSet` config key. An unknown key falls back
+/// to the dictionary's first value `"New"` (`:62-70`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResourceSet {
+    New,
+    NewWithText,
+    Default,
+    HorizontalBars,
+    HorizontalBarsWithText,
+    HorizontalBarsWithFullText,
+}
+
+impl ResourceSet {
+    /// `SetActive`'s `_sets.FirstOrDefault(pair => pair.Key == name)` walk with
+    /// the `_sets.Values.First()` fallback (`PlayerResourceSetsManager.cs:62-70`).
+    pub(crate) fn from_key(key: &str) -> Self {
+        match key {
+            "Default" => Self::Default,
+            "NewWithText" => Self::NewWithText,
+            "HorizontalBars" => Self::HorizontalBars,
+            "HorizontalBarsWithText" => Self::HorizontalBarsWithText,
+            "HorizontalBarsWithFullText" => Self::HorizontalBarsWithFullText,
+            _ => Self::New,
+        }
+    }
+
+    /// `HorizontalBarsPlayerResourcesDisplaySet._drawTextStyle`
+    /// (`HorizontalBarsPlayerResourcesDisplaySet.cs:61-72`): 2
+    /// `HorizontalBarsWithFullText`, 1 `HorizontalBarsWithText`, else 0.
+    fn text_style(self) -> u8 {
+        match self {
+            Self::HorizontalBarsWithFullText => 2,
+            Self::HorizontalBarsWithText => 1,
+            _ => 0,
+        }
+    }
+}
+
+/// `FancyClassicPlayerResourcesDisplaySet` sheets (`:91-103`).
+const FC_HEART_LEFT: &str = "UI/PlayerResourceSets/FancyClassic/Heart_Left";
+const FC_HEART_MIDDLE: &str = "UI/PlayerResourceSets/FancyClassic/Heart_Middle";
+const FC_HEART_RIGHT: &str = "UI/PlayerResourceSets/FancyClassic/Heart_Right";
+const FC_HEART_RIGHT_FANCY: &str = "UI/PlayerResourceSets/FancyClassic/Heart_Right_Fancy";
+const FC_HEART_FILL: &str = "UI/PlayerResourceSets/FancyClassic/Heart_Fill";
+const FC_HEART_FILL_HONEY: &str = "UI/PlayerResourceSets/FancyClassic/Heart_Fill_B";
+const FC_HEART_SINGLE_FANCY: &str = "UI/PlayerResourceSets/FancyClassic/Heart_Single_Fancy";
+const FC_STAR_TOP: &str = "UI/PlayerResourceSets/FancyClassic/Star_A";
+const FC_STAR_MIDDLE: &str = "UI/PlayerResourceSets/FancyClassic/Star_B";
+const FC_STAR_BOTTOM: &str = "UI/PlayerResourceSets/FancyClassic/Star_C";
+const FC_STAR_SINGLE: &str = "UI/PlayerResourceSets/FancyClassic/Star_Single";
+const FC_STAR_FILL: &str = "UI/PlayerResourceSets/FancyClassic/Star_Fill";
+
+/// `HorizontalBarsPlayerResourcesDisplaySet` sheets (`:73-81`).
+const HB_HP_FILL: &str = "UI/PlayerResourceSets/HorizontalBars/HP_Fill";
+const HB_HP_FILL_HONEY: &str = "UI/PlayerResourceSets/HorizontalBars/HP_Fill_Honey";
+const HB_MP_FILL: &str = "UI/PlayerResourceSets/HorizontalBars/MP_Fill";
+const HB_PANEL_LEFT: &str = "UI/PlayerResourceSets/HorizontalBars/Panel_Left";
+const HB_HP_PANEL_MIDDLE: &str = "UI/PlayerResourceSets/HorizontalBars/HP_Panel_Middle";
+const HB_HP_PANEL_RIGHT: &str = "UI/PlayerResourceSets/HorizontalBars/HP_Panel_Right";
+const HB_MP_PANEL_MIDDLE: &str = "UI/PlayerResourceSets/HorizontalBars/MP_Panel_Middle";
+const HB_MP_PANEL_RIGHT: &str = "UI/PlayerResourceSets/HorizontalBars/MP_Panel_Right";
+
+/// `FancyClassicPlayerResourcesDisplaySet.PrepareFields`' fields
+/// (`FancyClassicPlayerResourcesDisplaySet.cs:297-312`, built from the
+/// `PlayerStatsSnapshot` ctor `PlayerStatsSnapshot.cs:19-45`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FancyClassicLayout {
+    pub life_per_heart: f32,
+    pub current_life: f32,
+    pub life_fruit_count: i32,
+    pub heart_count_row1: i32,
+    pub heart_count_row2: i32,
+    pub last_heart_filling_index: i32,
+    pub last_heart_panel_index: i32,
+    pub star_count: i32,
+    pub mana_per_star: f32,
+    pub current_mana: f32,
+    pub last_star_filling_index: i32,
+}
+
+/// `PlayerStatsSnapshot.LifePerSegment` is the classic `life_heart_layout`
+/// per-heart value, so the snapshot fields reuse that layout.
+pub(crate) fn fancy_classic_layout(p: &Player) -> FancyClassicLayout {
+    let (life_per_heart, _hearts, _label, life_fruit_count) =
+        life_heart_layout(p.max_hp, p.stat_life_max2);
+    let life_max = p.stat_life_max2 as f32;
+    let heart_count_row1 = ((life_max / life_per_heart) as i32).clamp(0, 10);
+    let heart_count_row2 =
+        (((p.stat_life_max2 - 200) as f32 / life_per_heart) as i32).clamp(0, 10);
+    let mana_per_star = MANA_PER_STAR as f32;
+    let current_mana = p.mana as f32;
+    FancyClassicLayout {
+        life_per_heart,
+        current_life: p.hp as f32,
+        life_fruit_count,
+        heart_count_row1,
+        heart_count_row2,
+        last_heart_filling_index: (p.hp as f32 / life_per_heart) as i32,
+        last_heart_panel_index: heart_count_row1 + heart_count_row2 - 1,
+        star_count: (p.mana_max as f32 / mana_per_star) as i32,
+        mana_per_star,
+        current_mana,
+        last_star_filling_index: (current_mana / mana_per_star) as i32,
+    }
+}
+
+/// `HorizontalBarsPlayerResourcesDisplaySet.PrepareFields`
+/// (`HorizontalBarsPlayerResourcesDisplaySet.cs:177-186`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct HorizontalBarsLayout {
+    pub hp_segments: i32,
+    pub mp_segments: i32,
+    pub max_segment_count: i32,
+    pub hp_fruit_count: i32,
+    pub hp_percent: f32,
+    pub mp_percent: f32,
+}
+
+pub(crate) fn horizontal_bars_layout(p: &Player) -> HorizontalBarsLayout {
+    let (life_per_segment, _hearts, _label, hp_fruit_count) =
+        life_heart_layout(p.max_hp, p.stat_life_max2);
+    HorizontalBarsLayout {
+        hp_segments: (p.stat_life_max2 as f32 / life_per_segment) as i32,
+        mp_segments: (p.mana_max as f32 / MANA_PER_STAR as f32) as i32,
+        max_segment_count: 20,
+        hp_fruit_count,
+        hp_percent: p.hp as f32 / p.stat_life_max2 as f32,
+        mp_percent: p.mana as f32 / p.mana_max as f32,
+    }
+}
+
+/// `Utils.GetLerpValue(from, to, t, clamped: true)` (`Utils.cs:315-343`): the
+/// `from < to` arm floors `t` at `from` and caps at `to`; the descending arm
+/// mirrors it; the endpoints fall through to the raw ratio.
+fn lerp_value(from: f32, to: f32, t: f32) -> f32 {
+    if from < to {
+        if t < from {
+            return 0.0;
+        }
+        if t > to {
+            return 1.0;
+        }
+    } else {
+        if t < to {
+            return 1.0;
+        }
+        if t > from {
+            return 0.0;
+        }
+    }
+    (t - from) / (to - from)
+}
+
+/// One screen quad emitted by the `ResourceDrawSettings.Draw` walk
+/// (`ResourceDrawSettings.cs:27-53`): the drawn sprite and the `rectangle2`
+/// hover box that pass tests against `Main.MouseScreen.ToPoint()`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ResourceSetSprite {
+    /// Atlas name (`UI/PlayerResourceSets/...`).
+    pub sheet: &'static str,
+    /// Top-left of the drawn quad (`position - origin * drawScale`).
+    pub pos: [f32; 2],
+    /// Drawn size (`sourceRect.Size() * drawScale`).
+    pub size: [f32; 2],
+    /// Source pixel rect inside the sheet (`[x, y, w, h]`).
+    pub src: [i32; 4],
+    /// Hover box (`[x, y, w, h]`, integer `rectangle2`).
+    pub hover: [i32; 4],
+}
+
+/// The quads of the active non-classic set, split into the life pass and the
+/// mana pass (`_hoverLife` / `_hoverMana`, `_hpHovered` / `_mpHovered`).
+#[derive(Default)]
+pub(crate) struct ResourceSetSprites {
+    pub life: Vec<ResourceSetSprite>,
+    pub mana: Vec<ResourceSetSprite>,
+}
+
+/// Pixel size of a `UI/PlayerResourceSets/...` sheet (None when unpacked).
+fn resource_sheet_size(lookups: &assets::Lookups, name: &str) -> Option<(f32, f32)> {
+    lookups
+        .resource_sets
+        .get(name)
+        .map(|r| (r.width as f32, r.height as f32))
+}
+
+/// `ResourceDrawSettings.Draw`'s `rectangle2.Contains(Main.MouseScreen.ToPoint())`
+/// (`ResourceDrawSettings.cs:31,43-49`): `Vector2.ToPoint` truncates toward
+/// zero, `Rectangle.Contains(Point)` is inclusive left/top and exclusive
+/// right/bottom.
+fn hover_box_contains(hover: [i32; 4], mouse: Vec2) -> bool {
+    let (x, y) = (mouse.x as i32, mouse.y as i32);
+    x >= hover[0] && x < hover[0] + hover[2] && y >= hover[1] && y < hover[1] + hover[3]
+}
+
+fn sprites_hover(sprites: &[ResourceSetSprite], mouse: Vec2) -> bool {
+    sprites.iter().any(|s| hover_box_contains(s.hover, mouse))
+}
+
+fn push_heart_panels(
+    out: &mut Vec<ResourceSetSprite>,
+    lookups: &assets::Lookups,
+    count: i32,
+    index_offset: i32,
+    mut anchor: [f32; 2],
+    last_heart_panel_index: i32,
+) {
+    let last = index_offset + count - 1;
+    for i in 0..count {
+        let idx = i + index_offset;
+        // `HeartPanelDrawer` (`FancyClassicPlayerResourcesDisplaySet.cs:218-242`).
+        let (sheet, offset): (&'static str, [f32; 2]) =
+            if idx == last && idx == index_offset {
+                (FC_HEART_SINGLE_FANCY, [-4.0, -4.0])
+            } else if idx == last && last == last_heart_panel_index {
+                (FC_HEART_RIGHT_FANCY, [-8.0, -4.0])
+            } else if idx == last {
+                (FC_HEART_RIGHT, [0.0, 0.0])
+            } else if idx != index_offset {
+                (FC_HEART_MIDDLE, [0.0, 0.0])
+            } else {
+                (FC_HEART_LEFT, [0.0, 0.0])
+            };
+        let Some((w, h)) = resource_sheet_size(lookups, sheet) else {
+            return;
+        };
+        let pos = [anchor[0] + offset[0], anchor[1] + offset[1]];
+        out.push(ResourceSetSprite {
+            sheet,
+            pos,
+            size: [w, h],
+            src: [0, 0, w as i32, h as i32],
+            // `origin = 0`, `drawScale = 1`.
+            hover: [pos[0] as i32, pos[1] as i32, w as i32, h as i32],
+        });
+        // `topLeftAnchor += OffsetPerDraw (0) + rect.Size() * UnitX`.
+        anchor[0] += w;
+    }
+}
+
+fn push_heart_fills(
+    out: &mut Vec<ResourceSetSprite>,
+    lookups: &assets::Lookups,
+    l: &FancyClassicLayout,
+    count: i32,
+    index_offset: i32,
+    mut anchor: [f32; 2],
+    cursor_scale: f32,
+) {
+    for i in 0..count {
+        let idx = i + index_offset;
+        // `HeartFillingDrawer` (`FancyClassicPlayerResourcesDisplaySet.cs:244-262`).
+        let sheet = if idx < l.life_fruit_count {
+            FC_HEART_FILL_HONEY
+        } else {
+            FC_HEART_FILL
+        };
+        let Some((w, h)) = resource_sheet_size(lookups, sheet) else {
+            return;
+        };
+        let num = lerp_value(
+            l.life_per_heart * idx as f32,
+            l.life_per_heart * (idx + 1) as f32,
+            l.current_life,
+        );
+        let mut scale = num;
+        if idx == l.last_heart_filling_index && num > 0.0 {
+            scale += cursor_scale - 1.0;
+        }
+        // `OffsetSpriteAnchorByTexturePercentile = (0.5, 0.5)`.
+        let origin = [w * 0.5, h * 0.5];
+        out.push(ResourceSetSprite {
+            sheet,
+            pos: [anchor[0] - origin[0] * scale, anchor[1] - origin[1] * scale],
+            size: [w * scale, h * scale],
+            src: [0, 0, w as i32, h as i32],
+            // `rectangle2` uses the UNSCALED `position - origin` (`:43-46`).
+            hover: [
+                (anchor[0] - origin[0]) as i32,
+                (anchor[1] - origin[1]) as i32,
+                w as i32,
+                h as i32,
+            ],
+        });
+        // `OffsetPerDraw = UnitX * 2` + `rect.Size() * UnitX`.
+        anchor[0] += 2.0 + w;
+    }
+}
+
+fn push_star_panels(
+    out: &mut Vec<ResourceSetSprite>,
+    lookups: &assets::Lookups,
+    star_count: i32,
+    mut anchor: [f32; 2],
+) {
+    let last = star_count - 1;
+    for idx in 0..star_count {
+        // `StarPanelDrawer` (`FancyClassicPlayerResourcesDisplaySet.cs:264-283`).
+        let sheet = if idx == last && idx == 0 {
+            FC_STAR_SINGLE
+        } else if idx == last {
+            FC_STAR_BOTTOM
+        } else if idx != 0 {
+            FC_STAR_MIDDLE
+        } else {
+            FC_STAR_TOP
+        };
+        let Some((w, h)) = resource_sheet_size(lookups, sheet) else {
+            return;
+        };
+        out.push(ResourceSetSprite {
+            sheet,
+            pos: anchor,
+            size: [w, h],
+            src: [0, 0, w as i32, h as i32],
+            hover: [anchor[0] as i32, anchor[1] as i32, w as i32, h as i32],
+        });
+        // `OffsetPerDraw = Zero`, `OffsetPerDrawByTexturePercentile = UnitY`.
+        anchor[1] += h;
+    }
+}
+
+fn push_star_fills(
+    out: &mut Vec<ResourceSetSprite>,
+    lookups: &assets::Lookups,
+    l: &FancyClassicLayout,
+    vector: [f32; 2],
+    cursor_scale: f32,
+) {
+    let Some((w, h)) = resource_sheet_size(lookups, FC_STAR_FILL) else {
+        return;
+    };
+    // `TopLeftAnchor = vector + (15, 16)` (`:196`).
+    let mut anchor = [vector[0] + 15.0, vector[1] + 16.0];
+    for idx in 0..l.star_count {
+        // `StarFillingDrawer` (`FancyClassicPlayerResourcesDisplaySet.cs:285-295`).
+        let num = lerp_value(
+            l.mana_per_star * idx as f32,
+            l.mana_per_star * (idx + 1) as f32,
+            l.current_mana,
+        );
+        let mut scale = num;
+        if idx == l.last_star_filling_index && num > 0.0 {
+            scale += cursor_scale - 1.0;
+        }
+        let origin = [w * 0.5, h * 0.5];
+        out.push(ResourceSetSprite {
+            sheet: FC_STAR_FILL,
+            pos: [anchor[0] - origin[0] * scale, anchor[1] - origin[1] * scale],
+            size: [w * scale, h * scale],
+            src: [0, 0, w as i32, h as i32],
+            hover: [
+                (anchor[0] - origin[0]) as i32,
+                (anchor[1] - origin[1]) as i32,
+                w as i32,
+                h as i32,
+            ],
+        });
+        // `OffsetPerDraw = UnitY * -2` + `rect.Size() * UnitY` (`:198-200`).
+        anchor[1] += h - 2.0;
+    }
+}
+
+/// `FancyClassicPlayerResourcesDisplaySet.DrawLifeBar`/`DrawManaBar`
+/// (`FancyClassicPlayerResourcesDisplaySet.cs:115-204`): the heart panel rows,
+/// the heart fill rows, the star panel column and the star fill column, in
+/// that exact emission order.
+pub(crate) fn fancy_classic_sprites(
+    p: &Player,
+    screen_w: f32,
+    lookups: &assets::Lookups,
+    cursor_scale: f32,
+    draw_text: bool,
+) -> ResourceSetSprites {
+    let l = fancy_classic_layout(p);
+    let mut out = ResourceSetSprites::default();
+    // `new Vector2(Main.screenWidth - 300 + 4, 15f)` (`:117`); the
+    // `NewWithText` label arm pushes the whole bar down by 6 (`:118-122`).
+    let vector = [screen_w - 296.0, if draw_text { 21.0 } else { 15.0 }];
+    for (count, index_offset, anchor) in [
+        (l.heart_count_row1, 0, vector),
+        (l.heart_count_row2, 10, [vector[0], vector[1] + 28.0]),
+    ] {
+        push_heart_panels(
+            &mut out.life,
+            lookups,
+            count,
+            index_offset,
+            anchor,
+            l.last_heart_panel_index,
+        );
+    }
+    for (count, index_offset, anchor) in [
+        (l.heart_count_row1, 0, [vector[0] + 15.0, vector[1] + 15.0]),
+        (l.heart_count_row2, 10, [vector[0] + 15.0, vector[1] + 43.0]),
+    ] {
+        push_heart_fills(
+            &mut out.life,
+            lookups,
+            &l,
+            count,
+            index_offset,
+            anchor,
+            cursor_scale,
+        );
+    }
+    // `new Vector2(Main.screenWidth - 40, 22f)` (`:180`).
+    let star_anchor = [screen_w - 40.0, 22.0];
+    push_star_panels(&mut out.mana, lookups, l.star_count, star_anchor);
+    push_star_fills(&mut out.mana, lookups, &l, star_anchor, cursor_scale);
+    out
+}
+
+/// `HorizontalBarsPlayerResourcesDisplaySet.FillBarByValues` (`:232-248`): the
+/// filled part is the RIGHT slice of the strip — `num3 = (int)(Width * (1 - num))`
+/// with `num = 1 - GetLerpValue(seg*idx, seg*(idx+1), 1 - fillPercent)`, the
+/// source rect `(num3, 0, Width - num3, Height)` drawn at `+num3` X.
+/// Returns `(offset_x, source_rect)`.
+pub(crate) fn fill_bar_by_values(
+    element_index: i32,
+    sprite_w: i32,
+    sprite_h: i32,
+    segments_count: i32,
+    fill_percent: f32,
+) -> (i32, [i32; 4]) {
+    let num2 = 1.0 / segments_count as f32;
+    let t = 1.0 - fill_percent;
+    let lerp = lerp_value(
+        num2 * element_index as f32,
+        num2 * (element_index + 1) as f32,
+        t,
+    );
+    let num = 1.0 - lerp;
+    let num3 = (sprite_w as f32 * (1.0 - num)) as i32;
+    (num3, [num3, 0, sprite_w - num3, sprite_h])
+}
+
+struct HorizontalSizes {
+    left: (f32, f32),
+    hp_mid: (f32, f32),
+    hp_right: (f32, f32),
+    mp_mid: (f32, f32),
+    mp_right: (f32, f32),
+    hp_fill: (f32, f32),
+    honey: (f32, f32),
+    mp_fill: (f32, f32),
+}
+
+fn horizontal_sizes(lookups: &assets::Lookups) -> Option<HorizontalSizes> {
+    Some(HorizontalSizes {
+        left: resource_sheet_size(lookups, HB_PANEL_LEFT)?,
+        hp_mid: resource_sheet_size(lookups, HB_HP_PANEL_MIDDLE)?,
+        hp_right: resource_sheet_size(lookups, HB_HP_PANEL_RIGHT)?,
+        mp_mid: resource_sheet_size(lookups, HB_MP_PANEL_MIDDLE)?,
+        mp_right: resource_sheet_size(lookups, HB_MP_PANEL_RIGHT)?,
+        hp_fill: resource_sheet_size(lookups, HB_HP_FILL)?,
+        honey: resource_sheet_size(lookups, HB_HP_FILL_HONEY)?,
+        mp_fill: resource_sheet_size(lookups, HB_MP_FILL)?,
+    })
+}
+
+/// `HorizontalBarsPlayerResourcesDisplaySet.Draw` (`:84-150`): the life panel
+/// + fill, then the mana panel + fill, in emission order.
+pub(crate) fn horizontal_bars_sprites(
+    p: &Player,
+    screen_w: f32,
+    lookups: &assets::Lookups,
+    style: u8,
+) -> ResourceSetSprites {
+    let l = horizontal_bars_layout(p);
+    let mut out = ResourceSetSprites::default();
+    // Every piece loads eagerly in the C# (`:74-81`); without one of the
+    // sheets the whole set stays undrawn.
+    let Some(s) = horizontal_sizes(lookups) else {
+        return out;
+    };
+    // `num = 16; num2 = 18; num3 = Main.screenWidth - 300 - 22 + num` (`:88-90`).
+    let num3 = screen_w - 300.0 - 22.0 + 16.0;
+    let num2 = match style {
+        2 => 18.0 + 2.0,
+        1 => 18.0 + 4.0,
+        _ => 18.0,
+    };
+    // Life panel (`:102-114`): `vector.X += (_maxSegmentCount - _hpSegmentsCount) * _panelMiddleHP.Width()`.
+    let life_vector = [
+        num3 + (l.max_segment_count - l.hp_segments) as f32 * s.hp_mid.0,
+        num2,
+    ];
+    let mut anchor = life_vector;
+    let hp_panel_count = l.hp_segments + 2;
+    for idx in 0..hp_panel_count {
+        // `LifePanelDrawer` (`HorizontalBarsPlayerResourcesDisplaySet.cs:188-203`).
+        let (sheet, offset, (w, h)): (&'static str, [f32; 2], (f32, f32)) =
+            if idx == hp_panel_count - 1 {
+                (HB_HP_PANEL_RIGHT, [-16.0, -10.0], s.hp_right)
+            } else if idx != 0 {
+                (HB_HP_PANEL_MIDDLE, [0.0, 0.0], s.hp_mid)
+            } else {
+                (HB_PANEL_LEFT, [0.0, 0.0], s.left)
+            };
+        let pos = [anchor[0] + offset[0], anchor[1] + offset[1]];
+        out.life.push(ResourceSetSprite {
+            sheet,
+            pos,
+            size: [w, h],
+            src: [0, 0, w as i32, h as i32],
+            hover: [pos[0] as i32, pos[1] as i32, w as i32, h as i32],
+        });
+        anchor[0] += w;
+    }
+    // Life fill (`:115-125`).
+    let mut anchor = [life_vector[0] + 6.0, life_vector[1] + 6.0];
+    for idx in 0..l.hp_segments {
+        // `LifeFillingDrawer`: the honey fill covers `index >= hpSegments - hpFruitCount`.
+        let (sheet, (w, h)) = if idx >= l.hp_segments - l.hp_fruit_count {
+            (HB_HP_FILL_HONEY, s.honey)
+        } else {
+            (HB_HP_FILL, s.hp_fill)
+        };
+        let (off_x, src) =
+            fill_bar_by_values(idx, w as i32, h as i32, l.hp_segments, l.hp_percent);
+        let pos = [anchor[0] + off_x as f32, anchor[1]];
+        out.life.push(ResourceSetSprite {
+            sheet,
+            pos,
+            size: [src[2] as f32, src[3] as f32],
+            src,
+            // `rectangle2` = sourceRect + (int)position (`ResourceDrawSettings.cs:43-46`).
+            hover: [src[0] + pos[0] as i32, src[1] + pos[1] as i32, src[2], src[3]],
+        });
+        // `OffsetPerDraw = new Vector2(_hpFill.Width(), 0)`, percentile Zero.
+        anchor[0] += s.hp_fill.0;
+    }
+    // Mana (`:127-149`): `vector2 = (num3 - 10, num2 + 24)`, shifted by the
+    // spent mana segments' middle width.
+    let mana_vector = [
+        num3 - 10.0 + (l.max_segment_count - l.mp_segments) as f32 * s.mp_mid.0,
+        num2 + 24.0,
+    ];
+    let mut anchor = mana_vector;
+    let mp_panel_count = l.mp_segments + 2;
+    for idx in 0..mp_panel_count {
+        // `ManaPanelDrawer` (`HorizontalBarsPlayerResourcesDisplaySet.cs:205-220`).
+        let (sheet, offset, (w, h)): (&'static str, [f32; 2], (f32, f32)) =
+            if idx == mp_panel_count - 1 {
+                (HB_MP_PANEL_RIGHT, [-16.0, -6.0], s.mp_right)
+            } else if idx != 0 {
+                (HB_MP_PANEL_MIDDLE, [0.0, 0.0], s.mp_mid)
+            } else {
+                (HB_PANEL_LEFT, [0.0, 0.0], s.left)
+            };
+        let pos = [anchor[0] + offset[0], anchor[1] + offset[1]];
+        out.mana.push(ResourceSetSprite {
+            sheet,
+            pos,
+            size: [w, h],
+            src: [0, 0, w as i32, h as i32],
+            hover: [pos[0] as i32, pos[1] as i32, w as i32, h as i32],
+        });
+        anchor[0] += w;
+    }
+    // Mana fill (`:140-149`).
+    let mut anchor = [mana_vector[0] + 6.0, mana_vector[1] + 6.0];
+    for idx in 0..l.mp_segments {
+        // `ManaFillingDrawer` (`:250-254`): always `_mpFill`.
+        let (w, h) = s.mp_fill;
+        let (off_x, src) =
+            fill_bar_by_values(idx, w as i32, h as i32, l.mp_segments, l.mp_percent);
+        let pos = [anchor[0] + off_x as f32, anchor[1]];
+        out.mana.push(ResourceSetSprite {
+            sheet: HB_MP_FILL,
+            pos,
+            size: [src[2] as f32, src[3] as f32],
+            src,
+            hover: [src[0] + pos[0] as i32, src[1] + pos[1] as i32, src[2], src[3]],
+        });
+        anchor[0] += w;
+    }
+    out
+}
+
+/// Whitish `Color.White` tint of every `ResourceDrawSettings.Draw` call.
+const RESOURCE_SPRITE_WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+
+fn draw_resource_sprites(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    sprites: &[ResourceSetSprite],
+) {
+    for s in sprites {
+        let Some(rect) = lookups.resource_sets.get(s.sheet) else {
+            continue;
+        };
+        let uv = lookups.health_bar_uv(
+            rect,
+            s.src[0],
+            s.src[1],
+            s.src[2].max(0) as u32,
+            s.src[3].max(0) as u32,
+        );
+        r.push_ui_sprite(s.pos, s.size, uv, RESOURCE_SPRITE_WHITE);
+    }
+}
+
+/// `DrawLifeBarText` (`FancyClassicPlayerResourcesDisplaySet.cs:167-176`,
+/// `HorizontalBarsPlayerResourcesDisplaySet.cs:166-175`): `"Life max/max"` is
+/// measured (not the `hp/max` value), the label starts half a width left of
+/// `center_x` and the value ends half a width right of it, at `y`.
+fn draw_life_value_text(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    center_x: f32,
+    y: f32,
+    p: &Player,
+    color: [f32; 4],
+) {
+    let label = crate::lang::inter(0);
+    let value = format!("{}/{}", p.hp, p.stat_life_max2);
+    let measured = format!("{label} {}/{}", p.stat_life_max2, p.stat_life_max2);
+    let total_w = hud_text_width(r, lookups, &measured, 1.0);
+    hud_text(r, lookups, center_x - total_w * 0.5, y, 1.0, color, &label);
+    let value_w = hud_text_width(r, lookups, &value, 1.0);
+    hud_text(
+        r,
+        lookups,
+        center_x + total_w * 0.5 - value_w,
+        y,
+        1.0,
+        color,
+        &value,
+    );
+}
+
+/// `HorizontalBarsPlayerResourcesDisplaySet.DrawManaText` (`:152-164`): the
+/// `"Mana:"` label + `statMana/max` value centred at `(screenWidth - 180, 65)`.
+fn draw_horizontal_mana_text(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    screen_w: f32,
+    p: &Player,
+    color: [f32; 4],
+) {
+    let label = format!("{}:", crate::lang::inter(2));
+    let value = format!("{}/{}", p.mana, p.mana_max);
+    let measured = hud_text_width(r, lookups, &format!("{label} {value}"), 1.0);
+    let center_x = screen_w - 180.0;
+    hud_text(r, lookups, center_x - measured * 0.5, 65.0, 1.0, color, &label);
+    let value_w = hud_text_width(r, lookups, &value, 1.0);
+    hud_text(
+        r,
+        lookups,
+        center_x + measured * 0.5 - value_w,
+        65.0,
+        1.0,
+        color,
+        &value,
+    );
+}
+
+/// `FancyClassicPlayerResourcesDisplaySet.Draw` (`:106-113`): the
+/// `NewWithText` life label (`_drawText`, `:83-90`) then the bars.
+fn draw_fancy_classic(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    screen: Vec2,
+    p: &Player,
+    pulse: UiPulse,
+    draw_text: bool,
+) {
+    let t = pulse.text;
+    let color = [t, t, t, t];
+    if draw_text {
+        // `vector = (screenWidth - 296, 15)`; `_drawText` moves it `+6` Y and
+        // calls `DrawLifeBarText(vector + (-4, 3))`, whose own `+(130, -24)`
+        // lands the text centre at `(screenWidth - 170, 0)` (`:117-122`, `:169`).
+        draw_life_value_text(r, lookups, screen.x - 170.0, 0.0, p, color);
+    }
+    let sprites = fancy_classic_sprites(p, screen.x, lookups, pulse.cursor_scale, draw_text);
+    draw_resource_sprites(r, lookups, &sprites.life);
+    draw_resource_sprites(r, lookups, &sprites.mana);
+}
+
+/// `HorizontalBarsPlayerResourcesDisplaySet.Draw` (`:84-150`): the style's
+/// texts, then the bars. Full text (`style == 2`) also calls `DrawManaText`.
+fn draw_horizontal_bars(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    screen: Vec2,
+    p: &Player,
+    pulse: UiPulse,
+    style: u8,
+) {
+    let t = pulse.text;
+    let color = [t, t, t, t];
+    // `num3 = screenWidth - 300 - 22 + 16` (`:88-90`).
+    let num3 = screen.x - 306.0;
+    // `DrawLifeBarText` adds `(130, -20)` to its anchor, which is
+    // `(num3, 20)` for full text (`:91-96`) and `(num3, 22)` for life-only
+    // text (`:97-101`).
+    if style == 2 {
+        draw_life_value_text(r, lookups, num3 + 130.0, 0.0, p, color);
+        draw_horizontal_mana_text(r, lookups, screen.x, p, color);
+    } else if style == 1 {
+        draw_life_value_text(r, lookups, num3 + 130.0, 2.0, p, color);
+    }
+    let sprites = horizontal_bars_sprites(p, screen.x, lookups, style);
+    draw_resource_sprites(r, lookups, &sprites.life);
+    draw_resource_sprites(r, lookups, &sprites.mana);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -655,6 +1444,308 @@ mod tests {
         // The same with Lifeforce 20% (`500/5/20*20 = 100`): delta 100 / 20
         // = 5 -> perHeart 30, 600 / 30 = 20 hearts, text 600/600.
         assert_eq!(life_heart_layout(500, 600), (30.0, 20, 10, 20));
+    }
+
+    /// A08-0017 — stand-in `UI/PlayerResourceSets/...` sheets in a fresh
+    /// `Lookups` so the pure sprite builders run without retail content.
+    fn resource_set_lookups(sizes: &[(&'static str, u32, u32)]) -> assets::Lookups {
+        let mut l = assets::Lookups::default();
+        for &(name, width, height) in sizes {
+            l.resource_sets.insert(
+                name.to_string(),
+                tr_render::SheetRect {
+                    x: 0,
+                    y: 0,
+                    width,
+                    height,
+                    plain_frame: (0, 0),
+                },
+            );
+        }
+        l
+    }
+
+    /// A08-0017 — `PlayerResourceSetsManager.LoadContent`/`SetActive`
+    /// (`PlayerResourceSetsManager.cs:47-70`): all six keys map to their sets,
+    /// an unknown key falls back to the dictionary's first value `"New"`, and
+    /// `_drawTextStyle` follows the HorizontalBars config key
+    /// (`HorizontalBarsPlayerResourcesDisplaySet.cs:61-72`).
+    #[test]
+    fn a08_0017_resource_set_dispatch_matches_manager() {
+        for (key, want) in [
+            ("New", ResourceSet::New),
+            ("Default", ResourceSet::Default),
+            (
+                "HorizontalBarsWithFullText",
+                ResourceSet::HorizontalBarsWithFullText,
+            ),
+            ("HorizontalBarsWithText", ResourceSet::HorizontalBarsWithText),
+            ("HorizontalBars", ResourceSet::HorizontalBars),
+            ("NewWithText", ResourceSet::NewWithText),
+            ("", ResourceSet::New),
+            ("garbage", ResourceSet::New),
+        ] {
+            assert_eq!(ResourceSet::from_key(key), want, "key {key:?}");
+        }
+        // The six keys `menu::RESOURCE_SET_KEYS` registers stay distinct.
+        let mut seen = Vec::new();
+        for key in crate::menu::RESOURCE_SET_KEYS {
+            let set = ResourceSet::from_key(key);
+            assert!(!seen.contains(&set), "key {key} collides");
+            seen.push(set);
+        }
+        assert_eq!(seen.len(), 6);
+        assert_eq!(ResourceSet::HorizontalBars.text_style(), 0);
+        assert_eq!(ResourceSet::HorizontalBarsWithText.text_style(), 1);
+        assert_eq!(ResourceSet::HorizontalBarsWithFullText.text_style(), 2);
+        assert_eq!(ResourceSet::New.text_style(), 0);
+        assert_eq!(ResourceSet::NewWithText.text_style(), 0);
+        assert_eq!(ResourceSet::Default.text_style(), 0);
+    }
+
+    /// A08-0017 — `FancyClassicPlayerResourcesDisplaySet.PrepareFields`
+    /// (`FancyClassicPlayerResourcesDisplaySet.cs:297-312`): row counts clamp
+    /// to 10, `_heartCountRow2` subtracts 200, `_lastHeartPanelIndex` is
+    /// `row1 + row2 - 1`, and the filling indices are `(int)(current / per)`.
+    #[test]
+    fn a08_0017_fancy_classic_layout_matches_prepare_fields() {
+        let world = tr_core::World::new("t".into(), 10, 10);
+        let mut p = Player::spawn(&world);
+        p.max_hp = 100;
+        p.stat_life_max2 = 100;
+        p.hp = 73;
+        p.mana = 40;
+        p.mana_max = 60;
+        let l = fancy_classic_layout(&p);
+        assert_eq!(l.life_per_heart, 20.0);
+        assert_eq!(l.life_fruit_count, 0);
+        assert_eq!((l.heart_count_row1, l.heart_count_row2), (5, 0));
+        assert_eq!(l.last_heart_panel_index, 4);
+        assert_eq!(l.last_heart_filling_index, 3);
+        assert_eq!(l.star_count, 3);
+        assert_eq!(l.mana_per_star, 20.0);
+        assert_eq!(l.last_star_filling_index, 2);
+        // 220 max: row1 clamps at 10, row2 = (220-200)/20 = 1, last panel 10.
+        p.max_hp = 220;
+        p.stat_life_max2 = 220;
+        p.hp = 220;
+        let l = fancy_classic_layout(&p);
+        assert_eq!((l.heart_count_row1, l.heart_count_row2), (10, 1));
+        assert_eq!(l.last_heart_panel_index, 10);
+        assert_eq!(l.last_heart_filling_index, 11);
+        // 500 max: 20 Life Fruit, perHeart 25, 20 hearts (both rows clamp 10).
+        p.max_hp = 500;
+        p.stat_life_max2 = 500;
+        p.hp = 500;
+        let l = fancy_classic_layout(&p);
+        assert_eq!(l.life_per_heart, 25.0);
+        assert_eq!(l.life_fruit_count, 20);
+        assert_eq!((l.heart_count_row1, l.heart_count_row2), (10, 10));
+        assert_eq!(l.last_heart_panel_index, 19);
+        assert_eq!(l.last_heart_filling_index, 20);
+    }
+
+    /// A08-0017 — the `FancyClassic` walk (`DrawLifeBar`/`DrawManaBar`,
+    /// `FancyClassicPlayerResourcesDisplaySet.cs:115-204`,
+    /// `ResourceDrawSettings.cs:27-53`): panel offsets/advances, the unscaled
+    /// fill hover box, the partial-heart scale, the star column pitch and the
+    /// `rectangle2 = sourceRect + (int)position` hover rule.
+    #[test]
+    fn a08_0017_fancy_classic_sprites_and_hover_boxes() {
+        let lookups = resource_set_lookups(&[
+            (FC_HEART_LEFT, 24, 22),
+            (FC_HEART_MIDDLE, 20, 22),
+            (FC_HEART_RIGHT, 28, 22),
+            (FC_HEART_RIGHT_FANCY, 30, 26),
+            (FC_HEART_SINGLE_FANCY, 34, 28),
+            (FC_HEART_FILL, 22, 20),
+            (FC_HEART_FILL_HONEY, 22, 20),
+            (FC_STAR_TOP, 18, 16),
+            (FC_STAR_MIDDLE, 18, 14),
+            (FC_STAR_BOTTOM, 18, 18),
+            (FC_STAR_SINGLE, 20, 20),
+            (FC_STAR_FILL, 16, 16),
+        ]);
+        let world = tr_core::World::new("t".into(), 10, 10);
+        let mut p = Player::spawn(&world);
+        p.max_hp = 100;
+        p.stat_life_max2 = 100;
+        p.hp = 73;
+        p.mana = 40;
+        p.mana_max = 60;
+        let s = fancy_classic_sprites(&p, 1600.0, &lookups, 1.0, false);
+        assert_eq!((s.life.len(), s.mana.len()), (10, 6));
+
+        // Row 1 hearts start at screenWidth - 296 = 1304, y 15; the last panel
+        // (`idx == last == _lastHeartPanelIndex` 4) is Heart_Right_Fancy at
+        // anchor + (-8, -4).
+        assert_eq!(s.life[0].sheet, FC_HEART_LEFT);
+        assert_eq!((s.life[0].pos, s.life[0].size), ([1304.0, 15.0], [24.0, 22.0]));
+        assert_eq!(s.life[1].sheet, FC_HEART_MIDDLE);
+        assert_eq!(s.life[1].pos, [1328.0, 15.0]);
+        assert_eq!(s.life[3].pos, [1368.0, 15.0]);
+        assert_eq!(s.life[4].sheet, FC_HEART_RIGHT_FANCY);
+        assert_eq!((s.life[4].pos, s.life[4].size), ([1380.0, 11.0], [30.0, 26.0]));
+        assert_eq!(s.life[4].hover, [1380, 11, 30, 26]);
+
+        // Fills start at vector + (15, 15) = (1319, 30), origin (11, 10),
+        // advance 2 + 22 = 24. Heart 3 (index 3 == last filling) is 65% full
+        // at 73/100 HP; heart 4 is empty (scale 0) but keeps its unscaled box.
+        assert_eq!(s.life[5].sheet, FC_HEART_FILL);
+        assert_eq!(s.life[5].pos, [1308.0, 20.0]);
+        assert_eq!(s.life[5].hover, [1308, 20, 22, 20]);
+        assert_eq!(s.life[8].pos, [1391.0 - 11.0 * 0.65, 30.0 - 10.0 * 0.65]);
+        assert_eq!(s.life[8].size, [22.0 * 0.65, 20.0 * 0.65]);
+        assert_eq!(s.life[8].hover, [1380, 20, 22, 20]);
+        assert_eq!(s.life[9].pos, [1415.0, 30.0]);
+        assert_eq!(s.life[9].size, [0.0, 0.0]);
+        assert_eq!(s.life[9].hover, [1404, 20, 22, 20]);
+
+        // Mana panel at (screenWidth - 40, 22), advancing by each sprite's
+        // height (18x16, 18x14, 18x18); three stars for 60 mana.
+        assert_eq!(s.mana[0].sheet, FC_STAR_TOP);
+        assert_eq!(s.mana[0].pos, [1560.0, 22.0]);
+        assert_eq!(s.mana[1].sheet, FC_STAR_MIDDLE);
+        assert_eq!(s.mana[1].pos, [1560.0, 38.0]);
+        assert_eq!(s.mana[2].sheet, FC_STAR_BOTTOM);
+        assert_eq!(s.mana[2].pos, [1560.0, 52.0]);
+        // Star fills at (1575, 38), origin (8, 8), advance y += 16 - 2 = 14;
+        // 40 mana fills stars 0 and 1, star 2 is empty.
+        assert_eq!(s.mana[3].pos, [1567.0, 30.0]);
+        assert_eq!(s.mana[4].pos, [1567.0, 44.0]);
+        assert_eq!(s.mana[5].size, [0.0, 16.0]);
+        assert_eq!(s.mana[5].hover, [1567, 58, 16, 16]);
+
+        // `rectangle2.Contains(ToPoint())`: inclusive left/top, exclusive
+        // right/bottom, integer truncation.
+        assert!(sprites_hover(&s.life, Vec2::new(1304.0, 15.0)));
+        assert!(!sprites_hover(&s.life, Vec2::new(1303.9, 15.0)));
+        assert!(sprites_hover(&s.life, Vec2::new(1409.9, 15.0)));
+        assert!(!sprites_hover(&s.life, Vec2::new(1410.0, 15.0)));
+        assert!(!sprites_hover(&s.life, Vec2::new(1380.0, 10.9)));
+        assert!(sprites_hover(&s.life, Vec2::new(1329.9, 39.0)));
+        assert!(!sprites_hover(&s.life, Vec2::new(1330.0, 39.0)));
+        // Empty heart 4 / star 2 still own their unscaled hover boxes.
+        assert!(sprites_hover(&s.life, Vec2::new(1415.0, 39.0)));
+        assert!(sprites_hover(&s.mana, Vec2::new(1567.0, 58.0)));
+        assert!(!sprites_hover(&s.mana, Vec2::new(1567.0, 74.0)));
+        assert!(!sprites_hover(&s.mana, Vec2::new(1559.9, 22.0)));
+        // No sheets, no sprites (and no hover).
+        let empty = assets::Lookups::default();
+        assert!(fancy_classic_sprites(&p, 1600.0, &empty, 1.0, false)
+            .life
+            .is_empty());
+        // `NewWithText` (`_drawText`): the whole life bar drops 6 px (`:120`),
+        // the mana column is untouched (`:180`).
+        let t = fancy_classic_sprites(&p, 1600.0, &lookups, 1.0, true);
+        assert_eq!(t.life[0].pos, [1304.0, 21.0]);
+        assert_eq!(t.life[5].pos, [1308.0, 26.0]);
+        assert_eq!(t.mana[0].pos, [1560.0, 22.0]);
+    }
+
+    /// A08-0017 — `HorizontalBarsPlayerResourcesDisplaySet.Draw` (`:84-150`)
+    /// and `FillBarByValues` (`:232-248`): segment pitch, right-aligned fill
+    /// slices, the `sourceRect + (int)position` hover box, the per-style
+    /// y offsets and the honey (Life-Fruit) fill selection.
+    #[test]
+    fn a08_0017_horizontal_bars_sprites_and_fill_slices() {
+        // `FillBarByValues`: fillPercent 0.5 over 5 segments -> 0.6..0.8 is
+        // 0.5 filled (4 of 8 px), 1..2 full, 3..4 empty.
+        assert_eq!(fill_bar_by_values(0, 8, 20, 5, 0.5), (8, [8, 0, 0, 20]));
+        assert_eq!(fill_bar_by_values(2, 8, 20, 5, 0.5), (4, [4, 0, 4, 20]));
+        assert_eq!(fill_bar_by_values(3, 8, 20, 5, 0.5), (0, [0, 0, 8, 20]));
+        assert_eq!(fill_bar_by_values(0, 8, 20, 5, 1.0), (0, [0, 0, 8, 20]));
+        assert_eq!(fill_bar_by_values(4, 8, 20, 5, 0.0), (8, [8, 0, 0, 20]));
+
+        let lookups = resource_set_lookups(&[
+            (HB_PANEL_LEFT, 8, 32),
+            (HB_HP_PANEL_MIDDLE, 8, 32),
+            (HB_HP_PANEL_RIGHT, 24, 42),
+            (HB_MP_PANEL_MIDDLE, 8, 24),
+            (HB_MP_PANEL_RIGHT, 24, 30),
+            (HB_HP_FILL, 8, 20),
+            (HB_HP_FILL_HONEY, 8, 20),
+            (HB_MP_FILL, 8, 12),
+        ]);
+        let world = tr_core::World::new("t".into(), 10, 10);
+        let mut p = Player::spawn(&world);
+        p.max_hp = 100;
+        p.stat_life_max2 = 100;
+        p.hp = 50;
+        p.mana = 20;
+        p.mana_max = 40;
+        let l = horizontal_bars_layout(&p);
+        assert_eq!(
+            (l.hp_segments, l.mp_segments, l.max_segment_count, l.hp_fruit_count),
+            (5, 2, 20, 0)
+        );
+        assert_eq!((l.hp_percent, l.mp_percent), (0.5, 0.5));
+
+        let s = horizontal_bars_sprites(&p, 1600.0, &lookups, 0);
+        // Life: 7 panels (5 segments + 2) + 5 fills; mana: 4 panels + 2 fills.
+        assert_eq!((s.life.len(), s.mana.len()), (12, 6));
+        // num3 = screenWidth - 306 = 1294; life vector x = 1294 + (20-5)*8 = 1414, y 18.
+        assert_eq!(s.life[0].sheet, HB_PANEL_LEFT);
+        assert_eq!(s.life[0].pos, [1414.0, 18.0]);
+        assert_eq!(s.life[1].sheet, HB_HP_PANEL_MIDDLE);
+        assert_eq!(s.life[1].pos, [1422.0, 18.0]);
+        // Right panel at anchor (1462, 18) + (-16, -10).
+        assert_eq!(s.life[6].sheet, HB_HP_PANEL_RIGHT);
+        assert_eq!(s.life[6].pos, [1446.0, 8.0]);
+        assert_eq!(s.life[6].hover, [1446, 8, 24, 42]);
+        // Fill anchor = vector + (6, 6) = (1420, 24), 8 px per segment.
+        assert_eq!((s.life[7].sheet, s.life[7].pos), (HB_HP_FILL, [1428.0, 24.0]));
+        assert_eq!(s.life[7].src, [8, 0, 0, 20]);
+        assert_eq!(s.life[9].src, [4, 0, 4, 20]);
+        assert_eq!((s.life[9].pos, s.life[9].size), ([1440.0, 24.0], [4.0, 20.0]));
+        // Hover box = sourceRect.X/Y + (int)position (ResourceDrawSettings.cs:43-46).
+        assert_eq!(s.life[9].hover, [1444, 24, 4, 20]);
+        assert_eq!(s.life[10].pos, [1444.0, 24.0]);
+        assert_eq!(s.life[10].hover, [1444, 24, 8, 20]);
+        // Mana: vector2 = (1294 - 10 + (20-2)*8, 18 + 24) = (1428, 42);
+        // right panel at anchor (1452, 42) + (-16, -6).
+        assert_eq!(s.mana[0].pos, [1428.0, 42.0]);
+        assert_eq!(s.mana[1].sheet, HB_MP_PANEL_MIDDLE);
+        assert_eq!(s.mana[2].pos, [1444.0, 42.0]);
+        assert_eq!(s.mana[3].sheet, HB_MP_PANEL_RIGHT);
+        assert_eq!(s.mana[3].pos, [1436.0, 36.0]);
+        // Mana fill anchor = (1434, 48), 8 px per segment.
+        assert_eq!(s.mana[4].pos, [1442.0, 48.0]);
+        assert_eq!(s.mana[4].src, [8, 0, 0, 12]);
+        assert_eq!(s.mana[5].src, [0, 0, 8, 12]);
+        assert_eq!((s.mana[5].pos, s.mana[5].size), ([1442.0, 48.0], [8.0, 12.0]));
+
+        // Hover containment: inclusive left/top, exclusive right/bottom.
+        // `s.mana[5]` is the unclipped second mana segment (source 0,0,8,12).
+        assert_eq!(s.mana[5].sheet, HB_MP_FILL);
+        assert_eq!(s.mana[5].hover, [1442, 48, 8, 12]);
+        assert!(sprites_hover(&s.mana, Vec2::new(1442.0, 59.9)));
+        assert!(!sprites_hover(&s.mana, Vec2::new(1441.9, 70.0)));
+        assert!(sprites_hover(&s.life, Vec2::new(1414.0, 18.0)));
+        assert!(!sprites_hover(&s.life, Vec2::new(1413.9, 18.0)));
+        assert!(sprites_hover(&s.life, Vec2::new(1469.9, 8.0)));
+        assert!(!sprites_hover(&s.life, Vec2::new(1470.0, 8.0)));
+
+        // Style y offsets: `num2` is 20 for full text and 22 for life text.
+        let full = horizontal_bars_sprites(&p, 1600.0, &lookups, 2);
+        assert_eq!(full.life[0].pos, [1414.0, 20.0]);
+        assert_eq!(full.mana[0].pos, [1428.0, 44.0]);
+        let life_text = horizontal_bars_sprites(&p, 1600.0, &lookups, 1);
+        assert_eq!(life_text.life[0].pos, [1414.0, 22.0]);
+        assert_eq!(life_text.mana[0].pos, [1428.0, 46.0]);
+
+        // 420 max: 4 gold Life-Fruit hearts (hpFruitCount 4, 20 segments) ->
+        // the last 4 fill segments draw `HP_Fill_Honey`, the first 16 `HP_Fill`.
+        p.max_hp = 420;
+        p.stat_life_max2 = 420;
+        p.hp = 420;
+        let s = horizontal_bars_sprites(&p, 1600.0, &lookups, 0);
+        let honey = s.life.iter().filter(|x| x.sheet == HB_HP_FILL_HONEY).count();
+        let plain = s.life.iter().filter(|x| x.sheet == HB_HP_FILL).count();
+        assert_eq!((honey, plain), (4, 16));
+        // No sheets -> the whole set stays undrawn.
+        let empty = assets::Lookups::default();
+        assert!(horizontal_bars_sprites(&p, 1600.0, &empty, 0).life.is_empty());
     }
 }
 

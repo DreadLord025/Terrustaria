@@ -188,6 +188,19 @@ pub trait GenProgressHook {
     /// (`WorldGenerator.cs:435-439`) — true stops the pipeline before the
     /// next step applies.
     fn should_abort(&self) -> bool;
+    /// `GenPass.Enabled` as toggled from the `UIWorldGenDebug` pass rows
+    /// (`UIWorldGenDebug.cs:690-713`: `Pass.Enable()`/`Pass.Disable()` →
+    /// `RangePassClickEvent`): `Some(true)` forces a pass that
+    /// `DisablePassesForSpecialSeeds` disabled to run, `Some(false)` skips an
+    /// otherwise enabled pass without the `RunPass` bookends (the C# `if
+    /// (!pass.Enabled) result.Skipped` arm, `WorldGenerator.cs:488-495`),
+    /// `None` keeps the seed-derived default. `vanilla` is the
+    /// `GenPassNameID` name; port-only steps (empty name) never override.
+    /// Default `None` so test hooks and the one-shot driver keep their
+    /// behaviour (A08-0020).
+    fn pass_enabled_override(&self, _vanilla: &str) -> Option<bool> {
+        None
+    }
     /// A `progress.Message = ...` / `progress.Set(f)` assignment made INSIDE a
     /// pass body (mid-step), e.g. `DungeonUtils.UpdateDungeonProgress`
     /// (`DungeonCrawler.cs:365-527`: message + pass-relative fraction) and the
@@ -3693,32 +3706,44 @@ fn step_micro_grass(
 }
 
 fn step_terrain_height_map(
-    _world: &mut World,
+    world: &mut World,
     gv: &mut GenVars,
-    _streams: &mut Streams,
-    _opts: &GenOptions,
-    noise: &Noise,
-    _pass_config: &ConfigSection,
+    streams: &mut Streams,
+    opts: &GenOptions,
+    _noise: &Noise,
+    pass_config: &ConfigSection,
 ) {
-    let (width, height) = (_world.width, _world.height);
+    let (width, height) = (world.width, world.height);
     // A1-1: the Reset stand-in (`reset_genvars`) draws the beach anchors on the
     // single Reset stream (`WorldGen.cs:11447-11472`); this step consumes them
     // instead of re-drawing from word 0.
     let (left_beach_end, right_beach_start) = (gv.left_beach_end, gv.right_beach_start);
     // `TerrainPass.cs:58`: `configuration.Get<int>("FlatBeachPadding")` — the
     // beach band's inland inset (a01-s01-4).
-    let flat_beach_padding = _pass_config.get_f64("FlatBeachPadding").unwrap_or(0.0) as i32;
-    // f443/c3418 follow-up: the world-aware entry applies the noSurface flat
-    // map (`heights[x] = 25`, `TerrainPass.cs:79-84`); the flag-free wrapper
-    // stays for the one-shot callers.
-    gv.map = Some(terrain::surface_height_map_for_world(
-        _world,
+    let flat_beach_padding = pass_config.get_f64("FlatBeachPadding").unwrap_or(0.0) as i32;
+    // A06-0018 / `TerrainPass.cs:62-205`: the height map IS the faithful
+    // column walk — `heights[x] = (int)num3` (`walk.surface[x]`), the row
+    // `FillColumn` starts the solid column on (`:246-254`). The compact fbm
+    // model is gone, so every later pass reading `gv.map().heights` sees the
+    // same walked columns the fill step paints. `Streams::pass_rng` is a pure
+    // function of the seed, so replaying the same walk in `step_terrain_fill`
+    // gives byte-identical columns and the same post-walk RNG position.
+    let mut trng = streams.pass_rng();
+    let walk = replay_terrain_walk(
+        &mut trng,
         width,
         height,
-        noise,
         left_beach_end,
         right_beach_start,
         flat_beach_padding,
+        opts,
+    );
+    gv.map = Some(terrain::surface_map_from_walk(
+        &walk,
+        width,
+        height,
+        left_beach_end,
+        right_beach_start,
     ));
 }
 
@@ -3952,15 +3977,10 @@ fn step_terrain_fill(
     gv: &mut GenVars,
     streams: &mut Streams,
     opts: &GenOptions,
-    noise: &Noise,
+    _noise: &Noise,
     pass_config: &ConfigSection,
 ) {
     let (width, height) = (world.width, world.height);
-    let map = gv
-        .map
-        .as_ref()
-        .expect("the terrain height-map step did not run");
-    let mut layers = terrain::fill_terrain(world, width, height, noise, map);
     let no_surface = opts
         .micro_flags
         .contains(crate::seeds::MicroSeedFlags::NO_SURFACE);
@@ -4004,6 +4024,12 @@ fn step_terrain_fill(
             lava_line,
         )
     };
+    // A06-0018 / `TerrainPass.cs:88-195,246-271`: the tiles of every column
+    // come from this same walk — `FillColumn(x, num3, num4)` starts at
+    // `(int)num3` (`walk.surface[x]`) and flips dirt→stone at `num4`
+    // (`walk.rock[x]`). `step_terrain_height_map` replayed the identical walk
+    // for `gv.map.heights`, so the published map and the painted tiles agree.
+    let mut layers = terrain::fill_terrain(world, width, height, &walk);
     // `TerrainPass.cs:216-219` (A1-5): the remix override — `lavaLine =
     // (int)(Main.worldSurface * 4.0 + num4) / 5`. Both `Next` draws above
     // still run (so the FinalCleanup stream advances identically on every
@@ -4069,12 +4095,16 @@ fn step_terrain_fill(
 /// `(int)worldSurface`) and rock line `num4`, the running min/max quartet
 /// `num5`/`num6` (surface) and `num7`/`num8` (rock), and the final running
 /// `num3`/`num4` the pass publishes (`:232-237`).
+/// `TerrainWalk` is the contract between `replay_terrain_walk`, the published
+/// height map (`terrain::surface_map_from_walk` → `SurfaceMap::heights`) and
+/// the tile fill (`terrain::fill_terrain`), A06-0018.
 pub(crate) struct TerrainWalk {
-    /// Per-column surface row `(int)num3` (`FillColumn(x, num3, num4)`).
-    #[allow(dead_code)]
+    /// Per-column surface row `(int)num3` (`FillColumn(x, num3, num4)`): read
+    /// by `terrain::fill_terrain` (solid-column start) and
+    /// `terrain::surface_map_from_walk` (`SurfaceMap::heights`).
     pub(crate) surface: Vec<i32>,
-    /// Per-column rock line `num4` (`FillColumn`'s dirt/stone boundary).
-    #[allow(dead_code)]
+    /// Per-column rock line `num4` (`FillColumn`'s dirt/stone boundary): read
+    /// by `terrain::fill_terrain`.
     pub(crate) rock: Vec<f64>,
     /// Final running `num3` (`GenVars.worldSurface`, `:235`).
     pub(crate) num3: f64,
@@ -4091,9 +4121,12 @@ pub(crate) struct TerrainWalk {
 /// `GenerateWorldSurfaceOffset` state machine and the `:132-148` surface
 /// clamps that reset `num2 = 0` (forcing a fresh feature/countdown roll on
 /// the next column, `:95-103`) — and returns the walked `num3`/`num4` lines
-/// and running quartet. Returns the `TerrainWalk` so step_terrain_fill can
-/// publish the C# anchors (`:206-239`) instead of compact-model stand-ins.
-fn replay_terrain_walk(
+/// and running quartet. The `TerrainWalk` feeds both the published height map
+/// (`step_terrain_height_map` → `terrain::surface_map_from_walk`) and the tile
+/// fill (`step_terrain_fill` → `terrain::fill_terrain`), which publishes the
+/// C# anchors (`:206-239`). Replaying it twice from `Streams::pass_rng` is
+/// deterministic (the stream is a pure function of the seed).
+pub(crate) fn replay_terrain_walk(
     rng: &mut Rng,
     width: i32,
     height: i32,
@@ -4154,6 +4187,11 @@ fn replay_terrain_walk(
     let mut countdown = left_beach_end + flat_padding;
     let mut surface = Vec::with_capacity(width.max(0) as usize);
     let mut rock = Vec::with_capacity(width.max(0) as usize);
+    // `:86` `SurfaceHistory(500)`: the ring of recorded `num3` values the
+    // right-beach `RetargetSurfaceHistory` (`:403-427`) rewrites; `history_next`
+    // mirrors C#'s `_index` (the next write slot).
+    let mut history = [0.0f64; 500];
+    let mut history_next = 0usize;
     for i in 0..width {
         // `:91-94`: the running min/max, sampled BEFORE this column's walk.
         num5 = num5.min(num3);
@@ -4226,6 +4264,9 @@ fn replay_terrain_walk(
                 num4 -= 1.0;
             }
         }
+        // `:189`: `surfaceHistory.Record(num3)`.
+        history[history_next] = num3;
+        history_next = (history_next + 1) % history.len();
         // `:195`: `FillColumn(i, num3, num4)`.
         surface.push(num3 as i32);
         rock.push(num4);
@@ -4236,7 +4277,38 @@ fn replay_terrain_walk(
         // (c3341).
         if !(surface_is_in_space && !no_surface) && i == right_beach_start - flat_padding {
             // `:196-204`: retarget to Plateau; `num2 = maxTilesX - i`.
-            // (`RetargetSurfaceHistory` only rewrites the history copy.)
+            if num3 > num9 {
+                // `RetargetSurfaceHistory(surfaceHistory, i, num9)`
+                // (`:403-427`): decrement the recorded history window until it
+                // sits at/below `num9` (the 0.23 H beach ceiling), then
+                // rewrite the last <= 500 columns with `RetargetColumn`
+                // (`:273-291`). That only lowers a column's surface row
+                // (rows above it are cleared; non-stone rows from it down
+                // become active dirt; active stone stays stone, so the
+                // walked `rock[x]` line is unchanged). A06-0018: the
+                // rewritten rows feed both the published map and the fill.
+                let len = history.len();
+                for outer in 0..len / 2 {
+                    if history[(history_next + len - 1) % len] <= num9 {
+                        break;
+                    }
+                    for j in 0..(len - outer * 2) {
+                        let idx = (history_next + len - 1 - j) % len;
+                        history[idx] -= 1.0;
+                        if history[idx] <= num9 {
+                            break;
+                        }
+                    }
+                }
+                for k in 0..len {
+                    let tx = i - k as i32;
+                    if tx < 0 {
+                        break;
+                    }
+                    let world_surface = history[(history_next + len - 1 - k) % len];
+                    surface[tx as usize] = world_surface as i32;
+                }
+            }
             feature = 0;
             countdown = width - i;
         }
@@ -4419,12 +4491,17 @@ fn step_jungle(
         let l = gv.layers();
         (l.world_surface, l.rock_layer)
     };
+    // `JunglePass.cs:220,224` (A06-0005): the mud-wall hole band reads
+    // `GenVars.worldSurface` (the final running column value
+    // `gv.world_surface_running`), not `Main.worldSurface`.
+    let gen_world_surface = gv.world_surface_running;
     let (water_line, lava_line) = (gv.water_line as f64, gv.lava_line as f64);
     let map = gv.map();
     biomes::pass_jungle(
         world,
         jungle_origin_x,
         world_surface,
+        gen_world_surface,
         rock_layer,
         water_line,
         lava_line,
@@ -5462,6 +5539,13 @@ fn step_fragile_ice(
     // no RNG.
     let remix = _opts.flags.contains(crate::seeds::SeedFlags::REMIX);
     biome_detail::pass_fragile_ice(world, y0, remix);
+    // `A06-0015` — `:16796-16797` (inside `!Skyblock.denySomeGeneration`):
+    // the pass tail clears LihzahrdBrick 226 and BreakableIce 162 (restored at
+    // UndergroundHouses `:17090-17091`).
+    if !skyblock_deny_some_generation(_opts) {
+        world.tile_solid_226 = false;
+        world.tile_solid_162 = false;
+    }
 }
 
 fn step_underground_jungle_trees(
@@ -5984,9 +6068,13 @@ fn step_larva(
     if skyblock_deny_all_generation(opts) {
         return;
     }
+    // `A06-0015` — `:21039`: `Main.tileSolid[229] = true` at the Larva head.
+    world.tile_solid_229 = true;
     structures::pass_larva(world, &gv.larva);
     // `:21064-21065` — the pass tail restores `tileSolid[232]`/`[162]` (162 was
-    // cleared at LihzahrdTemplePart2 `:17827` / CaveWalls `:17835`).
+    // cleared at LihzahrdTemplePart2 `:17827` / CaveWalls `:17835`; 232 at
+    // `:17830`/`:17837`).
+    world.tile_solid_232 = true;
     world.tile_solid_162 = true;
 }
 
@@ -6057,10 +6145,13 @@ fn step_temple_part2(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // `WorldGen.cs:17825-17828` — `Main.tileSolid[162] = false` for the
-    // temple-part-2 body (restored at the Larva tail, `:21065`).
+    // `A06-0015` — `WorldGen.cs:17825-17830`: `Main.tileSolid[162] = false`,
+    // `Main.tileSolid[226] = true`, `templePart2()`, `Main.tileSolid[232] =
+    // false` (restored at the Larva tail, `:21064-21065`).
     if !skyblock_deny_all_generation(opts) {
         world.tile_solid_162 = false;
+        world.tile_solid_226 = true;
+        world.tile_solid_232 = false;
     }
     // `LihzahrdTemplePart2` (`WorldGen.cs:17823-17832` → `templePart2`
     // `:34853`): the traps/chests/statues/furniture/painting loops over the
@@ -6207,8 +6298,9 @@ fn step_cave_houses(
             .micro_flags
             .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS),
     };
-    // `:17091-17093`/`:17235-17237` — the UndergroundHouses body sets
-    // `tileSolid` 162/225/190 true and clears them at the end.
+    // `:17090-17093`/`:17234-17237` — the UndergroundHouses body sets
+    // `tileSolid` 226/162/225/190 true and clears them at the end.
+    world.tile_solid_226 = true;
     world.tile_solid_162 = true;
     world.tile_solid_225 = true;
     world.tile_solid_190 = true;
@@ -6230,10 +6322,12 @@ fn step_cave_houses(
         streams.chest_stock.as_deref_mut(),
     );
     world.tile_solid_190 = false;
-    // `:17235-17236` — `tileSolid[162]`/`[225]` stay non-solid through the
+    world.tile_solid_226 = false;
+    // `:17235-17237` — `tileSolid[226]`/`[162]`/`[225]` stay non-solid through the
     // Spider Caves / Gem Caves / Moss passes (162 restored at Spider's tail
-    // `:17535`, 225 at the Piles tail `:19616`; the Spider loop flips 225 true
-    // under `notTheBees`, `:17495-17498`).
+    // `:17535`, 226 at TemplePart2/CaveWalls `:17828`/`:17836`, 225 at the
+    // Piles tail `:19616`; the Spider loop flips 225 true under `notTheBees`,
+    // `:17495-17498`).
     world.tile_solid_225 = false;
     world.tile_solid_162 = false;
 }
@@ -6253,11 +6347,7 @@ fn extra_liquid_solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
-    let solid = match t.kind {
-        225 => world.tile_solid_225,
-        484 => world.tile_solid_484,
-        _ => td::TILE_SOLID.has(t.kind),
-    };
+    let solid = world.tile_solid_live(t.kind);
     t.active()
         && solid
         && !td::TILE_SOLID_TOP.has(t.kind)
@@ -6693,6 +6783,15 @@ fn step_dead_mans_chests(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // `A06-0015` — `WorldGen.cs:21072-21076` MicroBiomes head: restore the
+    // For-the-Worthy Obsidian 56 window (cleared at LifeCrystals `:16871`) and
+    // Hive 229.
+    if !skyblock_deny_all_generation(_opts) {
+        if _opts.flags.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY) {
+            world.tile_solid_56 = true;
+        }
+        world.tile_solid_229 = true;
+    }
     // `WorldGen.cs:21083`: the `actuallyNoTrapsForRealIMeanIt` veto — and
     // NOTHING else (the dead-man's-chest block has no notTheBees gate,
     // unlike the explosives block at `:21236`). The property is
@@ -7216,9 +7315,13 @@ fn step_mining_explosives(
         .get_range("ExplosiveTrapCount")
         .map(|r| r.get_random(&mut rng, world.width, world.height))
         .unwrap_or(0);
+    // A06-0013 / `WorldGen.cs:21255-21261`: the band reads `(int)GenVars.rockLayer`
+    // — the RAW running line (`world.rock_raw`, `TerrainPass.cs:232`), not
+    // the /6-snapped `Main.rockLayer` (`l.rock_layer`) — and the remix top
+    // stays `(int)Main.worldSurface`.
     let (world_surface, rock_layer) = {
         let l = gv.layers();
-        (l.world_surface, l.rock_layer)
+        (l.world_surface, world.rock_raw)
     };
     mini_biomes::pass_mining_explosives(
         world,
@@ -8743,7 +8846,14 @@ fn step_slopes(
 ) {
     // `WorldGen.SmoothWorld` (`WorldGen.cs:16518-16710`) — the two full-world
     // sweeps (a01-s20-1). The stream is the pass's own `genRand`.
+    // `A06-0015`: `:16521` SetCrackedBrickSolidity(true) at the head and the
+    // tail pokes `:16706-16709` (137 true, 190/192 false, 481-483 false).
+    world.tile_solid_481 = true;
     surface::pass_smooth_world(world, &mut streams.pass_rng());
+    world.tile_solid_137 = true;
+    world.tile_solid_190 = false;
+    world.tile_solid_192 = false;
+    world.tile_solid_481 = false;
 }
 
 // W4-g36 A6/A7 KEEP-ONE (matrix-88 §2.5/§2.6): step_wall_variety +
@@ -8913,6 +9023,11 @@ fn step_life_crystals(
     // then `if (notTheBees) { NotTheBees(); }` at the head of the
     // LifeCrystals pass, before the crystal loop; the transform self-gates on
     // the seed flag and draws on this pass stream.
+    // `A06-0015` — `:16871`: the For-the-Worthy pass-head clears Obsidian 56
+    // (restored at MicroBiomes `:21074`).
+    if opts.flags.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY) {
+        world.tile_solid_56 = false;
+    }
     if opts.flags.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY) {
         not_the_bees::not_the_bees_obsidian_non_solid(world, gv, &mut rng, opts);
     } else {
@@ -8935,6 +9050,9 @@ fn step_life_crystals(
         skyblock,
         &mut rng,
     );
+    // `:16958` — the LifeCrystals tail leaves Hive 225 non-solid (restored at
+    // UndergroundHouses head `:17092`, left false again at its tail).
+    world.tile_solid_225 = false;
 }
 
 /// The vanilla Statues slot (`WorldGen.cs:16853`): the statue cycle on a
@@ -9078,9 +9196,12 @@ fn step_cave_walls(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // `WorldGen.cs:17835` — `Main.tileSolid[162] = false` (restored at the
-    // Larva tail, `:21065`).
+    // `A06-0015` — `WorldGen.cs:17835-17837`: the pass-head table pokes
+    // (outside the skyblock gate): BreakableIce 162 and WoodenSpike 232 read
+    // non-solid, LihzahrdBrick 226 solid (restored at the Larva tail).
     world.tile_solid_162 = false;
+    world.tile_solid_232 = false;
+    world.tile_solid_226 = true;
     if opts.flags.contains(crate::seeds::SeedFlags::SKYBLOCK) {
         return;
     }
@@ -9546,8 +9667,9 @@ fn spawn_solid3(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| {
         t.active()
             && !t.inactive()
-            && !(t.kind == 659 && !world.tile_solid_659)
-            && td::TILE_SOLID.has(t.kind)
+            // `A06-0015`: live `Main.tileSolid` (162/226/229/232/56/481-483/
+            // 659 windows ride the World slots).
+            && world.tile_solid_live(t.kind)
             && !td::TILE_SOLID_TOP.has(t.kind)
     })
 }
@@ -9652,11 +9774,11 @@ fn spawn_area_valid(world: &World, x: i32, y: i32, opts: &GenOptions) -> bool {
                 if t.kind == 135 {
                     return false;
                 }
-                // The pass window (`WorldGen.cs:19645`): tileSolid[379] = false;
-                // Reset's `:11511` `tileSolid[659] = false` rides the World slot.
+                // `A06-0015`: the live `Main.tileSolid` table (162/229/232/56/
+                // 481-483/659 false at Spawn Point) plus the pass-local
+                // `:19645` `tileSolid[379] = false` window.
                 if t.kind != 379
-                    && !(t.kind == 659 && !world.tile_solid_659)
-                    && td::TILE_SOLID.has(t.kind)
+                    && world.tile_solid_live(t.kind)
                     && !td::TILE_SOLID_TOP.has(t.kind)
                 {
                     return false;
@@ -9700,13 +9822,12 @@ fn spawn_force_clear(world: &mut World, x: i32, y: i32, rng: &mut Rng) {
             }
             let idx = world.index(i, j);
             let t = world.tiles[idx];
-            // The pass window (`WorldGen.cs:19645`): tileSolid[379] = false;
-            // Reset's `:11511` `tileSolid[659] = false` rides the World slot.
+            // `A06-0015`: the live `Main.tileSolid` table plus the pass-local
+            // `:19645` `tileSolid[379] = false` window.
             if t.active()
                 && !t.inactive()
                 && t.kind != 379
-                && !(t.kind == 659 && !world.tile_solid_659)
-                && td::TILE_SOLID.has(t.kind)
+                && world.tile_solid_live(t.kind)
                 && !td::TILE_SOLID_TOP.has(t.kind)
             {
                 // `Player.cs:38276`: `WorldGen.KillTile(i, j)` — the gen strip
@@ -9930,11 +10051,14 @@ fn spawn_remix_solid(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
-    if t.kind == 379 || (t.kind == 659 && !world.tile_solid_659) {
+    // `A06-0015`: the pass-local `:19645` `tileSolid[379] = false` window plus
+    // the live `Main.tileSolid` slots (659 false from Reset, 481-483 false
+    // from the SmoothWorld tail).
+    if t.kind == 379 {
         return false;
     }
     t.active()
-        && td::TILE_SOLID.has(t.kind)
+        && world.tile_solid_live(t.kind)
         && !td::TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
         && t.slope() == 0
@@ -10459,8 +10583,24 @@ fn apply_step(
     // skipped step is simply not called. c3355: only the dualDungeons
     // `Disable()`d set takes this early return; the skyblock gates are
     // pass-body checks and stay Enabled (bookends below).
-    if pass_disabled_by_dual_dungeons(step.vanilla, opts.micro_flags) {
-        log::debug!("worldgen pass '{}' skipped (special seeds)", step.name);
+    // A08-0020: a `UIWorldGenDebug` row click's `Pass.Enable()`/`Disable()`
+    // (`UIWorldGenDebug.cs:690-713`) overrides that default for the pass's
+    // `GenPassNameID` (`pass.Enabled` read by `GenerateWorld`'s loop,
+    // `WorldGenerator.cs:488-495`); the override never touches port-only
+    // steps (`step.vanilla == ""`).
+    let enabled_override = if step.vanilla.is_empty() {
+        None
+    } else {
+        streams
+            .progress
+            .as_ref()
+            .and_then(|h| h.pass_enabled_override(step.vanilla))
+    };
+    if enabled_override == Some(false)
+        || (enabled_override != Some(true)
+            && pass_disabled_by_dual_dungeons(step.vanilla, opts.micro_flags))
+    {
+        log::debug!("worldgen pass '{}' skipped (disabled)", step.name);
         return false;
     }
     // The conditional registration (`WorldGen.cs:14823-14826`): a pass that was
@@ -10512,7 +10652,12 @@ fn apply_step(
         // still runs; the worker-level guard stays as the last-resort slot
         // filler for panics outside pass application.
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            (step.f)(&mut *world, &mut *gv, &mut *streams, opts, noise, &pass_config);
+            // `WorldGen.generatingWorld = true` for the whole generation
+            // (`WorldGen.cs:11099`): arms `TileFrame`'s cosmetic gate
+            // (`:82889`, A06-0007) for every framing helper a pass reaches.
+            crate::framing::with_generating_world(|| {
+                (step.f)(&mut *world, &mut *gv, &mut *streams, opts, noise, &pass_config);
+            });
         }));
         if let Err(payload) = outcome {
             let detail = payload
@@ -10582,7 +10727,7 @@ pub(crate) fn run(
             .as_ref()
             .is_some_and(|h| h.should_abort())
         {
-            world.tile_solid_659 = true; // `RestoreTemporaryStateChanges` (`:11119`)
+            world.restore_tile_solid_boot(); // `RestoreTemporaryStateChanges` (`:11119`)
             return GenOutcome::Aborted;
         }
         apply_step(step, world, &mut gv, streams, opts, noise, config);
@@ -10595,13 +10740,13 @@ pub(crate) fn run(
         .as_ref()
         .is_some_and(|h| h.should_abort())
     {
-        world.tile_solid_659 = true; // `RestoreTemporaryStateChanges` (`:11119`)
+        world.restore_tile_solid_boot(); // `RestoreTemporaryStateChanges` (`:11119`)
         return GenOutcome::Aborted;
     }
     // `Main.ActiveWorldFileData.WorldId` (`WorldGen.cs:11364`): publish the
     // Reset draw after the pass loop so no pass sees a non-zero id mid-run.
     world.world_id = gv.world_id;
-    world.tile_solid_659 = true; // `RestoreTemporaryStateChanges` (`:11119`)
+    world.restore_tile_solid_boot(); // `RestoreTemporaryStateChanges` (`:11119`)
     GenOutcome::Completed
 }
 
@@ -10751,7 +10896,7 @@ impl GenerationRunner {
             .as_ref()
             .is_some_and(|h| h.should_abort())
         {
-            self.world.tile_solid_659 = true; // `RestoreTemporaryStateChanges`
+            self.world.restore_tile_solid_boot(); // `RestoreTemporaryStateChanges`
             self.finished = Some(GenStep::Aborted);
             return GenStep::Aborted;
         }
@@ -10788,7 +10933,7 @@ impl GenerationRunner {
                 .as_ref()
                 .is_some_and(|h| h.should_abort())
             {
-                self.world.tile_solid_659 = true; // `RestoreTemporaryStateChanges`
+                self.world.restore_tile_solid_boot(); // `RestoreTemporaryStateChanges`
                 self.finished = Some(GenStep::Aborted);
                 return GenStep::Aborted;
             }
@@ -10799,7 +10944,7 @@ impl GenerationRunner {
             self.world.scan_skyblock_low_tiles();
             // `Main.ActiveWorldFileData.WorldId` (`WorldGen.cs:11364`).
             self.world.world_id = self.gv.world_id;
-            self.world.tile_solid_659 = true; // `RestoreTemporaryStateChanges`
+            self.world.restore_tile_solid_boot(); // `RestoreTemporaryStateChanges`
             self.finished = Some(GenStep::Completed);
             return GenStep::Completed;
         }
@@ -10823,7 +10968,7 @@ impl GenerationRunner {
                 .as_ref()
                 .is_some_and(|h| h.should_abort())
             {
-                self.world.tile_solid_659 = true; // `RestoreTemporaryStateChanges`
+                self.world.restore_tile_solid_boot(); // `RestoreTemporaryStateChanges`
                 self.finished = Some(GenStep::Aborted);
                 return GenStep::Aborted;
             }
@@ -10832,7 +10977,7 @@ impl GenerationRunner {
             self.world.scan_skyblock_low_tiles();
             // `Main.ActiveWorldFileData.WorldId` (`WorldGen.cs:11364`).
             self.world.world_id = self.gv.world_id;
-            self.world.tile_solid_659 = true; // `RestoreTemporaryStateChanges`
+            self.world.restore_tile_solid_boot(); // `RestoreTemporaryStateChanges`
             self.finished = Some(GenStep::Completed);
             return GenStep::Completed;
         }
@@ -12420,6 +12565,74 @@ mod tests {
         assert_ne!(after.peek(), before, "the tail consumed draws");
     }
 
+    /// A06-0013 / `WorldGen.cs:21255-21261`: the mining-explosives band reads
+    /// `(int)GenVars.rockLayer` (the RAW running line, `world.rock_raw`), not
+    /// the /6-snapped `Main.rockLayer` (`layers.rock_layer`) — classic `y_lo`
+    /// and the remix `y_hi`. When that band is empty the step returns right
+    /// after the count roll and spends no placement draws; the snapped layer
+    /// would open a non-empty band and advance the stream through 3000
+    /// placement attempts.
+    #[test]
+    fn a06_0013_mining_explosives_step_uses_genvars_rock_layer() {
+        use crate::seeds::SeedFlags;
+        let run = |flags: SeedFlags, world_surface: f64, rock_raw: f64, main_rock: f64| {
+            let (w, h) = (900, 800);
+            let mut world = World::new("mine".into(), w, h);
+            world.rock_raw = rock_raw;
+            world.world_surface = world_surface;
+            let mut gv = GenVars::default();
+            gv.set_layers_for_test(Layers {
+                avg_surface: world_surface,
+                world_surface,
+                rock_layer: main_rock,
+                hell_top: 700,
+                surface_low: world_surface,
+                surface_high: world_surface,
+                rock_low: main_rock,
+                rock_high: main_rock,
+            });
+            let opts = GenOptions {
+                width: w,
+                height: h,
+                seed: 7,
+                flags,
+                ..Default::default()
+            };
+            let noise = Noise { seed: opts.seed };
+            let config = WorldGenConfig::parse();
+            let pass_config = config.pass("Micro Biomes");
+            let mut streams = Streams::new(opts.seed);
+            let rng = streams.pass_rng();
+            // The only expected draw is the pass-head ExplosiveTrapCount roll.
+            let mut expected = rng.clone();
+            let _ = pass_config
+                .get_range("ExplosiveTrapCount")
+                .map(|r| r.get_random(&mut expected, w, h));
+            gv.micro_biomes_rng = Some(rng);
+            step_mining_explosives(&mut world, &mut gv, &mut streams, &opts, &noise, &pass_config);
+            let after = gv.micro_biomes_rng.clone().expect("stream stored back");
+            (after.peek(), expected.peek(), gv.protected_structures.len())
+        };
+        // Classic: GenVars.rockLayer = 700 > height - 200 = 600 → empty band;
+        // the snapped Main.rockLayer = 100 would open [100, 600).
+        let (after, expected, placed) = run(SeedFlags::default(), 20.0, 700.0, 100.0);
+        assert_eq!(
+            after, expected,
+            "classic band is empty at GenVars.rockLayer: no placement draws"
+        );
+        assert_eq!(placed, 0);
+        // Remix: worldSurface 20 >= height - GenVars.rockLayer = 800 - 790 = 10
+        // → empty band (the port's guard); the snapped Main.rockLayer = 100
+        // would open [20, 700).
+        let (after, expected, placed) =
+            run(SeedFlags::from(SeedFlags::REMIX), 20.0, 790.0, 100.0);
+        assert_eq!(
+            after, expected,
+            "remix band is empty at GenVars.rockLayer: no placement draws"
+        );
+        assert_eq!(placed, 0);
+    }
+
     /// W4-g71 FINAL keep-one: the tail rolls land the style/divider fields, the
     /// rolls are deterministic per seed, and — the load-bearing claim — they
     /// move NO tile (the `world_hash` tile pins stay byte-identical; the tree +
@@ -13213,6 +13426,100 @@ mod tests {
         assert!(max_x < 800, "the skipped anchor builds nothing");
     }
 
+    /// A06-0015: the live `Main.tileSolid` windows (162/225/226/229/232/
+    /// 481-483/484/190/192/56/659) ride `World::tile_solid_*` and reach the
+    /// shared live predicate plus the four Spawn Point helpers. C#:
+    /// WorldGen.cs:11511,16796-16797,16871,16958,17827-17837,18924,
+    /// 19608-19619,19645,21039-21076.
+    #[test]
+    fn a06_0015_live_tile_solid_windows_reach_spawn_helpers() {
+        use crate::tile::FLAG_ACTIVE;
+        use crate::tiledata::TILE_SOLID;
+
+        let mut w = World::new("a06_0015".into(), 80, 80);
+        for kind in [56u16, 137, 162, 190, 192, 225, 226, 229, 232, 481, 482, 483, 484, 659] {
+            assert!(TILE_SOLID.has(kind) && w.tile_solid_live(kind), "boot {kind} solid");
+        }
+        assert!(w.tile_solid_live(1) && !w.tile_solid_live(0), "table fallback");
+
+        // Spawn Point window state: SmoothWorld cleared 190/192/481-483,
+        // Reset cleared 659, CaveWalls/TemplePart2 cleared 162/232, Piles
+        // cleared 229, FTW LifeCrystals cleared 56; Piles restored
+        // 190/192/225/484/137.
+        w.tile_solid_190 = false;
+        w.tile_solid_192 = false;
+        w.tile_solid_481 = false;
+        w.tile_solid_659 = false;
+        w.tile_solid_162 = false;
+        w.tile_solid_232 = false;
+        w.tile_solid_229 = false;
+        w.tile_solid_56 = false;
+        for kind in [162u16, 229, 232, 56, 481, 482, 483, 659] {
+            assert!(!w.tile_solid_live(kind), "cleared {kind}");
+        }
+        for kind in [137u16, 225, 226, 484] {
+            assert!(w.tile_solid_live(kind), "solid {kind}");
+        }
+
+        // spawn_solid3 / spawn_remix_solid / spawn_force_clear: a cleared
+        // kind is not solid and survives the clear; a restored slot kills it.
+        let make = || {
+            let mut s = World::new("seat".into(), 80, 80);
+            let t = s.tile_mut(40, 40).unwrap();
+            t.kind = 162;
+            t.flags |= FLAG_ACTIVE;
+            s
+        };
+        let mut cleared = make();
+        cleared.tile_solid_162 = false;
+        assert!(!spawn_solid3(&cleared, 40, 40));
+        assert!(!spawn_remix_solid(&cleared, 40, 40));
+        spawn_force_clear(&mut cleared, 40, 42, &mut Rng::from_seed(1));
+        assert!(cleared.tile(40, 40).is_some_and(|t| t.active()), "162 survives");
+
+        let mut solid = make();
+        assert!(spawn_solid3(&solid, 40, 40));
+        assert!(spawn_remix_solid(&solid, 40, 40));
+        spawn_force_clear(&mut solid, 40, 42, &mut Rng::from_seed(1));
+        assert!(!solid.tile(40, 40).is_some_and(|t| t.active()), "162 killed");
+
+        // spawn_area_valid: a cleared-window kind at the seat row is accepted,
+        // the restored table rejects it; spawn_solid3 follows the same slot.
+        let opts = GenOptions::default();
+        for kind in [162u16, 229, 232, 56, 481, 482, 483, 659] {
+            let mut seat = World::new("area".into(), 80, 80);
+            for fx in 39..=41 {
+                let f = seat.tile_mut(fx, 42).unwrap();
+                f.kind = 1;
+                f.flags |= FLAG_ACTIVE;
+            }
+            let t = seat.tile_mut(40, 40).unwrap();
+            t.kind = kind;
+            t.flags |= FLAG_ACTIVE;
+            let slot = match kind {
+                162 => &mut seat.tile_solid_162,
+                229 => &mut seat.tile_solid_229,
+                232 => &mut seat.tile_solid_232,
+                481..=483 => &mut seat.tile_solid_481,
+                56 => &mut seat.tile_solid_56,
+                659 => &mut seat.tile_solid_659,
+                _ => unreachable!(),
+            };
+            *slot = false;
+            assert!(spawn_area_valid(&seat, 40, 42, &opts), "area accepts cleared {kind}");
+            assert!(!spawn_solid3(&seat, 40, 40), "solid3 cleared {kind}");
+            *slot = true;
+            assert!(!spawn_area_valid(&seat, 40, 42, &opts), "area rejects solid {kind}");
+            assert!(spawn_solid3(&seat, 40, 40), "solid3 restored {kind}");
+        }
+
+        // Restore hook: every boot-solid slot comes back true.
+        w.restore_tile_solid_boot();
+        for kind in [56u16, 137, 162, 190, 192, 225, 226, 229, 232, 481, 482, 483, 484, 659] {
+            assert!(w.tile_solid_live(kind), "restored {kind}");
+        }
+    }
+
     /// D2 / pipeline-5936: the dungeon column is the vanilla Reset draw
     /// (`WorldGen.cs:11473-11480`) on the drawn side: the right arm
     /// `Next((int)(maxTilesX*0.8), rightBeachStart - 50)`, the left arm
@@ -13658,11 +13965,13 @@ mod tests {
         // `:117-147`: the clamp band keeps `num3` in [0.17 H, 0.26 H]
         // (inside the beach bands the `:136` clamp ceiling is 0.23 H).
         // `surface` stores `(int)num3` (`FillColumn`'s truncating cast,
-        // `:248`/`:254`), so the integer bounds are the truncated band.
+        // `:248`/`:254`), so the integer bounds are the truncated band; the
+        // right-beach `RetargetSurfaceHistory` (`:403-427`) may lower the
+        // stopping column by one more (`history` decrement).
         let lo = (height as f64 * 0.17) as i32;
         let hi = (height as f64 * 0.26) as i32;
         assert!(walk.rock.iter().all(|r| r.is_finite() && *r > 0.0));
-        assert!(walk.surface.iter().all(|&s| s >= lo && s <= hi));
+        assert!(walk.surface.iter().all(|&s| s >= lo - 1 && s <= hi));
         // Deterministic replay of the walked state.
         let mut b = Rng::from_seed(42);
         let again = replay_terrain_walk(&mut b, width, height, 300, width - 300, 5, &opts);

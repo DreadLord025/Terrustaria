@@ -12,6 +12,7 @@
 
 use glam::Vec2;
 
+use crate::app::netmodules::module_id;
 use crate::app::App;
 use crate::creative::{PowerId, PowerState};
 use crate::item::{ItemSlot, EMPTY_SLOT};
@@ -41,6 +42,48 @@ fn shift_in_use(app: &App) -> bool {
 fn control_in_use(app: &App) -> bool {
     app.keys.contains(&winit::keyboard::KeyCode::ControlLeft)
         || app.keys.contains(&winit::keyboard::KeyCode::ControlRight)
+}
+
+/// `NetCreativePowersModule.PreparePacket(PowerId, ...)`
+/// (`NetCreativePowersModule.cs:9-14`): every module-6 body starts with the
+/// power's `Register` wire id.
+fn power_body_head(id: PowerId) -> Vec<u8> {
+    crate::creative::wire_id(id).to_le_bytes().to_vec()
+}
+
+/// `ASharedTogglePower` frame (`CreativePowers.cs:481-494, 496-501`):
+/// `[u16 wire id][bool state]`.
+fn shared_toggle_body(id: PowerId, on: bool) -> Vec<u8> {
+    let mut body = power_body_head(id);
+    body.push(u8::from(on));
+    body
+}
+
+/// `APerPlayerTogglePower` frame (`CreativePowers.cs:104-115, 122-129`):
+/// `[u16 wire id][byte 1][byte player][bool state]`.
+fn per_player_toggle_body(id: PowerId, player: u8, on: bool) -> Vec<u8> {
+    let mut body = power_body_head(id);
+    body.push(1);
+    body.push(player);
+    body.push(u8::from(on));
+    body
+}
+
+/// `ASharedSliderPower` frame (`CreativePowers.cs:568-582, 664-675`):
+/// `[u16 wire id][f32 raw cache]`.
+fn shared_slider_body(id: PowerId, cache: f32) -> Vec<u8> {
+    let mut body = power_body_head(id);
+    body.extend_from_slice(&cache.to_le_bytes());
+    body
+}
+
+/// `APerPlayerSliderPower` frame (`CreativePowers.cs:236-254, 343-352`):
+/// `[u16 wire id][byte player][f32 raw cache]`.
+fn per_player_slider_body(player: u8, cache: f32) -> Vec<u8> {
+    let mut body = power_body_head(PowerId::SpawnRate);
+    body.push(player);
+    body.extend_from_slice(&cache.to_le_bytes());
+    body
 }
 
 impl App {
@@ -680,8 +723,7 @@ impl App {
                         j::CATEGORY_TIME => {
                             if v != self.journey.time_rate_cache {
                                 self.journey.time_rate_cache = v;
-                                self.creative_powers
-                                    .set_slider_from_cache(PowerId::TimeRate, v);
+                                self.journey_cache_slider(PowerId::TimeRate, v);
                             }
                         }
                         j::CATEGORY_WEATHER => {
@@ -690,43 +732,73 @@ impl App {
                                 // (`CreativePowers.cs:1207-1210`): `Main.windSpeedCurrent =
                                 // Main.windSpeedTarget = Lerp(-0.8, 0.8, cache)`.
                                 let target = crate::creative::wind_target_from_cache(v);
-                                if target != self.wind.speed_target {
+                                if self.is_client() {
+                                    // A08-0011 / `ASharedSliderPower.AttemptPushingChange`
+                                    // (`CreativePowers.cs:664-675`): netMode == 1 sends
+                                    // the raw cache; wind moves on the server's
+                                    // module-6 broadcast (`:568-582`, `:1207-1210`).
+                                    if target != self.wind.speed_target {
+                                        self.journey_send_power(&shared_slider_body(
+                                            PowerId::WindStrength,
+                                            v,
+                                        ));
+                                    }
+                                } else if target != self.wind.speed_target {
                                     self.wind.speed_current = target;
                                     self.wind.speed_target = target;
                                     self.creative_powers
                                         .set(PowerId::WindStrength, PowerState::Slider(target));
+                                    self.journey_send_power(&shared_slider_body(
+                                        PowerId::WindStrength,
+                                        v,
+                                    ));
                                 }
                             } else if v != self.creative_powers.slider(PowerId::RainStrength) {
-                                // The rain slider runs the full StartRain/StopRain
-                                // ladder (`:1339-1349`) on the shared `Main.rand`
-                                // stream (`self.rngs.global()`).
-                                self.creative_powers
-                                    .set(PowerId::RainStrength, PowerState::Slider(v));
-                                let luck = self.player.as_ref().map(|p| p.luck()).unwrap_or(0.0);
-                                // `Main.cs:66491`: the `StartRain` coin-rain broadcast
-                                // (`Lang.gen[93]`) sits inside StartRain, so the slider
-                                // path fires it too (same `0 -> >0` edge detector as
-                                // `weather.rs:694`).
-                                let coin_before = self.world.coin_rain;
-                                let rng = self.rngs.global();
-                                self.rain.set_rain_power(
-                                    &mut Some(rng),
-                                    v,
-                                    &mut self.world,
-                                    self.wind.remix_world,
-                                    luck,
-                                );
-                                if coin_before == 0 && self.world.coin_rain > 0 {
-                                    self.chat
-                                        .new_text(crate::lang::world_gen(93), [255, 200, 150]);
+                                if self.is_client() {
+                                    // A08-0011: the client sends the raw cache; the
+                                    // rain ladder runs on the server (`:1339-1349`)
+                                    // and the client applies the broadcast.
+                                    self.journey_send_power(&shared_slider_body(
+                                        PowerId::RainStrength,
+                                        v,
+                                    ));
+                                } else {
+                                    // The rain slider runs the full StartRain/StopRain
+                                    // ladder (`:1339-1349`) on the shared `Main.rand`
+                                    // stream (`self.rngs.global()`).
+                                    self.creative_powers
+                                        .set(PowerId::RainStrength, PowerState::Slider(v));
+                                    let luck = self.player.as_ref().map(|p| p.luck()).unwrap_or(0.0);
+                                    // `Main.cs:66491`: the `StartRain` coin-rain broadcast
+                                    // (`Lang.gen[93]`) sits inside StartRain, so the slider
+                                    // path fires it too (same `0 -> >0` edge detector as
+                                    // `weather.rs:694`).
+                                    let coin_before = self.world.coin_rain;
+                                    let rng = self.rngs.global();
+                                    self.rain.set_rain_power(
+                                        &mut Some(rng),
+                                        v,
+                                        &mut self.world,
+                                        self.wind.remix_world,
+                                        luck,
+                                    );
+                                    if coin_before == 0 && self.world.coin_rain > 0 {
+                                        self.chat
+                                            .new_text(crate::lang::world_gen(93), [255, 200, 150]);
+                                    }
+                                    self.journey_send_power(&shared_slider_body(
+                                        PowerId::RainStrength,
+                                        v,
+                                    ));
                                 }
                             }
                         }
                         j::CATEGORY_PERSONAL => {
                             if v != self.journey.spawn_rate_cache {
                                 self.journey.spawn_rate_cache = v;
-                                self.creative_powers
-                                    .set(PowerId::SpawnRate, PowerState::Slider(v));
+                                // A08-0011 / `APerPlayerSliderPower.PushChange`
+                                // (`CreativePowers.cs:343-352`).
+                                self.journey_spawn_rate_slider(v);
                             }
                         }
                         _ => {
@@ -734,8 +806,7 @@ impl App {
                             // (`:1023-1035`).
                             if v != self.journey.difficulty_cache {
                                 self.journey.difficulty_cache = v;
-                                self.creative_powers
-                                    .set_slider_from_cache(PowerId::Difficulty, v);
+                                self.journey_cache_slider(PowerId::Difficulty, v);
                             }
                         }
                     }
@@ -891,7 +962,7 @@ impl App {
                         // StopBiomeSpread's toggle (`ASharedTogglePower.
                         // button_OnClick`, `CreativePowers.cs:527-533`).
                         let on = !self.creative_powers.stop_biome_spread();
-                        self.creative_powers.set(PowerId::StopBiomeSpread, PowerState::Toggle(on));
+                        self.journey_shared_toggle(PowerId::StopBiomeSpread, on);
                     }
                     6 => {
                         // The difficulty slider's subcategory button
@@ -982,6 +1053,11 @@ impl App {
                 self.journey.sacrifice = slot;
             } else {
                 if self.swing > 0.0 {
+                    // A08-0010 — `RightClick` returns while `itemAnimation > 0`
+                    // (`ItemSlot.cs:1622-1625`): consume the press edge so a
+                    // stale latch cannot drain the slot once the swing ends
+                    // and the button is already up (`Main.cs:64169-64176`).
+                    self.ui_right_press = false;
                     return true;
                 }
                 // `RightClick` context 30: the paced one-per-frame pickup
@@ -1211,6 +1287,9 @@ impl App {
                 // `RightClick` returns while `itemAnimation > 0`
                 // (`ItemSlot.cs:1622-1625`).
                 if self.swing > 0.0 {
+                    // A08-0010 — consume the press edge on the busy refusal
+                    // too; a still-held button keeps `place_down` true.
+                    self.ui_right_press = false;
                     return true;
                 }
                 // The `superFastStack + 1` pickup loop (`ItemSlot.cs:1683-1691`),
@@ -1251,10 +1330,72 @@ impl App {
                 return true;
             }
             if right {
-                return true; // context 34 refuses right clicks (`:1654`)
+                // A08-0010 — context 34 refuses right clicks
+                // (`ItemSlot.cs:1632-1635`); the refusal still consumes the
+                // press edge (`Main.cs:64169-64176`), so a released button
+                // hovering here cannot fire a phantom pickup on a later
+                // context-29 hover.
+                self.ui_right_press = false;
+                return true;
             }
         }
         false
+    }
+
+    /// The module-6 send half of `NetManager.Instance.SendToServerOrLoopback`
+    /// (`NetManager.cs:115-129`): a client sends the request to the host; the
+    /// port's host owns the server half (`Main.netMode == 2`) and broadcasts
+    /// the frame to its clients; single-player (`netMode == 0`) has already
+    /// applied the loopback effect locally (`SendToSelf`). A08-0011.
+    fn journey_send_power(&self, body: &[u8]) {
+        if !matches!(self.net, crate::app::NetRole::Off) {
+            self.send_module(module_id::CREATIVE_POWERS, body);
+        }
+    }
+
+    /// `ASharedTogglePower`'s click path (`button_OnClick` → `RequestUse`,
+    /// `CreativePowers.cs:496-501, 529-535`) and the server's set+broadcast
+    /// (`DeserializeNetMessage`, `:481-494`). A08-0011.
+    fn journey_shared_toggle(&mut self, id: PowerId, on: bool) {
+        if !self.is_client() {
+            self.creative_powers.set(id, PowerState::Toggle(on));
+        }
+        self.journey_send_power(&shared_toggle_body(id, on));
+    }
+
+    /// `APerPlayerTogglePower`'s click path (`button_OnClick` → `RequestUse`,
+    /// `CreativePowers.cs:122-129, 186-192`): a client sends
+    /// `[u16][1][myPlayer][state]`; the host/single-player sets its local row
+    /// and the host also broadcasts `SetEnabledState` (`:104-115`). A08-0011.
+    fn journey_per_player_toggle(&mut self, id: PowerId, on: bool) {
+        if !self.is_client() {
+            self.creative_powers.set(id, PowerState::Toggle(on));
+        }
+        self.journey_send_power(&per_player_toggle_body(id, self.local_id as u8, on));
+    }
+
+    /// `ASharedSliderPower`'s cache commit (`AttemptPushingChange` →
+    /// `PushChange`, `CreativePowers.cs:664-675`; server
+    /// `DeserializeNetMessage` `:568-582`): a client only sends the frame; a
+    /// host/single-player stores the cache (`UpdateInfoFromSliderValueCache`)
+    /// and a host broadcasts it. A08-0011.
+    fn journey_cache_slider(&mut self, id: PowerId, cache: f32) {
+        if !self.is_client() {
+            self.creative_powers.set_slider_from_cache(id, cache);
+        }
+        self.journey_send_power(&shared_slider_body(id, cache));
+    }
+
+    /// `APerPlayerSliderPower.PushChange` (`CreativePowers.cs:343-352`): the
+    /// cache is stored locally on every peer (`:346`) and a client sends
+    /// `[u16][byte myPlayer][f32 cache]` to the server (`:236-254`), which
+    /// keeps the sender's per-player row and does not broadcast. A08-0011.
+    fn journey_spawn_rate_slider(&mut self, cache: f32) {
+        self.creative_powers
+            .set(PowerId::SpawnRate, PowerState::Slider(cache));
+        if self.is_client() {
+            self.journey_send_power(&per_player_slider_body(self.local_id as u8, cache));
+        }
     }
 
     /// The time strip (`CreateTimePowerStrip`'s buttons +
@@ -1273,7 +1414,9 @@ impl App {
             match i {
                 0 => {
                     let on = !self.creative_powers.toggle(PowerId::FreezeTime);
-                    self.creative_powers.set(PowerId::FreezeTime, PowerState::Toggle(on));
+                    // A08-0011 — `ASharedTogglePower.button_OnClick` →
+                    // `RequestUse` (`CreativePowers.cs:496-501, 529-535`).
+                    self.journey_shared_toggle(PowerId::FreezeTime, on);
                 }
                 1..=4 => {
                     // The momentary buttons (`ASharedButtonPower.button_OnClick`,
@@ -1284,7 +1427,14 @@ impl App {
                         3 => PowerId::SetNight,
                         _ => PowerId::SetMidnight,
                     };
-                    self.set_time_of_day(id);
+                    if self.is_client() {
+                        // `RequestUse` (`:401-405`): `[u16 wire id]` with no
+                        // payload; the host's `UsePower` → `SkipToTime`
+                        // (`:776-781`) re-pushes the world header.
+                        self.journey_send_power(&power_body_head(id));
+                    } else {
+                        self.set_time_of_day(id);
+                    }
                 }
                 _ => {
                     self.journey.time_sub = if self.journey.time_sub == 1 { 0 } else { 1 };
@@ -1310,8 +1460,9 @@ impl App {
                     self.ui_left_press = false;
                     self.audio.play_menu("Menu_Tick");
                     self.journey.time_rate_cache = v;
-                    self.creative_powers
-                        .set_slider_from_cache(PowerId::TimeRate, v);
+                    // A08-0011 — `topText_OnClick` → `SetValueKeyboardForced`
+                    // (`CreativePowers.cs:931-947` → `:622-629, 664-675`).
+                    self.journey_cache_slider(PowerId::TimeRate, v);
                     return true;
                 }
             }
@@ -1350,12 +1501,12 @@ impl App {
                     // FreezeWindDirectionAndStrength (`ASharedTogglePower.
                     // button_OnClick`, `CreativePowers.cs:527-533`).
                     let on = !self.creative_powers.freeze_wind();
-                    self.creative_powers.set(PowerId::FreezeWind, PowerState::Toggle(on));
+                    self.journey_shared_toggle(PowerId::FreezeWind, on);
                 }
                 2 => self.journey.weather_sub = if self.journey.weather_sub == 2 { 0 } else { 2 },
                 _ => {
                     let on = !self.creative_powers.freeze_rain();
-                    self.creative_powers.set(PowerId::FreezeRain, PowerState::Toggle(on));
+                    self.journey_shared_toggle(PowerId::FreezeRain, on);
                 }
             }
             return true;
@@ -1411,15 +1562,27 @@ impl App {
 
     /// The weather sliders' shared set arm — the wind target write
     /// (`CreativePowers.cs:1207-1210`) or the rain power's Start/Stop ladder
-    /// (`:1339-1349`).
+    /// (`:1339-1349`). A08-0011: a client only sends the raw cache
+    /// (`ASharedSliderPower.AttemptPushingChange`, `:664-675`); the server's
+    /// module-6 broadcast applies it (`:568-582`), while the host/single-player
+    /// applies locally (a host also broadcasts the raw cache).
     fn journey_set_weather_slider(&mut self, wind: bool, v: f32) {
         if wind {
+            if self.is_client() {
+                self.journey_send_power(&shared_slider_body(PowerId::WindStrength, v));
+                return;
+            }
             let target = crate::creative::wind_target_from_cache(v);
             self.wind.speed_current = target;
             self.wind.speed_target = target;
             self.creative_powers
                 .set(PowerId::WindStrength, PowerState::Slider(target));
+            self.journey_send_power(&shared_slider_body(PowerId::WindStrength, v));
         } else {
+            if self.is_client() {
+                self.journey_send_power(&shared_slider_body(PowerId::RainStrength, v));
+                return;
+            }
             self.creative_powers
                 .set(PowerId::RainStrength, PowerState::Slider(v));
             let luck = self.player.as_ref().map(|p| p.luck()).unwrap_or(0.0);
@@ -1435,6 +1598,7 @@ impl App {
                 self.chat
                     .new_text(crate::lang::world_gen(93), [255, 200, 150]);
             }
+            self.journey_send_power(&shared_slider_body(PowerId::RainStrength, v));
         }
     }
 
@@ -1456,11 +1620,13 @@ impl App {
             match i {
                 0 => {
                     let on = !self.creative_powers.god_mode();
-                    self.creative_powers.set(PowerId::Godmode, PowerState::Toggle(on));
+                    // A08-0011 — `APerPlayerTogglePower.button_OnClick` →
+                    // `RequestUse` (`CreativePowers.cs:122-129, 186-192`).
+                    self.journey_per_player_toggle(PowerId::Godmode, on);
                 }
                 1 => {
                     let on = !self.creative_powers.far_placement_range();
-                    self.creative_powers.set(PowerId::FarPlacementRange, PowerState::Toggle(on));
+                    self.journey_per_player_toggle(PowerId::FarPlacementRange, on);
                 }
                 _ => {
                     self.journey.personal_sub = if self.journey.personal_sub == 1 { 0 } else { 1 };
@@ -1485,8 +1651,9 @@ impl App {
                     self.ui_left_press = false;
                     self.audio.play_menu("Menu_Tick");
                     self.journey.spawn_rate_cache = v;
-                    self.creative_powers
-                        .set(PowerId::SpawnRate, PowerState::Slider(v));
+                    // A08-0011 — `topText_OnClick` → `SetValueKeyboard`
+                    // (`CreativePowers.cs:1695-1711` → `:282-289, 343-352`).
+                    self.journey_spawn_rate_slider(v);
                     return true;
                 }
             }
@@ -1541,10 +1708,12 @@ impl App {
 
     /// The difficulty cache + derived strength write
     /// (`UpdateInfoFromSliderValueCache`, `CreativePowers.cs:1023-1035`).
+    /// A08-0011 — the icon click is `SetValueKeyboardForced` (`:1055-1077` →
+    /// `:622-629, 664-675`): a client sends the raw cache, the host/single-
+    /// player applies it (a host also broadcasts it).
     fn journey_set_difficulty(&mut self, v: f32) {
         self.journey.difficulty_cache = v;
-        self.creative_powers
-            .set_slider_from_cache(PowerId::Difficulty, v);
+        self.journey_cache_slider(PowerId::Difficulty, v);
     }
 
     /// The per-frame `UIList.DrawSelf` clamp (`UIList.cs:177-184` →
@@ -2885,5 +3054,185 @@ mod tests {
         let before = app.audio.played_count();
         app.journey_tick();
         assert_eq!(app.audio.played_count() - before, 0, "no Menu_Tick on reopen");
+    }
+
+    /// A08-0010 — `ItemSlot.RightClick` refuses context 34
+    /// (`ItemSlot.cs:1632-1635`) and `Main.mouseRightRelease` is a one-frame
+    /// edge (`Main.cs:64169-64176`): right-clicking a partial (context 34)
+    /// cell must consume `ui_right_press`, so a later hover over a fully
+    /// researched (context 29) cell with the button already up cannot run the
+    /// pickup loop.
+    #[test]
+    fn a08_0010_partial_cell_right_click_consumes_the_press_edge() {
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_DUPLICATION;
+        app.research.register_sacrifice(8, 100); // Torch, fully (context 29)
+        app.research.register_sacrifice(2, 5); // Dirt, partial (context 34)
+        let l = lay(&app);
+        let items = j::grid_items(&app.research, &app.journey.filters, "", None, 3);
+        assert_eq!(items, vec![8, 2]);
+        // Right-click the partial cell: refused, but the edge is consumed.
+        app.mouse_pos = centre(j::grid_cell(l.list, 0.0, 1));
+        app.ui_right_press = true;
+        app.place_down = true;
+        assert!(app.handle_journey_clicks());
+        assert!(!app.ui_right_press, "the context-34 refusal consumes the edge");
+        // Button released, pointer moves onto the full cell: no phantom pickup.
+        app.place_down = false;
+        let before = app.audio.played_count();
+        app.mouse_pos = centre(j::grid_cell(l.list, 0.0, 0));
+        assert!(!app.handle_journey_clicks());
+        assert_eq!(app.mouse_item.count, 0, "no phantom pickup on hover");
+        assert_eq!(app.stack_split, 0, "no stack_split armed");
+        assert_eq!(app.audio.played_count(), before, "no sound 12");
+    }
+
+    /// A08-0010 — the paused `itemAnimation > 0` refusals
+    /// (`ItemSlot.cs:1622-1625`) on the context-29 grid cell and the
+    /// context-30 sacrifice slot consume `ui_right_press` too: once the swing
+    /// ends with the button already up, the pickup does not fire.
+    #[test]
+    fn a08_0010_swing_refusal_consumes_the_press_edge() {
+        // Context 29 grid cell.
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_DUPLICATION;
+        app.research.register_sacrifice(8, 100);
+        let l = lay(&app);
+        app.mouse_pos = centre(j::grid_cell(l.list, 0.0, 0));
+        app.swing = 0.5;
+        app.game_paused = true; // `IgnoreMouseInterface` lifts while paused
+        app.ui_right_press = true;
+        app.place_down = true;
+        assert!(app.handle_journey_clicks());
+        assert!(!app.ui_right_press, "the swing refusal consumes the edge");
+        assert_eq!(app.mouse_item.count, 0);
+        app.swing = 0.0;
+        app.place_down = false;
+        assert!(!app.handle_journey_clicks());
+        assert_eq!(app.mouse_item.count, 0, "no stale pickup after the swing");
+        // Context 30 sacrifice slot.
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_RESEARCH;
+        app.journey.sacrifice = ItemSlot { kind: 8, name: "Torch", count: 5, prefix: 0 };
+        let l = lay(&app);
+        app.mouse_pos = centre(l.slot);
+        app.swing = 0.5;
+        app.game_paused = true;
+        app.ui_right_press = true;
+        app.place_down = true;
+        assert!(app.handle_journey_clicks());
+        assert!(!app.ui_right_press, "the slot swing refusal consumes the edge");
+        assert_eq!(app.journey.sacrifice.count, 5);
+        app.swing = 0.0;
+        app.place_down = false;
+        assert!(!app.handle_journey_clicks());
+        assert_eq!(app.mouse_item.count, 0, "the slot does not drain after the swing");
+        assert_eq!(app.journey.sacrifice.count, 5);
+    }
+
+    /// A08-0011 — a client's Journey powers UI sends the NetCreativePowers
+    /// module-6 request instead of mutating local state
+    /// (`SendToServerOrLoopback`, `NetManager.cs:115-120`); the host applies
+    /// it (`host_module`) and broadcasts the shared frame back, which lands
+    /// on the client through `client_module`.
+    #[test]
+    fn a08_0011_client_ui_sends_the_creative_powers_module_request() {
+        let server = crate::net::Server::start(0, String::new()).expect("server");
+        let addr = server.addr().to_string();
+        let raw_client = crate::net::Client::connect(&addr).expect("connect");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while server.client_count() < 1 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(server.client_count(), 1, "client connected");
+        let id = server.slot_ids()[0];
+        server.set_state(id, crate::net::slot_state::IN_WORLD);
+        let mut client_app = journey_app();
+        client_app.net = crate::app::NetRole::Client(raw_client);
+        client_app.local_id = id;
+        client_app.creative_powers.set_my_player(id as u8);
+        let mut host = flow_app(None, vec![], vec![]);
+        host.remote_players.insert(
+            id,
+            crate::net::PlayerNet { id, ..Default::default() },
+        );
+        let next_c2s_power = |server: &crate::net::Server| -> Vec<u8> {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                assert!(!left.is_zero(), "no module-6 frame arrived");
+                match server.events.recv_timeout(left) {
+                    Ok(crate::net::ServerEvent::Frame {
+                        id: from,
+                        msg: crate::net::C2s::NetModule { module, body },
+                    }) if module == module_id::CREATIVE_POWERS => {
+                        assert_eq!(from, id);
+                        return body;
+                    }
+                    Ok(_) => {}
+                    Err(_) => panic!("no module-6 frame arrived"),
+                }
+            }
+        };
+        let next_s2c_power = |app: &crate::app::App| -> Vec<u8> {
+            let crate::app::NetRole::Client(client) = &app.net else {
+                panic!("client role");
+            };
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                assert!(!left.is_zero(), "no broadcast arrived");
+                match client.events.recv_timeout(left) {
+                    Ok(crate::net::ClientEvent::Frame(crate::net::S2c::NetModule {
+                        module,
+                        body,
+                    })) if module == module_id::CREATIVE_POWERS => {
+                        return body;
+                    }
+                    Ok(_) => {}
+                    Err(_) => panic!("no broadcast arrived"),
+                }
+            }
+        };
+        // Shared toggle: the FreezeTime click sends `[0][0][1]`, local state untouched.
+        client_app.journey.category = j::CATEGORY_TIME;
+        let l = lay(&client_app);
+        let strip = j::time_strip(&l);
+        client_app.mouse_pos = centre(j::strip_button(strip, 0));
+        client_app.ui_left_press = true;
+        assert!(client_app.handle_journey_clicks());
+        assert!(!client_app.creative_powers.toggle(PowerId::FreezeTime), "client waits for the host");
+        let body = next_c2s_power(&server);
+        assert_eq!(body, vec![0, 0, 1], "FreezeTime RequestUse `[u16][!Enabled]`");
+        host.host_module(&server, id, module_id::CREATIVE_POWERS, &body);
+        assert!(host.creative_powers.toggle(PowerId::FreezeTime));
+        let body = next_s2c_power(&client_app);
+        assert_eq!(body, vec![0, 0, 1]);
+        client_app.client_module(module_id::CREATIVE_POWERS, &body);
+        assert!(client_app.creative_powers.toggle(PowerId::FreezeTime), "the broadcast lands on the client");
+        // Shared slider: the x24 label sends `[8][0][f32 1.0]`; the rate lands on the broadcast.
+        client_app.journey.time_sub = 1;
+        let panel = j::time_slider_panel(&l);
+        let w = crate::ui::text::ui_font_width(&client_app.lookups, "x24", 1.0).unwrap_or(8.0 * 3.0);
+        let h = crate::ui::text::ui_font_height(&client_app.lookups, 1.0).unwrap_or(8.0);
+        let rects = j::time_label_rects(panel, [[w, h]; 3]);
+        client_app.mouse_pos = centre(rects[0]);
+        client_app.ui_left_press = true;
+        assert!(client_app.handle_journey_clicks());
+        assert_eq!(
+            client_app.creative_powers.slider(PowerId::TimeRate),
+            1.0,
+            "client slider unchanged before the echo"
+        );
+        let body = next_c2s_power(&server);
+        let mut want = vec![8u8, 0];
+        want.extend_from_slice(&1.0f32.to_le_bytes());
+        assert_eq!(body, want, "TimeRate PushChange `[u16][f32 cache]`");
+        host.host_module(&server, id, module_id::CREATIVE_POWERS, &body);
+        assert_eq!(host.creative_powers.slider(PowerId::TimeRate), 24.0, "host applies the rate");
+        let body = next_s2c_power(&client_app);
+        assert_eq!(body, want);
+        client_app.client_module(module_id::CREATIVE_POWERS, &body);
+        assert_eq!(client_app.creative_powers.slider(PowerId::TimeRate), 24.0, "client applies the broadcast");
     }
 }

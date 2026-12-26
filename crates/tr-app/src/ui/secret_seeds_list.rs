@@ -310,17 +310,13 @@ pub fn toggle_row(draft: &mut NewWorldDraft, row: &SeedRow) {
         draft
             .secret_texts
             .retain(|t| tr_core::seeds::check_input_for_secret_seed(t) != Some(row.id));
-        // The C# rows come from the persistent `SeedsForInterface` tracker,
-        // so a disabled seed keeps its (greyed) row and can be toggled back
-        // (`UIWorldCreationAdvancedSecretSeedsList.cs:223-227`). Park the
-        // text so `interface_rows` keeps drawing it disabled.
-        if !draft
-            .disabled_secret_texts
-            .iter()
-            .any(|t| t == &row.unlock_text)
-        {
-            draft.disabled_secret_texts.push(row.unlock_text.clone());
-        }
+        // A08-0019 / `UIWorldCreationAdvancedSecretSeedsList.cs:225-229`:
+        // disabling a row does NOT touch `_disabledSecretSeedTextsEntered`
+        // (only the uncalled `EnableSecretSeedOptions(false)` fills it,
+        // `UIWorldCreation.cs:781-787`). The greyed row survives through the
+        // persistent `SeedsForInterface` tracker (`tracked`), not through
+        // `disabled_secret_texts`: parking it here let the next typed seed's
+        // `EnableSecretSeedOptions(true)` (`:767-780`) silently re-enable it.
     } else {
         draft.add_seed_from_seedmenu(&row.unlock_text);
         // A parked text re-enables through the same list (the C#'s
@@ -720,28 +716,65 @@ mod tests {
         assert_eq!(interface_rows(&draft).len(), 1);
     }
 
-    /// `ClickSecretSeed` (`:219-236`): the toggle moves the text between
-    /// the entered and parked lists.
+    /// `ClickSecretSeed` (`:219-236`): an enabled row's text leaves the
+    /// entered list and the row stays greyed via the `SeedsForInterface`
+    /// tracker; a disabled row's text rejoins the entered list.
     #[test]
     fn the_row_toggle_moves_the_text() {
         let mut draft = NewWorldDraft::new(0, 0);
         draft.add_seed_from_seedmenu("pumpkinseason");
-        let rows = interface_rows(&draft);
+        let tracked = vec!["pumpkinseason".to_string()];
+        let rows = interface_rows_with_tracker(&draft, &tracked);
         toggle_row(&mut draft, &rows[0]);
         assert!(!draft.has_entered_special_seed());
-        let rows = interface_rows(&draft);
+        let rows = interface_rows_with_tracker(&draft, &tracked);
         // The C# leaves the row in the list and only greys it
         // (`UIWorldCreationAdvancedSecretSeedsList.cs:223-227`): the source
-        // is the persistent `SeedsForInterface` tracker, so the text parks
-        // disabled instead of disappearing.
+        // is the persistent `SeedsForInterface` tracker, so the row stays
+        // visible (disabled) instead of disappearing.
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].unlock_text, "pumpkinseason");
         assert!(!rows[0].enabled);
-        // Re-enable through a fresh row.
-        let row = SeedRow { id: "halloweenGen", unlock_text: "pumpkinseason".into(), enabled: false };
-        toggle_row(&mut draft, &row);
+        // Re-enable through the greyed row.
+        toggle_row(&mut draft, &rows[0]);
         assert!(draft.has_entered_special_seed());
         assert_eq!(draft.secret_texts, ["pumpkinseason"]);
+    }
+
+    /// A08-0019 / `UIWorldCreation.cs:767-786` +
+    /// `UIWorldCreationAdvancedSecretSeedsList.cs:225-229`: disabling a row
+    /// must not park its text in `disabled_secret_texts` — in 1.4.6.2
+    /// `_disabledSecretSeedTextsEntered` is only written by the uncalled
+    /// `EnableSecretSeedOptions(false)`, so it stays empty. The row survives
+    /// through the tracker, and typing another secret seed's
+    /// `EnableSecretSeedOptions(true)` must not re-enable the disabled one.
+    #[test]
+    fn a08_0019_disabling_a_row_does_not_park_or_re_enable_the_seed() {
+        let mut draft = NewWorldDraft::new(0, 0);
+        draft.add_seed_from_seedmenu("pumpkinseason");
+        let tracked = vec!["pumpkinseason".to_string()];
+        let rows = interface_rows_with_tracker(&draft, &tracked);
+        toggle_row(&mut draft, &rows[0]);
+        assert!(!draft.has_entered_special_seed());
+        assert!(draft.disabled_secret_texts.is_empty());
+        assert!(!draft.has_disabled_secret_seed());
+        // The list still draws the row greyed out through the tracker.
+        let rows = interface_rows_with_tracker(&draft, &tracked);
+        assert_eq!(rows.len(), 1);
+        assert!(!rows[0].enabled);
+        // Typing another secret seed (`OnFinishedSettingSeed`: push +
+        // `EnableSecretSeedOptions(true)`, `UIWorldCreation.cs:840-846`)
+        // leaves the disabled seed off.
+        draft.add_seed_from_seedmenu("arachnophobia");
+        draft.enable_secret_seed_options(true);
+        assert_eq!(draft.secret_texts, ["arachnophobia"]);
+        assert!(draft.disabled_secret_texts.is_empty());
+        let rows = interface_rows_with_tracker(&draft, &tracked);
+        assert_eq!(rows.len(), 2);
+        let pumpkin = rows.iter().find(|r| r.id == "halloweenGen").expect("row");
+        assert!(!pumpkin.enabled, "the disabled seed stays disabled");
+        let spider = rows.iter().find(|r| r.id == "noSpiderCaves").expect("row");
+        assert!(spider.enabled);
     }
 
     /// The click table: rows through the 40+5 lattice, Apply below.
@@ -849,14 +882,15 @@ mod tests {
     fn disabling_a_row_with_filtered_punctuation_works() {
         let mut draft = NewWorldDraft::new(0, 0);
         draft.add_seed_from_seedmenu("pumpkinseason!");
-        let rows = interface_rows(&draft);
+        let tracked = vec!["pumpkinseason".to_string()];
+        let rows = interface_rows_with_tracker(&draft, &tracked);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, "halloweenGen");
         assert_eq!(rows[0].unlock_text, "pumpkinseason");
         assert!(rows[0].enabled);
         toggle_row(&mut draft, &rows[0]);
         assert!(!draft.has_entered_special_seed());
-        let rows = interface_rows(&draft);
+        let rows = interface_rows_with_tracker(&draft, &tracked);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].unlock_text, "pumpkinseason");
         assert!(!rows[0].enabled);

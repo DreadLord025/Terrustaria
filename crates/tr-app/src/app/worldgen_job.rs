@@ -123,6 +123,11 @@ pub(crate) struct WorldGenJob {
     /// The draft's micro-seed flags — the debug driver's pass-list enable
     /// gate (`pass_disabled_by_special_seeds`, `WorldGen.cs:22691-22707`).
     pub micro_flags: tr_core::seeds::MicroSeedFlags,
+    /// `GenPass.Enabled` toggles clicked on the F5 `UIWorldGenDebug` pass rows
+    /// (`UIWorldGenDebug.cs:520-553` → `Pass.Enable()`/`Pass.Disable()`
+    /// `:690-713`): `GenPassNameID` → enabled. Shared with the worker's hook
+    /// (`WorkerHook::pass_enabled_override`), read by `apply_step` (A08-0020).
+    pass_overrides: Arc<Mutex<std::collections::HashMap<String, bool>>>,
     /// The `WorldFile.CreateMetadata` identity captured when the job started
     /// (`WorldFile.cs:594-608`) — copied onto the world on the Completed arm
     /// (c0429).
@@ -151,6 +156,10 @@ struct WorkerHook {
     /// The resolved `WorldGen.crimson` — the evil step's message pick
     /// (`WorldGen.cs:14001-14009`, `:14345-14351`, c3740).
     crimson: bool,
+    /// Shared `GenPass.Enabled` overrides from the F5 overlay's row clicks
+    /// (`WorldGenJob::pass_overrides`); `pass_enabled_override` reads it in
+    /// `apply_step` (A08-0020).
+    pass_overrides: Arc<Mutex<std::collections::HashMap<String, bool>>>,
 }
 
 impl GenProgressHook for WorkerHook {
@@ -185,6 +194,16 @@ impl GenProgressHook for WorkerHook {
     }
     fn should_abort(&self) -> bool {
         self.queued_abort.load(Ordering::Relaxed)
+    }
+    fn pass_enabled_override(&self, vanilla: &str) -> Option<bool> {
+        if vanilla.is_empty() {
+            return None;
+        }
+        self.pass_overrides
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(vanilla)
+            .copied()
     }
     fn set_progress(&mut self, fraction: f64) {
         self.progress
@@ -330,6 +349,7 @@ impl WorldGenJob {
         let result = Arc::new(Mutex::new(None));
         let current_step = Arc::new(Mutex::new(String::new()));
         let completed_steps = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let pass_overrides = Arc::new(Mutex::new(std::collections::HashMap::new()));
         let micro_flags = opts.micro_flags;
         // `FinishCreatingWorld` calls `WorldFile.CreateMetadata` BEFORE
         // `WorldGen.CreateNewWorld` starts the worker (`UIWorldCreation.cs:985`,
@@ -371,6 +391,7 @@ impl WorldGenJob {
             current_step: current_step.clone(),
             completed_steps: completed_steps.clone(),
             micro_flags,
+            pass_overrides: pass_overrides.clone(),
             created,
         };
         let remix = opts.flags.contains(tr_core::seeds::SeedFlags::REMIX);
@@ -393,6 +414,7 @@ impl WorldGenJob {
                     flags: step_flags,
                     micro_flags: step_micro,
                     crimson,
+                    pass_overrides,
                 };
                 let mut chest_stock = crate::chest_gen::chest_stock_hook(seed, remix);
                 let mut chest_prefix_sweep = crate::chest_gen::chest_prefix_sweep_hook();
@@ -564,6 +586,31 @@ impl WorldGenJob {
     /// `Controller.QueuedAbort`'s read (`UIWorldLoad.cs:54`, `:86`).
     pub(crate) fn queued_abort(&self) -> bool {
         self.queued_abort.load(Ordering::Relaxed)
+    }
+
+    /// `GenPass.Enable()` / `GenPass.Disable()` (`UIWorldGenDebug.cs:690-713`)
+    /// from the F5 overlay's pass-row clicks: store the `GenPass.Enabled`
+    /// override the worker's `apply_step` reads on its next step
+    /// (`WorkerHook::pass_enabled_override`, A08-0020).
+    pub(crate) fn set_pass_enabled(&self, name: &str, enabled: bool) {
+        if name.is_empty() {
+            return;
+        }
+        self.pass_overrides
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(name.to_string(), enabled);
+    }
+
+    /// The click-set `GenPass.Enabled` overrides (`name → enabled`) for the
+    /// overlay's `PassRow.enabled` feed.
+    pub(crate) fn pass_overrides(&self) -> Vec<(String, bool)> {
+        self.pass_overrides
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect()
     }
 
     /// The task's result, taken once — `None` while the worker runs.

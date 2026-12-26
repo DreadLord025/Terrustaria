@@ -1356,8 +1356,9 @@ fn display_form_flags(
 /// `PlayerInput.SteamDeckIsUsed` (`PlayerInput.cs:423`, `UseSteamDeckIfPossible`
 /// from `SteamUtils.IsSteamRunningOnSteamDeck()`,
 /// `PlatformSocialModule.cs:14`): the Steam client on SteamOS exports
-/// `SteamDeck=1`; absent everywhere else.
-fn steam_deck_used() -> bool {
+/// `SteamDeck=1`; absent everywhere else. `pub(crate)` for the A08-0016
+/// `AchievementAdvisor.CanDrawAboveCoins` gate (`AchievementAdvisor.cs:32`).
+pub(crate) fn steam_deck_used() -> bool {
     std::env::var_os("SteamDeck").is_some_and(|v| v == "1")
 }
 

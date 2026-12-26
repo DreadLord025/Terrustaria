@@ -211,7 +211,7 @@ impl ExtraAccessoryShow {
 }
 
 /// `Main.cs:42231`: `num19 = 8 + GetAmountOfExtraAccessorySlotsToShow()`.
-const BASE_ACCESSORY_SLOTS: i32 = 8;
+pub(crate) const BASE_ACCESSORY_SLOTS: i32 = 8;
 
 /// `Main.EquipPage == 2`: the misc-equip / misc-dye page.
 pub const EQUIP_PAGE_MISC: i32 = 2;

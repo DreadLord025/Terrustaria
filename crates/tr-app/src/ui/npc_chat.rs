@@ -395,6 +395,55 @@ pub(crate) fn panel_rect_for_lines(screen: Vec2, lines: usize, interaction_count
     [base.x as f32, base.y as f32, base.w as f32, h as f32]
 }
 
+/// Whether the NPC/sign dialog panel is on screen and under the pointer —
+/// the `LocalPlayer.mouseInterface = true` hit test (`NPCChatPanel.cs:66-68`,
+/// `:81-84`). The panel only draws when `GUIChatDraw`'s gate passes
+/// (`Main.cs:47949-47956`: `(npcChatText != "" || sign != -1) && !editChest`,
+/// and not behind the in-game options window — the port's `ui/mod.rs` draw
+/// gate) and `CanHoldConversation` holds (`NPCChatPanel.cs:278-285`:
+/// `talkNPC >= 0 || sign != -1`). Shared by the `ui/mod.rs` sign-preview
+/// suppression and the `clicks.rs` `mouse_interface_now` claim (A08-0001) so
+/// the two cannot drift; `panel_rect` is the draw's own box (the interaction
+/// buttons sit inside it).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn panel_claims_pointer(
+    lookups: &Lookups,
+    screen: Vec2,
+    pointer: Vec2,
+    chat_text: &str,
+    world: &tr_core::world::World,
+    npcs: &[crate::npc::Npc],
+    talk_npc: Option<usize>,
+    sign_open: bool,
+    edit_sign: bool,
+    stardew: bool,
+    happiness: bool,
+    chest_editing: bool,
+    options_window_open: bool,
+) -> bool {
+    !options_window_open
+        && (talk_npc.is_some() || sign_open)
+        && (!chat_text.is_empty() || sign_open)
+        && !chest_editing
+        && crate::ui::in_rect(
+            pointer,
+            panel_rect(
+                lookups,
+                screen,
+                chat_text,
+                hud_interaction_count(
+                    world,
+                    npcs,
+                    talk_npc,
+                    sign_open,
+                    edit_sign,
+                    stardew,
+                    happiness,
+                ),
+            ),
+        )
+}
+
 /// The Close button's hit rect (`NPCChatPanel.cs:93-117`): the row origin
 /// is `panelArea.BottomLeft() + (30, -22·lines + max(0, 2·(lines−1)) − 4)`,
 /// the rect 22 tall and as wide as the label measured at scale 0.9

@@ -156,6 +156,15 @@ pub fn wire_power(id: u16) -> Option<PowerId> {
         .map(|p| p.port)
 }
 
+/// The inverse of [`wire_power`]: the `Register` id `id` carries in every
+/// module-6 body (`NetCreativePowersModule.PreparePacket`, `:9-14`).
+pub fn wire_id(id: PowerId) -> u16 {
+    WIRE_POWERS
+        .iter()
+        .find(|p| p.port == id)
+        .map_or(0, |p| p.vanilla_id)
+}
+
 /// `ModifyTimeRate.UpdateInfoFromSliderValueCache:882-885`:
 /// `(int)Math.Round(Utils.Remap(cache, 0, 1, 1, 24))` — the [0,1] wire cache
 /// to the ported 1..24 rate; `Utils.Remap` clamps the lerp factor
@@ -675,14 +684,13 @@ pub enum NetPowerEffect {
 
 /// The creative powers' network seam — the halves of
 /// `NetCreativePowersModule`/`NetCreativePowerPermissionsModule` that live in
-/// the state owner. The module-6/10 dispatch (`crates/tr-app/src/app/netglue.rs`
-/// and `app/netmodules.rs`'s `client_module`) is the caller. This seam is the
-/// **client** (`Main.netMode == 1`) half: a per-player row lands in
-/// `_cachePerPlayer` and only the local player mirrors it into the folded
-/// slider (`CreativePowers.cs:249`). The C# `netMode == 2` server branches
-/// (`userId` override + `IsAvailableForPlayer` gate, shared-toggle/slider
-/// broadcast, `ASharedButtonPower.UsePower`'s `SkipToTime`) need a host-side
-/// module-6 dispatcher (`app/netmodules.rs::host_module` has no arm yet).
+/// the state owner. The module-6/10 dispatch (`app/netmodules.rs`'s
+/// `client_module` and `host_module`) is the caller: `client_module` applies
+/// the host's frames, and `host_module` (A08-0011) checks the sender's
+/// permission and normalizes the `netMode == 2` branches (`userId` override,
+/// broadcast in `netmodules.rs`) before calling the same decoders here. A
+/// per-player row lands in `_cachePerPlayer` and only the local player
+/// mirrors it into the folded slider (`CreativePowers.cs:249`).
 #[allow(dead_code)] // M6-CREATIVE: the netglue module 6/10 arms are the callers
 impl CreativePowers {
     /// `ICreativePower.CurrentPermissionLevel` (`CreativePowers.cs:40-42`);

@@ -3729,6 +3729,23 @@ impl App {
             self.current_recipe_being_crafted = -1;
             return false;
         }
+        // A08-0007 — `Main.cs:43397-43433` (`HoverOverCraftingItemButton`,
+        // called from `NewCraftingUI.HandleCraftSlot` `:526`): the focused
+        // row crafts only while `Main.guideItem.IsAir`. With a material in
+        // the Guide slot the press takes the `else if (flag)` arm — refocus
+        // the row, reset the split cooldown, lock the press and play sound
+        // 12 — never crafting.
+        if !self.guide_item.is_air() {
+            if press_edge {
+                self.focus_recipe = available_index;
+                self.stack_split = 15;
+                self.prevent_craft_click = true;
+                self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)`
+                self.ui_left_press = false;
+                self.ui_right_press = false;
+            }
+            return true;
+        }
         // `:42266-42290`: the focused row crafts. `flag4` blocks the
         // held-repeat when a DIFFERENT recipe is being crafted or the
         // product is non-stacking. `flag3` (`Main.cs:43399`):
@@ -4444,10 +4461,23 @@ impl App {
                     }
                 }
             }
-            // `OldManCurse.Interact` (`NPCInteractions.cs:187-198`): the chat
-            // text clears; `NPC.SpawnSkeletron` / the 51 relay stay unported
-            // (`npc.rs:30200`).
+            // `OldManCurse.Interact` (`NPCInteractions.cs:187-198`):
+            // single-player/host runs `NPC.SpawnSkeletron(Main.myPlayer)`
+            // (`world_sim::npcs::spawn_skeletron`); a client sends
+            // `51 MiscDataSync` kind 1 (the host handles it at
+            // `MessageBuffer.cs:2567-2569`, `netglue.rs`). `npcChatText = ""`.
+            // A08-0008.
             ui::npc_chat::NpcChatInteraction::OldManCurse => {
+                if matches!(self.net, NetRole::Client(_)) {
+                    if let NetRole::Client(client) = &self.net {
+                        client.send(&crate::net::C2s::MiscDataSync(crate::net::MiscDataSync {
+                            player_id: self.local_id as u8,
+                            kind: 1,
+                        }));
+                    }
+                } else {
+                    crate::world_sim::npcs::spawn_skeletron(self, self.local_id as u8, false);
+                }
                 self.npc_chat_text.clear();
             }
             // `GuideTip.Interact` (`NPCInteractions.cs:213-218`): sound 12,
@@ -8766,6 +8796,27 @@ impl App {
                 self.ui_left_press = false;
                 return true;
             }
+            // A08-0009 — the Guide menu's cursor-9 arm (`ItemSlot.cs:810-815`):
+            // `Utils.Swap(ref inv[slot], ref Main.guideItem)` (the favourite
+            // bit rides the swapped-out Item; `guideItem` never carries it),
+            // sound 7, then `CoinSlot.ForceSlotState` over the new cell
+            // (`:820`). The non-material / non-grid clicks never light cursor
+            // 9 in the guide menu (`:645-651`).
+            if self.in_guide_craft_menu {
+                if let Some(slot) = self.slot_at_mouse() {
+                    if slot < crate::item::INV {
+                        std::mem::swap(&mut self.inventory[slot], &mut self.guide_item);
+                        set_favorite_slot(&mut self.favorite_slots, slot, false);
+                        self.audio
+                            .play_grab_sound(-1.0, -1.0, self.rngs.global());
+                        let item = self.inventory[slot];
+                        self.coin_slot
+                            .force_slot_state(slot as i32, 0, item.kind, item.count);
+                    }
+                }
+                self.ui_left_press = false;
+                return true;
+            }
             // The ctx-1/ctx-2 rows ride the same cursor (`ItemSlot.cs:652-658`
             // covers 0/1/2 via TryPlacingInChest), so the source resolves
             // before the grid probe.
@@ -9389,6 +9440,23 @@ impl App {
                     && self.inventory[slot].count > 0
                     && !self.is_favorite(slot)
                     && crate::prefix::can_have_prefixes(self.inventory[slot].kind)
+                {
+                    self.cursor_override = CURSOR_TO_CHEST;
+                }
+            }
+            return;
+        }
+        // A08-0009 — `GetAlternateClickAction`'s `Main.InGuideCraftMenu` arm
+        // (`ItemSlot.cs:645-651`): in the Guide's crafting menu only a
+        // material stack in the inventory grid (context 0) lights the
+        // transfer cursor (9); any other cell answers null, and the `else
+        // if` chain never reaches the trash/sell tail below.
+        if self.in_guide_craft_menu {
+            if let Some(slot) = self.slot_at_mouse() {
+                if slot < crate::item::INV
+                    && self.inventory[slot].count > 0
+                    && !self.is_favorite(slot)
+                    && registry::get(self.inventory[slot].kind).is_some_and(|d| d.material)
                 {
                     self.cursor_override = CURSOR_TO_CHEST;
                 }
@@ -21367,5 +21435,278 @@ mod a08_fix_tests {
             app.inventory.iter().any(|s| s.kind == 9 && s.count == 9),
             "the wood landed in the backpack"
         );
+    }
+}
+
+#[cfg(test)]
+mod p082_tests {
+    //! AUDIT 8 HIGH wave — P082: the Guide menu craft gate (`guideItem.IsAir`),
+    //! the Old Man's curse (`SpawnSkeletron` / `51 MiscDataSync` kind 1) and the
+    //! Guide menu Shift-click (`ItemSlot.cs:645-651`, `:810-815`).
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+
+    fn fresh_app() -> App {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.settings.ui_scale = 1.0;
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app
+    }
+
+    fn stack(kind: u16, count: u32) -> ItemSlot {
+        ItemSlot {
+            kind,
+            name: registry::name(kind),
+            count,
+            prefix: 0,
+        }
+    }
+
+    /// A08-0007 — `Main.cs:43397-43433` (`HoverOverCraftingItemButton` via
+    /// `NewCraftingUI.HandleCraftSlot` `:526`): the focused craft slot crafts
+    /// only while `Main.guideItem.IsAir`. With a material in the Guide slot
+    /// the press takes the `else if (flag)` arm (focusRecipe, stackSplit = 15,
+    /// the lock, sound 12) and never calls `CraftItem`.
+    #[test]
+    fn a08_0007_guide_menu_with_material_guide_item_refocuses_instead_of_crafting() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut app = fresh_app();
+        app.crafting_open = true;
+        app.inventory_open = true;
+        // `Main.cs:42778`: the guide menu stays open only with a live talkNPC.
+        app.talk_npc = Some(0);
+        ui::crafting::clear_search();
+        ui::crafting::set_search_focused(false);
+        app.journey.search.clear();
+        app.journey.search_writing = false;
+        app.inventory[0] = stack(9, 30); // Wood (material, also the guide item)
+        app.inventory[1] = stack(23, 30); // Gel
+        app.in_guide_craft_menu = true;
+        app.guide_item = stack(9, 30);
+        app.mouse_pos = Vec2::new(-100.0, -100.0);
+        app.mine_down = false;
+        app.ui_left_press = false;
+        app.handle_crafting_clicks();
+        assert!(
+            app.craft_grid_shown.contains(&0),
+            "the Wood guide list shows the torch recipe"
+        );
+        app.selected_recipe = Some(0);
+        app.handle_crafting_clicks();
+        let raw_pos = app.focus_recipe;
+        assert!(raw_pos >= 0, "the selection synced focus_recipe");
+        // Hover the detail craft slot (`NewCraftingUI.cs:460-463`).
+        let (sw, sh) = app.hud_screen_size();
+        let l = ui::crafting::layout_with_guide(
+            Vec2::new(sw, sh),
+            ui::crafting::title_width_for(&app.lookups, None),
+            false,
+            true,
+        );
+        app.mouse_pos = Vec2::new(l.detail[0] + 26.0, l.detail[1] + 26.0);
+        app.stack_split = 0;
+        app.prevent_craft_click = false;
+        app.current_recipe_being_crafted = -1;
+        app.ui_left_press = true;
+        app.mine_down = true;
+        let cues_before = app.audio.played_cues().len();
+        assert!(
+            app.handle_crafting_clicks(),
+            "the craft-slot press is consumed"
+        );
+        // `else if (flag)`: refocus only, no craft.
+        assert_eq!(app.selected_recipe, Some(0));
+        assert_eq!(app.focus_recipe, raw_pos);
+        assert_eq!(app.stack_split, 15, "stackSplit = 15 (`Main.cs:43430`)");
+        assert!(
+            app.prevent_craft_click,
+            "the refocus sets `_preventCraftingBecauseClickWasUsedToChangeFocusedRecipe`"
+        );
+        assert!(app.mouse_item.is_air(), "no product on the cursor");
+        assert_eq!(app.inventory[0].count, 30, "no Wood consumed");
+        assert_eq!(app.inventory[1].count, 30, "no Gel consumed");
+        let cues = app.audio.played_cues();
+        assert!(
+            !cues[cues_before..].iter().any(|c| c == "Grab"),
+            "no OnCraft Grab cue (`CraftingEffects.cs:51`)"
+        );
+        // A held frame without the press edge never crafts either.
+        app.ui_left_press = false;
+        app.stack_split = 0;
+        assert!(app.handle_crafting_clicks());
+        assert!(app.mouse_item.is_air(), "held frames never craft in the guide menu");
+        assert_eq!(app.inventory[0].count, 30);
+        ui::crafting::clear_search();
+        ui::crafting::set_search_focused(false);
+    }
+
+    /// A08-0008 — `OldManCurse.Interact` (`NPCInteractions.cs:187-198`):
+    /// `if (Main.netMode == 0) NPC.SpawnSkeletron(Main.myPlayer); else
+    /// NetMessage.SendData(51, ..., Main.myPlayer, 1f); Main.npcChatText = "";`.
+    #[test]
+    fn a08_0008_old_man_curse_spawns_skeletron_and_clears_chat() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut app = fresh_app();
+        app.world.day_time = false; // night: OldManCurse.Condition (`!Main.IsItDay()`)
+        app.npcs.clear();
+        let mut old = crate::npc::Npc::new(crate::npc::NpcKind::OldMan, 100.0, 100.0, 1, 0.0);
+        old.hp = old.max_hp;
+        app.npcs.push(old);
+        app.talk_npc = Some(0);
+        app.npc_chat_text = "curse".into();
+        // The same context `handle_npc_chat_clicks` builds for the live row.
+        let talk = app.talk_npc.and_then(|i| app.npcs.get(i));
+        let ctx = ui::npc_chat::InteractionCtx {
+            sign_open: false,
+            edit_sign: app.sign_editing(),
+            talk_kind: talk.map(|n| n.kind),
+            talk_type: talk.map_or(0, |n| n.kind.cs_id() as i32),
+            stardew: crate::dryad_stardew::can_dryad_play_stardew_animation_slot(
+                app.inventory.get(app.selected),
+                talk,
+            ),
+            pet: ui::npc_chat::is_town_pet_interaction(&app.npcs, app.talk_npc),
+            happiness: !crate::happiness::can_show_homeless_text(talk)
+                && !app.shopping_settings.happiness_report.is_empty(),
+            can_show_homeless: crate::happiness::can_show_homeless_text(talk),
+            angler_quest_finished: app.world.angler_quest_finished,
+            hard_mode: app.world.hard_mode,
+            is_day: app.world.day_time,
+            transformed_zoologist: crate::happiness::should_bestiary_girl_be_lycantrope(
+                app.world.blood_moon,
+                app.world.day_time,
+                app.world.moon_phase,
+            ),
+        };
+        let kinds = ui::npc_chat::live_interactions(&ctx);
+        let labels: Vec<String> = kinds
+            .iter()
+            .map(|k| ui::npc_chat::interaction_label(*k, ctx.edit_sign))
+            .collect();
+        let (sw, sh) = app.hud_screen_size();
+        let rects = ui::npc_chat::interaction_rects(
+            &app.lookups,
+            Vec2::new(sw, sh),
+            app.chat_display_text(),
+            &labels,
+        );
+        let idx = kinds
+            .iter()
+            .position(|k| *k == ui::npc_chat::NpcChatInteraction::OldManCurse)
+            .expect("OldManCurse is live at night");
+        app.mouse_pos = Vec2::new(
+            rects[idx][0] + rects[idx][2] * 0.5,
+            rects[idx][1] + rects[idx][3] * 0.5,
+        );
+        app.ui_left_press = true;
+        app.handle_npc_chat_clicks();
+        assert!(
+            app.npc_chat_text.is_empty(),
+            "Main.npcChatText = \"\" (`NPCInteractions.cs:197`)"
+        );
+        assert!(
+            app.npcs
+                .iter()
+                .any(|n| n.kind == crate::npc::NpcKind::SkeletronHead && n.hp > 0),
+            "NPC.SpawnSkeletron spawned the head at the Old Man anchor"
+        );
+        // The client arm sends `51 MiscDataSync` kind 1 (`:195`).
+        let src = include_str!("clicks.rs");
+        let start = src
+            .find("NpcChatInteraction::OldManCurse => {")
+            .expect("OldManCurse arm");
+        let end = src[start..]
+            .find("NpcChatInteraction::GuideTip =>")
+            .expect("next arm")
+            + start;
+        let arm = &src[start..end];
+        assert!(
+            arm.contains("spawn_skeletron"),
+            "single-player/host runs NPC.SpawnSkeletron"
+        );
+        assert!(
+            arm.contains("C2s::MiscDataSync") && arm.contains("kind: 1"),
+            "a client sends 51 MiscDataSync kind 1"
+        );
+    }
+
+    /// A08-0009 — `ItemSlot.cs:645-651` (`Main.InGuideCraftMenu` -> only a
+    /// context-0 material lights cursor 9; other items answer null and never
+    /// reach the trash tail) and `:810-815` (`Utils.Swap(inv[slot],
+    /// Main.guideItem)`, sound 7).
+    #[test]
+    fn a08_0009_guide_menu_shift_click_swaps_material_with_guide_slot() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut app = fresh_app();
+        app.crafting_open = true;
+        app.inventory_open = true;
+        app.in_guide_craft_menu = true;
+        app.talk_npc = Some(0);
+        // Shift-trash option OFF so a missing guide arm would fall through to
+        // the quick-trash tail (`ItemSlot.cs:659-662`).
+        app.settings.disable_left_shift_trash = false;
+        app.settings.quick_trash = false;
+        app.inventory[0] = stack(9, 10); // Wood (material)
+        app.inventory[1] = stack(4, 1); // Iron Broadsword (not material)
+        app.equip.trash = EMPTY_SLOT;
+        app.keys.insert(KeyCode::ShiftLeft);
+        // Grid slot 0 centre at ui_scale 1.0 (`inventory_grid_slot_at`).
+        app.mouse_pos = Vec2::new(48.0, 48.0);
+        // Hover only: the material lights cursor 9.
+        app.handle_chest_clicks();
+        assert_eq!(
+            app.cursor_override, CURSOR_TO_CHEST,
+            "Shift over a material in the guide menu lights cursor 9 (`ItemSlot.cs:645-651`)"
+        );
+        // Click: swaps the stack with the (empty) Guide slot, sound 7.
+        let cues_before = app.audio.played_cues().len();
+        app.ui_left_press = true;
+        assert!(
+            app.handle_chest_clicks(),
+            "the guide cursor-9 click is consumed"
+        );
+        assert_eq!(app.guide_item, stack(9, 10), "the material went into the Guide slot");
+        assert!(app.inventory[0].is_air(), "the grid cell was emptied");
+        assert!(app.equip.trash.is_air(), "nothing was trashed");
+        let cues = app.audio.played_cues();
+        assert!(
+            cues[cues_before..].iter().any(|c| c == "Grab"),
+            "SoundEngine.PlaySound(7) (`ItemSlot.cs:814`)"
+        );
+        // A second Shift-click swaps with the non-air guide item (`Utils.Swap`).
+        app.inventory[0] = stack(9, 4);
+        app.handle_chest_clicks();
+        assert_eq!(app.cursor_override, CURSOR_TO_CHEST);
+        app.ui_left_press = true;
+        assert!(app.handle_chest_clicks());
+        assert_eq!(app.guide_item, stack(9, 4));
+        assert_eq!(app.inventory[0], stack(9, 10));
+        // Non-material in the guide menu: no cursor at all (never the trash
+        // tail, `ItemSlot.cs:645-662`).
+        app.mouse_pos = Vec2::new(89.0, 48.0); // grid slot 1
+        app.handle_chest_clicks();
+        assert_eq!(app.cursor_override, -1, "non-material answers null in the guide menu");
+        app.ui_left_press = true;
+        assert!(!app.handle_chest_clicks(), "no transfer arm claims the non-material");
+        assert_eq!(app.inventory[1], stack(4, 1), "the sword was not trashed or moved");
+        assert!(app.equip.trash.is_air(), "no trash tail in the guide menu");
+        app.ui_left_press = false;
+        // ctx 7 Shift over the Guide slot still lights cursor 7
+        // (`ItemSlot.cs:688-696` -> TransferToBackpack).
+        let (sw, sh) = app.hud_screen_size();
+        let l = ui::crafting::layout_with_guide(
+            Vec2::new(sw, sh),
+            ui::crafting::title_width_for(&app.lookups, None),
+            false,
+            true,
+        );
+        let r = ui::crafting::guide_slot_rect(&l);
+        app.mouse_pos = Vec2::new(r[0] + 10.0, r[1] + 10.0);
+        app.handle_chest_clicks();
+        assert_eq!(
+            app.cursor_override, CURSOR_UNEQUIP,
+            "Shift over the Guide slot lights cursor 7"
+        );
+        app.keys.remove(&KeyCode::ShiftLeft);
     }
 }

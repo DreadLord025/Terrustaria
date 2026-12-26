@@ -309,7 +309,11 @@ impl App {
             None => return,
         };
         if let Some(path) = path {
-            if !ui::save_list::rename_world(&path, new_name) {
+            // a13-save-01-3 / a08-0018 — `Main.WorldRollingBackupsCountToKeep`
+            // (`WorldFile.cs:984-991`), the same live setting `save_world`
+            // passes; the rename's `SaveWorld` rotates the same `.bak` chain.
+            let keep = self.settings.world_rollbacks_to_keep.clamp(1, 9) as usize;
+            if !ui::save_list::rename_world(&path, new_name, keep) {
                 log::warn!("world rename failed: {}", path.display());
                 self.front_hint =
                     Some("renaming failed: the world file could not be rewritten".into());
@@ -347,6 +351,16 @@ impl App {
         // (`UIWorldGenDebug.cs:851`): `searchText` starts null (`:739`), so
         // the search bar is empty and every pass shows (c23651/c23652).
         self.worldgen_debug_search.clear();
+        // A fresh instance runs `OnActivate` → `Config.Load()` (`:1182-1184`):
+        // the highlight set reloads from `dev-worldgen.json`, and the
+        // range-click anchor / suppress latch start clean (A08-0020).
+        self.worldgen_debug_ui = if self.worldgen_debug_open {
+            ui::worldgen_debug::OverlayState::opened(
+                ui::worldgen_debug::dev_worldgen_config_path().as_deref(),
+            )
+        } else {
+            ui::worldgen_debug::OverlayState::default()
+        };
     }
 
     pub(crate) fn world_load_queue_abort(&mut self) {
@@ -412,6 +426,7 @@ impl App {
             // (a11-wgd-01-6).
             self.worldgen_debug_open = false;
             self.worldgen_debug_search.clear();
+            self.worldgen_debug_ui = ui::worldgen_debug::OverlayState::default();
             self.world_gen_job = None;
             self.audio.play_menu("Menu_Open");
             self.front_backup = None;

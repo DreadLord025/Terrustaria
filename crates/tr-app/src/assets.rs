@@ -1747,6 +1747,32 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // hearts beyond the 400 base max (`ClassicPlayerResourcesDisplaySet.
         // DrawLife`, `:112-119`).
         "Heart2",
+        // A08-0017 — `PlayerResourceSetsManager.LoadContent`
+        // (`PlayerResourceSetsManager.cs:47-52`): the `FancyClassic` (12) and
+        // `HorizontalBars` (8) resource-set pieces
+        // (`FancyClassicPlayerResourcesDisplaySet.cs:91-103`,
+        // `HorizontalBarsPlayerResourcesDisplaySet.cs:73-81`). Keyed into
+        // `Lookups::resource_sets` by these exact names.
+        "UI/PlayerResourceSets/FancyClassic/Heart_Left",
+        "UI/PlayerResourceSets/FancyClassic/Heart_Middle",
+        "UI/PlayerResourceSets/FancyClassic/Heart_Right",
+        "UI/PlayerResourceSets/FancyClassic/Heart_Right_Fancy",
+        "UI/PlayerResourceSets/FancyClassic/Heart_Fill",
+        "UI/PlayerResourceSets/FancyClassic/Heart_Fill_B",
+        "UI/PlayerResourceSets/FancyClassic/Heart_Single_Fancy",
+        "UI/PlayerResourceSets/FancyClassic/Star_A",
+        "UI/PlayerResourceSets/FancyClassic/Star_B",
+        "UI/PlayerResourceSets/FancyClassic/Star_C",
+        "UI/PlayerResourceSets/FancyClassic/Star_Single",
+        "UI/PlayerResourceSets/FancyClassic/Star_Fill",
+        "UI/PlayerResourceSets/HorizontalBars/HP_Fill",
+        "UI/PlayerResourceSets/HorizontalBars/HP_Fill_Honey",
+        "UI/PlayerResourceSets/HorizontalBars/MP_Fill",
+        "UI/PlayerResourceSets/HorizontalBars/Panel_Left",
+        "UI/PlayerResourceSets/HorizontalBars/HP_Panel_Middle",
+        "UI/PlayerResourceSets/HorizontalBars/HP_Panel_Right",
+        "UI/PlayerResourceSets/HorizontalBars/MP_Panel_Middle",
+        "UI/PlayerResourceSets/HorizontalBars/MP_Panel_Right",
         "Bubble",
         // `TextureAssets.Flame` (`AssetInitializer.cs:801`): the lava-budget
         // meter's flame (`Main.DrawInterface_Resources_Breath`, `Main.cs:43511`).
@@ -2074,12 +2100,23 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "UI/Bestiary/Button_Search_2",
         "UI/Bestiary/Button_Search_Border",
         "UI/SearchCancel",
+        // A08-0020: the F5 `UIWorldGenDebug` pass-row snapshot button
+        // (`UIWorldGenDebug.cs:472-515`: `ButtonBacking` base + `Camera_4` /
+        // `Camera_7` icons, `UIWorldGenDebug.cs:488-495`).
+        "UI/ButtonBacking",
+        "UI/Camera_4",
+        "UI/Camera_7",
         // The achievements menu (`UIAchievementsMenu.cs`): the 8-per-row
         // 64 px icon sheet (the locked copy rides +528 px), the icon border,
         // the name/description inner-panel splices (the `_Large` bottom for
         // `largeForOtherLanguages = true`) and the four category frames.
         "UI/Achievements",
         "UI/Achievement_Borders",
+        // A08-0016 — `AchievementAdvisor.LoadContent`'s two hover frames
+        // (`UI/AchievementAdvisor.cs:42-43`): the fat 80x80 overlay for the
+        // small card and the thin 74x74 one for the large card.
+        "UI/Achievement_Borders_MouseHover",
+        "UI/Achievement_Borders_MouseHoverThin",
         "UI/Achievement_InnerPanelTop",
         "UI/Achievement_InnerPanelBottom",
         "UI/Achievement_InnerPanelBottom_Large",
@@ -2208,6 +2245,13 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "ColorBlip",
         "ColorSlider",
         "UI/Slider_Highlight",
+        // A08-0013 — the Stylist hair-window chrome (`Main.DrawHairWindow`,
+        // `Main.cs:44856-45293`; `AssetInitializer.cs:611-614`, `:863`):
+        // `HairStyleBack` (534x198 panel), `ScrollLeftButton`/`ScrollRightButton`
+        // = `Images/RecLeft`/`RecRight` (16x16 arrows).
+        "HairStyleBack",
+        "RecLeft",
+        "RecRight",
         // `Images/UI/TitleLinkButtons` (`Main.TitleLinks`,
         // `LinkButtonsInitializer.cs:26`): the 8x2 title-screen social buttons
         // (`Main.DrawSocialMediaButtons`, `Main.cs:53465-53474`).
@@ -4934,6 +4978,13 @@ pub struct Lookups {
     pub cursor_gamepad_smart_select: Option<tr_render::SheetRect>,
     /// `Images/Mana`: the mana stars (`ClassicPlayerResourcesDisplaySet.DrawMana`).
     pub ui_mana: Option<tr_render::SheetRect>,
+    /// A08-0017 — the `Images/UI/PlayerResourceSets/{FancyClassic,HorizontalBars}`
+    /// sheets (12 + 8), keyed by atlas name
+    /// (`FancyClassicPlayerResourcesDisplaySet.cs:91-103`,
+    /// `HorizontalBarsPlayerResourcesDisplaySet.cs:73-81`). Read by
+    /// `ui::resources` for the non-classic health/mana styles; a missing
+    /// sheet leaves that set undrawn.
+    pub resource_sets: HashMap<String, tr_render::SheetRect>,
     /// `Inventory_Back13`: the tooltip panel 9-slice (`Utils.DrawInvBG`).
     pub ui_inv_bg13: Option<tr_render::SheetRect>,
     /// `Images/OneDropLogo` (`TextureAssets.OneDropLogo`,
@@ -5170,12 +5221,26 @@ pub struct Lookups {
     pub npc_draw_sheets: std::collections::HashMap<u16, tr_render::SheetRect>,
     /// `UI/SearchCancel`: the search-bar cancel button (`UIWrappedSearchBar.cs:145`).
     pub ui_search_cancel: Option<tr_render::SheetRect>,
+    /// `UI/ButtonBacking`, `UI/Camera_4`, `UI/Camera_7`: the F5
+    /// `UIWorldGenDebug` pass-row snapshot button (`UIWorldGenDebug.cs:472-515`)
+    /// — the button base and its two icon states (A08-0020).
+    pub ui_button_backing: Option<tr_render::SheetRect>,
+    pub ui_camera_4: Option<tr_render::SheetRect>,
+    pub ui_camera_7: Option<tr_render::SheetRect>,
     /// `UI/Achievements`: the 8-per-row 64 px icons (index
     /// `RegisterIconIndex`), the locked column at +528 px
     /// (`UIAchievementListItem._iconFrameLocked`).
     pub ach_icons: Option<tr_render::SheetRect>,
     /// `UI/Achievement_Borders`: the icon's frame, drawn 4 px out on both axes.
     pub ach_borders: Option<tr_render::SheetRect>,
+    /// A08-0016 — `UI/Achievement_Borders_MouseHover`: the advisor's
+    /// small-card (`scale <= 0.5`) hover frame, drawn 8 px out on both axes
+    /// (`UI/AchievementAdvisor.cs:150-156,163`).
+    pub ach_borders_hover_fat: Option<tr_render::SheetRect>,
+    /// A08-0016 — `UI/Achievement_Borders_MouseHoverThin`: the advisor's
+    /// large-card (`scale > 0.5`) hover frame, drawn 5 px out
+    /// (`UI/AchievementAdvisor.cs:152-156,163`).
+    pub ach_borders_hover_thin: Option<tr_render::SheetRect>,
     /// `UI/Achievement_InnerPanelTop`: the 2/2/2 px splices behind the name.
     pub ach_inner_top: Option<tr_render::SheetRect>,
     /// `UI/Achievement_InnerPanelBottom`: the 6/7/6 px splices behind the
@@ -5240,6 +5305,15 @@ pub struct Lookups {
     /// `Images/UI/Slider_Highlight`: the hover overlay — `TextureAssets.ColorHighlight`
     /// (`AssetInitializer.cs:654`; NOT `Images/ColorHighlight`), 178x16.
     pub ui_slider_highlight: Option<tr_render::SheetRect>,
+    /// A08-0013 — `Images/HairStyleBack`: the Stylist hair window's panel
+    /// (`TextureAssets.HairStyleBack`, `AssetInitializer.cs:863`), 534x198.
+    pub hair_style_back: Option<tr_render::SheetRect>,
+    /// A08-0013 — `Images/RecLeft`: `TextureAssets.ScrollLeftButton`
+    /// (`AssetInitializer.cs:613`), 16x16 — the hair grid's left arrow.
+    pub rec_left: Option<tr_render::SheetRect>,
+    /// A08-0013 — `Images/RecRight`: `TextureAssets.ScrollRightButton`
+    /// (`AssetInitializer.cs:614`), 16x16 — the hair grid's right arrow.
+    pub rec_right: Option<tr_render::SheetRect>,
     /// `Images/UI/TitleLinkButtons` (`Main.TitleLinks`,
     /// `LinkButtonsInitializer.cs:13-40`): the 8x2 title-screen social-button
     /// sheet of `Main.DrawSocialMediaButtons` (`Main.cs:53465-53474`).
@@ -5697,6 +5771,17 @@ impl Lookups {
             cursor_gamepad_smart: atlas.sheet("UI/Cursor_13").copied(),
             cursor_gamepad_smart_select: atlas.sheet("UI/Cursor_17").copied(),
             ui_mana: atlas.sheet("Mana").copied(),
+            // A08-0017 — every packed `UI/PlayerResourceSets/...` sheet
+            // (`FancyClassic` + `HorizontalBars`), the same prefix scan as
+            // `item_icons`/`buff_icons`.
+            resource_sets: atlas
+                .sheets
+                .iter()
+                .filter_map(|(name, rect)| {
+                    name.strip_prefix("UI/PlayerResourceSets/")
+                        .map(|_| (name.clone(), *rect))
+                })
+                .collect(),
             ui_inv_bg13: atlas.sheet("Inventory_Back13").copied(),
             one_drop_logo: atlas.sheet("OneDropLogo").copied(),
             ui_back3: atlas.sheet("Inventory_Back3").copied(),
@@ -5841,8 +5926,15 @@ impl Lookups {
             ui_search_icon: atlas.sheet("UI/Bestiary/Button_Search_2").copied(),
             ui_search_border: atlas.sheet("UI/Bestiary/Button_Search_Border").copied(),
             ui_search_cancel: atlas.sheet("UI/SearchCancel").copied(),
+            ui_button_backing: atlas.sheet("UI/ButtonBacking").copied(),
+            ui_camera_4: atlas.sheet("UI/Camera_4").copied(),
+            ui_camera_7: atlas.sheet("UI/Camera_7").copied(),
             ach_icons: atlas.sheet("UI/Achievements").copied(),
             ach_borders: atlas.sheet("UI/Achievement_Borders").copied(),
+            ach_borders_hover_fat: atlas.sheet("UI/Achievement_Borders_MouseHover").copied(),
+            ach_borders_hover_thin: atlas
+                .sheet("UI/Achievement_Borders_MouseHoverThin")
+                .copied(),
             ach_inner_top: atlas.sheet("UI/Achievement_InnerPanelTop").copied(),
             ach_inner_bottom: atlas.sheet("UI/Achievement_InnerPanelBottom").copied(),
             ach_inner_bottom_large: atlas.sheet("UI/Achievement_InnerPanelBottom_Large").copied(),
@@ -5871,6 +5963,9 @@ impl Lookups {
             ui_color_slider: atlas.sheet("ColorSlider").copied(),
             invasion_icons: INVASION_ICON_EXTRAS.map(|n| atlas.sheet(n).copied()),
             ui_slider_highlight: atlas.sheet("UI/Slider_Highlight").copied(),
+            hair_style_back: atlas.sheet("HairStyleBack").copied(),
+            rec_left: atlas.sheet("RecLeft").copied(),
+            rec_right: atlas.sheet("RecRight").copied(),
             ui_title_link_buttons: atlas.sheet("UI/TitleLinkButtons").copied(),
             // P6 card buttons (`UICharacterListItem.cs:52-60` — cloud sheets
             // loaded for completeness but unused: SocialAPI.Cloud is null, plan §J.2).

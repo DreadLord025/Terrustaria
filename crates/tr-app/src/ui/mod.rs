@@ -2,6 +2,7 @@
 //! cursor, hearts and breath, and the boss bar.
 
 pub mod achievements;
+pub mod achievement_advisor;
 pub mod bars;
 pub mod builder_toggles;
 pub(crate) mod bestiary;
@@ -1382,6 +1383,17 @@ pub fn draw_hud(
     // `GlyphTagHandler.GlyphStyle` (`Main.cs:4386`/`:4621-4624`,
     // `settings.glyph_style`): the chat `[g:N]` glyph row (-1 auto).
     glyph_style: i32,
+    // A08-0016 — `Main.Achievements`: the completed flags the advisor card's
+    // `GetBestCards` filters on (`UI/AchievementAdvisor.cs:167-183`).
+    achievement_mgr: &crate::achievements::AchievementManager,
+    // A08-0016 — `Main.achievementAdvisorMouseOver`: the `DoStatefulTickSound`
+    // hover latch (`UI/AchievementAdvisor.cs:75`, `Main.cs:1408`).
+    achievement_advisor_mouse_over: &mut bool,
+    // A08-0013 — `Main.DrawHairWindow`'s draw pass: the `Player_Hair_*`
+    // previews ride `player_assets`, the downed flags come from `world`,
+    // the read-only state snapshot from the `draw_hud` call site.
+    player_assets: &crate::render::entities::PlayerAssets,
+    hair_window_state: hair_window::HairWindowDrawState,
 ) {
     let zoom = zoom / ui_scale.max(1e-6);
     // `Main.LocalPlayer.hasRainbowCursor` (`Player.cs:2002`, cleared in
@@ -1434,6 +1446,11 @@ pub fn draw_hud(
     // layer-33 `hoverItemName` arm passes `(mouseX + 6, mouseY + 6)` through
     // `MouseText` while it is on (`Main.cs:46586-46589`).
     let opaque_tooltip_box = ingame_options.map_or(true, |(s, _)| s.opaque_tooltip_box);
+    // A08-0017 — `ResourceSetsManager._activeSetConfigKey`
+    // (`PlayerResourceSetsManager.cs:28,47-70`): the live `Settings.resource_sets`
+    // (`PlayerResourcesSet`) key picks the health/mana HUD style every frame;
+    // without the settings the C# default `"New"` applies.
+    let resource_set = ingame_options.map_or("New", |(s, _)| s.resource_sets.as_str());
     // K10-13/K10-14: the emote/NPC/sign bubbles (layers 1_1/2/19) come
     // BEFORE the layer-25 resources; the resources block now follows the sign
     // bubble below.
@@ -1478,6 +1495,32 @@ pub fn draw_hud(
             screen,
             sign_bubble_anchor,
             pulse,
+        );
+    }
+    // `DrawInterface_21_HairWindow` (`Main.cs:46952-46958`) → `DrawHairWindow`
+    // (`Main.cs:44856-45293`): layer 21 — after the layer-11 options stop,
+    // after the layer-12 fancy-UI stop (bestiary/achievements/emotes/debug)
+    // and before layer 23 (the chat dialog). A08-0013: the pure paint; the
+    // stateful half (gate, scroll, hover latches, clicks, slider drags,
+    // seed/recompose) is `crate::hair_window::frame_tick`.
+    if !options_window_open
+        && !suppress_cursor
+        && !bestiary_open
+        && !emotes_state.menu_open
+        && hair_window_state.open
+    {
+        hair_window::draw_hair_window(
+            r,
+            lookups,
+            world,
+            player,
+            player_assets,
+            screen,
+            (pulse.text * 255.0).round().clamp(0.0, 255.0) as u8,
+            mouse_pos,
+            &mut *chest_panel.coin_slot,
+            *custom_currency_for_savings,
+            &hair_window_state,
         );
     }
     // `DrawInterface_23_NPCSignsDialog` (`Main.cs:46939-46942`) →
@@ -1606,6 +1649,8 @@ pub fn draw_hud(
             // `Main.inFancyUI` — the emote wheel re-anchors the breath meter
             // to `screenHeight - 64` (`Main.cs:44551-44610`).
             in_fancy_ui,
+            // A08-0017 — the `PlayerResourcesSet` style key.
+            resource_set,
         );
         // `Main.cs:44325` gates the buff row on `!ingameOptionsWindow &&
         // !playerInventory && !inFancyUI` (and `!CaptureManager.Active`,
@@ -1715,6 +1760,8 @@ pub fn draw_hud(
             inventory_open,
             options_window_open,
             bestiary_open,
+            // A08-0017 — the `PlayerResourcesSet` style key.
+            resource_set,
         );
         // c22837 — `IngameFancyUI.Draw`'s tail (`IngameFancyUI.cs:211-227`):
         // after `GUIBarsDraw()` (`:211`) the source runs `Main.DrawMouseOver()`
@@ -1734,6 +1781,7 @@ pub fn draw_hud(
                 p,
                 pulse,
                 bestiary_mouse_text,
+                resource_set,
             );
         }
         // `IngameFancyUI.MouseOver` (`IngameFancyUI.cs:232-238`):
@@ -1870,6 +1918,10 @@ pub fn draw_hud(
     // (`Main.cs:43628-43635`, `Lang.inter[5]`/`[6]`): captured while the
     // inventory draws, emitted through the pending-mouse-text pass below.
     let mut hotbar_lock_text: Option<String> = None;
+    // A08-0016 — `AchievementAdvisor._hoveredCard` (`AchievementAdvisor.cs:24`):
+    // the advisor card hovered this frame (reset like `Update()` at
+    // `Main.cs:17148`); its name feeds the `DrawMouseHover` fake-item tooltip.
+    let mut advisor_hover: Option<&'static str> = None;
     // `Main.cs:42242-42257`: a hovered equipment page tab sets
     // `hoverItemName` to the tab label (`Lang.inter[80]`/`[79]` and
     // `CaptureModeDisabled ? Lang.inter[115] : Lang.inter[81]`), printed
@@ -2383,6 +2435,44 @@ pub fn draw_hud(
         if hotbar_lock_tick {
             chest_panel.audio.play_menu("Menu_Tick"); // `:43648` → `:3456`
         }
+        // A08-0016 — `AchievementAdvisor` (`UI/AchievementAdvisor.cs`):
+        // `Main.DrawInventory` draws the next-achievement card right after the
+        // hotbar lock (`Main.cs:42135-42140`, the large card above the coins
+        // under `CanDrawAboveCoins`) or inside the accessory column (`:42505-
+        // 42508`, the small card on narrow screens / Steam Deck). `active_card`
+        // resolves both seats and the card-availability/world gates.
+        if let Some(active) = achievement_advisor::active_card(
+            screen,
+            m_h,
+            equip_page,
+            inventory::ExtraAccessoryShow::of(player),
+            player.is_some_and(|p| p.dead),
+            achievement_mgr,
+            world.crimson,
+            world.seeds.bits() != 0,
+            ingame_options::steam_deck_used(),
+        ) {
+            let advisor_card_hovered = achievement_advisor::draw_card(
+                r,
+                lookups,
+                &active.card,
+                active.pos,
+                active.scale,
+                mouse_pos,
+                ignore_mouse_interface,
+            );
+            if advisor_card_hovered {
+                advisor_hover = Some(active.card.name);
+            }
+            // `AchievementAdvisor.cs:75` → `Main.DoStatefulTickSound(ref
+            // Main.achievementAdvisorMouseOver, hovered)` (`Main.cs:3449-3459`).
+            if *achievement_advisor_mouse_over != advisor_card_hovered {
+                *achievement_advisor_mouse_over = advisor_card_hovered;
+                if advisor_card_hovered {
+                    chest_panel.audio.play_menu("Menu_Tick");
+                }
+            }
+        }
         // `Main.DrawBuilderAccToggles`' block-replacement + torch-biome icons
         // (`Main.cs:48665`): the shared `toggleAccMouseOver` int latch
         // (`DoStatefulTickSound(ref int, state)`, `:3461-3471`) lives in
@@ -2557,6 +2647,19 @@ pub fn draw_hud(
                     // (`ItemSlot.cs:3197`).
                     craft_tooltip_slot = 0;
                 }
+            }
+            // A08-0006 — the Guide slot's `ItemSlot.Handle(ref guideItem, 7)`
+            // runs `MouseHover(item, 7)` (`NewCraftingUI.cs:441-446`,
+            // `ItemSlot.cs:3187-3197`): a non-air guide item under the pointer
+            // stamps `HoverItem` with context 7 and `tooltipSlot = 0`.
+            if in_guide_craft_menu
+                && !guide_item.is_air()
+                && crafting::guide_slot_hit(screen, lookups, mouse_pos, true)
+            {
+                *custom_currency_for_savings = crate::custom_currency::CURRENCY_NONE;
+                craft_hover_item = Some(*guide_item);
+                craft_name_override = None;
+                craft_tooltip_slot = 0;
             }
             // c22307 — `HandleCraftSlot` (`NewCraftingUI.cs:528-531`): when
             // the hovered UNAVAILABLE entry is the grid cell (context 41) or
@@ -3376,6 +3479,23 @@ pub fn draw_hud(
     if let Some(text) = craft_filter_text.as_deref() {
         tooltip::draw_mouse_text(r, lookups, mouse_pos, text, screen, pulse);
     }
+    if let Some(name) = advisor_hover {
+        // A08-0016 — `AchievementAdvisor.DrawMouseHover`
+        // (`UI/AchievementAdvisor.cs:123-134`, called at `Main.cs:44014`):
+        // `Main.DisplayAndGetFakeItem(ItemRarityColor.StrongRed10)` with
+        // `SetNameOverride(FriendlyName)` and `ToolTip = Description`, which
+        // becomes `Main.HoverItem` and takes the item-tooltip pass.
+        tooltip::draw_fake_item_tooltip_pulsed(
+            r,
+            lookups,
+            mouse_pos,
+            &crate::lang::text(&achievements::name_key(name)),
+            &crate::lang::text(&achievements::desc_key(name)),
+            screen,
+            pulse,
+            opaque_tooltip_box,
+        );
+    } else {
     tooltip::draw_item_tooltip(
         r,
         lookups,
@@ -3418,6 +3538,7 @@ pub fn draw_hud(
         },
         opaque_tooltip_box,
     );
+    }
     // The closed hotbar's hover name — `GUIHotbarDrawInner` stamps
     // `Main.hoverItemName` (AffixName + " (N)", `Main.cs:44770-44774`) and
     // `Main.rare` (`:44775-44779`; `inventory[i].expert` forces −12, `:44776`),
@@ -3570,6 +3691,10 @@ pub fn draw_hud(
         // F590/c2458 — the hotbar lock label sets `mouseText = true`
         // (`Main.cs:43636`), which the `DrawMouseOver` gate reads.
         || hotbar_lock_text.is_some()
+        // A08-0016 — a hovered advisor card publishes the fake StrongRed10
+        // item and sets `Main.mouseText = true` (`Main.cs:20432`,
+        // `AchievementAdvisor.cs:123-134`), claiming the hover text.
+        || advisor_hover.is_some()
         // c22870/c22871/c22868 — the journey `MouseTextNoOverride` label, the
         // misc-page buff hover (`:42434-42454`), the hide/quick-stack/sort
         // tick labels and the bestiary button (`:43581-43608`).
@@ -3606,7 +3731,16 @@ pub fn draw_hud(
     // folds into the layer-40 gates below. The port has no `spectating` field;
     // the ghost gate rides `Player.ghost`.
     let resource_hover_drawn = if let Some(p) = player.filter(|p| !p.ghost) {
-        resources::try_to_hover(r, lookups, mouse_pos, screen, p, pulse, hover_text_claimed)
+        resources::try_to_hover(
+            r,
+            lookups,
+            mouse_pos,
+            screen,
+            p,
+            pulse,
+            hover_text_claimed,
+            resource_set,
+        )
     } else {
         false
     };
@@ -3729,25 +3863,21 @@ pub fn draw_hud(
         && mouse_pos.y < (20.0 + 5.0 * 56.0 * 0.85) as i32 as f32;
     let over_shop_grid = shop.is_some()
         && inventory::shop_slot_at(mouse_pos, panel_w).is_some();
-    let over_dialog = (talk_npc.is_some() || sign_open)
-        && !chest_editing
-        && in_rect(
-            mouse_pos,
-            npc_chat::panel_rect(
-                lookups,
-                screen,
-                npc_chat_text,
-                npc_chat::hud_interaction_count(
-                    world,
-                    npcs,
-                    talk_npc,
-                    sign_open,
-                    edit_sign,
-                    stardew_button,
-                    happiness_button,
-                ),
-            ),
-        );
+    let over_dialog = npc_chat::panel_claims_pointer(
+        lookups,
+        screen,
+        mouse_pos,
+        npc_chat_text,
+        world,
+        npcs,
+        talk_npc,
+        sign_open,
+        edit_sign,
+        stardew_button,
+        happiness_button,
+        chest_editing,
+        options_window_open,
+    );
     // The chest half of `mouseInterface` is `ChestUI.Draw`'s panel hit test
     // (`ChestUI.cs:81-87`: `chest != -1 && !PipsUseGrid && !NewCraftingUI.Visible`,
     // then the `LastChestDisplayRectangle`, `:359-363`): the flag is only
@@ -3783,6 +3913,10 @@ pub fn draw_hud(
         // F590/c2458 — `player[myPlayer].mouseInterface = true` on the
         // hotbar-lock hover (`Main.cs:43627`).
         || hotbar_lock_text.is_some()
+        // A08-0016 — `AchievementAdvisor.DrawCard` sets
+        // `Main.LocalPlayer.mouseInterface = true` on the hovered card
+        // (`AchievementAdvisor.cs:141`).
+        || advisor_hover.is_some()
         // c22870/c22872/c22876 — `Main.cs:46387-46388`: a carried housing
         // head sets `mouseInterface = true`.
         || mouse_npc.carried()
