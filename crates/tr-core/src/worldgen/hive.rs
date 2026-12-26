@@ -1076,8 +1076,10 @@ mod tests {
         // Clamp witness: origin (15, 15) → box [10, 65) × [10, 65); the cell
         // (12, 12) inside draws exactly one roll, (9, 9) outside draws none.
         let mut w2 = World::new("hive-frame-clamp".into(), 200, 200);
-        w2.tiles[w2.index(12, 12)].wall = 86;
-        w2.tiles[w2.index(9, 9)].wall = 86;
+        let i12 = w2.index(12, 12);
+        w2.tiles[i12].wall = 86;
+        let i9 = w2.index(9, 9);
+        w2.tiles[i9].wall = 86;
         let mut rng2 = Rng::from_seed(7);
         let mut ref2 = Rng::from_seed(7);
         let want = ref2.0.next_range(0, 3);

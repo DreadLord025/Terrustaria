@@ -332,7 +332,7 @@ mod tests {
                     200.0,
                     flags,
                     false,
-                    &mut Rng(seed as i32),
+                    &mut Rng(seed as u64),
                     Some(hook_ref),
                     None,
                 );

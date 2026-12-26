@@ -881,7 +881,7 @@ mod tests {
             let mut probe = UnifiedRandom::new(seed);
             let mut mpool = DustPool::new();
             let idx = kill_wall_make_wall_dust(
-                10, 20, 3, (0, 0, 0), &mut rng, &mut pool, &c, &w,
+                10, 20, 3, (0, 0, 0), &mut rng, &mut mpool, &c, &w,
             );
             let want = if probe.next_max(2) != 0 { 1 } else { 14 };
             assert_eq!(mpool.slot(idx).dust_type, want, "seed {seed}: wall-3 ladder type");

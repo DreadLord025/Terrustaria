@@ -11173,7 +11173,7 @@ mod tests {
         w.firefly_multiple = 2; // extras roll Next(2): hits and misses
         w.stink_bug_chance = 1_000_000;
         w.butterfly_chance = 1_000_000;
-        w.seeds.insert(SeedFlags::FOR_THE_WORTHY);
+        w.seeds.insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
         w.compute_column_surface();
         w.compute_chunks();
         let night = ctx(&w, 300.0 * 16.0, false);

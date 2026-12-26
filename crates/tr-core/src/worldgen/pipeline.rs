@@ -13496,19 +13496,19 @@ mod tests {
             let t = seat.tile_mut(40, 40).unwrap();
             t.kind = kind;
             t.flags |= FLAG_ACTIVE;
-            let slot = match kind {
-                162 => &mut seat.tile_solid_162,
-                229 => &mut seat.tile_solid_229,
-                232 => &mut seat.tile_solid_232,
-                481..=483 => &mut seat.tile_solid_481,
-                56 => &mut seat.tile_solid_56,
-                659 => &mut seat.tile_solid_659,
+            let set_solid = |seat: &mut World, on: bool| match kind {
+                162 => seat.tile_solid_162 = on,
+                229 => seat.tile_solid_229 = on,
+                232 => seat.tile_solid_232 = on,
+                481..=483 => seat.tile_solid_481 = on,
+                56 => seat.tile_solid_56 = on,
+                659 => seat.tile_solid_659 = on,
                 _ => unreachable!(),
             };
-            *slot = false;
+            set_solid(&mut seat, false);
             assert!(spawn_area_valid(&seat, 40, 42, &opts), "area accepts cleared {kind}");
             assert!(!spawn_solid3(&seat, 40, 40), "solid3 cleared {kind}");
-            *slot = true;
+            set_solid(&mut seat, true);
             assert!(!spawn_area_valid(&seat, 40, 42, &opts), "area rejects solid {kind}");
             assert!(spawn_solid3(&seat, 40, 40), "solid3 restored {kind}");
         }

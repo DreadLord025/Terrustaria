@@ -786,7 +786,7 @@ pub fn apply_misc_effect_arm(
 mod tests {
     use super::*;
 
-    fn ctx<'a>(counts: &'a [i32]) -> MiscEffectContext<'a> {
+    fn misc_ctx<'a>(counts: &'a [i32]) -> MiscEffectContext<'a> {
         static SOLID: fn(i32, i32) -> bool = |_, _| false;
         MiscEffectContext {
             owned_projectile_counts: counts,
@@ -828,13 +828,13 @@ mod tests {
         // when the pet already lives; the spawn only when the count is 0.
         let mut c0 = counts();
         for &(buff, proj, flag) in PET_ARMS {
-            let e = run(buff, 5, &ctx(&c0));
+            let e = run(buff, 5, &misc_ctx(&c0));
             assert_eq!(e.buff_time_set, Some(18000), "buff {buff} time pin");
             assert_eq!(e.pet_flags, vec![flag], "buff {buff} flag");
             assert_eq!(e.pet_spawns, vec![(proj, 0.0)], "buff {buff} spawn");
             // Owned already: flag stays, no second spawn (`:12311-12316`).
             c0[usize::from(proj)] = 1;
-            let e = run(buff, 5, &ctx(&c0));
+            let e = run(buff, 5, &misc_ctx(&c0));
             assert_eq!(e.pet_flags, vec![flag]);
             assert!(e.pet_spawns.is_empty(), "buff {buff} no dup spawn");
             c0[usize::from(proj)] = 0;
@@ -845,17 +845,17 @@ mod tests {
     fn the_fairy_trio_picks_its_colour_and_the_set_override_forces_blue() {
         // `Player.cs:11343-11381`.
         let c = counts();
-        let e = run(27, 5, &ctx(&c));
+        let e = run(27, 5, &misc_ctx(&c));
         assert_eq!(e.pet_flags, vec![PetFlag::BlueFairy]);
         assert_eq!(e.pet_spawns, vec![(72, 0.0)]);
-        let e = run(101, 5, &ctx(&c));
+        let e = run(101, 5, &misc_ctx(&c));
         assert_eq!(e.pet_flags, vec![PetFlag::RedFairy]);
         assert_eq!(e.pet_spawns, vec![(86, 0.0)]);
-        let e = run(102, 5, &ctx(&c));
+        let e = run(102, 5, &misc_ctx(&c));
         assert_eq!(e.pet_flags, vec![PetFlag::GreenFairy]);
         assert_eq!(e.pet_spawns, vec![(87, 0.0)]);
         // The head 45 / body 26 / legs 25 override (`:11357-11360`).
-        let mut cc = ctx(&c);
+        let mut cc = misc_ctx(&c);
         cc.armor_head = 45;
         cc.armor_body = 26;
         cc.armor_legs = 25;
@@ -868,7 +868,7 @@ mod tests {
     fn the_royal_gel_buff_spawns_both_slime_pets_with_the_341_offsets() {
         // `Player.cs:11272-11276` + the centre offset `:12318-12329`.
         let c = counts();
-        let mut cc = ctx(&c);
+        let mut cc = misc_ctx(&c);
         cc.direction = -1;
         let e = run(341, 5, &cc);
         assert_eq!(
@@ -885,7 +885,7 @@ mod tests {
         // `Player.cs:11733-11753`: the 1000-slot walk keeps the FIRST active
         // owned 226 (`flag29`) and kills every later one; spawn only if none.
         let c = counts();
-        let e = run(60, 5, &ctx(&c));
+        let e = run(60, 5, &misc_ctx(&c));
         assert_eq!(e.pet_spawns, vec![(226, 0.0)]);
         assert!(e.crystal_leaf_kills.is_empty());
         assert_eq!(e.pet_flags, vec![PetFlag::CrystalLeaf]);
@@ -897,7 +897,7 @@ mod tests {
             (true, 0, 225),
             (true, 0, 226),
         ];
-        let mut cc = ctx(&c);
+        let mut cc = misc_ctx(&c);
         cc.projectiles = &pool;
         let e = run(60, 5, &cc);
         assert!(e.pet_spawns.is_empty());
@@ -909,7 +909,7 @@ mod tests {
             (true, 0, 226),
             (true, 0, 226),
         ];
-        let mut cc = ctx(&c);
+        let mut cc = misc_ctx(&c);
         cc.projectiles = &pool;
         let e = run(60, 5, &cc);
         assert!(e.pet_spawns.is_empty());
@@ -925,7 +925,7 @@ mod tests {
         // next raw sample is `GOLDEN_42[1]` = 302596119), no grant.
         let mut e = MiscEffects::default();
         let mut rng = UnifiedRandom::new(42);
-        apply_misc_effect_arm(&mut e, &ctx(&c), &mut rng, 148, 5);
+        apply_misc_effect_arm(&mut e, &misc_ctx(&c), &mut rng, 148, 5);
         assert!(e.rabid);
         assert_eq!(e.melee_damage, 0.2);
         assert_eq!(e.magic_damage, 0.2);
@@ -939,7 +939,7 @@ mod tests {
         // sample (after the three draws) is 1484782878.
         let mut e = MiscEffects::default();
         let mut rng = UnifiedRandom::new(2554);
-        apply_misc_effect_arm(&mut e, &ctx(&c), &mut rng, 148, 5);
+        apply_misc_effect_arm(&mut e, &misc_ctx(&c), &mut rng, 148, 5);
         assert!(e.rabid);
         assert_eq!(e.buff_grants, vec![(23, 44)]);
         assert_eq!(rng.next(), 1484782878, "hit consumes exactly three draws");
@@ -968,7 +968,7 @@ mod tests {
             assert_eq!(probe.next_range(60, 100), raw, "seed {seed} scale");
             let mut e = MiscEffects::default();
             let mut rng = UnifiedRandom::new(seed);
-            apply_misc_effect_arm(&mut e, &ctx(&c), &mut rng, 148, 5);
+            apply_misc_effect_arm(&mut e, &misc_ctx(&c), &mut rng, 148, 5);
             assert_eq!(e.buff_grants, vec![grant], "seed {seed}");
             assert_eq!(rng.next(), next_sample, "seed {seed} stream");
         }
@@ -978,11 +978,11 @@ mod tests {
     fn wet_drips_and_arms_the_fire_immunities_but_lava_deletes_it() {
         // `Player.cs:11815-11826`.
         let c = counts();
-        let e = run(103, 5, &ctx(&c));
+        let e = run(103, 5, &misc_ctx(&c));
         assert!(e.dripping);
         assert!(e.immune_on_fire && e.immune_hellfire && e.immune_burned);
         assert!(!e.delete_buff);
-        let mut cc = ctx(&c);
+        let mut cc = misc_ctx(&c);
         cc.lava_wet = true;
         let e = run(103, 5, &cc);
         assert!(e.delete_buff);
@@ -994,7 +994,7 @@ mod tests {
     fn shimmering_holds_60_in_shimmer_6_on_solid_and_dies_otherwise() {
         // `Player.cs:11859-11900`.
         let c = counts();
-        let mut cc = ctx(&c);
+        let mut cc = misc_ctx(&c);
         cc.shimmer_wet = true;
         let e = run(353, 5, &cc);
         assert!(e.shimmering && e.frozen);
@@ -1002,18 +1002,18 @@ mod tests {
         assert_eq!(e.buff_time_set, Some(60));
         assert!(!e.delete_buff);
         // Out of shimmer, no solid under the box → DelBuff (`:11898`).
-        let e = run(353, 5, &ctx(&c));
+        let e = run(353, 5, &misc_ctx(&c));
         assert!(e.delete_buff);
         assert_eq!(e.buff_time_set, None);
         // A solid tile in the box → 6 ticks (`:11892-11895`).
         let solid = |_: i32, _: i32| true;
-        let mut cc = ctx(&c);
+        let mut cc = misc_ctx(&c);
         cc.solid3 = &solid;
         let e = run(353, 5, &cc);
         assert_eq!(e.buff_time_set, Some(6));
         assert!(!e.delete_buff);
         // Below the underworld layer → dies before any time pin (`:11868`).
-        let mut cc = ctx(&c);
+        let mut cc = misc_ctx(&c);
         cc.underworld_layer = 10.0;
         let e = run(353, 5, &cc);
         assert!(e.delete_buff);
@@ -1024,11 +1024,11 @@ mod tests {
     fn webbed_locks_the_movement_down_with_the_airborne_epsilon() {
         // `Player.cs:11938-11956`.
         let c = counts();
-        let e = run(149, 5, &ctx(&c));
+        let e = run(149, 5, &misc_ctx(&c));
         assert!(e.webbed && e.webbed_lockdown);
         assert_eq!(e.webbed_vy, 0.0);
         assert!(e.no_knockback && e.remove_grappling_hooks);
-        let mut cc = ctx(&c);
+        let mut cc = misc_ctx(&c);
         cc.vy = 3.0;
         let e = run(149, 5, &cc);
         assert_eq!(e.webbed_vy, 1e-6);
@@ -1038,7 +1038,7 @@ mod tests {
     fn werewolf_grants_at_night_with_the_charm_and_dies_otherwise() {
         // `Player.cs:11968-11985`.
         let c = counts();
-        let mut cc = ctx(&c);
+        let mut cc = misc_ctx(&c);
         cc.day_time = false;
         cc.wolf_acc = true;
         let e = run(28, 5, &cc);
@@ -1051,11 +1051,11 @@ mod tests {
         assert_eq!(e.move_speed, 0.05);
         assert!(!e.delete_buff);
         // Daytime → DelBuff + the j-- rescan (`:11982-11983`).
-        let e = run(28, 5, &ctx(&c));
+        let e = run(28, 5, &misc_ctx(&c));
         assert!(e.delete_buff && e.rescan_slot);
         assert!(!e.were_wolf);
         // Merman suppresses it too (`:11970`).
-        let mut cc = ctx(&c);
+        let mut cc = misc_ctx(&c);
         cc.day_time = false;
         cc.wolf_acc = true;
         cc.merman = true;
@@ -1067,7 +1067,7 @@ mod tests {
     fn magic_power_adds_the_crit_damage_mana_and_cost_rows() {
         // `Player.cs:11961-11967`.
         let c = counts();
-        let e = run(29, 5, &ctx(&c));
+        let e = run(29, 5, &misc_ctx(&c));
         assert_eq!(e.magic_crit, 2);
         assert_eq!(e.magic_damage, 0.05);
         assert_eq!(e.stat_mana_max2, 20);
@@ -1080,7 +1080,7 @@ mod tests {
         let c = counts();
         let mut e = MiscEffects::default();
         let mut rng = UnifiedRandom::new(1);
-        let cc = ctx(&c);
+        let cc = misc_ctx(&c);
         apply_misc_effect_arm(&mut e, &cc, &mut rng, 33, 5);
         apply_misc_effect_arm(&mut e, &cc, &mut rng, 33, 5);
         assert_eq!(e.melee_damage, -0.102);
@@ -1093,7 +1093,7 @@ mod tests {
     fn tipsy_adds_the_ranged_pair_only_with_the_ale_held() {
         // `Player.cs:11993-12005` — item 3821.
         let c = counts();
-        let e = run(25, 5, &ctx(&c));
+        let e = run(25, 5, &misc_ctx(&c));
         assert!(e.tipsy);
         assert_eq!(e.stat_defense, -4);
         assert_eq!(e.melee_crit, 2);
@@ -1101,7 +1101,7 @@ mod tests {
         assert_eq!(e.melee_speed, 0.1);
         assert_eq!(e.ranged_damage, 0.0);
         assert_eq!(e.ranged_crit, 0);
-        let mut cc = ctx(&c);
+        let mut cc = misc_ctx(&c);
         cc.held_item_type = 3821;
         let e = run(25, 5, &cc);
         assert_eq!(e.ranged_damage, 0.1);
@@ -1112,7 +1112,7 @@ mod tests {
     fn the_well_fed_tiers_carry_the_full_stat_block() {
         // `Player.cs:12006-12053`.
         let c = counts();
-        let e = run(26, 5, &ctx(&c));
+        let e = run(26, 5, &misc_ctx(&c));
         assert!(e.well_fed);
         assert_eq!(e.stat_defense, 2);
         assert_eq!(e.melee_crit, 2);
@@ -1123,13 +1123,13 @@ mod tests {
         assert_eq!(e.minion_kb, 0.5);
         assert_eq!(e.move_speed, 0.2);
         assert_eq!(e.pick_speed, -0.05);
-        let e = run(206, 5, &ctx(&c));
+        let e = run(206, 5, &misc_ctx(&c));
         assert_eq!(e.stat_defense, 3);
         assert_eq!(e.melee_damage, 0.075);
         assert_eq!(e.minion_kb, 0.75);
         assert_eq!(e.move_speed, 0.3);
         assert_eq!(e.pick_speed, -0.1);
-        let e = run(207, 5, &ctx(&c));
+        let e = run(207, 5, &misc_ctx(&c));
         assert_eq!(e.stat_defense, 4);
         assert_eq!(e.melee_damage, 0.1);
         assert_eq!(e.minion_kb, 1.0);
@@ -1141,7 +1141,7 @@ mod tests {
     fn hungry_and_starving_negate_the_fed_block_without_move_speed() {
         // `Player.cs:12054-12083` — no moveSpeed line in either arm.
         let c = counts();
-        let e = run(333, 5, &ctx(&c));
+        let e = run(333, 5, &misc_ctx(&c));
         assert!(e.hungry && !e.starving);
         assert_eq!(e.stat_defense, -2);
         assert_eq!(e.melee_crit, -2);
@@ -1149,14 +1149,14 @@ mod tests {
         assert_eq!(e.minion_kb, -0.5);
         assert_eq!(e.move_speed, 0.0);
         assert_eq!(e.pick_speed, 0.05);
-        let e = run(334, 5, &ctx(&c));
+        let e = run(334, 5, &misc_ctx(&c));
         assert!(e.starving && !e.hungry);
         assert_eq!(e.stat_defense, -4);
         assert_eq!(e.melee_damage, -0.1);
         assert_eq!(e.minion_kb, -1.0);
         assert_eq!(e.pick_speed, 0.15);
         // Hearty Meal is a bare flag (`:12084-12087`).
-        let e = run(336, 5, &ctx(&c));
+        let e = run(336, 5, &misc_ctx(&c));
         assert!(e.hearty_meal);
     }
 
@@ -1174,12 +1174,12 @@ mod tests {
             (78, 7),
             (79, 8),
         ] {
-            let e = run(buff, 5, &ctx(&c));
+            let e = run(buff, 5, &misc_ctx(&c));
             assert_eq!(e.melee_enchant, Some(enchant), "buff {buff}");
         }
         let mut e = MiscEffects::default();
         let mut rng = UnifiedRandom::new(1);
-        assert!(!apply_misc_effect_arm(&mut e, &ctx(&c), &mut rng, 72, 5));
+        assert!(!apply_misc_effect_arm(&mut e, &misc_ctx(&c), &mut rng, 72, 5));
     }
 
     #[test]
@@ -1214,11 +1214,11 @@ mod tests {
             (43, |e| e.defended_by_paladin),
         ];
         for &(buff, check) in rows {
-            let e = run(buff, 5, &ctx(&c));
+            let e = run(buff, 5, &misc_ctx(&c));
             assert!(check(&e), "buff {buff} flag");
         }
         // Potion Sickness copies the slot's remaining time (`:11796`).
-        let e = run(21, 1234, &ctx(&c));
+        let e = run(21, 1234, &misc_ctx(&c));
         assert_eq!(e.potion_delay, Some(1234));
     }
 
@@ -1227,20 +1227,20 @@ mod tests {
         // `Player.cs:9956-9988`.
         let c = counts();
         // A plain land mount (Rudolph, buff 90) — pin only.
-        let e = run(90, 5, &ctx(&c));
+        let e = run(90, 5, &misc_ctx(&c));
         assert_eq!(e.buff_time_set, Some(10));
         assert!(e.mount_type.is_some());
         assert!(!e.acc_flipper);
         // The water sub-arms.
         for buff in [131, 168, 279] {
-            let e = run(buff, 5, &ctx(&c));
+            let e = run(buff, 5, &misc_ctx(&c));
             assert!(e.ignore_water && e.acc_flipper, "buff {buff}");
             assert!(!e.can_float_in_water);
         }
-        let e = run(265, 5, &ctx(&c));
+        let e = run(265, 5, &misc_ctx(&c));
         assert!(e.can_float_in_water && e.acc_flipper);
         assert!(!e.ignore_water);
-        let e = run(305, 5, &ctx(&c));
+        let e = run(305, 5, &misc_ctx(&c));
         assert!(
             e.ignore_water && e.acc_flipper && e.lava_immune && e.lava_vision && e.fire_walk,
             "the Lava Shark suite"
@@ -1257,7 +1257,7 @@ mod tests {
         // must fall through for it.
         for buff in [0, 1, 2, 14, 46, 59, 110, 152, 156, 216, 999] {
             assert!(
-                !apply_misc_effect_arm(&mut e, &ctx(&c), &mut rng, buff, 5),
+                !apply_misc_effect_arm(&mut e, &misc_ctx(&c), &mut rng, buff, 5),
                 "buff {buff} must fall through"
             );
         }

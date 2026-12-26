@@ -424,7 +424,7 @@ fn draw_hair_grid(
         255,
     ]);
     let eye = color::tint(player.eye_color);
-    let dir = player.direction as f32;
+    let dir = player.facing as f32;
     let grav = player.grav_dir;
     let sel_back = lookups.ui_back_sel;
     let idle_back = lookups.ui_back8;

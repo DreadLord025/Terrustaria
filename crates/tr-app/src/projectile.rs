@@ -13943,7 +13943,8 @@ impl Projectile {
             // `velocity`; wet adds the `:16775` pre-AI `wetVelocity` capture
             // (`wet_velocity_mut` returns it, or zero for the
             // `UpdatePosition` skip list) and never drags (`:17490`).
-            self.pos += crate::projectile_wet::wet_velocity_mut(self, world);
+            let wet_vel = crate::projectile_wet::wet_velocity_mut(self, world);
+            self.pos += wet_vel;
         }
     }
 
@@ -48267,7 +48268,7 @@ fn colliding_special_arm(
         target: (f32, f32, f32, f32),
         world: &World,
         rng: &mut dyn tr_core::loot::DropRng,
-        dust: Option<(&mut tr_core::particles::DustPool, &tr_core::particles::SpawnCtx)>,
+        mut dust: Option<(&mut tr_core::particles::DustPool, &tr_core::particles::SpawnCtx)>,
     ) {
         let (tx, ty, tw, th) = target;
         let kind = self.slots[slot].kind;
@@ -48312,7 +48313,8 @@ fn colliding_special_arm(
                 // (`ParticleOrchestrator.cs:1168-1243`): a direct dust body,
                 // rolled here on the pass stream (scratch pool when the walk
                 // carries none — the draw ledger stays identical).
-                let mut scratch;
+                let mut scratch: Option<(tr_core::particles::DustPool, tr_core::particles::SpawnCtx)> =
+                    None;
                 let (pool, ctx): (&mut tr_core::particles::DustPool, &tr_core::particles::SpawnCtx) =
                     match dust.as_mut() {
                         Some((p, c)) => (&mut **p, &**c),
@@ -59671,7 +59673,7 @@ fn colliding_special_arm(
         &mut self,
         slot: usize,
         npcs: &mut [Npc],
-        player: Option<&mut crate::player::Player>,
+        mut player: Option<&mut crate::player::Player>,
         rng: &mut dyn DropRng,
         luck: f32,
         local_owner: u8,
@@ -139275,7 +139277,8 @@ mod a04_p032_tests {
     fn a04_0013_wall_break_emits_kill_wall_dust() {
         // Break arm: wood wall 4 -> ten type-7 bodies, wall cleared, drop 93.
         let mut w = World::new("a04_0013_ok".into(), 64, 64);
-        w.tiles[w.index(10, 20)].wall = 4;
+        let i = w.index(10, 20);
+        w.tiles[i].wall = 4;
         let mut pool = ProjectilePool::new();
         pool.slots_mut()[0] = Projectile {
             active: true,
@@ -139310,7 +139313,8 @@ mod a04_p032_tests {
 
         // Fail arm: wall 7 (dungeon, pre-Skeletron) -> 3 bodies per visit.
         let mut w = World::new("a04_0013_fail".into(), 64, 64);
-        w.tiles[w.index(10, 20)].wall = 7;
+        let i = w.index(10, 20);
+        w.tiles[i].wall = 7;
         let mut pool = ProjectilePool::new();
         pool.slots_mut()[0] = Projectile {
             active: true,
@@ -139478,7 +139482,7 @@ mod a04_p032_tests {
     #[test]
     fn a04_0015_hostile_bomb_explosion_hurts_player() {
         for owner in [0u8, 255] {
-            let w = World::new("a04_0015".into(), 256, 256);
+            let mut w = World::new("a04_0015".into(), 256, 256);
             let mut pl = Player::spawn(&w);
             pl.immune = false;
             pl.immune_time = 0;
@@ -139510,7 +139514,7 @@ mod a04_p032_tests {
         }
         // The second `Damage()` in the 681 Kill type-arm (`:73217`) also runs
         // `Damage_EVP` after the 80x80 resize.
-        let w = World::new("a04_0015_arm".into(), 256, 256);
+        let mut w = World::new("a04_0015_arm".into(), 256, 256);
         let mut pl = Player::spawn(&w);
         pl.immune = false;
         pl.immune_time = 0;

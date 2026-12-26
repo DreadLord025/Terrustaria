@@ -784,11 +784,11 @@ mod tests {
         // screen 1280 wide at dCount 0 -> margin 400 -> right edge 1680;
         // the tile's dust position starts at 110 * 16 = 1760: culled
         // (`Dust.cs:102-108`) before the slot scan.
-        let ctx = ctx();
+        let cull_ctx = ctx();
         let mut h = SpelunkerProjectileHelper::default();
         let mut rng = Scripted::new(&[gate(0)]);
         let mut pool = DustPool::new();
-        h.add_spot_to_check(&w, spot, &mut rng, &mut pool, &ctx);
+        h.add_spot_to_check(&w, spot, &mut rng, &mut pool, &cull_ctx);
         assert_eq!(rng.pos, 1, "culled: only the Next(4) gate drew");
         assert_eq!(active_count(&pool), 0, "culled: no dust spawned");
         assert_eq!(pool.d_count, 0.0);

@@ -1118,11 +1118,12 @@ fn catch_npc_with_host(
 /// the C# server's bare `Main.rand`, `Main.cs:17170` `GetData` outside
 /// every `SwapRandom`).
 fn npc_teleport_bare(app: &mut App, req: crate::main_dust::NpcTeleportReq) {
+    let key = req.key;
     let global = app.rngs.global().clone();
-    let saved = std::mem::replace(app.rngs.stream(req.key), global);
+    let saved = std::mem::replace(app.rngs.stream(key), global);
     crate::main_dust::npc_teleport(app, req);
-    let advanced = app.rngs.stream(req.key).clone();
-    *app.rngs.stream(req.key) = saved;
+    let advanced = app.rngs.stream(key).clone();
+    *app.rngs.stream(key) = saved;
     *app.rngs.global() = advanced;
 }
 

@@ -8404,9 +8404,12 @@ mod tests {
                 world.tiles[i] = tile(128, if k == 0 { 0 } else { 54 }, (l as i16) * 18);
             }
         }
-        world.tiles[world.index(10, 10)].frame_x = 100;
-        world.tiles[world.index(10, 11)].frame_x = 200;
-        world.tiles[world.index(10, 12)].frame_x = 300;
+        let i = world.index(10, 10);
+        world.tiles[i].frame_x = 100;
+        let i = world.index(10, 11);
+        world.tiles[i].frame_x = 200;
+        let i = world.index(10, 12);
+        world.tiles[i].frame_x = 300;
         // Item-less rack 3x3: frameX 18*m, frameY 18*n (no legacy item rows).
         for m in 0..3 {
             for n in 0..3 {

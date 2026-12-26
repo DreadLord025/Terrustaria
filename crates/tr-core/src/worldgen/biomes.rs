@@ -4338,7 +4338,8 @@ mod tests {
         let mut world = World::new("holes".into(), w, h);
         for x in 0..w {
             for y in (gen_ws as i32 + 10)..(main_ws as i32 + 10) {
-                world.tiles[world.index(x, y)].wall = 15;
+                let i = world.index(x, y);
+                world.tiles[i].wall = 15;
             }
         }
         let mut expected = world.clone();

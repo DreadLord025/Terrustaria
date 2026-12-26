@@ -524,16 +524,16 @@ mod tests {
         let mut small = World::new("sp2".into(), w2, h2);
         small.micro_seeds = space_micro;
         let _ = fill_terrain(&mut small, w2, h2, &space_small);
-        let x = 200;
+        let x = 200usize;
         let top = space_small.surface[x] - headroom;
         assert!(
             small
-                .tile(x, top)
+                .tile(x as i32, top)
                 .is_some_and(|t| t.active() && t.kind == TILE_DIRT),
             "the dirt top sits at walk.surface[x] - 0.08 H"
         );
         assert!(
-            small.tile(x, top - 1).is_some_and(|t| !t.active()),
+            small.tile(x as i32, top - 1).is_some_and(|t| !t.active()),
             "open sky above the top row"
         );
     }

@@ -306,7 +306,7 @@ pub fn run_buff_frame(ctx: &FrameContext, slots: &mut BuffSlots, s: &mut FrameSt
 mod tests {
     use super::*;
 
-    fn ctx() -> FrameContext {
+    fn frame_ctx() -> FrameContext {
         FrameContext::default()
     }
 
@@ -314,7 +314,7 @@ mod tests {
 
     #[test]
     fn s1_e_7f_soul_drain_head_grants_151_for_two_ticks() {
-        let mut c = ctx();
+        let mut c = frame_ctx();
         c.soul_drain = 3;
         let mut slots = BuffSlots::default();
         let mut s = FrameState::default();
@@ -327,7 +327,7 @@ mod tests {
     fn s1_e_7f_soul_drain_zero_grants_nothing() {
         let mut slots = BuffSlots::default();
         let mut s = FrameState::default();
-        let _ = run_buff_frame(&ctx(), &mut slots, &mut s);
+        let _ = run_buff_frame(&frame_ctx(), &mut slots, &mut s);
         assert!(slots.find_buff_index(151).is_none(), ":9932 gate is > 0");
     }
 
@@ -338,7 +338,7 @@ mod tests {
         // tick's `:9948` decrement (`tick_new_head_grants`) leaves the steady
         // end-of-tick timer at 1, not 2. Drive the live order: timer head
         // (`:9940-9949`) first, then the head grant + owed tick.
-        let mut c = ctx();
+        let mut c = frame_ctx();
         c.soul_drain = 1;
         let mut slots = BuffSlots::default();
         let mut s = FrameState::default();
@@ -452,9 +452,9 @@ mod tests {
         // :9936 gates the whole head on Main.dontStarveWorld.
         let mut slots = BuffSlots::default();
         let mut s = FrameState::default();
-        let _ = run_buff_frame(&ctx(), &mut slots, &mut s);
+        let _ = run_buff_frame(&frame_ctx(), &mut slots, &mut s);
         assert!(slots.find_buff_index(332).is_none(), "no seed, no re-grant");
-        let mut c = ctx();
+        let mut c = frame_ctx();
         c.dont_starve = true;
         let _ = run_buff_frame(&c, &mut slots, &mut s);
         assert!(slots.find_buff_index(332).is_some(), "the seed arms the head");
@@ -545,7 +545,7 @@ mod tests {
 
     #[test]
     fn s1_e_7f_luck_diff_raises_sync_on_change_and_latches() {
-        let mut c = ctx();
+        let mut c = frame_ctx();
         let mut s = FrameState::default();
         let mut e = FrameEffects::default();
         luck_potion_diff_tail(&c, &mut s, &mut e);
@@ -568,7 +568,7 @@ mod tests {
 
     #[test]
     fn s1_e_7f_lava_opacity_fades_down_to_the_floor() {
-        let mut c = ctx();
+        let mut c = frame_ctx();
         c.lava_vision = true;
         c.lava_wet = true;
         let mut s = FrameState::default();
@@ -588,7 +588,7 @@ mod tests {
 
     #[test]
     fn s1_e_7f_lava_opacity_fades_back_up_without_the_pair() {
-        let mut c = ctx();
+        let mut c = frame_ctx();
         c.lava_vision = true;
         c.lava_wet = true;
         let mut s = FrameState { lava_opacity: 0.4, ..FrameState::default() };
@@ -602,14 +602,14 @@ mod tests {
 
     #[test]
     fn s1_e_7f_lava_opacity_one_step_is_004() {
-        let mut c = ctx();
+        let mut c = frame_ctx();
         c.lava_vision = true;
         c.lava_wet = true;
         let mut s = FrameState::default();
         lava_opacity_ladder(&c, &mut s);
         assert_eq!(s.lava_opacity, 1.0f32 - 0.04f32, ":12129 one step");
         let mut up = FrameState { lava_opacity: 0.5, ..FrameState::default() };
-        lava_opacity_ladder(&ctx(), &mut up);
+        lava_opacity_ladder(&frame_ctx(), &mut up);
         assert_eq!(up.lava_opacity, 0.5f32 + 0.04f32, ":12137 one step up");
     }
 
@@ -619,7 +619,7 @@ mod tests {
         // 0.4 its else-if (`lavaOpacity < 1f`, with NO pair re-check) runs
         // the up arm, so the floor steps to 0.44 — the source's one-frame
         // bounce, not a fixed point.
-        let mut c = ctx();
+        let mut c = frame_ctx();
         c.lava_vision = true;
         c.lava_wet = true;
         let mut s = FrameState { lava_opacity: 0.4, ..FrameState::default() };
@@ -634,7 +634,7 @@ mod tests {
         // The DontStarve head grants 332 at 18000; the SAME tick's hunger
         // tail must see it as long-lived (no expiry, no emote 147) — the
         // C# statement order (:9938 before :12121).
-        let mut c = ctx();
+        let mut c = frame_ctx();
         c.dont_starve = true;
         let mut slots = BuffSlots::default();
         let mut s = FrameState::default();
@@ -720,7 +720,7 @@ mod tests {
         // source — every grant is a deterministic AddBuff, every fade is
         // float arithmetic. Mirror stream: two identical runs produce
         // identical slots/state/effects (no hidden draw exists to differ).
-        let mut c = ctx();
+        let mut c = frame_ctx();
         c.soul_drain = 2;
         c.dont_starve = true;
         c.remix = true;

@@ -1422,13 +1422,15 @@ pub(crate) fn counterweight_move(
     dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
     let old_pos = p.pos; // A04-0005 — the `:17023` latch before HandleMovement
+    let mut hoik_ran = false;
     if p.tile_collide {
         let last = p.vel;
         // `:17566-17569` — `if (aiStyle == 99 && ai[0] == -2f) { flag6 = false; }`:
         // the dropped twin's TileCollision calls pass `flag6, flag6`, so
         // solid-top tiles (platforms) collide for the twin only.
         let fall_through = p.ai[0] != -2.0;
-        let (flag, wet_vel, hoik_ran) = handle_movement_slice(p, world, fall_through);
+        let (flag, wet_vel, hoik) = handle_movement_slice(p, world, fall_through);
+        hoik_ran = hoik;
         if flag {
             // A04-0028 — `:17926-18001` the blocked-move tile-cut prologue
             // runs before the aiStyle-99 arms (`:18416-18456`), for the live

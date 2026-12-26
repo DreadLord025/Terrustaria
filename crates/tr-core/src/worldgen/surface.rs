@@ -4706,8 +4706,8 @@ mod a06_0017_tests {
         // blocks leave this seat floor untouched (dirt/stone would not).
         let floor_kind = 481u16;
         let mut w = World::new("tp235".into(), 800, 400);
-        w.seeds = SeedFlags::SKYBLOCK;
-        w.micro_seeds = MicroSeedFlags::ADD_TELEPORTERS;
+        w.seeds = SeedFlags::from(SeedFlags::SKYBLOCK);
+        w.micro_seeds = MicroSeedFlags::from(MicroSeedFlags::ADD_TELEPORTERS);
         w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
         w.frame_important[235] = true;
         for x in 370..=430 {

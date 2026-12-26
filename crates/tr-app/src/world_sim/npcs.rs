@@ -28091,6 +28091,7 @@ mod tests {
     /// coin, drawn BEFORE any overflow scatter / later sub-reward rolls.
     #[test]
     fn a03_0013_reward_fills_play_the_pickup_chime_on_the_rng() {
+        use crate::angler::RewardSink as _;
         use tr_core::unified_random::UnifiedRandom;
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
         let world = app.world.clone();

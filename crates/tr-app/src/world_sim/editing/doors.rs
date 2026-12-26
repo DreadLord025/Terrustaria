@@ -20,7 +20,7 @@ use crate::npc::{Npc, NpcKind};
 use crate::player::Player;
 use crate::registry;
 
-use super::super::items::spawn_item_drop_centre;
+use super::super::items::{spawn_item_drop_centre, spawn_item_drop_centre_prefix};
 
 /// The right-click interaction hook (the port's `TileInteractionsUse`):
 /// dispatches the world interaction at `(tx, ty)` through
@@ -2334,6 +2334,12 @@ fn interaction_events(
         // The furniture interactions are consumed in `interact_tile` ahead of
         // this mapping; the arms only keep the match exhaustive.
         edit::TileInteraction::CandleToggled => (None, Vec::new()),
+        // A06-0002: weapon-rack / gem-lock / tile-entity interactions are
+        // handled in `interact_tile` ahead of this mapping (their own cues
+        // play there) — no door/dial cue, no drops here.
+        edit::TileInteraction::WeaponRackUse { .. } => (None, Vec::new()),
+        edit::TileInteraction::GemLockUse { .. } => (None, Vec::new()),
+        edit::TileInteraction::TileEntityUse { .. } => (None, Vec::new()),
         // The right-click toggle family (the Mech-28 click + the wiring
         // halves) is consumed in `interact_tile` ahead of this mapping.
         edit::TileInteraction::RightClickToggle { .. } => (None, Vec::new()),
