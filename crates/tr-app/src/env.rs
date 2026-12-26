@@ -444,7 +444,10 @@ pin_str! {
 }
 
 /// `TR_HOST=<port>` / `-host` + `-p`/`-port` (`LaunchInitializer.cs:30-33`,
-/// `:53-56`): auto-host a server on this port.
+/// `:53-56` → `Main.AutoHost`, `Main.cs:5429-5435`): the AutoHost menu intent
+/// (character select → world select → Host & Play on the chosen world). The
+/// listen server starts only at the password submit (`App::start_hosting`).
+/// The port keeps the `Some(port)` shape of the launch pin (A09-0012).
 pub(crate) fn auto_host() -> Option<u16> {
     static V: OnceLock<Option<u16>> = OnceLock::new();
     if let Some(h) = LAUNCH_PARAMS.get().and_then(|p| p.host) {

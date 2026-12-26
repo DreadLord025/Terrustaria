@@ -327,6 +327,26 @@ fn menu_camera_anchor(camera: &mut Vec2, world_surface: f64, screen: Vec2) {
     }
 }
 
+/// A07-0003 / `Main.cs:17441-17443`, `:63822-63835`: `Main.gameMenu` stays
+/// false under the in-world virtual keyboard — `IngameFancyUI.OpenVirtualKeyboard`
+/// sets `Main.inFancyUI = true; Main.InGameUI.SetState(new UIVirtualKeyboard(...))`
+/// and never touches `gameMenu` (`IngameFancyUI.cs:86-160`). The four in-game
+/// tails are `Main.InGameUI` overlays; every other keyboard tail (character /
+/// world naming, seed input, ...) is a front-end screen.
+fn is_in_world_keyboard(front: Option<&crate::app::flow::FrontScreen>) -> bool {
+    matches!(
+        front,
+        Some(crate::app::flow::FrontScreen::Keyboard(s))
+            if matches!(
+                s.tail,
+                crate::app::flow::KeyboardTail::ChestRename
+                    | crate::app::flow::KeyboardTail::SignEdit
+                    | crate::app::flow::KeyboardTail::DebugCommandSearch
+                    | crate::app::flow::KeyboardTail::DebugLoadoutSearch
+            )
+    )
+}
+
 impl App {
     /// The menu/888 loop's `Main.UpdateMenu` + `Main.DrawMenu` head: the fast
     /// title clock, the dawn/dusk background rerolls and the surface-bottom
@@ -334,8 +354,11 @@ impl App {
     /// (`Main.cs:17443`), so the clock work is driven by the shared 60 Hz
     /// accumulator; the `MenuXMovement = 4` camera scroll is a per-drawn-frame
     /// step (`Main.cs:49577-49586`, audit #186 B4).
-    fn menu_background_update(&mut self, screen: Vec2, dt: f32) {
-        if self.menu.is_none() && self.front.is_none() {
+    fn menu_background_update(&mut self, screen: Vec2, dt: f32, in_world_keyboard: bool) {
+        // A07-0003 / `Main.cs:17441-17443`: only `Main.gameMenu` runs
+        // `UpdateMenu`; the in-world virtual keyboard is a `Main.InGameUI`
+        // overlay (`IngameFancyUI.cs:86-160`) and never sets `gameMenu`.
+        if self.menu.is_none() && (self.front.is_none() || in_world_keyboard) {
             return;
         }
         let generating = self.world_gen_job.is_some();
@@ -1121,14 +1144,21 @@ impl App {
             // and the horizon sits at the backbuffer bottom, exactly like the
             // C# front end. Must run before any sky/background read of
             // `world.time` or `camera`.
-            self.menu_background_update(screen, dt);
+            // A07-0003 / `Main.cs:17441-17443`, `:63822-63835`: only
+            // `Main.gameMenu` runs `UpdateMenu`/`DrawMenu` and returns before
+            // the world pass. The in-world virtual keyboard is a
+            // `Main.InGameUI` overlay (`IngameFancyUI.cs:86-160`) that never
+            // sets `gameMenu`, so it is excluded from `is_front` and from
+            // `menu_background_update` below.
+            let in_world_keyboard = is_in_world_keyboard(self.front.as_ref());
+            self.menu_background_update(screen, dt, in_world_keyboard);
             // `Main.PreDrawMenu` / `PlayerInput.SetZoom_UI`
             // (`Main.cs:52283-52296`, `PlayerInput.cs:2502-2505`): the whole
             // `gameMenu` UI — the legacy lobby **and** the 888 `ui` screens —
             // lays out on the logical grid, and the physical pointer divides
             // back into it. `screen` here is the renderer's logical backbuffer
             // (already the chosen internal resolution while fullscreen).
-            let is_front = self.menu.is_some() || self.front.is_some();
+            let is_front = self.menu.is_some() || (self.front.is_some() && !in_world_keyboard);
             // The fullscreen map lays out in physical pixels (it is a
             // separate `UIScaleMatrix` run, ANALYSIS "UI scale"); the HUD and
             // its overlays only ride `Main.UIScale` while the map is shut.
@@ -1378,7 +1408,7 @@ impl App {
             let auto_paint = self.player.as_ref().is_some_and(|p| p.auto_paint);
             // `Main.ActivePlayerFileData.Player.difficulty` for the world-select
             // grey-out (`UIWorldSelect.cs:179`) — snapshotted before the disjoint
-            // borrow below (it reads `self.session_draft`).
+            // borrow below (it reads the active character's difficulty).
             let active_difficulty = self.active_player_difficulty();
             // `NewCraftingUI.cs:486-489`'s toggle-shift gate — snapshotted here
             // for the same reason as `active_difficulty` (a whole-`self` call
@@ -1480,7 +1510,9 @@ impl App {
             // `Main.gameMenu` return, so neither band draws behind the menu.
             // Parked before the field destructure below (the clear mutates
             // `self.lantern_sky`/`self.event_skies`, which the block borrows).
-            if self.menu.is_some() || self.front.is_some() {
+            // A07-0003: only `Main.gameMenu` clears them; the in-world keyboard
+            // is a `Main.InGameUI` overlay (`IngameFancyUI.cs:86-160`).
+            if is_front {
                 self.lantern_sky.menu_clear();
                 self.event_skies.menu_clear();
                 // `AmbientSky.Draw` (`AmbientSky.cs:1405-1409`): on the
@@ -1660,19 +1692,12 @@ impl App {
                     // draw pins `bgDelay = 1000` and overwrites `EvilTileCount`
                     // from `bgAlphaFrontLayer[1]` before `SetBackColor` reads
                     // CorruptionBiomeInfluence (F568 c3144). `Main.gameMenu`:
-                    // the in-world virtual keyboard (`ChestRename`/`SignEdit`)
-                    // is a `Main.InGameUI` overlay (`IngameFancyUI.cs:86-160`)
-                    // and never sets `gameMenu`.
-                    let keyboard_overlay = matches!(
-                        front.as_ref(),
-                        Some(crate::app::flow::FrontScreen::Keyboard(s))
-                            if matches!(
-                                s.tail,
-                                crate::app::flow::KeyboardTail::ChestRename
-                                    | crate::app::flow::KeyboardTail::SignEdit
-                            )
-                    );
-                    let game_menu = menu.is_some() || (front.is_some() && !keyboard_overlay);
+                    // the in-world virtual keyboard (`ChestRename`/`SignEdit`/
+                    // `DebugCommandSearch`/`DebugLoadoutSearch`, A07-0003) is a
+                    // `Main.InGameUI` overlay (`IngameFancyUI.cs:86-160`) and
+                    // never sets `gameMenu`; the hoisted predicate covers all
+                    // four in-game tails.
+                    let game_menu = menu.is_some() || (front.is_some() && !in_world_keyboard);
                     let menu_or_server =
                         game_menu || matches!(self.net, crate::app::NetRole::Host(_));
                     if menu_or_server {
@@ -3754,7 +3779,7 @@ impl App {
                             logical_screen,
                             wind.speed_current,
                             player.as_ref().map(|p| p.vx).unwrap_or(0.0),
-                            menu.is_some() || front.is_some(),
+                            is_front,
                             world.day_rate(),
                             rain.raw_alpha(),
                             bg_alpha_front[4],
@@ -4012,11 +4037,9 @@ impl App {
                     // drunkWorldGen` kill is applied inside via `game_menu`.
                     // `Main.gameMenu` excludes the in-world virtual keyboard
                     // (`FrontScreen::Keyboard` is `Main.InGameUI`,
-                    // `IngameFancyUI.cs:86-160`).
-                    let game_menu = menu.is_some()
-                        || front.as_ref().is_some_and(|f| {
-                            !matches!(f, crate::app::flow::FrontScreen::Keyboard(_))
-                        });
+                    // `IngameFancyUI.cs:86-160`). A07-0003: only the four
+                    // in-game keyboard tails are excluded from `gameMenu`.
+                    let game_menu = menu.is_some() || (front.is_some() && !in_world_keyboard);
                     if game_menu {
                         let map_fullscreen =
                             settings.map_enabled && map.as_ref().is_some_and(|m| m.open);
@@ -4090,7 +4113,7 @@ impl App {
                     {
                         let allow_effects = !self.stepper.drawn_this_update;
                         let dust_ctx = crate::app::spawn_ctx_from(
-                            menu.is_some() || front.is_some(),
+                            is_front,
                             self.game_paused,
                             draw_cam,
                             screen,
@@ -4151,14 +4174,13 @@ impl App {
                         );
                     }
                     if !reuse_world && !layer_targets_on {
-                        // W4-g85: the NewDust internals' `Main.rand`
-                        // stand-in — the `frame_rng` clone snapshot (the
-                        // d54 break-seam convention: the draw holds
-                        // `&World`, so the stream rides a copy written
-                        // back after the pass).
-                        let mut orb_rand = world.frame_rng.clone();
+                        // A07-0004 / `Main.cs:1391`: `Main.rand` is ONE global
+                        // stream — the orb-family `NewDust` rolls and the
+                        // foliage/bone-arm draws share `rngs.global()` (the bare
+                        // `Main.rand` stand-in), never `world.frame_rng` (the
+                        // worldgen `genRand` framing stream).
                         let orb_ctx = crate::app::spawn_ctx_from(
-                            menu.is_some() || front.is_some(),
+                            is_front,
                             game_paused_for_specials,
                             *camera,
                             screen,
@@ -4345,10 +4367,9 @@ impl App {
                             // W4-g85: the orb-family emit slice
                             // (`DrawTiles_EmitParticles`' :7335/:7413 arms).
                             // The pool is the same `dust` above; the NewDust
-                            // internals ride the `orb_rand` snapshot
-                            // (Main.rand, S1-E-1). `game_paused` is the WoF
-                            // mouth clock's pause gate (`Main.cs:38427`).
-                            &mut orb_rand,
+                            // internals ride the single `main_rand` stream
+                            // (Main.rand, S1-E-1, A07-0004). `game_paused` is
+                            // the WoF mouth clock's pause gate (`Main.cs:38427`).
                             &orb_ctx,
                             game_paused_for_specials,
                             // W4-d70: the Moon Lord parts' `GetMoonLordColoring`
@@ -4386,7 +4407,6 @@ impl App {
                             // while dead, `TileDrawing.cs:5194`).
                             player.as_ref().map(|p| p.center().0),
                         );
-                        world.frame_rng = orb_rand;
                         *world_key = Some(key);
                     }
                     // `Main.essScale`'s drift (`Main.cs:63969-63982`) now runs
@@ -4465,7 +4485,7 @@ impl App {
                     {
                         let allow_effects = !self.stepper.drawn_this_update;
                         let dust_ctx = crate::app::spawn_ctx_from(
-                            menu.is_some() || front.is_some(),
+                            is_front,
                             self.game_paused,
                             draw_cam,
                             screen,
@@ -5910,7 +5930,10 @@ impl App {
                     let map_scale = settings.map_scale;
                     if settings.map_enabled
                         && menu.is_none()
-                        && front.is_none()
+                        // A07-0003: the in-world keyboard keeps the HUD layers
+                        // (`IngameFancyUI.Draw` returns true, `Main.cs:47386-47390`
+                        // -> layer 16 `DrawInterface_16_MapOrMinimap`).
+                        && (front.is_none() || in_world_keyboard)
                         && !crate::env::no_hud()
                         && !fullscreen_map
                         && !hide_ui
@@ -6438,7 +6461,10 @@ impl App {
                     // `DrawProjectiles` :63956 etc.).
                     if settings.map_enabled
                         && menu.is_none()
-                        && front.is_none()
+                        // A07-0003: `Main.cs:63936-63940` gates the style-2
+                        // overlay only on `!mapFullscreen && mapStyle == 2`, not
+                        // on the in-world `Main.InGameUI` keyboard.
+                        && (front.is_none() || in_world_keyboard)
                         && !crate::env::no_hud()
                         && !fullscreen_map
                         && self.map_style == 2
@@ -6903,6 +6929,7 @@ impl App {
                             worldgen_debug: worldgen_debug_pre.clone(),
                             worldgen_debug_open: self.worldgen_debug_open,
                             worldgen_debug_search: self.worldgen_debug_search.as_str(),
+                            worldgen_debug_overlay: &self.worldgen_debug_ui,
                             hint: &mut *front_hint,
                             // `Main.mouseTextColor` (`UICharacterCreation.cs:2017`).
                             mouse_text_color: self.mouse_text_color,
@@ -7302,14 +7329,11 @@ impl App {
                         // window up. `CreativeUI.Blocked` is true for ANY
                         // open container (`chest != -1`: -2 piggy bank ..
                         // -5 void vault) or a tile-entity anchor in use
-                        // (`CreativeUI.cs:47-65`). Inline the fields — a
-                        // method taking `&self` conflicts with the live
-                        // `gpu` borrow.
-                        let journey_menu_enabled = self
-                            .session_draft
-                            .as_ref()
-                            .map_or(0, |d| d.difficulty)
-                            == 3
+                        // (`CreativeUI.cs:47-65`). Reads the frame-head
+                        // `active_difficulty` snapshot (`Main.LocalPlayer.
+                        // difficulty`, A09-0010) — a whole-`self` call
+                        // conflicts with the live `gpu` borrow.
+                        let journey_menu_enabled = active_difficulty == 3
                             && !ui::journey::blocked(
                                 self.talk_npc.is_some(),
                                 tile_entity_anchor_in_use
@@ -7437,15 +7461,17 @@ impl App {
                         // `NewCraftingUI.OnActivate` (`:904`):
                         // `_selectedRecipeIndex = Main.numAvailableRecipes < 0
                         // ? null : Main.availableRecipe[Main.focusRecipe]` —
-                        // the raw recipe index the grid's selection overlay
-                        // marks (`UpdateContents` `:612-622` clears it once
-                        // the focused recipe leaves the available list).
-                        // `focus_recipe` is a RAW availableRecipe position
-                        // (W4-f23 deviation fix — the click path stores the
-                        // position, `HandleCraftSlot` `:510`).
-                        let craft_selected = (self.focus_recipe >= 0)
-                            .then(|| craft_available.get(self.focus_recipe as usize).copied())
-                            .flatten();
+                        // the recipe-table index the grid's selection overlay
+                        // marks. `UpdateContents` (`:618-629`) keeps it while
+                        // the persistent lookup entry exists (even after its
+                        // ingredients run out: SelectedEntry stays non-null
+                        // with Available=false), clearing it only on a lookup
+                        // miss or a station-filter rejection. `selected_recipe`
+                        // is that persisted selection; deriving it from
+                        // `available[focus_recipe]` retargeted the highlight
+                        // and detail to another recipe when the selected one
+                        // lapsed (A08-0015 / NewCraftingUI.cs:242-251).
+                        let craft_selected = self.selected_recipe;
                         // The craft grid's scrollbar frame, in
                         // `UIScrollbar.DrawSelf`'s order (`:103-124`):
                         // `SetView`'s clamp rides every rebuild
@@ -8044,8 +8070,11 @@ impl App {
                                 || self.keys.contains(&winit::keyboard::KeyCode::ShiftRight),
                             // The Journey powers menu (W4-c24) —
                             // `CreativeUI.Draw`'s gate (`CreativeUI.cs:98-102`):
-                            // the difficulty-3 player, unblocked.
-                            (self.session_draft.as_ref().map_or(0, |d| d.difficulty) == 3
+                            // the difficulty-3 player, unblocked. `active_difficulty`
+                            // (frame-head snapshot of `active_player_difficulty`,
+                            // A09-0010) also holds for a `.plr`-loaded card after
+                            // `swap_world`, where `session_draft` is None.
+                            (active_difficulty == 3
                                 && !ui::journey::blocked(
                                     self.talk_npc.is_some(),
                                     tile_entity_anchor_in_use
@@ -8226,6 +8255,31 @@ impl App {
                             // `GlyphTagHandler.GlyphStyle` (`Main.cs:4621`):
                             // the chat `[g:N]` glyph row (-1 auto).
                             settings.glyph_style,
+                            // A08-0016 — `Main.Achievements` and the
+                            // `Main.achievementAdvisorMouseOver` hover latch
+                            // (`UI/AchievementAdvisor.cs:75`, `:167-183`).
+                            &self.achievements,
+                            &mut self.achievement_advisor_mouse_over,
+                            // A08-0013 — `DrawInterface_21_HairWindow` →
+                            // `DrawHairWindow` (`Main.cs:46952-46958`,
+                            // `:44856-45293`): the hair previews read
+                            // `player_assets`, the state snapshot the
+                            // `hair_window::frame_tick` half produced this frame.
+                            player_assets,
+                            ui::hair_window::HairWindowDrawState {
+                                open: self.hair_window,
+                                hair_start: self.hair_start,
+                                h_bar: self.hair_h_bar,
+                                s_bar: self.hair_s_bar,
+                                l_bar: self.hair_l_bar,
+                                buy_hover: self.hair_buy_hover,
+                                cancel_hover: self.hair_cancel_hover,
+                                grab_slider: self.hair_grab_slider,
+                                old_hair_style: self.old_hair_style,
+                                old_hair_color: self.old_hair_color,
+                                discount_available: self.discount_available,
+                                price_adjustment: self.shopping_settings.price_adjustment,
+                            },
                         );
                         self.sign_ime_anchor = sign_ime_anchor;
                         // c22830 — `NPCChatPanel.Close` (`NPCChatPanel.cs:54-57`,
@@ -8346,7 +8400,7 @@ impl App {
                             &self.achievements_categories,
                             &self.achievements_order,
                             ui_mouse,
-                            menu.is_some() || front.is_some(),
+                            is_front,
                             self.mouse_text_color,
                             self.achievements_scroll_drag.is_some(),
                             self.achievements_handle_hover,
@@ -8513,6 +8567,8 @@ impl App {
                             self.inventory_open,
                             self.ingame_options.open,
                             true,
+                            // A08-0017 — the `PlayerResourcesSet` style key.
+                            settings.resource_sets.as_str(),
                         );
                         // `IngameFancyUI.MouseOver` (`IngameFancyUI.cs:232-238`):
                         // `Main.inFancyUI && Main.InGameUI.IsElementUnderMouse()`
@@ -9401,14 +9457,12 @@ impl App {
                                 self.equip.armor.get(1).map_or(0, |s| if s.count > 0 { s.kind } else { 0 }),
                                 self.equip.armor.get(2).map_or(0, |s| if s.count > 0 { s.kind } else { 0 }),
                             ];
-                            // The gated path's orb-family stream: the fused
-                            // pass clones `world.frame_rng` and writes it back
-                            // after the tile draw (the d54 break-seam
-                            // convention); the layer path does the same around
-                            // its `draw_tiles` callbacks.
-                            let mut layer_orb_rand = world.frame_rng.clone();
+                            // A07-0004 / `Main.cs:1391`: the layer path's orb
+                            // rolls ride the same single `Main.rand` stand-in
+                            // (`self.rngs.global()` in `main_rand` below), not
+                            // `world.frame_rng`.
                             let layer_orb_ctx = crate::app::spawn_ctx_from(
-                                menu.is_some() || front.is_some(),
+                                is_front,
                                 game_paused_for_specials,
                                 *camera,
                                 screen,
@@ -9479,7 +9533,6 @@ impl App {
                                 dust,
                                 spawn_ctx: &draw_spawn_ctx,
                                 martian_light: self.martian_light,
-                                orb_main_rand: &mut layer_orb_rand,
                                 orb_ctx: &layer_orb_ctx,
                                 game_paused: game_paused_for_specials,
                                 latest_filter_strength: filter_driver.latest_filter_strength,
@@ -9592,14 +9645,13 @@ impl App {
                             crate::app::layer_targets::composite_water(
                                 gpu, renderer, family, &lf, compositor, &view, now_secs,
                             );
-                            // Write the orb-family stream back (the fused
-                            // path's `world.frame_rng = orb_rand`), after the
-                            // last `lf` borrow.
-                            world.frame_rng = layer_orb_rand;
                             // The map batches + the interface over the
                             // composited world (the fx range holds the
                             // rain/gore/projectile passes pushed above).
-                            if menu.is_some() || front.is_some() {
+                            // A07-0003: the front-end UIScaleMatrix override
+                            // is a `gameMenu` path only; the in-world keyboard
+                            // renders its UI in the normal in-world batch.
+                            if is_front {
                                 renderer.set_screen_override(Some([
                                     ui_screen.x,
                                     ui_screen.y,
@@ -9689,7 +9741,7 @@ impl App {
                                 water_mask: water_mask.as_ref().and_then(|m| m.texture()),
                             },
                         );
-                        if menu.is_some() || front.is_some() {
+                        if is_front {
                             renderer.set_screen_override(Some([ui_screen.x, ui_screen.y]));
                         }
                         let ui_stats =
@@ -9698,7 +9750,7 @@ impl App {
                         stats.instances += ui_stats.instances;
                         stats.draw_calls += ui_stats.draw_calls;
                         stats.uploaded_bytes += ui_stats.uploaded_bytes;
-                    } else if menu.is_some() || front.is_some() {
+                    } else if is_front {
                         // `Main.PreDrawMenu`'s `UIScaleMatrix`: the menu's
                         // interface half renders at the logical grid and the
                         // viewport override stretches it to the backbuffer.
@@ -9822,6 +9874,8 @@ impl App {
             completed_steps: snap.completed_steps,
             micro_flags: job.micro_flags,
             classic_flags: job.seed_flags,
+            // A08-0020: the row-click `Pass.Enable()`/`Disable()` overrides.
+            enabled_overrides: job.pass_overrides(),
         })
     }
 
@@ -10451,6 +10505,20 @@ mod w4_f23_closeout_craft_list_tests {
             !app.craft_grid_shown.is_empty(),
             "the normal menu shows the recipe rows"
         );
+    }
+
+    /// A08-0015 — the grid selection / detail fallback gets the persisted
+    /// `selected_recipe` (`NewCraftingUI._selectedRecipeIndex`, kept while a
+    /// lapsed recipe stays in `_recipeListLookup`, `:242-251`, `:618-629`),
+    /// not `available[focus_recipe]`: the raw focus row shifts to another
+    /// recipe once the selected one's ingredients run out.
+    #[test]
+    fn a08_0015_craft_selection_is_the_persisted_selected_recipe() {
+        let src = include_str!("draw.rs");
+        let sel = ["let craft_selected = ", "self.selected_recipe;"].concat();
+        assert!(src.contains(&sel), "draw feeds the persisted selection");
+        let stale = ["craft_available.get(self.", "focus_recipe as usize)"].concat();
+        assert!(!src.contains(&stale), "not the shifted raw focus row");
     }
 }
 
@@ -12048,5 +12116,219 @@ mod audit3_f551_tests {
             cached.contains(tick.as_str()),
             "cached frames tick sun_circle once"
         );
+    }
+}
+
+#[cfg(test)]
+mod a07_p075_tests {
+    use super::is_in_world_keyboard;
+    use crate::app::flow::{FrontScreen, KeyboardSession, KeyboardTail};
+
+    fn keyboard_front(tail: KeyboardTail, context: crate::ui::keyboard::Context) -> FrontScreen {
+        let request = crate::ui::keyboard::Request {
+            label: String::new(),
+            initial: String::new(),
+            allow_empty: false,
+            max_length: 20,
+            context,
+        };
+        let state = crate::ui::keyboard::KeyboardState::new(&request);
+        FrontScreen::Keyboard(Box::new(KeyboardSession {
+            request,
+            state,
+            back: None,
+            tail,
+            rename_index: None,
+            text_tint: [1.0; 4],
+        }))
+    }
+
+    /// A07-0003 — `Main.cs:17441-17443`, `:63822-63835` +
+    /// `IngameFancyUI.OpenVirtualKeyboard` (`IngameFancyUI.cs:86-160`): the
+    /// in-world virtual keyboard is a `Main.InGameUI` overlay and never sets
+    /// `Main.gameMenu`; only the four in-game tails are excluded from
+    /// `is_front` / `menu_background_update`, every front-end keyboard still
+    /// counts as the menu.
+    #[test]
+    fn a07_0003_in_world_keyboard_is_not_game_menu() {
+        use crate::ui::keyboard::Context;
+        let in_world = [
+            (KeyboardTail::ChestRename, Context::Chest),
+            (KeyboardTail::SignEdit, Context::Sign),
+            (KeyboardTail::DebugCommandSearch, Context::Text),
+            (KeyboardTail::DebugLoadoutSearch, Context::Text),
+        ];
+        for (tail, ctx) in in_world {
+            let front = keyboard_front(tail, ctx);
+            assert!(
+                is_in_world_keyboard(Some(&front)),
+                "{tail:?} is a Main.InGameUI overlay, not gameMenu"
+            );
+        }
+        let front_end = [
+            KeyboardTail::Rename,
+            KeyboardTail::WorldRename,
+            KeyboardTail::Name,
+            KeyboardTail::NameAndCreate,
+            KeyboardTail::WorldName,
+            KeyboardTail::WorldSeed,
+            KeyboardTail::WorldNameAndCreate,
+            KeyboardTail::WorldGenDebugSearch,
+            KeyboardTail::WorldImport,
+        ];
+        for tail in front_end {
+            let front = keyboard_front(tail, Context::Text);
+            assert!(
+                !is_in_world_keyboard(Some(&front)),
+                "{tail:?} is a front-end screen (Main.gameMenu stays true)"
+            );
+        }
+        assert!(!is_in_world_keyboard(Some(&FrontScreen::CharSelect)));
+        assert!(!is_in_world_keyboard(None));
+
+        // The draw head hoists the predicate ahead of `menu_background_update`
+        // and `is_front`, and every `gameMenu` gate uses the corrected value.
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let hoist = [
+            "let in_world_keyboard = ",
+            "is_in_world_keyboard(self.front.as_ref());",
+        ]
+        .concat();
+        let call = [
+            "self.menu_background_update(screen, dt, ",
+            "in_world_keyboard);",
+        ]
+        .concat();
+        let is_front = [
+            "let is_front = self.menu.is_some() || ",
+            "(self.front.is_some() && !in_world_keyboard);",
+        ]
+        .concat();
+        let hoist_at = src
+            .find(hoist.as_str())
+            .expect("hoisted in-world keyboard predicate");
+        let call_at = src
+            .find(call.as_str())
+            .expect("menu_background_update passes the predicate");
+        let front_at = src
+            .find(is_front.as_str())
+            .expect("is_front excludes the in-world keyboard");
+        assert!(
+            hoist_at < call_at && call_at < front_at,
+            "predicate hoisted before both users"
+        );
+        let raw_is_front = ["let is_front = self.menu.is_some() || ", "self.front.is_some();"].concat();
+        assert!(
+            !src.contains(raw_is_front.as_str()),
+            "the raw front-screen is_front predicate is gone"
+        );
+        let raw_sky = [
+            "if self.menu.is_some() || ",
+            "self.front.is_some() {",
+        ]
+        .concat();
+        assert!(
+            !src.contains(raw_sky.as_str()),
+            "the raw sky-clear gameMenu predicate is gone"
+        );
+        let clear_at = src
+            .find("self.lantern_sky.menu_clear();")
+            .expect("lantern sky clear");
+        let clear_gate = src[..clear_at]
+            .rfind("if is_front {")
+            .expect("is_front guards the sky clear");
+        assert!(clear_at - clear_gate < 200, "sky clear is gated on is_front");
+        let menu_gate = [
+            "if self.menu.is_none() && ",
+            "(self.front.is_none() || in_world_keyboard) {",
+        ]
+        .concat();
+        assert!(
+            src.contains(menu_gate.as_str()),
+            "menu_background_update returns for the in-world keyboard"
+        );
+        let keyboard_overlay = ["let keyboard_overlay = ", "matches!("].concat();
+        assert!(
+            !src.contains(keyboard_overlay.as_str()),
+            "the partial two-tail overlay list is gone"
+        );
+        let map_gate = ["&& (front.is_none() || ", "in_world_keyboard)"].concat();
+        assert!(
+            src.matches(map_gate.as_str()).count() >= 4,
+            "minimap, style-2 overlay, wire radial and map reveal keep running under the keyboard"
+        );
+    }
+
+    /// A07-0004 — `Main.cs:1391`: `Main.rand` is one persistent stream. The
+    /// tile-draw orb-family rolls (`Dust.NewDust`, `KillTile_MakeTileDust`,
+    /// `EmitTreeLeaves`, the bone-arm puffs) and the ore/leaf emissions all use
+    /// the same `rngs.global()` stand-in; the render path never clones or
+    /// writes back `world.frame_rng` (the worldgen framing stream).
+    #[test]
+    fn a07_0004_main_rand_is_one_persistent_stream() {
+        let draw = include_str!("draw.rs");
+        let clone = ["world.frame_", "rng.clone()"].concat();
+        let write = ["world.frame_", "rng = "].concat();
+        let orb_main = ["orb_main", "_rand"].concat();
+        let orb_local = ["orb", "_rand"].concat();
+        assert!(
+            !draw.contains(clone.as_str()),
+            "draw does not snapshot the world framing stream"
+        );
+        assert!(
+            !draw.contains(write.as_str()),
+            "draw does not write the world framing stream back"
+        );
+        assert!(
+            !draw.contains(orb_main.as_str()),
+            "no second orb stream parameter"
+        );
+        assert!(
+            !draw.contains(orb_local.as_str()),
+            "no orb local snapshot"
+        );
+
+        let tiles = include_str!("../../render/tiles.rs");
+        assert!(
+            !tiles.contains(orb_main.as_str()),
+            "draw_tiles takes one Main.rand stream"
+        );
+        let framing = ["world.frame_", "rng"].concat();
+        assert!(
+            !tiles.contains(framing.as_str()),
+            "tiles never touch the world framing stream"
+        );
+        let body = &tiles[tiles
+            .find("pub(crate) fn draw_tiles(")
+            .expect("draw_tiles")..];
+        let shared = [
+            "tr_core::worldgen_dust_tile::",
+            "kill_tile_make_tile_dust_shared(",
+        ]
+        .concat();
+        let at = body.find(shared.as_str()).expect("KillTile_MakeTileDust replay");
+        let call = &body[at..at + body[at..].find(");").expect("call end")];
+        assert!(
+            call.contains("main_rand,"),
+            "KillTile_MakeTileDust rolls on main_rand"
+        );
+
+        let capture = include_str!("../capture_driver.rs");
+        let cap_frame = ["self.world.frame_", "rng"].concat();
+        assert!(
+            !capture.contains(cap_frame.as_str()),
+            "capture does not snapshot the framing stream"
+        );
+        let cap_orb = ["capture_orb", "_rand"].concat();
+        assert!(
+            !capture.contains(cap_orb.as_str()),
+            "capture has no orb snapshot"
+        );
+        assert!(
+            capture.contains("main_rand: self.rngs.global(),"),
+            "capture feeds the global Main.rand"
+        );
+        assert!(!include_str!("../capture_render.rs").contains(orb_main.as_str()));
+        assert!(!include_str!("../layer_targets.rs").contains(orb_main.as_str()));
     }
 }

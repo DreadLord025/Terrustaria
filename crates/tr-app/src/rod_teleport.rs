@@ -290,11 +290,15 @@ fn run_rod_arm(app: &mut App, held: crate::item::ItemSlot) {
     {
         return;
     }
-    // `:45986` Teleport(point, 1). (`:45987` SendData(65) — no SP port.)
+    // `:45986` Teleport(point, 1). (`:45987` SendData(65) — A09-0029.)
     // Queues + drains the Entry/Exit pair on UpdatePlayers inside the
     // editing tail — BEFORE the chaos `Next(2)` below (W4-g89j GAP-7);
     // both rods' dust drains (the 5335 early return is after the drain).
     rod_teleport(app, point);
+    // `:45987` — `NetMessage.SendData(65, -1, -1, null, 0, whoAmI, point.X,
+    // point.Y, 1)`: the client sends it to the host, the host broadcasts it
+    // to its clients, SP is a no-op (`NetMessage.SendData`'s netMode dispatch).
+    app.send_player_teleport_65(point.x, point.y, 1, 0, None);
     // `:45988-45991` — the Rod of Harmony skips the chaos block entirely.
     if held.kind != ROD_OF_DISCORD {
         return;

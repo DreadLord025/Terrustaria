@@ -93,6 +93,17 @@ pub(crate) fn front_draws_own_cursor(
     )
 }
 
+/// A09-0008 / `LegacySoundPlayer.cs:386-389`, `Main.cs:53415`: the
+/// `Main.netMode == 2` positioned-sound guard belongs only to the dedicated
+/// server process. The port's `NetRole::Host` folds that process together
+/// with the Host & Play player's netMode-1 client (`Netplay.StartTcpClient`)
+/// into one `App`, so the audio listener is a server only when the host has
+/// no local player (the headless server harness).
+#[inline]
+fn listener_is_server(host_role: bool, has_local_player: bool) -> bool {
+    host_role && !has_local_player
+}
+
 impl App {
     /// Records one world-branch phase for the order-pinning test below
     /// (`S1-B-1`). A no-op outside `cfg(test)` — the phase names exist to make
@@ -819,11 +830,16 @@ impl App {
                 game_menu: self.menu.is_some()
                     || (self.front.is_some() && !in_world_keyboard),
                 // The worldgen worker never plays (the port's generation runs to
-                // completion before the frame loop starts); `netMode == 2` is the
-                // `NetRole::Host` server role (`LegacySoundPlayer.cs:382-388`,
-                // S1-E-24).
+                // completion before the frame loop starts).
                 generating_or_loading: false,
-                server: matches!(self.net, crate::app::NetRole::Host(_)),
+                // A09-0008 / `LegacySoundPlayer.cs:386-389`, `Main.cs:53415`:
+                // `netMode == 2` guards only the dedicated server process; the
+                // Host & Play human is a netMode-1 client (`Netplay.StartTcpClient`)
+                // that owns the local player here, so it hears positioned cues.
+                server: listener_is_server(
+                    matches!(self.net, crate::app::NetRole::Host(_)),
+                    self.player.is_some(),
+                ),
             });
             // `Main.musicVolume` — the tracked `SoundType.Music` slider
             // (`ActiveSound.cs:160-162`), mirrored next to the listener.
@@ -4317,6 +4333,45 @@ mod tests {
             phase_trace::take(),
             ["map"],
             "the capture gate precedes the pre-menu cluster; only the DoDraw map block emits"
+        );
+    }
+
+    /// A09-0008 — `LegacySoundPlayer.cs:386-389`, `Main.cs:53415`: the
+    /// `netMode == 2` guard belongs only to the dedicated server process; the
+    /// Host & Play player is a netMode-1 client, so its listener must not be
+    /// flagged `server` and positioned cues must reach `play_sound`.
+    #[test]
+    fn a09_0008_host_player_listener_is_not_the_dedicated_server() {
+        assert!(
+            !super::listener_is_server(true, true),
+            "Host with its local player is the netMode-1 client"
+        );
+        assert!(
+            super::listener_is_server(true, false),
+            "a headless host (no local player) keeps the server guard"
+        );
+        assert!(!super::listener_is_server(false, true));
+        assert!(!super::listener_is_server(false, false));
+        let host_player = crate::sound::Listener {
+            camera_center: (0.0, 0.0),
+            sound_volume: 1.0,
+            ambient_volume: 1.0,
+            quiet_ambient_sounds: false,
+            game_menu: false,
+            generating_or_loading: false,
+            server: super::listener_is_server(true, true),
+        };
+        assert!(
+            crate::sound::play_sound(0, 8.0, 8.0, host_player, 1.0).is_some(),
+            "the hosting player hears a positioned cue"
+        );
+        let headless = crate::sound::Listener {
+            server: super::listener_is_server(true, false),
+            ..host_player
+        };
+        assert!(
+            crate::sound::play_sound(0, 8.0, 8.0, headless, 1.0).is_none(),
+            "the headless netMode-2 host stays silent for positioned cues"
         );
     }
 }

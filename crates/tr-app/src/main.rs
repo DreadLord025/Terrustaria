@@ -807,6 +807,9 @@ mod player_wing_dust;
 // ItemCheck_UseTeleportRod (Player.cs:45476-45534) + the chaos-state tax.
 // Wired into update_editing (the recall/boss-spawner seam).
 mod rod_teleport;
+// A09-0027: the Portal Gun portal helper (PortalHelper.UpdatePortalPoints /
+// TryGoingThroughPortals / SyncPortalsOnPlayerJoin).
+mod portal_helper;
 mod regen;
 mod research;
 mod sand;
@@ -1372,6 +1375,16 @@ fn run() -> Result<()> {
     if boot_world {
         app.enter_loaded_world();
     }
+    // A09-0012 / `LaunchInitializer.cs:53-56` + `Main.cs:5429-5435`: `-host`
+    // only runs `Main.AutoHost()` — `menuMultiplayer = true`, `menuServer =
+    // true`, `menuMode = 1` (character select). It never boots the listen
+    // server here (`Main.HostAndPlay`, `Main.cs:53359-53417`, starts it from
+    // the world select + password page via `App::start_hosting`) and it does
+    // not skip the menu. Applied once on the boot App only, so `swap_world`'s
+    // `App::new` rebuild keeps the hosted world live.
+    if app.menu.is_some() && crate::env::auto_host().is_some() {
+        app.apply_auto_host();
+    }
     // `MapHelper.LoadMap`: restore the explored map from the `.map` sidecar.
     app.static_sheets = boot_static;
     app.fonts_cache = boot_fonts;
@@ -1466,8 +1479,8 @@ fn unescape_uri(s: &str) -> String {
 /// `Netplay.ListenPort` (default 7777, `Netplay.cs:93`); `-j`/`-join` becomes
 /// the `ip:port` auto-join target (`Main.AutoJoin`, `Main.cs:5419-5427`);
 /// `-pass`/`-password` is URL-unescaped (`Main.ConvertFromSafeArgument`,
-/// `:5174-5177`); `-host` is `Main.AutoHost` (`:5429-5435`) mapped onto the
-/// port's in-process auto-host seam.
+/// `:5174-5177`); `-host` is `Main.AutoHost` (`:5429-5435`) — the menu host
+/// intent, not an immediate server boot (A09-0012).
 fn client_launch_params(args: &[String]) -> ClientLaunchParams {
     let launch = parse_arguments(args);
     let port = launch

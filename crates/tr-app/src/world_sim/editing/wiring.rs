@@ -126,6 +126,51 @@ fn can_do_wire_stuff_here(app: &App, tx: i32, ty: i32) -> bool {
     true
 }
 
+/// A09-0034 / `Player.cs:47279`, `:47301-47392` (`NetMessage.SendData(17,
+/// -1, -1, null, kind, tileTargetX, tileTargetY)`): the wiring tools' single
+/// cell `17 TileEdit` (value/style 0). A client sends the `17` body to the
+/// host (`C2s::TileEdit`, which the host's `case 17` applies and relays); the
+/// host broadcasts `S2c::TileEdit` to every client (the C# server's
+/// `SendData(17, -1, -1, ...)` reaches all peers); single-player does nothing.
+fn send_wire_edit(app: &App, tx: i32, ty: i32, kind: u8) {
+    let edit = crate::net::TileEdit {
+        kind,
+        x: tx as i16,
+        y: ty as i16,
+        value: 0,
+        style: 0,
+    };
+    match &app.net {
+        crate::app::NetRole::Client(client) => client.send(&crate::net::C2s::TileEdit(edit)),
+        crate::app::NetRole::Host(server) => server.broadcast(&crate::net::S2c::TileEdit(edit)),
+        crate::app::NetRole::Off => {}
+    }
+}
+
+/// The `17` kind of a wire placement (`Player.cs:47279` red 5, `:47301` blue
+/// 10, `:47323` green 12, `:47345` yellow 16; `MessageBuffer.cs:1239-1286`).
+fn place_wire_edit_kind(color: tr_core::wiring::WireColor) -> u8 {
+    use tr_core::wiring::WireColor;
+    match color {
+        WireColor::Red => 5,
+        WireColor::Blue => 10,
+        WireColor::Green => 12,
+        WireColor::Yellow => 16,
+    }
+}
+
+/// The `17` kind of a wire cut (`Player.cs:47358-47373`: yellow 17, green 13,
+/// blue 11, red 6; `MessageBuffer.cs:1243-1289`).
+fn kill_wire_edit_kind(color: tr_core::wiring::WireColor) -> u8 {
+    use tr_core::wiring::WireColor;
+    match color {
+        WireColor::Red => 6,
+        WireColor::Blue => 11,
+        WireColor::Green => 13,
+        WireColor::Yellow => 17,
+    }
+}
+
 /// `Player.ItemCheck_UseWiringTools` (`Player.cs:47243-47412`): the wrench
 /// family places the wires, the cutter takes them off and the Actuator item
 /// turns the tile into an actuator. The tools consume a Wire item (530) from
@@ -163,6 +208,8 @@ pub(crate) fn use_wiring_tool(app: &mut App, tx: i32, ty: i32) -> bool {
                 *cell = crate::item::EMPTY_SLOT;
             }
             wire_placed_feedback(app, tx, ty);
+            // `Player.cs:47279`/`:47301`/`:47323`/`:47345`: SendData(17, kind).
+            send_wire_edit(app, tx, ty, place_wire_edit_kind(color));
             true
         }
         WiringTool::Cut => {
@@ -177,21 +224,28 @@ pub(crate) fn use_wiring_tool(app: &mut App, tx: i32, ty: i32) -> bool {
                 // `Player.ItemCheck` (`Player.cs:47350`) — every draw rides
                 // the `UpdatePlayers` stream in that order.
                 wire_cut_feedback(app, tx, ty);
-                let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                // `Item.NewItem(source, i * 16, j * 16, 16, 16, 849)`: the
-                // rect overload centres the 16×16 `WorldItem` at
-                // `(i*16+8, j*16+8)` (`Item.cs:41841-41843`) -> the box left
-                // edge is `i*16` (c25071; the old tile entry added +1 px).
-                spawn_item_drop_centre(
-                    &mut app.items,
-                    rng,
-                    ACTUATOR_ITEM,
-                    1,
-                    glam::Vec2::new(tx as f32 * TILE_PX + 8.0, ty as f32 * TILE_PX + 8.0),
-                );
+                // A09-0034 / `WorldGen.cs:58617` (`if (Main.netMode != 1)`):
+                // a client spawns no drop — the host's `17` kind 9 spawn
+                // owns the item and syncs it back as `21`.
+                if !matches!(app.net, crate::app::NetRole::Client(_)) {
+                    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                    // `Item.NewItem(source, i * 16, j * 16, 16, 16, 849)`: the
+                    // rect overload centres the 16×16 `WorldItem` at
+                    // `(i*16+8, j*16+8)` (`Item.cs:41841-41843`) -> the box left
+                    // edge is `i*16` (c25071; the old tile entry added +1 px).
+                    spawn_item_drop_centre(
+                        &mut app.items,
+                        rng,
+                        ACTUATOR_ITEM,
+                        1,
+                        glam::Vec2::new(tx as f32 * TILE_PX + 8.0, ty as f32 * TILE_PX + 8.0),
+                    );
+                }
                 let ctx = app.spawn_ctx();
                 let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
                 tr_core::worldgen_dust::kill_actuator_dust(tx, ty, rng, &mut app.dust, &ctx, &app.world);
+                // `Player.cs:47353`: SendData(17, 9) (`KillActuator`).
+                send_wire_edit(app, tx, ty, 9);
                 return true;
             }
             use tr_core::wiring::WireColor;
@@ -210,19 +264,26 @@ pub(crate) fn use_wiring_tool(app: &mut App, tx: i32, ty: i32) -> bool {
                     // `Player.ItemCheck` (`Player.cs:47355-47374`) — every
                     // draw rides `UpdatePlayers` in that order.
                     wire_cut_feedback(app, tx, ty);
-                    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                    // Same rect-centre spawn as the actuator drop (`:58719`,
-                    // `Item.cs:41841-41843`): box left = `i*16` (c25071).
-                    spawn_item_drop_centre(
-                        &mut app.items,
-                        rng,
-                        WIRE_ITEM,
-                        1,
-                        glam::Vec2::new(tx as f32 * TILE_PX + 8.0, ty as f32 * TILE_PX + 8.0),
-                    );
+                    // A09-0034 / `WorldGen.cs:58717` (`if (Main.netMode != 1)`):
+                    // no client-side drop; the host's `17` kind 6/11/13/17
+                    // spawn owns the item and syncs it back as `21`.
+                    if !matches!(app.net, crate::app::NetRole::Client(_)) {
+                        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                        // Same rect-centre spawn as the actuator drop (`:58719`,
+                        // `Item.cs:41841-41843`): box left = `i*16` (c25071).
+                        spawn_item_drop_centre(
+                            &mut app.items,
+                            rng,
+                            WIRE_ITEM,
+                            1,
+                            glam::Vec2::new(tx as f32 * TILE_PX + 8.0, ty as f32 * TILE_PX + 8.0),
+                        );
+                    }
                     let ctx = app.spawn_ctx();
                     let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
                     tr_core::worldgen_dust::kill_wire_dust(tx, ty, rng, &mut app.dust, &ctx, &app.world);
+                    // `Player.cs:47358-47373`: SendData(17, 17/13/11/6).
+                    send_wire_edit(app, tx, ty, kill_wire_edit_kind(color));
                     return true;
                 }
             }
@@ -278,6 +339,8 @@ pub(crate) fn use_wiring_tool(app: &mut App, tx: i32, ty: i32) -> bool {
             // `Player.cs:47390`: the lock remembers the state the tile had
             // before the actuation.
             p.actuation_rod_lock_setting = inactive;
+            // `Player.cs:47392`: SendData(17, 19).
+            send_wire_edit(app, tx, ty, 19);
             true
         }
         WiringTool::MulticolorWrench => {
@@ -297,6 +360,23 @@ pub(crate) fn use_wiring_tool(app: &mut App, tx: i32, ty: i32) -> bool {
             // operation and restored after (`:47410`). The port passes the
             // masked mode straight through (no global to restore).
             let mode = app.wire_tool_mode & !tr_core::smart_cursor::multi_tool_mode::ACTUATOR;
+            // A09-0034 / `Player.cs:47402-47409`: on a client the masked mode
+            // rides `109 MassWireOperation` to the host (the host runs the
+            // operation on the sender's inventory and answers with the two
+            // `110` bills) and NOTHING is applied locally; single-player and
+            // the host's own local use run `Wiring.MassWireOperation` here.
+            if let crate::app::NetRole::Client(client) = &app.net {
+                client.send(&crate::net::C2s::MassWireOperation(
+                    crate::net::MassWireOperation {
+                        start_x: tx as i16,
+                        start_y: ty as i16,
+                        end_x: tx as i16,
+                        end_y: ty as i16,
+                        tool_mode: mode,
+                    },
+                ));
+                return true;
+            }
             // `ApplyItemTime(sItem)` (`:47399`) rides the caller's plain
             // wiring-tool cadence (the wrench's 5-tick useTime,
             // `Item.cs:32673`), like the other arms.
@@ -342,6 +422,8 @@ pub(crate) fn use_wiring_tool(app: &mut App, tx: i32, ty: i32) -> bool {
             let slot = &mut app.inventory[app.selected];
             slot.count = slot.count.saturating_sub(1);
             wire_placed_feedback(app, tx, ty);
+            // `Player.cs:47379`: SendData(17, 8) (`PlaceActuator`).
+            send_wire_edit(app, tx, ty, 8);
             true
         }
     }
@@ -357,8 +439,8 @@ pub(crate) fn use_wiring_tool(app: &mut App, tx: i32, ty: i32) -> bool {
 /// `UpdatePlayers` stream (the tools run in `Player.ItemCheck_UseWiringTools`,
 /// `Player.cs:47243-47412`, under the `Main.cs:17754` swap), only AFTER the
 /// attenuation gate (`play_place_sound`, the S1-E-21b path). The Dig slot
-/// Stop/re-creates (research/32 D1/D4); the net message 17 has no wire
-/// flavour in the port (the local wire state is the truth).
+/// Stop/re-creates (research/32 D1/D4); the `17` TileEdit send lives in
+/// `send_wire_edit` (A09-0034, `Player.cs:47279-47392`).
 pub(super) fn wire_placed_feedback(app: &mut App, tx: i32, ty: i32) {
     app.audio.play_place_sound(
         (0, 1),
@@ -852,5 +934,96 @@ mod tests {
         app.inventory[10] = slot(WIRE_ITEM, 5);
         assert!(!use_wiring_tool(&mut app, 10, 19));
         assert!(!app.world.wires.get(10, 19, tr_core::wiring::WireColor::Red));
+    }
+
+    /// A09-0034 / `Player.cs:47279-47392`, `:47402-47409`: the wiring tools'
+    /// `SendData(17, ..., kind, tileTargetX, tileTargetY)` kinds and the
+    /// Grand Design's `109 MassWireOperation` branch on the net role.
+    ///
+    /// The kind/body half is pure: the per-tool kinds match C# (`PlaceWire`
+    /// 5/10/12/16, `KillActuator` 9, `KillWire*` 6/11/13/17, `PlaceActuator`
+    /// 8, `Actuate` 19), each encodes as a `17` frame with `value = 0,
+    /// style = 0` and round-trips through `C2s::TileEdit`/`S2c::TileEdit`;
+    /// the `109` frame carries the masked mode. The role-routing half is a
+    /// source scan (a live Client/Host pair would need a TCP socket): every
+    /// successful arm routes through `send_wire_edit`, and the 3625 client
+    /// arm sends `C2s::MassWireOperation` and returns before the local apply.
+    #[test]
+    fn a09_0034_wiring_tools_send_17_and_109() {
+        use crate::net::{id, C2s, MassWireOperation, NetReader, S2c, TileEdit};
+        use tr_core::wiring::WireColor;
+        // The per-colour `17` kinds (`Player.cs:47279`/`:47301`/`:47323`/
+        // `:47345` place; `:47358-47373` cut).
+        assert_eq!(place_wire_edit_kind(WireColor::Red), 5);
+        assert_eq!(place_wire_edit_kind(WireColor::Blue), 10);
+        assert_eq!(place_wire_edit_kind(WireColor::Green), 12);
+        assert_eq!(place_wire_edit_kind(WireColor::Yellow), 16);
+        assert_eq!(kill_wire_edit_kind(WireColor::Red), 6);
+        assert_eq!(kill_wire_edit_kind(WireColor::Blue), 11);
+        assert_eq!(kill_wire_edit_kind(WireColor::Green), 13);
+        assert_eq!(kill_wire_edit_kind(WireColor::Yellow), 17);
+        // Every kind the tools emit rides the reference `17` body
+        // (`MessageBuffer.cs:1171-1177`): byte kind, short x, short y,
+        // short value 0, byte style 0; decodes back as `TileEdit` in both
+        // directions (host `case 17`, client `S2c::TileEdit`).
+        for kind in [5u8, 6, 8, 9, 10, 11, 12, 13, 16, 17, 19] {
+            let edit = TileEdit { kind, x: 10, y: 19, value: 0, style: 0 };
+            let expected = [kind, 10, 0, 19, 0, 0, 0, 0, 0];
+            for frame in [C2s::TileEdit(edit).encode(), S2c::TileEdit(edit).encode()] {
+                assert_eq!(frame[2], id::TILE_EDIT, "kind {kind} rides 17");
+                assert_eq!(&frame[3..], &expected[..], "kind {kind} body");
+            }
+            match C2s::decode(id::TILE_EDIT, &mut NetReader::new(&expected)).expect("c2s decode") {
+                C2s::TileEdit(t) => assert_eq!(t, edit),
+                other => panic!("expected 17, got {}", other.msg_id()),
+            }
+            match S2c::decode(id::TILE_EDIT, &mut NetReader::new(&expected)).expect("s2c decode") {
+                S2c::TileEdit(t) => assert_eq!(t, edit),
+                other => panic!("expected 17, got {:?}", other.msg_id()),
+            }
+        }
+        // `109` carries the masked tool mode (`Player.cs:47401-47404`).
+        let m = MassWireOperation { start_x: 10, start_y: 19, end_x: 10, end_y: 19, tool_mode: 1 };
+        let f = C2s::MassWireOperation(m).encode();
+        assert_eq!(f[2], id::MASS_WIRE_OPERATION);
+        match C2s::decode(f[2], &mut NetReader::new(&f[3..])).expect("109 decode") {
+            C2s::MassWireOperation(d) => assert_eq!(d, m),
+            other => panic!("expected 109, got {}", other.msg_id()),
+        }
+        // Role routing: the send helper is Client -> `C2s::TileEdit`, Host ->
+        // `S2c::TileEdit` broadcast, Off -> no-op; every success arm sends.
+        let src = include_str!("wiring.rs");
+        let body = &src[..src.find("#[cfg(test)]").expect("test module")];
+        assert!(body.contains(
+            "crate::app::NetRole::Client(client) => client.send(&crate::net::C2s::TileEdit(edit)),"
+        ));
+        assert!(body.contains(
+            "crate::app::NetRole::Host(server) => server.broadcast(&crate::net::S2c::TileEdit(edit)),"
+        ));
+        for call in [
+            "send_wire_edit(app, tx, ty, place_wire_edit_kind(color));",
+            "send_wire_edit(app, tx, ty, 9);",
+            "send_wire_edit(app, tx, ty, kill_wire_edit_kind(color));",
+            "send_wire_edit(app, tx, ty, 19);",
+            "send_wire_edit(app, tx, ty, 8);",
+        ] {
+            assert!(body.contains(call), "missing send: {call}");
+        }
+        // 3625: the client branch sends `109` with the masked mode and
+        // returns before the local `mass_wire_operation`.
+        let client_branch = body
+            .find("if let crate::app::NetRole::Client(client) = &app.net {")
+            .expect("3625 client branch");
+        let send_109 = body
+            .find("crate::net::C2s::MassWireOperation(")
+            .expect("109 send");
+        assert!(client_branch < send_109, "109 sits in the client branch");
+        let after_send = &body[send_109..];
+        let local_apply = after_send
+            .find("crate::world_sim::wiring::mass_wire_operation(")
+            .expect("local mass_wire_operation");
+        let branch_tail = &after_send[..local_apply];
+        assert!(branch_tail.contains("tool_mode: mode"), "masked mode rides 109");
+        assert!(branch_tail.contains("return true;"), "the client skips the local apply");
     }
 }

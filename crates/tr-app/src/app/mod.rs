@@ -347,6 +347,14 @@ pub(crate) struct App {
     /// (`Player.cs:55477`, a15-plr07-3).
     pub(crate) play_time_base_ticks: i64,
     pub(crate) play_time_started: Option<std::time::Instant>,
+    /// A09-0009/A09-0010 — the `.plr` path the live `self.player` (its
+    /// difficulty, and the play-time base) was hydrated from: the port's
+    /// `Main.ActivePlayerFileData` stand-in for the character loaded into
+    /// `Main.player[Main.myPlayer]` (`SelectPlayer` → `SetAsActive`,
+    /// `PlayerFileData.cs:62-66`). Set by `App::new` when its `.plr` read
+    /// succeeded and by `apply_loaded_character`; `None` on a fresh
+    /// `new PlayerFileData()` reset.
+    pub(crate) loaded_player_path: Option<PathBuf>,
     /// `Main.CreativeMenu` (`CreativeUI.cs`) + `UICreativePowersMenu`'s state
     /// (W4-c24): the toggle, the open category, the sacrifice slot and the
     /// research animation.
@@ -611,6 +619,10 @@ pub(crate) struct App {
     /// `Main.Achievements` — the achievement registry (M6-ACH-1, the full
     /// 137-row initializer table with M6-ACH-2).
     pub(crate) achievements: achievements::AchievementManager,
+    /// A08-0016 — `Main.achievementAdvisorMouseOver` (`Main.cs:1408`): the
+    /// `AchievementAdvisor.DrawOneAchievement` hover latch for
+    /// `DoStatefulTickSound` (`UI/AchievementAdvisor.cs:75`).
+    pub(crate) achievement_advisor_mouse_over: bool,
     /// `UIAchievementsMenu`'s port (M6-ACH-2): the overlay state over the
     /// menu/world backdrop, opened from `Lang.menu[131]` (`Main.cs:48931`)
     /// or `TR_ACHIEVEMENTS=1`.
@@ -980,6 +992,15 @@ pub(crate) struct App {
     /// must not be restored afterwards (the `mem::replace` borrow dance has
     /// no other way to say "the handlers changed the role").
     pub(crate) net_dropped: bool,
+    /// A09-0016: the live `Main.netMode` (`role_net_mode`) while `poll_net`
+    /// dispatches `host_event`/`client_event` with `self.net` swapped to
+    /// `NetRole::Off`; `bug_net::app_net_mode` reads this first.
+    pub(crate) net_dispatch_mode: Option<u8>,
+    /// A09-0017: `Player.unacknowledgedTeleports` per slot on the host
+    /// (`NetMessage.cs:1114-1117`, `MessageBuffer.cs:1050-1054`): bumped by
+    /// each kind-0 `65` broadcast (except the ignored sender) and cleared by
+    /// the client's kind-3 ack (`:3111-3114`).
+    pub(crate) net_unacked_teleports: HashMap<u32, u32>,
     /// The client's NPC slots keyed by the host's slot index (the `23`
     /// store — the C#'s `Main.npc[]` on a client). Rebuilt into `npcs` in
     /// slot order for the render.
@@ -1071,6 +1092,10 @@ pub(crate) struct App {
     pub(crate) net_item_last: HashMap<i16, net::ItemState>,
     /// The client's `22 ItemOwner` reservations: slot → (reserver, hold ticks).
     pub(crate) net_reserved: HashMap<i16, (u8, u32)>,
+    /// A09-0020: the host's per-slot `timeSinceTheItemHasBeenReservedForSomeone`
+    /// (`Main.cs:66408-66422`) — the tick counter behind the 5-tick FindOwner
+    /// (unreserved) and 300-tick revalidation (occupied) cadence. Missing = 0.
+    pub(crate) net_reserved_age: HashMap<i16, i32>,
     /// `Main.countsAsHostForGameplay[Main.myPlayer]` (`Main.cs:1838`) for the
     /// LOCAL slot — the client-side analogue of the global array entry
     /// (`139 CountsAsHost` names the receiving client's own slot). The
@@ -1359,6 +1384,13 @@ pub(crate) struct App {
     /// recipe indices (`FitsFilter` at creation). Cleared only on `ResetRecipes`.
     pub(crate) craft_grid_entries: Vec<crate::ui::crafting_grid::RecipeEntry>,
     pub(crate) craft_grid_shown: Vec<usize>,
+    /// `NewCraftingUI._resetForGuideItem` (`NewCraftingUI.cs:196`/`:577`):
+    /// the `Main.guideItem` snapshot the recipe cache was built for (`None` =
+    /// outside the Guide's crafting menu, the C#'s `null`). `UpdateContents`
+    /// (`:592-595`) runs `ResetRecipes()` on `Main.InGuideCraftMenu &&
+    /// Main.guideItem != _resetForGuideItem` (A08-0005). The port's `ItemSlot`
+    /// is a value, so the identity test is by value.
+    pub(crate) craft_reset_for_guide_item: Option<ItemSlot>,
     /// The craft grid's `UIScrollbar.ViewPosition` (`UIScrollbar.cs:37-47`):
     /// the wheel (`UIList.ScrollWheel` `:107-114`) and the bar's press/drag
     /// (`:126-143`, `:109-112`) write it; `SetView` clamps it to
@@ -1637,6 +1669,11 @@ pub(crate) struct App {
     /// `UIWorldGenDebug` starts with an empty query (`Open`/`Close`, `:847-
     /// 872`), so the overlay toggles clear it.
     pub(crate) worldgen_debug_search: String,
+    /// The F5 overlay's interactive state — `Config.HighlightedPassNames`
+    /// (`dev-worldgen.json`, `UIWorldGenDebug.cs:59-85`), the range-click
+    /// anchor (`:771`) and the right-click suppress latch (`:235`). Loaded on
+    /// open (`OnActivate` → `Config.Load` `:1184`), cleared on close (A08-0020).
+    pub(crate) worldgen_debug_ui: ui::worldgen_debug::OverlayState,
     pub(crate) keys: HashSet<KeyCode>,
     /// The raw physical key-down set (`Main.keyState`): unlike [`Self::keys`]
     /// it is NOT pruned by the chat's `WritingText` arm, so Alt+Enter still
@@ -1902,6 +1939,17 @@ pub(crate) struct App {
     /// pads (`Wiring.cs`).
     pub(crate) wiring: tr_core::wiring::Wiring,
     pub(crate) wiring_step: FixedStepper,
+    /// A09-0027 — `PortalHelper.FoundPortals[256, 2]`
+    /// (`PortalHelper.cs:12,64-98`): the type-602 portal-gun pair table
+    /// refreshed every tick by `portal_helper::update_portal_points`; `-1` =
+    /// no portal for that owner/form.
+    pub(crate) portal_points: [[i32; 2]; 256],
+    /// `PortalHelper.anyPortalAtAll` (`PortalHelper.cs:24,94`).
+    pub(crate) portal_any_at_all: bool,
+    /// `PortalHelper.PortalCooldownForPlayers[256]` (`PortalHelper.cs:14`).
+    pub(crate) portal_cooldown_players: [i32; 256],
+    /// `PortalHelper.PortalCooldownForNPCs[Main.maxNPCs]` (`PortalHelper.cs:15`).
+    pub(crate) portal_cooldown_npcs: [i32; 200],
     /// The tile-entity update pass (`TileEntity.PerformUpdates` — the
     /// logic sensors' per-tick scan, M7-TE-2).
     pub(crate) te_step: FixedStepper,
@@ -3307,13 +3355,11 @@ impl App {
                 };
                 let ctx = self.spawn_ctx();
                 let disco = self.disco;
-                let mut gen_rng = self.world.frame_rng.clone();
                 let players = [self.player.as_ref()];
                 crate::orchestrator_dust::spawn_orchestra(
                     crate::orch_dispatch::d54_kind::LOADOUT_CHANGE,
                     &settings,
                     self.rngs.global(),
-                    &mut gen_rng,
                     disco,
                     &mut self.dust,
                     &mut self.gore,
@@ -3324,7 +3370,6 @@ impl App {
                     self.scene_state.shimmer_alpha,
                     Some(&mut self.audio),
                 );
-                self.world.frame_rng = gen_rng;
             }
         }
         ok
@@ -4697,6 +4742,9 @@ impl App {
         self.research.load_pairs(&file.research);
         self.player_name = file.name.clone();
         self.play_time_base_ticks = file.play_time_ticks;
+        // A09-0009/A09-0010 — this hydrated body IS the active card's Player
+        // (`SetAsActive`); remember which `.plr` it came from.
+        self.loaded_player_path = self.play_player.clone();
         self.creative_powers.set(
             crate::creative::PowerId::Godmode,
             crate::creative::PowerState::Toggle(file.powers.godmode),
@@ -5722,8 +5770,20 @@ impl App {
     /// fresh `Player()` default 0 (`Player.cs:1654`). The played card is found
     /// by its parked `.plr` path (`App::play_player`) so the list's re-sort
     /// cannot invalidate an index.
+    ///
+    /// A09-0010 — once the live body was hydrated from that card's `.plr`
+    /// (`loaded_player_path`), the live `Player.difficulty` IS
+    /// `ActivePlayerFileData.Player.difficulty` (`SetAsActive` assigns that
+    /// Player to `Main.player[Main.myPlayer]`, `PlayerFileData.cs:62-66`); it
+    /// survives `LoadWorld`/`swap_world`, where the `players` card list does
+    /// not (`App::new` rebuilds it empty).
     pub(crate) fn active_player_difficulty(&self) -> u8 {
         if let Some(path) = self.play_player.as_ref() {
+            if self.loaded_player_path.as_ref() == Some(path) {
+                if let Some(p) = self.player.as_ref() {
+                    return p.difficulty;
+                }
+            }
             if let Some(p) = self.players.iter().find(|p| p.path.as_ref() == Some(path)) {
                 return p.difficulty;
             }
@@ -5787,6 +5847,18 @@ impl App {
         }
     }
 
+    /// `Main.AutoHost` (`Main.cs:5429-5435`; `LaunchInitializer.cs:53-56`):
+    /// `menuMultiplayer = true; menuServer = true;
+    /// ClearPendingPlayerSelectCallbacks(); menuMode = 1;`. The `-host` launch
+    /// only sets this hosting intent — the listen server starts later from
+    /// `Main.HostAndPlay` (`App::start_hosting`) on the world chosen in the
+    /// menu (A09-0012).
+    pub(crate) fn apply_auto_host(&mut self) {
+        self.menu_server = true; // `menuMultiplayer` + `menuServer`
+        self.pending_mp_join = false; // `ClearPendingPlayerSelectCallbacks()`
+        self.enter_front(FrontScreen::CharSelect); // `menuMode = 1`
+    }
+
     /// Enters a front screen the way `OpenCharacterSelectUI`/
     /// `OpenWorldSelectUI` do (`Main.cs:52346-52350`, `:52362-52366`): the
     /// singleton state is set and `OnActivate` re-lists (`LoadPlayers`/
@@ -5809,6 +5881,7 @@ impl App {
                 // previous card's difficulty (F3).
                 self.play_player = None;
                 self.session_draft = None;
+                self.loaded_player_path = None;
                 let fakes = crate::env::fake_count("TR_FAKE_CHARS");
                 // The listing root is `Main.PlayerPath` (`Main.cs:67065-67075`)
                 // — the port's `Terrustaria/Players` (`save.rs`'s mirror).
@@ -6905,11 +6978,24 @@ impl App {
         // (`PlayerFileData._playTime`/`_timer`, `PlayerFileData.cs:143-203`):
         // fold the running session's elapsed time into the base before the
         // rebuild so the fresh `App::new`'s re-read `.plr` does not drop it.
-        let carried_play_time_ticks = self.play_time_base_ticks
-            + self
-                .play_time_started
-                .take()
-                .map_or(0, |t| (t.elapsed().as_nanos() / 100) as i64);
+        // A09-0009 — only while the SAME character stays active: selecting a
+        // different card replaces `ActivePlayerFileData` (`SelectPlayer` →
+        // `SetAsActive`, `Main.cs:68049-68057`), so the new character's own
+        // `.plr` play time (`Player.cs:55874-55881`) loaded by `App::new`
+        // must win over the previous character's tick base.
+        let carried_play_time_owner = play_player.is_some()
+            && self.loaded_player_path.is_some()
+            && self.loaded_player_path == play_player;
+        let carried_play_time_ticks = if carried_play_time_owner {
+            self.play_time_base_ticks
+                + self
+                    .play_time_started
+                    .take()
+                    .map_or(0, |t| (t.elapsed().as_nanos() / 100) as i64)
+        } else {
+            self.play_time_started = None;
+            self.play_time_base_ticks
+        };
         #[cfg(test)]
         order_witness::push("swap_app_new");
         *self = App::new(
@@ -6925,7 +7011,9 @@ impl App {
             audio,
             music,
         );
-        self.play_time_base_ticks = carried_play_time_ticks;
+        if carried_play_time_owner && self.loaded_player_path.is_some() {
+            self.play_time_base_ticks = carried_play_time_ticks;
+        }
         // W4-c24 seal — the carried per-character halves land back (the
         // `ActivePlayerFileData` survival above). The per-player powers
         // overwrite ONLY their three registry rows; every per-world row
@@ -7192,8 +7280,42 @@ impl App {
         // seeded just above) are known only now, so re-pick the join position:
         // a valid bed still wins, else the team's extra-spawn anchor while the
         // `TEAM_BASED_SPAWNS` seed is on.
+        // A09-0011 — the `FindSpawn` → `CheckSpawn` → `Spawn_SetPosition`
+        // order (`Player.cs:37918-37923`, `:37969-37973`, `:55315-55332`):
+        // `Player::spawn` above ran BEFORE the char file's spawn row seeded
+        // `world.bed_spawn`, so a `.plr` bed record was ignored and the body
+        // stayed on the world spawn. Re-place it on the validated bed; an
+        // invalid/absent bed keeps the team/world pick.
         if let Some(p) = player.as_mut() {
-            p.apply_team_spawn_position(&world);
+            let bed = world.bed_spawn.filter(|&(bx, by)| {
+                crate::world_sim::editing::bed_spawn_valid(&world, bx, by).is_ok()
+            });
+            if let Some((bx, by)) = bed {
+                let (px, py) = (
+                    bx as f32 * TILE_PX + 8.0 - p.width * 0.5,
+                    by as f32 * TILE_PX - p.height,
+                );
+                p.x = px;
+                p.y = py;
+                p.prev_x = px;
+                p.prev_y = py;
+                // The position-derived fields `Player::spawn`'s struct literal
+                // set from the world-spawn pick (`Player.cs:37987-37995`:
+                // `ResetFallDamage`, the social-shadow reseed, `oldPosition =
+                // position + BlehOldPositionFixer`).
+                p.old_x = px;
+                p.old_y = py - 1.0;
+                p.shadow_pos[0] = Vec2::new(px, py);
+                p.shadow_pos[1] = Vec2::ZERO;
+                p.shadow_pos[2] = Vec2::ZERO;
+                p.reset_fall_damage();
+                // The `Player::spawn` fallback's queued world-spawn area clear
+                // does not belong to the bed landing (`SpawnX >= 0` takes no
+                // `Spawn_ForceClearArea`, `Player.cs:37969-37973`).
+                let _ = p.take_force_clear();
+            } else {
+                p.apply_team_spawn_position(&world);
+            }
         }
         // a15-plr07-3 — `PlayerFileData.GetPlayTime` (`IO/PlayerFileData.cs:
         // 172-178`): `_playTime + _timer.Elapsed` while the timer runs.
@@ -7205,6 +7327,13 @@ impl App {
         // `saveglue.rs` writes the sum (`Player.cs:55477`).
         let play_time_base_ticks = loaded_character.as_ref().map_or(0, |f| f.play_time_ticks);
         let play_time_started: Option<std::time::Instant> = None;
+        // A09-0009/A09-0010 — the `.plr` the live body was hydrated from
+        // (`Main.ActivePlayerFileData` stand-in); `None` when the read failed.
+        let loaded_player_path = if loaded_character.is_some() {
+            play_player.clone()
+        } else {
+            None
+        };
         let mut npcs = Vec::new();
         // The town rooms (`WorldGen.TownManager`, world-file section 9): built
         // from the loaded section so the home re-validation below can consult
@@ -8132,7 +8261,6 @@ impl App {
         derive_angler_finished_from_list(&mut world, &player_name);
         let join_target = crate::env::join_target()
             .map(|addr| (addr, crate::env::join_password().unwrap_or_default()));
-        let auto_host = crate::env::auto_host();
         let joined_before = crate::env::joined_before();
         let force_menu = crate::env::force_menu();
         // `TR_UI=<screen>` presets the front-end flow state after construction
@@ -8144,7 +8272,6 @@ impl App {
             || crate::env::no_menu()
             || crate::env::map_open()
             || joined_before
-            || auto_host.is_some()
             || tr_ui.is_some();
         let menu_state = if skip_menu {
             None
@@ -8167,15 +8294,6 @@ impl App {
                     net_role = NetRole::Client(c);
                 }
                 Err(e) => log::warn!("connect to {addr} failed: {e:#}"),
-            }
-        }
-        if let Some(port) = auto_host {
-            match net::Server::start(port, String::new()) {
-                Ok(server) => {
-                    log::info!("hosting on {}", server.addr());
-                    net_role = NetRole::Host(server);
-                }
-                Err(e) => log::warn!("host on {port} failed: {e:#}"),
             }
         }
         let mut world_map = map::WorldMap::new(&world);
@@ -8505,6 +8623,7 @@ impl App {
             }),
             play_world: None,
             play_player,
+            loaded_player_path,
             world_gen_job: None,
             newly_generated_world: None,
             capture: crate::capture::CaptureManager::default(),
@@ -8756,6 +8875,7 @@ impl App {
             achievements_open: crate::env::achievements_open(),
             achievements_scroll: 0.0,
             achievements_order: Vec::new(),
+            achievement_advisor_mouse_over: false,
             // `TR_DEBUG_COMMANDS_LIST` opens the debug list for the shot runs
             // (the vanilla opens on `/hh` only).
             debug_commands_open: crate::env::debug_commands_list_open(),
@@ -8902,6 +9022,8 @@ impl App {
             net_status_flags: 0,
             net_last_recv: Instant::now(),
             net_dropped: false,
+            net_dispatch_mode: None,
+            net_unacked_teleports: HashMap::new(),
             net_npcs: HashMap::new(),
             net_npcs_dirty: false,
             net_pending_damages: Vec::new(),
@@ -8924,6 +9046,7 @@ impl App {
             net_items_dirty: false,
             net_item_last: HashMap::new(),
             net_reserved: HashMap::new(),
+            net_reserved_age: HashMap::new(),
             counts_as_host: false,
             counts_as_host_slots: [false; 256],
             net_ps_last: net::PlayerState::default(),
@@ -9016,6 +9139,7 @@ impl App {
             craft_last_available: Vec::new(),
             craft_grid_entries: Vec::new(),
             craft_grid_shown: Vec::new(),
+            craft_reset_for_guide_item: None,
             craft_scroll: 0.0,
             craft_scroll_drag: None,
             craft_scroll_hover: false,
@@ -9113,6 +9237,7 @@ impl App {
             house_banners: Vec::new(),
             worldgen_debug_open: false,
             worldgen_debug_search: String::new(),
+            worldgen_debug_ui: ui::worldgen_debug::OverlayState::default(),
             keys: HashSet::new(),
             physical_keys: HashSet::new(),
             keybinds: crate::input_map::default_binds(),
@@ -9205,6 +9330,10 @@ impl App {
             cages: tr_core::drawdata_cages::CritterCageAnimator::new(world_seed as i32),
             wiring: tr_core::wiring::Wiring::new(),
             wiring_step: FixedStepper::new(1.0 / 60.0, 8),
+            portal_points: [[-1, -1]; 256],
+            portal_any_at_all: false,
+            portal_cooldown_players: [0; 256],
+            portal_cooldown_npcs: [0; 200],
             te_step: FixedStepper::new(1.0 / 60.0, 8),
             growth_step: FixedStepper::new(1.0 / 60.0, 8),
             // M6-SAVE-1f: the tiers ride the World (the worldgen setup roll
@@ -9536,6 +9665,10 @@ impl App {
         // the generation roll away.
         app.wind.speed_target = app.world.wind_speed_target;
         app.wind.speed_current = app.world.wind_speed_target;
+        // A09-0012: `-host` (`Main.AutoHost`, `Main.cs:5429-5435`) is applied
+        // once by the boot path (`main.rs`, `app.apply_auto_host`) — not here,
+        // so `swap_world`'s `App::new` rebuild on Host & Play keeps the live
+        // world instead of bouncing back to the character select.
         // `TR_UI=<screen>`: preset the front-end flow state for screenshots (the
         // `TR_PAGE` pattern — the plan Task 5 hook table).
         if let Some(preset) = tr_ui.as_deref().and_then(tr_ui_preset) {
@@ -9811,6 +9944,14 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
         // banned-kind arm).
         crate::chest::fix_loaded_tile_entities(&mut loaded.world);
         crate::chest::on_world_loaded_anchors(&mut loaded.world);
+        // A09-0014 / `WorldFile.cs:747` + `:1130-1163`: the parser's
+        // `ConvertOldTileEntities` ran BEFORE `apply_loaded` rebuilt the
+        // TileEntities books from the section, so its converted mannequin
+        // dolls (armour included) and item-less racks were wiped. The C#
+        // conversion runs after `LoadWorld_Version2` (`LoadTileEntities`), so
+        // re-place the converted entities into the loaded books here (ahead
+        // of `apply_old_rack_items`, which completes the rack item).
+        wld::apply_old_tile_entities(&mut loaded.world, &loaded.old_tile_entities);
         // `WorldFile.cs:747`'s `ConvertOldTileEntities` ran in the parser; its
         // old weapons-rack arm (`:1137-1164`) hands the raw `int` type/prefix
         // to `TEWeaponsRack.TryPlacing` (`TEWeaponsRack.cs:136-153`) ->
@@ -10314,6 +10455,18 @@ fn apply_tr_toggles(world: &mut World, ops: &[crate::env::TrToggle]) {
                 }
                 edit::TileInteraction::MonolithToggle { x, y } => {
                     log::info!("TR_TOGGLE {},{} -> monolith {x},{y}", op.x, op.y)
+                }
+                // A06-0002: the weapon rack 334 / gem lock 440 / six TE arms
+                // need the player's inventory and tile-entity store (none at
+                // load) — the dispatch only reports the row.
+                edit::TileInteraction::WeaponRackUse { x, y } => {
+                    log::info!("TR_TOGGLE {},{} -> weapon rack {x},{y}", op.x, op.y)
+                }
+                edit::TileInteraction::GemLockUse { x, y, gem, .. } => {
+                    log::info!("TR_TOGGLE {},{} -> gem lock {x},{y} gem {gem:?}", op.x, op.y)
+                }
+                edit::TileInteraction::TileEntityUse { x, y, kind } => {
+                    log::info!("TR_TOGGLE {},{} -> tile entity {kind} {x},{y}", op.x, op.y)
                 }
             }
         }
@@ -11508,6 +11661,300 @@ pub(crate) mod tr_hooks {
             "the carried tracker is far from half the catalog"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A09-0009 — `swap_world` carries the play-time base only while the SAME
+    /// character stays active (`Main.ActivePlayerFileData` survives
+    /// `LoadWorld`, `Main.cs:68049-68057`); a cold boot (base 0) or a switch
+    /// to another card keeps the freshly loaded `.plr`'s own `playTime`
+    /// (`Player.cs:55874-55881`).
+    #[test]
+    fn a09_0009_swap_world_keeps_each_characters_play_time() {
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(content) = find_content_dir() else {
+            eprintln!("no assets/Content junction: skipping the play-time swap test");
+            return;
+        };
+        assets::set_content_dir(content.clone());
+        let dir = crate::test_world_helpers::test_scratch("a09-0009-playtime");
+        let mut paths = Vec::new();
+        for name in ["Alpha", "Beta"] {
+            let path = dir.join(format!("{name}.trwld"));
+            let mut w = World::new(name.into(), 64, 64);
+            w.compute_column_surface();
+            save::save(&path, &w, &save::WorldSide::default()).unwrap();
+            paths.push(path);
+        }
+        let make_plr = |name: &str, ticks: i64| {
+            let plr = dir.join(format!("{name}.plr"));
+            let file = crate::player_file::PlayerFileWrite {
+                name: name.into(),
+                play_time_ticks: ticks,
+                ..Default::default()
+            };
+            crate::player_file::write_player_file(&plr, &file).expect("the .plr writes");
+            plr
+        };
+        let a = make_plr("Astra", 111_111);
+        let b = make_plr("Borealis", 222_222);
+
+        let (mut world, sections) = load_world(&paths[0]).unwrap();
+        let (atlas, font_atlas, lookups, stats) = build_atlas_reusing_static(
+            &mut world,
+            &content.join("Images"),
+            &mut None,
+            &mut None,
+        )
+        .expect("boot atlas");
+        let mut app = App::new(
+            settings::Settings::default(),
+            world,
+            sections,
+            paths[0].clone(),
+            atlas,
+            font_atlas,
+            lookups,
+            stats,
+            None,
+            audio::Audio::default(),
+            audio::MusicSystem::default(),
+        );
+        assert_eq!(app.play_time_base_ticks, 0, "boot has no character");
+        assert!(app.loaded_player_path.is_none());
+
+        // Cold boot -> pick character A -> Play: the menu App's base is 0; the
+        // swap must keep A's own `.plr` playTime (not overwrite it with 0).
+        app.play_player = Some(a.clone());
+        app.session_draft = None;
+        app.swap_world(&paths[1]).expect("first swap");
+        assert_eq!(app.loaded_player_path.as_deref(), Some(a.as_path()));
+        assert_eq!(
+            app.play_time_base_ticks, 111_111,
+            "the fresh App's loaded A playTime wins over the menu App's 0 base"
+        );
+
+        // Same character -> another world keeps the accumulated session time.
+        app.play_time_started = None;
+        app.play_time_base_ticks += 500;
+        app.swap_world(&paths[0]).expect("same-character swap");
+        assert_eq!(app.play_time_base_ticks, 111_611, "same card keeps its base");
+
+        // Switch to character B (owner A != play_player B): B's `.plr` value
+        // must replace A's accumulated ticks.
+        app.play_player = Some(b.clone());
+        app.swap_world(&paths[0]).expect("character switch swap");
+        assert_eq!(app.loaded_player_path.as_deref(), Some(b.as_path()));
+        assert_eq!(
+            app.play_time_base_ticks, 222_222,
+            "character B does not inherit A's play time"
+        );
+
+        // After CharPlay's hydration of B (`apply_loaded_character`), a
+        // same-card swap carries B's base, not a stale value.
+        app.apply_loaded_character(&crate::player_file::read_player_file(&b).unwrap());
+        app.play_time_started = None;
+        app.swap_world(&paths[1]).expect("B swap");
+        assert_eq!(app.play_time_base_ticks, 222_222);
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A09-0010 — a `.plr`-loaded Journey character keeps difficulty 3 after
+    /// `swap_world` (`Main.ActivePlayerFileData.Player.difficulty` survives
+    /// `LoadWorld`, `Main.cs:68049-68057`; `CreativeUI.cs:98-116`): the fresh
+    /// App's empty `players` list / cleared `session_draft` must not answer 0.
+    #[test]
+    fn a09_0010_swap_world_keeps_loaded_journey_difficulty() {
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(content) = find_content_dir() else {
+            eprintln!("no assets/Content junction: skipping the difficulty swap test");
+            return;
+        };
+        assets::set_content_dir(content.clone());
+        let dir = crate::test_world_helpers::test_scratch("a09-0010-journey-diff");
+        let mut paths = Vec::new();
+        for name in ["Alpha", "Beta"] {
+            let path = dir.join(format!("{name}.trwld"));
+            let mut w = World::new(name.into(), 64, 64);
+            w.compute_column_surface();
+            save::save(&path, &w, &save::WorldSide::default()).unwrap();
+            paths.push(path);
+        }
+        let write_card = |name: &str, difficulty: u8| {
+            let plr = dir.join(format!("{name}.plr"));
+            let file = crate::player_file::PlayerFileWrite {
+                name: name.into(),
+                difficulty,
+                ..Default::default()
+            };
+            crate::player_file::write_player_file(&plr, &file).expect("the .plr writes");
+            plr
+        };
+        let journey = write_card("Hydra", 3);
+        let classic = write_card("Moss", 0);
+
+        let (mut world, sections) = load_world(&paths[0]).unwrap();
+        let (atlas, font_atlas, lookups, stats) = build_atlas_reusing_static(
+            &mut world,
+            &content.join("Images"),
+            &mut None,
+            &mut None,
+        )
+        .expect("boot atlas");
+        let mut app = App::new(
+            settings::Settings::default(),
+            world,
+            sections,
+            paths[0].clone(),
+            atlas,
+            font_atlas,
+            lookups,
+            stats,
+            None,
+            audio::Audio::default(),
+            audio::MusicSystem::default(),
+        );
+        // CharPlay on the saved Journey card: hydrate the live body, then the
+        // WorldSelect/WorldPlay state (no session draft).
+        app.play_player = Some(journey.clone());
+        app.apply_loaded_character(&crate::player_file::read_player_file(&journey).unwrap());
+        app.session_draft = None;
+        app.players.clear();
+        app.swap_world(&paths[1]).expect("swap");
+        assert!(app.players.is_empty(), "the fresh App has no card list");
+        assert!(app.session_draft.is_none(), "a saved card has no draft");
+        assert_eq!(
+            app.player.as_ref().expect("body").difficulty,
+            3,
+            "the live body hydrated from the Journey .plr"
+        );
+        assert_eq!(
+            app.active_player_difficulty(),
+            3,
+            "journey difficulty survives the swap"
+        );
+        app.journey.enabled = true;
+        assert!(
+            app.journey_available(),
+            "CreativeUI gate is open for the Journey card"
+        );
+
+        // A Classic card must stay 0 (no stale Journey state leaks over).
+        app.play_player = Some(classic.clone());
+        app.apply_loaded_character(&crate::player_file::read_player_file(&classic).unwrap());
+        app.swap_world(&paths[0]).expect("classic swap");
+        assert_eq!(app.active_player_difficulty(), 0);
+        assert!(!app.journey_available());
+
+        // The two draw gates read the live helper's snapshot, not session_draft.
+        let draw_src = include_str!("frame/draw.rs");
+        assert!(
+            !draw_src.contains("session_draft.as_ref().map_or(0, |d| d.difficulty)"),
+            "CreativeUI draw gates must use active_player_difficulty"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A09-0011 — the `.plr` `FindSpawn` bed row for this world must place the
+    /// spawned body at the bed (`CheckSpawn` → `Spawn_SetPosition`,
+    /// `Player.cs:37918-37923`, `:37969-37973`, `:55315-55332`), not at the
+    /// world spawn computed before the row was read.
+    #[test]
+    fn a09_0011_plr_bed_spawn_places_the_spawned_player() {
+        let dir = crate::test_world_helpers::test_scratch("a09-0011-bedspawn");
+        std::fs::create_dir_all(&dir).unwrap();
+        let build_world = || {
+            let mut world = World::new("Bedland".into(), 200, 200);
+            world.world_id = 4242;
+            world.world_surface = 100.0;
+            world.rock_layer = 120.0;
+            world.seed = 42;
+            crate::test_world_helpers::build_furnished_room(&mut world, 60, 100, 12, 9);
+            let bed = world.index(67, 107);
+            world.tiles[bed] = Tile {
+                kind: 79,
+                frame_x: 0,
+                frame_y: 0,
+                ..Default::default()
+            };
+            world.tiles[bed].flags |= FLAG_ACTIVE;
+            world.spawn_x = 100;
+            world.spawn_y = 120;
+            world.compute_column_surface();
+            world.compute_chunks();
+            assert!(
+                crate::world_sim::editing::bed_spawn_valid(&world, 67, 108).is_ok(),
+                "the furnished-room bed must validate through CheckSpawn"
+            );
+            assert!(world.bed_spawn.is_none(), "a native world carries no bed_spawn");
+            world
+        };
+        let world = build_world();
+        let plr = dir.join("Sleeper.plr");
+        let file = crate::player_file::PlayerFileWrite {
+            name: "Sleeper".into(),
+            spawn_points: vec![(67, 108, world.world_id, world.name.clone())],
+            ..Default::default()
+        };
+        crate::player_file::write_player_file(&plr, &file).expect("the .plr writes");
+        let mut app = App::new(
+            settings::Settings::default(),
+            world,
+            WorldSections::native(save::WorldSide::default()),
+            dir.join("Bedland.trwld"),
+            tr_render::Atlas::build(Vec::new(), 8192),
+            None,
+            assets::Lookups::default(),
+            (0, 0, 0, 0),
+            Some(plr.clone()),
+            audio::Audio::default(),
+            audio::MusicSystem::default(),
+        );
+        assert_eq!(
+            app.world.bed_spawn,
+            Some((67, 108)),
+            "the .plr row seeds world.bed_spawn"
+        );
+        let p = app.player.as_mut().expect("the player spawns");
+        assert_eq!(p.x, 67.0 * TILE_PX + 8.0 - p.width * 0.5, "bed spawn X");
+        assert_eq!(p.y, 108.0 * TILE_PX - p.height, "bed spawn feet");
+        assert_eq!((p.prev_x, p.prev_y), (p.x, p.y), "position snapshot follows");
+        assert!(
+            p.take_force_clear().is_none(),
+            "the world-spawn fallback's queued area clear is dropped on the bed landing"
+        );
+
+        // A spawn row for another world leaves the body on the world spawn.
+        let other = dir.join("Other.plr");
+        let file = crate::player_file::PlayerFileWrite {
+            name: "Other".into(),
+            spawn_points: vec![(67, 108, 999_999, "Elsewhere".into())],
+            ..Default::default()
+        };
+        crate::player_file::write_player_file(&other, &file).expect("the .plr writes");
+        let app = App::new(
+            settings::Settings::default(),
+            build_world(),
+            WorldSections::native(save::WorldSide::default()),
+            dir.join("Bedland.trwld"),
+            tr_render::Atlas::build(Vec::new(), 8192),
+            None,
+            assets::Lookups::default(),
+            (0, 0, 0, 0),
+            Some(other.clone()),
+            audio::Audio::default(),
+            audio::MusicSystem::default(),
+        );
+        assert_eq!(app.world.bed_spawn, None, "no matching row -> no bed spawn");
+        let p = app.player.as_ref().expect("the player spawns");
+        assert_ne!(
+            (p.x, p.y),
+            (
+                67.0 * TILE_PX + 8.0 - p.width * 0.5,
+                108.0 * TILE_PX - p.height
+            ),
+            "an unrelated world's row must not move the player to the bed"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
     }
 
     /// BUG-05/07: the no-world front end. The production boot is the empty

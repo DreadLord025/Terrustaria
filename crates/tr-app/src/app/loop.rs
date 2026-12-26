@@ -868,9 +868,19 @@ impl ApplicationHandler for App {
                 // borderless/fullscreen) is read back into `config.json`. The
                 // open menu's Settings clone carries the live language/binds,
                 // so fold it first or the pick reverts (B11).
+                // A09-0023: in Host & Play the exiting host client drops the
+                // local server's connection, and C#'s `-autoshutdown` server
+                // saves the world on its exit (`Netplay.SaveOnServerExit`,
+                // `Netplay.cs:101`, `Main.cs:6046-6050`, `:53362`). The port
+                // folds that server into `NetRole::Host`, so the host role
+                // writes the world here (world only: `save_world` skips the
+                // toon trio for Host; `QuitGame` still saves no player).
                 self.fold_menu_settings();
                 crate::ui::ingame_options::sync_display(self);
                 let _ = self.settings.save();
+                if matches!(self.net, crate::app::NetRole::Host(_)) {
+                    self.save_world();
+                }
                 event_loop.exit();
             }
             WindowEvent::Resized(_size) => {
@@ -1635,6 +1645,13 @@ impl ApplicationHandler for App {
                     {
                         crate::ui::chest::scroll(self, ui_delta, self.hud_pointer());
                     }
+                    // A08-0013 — `Main.DrawHairWindow`'s wheel scroll
+                    // (`Main.cs:44873-44891`): while the pointer is inside the
+                    // HairStyleBack panel the Stylist window claims the notch
+                    // (±5 hairStart per notch, sound 12) instead of the hotbar.
+                    if crate::hair_window::wheel(self, step) {
+                        return;
+                    }
                     // S1-P-i54 — `HandleHotbarControls` (`Player.cs:
                     // 31766-31796`): `num += ScrollWheelDelta / -120`
                     // (`:31790`) — wheel-UP (+120) steps BACKWARD — and
@@ -1776,10 +1793,9 @@ impl ApplicationHandler for App {
                             )
                         {
                             let (sw, sh) = self.front_screen_size();
-                            if crate::ui::worldgen_debug::search_box_hit(
-                                Vec2::new(sw, sh),
-                                self.front_pointer(),
-                            ) {
+                            let screen = Vec2::new(sw, sh);
+                            let pointer = self.front_pointer();
+                            if crate::ui::worldgen_debug::search_box_hit(screen, pointer) {
                                 self.worldgen_debug_search.clear();
                                 let back = self.front.clone();
                                 self.open_keyboard_with_tail(
@@ -1795,6 +1811,10 @@ impl ApplicationHandler for App {
                                 );
                                 return;
                             }
+                            // A08-0020: the pass rows' / snapshot buttons'
+                            // `OnRightClick` (`UIWorldGenDebug.cs:506-514`,
+                            // `:539-553`).
+                            self.worldgen_debug_right_click(screen, pointer);
                         }
                         self.place_down = pressed;
                         if pressed {
@@ -3233,29 +3253,10 @@ impl App {
                             // `EmoteBubble.CheckForNPCsToReactToEmoteBubble`
                             // runs right after the local bubble; the monitor
                             // recorded the bubble's emote id for this drain.
-                            if let Some(emote_id) = self.chat.pending_npc_emote_react.take() {
-                                // Host (netMode 2): the `120` arm's `91`
-                                // fan-out of the new 360-tick bubble on the
-                                // sender's anchor (`MessageBuffer.cs:4016-
-                                // 4019`).
-                                if let crate::app::NetRole::Host(server) = &self.net {
-                                    let bubble_id = self
-                                        .emotes
-                                        .bubbles
-                                        .last()
-                                        .map(|b| b.id)
-                                        .unwrap_or(0) as i32;
-                                    server.broadcast(&crate::net::S2c::EmoteBubble(
-                                        crate::net::EmoteBubble {
-                                            id: bubble_id,
-                                            anchor_kind: 1,
-                                            anchor_index: self.local_id,
-                                            life_time: 360,
-                                            emote: emote_id,
-                                            metadata: 0,
-                                        },
-                                    ));
-                                }
+                            // A host's `91` fan-out is queued by
+                            // `EmoteSystem::new_bubble` (`EmoteBubble.cs:89-92`,
+                            // A08-0012).
+                            if self.chat.pending_npc_emote_react.take().is_some() {
                                 self.check_npcs_react_to_emote(self.local_id as u8);
                             }
                         }

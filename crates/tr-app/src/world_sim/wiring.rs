@@ -737,6 +737,16 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                         n.teleport_time = 1.0;
                         n.teleport_style_id = 14;
                     }
+                    // `NPC.Teleport`'s server tail (`NPC.cs:82034-82037`,
+                    // style 14 != 4): `SendData(65, -1, -1, null, 1, whoAmI,
+                    // newPos.X, newPos.Y, 14)` — host-only inside the helper.
+                    // A09-0029.
+                    app.send_npc_teleport_65(
+                        slot as u16,
+                        x as f32 - (w as i32 / 2) as f32,
+                        y as f32 - (h as i32) as f32 - 1.0,
+                        14,
+                    );
                 }
                 // W4-d3 — the boulder statue's projectile 99 (`Wiring.cs:2002-
                 // 2010`): `NewProjectile((num89+1)*16, num90*16+28, 0, 0, 99,
@@ -922,8 +932,23 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
     // drain probes the entity positions.
     for req in teleport_replays {
         match req {
-            TeleportReplay::Player(req) => crate::main_dust::player_teleport(app, req),
-            TeleportReplay::Npc(req) => crate::main_dust::npc_teleport(app, req),
+            TeleportReplay::Player(req) => {
+                let (nx, ny) = (req.new_x, req.new_y);
+                crate::main_dust::player_teleport(app, req);
+                // `Wiring.cs:3237-3242`: `Main.player[j].Teleport(vector2);
+                // if (Main.netMode == 2) NetMessage.SendData(65, -1, -1, null,
+                // 0, j, vector2.X, vector2.Y);` — host-only by the helper's
+                // role dispatch (A09-0029).
+                app.send_player_teleport_65(nx, ny, 0, 0, None);
+            }
+            TeleportReplay::Npc(req) => {
+                let (idx, nx, ny, st) =
+                    (req.index as u16, req.new_x, req.new_y, req.style as u8);
+                crate::main_dust::npc_teleport(app, req);
+                // `NPC.Teleport`'s server tail (`NPC.cs:82034-82037`): the pad
+                // walk passes style 0 (`Wiring.cs:3253`). A09-0029.
+                app.send_npc_teleport_65(idx, nx, ny, st);
+            }
         }
     }
     for (n, x, y, d) in door_echoes {

@@ -728,6 +728,12 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // `UnifiedRandom`: the pool drains each dying slot's `Kill()` death-dust
     // INLINE at the death hook in slot order (C# `Main.rand` order).
     app.projectiles.set_inline_death_dust(true);
+    // A05-0013 — the same live pass also runs each
+    // `ParticleOrchestrator.RequestParticleSpawn` emitter body at its queue
+    // point on the concrete `UpdateProjectiles` stream
+    // (`ParticleOrchestrator.cs:52-59` runs `SpawnParticlesDirect`
+    // synchronously inside `Projectile.Update`/`Kill()`).
+    app.projectiles.set_inline_orchestra(true);
     // c18874 — `Main.netMode` for the 601 portal death-dust colour's
     // `PortalHelper.GetPortalColor(owner, portal)` multiplayer branch
     // (`PortalHelper.cs:383-391`).
@@ -1552,6 +1558,11 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                 key: crate::app::RngKey::UpdateProjectiles,
             },
         );
+        // `Player.DoQueenSlimeHookTeleport`'s `NetMessage.SendData(65, -1, -1,
+        // null, 0, whoAmI, vector.X, vector.Y, 10)` (`Player.cs:22923`,
+        // unconditional after `Teleport(vector, 10)` — `SendData` routes by
+        // netMode). A09-0029.
+        app.send_player_teleport_65(nx, ny, style as u8, 0, None);
     }
     // p00173 c5669/c5670 — freeze the hit-moment NPC centers for the
     // retaliate requests queued during the projectile pass above: the C#
@@ -2829,7 +2840,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     let death_dust = app.projectiles.drain_death_dust();
     if !death_dust.is_empty() {
         let ctx = app.spawn_ctx();
-        crate::projectile_death_dust::drain(
+        let loot = crate::projectile_death_dust::drain(
             &death_dust,
             &mut app.dust,
             app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
@@ -2841,6 +2852,32 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             // c16016 — the 1037/1049 gore bodies ride the threaded pool.
             app.projectiles.gore_pool_mut(),
         );
+        // A04-0034 — the Kill-loot rolled on this deferred stream (772 gems,
+        // 1078 meteorite 116, 723 mana star 4143, 12 Falling Star 75) spawns
+        // here on the same `UpdateProjectiles` stream (the `drain_death_drops`
+        // spawn shape: the scatter pair then the centred drop).
+        for l in loot {
+            if l.stack <= 0 {
+                continue;
+            }
+            let rng = app.rngs.stream(crate::app::RngKey::UpdateProjectiles);
+            let (vx, vy) = (
+                rng.next_range(-30, 31) as f32 * 0.1,
+                rng.next_range(-40, -15) as f32 * 0.1,
+            );
+            let half = crate::item::SIZE * 0.5;
+            let drop = crate::item::ItemDrop::new(
+                l.item,
+                l.stack as u32,
+                0,
+                l.x - half,
+                l.y - half,
+                vx,
+                vy,
+                0.0,
+            );
+            crate::world_sim::items::push_world_drop(&mut app.items, drop);
+        }
     }
     // W4-d20 — the aiStyle-192 jumino's completion gift (`AI_192_JuminoAnimation`
     // `Projectile.cs:42214`, gift at `:42333-42338`): `Item.NewItem(EntitySource_Gift, Center +
@@ -3215,42 +3252,73 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             dir,
         );
     }
-    // W4-e4 — the orchestra request drain (`ParticleOrchestrator.
+    // W4-e4 / A05-0013 — the orchestra drain (`ParticleOrchestrator.
     // RequestParticleSpawn` → `SpawnParticlesDirect`,
     // `ParticleOrchestrator.cs:52-59`/`:162`): the damage/death/tag arms
-    // queued `(kind byte, settings)` this tick; the emitter bodies run
-    // here on the SAME `UpdateProjectiles` stream (`Main.cs:17775`), the
-    // S1-E-21c queue→drain convention (the pool cannot borrow the App's
-    // dust pool mid-walk). The settings' argument draws were consumed
-    // inline at the queue sites; only the emitter internals roll here.
+    // request their particle synchronously inside `Projectile.Update`/`Kill()`
+    // (`Main.rand` = the `UpdateProjectiles` stream, `Main.cs:18055-18057`).
+    // The live pass runs the emitter body at the queue site whenever the
+    // caller holds the dust pool ctx + world (`set_inline_orchestra`); a
+    // request that deferred (the dust-free boxed `Damage()` walk) arrives
+    // here with a snapshot of the stream taken at its queue point. Run each
+    // deferred body on that snapshot re-based by the draws of the earlier
+    // deferred bodies of this tick (`skip(consumed)`), then advance the live
+    // stream by the total so the next tick resumes at the C# sample
+    // position.
     // The spawn ctx is the pass-moment one (the cull/pressure gates read
     // the live camera + quality cap, `App::spawn_ctx`).
-    let orchestra = app.projectiles.drain_orchestra();
+    let orchestra = app.projectiles.take_orchestra_pending();
     if !orchestra.is_empty() {
         let ctx = app.spawn_ctx();
         let disco = app.disco;
         let players = [app.player.as_ref()];
-        // `&mut frame_rng` and `&world` overlap; snapshot like the
-        // editing.rs `genRand` sites, then write the advanced state back.
-        let mut gen_rng = app.world.frame_rng.clone();
-        for (kind, settings) in orchestra {
-            crate::orchestrator_dust::spawn_orchestra(
-                kind,
-                &settings,
-                app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
-                &mut gen_rng,
-                disco,
-                &mut app.dust,
-                &mut app.gore,
-                &ctx,
-                &app.world,
-                &players[..],
-                app.settings.flashy_effects_world,
-                app.scene_state.shimmer_alpha,
-                Some(&mut app.audio),
-            );
+        let mut consumed: u64 = 0;
+        for (kind, settings, snapshot) in orchestra {
+            match snapshot {
+                Some(mut snap) => {
+                    if consumed > 0 {
+                        snap.skip(consumed);
+                    }
+                    let before = snap.draws();
+                    crate::orchestrator_dust::spawn_orchestra(
+                        kind,
+                        &settings,
+                        &mut snap,
+                        disco,
+                        &mut app.dust,
+                        &mut app.gore,
+                        &ctx,
+                        &app.world,
+                        &players[..],
+                        app.settings.flashy_effects_world,
+                        app.scene_state.shimmer_alpha,
+                        Some(&mut app.audio),
+                    );
+                    consumed += snap.draws() - before;
+                }
+                None => {
+                    crate::orchestrator_dust::spawn_orchestra(
+                        kind,
+                        &settings,
+                        app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
+                        disco,
+                        &mut app.dust,
+                        &mut app.gore,
+                        &ctx,
+                        &app.world,
+                        &players[..],
+                        app.settings.flashy_effects_world,
+                        app.scene_state.shimmer_alpha,
+                        Some(&mut app.audio),
+                    );
+                }
+            }
         }
-        app.world.frame_rng = gen_rng;
+        if consumed > 0 {
+            app.rngs
+                .stream(crate::app::RngKey::UpdateProjectiles)
+                .skip(consumed);
+        }
     }
     // p00498 c14808 — the Ice Rod block's tile-edit replication intents
     // (`Projectile.cs:26111-26124` place kind 1, `:25964-25967` kill kind 0):

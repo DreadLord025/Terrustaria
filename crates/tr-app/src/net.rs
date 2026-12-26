@@ -5147,6 +5147,13 @@ pub enum C2s {
     Pickup {
         drop: u32,
     },
+    /// `21 ItemDrop` client→host (`MessageBuffer.cs:1497-1586`): a client's
+    /// item create/sync request. `slot == 400` is the overflow spawn request
+    /// (`Item.cs:41912` — a netMode 1 `NewItem` always lands on slot 400 and
+    /// `RequestNewItem` sends it, `:41834-41836`); any other slot updates a
+    /// drop the host reserved for the sender (`WorldItem.SyncItem`,
+    /// `WorldItem.cs:622-625`). A09-0028.
+    ItemState(Box<ItemState>),
     /// `164 PlayerPlatformInfo` — the client's platform account id, sent in
     /// the join burst right after the loadout row (`MessageBuffer.cs:278`).
     PlayerPlatformInfo(PlayerPlatformInfo),
@@ -5799,6 +5806,7 @@ impl C2s {
                 _ => id::TILE_EDIT,
             },
             Self::Pickup { .. } => id::ITEM_DEAD,
+            Self::ItemState(_) => id::ITEM_DROP,
             Self::PlayerPlatformInfo(_) => id::PLAYER_PLATFORM_INFO,
             Self::CustomServerAck { .. } => id::CUSTOM_SERVER_ACK,
         }
@@ -6199,6 +6207,8 @@ impl C2s {
             },
             // `MessageBuffer.cs:1589-1603`: the request is one `(short)` slot.
             Self::Pickup { drop } => w.i16(*drop as i16),
+            // `NetMessage.cs:652-676`: the same `21` body as the S2c drop.
+            Self::ItemState(d) => d.write_to(w),
             // An empty body is a dropped module frame (`module_body`'s
             // oversize drop, `netmodules.rs`): emit no frame at all, matching
             // the C# `NetPacket.ShrinkToFit` throw path where nothing is sent
@@ -6754,6 +6764,10 @@ impl C2s {
                 // round trip exact for the writer's 16-bit truncation.
                 drop: (r.i16()? as u16) as u32,
             },
+            // `MessageBuffer.cs:1497-1512`: the client's `21 ItemDrop`
+            // (slot, Vector2, velocity, stack, prefix, flags, type, gated
+            // shimmer/grab tail). A09-0028.
+            id::ITEM_DROP => Self::ItemState(Box::new(ItemState::read_from(r)?)),
             id::NET_MODULE => Self::NetModule {
                 module: r.u16()?,
                 body: r.rest()?.to_vec(),
@@ -14157,6 +14171,52 @@ mod tests {
                 C2s::TeleportEntity(d) => assert_eq!(d, t),
                 other => panic!("expected 65, got {:?}", other.msg_id()),
             }
+        }
+    }
+    /// A09-0028 — the client→host `21 ItemDrop` arm (`MessageBuffer.cs:1497-
+    /// 1512`): the same `NetMessage.cs:652-676` body as the S2c drop, with the
+    /// slot-400 spawn request + ownership bits in the flag byte.
+    #[test]
+    fn a09_0028_c2s_item_state_round_trips() {
+        assert_eq!(id::ITEM_DROP, 21);
+        let plain = ItemState {
+            slot: 400,
+            x: 1.5,
+            y: 2.5,
+            vx: -0.5,
+            vy: 0.25,
+            stack: 7,
+            prefix: 0,
+            kind: 42,
+            shimmered: false,
+            shimmer_time: 0.0,
+            enemy_grab_delay: 0,
+            ownership: 1, // ReserveForLocalPlayer — bit 0
+        };
+        let f = C2s::ItemState(Box::new(plain)).encode();
+        assert_eq!(f[2], 21);
+        assert_eq!(f[3..5], 400i16.to_le_bytes()[..], "slot leads the body");
+        // flags sits after slot + 4 floats + stack + prefix: 2+16+2+1 = 21 bytes in.
+        assert_eq!(f[3 + 21], 0b0001);
+        assert_eq!(C2s::ItemState(Box::new(plain)).msg_id(), 21);
+        match C2s::decode(f[2], &mut NetReader::new(&f[3..])).expect("decode") {
+            C2s::ItemState(d) => assert_eq!(*d, plain),
+            other => panic!("expected 21, got {:?}", other.msg_id()),
+        }
+        let full = ItemState {
+            slot: 5,
+            shimmered: true,
+            shimmer_time: 12.5,
+            enemy_grab_delay: 100,
+            ownership: 2, // bit 1
+            ..plain
+        };
+        let g = C2s::ItemState(Box::new(full)).encode();
+        assert_eq!(g[2], 21);
+        assert_eq!(g[3 + 21], 0b1110, "bit1 ownership + shimmer + grab delay");
+        match C2s::decode(g[2], &mut NetReader::new(&g[3..])).expect("decode") {
+            C2s::ItemState(d) => assert_eq!(*d, full),
+            other => panic!("expected 21, got {:?}", other.msg_id()),
         }
     }
     #[test]

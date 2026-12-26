@@ -926,6 +926,10 @@ pub(crate) struct FrontDraw<'a> {
     /// `UpdateFilter`/`MatchesSearch` filter (UIWorldGenDebug.cs:739,
     /// :1037-1042, :1370-1410; c23651/c23652).
     pub(crate) worldgen_debug_search: &'a str,
+    /// `App.worldgen_debug_ui` — the F5 overlay's `Config.HighlightedPassNames`
+    /// set (row highlight colours, `UIWorldGenDebug.cs:271`) and click latches
+    /// (A08-0020).
+    pub(crate) worldgen_debug_overlay: &'a ui::worldgen_debug::OverlayState,
     /// `App.front_hint` — `Main.statusText`'s port. The pack-selection draw
     /// feeds it the hovered button's `DisplayMouseTextIfHovered` key
     /// (`UIResourcePackSelectionMenu.cs:503-535`), which the C# shows on
@@ -1393,6 +1397,10 @@ impl FrontScreenBehaviours for FrontScreen {
                             d.lookups,
                             d.screen,
                             feed,
+                            d.worldgen_debug_overlay,
+                            // No snapshot store / pause controller in the
+                            // read-only driver (d86 scope): C# `NotVisible`.
+                            None,
                             d.worldgen_debug_search,
                             d.scroll,
                             d.mouse,
@@ -2480,7 +2488,11 @@ impl FrontScreenBehaviours for FrontScreen {
                                 app.audio.play_menu("Menu_Close"); // sound 11 (`:159`)
                             }
                         }
-                        ui::worldgen_debug::SearchClick::None => {}
+                        // A08-0020: the pass rows and their snapshot buttons
+                        // (`UIWorldGenDebug.cs:472-538`).
+                        ui::worldgen_debug::SearchClick::None => {
+                            app.worldgen_debug_left_click(screen, mouse);
+                        }
                     }
                 }
                 None
@@ -3326,6 +3338,11 @@ fn front_keyboard_cancel(app: &mut App) {
 /// 1042`, `UIWrappedSearchBar.cs:136-151`) — the two `OnLeftClick` targets.
 const WGD_SEARCH_BOX: u32 = 5000;
 const WGD_SEARCH_CANCEL: u32 = 5001;
+/// `UIWorldGenDebug`'s `GenPassElement` rows and their snapshot buttons
+/// (`UIWorldGenDebug.cs:472-553`, A08-0020): id = base + the row's index in
+/// `pass_rows` (`GenPassElement.Index`, `:239`).
+const WGD_ROW_BASE: u32 = 5100;
+const WGD_SNAPSHOT_BASE: u32 = 5300;
 const RP_BACK_ID: u32 = 4002;
 const RP_OPEN_FOLDER_ID: u32 = 4003;
 const RP_ROW_BASE: u32 = 10000;
@@ -4692,14 +4709,33 @@ impl App {
                 // distinct elements (`UIWrappedSearchBar.cs:136-151`), so the
                 // pointer machine's `LastClicked` compare fires `ClickEvent`
                 // for them on release (the search bar/appended before the list).
-                if self.worldgen_debug_open {
-                    match ui::worldgen_debug::click_at(screen, self.front_pointer()) {
-                        ui::worldgen_debug::SearchClick::Search => Some(WGD_SEARCH_BOX),
-                        ui::worldgen_debug::SearchClick::Cancel => Some(WGD_SEARCH_CANCEL),
-                        ui::worldgen_debug::SearchClick::None => None,
+                if !self.worldgen_debug_open {
+                    return None;
+                }
+                let mouse = self.front_pointer();
+                match ui::worldgen_debug::click_at(screen, mouse) {
+                    ui::worldgen_debug::SearchClick::Search => return Some(WGD_SEARCH_BOX),
+                    ui::worldgen_debug::SearchClick::Cancel => return Some(WGD_SEARCH_CANCEL),
+                    ui::worldgen_debug::SearchClick::None => {}
+                }
+                // A08-0020: the pass rows and their snapshot buttons
+                // (`GenPassElement` appended after the search bar, `:1055-
+                // 1065`; no snapshot store/pause controller → no snapshot hit).
+                let feed = self.worldgen_debug_feed()?;
+                let rows = ui::worldgen_debug::pass_rows(&feed);
+                match ui::worldgen_debug::hit_at(
+                    screen,
+                    mouse,
+                    &rows,
+                    &self.worldgen_debug_search,
+                    self.front_scroll,
+                    None,
+                ) {
+                    ui::worldgen_debug::OverlayHit::None => None,
+                    ui::worldgen_debug::OverlayHit::Row(i) => Some(WGD_ROW_BASE + i as u32),
+                    ui::worldgen_debug::OverlayHit::Snapshot(i) => {
+                        Some(WGD_SNAPSHOT_BASE + i as u32)
                     }
-                } else {
-                    None
                 }
             }
             _ => None,
@@ -4863,6 +4899,14 @@ impl App {
                     || (hit == 3001
                         && (self.vk_grid || session.request.context.in_game()))
             }
+            // A08-0020: `GenPassElement` rows are `UIPanel`s with no
+            // `OnMouseOver` subscription (colour-only hover, `:608-620`), so
+            // they stay silent; the snapshot `UIImageButton` plays 12
+            // (`UIImageButton.cs:58-62`). The remaining WorldLoad ids keep the
+            // existing fallback.
+            Some(FrontScreen::WorldLoad(_)) => {
+                !(hit >= WGD_ROW_BASE && hit < WGD_SNAPSHOT_BASE)
+            }
             // The creation/keyboard/keyboard-less hit-tables list sounding
             // elements only (the scrollbar handle id included, B2).
             _ => true,
@@ -5003,6 +5047,109 @@ impl App {
         }
         if let Some(i) = hit.and_then(|h| h.checked_sub(SECRET_SEEDS_ROW_BASE)) {
             self.secret_seeds_row_click(i as usize);
+        }
+    }
+
+    /// `UIWorldGenDebug`'s pass-row / snapshot left click
+    /// (`UIWorldGenDebug.cs:472-538`, A08-0020): dispatches through
+    /// `ui::worldgen_debug::left_click_at`. Alt+click toggles the pass
+    /// highlight in `dev-worldgen.json` (`ToggleHighlight` → `Config.Save`,
+    /// `:715-726`); a disabled row's `RangePassClickEvent(x => x.Enable())`
+    /// (`:525-531`) becomes a `GenPass.Enabled` override on the live job
+    /// (`WorldGenJob::set_pass_enabled`). `TryRunToEndOfPass` (`:535`) and the
+    /// snapshot store actions (`:472-514`, `:690-713`) need the resumable
+    /// controller/snapshot machinery (d86 scope) and only log here.
+    pub(crate) fn worldgen_debug_left_click(&mut self, screen: Vec2, mouse: Vec2) {
+        let Some(feed) = self.worldgen_debug_feed() else { return };
+        let rows = ui::worldgen_debug::pass_rows(&feed);
+        let space = self.keys.contains(&KeyCode::Space);
+        let alt = self.keys.contains(&KeyCode::AltLeft)
+            || self.keys.contains(&KeyCode::AltRight);
+        let shift = self.keys.contains(&KeyCode::ShiftLeft)
+            || self.keys.contains(&KeyCode::ShiftRight);
+        let click = ui::worldgen_debug::left_click_at(
+            screen,
+            mouse,
+            &feed,
+            &rows,
+            &mut self.worldgen_debug_ui,
+            None,
+            &self.worldgen_debug_search,
+            self.front_scroll,
+            space,
+            alt,
+            shift,
+        );
+        use ui::worldgen_debug::LeftClick;
+        match click {
+            LeftClick::None => {}
+            LeftClick::Highlight { .. } => {
+                // `Config.Save()` (`:725`): `dev-worldgen.json` in `Main.SavePath`.
+                let path = ui::worldgen_debug::dev_worldgen_config_path();
+                if let Err(e) = self.worldgen_debug_ui.save_highlights(path.as_deref()) {
+                    log::warn!("dev-worldgen.json save failed: {e}");
+                }
+            }
+            LeftClick::Enable { rows: enabled } => {
+                if let Some(job) = self.world_gen_job.as_ref() {
+                    for i in enabled {
+                        if let Some(row) = rows.get(i) {
+                            job.set_pass_enabled(row.name, true);
+                        }
+                    }
+                }
+            }
+            LeftClick::RunToEnd { pass, .. } => {
+                log::debug!(
+                    "worldgen debug: run-to-end '{pass}' needs the resumable controller (d86 scope)"
+                );
+            }
+            LeftClick::Snapshot { pass, action, .. } => {
+                log::debug!(
+                    "worldgen debug: snapshot {action:?} for '{pass}' needs the snapshot store (d86 scope)"
+                );
+            }
+        }
+    }
+
+    /// `UIWorldGenDebug`'s pass-row / snapshot right click
+    /// (`UIWorldGenDebug.cs:506-514`, `:539-553`, A08-0020): a deleted
+    /// snapshot has no store to act on (d86 scope); an enabled row's
+    /// `RangePassClickEvent(x => x.Disable())` becomes a `GenPass.Enabled =
+    /// false` override on the live job.
+    pub(crate) fn worldgen_debug_right_click(&mut self, screen: Vec2, mouse: Vec2) {
+        let Some(feed) = self.worldgen_debug_feed() else { return };
+        let rows = ui::worldgen_debug::pass_rows(&feed);
+        let shift = self.keys.contains(&KeyCode::ShiftLeft)
+            || self.keys.contains(&KeyCode::ShiftRight);
+        let click = ui::worldgen_debug::right_click_at(
+            screen,
+            mouse,
+            &feed,
+            &rows,
+            &mut self.worldgen_debug_ui,
+            None,
+            &self.worldgen_debug_search,
+            self.front_scroll,
+            shift,
+        );
+        use ui::worldgen_debug::RightClick;
+        match click {
+            RightClick::None | RightClick::SuppressConsumed { .. } => {}
+            RightClick::SnapshotDelete { pass, .. } => {
+                log::debug!(
+                    "worldgen debug: snapshot delete for '{pass}' needs the snapshot store (d86 scope)"
+                );
+            }
+            RightClick::Disable { rows: disabled, .. } => {
+                if let Some(job) = self.world_gen_job.as_ref() {
+                    for i in disabled {
+                        if let Some(row) = rows.get(i) {
+                            job.set_pass_enabled(row.name, false);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -5186,7 +5333,15 @@ impl App {
         // tracker — the W4-f44 seam's `PlayerFile.research` shape. The
         // favourites hydrate too (BUG-03's card→session half).
         if let FlowClick::CharPlay(i) = click {
+            // A09-0009/A09-0010 — `SelectPlayer` → `SetAsActive()` replaces
+            // `Main.ActivePlayerFileData` with the clicked card BEFORE its
+            // `.plr` is read (`Main.cs:68049-68057`, `PlayerFileData.cs:62-66`):
+            // drop the previous character's loaded-path marker and park this
+            // card's path first so `apply_loaded_character` keys the play-time
+            // base / active difficulty off the right character.
+            self.loaded_player_path = None;
             if let Some(path) = self.players.get(i).and_then(|p| p.path.clone()) {
+                self.play_player = Some(path.clone());
                 // The card's `.plr` load draws any rejected-prefix re-roll on
                 // the shared `Main.rand` (`Item.cs:522`), the app's global stream.
                 if let Ok(file) =
@@ -5866,6 +6021,57 @@ pub(crate) mod front_flow_tests {
             app.menu.as_ref().map(|m| m.page),
             Some(menu::Page::Multiplayer),
             "OpenMPLobbyUI_SetJoinPage opens the lobby Join page (stand-in, DEVIATION c0753)"
+        );
+    }
+
+    /// A09-0012 / `Main.AutoHost` (`Main.cs:5429-5435`, `LaunchInitializer.cs:53-56`):
+    /// `-host` only sets `menuMultiplayer`/`menuServer` and `menuMode = 1`
+    /// (character select). It does not boot `net::Server` (that happens at
+    /// `HostAndPlay` on the selected world) and does not skip the menu; after a
+    /// character is played the menu_server flag routes to the world select.
+    #[test]
+    fn a09_0012_auto_host_only_arms_host_intent_and_char_select() {
+        let mut app = flow_app(None, Vec::new(), Vec::new());
+        assert!(matches!(app.net, NetRole::Off), "boot App has no listen server");
+        app.apply_auto_host();
+        assert!(app.menu_server, "menuMultiplayer/menuServer armed");
+        assert!(!app.pending_mp_join, "ClearPendingPlayerSelectCallbacks");
+        assert!(
+            matches!(app.front, Some(FrontScreen::CharSelect)),
+            "menuMode = 1 lands on the character select"
+        );
+        assert!(
+            matches!(app.net, NetRole::Off),
+            "AutoHost never starts net::Server by itself"
+        );
+        // CharPlay with the host intent live routes to the world select
+        // (not the lobby Join page), where WorldPlay opens the host flow.
+        app.apply_front_flow(FrontScreen::CharSelect, FlowClick::CharPlay(0));
+        assert!(
+            matches!(app.front, Some(FrontScreen::WorldSelect)),
+            "host intent keeps the char select -> world select chain"
+        );
+        // Wiring pin: App::new no longer skips the menu for auto_host and no
+        // longer boots the server itself.
+        let src = include_str!("mod.rs");
+        let skip = src.find("let skip_menu =").expect("skip_menu");
+        let skip_end = skip + src[skip..].find(';').expect("skip_menu end");
+        assert!(
+            !src[skip..skip_end].contains("auto_host"),
+            "auto_host must not force skip_menu"
+        );
+        assert!(
+            !src.contains("net::Server::start(port, String::new())"),
+            "App::new must not start the listen server for -host"
+        );
+        assert!(
+            !src.contains("env::auto_host") && !src.contains("app.apply_auto_host()"),
+            "App::new must not apply AutoHost (a swap_world rebuild would bounce back to CharSelect)"
+        );
+        let main_src = include_str!("../main.rs");
+        assert!(
+            main_src.contains("app.apply_auto_host()"),
+            "the boot path applies AutoHost once"
         );
     }
 
@@ -7781,6 +7987,7 @@ pub(crate) mod front_flow_tests {
             achievements_open: crate::env::achievements_open(),
             achievements_scroll: 0.0,
             achievements_order: Vec::new(),
+            achievement_advisor_mouse_over: false,
             achievements_categories: [true; 4],
             debug_commands_open: false,
             debug_commands_search: String::new(),
@@ -7992,6 +8199,7 @@ pub(crate) mod front_flow_tests {
             front_scroll_drag_enabled: false,
             session_draft: None,
             play_player: None,
+            loaded_player_path: None,
             menu_server: false,
             pending_mp_join: false,
             host_pending: false,
@@ -8012,6 +8220,8 @@ pub(crate) mod front_flow_tests {
             net_status_flags: 0,
             net_last_recv: std::time::Instant::now(),
             net_dropped: false,
+            net_dispatch_mode: None,
+            net_unacked_teleports: std::collections::HashMap::new(),
             net_npcs: std::collections::HashMap::new(),
             net_npcs_dirty: false,
             net_pending_damages: Vec::new(),
@@ -8033,6 +8243,7 @@ pub(crate) mod front_flow_tests {
             net_items_dirty: false,
             net_item_last: std::collections::HashMap::new(),
             net_reserved: std::collections::HashMap::new(),
+            net_reserved_age: std::collections::HashMap::new(),
             net_ps_last: crate::net::PlayerState::default(),
             net_controls_state: crate::net::PlayerState::default(),
             net_client_clone: crate::app::net_player_sync::ClientClone::default(),
@@ -8098,6 +8309,7 @@ pub(crate) mod front_flow_tests {
             craft_last_available: Vec::new(),
             craft_grid_entries: Vec::new(),
             craft_grid_shown: Vec::new(),
+            craft_reset_for_guide_item: None,
             craft_scroll: 0.0,
             craft_scroll_drag: None,
             craft_scroll_hover: false,
@@ -8189,6 +8401,7 @@ pub(crate) mod front_flow_tests {
             house_banners: Vec::new(),
             worldgen_debug_open: false,
             worldgen_debug_search: String::new(),
+            worldgen_debug_ui: ui::worldgen_debug::OverlayState::default(),
             can_show_meteor_fall: false,
             guide_item: crate::item::EMPTY_SLOT,
             wheel_accum: (0, 0.0),
@@ -8267,6 +8480,10 @@ pub(crate) mod front_flow_tests {
             wiring: tr_core::wiring::Wiring::new(),
             golf_state: tr_core::golf_state::GolfState::new(),
             wiring_step: FixedStepper::new(1.0 / 60.0, 8),
+            portal_points: [[-1, -1]; 256],
+            portal_any_at_all: false,
+            portal_cooldown_players: [0; 256],
+            portal_cooldown_npcs: [0; 200],
             te_step: FixedStepper::new(1.0 / 60.0, 8),
             growth_step: FixedStepper::new(1.0 / 60.0, 8),
             ore_tiers: tr_core::ores::SavedOreTiers::new(),

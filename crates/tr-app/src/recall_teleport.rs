@@ -73,8 +73,14 @@
 //!
 //! ## Scope / deviations (ANALYSIS "The recall / mirror teleport (S1-P-i38)")
 //!
-//! * Single-player: the `Main.netMode` arms (`SendData`, the client `73`
-//!   request) have no port; `whoAmI == Main.myPlayer` always holds.
+//! * The mirror / recall / return arms are single-player: their
+//!   `Main.netMode` arms have no port; `whoAmI == Main.myPlayer` always
+//!   holds. The conch / shellphone / teleportation-potion arms
+//!   (`:43410-43516` / `:43583-43604`) DO send the client `73`
+//!   request and run the matching `Player` method in single-player
+//!   (A09-0030). Their per-tick swirl dust is cosmetic and unported.
+//!   The Potion of Return RETURN leg (`:37866`) sends the `65`
+//!   `TeleportEntity` via `send_player_teleport_65` (A09-0036).
 //! * `Spawn`'s unported state is dropped with a citation: the head/body/leg
 //!   position + rotation resets (`:37930-37935`, the composite arms recompute
 //!   per frame), `insideUnbreakableWalls` +
@@ -85,11 +91,10 @@
 //!   (`:38025`, the black fade is M6 cinematics), the `SpawningIntoWorld` /
 //!   `ReviveFromDeath`-only tails (`:38039-38057`).
 //! * The Potion of Return RETURN leg (`DoPotionOfReturnReturnToOriginalUsePosition`,
-//!   `:37859-37870`, `Teleport` style 8) and the Shellphone Spawn 5359 arm
-//!   (`:43476-43516`, `Shellphone_Spawn` `:56891-56908`, `Teleport` style 11)
-//!   are the `Player.Teleport`/`TeleportEffect` system — a separate follow-up;
-//!   this module ports the to-spawn leg the recall/mirror cluster uses. The
-//!   comeback fields ARE recorded (the 4870 arm needs them).
+//!   `:37859-37870`, `Teleport` style 8 + `65`) IS ported
+//!   (`do_potion_of_return_return_to_original_use_position`, wired from the
+//!   return-gate interaction in `world_sim/smart_interact.rs`, A09-0036);
+//!   the comeback fields are recorded by the 4870 arm above.
 //! * `Spawn_ForceClearArea`'s `WorldGen.KillTile(i, j)` rides the port's
 //!   `break_tile` (the `CanKillTile` refusal + sounds + drops); the liquid
 //!   clear's `SquareTileFrame` object drops drain through `spawn_item_drop`.
@@ -114,6 +119,14 @@ pub(crate) const MIRROR_FAMILY: [u16; 4] = [50, 3124, 3199, 5358];
 pub(crate) const RECALL_POTION: u16 = 2350;
 /// `ItemID.PotionOfReturn` 4870 (`ItemID.cs:11284`, `Player.cs:43551`).
 pub(crate) const POTION_OF_RETURN: u16 = 4870;
+/// `ItemID.MagicConch` 4263 / Shellphone Ocean 5360 (`Player.cs:43410`).
+pub(crate) const MAGIC_CONCH: [u16; 2] = [4263, 5360];
+/// `ItemID.DemonConch` 4819 / Shellphone Hell 5361 (`Player.cs:43443`).
+pub(crate) const DEMON_CONCH: [u16; 2] = [4819, 5361];
+/// `ItemID.ShellphoneSpawn` 5359 (`Player.cs:43476`).
+pub(crate) const SHELLPHONE_SPAWN: u16 = 5359;
+/// `ItemID.TeleportationPotion` 2351 (`Player.cs:43583`).
+pub(crate) const TELEPORTATION_POTION: u16 = 2351;
 
 /// `Color.Cyan` (XNA) — the recall/return dust colour (`Player.cs:43525`).
 const CYAN: tr_core::particles::Color = tr_core::particles::Color::new(0, 255, 255, 255);
@@ -138,9 +151,16 @@ fn style_index(name: &str) -> u16 {
         .expect("the SoundID style is in the generated table") as u16
 }
 
-/// Whether the held kind rides one of the spawn-recall `ItemCheck` arms.
+/// Whether the held kind rides one of the spawn-recall / conch / teleport
+/// `ItemCheck` arms (`Player.cs:43386-43516` / `:43551-43604`).
 pub(crate) fn is_recall_cluster(kind: u16) -> bool {
-    MIRROR_FAMILY.contains(&kind) || kind == RECALL_POTION || kind == POTION_OF_RETURN
+    MIRROR_FAMILY.contains(&kind)
+        || kind == RECALL_POTION
+        || kind == POTION_OF_RETURN
+        || MAGIC_CONCH.contains(&kind)
+        || DEMON_CONCH.contains(&kind)
+        || kind == SHELLPHONE_SPAWN
+        || kind == TELEPORTATION_POTION
 }
 
 fn is_mirror_family(kind: u16) -> bool {
@@ -729,6 +749,54 @@ fn do_potion_of_return_teleport(app: &mut App) {
     }
 }
 
+/// `Player.DoPotionOfReturnReturnToOriginalUsePosition` (`Player.cs:37859-37870`):
+/// the 4870 RETURN leg — when a comeback point is recorded, teleport back to
+/// the original use position (`original + Size * (-0.5, -1)`), style 8,
+/// broadcast `65`, then clear both comeback fields. A09-0036.
+pub(crate) fn do_potion_of_return_return_to_original_use_position(app: &mut App) {
+    let Some(p) = app.player.as_ref() else {
+        return;
+    };
+    // `:37861` — `if (PotionOfReturnOriginalUsePosition.HasValue)`.
+    let Some((ox, oy)) = p.potion_of_return_original_use_position else {
+        return;
+    };
+    // `:37863` — `PotionOfReturnOriginalUsePosition.Value + Size * (-0.5f, -1f)`
+    // (`Size = (width, height)` — the live player box).
+    let new_pos = Vec2::new(ox - p.width * 0.5, oy - p.height);
+    // `:37864-37865` — `int num = 8; Teleport(newPos, num);`.
+    if let Some(p) = app.player.as_mut() {
+        p.teleport_style(new_pos.x, new_pos.y, 8);
+        // `:37867-37868` — clear both comeback fields after the teleport.
+        p.potion_of_return_original_use_position = None;
+        p.potion_of_return_home_position = None;
+    }
+    // `:37866` — `NetMessage.SendData(65, -1, -1, null, 0, whoAmI, newPos.X,
+    // newPos.Y, num)`: client → host, host → broadcast, SP no-op.
+    app.send_player_teleport_65(new_pos.x, new_pos.y, 8, 0, None);
+    // `Player.Teleport`'s Entry/Exit pair + style-8 double Item6 cue + camera
+    // transition/grants replay on the UpdatePlayers stream (the
+    // `fire_request_teleport` drain).
+    if let Some((px, py, nx, ny, style, e2, ei, mult)) =
+        app.player.as_mut().and_then(|p| p.take_teleport_effect())
+    {
+        crate::main_dust::player_teleport(
+            app,
+            crate::main_dust::PlayerTeleportReq {
+                old_x: px,
+                old_y: py,
+                new_x: nx,
+                new_y: ny,
+                style,
+                extra_info2: e2,
+                extra_info: ei,
+                mult,
+                key: crate::app::RngKey::UpdatePlayers,
+            },
+        );
+    }
+}
+
 // --- The ItemCheck arms ------------------------------------------------------
 
 /// The held item's prefixed `useTime` in seconds (`Player.ApplyItemTime` →
@@ -870,12 +938,92 @@ fn recall_teleport(app: &mut App, held: crate::item::ItemSlot) {
     slot.count = slot.count.saturating_sub(1);
 }
 
-/// The per-tick arm body (`Player.cs:43386-43409` / `:43517-43550` /
-/// `:43551-43582`), run while `itemAnimation > 0`. The mirror rolls its
-/// `Next(2)` dust gate EVERY tick (even when the dust culls); the recall/return
-/// have no per-tick gate. `ItemTimeIsZero` → ApplyItemTime (+ the recall Item3
-/// + 10 dust); the teleport fires at `useTime / 2` (mirror) or the hardcoded
-/// `20` (recall/return).
+/// The `73 RequestTeleport` body kind (`NetMessage.cs:1152-1154`: 0
+/// teleportation potion, 1 magic conch, 2 demon conch, 3 shellphone spawn) of
+/// the four conch/potion `ItemCheck` arms (`Player.cs:43439` / `:43472` /
+/// `:43513` / `:43597`).
+fn teleport_request_kind(kind: u16) -> Option<u8> {
+    match kind {
+        TELEPORTATION_POTION => Some(0),
+        k if MAGIC_CONCH.contains(&k) => Some(1),
+        k if DEMON_CONCH.contains(&k) => Some(2),
+        SHELLPHONE_SPAWN => Some(3),
+        _ => None,
+    }
+}
+
+/// The teleport leg shared by the four `Player.cs:43431-43441` /
+/// `:43464-43474` / `:43505-43515` / `:43589-43603` arms. A netMode 1
+/// client asks the host with `73 RequestTeleport` (`:43439` / `:43472` /
+/// `:43513` / `:43597`); single-player runs the matching `Player` method
+/// (`MagicConch` / `DemonConch` / `Shellphone_Spawn` /
+/// `TeleportationPotion`). The port's host-and-play local player
+/// (`NetRole::Host`, netMode 2) has no loopback client, so it takes the same
+/// local leg as single-player. A09-0030.
+fn fire_request_teleport(app: &mut App, request: u8) {
+    if let crate::app::NetRole::Client(client) = &app.net {
+        client.send(&crate::net::C2s::RequestTeleport(crate::net::RequestTeleport {
+            kind: request,
+        }));
+        return;
+    }
+    {
+        let world = &app.world;
+        let Some(p) = app.player.as_mut() else {
+            return;
+        };
+        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        match request {
+            0 => {
+                p.teleportation_potion(world, rng);
+            }
+            1 => {
+                p.magic_conch(world);
+            }
+            2 => {
+                p.demon_conch(world, rng);
+            }
+            _ => {
+                p.shellphone_spawn(world);
+            }
+        }
+    }
+    // `Shellphone_Spawn` (`Player.cs:56896-56899`) force-clears an invalid
+    // spawn area before the teleport; drain the queued clear first (the
+    // QuickMount slot drains the same pair).
+    if let Some((fx, fy)) = app.player.as_mut().and_then(|p| p.take_force_clear()) {
+        spawn_force_clear_area(app, fx, fy);
+    }
+    // `Player.Teleport`'s `Main.TeleportEffect` Entry/Exit pair
+    // (`Player.cs:37791` / `:37836`) on the `UpdatePlayers` stream, plus the
+    // RNG-free camera/grants tail (the `rod_teleport` replay shape).
+    if let Some((ox, oy, nx, ny, style, e2, ei, mult)) =
+        app.player.as_mut().and_then(|p| p.take_teleport_effect())
+    {
+        crate::main_dust::player_teleport(
+            app,
+            crate::main_dust::PlayerTeleportReq {
+                old_x: ox,
+                old_y: oy,
+                new_x: nx,
+                new_y: ny,
+                style,
+                extra_info2: e2,
+                extra_info: ei,
+                mult,
+                key: crate::app::RngKey::UpdatePlayers,
+            },
+        );
+    }
+}
+
+/// The per-tick arm body (`Player.cs:43386-43409` / `:43410-43516` /
+/// `:43517-43550` / `:43551-43582` / `:43583-43604`), run while
+/// `itemAnimation > 0`. The mirror rolls its `Next(2)` dust gate EVERY tick
+/// (even when the dust culls); the recall/return have no per-tick gate.
+/// `ItemTimeIsZero` → ApplyItemTime (+ the recall Item3 + 10 dust); the
+/// teleport fires at `useTime / 2` (mirror / conches / shellphone), the
+/// hardcoded `20` (recall/return) or `2` (teleportation potion).
 fn run_recall_arm(app: &mut App, held: crate::item::ItemSlot) {
     if ticks_of(app.swing) <= 0 {
         return;
@@ -939,6 +1087,31 @@ fn run_recall_arm(app: &mut App, held: crate::item::ItemSlot) {
         } else if item_time_ticks == 20 {
             // `:43528-43549` / `:43562-43581`: the HARDCODED 20-tick teleport.
             recall_teleport(app, held);
+        }
+    } else if let Some(request) = teleport_request_kind(kind) {
+        // The conch / shellphone / teleportation-potion block:
+        // `:43410-43441` Magic Conch 4263 / Shellphone Ocean 5360,
+        // `:43443-43475` Demon Conch 4819 / Shellphone Hell 5361,
+        // `:43476-43516` Shellphone Spawn 5359, `:43583-43604`
+        // Teleportation Potion 2351. The per-tick swirl dust
+        // (`:43412-43426` / `:43445-43459` / `:43478-43500`) is cosmetic and
+        // stays unported; the timer legs below are the C#'s.
+        if item_time_ticks == 0 {
+            // `:43427-43430` / `:43460-43463` / `:43501-43504` /
+            // `:43585-43588`: `ApplyItemTime(item)`.
+            app.item_time = use_secs;
+            app.item_time_max = app.item_time;
+        } else if request != 0 && item_time_ticks == use_ticks / 2 {
+            // `:43431-43441` / `:43464-43474` / `:43505-43515`: the
+            // `itemTime == item.useTime / 2` teleport (useTime 90 → 45).
+            fire_request_teleport(app, request);
+        } else if request == 0 && item_time_ticks == 2 {
+            // `:43589-43603`: Teleportation Potion's HARDCODED
+            // `itemTime == 2` teleport, then `item.stack--` (`:43599-43602`,
+            // also in client mode — the consume is local, not a host `40`).
+            fire_request_teleport(app, 0);
+            let slot = &mut app.inventory[app.selected];
+            slot.count = slot.count.saturating_sub(1);
         }
     }
 }
@@ -1574,6 +1747,155 @@ mod tests {
         assert_ne!(app.player.as_ref().unwrap().x, start_x, "fires at itemTime 20");
     }
 
+    // ---- the conch / shellphone / teleportation-potion arms (A09-0030) -----
+
+    #[test]
+    fn a09_0030_shellphone_spawn_arm_teleports_at_half_use_time() {
+        // `Player.cs:43476-43516`: Shellphone Spawn 5359 starts at
+        // ItemTimeIsZero (`ApplyItemTime(90)`), teleports at
+        // `itemTime == useTime / 2` (45) via `Shellphone_Spawn` (`:56891-56908`,
+        // style 11, no consume), and its `TeleportEffect` pair drains on the
+        // same tick.
+        let mut app = rig(SHELLPHONE_SPAWN, 1);
+        press(&mut app);
+        assert!(recall_item_check(&mut app, true), "the 5359 arm starts");
+        assert_eq!(ticks_of(app.item_time), 90, "ApplyItemTime(90)");
+        for _ in 0..44 {
+            tick(&mut app);
+        }
+        assert_eq!(
+            app.player.as_ref().unwrap().x,
+            60.0 * TILE_PX,
+            "not before itemTime 45"
+        );
+        tick(&mut app); // 45th tick → itemTime 45
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.x, 100.0 * TILE_PX + 8.0 - WIDTH * 0.5, "spawn X");
+        assert_eq!(p.y, 120.0 * TILE_PX - HEIGHT, "spawn Y");
+        assert_eq!((p.vx, p.vy), (0.0, 0.0), "velocity zeroed (`:56902`)");
+        assert_eq!(app.inventory[app.selected].count, 1, "5359 is not consumed");
+        assert!(
+            app.player.as_mut().unwrap().take_teleport_effect().is_none(),
+            "the style-11 effect pair drained on the fire tick"
+        );
+    }
+
+    #[test]
+    fn a09_0030_conch_arms_fire_at_half_use_time() {
+        // `Player.cs:43410-43441` (Magic Conch 4263 / Shellphone Ocean 5360)
+        // and `:43443-43475` (Demon Conch 4819 / Shellphone Hell 5361): the
+        // arm runs `MagicConch()` / `DemonConch()` at `itemTime ==
+        // useTime / 2` (45). Both methods zero the velocity (the no-spot
+        // fallback leaves `vy = 0.001`), which pins the fire tick without
+        // depending on the scan's landing cell.
+        for kind in [4263u16, 5360, 4819, 5361] {
+            let mut app = rig(kind, 1);
+            {
+                let p = app.player.as_mut().unwrap();
+                p.vx = 5.0;
+                p.vy = -2.0;
+            }
+            press(&mut app);
+            assert!(recall_item_check(&mut app, true), "{kind} starts");
+            assert_eq!(ticks_of(app.item_time), 90, "{kind}: ApplyItemTime(90)");
+            for _ in 0..44 {
+                tick(&mut app);
+                assert_eq!(
+                    app.player.as_ref().unwrap().vx,
+                    5.0,
+                    "{kind}: not before itemTime 45"
+                );
+            }
+            tick(&mut app); // 45th tick → itemTime 45
+            let p = app.player.as_ref().unwrap();
+            assert_eq!(p.vx, 0.0, "{kind}: the conch method ran");
+            assert!(
+                p.vy == 0.0 || p.vy == 0.001,
+                "{kind}: success (0) or no-spot fallback (0.001), got {}",
+                p.vy
+            );
+            assert_eq!(app.inventory[app.selected].count, 1, "{kind} not consumed");
+            assert!(
+                app.player.as_mut().unwrap().take_teleport_effect().is_none(),
+                "{kind}: the teleport effect pair drained"
+            );
+        }
+    }
+
+    #[test]
+    fn a09_0030_teleportation_potion_arm_fires_at_item_time_two_and_consumes() {
+        // `Player.cs:43583-43604`: Teleportation Potion 2351 has useTime 17,
+        // fires at the HARDCODED `itemTime == 2` (tick 15) via
+        // `TeleportationPotion()` (`:56992-57031`, style 2), then decrements
+        // `item.stack` (`:43599-43602`).
+        let mut app = rig(TELEPORTATION_POTION, 3);
+        let mut w = World::new("recall_wide".into(), 400, 200);
+        for x in 0..400 {
+            for y in 120..200 {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile { kind: 1, ..Default::default() };
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        w.spawn_x = 100;
+        w.spawn_y = 120;
+        w.compute_column_surface();
+        app.world = w;
+        let start_x = app.player.as_ref().unwrap().x;
+        {
+            let p = app.player.as_mut().unwrap();
+            p.vx = 5.0;
+            p.vy = -2.0;
+        }
+        press(&mut app);
+        assert!(recall_item_check(&mut app, true), "the 2351 arm starts");
+        assert_eq!(ticks_of(app.item_time), 17, "ApplyItemTime(17)");
+        for _ in 0..14 {
+            tick(&mut app);
+            assert_eq!(app.player.as_ref().unwrap().vx, 5.0, "not before itemTime 2");
+            assert_eq!(app.inventory[app.selected].count, 3, "not consumed yet");
+        }
+        tick(&mut app); // 15th tick → itemTime 2
+        let p = app.player.as_ref().unwrap();
+        assert_ne!(p.x, start_x, "the potion teleported across the map");
+        assert_eq!(p.y, 120.0 * TILE_PX - HEIGHT, "landed on the floor top");
+        assert_eq!((p.vx, p.vy), (0.0, 0.0), "velocity zeroed");
+        assert_eq!(app.inventory[app.selected].count, 2, "one potion consumed");
+        assert!(
+            app.player.as_mut().unwrap().take_teleport_effect().is_none(),
+            "the style-2 effect pair drained"
+        );
+    }
+
+    #[test]
+    fn a09_0030_request_teleport_kind_map_and_client_send_site() {
+        // `NetMessage.cs:1152-1154`: the `73 RequestTeleport` kind byte per
+        // item — 0 teleportation potion, 1 magic conch, 2 demon conch,
+        // 3 shellphone spawn (`Player.cs:43439` / `:43472` / `:43513` /
+        // `:43597`).
+        assert_eq!(teleport_request_kind(TELEPORTATION_POTION), Some(0));
+        assert_eq!(teleport_request_kind(4263), Some(1));
+        assert_eq!(teleport_request_kind(5360), Some(1));
+        assert_eq!(teleport_request_kind(4819), Some(2));
+        assert_eq!(teleport_request_kind(5361), Some(2));
+        assert_eq!(teleport_request_kind(SHELLPHONE_SPAWN), Some(3));
+        assert_eq!(teleport_request_kind(RECALL_POTION), None);
+        assert!(is_recall_cluster(2351) && is_recall_cluster(4263) && is_recall_cluster(5360));
+        assert!(is_recall_cluster(4819) && is_recall_cluster(5361) && is_recall_cluster(5359));
+        // The netMode 1 client branch actually sends `C2s::RequestTeleport`
+        // (a live socket is not available in a unit test, so the send site is
+        // source-scanned like the other net-event witnesses).
+        let src = include_str!("recall_teleport.rs");
+        assert!(
+            src.contains("client.send(&crate::net::C2s::RequestTeleport(crate::net::RequestTeleport {"),
+            "the client `73` send site is present"
+        );
+        assert!(
+            src.contains("if let crate::app::NetRole::Client(client) = &app.net"),
+            "the send is gated on the client role (netMode 1)"
+        );
+    }
+
     // ---- the return arm ----------------------------------------------------
 
     #[test]
@@ -1610,6 +1932,55 @@ mod tests {
         );
         assert_eq!(p.immune_time, 7, "immune restored");
         assert_eq!(app.inventory[app.selected].count, 1, "one consumed");
+    }
+
+    /// A09-0036 — `Player.DoPotionOfReturnReturnToOriginalUsePosition`
+    /// (`Player.cs:37859-37870`): the RETURN leg teleports to
+    /// `original + Size * (-0.5, -1)` with style 8, clears both comeback
+    /// fields, drains the `Teleport` effect pair and sends `65` (kind 0,
+    /// style 8) through the shared helper (SP no-op).
+    #[test]
+    fn a09_0036_potion_return_return_leg_teleports_back_and_clears() {
+        let mut app = rig(POTION_OF_RETURN, 1);
+        // The use happened at the bottom (640, 1600) of a 20×42 box whose
+        // top-left is (630, 1558).
+        let original = (630.0 + WIDTH * 0.5, 1558.0 + HEIGHT);
+        let home = (100.0 * TILE_PX + 8.0, 120.0 * TILE_PX);
+        {
+            let p = app.player.as_mut().unwrap();
+            p.x = 100.0 * TILE_PX;
+            p.y = 100.0 * TILE_PX;
+            p.potion_of_return_original_use_position = Some(original);
+            p.potion_of_return_home_position = Some(home);
+        }
+        do_potion_of_return_return_to_original_use_position(&mut app);
+        let (x, y) = {
+            let p = app.player.as_ref().unwrap();
+            assert_eq!((p.x, p.y), (630.0, 1558.0), "original + Size * (-0.5, -1)");
+            assert_eq!(p.potion_of_return_original_use_position, None, "use pos cleared");
+            assert_eq!(p.potion_of_return_home_position, None, "home pos cleared");
+            assert_eq!(p.teleport_style_id, 8, "Teleport(newPos, 8)");
+            assert_eq!(p.teleport_time, 1.0, "teleportTime = 1 (`:37837`)");
+            (p.x, p.y)
+        };
+        assert!(
+            app.player.as_mut().unwrap().take_teleport_effect().is_none(),
+            "the style-8 effect pair drained on the return tick"
+        );
+        // No recorded original use position → the C# `if (HasValue)` no-ops.
+        do_potion_of_return_return_to_original_use_position(&mut app);
+        let p = app.player.as_ref().unwrap();
+        assert_eq!((p.x, p.y), (x, y), "no comeback point → no teleport");
+        // The 65 send site (`:37866`, kind 0, style 8) rides the shared helper
+        // (source scan: no live socket in a unit test), and the sim right-press
+        // chain invokes the gate interaction.
+        let src = include_str!("recall_teleport.rs");
+        assert!(src.contains("app.send_player_teleport_65(new_pos.x, new_pos.y, 8, 0, None);"));
+        let editing = include_str!("world_sim/editing.rs");
+        assert!(
+            editing.contains("world_sim::smart_interact::try_interact_potion_gate("),
+            "the return-gate interaction is wired into the right-press chain"
+        );
     }
 
     // ---- RNG witnesses (cloned UnifiedRandom, full-state compare) ----------

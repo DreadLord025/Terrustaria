@@ -272,7 +272,7 @@ fn place_tile_net(
     style: i32,
     forced: bool,
     spawn_dust: bool,
-) {
+) -> bool {
     // The reader passes `plr: -1` (`MessageBuffer.cs:1225`), so the object
     // route's `direction` is `PlaceObject`'s default -1, not a facing
     // (`WorldGen.cs:51954`); the port's `place_item_tile` forwards it to
@@ -312,7 +312,7 @@ fn place_tile_net(
             && edit::place_tile_forced(&mut app.world, x, y, kind)
     };
     if !placed {
-        return;
+        return false;
     }
     // `WorldGen.cs:60860-60879` — the `!mute` placement sound switch
     // (`MessageBuffer.cs:1225` passes `mute: false`). The `17` handler runs
@@ -339,6 +339,7 @@ fn place_tile_net(
             false,
         );
     }
+    true
 }
 
 /// The five `Dust.NewDust(new Vector2(i * 16, j * 16), 16, 16, 50)` puffs in
@@ -422,19 +423,17 @@ fn wall_break_net(app: &mut App, x: i32, y: i32, fail: bool, host: bool) {
     // arm (`num = 3`, `:60984-60987`). C# runs the loop on BOTH net modes: the
     // type-ladder `genRand` rolls precede every `Dust.NewDust` call, and only
     // `Dust.NewDust` itself early-returns at `netMode == 2` (`Dust.cs:94-97`).
-    // The host therefore runs the ladder into a scratch stream/pool (no real
-    // `Main.rand` draws, no dust spawned) so `world.frame_rng` advances like
-    // the C# server (c2450/c2451).
+    // The host therefore runs the body into a scratch stream/pool (no real
+    // `Main.rand` draws, no dust spawned). A05-0001: the ladder's genRand arms
+    // share that one stream (`genRand => Main.rand`), no `frame_rng` clone.
     {
         let ctx = app.spawn_ctx();
-        let mut gen_rng = app.world.frame_rng.clone();
         let count = if failed { 3 } else { 10 };
         if host {
             let mut scratch_rng = tr_core::UnifiedRandom::new(0);
             let mut scratch_dust = tr_core::particles::DustPool::new();
             crate::world_dust_wall::wall_break_burst(
                 &mut scratch_rng,
-                &mut gen_rng,
                 app.disco,
                 &mut scratch_dust,
                 &ctx,
@@ -447,10 +446,9 @@ fn wall_break_net(app: &mut App, x: i32, y: i32, fail: bool, host: bool) {
         } else {
             let rng = app.rngs.global();
             crate::world_dust_wall::wall_break_burst(
-                rng, &mut gen_rng, app.disco, &mut app.dust, &ctx, &app.world, x, y, wall, count,
+                rng, app.disco, &mut app.dust, &ctx, &app.world, x, y, wall, count,
             );
         }
-        app.world.frame_rng = gen_rng;
     }
     if failed {
         // `:60992-60996` — the fail return: `SquareWallFrame` runs AFTER the
@@ -613,11 +611,9 @@ fn client_slope_pound_tail(app: &mut App, x: i32, y: i32) {
         && edit::check_tile_breakability(&app.world, x, y) != 2
     {
         let ctx = app.spawn_ctx();
-        let mut gen_rng = app.world.frame_rng.clone();
         let rng = app.rngs.global();
         crate::world_dust_tile::tile_break_burst(
             rng,
-            &mut gen_rng,
             app.disco,
             &mut app.dust,
             &ctx,
@@ -627,7 +623,6 @@ fn client_slope_pound_tail(app: &mut App, x: i32, y: i32) {
             &tile,
             true,
         );
-        app.world.frame_rng = gen_rng;
     }
     app.audio.play_place_sound(
         (0, 1),
@@ -737,12 +732,10 @@ fn replace_wall_net(app: &mut App, x: i32, y: i32, target: u16, host: bool) {
         // dust spawn block is refused at `netMode == 2` before its draws, so it
         // writes only a scratch pool on a scratch stream.
         let ctx = app.spawn_ctx();
-        let mut gen_rng = app.world.frame_rng.clone();
         let mut scratch_rng = app.rngs.global().clone();
         let mut scratch_dust = tr_core::particles::DustPool::new();
         crate::world_dust_wall::wall_break_burst(
             &mut scratch_rng,
-            &mut gen_rng,
             app.disco,
             &mut scratch_dust,
             &ctx,
@@ -752,7 +745,6 @@ fn replace_wall_net(app: &mut App, x: i32, y: i32, target: u16, host: bool) {
             old,
             10,
         );
-        app.world.frame_rng = gen_rng;
         // `:63159` — `KillWall_PlaySounds` after the dust bodies (the host
         // listener refuses at `netMode == 2` before any draw).
         app.audio.play_wall_break_sound(
@@ -777,11 +769,9 @@ fn replace_wall_net(app: &mut App, x: i32, y: i32, target: u16, host: bool) {
     } else {
         // `:63154-63158` — ten `KillWall_MakeWallDust` bodies on the OLD wall.
         let ctx = app.spawn_ctx();
-        let mut gen_rng = app.world.frame_rng.clone();
         let rng = app.rngs.global();
         crate::world_dust_wall::wall_break_burst(
             rng,
-            &mut gen_rng,
             app.disco,
             &mut app.dust,
             &ctx,
@@ -791,7 +781,6 @@ fn replace_wall_net(app: &mut App, x: i32, y: i32, target: u16, host: bool) {
             old,
             10,
         );
-        app.world.frame_rng = gen_rng;
         // `:63159` — `KillWall_PlaySounds` after the dust bodies.
         app.audio.play_wall_break_sound(
             edit::kill_wall_sound(old),
@@ -923,6 +912,10 @@ impl TileEditDropMark {
 /// DefaultGrabDelay` (100), and on the host `ReserveFor(sender,
 /// DefaultGrabDelay)`: the `net_reserved` hold plus the `22 ItemOwner`
 /// broadcast (`WorldItem.cs:282-294`), as in `netglue.rs::host_placing_drop`.
+/// A09-0015 / `Item.cs:41958-41962`: the spawn's `21 ItemState` (ownership
+/// `ReserveForLocalPlayer` = 1) goes out BEFORE `ApplySpawnOwnership`'s
+/// `22 ItemOwner`; otherwise the create branch of `apply_item_state` (and a
+/// vanilla client's case 21) wipes the reservation when the `21` lands.
 fn assign_sender_drops(
     app: &mut App,
     server: &net::Server,
@@ -934,13 +927,27 @@ fn assign_sender_drops(
         if let Some(drop) = app.items.get_mut(slot) {
             drop.apply_enemy_grab_delay();
         }
+        let slot_i16 = slot as i16;
+        if let Some(drop) = app.items.get(slot) {
+            // `Item.cs:41958-41962`: `SendData(21, -1, -1, null, num,
+            // (float)ownership)` runs before `ApplySpawnOwnership`; the diff
+            // baseline stores the plain 0 so the next cadence pass does not
+            // resend the slot (same pair as `host_placing_drop`,
+            // `netglue.rs:6418-6428`).
+            let baseline = App::item_state_of(slot_i16, drop, 0);
+            let spawned = App::item_send_gate(slot_i16, drop, 1);
+            app.net_item_last.insert(slot_i16, baseline);
+            if let Some(msg) = spawned {
+                server.broadcast(&msg);
+            }
+        }
         let (ox, oy) = app
             .items
             .get(slot)
             .map_or((0.0, 0.0), |d| (d.pos.x, d.pos.y));
-        app.net_reserved.insert(slot as i16, (sender as u8, 100));
+        app.net_reserved.insert(slot_i16, (sender as u8, 100));
         server.broadcast(&S2c::ItemOwner(Box::new(net::ItemOwner {
-            slot: slot as i16,
+            slot: slot_i16,
             reserved_for: sender as u8,
             hold: 100,
             // `ReserveFor` (`WorldItem.cs:282-294`) leaves the fresh
@@ -1027,13 +1034,29 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
                 forced = false;
             }
             let kind = e.value as u16;
-            if forced {
-                place_tile_net(app, x, y, kind, e.style as i32, true, false);
+            let placed = if forced {
+                place_tile_net(app, x, y, kind, e.style as i32, true, false)
             } else if place_tile_gate_open(app, x, y, kind) {
                 // `PlaceTile(forced: false)` still runs the full acceptance
                 // gate (an active cell / entity overlap blocks unless the new
                 // kind is non-solid or the convert-on-place family applies).
-                place_tile_net(app, x, y, kind, e.style as i32, false, false);
+                place_tile_net(app, x, y, kind, e.style as i32, false, false)
+            } else {
+                false
+            };
+            // A09-0032 / `WorldGen.PlaceTile`'s `BasicChest`/`BasicDresser` arm
+            // (`WorldGen.cs:60705-60709` -> `PlaceChest` -> `Chest.CreateChest`,
+            // `:58418`; 88 `Place3x2` :52681): the `17` kind 1 host path creates
+            // the store slot for a chest/piggy-bank/dresser too (a client
+            // normally rides `34 ChestUpdates`; this covers a malformed 17).
+            if placed && matches!(kind, 21 | 88 | 467) {
+                if let Some(obj) = tr_core::tileobject::object_tiles_at(&app.world, x, y) {
+                    let _ = crate::chest::try_create_chest(
+                        &mut app.world_chests,
+                        obj.origin.x,
+                        obj.origin.y,
+                    );
+                }
             }
             app.world_key = None;
         }
@@ -1182,12 +1205,10 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
             if fail_kill && app.world.tile(x, y).is_some_and(|t| t.active()) {
                 if let Some(t) = app.world.tile(x, y).copied() {
                     let ctx = app.spawn_ctx();
-                    let mut gen_rng = app.world.frame_rng.clone();
                     let mut scratch_rng = tr_core::UnifiedRandom::new(0);
                     let mut scratch_dust = tr_core::particles::DustPool::new();
                     crate::world_dust_tile::tile_break_burst(
                         &mut scratch_rng,
-                        &mut gen_rng,
                         app.disco,
                         &mut scratch_dust,
                         &ctx,
@@ -1197,7 +1218,6 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
                         &t,
                         true,
                     );
-                    app.world.frame_rng = gen_rng;
                 }
                 let _ = edit::square_tile_frame_default(&mut app.world, x, y, app.rngs.global());
                 crate::minecart::refit_tracks_around(&mut app.world, x, y, app.rngs.global());
@@ -1583,11 +1603,9 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
                 }
                 if let Some(t) = app.world.tile(x, y).filter(|t| t.active()).copied() {
                     let ctx = app.spawn_ctx();
-                    let mut gen_rng = app.world.frame_rng.clone();
                     let rng = app.rngs.global();
                     crate::world_dust_tile::tile_break_burst(
                         rng,
-                        &mut gen_rng,
                         app.disco,
                         &mut app.dust,
                         &ctx,
@@ -1597,7 +1615,6 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
                         &t,
                         true,
                     );
-                    app.world.frame_rng = gen_rng;
                 }
                 let _ = edit::square_tile_frame_default(&mut app.world, x, y, app.rngs.global());
                 crate::minecart::refit_tracks_around(&mut app.world, x, y, app.rngs.global());
@@ -1851,11 +1868,9 @@ fn apply_door_action(app: &mut App, action: u8, x: i32, y: i32, dir: i32, host: 
                             app.audio.play_kill_cue(cue, px, py, app.rngs.global());
                         }
                         let ctx = app.spawn_ctx();
-                        let mut gen_rng = app.world.frame_rng.clone();
                         let rng = app.rngs.global();
                         crate::world_dust_tile::tile_break_burst(
                             rng,
-                            &mut gen_rng,
                             app.disco,
                             &mut app.dust,
                             &ctx,
@@ -1865,7 +1880,6 @@ fn apply_door_action(app: &mut App, action: u8, x: i32, y: i32, dir: i32, host: 
                             tile,
                             false,
                         );
-                        app.world.frame_rng = gen_rng;
                     }
                 }
                 app.audio.play_door_sound(
@@ -2419,11 +2433,9 @@ fn replace_tile_apply(
     // dustless.
     if !host {
         let ctx = app.spawn_ctx();
-        let mut gen_rng = app.world.frame_rng.clone();
         let rng = app.rngs.global();
         crate::world_dust_tile::tile_break_burst(
             rng,
-            &mut gen_rng,
             app.disco,
             &mut app.dust,
             &ctx,
@@ -2433,7 +2445,6 @@ fn replace_tile_apply(
             &old,
             false,
         );
-        app.world.frame_rng = gen_rng;
     }
     // `KillTile_PlaySounds(x, y, fail: false, tileSafely)` (`:62575`) — the
     // ORIGINAL cell's cue table, on the moved anchor. a14-p02-2: the faithful
@@ -2647,11 +2658,9 @@ fn replace_tile_apply(
             // `KillTile_MakeTileDust` loop (`:64328-64332`) — client only.
             if !host {
                 let ctx = app.spawn_ctx();
-                let mut gen_rng = app.world.frame_rng.clone();
                 let rng = app.rngs.global();
                 crate::world_dust_tile::tile_break_burst(
                     rng,
-                    &mut gen_rng,
                     app.disco,
                     &mut app.dust,
                     &ctx,
@@ -2661,7 +2670,6 @@ fn replace_tile_apply(
                     &pre_tile,
                     false,
                 );
-                app.world.frame_rng = gen_rng;
             }
             // The `KillTile` body (clear + cascade + reframe) on the global
             // stream.
@@ -2920,6 +2928,50 @@ mod tests {
             before_host_rng,
             "netMode 2: no Next(3)/Next(-10,11) Main.rand draws"
         );
+    }
+
+    /// A09-0032 / `WorldGen.PlaceTile`'s `BasicChest` arm (`WorldGen.cs:60705-
+    /// 60709` -> `PlaceChest` -> `Chest.CreateChest`, `:58418`): the host `17`
+    /// kind 1 path also creates the WorldChest record at the object's top-left
+    /// for 21/88/467 (a client normally rides `34 ChestUpdates`; this covers a
+    /// malformed/legacy 17).
+    #[test]
+    fn a09_0032_host_tile_edit_17_creates_the_chest_record() {
+        let server = net::Server::start(0, String::new()).unwrap();
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = tr_core::World::new("t".into(), 40, 40);
+        app.world.frame_important = vec![false; tr_core::tiledata::TILE_COUNT];
+        for x in 0..40 {
+            let i = app.world.index(x, 20);
+            app.world.tiles[i] = tr_core::Tile {
+                kind: 1,
+                ..Default::default()
+            };
+            app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        app.world.compute_column_surface();
+        app.world.compute_chunks();
+        host_tile_edit(
+            &mut app,
+            &server,
+            1,
+            net::TileEdit {
+                kind: 1,
+                x: 10,
+                y: 19,
+                value: 21,
+                style: 0,
+            },
+        );
+        assert!(
+            app.world
+                .tile(10, 19)
+                .is_some_and(|t| t.active() && t.kind == 21),
+            "the 17 kind 1 placed the chest tile"
+        );
+        let idx = crate::chest::find_chest(&app.world_chests, 10, 18)
+            .expect("the host 17 path created the chest record at the origin");
+        assert_eq!(app.world_chests[idx].tile, (10, 18));
     }
 
     /// a18-020 — the `17` fail arms (`kind` 0/4/20 with `value == 1`) go
@@ -3575,14 +3627,14 @@ mod tests {
         );
     }
 
-    /// c2533 / c2536 / c2537 — the KillWall / ReplaceWall `genRand` dust ladder
-    /// (`world.frame_rng`) runs BEFORE the `SquareWallFrame` reset roll, in C#
-    /// order (`WorldGen.cs:60982-60995` / `:63154-63163`), and the client's
-    /// discarded `KillWall_DropItems` slot-400 item still spends its two
-    /// `Main.rand` velocity draws (`Item.cs:41912`, `:41941-41942`). Wall 144's
-    /// dust ladder rolls one `genRand.Next(2)` per puff, so a reframe-first
-    /// order ends on a different `frame_rng`; replaying the C# sequence by hand
-    /// pins both streams.
+    /// c2533 / c2536 / c2537 — the KillWall / ReplaceWall dust draws run BEFORE
+    /// the `SquareWallFrame` reset roll, in C# order (`WorldGen.cs:60982-60995`
+    /// / `:63154-63163`), and the client's discarded `KillWall_DropItems`
+    /// slot-400 item still spends its two `Main.rand` velocity draws
+    /// (`Item.cs:41912`, `:41941-41942`). A05-0001: `genRand` IS `Main.rand`
+    /// (`WorldGen.cs:4349`), so wall 144's one ladder roll per puff and the
+    /// spawn block share the global pass stream (no `frame_rng` clone);
+    /// replaying the C# sequence by hand pins both streams.
     #[test]
     fn c2533_c2536_wall_dust_ladder_precedes_the_reframe_and_client_drop_draws() {
         let edit_pos = net::TileEdit { kind: 22, x: 4, y: 3, value: 2, style: 0 };
@@ -3595,15 +3647,13 @@ mod tests {
         let idx = rep.world.index(4, 3);
         rep.world.tiles[idx].wall = 144;
         let old = 144u16;
-        let mut gen_rng = rep.world.frame_rng.clone();
         let ctx = rep.spawn_ctx();
         {
             let rng = rep.rngs.global();
             crate::world_dust_wall::wall_break_burst(
-                rng, &mut gen_rng, rep.disco, &mut rep.dust, &ctx, &rep.world, 4, 3, old, 10,
+                rng, rep.disco, &mut rep.dust, &ctx, &rep.world, 4, 3, old, 10,
             );
         }
-        rep.world.frame_rng = gen_rng;
         rep.audio.play_wall_break_sound(
             edit::kill_wall_sound(old),
             4.0 * TILE_PX,
@@ -3650,15 +3700,13 @@ mod tests {
             3.0 * TILE_PX,
             rep.rngs.global(),
         );
-        let mut gen_rng = rep.world.frame_rng.clone();
         let ctx = rep.spawn_ctx();
         {
             let rng = rep.rngs.global();
             crate::world_dust_wall::wall_break_burst(
-                rng, &mut gen_rng, rep.disco, &mut rep.dust, &ctx, &rep.world, 4, 3, 144, 10,
+                rng, rep.disco, &mut rep.dust, &ctx, &rep.world, 4, 3, 144, 10,
             );
         }
-        rep.world.frame_rng = gen_rng;
         let id = edit::kill_wall_drop(144);
         if id > 0 {
             let rng = rep.rngs.global();
@@ -3699,15 +3747,13 @@ mod tests {
             3.0 * TILE_PX,
             rep.rngs.global(),
         );
-        let mut gen_rng = rep.world.frame_rng.clone();
         let ctx = rep.spawn_ctx();
         {
             let rng = rep.rngs.global();
             crate::world_dust_wall::wall_break_burst(
-                rng, &mut gen_rng, rep.disco, &mut rep.dust, &ctx, &rep.world, 4, 3, 144, 3,
+                rng, rep.disco, &mut rep.dust, &ctx, &rep.world, 4, 3, 144, 3,
             );
         }
-        rep.world.frame_rng = gen_rng;
         edit::reframe_failed_wall(&mut rep.world, 4, 3);
         assert_eq!(
             app.world.frame_rng.peek(),
@@ -3869,5 +3915,65 @@ mod tests {
             update_before,
             "the UpdatePlayers stream is untouched"
         );
+    }
+
+    /// A09-0015 — `Item.cs:41958-41962`: a `17`-apply drop under
+    /// `DefaultAssignNewItemsToPlayer` must announce `21 ItemState` with
+    /// ownership `ReserveForLocalPlayer` (1) BEFORE `ApplySpawnOwnership`'s
+    /// `ReserveFor` → `22 ItemOwner`; the reverse order lets the create
+    /// branch of `apply_item_state` wipe the 100-tick sender reservation.
+    #[test]
+    fn a09_0015_tile_edit_drop_sends_21_before_22() {
+        let server = net::Server::start(0, String::new()).unwrap();
+        let client = net::Client::connect(&server.addr().to_string()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while server.client_count() < 1 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(server.client_count(), 1, "the observer slot registered");
+        server.set_state(1, net::slot_state::IN_WORLD);
+        let mut host = flow_app(None, vec![], vec![]);
+        host.items.clear();
+        host.net_reserved.clear();
+        host.net_item_last.clear();
+        let mark = TileEditDropMark::take(&host.items);
+        host.items.push(crate::item::ItemDrop::new(
+            48, 1, 0, 100.0, 100.0, 0.0, 0.0, 0.0,
+        ));
+        assign_sender_drops(&mut host, &server, 1, &mark);
+        assert_eq!(
+            host.net_reserved.get(&0).copied(),
+            Some((1u8, 100)),
+            "the host keeps the 100-tick sender reservation"
+        );
+        let baseline = host.net_item_last.get(&0).expect("21 baseline recorded");
+        assert_eq!(baseline.ownership, 0, "the diff baseline stores the plain 0");
+        assert_eq!(baseline.enemy_grab_delay, 100);
+        let mut frames = Vec::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while frames.len() < 2 && std::time::Instant::now() < deadline {
+            if let Ok(net::ClientEvent::Frame(msg)) =
+                client.events.recv_timeout(std::time::Duration::from_millis(50))
+            {
+                frames.push(msg);
+            }
+        }
+        assert_eq!(frames.len(), 2, "the observer received the 21 and the 22");
+        match &frames[0] {
+            net::S2c::ItemState(st) => {
+                assert_eq!(st.slot, 0);
+                assert_eq!(st.kind, 48);
+                assert_eq!(st.ownership, 1, "21 carries ReserveForLocalPlayer");
+            }
+            _ => panic!("the 21 ItemState must be broadcast before the 22 ItemOwner"),
+        }
+        match &frames[1] {
+            net::S2c::ItemOwner(o) => {
+                assert_eq!(o.slot, 0);
+                assert_eq!(o.reserved_for, 1, "ReserveFor(sender, 100)");
+                assert_eq!(o.hold, 100);
+            }
+            _ => panic!("the 22 ItemOwner must follow the 21 ItemState"),
+        }
     }
 }

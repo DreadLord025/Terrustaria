@@ -50,11 +50,12 @@
 //!
 //! ## Deliberate state (documented in ANALYSIS "The smart-interact feed")
 //!
-//! * The Potion-of-Return provider ports the gate hitbox + the vote; the
+//! * The Potion-of-Return provider ports the gate hitbox + the vote, and the
 //!   RETURN-leg interaction (`PotionOfReturnGateInteractionChecker` →
-//!   `DoPotionOfReturnReturnToOriginalUsePosition`, `Teleport` style 8)
-//!   rides the unported `Player.Teleport` system — the recall_teleport.rs
-//!   follow-up. The projectile provider's interactable kinds (the flying
+//!   `DoPotionOfReturnReturnToOriginalUsePosition`, `Teleport` style 8 + `65`)
+//!   is [`try_interact_potion_gate`] (A09-0036), wired into the sim's
+//!   right-press chain because the port has no in-world gate renderer. The
+//!   projectile provider's interactable kinds (the flying
 //!   piggy bank 525, the void lens 734, Chester 960, the Palworld/ClayPot
 //!   minions) have no ported spawners yet, so its list is empty in
 //!   practice — the scan is live and faithful either way. Grappling hooks
@@ -368,6 +369,78 @@ fn provide_potion_candidate(
         return None;
     }
     Some(Candidate::PotionOfReturn { dist })
+}
+
+/// `PotionOfReturnGateInteractionChecker` (`PotionOfReturnGateInteractionChecker.cs:7-31`)
+/// + the `ReturnGatePlayerRenderer.DrawReturnGateInWorld` call
+/// (`ReturnGatePlayerRenderer.cs:38-59`): the return gate's hover effect and
+/// right-press interaction (`AHoverInteractionChecker.AttemptInteraction`,
+/// `AHoverInteractionChecker.cs:16-68`). The C# runs this from the local
+/// player's draw pass; the port has no in-world gate renderer, so it runs in
+/// the sim's right-press chain (`editing.rs::item_use_arms`, the
+/// `try_petting` draw→sim deviation). Returns true when the fresh press was
+/// consumed (`PerformInteraction` → `DoPotionOfReturnReturnToOriginalUsePosition`);
+/// hover-only ticks refresh `no_throw` / the 4870 cursor icon and return false.
+pub(crate) fn try_interact_potion_gate(
+    app: &mut App,
+    mouse: (f32, f32),
+    press_edge: bool,
+) -> bool {
+    let Some(p) = app.player.as_ref() else {
+        return false;
+    };
+    // `PotionOfReturnHelper.TryGetGateHitbox` (`:7-17`) — `:41-44` of the
+    // renderer returns early with no home position.
+    let Some((gx, gy, gw, gh)) = potion_gate_hitbox(p) else {
+        return false;
+    };
+    // `:18-22` — the hitbox's closest point to `player.Center`, tiled, inside
+    // `IsInTileInteractionRange(point.X, point.Y, Simple)` (the live region).
+    let (pcx, pcy) = p.center();
+    let (cx, cy) = closest_point_in_rect(gx, gy, gw, gh, pcx, pcy);
+    let (tx, ty) = ((cx as i32) >> 4, (cy as i32) >> 4);
+    let (lx, ly, hx, hy) = simple_tile_region(p);
+    if !in_tile_bounds(tx, ty, lx, ly, hx, hy) {
+        return false;
+    }
+    // `:23-24` — `Hitbox.Contains(v.ToPoint())` (`Main.MouseWorld`; `ToPoint`
+    // truncates to int, XNA `Contains` is half-open on Right/Bottom).
+    let (mx, my) = (mouse.0 as i32, mouse.1 as i32);
+    let (gxi, gyi) = (gx as i32, gy as i32);
+    let hover = mx >= gxi && mx < gxi + gw as i32 && my >= gyi && my < gyi + gh as i32;
+    // `:25-31` — `AttemptOverridingHoverStatus` returns true while
+    // `Main.SmartInteractPotionOfReturn` (`PotionOfReturnGateInteractionChecker.cs:9-12`);
+    // `flag2 &= !player.lastMouseInterface`.
+    let selectable = (hover || app.smart_interact.potion_of_return) && !app.last_mouse_interface;
+    if !selectable {
+        return false;
+    }
+    // `:42-45` — `DoHoverEffect` only when the cursor is inside the hitbox:
+    // `noThrow = 2`, `cursorItemIconEnabled = true`, `cursorItemIconID = 4870`.
+    if hover {
+        app.no_throw = 2;
+        app.cursor_item_icon_enabled = true;
+        app.cursor_item_icon_id = 4870;
+        if let Some(p) = app.player.as_mut() {
+            p.cursor_item_icon_enabled = true;
+        }
+    }
+    // `:50-51` — `ShouldBlockInteraction` = `BlockInteractionWithProjectiles != 0`;
+    // `Main.mouseRight && Main.mouseRightRelease`.
+    if !press_edge || app.block_interaction_with_projectiles != 0 {
+        return false;
+    }
+    // `:53-57` — consume the press (`mouseRightRelease = false`,
+    // `tileInteractAttempted/tileInteractionHappened = true`,
+    // `releaseUseTile = false`) then `PerformInteraction`.
+    app.drop_right_edge = false;
+    app.ui_right_release_latch = false;
+    app.place_released = false;
+    if let Some(p) = app.player.as_mut() {
+        p.tile_interaction_happened = true;
+    }
+    crate::recall_teleport::do_potion_of_return_return_to_original_use_position(app);
+    true
 }
 
 /// `Player.UpdateNearbyInteractableProjectilesList` (`Player.cs:23304-23321`)
@@ -1218,5 +1291,102 @@ mod w4_g86_feed_tests {
             &mut targets,
         );
         assert!(targets.is_empty(), "singleplayer with a nonzero cooldown refuses both dials");
+    }
+
+    /// A09-0036 — `PotionOfReturnGateInteractionChecker` +
+    /// `Player.DoPotionOfReturnReturnToOriginalUsePosition`
+    /// (`Player.cs:37859-37870`): the cursor inside the 24×40 gate hitbox
+    /// shows the 4870 cursor icon / noThrow 2; a fresh right press consumes the
+    /// click, teleports to `original + Size * (-0.5, -1)` with style 8 and
+    /// clears both comeback positions.
+    #[test]
+    fn a09_0036_potion_gate_hover_and_press_teleports_back() {
+        let mut app = altar_app();
+        app.block_interaction_with_projectiles = 0;
+        // Recorded comeback point: use bottom (410, 542) of a 20×42 box at
+        // (400, 500); home (664, 616) → gate rect (652, 575, 24, 40).
+        let original_bottom = (410.0, 542.0);
+        {
+            let p = app.player.as_mut().unwrap();
+            p.potion_of_return_original_use_position = Some(original_bottom);
+            p.potion_of_return_home_position = Some((664.0, 616.0));
+        }
+        let mouse = (664.0, 595.0); // gate centre
+        // Hover-only tick: icon + noThrow, nothing consumed.
+        assert!(!try_interact_potion_gate(&mut app, mouse, false));
+        assert_eq!(app.no_throw, 2, "noThrow = 2 (`:18`)");
+        assert_eq!(app.cursor_item_icon_id, 4870, "cursorItemIconID = 4870 (`:20`)");
+        assert!(app.cursor_item_icon_enabled);
+        assert_eq!(
+            app.player.as_ref().unwrap().potion_of_return_original_use_position,
+            Some(original_bottom),
+            "hover does not consume the comeback point"
+        );
+        // Fresh right press: consumed, teleported to original + Size*(-0.5,-1).
+        app.drop_right_edge = true;
+        assert!(try_interact_potion_gate(&mut app, mouse, true));
+        let p = app.player.as_ref().unwrap();
+        assert_eq!((p.x, p.y), (400.0, 500.0), "original box top-left restored");
+        assert_eq!(p.potion_of_return_original_use_position, None);
+        assert_eq!(p.potion_of_return_home_position, None);
+        assert_eq!(p.teleport_style_id, 8, "Teleport(newPos, 8)");
+        assert!(p.tile_interaction_happened);
+        assert!(!app.drop_right_edge, "the press is consumed (`mouseRightRelease = false`)");
+        // No comeback point left → hover/press are inert.
+        assert!(!try_interact_potion_gate(&mut app, mouse, true));
+    }
+
+    /// A09-0036 — the gate interaction gates mirror
+    /// `AHoverInteractionChecker.AttemptInteraction` (`:18-58`): the
+    /// `Main.SmartInteractPotionOfReturn` override makes the gate selectable
+    /// with the cursor outside the hitbox; `lastMouseInterface` and
+    /// `BlockInteractionWithProjectiles != 0` refuse; a gate out of the Simple
+    /// tile range is NotSelectable.
+    #[test]
+    fn a09_0036_potion_gate_override_and_refusals() {
+        let mut app = altar_app();
+        app.block_interaction_with_projectiles = 0;
+        {
+            let p = app.player.as_mut().unwrap();
+            p.potion_of_return_original_use_position = Some((410.0, 542.0));
+            p.potion_of_return_home_position = Some((664.0, 616.0));
+        }
+        let outside = (100.0, 100.0); // not inside the gate hitbox
+        // Cursor outside and no smart-interact override → not selectable.
+        assert!(!try_interact_potion_gate(&mut app, outside, true));
+        assert_eq!(app.no_throw, 0, "no hover effect outside the hitbox");
+        // `lastMouseInterface` refuses even with the smart-interact override.
+        app.smart_interact.potion_of_return = true;
+        app.last_mouse_interface = true;
+        assert!(!try_interact_potion_gate(&mut app, outside, true));
+        app.last_mouse_interface = false;
+        // `BlockInteractionWithProjectiles != 0` blocks the interaction.
+        app.block_interaction_with_projectiles = 1;
+        assert!(!try_interact_potion_gate(&mut app, outside, true));
+        app.block_interaction_with_projectiles = 0;
+        // Out of the Simple tile range: the gate's closest point to the player
+        // centre is tile (40, 38); a player at tile (5, 5) cannot reach it.
+        {
+            let p = app.player.as_mut().unwrap();
+            p.x = 5.0 * 16.0;
+            p.y = 5.0 * 16.0;
+        }
+        assert!(
+            !try_interact_potion_gate(&mut app, (664.0, 595.0), true),
+            "out of the Simple interaction range"
+        );
+        {
+            let p = app.player.as_mut().unwrap();
+            p.x = 35.0 * 16.0;
+            p.y = 40.0 * 16.0;
+        }
+        // The override fires with the cursor outside the hitbox, no hover icon.
+        app.smart_interact.potion_of_return = true;
+        app.no_throw = 0;
+        assert!(try_interact_potion_gate(&mut app, outside, true));
+        assert_eq!(app.no_throw, 0, "no DoHoverEffect when the cursor is outside");
+        let p = app.player.as_ref().unwrap();
+        assert_eq!((p.x, p.y), (400.0, 500.0), "teleported via the override");
+        assert_eq!(p.potion_of_return_original_use_position, None);
     }
 }

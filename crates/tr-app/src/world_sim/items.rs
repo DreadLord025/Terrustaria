@@ -137,6 +137,13 @@ pub(crate) fn spawn_pickup_popup(
 /// `CanGoIntoVoidVault`). Returns the count that did NOT fit; the caller keeps
 /// it in the local drop (C# `ReplaceWith`).
 fn grant_client_pickup(app: &mut App, drop: &ItemDrop) -> u32 {
+    // A05-0009 — the consume-on-touch kinds never enter `GetItem`
+    // (`Player.cs:35378-35435`): they apply their local effect on the picker
+    // and count as fully consumed (0 leftover → the caller sends `151` and
+    // hides the drop).
+    if client_pickup_consumable(app, drop.kind) {
+        return 0;
+    }
     let is_coin = registry::is_coin(drop.kind);
     let before = drop.count;
     let mut remaining = app.fill_pickup(drop.kind, drop.prefix, before);
@@ -170,8 +177,404 @@ fn grant_client_pickup(app: &mut App, drop: &ItemDrop) -> u32 {
     remaining
 }
 
+/// A05-0009 — `Player.PickupItem`'s consume-on-touch arms
+/// (`Player.cs:35378-35435`) on the asking client: the nebula trio
+/// (3453/3454/3455), the heart family (`HEART_KINDS`), the star family
+/// (`STAR_KINDS`) and the Mana Cloak star 4143 are NOT `GetItem` — C#
+/// applies them to `Main.LocalPlayer` LOCALLY on the picker (netMode 1) and
+/// then calls `SyncItem()` (`:35446`); the host's `151` only airs the drop.
+/// Returns true when `kind` was one of these kinds; the caller then treats
+/// the drop as fully consumed (sends `151` and hides it locally).
+fn client_pickup_consumable(app: &mut App, kind: u16) -> bool {
+    let net_mode = u8::from(app.is_client());
+    if matches!(kind, 3453 | 3454 | 3455) {
+        // `:35378-35391`: positioned `PlaySound(7)` at the player's top-left
+        // (case-7 pitch draw on `UpdatePlayers`), `TurnToAir`, then
+        // `SendData(102, -1, -1, null, whoAmI, buffType, Center.X,
+        // Center.Y)`. On netMode 1 the client does NOT call `NebulaLevelup`
+        // itself: the host relays `102` back and `apply_nebula_levelup`
+        // (`MessageBuffer.cs:3747-3803`) runs the team/700 px fan + the
+        // local `NebulaLevelup`.
+        let buff_kind = crate::registry::get(kind).map_or(0, |d| d.buff_type);
+        let Some(p) = app.player.as_ref() else {
+            return true;
+        };
+        let (px, py) = (p.x, p.y);
+        let (cx, cy) = p.center();
+        app.audio.play_grab_sound(
+            px as i32 as f32,
+            py as i32 as f32,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        );
+        if let NetRole::Client(client) = &app.net {
+            client.send(&crate::net::C2s::NebulaLevelupRequest(
+                crate::net::NebulaLevelupRequest {
+                    player_id: app.local_id as u8,
+                    buff_type: buff_kind as u16,
+                    x: cx,
+                    y: cy,
+                },
+            ));
+        }
+        return true;
+    }
+    let is_heart = crate::item::HEART_KINDS.contains(&kind);
+    let is_star = crate::item::STAR_KINDS.contains(&kind);
+    if !is_heart && !is_star && kind != 4143 {
+        return false;
+    }
+    let Some(p) = app.player.as_ref() else {
+        return true;
+    };
+    let (px, py, pw, ph) = (p.x, p.y, p.width, p.height);
+    // `:35394`/`:35400`/`:35417` — unpositioned `PlaySound(7)` (the Grab
+    // pitch draw rides `UpdatePlayers`).
+    app.audio.play_pickup_sound(
+        false,
+        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+    );
+    if is_heart {
+        // `:35392-35397`: `Heal(20)` + the `HealEffect(20)` text and the
+        // client `35 PlayerHeal` send (`Player.cs:4511-4518`); the drop
+        // airs out and never enters the inventory.
+        let mut pending = Vec::new();
+        if let Some(p) = app.player.as_mut() {
+            p.heal(20);
+            // The whole FIFO drains (an earlier queued orb heal too), the
+            // same order as the host/SP arm.
+            while let Some(amount) = p.take_heal_effect() {
+                pending.push(amount);
+            }
+        }
+        let location = crate::combat_text::Rect {
+            x: (px as i32) as f32,
+            y: (py as i32) as f32,
+            width: pw,
+            height: ph,
+        };
+        for amount in pending {
+            crate::app::net_player_sync::heal_effect(
+                amount,
+                true,
+                net_mode,
+                &mut app.net_player_outbox,
+            );
+            let text = amount.to_string();
+            let size = match app.lookups.combat_text_font.as_ref() {
+                Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
+                None => [text.chars().count() as f32 * 8.0, 10.0],
+            };
+            crate::combat_text::spawn_amount(
+                &mut app.combat_texts,
+                location,
+                crate::combat_text::HEAL_LIFE,
+                amount,
+                false,
+                false,
+                size,
+                1.0,
+                crate::bug_net::role_net_mode(&app.net),
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            );
+        }
+        return true;
+    }
+    // `:35398-35414` (star family, +100) / `:35415-35435` (Mana Cloak star
+    // 4143, +50): `statMana += amount`, the local-player
+    // `TryApplyManaHeat(0.2f, 2f)` + `ManaEffect(amount)` (the RAW amount
+    // text and the client `43 ManaEffect` send, `Player.cs:4520-4527`), then
+    // the `statManaMax2` cap.
+    let amount: i32 = if kind == 4143 { 50 } else { 100 };
+    if let Some(p) = app.player.as_mut() {
+        p.mana += amount;
+        p.try_apply_mana_heat(0.2, 2.0);
+    }
+    crate::app::net_player_sync::mana_effect(amount, net_mode, &mut app.net_player_outbox);
+    let text = amount.to_string();
+    let size = match app.lookups.combat_text_font.as_ref() {
+        Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
+        None => [text.chars().count() as f32 * 8.0, 10.0],
+    };
+    let location = crate::combat_text::Rect {
+        x: px,
+        y: py,
+        width: pw,
+        height: ph,
+    };
+    crate::combat_text::spawn_amount(
+        &mut app.combat_texts,
+        location,
+        crate::combat_text::HEAL_MANA,
+        amount,
+        false,
+        false,
+        size,
+        1.0,
+        crate::bug_net::role_net_mode(&app.net),
+        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+    );
+    if let Some(p) = app.player.as_mut() {
+        if p.mana > p.mana_max {
+            p.mana = p.mana_max;
+        }
+    }
+    true
+}
+
+/// A09-0035 — `Player.GrabItems`' pull-arm selection (`Player.cs:35267-35306`):
+/// the magnet / nebula / void-vault / gold-ring / Journey far-range / common
+/// velocity arms, shared by the host/SP pass and the client's local pull. The
+/// caller has already written `shimmered = false`, `being_grabbed = true` and
+/// checked `ItemSpace` + `CanPullItem`.
+#[allow(clippy::too_many_arguments)]
+fn apply_pull_arms(
+    drop: &mut ItemDrop,
+    flags: crate::item::GrabFlags,
+    held_magic: bool,
+    mana: i32,
+    mana_max: i32,
+    to_void_vault: bool,
+    player_center: Vec2,
+    player_vx: f32,
+) {
+    let kind = drop.kind;
+    // `flag2` = the star family; at full mana without the Mana Magnet stars
+    // are not pulled at all (`:35279`). The C# arm order (`:35274-35304`):
+    // manaMagnet-star → lifeMagnet-heart → nebula → void-vault →
+    // goldRing-coin → journey far-range → common.
+    let flag2 = matches!(kind, 184 | 1735 | 1868);
+    if flags.mana_magnet && flag2 {
+        // `:35275-35278` — `PullItem_Pickup(worldItem, 12f, 5)`.
+        crate::item::pull_item_pickup(drop.center(), &mut drop.vel, player_center, 12.0, 5);
+    } else if !flag2 || held_magic || mana != mana_max {
+        if flags.life_magnet && matches!(kind, 58 | 1734 | 1867) {
+            // `:35281-35284` — `PullItem_Pickup(worldItem, 15f, 5)`.
+            crate::item::pull_item_pickup(drop.center(), &mut drop.vel, player_center, 15.0, 5);
+        } else if matches!(kind, 3453 | 3454 | 3455) {
+            // `:35285-35288` — `ItemID.Sets.NebulaPickup` →
+            // `PullItem_Pickup(worldItem, 12f, 5)`.
+            crate::item::pull_item_pickup(drop.center(), &mut drop.vel, player_center, 12.0, 5);
+        } else if to_void_vault {
+            // `PullItem_ToVoidVault` (`:35289-35292`).
+            crate::item::pull_item_pickup(drop.center(), &mut drop.vel, player_center, 12.0, 5);
+        } else if flags.gold_ring && registry::is_coin(kind) {
+            // `:35293-35296` — the Gold Ring's coin pull, the
+            // 4:1 velocity blend `(v*4 + pull)/5`.
+            crate::item::pull_item_pickup(drop.center(), &mut drop.vel, player_center, 12.0, 5);
+        } else if flags.journey_far_range {
+            // `:35297-35300` — the Journey far-range pull,
+            // `PullItem_Pickup(7f, 1)` (no blend).
+            crate::item::pull_item_pickup(drop.center(), &mut drop.vel, player_center, 7.0, 1);
+        } else {
+            crate::item::pull_item_common(
+                drop.center(),
+                &mut drop.vel,
+                player_center,
+                player_vx,
+                0.75,
+            );
+        }
+    }
+}
+
+/// A09-0035 — the client's `Player.GrabItems` pull half (`Player.cs:35256-35306`)
+/// for the local player, plus `WorldItem.UpdateItem`'s grabbed arm
+/// (`WorldItem.cs:434-444`, raw `position += velocity`). A drop inside the
+/// expanded grab rectangle (`GetItemGrabRange`: grab range, magnets, Gold Ring,
+/// Treasure Magnet, Journey far-range) that does NOT overlap the hitbox is
+/// pulled locally (the C# client pulls locally and syncs only the pickup via
+/// `SyncItem` → `21`; the port's pickup stays the caller's `C2s::Pickup`/`151`).
+/// The moved state is mirrored into `app.net_items` while the dense `app.items`
+/// projection is slot-aligned, so an unrelated `net_rebuild_lists` keeps it —
+/// the host's next `21`/`160` overwrite stays authoritative.
+fn client_pull_items(app: &mut App) {
+    let Some(p) = app.player.as_ref() else {
+        return;
+    };
+    // `Player.cs:27426-27428` — a dead player grabs nothing.
+    if p.dead {
+        return;
+    }
+    let (px, py, pw, ph, pvx) = (p.x, p.y, p.width, p.height, p.vx);
+    let pc = Vec2::new(p.center().0, p.center().1);
+    let (mana, mana_max) = (p.mana, p.mana_max);
+    let vault_enabled = p.void_vault_enabled;
+    let flags = crate::item::GrabFlags {
+        gold_ring: p.gold_ring,
+        mana_magnet: p.mana_magnet,
+        life_magnet: p.life_magnet,
+        treasure_magnet: p.treasure_magnet,
+        journey_far_range: p.far_placement_range,
+    };
+    let prevent_all_pickups = p.prevent_all_item_pickups;
+    let local_id = app.local_id as u8;
+    let held_magic = registry::get(app.inventory[app.selected].kind).is_some_and(|d| d.magic);
+    // Host-slot mapping: `net_rebuild_lists` sorts the `net_items` keys and
+    // copies the drops into `app.items` 1:1, so the slot of `items[i]` is the
+    // i-th sorted key while the two lengths agree.
+    let slot_keys: Vec<i16> = {
+        let mut k: Vec<i16> = app.net_items.keys().copied().collect();
+        k.sort_unstable();
+        k
+    };
+    let aligned = slot_keys.len() == app.items.len();
+    let slot_of = |i: usize| -> i16 {
+        if aligned {
+            slot_keys[i]
+        } else {
+            i as i16
+        }
+    };
+    let mut pulled: Vec<(usize, i16)> = Vec::new();
+    for i in 0..app.items.len() {
+        let it = &app.items[i];
+        if it.kind == 0 || it.count == 0 {
+            continue;
+        }
+        let (kind, prefix, pos) = (it.kind, it.prefix, it.pos);
+        // `:35243` gate row, the same one the direct-pickup pass applies.
+        if it.shimmer_time != 0.0
+            || (it.grab_delay_time > 0
+                && (it.grab_delay_player == local_id || it.grab_delay_player == 255))
+            || (prevent_all_pickups && !IGNORES_ENCUMBERING_STONE.contains(&kind))
+            || (it.shimmered && it.vel.length() >= 0.2)
+        {
+            continue;
+        }
+        let slot = slot_of(i);
+        // `playerIndexTheItemIsReservedFor != i` (`:35243`).
+        if app
+            .net_reserved
+            .get(&slot)
+            .is_some_and(|(who, _)| *who != local_id && *who != 255)
+        {
+            continue;
+        }
+        // Direct hitbox overlap is the pickup arm (`:35249-35254`), handled by
+        // the caller; the pull is its `else` (`:35256-35306`).
+        if crate::item::rects_intersect(
+            px,
+            py,
+            pw,
+            ph,
+            pos.x,
+            pos.y,
+            crate::item::SIZE,
+            crate::item::SIZE,
+        ) {
+            continue;
+        }
+        let range = crate::item::get_item_grab_range(kind, flags) as f32;
+        if !crate::item::grab_rect_intersects(px, py, pw, ph, range, pos) {
+            continue;
+        }
+        // `ItemSpace` + `CanPullItem` (`:35262-35266`): no room, no pull.
+        let status = {
+            let favorite = |idx: usize| app.favorite_slots.contains(&idx);
+            let vault = app.player.as_ref().unwrap();
+            crate::item::item_space_with_coins(
+                &app.inventory,
+                &app.equip.ammo,
+                &app.equip.coins,
+                kind,
+                prefix,
+                favorite,
+                if vault_enabled {
+                    Some(&vault.banks[3])
+                } else {
+                    None
+                },
+                |v| vault.vault_favorites[v],
+            )
+        };
+        if !status.can_take || (prevent_all_pickups && !IGNORES_ENCUMBERING_STONE.contains(&kind)) {
+            continue;
+        }
+        // `:35267-35305` — the pull arm, then `WorldItem.UpdateItem`'s grabbed
+        // arm (`WorldItem.cs:434-444`): the wet family clears, `beingGrabbed`
+        // resets and `ApplyMovement` integrates the raw velocity (`:1094`).
+        let drop = &mut app.items[i];
+        drop.shimmered = false;
+        drop.being_grabbed = true;
+        apply_pull_arms(
+            drop,
+            flags,
+            held_magic,
+            mana,
+            mana_max,
+            status.to_void_vault,
+            pc,
+            pvx,
+        );
+        drop.wet = false;
+        drop.wet_count = 0;
+        drop.lava_wet = false;
+        drop.honey_wet = false;
+        drop.shimmer_wet = false;
+        drop.being_grabbed = false;
+        drop.on_conveyor = false;
+        drop.pos += drop.vel;
+        pulled.push((i, slot));
+    }
+    if aligned {
+        for (i, slot) in pulled {
+            let d = &app.items[i];
+            if let Some(nd) = app.net_items.get_mut(&slot) {
+                nd.pos = d.pos;
+                nd.vel = d.vel;
+                nd.shimmered = d.shimmered;
+                nd.wet = d.wet;
+                nd.wet_count = d.wet_count;
+                nd.lava_wet = d.lava_wet;
+                nd.honey_wet = d.honey_wet;
+                nd.shimmer_wet = d.shimmer_wet;
+                nd.being_grabbed = d.being_grabbed;
+                nd.on_conveyor = d.on_conveyor;
+            }
+        }
+    }
+}
+
 pub(crate) fn update_items(app: &mut App, dt: f32) {
     if app.is_client() {
+        // A09-0028 — `Item.RequestNewItem` on a netMode 1 client
+        // (`Item.cs:41831-41838`): `NewItem` always lands on the overflow slot
+        // 400 (`Item.cs:41912`) and the request travels as `21 ItemDrop`
+        // (`SendData(21, -1, -1, null, 400, ownership)`); the host picks the
+        // real slot and broadcasts the authoritative `21` back. A client's
+        // local spawns append past the `net_items` projection (only when the
+        // projection is in sync, i.e. not awaiting a dirty rebuild), so the
+        // unsynced tail is the request queue: ship each drop as a slot-400
+        // `21` and drop the local copy (the host's echo recreates it in its
+        // real slot).
+        let synced = app.net_items.len();
+        if !app.net_items_dirty && app.items.len() > synced {
+            let extras: Vec<ItemDrop> = app.items.drain(synced..).collect();
+            if let NetRole::Client(client) = &app.net {
+                for d in extras {
+                    if d.is_air() || d.count == 0 {
+                        continue;
+                    }
+                    client.send(&crate::net::C2s::ItemState(Box::new(crate::net::ItemState {
+                        slot: 400,
+                        x: d.pos.x,
+                        y: d.pos.y,
+                        vx: d.vel.x,
+                        vy: d.vel.y,
+                        stack: d.count.min(i16::MAX as u32) as i16,
+                        prefix: d.prefix.min(255) as u8,
+                        kind: d.kind as i16,
+                        shimmered: d.shimmered,
+                        shimmer_time: d.shimmer_time,
+                        enemy_grab_delay: d.enemy_grab_delay_time.clamp(0, 255) as u8,
+                        // `DefaultAssignNewItemsToPlayer` turns None into
+                        // `ReserveForLocalPlayer` (`Item.cs:41945-41948`); the
+                        // client's own spawns are its drop/overflow asks.
+                        ownership: 1,
+                    })));
+                }
+            }
+        }
         // `Player.GrabItems` (`Player.cs:35237-35308`) also runs on the
         // client for the local player: only a DIRECT hitbox overlap asks the
         // host to pick the drop up (`:35249-35254`); the expanded grab
@@ -290,6 +693,9 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             for &(i, _) in &asked {
                 app.items[i] = ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
             }
+            // A09-0035 — the pull half of `GrabItems` (`Player.cs:35256-35306`)
+            // for the drops the direct pass left lying in the world.
+            client_pull_items(app);
             return;
         }
     }
@@ -1063,46 +1469,24 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 i += 1;
                 continue;
             }
-            // `:35267-35305` — the pull arms. `flag2` = the star family; at
-            // full mana without the Mana Magnet stars are not pulled at all
-            // (`:35279`). The C# arm order (`:35274-35304`): manaMagnet-star
-            // → lifeMagnet-heart → nebula → void-vault → goldRing-coin →
-            // journey far-range → common. The treasure magnet's RANGE row
-            // is live via GrabFlags; the nebula 12/5 pull below is the S1
-            // keep-one survivor (f49's copy, d79's identical twin dropped).
+            // `:35267-35305` — the pull arms, shared with the client's local
+            // pull (`apply_pull_arms`). The treasure magnet's RANGE row is
+            // live via GrabFlags.
             let drop = &mut items[i];
             drop.shimmered = false;
             drop.being_grabbed = true;
-            let flag2 = matches!(kind, 184 | 1735 | 1868);
             let held_magic = registry::get(inventory[app.selected].kind)
                 .is_some_and(|d| d.magic);
-            if flags.mana_magnet && flag2 {
-                // `:35275-35278` — `PullItem_Pickup(worldItem, 12f, 5)`.
-                crate::item::pull_item_pickup(drop.center(), &mut drop.vel, pc, 12.0, 5);
-            } else if !flag2 || held_magic || mana != mana_max {
-                if flags.life_magnet && matches!(kind, 58 | 1734 | 1867) {
-                    // `:35281-35284` — `PullItem_Pickup(worldItem, 15f, 5)`.
-                    crate::item::pull_item_pickup(drop.center(), &mut drop.vel, pc, 15.0, 5);
-                } else if matches!(kind, 3453 | 3454 | 3455) {
-                    // `:35285-35288` — `ItemID.Sets.NebulaPickup` →
-                    // `PullItem_Pickup(worldItem, 12f, 5)` (W4-f49 lane 12,
-                    // the same 12/5 blend as the Mana Magnet star pull).
-                    crate::item::pull_item_pickup(drop.center(), &mut drop.vel, pc, 12.0, 5);
-                } else if status.to_void_vault {
-                    // `PullItem_ToVoidVault` (`:35289-35292`).
-                    crate::item::pull_item_pickup(drop.center(), &mut drop.vel, pc, 12.0, 5);
-                } else if flags.gold_ring && registry::is_coin(kind) {
-                    // `:35293-35296` — the Gold Ring's coin pull, the
-                    // 4:1 velocity blend `(v*4 + pull)/5`.
-                    crate::item::pull_item_pickup(drop.center(), &mut drop.vel, pc, 12.0, 5);
-                } else if flags.journey_far_range {
-                    // `:35297-35300` — the Journey far-range pull,
-                    // `PullItem_Pickup(7f, 1)` (no blend).
-                    crate::item::pull_item_pickup(drop.center(), &mut drop.vel, pc, 7.0, 1);
-                } else {
-                    crate::item::pull_item_common(drop.center(), &mut drop.vel, pc, pvx, 0.75);
-                }
-            }
+            apply_pull_arms(
+                drop,
+                flags,
+                held_magic,
+                mana,
+                mana_max,
+                status.to_void_vault,
+                pc,
+                pvx,
+            );
             i += 1;
         }
         // --- `WorldItem.UpdateItem`'s physics half -------------------------
@@ -5877,6 +6261,245 @@ mod pickup_tests {
         );
         // Restore the thread-local for any later test on this thread.
         install_season_flags(&tr_core::world::World::new("classic".into(), 100, 100));
+    }
+
+    /// A05-0009 — the asking client's half of `PickupItem`'s consume-on-touch
+    /// arms (`Player.cs:35378-35435`): hearts / stars / the 4143 star apply
+    /// to the local player (heal / mana + ManaHeat / combat text) and NEVER
+    /// enter the inventory; the nebula trio is consumed without a `GetItem`
+    /// fill (its tier bump rides the `102` relay on netMode 1); a regular
+    /// drop still takes the `GetItem` fill path. `grant_client_pickup` is the
+    /// client branch's per-drop call (`update_items`), so a 0 return is what
+    /// makes the caller send `151` and hide the drop.
+    #[test]
+    fn a05_0009_client_pickup_consumables_apply_locally_and_never_enter_inventory() {
+        // Heart 58: `Heal(20)` capped at max, RAW 20 text, not stored.
+        let mut app = pickup_world();
+        {
+            let p = app.player.as_mut().unwrap();
+            p.max_hp = 100;
+            p.hp = 95; // the cap eats 15 of the 20
+        }
+        let drop = collectable_drop(58, 1, 0.0, 0.0);
+        assert_eq!(grant_client_pickup(&mut app, &drop), 0, "heart is consumed");
+        assert_eq!(app.player.as_ref().unwrap().hp, 100, "heal(20) capped");
+        assert!(
+            app.inventory.iter().all(|s| s.count == 0),
+            "the heart never enters the inventory"
+        );
+        let t = app
+            .combat_texts
+            .iter()
+            .find(|t| t.active)
+            .expect("the HealLife text spawned");
+        assert_eq!(t.text, "20");
+        assert_eq!(t.color, crate::combat_text::HEAL_LIFE);
+
+        // Star 184: `statMana += 100` capped, ManaHeat (0.2, 120) + buff
+        // 396, RAW 100 HealMana text, not stored.
+        let mut app = pickup_world();
+        {
+            let p = app.player.as_mut().unwrap();
+            p.mana_max = 200;
+            p.mana = 150; // the cap eats 50 of the 100
+        }
+        let drop = collectable_drop(184, 1, 0.0, 0.0);
+        assert_eq!(grant_client_pickup(&mut app, &drop), 0, "star is consumed");
+        {
+            let p = app.player.as_ref().unwrap();
+            assert_eq!(p.mana, 200, "capped at statManaMax2");
+            assert_eq!(p.latest_mana_potion_damage_bonus, 0.2);
+            assert!((p.latest_mana_potion_duration - 120.0).abs() < 1e-3);
+            assert!(p.buffs.find_buff_index(396).is_some(), "ManaHeat added");
+        }
+        assert!(
+            app.inventory.iter().all(|s| s.count == 0),
+            "the star never enters the inventory"
+        );
+        let t = app
+            .combat_texts
+            .iter()
+            .find(|t| t.active)
+            .expect("the HealMana text spawned");
+        assert_eq!(t.text, "100");
+        assert_eq!(t.color, crate::combat_text::HEAL_MANA);
+
+        // Mana Cloak star 4143: +50 mana, same ManaHeat, RAW 50 text.
+        let mut app = pickup_world();
+        {
+            let p = app.player.as_mut().unwrap();
+            p.mana_max = 200;
+            p.mana = 100;
+        }
+        let drop = collectable_drop(4143, 1, 0.0, 0.0);
+        assert_eq!(grant_client_pickup(&mut app, &drop), 0, "4143 is consumed");
+        {
+            let p = app.player.as_ref().unwrap();
+            assert_eq!(p.mana, 150, "+50 mana");
+            assert!(p.buffs.find_buff_index(396).is_some(), "ManaHeat added");
+        }
+        assert!(app.inventory.iter().all(|s| s.count == 0));
+        let t = app
+            .combat_texts
+            .iter()
+            .find(|t| t.active)
+            .expect("the HealMana text spawned");
+        assert_eq!(t.text, "50");
+        assert_eq!(t.color, crate::combat_text::HEAL_MANA);
+
+        // Nebula trio 3453/3454/3455: consumed, never stored (the local
+        // NebulaLevelup is the `102` relay's job on a client).
+        for kind in [3453u16, 3454, 3455] {
+            let mut app = pickup_world();
+            let drop = collectable_drop(kind, 1, 0.0, 0.0);
+            assert_eq!(
+                grant_client_pickup(&mut app, &drop),
+                0,
+                "kind {kind}: nebula booster is consumed"
+            );
+            assert!(
+                app.inventory.iter().all(|s| s.count == 0),
+                "kind {kind}: never enters the inventory"
+            );
+            assert_eq!(app.player.as_ref().unwrap().nebula_level_life, 0);
+        }
+
+        // A regular drop still takes the GetItem fill path.
+        let mut app = pickup_world();
+        let drop = collectable_drop(3, 5, 0.0, 0.0);
+        assert_eq!(grant_client_pickup(&mut app, &drop), 0, "dirt fits");
+        assert!(
+            app.inventory.iter().any(|s| s.kind == 3 && s.count == 5),
+            "the regular GetItem path still fills the inventory"
+        );
+    }
+
+    /// A09-0035 — the client's `Player.GrabItems` pull half (`Player.cs:35256-35306`):
+    /// a drop inside the expanded grab rectangle (but outside the hitbox) is
+    /// pulled locally (`being_grabbed` + `PullItem_Common`, then the grabbed
+    /// arm moves the drop raw by the velocity) and the moved state is mirrored
+    /// into the slot store `net_items` so `net_rebuild_lists` keeps it.
+    #[test]
+    fn a09_0035_client_pull_moves_drop_in_grab_rect_and_mirrors_net_items() {
+        let mut app = pickup_world();
+        let pc = app.player.as_ref().unwrap().center();
+        // 30 px right of the player centre: inside the 42 px expanded grab
+        // rectangle, outside the body hitbox.
+        let drop = collectable_drop(3, 5, pc.0 + 30.0, pc.1 - crate::item::SIZE * 0.5);
+        let start_x = drop.pos.x;
+        app.items.push(drop.clone());
+        app.net_items.insert(7, drop);
+        client_pull_items(&mut app);
+        let d = &app.items[0];
+        assert!(
+            (d.vel.x + 0.45).abs() < 1e-5,
+            "one 0.45 PullItem_Common step toward the player, got {}",
+            d.vel.x
+        );
+        assert!(!d.being_grabbed, "the grabbed arm consumed the flag");
+        assert!(
+            (d.pos.x - (start_x - 0.45)).abs() < 1e-4,
+            "the grabbed arm moved the drop raw by its velocity: {}",
+            d.pos.x
+        );
+        let nd = app.net_items.get(&7).expect("the slot entry");
+        assert_eq!(nd.pos, d.pos, "the pull is mirrored into net_items.pos");
+        assert_eq!(nd.vel, d.vel, "the pull is mirrored into net_items.vel");
+
+        // Later ticks pull the drop into the body hitbox; direct overlap is
+        // the caller's pickup arm, so `client_pull_items` stops moving it.
+        let (ppx, ppy, pw, ph) = {
+            let p = app.player.as_ref().unwrap();
+            (p.x, p.y, p.width, p.height)
+        };
+        let mut ticks = 0;
+        let overlaps = |it: &ItemDrop| {
+            crate::item::rects_intersect(
+                ppx,
+                ppy,
+                pw,
+                ph,
+                it.pos.x,
+                it.pos.y,
+                crate::item::SIZE,
+                crate::item::SIZE,
+            )
+        };
+        while !overlaps(&app.items[0]) {
+            client_pull_items(&mut app);
+            ticks += 1;
+            assert!(ticks < 120, "the pull never reached the hitbox");
+        }
+        assert!(app.items[0].pos.x < start_x, "pulled toward the player");
+        let at_hitbox = app.items[0].pos;
+        client_pull_items(&mut app);
+        assert_eq!(
+            app.items[0].pos, at_hitbox,
+            "a hitbox-overlapping drop is the pickup arm's, not the pull's"
+        );
+
+        // Outside the 42 px grab rectangle: no pull, no movement.
+        let mut app = pickup_world();
+        let pc = app.player.as_ref().unwrap().center();
+        let far = collectable_drop(3, 5, pc.0 + 80.0, pc.1 - 8.0);
+        let far_pos = far.pos;
+        app.items.push(far.clone());
+        app.net_items.insert(3, far);
+        client_pull_items(&mut app);
+        assert_eq!(app.items[0].pos, far_pos, "outside the grab rect: untouched");
+        assert_eq!(app.items[0].vel, Vec2::ZERO);
+
+        // The Gold Ring widens the coin grab range (+350) and switches on the
+        // `PullItem_Pickup(12f, 5)` arm (`:35293-35296`).
+        let mut app = pickup_world();
+        app.player.as_mut().unwrap().gold_ring = true;
+        let pc = app.player.as_ref().unwrap().center();
+        let coin = collectable_drop(71, 1, pc.0 + 80.0, pc.1 - 8.0);
+        app.items.push(coin.clone());
+        app.net_items.insert(0, coin);
+        client_pull_items(&mut app);
+        let d = &app.items[0];
+        // `(v * 4 + pull) / 5` with pull = 12 px/tick toward the player.
+        assert!(
+            (d.vel.x + 2.4).abs() < 1e-4,
+            "gold-ring coin pull, got {}",
+            d.vel.x
+        );
+
+        // A full inventory refuses the pull (`ItemSpace`, `:35262-35266`).
+        let mut app = pickup_world();
+        for s in app.inventory.iter_mut() {
+            *s = crate::item::ItemSlot {
+                kind: 2,
+                name: crate::registry::name(2),
+                count: crate::registry::max_stack(2),
+                prefix: 0,
+            };
+        }
+        let pc = app.player.as_ref().unwrap().center();
+        let blocked = collectable_drop(3, 5, pc.0 + 30.0, pc.1 - 8.0);
+        let blocked_pos = blocked.pos;
+        app.items.push(blocked.clone());
+        app.net_items.insert(0, blocked);
+        client_pull_items(&mut app);
+        assert_eq!(app.items[0].pos, blocked_pos, "no room: no pull");
+        assert_eq!(app.items[0].vel, Vec2::ZERO);
+
+        // Source pin: the client branch of `update_items` calls the pull.
+        let src = include_str!("items.rs").replace("\r\n", "\n");
+        let start = src
+            .find("pub(crate) fn update_items(app: &mut App, dt: f32) {")
+            .expect("update_items");
+        let end = src[start..]
+            .find("let splash_ctx = app.spawn_ctx();")
+            .expect("client branch end")
+            + start;
+        let client_branch = &src[start..end];
+        assert!(client_branch.contains("if app.is_client() {"));
+        assert!(
+            client_branch.contains("client_pull_items(app);"),
+            "the client early-return branch runs the GrabItems pull half"
+        );
     }
 }
 #[cfg(test)]

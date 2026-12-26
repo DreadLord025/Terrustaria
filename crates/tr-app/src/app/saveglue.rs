@@ -33,7 +33,7 @@ fn validate_world_bytes(path: &std::path::Path, is_valid: impl Fn(&[u8]) -> bool
 /// write can never silently replace a good file (L6-1).
 ///
 /// Returns whether the written bytes validated.
-fn finish_world_write(
+pub(crate) fn finish_world_write(
     path: &std::path::Path,
     keep: usize,
     old_world: Option<&[u8]>,
@@ -317,7 +317,8 @@ impl App {
     /// single-player Save & Exit (`save_and_quit`, `WorldGen.cs:6620`) drive
     /// this funnel — the dispatch below is the one place a world save path is
     /// decided. (The window's close request and the other quit routes do not
-    /// save the world: a13-save-02-2.)
+    /// save the world: a13-save-02-2. A09-0023: a `NetRole::Host` quit still
+    /// writes the world, the C# Host & Play server's `SaveOnServerExit`.)
     pub(crate) fn save_world(&mut self) {
         // `WorldFile.cs:935-938`: `InternalSaveWorld` returns before it
         // writes anything when `Main.worldPathName == null` — no world file,
@@ -1338,9 +1339,13 @@ impl App {
         self.invasion_progress_alpha = 0.0;
         self.invasion_progress_icon = 0;
         // `WorldGen.cs:6655`: `bool item = Main.netMode == 0` — captured BEFORE
-        // the netMode drop below, so a net client/host quit takes the player-only
-        // callback arm (no world write, no sound 10; L6-2).
+        // the netMode drop below, so a net client quit takes the player-only
+        // callback arm (no world write, no sound 10; L6-2). A09-0023: the
+        // Host & Play host is the C# netMode 1 client PLUS the `-autoshutdown`
+        // server that saves the world on exit (`Netplay.SaveOnServerExit`,
+        // `Main.cs:6046-6050`), so its role gets the world write before the drop.
         let single = matches!(self.net, crate::app::NetRole::Off);
+        let host = matches!(self.net, crate::app::NetRole::Host(_));
         // `WorldGen.cs:6660`: `InGameNotificationsTracker.Clear()` — the
         // unlock toasts never survive onto the menu (S1-E-26 wave A).
         self.notifications.clear();
@@ -1353,6 +1358,15 @@ impl App {
         // — the port's role drop (the same shape `just_quit` uses; the callback
         // has already captured `single` above). The C# quit shows no reason
         // banner, so `net_disconnect` is not the right seam here.
+        // A09-0023: `Main.cs:6046-6050` (`if (Netplay.SaveOnServerExit)
+        // WorldFile.SaveWorld();`) runs when the Host & Play server loop ends
+        // after the host client disconnects (`Netplay.cs:409-430`, `:101`;
+        // `Main.cs:53362` `-autoshutdown`). `save_world` reads the role to skip
+        // the toon trio for a Host (the callback's `Player.SavePlayer` half
+        // runs below), so the server half fires before the role drop.
+        if host {
+            self.save_world();
+        }
         self.net_dropped = true;
         self.net_state = crate::net::client_state::NOT_CONNECTED;
         self.remote_players.clear();
@@ -1363,7 +1377,9 @@ impl App {
         // `Main.netMode == 0` arm) — the port's one save funnel writes the
         // world, the player sidecar and the explored map together. In a net
         // session the callback still runs `Player.SavePlayer` (`:6616`) but
-        // SKIPS the world write and its sound (`:6620-6622`; L6-2).
+        // SKIPS the world write and its sound (`:6620-6622`; L6-2); a Host
+        // already wrote the world above, so its `item` flag stays false and
+        // no sound 10 plays (A09-0023).
         // `Rain.ClearRain` (`WorldGen.cs:6618`, g67b `5c9398ea` fold): the
         // C# deactivates every drop between the player save and the world
         // write. It touches only the visual `Main.rain[]` field — the event
@@ -1520,6 +1536,15 @@ impl App {
         // `WorldGen.cs:6587`: `flag = Main.netMode == 0` — read BEFORE the
         // netMode drop, so a client quit takes the main-menu arm.
         let single = matches!(self.net, crate::app::NetRole::Off);
+        // A09-0023: `Main.cs:6046-6050` — the Host & Play server started with
+        // `-autoshutdown` (`:53362`) saves the world once the host client
+        // disconnects (`Netplay.SaveOnServerExit = true`, `Netplay.cs:101`,
+        // `:409-430`). `NetRole::Host` folds that server, so a host quit writes
+        // the world (world-only: `save_world` skips the toon trio for Host);
+        // single-player's `JustQuit` still saves no world (`:6573-6608`).
+        if matches!(self.net, crate::app::NetRole::Host(_)) {
+            self.save_world();
+        }
         // `WorldGen.cs:6590-6591`: `Netplay.Disconnect = true; Main.netMode
         // = 0` — the port's role drop (the `net_disconnect` shape, without
         // its reason banner: the C# quit shows none).
@@ -2316,8 +2341,11 @@ mod tests {
     /// L6-2 — `WorldGen.SaveAndQuit`'s net arm (`WorldGen.cs:6655`):
     /// `bool item = Main.netMode == 0` is captured before the netMode drop; the
     /// callback (`:6616-6622`) still saves the player but SKIPS both
-    /// `WorldFile.SaveWorld` and the post-save sound 10. A client/host
-    /// Save & Exit must not rewrite the local world with relayed state.
+    /// `WorldFile.SaveWorld` and the post-save sound 10. That is the plain net
+    /// client (`Main.netMode == 1`) only: A09-0023 — the Host & Play host is a
+    /// netMode 1 client plus the `-autoshutdown` server that DOES write the
+    /// world on exit (`Main.cs:6046-6050`), pinned by
+    /// `a09_0023_host_exit_routes_write_the_world` below.
     #[test]
     fn l6_2_net_save_and_quit_skips_the_world_write_and_sound() {
         let dir = scratch("l6-2-mp");
@@ -2334,15 +2362,17 @@ mod tests {
         // empty-`playerPathName` early return (`Player.cs:55762-55765`).
         let player = dir.join("Players").join("Alice.plr");
         app.play_player = Some(player.clone());
-        // A real host role (port 0 = OS-chosen): `single` is false in the quit.
-        app.net = crate::app::NetRole::Host(
-            crate::net::Server::start(0, String::new()).expect("the host starts"),
+        // A plain net client role (`Main.netMode == 1`), loopback only: `single`
+        // is false and it is not the Host & Play host.
+        let server = crate::net::Server::start(0, String::new()).expect("the host starts");
+        app.net = crate::app::NetRole::Client(
+            crate::net::Client::connect(server.addr()).expect("the client starts"),
         );
         let before = app.audio.played_count();
         app.save_and_quit();
         assert!(
             !path.exists(),
-            "a net quit writes no world (WorldGen.cs:6620-6622)"
+            "a client quit writes no world (WorldGen.cs:6620-6622)"
         );
         assert!(
             !crate::persist::player_path(&path).exists(),
@@ -2365,6 +2395,10 @@ mod tests {
             .exists(),
             "`InternalSaveMap` still runs for a net client (Player.cs:55424)"
         );
+        assert!(
+            player.exists(),
+            "`Player.SavePlayer` still runs for a net client (:6616)"
+        );
         assert_eq!(
             app.audio.played_count(),
             before + 1,
@@ -2376,6 +2410,134 @@ mod tests {
         );
         assert!(app.menu.is_some(), "the main menu reopens (:6628)");
         crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A09-0023 / `Main.cs:6046-6050` (`if (Netplay.SaveOnServerExit)
+    /// WorldFile.SaveWorld();`), `Netplay.cs:101` (`SaveOnServerExit = true`),
+    /// `:409-430` (host disconnect → autoshutdown), `Main.cs:53362`
+    /// (`-autoshutdown`): the C# Host & Play server writes the world when the
+    /// host client disconnects, while the host client's own `SaveAndQuit` arm
+    /// (`netMode == 1`) saves only the player. The port folds client+server
+    /// into `NetRole::Host`, so every host quit route (Save & Exit, JustQuit,
+    /// window close) writes the world; the single-player JustQuit/window-close
+    /// arms still write nothing (`WorldGen.cs:6573-6608`, `Main.cs:49184-49193`).
+    #[test]
+    fn a09_0023_host_exit_routes_write_the_world() {
+        // --- Save & Exit (`save_and_quit`) as Host ---
+        let dir = scratch("a09-0023-host");
+        let path = dir.join("host.trwld");
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world_path = path.clone();
+        app.player = None;
+        app.achievements.save_path = Some(dir.join("achievements.trdat"));
+        app.settings.map_enabled = true;
+        app.map = Some(crate::map::WorldMap::new(&app.world));
+        let player = dir.join("Players").join("Alice.plr");
+        app.play_player = Some(player.clone());
+        app.net = crate::app::NetRole::Host(
+            crate::net::Server::start(0, String::new()).expect("the host starts"),
+        );
+        let before = app.audio.played_count();
+        app.save_and_quit();
+        assert!(
+            path.exists(),
+            "Host & Play Save & Exit writes the world (SaveOnServerExit, Main.cs:6046-6050)"
+        );
+        assert!(
+            !crate::persist::player_path(&path).exists(),
+            "the host's server half is world-only; the .trplayer sidecar rides the skipped client world write"
+        );
+        assert!(
+            dir.join("achievements.trdat").exists(),
+            "the host client's Achievements.Save still runs (Player.cs:55423)"
+        );
+        assert!(
+            tr_core::map::vanilla_map_paths(
+                &player,
+                app.world.world_id,
+                app.world.generator_version,
+                &app.world.unique_id,
+            )
+            .into_iter()
+            .next()
+            .expect("a vanilla path candidate")
+            .exists(),
+            "the host client's InternalSaveMap still runs (Player.cs:55424)"
+        );
+        assert!(
+            player.exists(),
+            "the host client's Player.SavePlayer still runs (:6616)"
+        );
+        assert_eq!(
+            app.audio.played_count(),
+            before + 1,
+            "a host client is netMode 1 in C#: only cue 11 plays, never the single-player world-save 10"
+        );
+        assert!(
+            matches!(app.net, crate::app::NetRole::Off),
+            "netMode dropped (:6659)"
+        );
+        assert!(app.menu.is_some(), "the main menu reopens (:6628)");
+        let (world, _native) = tr_core::save::load(&path).expect("the host world reads back");
+        assert_eq!(world.name, app.world.name, "the host's world body wrote");
+        crate::test_world_helpers::remove_scratch(&dir);
+
+        // --- JustQuit (`/quit`) as Host: the world is still written ---
+        let dir = scratch("a09-0023-host-quit");
+        let path = dir.join("host-quit.trwld");
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world_path = path.clone();
+        app.player = None;
+        app.settings.map_enabled = false;
+        app.achievements.save_path = Some(dir.join("achievements.trdat"));
+        app.net = crate::app::NetRole::Host(
+            crate::net::Server::start(0, String::new()).expect("the host starts"),
+        );
+        app.just_quit();
+        assert!(
+            path.exists(),
+            "Host & Play /quit saves the world through the -autoshutdown server (Main.cs:6046-6050)"
+        );
+        assert!(
+            !dir.join("achievements.trdat").exists(),
+            "JustQuit never runs the save trio; only the host's world half writes"
+        );
+        assert!(
+            matches!(app.net, crate::app::NetRole::Off),
+            "netMode dropped (:6591)"
+        );
+        assert!(app.menu.is_some(), "the host quit lands on the main menu (:6606)");
+        crate::test_world_helpers::remove_scratch(&dir);
+
+        // --- CloseRequested (window close) in loop.rs saves the host world ---
+        // The winit event loop cannot run in a unit test (no window), so the
+        // CloseRequested arm is source-scanned (same style as the loop.rs
+        // source witnesses): the host save sits between the settings save and
+        // `event_loop.exit()`.
+        let src = include_str!("loop.rs").replace("\r\n", "\n");
+        let at = src
+            .find("WindowEvent::CloseRequested => {")
+            .expect("the CloseRequested arm exists");
+        let arm = &src[at..at
+            + src[at..]
+                .find("WindowEvent::Resized(_size) => {")
+                .expect("the next arm follows")];
+        let host_gate = arm
+            .find("matches!(self.net, crate::app::NetRole::Host(_))")
+            .expect("CloseRequested gates the save on NetRole::Host");
+        let save_at = arm[host_gate..]
+            .find("self.save_world();")
+            .map(|i| host_gate + i)
+            .expect("CloseRequested writes the host world");
+        assert!(
+            save_at < arm.find("event_loop.exit()").expect("the exit call"),
+            "the host world write precedes the exit"
+        );
+        assert_eq!(
+            arm.matches("save_world()").count(),
+            1,
+            "only the Host arm saves in CloseRequested (a13-save-02-2 keeps single-player silent)"
+        );
     }
 
     /// D4-A2 - `WorldMap.Load`/`TryGetMapPath` (`WorldMap.cs:177-243`): the
