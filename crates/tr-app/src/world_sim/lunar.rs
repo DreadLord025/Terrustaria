@@ -295,6 +295,8 @@ pub fn start_impending_doom(app: &mut App, countdown: i32) {
     let talk_uid = app.talk_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
     let shop_uid = app.shop_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
     let minion_uid = app.minion_target_uid();
+    // A02-0013: re-key the aiStyle-113 `ai[1]` pins to the compacted slots.
+    let npc_uids: Vec<u32> = app.npcs.iter().map(|n| n.uid).collect();
     app.npcs.retain(|n| {
         !matches!(
             n.kind,
@@ -302,6 +304,7 @@ pub fn start_impending_doom(app: &mut App, countdown: i32) {
         )
     });
     app.remap_npc_latches(talk_uid, shop_uid, minion_uid);
+    crate::npc_buffs::remap_sticker_pins(&mut app.projectiles, &npc_uids, &app.npcs);
 }
 
 /// `Main.UpdateTime`'s Moon-Lord block (`Main.cs:66808-66832`): the

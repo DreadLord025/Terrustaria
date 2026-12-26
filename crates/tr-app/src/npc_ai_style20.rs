@@ -215,8 +215,8 @@ mod tests {
         }
     }
 
-    /// A stand-in body with the wired SpikeBall 34×34 box (the
-    /// `SetDefaults` row, `npc/data.rs`; the 1.5 `scale` is visual only).
+    /// A stand-in body with the wired SpikeBall 51x51 box
+    /// (34x34 * 1.5 baked, `NPC.cs:9723-9735` + `:17854-17855`).
     fn ball(x: f32, y: f32) -> Npc {
         let mut n = Npc::new(NpcKind::SpikeBall, x, y, 1, 0.0);
         n.hp = 100;
@@ -239,8 +239,8 @@ mod tests {
     }
 
     /// `:24690-24718` — the init: the pick's facing INVERTS, the body
-    /// drops 25 (34/2 + 8), the anchor latches at the post-drop centre,
-    /// the ONE Next(15) roll sets ai[3] and the launch vy.
+    /// drops 33 (51/2 + 8, A02-0007: the scaled box), the anchor latches at
+    /// the post-drop centre, the ONE Next(15) roll sets ai[3] and the launch vy.
     #[test]
     fn the_init_flips_drops_and_rolls_once() {
         let w = air();
@@ -253,9 +253,9 @@ mod tests {
         ai_style20(&mut n, &w, &[p], 7, &mut rng, 0);
         assert_eq!(n.facing, -1, "the pick's +1 inverted");
         assert_eq!(n.direction_y, -1, "the pick's +1 inverted");
-        assert_eq!(n.y, 1025.0, "the 17 + 8 drop");
-        assert_eq!(n.ai[1], 1017.0, "the post-drop centre X");
-        assert_eq!(n.ai[2], 1042.0, "the post-drop centre Y");
+        assert_eq!(n.y, 1033.0, "the 25 + 8 drop");
+        assert_eq!(n.ai[1], 1025.0, "the post-drop centre X");
+        assert_eq!(n.ai[2], 1058.0, "the post-drop centre Y");
         let speed = 1.0 + roll as f32 * 0.1;
         assert_eq!(n.ai[3], speed);
         assert_eq!(n.vy, -6.0 * speed, "the away-launch");
@@ -280,8 +280,8 @@ mod tests {
         assert_eq!(n.facing, 1, "no flip on the client");
         assert_eq!(n.direction_y, 1, "no Y flip on the client");
         assert_eq!(n.y, 1000.0, "no drop on the client");
-        assert_eq!(n.ai[1], 1017.0, "the raw-width centre X");
-        assert_eq!(n.ai[2], 1017.0, "the raw-height centre Y");
+        assert_eq!(n.ai[1], 1025.0, "the raw-width centre X");
+        assert_eq!(n.ai[2], 1025.0, "the raw-height centre Y");
         assert_eq!(n.ai[3], 0.0, "no speed roll");
         assert_eq!(n.vy, 0.0, "no launch");
         assert_eq!(n.ai[0], 0.0, "still the init tick");

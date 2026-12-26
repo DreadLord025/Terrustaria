@@ -174,6 +174,12 @@ pub struct Style86Env<'a> {
     /// The `Main.rand` stream — every draw cited in the module header
     /// rides it.
     pub rng: &'a mut UnifiedRandom,
+    /// The audio listener the hoisted `:37671`/`:37731` Item8 pitch roll is
+    /// gated against (`LegacySoundPlayer.cs:369-436`, before `:632`: a
+    /// refused play consumes no `Main.rand` draw); `None` = headless caller
+    /// (solo tests) → the roll is unconditional, the `Style75Ctx::listener`
+    /// convention (audit-02 A02-0012).
+    pub listener: Option<crate::sound::Listener>,
 }
 
 /// The arm's per-tick side effects beyond the NPC state.
@@ -285,12 +291,17 @@ pub fn style86_step(
             if npcs[me].local_ai[0] == 0.0 {
                 // `:37671-37680` — the cast sound, the retarget, the kick.
                 // `SoundEngine.PlaySound(SoundID.Item8, Center)` (`:37671`)
-                // runs the style-8 case-2 default pitch draw
-                // (`LegacySoundPlayer.cs:632`, `Main.rand.Next(-6, 7)`)
-                // BEFORE `TargetClosest` and the 20-dust ring.
-                let pitch = env.rng.next_range(-6, 7);
-                out.sound_item8_pitch = Some(pitch);
-                out.sound_item8 = true;
+                // runs the attenuation gate (`LegacySoundPlayer.cs:369-436`)
+                // FIRST and then the style-8 case-2 default pitch draw
+                // (`:632`, `Main.rand.Next(-6, 7)`) BEFORE `TargetClosest`
+                // and the 20-dust ring. A refused play draws nothing and
+                // queues no cue (audit-02 A02-0012).
+                let (scx, scy) = npcs[me].center();
+                if crate::sound::sound_pitch_gate(2, scx, scy, env.listener) {
+                    let pitch = env.rng.next_range(-6, 7);
+                    out.sound_item8_pitch = Some(pitch);
+                    out.sound_item8 = true;
+                }
                 target_closest(&mut npcs[me], env.world, env.players, true, 86, env.ticker);
                 if npcs[me].facing > 0 {
                     npcs[me].vx += 2.0;
@@ -383,11 +394,16 @@ pub fn style86_step(
     // `:37724-37753` — the 521 materialize (no ring).
     if ty == 521 && npcs[me].local_ai[0] < 120.0 {
         if npcs[me].local_ai[0] == 0.0 {
-            // `:37731` — the Item8 play's style-8 pitch draw
-            // (`LegacySoundPlayer.cs:632`), before `TargetClosest`.
-            let pitch = env.rng.next_range(-6, 7);
-            out.sound_item8_pitch = Some(pitch);
-            out.sound_item8 = true;
+            // `:37731` — the Item8 play's attenuation gate
+            // (`LegacySoundPlayer.cs:369-436`) then the style-8 pitch draw
+            // (`:632`), before `TargetClosest`; a refused play draws nothing
+            // (audit-02 A02-0012).
+            let (scx, scy) = npcs[me].center();
+            if crate::sound::sound_pitch_gate(2, scx, scy, env.listener) {
+                let pitch = env.rng.next_range(-6, 7);
+                out.sound_item8_pitch = Some(pitch);
+                out.sound_item8 = true;
+            }
             target_closest(&mut npcs[me], env.world, env.players, true, 86, env.ticker);
             if npcs[me].facing > 0 {
                 npcs[me].vx += 2.0;
@@ -652,6 +668,7 @@ mod tests {
             dust: &mut pool,
             dust_ctx: &c,
             rng: &mut rng,
+            listener: None,
         };
         let out = style86_step(&mut npcs, 0, &[472], &mut env);
         assert_eq!(npcs[0].alpha, 15);
@@ -684,6 +701,7 @@ mod tests {
             dust: &mut pool,
             dust_ctx: &c,
             rng: &mut rng,
+            listener: None,
         };
         let _ = style86_step(&mut npcs, 0, &[472, 472, 521], &mut env);
         // The delta is (+30, 0) → normalized (1, 0) ×0.4.
@@ -716,6 +734,7 @@ mod tests {
             dust: &mut pool,
             dust_ctx: &c,
             rng: &mut rng,
+            listener: None,
         };
         let out = style86_step(&mut npcs, 0, &[472], &mut env);
         assert!(out.sound_item8, "the cast sound fires once");
@@ -765,6 +784,7 @@ mod tests {
             dust: &mut pool,
             dust_ctx: &c,
             rng: &mut rng,
+            listener: None,
         };
         let out = style86_step(&mut npcs, 0, &[472], &mut env);
         assert!(!out.sound_item8);
@@ -798,6 +818,7 @@ mod tests {
             dust: &mut pool,
             dust_ctx: &c,
             rng: &mut rng,
+            listener: None,
         };
         let out = style86_step(&mut npcs, 0, &[521], &mut env);
         assert!(out.sound_item8);
@@ -834,6 +855,7 @@ mod tests {
             dust: &mut pool,
             dust_ctx: &c,
             rng: &mut rng,
+            listener: None,
         };
         let _ = style86_step(&mut npcs, 0, &[472], &mut env);
         assert_eq!(npcs[0].ai[0], 1.0);
@@ -859,6 +881,7 @@ mod tests {
             dust: &mut pool,
             dust_ctx: &c,
             rng: &mut rng,
+            listener: None,
         };
         let _ = style86_step(&mut npcs15, 0, &[472], &mut env15);
         let _ = style86_step(&mut npcs15, 0, &[472], &mut env15);
@@ -886,6 +909,7 @@ mod tests {
             dust: &mut pool,
             dust_ctx: &c,
             rng: &mut rng,
+            listener: None,
         };
         let _ = style86_step(&mut npcs, 0, &[472], &mut env);
         assert_eq!(npcs[0].ai[0], 2.0);
@@ -914,6 +938,7 @@ mod tests {
             dust: &mut pool,
             dust_ctx: &c,
             rng: &mut rng,
+            listener: None,
         };
         let _ = style86_step(&mut npcs, 0, &[472], &mut env);
         assert_eq!(npcs[0].ai[0], 3.0, "the X band exits the dive");
@@ -944,6 +969,7 @@ mod tests {
             dust: &mut pool,
             dust_ctx: &c,
             rng: &mut rng,
+            listener: None,
         };
         let mut seen = [false; 4];
         for _ in 0..600 {
@@ -984,6 +1010,7 @@ mod tests {
                 dust: &mut pool_a,
                 dust_ctx: &c,
                 rng: &mut rng_a,
+                listener: None,
             };
             let _ = style86_step(&mut npcs_a, 0, &[472], &mut env_a);
             let mut env_b = Style86Env {
@@ -993,6 +1020,7 @@ mod tests {
                 dust: &mut pool_b,
                 dust_ctx: &c,
                 rng: &mut rng_b,
+                listener: None,
             };
             let _ = style86_step(&mut npcs_b, 0, &[472], &mut env_b);
             assert_eq!(rng_a.peek(), rng_b.peek(), "stream @{tick}");
@@ -1022,9 +1050,116 @@ mod tests {
             dust: &mut pool,
             dust_ctx: &c,
             rng: &mut rng,
+            listener: None,
         };
         let _ = style86_step(&mut npcs, 0, &[472], &mut env);
         assert_eq!(npcs[0].target, 0, "the retarget commits to the slot");
         assert_eq!(npcs[0].target_set_frame, 7, "the EverLastingTicker stamp");
+    }
+
+    /// audit-02 A02-0012 — `NPC.cs:37671`/`:37731` `PlaySound(SoundID.Item8,
+    /// Center)`: the `LegacySoundPlayer.cs:369-436` attenuation gate runs
+    /// BEFORE the `:632` `Next(-6, 7)` pitch roll. An audible listener
+    /// (camera at the apparition, sound on) consumes the roll and the cue
+    /// carries it; a muted listener or a camera farther than the 2500-px
+    /// attenuation distance refuses the play: NO roll is drawn and no cue is
+    /// queued, while the rest of the 472 first-tick stream (ring + trickle)
+    /// keeps its order.
+    #[test]
+    fn a02_0012_the_item8_pitch_roll_is_gated_by_the_listener() {
+        let w = air();
+        let players = [cand(2000.0, 2000.0)];
+        let c = menu_ctx();
+        let base = crate::sound::Listener {
+            camera_center: (120.0, 112.0),
+            sound_volume: 1.0,
+            ambient_volume: 1.0,
+            quiet_ambient_sounds: false,
+            game_menu: false,
+            generating_or_loading: false,
+            server: false,
+        };
+        // Audible: the 472 first tick draws the style-8 pitch roll first.
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(86);
+        let mut npcs = [apparition(100.0, 100.0)];
+        let mut env = Style86Env {
+            world: &w,
+            players: &players,
+            ticker: 0,
+            dust: &mut pool,
+            dust_ctx: &c,
+            rng: &mut rng,
+            listener: Some(base),
+        };
+        let out = style86_step(&mut npcs, 0, &[472], &mut env);
+        assert!(out.sound_item8, "audible play queues the cue");
+        let mut probe = UnifiedRandom::new(86);
+        assert_eq!(out.sound_item8_pitch, Some(probe.next_range(-6, 7)));
+
+        // Muted / out of range: the gate refuses BEFORE the roll.
+        for listener in [
+            crate::sound::Listener {
+                camera_center: (2700.0, 112.0),
+                ..base
+            },
+            crate::sound::Listener {
+                sound_volume: 0.0,
+                ..base
+            },
+        ] {
+            let mut pool = DustPool::new();
+            let mut rng = UnifiedRandom::new(86);
+            let mut npcs = [apparition(100.0, 100.0)];
+            let mut env = Style86Env {
+                world: &w,
+                players: &players,
+                ticker: 0,
+                dust: &mut pool,
+                dust_ctx: &c,
+                rng: &mut rng,
+                listener: Some(listener),
+            };
+            let out = style86_step(&mut npcs, 0, &[472], &mut env);
+            assert!(!out.sound_item8, "refused play queues no cue");
+            assert_eq!(out.sound_item8_pitch, None, "refused play draws no pitch");
+            // The remaining first-tick stream: NO pitch draw, then the ring
+            // (20 × 5 draws) and the trickle (20 Next(5) gates).
+            let mut oracle = UnifiedRandom::new(86);
+            for _ in 0..20 {
+                oracle.next_range(-100, 101);
+                oracle.next_range(-100, 101);
+                oracle.next_range(0, 100);
+                oracle.next_range(50, 90);
+                oracle.next_max(2);
+            }
+            for _ in 0..20 {
+                oracle.next_max(5);
+            }
+            assert_eq!(rng.peek(), oracle.peek(), "refused play consumes no pitch draw");
+        }
+
+        // The 521 arm is gated identically (`:37731`): center (130, 130),
+        // camera 2570 px away → refused, and under the menu ctx the tick is
+        // otherwise draw-free (the dust internals are skipped).
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(521);
+        let mut npcs = [squidhead(100.0, 100.0)];
+        npcs[0].ai[0] = 9.0;
+        let mut env = Style86Env {
+            world: &w,
+            players: &players,
+            ticker: 0,
+            dust: &mut pool,
+            dust_ctx: &c,
+            rng: &mut rng,
+            listener: Some(crate::sound::Listener {
+                camera_center: (2700.0, 112.0),
+                ..base
+            }),
+        };
+        let out = style86_step(&mut npcs, 0, &[521], &mut env);
+        assert!(!out.sound_item8, "521 refused play queues no cue");
+        assert_eq!(rng, UnifiedRandom::new(521), "521 refused play consumes no draw");
     }
 }

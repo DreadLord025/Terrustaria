@@ -3560,6 +3560,11 @@ impl Audio {
         // `SoundEngine.cs:88-91` — the Vector2 façade truncates.
         let (x, y) = (x.trunc(), y.trunc());
         let cue = match style_num {
+            // A09-0024 — the Corrupt Whip's tip cue (`Projectile.cs:48572`:
+            // `PlaySound(SoundID.NPCDeath1, vector2, 0f, 0.6f)`) is the
+            // `LegacySoundStyle` + `Vector2` overload `(4, 1)`, queued at
+            // `projectile.rs:11659` and drained here (`projectiles.rs:1992`).
+            1 => "NPC_Killed_1",
             // W4-d123 — the wave-break skip cue (`DD2Event.cs:1783`:
             // `PlaySound(SoundID.NPCDeath7, x*16+8, y*16+8)` — the style
             // façade, the GetRandomPitch NextFloat rides the audio stream).
@@ -3646,6 +3651,15 @@ impl Audio {
         self.npc_death_play(cue, style, 0.0, volume_scale, x, y, rng, None)
     }
 
+    /// `SoundInstanceNpcKilled[slot] != null && State == Playing` — the case-4
+    /// playing guard (`LegacySoundPlayer.cs:686-689`, style 10 = the Wall of
+    /// Flesh's roar). Read by the aiStyle-27 call site so the pre-rolled pitch
+    /// skips its `Main.rand.Next(-10, 11)` when the C# guard returns null
+    /// (audit-02 A02-0012).
+    pub fn npc_killed_playing(&self, slot: usize) -> bool {
+        self.npc_killed_slots.get(&slot).is_some_and(|s| !s.empty())
+    }
+
     /// `SoundEngine.PlaySound(4, x, y, 10)` — the aiStyle-27 Wall of Flesh
     /// roar (`NPC.cs:25890`) whose style-10 case-4 pitch roll
     /// `Main.rand.Next(-10, 11)` (`LegacySoundPlayer.cs:693`) was already
@@ -3706,10 +3720,7 @@ impl Audio {
         let (volume_scale, pitch) = if style.sound_id == 42 {
             (style.volume, pitch_offset.clamp(-1.0, 1.0))
         } else {
-            let playing_10 = self
-                .npc_killed_slots
-                .get(&10)
-                .is_some_and(|s| !s.empty());
+            let playing_10 = self.npc_killed_playing(10);
             let (tweak, pitch) = if let Some(pre) = pre_pitched {
                 // The call site already drew `Main.rand.Next(-10, 11)`
                 // (`LegacySoundPlayer.cs:693`, aiStyle-27's roar at
@@ -13933,6 +13944,54 @@ mod tests_module_scope {
         );
         let (_, volume, _) = last_emit().unwrap();
         assert!((volume - 1.0).abs() < 1e-6);
+    }
+
+    /// A09-0024 — the Corrupt Whip's tip cue (`Projectile.cs:48572`:
+    /// `PlaySound(SoundID.NPCDeath1, vector2, 0f, 0.6f)`) is the
+    /// `LegacySoundStyle` + `Vector2` overload: the drain's
+    /// `play_npc_death_style_scaled(1, …, 0.6)` must resolve `NPC_Killed_1`
+    /// (not fall through the old style whitelist), emit at the ×0.6 scaled
+    /// volume and consume the audio-only `GetRandomPitch` NextFloat plus ONE
+    /// case-4 `Next(-10, 11)` pitch draw on the passed stream after the gate.
+    #[test]
+    fn a09_0024_corrupt_whip_tip_cue_plays_npc_killed_1_on_the_style_facade() {
+        use tr_core::unified_random::UnifiedRandom;
+        let mut audio = Audio::new(None);
+        let mut rng = UnifiedRandom::new(7);
+        let mut witness = UnifiedRandom::new(7);
+        let _ = witness.next_range(-10, 11);
+        let style_before = audio.sound_style_random.clone();
+        assert_eq!(
+            audio.play_npc_death_style_scaled(1, 0.0, 0.0, 0.6, &mut rng),
+            Some("NPC_Killed_1")
+        );
+        assert_eq!(
+            rng.peek(),
+            witness.peek(),
+            "case 4: exactly one Next(-10, 11) gameplay pitch draw"
+        );
+        assert_ne!(
+            audio.sound_style_random, style_before,
+            "the style façade consumes the audio-only GetRandomPitch NextFloat"
+        );
+        let (name, volume, _) = last_emit().expect("the whip tip cue emits");
+        assert_eq!(name, "NPC_Killed_1");
+        assert!(
+            (volume - 0.6).abs() < 1e-6,
+            "Volume *= 0.6 (`Projectile.cs:48572`, `LegacySoundPlayer.cs:1422`), got {volume}"
+        );
+        // Muted: the gate refuses BEFORE the case-4 pitch draw (the
+        // audio-only NextFloat was already taken, as in C#).
+        let mut l = audio.listener;
+        l.sound_volume = 0.0;
+        audio.set_listener(l);
+        let mut rng = UnifiedRandom::new(7);
+        let peek = rng.peek();
+        assert_eq!(
+            audio.play_npc_death_style_scaled(1, 0.0, 0.0, 0.6, &mut rng),
+            None
+        );
+        assert_eq!(rng.peek(), peek, "the muted play is draw-free");
     }
 
     /// AUDIT-3 c0443 — the `SoundInstanceFemaleHit[3]`

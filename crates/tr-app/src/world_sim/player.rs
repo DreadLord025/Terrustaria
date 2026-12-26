@@ -1305,6 +1305,31 @@ pub(crate) fn resync_frame_inputs_swing(app: &mut App) {
     }
 }
 
+/// A02-0020 — `Player.ApplyDamageToNPC` (`Player.cs:20584-20592`) after the
+/// banner fold: `damage += npc.checkArmorPenetration(GetArmorPenetration(false),
+/// 0f)` (`NPC.cs:82127-82151`), then the `StrikeNPC_Inner` damage line
+/// `(int)Math.Max(1.0, CalculateDamageNPCsTake(Damage, defense) * (crit ? 2 : 1))`
+/// (`NPC.cs:82222`). `strike_pooled` itself only applies the Red Hat /
+/// `takenDamageMultiplier` folds, so every `ApplyDamageToNPC` lane folds
+/// through here before the strike.
+fn apply_damage_to_npc_fold(
+    p: &Player,
+    npc: &crate::npc::Npc,
+    damage: i32,
+    crit: bool,
+) -> i32 {
+    let n_def = npc.defense();
+    let pen = tr_core::damage::check_armor_penetration(
+        p.get_armor_penetration(false),
+        0.0,
+        n_def,
+        npc.last_buff_flags.ichor,
+        npc.last_buff_flags.broken_armor,
+        npc.last_buff_flags.betsys_curse,
+    );
+    tr_core::damage::strike_npc_damage(damage + pen, n_def, crit)
+}
+
 /// c13409 — `Player.CollideWithNPCs` (`Player.cs:20521-20554`): the FIRST
 /// eligible NPC in `app.npcs` struck by the box `(rx, ry, rw, rh)` takes
 /// `ApplyDamageToNPC(nPC, damage, knockback, num2, crit: false, null,
@@ -1392,6 +1417,10 @@ fn collide_with_npcs(
             let (dealt, _) = tr_core::bestiary::banner_effect(banner, expert);
             amount = (amount as f32 * dealt) as i32;
         }
+        // A02-0020 / `Player.cs:20588-20592` + `NPC.cs:82222`: armor
+        // penetration then the defence fold (`crit: false` from
+        // `CollideWithNPCs`, `Player.cs:20545`).
+        let amount = apply_damage_to_npc_fold(p, &app.npcs[idx], amount, false);
         let prev_hurt_cd = app.npcs[idx].hurt_cd;
         let landed = crate::npc::Npc::strike_projectile_with_hit_direction(
             &mut app.npcs,
@@ -1422,6 +1451,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
 }
 
 pub(crate) fn update_player_body(app: &mut App, dt: f32) {
+    // A09-0027 — `PortalHelper.UpdatePortalPoints()` (`Main.cs:17551`, once
+    // per tick before the entity update) then `Player.TryPortalJumping`
+    // (`Player.cs:24878`) and `NPC.TryPortalJumping` (`NPC.cs:91655`): the
+    // portal-gun passage for the local player and town NPCs.
+    crate::portal_helper::portal_tick(app);
     // a04-s112-1 / F330 c0655 — `Main.expertMode` (`Main.cs:2899`) and
     // `Main.masterMode` (`Main.cs:2897`) are live getters of the world's
     // difficulty (the Journey slider can change them mid-session). The
@@ -1999,6 +2033,14 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
     let mut progression_events: Vec<u32> = Vec::new();
     let mut npc_buff_drain = false;
     let (scr_w, scr_h) = app.screen_size();
+    // c26615/c26616 / A01-0002 — `Main.LocalPlayerHasPendingInventoryActions`
+    // for the QuickGrapple `ItemCheck_CheckCanUse_Inner` gate
+    // (`Player.cs:52704-52707`, `Main.cs:43731-43738`): an armed
+    // `FakeCursorItem` only; a held `Main.mouseItem` is NOT pending
+    // (`FakeCursorItem.cs:17-32`, `Item.cs:379-387`). Computed before the
+    // player borrow so the whole-`App` helper can be called.
+    let pending_inventory_actions =
+        crate::app::clicks::local_player_has_pending_inventory_actions(app);
     if let Some(p) = app.player.as_mut() {
         // `Player.ResetEffects` (`Player.cs:18890`/`:18903-18906`/`:18916-18928`)
         // runs at `:25672`, i.e. AFTER `Update`'s ghost (`:24922-24926`) and
@@ -2997,15 +3039,10 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // reads `settings.smart_doors` (`ShouldTryOpeningDoors`).
             crate::world_sim::door_helper::update(app, p);
             p.update_minion_target(&app.npcs);
-            // c26633 — `Player.UpdateMinionTarget`'s Stardust Guardian ring
-            // (`Player.cs:57767-57781`) spawns its three type-135 dusts INLINE
-            // at this `:24916` slot, before ResetEffects/UpdateBuffs/Equips/
-            // regen/movement. Drain the queued burst right here so the 3x7
-            // `UpdatePlayers` draws land at the C# position (the post-tick
-            // drain only caught the wrappers now).
-            if let Some(burst) = p.take_stardust_guardian_dust() {
-                crate::player_dust::drain_stardust_guardian_dust(app, burst);
-            }
+            // c26633 / A05-0011 — `Player.UpdateMinionTarget`'s Stardust Guardian
+            // ring (`Player.cs:57767-57781`, call at `:24916`) is drained at its
+            // C# slot below: after `UpdateTeleportVisuals` (`:24870`) and before
+            // `QuickMount` (`:25068`).
             // `PlayerSleepingHelper.DoesPlayerHaveReasonToActUpInBed`
             // (`PlayerSleepingHelper.cs:47`): `NPC.AnyDanger(quickBossNPCCheck: true)`
             // — the live `world_sim::npcs::any_danger` predicate (countdown,
@@ -3042,8 +3079,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     audio: &mut app.audio,
                     mouse_world,
                     owner: app.local_id as u8,
-                    pending_inventory_actions: !app.mouse_item.is_air()
-                        || app.fake_cursor.item_type() != 0,
+                    pending_inventory_actions,
                     mouse_has_football: app.mouse_item.kind == 4743,
                     // c26645 — the coin/ammo rows (C# inventory[50..58]) of the
                     // UpdateEquips 58-slot Football scan.
@@ -3096,61 +3132,10 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             if p.take_stress_ball_use_clear() {
                 app.mine_down = false;
             }
-            // `Player.cs:21278-21392` — drain the `DashMovement` Solar (dash 3)
-            // and mount (dash 6) NPC hits queued on the tick: `StrikeNPC` via
-            // the pool (ApplyDamageToNPC's 608 / 5665 hitSource), the Solar 608
-            // flare blast at the player's centre, `nPC.immune[whoAmI]` and
-            // `GiveImmuneTimeForCollisionAttack`.
-            let dash_strikes = p.take_dash_strikes();
-            if !dash_strikes.is_empty() {
-                let expert = p.buffs.expert_mode;
-                let owner = app.local_id as u8;
-                for s in dash_strikes {
-                    if s.npc >= app.npcs.len() {
-                        continue;
-                    }
-                    let prev_hurt_cd = app.npcs[s.npc].hurt_cd;
-                    // ApplyDamageToNPC has no melee `hurt_cd` gate — restore
-                    // the port's melee lockout after the strike.
-                    let landed = crate::npc::Npc::strike_projectile_with_hit_direction(
-                        &mut app.npcs,
-                        s.npc,
-                        s.amount,
-                        s.knockback,
-                        s.crit,
-                        Some(owner),
-                        expert,
-                        s.direction,
-                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    );
-                    if landed {
-                        app.npcs[s.npc].hurt_cd = prev_hurt_cd;
-                    }
-                    if let Some((center, damage)) = s.solar_blast {
-                        let dolls = p.doll_flags();
-                        let luck = p.luck();
-                        app.projectiles.solar_flare_blast(
-                            center,
-                            damage,
-                            owner,
-                            &mut app.npcs,
-                            dolls,
-                            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                            luck,
-                            &mut app.dust,
-                            &spawn_ctx,
-                            &mut app.world,
-                            &mut app.gore,
-                        );
-                    }
-                    if s.immune > 0 {
-                        if let Some(n) = app.npcs.get_mut(s.npc) {
-                            n.immune[owner as usize] = s.immune;
-                        }
-                    }
-                    p.give_immune_time_for_collision_attack(s.collision_immune);
-                }
-            }
+            // A05-0011 — `Player.cs:21278-21392` (`DashMovement` `:26942`): the
+            // Solar (dash 3) / mount (dash 6) NPC hits are drained at their
+            // movement-block slot below (after the jump chain, before the dash
+            // dust), not here.
             // `Mount.CastSuperCartLaser` (`Mount.cs:4860` → `:5268-5300`):
             // `update_mount_effects` queued the Super Cart's 591 volley; the
             // pool + NPC roster + `UpdatePlayers` stream are here.
@@ -3163,96 +3148,10 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
             }
-            // c13273/c13274 — `Player.DoDeadCellsGroundPoundEffect`
-            // (`Player.cs:29015-29051`, called at `:25503`): the particle
-            // request first (`DeadCellsDownDashExplosion`), then the 30-dmg
-            // knockback 10/20 sweep over the active hostile NPCs within
-            // 128 px (176 px + crit when `32 * downDashTime > 300`).
-            if let Some(gp) = p.take_ground_pound() {
-                let settings = crate::orchestrator_dust::OrchestraSettings {
-                    position: gp.position,
-                    movement: gp.movement,
-                    info: gp.info,
-                    invoker: app.local_id as u8,
-                };
-                let disco = app.disco;
-                let mut gen_rng = app.world.frame_rng.clone();
-                {
-                    let players = [Some(&*p)];
-                    crate::orchestrator_dust::spawn_orchestra(
-                        crate::orch_dispatch::d54_kind::DEAD_CELLS_DOWN_DASH_EXPLOSION,
-                        &settings,
-                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                        &mut gen_rng,
-                        disco,
-                        &mut app.dust,
-                        &mut app.gore,
-                        &spawn_ctx,
-                        &app.world,
-                        &players[..],
-                        app.settings.flashy_effects_world,
-                        app.scene_state.shimmer_alpha,
-                        Some(&mut app.audio),
-                    );
-                }
-                app.world.frame_rng = gen_rng;
-                let owner = app.local_id as u8;
-                for idx in 0..app.npcs.len() {
-                    let (dir, dmg) = {
-                        let n = &app.npcs[idx];
-                        if n.hp <= 0 || n.friendly || n.dont_take_damage {
-                            continue;
-                        }
-                        // `CanNPCBeHitByPlayerOrPlayerProjectile(nPC)` (no
-                        // projectile): the critter shield (`:20669`).
-                        if gp.critter_shield
-                            && crate::projectile::COUNTS_AS_CRITTER.contains(&n.kind.cs_id())
-                        {
-                            continue;
-                        }
-                        // `Vector2 vector = nPC.Center - Center;
-                        // if (!(vector.Length() > num))` (`:29043-29044`).
-                        let (nw, nh) = n.size();
-                        let v = Vec2::new(
-                            n.x + nw * 0.5 - gp.center.x,
-                            n.y + nh * 0.5 - gp.center.y,
-                        );
-                        if v.length() > gp.radius {
-                            continue;
-                        }
-                        // `ApplyDamageToNPC` banner arm (`Player.cs:20584-20587`):
-                        // `damage = (int)(damage * effect.DamageDealt.Sample(Main.Difficulty))`.
-                        let mut dmg = 30;
-                        let net_id = crate::banners::npc_banner_net_id(n);
-                        let banner = tr_core::bestiary::npc_to_banner(net_id);
-                        if banner > 0
-                            && p.npc_banner_buff
-                                .get(banner as usize)
-                                .copied()
-                                .unwrap_or(false)
-                        {
-                            let (dealt, _) = tr_core::bestiary::banner_effect(banner, expert_now);
-                            dmg = (dmg as f32 * dealt) as i32;
-                        }
-                        // `int num2 = (vector.X > 0f) ? 1 : (-1)` (`:29046`).
-                        (if v.x > 0.0 { 1 } else { -1 }, dmg)
-                    };
-                    // `ApplyDamageToNPC(nPC, 30, knockback, num2, crit, null, 5465)`
-                    // (`:29047`): the strike core (the port's `OnHit` /
-                    // armor-penetration adds are the shared OnHit lane's).
-                    crate::npc::Npc::strike_projectile_with_hit_direction(
-                        &mut app.npcs,
-                        idx,
-                        dmg,
-                        gp.knockback,
-                        gp.crit,
-                        Some(owner),
-                        expert_now,
-                        dir,
-                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    );
-                }
-            }
+            // c13273/c13274 / A05-0011 — `Player.DoDeadCellsGroundPoundEffect`
+            // (`Player.cs:29015-29051`, called at `:25503`): drained at the
+            // `:25503` slot below (after the stoned edge, before Yoraiz0rEye
+            // `:25670`/UpdateBuffs `:25747`), not here.
             // Which hurt lane queued the pending reactions this tick:
             // - General/immune armed during the tick (`Pre` vs the head
             //   decrement) = fall/petrify (`Player.cs:25403`/`:25533`/`:25551`),
@@ -3374,69 +3273,10 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     }
                 }
                 p.pending_hungry_sounds = 0;
-                // W4-f12 gap 2 — the Inferno aura's NPC damage ring
-                // (`Player.cs:10287-10339`): the roster scan the wiring
-                // deferred. Runs right after the frame fold set `p.inferno`
-                // / the cadence gate; the strike requests drain onto the
-                // HitEffect/probe + hit-sound seams below (the C# order:
-                // combat text inside the scan, then `HitEffect`'s probe
-                // roll, then the sound).
-                let damage_tick = p.inferno_counter % 60 == 0;
-                // C# `ApplyDamageToNPC` runs per NPC inside the Inferno
-                // roster loop (`Player.cs:10308-10311`), so each struck
-                // NPC's combat text, `HitEffect` probe roll and hit-sound
-                // pitch must draw before the next NPC's `OnHit` / text. The
-                // sink runs those seam draws right after each landed strike,
-                // inside the scan (`NPC.cs:82480`, `:82543-82546`).
-                // `NPC.cs:90487` — the probe block is host-only (`Main.netMode != 1`).
-                let probe_net_mode = crate::bug_net::role_net_mode(&app.net) as i32;
-                let audio = &mut app.audio;
-                let mut drain = move |npcs: &mut [crate::npc::Npc],
-                                       idx: usize,
-                                       rng: &mut tr_core::UnifiedRandom| {
-                    // `StrikeNPC_Inner`'s `HitEffect` tail (`NPC.cs:82474-82480`)
-                    // runs BEFORE the hit sound: the Destroyer body's probe
-                    // gate rides the strike's stream (the melee/proj
-                    // precedent).
-                    let mech_queen_up =
-                        crate::world_sim::npcs::mech_queen_anchor(npcs).is_some();
-                    if let Some(anchor) =
-                        crate::npc_ai_style37::probe_launch_on_hit(&mut npcs[idx], rng, mech_queen_up, probe_net_mode)
-                    {
-                        npcs[idx].wants_probe = Some(anchor);
-                    }
-                    // `NPC.StrikeNPC`'s hit-sound arm (`NPC.cs:82482-82545`,
-                    // S1-E-21 wave C + W4-c13 / a08-bia01-3): the type-1
-                    // voice-override switch (its chicken `Next(5)` draws on
-                    // this stream), else the kind's own `HitSound` at
-                    // `base.position` — the same dispatch the melee lane uses
-                    // (`editing.rs:14869-14883`), AFTER the HitEffect probe
-                    // roll. The pitch draws ride the stream only after each
-                    // attenuation gate passed.
-                    let (nx, ny) = (npcs[idx].x, npcs[idx].y);
-                    let cue = npcs[idx].strike_hit_cue(rng);
-                    match cue {
-                        Some(crate::npc::NpcHitCue::Kind(c)) => {
-                            audio.play_npc_hit_sound(c, nx, ny, rng);
-                        }
-                        Some(crate::npc::NpcHitCue::Voice(v)) => {
-                            audio.play_npc_voice_hit(v, nx, ny, rng);
-                        }
-                        None => {}
-                    }
-                };
-                crate::buff_inferno_aura::inferno_aura_scan_with_sink(
-                    p,
-                    &mut app.projectiles,
-                    &mut app.npcs,
-                    damage_tick,
-                    &app.scene_metrics,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    &mut app.combat_texts,
-                    app.lookups.combat_text_font.as_ref(),
-                    crate::bug_net::role_net_mode(&app.net),
-                    &mut drain,
-                );
+                // W4-f12 gap 2 / A05-0011 — the Inferno aura's NPC damage ring
+                // (`Player.cs:10287-10339`, `UpdateBuffs` `:25747`) now drains
+                // at its C# slot below: after `Yoraiz0rEye` (`:25670`) and
+                // before the `UpdateEquips` (`:25814`) drains.
             }
             // F5-4 - the regen tick (`update_survival`, `Player.cs:26161`/
             // `:26179`) and the accessory/imbue buff arms (`:25747`) now
@@ -3561,24 +3401,10 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // `Minecart.HitTrackSwitch`) now drains at its C# slot near the
             // pass tail: before the `FloorVisuals` (`:28481`) drain, after the
             // splash block.
-            // The wheel-spark drain: the tick queued fully-rolled dust-213
-            // particles (`Minecart.WheelSparks` → `DelegateMethods.Minecart.Sparks`)
-            // and the C# sound sites' cues; each request becomes the pool's
-            // type-213 slot (`Main.UpdateWorld_Dust`, `Main.cs:18063`) and the
-            // pool's rolls ride the shared `UpdatePlayers` stream (the C#
-            // `Main.rand`; the separate `spark_rng` is retired from production).
-            let sparks = p.take_cart_sparks();
-            if !sparks.is_empty() {
-                for s in sparks {
-                    crate::minecart::spawn_spark(
-                        &mut app.dust,
-                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                        &spawn_ctx,
-                        &app.world,
-                        s,
-                    );
-                }
-            }
+            // A05-0011 — the wheel-spark drain (`Minecart.WheelSparks` →
+            // `DelegateMethods.Minecart.Sparks`, `Player.cs:19990`/`:20048`...)
+            // now drains at its `HorizontalMovement` C# slot below: after the
+            // cart-sound drain and before the fart-cloud / step-sound drains.
             // c26652 — the minecart cues (`take_cart_sounds`, rolling Item55 /
             // landing Item53 / bumper Item56 / Meowcart) and the fart carts'
             // `SpawnFartCloud` (`take_fart_clouds`) now drain at their
@@ -3591,18 +3417,10 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // c26653 — `Player.StickyMovement`'s cobweb kill (`:23118`) and the
             // type-153 puffs now drain at their C# slot (`:27848`, after the
             // touch pass / `drain_hurt_tail!` and before `take_drown_sound()`).
-            // `Player.CheckIceBreak` / `CheckCrackedBrickBreak`
-            // (`Player.cs:28231-28238`) `WorldGen.KillTile` cells — same
-            // `UpdatePlayers` stream / `pending_sticky_kill` convention.
-            for (kx, ky) in p.take_pending_tile_kills() {
-                tr_core::edit::kill_tile(
-                    &mut app.world,
-                    kx,
-                    ky,
-                    false,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                );
-            }
+            // A05-0011 — `Player.CheckIceBreak` / `CheckCrackedBrickBreak`
+            // (`Player.cs:28231-28238`) `WorldGen.KillTile` cells now drain at
+            // their C# slot near the pass tail: after the splash sound and
+            // before the switch-trip drain (same `UpdatePlayers` stream).
             // The sandstorm dust lane is `player_dust::dj_sandstorm`
             // (`double_jump_visuals` -> `pending_double_jump_dust`, drained
             // above); the old `take_sandstorm_jump` queue never fired and was
@@ -3686,6 +3504,14 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     crate::bug_net::role_net_mode(&app.net) as i32,
                 );
             }
+            // c26633 / A05-0011 — `Player.UpdateMinionTarget`'s Stardust
+            // Guardian ring (`Player.cs:57767-57781`, call at `:24916`)
+            // spawns its three type-135 dusts INLINE between `UpdateTeleportVisuals`
+            // (`:24870`) and `QuickMount` (`:25068`). Drain the queued burst
+            // here so the 3x7 `UpdatePlayers` draws land at the C# position.
+            if let Some(burst) = p.take_stardust_guardian_dust() {
+                crate::player_dust::drain_stardust_guardian_dust(app, burst);
+            }
             // audit-4 c26672/c26673 — `QuickMount`'s no-space tink +
             // `DoFailedDismountDust` (`Player.cs:25068` → `:6042-6043`, inside
             // the input block before `selectedItemState.Update`/the stoned
@@ -3715,6 +3541,35 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     &app.world,
                     app.disco,
                 );
+            }
+            // W4-g11 / A05-0011 — `Player.Teleport` effect pair
+            // (`Player.cs:37791`/`:37836`): `QuickMount` (`:25068`) can queue it
+            // (the Shellphone fallback / no-space teleport); its RNG-consuming
+            // Entry -> style-8 cue -> Exit effects run HERE at the QuickMount
+            // C# slot (after the no-space sound/dismount drains, before the
+            // stoned transition `:25405` / fall-petrify hurt and
+            // ResetEffects/UpdateBuffs/UpdateEquips/regen/movement) instead of
+            // at the tick tail. The RNG-free tail (pressure plates, move
+            // replay, camera transition, grants) rides the post-step drain.
+            if let Some((ox, oy, nx, ny, style, e2, ei, mult)) = p.take_teleport_effect() {
+                let req = crate::main_dust::PlayerTeleportReq {
+                    old_x: ox,
+                    old_y: oy,
+                    new_x: nx,
+                    new_y: ny,
+                    style,
+                    extra_info2: e2,
+                    extra_info: ei,
+                    mult,
+                    key: crate::app::RngKey::UpdatePlayers,
+                };
+                crate::main_dust::player_teleport_effects(
+                    app,
+                    &req,
+                    p.width as i32,
+                    p.height as i32,
+                );
+                teleport_effect_req = Some(req);
             }
             // `drain_hurt_tail!` replays the queued `Player.Hurt` draws in the
             // source's statement order: dodge gores (`:38435-38508`, the dodge
@@ -3750,6 +3605,98 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                 // c26658: the PRE-movement snapshot from the C# edge slot.
                 crate::player_dust::drain_stoned_dust(app, b);
             }
+            // A05-0011 — `Player.DoDeadCellsGroundPoundEffect`
+            // (`Player.cs:29015-29051`, called at `:25503`): the particle
+            // request first (`DeadCellsDownDashExplosion`), then the 30-dmg
+            // knockback 10/20 sweep over the active hostile NPCs within
+            // 128 px (176 px + crit when `32 * downDashTime > 300`). C# slot:
+            // after the stoned edge (`:25405`) and before `Yoraiz0rEye`
+            // (`:25670`) and `UpdateBuffs` (`:25747`).
+            if let Some(gp) = p.take_ground_pound() {
+                let settings = crate::orchestrator_dust::OrchestraSettings {
+                    position: gp.position,
+                    movement: gp.movement,
+                    info: gp.info,
+                    invoker: app.local_id as u8,
+                };
+                let disco = app.disco;
+                {
+                    let players = [Some(&*p)];
+                    crate::orchestrator_dust::spawn_orchestra(
+                        crate::orch_dispatch::d54_kind::DEAD_CELLS_DOWN_DASH_EXPLOSION,
+                        &settings,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                        disco,
+                        &mut app.dust,
+                        &mut app.gore,
+                        &spawn_ctx,
+                        &app.world,
+                        &players[..],
+                        app.settings.flashy_effects_world,
+                        app.scene_state.shimmer_alpha,
+                        Some(&mut app.audio),
+                    );
+                }
+                let owner = app.local_id as u8;
+                for idx in 0..app.npcs.len() {
+                    let (dir, dmg) = {
+                        let n = &app.npcs[idx];
+                        if n.hp <= 0 || n.friendly || n.dont_take_damage {
+                            continue;
+                        }
+                        // `CanNPCBeHitByPlayerOrPlayerProjectile(nPC)` (no
+                        // projectile): the critter shield (`:20669`).
+                        if gp.critter_shield
+                            && crate::projectile::COUNTS_AS_CRITTER.contains(&n.kind.cs_id())
+                        {
+                            continue;
+                        }
+                        // `Vector2 vector = nPC.Center - Center;
+                        // if (!(vector.Length() > num))` (`:29043-29044`).
+                        let (nw, nh) = n.size();
+                        let v = Vec2::new(
+                            n.x + nw * 0.5 - gp.center.x,
+                            n.y + nh * 0.5 - gp.center.y,
+                        );
+                        if v.length() > gp.radius {
+                            continue;
+                        }
+                        // `ApplyDamageToNPC` banner arm (`Player.cs:20584-20587`):
+                        // `damage = (int)(damage * effect.DamageDealt.Sample(Main.Difficulty))`.
+                        let mut dmg = 30;
+                        let net_id = crate::banners::npc_banner_net_id(n);
+                        let banner = tr_core::bestiary::npc_to_banner(net_id);
+                        if banner > 0
+                            && p.npc_banner_buff
+                                .get(banner as usize)
+                                .copied()
+                                .unwrap_or(false)
+                        {
+                            let (dealt, _) = tr_core::bestiary::banner_effect(banner, expert_now);
+                            dmg = (dmg as f32 * dealt) as i32;
+                        }
+                        // A02-0020 / `Player.cs:20588-20592` + `NPC.cs:82222`:
+                        // armor penetration then the defence/crit fold
+                        // (`ApplyDamageToNPC(nPC, 30, knockback, num2, crit, ...)`).
+                        let dmg = apply_damage_to_npc_fold(p, n, dmg, gp.crit);
+                        // `int num2 = (vector.X > 0f) ? 1 : (-1)` (`:29046`).
+                        (if v.x > 0.0 { 1 } else { -1 }, dmg)
+                    };
+                    // `ApplyDamageToNPC(nPC, 30, knockback, num2, crit, null, 5465)`
+                    // (`:29047`): the strike core (already folded above).
+                    crate::npc::Npc::strike_projectile_with_hit_direction(
+                        &mut app.npcs,
+                        idx,
+                        dmg,
+                        gp.knockback,
+                        gp.crit,
+                        Some(owner),
+                        expert_now,
+                        dir,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    );
+                }
+            }
             if let Some(b) = p.take_yoraiz_eye_dust() {
                 crate::player_dust2::yoraiz_eye_trail(
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
@@ -3757,6 +3704,71 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     &spawn_ctx,
                     &app.world,
                     &b,
+                );
+            }
+            // W4-f12 gap 2 / A05-0011 — the Inferno aura's NPC damage ring
+            // (`Player.cs:10287-10339`): the roster scan `UpdateBuffs`
+            // (`:25747`) runs AFTER `Yoraiz0rEye` (`:25670`) and BEFORE the
+            // `UpdateEquips` (`:25814`) lanes. The strike requests drain onto
+            // the HitEffect/probe + hit-sound seams inside the scan (the C#
+            // order: combat text inside the scan, then `HitEffect`'s probe
+            // roll, then the sound).
+            {
+                let damage_tick = p.inferno_counter % 60 == 0;
+                // C# `ApplyDamageToNPC` runs per NPC inside the Inferno
+                // roster loop (`Player.cs:10308-10311`), so each struck
+                // NPC's combat text, `HitEffect` probe roll and hit-sound
+                // pitch must draw before the next NPC's `OnHit` / text. The
+                // sink runs those seam draws right after each landed strike,
+                // inside the scan (`NPC.cs:82480`, `:82543-82546`).
+                // `NPC.cs:90487` — the probe block is host-only (`Main.netMode != 1`).
+                let probe_net_mode = crate::bug_net::role_net_mode(&app.net) as i32;
+                let audio = &mut app.audio;
+                let mut drain = move |npcs: &mut [crate::npc::Npc],
+                                       idx: usize,
+                                       rng: &mut tr_core::UnifiedRandom| {
+                    // `StrikeNPC_Inner`'s `HitEffect` tail (`NPC.cs:82474-82480`)
+                    // runs BEFORE the hit sound: the Destroyer body's probe
+                    // gate rides the strike's stream (the melee/proj
+                    // precedent).
+                    let mech_queen_up =
+                        crate::world_sim::npcs::mech_queen_anchor(npcs).is_some();
+                    if let Some(anchor) =
+                        crate::npc_ai_style37::probe_launch_on_hit(&mut npcs[idx], rng, mech_queen_up, probe_net_mode)
+                    {
+                        npcs[idx].wants_probe = Some(anchor);
+                    }
+                    // `NPC.StrikeNPC`'s hit-sound arm (`NPC.cs:82482-82545`,
+                    // S1-E-21 wave C + W4-c13 / a08-bia01-3): the type-1
+                    // voice-override switch (its chicken `Next(5)` draws on
+                    // this stream), else the kind's own `HitSound` at
+                    // `base.position` — the same dispatch the melee lane uses
+                    // (`editing.rs:14869-14883`), AFTER the HitEffect probe
+                    // roll. The pitch draws ride the stream only after each
+                    // attenuation gate passed.
+                    let (nx, ny) = (npcs[idx].x, npcs[idx].y);
+                    let cue = npcs[idx].strike_hit_cue(rng);
+                    match cue {
+                        Some(crate::npc::NpcHitCue::Kind(c)) => {
+                            audio.play_npc_hit_sound(c, nx, ny, rng);
+                        }
+                        Some(crate::npc::NpcHitCue::Voice(v)) => {
+                            audio.play_npc_voice_hit(v, nx, ny, rng);
+                        }
+                        None => {}
+                    }
+                };
+                crate::buff_inferno_aura::inferno_aura_scan_with_sink(
+                    p,
+                    &mut app.projectiles,
+                    &mut app.npcs,
+                    damage_tick,
+                    &app.scene_metrics,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    &mut app.combat_texts,
+                    app.lookups.combat_text_font.as_ref(),
+                    crate::bug_net::role_net_mode(&app.net),
+                    &mut drain,
                 );
             }
             // c26660 — `Player.DoEyebrellaRainEffect` runs inside `UpdateEquips`
@@ -4075,6 +4087,28 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     app.audio.play_at(cue.cue, cue.x, cue.y, 1.0);
                 }
             }
+            // A05-0011 — the wheel-spark drain: the tick queued fully-rolled
+            // dust-213 particles (`Minecart.WheelSparks` → `DelegateMethods.
+            // Minecart.Sparks`, `Player.cs:19990`/`:20048`... inside
+            // `HorizontalMovement`, right after the Item55 cart sound `:19983`)
+            // and the C# sound sites' cues; each request becomes the pool's
+            // type-213 slot (`Main.UpdateWorld_Dust`, `Main.cs:18063`) and the
+            // pool's rolls ride the shared `UpdatePlayers` stream (the C#
+            // `Main.rand`; the separate `spark_rng` is retired from production).
+            // C# slot: after the cart-sound drain and before the fart-cloud /
+            // step-sound drains.
+            let sparks = p.take_cart_sparks();
+            if !sparks.is_empty() {
+                for s in sparks {
+                    crate::minecart::spawn_spark(
+                        &mut app.dust,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                        &spawn_ctx,
+                        &app.world,
+                        s,
+                    );
+                }
+            }
             for cloud in p.take_fart_clouds() {
                 crate::minecart::spawn_fart_cloud(
                     &mut app.gore,
@@ -4240,6 +4274,10 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                             let (dealt, _) = tr_core::bestiary::banner_effect(banner, expert);
                             amount = (amount as f32 * dealt) as i32;
                         }
+                        // A02-0020 / `Player.cs:20588-20592` + `NPC.cs:82222`:
+                        // armor penetration then the defence fold (`crit: false`
+                        // from `CollideWithNPCs`, `Player.cs:20545`).
+                        let amount = apply_damage_to_npc_fold(p, &app.npcs[idx], amount, false);
                         let prev_hurt_cd = app.npcs[idx].hurt_cd;
                         let landed = crate::npc::Npc::strike_projectile_with_hit_direction(
                             &mut app.npcs,
@@ -4308,21 +4346,21 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     };
                     let amount = crate::collision::tile_dust_amount(t.kind, true, t.frame_x);
                     let disco = app.disco;
-                    let mut gen_rng = app.world.frame_rng.clone();
                     for _ in 0..amount {
-                        let _ = tr_core::worldgen_dust_tile::kill_tile_make_tile_dust(
+                        // A05-0001: `WorldGen.genRand => Main.rand`, so the
+                        // ladder and spawn draws share the `UpdatePlayers`
+                        // stream (no `frame_rng` clone).
+                        let _ = tr_core::worldgen_dust_tile::kill_tile_make_tile_dust_shared(
                             tx,
                             ty,
                             &t,
                             (disco[0], disco[1], disco[2]),
                             app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                            &mut gen_rng,
                             &mut app.dust,
                             &spawn_ctx,
                             &app.world,
                         );
                     }
-                    app.world.frame_rng = gen_rng;
                     if let Some(cell) = app.world.tile_mut(tx, ty) {
                         cell.kind = new_kind;
                     }
@@ -4415,6 +4453,64 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     _ => {}
                 }
             }
+            // A05-0011 — `Player.cs:21278-21392` (`DashMovement` `:26942`):
+            // drain the Solar (dash 3) and mount (dash 6) NPC hits queued on
+            // the tick: `StrikeNPC` via the pool (ApplyDamageToNPC's 608 / 5665
+            // hitSource), the Solar 608 flare blast at the player's centre,
+            // `nPC.immune[whoAmI]` and `GiveImmuneTimeForCollisionAttack`.
+            // C# slot: after `JumpMovement` (`:26929`) and before the dash
+            // launch dust (`:21419-21434`), which is the `dash_burst` drain
+            // below.
+            let dash_strikes = p.take_dash_strikes();
+            if !dash_strikes.is_empty() {
+                let expert = p.buffs.expert_mode;
+                let owner = app.local_id as u8;
+                for s in dash_strikes {
+                    if s.npc >= app.npcs.len() {
+                        continue;
+                    }
+                    let prev_hurt_cd = app.npcs[s.npc].hurt_cd;
+                    // ApplyDamageToNPC has no melee `hurt_cd` gate — restore
+                    // the port's melee lockout after the strike.
+                    let landed = crate::npc::Npc::strike_projectile_with_hit_direction(
+                        &mut app.npcs,
+                        s.npc,
+                        s.amount,
+                        s.knockback,
+                        s.crit,
+                        Some(owner),
+                        expert,
+                        s.direction,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    );
+                    if landed {
+                        app.npcs[s.npc].hurt_cd = prev_hurt_cd;
+                    }
+                    if let Some((center, damage)) = s.solar_blast {
+                        let dolls = p.doll_flags();
+                        let luck = p.luck();
+                        app.projectiles.solar_flare_blast(
+                            center,
+                            damage,
+                            owner,
+                            &mut app.npcs,
+                            dolls,
+                            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                            luck,
+                            &mut app.dust,
+                            &spawn_ctx,
+                            &mut app.world,
+                            &mut app.gore,
+                        );
+                    }
+                    if s.immune > 0 {
+                        if let Some(n) = app.npcs.get_mut(s.npc) {
+                            n.immune[owner as usize] = s.immune;
+                        }
+                    }
+                    p.give_immune_time_for_collision_attack(s.collision_immune);
+                }
+            }
             // W4-g17 wiring — the dash==1 launch tail (`Player.cs:
             // 21419-21434`, `player_gore_b::dash_launch_gores`): the
             // POST-launch snapshot, the same stream.
@@ -4458,11 +4554,13 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                 crate::player_dust::drain_wall_dust(app, burst);
             }
             // W4-f3 — the `DoubleJumpVisuals` trail (`Player.cs:22057-22187`):
-            // the performing-jump arm's per-tick dust, snapshotted at the C#
+            // the performing-jump arms' per-tick dust, snapshotted at the C#
             // read moment; the drain follows the dash dust on the same
             // `UpdatePlayers` stream (the C# runs `DoubleJumpVisuals` at
-            // `:26952`, right after `DashMovement` `:26942`).
-            if let Some(burst) = p.take_double_jump_dust() {
+            // `:26952`, right after `DashMovement` `:26942`). A01-0001: the
+            // independent `isPerformingJump_*` flags can queue several arms
+            // in one tick — drain them in the queued C# order.
+            for burst in p.take_double_jump_dust() {
                 crate::player_dust::drain_double_jump_dust(app, burst);
             }
             // W4-g66 — `WingAirVisuals` (`Player.cs:27002`, `:31038-31436`):
@@ -4541,6 +4639,198 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // velocity writes.
             if let Some(burst) = p.take_rocket_flame_dust() {
                 crate::player_boot_dust::drain_rocket_flames(app, burst);
+            }
+            // A05-0012 — `Player.cs:27726-27798`: the minecart-on-NPC
+            // collision damage block (`mount.Active && mount.Cart &&
+            // velocity.Length() > 4f`), sitting right BEFORE
+            // `Update_NPCCollision` (`:27801`) in C#. The hit rectangle grows
+            // along the velocity, every eligible NPC intersected takes a
+            // speed-scaled `GetMinecartDamage` hit (`:29485-29536`) with the
+            // max-of-classes crit roll `Next(1, 101) <= max(meleeCrit,
+            // rangedCrit, magicCrit)`, `TryConsumingTimerCrit` (`:27777`),
+            // the `knockBackResist` scaling (`0 < resist < 1`), source item
+            // 2343, `immune[whoAmI] = 30` and — when the strike kills —
+            // `HandleSpecialEvent(9)` (VEHICULAR_MANSLAUGHTER).
+            if p.mount.is_active()
+                && crate::mount::is_cart(p.mount.kind())
+                && Vec2::new(p.vx, p.vy).length() > 4.0
+            {
+                let mut rect_x = p.x as i32;
+                let mut rect_y = p.y as i32;
+                let mut rect_w = p.width as i32;
+                let mut rect_h = p.height as i32;
+                if p.vx < -1.0 {
+                    rect_x -= 15;
+                }
+                if p.vx > 1.0 {
+                    rect_w += 15;
+                }
+                if p.vx < -10.0 {
+                    rect_x -= 10;
+                }
+                if p.vx > 10.0 {
+                    rect_w += 10;
+                }
+                if p.vy < -1.0 {
+                    rect_y -= 10;
+                }
+                if p.vy > 1.0 {
+                    rect_h += 10;
+                }
+                let vel_len = Vec2::new(p.vx, p.vy).length();
+                let owner = app.local_id as u8;
+                let owner_idx = (app.local_id as usize).min(255);
+                let critter_shield = p.dont_hurt_critters;
+                let crit_chance = p.melee_crit.max(p.ranged_crit).max(p.magic_crit) as f32;
+                let hard_mode = app.world.hard_mode;
+                let player_dir = if p.vx < 0.0 { -1 } else { 1 };
+                for idx in 0..app.npcs.len() {
+                    let ok = {
+                        let n = &app.npcs[idx];
+                        if n.hp <= 0
+                            || n.dont_take_damage
+                            || n.friendly
+                            || n.immune[owner_idx] != 0
+                        {
+                            false
+                        } else {
+                            // `CanNPCBeHitByPlayerOrPlayerProjectile(nPC)`
+                            // (no projectile): the dontHurtCritters shield.
+                            let hostile_critter =
+                                n.ai_style_override.unwrap_or_else(|| n.kind.ai_style()) == 3
+                                    && crate::npc_ai3_speeds::TURN_CRITTERS
+                                        .contains(&n.kind.cs_id());
+                            let critter_block = crate::projectile::COUNTS_AS_CRITTER
+                                .contains(&n.kind.cs_id())
+                                && critter_shield
+                                && !hostile_critter;
+                            if critter_block {
+                                false
+                            } else {
+                                let (nw, nh) = n.size();
+                                let (nx, ny) = (n.x as i32, n.y as i32);
+                                rect_x < nx + nw as i32
+                                    && rect_x + rect_w > nx
+                                    && rect_y < ny + nh as i32
+                                    && rect_y + rect_h > ny
+                            }
+                        }
+                    };
+                    if !ok {
+                        continue;
+                    }
+                    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                    let mut crit = (rng.next_range(1, 101) as f32) <= crit_chance;
+                    // `TryConsumingTimerCrit(Rectangle.Intersect(value3,
+                    // Main.npc[num79].Hitbox), ref crit)` (`:27777`): the
+                    // Night's Edge burst + 20 type-228 dusts are the standing
+                    // dust-visual skip; the crit force is the gameplay half.
+                    if p.try_consuming_timer_crit() {
+                        crit = true;
+                    }
+                    // `GetMinecartDamage(currentSpeed, ...)` (`:29485-29536`):
+                    // `currentSpeed = velocity.Length() / maxRunSpeed`.
+                    let current_speed = vel_len / p.max_run_speed_value();
+                    let luck = p.luck();
+                    // `Mount.Type == 13` (MinecartWood) is the only switch arm
+                    // with its own base (`15 + 30 * currentSpeed`); every
+                    // other cart (and the default) uses `25 + 55 * speed`.
+                    let mut damage = if p.mount.kind() == 13 {
+                        tr_core::damage::damage_var(rng, 15.0 + 30.0 * current_speed, luck)
+                    } else {
+                        tr_core::damage::damage_var(rng, 25.0 + 55.0 * current_speed, luck)
+                    };
+                    if p.unlocked_super_cart && p.enabled_super_cart {
+                        damage = tr_core::damage::damage_var(rng, 50.0 + 100.0 * current_speed, luck);
+                    }
+                    let mut knockback = 10.0 + 40.0 * current_speed;
+                    if hard_mode {
+                        damage = (damage as f64 * 1.5) as i32;
+                    }
+                    if expert_now {
+                        damage = (damage as f64 * 1.5) as i32;
+                    }
+                    // `if (nPC.knockBackResist < 1f && nPC.knockBackResist >
+                    // 0f) knockback /= nPC.knockBackResist;`
+                    let resist = app.npcs[idx].knock_back_resist();
+                    if resist < 1.0 && resist > 0.0 {
+                        knockback /= resist;
+                    }
+                    // `ApplyDamageToNPC(nPC, damage2, knockback, num81, crit,
+                    // null, 2343)` (`:20577-20606`): banner DamageDealt fold,
+                    // then the strike core (no melee `hurt_cd` gate — restore
+                    // the port's lockout after the strike, as on the
+                    // collision/dash lanes).
+                    let mut amount = damage;
+                    let net_id = crate::banners::npc_banner_net_id(&app.npcs[idx]);
+                    let banner = tr_core::bestiary::npc_to_banner(net_id);
+                    if banner > 0
+                        && p.npc_banner_buff
+                            .get(banner as usize)
+                            .copied()
+                            .unwrap_or(false)
+                    {
+                        let (dealt, _) = tr_core::bestiary::banner_effect(banner, expert_now);
+                        amount = (amount as f32 * dealt) as i32;
+                    }
+                    // A02-0020 / `Player.cs:20588-20592` + `NPC.cs:82222`:
+                    // armor penetration then the defence/crit fold (the
+                    // minecart strike passes `crit` from the `:27773-27777`
+                    // roll, so the doubled damage lands here too).
+                    let amount = apply_damage_to_npc_fold(p, &app.npcs[idx], amount, crit);
+                    let prev_hurt_cd = app.npcs[idx].hurt_cd;
+                    let landed = crate::npc::Npc::strike_projectile_with_hit_direction(
+                        &mut app.npcs,
+                        idx,
+                        amount,
+                        knockback,
+                        crit,
+                        Some(owner),
+                        expert_now,
+                        player_dir,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    );
+                    if landed {
+                        app.npcs[idx].hurt_cd = prev_hurt_cd;
+                    }
+                    app.npcs[idx].immune[owner_idx] = 30;
+                    if app.npcs[idx].hp <= 0 {
+                        let _ = app.achievements.handle_special_event(9);
+                    }
+                }
+            }
+            // A02-0019 / `Player.Update_NPCCollision` (`Player.cs:27801` ->
+            // `:31613-31729`): the NPC contact loop belongs to the PLAYER phase
+            // (`UpdateWorld_Players` under `SwapRandom("UpdatePlayers")`,
+            // `Main.cs:18034-18037`) and runs BEFORE `UpdateWorld_NPCs`
+            // (`:18047-18050`). Here every NPC still holds its previous-tick
+            // end position/hitbox/velocity (no AI or integration has run this
+            // tick), every contact roll (`Main.DamageVar`, `Hurt`,
+            // `StatusFromNPC`, thorns) draws from the `UpdatePlayers` stream,
+            // and the whole NPC pass sees the post-hit player state. `Hurt`
+            // runs inline per slot in C# (`:31717`), so its queued tail
+            // (football/golf/Solar blast/combat text/retaliate/hurt sound/hit
+            // dust/death cue) replays right after each slot, before the next
+            // slot's `DamageVar`.
+            {
+                let contact_expert = p.buffs.expert_mode;
+                let contact_good_world = app
+                    .world
+                    .seeds
+                    .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+                for idx in 0..app.npcs.len() {
+                    app.npcs[idx].slot = idx;
+                    {
+                        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                        app.npcs[idx].contact_with_flags(
+                            p,
+                            rng,
+                            contact_expert,
+                            contact_good_world,
+                        );
+                    }
+                    drain_hurt_tail!(app, p, spawn_ctx, npc_buff_drain);
+                }
             }
             // `Player.Update`'s `Update_NPCCollision` tail (`Player.cs:27801-27809`):
             // the tile-contact damage check (`GetHurtTile` + `ApplyTouchDamage`) -
@@ -4649,6 +4939,20 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     style,
                     sx,
                     sy,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                );
+            }
+            // A05-0011 — `Player.CheckIceBreak` / `CheckCrackedBrickBreak`
+            // (`Player.cs:28231-28238`) `WorldGen.KillTile` cells — same
+            // `UpdatePlayers` stream / `pending_sticky_kill` convention. C#
+            // slot: after the splash block (`:27977-28041`) and before
+            // `HandleRunning` (`:28447`), i.e. ahead of the switch-trip drain.
+            for (kx, ky) in p.take_pending_tile_kills() {
+                tr_core::edit::kill_tile(
+                    &mut app.world,
+                    kx,
+                    ky,
+                    false,
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
             }
@@ -5003,35 +5307,10 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // burst, the PlayerFrame extras after it. The `FailedDismount`
             // half (`Player.cs:6043`, `DoFailedDismountDust`) drains at the
             // QuickMount slot above (c26673).
-            // W4-g11 / c26689-c26690 — the `Player.Teleport` effect pair
-            // (`Player.cs:37791`/`:37836`): the movement core queued it (the
-            // no-space teleport above, the Shellphone fallback). The
-            // RNG-consuming Entry -> style-8 cue -> Exit effects run HERE at
-            // the queue point (before the ItemCheck / PlayerFrame draws on the
-            // `UpdatePlayers` stream); `teleport_effect` needs only the
-            // disjoint `App` fields, not `app.player` (checked out for the
-            // tick). The RNG-free tail (pressure plates, move replay, camera
-            // transition, grants) rides the post-step drain.
-            if let Some((ox, oy, nx, ny, style, e2, ei, mult)) = p.take_teleport_effect() {
-                let req = crate::main_dust::PlayerTeleportReq {
-                    old_x: ox,
-                    old_y: oy,
-                    new_x: nx,
-                    new_y: ny,
-                    style,
-                    extra_info2: e2,
-                    extra_info: ei,
-                    mult,
-                    key: crate::app::RngKey::UpdatePlayers,
-                };
-                crate::main_dust::player_teleport_effects(
-                    app,
-                    &req,
-                    p.width as i32,
-                    p.height as i32,
-                );
-                teleport_effect_req = Some(req);
-            }
+            // A05-0011 — the `Player.Teleport` effect pair (`Player.cs:37791`/
+            // `:37836`) now drains at the QuickMount C# slot above (`:25068`,
+            // after the no-space sound/dismount drains and before the stoned
+            // edge), not here.
             // C26675 — `Main.UpdateWorld_Players`' tail (`Main.cs:18149-18154`)
             // runs after `Player.Update`/`ItemCheck`; the refill moved to
             // `frame/world.rs::players_phase` after `update_editing`.
@@ -5699,6 +5978,71 @@ mod tests {
                 key.name()
             );
         }
+    }
+
+    /// A02-0019 — `Player.Update_NPCCollision` (`Player.cs:27801`,
+    /// `:31613-31729`) runs inside the PLAYER phase (`UpdateWorld_Players`
+    /// under `SwapRandom("UpdatePlayers")`, `Main.cs:18034-18037`) BEFORE
+    /// `UpdateWorld_NPCs` (`:18047-18050`): the contact rolls (`Main.DamageVar`,
+    /// `Hurt`, `StatusFromNPC`) ride the `UpdatePlayers` stream, the
+    /// `Player.Hurt` tail drains inline in that phase, and the NPC pass itself
+    /// never applies contact damage.
+    #[test]
+    fn a02_0019_contact_damage_runs_in_the_player_phase_on_update_players() {
+        let build = || {
+            let mut app = flow_app(None, vec![], vec![]);
+            app.world = World::new("contact".into(), 400, 240);
+            let mut p = Player::spawn(&app.world);
+            p.x = 1000.0;
+            p.y = 1000.0;
+            p.immune = false;
+            p.immune_time = 0;
+            p.hurt_cd = 0.0;
+            app.player = Some(p);
+            // A hostile NPC overlapping the player: fixed 20 contact damage,
+            // gravity off so its AI does not sink away from the player box.
+            let mut npc = crate::npc::Npc::new(crate::npc::NpcKind::Zombie, 1000.0, 1000.0, 1, 0.0);
+            npc.hp = npc.max_hp;
+            npc.friendly = false;
+            npc.live_no_gravity = true;
+            npc.damage_override = Some(20);
+            app.npcs.push(npc);
+            app.rngs = crate::app::rng::NamedRngs::new(11);
+            app
+        };
+        // Player phase: the contact pass runs here and lands the hit.
+        let mut app = build();
+        let hp0 = app.player.as_ref().unwrap().hp;
+        let players_before = app.rngs.stream(RngKey::UpdatePlayers).clone();
+        let npcs_before = app.rngs.stream(RngKey::UpdateNpcs).clone();
+        update_player(&mut app, 1.0 / 60.0);
+        assert!(
+            app.player.as_ref().unwrap().hp < hp0,
+            "contact damage lands in the player phase"
+        );
+        assert_ne!(
+            *app.rngs.stream(RngKey::UpdatePlayers),
+            players_before,
+            "the contact rolls draw from UpdatePlayers"
+        );
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdateNpcs),
+            npcs_before,
+            "UpdateNPCs is untouched by the player-phase contact"
+        );
+        assert!(
+            app.player.as_mut().unwrap().take_hurt_text().is_none(),
+            "the Player.Hurt tail drained inline in the player phase"
+        );
+        // NPC phase alone: the same overlapping NPC causes no contact damage.
+        let mut npc_only = build();
+        let hp1 = npc_only.player.as_ref().unwrap().hp;
+        crate::world_sim::npcs::update_npcs(&mut npc_only, 1.0 / 60.0);
+        assert_eq!(
+            npc_only.player.as_ref().unwrap().hp,
+            hp1,
+            "UpdateNPCs no longer applies Player.Update_NPCCollision"
+        );
     }
 
     /// The ammo-mastery test rig: a plain standing player in an empty world,
@@ -10321,6 +10665,194 @@ mod w4_d80_vampire_sizzle_tests {
             app.player.as_ref().unwrap().selected_kite,
             3,
             "UpdateEquips pins the kite slot later in the tick"
+        );
+    }
+
+    /// A05-0011 — the seven `UpdatePlayers` RNG-drain lanes sit at their C#
+    /// slots inside the player tick closure (`Player.Update`): the early dust
+    /// lanes (hair-dye `:24771` / mana-heat `:24808` / teleport visuals
+    /// `:24870`) precede the Stardust Guardian ring (`:24916`), QuickMount's
+    /// teleport effects (`:25068`), the stoned edge (`:25405`), the Dead Cells
+    /// ground pound (`:25503`), Yoraiz0rEye (`:25670`), UpdateBuffs' Inferno
+    /// aura (`:25747` < UpdateEquips `:25814` Eyebrella); HorizontalMovement's
+    /// cart sound -> wheel sparks -> fart-cloud/step sound (`:19983` <
+    /// `:19990` < `:20103`); JumpMovement -> DashMovement's dash strikes ->
+    /// dash launch dust (`:26929` < `:21278-21392` < `:21419`); and the splash
+    /// -> CheckIceBreak/CheckCrackedBrickBreak -> switch-trip tail (`:27977` <
+    /// `:28231-28238` < `:28447`).
+    #[test]
+    fn a05_0011_the_player_rng_drains_sit_at_their_csharp_slots() {
+        let src = include_str!("player.rs");
+        let start = src
+            .find("player_step.tick(dt, |_step| {")
+            .expect("the player tick closure");
+        let end = src[start..]
+            .find("// a13-main-01-4")
+            .map(|i| start + i)
+            .expect("the tick closure end");
+        let tick = &src[start..end];
+        let at = |needle: &str| -> usize {
+            tick.find(needle)
+                .unwrap_or_else(|| panic!("missing in the player tick: {needle}"))
+        };
+        let ordered = [
+            "p.take_hair_dye_dust()",
+            "p.take_mana_heat_dust()",
+            "p.take_teleport_visuals_dust()",
+            "p.take_stardust_guardian_dust()",
+            "p.take_no_space_sound()",
+            "p.take_failed_dismount_dust()",
+            "p.take_teleport_effect()",
+            "p.take_stoned_transition()",
+            "p.take_ground_pound()",
+            "p.take_yoraiz_eye_dust()",
+            "inferno_aura_scan_with_sink(",
+            "p.take_eyebrella_rain()",
+            "p.take_cart_sounds()",
+            "p.take_cart_sparks()",
+            "p.take_fart_clouds()",
+            "p.take_step_sound()",
+            "p.take_dash_strikes()",
+            "p.take_dash_dust()",
+            "p.take_splash_sound()",
+            "p.take_pending_tile_kills()",
+            "p.take_switch_trip()",
+        ];
+        for pair in ordered.windows(2) {
+            assert!(
+                at(pair[0]) < at(pair[1]),
+                "A05-0011 RNG order: {} must drain before {}",
+                pair[0],
+                pair[1]
+            );
+        }
+        // The tail teleport drain is gone: one in-tick drain, at QuickMount.
+        assert_eq!(
+            tick.matches("p.take_teleport_effect()").count(),
+            1,
+            "one in-tick teleport-effect drain (the QuickMount slot)"
+        );
+        // The Inferno scan appears once (not duplicated at the frame fold).
+        assert_eq!(tick.matches("inferno_aura_scan_with_sink(").count(), 1);
+    }
+
+    /// A05-0012 — `Player.cs:27732-27798`: a minecart moving faster than
+    /// 4 px/tick damages an NPC it runs into (`GetMinecartDamage` scaled by
+    /// `velocity.Length() / maxRunSpeed`, `immune[whoAmI] = 30`), and the
+    /// killing blow fires `HandleSpecialEvent(9)` (VEHICULAR_MANSLAUGHTER);
+    /// a cart at rest (speed <= 4) deals nothing.
+    #[test]
+    fn a05_0012_minecart_collision_damages_npc_and_fires_event_9() {
+        let run = |vx: f32, npc_hp: i32| -> (i32, i32, i32, bool) {
+            let mut app = flow_app(None, vec![], vec![]);
+            app.world = World::new("cart".into(), 64, 32);
+            let mut p = Player::spawn(&app.world);
+            p.mount_cart();
+            p.x = 400.0;
+            p.y = 200.0;
+            p.prev_x = p.x;
+            p.prev_y = p.y;
+            p.vx = vx;
+            p.vy = 0.0;
+            app.camera = Vec2::new(p.x + 10.0, p.y + 26.0);
+            app.player = Some(p);
+            let mut npc =
+                crate::npc::Npc::new(crate::npc::NpcKind::Zombie, 408.0, 200.0, 1, 0.0);
+            npc.hp = npc_hp;
+            app.npcs.push(npc);
+            let owner_idx = (app.local_id as usize).min(255);
+            update_player(&mut app, 1.0 / 60.0);
+            let n = &app.npcs[0];
+            let killed = app
+                .achievements
+                .list
+                .iter()
+                .any(|a| a.name == "VEHICULAR_MANSLAUGHTER" && a.completed);
+            (n.hp, n.immune[owner_idx], npc_hp, killed)
+        };
+        // Rolling cart: speed 12 > 4 -> the zombie is struck and takes the
+        // 30-tick collision immunity.
+        let (hp, immune, hp0, killed) = run(12.0, 200);
+        assert!(hp < hp0, "the moving cart dealt damage: {hp} < {hp0}");
+        assert_eq!(immune, 30, "immune[whoAmI] = 30");
+        assert!(!killed, "a surviving zombie fires no event 9");
+        // A cart at rest (speed <= 4) skips the whole block.
+        let (hp, immune, hp0, killed) = run(0.0, 200);
+        assert_eq!(hp, hp0, "a resting cart deals no collision damage");
+        assert_eq!(immune, 0, "no immunity write without a hit");
+        assert!(!killed);
+        // A killing blow fires HandleSpecialEvent(9).
+        let (hp, immune, hp0, killed) = run(12.0, 1);
+        assert!(hp <= 0, "the 1-HP zombie died: {hp}");
+        assert_eq!(immune, 30, "immune[whoAmI] = 30 even on the kill");
+        assert!(hp0 > 0 && killed, "VEHICULAR_MANSLAUGHTER completed");
+    }
+
+    /// A02-0020 — `Player.ApplyDamageToNPC` (`Player.cs:20584-20592`) +
+    /// `NPC.StrikeNPC_Inner` (`NPC.cs:82222`): the player strike lanes fold
+    /// armor penetration (`NPC.checkArmorPenetration`, `NPC.cs:82127-82151`),
+    /// the NPC defence and the crit x2 (`CalculateDamageNPCsTake`) before the
+    /// strike pool. Raw 8 vs defence 30 is `max(1, 8 - 15) = 1`, not 8; crit
+    /// doubles the post-defence hit; the Ichor debuff (+15 penetration, capped
+    /// at defence/2 = 5) restores the full 8 against defence 10.
+    #[test]
+    fn a02_0020_player_strike_lanes_fold_defense_crit_and_armor_penetration() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = World::new("p016".into(), 64, 32);
+        let mut p = Player::spawn(&app.world);
+        p.x = 400.0;
+        p.y = 200.0;
+        let mut npc =
+            crate::npc::Npc::new(crate::npc::NpcKind::Zombie, 408.0, 200.0, 1, 0.0);
+        npc.defense_override = Some(30);
+        // `strike_npc_damage(Damage + pen, defense, crit)` (`NPC.cs:82222`).
+        assert_eq!(
+            apply_damage_to_npc_fold(&p, &npc, 8, false),
+            1,
+            "8 vs defence 30: max(1, 8 - 15) = 1"
+        );
+        assert_eq!(
+            apply_damage_to_npc_fold(&p, &npc, 40, false),
+            25,
+            "40 vs defence 30: 40 - 15"
+        );
+        assert_eq!(
+            apply_damage_to_npc_fold(&p, &npc, 40, true),
+            50,
+            "crit doubles the post-defence 25"
+        );
+        // `checkArmorPenetration`: Ichor adds 15, above defence 10 -> the
+        // `defence / 2` cap returns 5 -> 8 + 5 - 5 = 8.
+        npc.defense_override = Some(10);
+        assert_eq!(apply_damage_to_npc_fold(&p, &npc, 8, false), 3);
+        npc.last_buff_flags.ichor = true;
+        assert_eq!(
+            apply_damage_to_npc_fold(&p, &npc, 8, false),
+            8,
+            "ichor penetration (defence/2 = 5) restores the 8-damage hit"
+        );
+        // The live `CollideWithNPCs` lane (`Player.cs:20545`) folds too: the
+        // same 8-damage box vs defence 30 takes 1 HP, not 8.
+        npc.last_buff_flags.ichor = false;
+        npc.defense_override = Some(30);
+        npc.hp = 200;
+        npc.live_no_tile_collide = true;
+        app.npcs.push(npc);
+        let owner_idx = (app.local_id as usize).min(255);
+        collide_with_npcs(&mut app, &mut p, 400, 190, 40, 60, 8, 2.0, 12, 6);
+        assert_eq!(
+            app.npcs[0].hp, 199,
+            "collide_with_npcs: 8 vs defence 30 -> 1"
+        );
+        // Ichor through the same live lane: defence 10 + ichor -> 8 HP.
+        app.npcs[0].defense_override = Some(10);
+        app.npcs[0].last_buff_flags.ichor = true;
+        app.npcs[0].hp = 200;
+        app.npcs[0].immune[owner_idx] = 0;
+        collide_with_npcs(&mut app, &mut p, 400, 190, 40, 60, 8, 2.0, 12, 6);
+        assert_eq!(
+            app.npcs[0].hp, 192,
+            "collide_with_npcs: ichor penetration folds through the lane"
         );
     }
 

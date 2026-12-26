@@ -230,6 +230,31 @@ pub fn play_sound(
     })
 }
 
+/// The `LegacySoundPlayer.PlaySound` attenuation-gate probe for calls whose
+/// case pitch roll (`:632` case 2 item, `:670` case 3 hit, `:693` case 4 death)
+/// was hoisted to the `UpdateNPCs` call site as a pre-rolled value (the
+/// `NpcSoundCue::*Pitched` cues): the C# runs the `:369-436` walk FIRST and
+/// returns null BEFORE the switch draws `Main.rand` when the sound is silent
+/// (`soundVolume == 0`), being generated/loaded, `netMode == 2`, or farther
+/// than `SoundAttenuationDistance` from `Main.Camera.Center`. `true` = the
+/// gate passed and the caller draws the roll; `false` = refusal, NO draw.
+/// `x`/`y` are truncated here like `SoundEngine.cs:85`/`:90` (the Vector2
+/// overloads pass `(int)position.X/Y`). `listener: None` is a headless caller
+/// without audio state (unit tests, solo `update_rng` paths): the gate passes
+/// unconditionally so the stream stays drawn, the
+/// `npc_ai_style75::item_pitch_draw` convention (audit-02 A02-0012).
+pub fn sound_pitch_gate(
+    sound_type: u32,
+    x: f32,
+    y: f32,
+    listener: Option<Listener>,
+) -> bool {
+    match listener {
+        Some(l) => play_sound(sound_type, x.trunc(), y.trunc(), l, 1.0).is_some(),
+        None => true,
+    }
+}
+
 /// `LegacySoundStyle.WithVolumePerceived` (`LegacySoundStyle.cs:70-75`): the
 /// style's stored volume becomes `volume ^ 1.6608999967575073` — the
 /// "perceived loudness" power the C# bakes into the three quiet styles

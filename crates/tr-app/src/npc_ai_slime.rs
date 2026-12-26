@@ -1312,20 +1312,26 @@ fn ai_001_slimes_impl(
     let mut flag2 = false;
     if slime_can_contain_items(t) && npc.ai[1] > 0.0 {
         let item = npc.ai[1] as i32;
-        // `defLifeMax` / `defDefense` / `defDamage` — the `SetDefaults` bases.
-        let def_life_max = if npc.kind == NpcKind::Slime {
-            npc.slime.stats().life
-        } else {
-            npc.kind.max_hp()
-        };
-        let def_defense = npc.base_defense();
-        // `defDamage` — `SetDefaults`' row (the slime variants carry their
-        // own damage in `SlimeStats`).
-        let def_damage = if npc.kind == NpcKind::Slime {
-            npc.slime.stats().damage
-        } else {
-            npc.kind.contact_damage()
-        };
+        // A02-0009 — `NPC.defLifeMax` / `defDefense` / `defDamage`
+        // (`NPC.cs:6479-6483`): the bases `ScaleStats` snapshots at its tail
+        // (`:18209-18211`, the port's `Npc::def_scaled`), NOT the SetDefaults
+        // rows and NOT the live per-tick `max_hp`/`defense_override`/
+        // `damage_override` this block rewrites (ore ×3, heart ×2, ...): the
+        // `lifeMax == defLifeMax` gate compares against the fixed snapshot,
+        // so it fires once. Fallback: the kind/variant SetDefaults rows when
+        // `ScaleStats` never ran (plain Classic spawn).
+        let (def_damage, def_defense, def_life_max) = npc.def_scaled.unwrap_or_else(|| {
+            if npc.kind == NpcKind::Slime {
+                let st = npc.slime.stats();
+                (st.damage, st.defense, st.life)
+            } else {
+                (
+                    npc.kind.contact_damage(),
+                    npc.def_defense_override.unwrap_or_else(|| npc.base_defense()),
+                    npc.kind.max_hp(),
+                )
+            }
+        });
         match item {
             539 if ctx.net_mode != 1 => {
                 // :61392-61406 — the dart-trap slime's 1073 dart (20 dmg, kb 2).
@@ -4282,5 +4288,75 @@ mod tests {
         let _ = ai_001_slimes(&mut n, &w, &ctx, &mut rng);
         assert_eq!(n.color, [200, 100, 50, 100]);
         assert_eq!(n.alpha, 175);
+    }
+
+    /// A02-0009 (`NPC.cs:61411-61431`, `:61680-61692`, `:18209-18211`) —
+    /// the item rows rebuild from the `ScaleStats` snapshot (`defDamage` /
+    /// `defDefense` / `defLifeMax` = port `Npc::def_scaled`), not the Classic
+    /// kind rows and not the live per-tick fields the rows themselves rewrite.
+    /// An Expert blue slime (7 dmg / 2 def / 25 hp → 14 / 2 / 50) with ore
+    /// item 364 gets damage 42 (not 21), defense 32, and the `lifeMax ==
+    /// defLifeMax` gate fires ONCE (50 → 150 hp, box ×1.2, 28×21); the heart
+    /// slime 29 doubles 50 → 100 and its defense is 6. A second tick changes
+    /// nothing (no compounding ×3/×2 or +30/+4). The unscaled (Classic,
+    /// `def_scaled == None`) fallback keeps the SetDefaults rows.
+    #[test]
+    fn a02_0009_item_slime_rows_use_scaled_def_stats() {
+        let w = day_world();
+        let players = [cand(10000.0, 16.0)];
+        let ctx = ctx_classic(&players);
+
+        // Expert (`difficulty = 2`, hardMode off): the blue slime's rows are
+        // 7/2/25 → the curves give damage 14, lifeMax 50, defense 2.
+        let mut ore = slime(NpcKind::Slime);
+        ore.apply_scale_stats(&w, Some(2.0), &[]);
+        assert_eq!(ore.def_scaled, Some((14, 2, 50)), "ScaleStats snapshot");
+        assert_eq!((ore.max_hp, ore.hp), (50, 50));
+        ore.ai[1] = 364.0; // ore slime row
+        ore.ai[0] = -50.0; // no hop this tick
+        let mut rng = UnifiedRandom::new(42);
+        let _ = ai_001_slimes(&mut ore, &w, &ctx, &mut rng);
+        assert_eq!(ore.damage_override, Some(42), "defDamage 14 × 3 (:61412)");
+        assert_eq!(ore.defense_override, Some(32), "defDefense 2 + 30 (:61411)");
+        assert_eq!(ore.max_hp, 150, "defLifeMax 50 × 3 (:61431)");
+        assert_eq!(ore.hp, 150, "full life × 3 (:61429)");
+        assert_eq!(ore.scale, 1.0f32 * 1.2, "scale ×1.2 once (:61422)");
+        assert_eq!(
+            ore.size_override,
+            Some((28.0, 21.0)),
+            "24×18 ×1.2 int-truncated (:61423-61424)"
+        );
+        // Tick 2: the gate `lifeMax == defLifeMax` is false (150 != 50) and
+        // the rows rebuild from the SAME snapshot — nothing compounds.
+        let _ = ai_001_slimes(&mut ore, &w, &ctx, &mut rng);
+        assert_eq!(ore.damage_override, Some(42), "no 9× damage");
+        assert_eq!(ore.defense_override, Some(32), "no +60 defense");
+        assert_eq!(ore.max_hp, 150, "no 9× life");
+        assert_eq!(ore.scale, 1.0f32 * 1.2, "no 1.44 scale");
+
+        // Heart slime 29: expert `defLifeMax` 50 → the gate fires (the old
+        // Classic 25 base left a scaled 50 != 25 and skipped the row).
+        let mut heart = slime(NpcKind::Slime);
+        heart.apply_scale_stats(&w, Some(2.0), &[]);
+        heart.ai[1] = 29.0;
+        heart.ai[0] = -50.0;
+        let mut rng = UnifiedRandom::new(42);
+        let _ = ai_001_slimes(&mut heart, &w, &ctx, &mut rng);
+        assert_eq!(heart.defense_override, Some(6), "defDefense 2 + 4 (:61683)");
+        assert_eq!(heart.max_hp, 100, "defLifeMax 50 × 2 (:61690)");
+        assert_eq!(heart.hp, 100, "full life × 2 (:61688)");
+        let _ = ai_001_slimes(&mut heart, &w, &ctx, &mut rng);
+        assert_eq!(heart.max_hp, 100, "the ×2 lands once");
+
+        // Classic (no ScaleStats): the SetDefaults fallback 7/2/25 stands.
+        let mut classic = slime(NpcKind::Slime);
+        assert_eq!(classic.def_scaled, None);
+        classic.ai[1] = 364.0;
+        classic.ai[0] = -50.0;
+        let mut rng = UnifiedRandom::new(42);
+        let _ = ai_001_slimes(&mut classic, &w, &ctx, &mut rng);
+        assert_eq!(classic.damage_override, Some(21), "7 × 3");
+        assert_eq!(classic.defense_override, Some(32), "2 + 30");
+        assert_eq!(classic.max_hp, 75, "25 × 3");
     }
 }

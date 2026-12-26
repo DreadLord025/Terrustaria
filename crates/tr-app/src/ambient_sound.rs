@@ -1061,6 +1061,13 @@ pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
             | RayGunner
             | MartianWalker
     )
+        // A02-0004 — the aiStyle-3 kinds without a per-type arm ride the
+        // shared `npc_ai_style3::fighter_core_step` fallback: their `ai[3]`
+        // is the C# idle counter (`NPC.cs:57797-57826`) and the ambient
+        // moans (`:58014-58046`) fire for the listed ids (294-296, 590/591,
+        // 110, 162, 167, 181, 197, 201-203, 449-452, 481, 586, 632, 635,
+        // 691, ...), so the pre-pass must admit them.
+        || crate::npc_ai_style3::fallback_fighter(kind)
 }
 
 /// S1-E-21e - `AI_003_Fighters`' idle counter (`NPC.cs:57711-57826`): the

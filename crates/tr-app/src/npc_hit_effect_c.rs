@@ -3665,6 +3665,164 @@ fn critter_gated_dust(
     }
 }
 
+/// A02-0016 / `NPC.cs:86024-86040`, `:86126-86142`, `:86498-86513` — the
+/// plain death-dust singles: `count` iterations of
+/// `Dust.NewDust(position, width, height, dust_type, 2*hitDirection, -2f,
+/// alpha, color, scale)` (no post-spawn writes).
+#[allow(clippy::too_many_arguments)]
+fn death_dust_single(
+    npc: &Npc,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    rng: &mut UnifiedRandom,
+    world: &World,
+    hit_direction: f32,
+    count: i32,
+    dust_type: i32,
+    alpha: i32,
+    color: Color,
+    scale: f32,
+) {
+    let (w, h) = npc.size();
+    let pos = Vec2::new(npc.x, npc.y);
+    for _ in 0..count {
+        dust.new_dust(
+            rng, dust_ctx, world, pos, w as i32, h as i32, dust_type,
+            2.0 * hit_direction, -2.0, alpha, color, scale,
+        );
+    }
+}
+
+/// A02-0016 / `NPC.cs:83737-83769` — the 583/584/585 fairy death: 20
+/// `Dust.NewDustDirect(Center - 2, 8, 8, 278, 0, 0, 200, Lerp(value,
+/// value2, NextFloat()), 0.65f)`, each then `velocity *= 1.5` and
+/// `noGravity = true`.
+fn fairy_death(
+    npc: &Npc,
+    npc_type: i32,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    rng: &mut UnifiedRandom,
+    world: &World,
+) {
+    let (value, value2) = match npc_type {
+        584 => (Color::new(50, 205, 50, 255), Color::new(32, 178, 170, 255)),
+        585 => (Color::new(65, 105, 225, 255), Color::new(173, 216, 230, 255)),
+        _ => (Color::new(255, 105, 180, 255), Color::new(255, 182, 193, 255)),
+    };
+    let pos = center(npc) - Vec2::new(2.0, 2.0);
+    for _ in 0..20 {
+        let t = rng.next_float();
+        let ch = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t) as u8;
+        let tint = Color::new(
+            ch(value.r, value2.r), ch(value.g, value2.g),
+            ch(value.b, value2.b), ch(value.a, value2.a),
+        );
+        let idx = dust.new_dust_direct(
+            rng, dust_ctx, world, pos, 8, 8, 278, 0.0, 0.0, 200, tint, 0.65,
+        );
+        let d = dust.slot_mut(idx);
+        d.velocity *= 1.5;
+        d.no_gravity = true;
+    }
+}
+
+/// A02-0016 / `NPC.cs:86211-86231` — the 677 Shimmer Slime death:
+/// `RequestParticleSpawn(clientOnly: true, ShimmerArrow, {Center, velocity})`
+/// (the synchronous orchestrator body runs on the UpdateNPCs stream; its
+/// 8 type-306 dusts and draws precede the burst), then the 6-type-310 gated
+/// burst (1.5/0.8).
+fn shimmer_arrow_death_dust(
+    npc: &Npc,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    rng: &mut UnifiedRandom,
+    world: &World,
+    hit_direction: f32,
+) {
+    let settings = crate::orchestrator_dust::OrchestraSettings {
+        position: center(npc),
+        movement: Vec2::new(npc.vx, npc.vy),
+        info: 0,
+        invoker: 0,
+    };
+    crate::orchestrator_dust::shimmer_arrow(&settings, rng, dust, dust_ctx, world);
+    critter_gated_dust(npc, dust, dust_ctx, rng, world, hit_direction, 310, 1.5, 0.8);
+}
+
+/// A02-0016 — the 24 death-dust-only arms inside `NPC.cs:83196-86604`
+/// that have no gore body and are in neither `npc_hit_dust`'s live lane nor
+/// `npc_death_dust`'s g59/g60 lanes. Called once from `hit_effect_c` on
+/// death; each arm keeps the C# count/type/arguments and draw order.
+#[allow(clippy::too_many_arguments)]
+fn death_dust_only_arm(
+    npc: &Npc,
+    npc_type: i32,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    rng: &mut UnifiedRandom,
+    world: &World,
+    hit_direction: f32,
+) {
+    match npc_type {
+        // `NPC.cs:83737-83769` — 583/584/585 fairies.
+        583..=585 => fairy_death(npc, npc_type, dust, dust_ctx, rng, world),
+        // `NPC.cs:85765-85780` — 653 (6 × type 174, gate 1.5/0.8).
+        653 => critter_gated_dust(npc, dust, dust_ctx, rng, world, hit_direction, 174, 1.5, 0.8),
+        // `NPC.cs:85781-85814` — the lunar pillars 333-336: 50 × type 4,
+        // alpha 150, the per-type tint.
+        333..=336 => {
+            let tint = match npc_type {
+                333 => Color::new(73, 147, 221, 200),
+                334 => Color::new(24, 146, 79, 200),
+                335 => Color::new(194, 46, 50, 200),
+                _ => Color::new(228, 200, 1, 200),
+            };
+            death_dust_single(
+                npc, dust, dust_ctx, rng, world, hit_direction, 50, 4, 150, tint, 1.0,
+            );
+        }
+        // `NPC.cs:85815-85831` — 537: 50 × type 32.
+        537 => death_dust_single(
+            npc, dust, dust_ctx, rng, world, hit_direction, 50, 32, 0, Color::default(), 1.0,
+        ),
+        // `NPC.cs:86024-86040` — 304 HoppinJack: 60 × type 189, scale 1.3.
+        304 => death_dust_single(
+            npc, dust, dust_ctx, rng, world, hit_direction, 60, 189, 0, Color::default(), 1.3,
+        ),
+        // `NPC.cs:86126-86142` — 204: 50 × type 4, alpha 100, green tint.
+        204 => death_dust_single(
+            npc, dust, dust_ctx, rng, world, hit_direction, 50, 4, 100,
+            Color::new(149, 208, 104, 255), 1.0,
+        ),
+        // `NPC.cs:86195-86210` — 355/358/654: 6 × type 198, gate 1.5/0.8.
+        355 | 358 | 654 => {
+            critter_gated_dust(npc, dust, dust_ctx, rng, world, hit_direction, 198, 1.5, 0.8)
+        }
+        // `NPC.cs:86211-86231` — 677 Shimmer Slime.
+        677 => shimmer_arrow_death_dust(npc, dust, dust_ctx, rng, world, hit_direction),
+        // `NPC.cs:86280-86295` — 356: 6 × type 199, gate 1.5/0.8.
+        356 => critter_gated_dust(npc, dust, dust_ctx, rng, world, hit_direction, 199, 1.5, 0.8),
+        // `NPC.cs:86296-86311` — 484-487: 6 × type 248+(type-484), gate 1.2/0.7.
+        484..=487 => critter_gated_dust(
+            npc, dust, dust_ctx, rng, world, hit_direction, 248 + npc_type - 484, 1.2, 0.7,
+        ),
+        // `NPC.cs:86312-86327` — 357: 6 × type 200, gate 1.2/0.7.
+        357 => critter_gated_dust(npc, dust, dust_ctx, rng, world, hit_direction, 200, 1.2, 0.7),
+        // `NPC.cs:86328-86343` — 606: 6 × type 124, gate 1.2/0.7.
+        606 => critter_gated_dust(npc, dust, dust_ctx, rng, world, hit_direction, 124, 1.2, 0.7),
+        // `NPC.cs:86344-86359` — 377: 6 × type 40, gate 1.2/0.7.
+        377 => critter_gated_dust(npc, dust, dust_ctx, rng, world, hit_direction, 40, 1.2, 0.7),
+        // `NPC.cs:86498-86513` — 141 Toxic Sludge: 50 × type 4, this.alpha,
+        // the (210,230,140) tint.
+        141 => death_dust_single(
+            npc, dust, dust_ctx, rng, world, hit_direction, 50, 4, npc.alpha as i32,
+            Color::new(210, 230, 140, 255), 1.0,
+        ),
+        _ => {}
+    }
+}
+
 /// The 604 LadyBug death (`NPC.cs:86232-86255`, sites 551-552): the shared
 /// critter gated-dust burst, then TWO independent `Next(2) == 0`-gated gores
 /// 1148/1149 at position (each gate draws before its conditional spawn).
@@ -4370,6 +4528,13 @@ pub fn hit_effect_c(
     }
     if npc_type == 655 {
         snail_hit(npc, dust, dust_ctx, gore, rng, world, hit_direction, 174, &[1256]);
+    }
+    // A02-0016 / `NPC.cs:83737-83769`, `:85765-85831`, `:86024-86040`,
+    // `:86126-86142`, `:86195-86359`, `:86498-86513` — the death-dust-only
+    // arms (no gore bodies, no death-dust lane coverage): 141/204/304/537/
+    // 333-336/653, 355-358/654/677/484-487/606/377 and 583-585 fairies.
+    if npc.hp <= 0 {
+        death_dust_only_arm(npc, npc_type, dust, dust_ctx, rng, world, hit_direction);
     }
     // `:86432-86454` — the 154 IceTortoise arm (site 560).
     if npc_type == 154 && npc.hp <= 0 {
@@ -7379,5 +7544,149 @@ mod tests {
         );
         assert!(live.iter().any(|d| d.scale != 1.0), "the roll was applied");
         assert_eq!(gore.slots().iter().filter(|g| g.active).count(), 0);
+    }
+
+    /// A02-0016 — `NPC.cs:83737-83769`, `:85765-85831`, `:86024-86040`,
+    /// `:86126-86142`, `:86195-86359`, `:86498-86513`: every death-dust-only
+    /// arm pays its C# burst (count, dust type, alpha/tint and the gated
+    /// critter scale writes); the 141 burst also mirrors the C# NewDust draw
+    /// order on the UpdateNPCs stream.
+    #[test]
+    fn a02_0016_death_dust_only_arms_emit_their_csharp_bursts() {
+        let w = air();
+        let c = ctx();
+        let dead = |alpha: u8, scale: f32| {
+            let mut n = Npc::new(NpcKind::Zombie, 100.0, 100.0, 1, 0.0);
+            n.size_override = Some((40.0, 30.0));
+            n.hp = 0;
+            n.alpha = alpha;
+            n.scale = scale;
+            n
+        };
+
+        // Plain `Dust.NewDust` death bursts: (type, count, dust, alpha, tint).
+        let singles: [(i32, usize, i32, i32, Color); 8] = [
+            (141, 50, 4, 77, Color::new(210, 230, 140, 255)),
+            (204, 50, 4, 100, Color::new(149, 208, 104, 255)),
+            (304, 60, 189, 0, Color::default()),
+            (537, 50, 32, 0, Color::default()),
+            (333, 50, 4, 150, Color::new(73, 147, 221, 200)),
+            (334, 50, 4, 150, Color::new(24, 146, 79, 200)),
+            (335, 50, 4, 150, Color::new(194, 46, 50, 200)),
+            (336, 50, 4, 150, Color::new(228, 200, 1, 200)),
+        ];
+        for (ty, count, dust_type, alpha, tint) in singles {
+            let mut n = dead(77, 1.5);
+            let mut gore = GorePool::new();
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(907);
+            hit_effect_c(&mut n, ty, 1.0, 0.0, &mut gore, &mut dust, &c, &mut rng, &w);
+            let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+            assert_eq!(live.len(), count, "type {ty} count");
+            assert!(
+                live.iter().all(|d| d.dust_type == dust_type && d.alpha == alpha),
+                "type {ty} dust type/alpha"
+            );
+            if tint != Color::default() {
+                assert!(live.iter().all(|d| d.color == tint), "type {ty} tint");
+            }
+            if ty == 304 {
+                assert!(
+                    live.iter().all(|d| d.scale >= 1.04 - 1e-5 && d.scale <= 1.56 + 1e-5),
+                    "304 keeps the 1.3 scale argument"
+                );
+                assert!(live.iter().any(|d| d.scale != 1.3), "304 scale rolled");
+            }
+            assert_eq!(gore.slots().iter().filter(|g| g.active).count(), 0);
+        }
+
+        // The 6-dust Next(2)-gated critter bursts: (type, dust, hi, lo).
+        let gated: [(i32, i32, f32, f32); 12] = [
+            (653, 174, 1.5, 0.8),
+            (355, 198, 1.5, 0.8),
+            (358, 198, 1.5, 0.8),
+            (654, 198, 1.5, 0.8),
+            (356, 199, 1.5, 0.8),
+            (484, 248, 1.2, 0.7),
+            (485, 249, 1.2, 0.7),
+            (486, 250, 1.2, 0.7),
+            (487, 251, 1.2, 0.7),
+            (357, 200, 1.2, 0.7),
+            (606, 124, 1.2, 0.7),
+            (377, 40, 1.2, 0.7),
+        ];
+        for (ty, dust_type, hi, lo) in gated {
+            let mut n = dead(0, 1.5);
+            let mut gore = GorePool::new();
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(907);
+            hit_effect_c(&mut n, ty, 1.0, 0.0, &mut gore, &mut dust, &c, &mut rng, &w);
+            let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+            assert_eq!(live.len(), 6, "type {ty} count");
+            assert!(
+                live.iter().all(|d| d.dust_type == dust_type && d.alpha == 0),
+                "type {ty} dust type/alpha"
+            );
+            for d in &live {
+                let want = if d.no_gravity { hi * 1.5 } else { lo * 1.5 };
+                assert!(
+                    (d.scale - want).abs() < 1e-6,
+                    "type {ty} gated scale: {} vs {want}",
+                    d.scale
+                );
+            }
+        }
+
+        // 583/584/585 fairies: 20 NewDustDirect type-278 puffs, alpha 200,
+        // scale 0.65, velocity x1.5 + noGravity.
+        for ty in 583..=585 {
+            let mut n = dead(0, 1.0);
+            let mut gore = GorePool::new();
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(907);
+            hit_effect_c(&mut n, ty, 1.0, 0.0, &mut gore, &mut dust, &c, &mut rng, &w);
+            let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+            assert_eq!(live.len(), 20, "fairy {ty} count");
+            for d in &live {
+                assert_eq!(d.dust_type, 278, "fairy {ty} type");
+                assert_eq!(d.alpha, 200, "fairy {ty} alpha");
+                assert_eq!(d.color.a, 255, "fairy {ty} tint alpha");
+                assert!(d.no_gravity, "fairy {ty} noGravity");
+                assert!((d.scale - 0.65).abs() < 1e-6, "fairy {ty} scale");
+            }
+        }
+
+        // 677: the ShimmerArrow orchestrator's 8 type-306 dusts + the 6
+        // gated type-310 dusts.
+        let mut n = dead(0, 1.5);
+        let mut gore = GorePool::new();
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(907);
+        hit_effect_c(&mut n, 677, 1.0, 0.0, &mut gore, &mut dust, &c, &mut rng, &w);
+        let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(live.iter().filter(|d| d.dust_type == 306).count(), 8);
+        let burst: Vec<_> = live.iter().filter(|d| d.dust_type == 310).collect();
+        assert_eq!(burst.len(), 6);
+        for d in burst {
+            let want = if d.no_gravity { 1.5 * 1.5 } else { 0.8 * 1.5 };
+            assert!((d.scale - want).abs() < 1e-6, "677 gated scale");
+        }
+
+        // 141 draw-order twin: 50 x the 6-draw NewDust census, nothing else.
+        let mut n = dead(77, 1.5);
+        let mut gore = GorePool::new();
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(907);
+        hit_effect_c(&mut n, 141, 1.0, 0.0, &mut gore, &mut dust, &c, &mut rng, &w);
+        let mut twin = UnifiedRandom::new(907);
+        for _ in 0..50 {
+            let _px = twin.next_max(36);
+            let _py = twin.next_max(26);
+            let _vx = twin.next_range(-20, 21);
+            let _vy = twin.next_range(-20, 21);
+            let _row = twin.next_max(3);
+            let _scale = twin.next_range(-20, 21);
+        }
+        assert_eq!(rng.peek(), twin.peek(), "141 death mirrors C# 86498-86513");
     }
 }

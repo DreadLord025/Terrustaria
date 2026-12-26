@@ -421,7 +421,11 @@ pub(crate) fn update_world_weather(app: &mut App, dt: f32) {
                             quiet_ambient_sounds: !app.window_focused,
                             game_menu: app.menu.is_some() || app.front.is_some(),
                             generating_or_loading: false,
-                            server: matches!(app.net, crate::app::NetRole::Host(_)),
+                            // A09-0008 / `LegacySoundPlayer.cs:386-389`: the
+                            // chain runs only when `!is_host` (`Main.cs:60373`),
+                            // and the hosting player is the netMode-1 client
+                            // (`Main.cs:53415`), never the netMode-2 server.
+                            server: false,
                         };
                         crate::sound::play_sound(43, x, y, listener, 1.0).is_some()
                     },
@@ -1066,11 +1070,19 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                         .filter(|p| p.minion_attack_target_npc >= 0)
                         .and_then(|p| app.npcs.get(p.minion_attack_target_npc as usize))
                         .map(|n| n.uid);
+                    // A02-0013: re-key the aiStyle-113 `ai[1]` pins to the
+                    // compacted slots (`remap_sticker_pins`).
+                    let npc_uids: Vec<u32> = app.npcs.iter().map(|n| n.uid).collect();
                     unspawn_travel_npc_with_players(
                         &mut app.npcs,
                         app.player.as_ref(),
                         &app.remote_players,
                         &mut app.chat,
+                    );
+                    crate::npc_buffs::remap_sticker_pins(
+                        &mut app.projectiles,
+                        &npc_uids,
+                        &app.npcs,
                     );
                     pending_travel_latch_remap = Some((talk_uid, shop_uid, minion_uid));
                 }
@@ -1128,11 +1140,15 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 .filter(|p| p.minion_attack_target_npc >= 0)
                 .and_then(|p| app.npcs.get(p.minion_attack_target_npc as usize))
                 .map(|n| n.uid);
+            // A02-0013: pre-removal uids re-key the aiStyle-113 `ai[1]` pins
+            // after the homeless despawn below (`remap_sticker_pins`).
+            let npc_uids: Vec<u32> = app.npcs.iter().map(|n| n.uid).collect();
             crate::town_spawn::unspawn_homeless_npc(
                 &mut app.npcs,
                 app.player.as_ref(),
                 &mut app.chat,
             );
+            crate::npc_buffs::remap_sticker_pins(&mut app.projectiles, &npc_uids, &app.npcs);
             pending_homeless_latch_remap = Some((talk_uid, shop_uid, minion_uid));
         } else if not_client
             && app.world.day_time
@@ -1146,34 +1162,17 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
             // `maxValue = (int)(27000.0 / num9)`, `Next(maxValue) == 0`.
             let num8 = day_rate.max(1);
             let max_value = (27000.0 / num8 as f64) as i32;
-            // c25807 — the `npcs` phase already pre-drew this tick's roll
-            // ahead of the town-arrival draws (`Main.cs:66896` runs before
-            // `:66994`); consume that stashed result when present. Direct
-            // `update_world_time` callers (no `npcs` phase) draw here.
-            let fired = match app.town_arrival.pending_homeless_roll.take() {
-                Some(v) => v,
-                None => {
-                    app.rngs
-                        .stream(crate::app::RngKey::UpdateTime)
-                        .next_max(max_value)
-                        == 0
-                }
-            };
-            if fired
-            {
-                // I8-19 — the C# homeless block (`Main.cs:66882-66901`)
-                // runs BEFORE `UpdateTime_SpawnTownNPCs` (`:66994`), so
-                // `SpawnHomelessNPC` gates on the PRE-check
-                // `prioritizedTownNPCType`. The port's `npcs` phase runs
-                // the check first; swap in the snapshot from
-                // `update_time_spawn_town_npcs` for this call, then put
-                // the check's value back (the C# order is behaviourally
-                // equivalent: homeless sees the old slot, the check keeps
-                // its new one).
-                let check_value = app.town_arrival.prioritized;
-                if app.town_arrival.check_ran {
-                    app.town_arrival.prioritized = app.town_arrival.priority_before_check;
-                }
+            let fired = app
+                .rngs
+                .stream(crate::app::RngKey::UpdateTime)
+                .next_max(max_value)
+                == 0;
+            if fired {
+                // A05-0010 — the C# homeless block (`Main.cs:66882-66901`)
+                // runs BEFORE `UpdateTime_SpawnTownNPCs` (`:66994`), and the
+                // port now runs the town check in `time_phase` after this
+                // phase; `SpawnHomelessNPC` reads the current (pre-check)
+                // `prioritizedTownNPCType` directly — no snapshot swap.
                 // c21858: the `:4973` `LastFoundHouse` retry returns only on
                 // `Successful`, which arms `homelessSpawnTimeout = 54000`
                 // (`WorldGen.cs:4973-4976`). Detect that arrival here so the
@@ -1198,9 +1197,6 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                     if let Some(kind) = app.npcs.get(npcs_before_homeless).map(|n| n.kind) {
                         homeless_arrivals.push(kind);
                     }
-                }
-                if app.town_arrival.check_ran {
-                    app.town_arrival.prioritized = check_value;
                 }
             }
         }
@@ -1953,7 +1949,8 @@ pub(crate) fn spawn_travel_npc_with_players(
     // `:5175-5187` (`WorldGen.cs:5181`): the anchored homes of the resident
     // town NPCs (the port carries the home on `Npc.home`) —
     // `nPC.townNPC && nPC.type != 37 && !nPC.homeless`: the Old Man (37) is
-    // excluded.
+    // excluded. A03-0001: `!homeless` is the gate (a homeless NPC's stale
+    // home pair must not anchor the pick); a missing pair is `(-1, -1)`.
     let mut homes: Vec<(usize, (i32, i32))> = npcs
         .iter()
         .enumerate()
@@ -1961,9 +1958,9 @@ pub(crate) fn spawn_travel_npc_with_players(
             n.hp > 0
                 && n.kind.is_town_resident()
                 && n.kind != crate::npc::NpcKind::OldMan
-                && n.home.is_some()
+                && !n.homeless
         })
-        .map(|(i, n)| (i, n.home.unwrap_or((0, 0))))
+        .map(|(i, n)| (i, n.home.unwrap_or((-1, -1))))
         .collect();
     // `:5188-5204` (`WorldGen.cs:5193`): with no resident housed, the
     // homeless town NPCs that own a room anywhere — `TownManager.HasRoom(nPC2.type,
@@ -2525,6 +2522,41 @@ mod tests {
             difficulty,
         );
         assert_eq!(app.npcs.len(), count, "no second merchant");
+    }
+
+    /// A03-0001 / `WorldGen.cs:5181`: `!nPC.homeless` is the anchor gate. A
+    /// homeless NPC that still carries a stale home tile pair is NOT a housed
+    /// anchor; with no other resident and an empty room book (`:5193`'s
+    /// `HasRoom` fallback finds nothing) the Traveller does not spawn.
+    #[test]
+    fn a03_0001_homeless_stale_home_is_not_a_travel_anchor() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut ghost = crate::npc::Npc::new(crate::npc::NpcKind::Merchant, 80.0, 64.0, 1, 0.0);
+        ghost.home = Some((5, 4)); // stale pair stays on a homeless NPC
+        ghost.homeless = true;
+        ghost.hp = ghost.max_hp;
+        app.npcs.push(ghost);
+        let mut rng = UnifiedRandom::new(12345);
+        let difficulty = app.world_difficulty();
+        super::spawn_travel_npc(
+            &mut app.world,
+            &mut app.npcs,
+            &app.town_rooms,
+            &mut rng,
+            app.player.as_ref(),
+            &mut app.chat,
+            difficulty,
+        );
+        assert!(
+            !app.npcs
+                .iter()
+                .any(|n| n.kind == crate::npc::NpcKind::TravellingMerchant),
+            "a homeless NPC's stale home pair is not a housed anchor (`WorldGen.cs:5181`)"
+        );
     }
 
     /// c2921 — `NPC.GetSpawnArea` (`NPC.cs:932-968`, safeRange at
@@ -4390,16 +4422,14 @@ mod tests {
         );
         // The weather stream is untouched by the kill path (the two callers'
         // streams differ exactly as the C#'s swaps make them).
-        // c25807 — the `npcs` phase pre-draws the daytime homeless roll
-        // (`Main.cs:66896`) ahead of the Old Man/party draws, so the stream
-        // sits exactly one `Next((int)(27000/dayRate))` past the seed.
-        let mut expected = UnifiedRandom::new(app.world.seed as i32);
-        let day_rate = super::weather_day_rate(&app).max(1);
-        let _ = expected.next_max((27000.0 / day_rate as f64) as i32);
+        // A05-0010 — the `npcs` phase no longer draws the daytime homeless
+        // roll (`Main.cs:66896`) from `UpdateTime` (it belongs to
+        // `weather::update_world_time` / the `time_phase` town check), so the
+        // stream stays exactly at the seed.
         assert_eq!(
             *app.rngs.stream(crate::app::RngKey::UpdateTime),
-            expected,
-            "only the npcs-phase pre-drawn homeless roll (c25807)"
+            UnifiedRandom::new(app.world.seed as i32),
+            "update_npcs draws nothing from the UpdateTime stream (A05-0010)"
         );
     }
 

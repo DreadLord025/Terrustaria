@@ -282,6 +282,69 @@ impl StackedDotCensus {
     }
 }
 
+/// A02-0013 / `NPC.cs:118-132`: the aiStyle-113 pins
+/// (`AI_113_TargetSticker`, `Projectile.cs:41238-41577`) store their target
+/// in `ai[1]` as the `Main.npc[]` index (`ai[1] = victimIndex`,
+/// `Projectile.cs:13174`; `AI_113_UpdateDrawLayer` `:41590`; `StatusNPC`'s
+/// pin-gated debuffs; the 614 chase shot `:41270`). In the C# those slots are
+/// stable `whoAmI` values; the port's `App::npcs` is a compacting
+/// `Vec<Npc>`, so every NPC removal shifts the indices. Call this right
+/// after an NPC compaction with the pre-compaction `uid`s (`old_uids`) to
+/// re-key the live pins (`ai[0] == 1f`, `Projectile.cs:41387`) and the
+/// flying 614 chase shot (`ai[0] == 0f && type == 614`, `:41270`) to the
+/// live Vec indices. A pin whose target is gone is pointed at the dead-slot
+/// sentinel `u16::MAX`, which fails the sticker's `num12 >= npcs.len()`
+/// gate (`:41433-41436`) exactly like the C# inactive `Main.npc[num12]`
+/// arm (`:41437-41449` -> Kill / card return).
+pub(crate) fn remap_sticker_pins(
+    projectiles: &mut crate::projectile::ProjectilePool,
+    old_uids: &[u32],
+    npcs: &[crate::npc::Npc],
+) {
+    if old_uids.is_empty() {
+        return;
+    }
+    // `old index -> live index` (`u16::MAX` = the target is gone); the
+    // `remap_npc_immunity` convention for default-uid (uid == 0) test NPCs
+    // keeps the slot while it still exists.
+    let map: Vec<u16> = old_uids
+        .iter()
+        .enumerate()
+        .map(|(old_idx, &uid)| {
+            if uid == 0 {
+                return if old_idx < npcs.len() && npcs[old_idx].uid == 0 {
+                    old_idx as u16
+                } else {
+                    u16::MAX
+                };
+            }
+            npcs.iter()
+                .position(|n| n.uid == uid)
+                .filter(|&i| i < u16::MAX as usize)
+                .map_or(u16::MAX, |i| i as u16)
+        })
+        .collect();
+    for p in projectiles.slots_mut() {
+        if !p.active || p.ai[1] < 0.0 {
+            continue;
+        }
+        if !crate::projectile::proj_data(p.kind).is_some_and(|d| d.ai_style == 113) {
+            continue;
+        }
+        // `ai[0] == 1` is the stuck pin; `ai[0] == 0` of the 614 shot carries
+        // the chased target index. The other kinds' `ai[0] == 0` `ai[1]` is
+        // the arc age (`Projectile.cs:41288`), and the 1024 card's
+        // `ai[0] == 2` return flight no longer indexes an NPC.
+        let is_target = p.ai[0] == 1.0
+            || (p.ai[0] == 0.0 && p.kind == crate::projectile::STARDUST_CELL_MINION_SHOT);
+        if !is_target {
+            continue;
+        }
+        let old = p.ai[1] as usize;
+        p.ai[1] = map.get(old).copied().unwrap_or(u16::MAX) as f32;
+    }
+}
+
 /// The NPC identity the DoT pass reads (`NPC.cs:93273`, `:93301`,
 /// `:92946-92960`, `:92942-92945`, `:92873-92876`, `:92991` and `AddFlamable`'s
 /// `:108-111`): the C# tally dereferences `npc.type`, `npc.ai[1]`,
@@ -520,6 +583,17 @@ pub struct NpcBuffs {
     /// `dramatic: false`, `dot: true`) after the NPC pass. NOT part of the
     /// buff state.
     pub pending_debuff_texts: Vec<(i32, i32, i32, i32, i32)>,
+    /// A02-0014 / `NPC.GetHurtByDebuff`'s `NPCDamageTracker.AddDamage(this,
+    /// 255, amount)` (`NPC.cs:93128-93131`; `NPCDamageTracker.cs:213-228`):
+    /// `(amount, life_before)` for every DoT chunk drained while
+    /// `net_mode != 1`, queued BEFORE the life subtraction and outside the
+    /// immortal gate (exactly like the C#), with `life_before` = the target
+    /// pool's life at that moment (the C# `Math.Min(damage, npc.life)`).
+    /// The App drain (`world_sim/npcs.rs`, beside `pending_debuff_texts`)
+    /// resolves the calling NPC's `realLife` carrier and feeds
+    /// `NpcDamageTrackerSet::add_damage` with owner 255. NOT part of the
+    /// buff state.
+    pub pending_dot_damage: Vec<(i32, i32)>,
     /// The calling NPC's `getRect()` rect (`(int)position.X`, `(int)position.Y`,
     /// `width`, `height`, `NPC.cs:93141`) for [`Self::pending_debuff_texts`];
     /// stamped by the tick owner ([`crate::npc::Npc::update_preamble_with`])
@@ -539,6 +613,7 @@ impl Default for NpcBuffs {
             net_mode: 0,
             expired_send: false,
             pending_debuff_texts: Vec::new(),
+            pending_dot_damage: Vec::new(),
             debuff_text_rect: [0; 4],
         }
     }
@@ -1893,7 +1968,9 @@ impl NpcBuffs {
         if num > 0 {
             while self.life_regen_count <= -120 * num {
                 self.life_regen_count += 120 * num; // NPC.cs:93005-93008
-                get_hurt_by_debuff(&mut target, num, self.net_mode);
+                if let Some(req) = get_hurt_by_debuff(&mut target, num, self.net_mode) {
+                    self.pending_dot_damage.push(req); // NPC.cs:93128-93131
+                }
                 self.pending_debuff_texts.push((
                     num,
                     self.debuff_text_rect[0],
@@ -1905,7 +1982,9 @@ impl NpcBuffs {
         } else {
             while self.life_regen_count <= -120 {
                 self.life_regen_count += 120; // NPC.cs:93013-93017
-                get_hurt_by_debuff(&mut target, 1, self.net_mode);
+                if let Some(req) = get_hurt_by_debuff(&mut target, 1, self.net_mode) {
+                    self.pending_dot_damage.push(req); // NPC.cs:93128-93131
+                }
                 self.pending_debuff_texts.push((
                     1,
                     self.debuff_text_rect[0],
@@ -1920,16 +1999,21 @@ impl NpcBuffs {
 
 /// `NPC.GetHurtByDebuff` (`NPC.cs:93126-93150`): the DoT drain bypasses
 /// `StrikeNPC` — a direct `life -= amount` with no i-frames and no knockback.
-/// The `NPCDamageTracker` (source 255, `:93130`) has no port system yet (stub:
-/// `Main.netMode != 1` would call `AddDamage(this, 255, amount)`); the combat
-/// text (`:93141`, `CombatText.LifeRegenNegative`, `dramatic: false`,
-/// `dot: true`) is queued by the caller in [`NpcBuffs::pending_debuff_texts`]
-/// (always, even for an immortal target — `:93141` is outside the immortal
-/// gate) and spawned by the App's NPC-pass drain. The `realLife`/`immortal`
-/// resolution (`:93132-93140`)
-/// is the `target`: a linked segment's carrier pool when `realLife >= 0`, else
-/// the NPC itself; an `immortal` target neither loses life nor dies
-/// (`:93137-93140`/`:93142-93149`).
+/// The `NPCDamageTracker` add (`:93128-93131`: `if (Main.netMode != 1)
+/// NPCDamageTracker.AddDamage(this, 255, amount)`; `NPCDamageTracker.cs:213-228`)
+/// runs BEFORE the life subtraction and outside the immortal gate, capped at
+/// the calling NPC's pool life (`Math.Min(damage, npc.life)` after the
+/// `realLife` redirect): this fn returns `Some((amount, life_before))` for
+/// the caller to queue on [`NpcBuffs::pending_dot_damage`] (drained into
+/// `NpcDamageTrackerSet::add_damage`, owner 255, by the App's NPC pass) when
+/// `netMode != 1`, and `None` on a client. The combat text (`:93141`,
+/// `CombatText.LifeRegenNegative`, `dramatic: false`, `dot: true`) is queued
+/// by the caller in [`NpcBuffs::pending_debuff_texts`] (always, even for an
+/// immortal target — `:93141` is outside the immortal gate) and spawned by
+/// the App's NPC-pass drain. The `realLife`/`immortal` resolution
+/// (`:93132-93140`) is the `target`: a linked segment's carrier pool when
+/// `realLife >= 0`, else the NPC itself; an `immortal` target neither loses
+/// life nor dies (`:93137-93140`/`:93142-93149`).
 ///
 /// The lethal chunk (`:93142-93149`): the C# clamps `life = 1`, then on
 /// `netMode != 1` calls `StrikeNPCNoInteraction(9999, 0f, 0)` in the same
@@ -1939,7 +2023,14 @@ impl NpcBuffs {
 /// coin/gel path exactly once. A client (`netMode == 1`) keeps `life = 1`
 /// and waits for the server's kill, matching the C# gate. The drain loops
 /// keep running (`NPC.cs:93005-93018` have no break).
-fn get_hurt_by_debuff(target: &mut NpcDotLife<'_>, amount: i32, net_mode: u8) {
+fn get_hurt_by_debuff(
+    target: &mut NpcDotLife<'_>,
+    amount: i32,
+    net_mode: u8,
+) -> Option<(i32, i32)> {
+    // A02-0014 / NPC.cs:93128-93131: the tracker add precedes the life write
+    // and sees the target pool's pre-chunk life (NPCDamageTracker.cs:227).
+    let tracker_req = (net_mode != 1).then_some((amount, *target.hp));
     if !target.immortal {
         *target.hp -= amount; // NPC.cs:93139
         if *target.hp <= 0 {
@@ -1954,6 +2045,7 @@ fn get_hurt_by_debuff(target: &mut NpcDotLife<'_>, amount: i32, net_mode: u8) {
             }
         }
     }
+    tracker_req
 }
 
 #[cfg(test)]
@@ -2653,6 +2745,148 @@ mod tests {
         });
         assert_eq!(hp3, 9_925, "3-daybreak expected 75 chunk");
         assert_eq!(d.life_regen_count, 0);
+    }
+
+    #[test]
+    fn a02_0013_sticker_pins_follow_the_compacted_npc_slots() {
+        // A02-0013 / NPC.cs:118-132, Projectile.cs:13171-13178: aiStyle-113
+        // stickers pin `ai[1] = whoAmI` (stable in C#); the port's `App::npcs`
+        // compacts on death, so `remap_sticker_pins` must re-key the pins.
+        use crate::npc::Npc;
+        use crate::projectile::{
+            Projectile, ProjectilePool, BLOOD_BUTCHERER, DAYBREAK, STARDUST_CELL_MINION_SHOT,
+            TENTACLE_SPIKE,
+        };
+        let mk = |kind: u16, ai0: f32, ai1: f32| Projectile {
+            kind,
+            active: true,
+            ai: [ai0, ai1, 0.0],
+            ..Default::default()
+        };
+        let mut pool = ProjectilePool::default();
+        {
+            let slots = pool.slots_mut();
+            slots[0] = mk(DAYBREAK, 1.0, 1.0); // pinned to NPC index 1
+            slots[1] = mk(TENTACLE_SPIKE, 1.0, 0.0); // pinned to NPC index 0 (dies)
+            slots[2] = mk(STARDUST_CELL_MINION_SHOT, 0.0, 1.0); // flying, chasing index 1
+            slots[3] = mk(BLOOD_BUTCHERER, 0.0, 7.0); // flying arc age, not a target
+            slots[4] = mk(DAYBREAK, 1.0, -1.0); // negative pin stays
+        }
+        let mut a = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
+        a.uid = 10;
+        let mut b = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
+        b.uid = 20;
+        let old_uids = [a.uid, b.uid];
+        // NPC 0 dies: the retain compacts `[a, b]` to `[b]`.
+        let npcs = vec![b];
+        super::remap_sticker_pins(&mut pool, &old_uids, &npcs);
+        assert_eq!(pool.slots()[0].ai[1], 0.0, "the Daybreak pin follows NPC 20 to slot 0");
+        assert_eq!(
+            pool.slots()[1].ai[1],
+            u16::MAX as f32,
+            "a pin on the dead NPC takes the dead-slot sentinel"
+        );
+        assert_eq!(
+            pool.slots()[2].ai[1],
+            0.0,
+            "the flying Stardust Cell shot re-targets NPC 20"
+        );
+        assert_eq!(pool.slots()[3].ai[1], 7.0, "the non-614 ai[0]==0 age counter is untouched");
+        assert_eq!(pool.slots()[4].ai[1], -1.0, "negative pins are untouched");
+        // NPC.cs:118-130 census: the Daybreak now counts on slot 0, not 1.
+        let census = StackedDotCensus::scan(&pool);
+        assert_eq!(census.get(0), [0, 0, 0, 1, 0], "slot 0 owns the 636 pin only");
+        assert_eq!(census.get(1), [0; 5], "no pin points at the old index");
+    }
+
+    #[test]
+    fn a02_0014_dot_damage_queues_the_npc_damage_tracker_add() {
+        // A02-0014 / NPC.cs:93128-93131: `if (Main.netMode != 1)
+        // NPCDamageTracker.AddDamage(this, 255, amount)` runs before the
+        // `life -= amount` write and outside the immortal gate. Bleeding (30):
+        // Add(24, 4) -> a 4-damage chunk at -480.
+        let mut b = NpcBuffs::default();
+        b.add_buff(30, 1000);
+        let mut hp = 50;
+        for _ in 0..19 {
+            b.update_buffs_tick(&mut hp, 50);
+        }
+        assert!(b.pending_dot_damage.is_empty(), "no chunk before -480");
+        b.update_buffs_tick(&mut hp, 50);
+        assert_eq!(hp, 46, "the chunk lands");
+        assert_eq!(
+            b.pending_dot_damage,
+            vec![(4, 50)],
+            "host queues (amount, life_before the subtraction)"
+        );
+
+        // A client (netMode == 1) never calls AddDamage (`:93128`).
+        let mut client = NpcBuffs::default();
+        client.net_mode = 1;
+        client.add_buff(30, 1000);
+        let mut hp_c = 50;
+        for _ in 0..20 {
+            client.update_buffs_tick(&mut hp_c, 50);
+        }
+        assert_eq!(hp_c, 46, "the client still takes the synced DoT chunk");
+        assert!(client.pending_dot_damage.is_empty(), "client skips the tracker add");
+
+        // Immortal: AddDamage sits above the `!immortal` life gate, so the
+        // tracker request is still queued while the life write is skipped.
+        let immortal = NpcBuffContext {
+            immortal: true,
+            ..NpcBuffContext::default()
+        };
+        let mut imm = NpcBuffs::default();
+        imm.add_buff(30, 1000);
+        let mut hp_i = 50;
+        for _ in 0..20 {
+            imm.update_buffs_tick_gated_with_stacks_bane_and_context(
+                &mut hp_i,
+                50,
+                false,
+                |_| 0,
+                DryadBaneInput::default(),
+                immortal,
+            );
+        }
+        assert_eq!(hp_i, 50, "immortal takes no life loss");
+        assert_eq!(imm.pending_dot_damage, vec![(4, 50)], "the tracker add still happens");
+
+        // The App drain feeds `NpcDamageTrackerSet::add_damage` with owner 255
+        // (world credit), capped at the pre-chunk life (`NPCDamageTracker.cs:227`).
+        use crate::npc::Npc;
+        use crate::npc_damage_tracker::NpcDamageTrackerSet;
+        let mut boss = Npc::new(NpcKind::KingSlime, 0.0, 0.0, 1, 0.0);
+        let boss_hp = boss.hp;
+        assert!(boss.boss && boss_hp > 4, "a live boss NPC");
+        boss.buffs.add_buff(30, 1000);
+        let mut hp_b = boss_hp;
+        for _ in 0..20 {
+            boss.buffs.update_buffs_tick(&mut hp_b, boss.max_hp);
+        }
+        assert_eq!(hp_b, boss_hp - 4);
+        let mut set = NpcDamageTrackerSet::default();
+        let reqs: Vec<(i32, i32)> = boss.buffs.pending_dot_damage.drain(..).collect();
+        assert_eq!(reqs, vec![(4, boss_hp)]);
+        for (amount, life_before) in reqs {
+            set.add_damage(std::slice::from_ref(&boss), 0, 255, amount, life_before, None);
+        }
+        // The boss is gone: the DoT-created tracker closes and reports the
+        // 4-damage chunk as world credit.
+        set.update(&[], 0, false, false);
+        let reports = set.recent_reports("");
+        assert_eq!(reports.len(), 1, "the DoT-created boss tracker is kept");
+        assert!(
+            reports[0].contains("100%  4"),
+            "the DoT chunk is credited: {}",
+            reports[0]
+        );
+        assert!(
+            reports[0].contains(&crate::lang::text("BossDamageCommand.WorldCreditName")),
+            "the owner-255 row is the world credit: {}",
+            reports[0]
+        );
     }
 
     #[test]

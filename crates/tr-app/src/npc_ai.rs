@@ -737,7 +737,12 @@ pub fn run_ai3_ladder(
         can_hit_target: crate::projectile::can_hit(
             world, cx, cy, 1.0, 1.0, target_x, target_y, 1.0, 1.0,
         ),
-        def_damage: npc.kind.contact_damage(),
+        // A02-0010 / `NPC.cs:18209,18222,58266,58310` — the charge family
+        // writes `damage = defDamage` (the POST-ScaleStats live damage),
+        // not the Classic SetDefaults row.
+        def_damage: npc
+            .difficulty_damage
+            .unwrap_or_else(|| npc.kind.contact_damage()),
         // `Main.expertMode` (`Main.cs:2899`: `Difficulty >= GameDifficultyLevel.Expert`)
         // — `Main.Difficulty` (`:2905-2924`) maps GameMode 1→Expert, 2→Master
         // and then does `if (getGoodWorld) num++`, so For The Worthy bumps a
@@ -3939,6 +3944,26 @@ mod tests {
         assert_eq!(crate::npc_ai_town::attack_time(353), 12);
         assert_eq!(TownWeaponParams::TOWN_PET.attack_time, 15);
         assert_eq!(crate::npc_ai_town::attack_time(637), -1);
+    }
+
+    /// A02-0010 / `NPC.cs:18209,18222,58266,58310` — the charge family's
+    /// `LadderCtx.def_damage` is the POST-ScaleStats `defDamage`
+    /// (`difficulty_damage`, None = the Classic row): the walk restore
+    /// (`:58266`) and the ×1.5 charge write (`:58310`) start from it.
+    #[test]
+    fn a02_0010_ladder_def_damage_uses_the_scaled_npc_damage() {
+        let w = ground();
+        // ArmedZombie 430: Classic row 14 (`NPC.cs:8657`); Expert-scaled
+        // defDamage 28 (`:18222/:18209`).
+        let mut npc = Npc::new(NpcKind::ArmedZombie, 90.0 * 16.0, 118.0 * 16.0 - 40.0, 1, 0.0);
+        npc.difficulty_damage = Some(28);
+        npc.ai[2] = 0.0;
+        let ran = run_ai3_ladder(&mut npc, &w, 60.0 * 16.0, 119.0 * 16.0, 0.4, false);
+        assert!(ran.is_some(), "the charge family rides the ladder");
+        assert_eq!(npc.damage_override, Some(28), "walk: damage = defDamage (:58266)");
+        npc.ai[2] = 1.0;
+        let _ = run_ai3_ladder(&mut npc, &w, 60.0 * 16.0, 119.0 * 16.0, 0.4, false);
+        assert_eq!(npc.damage_override, Some(42), "(int)(28·1.5) (:58310)");
     }
 }
 

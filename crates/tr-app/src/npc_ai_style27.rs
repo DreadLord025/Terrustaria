@@ -144,8 +144,10 @@
 //!   call draws it in-arm right after the `-Next(200)` re-arm and BEFORE
 //!   the expert cadence draw (`:26172`), and the cue carries it
 //!   (`NpcDeath10Pitched`; the tail drain replays it with no second
-//!   draw). The style-10 already-Playing guard (`LegacySoundPlayer.cs:686-689`)
-//!   stays in the audio drain: the pure arm has no audio seam.
+//!   draw). The attenuation gate and the style-10 already-Playing guard
+//!   (`LegacySoundPlayer.cs:369-436`, `:686-689`) run in-arm before the
+//!   draw via `ctx.listener` / `ctx.npc_killed_10_playing` (audit-02
+//!   A02-0012): a refused play draws nothing and queues no cue.
 //! * `Main.wofNPCIndex = whoAmI` (`:25894`) → `ctx.wof_npc_index` is an
 //!   out-field the caller writes back to the World presence seam.
 //! * The band statics are INTs in the C# (`Main.cs:840`/`:842`); the
@@ -230,6 +232,16 @@ pub struct Style27Context<'a> {
     pub ticker: u64,
     /// `Main.rand` — the shared stream, drawn in the arm's order.
     pub rng: &'a mut UnifiedRandom,
+    /// The audio listener the hoisted `:25890` roar pitch roll is gated
+    /// against (`LegacySoundPlayer.cs:369-436`, before `:693`); `None` =
+    /// headless caller (solo tests) → the roll is unconditional, the
+    /// `Style75Ctx::listener` convention (audit-02 A02-0012).
+    pub listener: Option<crate::sound::Listener>,
+    /// `SoundInstanceNpcKilled[10] != null && State == Playing` — the case-4
+    /// style-10 playing guard (`LegacySoundPlayer.cs:686-689`) that returns
+    /// null BEFORE the `Next(-10, 11)` pitch draw. `false` in headless
+    /// callers (no slot ever plays).
+    pub npc_killed_10_playing: bool,
     /// The spawn requests, appended in C# emission order.
     pub spawns: &'a mut Vec<Style27Spawn>,
 }
@@ -347,20 +359,25 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
         npc.local_ai[3] = -ctx.rng.next_max(200) as f32;
         // `:25890` — SoundEngine.PlaySound(4, (int)position.X,
         // (int)position.Y, 10): the int killed overload, style 10. The C#
-        // call runs LegacySoundPlayer case 4 synchronously, so its pitch
-        // draw `Main.rand.Next(-10, 11)` (`LegacySoundPlayer.cs:693`) lands
-        // HERE — before the expert cadence roll (`:26172`). The roll is
-        // drawn on this stream at the call site and the cue carries it
-        // (`NpcDeath10Pitched`); the slot's tail drain replays the roll with
-        // no second draw (the `Item8Pitched` convention). The style-10
-        // already-Playing guard (`LegacySoundPlayer.cs:686-689`) stays in
-        // the audio drain: the pure arm has no audio seam.
-        let pitch = ctx.rng.next_range(-10, 11);
-        npc.wants_sound.push(crate::npc::NpcSoundRequest {
-            cue: crate::npc::NpcSoundCue::NpcDeath10Pitched(pitch),
-            x: npc.x,
-            y: npc.y,
-        });
+        // call runs LegacySoundPlayer synchronously: the attenuation gate
+        // (`:369-436`) and the style-10 already-Playing guard (`:686-689`,
+        // `ctx.npc_killed_10_playing`) run FIRST and return null without
+        // drawing when they refuse; only then case 4 draws the pitch
+        // `Main.rand.Next(-10, 11)` (`:693`). When it fires the roll lands
+        // HERE — before the expert cadence roll (`:26172`) — and the cue
+        // carries it (`NpcDeath10Pitched`); the slot's tail drain replays the
+        // roll with no second draw (the `Item8Pitched` convention). A refused
+        // play consumes no draw and queues no cue (audit-02 A02-0012).
+        if crate::sound::sound_pitch_gate(4, npc.x, npc.y, ctx.listener)
+            && !ctx.npc_killed_10_playing
+        {
+            let pitch = ctx.rng.next_range(-10, 11);
+            npc.wants_sound.push(crate::npc::NpcSoundRequest {
+                cue: crate::npc::NpcSoundCue::NpcDeath10Pitched(pitch),
+                x: npc.x,
+                y: npc.y,
+            });
+        }
     }
     // `:25892-25897` — the scan bounds. `Main.UnderworldLayer =
     // maxTilesY - 200` (`Main.cs:2790`).
@@ -855,6 +872,8 @@ mod tests {
                 player_gross: GROSS,
                 ticker: 0,
                 rng: &mut self.rng,
+                listener: None,
+                npc_killed_10_playing: false,
                 spawns: &mut self.spawns,
             };
             style27_step(npc, world, &mut ctx);
@@ -1049,6 +1068,8 @@ mod tests {
             player_gross: GROSS,
             ticker: 0,
             rng: &mut h.rng,
+            listener: None,
+            npc_killed_10_playing: false,
             spawns: &mut h.spawns,
         };
         style27_step(&mut n, &w, &mut ctx);
@@ -1071,6 +1092,8 @@ mod tests {
             player_gross: GROSS,
             ticker: 0,
             rng: &mut h2.rng,
+            listener: None,
+            npc_killed_10_playing: false,
             spawns: &mut h2.spawns,
         };
         style27_step(&mut n2, &w, &mut ctx2);
@@ -1138,6 +1161,8 @@ mod tests {
             player_gross: GROSS,
             ticker: 0,
             rng: &mut h.rng,
+            listener: None,
+            npc_killed_10_playing: false,
             spawns: &mut h.spawns,
         };
         style27_step(&mut n, &w, &mut ctx);
@@ -1311,6 +1336,8 @@ mod tests {
             player_gross: GROSS,
             ticker: 0,
             rng: &mut h.rng,
+            listener: None,
+            npc_killed_10_playing: false,
             spawns: &mut h.spawns,
         };
         style27_step(&mut n, &w, &mut ctx);
@@ -1371,6 +1398,8 @@ mod tests {
                 player_gross: GROSS,
                 ticker: 0,
                 rng: &mut h.rng,
+                listener: None,
+                npc_killed_10_playing: false,
                 spawns: &mut h.spawns,
             };
             style27_step(&mut n, &w, &mut ctx);
@@ -1475,6 +1504,83 @@ mod tests {
         let mut h2 = Harness::new(1);
         h2.step(&mut n2, &w, &players);
         assert!(n2.wants_sound.is_empty(), "localAI[3] = 1 < 600");
+    }
+
+    /// audit-02 A02-0012 — `:25890` `SoundEngine.PlaySound(4, (int)position.X,
+    /// (int)position.Y, 10)`: the attenuation gate (`LegacySoundPlayer.cs:369-436`)
+    /// and the style-10 playing guard (`:686-689`) run BEFORE the case-4
+    /// pitch draw (`:693`). An inaudible wall (camera beyond 2500 px) or a
+    /// live `SoundInstanceNpcKilled[10]` consumes NO pitch draw and queues no
+    /// cue; the cadence draws (`Next(1000)` + `Next(200)`) still happen.
+    #[test]
+    fn a02_0012_the_roar_pitch_gate_and_style_10_guard() {
+        let w = underworld();
+        let players = [cand(1200.0, 220.0 * 16.0)];
+        let near = crate::sound::Listener {
+            camera_center: (1060.0, 3580.0),
+            sound_volume: 1.0,
+            ambient_volume: 1.0,
+            quiet_ambient_sounds: false,
+            game_menu: false,
+            generating_or_loading: false,
+            server: false,
+        };
+        let far = crate::sound::Listener {
+            camera_center: (5000.0, 3580.0),
+            ..near
+        };
+        let run = |listener: Option<crate::sound::Listener>, playing: bool| {
+            let mut n = wall(1000.0, 220.0 * 16.0);
+            n.local_ai[0] = 2.0;
+            n.local_ai[3] = 1599.0; // 1600 >= 600 + any Next(1000)
+            n.vx = 1.0;
+            let mut h = Harness::new(1);
+            let before = h.rng.clone();
+            let mut ctx = Style27Context {
+                wof_draw_top: &mut h.top,
+                wof_draw_bottom: &mut h.bottom,
+                wof_npc_index: &mut h.index,
+                expert: false,
+                get_good_world: false,
+                not_client: true,
+                leech_head_count: 0,
+                demon_count: 0,
+                hungry_ai0s: &[],
+                players: &players,
+                player_gross: GROSS,
+                ticker: 0,
+                rng: &mut h.rng,
+                listener,
+                npc_killed_10_playing: playing,
+                spawns: &mut h.spawns,
+            };
+            style27_step(&mut n, &w, &mut ctx);
+            let mut probe = before;
+            let _threshold = probe.next_max(1000);
+            let rearm = probe.next_max(200);
+            assert_eq!(n.local_ai[3], -(rearm as f32));
+            (n.wants_sound, h.rng, probe)
+        };
+        // Refused by distance: the cadence draws only, no pitch, no cue.
+        let (sounds_far, after_far, probe_far) = run(Some(far), false);
+        assert!(sounds_far.is_empty(), "inaudible roar queues no cue");
+        assert_eq!(after_far, probe_far, "inaudible roar draws no pitch");
+        // Refused by the style-10 playing guard: the same two draws only.
+        let (sounds_guard, after_guard, probe_guard) = run(Some(near), true);
+        assert!(sounds_guard.is_empty(), "guarded roar queues no cue");
+        assert_eq!(after_guard, probe_guard, "guarded roar draws no pitch");
+        // Audible, slot idle: Next(-10, 11) pitch + the pre-pitched cue.
+        let (sounds_ok, after_ok, mut probe_ok) = run(Some(near), false);
+        let pitch = probe_ok.next_range(-10, 11);
+        assert_eq!(after_ok, probe_ok, "audible roar draws exactly one pitch roll");
+        assert_eq!(sounds_ok.len(), 1);
+        assert_eq!(
+            sounds_ok[0].cue,
+            crate::npc::NpcSoundCue::NpcDeath10Pitched(pitch)
+        );
+        // Headless (`None`): unconditional roll, the solo-test convention.
+        let (sounds_headless, _, _) = run(None, false);
+        assert_eq!(sounds_headless.len(), 1, "headless caller rolls unconditionally");
     }
 
     /// S1-D-3 W-1d — the abandonment cry (`:26114`): the kill tick
@@ -1606,6 +1712,8 @@ mod tests {
             player_gross: GROSS,
             ticker: 0,
             rng: &mut rng,
+            listener: None,
+            npc_killed_10_playing: false,
             spawns: &mut spawns,
         };
         style27_step(&mut n, &w, &mut ctx);
@@ -1652,6 +1760,8 @@ mod tests {
             player_gross: GROSS,
             ticker: 0,
             rng: &mut rng0,
+            listener: None,
+            npc_killed_10_playing: false,
             spawns: &mut spawns0,
         };
         style27_step(&mut n0, &w, &mut ctx0);

@@ -164,6 +164,107 @@ pub(crate) fn claims(kind: NpcKind) -> bool {
     )
 }
 
+/// A02-0004 — the aiStyle-3 kinds that have NO ported per-type arm of
+/// `AI_003_Fighters` (`NPC.cs:56496-61035`) and are not in `claims()`:
+/// they used to fall through the style axis into the kind match's
+/// `_ => {}` tail (frozen statues — no walk, chase, attack or turn).
+/// Until their per-type arms land they ride the shared fighter core (the
+/// generic walker: chase/despawn, the velocity ladder — `npc_ai3_speeds`
+/// already carries their cap rows — the obstacle scan and the collision
+/// integration); the kind match's `_ if self.kind.ai_style() == 3` tail
+/// arm below keeps every aiStyle-3 kind out of the no-op.
+///
+/// The roster is `{ ai_style() == 3 } - claims() - the explicit style-axis
+/// guards` (Paladin 290, SkeletonSniper 291, TacticalSkeleton 292,
+/// SkeletonCommando 293, the five spider walk forms 163/164/236/239/530,
+/// Lihzahrd 198 / LihzahrdCrawler 199) `- the kinds with their own arm in
+/// update_kind_ai` (zombie family, frost, martians, shooters, ...).
+/// Unported per-type arms this stand-in does NOT reproduce: Clown 109
+/// grenade, Nailhead 463 volley, Medusa 480 petrify, Butcher 460 per-tick
+/// knockBackResist, ThePossessed 469 wall-dash, Fritz 462, GraniteGolem
+/// 482 wind-up, Psycho 466 statue alpha, ChaosElemental 120 warp, IceGolem
+/// 243 shots, Eyezor 251 shots, the shooter block (110/449-452/468/481/
+/// 498-506), BoneLee 287 dash, MushiLadybug 258 steer/hop, Gnome 624
+/// turn-to-stone, ZombieMerman 586, CreatureFromTheDeep 461 swim.
+pub(crate) fn fallback_fighter(kind: NpcKind) -> bool {
+    matches!(
+        kind,
+        NpcKind::AngryBonesBig
+            | NpcKind::AngryBonesBigHelmet
+            | NpcKind::AngryBonesBigMuscle
+            | NpcKind::AnomuraFungus
+            | NpcKind::ArmedTorchZombie
+            | NpcKind::ArmoredViking
+            | NpcKind::BoneLee
+            | NpcKind::BoneThrowingSkeleton
+            | NpcKind::BoneThrowingSkeleton2
+            | NpcKind::BoneThrowingSkeleton3
+            | NpcKind::BoneThrowingSkeleton4
+            | NpcKind::Butcher
+            | NpcKind::ChaosElemental
+            | NpcKind::Clown
+            | NpcKind::CorruptBunny
+            | NpcKind::CorruptPenguin
+            | NpcKind::Crab
+            | NpcKind::Crawdad
+            | NpcKind::Crawdad2
+            | NpcKind::CreatureFromTheDeep
+            | NpcKind::CyanBeetle
+            | NpcKind::DemonTaxCollector
+            | NpcKind::DesertBeast
+            | NpcKind::DesertGhoul
+            | NpcKind::DesertGhoulCorruption
+            | NpcKind::DesertGhoulCrimson
+            | NpcKind::DesertGhoulHallow
+            | NpcKind::DesertLamiaDark
+            | NpcKind::DesertLamiaLight
+            | NpcKind::DrManFly
+            | NpcKind::Eyezor
+            | NpcKind::FaceMonster
+            | NpcKind::Frankenstein
+            | NpcKind::Fritz
+            | NpcKind::GiantWalkingAntlion
+            | NpcKind::Gnome
+            | NpcKind::GraniteGolem
+            | NpcKind::GreekSkeleton
+            | NpcKind::HeadacheSkeleton
+            | NpcKind::IceGolem
+            | NpcKind::LacBeetle
+            | NpcKind::LarvaeAntlion
+            | NpcKind::MaggotZombie
+            | NpcKind::Medusa
+            | NpcKind::MisassembledSkeleton
+            | NpcKind::MossZombie
+            | NpcKind::MushiLadybug
+            | NpcKind::Nailhead
+            | NpcKind::Nymph
+            | NpcKind::PantlessSkeleton
+            | NpcKind::Psycho
+            | NpcKind::RockGolem
+            | NpcKind::Salamander
+            | NpcKind::Salamander2
+            | NpcKind::Salamander3
+            | NpcKind::Salamander4
+            | NpcKind::Salamander5
+            | NpcKind::Salamander6
+            | NpcKind::Salamander7
+            | NpcKind::Salamander8
+            | NpcKind::Salamander9
+            | NpcKind::SkeletonAlien
+            | NpcKind::SkeletonArcher
+            | NpcKind::SkeletonAstonaut
+            | NpcKind::SkeletonTopHat
+            | NpcKind::SnowFlinx
+            | NpcKind::SporeSkeleton
+            | NpcKind::SwampThing
+            | NpcKind::TheBride
+            | NpcKind::ThePossessed
+            | NpcKind::TorchZombie
+            | NpcKind::UndeadViking
+            | NpcKind::ZombieMerman
+    )
+}
+
 /// One `AI_003_Fighters` tick for a claimed plain walker: the phases in
 /// the C#'s order, then the port's gravity + collision integration.
 /// `rng` is the caller's `UpdateNPCs` stream (the W4-g4 lane-15 union):
@@ -267,7 +368,19 @@ pub(crate) fn fighter_core_step(
     // all ladder-named types; a declined id (none today) keeps its
     // current velocity — the C# has no fallback write.
     let (pcx, pcy) = player.center();
-    let hop_flag = run_ladder(npc, world, pcx, pcy, player.dead).unwrap_or(false);
+    // A02-0004 — `:58322-58401`: the fallback roster's shooter-block ids
+    // the ladder declines (110/449-452/468/481, no ported shooter machine)
+    // keep walking at their `ai3_walk_speed` row (the shooters' default
+    // 1f) instead of standing still — the `update_zombie` stand-in shape.
+    // The claimed set is all ladder-named types and stays untouched.
+    let hop_flag = match run_ladder(npc, world, pcx, pcy, player.dead) {
+        Some(h) => h,
+        None if fallback_fighter(npc.kind) => {
+            npc.vx = npc.facing as f32 * npc.kind.ai3_walk_speed().unwrap_or(1.0);
+            false
+        }
+        None => false,
+    };
     // `:60525-60990` — the obstacle scan tail (the ground probe, the
     // step-up, the door bash, the jump ladder), at the C#'s position:
     // after the chase/ladder arms, BEFORE the integration.
@@ -363,7 +476,12 @@ fn run_ladder(
         can_hit_target: crate::projectile::can_hit(
             world, cx, cy, 1.0, 1.0, target_x, target_y, 1.0, 1.0,
         ),
-        def_damage: npc.kind.contact_damage(),
+        // A02-0010 / `NPC.cs:18209,18222,58266,58310` — the charge family
+        // writes `damage = defDamage` (the POST-ScaleStats live damage),
+        // not the Classic SetDefaults row.
+        def_damage: npc
+            .difficulty_damage
+            .unwrap_or_else(|| npc.kind.contact_damage()),
         // `Main.expertMode` (`Main.cs:2899`): `Difficulty >= Expert`; the
         // `Main.Difficulty` `if (getGoodWorld) num++` bump (`:2905-2924`)
         // makes a Classic For-the-Worthy world Expert. Plus `Main.remixWorld`
@@ -515,6 +633,49 @@ mod tests {
             NpcKind::MushiLadybug,
         ] {
             assert!(!claims(k), "{k:?} keeps its own machine");
+        }
+    }
+
+    /// A02-0004 — the generic-walker fallback roster: every roster kind
+    /// has aiStyle 3 and is NOT claimed (disjoint from `claims()`); the
+    /// roster covers 73 kinds of the 191-kind aiStyle-3 spine, so the
+    /// kind dispatch's tail arm (`_ if ai_style() == 3`) is no longer a
+    /// frozen `_ => {}` for any of them.
+    #[test]
+    fn a02_0004_fallback_roster_is_disjoint_from_claims() {
+        let mut style3 = 0usize;
+        let mut roster = 0usize;
+        for v in 0..=u16::MAX {
+            let Some(kind) = NpcKind::from_u16(v) else {
+                continue;
+            };
+            if kind.ai_style() != 3 {
+                assert!(!fallback_fighter(kind), "{kind:?} is not aiStyle 3");
+                continue;
+            }
+            style3 += 1;
+            if fallback_fighter(kind) {
+                roster += 1;
+                assert!(!claims(kind), "{kind:?}: claimed and fallback");
+            }
+        }
+        assert_eq!(style3, 191, "the aiStyle-3 roster");
+        assert_eq!(roster, 73, "the unclaimed aiStyle-3 fallback roster");
+        for k in [
+            NpcKind::Clown,
+            NpcKind::Nymph,
+            NpcKind::Medusa,
+            NpcKind::Butcher,
+            NpcKind::Psycho,
+            NpcKind::Nailhead,
+            NpcKind::SkeletonArcher,
+            NpcKind::BoneLee,
+            NpcKind::SnowFlinx,
+            NpcKind::Salamander,
+            NpcKind::Crawdad,
+            NpcKind::ZombieMerman,
+        ] {
+            assert!(fallback_fighter(k), "{k:?} rides the shared fighter core");
         }
     }
 

@@ -773,6 +773,52 @@ mod tests {
         assert_eq!(m.size_override, Some((36.0, 36.0)));
     }
 
+    /// A02-0011 (REFUTED): `Entity.Center`'s setter is
+    /// `position = value - size / 2` (`Entity.cs:50-60`), so `position =
+    /// Center` (`NPC.cs:35315`) is an identity, NOT a jump to the centre.
+    /// `:35316-35317` then subtracts 50 from the CURRENT top-left on EVERY
+    /// fuse tick (the setter still cancels at width/height 100), and the
+    /// detonation tick returns at `:35309` before the tail.
+    #[test]
+    fn a02_0011_grow_tail_subtracts_fifty_per_fuse_tick_like_csharp() {
+        let w = air();
+        let players = [cand(3000.0, 3000.0)];
+        let mut n = bubble(1000.0, 1000.0);
+        n.target = 0;
+        n.ai[3] = 1.0;
+        n.ai[0] = 1.0;
+        n.ai[1] = 4.0;
+        n.vx = 0.0;
+        n.vy = 0.0;
+        let mut rng = UnifiedRandom::new(17);
+        // Tick 1: 36x36 at (1000,1000) -> 100x100 at (950,950).
+        let _ = ai_style70(&mut n, &w, &players, 0.0, true, 0, &mut rng);
+        assert_eq!(n.ai[1], 3.0, "countdown 4 -> 3");
+        assert_eq!(n.size_override, Some((100.0, 100.0)));
+        assert_eq!((n.x, n.y), (950.0, 950.0));
+        // Tick 2: already 100x100 — Center get/set still cancel, then
+        // `:35317` subtracts 50 AGAIN (C# is NOT idempotent here).
+        n.vx = 0.0;
+        n.vy = 0.0;
+        let _ = ai_style70(&mut n, &w, &players, 0.0, true, 0, &mut rng);
+        assert_eq!(n.ai[1], 2.0, "countdown 3 -> 2");
+        assert_eq!((n.x, n.y), (900.0, 900.0));
+        // Tick 3: justHit cleared, ai[0]==1 keeps the tail running.
+        n.vx = 0.0;
+        n.vy = 0.0;
+        let _ = ai_style70(&mut n, &w, &players, 0.0, false, 0, &mut rng);
+        assert_eq!(n.ai[1], 1.0, "countdown 2 -> 1");
+        assert_eq!((n.x, n.y), (850.0, 850.0));
+        // Tick 4: ai[1] 1 -> 0 detonates and returns BEFORE the tail.
+        let out = ai_style70(&mut n, &w, &players, 0.0, false, 0, &mut rng);
+        assert!(out.detonated);
+        assert_eq!(
+            (n.x, n.y),
+            (850.0, 850.0),
+            "the death tick returns before :35312-35319"
+        );
+    }
+
     /// `NPC.cs:79002-79007` + `:78988-78994` — the `checkDead` 371 arm
     /// has NO `return`: after the re-arm + `PrepareForDeathAnimation`
     /// writes the shared tail deactivates the slot on the strike tick

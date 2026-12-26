@@ -53,7 +53,9 @@
 //! `KillTile` draws (the port's `break_tile` seam, its own pinned order).
 //! The release's 148 penguin variant roll (`NPC.cs:81106`, `Next(2)`) draws
 //! on the same stream (the shimmer release's runs under `UpdateItems`,
-//! `Main.cs:17779`, after the `ReleaseNPC` gates). The statue-poof/frog `Utils.PoofOfSmoke` draws
+//! `Main.cs:17779`, after the `ReleaseNPC` gates); on a host the conversion
+//! and release run on bare `Main.rand` (`Main.cs:17170`, A09-0025/A09-0026).
+//! The statue-poof/frog `Utils.PoofOfSmoke` draws
 //! (`Utils.cs:1105-1120`) join it through the g61 module's
 //! `poof_of_smoke` at `Center - (20,20)` (`:80855`/`:80884`) — the
 //! gore/dust pools + the `UpdatePlayers` stream, W4-g61 wiring.
@@ -743,7 +745,8 @@ pub(crate) fn update_bug_net(app: &mut App) -> bool {
         actions.push((i, catch_verdict(held.kind, ci, ty, n.ai[2], ncx, pcx)));
     }
     // Apply in slot order. Removals collect indices; the item spawns ride
-    // the `UpdatePlayers` stream (`Main.cs:18034`).
+    // the `UpdatePlayers` stream in SP (`Main.cs:18034`) and the bare
+    // `Main.rand` on a host (`Main.cs:17170`, A09-0025/A09-0026).
     let mut removed: Vec<usize> = Vec::new();
     for (i, verdict) in actions {
         match verdict {
@@ -808,10 +811,14 @@ pub(crate) fn update_bug_net(app: &mut App) -> bool {
     let talk_uid = app.talk_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
     let shop_uid = app.shop_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
     let minion_uid = app.minion_target_uid();
+    // A02-0013: the pre-removal uids re-key the aiStyle-113 `ai[1]` pins to
+    // the compacted slots.
+    let npc_uids: Vec<u32> = app.npcs.iter().map(|n| n.uid).collect();
     for i in removed.into_iter().rev() {
         app.npcs.remove(i);
     }
     app.remap_npc_latches(talk_uid, shop_uid, minion_uid);
+    crate::npc_buffs::remap_sticker_pins(&mut app.projectiles, &npc_uids, &app.npcs);
     // `Player.cs:44075-44080`: the golden/fireproof pair cuts tiles with
     // `cutExtraTiles: true` on every swing tick, AFTER the catch pass.
     if row.cuts_tiles {
@@ -833,13 +840,17 @@ fn poof_of_smoke_packet(poof_at: Vec2) -> crate::net::PoofOfSmoke {
 
 /// `NPC.CatchNPC(i, who)` (`NPC.cs:80863-80899`) — the conversion itself,
 /// shared by the local swing pass and the host's `70` handler
-/// (`MessageBuffer.cs:3102-3110`). Returns `true` when the NPC
+/// (`MessageBuffer.cs:3184-3193`). Returns `true` when the NPC
 /// deactivates (the caller's Vec compaction / the host's slot removal).
-/// The item spawn rides the `UpdatePlayers` stream on the local path;
-/// the `70` handler runs under the host's `UpdateServerOrClient` tick —
-/// the C# `GetData` runs under the same per-message stream swap
-/// (`Main.cs`'s `SwapRandom` around `MessageBuffer.GetData`); the port
-/// keeps the one `UpdatePlayers` seam for both (ANALYSIS).
+/// RNG (A09-0025 / A09-0026): SP's local `ItemCheck` runs inside the
+/// `UpdatePlayers` swap (`Main.cs:18034`), but every conversion on a host
+/// draws on the bare `Main.rand` — the C# `70` `GetData` runs from
+/// `Netplay.UpdateInMainThread()` (`Main.cs:17170`), BEFORE
+/// `DoUpdateInWorld`'s `SwapRandom("DoUpdateInWorld")` (`:17555`/`:18012`),
+/// and the host's own player is a netMode-1 client in C# that only sends
+/// `70` (`NPC.cs:80873-80877`). The port folds that server conversion into
+/// the host's local swing, so `net_mode == 2` (Host local or the `70`
+/// dispatch) draws on `rngs.global()`; netMode 0 keeps `UpdatePlayers`.
 pub(crate) fn catch_npc(app: &mut App, i: usize, who: u8) -> bool {
     catch_npc_with_host(app, i, who, None)
 }
@@ -894,14 +905,19 @@ fn catch_npc_with_host(
             // with NO item. W4-g61 wiring: the `Utils.PoofOfSmoke`
             // visuals (`Utils.cs:1105-1120`) drain through the g61
             // module at `Center - (20,20)` (`:80855`/`:80884`) on the
-            // `UpdatePlayers` stream — the catch runs inside
-            // `Player.ItemCheck` under the `Main.cs:18034` swap (the
-            // Convert arm's item spawn rides the same stream). The
+            // caller's stream — SP's `Player.ItemCheck` runs under the
+            // `Main.cs:18034` `UpdatePlayers` swap; the host's conversion
+            // draws on bare `Main.rand` (`Main.cs:17170`, A09-0025/A09-0026;
+            // the Convert arm's item spawn rides the same stream). The
             // `23` despawn rides the net cadence's gone-diff; the host
             // broadcasts the `106` smoke poof below (c0522, `NPC.cs:80888`).
             if matches!(outcome, CatchOutcome::MysticFrog) {
                 let spot = if let Some(p) = app.player.as_ref() {
-                    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                    let rng = if net_mode == 2 {
+                        app.rngs.global()
+                    } else {
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers)
+                    };
                     crate::npc::caught_mystic_frog_teleport_spot(&app.world, p, cx, cy, rng)
                 } else {
                     None
@@ -922,19 +938,23 @@ fn catch_npc_with_host(
                     // Entry/Exit style-13 effects + the position write +
                     // `teleportTime`/`teleportStyle` grants.
                     let (old_x, old_y) = app.npcs.get(i).map_or((0.0, 0.0), |n| (n.x, n.y));
-                    crate::main_dust::npc_teleport(
-                        app,
-                        crate::main_dust::NpcTeleportReq {
-                            index: i,
-                            old_x,
-                            old_y,
-                            new_x,
-                            new_y,
-                            style: 13,
-                            extra_info: 0,
-                            key: crate::app::RngKey::UpdatePlayers,
-                        },
-                    );
+                    let req = crate::main_dust::NpcTeleportReq {
+                        index: i,
+                        old_x,
+                        old_y,
+                        new_x,
+                        new_y,
+                        style: 13,
+                        extra_info: 0,
+                        key: crate::app::RngKey::UpdatePlayers,
+                    };
+                    // A09-0025 / A09-0026: the host's conversion draws on
+                    // bare `Main.rand` (`Main.cs:17170`), not on UpdatePlayers.
+                    if net_mode == 2 {
+                        npc_teleport_bare(app, req);
+                    } else {
+                        crate::main_dust::npc_teleport(app, req);
+                    }
                     // `:82034-82037` — `Main.netMode == 2 && Style != 4`:
                     // `SendData(65, -1, -1, null, 1, whoAmI, newPos.X,
                     // newPos.Y, Style)`.
@@ -956,7 +976,11 @@ fn catch_npc_with_host(
             }
             let poof_at = Vec2::new(cx - 20.0, cy - 20.0);
             let ctx = app.spawn_ctx();
-            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            let rng = if net_mode == 2 {
+                app.rngs.global()
+            } else {
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers)
+            };
             let mut env = crate::npc_spawn_visuals::SpawnVisualsEnv {
                 world: &app.world,
                 dust: &mut app.dust,
@@ -1005,7 +1029,11 @@ fn catch_npc_with_host(
                     })
                     .unwrap_or((0.0, 0.0))
             };
-            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            let rng = if net_mode == 2 {
+                app.rngs.global()
+            } else {
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers)
+            };
             // The C# `worldItem.Center = center` (`Item.cs:41928`) anchors
             // the drop's CENTRE on the truncated player centre; the centre
             // entry places the port's 16×16 box (`ItemDrop::SIZE`,
@@ -1082,6 +1110,22 @@ fn catch_npc_with_host(
     }
 }
 
+/// [`crate::main_dust::npc_teleport`] on the bare `Main.rand` slot
+/// (`NamedRngs::global`): `NpcTeleportReq` only carries a named
+/// `crate::app::RngKey`, so the slot `req.key` names is lent the global
+/// stream for the call and the advanced state is written back to `global`
+/// (A09-0025 / A09-0026: the host's `NPC.Teleport` from `CatchNPC` runs on
+/// the C# server's bare `Main.rand`, `Main.cs:17170` `GetData` outside
+/// every `SwapRandom`).
+fn npc_teleport_bare(app: &mut App, req: crate::main_dust::NpcTeleportReq) {
+    let global = app.rngs.global().clone();
+    let saved = std::mem::replace(app.rngs.stream(req.key), global);
+    crate::main_dust::npc_teleport(app, req);
+    let advanced = app.rngs.stream(req.key).clone();
+    *app.rngs.stream(req.key) = saved;
+    *app.rngs.global() = advanced;
+}
+
 /// Resolve the host's `Server`: the caller's explicit handle (the `70`
 /// dispatch runs inside `poll_net`'s swapped-out `NetRole::Off`) or the live
 /// `NetRole::Host`. The live role is taken out around the closure so the
@@ -1106,6 +1150,12 @@ fn with_host_server(
 /// `pub(crate)` since W4-d125: the Lacewing death gate's
 /// `AnyInteractions` SP/host split reads it (`NPC.cs:78722-78742`).
 pub(crate) fn app_net_mode(app: &App) -> u8 {
+    // A09-0016: `poll_net` swaps `self.net` to `NetRole::Off` for the
+    // `host_event`/`client_event` dispatch; the live `Main.netMode` stays
+    // the dispatch role (C# never changes it while `GetData` runs).
+    if let Some(mode) = app.net_dispatch_mode {
+        return mode;
+    }
     role_net_mode(&app.net)
 }
 
@@ -1353,7 +1403,17 @@ fn solid_tile(world: &tr_core::World, x: i32, y: i32) -> bool {
 /// The kind resolves through the bestiary NET id (the C# `NPC.type`
 /// space), not the port's internal protocol ids.
 pub(crate) fn release_npc(app: &mut App, x: i32, y: i32, ty: i32, style: i32, who: u8) {
-    release_npc_impl(app, x, y, ty, style, who, false);
+    release_npc_impl(app, x, y, ty, style, who, false, false);
+}
+
+/// [`release_npc`] for the host's `71` `ReleaseNPC` dispatch
+/// (`MessageBuffer.cs:3194-3203`): `host_event` runs while `poll_net` has
+/// swapped `app.net` to `NetRole::Off` (`netglue.rs:778`), so the C#
+/// `Main.netMode == 2` arm is threaded in explicitly (the `catch_npc_host`
+/// precedent). Its 148 variant roll and `NewNPC` FTW roll draw on bare
+/// `Main.rand` (`Main.cs:17170`, A09-0026).
+pub(crate) fn release_npc_host(app: &mut App, x: i32, y: i32, ty: i32, style: i32, who: u8) {
+    release_npc_impl(app, x, y, ty, style, who, false, true);
 }
 
 /// `NPC.ReleaseNPC`'s host/SP body for the shimmer release (the
@@ -1368,7 +1428,7 @@ pub(crate) fn release_npc_resolved(
     style: i32,
     who: u8,
 ) {
-    release_npc_impl(app, x, y, ty, style, who, true);
+    release_npc_impl(app, x, y, ty, style, who, true, false);
 }
 
 fn release_npc_impl(
@@ -1379,6 +1439,7 @@ fn release_npc_impl(
     style: i32,
     who: u8,
     already_resolved: bool,
+    host_dispatch: bool,
 ) {
     // `NPC.cs:81085` — `Type >= 0 && Type < NPCID.Count &&
     // (npcCatchable[Type] || who == Main.myPlayer)`: the local player
@@ -1398,7 +1459,9 @@ fn release_npc_impl(
         .filter(|n| n.hp > 0 && n.release_owner == who)
         .count() as i32;
     let active_players = 1 + app.remote_players.len() as i32;
-    let net_mode = app_net_mode(app);
+    // The `71` dispatch sees `app.net == NetRole::Off` (poll_net's swap)
+    // while C# has `Main.netMode == 2`; `host_dispatch` carries that role.
+    let net_mode = if host_dispatch { 2 } else { app_net_mode(app) };
     if !can_release_npcs(net_mode, live, owned, active_players) {
         return;
     }
@@ -1417,6 +1480,11 @@ fn release_npc_impl(
         // draw below, and only once these gates passed.
         let rng = app.rngs.stream(crate::app::RngKey::UpdateItems);
         release_plan(ty, style, player_dir, rng)
+    } else if net_mode == 2 {
+        // A09-0025 / A09-0026: the host's ReleaseNPC (its folded swing or
+        // the `71` GetData handler) draws on bare `Main.rand` (`Main.cs:17170`).
+        let rng = app.rngs.global();
+        release_plan(ty, style, player_dir, rng)
     } else {
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         release_plan(ty, style, player_dir, rng)
@@ -1424,21 +1492,24 @@ fn release_npc_impl(
     // `NPC.NewNPC`'s For-the-Worthy variant roll (`NPC.cs:81731-81741`):
     // `if (Main.getGoodWorld && Main.rand.Next(3) != 0) { if (Type == 46)
     // Type = 614; if (Type == 62) Type = 66; }`. The draw rides the
-    // caller's `Main.rand` stream: the use path runs under `UpdatePlayers`
-    // (`Main.cs:18034`), the shimmer release (`already_resolved`, the gates
-    // then the 148 roll) under `UpdateItems` (`Main.cs:18059`).
+    // caller's `Main.rand` stream: SP's use path runs under `UpdatePlayers`
+    // (`Main.cs:18034`), the host's release on bare `Main.rand`
+    // (`Main.cs:17170`, A09-0025/A09-0026), the shimmer release
+    // (`already_resolved`, the gates then the 148 roll) under `UpdateItems`
+    // (`Main.cs:18059`).
     let mut spawn_type = plan.spawn_type;
     if app
         .world
         .seeds
         .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
     {
-        let key = if already_resolved {
-            crate::app::RngKey::UpdateItems
+        let rng = if already_resolved {
+            app.rngs.stream(crate::app::RngKey::UpdateItems)
+        } else if net_mode == 2 {
+            app.rngs.global()
         } else {
-            crate::app::RngKey::UpdatePlayers
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers)
         };
-        let rng = app.rngs.stream(key);
         if rng.next_max(3) != 0 {
             match spawn_type {
                 46 => spawn_type = 614,
@@ -2773,6 +2844,205 @@ mod tests {
             *app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             UnifiedRandom::new(nonzero),
             "no FOR_THE_WORTHY → no NewNPC variant draw"
+        );
+    }
+
+    /// A09-0025 — `NPC.cs:80873-80877, 81081-81084`; `Main.cs:17170, 17555,
+    /// 18012`: in C# host&play the local player is a netMode-1 client
+    /// (ItemCheck draws nothing; it only sends 70/71) and the server runs the
+    /// conversion on bare `Main.rand`. The port folds that server conversion
+    /// into the host's local ItemCheck, so on `NetRole::Host` (`net_mode == 2`)
+    /// catch and release must draw on `rngs.global()` and leave
+    /// `UpdatePlayers` untouched; SP (`net_mode == 0`) keeps `UpdatePlayers`.
+    #[test]
+    fn a09_0025_host_local_catch_release_and_frog_draw_on_global() {
+        use crate::app::flow::front_flow_tests::flow_app;
+        use crate::app::{NetRole, RngKey};
+        use crate::npc::NpcKind;
+
+        let base_app = || {
+            let mut app = flow_app(None, vec![], vec![]);
+            app.world = tr_core::World::new("a09_0025".into(), 64, 64);
+            app.gfx_quality.max_dust_to_draw = 6000;
+            let mut p = crate::player::Player::spawn(&app.world);
+            p.x = 100.0;
+            p.y = 100.0;
+            app.player = Some(p);
+            app
+        };
+        let host_app = || {
+            let mut app = base_app();
+            app.net = NetRole::Host(crate::net::Server::start(0, String::new()).unwrap());
+            app
+        };
+
+        // Host catch (Convert): Item.NewItem's draws land on global.
+        let mut app = host_app();
+        let mut n = Npc::new(NpcKind::Goldfish, 50.0, 100.0, 1, 0.0);
+        n.hp = n.max_hp;
+        app.npcs.push(n);
+        *app.rngs.global() = UnifiedRandom::new(11);
+        *app.rngs.stream(RngKey::UpdatePlayers) = UnifiedRandom::new(22);
+        let up_before = app.rngs.stream(RngKey::UpdatePlayers).clone();
+        let g_before = app.rngs.global().clone();
+        let who = app.local_id as u8;
+        assert!(catch_npc(&mut app, 0, who), "Convert deactivates");
+        assert_eq!(app.items.len(), 1);
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdatePlayers),
+            up_before,
+            "host conversion leaves UpdatePlayers untouched"
+        );
+        let (cx, cy) = app.player.as_ref().unwrap().center();
+        let centre = Vec2::new(cx as i32 as f32, cy as i32 as f32);
+        let mut expected = g_before.clone();
+        let mut scratch: Vec<crate::item::ItemDrop> = Vec::new();
+        crate::world_sim::items::spawn_item_drop_centre(
+            &mut scratch,
+            &mut expected,
+            261,
+            1,
+            centre,
+        );
+        assert_eq!(*app.rngs.global(), expected, "host item spawn draws on global");
+
+        // Host release (148 penguin, Next(2)): global advances.
+        let up_before = app.rngs.stream(RngKey::UpdatePlayers).clone();
+        let g_before = app.rngs.global().clone();
+        let who = app.local_id as u8;
+        release_npc(&mut app, 1000, 1000, 148, 0, who);
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdatePlayers),
+            up_before,
+            "host release leaves UpdatePlayers untouched"
+        );
+        let mut expected = g_before;
+        let _ = expected.next_range(0, 2);
+        assert_eq!(*app.rngs.global(), expected, "host 148 Next(2) lands on global");
+
+        // Host mystic frog (687): spot search + NPC.Teleport(13) dust/cue all
+        // draw on bare global; the UpdatePlayers slot is restored untouched.
+        let mut app = host_app();
+        for x in 0..64 {
+            for y in 15..64 {
+                let i = app.world.index(x, y);
+                app.world.tiles[i] = tr_core::Tile { kind: 1, ..Default::default() };
+                app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 800.0;
+        p.y = 100.0;
+        app.player = Some(p);
+        let mut f = Npc::new(NpcKind::BoundTownSlimeYellow, 200.0, 150.0, 1, 0.0);
+        f.hp = f.max_hp;
+        app.npcs.push(f);
+        let who = app.local_id as u8;
+        let up_before = app.rngs.stream(RngKey::UpdatePlayers).clone();
+        let g_before = app.rngs.global().clone();
+        assert!(!catch_npc(&mut app, 0, who), "frog teleports, stays active");
+        assert_eq!(app.npcs[0].teleport_time, 1.0, "NPC.Teleport(13) ran");
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdatePlayers),
+            up_before,
+            "host frog path leaves UpdatePlayers untouched"
+        );
+        assert_ne!(
+            *app.rngs.global(),
+            g_before,
+            "host frog spot search + teleport draws land on global"
+        );
+
+        // SP control: catch + release draw on UpdatePlayers, not global.
+        let mut app = base_app();
+        let mut n = Npc::new(NpcKind::Goldfish, 50.0, 100.0, 1, 0.0);
+        n.hp = n.max_hp;
+        app.npcs.push(n);
+        let who = app.local_id as u8;
+        let up_before = app.rngs.stream(RngKey::UpdatePlayers).clone();
+        let g_before = app.rngs.global().clone();
+        assert!(catch_npc(&mut app, 0, who));
+        assert_eq!(*app.rngs.global(), g_before, "SP catch leaves global untouched");
+        assert_ne!(
+            *app.rngs.stream(RngKey::UpdatePlayers),
+            up_before,
+            "SP catch draws on UpdatePlayers"
+        );
+        let who = app.local_id as u8;
+        let up_before = app.rngs.stream(RngKey::UpdatePlayers).clone();
+        let g_before = app.rngs.global().clone();
+        release_npc(&mut app, 1000, 1000, 148, 0, who);
+        assert_eq!(*app.rngs.global(), g_before, "SP release leaves global untouched");
+        let mut expected = up_before;
+        let _ = expected.next_range(0, 2);
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdatePlayers),
+            expected,
+            "SP 148 Next(2) draws on UpdatePlayers"
+        );
+    }
+
+    /// A09-0026 — `MessageBuffer.cs:3184-3203`, `Main.cs:17170, 17555, 18012`,
+    /// `NPC.cs:80894, 81106, 81734`: the host's `70` `CatchNPC` and `71`
+    /// `ReleaseNPC` run from `Netplay.UpdateInMainThread()` (GetData) BEFORE
+    /// `DoUpdateInWorld`'s `SwapRandom("DoUpdateInWorld")`, so the server's
+    /// draws (`Item.NewItem`, `Next(2)`, FTW `Next(3)`) land on bare
+    /// `Main.rand`. `host_event` runs under poll_net's swapped-out `Off` role
+    /// (`netglue.rs:778`); the handler entry points thread it explicitly and
+    /// must draw on `rngs.global()`, leaving `UpdatePlayers` untouched.
+    #[test]
+    fn a09_0026_host_70_71_handlers_draw_on_bare_global() {
+        use crate::app::flow::front_flow_tests::flow_app;
+        use crate::app::{NetRole, RngKey};
+        use crate::npc::NpcKind;
+
+        let server = crate::net::Server::start(0, String::new()).unwrap();
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = tr_core::World::new("a09_0026".into(), 64, 64);
+        app.net = NetRole::Off; // poll_net's swap during host_event
+        app.world.seeds.insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+
+        // 70 CatchNPC(Convert) from a remote catcher: Item.NewItem on global.
+        let mut n = Npc::new(NpcKind::Goldfish, 50.0, 100.0, 1, 0.0);
+        n.hp = n.max_hp;
+        app.npcs.push(n);
+        *app.rngs.global() = UnifiedRandom::new(101);
+        *app.rngs.stream(RngKey::UpdatePlayers) = UnifiedRandom::new(202);
+        let up_before = app.rngs.stream(RngKey::UpdatePlayers).clone();
+        let g_before = app.rngs.global().clone();
+        assert!(catch_npc_host(&mut app, 0, 1, &server), "70 Convert deactivates");
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdatePlayers),
+            up_before,
+            "70 leaves UpdatePlayers untouched"
+        );
+        let mut expected = g_before;
+        let mut scratch: Vec<crate::item::ItemDrop> = Vec::new();
+        crate::world_sim::items::spawn_item_drop_centre(
+            &mut scratch,
+            &mut expected,
+            261,
+            1,
+            Vec2::new(0.0, 0.0),
+        );
+        assert_eq!(*app.rngs.global(), expected, "70 Item.NewItem draws on global");
+
+        // 71 ReleaseNPC (148) from a remote player: Next(2) + FTW Next(3) on global.
+        let up_before = app.rngs.stream(RngKey::UpdatePlayers).clone();
+        let g_before = app.rngs.global().clone();
+        release_npc_host(&mut app, 1000, 1000, 148, 0, 1);
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdatePlayers),
+            up_before,
+            "71 leaves UpdatePlayers untouched"
+        );
+        let mut expected = g_before;
+        let _ = expected.next_range(0, 2);
+        let _ = expected.next_max(3);
+        assert_eq!(
+            *app.rngs.global(),
+            expected,
+            "71 Next(2) and FTW Next(3) draw on global"
         );
     }
 }

@@ -90,9 +90,11 @@
 //! wrapper passes the port's one-tick `Npc::just_hit` (armed on the strike
 //! tick, cleared in the update tail: the C# `this.justHit` exactly, last
 //! set at `NPC.cs:29419`/`29495`, cleared at `:91755`), NOT a widened
-//! `hurt_cd > 0`; `this.type` rides `ctx.kind`; `defDamage`/`defDefense`
-//! ride the [`Style39Type`] table (the `SetDefaults` rows above — the C#
-//! copies damage/defense into them at the end of `SetDefaults`).
+//! `hurt_cd > 0`; `this.type` rides `ctx.kind`; `defDamage` is the
+//! POST-ScaleStats `Npc::difficulty_damage` (`NPC.cs:18209,18222`), falling
+//! back to the [`Style39Type`] `SetDefaults` row on Classic (A02-0010), and
+//! `defDefense` rides the [`Style39Type`] table (the `SetDefaults` rows
+//! above).
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
@@ -374,6 +376,11 @@ pub fn style39_step_live(
     net_mode: i32,
 ) {
     let ty = ctx.kind;
+    // A02-0010 / `NPC.cs:18209,18222,29480,29655,29752` — the C# `defDamage`
+    // is the POST-ScaleStats damage (`difficulty_damage`, None on Classic =
+    // the SetDefaults row); the walk reset, the lunge lerp and the ball lerp
+    // all start from it.
+    let def_damage = npc.difficulty_damage.unwrap_or_else(|| ty.def_damage());
     // `Gore.NewGore`'s early-outs (`Gore.cs:1362-1394`) consume ZERO draws:
     // the pure server (`Main.netMode == 2`), `Main.gamePaused`,
     // `WorldGen.isGeneratingOrLoadingWorld`, `Type == -1` and a full
@@ -468,7 +475,7 @@ pub fn style39_step_live(
         }
         // `:29479-29488` — the stat resets + the difficulty-scaled kb.
         npc.defense_override = Some(ty.def_defense());
-        npc.damage_override = Some(ty.def_damage());
+        npc.damage_override = Some(def_damage); // A02-0010 / `:29480`
         ctx.knockback_resist = if ty.is_shelly() { 0.75 } else { 0.3 }
             * knockback_multiplier(ctx.difficulty);
         // `:29489-29494` — the wind-up trigger.
@@ -622,7 +629,7 @@ pub fn style39_step_live(
         if ty.is_shelly() {
             num578 = 1.5;
         }
-        let normal = ty.def_damage() as f32 * num578;
+        let normal = def_damage as f32 * num578; // A02-0010 / `:29655`
         npc.damage_override =
             Some(attack_damage_lerp(ctx.difficulty, normal, normal * 0.9));
         npc.defense_override = Some(ty.def_defense() * 2);
@@ -730,8 +737,8 @@ pub fn style39_step_live(
         // defense doubles, kb 0.
         npc.damage_override = Some(attack_damage_lerp(
             ctx.difficulty,
-            ty.def_damage() as f32 * 1.8,
-            ty.def_damage() as f32 * 1.4,
+            def_damage as f32 * 1.8, // A02-0010 / `:29752`
+            def_damage as f32 * 1.4,
         ));
         npc.defense_override = Some(ty.def_defense() * 2);
         ctx.knockback_resist = 0.0;
@@ -1789,6 +1796,42 @@ mod tests {
         style39_step_live(&mut n2, &w, &mut c, &p, &mut rng_net, &mut DustPool::new(), &dc, Some(&mut pool_net), 2);
         assert!(pool_net.slots().iter().all(|g| !g.active), "no gore on the pure server");
         assert_ne!(rng_net, rng_live, "the 4×2 body draws are skipped on netMode 2");
+    }
+
+    /// A02-0010 / `NPC.cs:18209,18222,29480,29655,29752` — the `defDamage`
+    /// the arm reads is the POST-ScaleStats damage (`difficulty_damage`,
+    /// None on Classic = the SetDefaults row): the walk reset, the lunge
+    /// lerp and the ball lerp all start from it (Expert GiantTortoise 160,
+    /// not the 80 row).
+    #[test]
+    fn a02_0010_scaled_def_damage_drives_walk_lunge_and_ball() {
+        let w = air();
+        let p = [cand(5000.0, 2000.0)];
+        let mut rng = UnifiedRandom::new(41);
+        // GiantTortoise in Expert: defDamage 80 → 160.
+        let mut c = ctx_d(Style39Type::GiantTortoise, 2.0);
+        let mut n = npc39(1087.0, 984.0, (46.0, 32.0));
+        n.difficulty_damage = Some(160);
+        n.vy = 0.5; // skip the cliff probe
+        style39_step(&mut n, &w, &mut c, &p, &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
+        assert_eq!(n.damage_override, Some(160), "walk reset to defDamage (:29480)");
+        assert_eq!(n.defense_override, Some(30), "the defDefense row (:29479)");
+        // The lunge: 160·2 = 320 → Expert endpoint 160·2·0.9 = 288.
+        n.ai[0] = 3.0;
+        n.ai[1] = 0.0;
+        n.ai[3] = 0.0;
+        style39_step(&mut n, &w, &mut c, &[cand(1400.0, 1400.0)], &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
+        assert_eq!(n.damage_override, Some(288), "160·2 → 160·2·0.9 (:29655)");
+        assert_eq!(n.ai[1], 2.0, "the launch tick armed");
+        // SolarSroller ball in Expert: 160·1.8 = 288 → 160·1.4 = 224.
+        let mut c2 = ctx_d(Style39Type::SolarSroller, 2.0);
+        let mut n2 = npc39(1087.0, 984.0, (46.0, 32.0));
+        n2.difficulty_damage = Some(160);
+        n2.ai[0] = 6.0;
+        n2.ai[1] = 5.0;
+        n2.ai[2] = 3.0;
+        style39_step(&mut n2, &w, &mut c2, &[cand(1400.0, 1400.0)], &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
+        assert_eq!(n2.damage_override, Some(224), "160·1.8 → 160·1.4 (:29752)");
     }
 }
 

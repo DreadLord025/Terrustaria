@@ -7755,10 +7755,12 @@ impl NpcKind {
             // (`:13356-13357`), 343 38x78 (`:13382-13383`), 344 172x130
             // (`:13397-13398`).
             // I4-4 — the frost elf `scale` rows (1.0/1.05/0.9).
-            NpcKind::ZombieElf
-            | NpcKind::ZombieElfBeard
-            | NpcKind::ZombieElfGirl
-            | NpcKind::GingerbreadMan => (18.0, 40.0),
+            // A02-0007 / `NPC.cs:13321-13353` + `:17854-17855`: 339 (1.05)
+            // and 340 (0.9) bake their scale into the box: 18x40 -> 18x42 /
+            // 16x36. 338 and the Gingerbread Man carry no scale row.
+            NpcKind::ZombieElf | NpcKind::GingerbreadMan => (18.0, 40.0),
+            NpcKind::ZombieElfBeard => (18.0, 42.0),
+            NpcKind::ZombieElfGirl => (16.0, 36.0),
             NpcKind::PresentMimic => (24.0, 24.0),
             NpcKind::Yeti => (38.0, 78.0),
             NpcKind::Everscream => (172.0, 130.0),
@@ -7927,21 +7929,28 @@ impl NpcKind {
             NpcKind::Crab => (28.0, 20.0),            // :9642-9643
             NpcKind::DungeonGuardian => (80.0, 102.0), // :9654-9655
             // W4-d38 b7 — SetDefaults width/height rows.
+            // A02-0007 / `NPC.cs:13282-13320` + `:17854-17855`: the 334-336
+            // `scale` rows (0.9/1.05/0.85) are baked into the box (24x18 ->
+            // 21x16 / 25x18 / 20x15, int-truncated float product); 333 has none.
             NpcKind::SlimeRibbonWhite => (24.0, 18.0),
-            NpcKind::SlimeRibbonYellow => (24.0, 18.0),
-            NpcKind::SlimeRibbonGreen => (24.0, 18.0),
-            NpcKind::SlimeRibbonRed => (24.0, 18.0),
+            NpcKind::SlimeRibbonYellow => (21.0, 16.0),
+            NpcKind::SlimeRibbonGreen => (25.0, 18.0),
+            NpcKind::SlimeRibbonRed => (20.0, 15.0),
             NpcKind::BunnyXmas => (18.0, 20.0),
             // W4-d38 b6 — SetDefaults width/height rows.
             NpcKind::DemonEyeSpaceship => (30.0, 32.0),
             NpcKind::SkeletonTopHat => (18.0, 40.0),
             NpcKind::SkeletonAstonaut => (18.0, 40.0),
-            NpcKind::SkeletonAlien => (18.0, 40.0),
+            // A02-0007 / `NPC.cs:13141-13154` + `:17854-17855`: 18x40 * 1.05
+            // = 18x42.
+            NpcKind::SkeletonAlien => (18.0, 42.0),
             NpcKind::PumpkingBlade => (80.0, 80.0),
             // W4-d38 b5 — SetDefaults width/height rows.
             NpcKind::SlimeMasked => (24.0, 18.0),
             NpcKind::BunnySlimed => (18.0, 20.0),
-            NpcKind::HoppinJack => (34.0, 28.0),
+            // A02-0007 / `NPC.cs:12954-12968` + `:17854-17855`: 34x28 * 1.1
+            // = 37x30.
+            NpcKind::HoppinJack => (37.0, 30.0),
             NpcKind::Ghost => (24.0, 44.0),
             NpcKind::DemonEyeOwl => (30.0, 32.0),
             // W4-d38 b4 — SetDefaults width/height rows.
@@ -8137,7 +8146,10 @@ impl NpcKind {
             // (`:9775-9776`), 82 24x44 (`:9856-9857`), 83/84 40x40
             // (`:9881-9882`/`:9894-9895`), 85 24x24 (`:9907-9908`).
             NpcKind::Antlion => (24.0, 24.0),
-            NpcKind::SpikeBall => (34.0, 34.0),
+            // A02-0007 / `NPC.cs:9720-9736` + `:17854-17855`: 34x34 * 1.5 =
+            // 51x51 (the trap draws at 1.5x, so it collides on the 51x51 box),
+            // not the raw 34x34.
+            NpcKind::SpikeBall => (51.0, 51.0),
             // W4-g8 lane 1 batch 2 — the `SetDefaults` boxes: 103 26x26
             // (`NPC.cs:10219-10220`), 122 20x20 (`:10482-10483`), 164 50x20
             // (`:11061-11062`), 165 36x36 (`:11076-11077`), 169 18x40
@@ -12182,6 +12194,22 @@ fn legacy_net_id_base(net_id: i32) -> Option<i32> {
     Some(NET_ID_MAP[(-net_id - 1) as usize])
 }
 
+/// A02-0008 — the slime variant carried by a legacy negative `23 SyncNPC` net
+/// id (`-1` Slimeling, `-3..-10` Green..Jungle: `NPC.cs:7695-7790`'s
+/// `SetDefaultsFromNetId` rows, `netID = id` at `:8373`; the host now writes
+/// that own netID, `NetMessage.cs:705`). The variant comes from the bestiary
+/// `ENTRIES` rows keyed on those net ids (`bestiary_roster.rs`). `None` for
+/// every other id (the positive 1 is the Blue Slime).
+pub fn slime_variant_from_wire_id(wire: i16) -> Option<SlimeVariant> {
+    if wire >= 0 {
+        return None;
+    }
+    crate::bestiary::ENTRIES
+        .iter()
+        .find(|e| e.net_id == i32::from(wire) && e.kind == NpcKind::Slime)
+        .and_then(|e| e.variant)
+}
+
 /// The inverse of [`wire_net_id`] (`MessageBuffer.cs:1640`'s `ReadInt16` ->
 /// `SetDefaults(num240)` at `MessageBuffer.cs:1667`). `None` for the C# air
 /// (0) and for every positive id that is neither in [`WIRE_IDS`] nor the
@@ -12189,9 +12217,15 @@ fn legacy_net_id_base(net_id: i32) -> Option<i32> {
 /// caller dropping the NPC is a port coverage choice — C# `SetDefaults` for a
 /// positive type ends with `netID = type;`, `NPC.cs:17861`). The legacy
 /// negative ids `-1..-65` resolve through `NPCID.NetIdMap`
-/// (`NPCID.cs:10451-10460`, `FromNetId` `:12478-12484`) to their base kind.
+/// (`NPCID.cs:10451-10460`, `FromNetId` `:12478-12484`) to their base kind;
+/// A02-0008: the slime variant ids (`-1`, `-3..-10`) first decode to
+/// `NpcKind::Slime` (the variant itself is [`slime_variant_from_wire_id`],
+/// resolved through the bestiary `ENTRIES` rows).
 pub fn kind_from_wire_id(wire: i16) -> Option<NpcKind> {
     if wire < 0 {
+        if slime_variant_from_wire_id(wire).is_some() {
+            return Some(NpcKind::Slime);
+        }
         let base = legacy_net_id_base(wire as i32)?;
         return kind_from_net_id(base).map(|(kind, _)| kind);
     }
@@ -13084,10 +13118,20 @@ mod wire_id_tests {
         ] {
             assert_eq!(kind_from_wire_id(wire), Some(kind), "alias {wire}");
         }
+        // A02-0008: the slime variant net ids (`-1` Slimeling, `-3..-10`) decode
+        // to `NpcKind::Slime` through the bestiary ENTRIES rows (the variant is
+        // `slime_variant_from_wire_id`), not through the NetIdMap base of `-1`
+        // (= 81 CorruptSlime). `-2` (Slimer2) is not a port variant.
         for (wire, kind) in [
-            (-1i16, NpcKind::CorruptSlime),
+            (-1i16, NpcKind::Slime),
             (-2, NpcKind::CorruptSlime),
             (-3, NpcKind::Slime),
+            (-4, NpcKind::Slime),
+            (-5, NpcKind::Slime),
+            (-6, NpcKind::Slime),
+            (-7, NpcKind::Slime),
+            (-8, NpcKind::Slime),
+            (-9, NpcKind::Slime),
             (-10, NpcKind::Slime),
             (-11, NpcKind::EaterOfSouls),
             (-27, NpcKind::Zombie),
@@ -13112,6 +13156,43 @@ mod wire_id_tests {
             assert_eq!(kind_from_net_id(id).map(|(k, _)| k), Some(kind), "net {id}");
         }
         assert_eq!(kind_from_net_id(-66), None);
+    }
+
+    /// A02-0008 — the legacy slime variant net ids (`NPC.cs:7695-7790`,
+    /// `netID = id` at `:8373`) decode to `NpcKind::Slime` plus the variant
+    /// from the bestiary `ENTRIES` rows, so `23 SyncNPC` carrying a variant's
+    /// negative id lands on the same slime on the client.
+    #[test]
+    fn a02_0008_slime_variant_net_ids_decode_through_entries() {
+        for variant in [
+            SlimeVariant::Slimeling,
+            SlimeVariant::Green,
+            SlimeVariant::Pinky,
+            SlimeVariant::Baby,
+            SlimeVariant::Black,
+            SlimeVariant::Purple,
+            SlimeVariant::Red,
+            SlimeVariant::Yellow,
+            SlimeVariant::Jungle,
+        ] {
+            let wire = variant.net_id() as i16;
+            assert!(wire < 0, "{variant:?} rides a negative net id");
+            assert_eq!(slime_variant_from_wire_id(wire), Some(variant), "{variant:?}");
+            assert_eq!(kind_from_wire_id(wire), Some(NpcKind::Slime), "{variant:?}");
+            // The client seed applies it: variant tint + scale.
+            let mut n = Npc::new(NpcKind::Slime, 0.0, 0.0, 1, 0.0);
+            n.set_slime_variant(variant);
+            assert_eq!(n.slime, variant);
+            assert_eq!(n.scale, variant.stats().scale);
+            assert_eq!(n.color, variant.stats().color);
+        }
+        // Blue is the positive 1 (no variant lookup); non-variant negatives
+        // keep the NetIdMap base decode.
+        assert_eq!(slime_variant_from_wire_id(1), None);
+        assert_eq!(slime_variant_from_wire_id(-2), None);
+        assert_eq!(slime_variant_from_wire_id(-11), None);
+        assert_eq!(kind_from_wire_id(1), Some(NpcKind::Slime));
+        assert_eq!(kind_from_wire_id(-2), Some(NpcKind::CorruptSlime));
     }
 }
 
@@ -13265,6 +13346,40 @@ mod i4_tail_tests {
         for (kind, want) in cases {
             let n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
             assert_eq!(n.size(), want, "{kind:?}");
+        }
+    }
+
+    /// A02-0007 / `NPC.cs:17854-17855` `(int)(width * scale)` /
+    /// `(int)(height * scale)`: eight scaled kinds kept their raw
+    /// `SetDefaults` box in `size()` while `Npc::new` already drew them at
+    /// `scale` — SpikeBall 70 (1.5), HoppinJack 304 (1.1), SkeletonAlien 324
+    /// (1.05), SlimeRibbonYellow/Green/Red 334-336 (0.9/1.05/0.85),
+    /// ZombieElfBeard/Girl 339/340 (1.05/0.9).
+    #[test]
+    fn a02_0007_size_bakes_the_setdefaults_scale_for_eight_kinds() {
+        let cases = [
+            (NpcKind::SpikeBall, (51.0, 51.0), 1.5f32),
+            (NpcKind::HoppinJack, (37.0, 30.0), 1.1),
+            (NpcKind::SkeletonAlien, (18.0, 42.0), 1.05),
+            (NpcKind::SlimeRibbonYellow, (21.0, 16.0), 0.9),
+            (NpcKind::SlimeRibbonGreen, (25.0, 18.0), 1.05),
+            (NpcKind::SlimeRibbonRed, (20.0, 15.0), 0.85),
+            (NpcKind::ZombieElfBeard, (18.0, 42.0), 1.05),
+            (NpcKind::ZombieElfGirl, (16.0, 36.0), 0.9),
+        ];
+        for (kind, want, scale) in cases {
+            let n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
+            assert_eq!(n.scale, scale, "{kind:?} draw scale");
+            assert_eq!(kind.size(), want, "{kind:?} size()");
+            assert_eq!(n.size(), want, "{kind:?} spawn hitbox");
+        }
+        // Unscaled siblings keep the raw box.
+        for (kind, want) in [
+            (NpcKind::ZombieElf, (18.0, 40.0)),
+            (NpcKind::GingerbreadMan, (18.0, 40.0)),
+            (NpcKind::SlimeRibbonWhite, (24.0, 18.0)),
+        ] {
+            assert_eq!(kind.size(), want, "{kind:?}");
         }
     }
 }

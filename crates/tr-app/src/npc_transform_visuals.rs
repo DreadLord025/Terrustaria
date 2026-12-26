@@ -27,7 +27,9 @@
 //! [`transform_visuals_live`] — the stardust growth 406→405
 //! (`npc.rs::update_stardust_cell`), the larva 428→427
 //! (`npc.rs::update_vortex_headcrab`) and the hornet 427→426
-//! (`npc.rs::update_vortex_alien`) — which spawns the real dust/gore
+//! (`npc.rs::update_vortex_alien`) — and the vampire 158↔159 flip calls it
+//! from the sim's `wants_transform` drain (`world_sim/npcs.rs::update_npcs`,
+//! A02-0017, its `Item8` cue played first) — which spawns the real dust/gore
 //! BODIES through `DustPool::new_dust` / `GorePool::new_gore`, so the
 //! `Dust.NewDust` guards (`Dust.cs:77-101`), the off-screen 10×10 cull
 //! (`:102-108`), the pressure bands (`:121-155`), the low-slot
@@ -64,7 +66,11 @@
 //!   `Gore.NewGore` draws its two kicks: `Next(10, 31)` Y then
 //!   `Next(-20, 21)` X (`Gore.cs:1401-1402`; `ChildSafety.Disabled`
 //!   is true, `GameContent/ChildSafety.cs:15`, so the dangerous-gore re-roll
-//!   never fires). SIX draws + the cue. Neither kind is ported.
+//!   never fires). SIX draws + the cue. Both kinds are live roster
+//!   (W4-g8); WIRED (A02-0017): the sim's `wants_transform` drain
+//!   (`world_sim/npcs.rs::update_npcs`) plays `Item8` first (gate +
+//!   one `Next(-6, 7)` pitch roll, `LegacySoundPlayer.cs:632`) and then
+//!   runs [`transform_visuals_live`] over the live `Main.gore` pool.
 //! * 478→479 (MothronEgg→MothronSpawn, `:81956-81969`): THIRTY
 //!   dust-238 (`NewDust(position, w, h, 238, 0, -2)` — six internal
 //!   draws each, `Dust.cs:177-182`/`:197`; 238 matches no type arm
@@ -96,23 +102,19 @@
 //!
 //! ACTIVATION CONTRACT (W4-c10 final, the per-kind flip-site census):
 //! the three PORTED pairs above are wired at their in-place kind
-//! flips (`npc.rs`); the two UNPORTED pairs stay module-ready —
-//! 158↔159 (VampireBat/Vampire) is claimed by W4-d36's band
-//! (research/109-d36: 159 Vampire ports at proto 762+; 158 VampireBat
-//! skipped to g8 per 108-E2; the flip callers `NPC.cs:23486`/`:59534`
-//! ride `npc_ai_style14::bat_ai`'s cited unported branch + the
-//! aiStyle-3 vampire arm), and 478→479 (MothronEgg/MothronSpawn) is
-//! claimed by W4-d40's 421-490 band (both kinds rostered on their tip,
-//! the aiStyle-89 egg timer's `Transform(479)` at `NPC.cs:38797` is
-//! their wiring step). When those lanes land their flips they call
-//! `transform_visuals(old, new, w, h, rng)` with the NEW type's
-//! SetDefaults box — the vampire arm's cue returns `Item8` for the
-//! caller's `wants_sound` queue.
+//! flips (`npc.rs`); the 158↔159 pair (VampireBat/Vampire — both live
+//! roster since W4-g8) is wired at the sim's `wants_transform` drain
+//! (`world_sim/npcs.rs::update_npcs`, A02-0017): the drain plays the
+//! arm's `SoundID.Item8` cue inline BEFORE the gore rolls (C# plays the
+//! sound first, `:81948`) and then calls [`transform_visuals_live`]
+//! with the NEW type's SetDefaults box. 478→479 (MothronEgg/MothronSpawn)
+//! is handled in-place by `npc_ai_style89` (`research/273` §3, the
+//! hatch-gore arm); its census arm here stays module-ready.
 //!
 //! CODE-ONLY MODE (W4-c10 sweep): the witnesses at the bottom are
 //! WRITTEN NOT RUN; every expected count is hand-derived from the
 //! cited lines.
-#![allow(dead_code)] // the vampire/mothron arms await their lanes' kinds (the activation contract above)
+#![allow(dead_code)] // the mothron census arm awaits its lane's kind (the activation contract above)
 
 use glam::Vec2;
 use tr_core::gore::{GorePool, GORE_SLOTS};
@@ -121,8 +123,9 @@ use tr_core::{UnifiedRandom, World};
 
 /// The cue `TransformVisuals` plays: `SoundID.Item8` =
 /// `LegacySoundStyle(2, 8)` at `base.position` (the 158↔159 arm,
-/// `:81948`). The caller queues it on `wants_sound`
-/// (`NpcSoundCue::Item8`, the caster-puff precedent).
+/// `:81948`). The live caller plays it inline AHEAD of the gore rolls
+/// (C# plays the sound first, so its pitch roll precedes the six kicks);
+/// the returned value is the cue token the census witnesses compare.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransformCue {
     Item8,
@@ -367,6 +370,9 @@ pub fn transform_visuals_live(
     // `:81946-81955` — the vampire flip: Item8 + three gore-99 puffs at
     // y−10, y + INTEGER height/2 − 10 (`:81951`) and y + height − 10, each
     // `velocity *= 0.3` (the `Main.gore[600]` sentinel slot included).
+    // The sound cue is returned, not drawn here: the live caller
+    // (`world_sim/npcs.rs::update_npcs`, A02-0017) plays it BEFORE this
+    // call so its gate + `Next(-6, 7)` pitch roll precede the six kicks.
     if (old_type == 158 && new_type == 159) || (old_type == 159 && new_type == 158) {
         let mut scratch = GorePool::new();
         let g = match gore {
@@ -1131,5 +1137,87 @@ mod tests {
         }
         mirror_gores(&mut b);
         assert_eq!(a, b, "offset 0 leaves the box outside the margin");
+    }
+
+    /// A02-0017 — `NPC.Transform`'s visuals half (`NPC.cs:82116` →
+    /// `TransformVisuals`, `:81946-81955`) is wired into the sim's
+    /// `wants_transform` drain: the live VampireBat 158 → Vampire 159 flip
+    /// plays `SoundID.Item8` (attenuation gate + one `Next(-6, 7)` pitch
+    /// roll, `LegacySoundPlayer.cs:632`) BEFORE the three gore-99 puffs at
+    /// y−10, y + height/2 − 10 and y + height − 10 (height = the NEW 40),
+    /// each `velocity *= 0.3` — exactly 1 + 3×2 draws on the `UpdateNPCs`
+    /// stream and three live `Main.gore` bodies.
+    #[test]
+    fn a02_0017_vampirebat_flip_drains_item8_and_three_gore_99_puffs() {
+        use crate::app::RngKey;
+        use crate::npc::{Npc, NpcKind};
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = World::new("t".into(), 200, 120);
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.x = 1100.0;
+        player.y = 1000.0;
+        app.player = Some(player);
+        // Put the Item8 attenuation camera on the NPC so the pitch roll is
+        // admitted (within the 2500-px radius, `LegacySoundPlayer.cs:160`).
+        let mut listener = app.audio.listener();
+        listener.camera_center = (1000.0, 1000.0);
+        app.audio.set_listener(listener);
+        // The player centre is within 200 px: `bat_ai` queues Transform(159)
+        // and the same tick's drain resolves it.
+        let mut bat = Npc::new(NpcKind::VampireBat, 1000.0, 1000.0, 1, 0.0);
+        bat.hp = bat.max_hp;
+        app.npcs.push(bat);
+        let before = app.rngs.stream(RngKey::UpdateNpcs).clone();
+        crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
+        let vamp = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::Vampire)
+            .expect("the bat's Transform(159) drains into the Vampire");
+        assert!(vamp.wants_transform.is_none(), "the request drained");
+        let (px, py) = (vamp.x + vamp.net_offset.x, vamp.y + vamp.net_offset.y);
+        let (vx, vy) = (vamp.vx, vamp.vy);
+        let scale = vamp.scale;
+        // The C# replay: sound gate + pitch roll FIRST, then the three
+        // gore-99 spawns (each `Next(10, 31)` then `Next(-20, 21)`), each
+        // `velocity *= 0.3` (`:81949-81954`).
+        let mut witness = before;
+        let _pitch = witness.next_range(-6, 7);
+        let mut twin = GorePool::new();
+        let world = app.world.clone();
+        for gy in [py - 10.0, py + 20.0 - 10.0, py + 40.0 - 10.0] {
+            let idx = twin.new_gore(
+                &mut witness,
+                &world,
+                Vec2::new(px, gy),
+                Vec2::new(vx, vy),
+                99,
+                scale,
+            );
+            twin.slot_mut(idx).velocity *= 0.3;
+        }
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdateNpcs),
+            witness,
+            "exactly the Item8 pitch roll + 3×2 gore kicks on UpdateNPCs"
+        );
+        let live: Vec<_> = app
+            .gore
+            .slots()
+            .iter()
+            .filter(|g| g.active && g.gore_type == 99)
+            .collect();
+        let expected: Vec<_> = twin
+            .slots()
+            .iter()
+            .filter(|g| g.active && g.gore_type == 99)
+            .collect();
+        assert_eq!(live.len(), 3, "three gore-99 puffs (`:81949-81954`)");
+        assert_eq!(live.len(), expected.len());
+        for (k, (g, w)) in live.iter().zip(expected.iter()).enumerate() {
+            assert_eq!(g.position, w.position, "gore {k} position");
+            assert_eq!(g.velocity, w.velocity, "gore {k} velocity (×0.3)");
+            assert_eq!(g.scale, w.scale, "gore {k} scale");
+        }
     }
 }

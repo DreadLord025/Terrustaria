@@ -3398,7 +3398,7 @@ impl NpcKind {
 mod data;
 pub use data::{
     EntryStats, FrostDefaults, PumpkinDefaults, SlimeStats, SlimeVariant, kind_from_legacy_name,
-    kind_from_net_id, kind_from_wire_id, wire_net_id,
+    kind_from_net_id, kind_from_wire_id, slime_variant_from_wire_id, wire_net_id,
 };
 pub(crate) use data::entry_stats;
 
@@ -5721,6 +5721,15 @@ pub struct Npc {
     /// The difficulty-scaled knockback resist (`:18179`) — `None` keeps
     /// the kind's classic constant.
     pub difficulty_kb: Option<f32>,
+    /// `NPC.defDamage` / `defDefense` / `defLifeMax` (`NPC.cs:6479-6483`):
+    /// the bases `ScaleStats` snapshots at its tail (`:18209-18211` — the
+    /// `npc_scaling::scale_stats` `def_*` fields), in that order: `(damage,
+    /// defense, life_max)`. `None` = `ScaleStats` never ran (plain Classic
+    /// spawn), so the SetDefaults rows stand. `AI_001_Slimes`' item rows
+    /// (`:61411-61737`) rebuild from these, NEVER from the mutable live
+    /// `damage`/`defense`/`max_hp` (which those rows rewrite each tick).
+    /// A02-0009.
+    pub def_scaled: Option<(i32, i32, i32)>,
 }
 
 /// The 2-D rotation helper for the Dutchman's drop offsets
@@ -6945,6 +6954,44 @@ fn style22_arm(kind: NpcKind) -> Style22Arm {
     }
 }
 
+/// The seed flags `NPC.SetDefaults`' tail reads for its post-default stat
+/// adjustments (`NPC.cs:17883-17894`): `Main.zenithWorld`,
+/// `Main.getGoodWorld`, `Main.tenthAnniversaryWorld` and `Main.remixWorld`
+/// (the Bone Serpent row, `:18007`). A03-0002.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SeedAdjust {
+    pub zenith: bool,
+    pub get_good: bool,
+    pub tenth: bool,
+    pub remix: bool,
+}
+
+impl SeedAdjust {
+    /// The port's `Main.*World` convention over the world seed bits
+    /// (`FOR_THE_WORTHY` = `getGoodWorld`, `TENTH_ANNIVERSARY` =
+    /// `tenthAnniversaryWorld`, `ZENITH` = `zenithWorld`, `REMIX` =
+    /// `remixWorld`).
+    pub(crate) fn from_seeds(seeds: tr_core::seeds::SeedFlags) -> Self {
+        use tr_core::seeds::SeedFlags as F;
+        Self {
+            zenith: seeds.contains(F::ZENITH),
+            get_good: seeds.contains(F::FOR_THE_WORTHY),
+            tenth: seeds.contains(F::TENTH_ANNIVERSARY),
+            remix: seeds.contains(F::REMIX),
+        }
+    }
+
+    pub(crate) fn from_world(world: &World) -> Self {
+        Self::from_seeds(world.seeds)
+    }
+
+    /// True when any of the three `SetDefaults` seed tail methods can write
+    /// (the remix bit alone only modifies the FTW Bone Serpent row).
+    pub(crate) fn active(self) -> bool {
+        self.zenith || self.get_good || self.tenth
+    }
+}
+
 impl Npc {
     /// `NPC.EncourageDespawn` (`NPC.cs:7283-7290`): only ever LOWERS the
     /// `timeLeft` window — a later arm cannot extend it.
@@ -7305,6 +7352,8 @@ impl Npc {
             return None;
         }
         let mut npc = Self::new(NpcKind::EyeOfCthulhu, x, y, -1, 0.0);
+        // A03-0002 — `SetDefaults`' seed tail (EoC 4: tenth-anniversary 0.5x).
+        npc.apply_seed_adjustments(SeedAdjust::from_world(world));
         npc.hp = npc.max_hp;
         Some(npc)
     }
@@ -7387,14 +7436,15 @@ impl Npc {
             return None;
         }
         // `:81608-81610` — `SpawnBoss(num10 * 16 + 8, num11 * 16, 4, plr)`:
-        // `NewNPC`'s bottom-centre anchor (`:81729`).
-        let (w, h) = NpcKind::EyeOfCthulhu.size();
-        let mut npc = Self::new(
+        // `NewNPC`'s bottom-centre anchor (`:81729`) over the seed-adjusted
+        // box (A03-0002: EoC 4 is 0.5x on a Tenth Anniversary world).
+        let mut npc = Self::spawn_seed_adjusted(
             NpcKind::EyeOfCthulhu,
-            num10 as f32 * TILE_PX + 8.0 - w * 0.5,
-            num11 as f32 * TILE_PX - h,
+            num10 as f32 * TILE_PX + 8.0,
+            num11 as f32 * TILE_PX,
             -1,
             0.0,
+            SeedAdjust::from_world(world),
         );
         npc.hp = npc.max_hp;
         // `SpawnBoss` -> `NewNPC` (`NPC.cs:81655`, `:81751`, `:81760-81761`,
@@ -7474,10 +7524,16 @@ impl Npc {
     /// pass: each link spawns its child at the parent's bottom-centre,
     /// `NPC.cs:51954`).
     pub fn spawn_worm_head(world: &World, x_tile: i32, ground_y: i32, kind: NpcKind) -> Self {
-        let (w, h) = kind.size();
-        let x = x_tile as f32 * TILE_PX + 8.0 - w * 0.5;
-        let y = ground_y as f32 * TILE_PX - h;
-        Self::new(kind, x, y, 1, 0.0)
+        // A03-0002 — `SetDefaults`' seed tail over the worm head's EoW 13-15
+        // row (FTW 1.1/1.4 + life/damage/defense) and the Bottom anchor.
+        Self::spawn_seed_adjusted(
+            kind,
+            x_tile as f32 * TILE_PX + 8.0,
+            ground_y as f32 * TILE_PX,
+            1,
+            0.0,
+            SeedAdjust::from_world(world),
+        )
     }
 
     /// Spawns a swimmer standing on the found ground tile inside its water
@@ -8316,6 +8372,7 @@ impl Npc {
             difficulty_scaled: false,
             difficulty_damage: None,
             difficulty_kb: None,
+            def_scaled: None,
             shimmering: false,
             wants_shimmer_transform: false,
             old_pos: [Vec2::ZERO; 60],
@@ -8966,7 +9023,7 @@ impl Npc {
         // in here — a thorns reflect landing in `contact` must survive to
         // the NEXT tick's AI, exactly like the C#'s player-update strike.
         self.just_hit = false;
-        self.post_ai_frame_tail(world, player, rng, dust, dust_ctx, Some(gore));
+        self.post_ai_frame_tail(world, player, rng, dust, dust_ctx, Some(gore), true);
     }
 
     /// `NPC.UpdateNPC_CastLights` (`NPC.cs:93610`): the RNG-bearing flicker
@@ -9068,6 +9125,18 @@ impl Npc {
         audio: Option<&mut crate::audio::Audio>,
         run_preamble: bool,
     ) -> bool {
+        // audit-02 A02-0012 — the audio listener the AI's hoisted sound-pitch
+        // sites re-run the `LegacySoundPlayer.cs:369-436` gate against (the
+        // `npc_ai_style75::item_pitch_draw` precedent); `None` = headless
+        // caller (unit tests, solo paths): the gate passes unconditionally.
+        let sound_listener: Option<crate::sound::Listener> =
+            audio.as_deref().map(|a| a.listener());
+        // `SoundInstanceNpcKilled[10].State == Playing` — the case-4 style-10
+        // playing guard (`LegacySoundPlayer.cs:686-689`) read at the wall's
+        // roar call site (`NPC.cs:25890`). Headless: no slot ever plays.
+        let killed10_playing = audio
+            .as_deref()
+            .is_some_and(|a| a.npc_killed_playing(10));
         if run_preamble {
             // F040 c0863 — `NPC.UpdateNPC_CastLights` (`NPC.cs:93610`) runs
             // BEFORE the AI and the preamble's buff block; its RNG-bearing flicker
@@ -9080,6 +9149,16 @@ impl Npc {
             let buff_ctx = self.buff_context(world);
             let bane = Self::dryad_bane_input(world);
             let buff_flags = self.update_preamble_with(dt, buff_ctx, bane, None);
+            // A02-0001 — `UpdateNPC_SoulDrainDebuff` (`NPC.cs:91609` /
+            // `:92214-92242`) runs right after `UpdateNPC_BuffSetFlags`
+            // (`:91608`) and BEFORE `UpdateNPC_BuffClearExpiredBuffs` /
+            // `UpdateNPC_BuffApplyDOTs` / `UpdateNPC_BuffApplyVFX`
+            // (`:91610-91612`). The clear/DoT passes draw no RNG, so placing
+            // the soul-drain draws ahead of `buff_apply_vfx` keeps the shared
+            // `UpdateNPCs` stream identical (Next(3), the two ±100 offsets,
+            // `Dust.NewDust(235)`'s internal draws and Next(70, 85) precede
+            // the chlorophyte-spore Next(60) and the VFX dust draws).
+            self.soul_drain_tick(player, world, rng, dust, dust_ctx);
             // `UpdateNPC_BuffApplyVFX` (`NPC.cs:91612`) — the per-flag buff dust
             // pass between the DoT pass and the blood-moon transform (the shimmer
             // tail already ran inside the preamble and draws no RNG). The
@@ -9093,10 +9172,8 @@ impl Npc {
                 };
                 self.buff_apply_vfx(&buff_flags, world, rng, dust, dust_ctx, gore_ref);
             }
-            // `UpdateNPC_SoulDrainDebuff` (`NPC.cs:91609` / `:92214-92242`),
-            // then the blood-moon in-place conversion (`:90379` /
-            // `:91911-91963`) and the post-DoT `life <= 0` abort (`:90385-90392`).
-            self.soul_drain_tick(player, world, rng, dust, dust_ctx);
+            // The blood-moon in-place conversion (`:90379` / `:91911-91963`)
+            // and the post-DoT `life <= 0` abort (`:90385-90392`).
             self.blood_moon_transform(world, player);
             if self.hp <= 0 {
                 self.encourage_despawn(0);
@@ -9291,11 +9368,13 @@ impl Npc {
                 // SAME `Next` stream in both seams; the dust-only seam
                 // (`gore == None`) discards the spawned slots.
                 if let Some(g) = gore.as_deref_mut() {
-                    self.update_eye_of_cthulhu(world, player, rng, dust, dust_ctx, g);
+                    self.update_eye_of_cthulhu(
+                        world, player, rng, dust, dust_ctx, g, sound_listener,
+                    );
                 } else {
                     let mut scratch = tr_core::gore::GorePool::new();
                     self.update_eye_of_cthulhu(
-                        world, player, rng, dust, dust_ctx, &mut scratch,
+                        world, player, rng, dust, dust_ctx, &mut scratch, sound_listener,
                     );
                 }
             }
@@ -9582,7 +9661,14 @@ impl Npc {
             // convention), the kind arm becomes the unreachable marker.
             // `npc_expert_mode(world)` is the live `Main.expertMode`
             // feed (not a `false` stand-in).
-            11 => self.update_skeletron(world, player, rng, npc_expert_mode(world)),
+            11 => self.update_skeletron_with_dust(
+                world,
+                player,
+                rng,
+                npc_expert_mode(world),
+                dust,
+                dust_ctx,
+            ),
             // `if (this.aiStyle == 12)` (`NPC.cs:22412-22740`) — the
             // Skeletron hand (36), the style's only user (`SetDefaults`
             // `:9183-9196`). W4-d23 verify-only census: the landed H1-
@@ -9654,7 +9740,14 @@ impl Npc {
             // clamps + 160-px rule, the roar RNG cadence on the caller's
             // `UpdateNPCs` stream). The defective `update_wof` stand-in
             // is retired.
-            27 => self.ai_027_wof_family(world, player, rng, ticker),
+            27 => self.ai_027_wof_family(
+                world,
+                player,
+                rng,
+                ticker,
+                sound_listener,
+                killed10_playing,
+            ),
             // `else if (this.aiStyle == 28)` (`NPC.cs:26228-26385`) —
             // S1-D-3 W-1: the WoF Eye rides `npc_ai_style28::style28_step`
             // (the INT band midpoint, the localAI pacing, the CanHit gate
@@ -10334,7 +10427,16 @@ impl Npc {
             // then to `_ => {}` — the NPCs froze. Each arm now calls the
             // landed machine (the bodies are unchanged; only the wiring is
             // new) and runs the post-`AI()` integration tail.
-            86 => self.axis_style86(world, player, rng, dust, dust_ctx, gore.as_deref_mut(), ticker),
+            86 => self.axis_style86(
+                world,
+                player,
+                rng,
+                dust,
+                dust_ctx,
+                gore.as_deref_mut(),
+                ticker,
+                sound_listener,
+            ),
             87 => self.axis_style87(world, player, rng, dust, dust_ctx, gore.as_deref_mut(), ticker),
             88 => self.axis_style88(world, player, rng, dust, dust_ctx, gore.as_deref_mut(), ticker),
             89 => self.axis_style89(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
@@ -10448,7 +10550,17 @@ impl Npc {
                 // The DD2 kobold explosion quintets need the live pool; the
                 // dust-only seam rolls their draws through a scratch pool
                 // (built inside those arms, the aiStyle-4 convention).
-                self.update_kind_ai(world, player, dt, rng, dust, dust_ctx, gore.as_deref_mut(), ticker)
+                self.update_kind_ai(
+                    world,
+                    player,
+                    dt,
+                    rng,
+                    dust,
+                    dust_ctx,
+                    gore.as_deref_mut(),
+                    ticker,
+                    sound_listener,
+                )
             }
         }
         true
@@ -10462,6 +10574,12 @@ impl Npc {
     /// NPCPlayerInvulnerability`, the friendly/drown/regen block,
     /// `UpdateCollision`) BEFORE `FindFrame` (`NPC.cs:91657-91755`) while the
     /// bare `update_rng*` entries keep their full tail.
+    ///
+    /// A02-0019 — `with_contact`: the solo `update_rng*` entries keep the
+    /// folded player contact pass (`true`), but the live sim passes `false`:
+    /// `Player.Update_NPCCollision` (`Player.cs:27801`, `:31613-31729`) runs
+    /// in the player phase (`world_sim::player::update_player_body`), before
+    /// `UpdateWorld_NPCs` (`Main.cs:18034-18050`).
     pub(crate) fn post_ai_frame_tail(
         &mut self,
         world: &World,
@@ -10470,6 +10588,7 @@ impl Npc {
         dust: &mut tr_core::particles::DustPool,
         dust_ctx: &tr_core::particles::SpawnCtx,
         gore: Option<&mut tr_core::gore::GorePool>,
+        with_contact: bool,
     ) {
         // W4-d44 wire — the world-read entry: the worm's slope probe
         // resolves against the live world (`NPC.cs:73753-73773`); every
@@ -10511,7 +10630,18 @@ impl Npc {
         // runs for every NPC after FindFrame; the mode table decides which
         // kinds shift (I1-9).
         self.update_trails();
-        self.contact(player, rng);
+        // A03-0012 — `StatusFromNPC`'s `Main.expertMode` / `Main.getGoodWorld`
+        // gates (`Player.cs:22502`/`:22589`): the per-tick expert mirror plus
+        // the world's `FOR_THE_WORTHY` seed flag.
+        // A02-0019 — the live sim (`with_contact == false`) runs the contact
+        // pass in the player phase instead; only the solo entries fold it here.
+        if with_contact {
+            let contact_expert = player.buffs.expert_mode;
+            let contact_good_world = world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+            self.contact_with_flags(player, rng, contact_expert, contact_good_world);
+        }
         // `AI_003_Fighters`' tail Transform (`NPC.cs:59527-59536`,
         // `Transform(158)` at `:59534`; W4-d23): the Vampire 159 beyond 300 px
         // from the target's
@@ -11464,14 +11594,11 @@ impl Npc {
                         && !matches!(t.kind, 470 | 475)
                         && tr_core::edit::check_tile_breakability(world, tx, ty) != 2
                     {
-                        // `WorldGen.genRand => Main.rand` (`WorldGen.cs:4349`);
-                        // the port keeps the ladder's genRand arms on the
-                        // `World::frame_rng` mirror (the `editing.rs`
-                        // precedent), the Main.rand draws ride `rng`.
-                        let mut gen_rng = world.frame_rng.clone();
+                        // `WorldGen.genRand => Main.rand` (`WorldGen.cs:4349`):
+                        // both the ladder's genRand arms and the Main.rand
+                        // spawn draws ride the one `rng` pass stream (A05-0001).
                         crate::world_dust_tile::tile_break_burst(
                             rng,
-                            &mut gen_rng,
                             [255, 0, 0],
                             dust,
                             dust_ctx,
@@ -15184,7 +15311,7 @@ impl Npc {
         }
         self.post_ai_common(world, rng, dust, dust_ctx);
         self.just_hit = false;
-        self.post_ai_frame_tail(world, player, rng, dust, dust_ctx, None);
+        self.post_ai_frame_tail(world, player, rng, dust, dust_ctx, None, true);
     }
 
     /// The Martian Officer's bubble lifecycle — `AI_003_Fighters`'s
@@ -15429,44 +15556,257 @@ impl Npc {
         flags
     }
 
-    /// `getGoodAdjustments`'s Golem-family arm (`NPC.cs:18052-18070`) plus
-    /// the `SetDefaults` tail (`:18134-18135`): under `Main.getGoodWorld`
-    /// (For The Worthy) types 245-249 do `scale *= 0.5f`, then
-    /// `width/height = (int)((float)width * scale)` (body 70x70, head 35x35,
-    /// fists 20x15).
-    pub(crate) fn is_golem_family(kind: NpcKind) -> bool {
-        matches!(
-            kind,
-            NpcKind::Golem
-                | NpcKind::GolemHead
-                | NpcKind::GolemFistLeft
-                | NpcKind::GolemFistRight
-                | NpcKind::GolemHeadFree
-        )
+    /// The C# `NPC.type` key of the `SetDefaults` seed tail (`getGoodAdjustments`
+    /// `NPC.cs:17983-18136` / `getTenthAnniversaryAdjustments` `:17904-17972`):
+    /// [`NpcKind::cs_id`] folds the worm segments onto their bestiary head
+    /// (Eater of Worlds body/tail → 13, Destroyer body/tail → 134), but
+    /// `SetDefaults` runs per segment type with separate rows (13/14/15 and
+    /// 134/135/136). A02-0002.
+    pub(crate) fn seed_type(kind: NpcKind) -> u16 {
+        match kind {
+            NpcKind::EaterOfWorldsBody => 14,
+            NpcKind::EaterOfWorldsTail => 15,
+            NpcKind::TheDestroyerBody => 135,
+            NpcKind::TheDestroyerTail => 136,
+            NpcKind::LeechBody => 118,
+            _ => kind.cs_id(),
+        }
+    }
+
+    /// A02-0002 — `NPC.getGoodAdjustments`'s final C# `scale` for `kind` under
+    /// `Main.getGoodWorld` (`NPC.cs:17983-18128`), or `None` for every type the
+    /// method leaves untouched (`:18121-18125`). `base` is the `SetDefaults`
+    /// scale row (1.0 except 113/114 1.2 at `:10397`/`:10415` and 134-136 1.25
+    /// at `:10715`/`:10736`/`:10755`); 39/40/41 assign `1.1f` outright
+    /// (`:18006`) and the remix row multiplies it by `1.2f` (`:18010`).
+    pub(crate) fn good_world_scale(kind: NpcKind, remix_world: bool) -> Option<f32> {
+        let (base, mult) = match Self::seed_type(kind) {
+            13 => (1.0, 1.35),                  // Eater of Worlds head
+            14 | 15 => (1.0, 1.4),              // Eater of Worlds body / tail
+            39 | 40 | 41 => {
+                return Some(if remix_world { 1.1 * 1.2 } else { 1.1 });
+            } // Bone Serpent
+            35 => (1.0, 1.25),                  // Skeletron head
+            36 => (1.0, 1.15),                  // Skeletron hand
+            113 | 114 => (1.2, 0.65),           // Wall of Flesh / eye
+            115 | 116 => (1.0, 1.4),            // The Hungry / Hungry II
+            118 => (1.0, 1.0),                  // Leech (stats only)
+            222 => (1.0, 1.2),                  // Queen Bee
+            245..=249 => (1.0, 0.5),            // Golem family
+            262 => (1.0, 1.3),                  // Plantera
+            266 => (1.0, 1.1),                  // Brain of Cthulhu
+            125 | 126 => (1.0, 0.8),            // Retinazer / Spazmatism
+            127..=131 => (1.0, 1.1),            // Skeletron Prime + limbs
+            134..=136 => (1.25, 1.3),           // The Destroyer family
+            139 => (1.0, 1.6),                  // Probe
+            _ => return None,
+        };
+        Some(base * mult)
     }
 
     /// The `SetDefaults` hitbox (width, height) for `kind` on a world with
-    /// `Main.getGoodWorld` (the `getGoodAdjustments` tail's int-truncated
-    /// `base * 0.5` for the Golem family; every other kind keeps its box).
+    /// `Main.getGoodWorld`: the `getGoodAdjustments` tail's int-truncated
+    /// `(int)(width * scale)` (`NPC.cs:18134-18135`) over the kind's
+    /// already-scaled box (`kind.size()` is the C# `width` after the earlier
+    /// `SetDefaults` tail `:17854-17855`); `None` rows keep their box.
     pub(crate) fn spawn_box(kind: NpcKind, get_good_world: bool) -> (f32, f32) {
         let (w, h) = kind.size();
-        if get_good_world && Self::is_golem_family(kind) {
-            ((w * 0.5) as i32 as f32, (h * 0.5) as i32 as f32)
-        } else {
-            (w, h)
+        if get_good_world {
+            if let Some(scale) = Self::good_world_scale(kind, false) {
+                return ((w * scale) as i32 as f32, (h * scale) as i32 as f32);
+            }
+        }
+        (w, h)
+    }
+
+    /// Apply the complete FTW `getGoodAdjustments` row to a freshly
+    /// constructed NPC via the shared [`Self::apply_seed_adjustments`] tail
+    /// (A02-0002): `scale`, `defense`, `damage`, `lifeMax` and the truncated
+    /// FTW hitbox (`size_override`, the port's `width`/`height`).
+    pub(crate) fn apply_good_world_scale(&mut self, get_good_world: bool) {
+        if get_good_world {
+            self.apply_seed_adjustments(SeedAdjust {
+                get_good: true,
+                ..SeedAdjust::default()
+            });
         }
     }
 
-    /// Apply the Golem family's FTW `getGoodAdjustments` row to a freshly
-    /// constructed NPC: `scale *= 0.5f` and the truncated half-size hitbox
-    /// (`size_override`, the port's `base.width`/`base.height`).
-    pub(crate) fn apply_good_world_scale(&mut self, get_good_world: bool) {
-        if get_good_world && Self::is_golem_family(self.kind) {
-            self.scale *= 0.5;
-            let (w, h) = self.kind.size();
-            self.size_override =
-                Some(((w * self.scale) as i32 as f32, (h * self.scale) as i32 as f32));
+    /// `NPC.SetDefaults`' seed tail for one vanilla type (`NPC.cs:17883-18136`,
+    /// A03-0002): the zenith `getZenithSeedAdjustmentsBeforeEverything`
+    /// (`:17974-17981`), then `getGoodAdjustments` (`:17983-18136`) or else
+    /// `getTenthAnniversaryAdjustments` (`:17904-17972`), keyed by the C#
+    /// `type` (`cs_id`). Mirrors the C# writes: `lifeMax`/`damage`/`defense`/
+    /// `scale` and the tail `width/height = (int)((float)width * scale)` over
+    /// the already-baked `SetDefaults` box (`size_override`). Call once on a
+    /// fresh NPC, before `ScaleStats` (`apply_scale_stats`) and before the
+    /// `NewNPC` Bottom anchor is derived (`spawn_seed_adjusted`).
+    /// `canDisplayBuffs = false` for 245-248 is the existing
+    /// [`Self::can_display_buffs`] kind gate.
+    pub(crate) fn apply_seed_adjustments(&mut self, adj: SeedAdjust) {
+        // No seed flag this tail reads: leave the NPC untouched (a no-op for
+        // plain Classic worlds — no hp reset on the AI fallback path).
+        if !adj.active() {
+            return;
         }
+        // A02-0002 — the C# `NPC.type` key (`seed_type`): `cs_id()` folds the
+        // worm segments onto their head (EoW body/tail → 13, Destroyer
+        // body/tail → 134), but the rows are per segment type (14/15, 135/136).
+        let ty = Self::seed_type(self.kind) as i32;
+        // `getZenithSeedAdjustmentsBeforeEverything` (`NPC.cs:17974-17981`):
+        // types 125-131 and 139 lose 20% lifeMax.
+        let zen_hit = adj.zenith && ((125..=131).contains(&ty) || ty == 139);
+        if zen_hit {
+            self.max_hp = (self.max_hp as f32 * 0.8f32) as i32;
+        }
+        let raw_damage = self.kind.contact_damage();
+        let raw_defense = self.base_defense();
+        let mut sc = self.scale;
+        let mut life = self.max_hp;
+        let mut dmg = self.difficulty_damage.unwrap_or(raw_damage);
+        let mut def = self.defense_override.unwrap_or(raw_defense);
+        let mut hit = false;
+        if adj.get_good {
+            // `getGoodAdjustments` (`NPC.cs:17983-18136`).
+            hit = true;
+            match ty {
+                // `:17986-18000` — 13 1.35 / 14 1.4 / 15 1.4, defense +2.
+                13 => {
+                    sc *= 1.35;
+                    def += 2;
+                }
+                14 | 15 => {
+                    sc *= 1.4;
+                    def += 2;
+                }
+                // `:18001-18013` — 40/39/41 Bone Serpent (+ remix row).
+                39 | 40 | 41 => {
+                    life += 100;
+                    def += 2;
+                    dmg += 4;
+                    sc = 1.1;
+                    if adj.remix {
+                        life += 50;
+                        sc *= 1.2;
+                        def += 4;
+                    }
+                }
+                // `:18014-18021` — Skeletron head 35 1.25 / hand 36 1.15.
+                35 => sc *= 1.25,
+                36 => sc *= 1.15,
+                // `:18022-18041` — WoF 113/114 0.65, lifeMax *1.5, def +3;
+                // The Hungry 115/116 1.4.
+                113 | 114 => {
+                    sc *= 0.65;
+                    life = (life as f64 * 1.5) as i32;
+                    def += 3;
+                }
+                115 | 116 => sc *= 1.4,
+                // `:18042-18047` — Leech 118: damage +10, def +14, lifeMax *3.
+                118 => {
+                    dmg += 10;
+                    def += 14;
+                    life *= 3;
+                }
+                // `:18048-18051` — Queen Bee 222 1.2.
+                222 => sc *= 1.2,
+                // `:18052-18070` — Golem family 245-249 0.5.
+                245..=249 => sc *= 0.5,
+                // `:18071-18074` — Plantera 262 1.3.
+                262 => sc *= 1.3,
+                // `:18075-18080` — Brain of Cthulhu 266: def *1.5, damage *1.2, scale 1.1.
+                266 => {
+                    def = (def as f64 * 1.5) as i32;
+                    dmg = (dmg as f64 * 1.2) as i32;
+                    sc *= 1.1;
+                }
+                // `:18081-18135` — twins 125/126 0.8, Prime limbs 127-131 1.1,
+                // Destroyer 134-136 1.3, Probe 139 1.6.
+                125 | 126 => sc *= 0.8,
+                127..=131 => sc *= 1.1,
+                134..=136 => sc *= 1.3,
+                139 => sc *= 1.6,
+                _ => hit = false,
+            }
+        } else if adj.tenth {
+            if matches!(
+                ty,
+                4 | 13..=15
+                    | 35
+                    | 36
+                    | 113..=116
+                    | 125..=131
+                    | 134..=136
+                    | 139
+                    | 222
+                    | 266
+                    | 267
+                    | 370
+                    | 422
+                    | 493
+                    | 507
+                    | 517
+                    | 636
+            ) {
+                // `getTenthAnniversaryAdjustments` (`NPC.cs:17904-17972`): 0.5x.
+                sc *= 0.5;
+                hit = true;
+            }
+        } else {
+            hit = false;
+        }
+        // `NPC.cs:17970-17971` — the tenth `getTenthAnniversaryAdjustments`
+        // tail is UNCONDITIONAL for every type (no early return in the C#
+        // method): `width/height = (int)((float)width * scale)`. Scale-1.0
+        // kinds keep their box; the non-1.0 default-scale rows (King Slime
+        // 1.25 etc.) rescale again, verbatim. The port's `Slime` variant box
+        // is exempt (its `size()` rides `SlimeVariant::hitbox`).
+        let tenth_tail = adj.tenth && !adj.get_good && self.kind != NpcKind::Slime;
+        if hit {
+            self.scale = sc;
+            self.max_hp = life;
+            if dmg != raw_damage {
+                self.difficulty_damage = Some(dmg);
+            }
+            if def != raw_defense {
+                self.defense_override = Some(def);
+            }
+        }
+        if hit || tenth_tail {
+            // `NPC.cs:18134-18135` / `:17970-17971` — the tail
+            // `width = (int)((float)width * scale)`,
+            // `height = (int)((float)height * scale)`.
+            let (w, h) = self.kind.size();
+            let (nw, nh) = ((w * sc) as i32 as f32, (h * sc) as i32 as f32);
+            if hit || nw != w || nh != h {
+                self.size_override = Some((nw, nh));
+            }
+        }
+        if hit || zen_hit {
+            // `SetDefaults` tail `life = lifeMax` (`NPC.cs:17901`): only on a
+            // run that actually adjusted this kind.
+            self.hp = self.max_hp;
+        }
+    }
+
+    /// A fresh `NewNPC`-shaped spawn (`NPC.cs:81747-81749`) with the
+    /// `SetDefaults` seed tail applied (A03-0002): `Bottom = (bottom_x,
+    /// bottom_y)` is resolved over the ADJUSTED box
+    /// (`position = (X - width/2, Y - height)`).
+    pub(crate) fn spawn_seed_adjusted(
+        kind: NpcKind,
+        bottom_x: f32,
+        bottom_y: f32,
+        facing: i32,
+        hop_timer: f32,
+        adj: SeedAdjust,
+    ) -> Self {
+        let mut n = Self::new(kind, 0.0, 0.0, facing, hop_timer);
+        n.apply_seed_adjustments(adj);
+        let (w, h) = n.size();
+        n.x = bottom_x - w * 0.5;
+        n.y = bottom_y - h;
+        n
     }
 
     /// `NPC.canDisplayBuffs` (`NPC.cs:6213`; reset true at `:8531`): cleared
@@ -16569,6 +16909,7 @@ impl Npc {
         self.def_defense_override = None;
         self.difficulty_damage = None;
         self.difficulty_kb = None;
+        self.def_scaled = None;
         self.difficulty_scaled = false;
         // `NPC.cs:8582` — `timeLeft = activeTime` (750).
         self.despawn_timer = Self::ACTIVE_TIME;
@@ -16583,6 +16924,11 @@ impl Npc {
         let scale_strength = player
             .and_then(|p| p.game_mode_difficulty_override)
             .map(|v| v + if ftw { 1.0 } else { 0.0 });
+        // A02-0002 — `SetDefaults`'s seed tail (`NPC.cs:17883-17894` ->
+        // `:17974-18136`): the zenith / `getGoodAdjustments` (FTW scale,
+        // defense, damage, lifeMax and the truncated hitbox) run BEFORE
+        // `ScaleStats` (`:17900`).
+        self.apply_seed_adjustments(SeedAdjust::from_seeds(world.seeds));
         self.apply_scale_stats(world, scale_strength, &[]);
         self.difficulty_scaled = true;
         let (_, new_h) = self.size();
@@ -16844,6 +17190,8 @@ impl Npc {
         player: &Player,
         rng: &mut UnifiedRandom,
         ticker: u64,
+        listener: Option<crate::sound::Listener>,
+        killed10_playing: bool,
     ) {
         let cand = crate::npc_target::session_candidate_for(player, self.kind);
         let players = [cand];
@@ -16878,6 +17226,11 @@ impl Npc {
                 // `Main.EverLastingTicker` from the axis ticker.
                 ticker,
                 rng,
+                // audit-02 A02-0012 — the `:25890` roar's gate listener and
+                // the style-10 playing guard (`LegacySoundPlayer.cs:369-436`,
+                // `:686-689`); `None`/false on the headless solo path.
+                listener,
+                npc_killed_10_playing: killed10_playing,
                 spawns: &mut spawns,
             };
             crate::npc_ai_style27::style27_step(self, world, &mut ctx);
@@ -18093,6 +18446,7 @@ impl Npc {
         dust_ctx: &tr_core::particles::SpawnCtx,
         _gore: Option<&mut tr_core::gore::GorePool>,
         ticker: u64,
+        listener: Option<crate::sound::Listener>,
     ) {
         let ty = self.kind.cs_id() as i32;
         let cand = crate::npc_target::session_candidate_for(&*player, self.kind);
@@ -18103,6 +18457,7 @@ impl Npc {
             dust,
             dust_ctx,
             rng,
+            listener,
         };
         // The machine scans the sibling slots for the repulsion; the live
         // sim runs the pooled arm (`world_sim/npcs.rs`, style == 86) over the
@@ -19761,6 +20116,7 @@ impl Npc {
         dust_ctx: &tr_core::particles::SpawnCtx,
         gore: Option<&mut tr_core::gore::GorePool>,
         ticker: u64,
+        listener: Option<crate::sound::Listener>,
     ) {
         match self.kind {
             // S1-D-3ff wave A: the nine LOW-id slimes ride the same
@@ -20241,7 +20597,9 @@ impl Npc {
             // The saucer core: aiStyle 76's machine (`NPC.cs:36071-36520`)
             // — R35's branch owns it; the mounts (392/393/394) ride the
             // aiStyle-75 axis above.
-            NpcKind::MartianSaucerCore => self.update_saucer_core(world, player, rng),
+            NpcKind::MartianSaucerCore => {
+                self.update_saucer_core(world, player, rng, listener)
+            }
             NpcKind::MartianSaucer
             | NpcKind::MartianSaucerTurret
             | NpcKind::MartianSaucerCannon => {
@@ -20272,6 +20630,11 @@ impl Npc {
             // The DD2 goblins: aiStyle 107's improved walker.
             NpcKind::DD2GoblinT1 | NpcKind::DD2GoblinT2 | NpcKind::DD2GoblinT3 => {
                 self.update_dd2_goblin(world, player, dt, rng, dust, dust_ctx)
+            }
+            // A02-0003 — the Goblin Shark (620): aiStyle 107's `case 620:`
+            // arm (`NPC.cs:64421-64533`) plus the shared `AI_107` walker tail.
+            NpcKind::GoblinShark => {
+                self.update_goblin_shark(world, player, rng, dust, dust_ctx)
             }
             // The DD2 support families (`AI_107_ImprovedWalkers`'s arms):
             // the bombers, the javelin throwers, the materializing
@@ -21075,6 +21438,14 @@ impl Npc {
             }
             // The 688-roster tail: kinds whose AI rides the style axis or
             // ships unwired in the kind match take no extra step here.
+            // A02-0004 — `if (this.aiStyle == 3) { this.AI_003_Fighters();
+            // return; }` (`NPC.cs:20017-20021`): an aiStyle-3 kind with no
+            // dedicated arm above (the `npc_ai_style3::fallback_fighter`
+            // roster, plus anything future the style axis misses) still
+            // runs the shared fighter core instead of freezing here.
+            _ if self.kind.ai_style() == 3 => {
+                crate::npc_ai_style3::fighter_core_step(self, world, player, rng);
+            }
             _ => {}
         }
     }
@@ -29132,6 +29503,7 @@ impl Npc {
         dust: &mut tr_core::particles::DustPool,
         dust_ctx: &tr_core::particles::SpawnCtx,
         gore: &mut tr_core::gore::GorePool,
+        listener: Option<crate::sound::Listener>,
     ) {
         let (w, h) = self.size();
         let (pcx, pcy) = player.center();
@@ -29325,17 +29697,22 @@ impl Npc {
                         }
                         self.wants_servant = Some((sx, sy, vx, vy));
                         // `:20253` — the int PlaySound(3) at the spawn point
-                        // (Style defaults 1): case 3's pitch draw
-                        // `Main.rand.Next(-10, 11)` (`LegacySoundPlayer.cs:670`)
-                        // lands BEFORE the 10 dusts, so it is consumed here on
-                        // the UpdateNPCs stream and the cue carries it
-                        // (`NpcHitPitched`) — the drain draws nothing more.
-                        let pitch = rng.next_range(-10, 11);
-                        self.wants_sound.push(NpcSoundRequest {
-                            cue: NpcSoundCue::NpcHitPitched(pitch),
-                            x: sx,
-                            y: sy,
-                        });
+                        // (Style defaults 1): the attenuation gate
+                        // (`LegacySoundPlayer.cs:369-436`) runs FIRST; only when
+                        // it passes does case 3 draw the pitch
+                        // `Main.rand.Next(-10, 11)` (`:670`), BEFORE the 10
+                        // dusts, so it is consumed here on the UpdateNPCs
+                        // stream and the cue carries it (`NpcHitPitched`) — the
+                        // drain draws nothing more. A refused play draws nothing
+                        // and queues no cue (audit-02 A02-0012).
+                        if crate::sound::sound_pitch_gate(3, sx, sy, listener) {
+                            let pitch = rng.next_range(-10, 11);
+                            self.wants_sound.push(NpcSoundRequest {
+                                cue: NpcSoundCue::NpcHitPitched(pitch),
+                                x: sx,
+                                y: sy,
+                            });
+                        }
                         // W4-d52 — the burst's ten type-5 dusts
                         // (`NPC.cs:20254-20257`, site 20256): AFTER the
                         // NewNPC + the PlaySound(3) pitch draw (the port's
@@ -29512,17 +29889,22 @@ impl Npc {
                         // SKIPPED — restored on the caller's stream.
                         //
                         // `:20431` — the int PlaySound(3) runs BEFORE the
-                        // gore/dust draws; case 3's pitch draw
-                        // `Main.rand.Next(-10, 11)` (`LegacySoundPlayer.cs:670`)
-                        // is consumed here on the UpdateNPCs stream and the
-                        // cue carries it (`NpcHitPitched`) — the drain draws
-                        // nothing more.
-                        let pitch = rng.next_range(-10, 11);
-                        self.wants_sound.push(NpcSoundRequest {
-                            cue: NpcSoundCue::NpcHitPitched(pitch),
-                            x: self.x,
-                            y: self.y,
-                        });
+                        // gore/dust draws; the attenuation gate
+                        // (`LegacySoundPlayer.cs:369-436`) runs first and only
+                        // when it passes does case 3 draw the pitch
+                        // `Main.rand.Next(-10, 11)` (`:670`), consumed here on
+                        // the UpdateNPCs stream and carried by the cue
+                        // (`NpcHitPitched`) — the drain draws nothing more. A
+                        // refused play draws nothing and queues no cue
+                        // (audit-02 A02-0012).
+                        if crate::sound::sound_pitch_gate(3, self.x, self.y, listener) {
+                            let pitch = rng.next_range(-10, 11);
+                            self.wants_sound.push(NpcSoundRequest {
+                                cue: NpcSoundCue::NpcHitPitched(pitch),
+                                x: self.x,
+                                y: self.y,
+                            });
+                        }
                         // `:20432-20441` — 2×3 gores (8, 7, 6) then the
                         // 20 type-5 dusts, via the shared tested helper.
                         crate::eoc_fight::spin_handoff_burst(
@@ -31997,18 +32379,25 @@ impl Npc {
     ///   and the 800-tick spin transition (`:22034`/`:22059`/`:22144`).
     ///
     /// The hands' spawn rides the sim's pass (the C#'s `ai[0] == 0` init,
-    /// `:22032-22050`). The head dust trail (`:22394-22409` — no rand draws,
-    /// fixed velocities) and the getGoodWorld|flag21 Dark-Caster spawn block
-    /// (`:22236-22274`) are the documented skips (S10/S12). The getGoodWorld
-    /// rows (`:22089-22092`/`:22172-22178`/`:22359-22362`), the
+    /// `:22032-22050`). The head dust trail (`:22394-22409`) is wired
+    /// (A02-0015): after the state match and its velocity writes, before the
+    /// movement integration, through `npc_dust::skeletron_trail` on the live
+    /// `UpdateNPCs` stream — three `Dust.NewDust` calls whose pool internals
+    /// draw `Main.rand` (the old "no rand draws" note was wrong; the
+    /// velocities are fixed, the internals are not). The getGoodWorld|flag21
+    /// Dark-Caster spawn block (`:22236-22274`) remains the documented skip
+    /// (S10). The getGoodWorld rows
+    /// (`:22089-22092`/`:22172-22178`/`:22359-22362`), the
     /// `reflectsProjectiles` reset/arm (`:22030`/`:22230-22235`) and the
     /// flag21 taunt roll (`:22146-22150`) are ported (audit 4 c8079).
-    fn update_skeletron(
+    fn update_skeletron_with_dust(
         &mut self,
         world: &World,
         player: &Player,
         rng: &mut UnifiedRandom,
         expert: bool,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
         let (w, h) = self.size();
         let (pcx, pcy) = player.center();
@@ -32147,8 +32536,13 @@ impl Npc {
                 // (800 ticks → the spin, with the retarget), the rotation
                 // and the hover acceleration.
                 // `:22130-22134` — damage = defDamage, red-hat ×1.3.
+                // A02-0005 / `NPC.cs:22130-22134`: defDamage is the
+                // ScaleStats-scaled damage (`:18209`), not the Classic row.
                 self.damage_override = if flag21 {
-                    Some((self.kind.contact_damage() as f64 * 1.3) as i32)
+                    let def_damage = self
+                        .difficulty_damage
+                        .unwrap_or_else(|| self.kind.contact_damage());
+                    Some((def_damage as f64 * 1.3) as i32)
                 } else {
                     None
                 };
@@ -32260,7 +32654,11 @@ impl Npc {
                 }
                 // `:22296-22301` — the difficulty damage lerp (classic
                 // endpoint = defDamage; the red-hat ×1.3 on top).
-                let def_damage = self.kind.contact_damage();
+                // A02-0005 / `NPC.cs:22297`: defDamage is the ScaleStats
+                // scaled damage (`:18209`), not the Classic row.
+                let def_damage = self
+                    .difficulty_damage
+                    .unwrap_or_else(|| self.kind.contact_damage());
                 let mut damage = attack_damage_lerp_skeletron(
                     if expert { 2.0 } else { 1.0 },
                     def_damage as f32,
@@ -32328,6 +32726,30 @@ impl Npc {
             }
             _ => {}
         }
+        // A02-0015 / `NPC.cs:22394-22409` — the state-write dust trail: after
+        // the state match and its velocity writes, before the movement
+        // integration (the C# `return` at `:22410` precedes `UpdateNPC`'s
+        // position add). Gate: `ai[1] != 2f && ai[1] != 3f && type != 68 &&
+        // (num173 != 0 || !Main.expertMode)` — `num173` is the expert
+        // hands-alive scan (`hands` above); classic passes the last disjunct.
+        if self.ai[1] != 2.0
+            && self.ai[1] != 3.0
+            && self.kind.cs_id() != 68
+            && (hands != 0 || !expert)
+        {
+            crate::npc_dust::skeletron_trail(
+                self.x,
+                self.y,
+                w as i32,
+                h,
+                self.vx,
+                self.vy,
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
+        }
         // `direction` is owned by TargetClosest (`:22034`/`:22059`/`:22144`):
         // the aiStyle-11 block never writes `direction` or `spriteDirection`
         // from the velocity (audit 4 c8080-c8082), so the facing holds until
@@ -32337,6 +32759,29 @@ impl Npc {
         if self.y > world.height as f32 * TILE_PX + 400.0 {
             self.hp = 0;
         }
+    }
+
+    /// Standalone Skeletron-head entry (tests + the legacy witness walk):
+    /// the dust pool is scratch, the live sim uses the with-dust arm
+    /// (the `update_king_slime`/`update_nebula_floater` convention).
+    #[cfg(test)]
+    fn update_skeletron(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+        expert: bool,
+    ) {
+        let mut dust = tr_core::particles::DustPool::new();
+        let dust_ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(world.width as f32 * TILE_PX, world.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        self.update_skeletron_with_dust(world, player, rng, expert, &mut dust, &dust_ctx);
     }
 
     // S1-D-3 W-1: `update_wof` (the M4-BOSS-6b aiStyle-27 stand-in) and
@@ -41810,6 +42255,482 @@ impl Npc {
         }
     }
 
+    /// A02-0003 — `AI_107_ImprovedWalkers`'s Goblin Shark arm (`case 620:`,
+    /// `NPC.cs:64421-64533`) and the shared `AI_107` tail it rides
+    /// (`:64534-65222`): the wet homing swim (`flag27`, `:64604-64645`), the
+    /// day `flag24` walk + `EncourageDespawn(10)` (`:64809-64853`), the night
+    /// (`flag12`) 60-tick BloodShot (811) burst cycled by the `ai[1]`
+    /// countdown (`num8 = 60`, `num9 = 40` / `ai[1] - 1`, `:64854-64983`), the
+    /// alpha fade-in dust burst (`:64463-64498`) and the shared ground jump
+    /// ladder (`ai107_ground_probe`, `:64984-65143`). Type 620 is not in
+    /// `FighterUsesDD2PortalAppearEffect` / `BelongsToInvasionOldOnesArmy`
+    /// (`NPCID.cs`), so `flag2` / portal / melee-hold arms are off and
+    /// targeting is plain `TargetClosest` (`NPCUtils.TargetClosestCommon`).
+    fn update_goblin_shark(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
+        /// `NPCAimedTarget` (`NPCAimedTarget.cs:6-54`) over the port's single
+        /// session player slot 0; an absent target reads the struct default
+        /// (position (0,0), 0x0, `Type == None`).
+        #[derive(Clone, Copy)]
+        struct SharkTarget {
+            valid: bool,
+            x: f32,
+            y: f32,
+            w: i32,
+            h: i32,
+        }
+        impl SharkTarget {
+            fn from_target(target: i32, player: &Player) -> Self {
+                if target == 0 && !player.dead && !player.ghost {
+                    Self {
+                        valid: true,
+                        x: player.x,
+                        y: player.y,
+                        w: player.width as i32,
+                        h: player.height as i32,
+                    }
+                } else {
+                    Self {
+                        valid: false,
+                        x: 0.0,
+                        y: 0.0,
+                        w: 0,
+                        h: 0,
+                    }
+                }
+            }
+            /// `NPCAimedTarget.Center` = `Position + Size / 2f`.
+            fn cx(&self) -> f32 {
+                self.x + self.w as f32 / 2.0
+            }
+            fn cy(&self) -> f32 {
+                self.y + self.h as f32 / 2.0
+            }
+        }
+        let (w, h) = self.size();
+        let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
+        // `NPC.GetTargetData` (`NPC.cs:6932-6943`): the pre-switch snapshot.
+        let mut td = SharkTarget::from_target(self.target, player);
+        // `:63714` — the AI-entry `flag`: zero velocity and not just hit.
+        let flag = self.vx == 0.0 && self.vy == 0.0 && !self.just_hit;
+        // `:63790-63810` — 620 has no portal-appear row: both flags reset.
+        self.live_no_gravity = false;
+        self.live_no_tile_collide = false;
+        // ---- `case 620:` (`NPC.cs:64421-64533`) -----------------------------
+        let flag27 = self.wet;
+        let day_time = world.day_time;
+        let mut flag12 = true;
+        let mut flag24 = true;
+        let flag21 = !day_time;
+        let flag15 = self.ai[1] > 40.0;
+        let num8 = 60.0f32;
+        let num9 = if self.ai[1] > 10.0 && self.ai[1] <= 40.0 && (self.ai[1] as i32) % 5 == 0 {
+            self.ai[1] - 1.0
+        } else {
+            40.0
+        };
+        // `vector = (-4 * direction, -20)`.
+        let vec_x = -4.0 * self.facing as f32;
+        let vec_y = -20.0;
+        let num15 = 0.15f32;
+        let num16 = 2.5f32;
+        let num13 = 600.0f32;
+        let num10 = 13.0f32;
+        let num11 =
+            crate::npc_ai_style37::attack_damage_for_projectiles(self.difficulty, 40.0, 30.0);
+        let num23 = 8.0f32;
+        let num24 = 0.07f32 * 3.0;
+        let num25 = 0.9f32;
+        let octant = |dx: f32, dy: f32| -> f32 {
+            if dy.abs() > dx.abs() * 2.0 {
+                if dy > 0.0 {
+                    1.0
+                } else {
+                    5.0
+                }
+            } else if dx.abs() > dy.abs() * 2.0 {
+                3.0
+            } else if dy > 0.0 {
+                2.0
+            } else {
+                4.0
+            }
+        };
+        // `:64452-64462` — the burst sound cues at the pre-decrement `ai[1]`.
+        if self.ai[0] > 0.0 {
+            if self.ai[1] == 40.0 {
+                self.wants_sound.push(NpcSoundRequest {
+                    cue: NpcSoundCue::DrakinShot,
+                    x: cx,
+                    y: cy,
+                });
+            } else if self.ai[1] == 60.0 {
+                self.wants_sound.push(NpcSoundRequest {
+                    cue: NpcSoundCue::DrakinBreathIn,
+                    x: cx,
+                    y: cy,
+                });
+            }
+        }
+        // `:64463-64498` — the `netOffset` dust block (alpha-255 burst, the
+        // -15 fade with its 2-dust trail, then the 1-in-3 dust).
+        let (ox, oy) = (self.x + self.net_offset.x, self.y + self.net_offset.y);
+        if self.alpha == 255 {
+            self.sprite_dir = self.facing;
+            self.vy = -6.0;
+            self.net_update = true;
+            for _ in 0..35 {
+                let idx = dust.new_dust_direct(
+                    rng,
+                    dust_ctx,
+                    world,
+                    Vec2::new(ox, oy),
+                    w as i32,
+                    h as i32,
+                    5,
+                    0.0,
+                    0.0,
+                    0,
+                    tr_core::particles::Color::default(),
+                    1.0,
+                );
+                let d = dust.slot_mut(idx);
+                d.scale = 1.0 + rng.next_float() * 0.5;
+                d.fade_in = 1.5 + rng.next_float() * 0.5;
+                d.velocity += Vec2::new(self.vx, self.vy) * 0.5;
+            }
+        }
+        self.alpha = self.alpha.saturating_sub(15);
+        if self.alpha != 0 {
+            for _ in 0..2 {
+                let idx = dust.new_dust_direct(
+                    rng,
+                    dust_ctx,
+                    world,
+                    Vec2::new(ox, oy),
+                    w as i32,
+                    h as i32,
+                    5,
+                    0.0,
+                    0.0,
+                    0,
+                    tr_core::particles::Color::default(),
+                    1.0,
+                );
+                let d = dust.slot_mut(idx);
+                d.scale = 1.0 + rng.next_float() * 0.5;
+                d.fade_in = 1.5 + rng.next_float() * 0.5;
+                d.velocity += Vec2::new(self.vx, self.vy) * 0.3;
+            }
+        }
+        if rng.next_max(3) == 0 {
+            let idx = dust.new_dust_direct(
+                rng,
+                dust_ctx,
+                world,
+                Vec2::new(ox, oy),
+                w as i32,
+                h as i32,
+                5,
+                0.0,
+                0.0,
+                50,
+                tr_core::particles::Color::default(),
+                1.3,
+            );
+            dust.slot_mut(idx).velocity = Vec2::ZERO;
+        }
+        // `:64499-64532` — daytime disables the night burst/walk flags (and
+        // arms `flag23` for the despawn); at night a grounded shark with the
+        // target directly above within `width * 3` and line of sight leaps
+        // out of the water by the tile distance (`num32 < 27`).
+        if day_time {
+            flag12 = false;
+            flag24 = false;
+        } else {
+            let td_hb_y = td.y as i32;
+            let td_hb_bottom = td_hb_y + td.h;
+            let td_hb_cx = (td.x as i32) + td.w / 2;
+            if self.vy == 0.0
+                && (td_hb_bottom as f32) < self.y
+                && ((cx - td_hb_cx as f32).abs() < w * 3.0)
+                && crate::projectile::can_hit(
+                    world,
+                    self.x,
+                    self.y,
+                    w,
+                    h,
+                    td.x as i32 as f32,
+                    td_hb_y as f32,
+                    td.w as f32,
+                    td.h as f32,
+                )
+            {
+                let num32 = ((self.y + h - 16.0 - td_hb_bottom as f32) / 16.0) as i32;
+                if num32 < 27 {
+                    self.vy = if num32 < 11 {
+                        -11.0
+                    } else if num32 < 15 {
+                        -13.0
+                    } else if num32 < 19 {
+                        -14.0
+                    } else {
+                        -15.9
+                    };
+                }
+            }
+        }
+        // `:64604-64645` — `flag27` (wet): noGravity, wall bounce, line-of-
+        // sight homing at 5 px/tick (`Lerp` 0.05), else the `(direction, -1)`
+        // swim at 5/3/8 by vertical velocity (`Lerp` 0.04/0.1); the C#
+        // `return` leaves only the AI, the body still collides with tiles.
+        if flag27 {
+            self.live_no_gravity = true;
+            let cand = crate::npc_target::session_candidate_for(player, self.kind);
+            crate::npc_target::target_closest(self, world, &[cand], false, 107, 0);
+            if self.collide_x {
+                self.vx = -self.old_vx;
+            }
+            if self.vx != 0.0 {
+                self.facing = math_sign(self.facing as f32) as i32;
+            }
+            if crate::projectile::can_hit(
+                world,
+                self.x,
+                self.y,
+                w,
+                h,
+                td.x,
+                td.y,
+                td.w as f32,
+                td.h as f32,
+            ) {
+                let (dx, dy) = (td.cx() - cx, td.cy() - cy);
+                let len = (dx * dx + dy * dy).sqrt();
+                let (ux, uy) = if len > 0.0 {
+                    (dx / len, dy / len)
+                } else {
+                    (0.0, 0.0)
+                };
+                self.vx += (ux * 5.0 - self.vx) * 0.05;
+                self.vy += (uy * 5.0 - self.vy) * 0.05;
+            } else {
+                let num53 = if self.vy > 0.0 {
+                    3.0f32
+                } else if self.vy < 0.0 {
+                    8.0f32
+                } else {
+                    5.0f32
+                };
+                let (mut ux, mut uy) = (self.facing as f32, -1.0f32);
+                let len = (ux * ux + uy * uy).sqrt();
+                if len > 0.0 {
+                    ux /= len;
+                    uy /= len;
+                }
+                let amt = if num53 < 5.0 { 0.04 } else { 0.1 };
+                self.vx += (ux * num53 - self.vx) * amt;
+                self.vy += (uy * num53 - self.vy) * amt;
+            }
+            self.integrate_flyer_collision(world);
+            return;
+        }
+        // `:64647-64658` — `flag5` is false; `flag22` = night burst armed.
+        let flag22 = flag12 && self.ai[1] > 0.0;
+        let flag18 = !(self.ai[0] > 0.0);
+        // `:64734-64792` — the shared `ai[3]` stall counter (flag30 false:
+        // no portal teleport, only the netUpdate tick).
+        if flag18 {
+            let flag19 = self.vy == 0.0 && (self.vx * self.facing as f32) < 0.0;
+            if self.x == self.old_x || self.ai[3] >= 30.0 || flag19 {
+                self.ai[3] += 1.0;
+            } else if self.vx.abs() > 0.9 && self.ai[3] > 0.0 {
+                self.ai[3] -= 1.0;
+            }
+            if self.ai[3] > 300.0 {
+                self.ai[3] = 0.0;
+            }
+            if self.just_hit {
+                self.ai[3] = 0.0;
+            }
+            if td.valid && self.touches(player) {
+                self.ai[3] = 0.0;
+            }
+            if self.ai[3] == 30.0 {
+                self.net_update = true;
+            }
+        }
+        // `:64793-64838` — `flag20` is false for 620.
+        if flag21 && self.ai[3] < 30.0 {
+            // Night: re-target and refresh `targetData` (`:64801-64807`).
+            let had_valid = td.valid;
+            let cand = crate::npc_target::session_candidate_for(player, self.kind);
+            crate::npc_target::target_closest(self, world, &[cand], true, 107, 0);
+            td = SharkTarget::from_target(self.target, player);
+            if had_valid != td.valid {
+                self.net_update = true;
+            }
+        } else if !flag22 {
+            if day_time {
+                // `flag23` is only armed by the daytime arm (`:64503`).
+                self.encourage_despawn(10);
+            }
+            if self.vx == 0.0 {
+                if self.vy == 0.0 {
+                    self.ai[2] += 1.0;
+                    if self.ai[2] >= 2.0 {
+                        self.facing *= -1;
+                        self.sprite_dir = self.facing;
+                        self.ai[2] = 0.0;
+                        self.net_update = true;
+                    }
+                }
+            } else if self.ai[2] != 0.0 {
+                self.ai[2] = 0.0;
+                self.net_update = true;
+            }
+            if self.facing == 0 {
+                self.facing = 1;
+            }
+        }
+        // `:64840-64853` — the walk cap/accel/damp (only while `flag24` is
+        // clear, i.e. daytime on dry land).
+        if !flag24 {
+            if self.vx < -num23 || self.vx > num23 {
+                if self.vy == 0.0 {
+                    self.vx *= num25;
+                }
+            } else if (self.vx < num23 && self.facing == 1)
+                || (self.vx > -num23 && self.facing == -1)
+            {
+                self.vx = (self.vx + num24 * self.facing as f32).clamp(-num23, num23);
+            }
+        }
+        // `:64854-64983` — the night burst (`flag12` clears at daytime).
+        if flag12 {
+            if self.confused || self.buffs.find_buff_index(31).is_some() {
+                self.ai[0] = 0.0;
+            } else {
+                if self.ai[1] > 0.0 {
+                    self.ai[1] -= 1.0;
+                }
+                if self.just_hit {
+                    self.ai[1] = 20.0;
+                    self.ai[0] = 0.0;
+                }
+                if self.ai[0] > 0.0 {
+                    if flag15 {
+                        let cand = crate::npc_target::session_candidate_for(player, self.kind);
+                        crate::npc_target::target_closest(self, world, &[cand], true, 107, 0);
+                        td = SharkTarget::from_target(self.target, player);
+                    }
+                    if self.ai[1] == num9 {
+                        // `:64880-64901` — spawn at `Center + vector`
+                        // `(cx - 4 * direction, cy - 20)`, aim with the 0.15
+                        // drop at speed 13, `RandomVector2(-2.5, 2.5)` jitter
+                        // (X then Y draws), BloodShot 811 at
+                        // `GetAttackDamage_ForProjectiles(40, 30)`.
+                        let vx8 = cx + vec_x;
+                        let vy8 = cy + vec_y;
+                        let v2x = td.cx() - vx8;
+                        let v2y = td.cy() - vy8 - v2x.abs() * num15;
+                        let len = (v2x * v2x + v2y * v2y).sqrt();
+                        let (ux, uy) = if len.is_finite() && len > 0.0 {
+                            (v2x / len, v2y / len)
+                        } else {
+                            (0.0, -1.0)
+                        };
+                        let v9x = ux * num10;
+                        let v9y = uy * num10;
+                        let jx = (2.0 * num16) * rng.next_double() as f32 - num16;
+                        let jy = (2.0 * num16) * rng.next_double() as f32 - num16;
+                        self.wants_hostile_shot.push((
+                            crate::projectile::BLOOD_SHOT,
+                            vx8,
+                            vy8,
+                            v9x + jx,
+                            v9y + jy,
+                            num11,
+                        ));
+                        // `:64902-64917` — the octant from the pre-jitter
+                        // `vector9`; `flag16` faces its X sign.
+                        self.ai[0] = octant(v9x, v9y);
+                        self.facing = if v9x > 0.0 { 1 } else { -1 };
+                    }
+                    // `:64919-64934` — the airborne / timer-end release
+                    // (`num20 = 150` re-arm when `ai[1]` hit 0); the armed
+                    // brake (`vx *= 0.9`) otherwise.
+                    if self.vy != 0.0 || self.ai[1] <= 0.0 {
+                        let flag37 = self.ai[1] <= 0.0;
+                        self.ai[0] = 0.0;
+                        self.ai[1] = if flag37 { 150.0 } else { 0.0 };
+                    } else {
+                        self.vx *= 0.9;
+                        self.sprite_dir = self.facing;
+                    }
+                }
+                // `:64936-64961` — the arm gate: off cooldown, grounded,
+                // `targetData.Type != None`, line of sight and inside 600 px
+                // → `vx *= 0.5`, the octant state and the 60-tick burst.
+                if self.ai[0] <= 0.0
+                    && self.vy == 0.0
+                    && self.ai[1] <= 0.0
+                    && td.valid
+                    && crate::projectile::can_hit(
+                        world,
+                        self.x,
+                        self.y,
+                        w,
+                        h,
+                        td.x,
+                        td.y,
+                        td.w as f32,
+                        td.h as f32,
+                    )
+                {
+                    let v12x = td.cx() - cx;
+                    let v12y = td.cy() - cy;
+                    if (v12x * v12x + v12y * v12y).sqrt() < num13 {
+                        self.net_update = true;
+                        self.vx *= 0.5;
+                        self.ai[1] = num8;
+                        self.ai[0] = octant(v12x, v12y);
+                        self.facing = if v12x > 0.0 { 1 } else { -1 };
+                    }
+                }
+                // `:64963-64981` — the idle accel (`flag38` is false: num14 = 0).
+                if self.ai[0] <= 0.0 {
+                    if self.vx < -num23 || self.vx > num23 {
+                        if self.vy == 0.0 {
+                            self.vx *= num25;
+                        }
+                    } else if (self.vx < num23 && self.facing == 1)
+                        || (self.vx > -num23 && self.facing == -1)
+                    {
+                        self.vx = (self.vx + num24 * self.facing as f32).clamp(-num23, num23);
+                    }
+                }
+            }
+        }
+        // `:64984-65143` — the shared `flag35` ground probe, `Collision.StepUp`
+        // and jump ladder (`flag8` false, `flag26` false).
+        self.ai107_ground_probe(world, flag, 0.0);
+        // `:65149` — `flag2` is false for 620: no portal-flight tail.
+        let params = crate::npc_ai::WalkerParams {
+            speed: num23,
+            jump: -6.0,
+            aggro_x: 80.0 * TILE_PX,
+            aggro_y: 40.0 * TILE_PX,
+        };
+        crate::npc_ai::walker_integrate(self, world, params, GRAVITY, MAX_FALL);
+    }
+
     /// `AI_107`'s 572/573 arm (`NPC.cs:63983-64149`) — the kobold walkers:
     /// the 40-tick fuse (`flag5`, `:64659-64689` with the `ai[1] == 0` arm's
     /// 700-px engage), the lit sprint (`ai[1] == 1 && ai[0] == 0`: 64-px
@@ -43389,7 +44310,13 @@ impl Npc {
         );
     }
 
-    fn update_saucer_core(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
+    fn update_saucer_core(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+        listener: Option<crate::sound::Listener>,
+    ) {
         // The init (`:36463-36493`): the guns + the shell, the seat links.
         // The vanilla's `localAI[3]` latch never touches `ai[0]` — the
         // forced phases stand (the debug spawn / the table arm set them).
@@ -43684,17 +44611,21 @@ impl Npc {
                         scale: None,
                     });
                     // `:36831` — `SoundEngine.PlaySound(SoundID.Item12,
-                    // Center)` right after the shot: the case-2 default arm
-                    // draws `Main.rand.Next(-6, 7)` for the pitch
-                    // (`LegacySoundPlayer.cs:632`), consumed here IN-STEP
-                    // and replayed by the drain (the Item8Pitched convention,
-                    // audit 4 p01526 c8601/c8602).
-                    let pitch = rng.next_range(-6, 7);
-                    self.wants_sound.push(crate::npc::NpcSoundRequest {
-                        cue: crate::npc::NpcSoundCue::Item12Pitched(pitch),
-                        x: cx,
-                        y: cy,
-                    });
+                    // Center)` right after the shot: the attenuation gate
+                    // (`LegacySoundPlayer.cs:369-436`) runs FIRST and only when
+                    // it passes does the case-2 default arm draw
+                    // `Main.rand.Next(-6, 7)` for the pitch (`:632`), consumed
+                    // here IN-STEP and replayed by the drain (the Item8Pitched
+                    // convention, audit 4 p01526 c8601/c8602; gate: audit-02
+                    // A02-0012). A refused play draws nothing and queues no cue.
+                    if crate::sound::sound_pitch_gate(2, cx, cy, listener) {
+                        let pitch = rng.next_range(-6, 7);
+                        self.wants_sound.push(crate::npc::NpcSoundRequest {
+                            cue: crate::npc::NpcSoundCue::Item12Pitched(pitch),
+                            x: cx,
+                            y: cy,
+                        });
+                    }
                 }
                 self.net_update = true;
             }
@@ -43885,8 +44816,11 @@ impl Npc {
         let flag22 = self.red_hat_skeletron_adjustments_enabled();
         if flag22 {
             // `:22430-22433` — the red-hat damage ×1.3.
-            self.damage_override =
-                Some((self.kind.contact_damage() as f32 * 1.3) as i32);
+            // A02-0005 / `NPC.cs:22432`: defDamage (ScaleStats-scaled).
+            let def_damage = self
+                .difficulty_damage
+                .unwrap_or_else(|| self.kind.contact_damage());
+            self.damage_override = Some((def_damage as f32 * 1.3) as i32);
         }
         let (w, h) = self.size();
         let (pcx, pcy) = player.center();
@@ -46582,6 +47516,24 @@ impl Npc {
     }
 
     pub(crate) fn contact(&mut self, player: &mut Player, rng: &mut UnifiedRandom) {
+        // The per-tick `Main.expertMode` mirror is stamped at the head of
+        // `update_style_axis`; `Main.getGoodWorld` has no player mirror, so
+        // the world-aware callers (`post_ai_frame_tail`,
+        // `world_sim::player::update_player_body` — A02-0019 moved the live
+        // contact pass into the player phase) call `contact_with_flags`.
+        let expert = player.buffs.expert_mode;
+        self.contact_with_flags(player, rng, expert, false);
+    }
+
+    /// [`Npc::contact`] with the live world flags `Player.StatusFromNPC`
+    /// reads (`Main.expertMode`, `Main.getGoodWorld`; `Player.cs:22500-22778`).
+    pub(crate) fn contact_with_flags(
+        &mut self,
+        player: &mut Player,
+        rng: &mut UnifiedRandom,
+        expert_mode: bool,
+        get_good_world: bool,
+    ) {
         // I1-16 — the C# player-phase collision skips `!npc.active`
         // (`Player.cs:31620-31625`); a DoT-killed NPC is already inactive
         // by this tail and must not connect. Audit-4 c8806: the same
@@ -46871,10 +47823,16 @@ impl Npc {
                     );
                     // `Player.cs:31717-31719` — `StatusFromNPC` runs ONLY
                     // inside a landed `Hurt` (`if (flag && Hurt(...) > 0 &&
-                    // !dead && !flag2)`); a05-S05-108-4. The black-slime row
-                    // itself is `:22691-22694` (`Next(4) == 0` → Darkness).
+                    // !dead && !flag2)`); a05-S05-108-4. A03-0012: the full
+                    // `Player.cs:22500-22778` table rides the UpdateNPCs stream.
                     if hurt_applied && !player.dead {
-                        crate::world_sim::npcs::black_slime_darkness_touch(self, player, rng);
+                        crate::world_sim::npcs::status_from_npc(
+                            self,
+                            player,
+                            rng,
+                            expert_mode,
+                            get_good_world,
+                        );
                     }
                 }
             }
@@ -49109,12 +50067,19 @@ impl Npc {
         strength_override: Option<f32>,
         live_cs_ids: &[i32],
     ) {
-        let base_damage = if self.kind == NpcKind::Slime {
+        let raw_damage = if self.kind == NpcKind::Slime {
             self.slime.stats().damage
         } else {
             self.kind.contact_damage()
         };
-        let base_defense = self.base_defense();
+        let raw_defense = self.base_defense();
+        // A03-0002 — the `SetDefaults` seed tail (`NPC.cs:17883-18136`) runs
+        // BEFORE `ScaleStats` (`:17900`): its damage/defense rows ride the
+        // live seams (`difficulty_damage`/`defense_override`) as the base
+        // inputs of the difficulty curves; the write-back compares against
+        // the raw kind rows so a seed delta survives a 1.0 Classic scale.
+        let base_damage = self.difficulty_damage.unwrap_or(raw_damage);
+        let base_defense = self.defense_override.unwrap_or(raw_defense);
         let mut s = crate::npc_scaling::ScalingStats {
             npc_type: self.kind.cs_id() as i32,
             life: self.hp,
@@ -49160,7 +50125,7 @@ impl Npc {
             strength_override,
             &[],
         );
-        self.write_scaled_stats(s, base_damage, base_defense);
+        self.write_scaled_stats(s, raw_damage, raw_defense);
     }
 
     /// The write-back half of both `ScaleStats` entries: the scaled life /
@@ -49195,6 +50160,10 @@ impl Npc {
         if s.defense != base_defense {
             self.defense_override = Some(s.defense);
         }
+        // `NPC.cs:18209-18211` — `defDamage = damage; defDefense = defense;
+        // defLifeMax = lifeMax;` (A02-0009): the immutable bases the AI rows
+        // rebuild from (`defense = defDefense + 30`, `lifeMax == defLifeMax`).
+        self.def_scaled = Some((s.def_damage, s.def_defense, s.def_life_max));
     }
 
     /// The Journey difficulty slider's entry (`NPC.ScaleStats`,
@@ -51758,6 +52727,123 @@ mod tests {
     /// Swamp/Eskimo), taking the single-arm census 433 -> 439. Audit 4
     /// c8097-c8099 wired the Icy Merman 206 into the shooter arm: 439 -> 440.
     ///
+    /// A02-0004 — no aiStyle-3 kind may freeze in the `update_kind_ai`
+    /// `_ => {}` tail: the fallback roster (`npc_ai_style3::fallback_fighter`)
+    /// runs the shared fighter core (chase + ladder/fallback velocity +
+    /// scan + collision), so at night on flat ground each one turns to the
+    /// player and gains positive x velocity. The source pin keeps the
+    /// `_ if self.kind.ai_style() == 3` guard ahead of the `_ => {}` tail
+    /// for any future style-3 kind the explicit arms miss.
+    #[test]
+    fn a02_0004_no_style3_kind_falls_into_the_kind_match_noop() {
+        // (1) Source pin: the tail guard exists inside `update_kind_ai`
+        //     before the `_ => {}` tail and routes to the fighter core.
+        let src = include_str!("npc.rs");
+        let start = src.find("fn update_kind_ai").expect("the kind dispatch");
+        let rest = &src[start..];
+        let end = rest.find("\n    }").expect("the fn's closing brace");
+        let body = &rest[..end];
+        let guard = body
+            .find("_ if self.kind.ai_style() == 3 =>")
+            .expect("A02-0004 tail guard in update_kind_ai");
+        let tail = body.rfind("_ => {}").expect("the kind-match tail");
+        assert!(guard < tail, "the aiStyle-3 guard precedes the no-op tail");
+        assert!(
+            body[guard..tail].contains("crate::npc_ai_style3::fighter_core_step"),
+            "the guard routes to the shared fighter core"
+        );
+
+        // (2) Behavioral sweep: every fallback kind driven through
+        //     `update_kind_ai` at night on flat ground with the player to
+        //     the right faces right with positive vx (previously frozen).
+        let mut w = ground();
+        w.day_time = false;
+        let mut p = Player::spawn(&w);
+        p.x = 40.0 * TILE_PX;
+        p.y = 30.0 * TILE_PX - p.height;
+        p.dead = false;
+        let ctx = crate::npc::permissive_dust_ctx(&w);
+        let mut checked = 0usize;
+        for v in 0..=u16::MAX {
+            let Some(kind) = NpcKind::from_u16(v) else {
+                continue;
+            };
+            if !crate::npc_ai_style3::fallback_fighter(kind) {
+                continue;
+            }
+            checked += 1;
+            assert_eq!(kind.ai_style(), 3, "{kind:?} is aiStyle 3");
+            let mut n = Npc::new(kind, 10.0 * TILE_PX, 0.0, 1, 0.0);
+            let (_nw, nh) = n.size();
+            n.x = 10.0 * TILE_PX;
+            n.y = 30.0 * TILE_PX - nh;
+            n.hp = n.max_hp;
+            n.facing = 1;
+            n.sprite_dir = 1;
+            n.on_ground = true;
+            n.ai = [0.0; 4];
+            let mut rng = UnifiedRandom::new(1);
+            let mut dust = tr_core::particles::DustPool::new();
+            n.update_kind_ai(
+                &w,
+                &mut p,
+                1.0 / 60.0,
+                &mut rng,
+                &mut dust,
+                &ctx,
+                None,
+                0,
+                None,
+            );
+            assert_eq!(n.facing, 1, "{kind:?} turns to the player");
+            assert!(n.vx > 0.0, "{kind:?} gains chase velocity (vx {})", n.vx);
+        }
+        assert_eq!(checked, 73, "the whole unclaimed aiStyle-3 roster");
+    }
+
+    /// A02-0006 — `Player.StatusFromNPC` (`Player.cs:31717-31720`) runs from
+    /// `Npc::contact` inside a landed `Hurt`: Desert Ghoul (Hallow) 527's
+    /// flat row (`Player.cs:22636-22639`) grants Confused (31, 840) on
+    /// contact, and an immune player is rejected before the hit.
+    #[test]
+    fn a02_0006_status_from_npc_runs_from_contact_inside_a_landed_hurt() {
+        let w = ground();
+        let mut ghoul = Npc::new(NpcKind::DesertGhoulHallow, 32.0, 16.0, 1, 0.0);
+        let (_gw, gh) = ghoul.size();
+        ghoul.y = 30.0 * TILE_PX - gh;
+        let mut player = Player::spawn(&w);
+        player.x = ghoul.x;
+        player.y = ghoul.y;
+        player.max_hp = 10_000;
+        player.hp = 10_000;
+        player.hurt_cd = 0.0;
+        player.immune = false;
+        player.buffs.expert_mode = false;
+        assert!(ghoul.touches(&player), "the bodies overlap");
+        let mut rng = UnifiedRandom::new(3);
+        ghoul.contact(&mut player, &mut rng);
+        assert!(player.hp < 10_000, "the contact hurt landed");
+        let idx = player
+            .buffs
+            .find_buff_index(31)
+            .expect("Confused (31) from StatusFromNPC");
+        assert_eq!(player.buffs.buff_time[idx], 840, "AddBuff(31, 840)");
+        // Immune player: the `:31644` pre-hit gate returns before Hurt and
+        // before StatusFromNPC -> no Confused.
+        let mut blocked = Player::spawn(&w);
+        blocked.x = ghoul.x;
+        blocked.y = ghoul.y;
+        blocked.hurt_cd = 0.0;
+        blocked.immune = true;
+        let mut rng2 = UnifiedRandom::new(3);
+        ghoul.contact(&mut blocked, &mut rng2);
+        assert_eq!(blocked.hp, blocked.max_hp, "immune: no hurt");
+        assert!(
+            blocked.buffs.find_buff_index(31).is_none(),
+            "immune: no StatusFromNPC"
+        );
+    }
+
     /// Scope: this test only reads the arms that EXIST. A variant with no
     /// arm at all is invisible here (the `_ => {}` tail swallows it) - that
     /// is a04-s152-4's 93-kind gap, not this pin's.
@@ -65143,7 +66229,7 @@ mod s1_d_3g_tests {
             0.0,
         );
         wof.hp = wof.max_hp;
-        wof.ai_027_wof_family(&w, &player, &mut rng, 0);
+        wof.ai_027_wof_family(&w, &player, &mut rng, 0, None, false);
         assert_eq!(wof.old_direction, wof.facing, "aiStyle 27 stamps oldDirection");
         assert!((wof.x - wof.old_x - wof.vx).abs() < 1e-3, "aiStyle 27 position += velocity");
         assert!((wof.y - wof.old_y - wof.vy).abs() < 1e-3);
@@ -66801,8 +67887,10 @@ mod s1_f_13c_tests {
                 kind: NpcKind::ZombieElfBeard,
                 ty: 339,
                 ai: 3,
+                // A02-0007: the 1.05 scale is baked into the box (18x40 ->
+                // 18x42, `NPC.cs:13343` + `:17854-17855`).
                 w: 18.0,
-                h: 40.0,
+                h: 42.0,
                 dmg: 52,
                 def: 24,
                 life: 700,
@@ -66817,8 +67905,10 @@ mod s1_f_13c_tests {
                 kind: NpcKind::ZombieElfGirl,
                 ty: 340,
                 ai: 3,
-                w: 18.0,
-                h: 40.0,
+                // A02-0007: the 0.9 scale is baked into the box (18x40 ->
+                // 16x36, `NPC.cs:13351` + `:17854-17855`).
+                w: 16.0,
+                h: 36.0,
                 dmg: 78,
                 def: 14,
                 life: 500,
@@ -69836,7 +70926,7 @@ mod s1_f_13c_wire_tests {
         let mut p = night_player(&w);
         let mut n = Npc::new(NpcKind::Everscream, 0.0, 0.0, 1, 0.0);
         let mut rng = UnifiedRandom::new(0);
-        n.update_kind_ai(&w, &mut p, 1.0 / 60.0, &mut rng, &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w), None, 0);
+        n.update_kind_ai(&w, &mut p, 1.0 / 60.0, &mut rng, &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w), None, 0, None);
     }
 
     /// The shot rows exist: the drained kinds resolve through `proj_data`
@@ -70296,7 +71386,7 @@ mod s1_d_3_s76_audit_tests {
         n.ai[0] = -1.0;
         n.despawn_timer = 937; // NewNPC's stock window
         let mut rng = UnifiedRandom::new(7);
-        n.update_saucer_core(&w, &p, &mut rng);
+        n.update_saucer_core(&w, &p, &mut rng, None);
         assert_eq!(n.ai[0], -1.0, "the -1 phase stays -1 (:36531 dead if)");
         assert_eq!(n.despawn_timer, 300, "the direct timeLeft = 300 (:36526)");
         assert!(n.vy < 0.0, "the climb ran: vy {}", n.vy);
@@ -70316,7 +71406,7 @@ mod s1_d_3_s76_audit_tests {
         let (mut n, mut p) = rig(&w);
         p.x += 7000.0; // outside the 5600-px window, alive
         let mut rng = UnifiedRandom::new(7);
-        n.update_saucer_core(&w, &p, &mut rng);
+        n.update_saucer_core(&w, &p, &mut rng, None);
         assert_eq!(n.ai[0], -1.0, "0 → -1 then the ride keeps -1");
         assert_eq!(n.despawn_timer, 300);
         assert!(n.vy <= -0.4, "the -0.4 climb (:36522): {}", n.vy);
@@ -70333,7 +71423,7 @@ mod s1_d_3_s76_audit_tests {
         n.ai[3] = 500.0;
         p.x += 7000.0;
         let mut rng = UnifiedRandom::new(7);
-        n.update_saucer_core(&w, &p, &mut rng);
+        n.update_saucer_core(&w, &p, &mut rng, None);
         assert_eq!(n.ai[0], 2.0, "2 → -2 → 2 in the one ride (:36529)");
         assert_eq!(n.ai[3], 0.0, "the counters reset (:36535-36537)");
         assert_eq!(n.despawn_timer, 300);
@@ -70350,7 +71440,7 @@ mod s1_d_3_s76_audit_tests {
         n.despawn_timer = Npc::NEW_NPC_TIME_LEFT; // the NewNPC stock 937 (`:81751`)
         n.ai[0] = -1.0;
         let mut rng = UnifiedRandom::new(7);
-        n.update_saucer_core(&w, &p, &mut rng);
+        n.update_saucer_core(&w, &p, &mut rng, None);
         assert_eq!(n.ai[0], -1.0);
         assert_eq!(n.despawn_timer, 10, "only the EncourageDespawn(10)");
         assert!(n.vy <= -0.4);
@@ -70370,7 +71460,7 @@ mod s1_d_3_s76_audit_tests {
         n.ai[0] = 1.0;
         n.ai[1] = 19.0; // ++ → 20, the <40 band
         let mut rng = UnifiedRandom::new(7);
-        n.update_saucer_core(&w, &p, &mut rng);
+        n.update_saucer_core(&w, &p, &mut rng, None);
         assert!(!n.dont_take_damage, "the vulnerable phase (:36775)");
         // cos((20/40)*TAU) = cos(pi) = -1 → rotation = -0.2.
         assert!(
@@ -70380,12 +71470,12 @@ mod s1_d_3_s76_audit_tests {
         );
         // The 120+ band: the raw angle, no cosine (:36800).
         n.ai[1] = 129.0; // ++ → 130
-        n.update_saucer_core(&w, &p, &mut rng);
+        n.update_saucer_core(&w, &p, &mut rng, None);
         let expect = (130.0f32 - 120.0) / 30.0 * std::f32::consts::TAU;
         assert!((n.rotation - expect).abs() < 1e-6, "{}", n.rotation);
         // The 150-tick hand-off to the gun (:36777-36784).
         n.ai[1] = 149.0;
-        n.update_saucer_core(&w, &p, &mut rng);
+        n.update_saucer_core(&w, &p, &mut rng, None);
         assert_eq!(n.ai[0], 2.0);
         assert_eq!(n.rotation, 0.0);
     }
@@ -70402,7 +71492,7 @@ mod s1_d_3_s76_audit_tests {
         n.ai[3] = 59.0; // ++ → 60: the window's rising edge
         let (cx0, cy0) = n.center();
         let mut rng = UnifiedRandom::new(7);
-        n.update_saucer_core(&w, &p, &mut rng);
+        n.update_saucer_core(&w, &p, &mut rng, None);
         assert_eq!(n.wants_hostile_shot_ai.len(), 1);
         let s = n.wants_hostile_shot_ai[0];
         assert_eq!(s.kind, 447);
@@ -70458,7 +71548,7 @@ mod s1_d_3_s76_audit_tests {
         n.ai[2] = 1.0;
         n.vy = -8.0;
         let mut rng = UnifiedRandom::new(7);
-        n.update_saucer_core(&w, &p, &mut rng);
+        n.update_saucer_core(&w, &p, &mut rng, None);
         // clearance 0 → target 0 → vy = -8 + (0 - (-8))*0.05 = -7.6.
         assert!((n.vy - (-7.6)).abs() < 1e-5, "the capped ease: {}", n.vy);
         assert_eq!(n.vx, 3.5, "the dive's X drift (:36668)");
@@ -70479,7 +71569,7 @@ mod s1_d_3_s76_audit_tests {
         n.ai[0] = 0.0;
         n.ai[3] = 19.0; // ++ → 20: the 0 → 1 band change
         let mut rng = UnifiedRandom::new(7);
-        n.update_saucer_core(&w, &p, &mut rng);
+        n.update_saucer_core(&w, &p, &mut rng, None);
         assert_eq!(n.ai[2], -1.0, "the ternary tie folds to -1 (:36607)");
         // The band-0 approach on the tie: -600 * Math.Sign(0) = 0.
         // The dive tick moved the core 3.5 px left — re-park it on the
@@ -70487,7 +71577,7 @@ mod s1_d_3_s76_audit_tests {
         n.x = 150.0 * TILE_PX;
         n.ai[2] = 0.0;
         n.ai[3] = 0.0; // band 0, no change
-        n.update_saucer_core(&w, &p, &mut rng);
+        n.update_saucer_core(&w, &p, &mut rng, None);
         assert_eq!(n.ai[2], 0.0, "Math.Sign's 0 tie (:36619) — not -600");
     }
 
@@ -70506,7 +71596,7 @@ mod s1_d_3_s76_audit_tests {
         n.vx = 5.0;
         let (x0, y0) = (n.x, n.y);
         let mut rng = UnifiedRandom::new(7);
-        n.update_saucer_core(&w, &p, &mut rng);
+        n.update_saucer_core(&w, &p, &mut rng, None);
         assert_eq!(n.hp, 1, "the 9999 strike leaves 1 HP (10000 - 9999)");
         assert!(
             n.just_hit,
@@ -70518,7 +71608,7 @@ mod s1_d_3_s76_audit_tests {
             "the death tick still moves (:91737)"
         );
         // Tick 2: the core dies (life <= 0) and still moves.
-        n.update_saucer_core(&w, &p, &mut rng);
+        n.update_saucer_core(&w, &p, &mut rng, None);
         assert!(n.hp <= 0, "the second 9999 strike kills: {}", n.hp);
         assert_eq!((n.x, n.y), (x0 + 10.0, y0), "tick 2 integrates too");
     }
@@ -70540,14 +71630,14 @@ mod s1_d_3_s76_audit_tests {
         let witness = rng.clone();
         // The scan (all six bands): no draws.
         for _ in 0..700 {
-            n.update_saucer_core(&w, &p, &mut rng);
+            n.update_saucer_core(&w, &p, &mut rng, None);
         }
         // The wobble: 150 ticks flip ai[0] to 2 on the last one (`:36790`),
         // ai[3] is still 0 — no draws.
         n.ai[0] = 1.0;
         n.ai[1] = 0.0;
         for _ in 0..150 {
-            n.update_saucer_core(&w, &p, &mut rng);
+            n.update_saucer_core(&w, &p, &mut rng, None);
         }
         assert_eq!(n.ai[0], 2.0, "the 150th wobble tick flips to the gun phase");
         assert_eq!(rng, witness, "the scan and the wobble draw no Next/NextFloat");
@@ -70556,13 +71646,13 @@ mod s1_d_3_s76_audit_tests {
         n.ai[3] = 0.0;
         // ai[3] 1..59: the window is closed (`ai[3] % 120 >= 60`), no draw.
         for _ in 0..59 {
-            n.update_saucer_core(&w, &p, &mut rng);
+            n.update_saucer_core(&w, &p, &mut rng, None);
         }
         assert_eq!(rng, witness, "the closed firing window draws nothing");
         assert!(n.wants_sound.is_empty(), "no sound before the rising edge");
         // Tick 60: the window opens (`:36821-36831`) — one Item12 play and
         // exactly one `Next(-6, 7)` pitch roll (`LegacySoundPlayer.cs:632`).
-        n.update_saucer_core(&w, &p, &mut rng);
+        n.update_saucer_core(&w, &p, &mut rng, None);
         let mut expected = witness.clone();
         let pitch0 = expected.next_range(-6, 7);
         assert_eq!(n.wants_sound.len(), 1, "the Item12 play at the rising edge");
@@ -70570,11 +71660,11 @@ mod s1_d_3_s76_audit_tests {
         assert_eq!(rng, expected, "exactly one Next(-6, 7) pitch roll");
         // The closing edge (ai[3] = 120) and the closed ticks draw nothing.
         for _ in 0..119 {
-            n.update_saucer_core(&w, &p, &mut rng);
+            n.update_saucer_core(&w, &p, &mut rng, None);
         }
         assert_eq!(rng, expected, "the closing edge and the closed ticks draw nothing");
         // Tick 180: the window reopens — one more roll, nothing else.
-        n.update_saucer_core(&w, &p, &mut rng);
+        n.update_saucer_core(&w, &p, &mut rng, None);
         let pitch1 = expected.next_range(-6, 7);
         assert_eq!(n.wants_sound.len(), 2, "the second window opening");
         assert_eq!(n.wants_sound[1].cue, NpcSoundCue::Item12Pitched(pitch1));
@@ -70583,13 +71673,58 @@ mod s1_d_3_s76_audit_tests {
         let witness = rng.clone();
         p.x += 7000.0;
         for _ in 0..20 {
-            n.update_saucer_core(&w, &p, &mut rng);
+            n.update_saucer_core(&w, &p, &mut rng, None);
         }
         p.dead = true;
         for _ in 0..20 {
-            n.update_saucer_core(&w, &p, &mut rng);
+            n.update_saucer_core(&w, &p, &mut rng, None);
         }
         assert_eq!(rng, witness, "the despawn rides draw no Next/NextFloat");
+    }
+
+    /// audit-02 A02-0012 — `:36831` `PlaySound(SoundID.Item12, Center)`:
+    /// the attenuation gate (`LegacySoundPlayer.cs:369-436`) precedes the
+    /// case-2 pitch draw (`:632`). With a far camera the rising edge still
+    /// queues the 447 shot but neither draws `Next(-6, 7)` nor queues the
+    /// sound cue; a near camera draws exactly the pitch roll and queues the
+    /// pre-pitched cue at `Center`.
+    #[test]
+    fn a02_0012_the_saucer_item12_pitch_waits_for_the_audible_gate() {
+        let w = air();
+        let listener = |camera_center: (f32, f32)| crate::sound::Listener {
+            camera_center,
+            sound_volume: 1.0,
+            ambient_volume: 1.0,
+            quiet_ambient_sounds: false,
+            game_menu: false,
+            generating_or_loading: false,
+            server: false,
+        };
+        let (mut n, p) = rig(&w);
+        n.ai[0] = 2.0;
+        n.ai[3] = 59.0;
+        let mut rng = UnifiedRandom::new(12345);
+        let before = rng.clone();
+        n.update_saucer_core(&w, &p, &mut rng, Some(listener((10000.0, 10000.0))));
+        assert_eq!(n.ai[3], 60.0, "the firing window opened");
+        assert_eq!(n.wants_hostile_shot_ai.len(), 1, "the 447 shot is still fired");
+        assert!(n.wants_sound.is_empty(), "inaudible Item12 queues no cue");
+        assert_eq!(rng, before, "inaudible Item12 draws no pitch");
+
+        let (mut n2, p2) = rig(&w);
+        n2.ai[0] = 2.0;
+        n2.ai[3] = 59.0;
+        let (cw, ch) = n2.size();
+        let center = (n2.x + cw * 0.5, n2.y + ch * 0.5);
+        let mut rng2 = UnifiedRandom::new(12345);
+        let mut probe = rng2.clone();
+        n2.update_saucer_core(&w, &p2, &mut rng2, Some(listener(center)));
+        let pitch = probe.next_range(-6, 7);
+        assert_eq!(rng2, probe, "audible Item12 draws exactly the pitch roll");
+        assert_eq!(n2.wants_sound.len(), 1);
+        assert_eq!(n2.wants_sound[0].cue, NpcSoundCue::Item12Pitched(pitch));
+        assert_eq!(n2.wants_sound[0].x, center.0);
+        assert_eq!(n2.wants_sound[0].y, center.1);
     }
 }
 
@@ -70635,6 +71770,23 @@ mod b1_skeletron_tests {
         sk
     }
 
+    /// The whole-world dust ctx (the `update_skeletron` scratch arm's shape)
+    /// for the A02-0015 trail witnesses.
+    fn trail_ctx(w: &tr_core::World) -> tr_core::particles::SpawnCtx {
+        tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        }
+    }
+
+    fn dust_count(pool: &tr_core::particles::DustPool) -> usize {
+        (0..6000).filter(|&i| pool.slot(i).active).count()
+    }
+
     /// S3 regression — the hands count lives in its own World mirror;
     /// the head's `ai[3]` (the RED-HAT LATCH, `NPC.cs:67535-67546`) is never
     /// written by the count. One hand alive must NOT activate red-hat
@@ -70677,9 +71829,12 @@ mod b1_skeletron_tests {
     }
 
     /// S4 + S11 — the spin-shot gate (`NPC.cs:22082`): both hands alive
-    /// at hp >= 75% means NO shot and NO draws; one hand opens the gate
-    /// and the firing tick draws exactly 4 (X, Y, jitterX, jitterY —
-    /// `:22103-22113`).
+    /// at hp >= 75% means NO shot; one hand opens the gate and the firing
+    /// tick draws exactly 4 shot rolls (X, Y, jitterX, jitterY —
+    /// `:22103-22113`). A02-0015: the tick's only other draws are the head
+    /// dust trail's three `Dust.NewDust` internals (`:22394-22409`), paid on
+    /// every non-enraged/non-despawn tick (`ai[1] != 2/3`); the old "a gated
+    /// tick consumes no draws" assertion predated the trail wiring.
     #[test]
     fn b1_the_spin_shot_gates_on_hands_and_hp() {
         let mut w = world();
@@ -70688,22 +71843,60 @@ mod b1_skeletron_tests {
         let player = night_player(&w);
         let mut sk = head();
         sk.ai[2] = 80.0; // a would-be firing tick (80 % 80 == 0)
+        let ctx = trail_ctx(&w);
         let mut rng = UnifiedRandom::new(5);
         let fork = rng.clone();
-        sk.update_skeletron(&w, &player, &mut rng, true);
+        let mut pool = tr_core::particles::DustPool::new();
+        sk.update_skeletron_with_dust(&w, &player, &mut rng, true, &mut pool, &ctx);
         assert!(sk.wants_hostile_shot.is_empty(), "the 2-hand/full-hp gate");
-        assert_eq!(rng, fork, "a gated tick consumes no draws");
-        // One hand: the gate opens, 4 draws in C# order.
+        let (sw, sh) = sk.size();
+        let mut mirror = fork.clone();
+        let mut mpool = tr_core::particles::DustPool::new();
+        crate::npc_dust::skeletron_trail(
+            sk.x - sk.vx,
+            sk.y - sk.vy,
+            sw as i32,
+            sh,
+            sk.vx,
+            sk.vy,
+            &mut mirror,
+            &mut mpool,
+            &ctx,
+            &w,
+        );
+        assert_eq!(rng, mirror, "a gated tick pays only the dust-trail internals");
+        assert_eq!(dust_count(&pool), 3, "the trail's 3 dusts");
+        // One hand: the gate opens, 4 shot draws in C# order, THEN the dust
+        // trail's internals (the expert block precedes the state match).
         w.skeletron_hands_alive = 1.0;
         sk.ai[2] = 80.0;
-        sk.update_skeletron(&w, &player, &mut rng, true);
+        let mut rng = UnifiedRandom::new(5);
+        let fork = rng.clone();
+        let mut pool = tr_core::particles::DustPool::new();
+        sk.update_skeletron_with_dust(&w, &player, &mut rng, true, &mut pool, &ctx);
         assert_eq!(sk.wants_hostile_shot.len(), 1, "the 1-hand shot");
         let mut witness = fork;
         let _ = witness.next_range(-20, 21);
         let _ = witness.next_range(-20, 21);
         let _ = witness.next_range(-50, 51);
         let _ = witness.next_range(-50, 51);
-        assert_eq!(rng, witness, "the shot draws exactly 4, X-then-Y");
+        let mut mpool = tr_core::particles::DustPool::new();
+        crate::npc_dust::skeletron_trail(
+            sk.x - sk.vx,
+            sk.y - sk.vy,
+            sw as i32,
+            sh,
+            sk.vx,
+            sk.vy,
+            &mut witness,
+            &mut mpool,
+            &ctx,
+            &w,
+        );
+        assert_eq!(
+            rng, witness,
+            "the shot draws exactly 4, X-then-Y, then the trail's 3 NewDust internals"
+        );
         // Both hands but hp < 75%: the gate opens too.
         w.skeletron_hands_alive = 2.0;
         sk.hp = sk.max_hp / 2;
@@ -70758,7 +71951,26 @@ mod b1_skeletron_tests {
         let fork = rng.clone();
         sk.update_skeletron(&w, &player, &mut rng, false);
         assert!(sk.wants_hostile_shot.is_empty(), "classic fires nothing");
-        assert_eq!(rng, fork, "classic draws nothing");
+        // A02-0015: classic still pays the head dust trail (`!Main.expertMode`
+        // is the trail gate's last disjunct, `NPC.cs:22394`); the shot's 4
+        // rolls are absent, the 3 `Dust.NewDust` internals are the ONLY draws
+        // (the old "classic draws nothing" assertion predated the wiring).
+        let mut witness = fork;
+        let mut mpool = tr_core::particles::DustPool::new();
+        let (sw, sh) = sk.size();
+        crate::npc_dust::skeletron_trail(
+            sk.x - sk.vx,
+            sk.y - sk.vy,
+            sw as i32,
+            sh,
+            sk.vx,
+            sk.vy,
+            &mut witness,
+            &mut mpool,
+            &trail_ctx(&w),
+            &w,
+        );
+        assert_eq!(rng, witness, "classic draws only the dust trail");
         assert_eq!(sk.defense_override, None, "no expert ladder");
         sk.ai[1] = 1.0;
         sk.update_skeletron(&w, &player, &mut rng, false);
@@ -70785,6 +71997,112 @@ mod b1_skeletron_tests {
         sk.update_skeletron(&w, &player, &mut rng, false);
         assert_eq!(sk.ai[1], 3.0, "the dead player despawns");
         assert_eq!(sk.despawn_timer, 50, "EncourageDespawn(50) lowers 937 -> 50");
+    }
+
+    /// A02-0015 / `NPC.cs:22394-22409` — the Skeletron head's dust trail is
+    /// wired into the live machine: three type-5 `Dust.NewDust` calls (the
+    /// foot puff + the 2-iteration box pair) after the state match and its
+    /// velocity writes, before the movement integration, on the caller's
+    /// `UpdateNPCs` stream. Gate: `ai[1] != 2 && ai[1] != 3 && type != 68 &&
+    /// (num173 != 0 || !expert)`.
+    #[test]
+    fn a02_0015_skeletron_head_update_emits_the_dust_trail() {
+        let mut w = world();
+        w.day_time = false;
+        let player = night_player(&w);
+        let ctx = trail_ctx(&w);
+        // (1) Classic hover, both hands alive: `!expert` satisfies the gate.
+        // The live tick draws EXACTLY the trail's stream and lands the same
+        // three dusts as a direct `skeletron_trail` call at the
+        // pre-integration position with the state-written velocity.
+        w.skeletron_hands_alive = 2.0;
+        let mut sk = head();
+        let (sw, sh) = sk.size();
+        let mut rng = UnifiedRandom::new(7);
+        let fork = rng.clone();
+        let mut pool = tr_core::particles::DustPool::new();
+        sk.update_skeletron_with_dust(&w, &player, &mut rng, false, &mut pool, &ctx);
+        assert_eq!(dust_count(&pool), 3, "foot puff + 2 box dusts");
+        for i in 0..3 {
+            assert_eq!(pool.slot(i).dust_type, 5);
+            assert!(pool.slot(i).no_gravity);
+        }
+        let mut mirror = fork.clone();
+        let mut mpool = tr_core::particles::DustPool::new();
+        crate::npc_dust::skeletron_trail(
+            sk.x - sk.vx,
+            sk.y - sk.vy,
+            sw as i32,
+            sh,
+            sk.vx,
+            sk.vy,
+            &mut mirror,
+            &mut mpool,
+            &ctx,
+            &w,
+        );
+        assert_eq!(rng, mirror, "the tick pays exactly the 3 NewDust internals");
+        for i in 0..3 {
+            // The pre-integration position is reconstructed as `x - vx`
+            // (f32 rounding), so the position compare carries a tolerance.
+            assert!((pool.slot(i).position - mpool.slot(i).position).length() < 1e-2);
+            assert_eq!(pool.slot(i).velocity, mpool.slot(i).velocity);
+            assert_eq!(pool.slot(i).scale, mpool.slot(i).scale);
+        }
+        // (2) Expert, no hands alive: `num173 == 0 && expert` closes the gate
+        // — state 1 (charge) so the expert shot block cannot draw either.
+        w.skeletron_hands_alive = 0.0;
+        let mut sk = head();
+        sk.ai[1] = 1.0;
+        let mut rng = UnifiedRandom::new(7);
+        let fork = rng.clone();
+        let mut pool = tr_core::particles::DustPool::new();
+        sk.update_skeletron_with_dust(&w, &player, &mut rng, true, &mut pool, &ctx);
+        assert_eq!(dust_count(&pool), 0, "expert with no hands skips the trail");
+        assert_eq!(rng, fork, "closed trail gate draws nothing");
+        // (3) Expert, one hand alive: `num173 != 0` opens the gate.
+        w.skeletron_hands_alive = 1.0;
+        let mut sk = head();
+        sk.ai[1] = 1.0;
+        let mut rng = UnifiedRandom::new(7);
+        let mut pool = tr_core::particles::DustPool::new();
+        sk.update_skeletron_with_dust(&w, &player, &mut rng, true, &mut pool, &ctx);
+        assert_eq!(dust_count(&pool), 3, "expert with a live hand emits the trail");
+        // (4) Enraged state 2 (daytime) and despawn state 3: the trail is
+        // skipped even in classic.
+        w.day_time = true;
+        w.skeletron_hands_alive = 2.0;
+        let mut sk = head();
+        let mut rng = UnifiedRandom::new(7);
+        let fork = rng.clone();
+        let mut pool = tr_core::particles::DustPool::new();
+        sk.update_skeletron_with_dust(&w, &player, &mut rng, false, &mut pool, &ctx);
+        assert_eq!(sk.ai[1], 2.0, "the daylight enrages the head");
+        assert_eq!(dust_count(&pool), 0, "state 2 skips the trail");
+        assert_eq!(rng, fork, "state 2 draws nothing");
+        w.day_time = false;
+        let mut player_dead = night_player(&w);
+        player_dead.dead = true;
+        let mut sk = head();
+        let mut rng = UnifiedRandom::new(7);
+        let fork = rng.clone();
+        let mut pool = tr_core::particles::DustPool::new();
+        sk.update_skeletron_with_dust(&w, &player_dead, &mut rng, false, &mut pool, &ctx);
+        assert_eq!(sk.ai[1], 3.0, "the dead player despawns");
+        assert_eq!(dust_count(&pool), 0, "state 3 skips the trail");
+        assert_eq!(rng, fork, "state 3 draws nothing");
+        // (5) The Dungeon Guardian (type 68): always enraged, never trails.
+        let mut guardian = Npc::new(NpcKind::DungeonGuardian, 200.0, 100.0, 0, 0.0);
+        guardian.hp = guardian.max_hp;
+        guardian.ai[0] = 1.0;
+        let mut rng = UnifiedRandom::new(7);
+        let fork = rng.clone();
+        let mut pool = tr_core::particles::DustPool::new();
+        guardian.update_skeletron_with_dust(&w, &player, &mut rng, false, &mut pool, &ctx);
+        assert_eq!(guardian.kind.cs_id(), 68);
+        assert_eq!(guardian.ai[1], 2.0, "the type-68 term forces the enraged state");
+        assert_eq!(dust_count(&pool), 0, "type 68 skips the trail");
+        assert_eq!(rng, fork, "type 68 draws nothing");
     }
 
     fn hand_at(x: f32, y: f32) -> Npc {
@@ -71052,6 +72370,65 @@ mod b1_skeletron_tests {
         assert!(
             !hand.red_hat_skeletron_adjustments_enabled(),
             "only == 1 latches"
+        );
+    }
+
+    /// A02-0005 — the Skeletron head/hand damage rows read the
+    /// ScaleStats-scaled `defDamage` (`NPC.cs:18209`, `:22130-22134`,
+    /// `:22297`, `:22432`), not the Classic `contact_damage()` row:
+    /// red-hat hover `(int)(defDamage * 1.3)`, the spin lerp from defDamage
+    /// to `defDamage * 1.3` (x1.3 again under the red hat), the hand's
+    /// red-hat x1.3.
+    #[test]
+    fn a02_0005_skeletron_damage_reads_scaled_def_damage() {
+        let mut w = world();
+        w.day_time = false;
+        w.skeletron_hands_alive = 2.0;
+        let player = night_player(&w);
+        let base = NpcKind::SkeletronHead.contact_damage();
+        let hand_base = NpcKind::SkeletronHand.contact_damage();
+        // Expert ScaleStats: defDamage = base * 2 (`NPC.cs:18222`).
+        let mut sk = head();
+        sk.difficulty = 2.0;
+        sk.difficulty_damage = Some(base * 2);
+        sk.ai[3] = 1.0; // the red-hat latch (`:67535-67546`)
+        let mut rng = UnifiedRandom::new(1);
+        // Hover (`ai[1] == 0`): damage = (int)((double)defDamage * 1.3).
+        sk.update_skeletron(&w, &player, &mut rng, true);
+        let hover = ((base * 2) as f64 * 1.3) as i32;
+        assert_eq!(
+            sk.damage_override,
+            Some(hover),
+            "red-hat hover uses defDamage"
+        );
+        assert!(
+            hover > (base as f64 * 1.3) as i32,
+            "not the classic contact row"
+        );
+        // Spin (`ai[1] == 1`): expert endpoint defDamage * 1.3, red-hat x1.3.
+        sk.ai[1] = 1.0;
+        sk.ai[2] = 10.0;
+        sk.update_skeletron(&w, &player, &mut rng, true);
+        let spin = attack_damage_lerp_skeletron(2.0, (base * 2) as f32, (base * 2) as f32 * 1.3);
+        let spin = (spin as f64 * 1.3) as i32;
+        assert_eq!(
+            sk.damage_override,
+            Some(spin),
+            "the spin lerp uses defDamage"
+        );
+        // The hand (`NPC.cs:22430-22433`): red-hat x1.3 on its defDamage.
+        // `update_skeletron_hand_net` copies the head's raw ai[3] into
+        // `local_ai[3]` (`:22427`), so the latch rides the World mirror.
+        head_mirrors(&mut w);
+        w.skeletron_head_ai3 = 1.0;
+        let mut hand = hand_at(1700.0, 1100.0);
+        hand.difficulty = 2.0;
+        hand.difficulty_damage = Some(hand_base * 2);
+        hand.update_skeletron_hand(&w, &player, true);
+        assert_eq!(
+            hand.damage_override,
+            Some(((hand_base * 2) as f32 * 1.3) as i32),
+            "the hand's red-hat damage uses defDamage"
         );
     }
 }
@@ -71709,7 +73086,8 @@ mod s1_f_13d_tests {
         let table = [
             (NpcKind::SlimeMasked, 302u16, 24.0, 18.0, 1u8, 25, 7, 2, 25.0, 1.0, "NPC_Hit_1", "NPC_Killed_1"),
             (NpcKind::BunnySlimed, 303, 18.0, 20.0, 7, 5, 0, 0, 0.0, 1.0, "NPC_Hit_1", "NPC_Killed_1"),
-            (NpcKind::HoppinJack, 304, 34.0, 28.0, 1, 175, 80, 20, 500.0, 0.5, "NPC_Hit_1", "NPC_Killed_1"),
+            // A02-0007: the 1.1 scale is baked into the hitbox (34x28 -> 37x30).
+            (NpcKind::HoppinJack, 304, 37.0, 30.0, 1, 175, 80, 20, 500.0, 0.5, "NPC_Hit_1", "NPC_Killed_1"),
             (NpcKind::Ghost, 316, 24.0, 44.0, 22, 50, 15, 4, 90.0, 0.5, "NPC_Hit_1", "NPC_Killed_6"),
             (NpcKind::DemonEyeOwl, 317, 30.0, 32.0, 2, 75, 16, 6, 100.0, 0.7, "NPC_Hit_1", "NPC_Killed_1"),
         ];
@@ -71779,7 +73157,8 @@ mod s1_f_13d_tests {
             (NpcKind::DemonEyeSpaceship, 318u16, 30.0, 32.0, 2u8, 60, 20, 4, 100.0, 0.65, "NPC_Hit_1", "NPC_Killed_1"),
             (NpcKind::SkeletonTopHat, 322, 18.0, 40.0, 3, 115, 23, 0, 130.0, 0.65, "NPC_Hit_2", "NPC_Killed_2"),
             (NpcKind::SkeletonAstonaut, 323, 18.0, 40.0, 3, 65, 18, 10, 120.0, 0.5, "NPC_Hit_2", "NPC_Killed_2"),
-            (NpcKind::SkeletonAlien, 324, 18.0, 40.0, 3, 70, 22, 10, 130.0, 0.4, "NPC_Hit_2", "NPC_Killed_2"),
+            // A02-0007: the 1.05 scale is baked into the hitbox (18x40 -> 18x42).
+            (NpcKind::SkeletonAlien, 324, 18.0, 42.0, 3, 70, 22, 10, 130.0, 0.4, "NPC_Hit_2", "NPC_Killed_2"),
             (NpcKind::PumpkingBlade, 328, 80.0, 80.0, 59, 5000, 65, 14, 0.0, 0.0, "NPC_Hit_1", "NPC_Killed_1"),
         ];
         for (kind, vanilla, w, h, ai, hp, dmg, def, value, kb, hit, death) in table {
@@ -71844,10 +73223,12 @@ mod s1_f_13d_tests {
     #[test]
     fn w4_d38_b7_the_setdefaults_rows() {
         let table = [
+            // A02-0007: the 334-336 scales are baked into the hitbox:
+            // 24x18 * 0.9/1.05/0.85 = 21x16 / 25x18 / 20x15.
             (NpcKind::SlimeRibbonWhite, 333u16, 24.0, 18.0, 1u8, 25, 7, 2, 25.0, 1.0, 1.0),
-            (NpcKind::SlimeRibbonYellow, 334, 24.0, 18.0, 1, 23, 6, 2, 25.0, 1.0, 0.9),
-            (NpcKind::SlimeRibbonGreen, 335, 24.0, 18.0, 1, 29, 8, 3, 25.0, 1.0, 1.05),
-            (NpcKind::SlimeRibbonRed, 336, 24.0, 18.0, 1, 22, 5, 1, 25.0, 1.0, 0.85),
+            (NpcKind::SlimeRibbonYellow, 334, 21.0, 16.0, 1, 23, 6, 2, 25.0, 1.0, 0.9),
+            (NpcKind::SlimeRibbonGreen, 335, 25.0, 18.0, 1, 29, 8, 3, 25.0, 1.0, 1.05),
+            (NpcKind::SlimeRibbonRed, 336, 20.0, 15.0, 1, 22, 5, 1, 25.0, 1.0, 0.85),
             (NpcKind::BunnyXmas, 337, 18.0, 20.0, 7, 5, 0, 0, 0.0, 1.0, 1.0),
         ];
         for (kind, vanilla, w, h, ai, hp, dmg, def, value, kb, scale) in table {
@@ -74477,7 +75858,7 @@ mod w4_d28_axis_census_tests {
         let w = census_world();
         let mut p = Player::spawn(&w);
         let mut n = Npc::new(NpcKind::Plantera, 0.0, 0.0, 1, 0.0);
-        n.update_kind_ai(&w, &mut p, 1.0 / 60.0, &mut UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w), None, 0);
+        n.update_kind_ai(&w, &mut p, 1.0 / 60.0, &mut UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w), None, 0, None);
     }
 
     #[test]
@@ -74486,7 +75867,7 @@ mod w4_d28_axis_census_tests {
         let w = census_world();
         let mut p = Player::spawn(&w);
         let mut n = Npc::new(NpcKind::BrainOfCthulhu, 0.0, 0.0, 1, 0.0);
-        n.update_kind_ai(&w, &mut p, 1.0 / 60.0, &mut UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w), None, 0);
+        n.update_kind_ai(&w, &mut p, 1.0 / 60.0, &mut UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w), None, 0, None);
     }
 }
 
@@ -74739,7 +76120,7 @@ mod w4_d31_axis_census_tests {
                 // 90th-tick self-destruct).
                 if legacy.hp > 0 {
                     match kind {
-                        NpcKind::MartianSaucerCore => legacy.update_saucer_core(&w, &player_b, &mut rng_b),
+                        NpcKind::MartianSaucerCore => legacy.update_saucer_core(&w, &player_b, &mut rng_b, None),
                         NpcKind::MoonLordCore => legacy.update_moon_lord_core(&w, &player_b, &mut rng_b),
                         NpcKind::MoonLordHand => legacy.update_moon_lord_hand(&w, &player_b, &mut rng_b),
                         NpcKind::MoonLordHead => legacy.update_moon_lord_head(&w, &player_b, &mut rng_b),
@@ -74805,7 +76186,7 @@ mod w4_d31_axis_census_tests {
         core.hp = core.max_hp;
         core.wants_scutlix = true; // the init latch spent (no crew request)
         for _ in 0..600 {
-            core.update_saucer_core(&w, &p, &mut rng);
+            core.update_saucer_core(&w, &p, &mut rng, None);
         }
         assert_eq!(rng.peek(), UnifiedRandom::new(83).peek(), "the 76 scan cycle is draw-free");
         let mut probe = Npc::new(NpcKind::MartianProbe, 30.0 * TILE_PX, 20.0 * TILE_PX, 1, 0.0);
@@ -75228,7 +76609,7 @@ mod w4_g9_kind_axis_census_tests {
                 let mut p = Player::spawn(&w);
                 let mut n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
                 let mut rng = UnifiedRandom::new(0);
-                n.update_kind_ai(&w, &mut p, 1.0 / 60.0, &mut rng, &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w), None, 0);
+                n.update_kind_ai(&w, &mut p, 1.0 / 60.0, &mut rng, &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w), None, 0, None);
             }));
             let err = result.unwrap_err();
             let msg = err
@@ -75514,7 +76895,7 @@ mod batch3_boss_state_tests {
         p.x = 2000.0;
         p.y = 1000.0;
         let expect_right = aim_for(&n, &p);
-        n.update_eye_of_cthulhu(&w, &p, &mut rng, &mut dust, &c, &mut gore);
+        n.update_eye_of_cthulhu(&w, &p, &mut rng, &mut dust, &c, &mut gore, None);
         assert_eq!(n.rotation, expect_right, "the head aims at the target");
         assert!(
             (expect_right - std::f32::consts::FRAC_PI_2).abs() > 2.0,
@@ -75530,7 +76911,7 @@ mod batch3_boss_state_tests {
         pb.x = 990.0;
         pb.y = 1500.0;
         let expect_down = aim_for(&b, &pb);
-        b.update_eye_of_cthulhu(&w, &pb, &mut rng, &mut dust, &c, &mut gore);
+        b.update_eye_of_cthulhu(&w, &pb, &mut rng, &mut dust, &c, &mut gore, None);
         assert_eq!(b.rotation, expect_down);
         assert!(
             (expect_down - 0.0).abs() < 0.01
@@ -75930,6 +77311,7 @@ mod w3_arch_wiring_tests {
                 &permissive_dust_ctx(&w),
                 None,
                 0,
+                None,
             );
         }));
         let err = result.expect_err("the kind arm must be the retired marker");
@@ -78844,10 +80226,70 @@ mod f007_tests {
         n.hp = n.max_hp;
         n.target = 0;
         n.ai = [0.0, 2.0, 149.0, 0.0]; // classic chain 150: 149 -> 150
-        n.update_eye_of_cthulhu(&w, &p, &mut rng, &mut dust, &ctx, &mut gore);
+        n.update_eye_of_cthulhu(&w, &p, &mut rng, &mut dust, &ctx, &mut gore, None);
         assert_eq!(n.ai[2], 0.0, "the dash-chain counter reset");
         assert_eq!(n.ai[1], 1.0, "the next wind-up starts");
         assert_eq!(n.target, 255, "ClearTarget on the chain reset (`:20323`)");
+    }
+
+    /// audit-02 A02-0012 — the EoC servant burst's `SoundEngine.PlaySound(3,
+    /// (int)vector2.X, (int)vector2.Y)` (`NPC.cs:20253`): the attenuation gate
+    /// (`LegacySoundPlayer.cs:369-436`) precedes case 3's `Next(-10, 11)`
+    /// pitch draw (`:670`). Under the menu ctx (NewDust refused draw-free) the
+    /// audible tick draws the ambient `Next(5)` gate + the pitch roll; the
+    /// inaudible tick (camera 100k px away) draws the gate only and queues no
+    /// sound.
+    #[test]
+    fn a02_0012_eoc_servant_burst_pitch_is_gated() {
+        let mut w = air_world();
+        w.day_time = false;
+        let mut p = Player::spawn(&w);
+        p.x = 100.0 * TILE_PX;
+        p.y = 60.0 * TILE_PX;
+        let mut ctx = dust_ctx(&w);
+        ctx.game_menu = true; // `Dust.cs:78`: refused BEFORE any draw
+        let listener = |camera_center: (f32, f32)| crate::sound::Listener {
+            camera_center,
+            sound_volume: 1.0,
+            ambient_volume: 1.0,
+            quiet_ambient_sounds: false,
+            game_menu: false,
+            generating_or_loading: false,
+            server: false,
+        };
+        let run = |listener: Option<crate::sound::Listener>| {
+            let mut dust = tr_core::particles::DustPool::new();
+            let mut gore = tr_core::gore::GorePool::new();
+            let mut rng = UnifiedRandom::new(7);
+            let mut n = Npc::new(NpcKind::EyeOfCthulhu, 80.0 * TILE_PX, 50.0 * TILE_PX, 1, 0.0);
+            n.hp = n.max_hp;
+            n.target = 0;
+            n.ai = [0.0, 0.0, 0.0, 110.0]; // classic servant period: bursts this tick
+            n.update_eye_of_cthulhu(&w, &p, &mut rng, &mut dust, &ctx, &mut gore, listener);
+            (n, rng)
+        };
+        let (far_n, rng_far) = run(Some(listener((100000.0, 100000.0))));
+        assert!(far_n.wants_servant.is_some(), "the servant burst fires");
+        assert!(far_n.wants_sound.is_empty(), "inaudible PlaySound(3) queues no cue");
+        let mut oracle_far = UnifiedRandom::new(7);
+        let _drip_gate = oracle_far.next_max(5);
+        assert_eq!(rng_far, oracle_far, "inaudible burst draws no pitch");
+
+        let (ew, eh) = far_n.size();
+        let center = (80.0 * TILE_PX + ew * 0.5, 50.0 * TILE_PX + eh * 0.5);
+        let (near_n, rng_near) = run(Some(listener(center)));
+        let mut oracle_near = UnifiedRandom::new(7);
+        let _drip_gate = oracle_near.next_max(5);
+        let pitch = oracle_near.next_range(-10, 11);
+        assert_eq!(rng_near, oracle_near, "audible burst adds exactly the case-3 pitch roll");
+        assert_eq!(near_n.wants_sound.len(), 1);
+        match near_n.wants_sound[0].cue {
+            NpcSoundCue::NpcHitPitched(p) => assert_eq!(p, pitch),
+            other => panic!("expected NpcHitPitched, got {other:?}"),
+        }
+        // Headless (`None`): the roll is unconditional (solo-test convention).
+        let (headless_n, _) = run(None);
+        assert_eq!(headless_n.wants_sound.len(), 1);
     }
 
     /// c7986/c7987/c7988 — `NPC.cs:20133` gates the dawn flee on
@@ -78868,14 +80310,14 @@ mod f007_tests {
         let mut n = Npc::new(NpcKind::EyeOfCthulhu, 80.0 * TILE_PX, 50.0 * TILE_PX, 1, 0.0);
         n.hp = n.max_hp;
         n.target = 0;
-        n.update_eye_of_cthulhu(&w, &p, &mut rng, &mut dust, &ctx, &mut gore);
+        n.update_eye_of_cthulhu(&w, &p, &mut rng, &mut dust, &ctx, &mut gore, None);
         assert_eq!(n.despawn_timer, 10, "vanilla day: the dawn flee arms EncourageDespawn(10)");
         w.seeds.insert(tr_core::seeds::SeedFlags::REMIX);
         let mut n2 = Npc::new(NpcKind::EyeOfCthulhu, 80.0 * TILE_PX, 50.0 * TILE_PX, 1, 0.0);
         n2.hp = n2.max_hp;
         n2.target = 0;
         let mut rng2 = UnifiedRandom::new(1);
-        n2.update_eye_of_cthulhu(&w, &p, &mut rng2, &mut dust, &ctx, &mut gore);
+        n2.update_eye_of_cthulhu(&w, &p, &mut rng2, &mut dust, &ctx, &mut gore, None);
         assert_ne!(n2.despawn_timer, 10, "Remix day: IsItDay() is false, no dawn flee");
     }
 
@@ -83271,6 +84713,515 @@ mod f506_tests {
     /// EmpressOfLight 636, `VileSpitEoW` = VileSpitEaterOfWorlds 666,
     /// `EmpressButterfly` = PrismaticLacewing 661) share the canonical
     /// kind's SetDefaults rows (alpha, dontTakeDamage, dodge gate, kb resist).
+    /// A02-0001 — `UpdateNPC_SoulDrainDebuff` (`NPC.cs:91609`) runs right after
+    /// `UpdateNPC_BuffSetFlags` (`:91608`) and BEFORE
+    /// `UpdateNPC_BuffClearExpiredBuffs` / `UpdateNPC_BuffApplyDOTs` /
+    /// `UpdateNPC_BuffApplyVFX` (`:91610-91612`). An NPC with `hp = 0` still
+    /// runs the whole preamble and then exits at the post-DoT `life <= 0`
+    /// abort (`:91619-91626`) before `AI()`, so the RNG stream is exactly the
+    /// preamble's: the soul-drain draws (Next(3), two ±100 offsets,
+    /// `Dust.NewDust(235)`'s internal draws, Next(70, 85)) must precede the
+    /// chlorophyte-spore Next(60) and the VFX dust draws.
+    #[test]
+    fn a02_0001_soul_drain_draws_precede_buff_apply_vfx() {
+        let w = World::new("a02_0001".into(), 200, 120);
+        let mk_player = || {
+            let mut p = Player::spawn(&w);
+            p.x = 100.0;
+            p.y = 100.0;
+            p.held_item_kind = 3006; // Spirit Flame (`NPC.cs:92223`)
+            p.frame_inputs.swing_anim = 1.0; // itemAnimation > 0
+            p
+        };
+        let mk_npc = || {
+            let mut n = Npc::new(NpcKind::Zombie, 110.0, 100.0, 1, 0.0);
+            n.hp = 0; // dead: the preamble still runs, AI() is skipped
+            for id in [151usize, 24, 397] {
+                n.buffs.buff_immune[id] = false;
+            }
+            n.buffs.add_buff(151, 100); // soulDrain
+            n.buffs.add_buff(24, 100); // onFire (VFX dust)
+            n.buffs.add_buff(397, 100); // chlorophyteSpore (the Next(60) tail)
+            n
+        };
+        let ctx = crate::npc::permissive_dust_ctx(&w);
+        // A seed whose first `Next(3)` is non-zero, so the soul-drain arm
+        // takes every draw (`:92229-92238`).
+        let seed = (1i32..)
+            .find(|&s| {
+                let mut r = UnifiedRandom::new(s);
+                r.next_range(0, 3) != 0
+            })
+            .unwrap();
+        // Actual: one update through the real preamble call site.
+        let mut actual = mk_npc();
+        let mut rng_actual = UnifiedRandom::new(seed);
+        let mut dust_actual = tr_core::particles::DustPool::new();
+        let mut p_actual = mk_player();
+        let ran = actual.update_style_ai_gore(
+            &w,
+            &mut p_actual,
+            1.0 / 60.0,
+            &mut rng_actual,
+            &mut dust_actual,
+            &ctx,
+            None,
+            0,
+            None,
+        );
+        assert!(!ran, "hp <= 0 aborts before AI()");
+        assert_eq!(p_actual.soul_drain, 1, "the soul-drain increment ran");
+        // Reference: the C# order — preamble, soul drain, then VFX.
+        let mut reference = mk_npc();
+        let mut rng_ref = UnifiedRandom::new(seed);
+        let mut dust_ref = tr_core::particles::DustPool::new();
+        let mut p_ref = mk_player();
+        let ctx_ref = reference.buff_context(&w);
+        let bane_ref = Npc::dryad_bane_input(&w);
+        let flags = reference.update_preamble_with(1.0 / 60.0, ctx_ref, bane_ref, None);
+        reference.soul_drain_tick(&mut p_ref, &w, &mut rng_ref, &mut dust_ref, &ctx);
+        let mut scratch = tr_core::gore::GorePool::new();
+        reference.buff_apply_vfx(&flags, &w, &mut rng_ref, &mut dust_ref, &ctx, &mut scratch);
+        assert_eq!(
+            rng_actual, rng_ref,
+            "the preamble stream is soul-drain first, BuffApplyVFX second"
+        );
+        assert_eq!(p_ref.soul_drain, 1);
+        // The old VFX-first order draws from a different stream.
+        let mut wrong = mk_npc();
+        let mut rng_wrong = UnifiedRandom::new(seed);
+        let mut dust_wrong = tr_core::particles::DustPool::new();
+        let mut p_wrong = mk_player();
+        let ctx_wrong = wrong.buff_context(&w);
+        let bane_wrong = Npc::dryad_bane_input(&w);
+        let flags_w = wrong.update_preamble_with(1.0 / 60.0, ctx_wrong, bane_wrong, None);
+        let mut scratch_w = tr_core::gore::GorePool::new();
+        wrong.buff_apply_vfx(&flags_w, &w, &mut rng_wrong, &mut dust_wrong, &ctx, &mut scratch_w);
+        wrong.soul_drain_tick(&mut p_wrong, &w, &mut rng_wrong, &mut dust_wrong, &ctx);
+        assert_ne!(
+            rng_wrong, rng_actual,
+            "VFX-before-soul-drain consumes a different RNG stream"
+        );
+    }
+
+    /// A02-0002 — the complete `NPC.getGoodAdjustments` (`NPC.cs:17983-18136`)
+    /// table, not only the Golem family: every row's FTW scale, the
+    /// int-truncated `(int)(width * scale)` hitbox, and the defense / damage /
+    /// lifeMax deltas, through `spawn_box` / `apply_good_world_scale` and
+    /// `transform_to_kind_opt` (SetDefaults' seed tail).
+    #[test]
+    fn a02_0002_get_good_adjustments_full_table() {
+        use tr_core::seeds::SeedFlags;
+        let rows: &[(NpcKind, f32, (f32, f32))] = &[
+            (NpcKind::EaterOfWorldsHead, 1.35, (51.0, 51.0)),
+            (NpcKind::EaterOfWorldsBody, 1.4, (53.0, 53.0)),
+            (NpcKind::EaterOfWorldsTail, 1.4, (53.0, 53.0)),
+            (NpcKind::SkeletronHead, 1.25, (100.0, 127.0)),
+            (NpcKind::SkeletronHand, 1.15, (59.0, 59.0)),
+            (NpcKind::WallOfFlesh, 0.78, (93.0, 93.0)),
+            (NpcKind::WallOfFleshEye, 0.78, (93.0, 93.0)),
+            (NpcKind::Hungry, 1.4, (42.0, 42.0)),
+            (NpcKind::TheHungryII, 1.4, (42.0, 44.0)),
+            (NpcKind::QueenBee, 1.2, (79.0, 79.0)),
+            (NpcKind::Plantera, 1.3, (111.0, 111.0)),
+            (NpcKind::BrainOfCthulhu, 1.1, (176.0, 121.0)),
+            (NpcKind::Retinazer, 0.8, (80.0, 88.0)),
+            (NpcKind::Spazmatism, 0.8, (80.0, 88.0)),
+            (NpcKind::SkeletronPrime, 1.1, (88.0, 112.0)),
+            (NpcKind::PrimeCannon, 1.1, (57.0, 57.0)),
+            (NpcKind::PrimeSaw, 1.1, (57.0, 57.0)),
+            (NpcKind::TheDestroyer, 1.625, (76.0, 76.0)),
+            (NpcKind::TheDestroyerBody, 1.625, (76.0, 76.0)),
+            (NpcKind::TheDestroyerTail, 1.625, (76.0, 76.0)),
+            (NpcKind::Probe, 1.6, (48.0, 48.0)),
+            (NpcKind::Golem, 0.5, (70.0, 70.0)),
+            (NpcKind::GolemHead, 0.5, (35.0, 35.0)),
+            (NpcKind::GolemFistLeft, 0.5, (20.0, 15.0)),
+            (NpcKind::GolemFistRight, 0.5, (20.0, 15.0)),
+            (NpcKind::GolemHeadFree, 0.5, (35.0, 35.0)),
+        ];
+        for &(kind, exp_scale, exp_box) in rows {
+            assert_eq!(Npc::spawn_box(kind, false), kind.size(), "{kind:?} stock box");
+            assert_eq!(Npc::spawn_box(kind, true), exp_box, "{kind:?} FTW box");
+            let mut n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
+            n.apply_good_world_scale(false);
+            assert_eq!(n.size(), kind.size(), "{kind:?} stock size stays");
+            let mut n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
+            n.apply_good_world_scale(true);
+            assert!(
+                (n.scale - exp_scale).abs() < 1e-4,
+                "{kind:?} FTW scale {} vs {exp_scale}",
+                n.scale
+            );
+            assert_eq!(n.size(), exp_box, "{kind:?} FTW size_override");
+        }
+        // Stat rows: EoW head defense 2 + 2, damage/life untouched.
+        let mut eow = Npc::new(NpcKind::EaterOfWorldsHead, 0.0, 0.0, 1, 0.0);
+        eow.apply_good_world_scale(true);
+        assert_eq!(eow.defense(), 4);
+        assert_eq!(eow.max_hp, 150);
+        assert_eq!(eow.damage_override.or(eow.difficulty_damage), None);
+        // Wall of Flesh: defense 12 + 3, lifeMax (int)(8000 * 1.5) = 12000.
+        let mut wof = Npc::new(NpcKind::WallOfFlesh, 0.0, 0.0, 1, 0.0);
+        wof.apply_good_world_scale(true);
+        assert_eq!(wof.defense(), 15);
+        assert_eq!(wof.max_hp, 12000);
+        assert_eq!(wof.hp, 12000);
+        // Brain of Cthulhu: defense (int)(14 * 1.5) = 21, damage
+        // (int)(30 * 1.2) = 36.
+        let mut boc = Npc::new(NpcKind::BrainOfCthulhu, 0.0, 0.0, 1, 0.0);
+        boc.apply_good_world_scale(true);
+        assert_eq!(boc.defense(), 21);
+        assert_eq!(boc.difficulty_damage, Some(36));
+        assert_eq!(boc.max_hp, 1250);
+        // Leech body (118): damage +10 (22 -> 32), defense +14 (6 -> 20),
+        // lifeMax * 3 (60 -> 180); the folded cs_id (117) must not hide it.
+        let mut leech = Npc::new(NpcKind::LeechBody, 0.0, 0.0, 1, 0.0);
+        leech.apply_good_world_scale(true);
+        assert_eq!(leech.defense(), 20);
+        assert_eq!(leech.difficulty_damage, Some(32));
+        assert_eq!(leech.max_hp, 180);
+        // Skeletron head has no stat deltas (scale/box only).
+        let mut sk = Npc::new(NpcKind::SkeletronHead, 0.0, 0.0, 1, 0.0);
+        sk.apply_good_world_scale(true);
+        assert_eq!(sk.defense(), 10);
+        assert_eq!(sk.max_hp, 4400);
+        assert_eq!(sk.damage_override.or(sk.difficulty_damage), None);
+        // A non-table kind keeps its stock values under FTW.
+        let mut zombie = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
+        zombie.apply_good_world_scale(true);
+        assert_eq!(zombie.size(), NpcKind::Zombie.size());
+        assert_eq!(zombie.scale, 1.0);
+        assert_eq!(Npc::spawn_box(NpcKind::Zombie, true), NpcKind::Zombie.size());
+        // `transform_to_kind` runs the SetDefaults seed tail (`NPC.cs:82076`):
+        let mut ftw = World::new("a02_0002_ftw".into(), 200, 120);
+        ftw.seeds.insert(SeedFlags::FOR_THE_WORTHY);
+        let mut mob = Npc::new(NpcKind::Zombie, 100.0, 100.0, 1, 0.0);
+        mob.hp = mob.max_hp;
+        mob.transform_to_kind_opt(&ftw, None, NpcKind::Hungry);
+        assert!((mob.scale - 1.4).abs() < 1e-4, "transform FTW Hungry scale {}", mob.scale);
+        assert_eq!(mob.size(), (42.0, 42.0), "transform FTW Hungry box");
+        let stock = World::new("a02_0002_stock".into(), 200, 120);
+        let mut mob2 = Npc::new(NpcKind::Zombie, 100.0, 100.0, 1, 0.0);
+        mob2.hp = mob2.max_hp;
+        mob2.transform_to_kind_opt(&stock, None, NpcKind::Hungry);
+        assert_eq!(mob2.size(), NpcKind::Hungry.size(), "stock transform keeps the box");
+    }
+
+    /// A03-0002 — `NPC.SetDefaults`' seed tail (`NPC.cs:17883-18136`): the
+    /// zenith `getZenithSeedAdjustmentsBeforeEverything` (`:17974-17981`),
+    /// `getGoodAdjustments` (FTW, `:17983-18136`) with the remix Bone Serpent
+    /// row, `getTenthAnniversaryAdjustments` (`:17904-17972`) and the
+    /// `(int)(width * scale)` box tail, through `SeedAdjust` /
+    /// `apply_seed_adjustments` / `spawn_seed_adjusted`.
+    #[test]
+    fn a03_0002_seed_adjustments_ftw_tenth_zenith_table() {
+        use tr_core::seeds::SeedFlags as F;
+        let adj_ftw = SeedAdjust::from_seeds(F::from(F::FOR_THE_WORTHY));
+        let adj_remix_ftw = SeedAdjust::from_seeds(F::from(F::FOR_THE_WORTHY | F::REMIX));
+        let adj_tenth = SeedAdjust::from_seeds(F::from(F::TENTH_ANNIVERSARY));
+        let adj_zenith = SeedAdjust::from_seeds(F::from(F::ZENITH | F::EVERYTHING_DEPS));
+        let adj_both = SeedAdjust::from_seeds(F::from(F::FOR_THE_WORTHY | F::TENTH_ANNIVERSARY));
+        let adj_stock = SeedAdjust::from_seeds(F::none());
+        assert!(adj_ftw.get_good && !adj_ftw.tenth && !adj_ftw.zenith && !adj_ftw.remix);
+        assert!(adj_tenth.tenth && !adj_tenth.get_good);
+        assert!(adj_zenith.zenith && adj_zenith.get_good && adj_zenith.tenth && adj_zenith.remix);
+        assert!(!adj_stock.get_good && !adj_stock.tenth && !adj_stock.zenith);
+
+        let adjusted = |kind: NpcKind, adj: SeedAdjust| {
+            let mut n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
+            n.apply_seed_adjustments(adj);
+            n
+        };
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+
+        // ---- FTW: getGoodAdjustments (NPC.cs:17983-18136) ----
+        // 13: scale *= 1.35, defense +2; no life/damage row.
+        let eow = adjusted(NpcKind::EaterOfWorldsHead, adj_ftw);
+        assert!(near(eow.scale, 1.35), "13 scale {}", eow.scale);
+        assert_eq!(eow.size(), (51.0, 51.0), "13 box (int)(38*1.35)");
+        assert_eq!((eow.max_hp, eow.hp, eow.defense()), (150, 150, 4));
+        assert_eq!((eow.damage_override, eow.difficulty_damage), (None, None));
+        // 14/15: scale *= 1.4, defense +2.
+        let body = adjusted(NpcKind::EaterOfWorldsBody, adj_ftw);
+        assert!(near(body.scale, 1.4) && body.size() == (53.0, 53.0));
+        assert_eq!((body.max_hp, body.defense()), (150, 6));
+        let tail = adjusted(NpcKind::EaterOfWorldsTail, adj_ftw);
+        assert!(near(tail.scale, 1.4) && tail.size() == (53.0, 53.0));
+        assert_eq!((tail.max_hp, tail.defense()), (150, 10));
+        // 39/40/41 Bone Serpent: lifeMax +100, defense +2, damage +4, scale = 1.1.
+        let bs = adjusted(NpcKind::BoneSerpentHead, adj_ftw);
+        assert!(near(bs.scale, 1.1) && bs.size() == (24.0, 24.0));
+        assert_eq!((bs.max_hp, bs.defense(), bs.difficulty_damage), (400, 14, Some(40)));
+        let bs_body = adjusted(NpcKind::BoneSerpentBody, adj_ftw);
+        assert_eq!((bs_body.max_hp, bs_body.defense(), bs_body.difficulty_damage), (400, 20, Some(24)));
+        let bs_tail = adjusted(NpcKind::BoneSerpentTail, adj_ftw);
+        assert_eq!((bs_tail.max_hp, bs_tail.defense(), bs_tail.difficulty_damage), (400, 20, Some(20)));
+        // Remix row (NPC.cs:18007-18012): lifeMax +50, scale *= 1.2, defense +4.
+        let bs_remix = adjusted(NpcKind::BoneSerpentBody, adj_remix_ftw);
+        assert!(near(bs_remix.scale, 1.32) && bs_remix.size() == (29.0, 29.0));
+        assert_eq!((bs_remix.max_hp, bs_remix.defense(), bs_remix.difficulty_damage), (450, 24, Some(24)));
+        // 35 / 36: Skeletron head 1.25 / hand 1.15 (box 52 -> 59).
+        let sk = adjusted(NpcKind::SkeletronHead, adj_ftw);
+        assert!(near(sk.scale, 1.25) && sk.size() == (100.0, 127.0));
+        assert_eq!((sk.max_hp, sk.defense(), sk.difficulty_damage), (4400, 10, None));
+        let hand = adjusted(NpcKind::SkeletronHand, adj_ftw);
+        assert!(near(hand.scale, 1.15) && hand.size() == (59.0, 59.0));
+        // 113 / 114: scale *= 0.65 (1.2 -> 0.78), lifeMax * 1.5, defense +3.
+        let wof = adjusted(NpcKind::WallOfFlesh, adj_ftw);
+        assert!(near(wof.scale, 0.78) && wof.size() == (93.0, 93.0));
+        assert_eq!((wof.max_hp, wof.hp, wof.defense(), wof.difficulty_damage), (12000, 12000, 15, None));
+        let eye = adjusted(NpcKind::WallOfFleshEye, adj_ftw);
+        assert!(near(eye.scale, 0.78) && eye.size() == (93.0, 93.0));
+        assert_eq!((eye.max_hp, eye.defense()), (12000, 3));
+        // 115 / 116 The Hungry: scale *= 1.4.
+        let hungry = adjusted(NpcKind::Hungry, adj_ftw);
+        assert!(near(hungry.scale, 1.4) && hungry.size() == (42.0, 42.0));
+        let hungry2 = adjusted(NpcKind::TheHungryII, adj_ftw);
+        assert!(near(hungry2.scale, 1.4) && hungry2.size() == (42.0, 44.0));
+        // 118 Leech body: damage +10, defense +14, lifeMax * 3 (scale stays 1).
+        let leech = adjusted(NpcKind::LeechBody, adj_ftw);
+        assert!(near(leech.scale, 1.0) && leech.size() == (14.0, 14.0));
+        assert_eq!((leech.max_hp, leech.defense(), leech.difficulty_damage), (180, 20, Some(32)));
+        // 222 Queen Bee: 1.2 (66 -> 79); 262 Plantera: 1.3 (86 -> 111).
+        let qb = adjusted(NpcKind::QueenBee, adj_ftw);
+        assert!(near(qb.scale, 1.2) && qb.size() == (79.0, 79.0));
+        let pl = adjusted(NpcKind::Plantera, adj_ftw);
+        assert!(near(pl.scale, 1.3) && pl.size() == (111.0, 111.0));
+        // 245-249 Golem family: scale *= 0.5 (body 140 -> 70, head/free 70 -> 35,
+        // fists 40x30 -> 20x15); cannot display buffs stays the kind gate.
+        let golem = adjusted(NpcKind::Golem, adj_ftw);
+        assert!(near(golem.scale, 0.5) && golem.size() == (70.0, 70.0));
+        assert_eq!((golem.max_hp, golem.defense()), (15000, 26));
+        assert_eq!(adjusted(NpcKind::GolemHead, adj_ftw).size(), (35.0, 35.0));
+        assert_eq!(adjusted(NpcKind::GolemHeadFree, adj_ftw).size(), (35.0, 35.0));
+        assert_eq!(adjusted(NpcKind::GolemFistLeft, adj_ftw).size(), (20.0, 15.0));
+        assert_eq!(adjusted(NpcKind::GolemFistRight, adj_ftw).size(), (20.0, 15.0));
+        // 266 Brain of Cthulhu: defense * 1.5 = 21, damage * 1.2 = 36, scale 1.1.
+        let boc = adjusted(NpcKind::BrainOfCthulhu, adj_ftw);
+        assert!(near(boc.scale, 1.1) && boc.size() == (176.0, 121.0));
+        assert_eq!((boc.max_hp, boc.defense(), boc.difficulty_damage), (1250, 21, Some(36)));
+        // 125/126 twins 0.8; 127-131 Prime + limbs 1.1; 134-136 Destroyer 1.3
+        // (1.25 -> 1.625, 47 -> 76); 139 Probe 1.6 (30 -> 48).
+        let ret = adjusted(NpcKind::Retinazer, adj_ftw);
+        assert!(near(ret.scale, 0.8) && ret.size() == (80.0, 88.0));
+        assert_eq!((ret.max_hp, ret.defense()), (20000, 10));
+        let spaz = adjusted(NpcKind::Spazmatism, adj_ftw);
+        assert!(near(spaz.scale, 0.8) && spaz.size() == (80.0, 88.0));
+        assert_eq!(spaz.max_hp, 23000);
+        let prime = adjusted(NpcKind::SkeletronPrime, adj_ftw);
+        assert!(near(prime.scale, 1.1) && prime.size() == (88.0, 112.0));
+        for limb in [NpcKind::PrimeCannon, NpcKind::PrimeSaw, NpcKind::PrimeVice, NpcKind::PrimeLaser] {
+            let l = adjusted(limb, adj_ftw);
+            assert!(near(l.scale, 1.1) && l.size() == (57.0, 57.0), "{limb:?} FTW 1.1 / 57");
+        }
+        for seg in [NpcKind::TheDestroyer, NpcKind::TheDestroyerBody, NpcKind::TheDestroyerTail] {
+            let d = adjusted(seg, adj_ftw);
+            assert!(near(d.scale, 1.625) && d.size() == (76.0, 76.0), "{seg:?} FTW 1.625 / 76");
+        }
+        assert_eq!(adjusted(NpcKind::TheDestroyerBody, adj_ftw).defense(), 30);
+        let probe = adjusted(NpcKind::Probe, adj_ftw);
+        assert!(near(probe.scale, 1.6) && probe.size() == (48.0, 48.0));
+        assert_eq!((probe.max_hp, probe.defense()), (200, 20));
+        // Non-table kind keeps its stock values.
+        let z = adjusted(NpcKind::Zombie, adj_ftw);
+        assert_eq!((z.scale, z.size(), z.defense(), z.difficulty_damage), (1.0, NpcKind::Zombie.size(), 6, None));
+        assert_eq!(adjusted(NpcKind::Zombie, adj_stock).size(), NpcKind::Zombie.size());
+
+        // ---- Tenth Anniversary: getTenthAnniversaryAdjustments (0.5x) ----
+        let eoc = adjusted(NpcKind::EyeOfCthulhu, adj_tenth);
+        assert!(near(eoc.scale, 0.5) && eoc.size() == (50.0, 55.0));
+        assert_eq!((eoc.max_hp, eoc.defense(), eoc.difficulty_damage), (2800, 12, None));
+        let eow_t = adjusted(NpcKind::EaterOfWorldsHead, adj_tenth);
+        assert!(near(eow_t.scale, 0.5) && eow_t.size() == (19.0, 19.0));
+        assert_eq!((eow_t.max_hp, eow_t.defense()), (150, 2));
+        assert_eq!(adjusted(NpcKind::EaterOfWorldsBody, adj_tenth).size(), (19.0, 19.0));
+        assert_eq!(adjusted(NpcKind::EaterOfWorldsTail, adj_tenth).size(), (19.0, 19.0));
+        let sk_t = adjusted(NpcKind::SkeletronHead, adj_tenth);
+        assert!(near(sk_t.scale, 0.5) && sk_t.size() == (40.0, 51.0));
+        assert_eq!(adjusted(NpcKind::SkeletronHand, adj_tenth).size(), (26.0, 26.0));
+        let wof_t = adjusted(NpcKind::WallOfFlesh, adj_tenth);
+        assert!(near(wof_t.scale, 0.5) && wof_t.size() == (60.0, 60.0));
+        assert_eq!((wof_t.max_hp, wof_t.defense()), (8000, 12));
+        assert_eq!(adjusted(NpcKind::WallOfFleshEye, adj_tenth).size(), (60.0, 60.0));
+        assert_eq!(adjusted(NpcKind::Hungry, adj_tenth).size(), (15.0, 15.0));
+        assert_eq!(adjusted(NpcKind::TheHungryII, adj_tenth).size(), (15.0, 16.0));
+        let ret_t = adjusted(NpcKind::Retinazer, adj_tenth);
+        assert!(near(ret_t.scale, 0.5) && ret_t.size() == (50.0, 55.0));
+        assert_eq!(adjusted(NpcKind::Spazmatism, adj_tenth).size(), (50.0, 55.0));
+        let prime_t = adjusted(NpcKind::SkeletronPrime, adj_tenth);
+        assert!(near(prime_t.scale, 0.5) && prime_t.size() == (40.0, 51.0));
+        for limb in [NpcKind::PrimeCannon, NpcKind::PrimeSaw, NpcKind::PrimeVice, NpcKind::PrimeLaser] {
+            assert_eq!(adjusted(limb, adj_tenth).size(), (26.0, 26.0), "{limb:?} tenth 26");
+        }
+        for seg in [NpcKind::TheDestroyer, NpcKind::TheDestroyerBody, NpcKind::TheDestroyerTail] {
+            let d = adjusted(seg, adj_tenth);
+            assert!(near(d.scale, 0.625) && d.size() == (29.0, 29.0), "{seg:?} tenth 29 box");
+        }
+        assert_eq!(adjusted(NpcKind::Probe, adj_tenth).size(), (15.0, 15.0));
+        assert_eq!(adjusted(NpcKind::QueenBee, adj_tenth).size(), (33.0, 33.0));
+        let boc_t = adjusted(NpcKind::BrainOfCthulhu, adj_tenth);
+        assert!(near(boc_t.scale, 0.5) && boc_t.size() == (80.0, 55.0));
+        assert_eq!((boc_t.defense(), boc_t.difficulty_damage), (14, None));
+        assert_eq!(adjusted(NpcKind::Creeper, adj_tenth).size(), (15.0, 15.0));
+        let duke_t = adjusted(NpcKind::DukeFishron, adj_tenth);
+        assert!(near(duke_t.scale, 0.5) && duke_t.size() == (75.0, 50.0));
+        let emp_t = adjusted(NpcKind::EmpressOfLight, adj_tenth);
+        assert!(near(emp_t.scale, 0.5) && emp_t.size() == (50.0, 50.0));
+        // Not listed in the tenth switch: King Slime keeps its SetDefaults
+        // 1.25 scale, but the tenth tail (`NPC.cs:17970-17971`) is
+        // unconditional: the baked 122x115 box is multiplied by 1.25 again.
+        let ks_t = adjusted(NpcKind::KingSlime, adj_tenth);
+        assert!(near(ks_t.scale, 1.25), "50 keeps its 1.25 scale");
+        assert_eq!(ks_t.size(), (152.0, 143.0), "50 tenth unconditional box tail");
+        // FTW wins the `if/else if` (`NPC.cs:17887-17894`): 13 is 1.35/51,
+        // 125 is 0.8, and 636 (no getGood row) keeps its stock box.
+        let eow_b = adjusted(NpcKind::EaterOfWorldsHead, adj_both);
+        assert!(near(eow_b.scale, 1.35) && eow_b.size() == (51.0, 51.0));
+        assert!(near(adjusted(NpcKind::Retinazer, adj_both).scale, 0.8));
+        let emp_b = adjusted(NpcKind::EmpressOfLight, adj_both);
+        assert!(near(emp_b.scale, 1.0) && emp_b.size() == (100.0, 100.0));
+
+        // ---- Zenith: getZenithSeedAdjustmentsBeforeEverything (125-131, 139
+        // lifeMax * 0.8) then getGoodAdjustments (Zenith carries FTW + remix).
+        assert_eq!(adjusted(NpcKind::Retinazer, adj_zenith).max_hp, 16000);
+        assert_eq!(adjusted(NpcKind::Spazmatism, adj_zenith).max_hp, 18400);
+        let prime_z = adjusted(NpcKind::SkeletronPrime, adj_zenith);
+        assert!(near(prime_z.scale, 1.1) && prime_z.size() == (88.0, 112.0));
+        assert_eq!(prime_z.max_hp, 22400);
+        assert_eq!(adjusted(NpcKind::PrimeCannon, adj_zenith).max_hp, 5600);
+        assert_eq!(adjusted(NpcKind::PrimeSaw, adj_zenith).max_hp, 7200);
+        assert_eq!(adjusted(NpcKind::PrimeVice, adj_zenith).max_hp, 7200);
+        assert_eq!(adjusted(NpcKind::PrimeLaser, adj_zenith).max_hp, 4800);
+        let probe_z = adjusted(NpcKind::Probe, adj_zenith);
+        assert!(near(probe_z.scale, 1.6) && probe_z.size() == (48.0, 48.0));
+        assert_eq!(probe_z.max_hp, 160);
+        // Outside the zenith list: EoW 13 keeps its FTW 150 life, 1.35 scale.
+        let eow_z = adjusted(NpcKind::EaterOfWorldsHead, adj_zenith);
+        assert!(near(eow_z.scale, 1.35) && eow_z.max_hp == 150);
+        // Brain: FTW stats; Bone Serpent remix row (life 450, def 24, 1.32/29).
+        let boc_z = adjusted(NpcKind::BrainOfCthulhu, adj_zenith);
+        assert_eq!((boc_z.max_hp, boc_z.defense(), boc_z.difficulty_damage), (1250, 21, Some(36)));
+        let bs_z = adjusted(NpcKind::BoneSerpentBody, adj_zenith);
+        assert!(near(bs_z.scale, 1.32) && bs_z.size() == (29.0, 29.0));
+        assert_eq!((bs_z.max_hp, bs_z.defense(), bs_z.difficulty_damage), (450, 24, Some(24)));
+
+        // ---- NewNPC Bottom anchor over the adjusted box (NPC.cs:81749) ----
+        let p = Npc::spawn_seed_adjusted(NpcKind::Probe, 200.0, 300.0, 1, 0.0, adj_ftw);
+        assert_eq!(p.size(), (48.0, 48.0));
+        assert_eq!((p.x, p.y), (176.0, 252.0), "Probe FTW: 200-48/2, 300-48");
+        let e = Npc::spawn_seed_adjusted(NpcKind::EyeOfCthulhu, 200.0, 300.0, -1, 0.0, adj_tenth);
+        assert_eq!(e.size(), (50.0, 55.0));
+        assert_eq!((e.x, e.y), (175.0, 245.0), "EoC tenth: 200-50/2, 300-55");
+        let d = Npc::spawn_seed_adjusted(NpcKind::TheDestroyer, 200.0, 300.0, 1, 0.0, adj_ftw);
+        assert_eq!((d.x, d.y), (162.0, 224.0), "Destroyer FTW: 200-76/2, 300-76");
+    }
+
+    /// A02-0003 — the Goblin Shark (620) `AI_107_ImprovedWalkers` arm
+    /// (`NPC.cs:64421-64533` + shared tail): the night 60-tick BloodShot (811)
+    /// burst with `GetAttackDamage_ForProjectiles(40, 30)`, the daytime
+    /// walk/`EncourageDespawn(10)` and the wet noGravity homing swim.
+    #[test]
+    fn a02_0003_goblin_shark_ai_107_night_burst_wet_homing() {
+        let mk_world = |day: bool| {
+            let mut w = World::new(format!("a02_0003_{day}"), 200, 140);
+            w.world_surface = 120.0;
+            for x in 0..200i32 {
+                for y in 120..140i32 {
+                    let i = w.index(x, y);
+                    w.tiles[i] = tr_core::Tile {
+                        kind: 1,
+                        ..Default::default()
+                    };
+                    w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+                }
+            }
+            w.day_time = day;
+            w.compute_column_surface();
+            w.compute_chunks();
+            w
+        };
+        let ground = 120.0 * TILE_PX;
+        let (w, h) = NpcKind::GoblinShark.size();
+        let mk_shark = |ground_y: f32| {
+            let mut n = Npc::new(
+                NpcKind::GoblinShark,
+                100.0 * TILE_PX,
+                ground_y - h,
+                1,
+                0.0,
+            );
+            n.hp = n.max_hp;
+            n.alpha = 0;
+            n.target = 0;
+            n.old_x = n.x;
+            n.old_y = n.y;
+            n
+        };
+        // ---- Night, dry: arm on tick 1, fire on tick 21 (`ai[1]` 41 -> 40).
+        let w_night = mk_world(false);
+        let mut p = Player::spawn(&w_night);
+        p.x = 110.0 * TILE_PX;
+        p.y = ground - p.height;
+        let mut rng = UnifiedRandom::new(7);
+        let mut shark = mk_shark(ground);
+        shark.update_rng(&w_night, &mut p, 1.0 / 60.0, &mut rng);
+        assert_eq!(shark.ai[1], 60.0, "the arm gate sets the 60-tick burst");
+        assert_eq!(shark.ai[0], 3.0, "horizontal-dominant octant");
+        assert!(shark.wants_hostile_shot.is_empty(), "no shot on the arm tick");
+        for _ in 0..19 {
+            shark.update_rng(&w_night, &mut p, 1.0 / 60.0, &mut rng);
+        }
+        assert_eq!(shark.ai[1], 41.0, "tick 20 decremented 42 -> 41");
+        assert!(
+            shark.wants_hostile_shot.is_empty(),
+            "pre-decrement 41 is not the fire tick (num9 = 40)"
+        );
+        shark.update_rng(&w_night, &mut p, 1.0 / 60.0, &mut rng);
+        assert_eq!(shark.wants_hostile_shot.len(), 1, "the ai[1] == 40 fire tick");
+        let (proj, sx, sy, vx, vy, dmg) = shark.wants_hostile_shot[0];
+        assert_eq!(proj, crate::projectile::BLOOD_SHOT);
+        assert_eq!(proj, 811);
+        assert_eq!(dmg, 40, "classic GetAttackDamage_ForProjectiles(40, 30)");
+        assert!(
+            (sx - (shark.x + w * 0.5 - 4.0)).abs() < 1e-3,
+            "spawn x = Center.X - 4 * direction: {sx}"
+        );
+        assert!(
+            (sy - (shark.y + h * 0.5 - 20.0)).abs() < 1e-3,
+            "spawn y = Center.Y - 20: {sy}"
+        );
+        assert!((vx - 13.0).abs() <= 2.5 + 1e-3, "aim speed 13 + ±2.5 jitter: {vx}");
+        assert!(vy.abs() <= 13.0 + 2.5 + 1e-3, "aim y + jitter: {vy}");
+        assert_eq!(shark.ai[0], 3.0, "the octant from the pre-jitter vector9");
+        assert_eq!(shark.facing, 1, "flag16 faces the shot's X sign");
+        // ---- Daytime, dry: no burst, `flag24` walk + EncourageDespawn(10).
+        let w_day = mk_world(true);
+        let mut p_day = Player::spawn(&w_day);
+        p_day.x = 110.0 * TILE_PX;
+        p_day.y = ground - p_day.height;
+        let mut rng_d = UnifiedRandom::new(7);
+        let mut day_shark = mk_shark(ground);
+        day_shark.update_rng(&w_day, &mut p_day, 1.0 / 60.0, &mut rng_d);
+        assert_eq!(day_shark.ai[1], 0.0, "daytime clears flag12: no burst");
+        assert!(day_shark.wants_hostile_shot.is_empty());
+        assert!(day_shark.vx > 0.0, "daytime flag24 walk accelerates facing: {}", day_shark.vx);
+        assert!(
+            day_shark.despawn_timer <= 10,
+            "daytime EncourageDespawn(10): {}",
+            day_shark.despawn_timer
+        );
+        // ---- Wet: noGravity homing toward the target, no burst.
+        let mut wet_shark = mk_shark(ground);
+        wet_shark.wet = true;
+        let mut rng_w = UnifiedRandom::new(7);
+        wet_shark.update_rng(&w_night, &mut p, 1.0 / 60.0, &mut rng_w);
+        assert_eq!(wet_shark.ai[1], 0.0, "the wet flag27 branch returns before flag12");
+        assert!(wet_shark.wants_hostile_shot.is_empty());
+        assert!(wet_shark.live_no_gravity, "flag27 sets noGravity");
+        assert!(wet_shark.vx > 0.0, "wet homing toward the target on the right: {}", wet_shark.vx);
+    }
+
     #[test]
     fn p01547_alias_twins_share_canonical_defaults() {
         let boss = Npc::new(NpcKind::EmpressOfLight, 0.0, 0.0, 1, 0.0);
