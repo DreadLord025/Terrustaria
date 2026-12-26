@@ -127,6 +127,13 @@ pub(super) fn square_tile_frame_runtime(
         if x <= 5 || y <= 5 || x >= world.width - 5 || y >= world.height - 5 {
             continue;
         }
+        if crate::framing::generating_world() {
+            // `WorldGen.cs:82889`: `TileFrameCosmetic` is skipped while
+            // `WorldGen.generatingWorld` is true — the `TileFrameImportant`
+            // dispatch above runs, the variant roll / frame rewrite does not
+            // (A06-0007).
+            continue;
+        }
         let Some(t) = cell(world, x, y) else { continue };
         if !t.active() {
             continue;
@@ -516,6 +523,11 @@ fn square_tile_frame_runtime_sink(
             rng,
         );
         if x <= 5 || y <= 5 || x >= world.width - 5 || y >= world.height - 5 {
+            continue;
+        }
+        if crate::framing::generating_world() {
+            // `WorldGen.cs:82889`: no `TileFrameCosmetic` while generating
+            // (A06-0007); the check dispatch above already ran.
             continue;
         }
         let Some(t) = cell(world, x, y) else { continue };

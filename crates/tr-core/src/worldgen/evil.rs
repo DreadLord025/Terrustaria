@@ -1525,7 +1525,7 @@ fn chasm_runner_sideways(
                         set_kind(world, m, n, stone);
                     }
                     set_active(world, m, n, true);
-                    place_evil_wall(world, m, n, wall);
+                    place_evil_wall(world, m, n, wall, rng);
                 }
             }
         }
@@ -1558,17 +1558,19 @@ fn chasm_runner_sideways(
     }
 }
 
-/// `WorldGen.PlaceWall` (`WorldGen.cs:75957-75976`) — the boundary guard and
-/// the empty-wall-only write (`SquareWallFrame` deferred per the port's
-/// plain-write convention; the same slice as `tile_runner.rs::place_wall`).
-fn place_evil_wall(world: &mut World, k: i32, l: i32, wall: u16) {
+/// `WorldGen.PlaceWall` (`WorldGen.cs:75957-75976`) — the boundary guard, the
+/// empty-wall-only write and `SquareWallFrame(i, j)` (`:75970`; `Framing.WallFrame`
+/// has no generatingWorld guard, so the centre reset roll rides the pass
+/// stream — A06-0016).
+fn place_evil_wall(world: &mut World, k: i32, l: i32, wall: u16, rng: &mut Rng) {
     if k <= 1 || l <= 1 || k >= world.width - 2 || l >= world.height - 2 {
         return;
     }
-    if let Some(t) = world.tile_mut(k, l) {
-        if t.wall == 0 {
+    if world.tile(k, l).is_some_and(|t| t.wall == 0) {
+        if let Some(t) = world.tile_mut(k, l) {
             t.wall = wall;
         }
+        let _ = crate::framing::reframe_walls_area_with_rng(world, k, l, 1, true, &mut rng.0);
     }
 }
 
@@ -4182,7 +4184,7 @@ mod tests {
                             set_kind(world, m, n, TILE_EBONSTONE);
                         }
                         set_active(world, m, n, true);
-                        place_evil_wall(world, m, n, WALL_EBONSTONE);
+                        place_evil_wall(world, m, n, WALL_EBONSTONE, rng);
                     }
                 }
             }

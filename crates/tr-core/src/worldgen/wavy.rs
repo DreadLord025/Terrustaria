@@ -119,9 +119,10 @@ fn kill_tile_gen(world: &mut World, rng: &mut Rng, x: i32, y: i32, flags: SeedFl
         t.set_liquid_kind(LiquidKind::Water);
     }
     // `:64538-64545`: the 419 logic-lamp poke is app-side wiring; the
-    // `TruncatesWalls` wall reframe is the radius-1 wall pass.
+    // `TruncatesWalls` wall reframe is the radius-1 wall pass. A06-0006 /
+    // `Framing.cs:390`: the reset roll rides the pass stream, not `frame_rng`.
     if kind != 419 && crate::tiledata::SET_TRUNCATES_WALLS.has(kind) {
-        let _ = crate::framing::reframe_walls_area(world, x, y, 1, true);
+        let _ = crate::framing::reframe_walls_area_with_rng(world, x, y, 1, true, &mut rng.0);
     }
     // `:64546-64548`: type = 0, inActive(false), SquareTileFrame(i, j).
     world.tiles[i].kind = 0;

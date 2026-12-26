@@ -31,12 +31,12 @@
 //! slice (`DesertHive.cs:210-221` — the post-carve walk on the
 //! `biomes::tile_smooth_slope_one` seam, RNG-free); `CleanupArea`'s
 //! `SquareWallFrame`/`TileFrame` pair runs over the C# hive rectangle through
-//! [`crate::framing::reframe_rect_cross`] (the five per-cell rolls + the
-//! one-cell `frameNeighbors` ring, a01-s39-3); its per-cell variant rolls ride
-//! the pass [`Rng`] (`WorldGen.genRand` IS `Main.rand`, `WorldGen.cs:4349`), the
-//! pass state swapped into `world.frame_rng` for the call
-//! ([`frame_on_pass_rng`]); `PlaceSandColumn`'s per-cell `SquareWallFrame` does
-//! the same; the
+//! [`crate::framing::reframe_rect_cross`] (the one-cell `frameNeighbors` ring,
+//! a01-s39-3) under `WorldGen.generatingWorld = true`, so the wall reset rolls
+//! ride the pass [`Rng`] (`WorldGen.genRand` IS `Main.rand`, `WorldGen.cs:4349`,
+//! pass state swapped into `world.frame_rng` by [`frame_on_pass_rng`]) while
+//! the tile half skips `TileFrameCosmetic` (`WorldGen.cs:82889`, A06-0007);
+//! `PlaceSandColumn`'s per-cell `SquareWallFrame` does the same; the
 //! `Main.tileSolid[484] = false` prologue poke (`WorldGen.cs:12548`) rides
 //! the live `World::tile_solid_484` slot, cleared at `full_desert` entry.
 
@@ -1008,18 +1008,23 @@ fn cleanup_area(world: &mut World, hive: Rect, rng: &mut Rng) {
     // `DesertBiome.cs:58-70`: `i in [Left-20, Right+20)`, `j in [Top-20,
     // Bottom+20)`, each cell gated to `0 < i/j < max-1`, then
     // `SquareWallFrame(i, j)` + `WorldUtils.TileFrame(i, j, true)` — the cross
-    // helper reproduces the five per-cell rolls and the one-cell ring
-    // (a01-s39-3; the old widened `reframe_rect` rolled once per cell). The
-    // variant rolls ride the pass `genRand` stream (`WorldGen.genRand` IS
-    // `Main.rand`, `WorldGen.cs:4349`).
-    frame_on_pass_rng(world, rng, |w| {
-        reframe_rect_cross(
-            w,
-            hive.left() - 20,
-            hive.top() - 20,
-            hive.right() + 19,
-            hive.bottom() + 19,
-        );
+    // helper walks the x-outer rectangle with the one-cell `frameNeighbors`
+    // ring (a01-s39-3). The pass runs with `WorldGen.generatingWorld` true
+    // (`WorldGen.cs:11099`), so `TileFrame` skips `TileFrameCosmetic`
+    // (`:82889`): `WorldUtils.TileFrame` draws NO tile-variant rolls and
+    // leaves generic tile frames alone; only `SquareWallFrame`'s reset rolls
+    // ride the pass `genRand` stream (`WorldGen.genRand` IS `Main.rand`,
+    // `WorldGen.cs:4349`) (A06-0007).
+    crate::framing::with_generating_world(|| {
+        frame_on_pass_rng(world, rng, |w| {
+            reframe_rect_cross(
+                w,
+                hive.left() - 20,
+                hive.top() - 20,
+                hive.right() + 19,
+                hive.bottom() + 19,
+            );
+        });
     });
 }
 
@@ -1546,5 +1551,72 @@ mod tests {
         assert!(!surface_is_desert_swap(desert), "surfaceIsDesert alone");
         assert!(!surface_is_desert_swap(no_surface), "noSurface alone");
         assert!(!surface_is_desert_swap(M::none()), "classic");
+    }
+
+    /// A06-0007 (`WorldGen.cs:82889`): `CleanupArea` runs inside the Full
+    /// Desert pass (`generatingWorld == true`), where `WorldUtils.TileFrame`
+    /// skips `TileFrameCosmetic` — no `Next(0, 3)` tile-variant roll and no
+    /// generic frame rewrite — while `SquareWallFrame` still draws its
+    /// per-cell reset roll from the pass `genRand` (`Framing.cs:390`).
+    #[test]
+    fn a06_0007_cleanup_area_skips_tile_cosmetic_under_generating_world() {
+        let mut world = World::new("a06_0007".into(), 64, 64);
+        for y in 0..64 {
+            for x in 0..64 {
+                let idx = world.index(x, y);
+                world.tiles[idx].kind = TILE_STONE;
+                world.tiles[idx].flags |= FLAG_ACTIVE;
+                world.tiles[idx].wall = 2;
+                world.tiles[idx].frame_x = 234;
+                world.tiles[idx].frame_y = 234;
+                world.set_frame_number(idx, 2);
+                world.set_wall_frame_number(idx, 1);
+            }
+        }
+        let hive = Rect::new(28, 28, 4, 4);
+        let (x0, y0, x1, y1) = (
+            hive.left() - 20,
+            hive.top() - 20,
+            hive.right() + 19,
+            hive.bottom() + 19,
+        );
+        // The ONLY pass-stream draws are the per-visited-cell wall reset
+        // rolls (`reframe_rect_cross` x-outer / y-inner; `WorldGen.cs:82889`
+        // skips every tile roll while generating).
+        let mut expected_wall = vec![0u8; 64 * 64];
+        let mut mirror = Rng(0xA06_0007);
+        for x in x0..=x1 {
+            for y in y0..=y1 {
+                expected_wall[y as usize * 64 + x as usize] =
+                    mirror.0.next_range(0, 3) as u8;
+            }
+        }
+        let mut rng = Rng(0xA06_0007);
+        cleanup_area(&mut world, hive, &mut rng);
+        assert_eq!(
+            rng.0, mirror.0,
+            "the pass stream drew only the wall reset rolls while generating"
+        );
+        for y in 0..64 {
+            for x in 0..64 {
+                let idx = world.index(x, y);
+                let t = world.tiles[idx];
+                assert_eq!(
+                    (t.frame_x, t.frame_y, world.frame_number(idx)),
+                    (234, 234, 2),
+                    "generic tile ({x},{y}) must not be cosmetically re-framed during worldgen"
+                );
+            }
+        }
+        for x in x0..=x1 {
+            for y in y0..=y1 {
+                let idx = world.index(x, y);
+                assert_eq!(
+                    world.wall_frame_number(idx),
+                    expected_wall[y as usize * 64 + x as usize],
+                    "wall reset roll at ({x},{y})"
+                );
+            }
+        }
     }
 }

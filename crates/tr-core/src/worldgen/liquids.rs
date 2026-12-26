@@ -181,7 +181,8 @@ pub(crate) struct LakesAnchors<'a> {
 fn solid_tile_lake(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| {
         t.active()
-            && crate::tiledata::TILE_SOLID.has(t.kind)
+            // `A06-0015`: live `Main.tileSolid` (484 etc. windows).
+            && world.tile_solid_live(t.kind)
             && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
             && !t.half_brick()
             && t.slope() == 0
@@ -197,7 +198,7 @@ fn will_water_stay_put(world: &World, x: i32, y: i32) -> bool {
     let held = |px: i32, py: i32| {
         world.tile(px, py).is_some_and(|t| {
             (t.active()
-                && crate::tiledata::TILE_SOLID.has(t.kind)
+                && world.tile_solid_live(t.kind)
                 && !crate::tiledata::TILE_SOLID_TOP.has(t.kind))
                 || t.liquid == 255
         })

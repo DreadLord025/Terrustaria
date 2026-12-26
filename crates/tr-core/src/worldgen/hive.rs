@@ -33,13 +33,6 @@
 //!   carries it. The `Shapes.Circle(15)` membership is the C# row-walk
 //!   (`Shapes.cs:33-49`: `sqrt((r+1)² − dy²)` truncated), not `dx²+dy² ≤
 //!   r²` — [`circle_rows`] reproduces it.
-//! * `FrameOutAllHiveContents` (`HiveBiome.cs:128-149`) draws no RNG, but
-//!   its `SquareTileFrame`/`SquareWallFrame` calls DO rewrite state: every
-//!   active 225 tile's frame and every wall-86 cell's frame inside the
-//!   ±50 box. The port defers that re-framing to the end-of-generation
-//!   `frame_world`/`frame_walls` pass (the port's framing model — the same
-//!   deferral the mahogany/temple passes document), which recomputes those
-//!   cells globally, so the sweep itself is not executed here.
 //! * `CreateDentForHoneyFall`'s `PoundTile` rides the gated
 //!   `edit::pound_tile(generating: true)` (no chest store in worldgen —
 //!   `|_, _| false`); the non-generation effects never run.
@@ -290,6 +283,40 @@ fn create_hive_tunnel(
     (rx, ry)
 }
 
+/// `HiveBiome.FrameOutAllHiveContents` (`HiveBiome.cs:128-149`): the ±50 box
+/// around the origin clamped to the 10-tile border, x-outer / y-inner. Every
+/// active 225 cell runs `WorldGen.SquareTileFrame(i, j)` under worldgen
+/// (`TileFrame`'s nine-cell walk: 225 is not frame-important, so the
+/// `!generatingWorld`-gated `TileFrameCosmetic` is skipped, `WorldGen.cs:82862-82892`;
+/// the wrapper still runs the ring's inactive cleanup / `CheckTorch`), and
+/// every wall-86 cell runs `WorldGen.SquareWallFrame(i, j)` with
+/// `resetFrame = true`: its centre `Framing.WallFrame` draws `genRand.Next(0, 3)`
+/// from the PASS stream (`Framing.cs:388-395`; wall 86 is not a large-frame
+/// wall) and rewrites `wallFrameNumber/frameX/frameY` (A06-0011). Unlike the
+/// tile half this is NOT deferred to end-of-gen: the draws shift the rest of
+/// the hive pass RNG stream (honey-fall directions, frames, later hives).
+fn frame_out_all_hive_contents(world: &mut World, ox: i32, oy: i32, rng: &mut Rng) {
+    let x0 = 10.max(ox - 50);
+    let x1 = (world.width - 10).min(ox + 50);
+    let y0 = 10.max(oy - 50);
+    let y1 = (world.height - 10).min(oy + 50);
+    for i in x0..x1 {
+        for j in y0..y1 {
+            // `:139-142` — `tile.active() && tile.type == 225`.
+            if world.tile(i, j).is_some_and(|t| t.active() && t.kind == 225) {
+                crate::edit::square_tile_frame_gen_worldgen(world, i, j, &mut rng.0);
+            }
+            // `:143-146` — `tile.wall == 86` (the C# `tile` is a reference,
+            // so the wall test reads the post-SquareTileFrame cell).
+            if world.tile(i, j).is_some_and(|t| t.wall == 86) {
+                let _ = crate::framing::reframe_walls_area_with_rng(
+                    world, i, j, 1, true, &mut rng.0,
+                );
+            }
+        }
+    }
+}
+
 /// `HiveBiome.BadSpotForHoneyFall` (`HiveBiome.cs:385-392`): the 2×2
 /// probe — three active corners with the fourth open is the good spot.
 fn bad_spot_for_honey_fall(world: &World, x: i32, y: i32) -> bool {
@@ -431,8 +458,11 @@ pub(crate) fn place_hive(
         chain_start = end;
         ends.push((end.0 as i32, end.1 as i32));
     }
-    // `:79`: FrameOutAllHiveContents — the 225/86 framing sweep; the
-    // post-pipeline frame_world/frame_walls seam carries it (module doc).
+    // `:79`: FrameOutAllHiveContents(origin, 50) — the 225/86 framing sweep
+    // runs BEFORE the honey falls (A06-0011: the wall-86 reframe draws
+    // genRand.Next(0, 3) per cell from the pass stream, so it cannot be
+    // deferred to the end-of-generation frame pass).
+    frame_out_all_hive_contents(world, ox, oy, rng);
     // `:80-108`: the honey falls — one per chain end.
     for (end_x, end_y) in ends {
         let mut num4 = end_x;
@@ -967,5 +997,125 @@ mod tests {
         assert_eq!(aa.x, ab.x);
         assert_eq!(aa.y, ab.y);
         assert_eq!(a.tiles, b.tiles, "a == b — the full tile state");
+    }
+
+    #[test]
+    fn a06_0011_frame_out_all_hive_contents_resets_wall86_from_pass_rng() {
+        // `HiveBiome.FrameOutAllHiveContents` (`HiveBiome.cs:128-149`): the
+        // ±50 box clamped to the 10-tile border, x-outer / y-inner; every
+        // wall-86 cell runs `SquareWallFrame(i, j)` whose centre
+        // `Framing.WallFrame` draws `genRand.Next(0, 3)` and rewrites the
+        // wall variant/frame (`Framing.cs:388-395`, A06-0011). Active 225
+        // cells draw nothing (the `!generatingWorld`-gated
+        // `TileFrameCosmetic` is skipped, `WorldGen.cs:82889`).
+        let mut w = World::new("hive-frame".into(), 200, 200);
+        // Origin (60, 60) → box [10, 110) × [10, 110) after the clamp.
+        let mut wall86 = Vec::new();
+        for x in 30..46 {
+            for y in 40..58 {
+                let i = w.index(x, y);
+                w.tiles[i].wall = 86;
+                wall86.push((x, y));
+            }
+        }
+        // An active 225 cell on wall 86 runs BOTH branches; the tile half
+        // must not consume the pass stream.
+        let hi = w.index(35, 45);
+        w.tiles[hi].flags |= FLAG_ACTIVE;
+        w.tiles[hi].kind = 225;
+        // Wall 86 outside the box: inside the 10-tile clamp margin (5, 5),
+        // just past the upper edge (110, 110), and far away (150, 150).
+        let outside = [(5, 5), (110, 110), (150, 150)];
+        for &(x, y) in &outside {
+            let i = w.index(x, y);
+            w.tiles[i].wall = 86;
+        }
+
+        let mut rng = Rng::from_seed(0x0011);
+        let mut reference = Rng::from_seed(0x0011);
+        let expected: Vec<i32> = wall86
+            .iter()
+            .map(|_| reference.0.next_range(0, 3))
+            .collect();
+        frame_out_all_hive_contents(&mut w, 60, 60, &mut rng);
+
+        for (&(x, y), &want) in wall86.iter().zip(&expected) {
+            let idx = w.index(x, y);
+            assert_eq!(w.tiles[idx].wall, 86);
+            assert_eq!(
+                w.wall_frame_number(idx) as i32, want,
+                "one Next(0, 3) per wall-86 cell in x-outer/y-inner order at ({x}, {y})"
+            );
+            let t = w.tiles[idx];
+            assert_eq!(
+                crate::framing::wall_frame_of(&w, x, y),
+                Some((t.wall_col(), t.wall_row())),
+                "the wall frame was rewritten for ({x}, {y})"
+            );
+        }
+        assert!(
+            wall86.iter().any(|&(x, y)| {
+                let t = w.tiles[w.index(x, y)];
+                (t.wall_col(), t.wall_row()) != (0, 0)
+            }),
+            "the sweep writes the wall frames before the honey-fall loop"
+        );
+        for &(x, y) in &outside {
+            let idx = w.index(x, y);
+            let t = w.tiles[idx];
+            assert_eq!(
+                (t.wall, t.wall_col(), t.wall_row(), w.wall_frame_number(idx)),
+                (86, 0, 0, 0),
+                "outside the clamped box ({x}, {y}) is untouched"
+            );
+        }
+        for _ in 0..4 {
+            assert_eq!(rng.range(0, 1_000_000), reference.range(0, 1_000_000));
+        }
+
+        // Clamp witness: origin (15, 15) → box [10, 65) × [10, 65); the cell
+        // (12, 12) inside draws exactly one roll, (9, 9) outside draws none.
+        let mut w2 = World::new("hive-frame-clamp".into(), 200, 200);
+        w2.tiles[w2.index(12, 12)].wall = 86;
+        w2.tiles[w2.index(9, 9)].wall = 86;
+        let mut rng2 = Rng::from_seed(7);
+        let mut ref2 = Rng::from_seed(7);
+        let want = ref2.0.next_range(0, 3);
+        frame_out_all_hive_contents(&mut w2, 15, 15, &mut rng2);
+        assert_eq!(w2.wall_frame_number(w2.index(12, 12)) as i32, want);
+        assert_eq!(w2.wall_frame_number(w2.index(9, 9)), 0);
+        assert_eq!(w2.tiles[w2.index(9, 9)].wall_col(), 0);
+        assert_eq!(w2.tiles[w2.index(9, 9)].wall_row(), 0);
+        assert_eq!(rng2.range(0, 1_000_000), ref2.range(0, 1_000_000));
+    }
+
+    #[test]
+    fn a06_0011_place_hive_frames_wall86_inside_the_box() {
+        // The sweep runs inside `place_hive` right after the tunnel chains
+        // (`HiveBiome.cs:79`): every wall-86 cell of the ±50 box gets its
+        // frames written in the hive pass, before the honey-fall loop, so
+        // after `place_hive` they are no longer (0, 0) (A06-0011).
+        let mut w = mud_world(400, 600);
+        for x in 150..250 {
+            for y in 250..350 {
+                let i = w.index(x, y);
+                w.tiles[i].kind = 60;
+            }
+        }
+        let mut protected = Vec::new();
+        let mut anchors = LarvaAnchors::default();
+        let mut rng = Rng::from_seed(11);
+        assert!(place_hive(&mut w, 200, 300, &mut protected, &mut anchors, &mut rng, 100.0));
+        let framed = (150..250)
+            .flat_map(|x| (250..350).map(move |y| (x, y)))
+            .filter(|&(x, y)| {
+                let t = w.tiles[w.index(x, y)];
+                t.wall == 86 && (t.wall_col(), t.wall_row()) != (0, 0)
+            })
+            .count();
+        assert!(
+            framed > 0,
+            "wall-86 cells inside the ±50 box were reframed: {framed}"
+        );
     }
 }

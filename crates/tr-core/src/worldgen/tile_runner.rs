@@ -176,16 +176,19 @@ fn protected_stone_family(existing: u16) -> bool {
 }
 
 /// `WorldGen.PlaceWall` (`WorldGen.cs:75957-75976`): the boundary guard, then
-/// a write only onto an empty wall. `SquareWallFrame` is a visual frame pass
-/// the port defers — the same convention as every other worldgen wall write.
-fn place_wall(world: &mut World, k: i32, l: i32, wall: u16) {
+/// a write only onto an empty wall, then `SquareWallFrame(i, j)` (`:75970`) —
+/// `Framing.WallFrame` has no generatingWorld guard and its centre reset roll
+/// rides the pass stream (A06-0016); the tile half stays deferred.
+fn place_wall(world: &mut World, k: i32, l: i32, wall: u16, rng: &mut Rng) {
     if k <= 1 || l <= 1 || k >= world.width - 2 || l >= world.height - 2 {
         return;
     }
-    if let Some(tile) = world.tile_mut(k, l) {
-        if tile.wall == 0 {
+    let write = world.tile(k, l).is_some_and(|t| t.wall == 0);
+    if write {
+        if let Some(tile) = world.tile_mut(k, l) {
             tile.wall = wall;
         }
+        let _ = crate::framing::reframe_walls_area_with_rng(world, k, l, 1, true, &mut rng.0);
     }
 }
 
@@ -220,21 +223,32 @@ fn in_dirt_wall_band(world: &World, world_surface: f64, x: i32, y: i32) -> bool 
 /// so they stay writable; every other wall (the arm's own 15/64 included)
 /// keeps its id, exactly as `PlaceWall` leaves it. Inside the genuine band a
 /// `WALL_DIRT` is the pass's real dirt wall 2 (`in_dirt_wall_band`), which
-/// `PlaceWall`'s `wall == 0` check leaves untouched.
-fn place_mud_arm_wall(world: &mut World, k: i32, l: i32, wall: u16, world_surface: f64) {
+/// `PlaceWall`'s `wall == 0` check leaves untouched. A write runs
+/// `SquareWallFrame(k, l)` (`:75970`, A06-0016) on the pass stream.
+fn place_mud_arm_wall(
+    world: &mut World,
+    k: i32,
+    l: i32,
+    wall: u16,
+    world_surface: f64,
+    rng: &mut Rng,
+) {
     if k <= 1 || l <= 1 || k >= world.width - 2 || l >= world.height - 2 {
         return;
     }
     // The empty-wall rule mapped onto the port's baseline: wall 0 plus the
     // pre-laid stone/dirt/sandstone/hardened-sand ids, except a band dirt 2.
     let band_dirt = in_dirt_wall_band(world, world_surface, k, l);
-    if let Some(tile) = world.tile_mut(k, l) {
-        let writable = tile.wall == 0
+    let writable = world.tile(k, l).is_some_and(|tile| {
+        tile.wall == 0
             || matches!(tile.wall, WALL_STONE | WALL_SANDSTONE | 216)
-            || (tile.wall == WALL_DIRT && !band_dirt);
-        if writable {
+            || (tile.wall == WALL_DIRT && !band_dirt)
+    });
+    if writable {
+        if let Some(tile) = world.tile_mut(k, l) {
             tile.wall = wall;
         }
+        let _ = crate::framing::reframe_walls_area_with_rng(world, k, l, 1, true, &mut rng.0);
     }
 }
 
@@ -515,14 +529,14 @@ pub(crate) fn tile_runner(
                             && wall_at(world, k - 1, l) != WALL_JUNGLE_UNSAFE
                             && wall_at(world, k + 1, l) != WALL_JUNGLE_UNSAFE
                         {
-                            place_mud_arm_wall(world, k, l, WALL_MUD_UNSAFE, world_surface);
+                            place_mud_arm_wall(world, k, l, WALL_MUD_UNSAFE, world_surface, rng);
                         }
                     } else if wall_at(world, k, l - 1) != WALL_MUD_UNSAFE
                         && wall_at(world, k, l + 1) != WALL_MUD_UNSAFE
                         && wall_at(world, k - 1, l) != WALL_MUD_UNSAFE
                         && wall_at(world, k + 1, l) != WALL_MUD_UNSAFE
                     {
-                        place_mud_arm_wall(world, k, l, WALL_JUNGLE_UNSAFE, world_surface);
+                        place_mud_arm_wall(world, k, l, WALL_JUNGLE_UNSAFE, world_surface, rng);
                     }
                 }
                 // The `type < 0` liquid-carving path (`WorldGen.cs:78017-78041`):
@@ -585,13 +599,13 @@ pub(crate) fn tile_runner(
                 if kind == 368 {
                     let wobble = rng.range(-10, 11) as f64;
                     if manhattan < strength * 0.3 * (1.0 + wobble * 0.01) {
-                        place_wall(world, k, l, 180);
+                        place_wall(world, k, l, 180, rng);
                     }
                 }
                 if kind == 367 {
                     let wobble = rng.range(-10, 11) as f64;
                     if manhattan < strength * 0.3 * (1.0 + wobble * 0.01) {
-                        place_wall(world, k, l, 178);
+                        place_wall(world, k, l, 178, rng);
                     }
                 }
                 // The `flag4` protection chain (`:78050-78104`).

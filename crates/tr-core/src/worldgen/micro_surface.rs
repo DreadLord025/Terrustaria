@@ -145,7 +145,9 @@ pub(crate) fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| {
         t.active()
             && !t.inactive()
-            && crate::tiledata::TILE_SOLID.has(t.kind)
+            // `A06-0015`: live `Main.tileSolid` (484/659/481-483 false in the
+            // post-SmoothWorld window this helper runs in).
+            && world.tile_solid_live(t.kind)
             && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
     })
 }
@@ -964,7 +966,17 @@ fn world_is_infected(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFl
                         if let Some(t) = world.tile_mut(x, y) {
                             t.wall = new;
                         }
-                        crate::framing::reframe_walls_area(world, x, y, 1, true);
+                        // A06-0006 / `WorldGen.cs:56894`, `Framing.cs:390`:
+                        // `SquareWallFrame`'s reset roll rides the FinalCleanup
+                        // pass stream, not `world.frame_rng`.
+                        crate::framing::reframe_walls_area_with_rng(
+                            world,
+                            x,
+                            y,
+                            1,
+                            true,
+                            &mut rng.0,
+                        );
                     }
                 }
             }

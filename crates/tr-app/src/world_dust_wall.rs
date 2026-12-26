@@ -22,11 +22,12 @@ use tr_core::{UnifiedRandom, World};
 
 /// The `KillWall` / `ReplaceWall` dust loop: `count` calls of the body
 /// (`:60988-60991` — 10 on a break, 3 on a fail; `:63154-63158` — 10 on
-/// a replacement). `gen` is the caller's `frame_rng` snapshot.
+/// a replacement). C# `WorldGen.genRand` is `Main.rand`
+/// (`WorldGen.cs:4349`), so the type ladder and the spawn tail share the
+/// caller's pass stream `rng` (A05-0001, single-stream `_shared` entry).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn wall_break_burst(
     rng: &mut UnifiedRandom,
-    gen_rng: &mut UnifiedRandom,
     disco: [u8; 3],
     dust: &mut DustPool,
     ctx: &SpawnCtx,
@@ -37,13 +38,12 @@ pub(crate) fn wall_break_burst(
     count: i32,
 ) {
     for _ in 0..count {
-        tr_core::worldgen_dust_wall::kill_wall_make_wall_dust(
+        tr_core::worldgen_dust_wall::kill_wall_make_wall_dust_shared(
             i,
             j,
             wall,
             (disco[0], disco[1], disco[2]),
             rng,
-            gen_rng,
             dust,
             ctx,
             world,
@@ -130,18 +130,18 @@ mod tests {
         }
     }
 
-    /// One tr-core wall-body call; the resolved type or None on the
-    /// sentinel (the band silence / negative veto).
+    /// One tr-core wall-body call on the one pass stream (A06-0019:
+    /// `WorldGen.genRand => Main.rand`, `WorldGen.cs:4349`); the resolved
+    /// type or None on the sentinel (the band silence / negative veto).
     fn body(
         w: &World,
         ctx: &SpawnCtx,
         rng: &mut UnifiedRandom,
-        gen_rng: &mut UnifiedRandom,
         dust: &mut DustPool,
         wall: u16,
     ) -> Option<i32> {
         let idx = tr_core::worldgen_dust_wall::kill_wall_make_wall_dust(
-            10, 20, wall, (0, 0, 0), rng, gen_rng, dust, ctx, w,
+            10, 20, wall, (0, 0, 0), rng, dust, ctx, w,
         );
         if idx == DUST_SENTINEL {
             None
@@ -158,7 +158,6 @@ mod tests {
         let w = World::new("t".into(), 200, 200);
         let ctx = dust_ctx(&w);
         let mut rng = UnifiedRandom::new(1);
-        let mut gen_rng = UnifiedRandom::new(1);
         let mut dust = DustPool::new();
         let cases: &[(u16, i32)] = &[
             (0, 0), (366, 1), (365, 13), (364, 10), (363, 148), (362, 26),
@@ -196,7 +195,7 @@ mod tests {
             (140, 79), (141, 126), (149, 214), (151, 215), (245, 195),
         ];
         for &(wall, want) in cases {
-            let got = body(&w, &ctx, &mut rng, &mut gen_rng, &mut dust, wall);
+            let got = body(&w, &ctx, &mut rng, &mut dust, wall);
             let got_ty = got.unwrap_or(-1);
             assert!(
                 if want < 0 { got.is_none() } else { got_ty == want },
@@ -204,15 +203,13 @@ mod tests {
             );
             drain(&mut dust);
         }
-        // The constant cases drew NOTHING on gen.
-        assert_eq!(gen_rng.peek(), UnifiedRandom::new(1).peek());
     }
 
     /// The genRand arms draw exactly one roll each, with the C#'s
     /// bounds and branch polarity (`:62052`/`:62106`/`:62127`/`:62173`/
     /// `:62181`/`:62203`/`:62347`/`:62451`/`:62512`/`:62681`/`:62705`).
-    /// The spawn block is replayed on the rng probe so both stream
-    /// peeks stay comparable.
+    /// The spawn block is replayed on the same `probe` so the one-stream
+    /// peek stays comparable (A06-0019: `genRand => Main.rand`).
     #[test]
     fn w4_d54_wall_dust_type_genrand_arms_match_the_oracle() {
         let w = World::new("t".into(), 200, 200);
@@ -220,15 +217,13 @@ mod tests {
         // (wall, oracle draw) — the oracle replays the roll and derives
         // the type with the C#'s polarity.
         for seed in [1, 54, 99] {
-            let mut rng = UnifiedRandom::new(seed);
-            let mut rng_p = UnifiedRandom::new(seed);
-            let mut gen_rng = UnifiedRandom::new(seed);
-            let mut probe = UnifiedRandom::new(seed);
             let mut dust = DustPool::new();
             let cases: &[u16] = &[3, 246, 69, 264, 83, 234, 269, 200, 202, 288,
                 290, 203, 291, 208, 299, 186, 182, 93, 144, 27];
             for &wall in cases {
-                let got = body(&w, &ctx, &mut rng, &mut gen_rng, &mut dust, wall);
+                let mut rng = UnifiedRandom::new(seed);
+                let mut probe = UnifiedRandom::new(seed);
+                let got = body(&w, &ctx, &mut rng, &mut dust, wall);
                 let want = match wall {
                     3 | 246 => if probe.next_max(2) != 0 { 1 } else { 14 },
                     69 | 264 => if probe.next_max(2) != 0 { 17 } else { 14 },
@@ -244,9 +239,12 @@ mod tests {
                     _ => unreachable!(),
                 };
                 assert_eq!(got, Some(want), "wall {wall} seed {seed}");
-                block(&mut rng_p, want, 16, 16);
-                assert_eq!(gen_rng.peek(), probe.peek(), "gen stream wall {wall}");
-                assert_eq!(rng.peek(), rng_p.peek(), "rng stream wall {wall}");
+                block(&mut probe, want, 16, 16);
+                assert_eq!(
+                    rng.peek(),
+                    probe.peek(),
+                    "one stream: ladder roll then spawn block, wall {wall}"
+                );
                 drain(&mut dust);
             }
         }
@@ -255,8 +253,8 @@ mod tests {
     /// `WorldGen.cs:62735-62754` — the four spawn arms' draw census:
     /// 348 (type 57 block + no post draws), 44/346 (type 66 block),
     /// 76 (type 4 block), a plain wall (type 1 block), a -1 wall (no
-    /// spawn) and the 116..=135 band (no spawn). The gen stream stays
-    /// untouched for these constant-type walls.
+    /// spawn) and the 116..=135 band (no spawn). The one pass stream sees
+    /// only the spawn block for these constant-type walls.
     #[test]
     fn w4_d54_make_wall_dust_draws_match_the_oracle() {
         let w = World::new("t".into(), 200, 200);
@@ -272,17 +270,41 @@ mod tests {
         for &(wall, ty) in cases {
             let mut rng = UnifiedRandom::new(54);
             let mut probe = UnifiedRandom::new(54);
-            let mut gen_rng = UnifiedRandom::new(7);
             let mut dust = DustPool::new();
             for i in 0..50 {
-                wall_break_burst(&mut rng, &mut gen_rng, disco, &mut dust, &ctx, &w, 10, 20, wall, 1);
+                wall_break_burst(&mut rng, disco, &mut dust, &ctx, &w, 10, 20, wall, 1);
                 if let Some(t) = ty {
                     block(&mut probe, t, 16, 16);
                 }
                 assert_eq!(rng.peek(), probe.peek(), "wall {wall} @{i}");
                 drain(&mut dust);
             }
-            assert_eq!(gen_rng.peek(), UnifiedRandom::new(7).peek(), "wall {wall} gen");
+        }
+    }
+
+    /// A05-0001 — `WorldGen.genRand => Main.rand` (`WorldGen.cs:4349`):
+    /// the wall ladder's genRand arm (wall 3: `Next(2)` → 1/14,
+    /// `WorldGen.cs:62052`) and the `Dust.NewDust` spawn block draw on the
+    /// ONE pass stream in source order — the ladder roll first, then the
+    /// spawn's own draws.
+    #[test]
+    fn a05_0001_wall_break_burst_ladder_draws_on_pass_stream() {
+        let w = World::new("t".into(), 200, 200);
+        let ctx = dust_ctx(&w);
+        let disco = [0u8; 3];
+        for seed in [1, 54, 99] {
+            let mut rng = UnifiedRandom::new(seed);
+            let mut probe = UnifiedRandom::new(seed);
+            let mut dust = DustPool::new();
+            wall_break_burst(&mut rng, disco, &mut dust, &ctx, &w, 10, 20, 3, 1);
+            let want = if probe.next_max(2) != 0 { 1 } else { 14 };
+            block(&mut probe, want, 16, 16);
+            assert_eq!(dust.slot(0).dust_type, want, "seed {seed}: wall-3 ladder type");
+            assert_eq!(
+                rng.peek(),
+                probe.peek(),
+                "seed {seed}: ladder + spawn draws advance the one Main.rand stream"
+            );
         }
     }
 
@@ -294,9 +316,8 @@ mod tests {
         let ctx = dust_ctx(&w);
         let disco = [10u8, 20, 30];
         let mut rng = UnifiedRandom::new(54);
-        let mut gen_rng = UnifiedRandom::new(7);
         let mut dust = DustPool::new();
-        wall_break_burst(&mut rng, &mut gen_rng, disco, &mut dust, &ctx, &w, 10, 20, 348, 1);
+        wall_break_burst(&mut rng, disco, &mut dust, &ctx, &w, 10, 20, 348, 1);
         let mut probe = UnifiedRandom::new(54);
         probe.next_max(12);
         probe.next_max(12);
@@ -308,7 +329,7 @@ mod tests {
         assert!((d.velocity.y - vy * 0.4).abs() < 1e-6);
         drain(&mut dust);
         let mut rng = UnifiedRandom::new(54);
-        wall_break_burst(&mut rng, &mut gen_rng, disco, &mut dust, &ctx, &w, 10, 20, 44, 1);
+        wall_break_burst(&mut rng, disco, &mut dust, &ctx, &w, 10, 20, 44, 1);
         let d = dust.slot(0);
         assert_eq!(d.dust_type, 66);
         assert_eq!(d.color, Color::new(10, 20, 30, 255));
@@ -316,7 +337,7 @@ mod tests {
         assert!(d.no_gravity);
         drain(&mut dust);
         let mut rng = UnifiedRandom::new(54);
-        wall_break_burst(&mut rng, &mut gen_rng, disco, &mut dust, &ctx, &w, 10, 20, 76, 1);
+        wall_break_burst(&mut rng, disco, &mut dust, &ctx, &w, 10, 20, 76, 1);
         let d = dust.slot(0);
         assert_eq!(d.dust_type, 4);
         assert_eq!(d.color, Color::new(0, 80, 255, 100));

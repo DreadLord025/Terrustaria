@@ -34,7 +34,9 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
         return true;
     };
     t.active()
-        && TILE_SOLID.has(t.kind)
+        // `A06-0015`: live `Main.tileSolid` (484/659/481-483 false in the
+        // Finish* tail window).
+        && world.tile_solid_live(t.kind)
         && !TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
         && t.slope() == 0
@@ -544,9 +546,10 @@ fn tile_or_default(world: &World, x: i32, y: i32) -> Tile {
     world.tile(x, y).copied().unwrap_or_default()
 }
 
-/// `Main.tileSolid[type]` (`TileSet` lookup with the `type < Count` guard).
-fn kind_solid(kind: u16) -> bool {
-    (kind as usize) < crate::tiledata::TILE_COUNT && TILE_SOLID.has(kind)
+/// `Main.tileSolid[type]` (`TileSet` lookup with the `type < Count` guard) —
+/// live table (`A06-0015`: 484/659/481-483 false in the Finish* tail window).
+fn kind_solid(world: &World, kind: u16) -> bool {
+    (kind as usize) < crate::tiledata::TILE_COUNT && world.tile_solid_live(kind)
 }
 
 /// `Collision.SolidCollision(Position, Width, Height)` (`Collision.cs:2713-2746`):
@@ -562,7 +565,11 @@ fn solid_collision(world: &World, px: f32, py: f32, width: i32, height: i32) -> 
     for i in x0..x1 {
         for j in y0..y1 {
             let Some(t) = world.tile(i, j) else { continue };
-            if t.inactive() || !t.active() || !TILE_SOLID.has(t.kind) || TILE_SOLID_TOP.has(t.kind) {
+            if t.inactive()
+                || !t.active()
+                || !world.tile_solid_live(t.kind)
+                || TILE_SOLID_TOP.has(t.kind)
+            {
                 continue;
             }
             let rx = i as f32 * 16.0;
@@ -988,7 +995,7 @@ fn check_for_good_teleportation_spot(
                 num8 += 1;
                 continue;
             }
-            if tile2.active() && !tile2.inactive() && kind_solid(tile2.kind) {
+            if tile2.active() && !tile2.inactive() && kind_solid(world, tile2.kind) {
                 break;
             }
             num8 += 1;
@@ -1018,11 +1025,11 @@ fn check_for_good_teleportation_spot(
         if s.mostly_solid_floor {
             let flag2 = tile_safely3.active()
                 && !tile_safely3.inactive()
-                && kind_solid(tile_safely3.kind)
+                && kind_solid(world, tile_safely3.kind)
                 && !TILE_SOLID_TOP.has(tile_safely3.kind);
             let flag3 = tile_safely4.active()
                 && !tile_safely4.inactive()
-                && kind_solid(tile_safely4.kind)
+                && kind_solid(world, tile_safely4.kind)
                 && !TILE_SOLID_TOP.has(tile_safely4.kind);
             if !flag2 && !flag3 {
                 continue;
@@ -1353,7 +1360,7 @@ fn extra_spawn_iterate_down_to_floor(
         if let Some(t) = world.tile(spawn_x, i) {
             if t.active()
                 && (extra_liquid || t.liquid <= 0)
-                && kind_solid(t.kind)
+                && kind_solid(world, t.kind)
                 && (!settings.remix || (t.kind != 195 && t.kind != 474))
             {
                 return i;

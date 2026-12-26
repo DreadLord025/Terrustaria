@@ -2471,6 +2471,7 @@ fn can_generate_feature_area(
     feature: super::dungeon_features::FeatureKind,
     entrance: Option<(i32, i32, i32, i32)>,
     entrance_type: DungeonEntranceType,
+    feature_bounds: &[(i32, i32, i32, i32)],
 ) -> bool {
     // `DungeonData.CanGenerateFeatureInArea` (`DungeonData.cs:92-122`): the
     // fluff box goes through `DungeonBounds.SetBounds`, whose setters clamp
@@ -2485,6 +2486,16 @@ fn can_generate_feature_area(
     for i in hb.left()..=hb.right() {
         for j in hb.top()..=hb.bottom() {
             if !fp.can_generate_at_feature(world, i, j, feature, entrance, entrance_type) {
+                return false;
+            }
+            // A06-0008 / `DungeonData.cs:145-156` + `DungeonPitTrap.cs:33-40`:
+            // a generated `DungeonPitTrap` refuses `DungeonGlobalBasicChests`
+            // inside its `Bounds`; `DungeonBounds.Contains` maps to XNA
+            // `Rectangle.Contains` (half-open, `DungeonBounds.cs:175-182`).
+            if feature_bounds
+                .iter()
+                .any(|&(l, t, r, b)| i >= l && i < r && j >= t && j < b)
+            {
                 return false;
             }
         }
@@ -2504,6 +2515,7 @@ fn generate_regular_chest(
     hell: &mut usize,
     entrance: Option<(i32, i32, i32, i32)>,
     entrance_type: DungeonEntranceType,
+    feature_bounds: &[(i32, i32, i32, i32)],
     mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
 ) -> bool {
     let num = (room.strength as f32 * 0.4) as i32;
@@ -2523,6 +2535,7 @@ fn generate_regular_chest(
         super::dungeon_features::FeatureKind::BasicChests,
         entrance,
         entrance_type,
+        feature_bounds,
     ) {
         return false;
     }
@@ -2588,6 +2601,7 @@ fn place_basic_chests(
     r: &mut HallSeed,
     entrance: Option<(i32, i32, i32, i32)>,
     entrance_type: DungeonEntranceType,
+    feature_bounds: &[(i32, i32, i32, i32)],
     mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
 ) {
     let mut loot = DungeonLootCycle::new();
@@ -2603,6 +2617,7 @@ fn place_basic_chests(
                 &mut hell,
                 entrance,
                 entrance_type,
+                feature_bounds,
                 stock.as_deref_mut(),
             ) {
                 break;
@@ -2869,6 +2884,7 @@ fn try_generate_biome_chest_in_room(
         super::dungeon_features::FeatureKind::BiomeChests,
         entrance,
         entrance_type,
+        &[],
     ) {
         return false;
     }
@@ -3868,7 +3884,9 @@ pub fn generate_dungeon_with_data_variables<'p, 'h>(
             super::dungeon_room_content::bookshelves(world, r, &data);
         }
         emit_dungeon_progress(&mut progress, "WorldGeneration.DungeonChests", 0.92);
-        // `:510-511` — Basic chests.
+        // `:510-511` — Basic chests. The generated pit-trap `Bounds`
+        // (`trap_bounds`) join `CanGenerateFeatureAt` (`DungeonData.cs:145-156`,
+        // `DungeonPitTrap.cs:33-40`; A06-0008).
         place_basic_chests(
             world,
             &fp,
@@ -3876,6 +3894,7 @@ pub fn generate_dungeon_with_data_variables<'p, 'h>(
             r,
             entrance,
             entrance_type,
+            &trap_bounds,
             stock.as_deref_mut(),
         );
         emit_dungeon_progress(&mut progress, "WorldGeneration.DungeonArea", 0.935);
@@ -5454,9 +5473,21 @@ fn legacy_entrance(
                     continue;
                 }
                 let ci = world.index(x, y);
-                let t = &mut world.tiles[ci];
-                if t.wall == 0 {
-                    t.wall = wall;
+                if world.tiles[ci].wall == 0 {
+                    world.tiles[ci].wall = wall;
+                    // `LegacyDungeonEntrance.cs:618` `WorldGen.PlaceWall` →
+                    // `SquareWallFrame(i, j)` (`WorldGen.cs:75970`): no
+                    // generatingWorld guard in `Framing.WallFrame`; the centre
+                    // reset roll rides the pass stream (`r`, `genRand`), not
+                    // the entrance's own `er` stream (A06-0016).
+                    let _ = crate::framing::reframe_walls_area_with_rng(
+                        world,
+                        x,
+                        y,
+                        1,
+                        true,
+                        &mut r.state,
+                    );
                 }
             }
             if !underground && !buried {
@@ -7321,7 +7352,17 @@ mod tests {
         };
         let kind = super::super::dungeon_features::FeatureKind::BasicChests;
         let ok = |w: &World, x: i32, y: i32| {
-            can_generate_feature_area(w, &fp, x, y, 5, kind, None, DungeonEntranceType::Legacy)
+            can_generate_feature_area(
+                w,
+                &fp,
+                x,
+                y,
+                5,
+                kind,
+                None,
+                DungeonEntranceType::Legacy,
+                &[],
+            )
         };
         // Raw x range 4..=14 reaches x = 4, outside `WorldGen.InWorld(x, y, 5)`
         // (`DungeonData.cs:126`) -> the unclamped loop refuses. `Left` clamps
@@ -7343,6 +7384,157 @@ mod tests {
         w2.tile_mut(11, 50).unwrap().wall = 0;
         w2.tile_mut(9, 50).unwrap().wall = 350;
         assert!(ok(&w2, 9, 50), "x = 9 lies outside the clamped 10..=14 box");
+    }
+
+    /// A06-0008 / `DungeonData.cs:145-156` + `DungeonPitTrap.cs:33-40`:
+    /// `CanGenerateFeatureAt` refuses a cell inside a generated `DungeonPitTrap`'s
+    /// `Bounds` for `DungeonGlobalBasicChests`, and `GenerateDungeonRegularChest`
+    /// (`DungeonUtils.cs:334-342`) runs that gate over the 1-fluff box around the
+    /// sampled chest cell BEFORE the loot draw; `Bounds.Contains` is the XNA
+    /// half-open `Rectangle.Contains` (`DungeonBounds.cs:175-182`). A veto
+    /// returns false after exactly the two `NextDouble` draws.
+    #[test]
+    fn a06_0008_basic_chest_area_refuses_generated_pit_bounds() {
+        let w = flat_world(100, 100, 100);
+        let fp = super::super::dungeon_features::DungeonFootprint {
+            left: 10,
+            top: 10,
+            right: 90,
+            bottom: 90,
+            wall: 7,
+            cracked: 481,
+        };
+        let kind = super::super::dungeon_features::FeatureKind::BasicChests;
+        let ok = |bounds: &[(i32, i32, i32, i32)], x: i32, y: i32| {
+            can_generate_feature_area(
+                &w,
+                &fp,
+                x,
+                y,
+                1,
+                kind,
+                None,
+                DungeonEntranceType::Legacy,
+                bounds,
+            )
+        };
+        // The fluff box for (50, 50) is 49..=51 on both axes.
+        assert!(ok(&[], 50, 50), "no generated features -> no veto");
+        assert!(
+            !ok(&[(50, 50, 51, 51)], 50, 50),
+            "the chest cell inside the pit hitbox vetoes"
+        );
+        assert!(
+            !ok(&[(10, 10, 51, 51)], 50, 50),
+            "overlap on the half-open right/bottom edge vetoes"
+        );
+        assert!(
+            !ok(&[(51, 10, 80, 80)], 50, 50),
+            "the fluff-box cell (51, 50) inside the pit hitbox vetoes"
+        );
+        assert!(
+            !ok(&[(10, 49, 80, 49 + 1)], 50, 50),
+            "y = 49 of the fluff box inside the pit hitbox vetoes"
+        );
+        // Half-open bounds: Right/Bottom are exclusive, so a pit ending at 49
+        // (or 52) does not reach the 49..=51 fluff box.
+        assert!(
+            ok(&[(10, 10, 49, 80)], 50, 50),
+            "Right = 49 excludes column 49"
+        );
+        assert!(
+            ok(&[(10, 10, 80, 49)], 50, 50),
+            "Bottom = 49 excludes row 49"
+        );
+        assert!(
+            ok(&[(52, 10, 80, 80)], 50, 50),
+            "Left = 52 lies past column 51"
+        );
+        assert!(
+            ok(&[(10, 52, 80, 80)], 50, 50),
+            "Top = 52 lies past row 51"
+        );
+        // A pit elsewhere in the dungeon does not veto this chest cell.
+        assert!(ok(&[(60, 60, 70, 70)], 50, 50), "disjoint pit bounds pass");
+
+        let fp = super::super::dungeon_features::DungeonFootprint {
+            left: 10,
+            top: 10,
+            right: 90,
+            bottom: 90,
+            wall: 7,
+            cracked: 481,
+        };
+        let room = DungeonRoomRecord {
+            start: (50, 50),
+            end: (50, 50),
+            strength: 4,
+            inner: (40, 40, 60, 60),
+            outer: (30, 30, 70, 70),
+            style: 0,
+        };
+        // `strength = 4` -> `num = 1`, the sample box is 49..=51 x 49..=51,
+        // wholly inside the blocking pit hitbox.
+        let blocking = [(40, 40, 61, 61)];
+        let mut wb = flat_world(100, 120, 100);
+        let mut rb = HallSeed::new(0xA06);
+        let mut mirror = HallSeed::new(0xA06);
+        let mut loot_b = DungeonLootCycle::new();
+        let mut hell_b = 0usize;
+        let placed_b = generate_regular_chest(
+            &mut wb,
+            &fp,
+            &room,
+            &mut loot_b,
+            &mut rb,
+            &mut hell_b,
+            None,
+            DungeonEntranceType::Legacy,
+            &blocking,
+            None,
+        );
+        assert!(!placed_b, "pit-trap bounds veto the chest attempt");
+        assert_eq!(
+            wb.tiles.iter().filter(|t| t.active() && t.kind == 21).count(),
+            0,
+            "no chest lands when the pit bounds veto"
+        );
+        // `DungeonUtils.cs:337-342`: the two `NextDouble` draws run BEFORE the
+        // gate and the veto returns before the loot/style draws.
+        assert_eq!(rb.next_double(), mirror.next_double(), "draw 1 is NextDouble");
+        assert_eq!(rb.next_double(), mirror.next_double(), "draw 2 is NextDouble");
+        assert_eq!(
+            rb.next_double(),
+            mirror.next_double(),
+            "no third draw on the veto path"
+        );
+        assert_eq!(loot_b.style, 0, "the loot cycle did not advance on veto");
+
+        // Control: with no generated-feature bounds the same call passes the
+        // gate, places the 2x2 chest 21 and advances the loot cycle.
+        let mut wa = flat_world(100, 120, 100);
+        let mut ra = HallSeed::new(0xA06);
+        let mut loot_a = DungeonLootCycle::new();
+        let mut hell_a = 0usize;
+        let placed_a = generate_regular_chest(
+            &mut wa,
+            &fp,
+            &room,
+            &mut loot_a,
+            &mut ra,
+            &mut hell_a,
+            None,
+            DungeonEntranceType::Legacy,
+            &[],
+            None,
+        );
+        assert!(placed_a, "no pit bounds -> the chest places");
+        assert_eq!(
+            wa.tiles.iter().filter(|t| t.active() && t.kind == 21).count(),
+            2,
+            "the 2x2 chest writes two 21 cells"
+        );
+        assert_eq!(loot_a.style, 1, "the loot cycle advances once");
     }
 
     /// c3251 / a19-036: `LegacyEntranceDungeonHall.LegacyHall`'s wall fill

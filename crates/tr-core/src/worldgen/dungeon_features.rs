@@ -2131,7 +2131,16 @@ pub fn place_dart_trap(world: &mut World, x2: i32, y2: i32, r: &mut HallSeed) ->
     // carves its own niche. `KillTile` only clears `type`/`active` and keeps
     // the wall and the liquid state (`WorldGen.cs:64145-64160`), unlike a
     // `Tile::default()` wipe, which would drop the liquid/flags.
-    crate::edit::kill_tile_legacy(world, wall_x, num11, true);
+    // A06-0010 / WorldGen.cs:9110 -> `KillTile` draws on the live `genRand`
+    // (`Main.rand == the pass stream`): the 481-483 cracked-brick chain
+    // (`:64418-64467`) rolls up to 8 neighbour draws. Thread the dart-trap
+    // pass RNG instead of a seed-fresh stand-in stream.
+    {
+        let inner = r.take_inner();
+        let mut rng = super::noise::PassRng(inner);
+        crate::edit::kill_tile(world, wall_x, num11, true, &mut rng.0);
+        r.restore_inner(rng.0);
+    }
     // `PlaceTile` opens with the inactive-cell `tile.Clear(...)` (`Tile.cs:744-777`,
     // `:60070-60073`), which resets the `KillTile` frames (`-1`, `:64516-64517`)
     // to 0 and clears any surviving slope/paint before case 137 writes
@@ -4567,5 +4576,83 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// a06-0010 / `WorldGen.cs:9110` + `:64418-64467`: the dart arm's
+    /// `KillTile(num10, num11)` rolls on the live `genRand` (`Main.rand` ==
+    /// the dungeon pass stream). When the trap wall cell is a cracked brick
+    /// (481-483), the crack chain draws `Next(3)`/`Next(6)` for every ACTIVE
+    /// 8-neighbour (`:64420-64458`); `kill_tile_legacy` spent a seed-fresh
+    /// stream and left the pass RNG unadvanced. Control = same seed/world with
+    /// the cracked pillar cell directly above the dart wall deactivated (one
+    /// fewer active neighbour -> exactly one fewer `Next(3)` draw, arm 2
+    /// `:64433-64435`).
+    #[test]
+    fn a06_0010_dart_trap_kill_rolls_on_the_pass_rng() {
+        // Seed whose first draw is `Next(3) == 0` (num11 = 80, so the wall
+        // cell's row+1 neighbour is the solid brick floor that passes the
+        // `SolidTile(num12, num11 + 1)` gate, `:9050-9057`, while the cracked
+        // pillar itself reads non-solid), and whose kill-time above-arm draw
+        // is nonzero (no nested cracked-brick cascade).
+        let seed = (1u64..10_000)
+            .find(|&s| {
+                let mut probe = HallSeed::new(s);
+                probe.next(3) == 0 && {
+                    probe.next(2);
+                    probe.next(3) != 0
+                }
+            })
+            .expect("a seed with the wanted draw shape");
+
+        // Corridor with cracked-brick pillars (481): rows 61..=80 every 40 cols.
+        let cracked_corridor = || {
+            let (mut w, fp) = trap_corridor(240, 40);
+            for x in (0..w.width).step_by(40) {
+                for y in 61..=80 {
+                    let i = w.index(x, y);
+                    if w.tiles[i].active() && w.tiles[i].kind == 41 {
+                        w.tiles[i].kind = 481;
+                    }
+                }
+            }
+            (w, fp)
+        };
+
+        let (mut wa, _) = cracked_corridor();
+        let mut ra = HallSeed::new(seed);
+        assert!(place_dart_trap(&mut wa, 100, 61, &mut ra), "the trap places");
+        let dart = (0..wa.height)
+            .flat_map(|y| (0..wa.width).map(move |x| (x, y)))
+            .find(|&(x, y)| {
+                let t = wa.tiles[wa.index(x, y)];
+                t.kind == DART_TRAP && t.active()
+            })
+            .expect("a dart trap");
+        assert_eq!(dart.1, 80, "the trap sits on the plate row (num11 = 80)");
+
+        let (mut wb, _) = cracked_corridor();
+        let above = wb.index(dart.0, dart.1 - 1);
+        assert_eq!(wb.tiles[above].kind, 481, "the cell above is cracked brick");
+        wb.tiles[above].flags &= !FLAG_ACTIVE;
+        let mut rb = HallSeed::new(seed);
+        assert!(place_dart_trap(&mut wb, 100, 61, &mut rb), "the trap places");
+        let dart_b = (0..wb.height)
+            .flat_map(|y| (0..wb.width).map(move |x| (x, y)))
+            .find(|&(x, y)| {
+                let t = wb.tiles[wb.index(x, y)];
+                t.kind == DART_TRAP && t.active()
+            })
+            .expect("a dart trap");
+        assert_eq!(dart_b, dart, "the control run picks the same wall cell");
+
+        // Run A rolled one extra `Next(3)` (the active cracked neighbour above,
+        // arm 2) on the pass stream; run B did not.
+        let mut expected = rb.take_inner();
+        expected.next_max(3);
+        assert_eq!(
+            expected,
+            ra.take_inner(),
+            "the cracked-brick kill must advance the dart-trap pass RNG"
+        );
     }
 }

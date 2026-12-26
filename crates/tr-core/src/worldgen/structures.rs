@@ -1041,9 +1041,11 @@ pub(crate) fn pass_pyramids(
 /// 185 small piles, the four 91 banners, the 28 pot row) and the
 /// post-chamber surface tunnel. `no_tunnel` is the `dualDungeons` seed's
 /// chamber-only arm (`WorldGen.cs:15456-15460` → `:28087-28090`/`:28190`);
-/// the classic path always digs the surface tunnel. The `SquareWallFrame`/
-/// `SquareTileFrame` calls ride the port's framing convention (worldgen
-/// writes walls/tiles only — the `desert_entrances.rs` precedent).
+/// the classic path always digs the surface tunnel. The wall-34 sweep's
+/// `SquareWallFrame` runs (walls-only `reframe_walls_area_with_rng`, A06-0016:
+/// `Framing.WallFrame` has no generatingWorld guard and its reset roll rides
+/// the pass stream); the `SquareTileFrame` calls ride the port's deferred
+/// worldgen tile-framing convention.
 /// Out-of-world cells skip (the C# would throw; the pass's 300-tile margins
 /// keep x inside, the deep surface tunnel can outrun a small world's height).
 #[allow(clippy::too_many_arguments)]
@@ -1127,6 +1129,11 @@ fn pyramid(
                 if let Some(t) = world.tile_mut(m, n) {
                     t.wall = WALL_PYRAMID_BRICK;
                 }
+                // `:28022` `SquareWallFrame(m, n)` (`Framing.cs:388-396`
+                // has no generatingWorld guard; A06-0016): the centre reset
+                // roll `Next(0, 3)` rides the pass stream. Tile half stays
+                // deferred under generatingWorld.
+                let _ = crate::framing::reframe_walls_area_with_rng(world, m, n, 1, true, &mut rng.0);
             }
         }
     }
@@ -3376,16 +3383,10 @@ fn trap_solid(world: &World, x: i32, y: i32, boulder_solid: bool) -> bool {
     if !boulder_solid && TRAP_BOULDERS.contains(&t.kind) {
         return false;
     }
-    // SmoothWorld clears 190/192 until the Piles tail restores them; Reset
-    // clears 659 for the whole pass loop (`WorldGen.cs:11511`).
-    if (t.kind == 190 && !world.tile_solid_190)
-        || (t.kind == 192 && !world.tile_solid_192)
-        || (t.kind == 659 && !world.tile_solid_659)
-    {
-        return false;
-    }
+    // `A06-0015`: live `Main.tileSolid` (162/225/226/229/232/481-483/484/190/
+    // 192/56/659 windows ride the World slots at the Pots/Traps passes).
     t.active()
-        && td::TILE_SOLID.has(t.kind)
+        && world.tile_solid_live(t.kind)
         && !td::TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
         && t.slope() == 0
@@ -3412,14 +3413,8 @@ fn trap_solid2(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
-    if (t.kind == 190 && !world.tile_solid_190)
-        || (t.kind == 192 && !world.tile_solid_192)
-        || (t.kind == 659 && !world.tile_solid_659)
-    {
-        return false;
-    }
     t.active()
-        && td::TILE_SOLID.has(t.kind)
+        && world.tile_solid_live(t.kind)
         && ((td::SET_PLATFORMS.has(t.kind) && (t.half_brick() || t.top_slope()))
             || t.slope() == 0)
         && !t.half_brick()
@@ -3434,14 +3429,18 @@ fn trap_solid2_window(world: &World, x: i32, y: i32) -> bool {
 
 /// `WorldGen.SolidTile2(Tile)` (`WorldGen.cs:70895-70927`) — the `Place2x2`
 /// floor overload: no platform exemption, no solid-top exclusion.
-fn trap_solid2_tile(t: &Tile) -> bool {
-    t.active() && td::TILE_SOLID.has(t.kind) && t.slope() == 0 && !t.half_brick() && !t.inactive()
+fn trap_solid2_tile(world: &World, t: &Tile) -> bool {
+    t.active()
+        && world.tile_solid_live(t.kind)
+        && t.slope() == 0
+        && !t.half_brick()
+        && !t.inactive()
 }
 
 /// [`trap_solid2_tile`] under the Traps pass's `Main.tileSolid[379] = false`
 /// window (`WorldGen.cs:18790`): the bubble reads non-solid for the pass.
-fn trap_solid2_tile_window(t: &Tile) -> bool {
-    t.kind != 379 && trap_solid2_tile(t)
+fn trap_solid2_tile_window(world: &World, t: &Tile) -> bool {
+    t.kind != 379 && trap_solid2_tile(world, t)
 }
 
 /// `WorldGen.PlatformProperTopFrame` (`WorldGen.cs:70914-70927`) — the flat
@@ -3463,10 +3462,7 @@ fn trap_solid_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
     };
     t.active()
         && t.kind != 379
-        && !(t.kind == 190 && !world.tile_solid_190)
-        && !(t.kind == 192 && !world.tile_solid_192)
-        && !(t.kind == 659 && !world.tile_solid_659)
-        && (td::TILE_SOLID.has(t.kind) || td::TILE_SOLID_TOP.has(t.kind))
+        && (world.tile_solid_live(t.kind) || td::TILE_SOLID_TOP.has(t.kind))
         && (!t.top_slope()
             || (td::SET_PLATFORMS.has(t.kind) && trap_platform_proper_top_frame(t.frame_x)))
         && !t.half_brick()
@@ -3623,9 +3619,10 @@ fn trap_kill(world: &mut World, x: i32, y: i32, rng: &mut super::Rng) {
     }
     // `:64538-64545`: the 419 logic-lamp poke is app-side wiring (the
     // pipeline has no wiring pool, same as `surface.rs::kill_at`);
-    // `TruncatesWalls` takes the radius-1 wall reframe.
+    // `TruncatesWalls` takes the radius-1 wall reframe. A06-0006 /
+    // `Framing.cs:390`: the reset roll rides the pass stream, not `frame_rng`.
     if kind != 419 && td::SET_TRUNCATES_WALLS.has(kind) {
-        let _ = crate::framing::reframe_walls_area(world, x, y, 1, true);
+        let _ = crate::framing::reframe_walls_area_with_rng(world, x, y, 1, true, &mut rng.0);
     }
     let t = &mut world.tiles[i];
     t.kind = 0;
@@ -3675,7 +3672,8 @@ fn trap_place_2x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
             return;
         };
         if !crate::tileobject::nactive(below)
-            || (!trap_solid2_tile_window(below) && !crate::tileobject::is_tile_table(below.kind))
+            || (!trap_solid2_tile_window(world, below)
+                && !crate::tileobject::is_tile_table(below.kind))
         {
             return;
         }
@@ -5308,6 +5306,9 @@ pub(crate) fn pass_piles(world: &mut World, layers: &Layers, rng: &mut super::Rn
     // `:18925` — 190 is cleared here too; 192 is still false from SmoothWorld.
     world.tile_solid_190 = false;
     world.tile_solid_192 = false;
+    // `A06-0015` — `:18924` `Main.tileSolid[229] = false` (restored at the
+    // Larva head `:21039`).
+    world.tile_solid_229 = false;
     let world_surface = layers.world_surface;
     // oceanLevel (`WorldGen.cs:4351` = `(worldSurface + rockLayer)/2 + 40`;
     // `oceanDepths` itself is `WorldGen.cs:10989-11000`, the C2/evil.rs convention).
@@ -6698,6 +6699,57 @@ mod tests {
             .filter(|t| t.wall == WALL_PYRAMID_BRICK)
             .count();
         assert!(walls > 100, "the wall-34 interiors ({walls})");
+    }
+
+    /// A06-0016 (`WorldGen.cs:28019-28023`, `Framing.cs:388-396`): the wall-34
+    /// sweep's `SquareWallFrame(m, n)` is live during worldgen (`Framing.WallFrame`
+    /// has no generatingWorld guard), so every interior cell rolls `Next(0, 3)`
+    /// from the pass stream and stores the wall-frame number/frames. Before the
+    /// fix the sweep wrote only the wall byte: every interior cell kept variant
+    /// 0 / zero frames and the pass RNG stream skipped thousands of draws.
+    #[test]
+    fn a06_0016_pyramid_wall_sweep_frames_walls_from_pass_rng() {
+        let mut world = sand_world(1200, 600);
+        let mut rng = super::super::Rng(0x9E37);
+        let placed = pass_pyramids(
+            &mut world,
+            &[500],
+            &[100],
+            1,
+            1100,
+            false,
+            false,
+            None,
+            None,
+            &mut rng,
+            None,
+        );
+        assert_eq!(placed, 1, "the clear anchor builds a pyramid");
+        let mut numbers = [0usize; 3];
+        let mut framed = 0usize;
+        for x in 0..world.width {
+            for y in 0..world.height {
+                let i = world.index(x, y);
+                if world.tiles[i].wall == WALL_PYRAMID_BRICK {
+                    let variant = world.wall_frame_number(i) as usize;
+                    if variant < 3 {
+                        numbers[variant] += 1;
+                    }
+                    if world.tiles[i].wall_frame != 0 {
+                        framed += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            numbers[0] + numbers[1] + numbers[2] > 100,
+            "the wall-34 interior sweep ran ({numbers:?})"
+        );
+        assert!(
+            numbers[1] > 0 && numbers[2] > 0,
+            "the sweep rolled wall-frame numbers from the pass stream ({numbers:?})"
+        );
+        assert!(framed > 100, "the rolled frames were written onto the cells ({framed})");
     }
 
     /// W4-c33: the 220 spacing — two anchors closer than 220 build one

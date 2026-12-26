@@ -26,7 +26,7 @@
 use super::spider_gem_moss::place_tight;
 use super::Rng;
 use crate::tile::{Tile, FLAG_ACTIVE, FLAG_HALF_BRICK, FLAG_LIQUID_SHIMMER, LiquidKind};
-use crate::tiledata::{TILE_SOLID, TILE_SOLID_TOP};
+use crate::tiledata::TILE_SOLID_TOP;
 use crate::world::World;
 
 /// `TileID.Stone` (`TileID.cs:561`).
@@ -47,7 +47,9 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
         return false;
     };
     t.active()
-        && TILE_SOLID.has(t.kind)
+        // `A06-0015`: live `Main.tileSolid` (659 false from Reset, 484 false
+        // from the Gems/Desert pokes in the Shimmer pass window).
+        && world.tile_solid_live(t.kind)
         && !TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
         && t.slope() == 0

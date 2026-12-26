@@ -11,10 +11,12 @@
 //! sequential if/else-if chains stay chains, the switches stay
 //! switches, the column walks (type 5 / type 323) read the world.
 //!
-//! Two streams (research/65): `gen` = `WorldGen.genRand`, `rng` =
-//! `Main.rand` (the row-30 type draw, the 139 `Next(4)` argument, the
-//! `NewDust` internals). `disco` is the `(DiscoR, DiscoG, DiscoB)`
-//! snapshot; the torch table is `TorchID.Dust` (`TorchID.cs:75-80`).
+//! One stream (A06-0019 / `WorldGen.cs:4349`): `WorldGen.genRand` IS
+//! `Main.rand`, so the ladder's `genRand` draws, the row-30 type draw, the
+//! 139 `Next(4)` argument and the `NewDust` internals all advance the
+//! caller's single `Main.rand` stream in C# source order (`_shared` entry).
+//! `disco` is the `(DiscoR, DiscoG, DiscoB)` snapshot; the torch table is
+//! `TorchID.Dust` (`TorchID.cs:75-80`).
 //!
 //! The spawn tail (`WorldGen.cs:69838-69924`) runs only when `num >= 0` and is a
 //! sequence of early-return arms in C# order; the port returns the

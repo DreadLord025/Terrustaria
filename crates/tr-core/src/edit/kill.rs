@@ -870,22 +870,50 @@ pub fn actuation_square_frame(
     kill.object_drops
 }
 
-/// `WorldGen.SquareTileFrame(i, j)` (`WorldGen.cs:81694-81705`) — the
-/// worldgen entry the temple passes call over the altar and the furniture:
-/// the 3×3 `TileFrame` walk with no item drops and no start-up
-/// `destroyObject` (the pass-local worldgen flag), the kills' events
-/// discarded (the port's worldgen has no loot side channel — none of the
-/// pass contracts report the objects the checks destroy).
+/// `WorldGen.SquareTileFrame(i, j)` (`WorldGen.cs:81694-81705`) — the 3×3
+/// `TileFrame` walk over `resetFrame: true` with no start-up `destroyObject`,
+/// the kills' events discarded (the growth/worldgen callers carry no loot
+/// record for this entry: none of their contracts report the destroyed
+/// objects).
+///
+/// Runtime callers (`!generating_or_loading_frame()`: `GrowSpike`,
+/// `GrowCactus`, `GeneratePlanteraBulbOnAllMechsDefeated`,
+/// [`square_tile_frame_gen_legacy_runtime`]) run the full C# tail — the nine
+/// `TileFrame` visits plus the `TileFrameCosmetic` half of every non-important
+/// cell (`WorldGen.cs:82889-82891`: the centre `genRand.Next(0, 3)` variant
+/// roll on `rng` (`:83215-83218`), the frame recompute and generic neighbour
+/// reframe, plus the `CheckTorch` arm `:86490-86494`) — via
+/// [`crate::framing::reframe_tiles_area_with_rng`], the same tail as
+/// [`square_tile_frame_record`] (A06-0003).
+///
+/// Worldgen callers ([`square_tile_frame_gen_worldgen`] /
+/// [`square_tile_frame_gen_legacy`]) run under
+/// `WorldGen.isGeneratingOrLoadingWorld`: the C# `generatingWorld` skips ONLY
+/// `TileFrameCosmetic` (`:82889`), never `TileFrameImportant`'s `CheckTorch`
+/// (`:86490-86494`), which the check walk supplies (the cosmetic tail is
+/// skipped so worldgen RNG streams and frames stay untouched).
 ///
 /// `rng` is the ACTIVE `genRand` stand-in for the calling context (the W4-g83
 /// contract §2 threading): growth callers pass the same stream they handed
 /// `update_world_*`, the temple passes pass `world.frame_rng` (the worldgen
 /// genRand stand-in — their xorshift pass streams are a different generator,
-/// recorded in ANALYSIS). Only the seaweed tip re-roll draws it.
+/// recorded in ANALYSIS). Both the seaweed tip re-rolls and the runtime centre
+/// variant roll draw it.
 pub(crate) fn square_tile_frame_gen(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) {
     let mut destroy_object = false;
     let mut kill = TileKill::default();
     square_tile_frame(world, x, y, &mut destroy_object, &mut kill, rng, &|_, _| false, true);
+    // A06-0003 / `WorldGen.cs:81694-81705`, `:82889-82891`, `:83215-83218`:
+    // only `generatingWorld` skips `TileFrameCosmetic`; at runtime the centre
+    // `genRand.Next(0, 3)` roll, the generic neighbour reframe and the tail
+    // `CheckTorch` kills run on the caller's `rng` stream, exactly like
+    // [`square_tile_frame_record`]. CheckTorch itself is `TileFrameImportant`'s
+    // (`:86490-86494`) and runs regardless of `generatingWorld` (the check
+    // walk's arm covers the worldgen wrappers).
+    if !generating_or_loading_frame() {
+        world.recompute_column_surface(x);
+        let _ = crate::framing::reframe_tiles_area_with_rng(world, x, y, 1, true, rng);
+    }
 }
 
 /// [`square_tile_frame_gen`] with the caller's live `genRand` stream under
@@ -1491,31 +1519,35 @@ fn kill_tile_cascading(
     if kind == 51 && head.wall == 62 && rng.next_range(0, 4) != 0 {
         kill.suppress_cell_drop = true;
     }
+    // A06-0001 / `:64520` — `if (Main.netMode != 1)`: a client skips the whole
+    // liquid arm including its `Next(2)` draws.
     // `:64520-64536` - Hellstone (58) below the underworld layer leaves lava;
     // Crispy Honey (230) does the same on a goodWorld half the time.
-    if kind == 58 && y > world.height as i32 - 200 {
-        if let Some(t) = world.tile_mut(x, y) {
-            t.liquid = 128;
-            t.set_liquid_kind(LiquidKind::Lava);
-        }
-    } else if kind == 230 && good_world && rng.next_range(0, 2) == 0 {
-        if let Some(t) = world.tile_mut(x, y) {
-            t.liquid = 128;
-            t.set_liquid_kind(LiquidKind::Lava);
-        }
-    } else if kind != 0
-        && (kind as usize) < crate::tiledata::TILE_COUNT
-        && (kind == 147 || kind == 224 || td::SET_ICES.has(kind))
-        && good_world
-        && world.seeds.contains(crate::seeds::SeedFlags::REMIX)
-        && !world.seeds.contains(crate::seeds::SeedFlags::DRUNK)
-        && rng.next_range(0, 2) == 0
-    {
-        // `:64532-64536` - the goodWorld remix ice melt leaves a half water
-        // cell.
-        if let Some(t) = world.tile_mut(x, y) {
-            t.liquid = 64;
-            t.set_liquid_kind(LiquidKind::Water);
+    if !net_client_kill() {
+        if kind == 58 && y > world.height as i32 - 200 {
+            if let Some(t) = world.tile_mut(x, y) {
+                t.liquid = 128;
+                t.set_liquid_kind(LiquidKind::Lava);
+            }
+        } else if kind == 230 && good_world && rng.next_range(0, 2) == 0 {
+            if let Some(t) = world.tile_mut(x, y) {
+                t.liquid = 128;
+                t.set_liquid_kind(LiquidKind::Lava);
+            }
+        } else if kind != 0
+            && (kind as usize) < crate::tiledata::TILE_COUNT
+            && (kind == 147 || kind == 224 || td::SET_ICES.has(kind))
+            && good_world
+            && world.seeds.contains(crate::seeds::SeedFlags::REMIX)
+            && !world.seeds.contains(crate::seeds::SeedFlags::DRUNK)
+            && rng.next_range(0, 2) == 0
+        {
+            // `:64532-64536` - the goodWorld remix ice melt leaves a half water
+            // cell.
+            if let Some(t) = world.tile_mut(x, y) {
+                t.liquid = 64;
+                t.set_liquid_kind(LiquidKind::Water);
+            }
         }
     }
     // B3-419 - `WorldGen.cs:64538-64541`: a broken logic lamp (419) pokes
@@ -1528,8 +1560,10 @@ fn kill_tile_cascading(
         // SquareWallFrame(i, j);` on Glass 54 / Confetti 328 / SnowFallBlock
         // 459 / WaterBlock 748. `SquareWallFrame` (`:81707-81718`) is nine
         // `Framing.WallFrame` calls, i.e. the radius-1 wall pass with the
-        // centre reset roll (`resetFrame: true` default).
-        let _ = crate::framing::reframe_walls_area(world, x, y, 1, true);
+        // centre reset roll (`resetFrame: true` default). A06-0006 /
+        // `Framing.cs:390`: the reset roll rides the active `genRand` stream,
+        // not `world.frame_rng`.
+        let _ = crate::framing::reframe_walls_area_with_rng(world, x, y, 1, true, rng);
     }
     square_tile_frame(world, x, y, destroy_object, &mut kill, rng, chest_holds_items, true);
 
@@ -1730,9 +1764,8 @@ fn weapons_rack_334_break(world: &mut World, head: &Tile, x: i32, y: i32) -> Opt
 /// `CheckTileBreakability2_ShouldTileSurvive` (`WorldGen.cs:63096-63137`): a
 /// direct break of a stocked basic chest (21/467), a stocked dresser (88), a
 /// display doll (470) or a hat rack (475) refuses — the cell keeps standing.
-/// The C# `Main.netMode == 1` early-return false has no core counterpart (the
-/// core runs the single-player stream; the app's client pick path gates
-/// separately).
+/// `Main.netMode == 1` returns false up front (`:63094-63097`): a client's
+/// local `KillTile` never refuses the break, the server decides (A06-0001).
 fn should_tile_survive(
     world: &World,
     head: &Tile,
@@ -1741,6 +1774,10 @@ fn should_tile_survive(
     kind: u16,
     chest_holds_items: &dyn Fn(i32, i32) -> bool,
 ) -> bool {
+    // A06-0001 / `WorldGen.cs:63094-63097` — `if (Main.netMode == 1) return false;`.
+    if net_client_kill() {
+        return false;
+    }
     // `:62498-62510` — `TileID.Sets.BasicChest`: the 2x2 anchor is
     // (`frameX / 18` reduced mod 2, `frameY / 18` up).
     if td::SET_BASIC_CHEST.has(kind) {
@@ -2540,6 +2577,28 @@ fn square_tile_frame_ordered(
         if td::SET_PLATFORMS.has(cell.kind) {
             crate::worldgen::dungeon_room_content::tile_frame_platform(world, cx, cy);
             crate::worldgen::pipeline::track_handle_rope_end_framing(world, cx, cy, rng);
+            continue;
+        }
+        // A06-0003 / `WorldGen.cs:86490-86494` — `TileFrameImportant`'s
+        // `TileID.Sets.Torches[type]` arm: `CheckTorch(i, j)` (torches are the
+        // single kind 4, `tiledata/sets.rs:950`) runs for every cell of the
+        // 3x3 walk regardless of `generatingWorld` — the only
+        // `generatingWorld` gate in `TileFrame` sits on the `TileFrameCosmetic`
+        // arm (`:82889`). Runtime callers get CheckTorch from the cosmetic
+        // tail (`framing.rs::reframe_area_inner_rng`); the worldgen wrappers
+        // (`square_tile_frame_gen_worldgen`/`_legacy`, `tile_frame_gen_legacy`,
+        // `tile_frame_at_gen`) skip that tail, so this arm supplies the check
+        // there (the kill recorded like the tail's `cell_kills`).
+        if generating_or_loading_frame() && td::SET_TORCHES.has(cell.kind) {
+            if let Some(tk) = crate::torch::check_torch(world, cx, cy) {
+                kill.cell_kills.push(CellKillEvent {
+                    x: tk.x,
+                    y: tk.y,
+                    kind: tk.kind,
+                    frame_x: tk.frame_x,
+                    frame_y: tk.frame_y,
+                });
+            }
             continue;
         }
         // The vanilla's `TileFrameImportant` runs off `Main.tileFrameImportant`
@@ -5776,6 +5835,11 @@ fn super_break_spawns(
     kill: &mut TileKill,
 ) {
     let (ox, oy) = origin;
+    // A06-0001 / `WorldGen.cs:48831` / `:48847` — both spawns are
+    // `Main.netMode != 1` gated; a client records neither.
+    if net_client_kill() {
+        return;
+    }
     match kind {
         485 => kill.super_npc_spawns.push((ox, oy, 582)),
         444 => {
@@ -8518,6 +8582,11 @@ fn fake_chest_drop(style: i32, second_type: bool) -> i32 {
 /// 714→1054/50, 715→1055/70, 716→1057/70). 654 spawns at the 2x2 centre
 /// `(ox*16+8, oy*16+8)`; the other ten at `(ox*16+15.5, oy*16+16)`.
 fn boulder_trap_projectile(kind: u16, ox: i32, oy: i32, kill: &mut TileKill) {
+    // A06-0001 / `WorldGen.cs:49228` — `Main.netMode != 1`: a client records
+    // no rolling-boulder spawn (the server sends it via `27`).
+    if net_client_kill() {
+        return;
+    }
     let (ptype, damage) = match kind {
         138 => (99u16, 70i32),
         484 => (727, 35),
@@ -9445,7 +9514,9 @@ fn check_3x2(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> 
     // `case 26: if (!generatingWorld && !TransformingWorld) SmashAltar(i, j);`
     // — the C# calls it only when a real 3x2 altar is reframed broken. The
     // core has no ore/chat/wraith state, so queue the smash for the app.
-    if kind == 26 && !generating_or_loading_frame() {
+    // A06-0001 / `SmashAltar` :49418 — `Main.netMode == 1` returns; a client
+    // never queues the smash.
+    if kind == 26 && !generating_or_loading_frame() && !net_client_kill() {
         world.altar_smash_pending.push((x, y));
     }
     Some(CheckPlan {
@@ -18663,6 +18734,282 @@ mod tests {
         assert!(
             plan.cells.contains(&(11, 19)),
             "a foreign active cell in the footprint is in the kill set"
+        );
+    }
+
+    // ---- A06-0003: SquareTileFrame's TileFrameCosmetic / CheckTorch half ----
+
+    /// A06-0003 / `WorldGen.cs:81694-81705`, `:82889-82891`, `:83214-83223`:
+    /// a runtime `SquareTileFrame(i, j, resetFrame: true)` (`generatingWorld`
+    /// false) follows the 3x3 `Check*` walk with `TileFrameCosmetic` on the
+    /// non-important cells: the generic centre draws `genRand.Next(0, 3)` from
+    /// the caller's stream, stores it as the variant and recomputes the frame.
+    #[test]
+    fn a06_0003_runtime_square_frame_gen_rolls_centre_and_reframes() {
+        let mut w = object_world();
+        // A generic non-frame-important centre (spike 32, the GrowSpike cell)
+        // carrying stale frames copied from the replaced tile.
+        set_active(&mut w, 10, 18, 32);
+        let ci = w.index(10, 18);
+        w.tiles[ci].frame_x = 999;
+        w.tiles[ci].frame_y = 999;
+        let mut rng = UnifiedRandom::new(11);
+        let mut expect = rng.clone();
+        let rolled = expect.next_range(0, 3) as u8;
+        square_tile_frame_gen(&mut w, 10, 18, &mut rng);
+        assert_eq!(
+            w.frame_number(ci),
+            rolled,
+            "the centre resetFrame roll is genRand.Next(0, 3) on the caller's stream"
+        );
+        assert_eq!(rng, expect, "exactly one Next(0, 3) draw at the centre");
+        let t = *w.tile(10, 18).unwrap();
+        assert_eq!(
+            (t.frame_x, t.frame_y),
+            crate::framing::frame_of_variant(&w, 10, 18, rolled as usize)
+                .expect("generic frame"),
+            "TileFrameCosmetic recomputes the centre frame"
+        );
+        assert_ne!(
+            (t.frame_x, t.frame_y),
+            (999, 999),
+            "the stale frames of the replaced tile are gone"
+        );
+    }
+
+    /// A06-0003 / `WorldGen.cs:82910-82914`: `TileFrameCosmetic`'s `case 80`
+    /// calls `CactusFrame(i, j)` BEFORE the generic merge chain, so a cactus
+    /// centre never draws the `resetFrame` `genRand.Next(0, 3)` roll (the port
+    /// keeps CactusFrame inline in `check_cactus`/`cactus_frame`).
+    #[test]
+    fn a06_0003_runtime_cactus_centre_draws_no_reset_roll() {
+        let mut w = object_world();
+        set_active(&mut w, 10, 19, 53); // sand base
+        set_active(&mut w, 10, 18, 80); // cactus
+        let mut rng = UnifiedRandom::new(5);
+        let before = rng.clone();
+        square_tile_frame_gen(&mut w, 10, 18, &mut rng);
+        assert_eq!(
+            rng, before,
+            "a cactus centre takes CactusFrame without the generic Next(0, 3) roll"
+        );
+        let t = *w.tile(10, 18).unwrap();
+        assert!(t.active() && t.kind == 80, "the cactus survives on sand");
+        assert_eq!(
+            (t.frame_x, t.frame_y),
+            crate::framing::frame_of_variant(&w, 10, 18, 0).expect("cactus frame"),
+            "CactusFrame still writes the cactus frames"
+        );
+    }
+
+    /// A06-0003 / `WorldGen.cs:82889-82891`, `:86490-86494`: the runtime
+    /// `SquareTileFrame` cosmetic tail still runs `TileFrameImportant`'s
+    /// `CheckTorch` arm and drops a support-less torch in the 3x3 ring.
+    #[test]
+    fn a06_0003_runtime_square_frame_gen_keeps_check_torch() {
+        let mut w = object_world();
+        set_object_cell(&mut w, 11, 18, 4, 0, 0); // floating torch, no wall/support
+        let mut rng = rng();
+        square_tile_frame_gen(&mut w, 10, 18, &mut rng);
+        assert!(
+            !w.tile(11, 18).unwrap().active(),
+            "the unsupported torch is killed by CheckTorch (:87772)"
+        );
+    }
+
+    /// A06-0003 / `WorldGen.cs:82889`, `:86490-86494`: under
+    /// `generatingWorld` the cosmetic half is skipped (no `Next(0, 3)` roll,
+    /// no generic frame rewrite) but `TileFrameImportant`'s `CheckTorch` still
+    /// runs — the worldgen `square_tile_frame_gen_worldgen` wrapper.
+    #[test]
+    fn a06_0003_worldgen_square_frame_gen_checks_torch_without_cosmetic_roll() {
+        let mut w = object_world();
+        set_active(&mut w, 10, 18, 32);
+        let ci = w.index(10, 18);
+        w.tiles[ci].frame_x = 999;
+        w.tiles[ci].frame_y = 999;
+        set_object_cell(&mut w, 11, 18, 4, 0, 0);
+        let mut rng = UnifiedRandom::new(5);
+        let before = rng.clone();
+        square_tile_frame_gen_worldgen(&mut w, 10, 18, &mut rng);
+        assert!(
+            !w.tile(11, 18).unwrap().active(),
+            "CheckTorch runs under generatingWorld (:86490-86494)"
+        );
+        assert_eq!(rng, before, "no TileFrameCosmetic Next(0, 3) while generating");
+        let t = *w.tile(10, 18).unwrap();
+        assert_eq!(
+            (t.frame_x, t.frame_y),
+            (999, 999),
+            "no generic frame rewrite while generating"
+        );
+    }
+
+    /// A06-0003 / `WorldGen.cs:82862-82868`, `:86490-86494`: the single-cell
+    /// worldgen wrappers (`tile_frame_gen_legacy`, `tile_frame_at_gen`) also
+    /// run `CheckTorch` for a torch cell.
+    #[test]
+    fn a06_0003_worldgen_single_tile_frame_runs_check_torch() {
+        let mut w = object_world();
+        set_object_cell(&mut w, 11, 18, 4, 0, 0);
+        tile_frame_gen_legacy(&mut w, 11, 18);
+        assert!(
+            !w.tile(11, 18).unwrap().active(),
+            "tile_frame_gen_legacy runs CheckTorch"
+        );
+
+        let mut w = object_world();
+        set_object_cell(&mut w, 11, 18, 4, 0, 0);
+        let mut destroy_object = false;
+        let mut kill = TileKill::default();
+        let mut rng = rng();
+        tile_frame_at_gen(&mut w, 11, 18, false, &mut destroy_object, &mut kill, &mut rng);
+        assert!(
+            !w.tile(11, 18).unwrap().active(),
+            "tile_frame_at_gen runs CheckTorch"
+        );
+        assert!(
+            kill.cell_kills
+                .iter()
+                .any(|c| c.kind == 4 && c.x == 11 && c.y == 18),
+            "the torch kill is recorded"
+        );
+    }
+
+    /// A06-0001 — `WorldGen.KillTile` on a client (`Main.netMode == 1`): the
+    /// `netMode != 1` arms skipped by the thread-local `NET_CLIENT_KILL` gate
+    /// (`kill_tile_with_chests_net` / `with_net_client_kill`): the 481-483
+    /// brick chain (`:64418`), the 58/230/ice liquid arm (`:64520`), the
+    /// tombstone-85 ghost roll (`:44142`), and
+    /// `CheckTileBreakability2_ShouldTileSurvive`'s early false (`:63094`).
+    #[test]
+    fn a06_0001_client_kill_gates_match_net_mode_1() {
+        // `WorldGen.cs:63094-63097` — `if (Main.netMode == 1) return false;`.
+        let w = object_world();
+        let chest = Tile {
+            kind: 21,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        assert!(
+            should_tile_survive(&w, &chest, 10, 18, 21, &|_, _| true),
+            "host: a stocked chest survives"
+        );
+        assert!(
+            !with_net_client_kill(true, || should_tile_survive(
+                &w,
+                &chest,
+                10,
+                18,
+                21,
+                &|_, _| true
+            )),
+            "client: ShouldTileSurvive answers false before the chest probe"
+        );
+
+        // `WorldGen.cs:64520-64537` — the liquid arm is inside `if (Main.netMode != 1)`:
+        // the client breaks hellstone 58 locally but leaves no lava behind.
+        let tall_world = || {
+            let mut w = World::new("t".into(), 40, 400);
+            w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+            w.compute_column_surface();
+            w.compute_chunks();
+            w
+        };
+        let mut host_w = tall_world();
+        set_object_cell(&mut host_w, 10, 250, 58, 0, 0);
+        let _ = kill_tile(&mut host_w, 10, 250, false, &mut rng()).expect("host 58 breaks");
+        assert_eq!(host_w.tile(10, 250).unwrap().liquid, 128, "host leaves lava");
+        let mut client_w = tall_world();
+        set_object_cell(&mut client_w, 10, 250, 58, 0, 0);
+        let _ = with_net_client_kill(true, || {
+            kill_tile(&mut client_w, 10, 250, false, &mut rng())
+        })
+        .expect("client 58 breaks locally");
+        let t = client_w.tile(10, 250).unwrap();
+        assert_eq!(t.kind, 0, "the hit cell still clears locally");
+        assert_eq!(t.liquid, 0, "client skips the liquid arm");
+
+        // `WorldGen.cs:64418-64480` — the 481-483 chain and its debris are
+        // `Main.netMode != 1` gated: the client kills only the hit brick.
+        let seed = (0..500)
+            .find(|s| UnifiedRandom::new(*s).next_range(0, 6) == 0)
+            .unwrap();
+        let bricks_world = || {
+            let mut w = object_world();
+            set_object_cell(&mut w, 10, 18, 481, 0, 0);
+            set_object_cell(&mut w, 9, 18, 482, 0, 0);
+            w
+        };
+        let mut host_w = bricks_world();
+        let host_kill = kill_tile(&mut host_w, 10, 18, false, &mut UnifiedRandom::new(seed))
+            .expect("host 481 breaks");
+        assert_eq!(
+            host_kill.brick_debris,
+            vec![(9, 18, 737), (10, 18, 736)],
+            "host chains the neighbour brick and records both shards"
+        );
+        assert!(!host_w.tile(9, 18).unwrap().active(), "host chain kills 9,18");
+        let mut client_w = bricks_world();
+        let client_kill = with_net_client_kill(true, || {
+            kill_tile(&mut client_w, 10, 18, false, &mut UnifiedRandom::new(seed))
+        })
+        .expect("client 481 breaks locally");
+        assert!(
+            client_kill.brick_debris.is_empty(),
+            "client records no brick debris: {:?}",
+            client_kill.brick_debris
+        );
+        assert!(
+            client_w.tile(9, 18).unwrap().active(),
+            "the neighbour brick survives the client's local break"
+        );
+        assert!(
+            !client_w.tile(10, 18).unwrap().active(),
+            "the hit brick still clears locally"
+        );
+
+        // `WorldGen.cs:44142-44145` — `if (Main.netMode == 1) break;` before
+        // the ghost roll: the client records no ghost_summons (the 321
+        // tombstone check drop preceding the gate still fires).
+        let seed = (0..200i32)
+            .find(|s| UnifiedRandom::new(*s).next_range(0, 8) == 0)
+            .expect("a seed rolling 0 in Next(8)");
+        let tomb_world = || {
+            let mut w = object_world();
+            for k in 0..2i16 {
+                for l in 0..2i16 {
+                    set_object_cell(
+                        &mut w,
+                        10 + i32::from(k),
+                        18 + i32::from(l),
+                        85,
+                        k * 18,
+                        l * 18,
+                    );
+                }
+            }
+            w
+        };
+        let mut host_w = tomb_world();
+        let host_kill = kill_tile(&mut host_w, 10, 20, false, &mut UnifiedRandom::new(seed))
+            .expect("host floor dies");
+        assert_eq!(host_kill.ghost_summons, vec![(10, 19)], "host rolls the ghost");
+        let mut client_w = tomb_world();
+        let client_kill = with_net_client_kill(true, || {
+            kill_tile(&mut client_w, 10, 20, false, &mut UnifiedRandom::new(seed))
+        })
+        .expect("client floor dies");
+        assert!(
+            client_kill.ghost_summons.is_empty(),
+            "client breaks before the tombstone ghost roll"
+        );
+        assert!(
+            client_kill
+                .object_drops
+                .iter()
+                .any(|d| d.tile_kind == 85 && d.item == Some(321)),
+            "the ungated tombstone 321 drop still records"
         );
     }
 }

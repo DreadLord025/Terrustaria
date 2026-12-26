@@ -586,6 +586,12 @@ fn solid_tile(t: &Tile) -> bool {
         && t.slope() == 0
 }
 
+/// [`solid_tile`] with the live `Main.tileSolid` table (`A06-0015`).
+#[inline]
+fn solid_tile_live(world: &World, t: &Tile) -> bool {
+    world.tile_solid_live(t.kind) && solid_tile(t)
+}
+
 /// `Utils.Clamp` (`Utils.cs`): the standard three-argument clamp.
 #[inline]
 fn clampf(v: f64, lo: f64, hi: f64) -> f64 {
@@ -633,7 +639,7 @@ fn cave_column(
         while n < l + depth && !bad_ocean_cave_tiles(world, m, n) {
             if n > l + hardened {
                 let idx = world.index(m, n);
-                if solid_tile(&world.tiles[idx]) && world.tiles[idx].kind != TILE_SAND {
+                if solid_tile_live(world, &world.tiles[idx]) && world.tiles[idx].kind != TILE_SAND {
                     break;
                 }
                 world.tiles[idx].kind = TILE_HARDENED_SAND;
@@ -977,11 +983,11 @@ pub(crate) fn remove_water_from_sand(world: &mut World, world_surface: f64) {
     let _ = max_y;
 }
 
-/// `Main.tileSolid[kind]` with the live `tile_solid_137` window (the
-/// JungleShrines tail clears 137 until SmoothWorld restores it).
+/// `Main.tileSolid[kind]` live (`A06-0015`: 484/659/190/192/137/162/225/226/
+/// 229/232/481-483/56 windows ride the World slots).
 #[inline]
 fn live_solid(world: &World, kind: u16) -> bool {
-    td::TILE_SOLID.has(kind) && (kind != 137 || world.tile_solid_137)
+    world.tile_solid_live(kind)
 }
 
 /// `TileID.ShellPile` = 495 (`TileID.cs:1619`).
@@ -1399,7 +1405,7 @@ fn solid_tile_at(world: &World, x: i32, y: i32) -> bool {
         return true;
     }
     let t = &world.tiles[world.index(x, y)];
-    (t.kind != 137 || world.tile_solid_137) && solid_tile(t)
+    solid_tile_live(world, t)
 }
 
 /// `Shell Piles` / `ShellPilesMarblePilesAndSpikePits`
@@ -1585,8 +1591,10 @@ pub(crate) fn shell_piles(world: &mut World, gv: &mut GenVars, world_surface: f6
 /// `maxTilesY - 200` on Remix and `(int)Main.worldSurface` otherwise
 /// (`:22167-22171`), while the seaweed walk keeps `Main.worldSurface`
 /// (`:22208-22209`); `Main.UnderworldLayer` is `maxTilesY - 200`
-/// (`Main.cs:2790`). The `SquareTileFrame` calls ride the port's framing
-/// convention (the later framing pass — the seaweed arm's precedent).
+/// (`Main.cs:2790`). The `SquareTileFrame` calls run inline on the pass
+/// `genRand` stream (A06-0014 / `WorldGen.cs:22183,22193,22195,22199,22202`:
+/// `PlaceLilyPad`/`PlaceCatTail`/`GrowCatTail`/`PlaceBamboo` end with their
+/// own 3×3 frame walks, and the cattail climb adds one at `point`).
 pub(crate) fn water_plants(world: &mut World, layers: &Layers, rng: &mut Rng) {
     let (max_x, max_y) = (world.width, world.height);
     let surface = layers.world_surface as i32;
@@ -1606,16 +1614,27 @@ pub(crate) fn water_plants(world: &mut World, layers: &Layers, rng: &mut Rng) {
             // `:21990-22009`: the lily/cattail pick on an open water cell.
             if !world.tile(i, j).is_some_and(|t| t.active()) {
                 if rng.range(0, 2) == 0 {
-                    place_lily_pad(world, i, j, rng);
+                    // A06-0014 / `WorldGen.cs:22183` + `:59796`: `PlaceLilyPad`
+                    // ends with `SquareTileFrame(x, num)` on the pad's surface
+                    // cell (the row `place_lily_pad` writes).
+                    let pad = water_surface_cell(world, i, j);
+                    if place_lily_pad(world, i, j, rng) {
+                        if let Some(num) = pad {
+                            crate::edit::square_tile_frame_gen_worldgen(world, i, num, &mut rng.0);
+                        }
+                    }
                 } else {
                     let point = place_cat_tail(world, i, j, rng);
-                    // `:21999`: `InWorld(point)` — the (-1, -1) failure
+                    // `:22188`: `InWorld(point)` — the (-1, -1) failure
                     // sentinel drops out before the climb draw.
                     if point.0 >= 0 && point.0 < max_x && point.1 >= 0 && point.1 < max_y {
                         let num2 = rng.range(0, 14);
                         for _ in 0..num2 {
                             grow_cat_tail_gen(world, point.0, point.1, rng);
                         }
+                        // A06-0014 / `WorldGen.cs:22195`: `SquareTileFrame(point.X,
+                        // point.Y)` after the grow loop.
+                        crate::edit::square_tile_frame_gen_worldgen(world, point.0, point.1, &mut rng.0);
                     }
                 }
             }
@@ -1892,6 +1911,9 @@ pub(crate) fn place_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut Rng) -
         t.set_slope(0);
     }
     apply_coating(world, x, num, coating);
+    // A06-0014 / `WorldGen.cs:59333`: `SquareTileFrame(x, num)` — the just-placed
+    // stalk base is checked/banded (`CheckCatTail`) on the pass stream.
+    crate::edit::square_tile_frame_gen_worldgen(world, x, num, &mut rng.0);
     (x, num)
 }
 
@@ -1900,7 +1922,9 @@ pub(crate) fn place_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut Rng) -
 /// stalk's bottom cell advances 0 → 18 → `18·Next(2,5)`, then the tip chain
 /// (90 → 108 / 126..162 with the 180..216 partner). The `KillTile` arm
 /// rides the generation-time strip (`kill_tile_gen` — the seaweed arm's
-/// precedent); the `SquareTileFrame` calls defer to the framing pass.
+/// precedent); the `SquareTileFrame` calls (`:59610,59626,59646,59659,59672`
+/// per arm and the closing `SquareTileFrame(x, num - 1, resetFrame: false)`
+/// at `:59675`) run inline on the pass stream (A06-0014).
 pub(crate) fn grow_cat_tail_gen(world: &mut World, x: i32, j: i32, rng: &mut Rng) {
     let max_y = world.height - 50;
     // `:58980-58983`: up through the liquid.
@@ -1973,6 +1997,8 @@ pub(crate) fn grow_cat_tail_gen(world: &mut World, x: i32, j: i32, rng: &mut Rng
         if let Some(t) = world.tile_mut(x, num) {
             t.frame_x = 18;
         }
+        // `:59610`: `SquareTileFrame(x, num)`.
+        crate::edit::square_tile_frame_gen_worldgen(world, x, num, &mut rng.0);
     } else if frame_x == 18 {
         // `:59020-59035`: the stalk grows its paired tip cell above.
         let len = (18 * rng.range(2, 5)) as i16;
@@ -1980,6 +2006,8 @@ pub(crate) fn grow_cat_tail_gen(world: &mut World, x: i32, j: i32, rng: &mut Rng
             t.frame_x = len;
         }
         place_above(world, 90);
+        // `:59626`: `SquareTileFrame(x, num)`.
+        crate::edit::square_tile_frame_gen_worldgen(world, x, num, &mut rng.0);
     } else if frame_x == 90 {
         // `:59036-59078`: the tip arms — the dry arm's `Next(3)` wet-extend
         // roll, else the 126/144/162 tip with its 180/198/216 partner; the
@@ -2009,7 +2037,13 @@ pub(crate) fn grow_cat_tail_gen(world: &mut World, x: i32, j: i32, rng: &mut Rng
             }
             place_above(world, 90);
         }
+        // `:59646`/`:59659`/`:59672`: each arm's `SquareTileFrame(x, num)`.
+        crate::edit::square_tile_frame_gen_worldgen(world, x, num, &mut rng.0);
     }
+    // `:59675`: `SquareTileFrame(x, num - 1, resetFrame: false)` — the centre
+    // cell is always the 519 tip/base, whose `CheckCatTail` ignores
+    // `resetFrame`, so the default-reset 3×3 walk matches the C# (A06-0014).
+    crate::edit::square_tile_frame_gen_worldgen(world, x, num - 1, &mut rng.0);
 }
 
 /// `WorldGen.GetWaterDepth` (`WorldGen.cs:58355-58373`): the liquid column
@@ -2054,7 +2088,10 @@ fn count_growing_plant_tiles(world: &World, x: i32, y: i32, range: i32, kind: u1
 /// wall/surface guard, the 314 minecart-track veto, the 2..5 water-depth
 /// window, the density gates (`Next(1,21)` height budget, the 571-column
 /// `i + num4/Next(1,21)` test or the +25 jungle-grass penalty, the
-/// `num4 + i*2 > Next(40,61)` cap) and the write with the soil's paint.
+/// `num4 + i*2 > Next(40,61)` cap) and the write with the soil's paint. The
+/// `SquareTileFrame(x, y)` tail (`:59033`) runs `CheckBamboo` on the fresh
+/// segment (whose `frameX = 0` draws `Next(15,20)` when the cell below is a
+/// stalk, or neighbours' band corrections) on the pass stream (A06-0014).
 fn place_bamboo_gen(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool {
     let num = 2;
     let num2 = 5;
@@ -2110,6 +2147,10 @@ fn place_bamboo_gen(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool {
         t.flags &= !FLAG_HALF_BRICK;
     }
     apply_coating(world, x, y, coating);
+    // A06-0014 / `WorldGen.cs:59033`: `SquareTileFrame(x, y)` — `TileFrameImportant`
+    // case 571 (`:86486-86488`) runs `CheckBamboo`, which re-picks the fresh
+    // segment's `frameX` band from `genRand` (`:59076`/`:59085`/`:59096`).
+    crate::edit::square_tile_frame_gen_worldgen(world, x, y, &mut rng.0);
     true
 }
 
@@ -2156,10 +2197,14 @@ fn can_underwater_plant_grow_here(
 
 /// `WorldGen.PlaceUnderwaterPlant` (`WorldGen.cs:58522-58540`): the guarded
 /// underwater-plant write — the floor's slope/half-brick clear, the floor's
-/// paint/coating snapshot, the active/type/frame-0 write and `UseBlockColors`.
-fn place_underwater_plant(world: &mut World, kind: u16, x: i32, y: i32) {
+/// paint/coating snapshot, the active/type/frame-0 write, `UseBlockColors` and
+/// the `SquareTileFrame(x, y)` tail (`:59129`, A06-0014): the fresh 549 runs
+/// `CheckUnderwaterPlant` on the pass stream, which draws `Next(1,8)` /
+/// `Next(7,13)` frame bands when a stacked 549 neighbour exists. Returns
+/// whether the plant was written.
+fn place_underwater_plant(world: &mut World, kind: u16, x: i32, y: i32, rng: &mut Rng) -> bool {
     if !can_underwater_plant_grow_here(world, kind, x, y, false) {
-        return;
+        return false;
     }
     let below = world.index(x, y + 1);
     world.tiles[below].set_slope(0);
@@ -2176,6 +2221,9 @@ fn place_underwater_plant(world: &mut World, kind: u16, x: i32, y: i32) {
         t.flags &= !FLAG_HALF_BRICK;
     }
     apply_coating(world, x, y, coating);
+    // A06-0014 / `WorldGen.cs:59129`: `SquareTileFrame(x, y)`.
+    crate::edit::square_tile_frame_gen_worldgen(world, x, y, &mut rng.0);
+    true
 }
 
 /// `WorldGen.GrowCheckSeaweed(x, y)` (`WorldGen.cs:59512-59567`): the
@@ -2230,9 +2278,14 @@ fn grow_check_seaweed(world: &mut World, layers: &Layers, x: i32, y: i32, rng: &
         k += 1;
     }
     if k - y < 17 - rng.range(0, 20) {
-        // `PlaceTile(x, y - 1, 549, mute: true)` (`:58964`) → the case-549
-        // dispatch → `PlaceUnderwaterPlant` (`:58522-58540`).
-        place_underwater_plant(world, 549, x, y - 1);
+        // `PlaceTile(x, y - 1, 549, mute: true)` (`:59560`) → the case-549
+        // dispatch → `PlaceUnderwaterPlant` (`:59113-59131`), whose own
+        // `SquareTileFrame(x, y)` (`:59129`) is followed by the `PlaceTile`
+        // active tail's second `SquareTileFrame(i, j)` (`:60852-60858`)
+        // (A06-0014; the runtime twin runs the same pair).
+        if place_underwater_plant(world, 549, x, y - 1, rng) {
+            crate::edit::square_tile_frame_gen_worldgen(world, x, y - 1, &mut rng.0);
+        }
     }
 }
 
@@ -2307,7 +2360,7 @@ fn solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
     t.active()
         && !t.inactive()
         && ((t.kind as usize) < td::TILE_COUNT
-            && (td::TILE_SOLID.has(t.kind) || td::TILE_SOLID_TOP.has(t.kind)))
+            && (world.tile_solid_live(t.kind) || td::TILE_SOLID_TOP.has(t.kind)))
         && (!t.top_slope()
             || (td::SET_PLATFORMS.has(t.kind) && platform_proper_top_frame(t.frame_x)))
         && !t.half_brick()
@@ -2316,11 +2369,11 @@ fn solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
 /// `WorldGen.SolidTile2(Tile)` (`WorldGen.cs:70895-70912`): active, solid,
 /// no slope, no half brick (no solidTop arm).
 #[inline]
-fn solid_tile_2(t: &Tile) -> bool {
+fn solid_tile_2(world: &World, t: &Tile) -> bool {
     t.active()
         && !t.inactive()
         && (t.kind as usize) < td::TILE_COUNT
-        && td::TILE_SOLID.has(t.kind)
+        && world.tile_solid_live(t.kind)
         && t.slope() == 0
         && !t.half_brick()
 }
@@ -2342,7 +2395,7 @@ fn sea_oat_water_check(world: &World, x: i32, y: i32) -> bool {
                 continue;
             }
             let idx = world.index(i, j);
-            if !solid_tile(&world.tiles[idx]) && world.tiles[idx].liquid > 0 {
+            if !solid_tile_live(world, &world.tiles[idx]) && world.tiles[idx].liquid > 0 {
                 num6 += world.tiles[idx].liquid as u32;
                 let d = (i - x).abs();
                 if d < num5 {
@@ -2372,7 +2425,7 @@ fn oasis_plant_water_check(world: &World, x: i32, y: i32) -> bool {
                 continue;
             }
             let idx = world.index(i, j);
-            if !solid_tile(&world.tiles[idx]) {
+            if !solid_tile_live(world, &world.tiles[idx]) {
                 num4 += world.tiles[idx].liquid as u32;
             }
         }
@@ -2432,7 +2485,7 @@ fn place_beach_piles(world: &mut World, x: i32, y: i32, style: i32, rng: &mut Rn
         return;
     }
     let below = world.index(x, y + 1);
-    if !solid_tile_2(&world.tiles[below]) {
+    if !solid_tile_2(world, &world.tiles[below]) {
         return;
     }
     let idx = world.index(x, y);
@@ -2513,7 +2566,9 @@ fn place_oasis_plant(world: &mut World, x: i32, y: i32, kind: u16, rng: &mut Rng
             }
         }
         let below = world.index(i, y + 1);
-        if !solid_tile(&world.tiles[below]) || !PALM_SOIL.contains(&world.tiles[below].kind) {
+        if !solid_tile_live(world, &world.tiles[below])
+            || !PALM_SOIL.contains(&world.tiles[below].kind)
+        {
             flag = false;
         }
     }
@@ -3045,7 +3100,7 @@ pub(crate) fn cactus_palm_trees_and_coral(
                             // the palm; the cactus follows only on the
                             // `Next(3)` miss AND an empty cell above.
                             let here = world.index(num14, num15);
-                            let sand_pair = solid_tile(&world.tiles[here])
+                            let sand_pair = solid_tile_live(world, &world.tiles[here])
                                 && world
                                     .tile(num14, num15 + 1)
                                     .is_some_and(|t| t.active() && t.kind == TILE_SAND)
@@ -4578,5 +4633,78 @@ mod tests {
             t.active() && t.kind == TILE_CACTUS,
             "in-world sand tiles trigger the cactus write"
         );
+    }
+
+    /// A06-0014 (`WorldGen.cs:59024-59034`, `:86486-86488`, `:59039-59111`,
+    /// `:22199-22204`): `PlaceBamboo` ends with `SquareTileFrame(x, y)`, whose
+    /// `TileFrameImportant` case 571 runs `CheckBamboo` on the fresh segment
+    /// (`frameX = 0`) and its 3×3 neighbours on the pass `genRand` stream. A
+    /// segment stacked over an existing stalk therefore consumes one
+    /// `Next(15, 20)` for itself and stores that 15..19 band in `frameX`
+    /// instead of leaving 0; the valid lower stalk (`frameX = 18`) draws
+    /// nothing. The boot `frame_important` table is populated like a
+    /// production world so the dispatch arm is live.
+    #[test]
+    fn a06_0014_bamboo_gen_square_tile_frame_draws() {
+        let (x, y) = (100, 100);
+        let build = || {
+            let mut world = World::new("a06_0014".into(), 200, 300);
+            super::super::pipeline::boot_statics(&mut world);
+            {
+                let base = world.tile_mut(x, y + 1).unwrap();
+                base.kind = 571;
+                base.flags |= FLAG_ACTIVE;
+                base.frame_x = 18; // the valid 1..4 band of a stalk bottom
+                base.frame_y = 0;
+            }
+            let soil = world.index(x, y + 2);
+            world.tiles[soil].kind = 60;
+            world.tiles[soil].flags |= FLAG_ACTIVE;
+            // Water rows y-1..=y+1 over the grass at y+2: depth 3, inside the
+            // 2..=5 window of both `PlaceBamboo` and `get_water_depth`.
+            for row in (y - 1)..=(y + 1) {
+                world.tile_mut(x, row).unwrap().liquid = 255;
+            }
+            world
+        };
+        let mut placed = 0;
+        for seed in 0u64..32 {
+            let mut world = build();
+            let mut rng = Rng(seed);
+            if !place_bamboo_gen(&mut world, x, y, &mut rng) {
+                continue;
+            }
+            placed += 1;
+            // The draw ledger: the placement's height budget `Next(1, 21)`,
+            // the 571-column division `Next(1, 21)`, the density cap
+            // `Next(40, 61)` (`:58417-58432`), then `CheckBamboo`'s
+            // `Next(15, 20)` for the new top-of-stack segment (`:59093-59096`).
+            let mut ledger = Rng(seed);
+            let _num3 = ledger.range(1, 21);
+            let _div = ledger.range(1, 21);
+            let _cap = ledger.range(40, 61);
+            let want_frame_x = (ledger.range(15, 20) * 18) as i16;
+            let t = world.tile(x, y).unwrap();
+            assert!(t.active() && t.kind == 571, "seed {seed}: bamboo 571 written");
+            assert_eq!(
+                t.frame_x, want_frame_x,
+                "seed {seed}: CheckBamboo re-picks the fresh segment's frameX band"
+            );
+            assert!(
+                (270..=342).contains(&t.frame_x),
+                "seed {seed}: the 15..19 band ({}), not the raw frameX = 0 write",
+                t.frame_x
+            );
+            assert_eq!(
+                rng.0, ledger.0,
+                "seed {seed}: exactly one CheckBamboo draw follows the placement"
+            );
+            let base = world.tile(x, y + 1).unwrap();
+            assert_eq!(
+                base.frame_x, 18,
+                "seed {seed}: the valid lower stalk frame is kept"
+            );
+        }
+        assert!(placed > 0, "some seed places the stacked bamboo segment");
     }
 }

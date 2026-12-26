@@ -10,10 +10,12 @@
 //! draw ORDER survives even though the pool's generating guard makes
 //! the generation-time spawns themselves no-ops.
 //!
-//! Two streams (research/65): `gen` = `WorldGen.genRand` (the ladder
-//! rolls), `rng` = `Main.rand` (the `NewDust` internals). The disco
-//! colour (`Main.DiscoR/G/B`) is a caller snapshot — the App owns the
-//! cycle (`app/mod.rs:839`), tr-core takes the bytes.
+//! One stream (A06-0019 / `WorldGen.cs:4349`): `WorldGen.genRand` IS
+//! `Main.rand`, so the ladder rolls and the `NewDust` internals advance
+//! the caller's single `Main.rand` stream in source order (ladder first,
+//! then the spawn). The disco colour (`Main.DiscoR/G/B`) is a caller
+//! snapshot — the App owns the cycle (`app/mod.rs:839`), tr-core takes
+//! the bytes.
 //!
 //! The spawn tail (`:62735-62754`) is a four-way if/else chain:
 //! wall 348 → velocity ×0.4; wall 44/346 → the type-66 disco puff
@@ -458,24 +460,60 @@ fn wall_dust_type_overrides(wall: u16, mut num: i32, gen_rng: &mut UnifiedRandom
 
 /// `WorldGen.KillWall_MakeWallDust(i, j, tileCache)`
 /// (`WorldGen.cs:61942-62755`): the wall-break dust. The type ladder
-/// (switch + overrides above) runs FIRST on `gen`, then the four-way
-/// spawn tail on `rng`. `disco` is the `(Main.DiscoR, DiscoG, DiscoB)`
-/// snapshot. Returns the spawned slot (the C# returns void; the port
-/// returns the last spawn's index, or the sentinel when nothing
-/// spawns) so witnesses can pin the record.
+/// (switch + overrides above) runs FIRST, then the four-way spawn tail.
+/// `disco` is the `(Main.DiscoR, DiscoG, DiscoB)` snapshot. Returns the
+/// spawned slot (the C# returns void; the port returns the last spawn's
+/// index, or the sentinel when nothing spawns) so witnesses can pin the
+/// record.
+///
+/// Single stream: C# `WorldGen.genRand` is `Main.rand`
+/// (`WorldGen.cs:4349`), so the `genRand` ladder draws and the `Dust.NewDust`
+/// internals both advance `rng` in source order (A06-0019 /
+/// `WorldGen.cs:61942-62755`).
+#[allow(clippy::too_many_arguments)]
 pub fn kill_wall_make_wall_dust(
     i: i32,
     j: i32,
     wall: u16,
     disco: (u8, u8, u8),
     rng: &mut UnifiedRandom,
-    gen_rng: &mut UnifiedRandom,
     dust: &mut DustPool,
     ctx: &SpawnCtx,
     world: &World,
 ) -> usize {
-    let num = wall_dust_type_switch(wall, gen_rng);
-    let num = wall_dust_type_overrides(wall, num, gen_rng);
+    kill_wall_make_wall_dust_inner(i, j, wall, disco, rng, dust, ctx, world)
+}
+
+/// Single-stream entry kept for the A05-0001 callers: same body as
+/// [`kill_wall_make_wall_dust`], one `Main.rand` stream for both the
+/// `genRand` ladder draws and the spawn draws in source order.
+#[allow(clippy::too_many_arguments)]
+pub fn kill_wall_make_wall_dust_shared(
+    i: i32,
+    j: i32,
+    wall: u16,
+    disco: (u8, u8, u8),
+    rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+) -> usize {
+    kill_wall_make_wall_dust(i, j, wall, disco, rng, dust, ctx, world)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn kill_wall_make_wall_dust_inner(
+    i: i32,
+    j: i32,
+    wall: u16,
+    disco: (u8, u8, u8),
+    rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+) -> usize {
+    let num = wall_dust_type_switch(wall, rng);
+    let num = wall_dust_type_overrides(wall, num, rng);
     let pos = Vec2::new((i * 16) as f32, (j * 16) as f32);
     // `:62735-62738` — wall 348: the plain spawn, velocity ×0.4.
     if wall == 348 {
@@ -577,10 +615,8 @@ mod tests {
         let c = ctx();
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(3);
-        let mut gen_rng = UnifiedRandom::new(5);
-        let mut gtail = UnifiedRandom::new(5);
         let idx = kill_wall_make_wall_dust(
-            4, 5, 4, (0, 0, 0), &mut rng, &mut gen_rng, &mut pool, &c, &w,
+            4, 5, 4, (0, 0, 0), &mut rng, &mut pool, &c, &w,
         );
         assert_ne!(idx, crate::particles::DUST_SENTINEL);
         assert_eq!(pool.slot(idx).dust_type, 7);
@@ -593,7 +629,7 @@ mod tests {
         assert_eq!(pool.slot(idx).position, mpool.slot(midx).position);
         assert_eq!(pool.slot(idx).velocity, mpool.slot(midx).velocity);
         assert_eq!(pool.slot(idx).frame_x, mpool.slot(midx).frame_x);
-        streams_agree(&mut gen_rng, &mut gtail); // the ladder drew nothing
+        streams_agree(&mut rng, &mut m); // the ladder drew nothing on the one stream
     }
 
     /// W4-g14 — site 62737: wall 348 spawns num 57 with velocity ×0.4;
@@ -604,11 +640,10 @@ mod tests {
         let c = ctx();
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(9);
-        let mut gen_rng = UnifiedRandom::new(11);
         let mut mpool = DustPool::new();
         let mut m = UnifiedRandom::new(9);
         let idx = kill_wall_make_wall_dust(
-            2, 2, 348, (0, 0, 0), &mut rng, &mut gen_rng, &mut pool, &c, &w,
+            2, 2, 348, (0, 0, 0), &mut rng, &mut pool, &c, &w,
         );
         let midx = mpool.new_dust(
             &mut m, &c, &w, Vec2::new(32.0, 32.0), 16, 16, 57,
@@ -628,9 +663,8 @@ mod tests {
         let c = ctx();
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(13);
-        let mut gen_rng = UnifiedRandom::new(17);
         let idx = kill_wall_make_wall_dust(
-            3, 3, 44, (200, 100, 50), &mut rng, &mut gen_rng, &mut pool, &c, &w,
+            3, 3, 44, (200, 100, 50), &mut rng, &mut pool, &c, &w,
         );
         let d = pool.slot(idx);
         assert_eq!(d.dust_type, 66);
@@ -674,9 +708,8 @@ mod tests {
         let c = ctx();
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(19);
-        let mut gen_rng = UnifiedRandom::new(23);
         let idx = kill_wall_make_wall_dust(
-            1, 1, 76, (0, 0, 0), &mut rng, &mut gen_rng, &mut pool, &c, &w,
+            1, 1, 76, (0, 0, 0), &mut rng, &mut pool, &c, &w,
         );
         let d = pool.slot(idx);
         assert_eq!(d.dust_type, 4);
@@ -707,23 +740,28 @@ mod tests {
         for wall in [116u16, 120, 126, 132, 133, 135] {
             let mut pool = DustPool::new();
             let mut rng = UnifiedRandom::new(29);
-            let mut gen_rng = UnifiedRandom::new(31);
             let idx = kill_wall_make_wall_dust(
-                1, 1, wall, (0, 0, 0), &mut rng, &mut gen_rng, &mut pool, &c, &w,
+                1, 1, wall, (0, 0, 0), &mut rng, &mut pool, &c, &w,
             );
             assert_eq!(idx, crate::particles::DUST_SENTINEL, "wall {wall} silent");
         }
-        // Wall 144: the override rolls genRand.Next(2) then spawns.
+        // Wall 144: the override rolls genRand.Next(2) then spawns; both the
+        // ladder roll and the NewDust internals advance the one stream
+        // (A06-0019 / `WorldGen.cs:4349`).
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(29);
-        let mut gen_rng = UnifiedRandom::new(31);
-        let mut mgen = UnifiedRandom::new(31);
-        let want = if mgen.next_max(2) != 0 { 118 } else { 10 };
+        let mut mpool = DustPool::new();
+        let mut m = UnifiedRandom::new(29);
+        let want = if m.next_max(2) != 0 { 118 } else { 10 };
         let idx = kill_wall_make_wall_dust(
-            1, 1, 144, (0, 0, 0), &mut rng, &mut gen_rng, &mut pool, &c, &w,
+            1, 1, 144, (0, 0, 0), &mut rng, &mut pool, &c, &w,
         );
         assert_eq!(pool.slot(idx).dust_type, want);
-        streams_agree(&mut gen_rng, &mut mgen);
+        mpool.new_dust(
+            &mut m, &c, &w, Vec2::new(16.0, 16.0), 16, 16, want,
+            0.0, 0.0, 0, Color::default(), 1.0,
+        );
+        streams_agree(&mut rng, &mut m);
     }
 
     /// W4-g14 — all eleven genRand ladder arms roll in C# order (switch
@@ -780,31 +818,37 @@ mod tests {
         for &(wall, roll) in cases {
             for seed in [seed0, seed1] {
                 let mut pool = DustPool::new();
-                let mut rng = UnifiedRandom::new(37);
-                let mut gen_rng = UnifiedRandom::new(seed);
-                let mut mgen = UnifiedRandom::new(seed);
+                let mut rng = UnifiedRandom::new(seed);
+                let mut mpool = DustPool::new();
+                let mut m = UnifiedRandom::new(seed);
                 let want = match roll {
                     Roll::Ne(a, b) => {
-                        if mgen.next_max(2) != 0 {
+                        if m.next_max(2) != 0 {
                             a
                         } else {
                             b
                         }
                     }
                     Roll::Eq(a, b) => {
-                        if mgen.next_max(2) == 0 {
+                        if m.next_max(2) == 0 {
                             a
                         } else {
                             b
                         }
                     }
-                    Roll::Range(lo, hi) => mgen.next_range(lo, hi),
+                    Roll::Range(lo, hi) => m.next_range(lo, hi),
                 };
                 let idx = kill_wall_make_wall_dust(
-                    1, 1, wall, (0, 0, 0), &mut rng, &mut gen_rng, &mut pool, &c, &w,
+                    1, 1, wall, (0, 0, 0), &mut rng, &mut pool, &c, &w,
                 );
                 assert_eq!(pool.slot(idx).dust_type, want, "wall {wall} seed {seed}");
-                streams_agree(&mut gen_rng, &mut mgen);
+                // `WorldGen.genRand` is `Main.rand` (`WorldGen.cs:4349`):
+                // the ladder roll and the spawn draws advance one stream.
+                mpool.new_dust(
+                    &mut m, &c, &w, Vec2::new(16.0, 16.0), 16, 16, want,
+                    0.0, 0.0, 0, Color::default(), 1.0,
+                );
+                streams_agree(&mut rng, &mut m);
             }
         }
     }
@@ -817,10 +861,51 @@ mod tests {
         let c = ctx();
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(43);
-        let mut gen_rng = UnifiedRandom::new(47);
         let idx = kill_wall_make_wall_dust(
-            1, 1, 148, (0, 0, 0), &mut rng, &mut gen_rng, &mut pool, &c, &w,
+            1, 1, 148, (0, 0, 0), &mut rng, &mut pool, &c, &w,
         );
         assert_eq!(idx, crate::particles::DUST_SENTINEL);
+    }
+
+    /// A06-0019 — `WorldGen.genRand => Main.rand` (`WorldGen.cs:4349`):
+    /// `kill_wall_make_wall_dust` takes ONE stream, and the genRand ladder
+    /// arm (wall 3: `Next(2)` → 1/14, `WorldGen.cs:62052`) runs before the
+    /// `Dust.NewDust` spawn draws on that same stream. The `_shared` alias
+    /// must advance an identically seeded stream to the same state.
+    #[test]
+    fn a06_0019_wall_ladder_and_spawn_share_one_stream() {
+        let w = world();
+        let c = ctx();
+        for seed in [1, 54, 99] {
+            let mut rng = UnifiedRandom::new(seed);
+            let mut probe = UnifiedRandom::new(seed);
+            let mut mpool = DustPool::new();
+            let idx = kill_wall_make_wall_dust(
+                10, 20, 3, (0, 0, 0), &mut rng, &mut pool, &c, &w,
+            );
+            let want = if probe.next_max(2) != 0 { 1 } else { 14 };
+            assert_eq!(mpool.slot(idx).dust_type, want, "seed {seed}: wall-3 ladder type");
+            mpool.new_dust(
+                &mut probe, &c, &w, Vec2::new(160.0, 320.0), 16, 16, want,
+                0.0, 0.0, 0, Color::default(), 1.0,
+            );
+            streams_agree(&mut rng, &mut probe);
+
+            let mut shared_rng = UnifiedRandom::new(seed);
+            let mut shared_probe = UnifiedRandom::new(seed);
+            let mut shared_pool = DustPool::new();
+            let sidx = kill_wall_make_wall_dust_shared(
+                10, 20, 3, (0, 0, 0), &mut shared_rng, &mut shared_pool, &c, &w,
+            );
+            let swant = if shared_probe.next_max(2) != 0 { 1 } else { 14 };
+            assert_eq!(shared_pool.slot(sidx).dust_type, swant);
+            shared_pool.new_dust(
+                &mut shared_probe, &c, &w, Vec2::new(160.0, 320.0), 16, 16, swant,
+                0.0, 0.0, 0, Color::default(), 1.0,
+            );
+            streams_agree(&mut shared_rng, &mut shared_probe);
+            assert_eq!(shared_pool.slot(sidx).dust_type, want);
+            streams_agree(&mut shared_rng, &mut rng);
+        }
     }
 }

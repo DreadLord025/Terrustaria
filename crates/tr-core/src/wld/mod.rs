@@ -120,6 +120,43 @@ pub fn load(path: &Path) -> Result<World> {
         .with_context(|| format!("parsing {}", path.display()))
 }
 
+/// `WorldFile.ConvertOldTileEntities`'s re-created tile entity
+/// (`WorldFile.cs:1130-1163`): the mannequin `TEDisplayDoll` (with the armour
+/// restored from the legacy frames) or the `TEWeaponsRack` (item-less, or the
+/// parser's placeholder item). The parser places these in `world.tile_entities`,
+/// but the app's `.wld` load applies the file's TileEntities section afterwards
+/// (`tile_entities::apply_loaded` replaces the books), so the converted records
+/// ride this list to be re-placed by [`apply_old_tile_entities`] (A09-0014).
+#[derive(Clone, Debug, PartialEq)]
+pub struct OldTileEntity {
+    pub kind: crate::tile_entities::TeKind,
+    pub x: i16,
+    pub y: i16,
+    pub data: crate::tile_entities::TeData,
+}
+
+/// Re-places `ConvertOldTileEntities`'s converted tile entities
+/// (`WorldFile.cs:1130-1163`) after `tile_entities::apply_loaded` rebuilt the
+/// books from the file's section records — the C# runs the conversion
+/// (`WorldFile.cs:747`) AFTER `LoadWorld_Version2` → `LoadTileEntities`
+/// (`:1834`), so a converted mannequin/rack must land in the loaded books
+/// alongside the section's entities (A09-0014). A different-kind entity
+/// already at the position is kept; the same kind takes the converted payload.
+pub fn apply_old_tile_entities(world: &mut World, entities: &[OldTileEntity]) {
+    for e in entities {
+        match world.tile_entities.get_at(e.x, e.y).map(|t| t.kind) {
+            Some(kind) if kind == e.kind => {}
+            Some(_) => continue,
+            None => {
+                world.tile_entities.place_unchecked(e.kind, e.x, e.y);
+            }
+        }
+        if let Some(entity) = world.tile_entities.get_at_mut(e.x, e.y) {
+            entity.data = e.data.clone();
+        }
+    }
+}
+
 /// A loaded `.wld` with every section the file carries beside its world —
 /// `LoadWorld_Version2`'s two halves in one read.
 #[derive(Clone, Debug)]
@@ -139,6 +176,11 @@ pub struct LoadedWorld {
     /// placeholder on the entity; the app load runs the exact registry +
     /// `Main.rand` prefix roll over this list.
     pub old_rack_items: Vec<(i16, i16, i32, i32)>,
+    /// `ConvertOldTileEntities`'s re-created mannequin dolls and weapon racks
+    /// (`WorldFile.cs:1130-1163`, every converted entity — item-less racks
+    /// included). Re-placed after the app's `tile_entities::apply_loaded` via
+    /// [`apply_old_tile_entities`] (A09-0014).
+    pub old_tile_entities: Vec<OldTileEntity>,
 }
 
 /// [`load`] plus [`load_sections`] over the one read — the app's load entry
@@ -495,13 +537,14 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
     // old-tile-entity conversion, then the transient-tile cleanup
     // (D1-18/D1-17), in the C# order.
     let mut old_rack_items = Vec::new();
-    convert_old_tile_entities(&mut world, &mut old_rack_items);
+    let old_tile_entities = convert_old_tile_entities(&mut world, &mut old_rack_items);
     clear_temp_tiles(&mut world);
     Ok(LoadedWorld {
         world,
         sections,
         version,
         old_rack_items,
+        old_tile_entities,
     })
 }
 
@@ -522,9 +565,9 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
 ///
 /// Legacy approximations (none changes the stream cursor):
 /// - the v31..83 `NPC.setNPCName` strings are stored on `WldNpcs::legacy_names`
-///   and applied by the app glue (`tr_app::npc::from_wld`);
-/// - `WorldGen.tileCounts` / `AddUpAlignmentCounts` are recomputed on demand
-///   (`scene_scan.rs`, B7) instead of accumulated here.
+///   and applied by the app glue (`tr_app::npc::from_wld`).
+/// (`WorldGen.tileCounts` / `AddUpAlignmentCounts` ARE accumulated here, per
+/// `WorldFile.cs:3846-3876`, seeding the runtime census — A06-0004.)
 fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<LoadedWorld> {
     let mut r = Reader::new(data);
     r.seek(4)?; // the dispatcher already read the version i32
@@ -772,12 +815,16 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
             let mut tile = Tile::default();
             let mut extras = 0u8;
             let mut wires = sections::tiles::WireBits::default();
+            // `:3734`: `int num2 = -1` — the active kind folded into
+            // `WorldGen.tileCounts` (`:3846-3865`, A06-0004).
+            let mut num2: i32 = -1;
 
             // `:3735-3785`: the active block.
             if r.bool()? {
                 tile.flags |= FLAG_ACTIVE;
                 let kind = if version <= 77 { r.u8()? as u16 } else { r.u16()? };
                 tile.kind = kind;
+                num2 = kind as i32;
                 if tile.kind == 127 || tile.kind == 504 {
                     tile.flags &= !FLAG_ACTIVE;
                 }
@@ -894,9 +941,10 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
             } else {
                 0
             };
-            // `:3846-3865` folds the record into `WorldGen.tileCounts`; the
-            // port recomputes scene counts on demand (B7), so there is no
-            // stored table to feed here.
+            // `:3846-3865` folds the record into `WorldGen.tileCounts`
+            // (`num2` is the active kind even when 127/504 cleared the active
+            // flag above, matching the C# — A06-0004).
+            world.count_tile_run(if num2 < 0 { u16::MAX } else { num2 as u16 }, y, num3);
             let copies = if num3 > 0 {
                 if y + num3 >= height {
                     bail!("tile run at ({x}, {y}) overflows the column (height {height})");
@@ -919,8 +967,10 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
             y += copies + 1;
         }
     }
-    // `:3876-3884`: the legacy tile fix-ups (the tile counts are the B7
-    // recompute noted above).
+    // `:3876`: `WorldGen.AddUpAlignmentCounts(clearCounts: true)` — seeds the
+    // runtime census totals from the loaded grid (A06-0004).
+    world.add_up_alignment_counts(true);
+    // `:3876-3884`: the legacy tile fix-ups.
     if version < 67 {
         fix_old_sunflowers(&mut world, &mut gen_rand);
     }
@@ -1085,7 +1135,7 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
         .collect();
     check_saved_ore_tiers(&mut world);
     let mut old_rack_items = Vec::new();
-    convert_old_tile_entities(&mut world, &mut old_rack_items);
+    let old_tile_entities = convert_old_tile_entities(&mut world, &mut old_rack_items);
     clear_temp_tiles(&mut world);
 
     let mut sections = SectionData::default();
@@ -1097,6 +1147,7 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
         sections,
         version,
         old_rack_items,
+        old_tile_entities,
     })
 }
 
@@ -1297,8 +1348,12 @@ pub(crate) fn check_saved_ore_tiers(world: &mut World) {
 /// (`WorldFile.cs:1114-1116`) through `set_inventory_from_mannequin`; the
 /// slot→item tables live in [`crate::armor_slots`] (they are generated from
 /// the port's item table, `Main.cs:7018-7035`).
-fn convert_old_tile_entities(world: &mut World, old_rack_items: &mut Vec<(i16, i16, i32, i32)>) {
+fn convert_old_tile_entities(
+    world: &mut World,
+    old_rack_items: &mut Vec<(i16, i16, i32, i32)>,
+) -> Vec<OldTileEntity> {
     use crate::tile_entities::{TeData, TeItem, TeKind};
+    let mut old_entities: Vec<OldTileEntity> = Vec::new();
     let mut mannequins = Vec::new();
     let mut racks = Vec::new();
     for x in 0..world.width {
@@ -1375,6 +1430,16 @@ fn convert_old_tile_entities(world: &mut World, old_rack_items: &mut Vec<(i16, i
                 }
             }
         }
+        // A09-0014: carry the converted doll (armour included) out of the
+        // parser so the app's `apply_loaded` rebuild cannot drop it.
+        if let Some(e) = world.tile_entities.get_at(x as i16, y as i16) {
+            old_entities.push(OldTileEntity {
+                kind: e.kind,
+                x: x as i16,
+                y: y as i16,
+                data: e.data.clone(),
+            });
+        }
     }
     for (x, y) in racks {
         if !in_world(world, x, y) {
@@ -1432,7 +1497,19 @@ fn convert_old_tile_entities(world: &mut World, old_rack_items: &mut Vec<(i16, i
                 }));
             }
         }
+        // A09-0014: every converted rack (item-less included) is carried out
+        // and re-placed after `tile_entities::apply_loaded` (the item with a
+        // placeholder payload; `apply_old_rack_items` completes it).
+        if let Some(e) = world.tile_entities.get_at(x as i16, y as i16) {
+            old_entities.push(OldTileEntity {
+                kind: e.kind,
+                x: x as i16,
+                y: y as i16,
+                data: e.data.clone(),
+            });
+        }
     }
+    old_entities
 }
 
 /// `WorldGen.KillTile`'s reset tail (`WorldGen.cs:64514-64548`): clear the
@@ -1961,6 +2038,10 @@ pub(crate) fn load_tiles(
             // RLE-filled rows below get the same byte the record's origin does
             // (`LoadWorldTiles:2739-2744`).
             let mut extras = 0u8;
+            // `WorldFile.cs:2555`: `int num2 = -1` per record — the active
+            // kind folded into `WorldGen.tileCounts` (`:2719-2738`), `-1` for
+            // an inactive record (A06-0004).
+            let mut count_kind: i32 = -1;
             // The four wire colours the record carries — `CopyFrom`
             // (`LoadWorldTiles:2742`) copies them into every row of the run.
             let mut wires = sections::tiles::WireBits::default();
@@ -1990,6 +2071,7 @@ pub(crate) fn load_tiles(
                     r.u8()? as i32
                 };
                 tile.kind = kind as u16;
+                count_kind = kind;
 
                 let important = importance.get(kind as usize).copied().ok_or_else(|| {
                     anyhow!("tile {kind} outside the importance table at ({x}, {y})")
@@ -2134,14 +2216,22 @@ pub(crate) fn load_tiles(
             }
 
             let repeat = (b4 & 0xC0) >> 6;
-            let extra = match repeat {
+            let raw_extra = match repeat {
                 0 => 0,
                 1 => r.u8()? as i32,
                 _ => r.i16()? as i32,
             };
+            // `WorldFile.cs:2719-2738`: the record folds into
+            // `WorldGen.tileCounts` (weight 5 above `worldSurface`, 1 below,
+            // the boundary row split) BEFORE the RLE fill walk (A06-0004).
+            world.count_tile_run(
+                if count_kind < 0 { u16::MAX } else { count_kind as u16 },
+                y,
+                raw_extra,
+            );
             // `WorldFile.cs:2739-2744`: `while (num3 > 0)` — a NEGATIVE count
             // is zero extra copies (D1-8), not a parse failure.
-            let extra = extra.max(0);
+            let extra = raw_extra.max(0);
             // The C# indexes `Main.tile[i, j + num3]` without a bound (the
             // load throws); silently clamping would hide a corrupt run (D1-9).
             if y + extra >= height {
@@ -2164,15 +2254,14 @@ pub(crate) fn load_tiles(
         }
     }
 
-    // `WorldFile.cs:2719-2738,2747` also folds each record into
-    // `WorldGen.tileCounts` and then calls `WorldGen.AddUpAlignmentCounts`
-    // (which feeds `Main.SceneMetrics`). The port does not accumulate that
-    // load-time statistic: `scene::SceneMetrics::aggregate_tile_counts`
-    // recomputes the same counts on demand from the loaded grid
-    // (`world_sim/scene_scan.rs`), so there is no consumer for a stored
-    // `tileCounts` table and adding one would be dead state (B7).
+    // `WorldFile.cs:2747`: `WorldGen.AddUpAlignmentCounts(clearCounts: true)` —
+    // the load-time `tileCounts` fold seeds `totalGood2/totalEvil2/
+    // totalBlood2/totalSolid2` for the runtime census (`WorldGen.CountTiles`,
+    // A06-0004) and clears the per-tile table. (The scene metrics still
+    // recompute their own counts on demand, `scene_scan.rs`.)
     // `WorldFile.cs:2748-2751`: after the tile walk a pre-105 world runs
     // `WorldGen.FixHearts` (D1-15).
+    world.add_up_alignment_counts(true);
     if version < 105 {
         fix_hearts(world);
     }
@@ -8294,6 +8383,82 @@ mod tests {
             "head/shirt/legs restored from the legacy frames: {equip:?}"
         );
         assert!(equip[3..].iter().all(Option::is_none), "no extra slots");
+    }
+
+    /// A09-0014 / `WorldFile.cs:747` + `:1130-1163`: the parser's
+    /// `ConvertOldTileEntities` runs before the app applies the file's
+    /// TileEntities section (`tile_entities::apply_loaded` replaces the books).
+    /// The carried `old_tile_entities` re-placed after `apply_loaded` restore
+    /// the mannequin doll (armour intact) and the item-less rack.
+    #[test]
+    fn a09_0014_old_tile_entities_survive_tile_entities_apply_loaded() {
+        use crate::tile_entities::{TeData, TeKind};
+        let mut world = World::new("OldWipe".into(), 40, 40);
+        // Mannequin 2x3 with Copper Helmet / Iron Chainmail / Silver Greaves.
+        // Only (10, 10) is an anchor (`frameY == 0`, frameX % 100 == 0): the
+        // right-hand top cell uses frameX 54 (not 0/36 mod 100), the lower
+        // rows have frameY != 0.
+        for k in 0..2 {
+            for l in 0..3 {
+                let i = world.index(10 + k, 10 + l);
+                world.tiles[i] = tile(128, if k == 0 { 0 } else { 54 }, (l as i16) * 18);
+            }
+        }
+        world.tiles[world.index(10, 10)].frame_x = 100;
+        world.tiles[world.index(10, 11)].frame_x = 200;
+        world.tiles[world.index(10, 12)].frame_x = 300;
+        // Item-less rack 3x3: frameX 18*m, frameY 18*n (no legacy item rows).
+        for m in 0..3 {
+            for n in 0..3 {
+                let i = world.index(20 + m, 20 + n);
+                world.tiles[i] = tile(334, (m as i16) * 18, (n as i16) * 18);
+            }
+        }
+        let mut old_rack_items = Vec::new();
+        let carried = convert_old_tile_entities(&mut world, &mut old_rack_items);
+        assert!(old_rack_items.is_empty(), "item-less rack has no item payload");
+        assert_eq!(carried.len(), 2, "doll + item-less rack carried");
+        assert_eq!(
+            world.tile_entities.get_at(10, 10).map(|e| e.kind),
+            Some(TeKind::DisplayDoll)
+        );
+        assert_eq!(
+            world.tile_entities.get_at(20, 20).map(|e| e.kind),
+            Some(TeKind::WeaponsRack)
+        );
+
+        // The app load's step: `LoadTileEntities` replaces the books with the
+        // file section's records (none here) — this is what used to wipe them.
+        sections::tile_entities::apply_loaded(&mut world, &[]);
+        assert!(
+            world.tile_entities.get_at(10, 10).is_none(),
+            "fixture: apply_loaded wiped the books"
+        );
+        assert!(world.tile_entities.get_at(20, 20).is_none());
+
+        // A09-0014 fix: re-place the carried converted entities.
+        apply_old_tile_entities(&mut world, &carried);
+        let doll = world.tile_entities.get_at(10, 10).expect("doll restored");
+        assert_eq!(doll.kind, TeKind::DisplayDoll);
+        let TeData::DisplayDoll { equip, .. } = &doll.data else {
+            panic!("doll payload: {:?}", doll.data);
+        };
+        assert_eq!(
+            (
+                equip[0].map(|i| i.kind),
+                equip[1].map(|i| i.kind),
+                equip[2].map(|i| i.kind)
+            ),
+            (Some(89), Some(81), Some(78)),
+            "mannequin armour survives the apply_loaded rebuild"
+        );
+        let rack = world.tile_entities.get_at(20, 20).expect("rack restored");
+        assert_eq!(rack.kind, TeKind::WeaponsRack);
+        assert!(
+            matches!(&rack.data, TeData::Item(None)),
+            "empty rack restored with the empty item slot: {:?}",
+            rack.data
+        );
     }
 
     /// `WorldFile.ClearTempTiles` (`WorldFile.cs:633-645`) through the

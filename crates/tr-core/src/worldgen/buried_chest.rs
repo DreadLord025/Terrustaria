@@ -42,7 +42,7 @@
 use super::noise::Rng;
 use crate::edit::place_chest;
 use crate::tile::LiquidKind;
-use crate::tiledata::{SET_BASIC_CHEST, SET_BOULDERS, TILE_SOLID, TILE_SOLID_TOP};
+use crate::tiledata::{SET_BASIC_CHEST, SET_BOULDERS, TILE_SOLID_TOP};
 use crate::world::World;
 
 /// `WorldGen.beachDistance` (380 - the `evil.rs` slice; the Surface
@@ -78,9 +78,9 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| {
         t.active()
             && !t.inactive()
-            && !(t.kind == 190 && !world.tile_solid_190)
-            && !(t.kind == 192 && !world.tile_solid_192)
-            && TILE_SOLID.has(t.kind)
+            // `A06-0015`: live `Main.tileSolid` (190/192/659/481-483/484/56
+            // windows ride the World slots).
+            && world.tile_solid_live(t.kind)
             && !TILE_SOLID_TOP.has(t.kind)
             && !t.half_brick()
             && t.slope() == 0
@@ -248,7 +248,7 @@ pub(crate) fn add_buried_chest(
         // exclusion, then the two top-slope flattens (restored on failure).
         if try_slope
             && world.tile(i, k).is_some_and(|t| {
-                t.active() && TILE_SOLID.has(t.kind) && !TILE_SOLID_TOP.has(t.kind)
+                t.active() && world.tile_solid_live(t.kind) && !TILE_SOLID_TOP.has(t.kind)
             })
         {
             if chest_style == 17 {

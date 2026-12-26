@@ -26,7 +26,7 @@ use std::collections::HashSet;
 use super::noise::Rng;
 use super::{WALL_DIRT, WALL_SANDSTONE, WALL_STONE};
 use crate::tile::LiquidKind;
-use crate::tiledata::{TILE_SOLID, TILE_SOLID_TOP};
+use crate::tiledata::TILE_SOLID_TOP;
 use crate::world::World;
 
 /// The walls the port's terrain pre-lays below `rock_layer` / in the desert
@@ -47,8 +47,10 @@ const STOPS_AT_AIR: [u16; 2] = [63, 62];
 /// `WorldGen.maxWallOut2` (`WorldGen.cs:4154`: 5000).
 const MAX_WALL_OUT2: i32 = 5000;
 
-/// The pass-head solid window (`:17835-17837`): the breakable ice 162 and
-/// the wooden spikes 232 read non-solid, the lihzahrd brick 226 solid.
+/// The pass-head solid window (`A06-0015` / `:17835-17837`): the live
+/// `Main.tileSolid` table (162/232 false, 226 true from the pass prologue,
+/// 225/481-483/484/659/56 false for the window) plus the pass-local Spider
+/// Caves `tileSolid[379] = false` window (`:17473`-`:17970`).
 fn solid_cave_walls(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
@@ -56,13 +58,7 @@ fn solid_cave_walls(world: &World, x: i32, y: i32) -> bool {
     if !t.active() || t.inactive() || t.half_brick() || t.slope() != 0 {
         return false;
     }
-    match t.kind {
-        162 | 232 => false,
-        226 => true,
-        190 if !world.tile_solid_190 => false,
-        192 if !world.tile_solid_192 => false,
-        _ => TILE_SOLID.has(t.kind) && !TILE_SOLID_TOP.has(t.kind),
-    }
+    t.kind != 379 && world.tile_solid_live(t.kind) && !TILE_SOLID_TOP.has(t.kind)
 }
 
 /// The baseline-wall adaptation (`spider_gem_moss.rs::has_real_wall`): a

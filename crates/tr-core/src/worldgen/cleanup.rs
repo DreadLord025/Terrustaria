@@ -95,11 +95,9 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     };
     t.active()
         && t.kind != 379
-        && !(t.kind == 190 && !world.tile_solid_190)
-        && !(t.kind == 192 && !world.tile_solid_192)
-        && !(t.kind == 484 && !world.tile_solid_484)
-        && !(t.kind == 659 && !world.tile_solid_659)
-        && td::TILE_SOLID.has(t.kind)
+        // `A06-0015`: live `Main.tileSolid` (162/225/226/229/232/481-483/484/
+        // 190/192/56/659 windows ride the World slots).
+        && world.tile_solid_live(t.kind)
         && !td::TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
         && t.slope() == 0
@@ -892,12 +890,6 @@ fn liquid_at(world: &World, x: i32, y: i32) -> u8 {
     world.tile(x, y).map_or(0, |t| t.liquid)
 }
 
-/// `Main.tileSolid[type] && !Main.tileSolidTop[type]` — the raw table test
-/// (no active/slope gate), the fall column's support checks read it.
-fn solid_not_top(kind: u16) -> bool {
-    td::TILE_SOLID.has(kind) && !td::TILE_SOLID_TOP.has(kind)
-}
-
 /// `WorldGen.SolidTile(i, j+1)` (`:22349`) under the Final Cleanup head poke
 /// `Main.tileSolid[484] = false` (`:22337`): the rolling cactus 484 reads
 /// non-solid for the whole sweep, exactly as the C# table does after the poke.
@@ -908,9 +900,10 @@ fn fc_solid(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `Main.tileSolid[type] && !Main.tileSolidTop[type]` (`:22400`, `:22406`) with
-/// the same Final Cleanup poke: kind 484 is non-solid inside the sweep.
-fn fc_solid_not_top(kind: u16) -> bool {
-    solid_not_top(kind) && kind != 484
+/// the live table (`A06-0015`: 484 false from the Final Cleanup poke, 481-483
+/// and 659 false to the end of the pass loop, 162/225/226/229/232/56 restored).
+fn fc_solid_not_top(world: &World, kind: u16) -> bool {
+    world.tile_solid_live(kind) && !td::TILE_SOLID_TOP.has(kind) && kind != 484
 }
 
 /// `Tile.ClearTile` (`Tile.cs:123-128`): ClearSlope + active(false) +
@@ -1178,7 +1171,7 @@ fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOp
                         }
                     } else if world
                         .tile(i, num2)
-                        .is_some_and(|t| t.active() && fc_solid_not_top(t.kind))
+                        .is_some_and(|t| t.active() && fc_solid_not_top(world, t.kind))
                     {
                         // `:22400-22404` — flatten the solid support.
                         if let Some(t) = world.tile_mut(i, num2) {
@@ -1188,7 +1181,7 @@ fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOp
                     }
                 } else if world
                     .tile(i, j + 1)
-                    .is_some_and(|t| fc_solid_not_top(t.kind) && (t.top_slope() || t.half_brick()))
+                    .is_some_and(|t| fc_solid_not_top(world, t.kind) && (t.top_slope() || t.half_brick()))
                 {
                     // `:22406-22410` — flatten a sloped/half support below.
                     if let Some(t) = world.tile_mut(i, j + 1) {

@@ -146,10 +146,15 @@ fn active_at(world: &World, x: i32, y: i32) -> bool {
 /// write-only in 1.4.5.8 and not modelled, and the beach anchors
 /// (`GenVars.cs:90-92`) are the port's beach margins. The mud-blob X speed
 /// rides the caller's drawn `dungeonSide` (`JunglePass.cs:76`, a01-s24-2).
+/// `world_surface` is `Main.worldSurface` (`GenVars.worldSurfaceHigh` + 25);
+/// `gen_world_surface` is `GenVars.worldSurface` (`gv.world_surface_running`,
+/// the last walked column, `TerrainPass.cs:235`), which only the mud-wall hole
+/// band reads (`JunglePass.cs:220,224`, A06-0005).
 pub(crate) fn pass_jungle(
     world: &mut World,
     jungle_origin_x: i32,
     world_surface: f64,
+    gen_world_surface: f64,
     rock_layer: f64,
     water_line: f64,
     lava_line: f64,
@@ -300,7 +305,7 @@ pub(crate) fn pass_jungle(
             lava_line,
         );
     }
-    generate_holes_in_mud_walls(world, rng, world_surface);
+    generate_holes_in_mud_walls(world, rng, gen_world_surface, world_surface);
     generate_finishing_touches(
         world,
         rng,
@@ -553,14 +558,21 @@ fn generate_tunnel_to_surface(
 /// then `WorldGen.MudWallRunner(num, num2)` (`:226`) unconditionally. The
 /// release build follows that literally; the test build adds a hang guard
 /// for sub-vanilla synthetic worlds (where the C# loop never returns), see
-/// the loop note.
-fn generate_holes_in_mud_walls(world: &mut World, rng: &mut Rng, world_surface: f64) {
+/// the loop note. The hole band reads `GenVars.worldSurface`
+/// (`gen_world_surface`, `JunglePass.cs:220,224`), while the runner keeps
+/// `Main.worldSurface` (`world_surface`, `WorldGen.cs:78407`, A06-0005).
+fn generate_holes_in_mud_walls(
+    world: &mut World,
+    rng: &mut Rng,
+    gen_world_surface: f64,
+    world_surface: f64,
+) {
     // `Main.UnderworldLayer` = `maxTilesY - 200` (`Main.cs:2790`).
     let underworld_layer = world.height - 200;
     for _ in 0..world.width / 4 {
         let (mut num, mut num2) = (
             rng.range(20, world.width - 20),
-            rng.range(world_surface as i32 + 10, underworld_layer),
+            rng.range(gen_world_surface as i32 + 10, underworld_layer),
         );
         // `JunglePass.cs:221-225`: the re-roll is unbounded in the C# —
         // vanilla's mud walls (the body and blobs line a region hundreds of
@@ -580,7 +592,7 @@ fn generate_holes_in_mud_walls(world: &mut World, rng: &mut Rng, world_surface: 
                 }
             }
             num = rng.range(20, world.width - 20);
-            num2 = rng.range(world_surface as i32 + 10, underworld_layer);
+            num2 = rng.range(gen_world_surface as i32 + 10, underworld_layer);
         }
         #[cfg(test)]
         if rolls <= 200_000 {
@@ -1433,9 +1445,11 @@ fn kill_tile_tail(world: &mut World, x: i32, y: i32, rng: &mut super::Rng) {
         t.set_liquid_kind(LiquidKind::Water);
     }
     // `:64538-64545`: the 419 logic-lamp poke is app-side wiring; the
-    // `TruncatesWalls` wall reframe is the radius-1 wall pass.
+    // `TruncatesWalls` wall reframe is the radius-1 wall pass. A06-0006 /
+    // `Framing.cs:390`: `WallFrame` draws its reset roll from
+    // `WorldGen.genRand` == the pass stream, not `world.frame_rng`.
     if kind != 419 && crate::tiledata::SET_TRUNCATES_WALLS.has(kind) {
-        let _ = crate::framing::reframe_walls_area(world, x, y, 1, true);
+        let _ = crate::framing::reframe_walls_area_with_rng(world, x, y, 1, true, &mut rng.0);
     }
     // `:64546-64548`: type = 0, inActive(false), SquareTileFrame(i, j).
     world.tiles[i].kind = 0;
@@ -1877,8 +1891,11 @@ fn marble_place_slab(
             if slab.1 {
                 t.wall = wall;
             }
-            // `WorldUtils.TileFrame`/`SquareWallFrame` (`:148-149`) ride the
-            // port's deferred end-of-pipeline framing seam (ANALYSIS).
+            // `MarbleBiome.cs:149-150`: `WorldUtils.TileFrame` rides the
+            // deferred end-of-pipeline tile framing, while `SquareWallFrame`
+            // (`Framing.cs:388-396`, no generatingWorld guard) draws its centre
+            // reset roll on the pass stream (A06-0016).
+            let _ = crate::framing::reframe_walls_area_with_rng(world, x, y, 1, true, &mut rng.0);
             tile_smooth_slope(world, x, y);
             // `:151-158` — the two speleothem arms: the SolidTile gate draws
             // the Next(4) only when it passes (the C# short-circuit order).
@@ -2130,7 +2147,7 @@ pub(crate) fn pass_granite(
         }
     }
     for (x, y) in points {
-        granite_place(world, x, y, lava_line, structures);
+        granite_place(world, x, y, lava_line, structures, rng);
     }
 }
 
@@ -2144,6 +2161,7 @@ fn granite_place(
     origin_y: i32,
     lava_line: i32,
     structures: &mut Vec<(i32, i32, i32, i32)>,
+    rng: &mut super::Rng,
 ) -> bool {
     // `:75-78` — Place re-checks ONLY the origin's active bit (the
     // `BiomeTileCheck` ran once at collection time in `CanPlace`; a chamber
@@ -2240,7 +2258,7 @@ fn granite_place(
     let area = (mx0, mx1, my0, my1);
     granite_place_tiles(world, ox, oy, &source, area, lava_line);
     granite_cleanup(world, ox, oy, &source, area);
-    granite_decorations(world, ox, oy, &source, area);
+    granite_decorations(world, ox, oy, &source, area, rng);
     // `GraniteBiome.cs:86` — `structures.AddStructure(effectedMapArea.Modified(origin.X,
     // origin.Y, 0, 0), 8)`: the local effected box `(mx0, my0, mx1-mx0+1, my1-my0+1)`
     // shifted by the centred origin (`ox`, `oy`), then inflated by 8 in place
@@ -2451,13 +2469,15 @@ fn granite_cleanup(
 /// once per chamber, then a per-cell `WithModifier(x, y)` copy: `Next(8)`
 /// gates the active-cell stalactite pair (below first, then above — each
 /// with its own `Next(2)` small roll and `Next(3)` variation), then the
-/// unconditional `Next(2)` slope-smoothing roll. No worldgen-stream draw.
+/// unconditional `Next(2)` slope-smoothing roll, plus the per-cell
+/// `SquareWallFrame` reset roll on the pass stream (`:334`, A06-0016).
 fn granite_decorations(
     world: &mut World,
     ox: i32,
     oy: i32,
     map: &[MagmaCell],
     area: (usize, usize, usize, usize),
+    rng: &mut super::Rng,
 ) {
     // `Main.ActiveWorldFileData.Seed` is an int — the `FastRandom(int)`
     // constructor (`FastRandom.cs:21-25`), the hive precedent's cast.
@@ -2471,8 +2491,11 @@ fn granite_decorations(
             if !in_world(world, x, y, 10) || !cell.active {
                 continue;
             }
-            // `WorldUtils.TileFrame`/`SquareWallFrame` (`:333-334`) ride the
-            // deferred framing seam (ANALYSIS).
+            // `GraniteBiome.cs:333-334`: `WorldUtils.TileFrame(num, num2)` rides
+            // the deferred tile framing, while `WorldGen.SquareWallFrame(num, num2)`
+            // has no generatingWorld guard in `Framing.WallFrame` — its centre
+            // reset roll rides the pass stream (A06-0016).
+            let _ = crate::framing::reframe_walls_area_with_rng(world, x, y, 1, true, &mut rng.0);
             let mut fast2 = fast.with_modifier(x, y);
             if fast2.next(8) == 0 && world.tile(x, y).is_some_and(|t| t.active()) {
                 if !world.tile(x, y + 1).is_some_and(|t| t.active()) {
@@ -2536,6 +2559,10 @@ mod tests {
         // `&mut wb` and read the flags in the same expression.
         let flags = wb.seeds;
         let (water, lava, origin, seed) = (300.0, 340.0, 102, 0x4A55_4E47u64);
+        // A06-0005: `GenVars.worldSurface` (the running last-column surface)
+        // is its own value, distinct from `Main.worldSurface` (`ws_surf`);
+        // only the hole band reads it (`JunglePass.cs:220,224`).
+        let gen_ws = 176.0;
         // The beach anchors: the fixed margins the ledger replays (left 140,
         // right 512−140 — the pre-beach-pass values).
         let (left_beach_end, right_beach_start) = (140, 512 - 140);
@@ -2544,6 +2571,7 @@ mod tests {
             &mut wa,
             origin,
             ws_surf,
+            gen_ws,
             rock,
             water,
             lava,
@@ -2752,7 +2780,7 @@ mod tests {
         }
         // The holes (`:215-228`; mirrors the test-only 200k hang guard).
         for _ in 0..512 / 4 {
-            let (mut num, mut num2) = (rep.range(20, 492), rep.range(ws_surf as i32 + 10, 312));
+            let (mut num, mut num2) = (rep.range(20, 492), rep.range(gen_ws as i32 + 10, 312));
             let mut rolls = 0i32;
             while !matches!(wb.tile(num, num2).map_or(0, |t| t.wall), 64 | 15) {
                 rolls += 1;
@@ -2760,7 +2788,7 @@ mod tests {
                     break;
                 }
                 num = rep.range(20, 492);
-                num2 = rep.range(ws_surf as i32 + 10, 312);
+                num2 = rep.range(gen_ws as i32 + 10, 312);
             }
             if rolls <= 200_000 {
                 mud_wall_runner(&mut wb, &mut rep, num, num2, ws_surf);
@@ -2961,6 +2989,9 @@ mod tests {
             &mut world,
             102,
             ws_surf,
+            // A06-0005: `GenVars.worldSurface` (the hole band) sits below
+            // `Main.worldSurface` (`ws_surf`).
+            ws_surf - 12.0,
             rock,
             300.0,
             340.0,
@@ -3722,7 +3753,8 @@ mod tests {
 
     /// `MarbleBiome.PlaceSlab` (`MarbleBiome.cs:112-161`) with an EMPTY slab
     /// (every cell inactive): the per-column draw ledger replays exactly —
-    /// the edge skip roll, the two extent rolls, and NO `Next(4)` draws (the
+    /// the edge skip roll, the two extent rolls, the per-cell `SquareWallFrame`
+    /// reset roll (`Framing.cs:390`, A06-0016), and NO `Next(4)` draws (the
     /// written cells are inactive, so both `SolidTile` gates fail and the
     /// short-circuit spends nothing). The writes are `ResetToType(367)` +
     /// active(false) + wall 178; `Tile.SmoothSlope` refuses inactive cells.
@@ -3760,6 +3792,12 @@ mod tests {
             for j in num4..num5 {
                 touched.push((ox + i, oy + j));
             }
+        }
+        // A06-0016: after each cell's wall write `WorldGen.SquareWallFrame`
+        // (`MarbleBiome.cs:150`) draws its centre reset roll `Next(0, 3)`
+        // (`Framing.cs:390`; wall 178 is not a large-frame wall, never 21).
+        for _ in &touched {
+            rep.range(0, 3);
         }
         assert_eq!(rng.0, rep.0, "the column rolls replay the stream");
         assert!(!touched.is_empty(), "the witness is not vacuous");
@@ -4012,12 +4050,12 @@ mod tests {
             "replay's smoothing roll fired"
         );
         // Production observed through its effects.
-        granite_decorations(&mut w, 0, 0, &map, (10, 12, 10, 12));
+        granite_decorations(&mut w, 0, 0, &map, (10, 12, 10, 12), &mut Rng(1));
         assert_ne!(w.tiles, initial.tiles, "the pass wrote tiles");
         assert_eq!(w.tiles, expected.tiles, "production matches the FastRandom replay");
         // a == b: same seed, same map, same tiles.
         let mut w2 = initial.clone();
-        granite_decorations(&mut w2, 0, 0, &map, (10, 12, 10, 12));
+        granite_decorations(&mut w2, 0, 0, &map, (10, 12, 10, 12), &mut Rng(1));
         assert_eq!(w.tiles, w2.tiles);
     }
 
@@ -4043,7 +4081,7 @@ mod tests {
         let side = 200usize;
         let mut map = vec![MagmaCell::empty(1.0); side * side];
         map[10 * side + 10] = MagmaCell::flow(5.0, 0.0);
-        granite_decorations(&mut w, 0, 0, &map, (10, 10, 10, 10));
+        granite_decorations(&mut w, 0, 0, &map, (10, 10, 10, 10), &mut Rng(1));
         let below = w.tile(10, 11).unwrap();
         assert_eq!(below.kind, 165, "the hanging stalactite");
         assert!(below.active());
@@ -4280,5 +4318,81 @@ mod tests {
         assert_eq!(g.paint(), 0, "PlaceTile Clear paint");
         assert!(!g.fullbright_block() && !w2.invisible_block(21, 20), "coating cleared");
         assert!(!g.half_brick() && g.slope() == 0, "slope/half-brick cleared");
+    }
+
+    /// A06-0005 (`JunglePass.cs:220,224`): the mud-wall hole candidates draw
+    /// their row from `Next((int)GenVars.worldSurface + 10, UnderworldLayer)`
+    /// — `gen_world_surface`, not `Main.worldSurface`; `MudWallRunner` itself
+    /// keeps `Main.worldSurface` (`WorldGen.cs:78407`).
+    #[test]
+    fn a06_0005_jungle_hole_band_reads_gen_world_surface() {
+        // `h - 200 == main_ws + 10`, so the correct GenVars draw band
+        // `[gen_ws + 10, h - 200)` is exactly `[110, 210)`.
+        let (w, h) = (64, 410);
+        let (gen_ws, main_ws) = (100.0f64, 200.0f64);
+        let seed = 0x0005_A06u64;
+        // Wall 15 only inside the GenVars band [gen_ws + 10, main_ws + 10):
+        // the hole loop hits on its first draw only when the band reads
+        // `gen_ws + 10` (the Main.worldSurface band is bare and would spin to
+        // the test-only 200k cap without ever calling the runner).
+        let mut world = World::new("holes".into(), w, h);
+        for x in 0..w {
+            for y in (gen_ws as i32 + 10)..(main_ws as i32 + 10) {
+                world.tiles[world.index(x, y)].wall = 15;
+            }
+        }
+        let mut expected = world.clone();
+        let mut rng = Rng(seed);
+        generate_holes_in_mud_walls(&mut world, &mut rng, gen_ws, main_ws);
+        let mut rep = Rng(seed);
+        for _ in 0..w / 4 {
+            let num = rep.range(20, w - 20);
+            let num2 = rep.range(gen_ws as i32 + 10, h - 200);
+            assert!(
+                (gen_ws as i32 + 10..main_ws as i32 + 10).contains(&num2),
+                "hole row {num2} inside the GenVars.worldSurface band"
+            );
+            mud_wall_runner(&mut expected, &mut rep, num, num2, main_ws);
+        }
+        assert_eq!(rng.0, rep.0, "the hole draws ride GenVars.worldSurface");
+        let walls = |world: &World| world.tiles.iter().map(|t| t.wall).collect::<Vec<u16>>();
+        assert_eq!(walls(&world), walls(&expected), "the runner writes match");
+    }
+
+    /// A06-0006 (`Framing.cs:390`, `WorldGen.cs:64542-64544`): `WallFrame` is
+    /// not gated on `generatingWorld`; the worldgen `TruncatesWalls`
+    /// `SquareWallFrame` re-roll (`Next(0, 3)`) rides the pass `genRand`
+    /// stream, leaving `world.frame_rng` untouched.
+    #[test]
+    fn a06_0006_worldgen_wall_reframe_draws_from_pass_rng() {
+        for seed in [0u64, 1, 0xA06] {
+            let mut world = World::new("w".into(), 40, 40);
+            let (x, y) = (10, 10);
+            let idx = world.index(x, y);
+            // Glass 54 is a `TileID.Sets.TruncatesWalls` member.
+            world.tiles[idx].kind = 54;
+            world.tiles[idx].flags |= FLAG_ACTIVE;
+            world.tiles[idx].wall = 1;
+            world.frame_rng = crate::unified_random::UnifiedRandom::new(777);
+            let frame_before = world.frame_rng.clone();
+            let mut rng = Rng(seed);
+            kill_tile_tail(&mut world, x, y, &mut rng);
+            assert_eq!(
+                world.frame_rng, frame_before,
+                "seed {seed}: world.frame_rng is not drawn by the pass reframe"
+            );
+            // The tile is now inactive/empty, so the trailing `SquareTileFrame`
+            // draws nothing: the single pass draw is the wall reset roll.
+            let mut expected = Rng(seed);
+            let rolled = expected.range(0, 3);
+            assert_eq!(
+                rng.0, expected.0,
+                "seed {seed}: exactly the wall reset roll rides the pass stream"
+            );
+            assert_eq!(
+                world.wall_frame_number(idx) as i32, rolled,
+                "seed {seed}: stored wall variant is the pass-rolled one"
+            );
+        }
     }
 }

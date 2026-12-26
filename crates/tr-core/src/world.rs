@@ -158,6 +158,28 @@ pub struct World {
     /// by `run` / `GenerationRunner::new` and restored on completion.
     /// Runtime-only.
     pub tile_solid_659: bool,
+    /// `Main.tileSolid[226]` (LihzahrdBrick): boots solid; FragileIce tail
+    /// clears it (`WorldGen.cs:16796`), UndergroundHouses head/tail toggles it
+    /// true/false (`:17090`/`:17234`), TemplePart2/CaveWalls restore true
+    /// (`:17828`/`:17836`). Runtime-only.
+    pub tile_solid_226: bool,
+    /// `Main.tileSolid[229]` (Hive): boots solid; Piles head clears it
+    /// (`WorldGen.cs:18924`) and Larva head restores it (`:21039`/`:21076`).
+    /// Runtime-only.
+    pub tile_solid_229: bool,
+    /// `Main.tileSolid[232]` (WoodenSpike): boots solid; TemplePart2 and
+    /// CaveWalls clear it (`WorldGen.cs:17830`/`:17837`) and Larva tail
+    /// restores it (`:21064`). Runtime-only.
+    pub tile_solid_232: bool,
+    /// `Main.tileSolid[56]` (Obsidian): boots solid; the For-the-Worthy
+    /// LifeCrystals head clears it (`WorldGen.cs:16871`) and MicroBiomes head
+    /// restores it (`:21074`). Runtime-only.
+    pub tile_solid_56: bool,
+    /// `Main.tileSolid[481..=483]` (CrackedBricks): boot solid; SmoothWorld
+    /// head sets them true (`:16521`) and its tail clears them (`:16709`);
+    /// `RestoreTemporaryStateChanges` restores them after `GenerateWorld`.
+    /// Runtime-only.
+    pub tile_solid_481: bool,
     /// `WorldGen.treeShakes`' per-day dedupe (`WorldGen.cs:63143`): the
     /// shaken tree bases (bottom x, bottom y), capped at 500. Runtime-only.
     pub tree_shakes: Vec<(i32, i32)>,
@@ -1163,11 +1185,35 @@ pub struct World {
     /// banker's `Math.Round` + the nonzero-total floor of 1) and pushed to
     /// the clients by the join arm (`MessageBuffer.cs:867`) and the recount
     /// (`WorldGen.cs:72286`) as `57 Unknown57`; the client stores the three
-    /// bytes (`MessageBuffer.cs:2631-2638`). The port's tile-count pass is
-    /// unported — the fields ride the wire store until it lands (W4-f21b).
+    /// bytes (`MessageBuffer.cs:2631-2638`). Written by
+    /// [`World::count_tiles`] (`X == 0` publish) — A06-0004.
     pub t_good: u8,
     pub t_evil: u8,
     pub t_blood: u8,
+    /// `WorldGen.totalD` / `totalX` (`WorldGen.cs:4090-4092`): the
+    /// `UpdateWorld` census clock — every 30 ticks one column is scanned
+    /// (`CountTiles(totalX)`, `:72280-72293`), [`World::count_tiles_tick`].
+    /// Runtime-only (zeroed with `WorldGen.ClearWorld`, `:6965-6966`).
+    pub total_d: i32,
+    pub total_x: i32,
+    /// `WorldGen.tileCounts` (`WorldGen.cs:4066`, `int[TileID.Count]`): the
+    /// per-tile weighted column accumulator of `CountTiles` /
+    /// `AddUpAlignmentCounts` (`:71916-72052`), also folded from every loaded
+    /// save record (`WorldFile.cs:2719-2738`) and cleared after each fold.
+    pub tile_counts: Vec<i32>,
+    /// `WorldGen.totalGood2/totalEvil2/totalBlood2/totalSolid2`
+    /// (`WorldGen.cs:4056-4074`): the running sweep totals `CountTiles(0)`
+    /// turns into `t_good/t_evil/t_blood`. Seeded by the save loader
+    /// (`WorldFile.cs:2747`/`:3876`), like the C# statics.
+    pub total_good2: i32,
+    pub total_evil2: i32,
+    pub total_blood2: i32,
+    pub total_solid2: i32,
+    /// Port-only: `NetMessage.SendData(57)` from the `X == 0` recount
+    /// (`WorldGen.cs:71939-71942`) on a host — armed by
+    /// [`World::count_tiles_tick`] (`net_mode == 2`), drained by `net_tick`
+    /// (`netglue.rs`) to broadcast `S2c::WorldEvilBytes`. No C# field.
+    pub world_evil_sync_pending: bool,
 
     /// `NPC.butterflyChance` (`NPC.cs:6115`): the ambience Butterflies gate reads
     /// `< 6` (`AmbienceServer.cs:65`). Reset to 0 each world load/day
@@ -1437,6 +1483,11 @@ impl World {
             // Boot table holds ShimmerBlock 659 solid; `WorldGen.Reset`
             // (`:11511`) clears it for the pass loop.
             tile_solid_659: true,
+            tile_solid_226: true,
+            tile_solid_229: true,
+            tile_solid_232: true,
+            tile_solid_56: true,
+            tile_solid_481: true,
             tree_shakes: Vec::new(),
             // `Main.AnnouncementBoxDisabled`'s stock is false (the launch
             // switch off) and `Main.AnnouncementBoxRange`'s stock is -1
@@ -1734,6 +1785,16 @@ impl World {
             t_good: 0,
             t_evil: 0,
             t_blood: 0,
+            // `WorldGen.ClearWorld` (`WorldGen.cs:6955-6969`): the census
+            // clock and totals boot at zero; `tileCounts` is cleared.
+            total_d: 0,
+            total_x: 0,
+            tile_counts: vec![0; crate::tiledata::TILE_COUNT],
+            total_good2: 0,
+            total_evil2: 0,
+            total_blood2: 0,
+            total_solid2: 0,
+            world_evil_sync_pending: false,
             butterfly_chance: 0,
             firefly_chance: 0,
             firefly_friendly: 0,
@@ -2588,6 +2649,213 @@ impl World {
         }
     }
 
+    /// `(byte)Math.Round((double)total / (double)solid * 100.0)`
+    /// (`WorldGen.cs:71924-71926`): C# `Math.Round` is banker's rounding
+    /// (`round_ties_even`); `0.0 / 0.0` is NaN and casts to 0 (Rust's
+    /// saturating float cast agrees with the C#'s x64 `(byte)` NaN cast).
+    fn alignment_percent(total: i32, solid: i32) -> u8 {
+        ((total as f64 / solid as f64) * 100.0).round_ties_even() as u8
+    }
+
+    /// `WorldGen.CountTiles` (`WorldGen.cs:71916-72006`) — A06-0004: the
+    /// periodic world-evil census. Scans column `x` over the two bands
+    /// `40..(int)(worldSurface + 1)` (weight 5) and `..maxTilesY - 40`
+    /// (weight 1) through the C# run-length accumulator, folds the weighted
+    /// per-tile counts (`AddUpAlignmentCounts`, `:72008-72052`) into the
+    /// running `total*2` totals and — on the wrap call `X == 0` — publishes
+    /// the previous sweep's totals as banker's-rounded `t_good/t_evil/t_blood`
+    /// with the nonzero-total floor of 1, then clears the totals. The host
+    /// `SendData(57)` arm (`:71939-71942`) is armed by [`Self::count_tiles_tick`].
+    pub fn count_tiles(&mut self, x: i32) {
+        if x == 0 {
+            let (total_good, total_evil, total_blood, total_solid) = (
+                self.total_good2,
+                self.total_evil2,
+                self.total_blood2,
+                self.total_solid2,
+            );
+            self.t_good = Self::alignment_percent(total_good, total_solid);
+            self.t_evil = Self::alignment_percent(total_evil, total_solid);
+            self.t_blood = Self::alignment_percent(total_blood, total_solid);
+            if self.t_good == 0 && total_good > 0 {
+                self.t_good = 1;
+            }
+            if self.t_evil == 0 && total_evil > 0 {
+                self.t_evil = 1;
+            }
+            if self.t_blood == 0 && total_blood > 0 {
+                self.t_blood = 1;
+            }
+            // `:71943-71946`: the next sweep's running totals restart here.
+            self.total_good2 = 0;
+            self.total_evil2 = 0;
+            self.total_blood2 = 0;
+            self.total_solid2 = 0;
+        }
+        // `:71948-72000`: `num2` holds the kind of the current run, `num3`
+        // its weighted length; the run is flushed to `tileCounts[num2]` on a
+        // kind change and at each band's end (the accumulators span both
+        // bands, as in the C#). An active kind 0 is skipped without breaking
+        // the run.
+        let mut num2 = 0u16;
+        let mut num3 = 0i32;
+        let mut num4 = 0;
+        let mut num5 = 0i32;
+        while num4 < 2 {
+            let num6;
+            let num7;
+            if num4 == 0 {
+                num6 = 40;
+                num5 = (self.world_surface + 1.0) as i32;
+                num7 = 5;
+            } else {
+                num6 = num5;
+                num5 = self.height - 40;
+                num7 = 1;
+            }
+            for i in num6..num5 {
+                let kind = match self.tile(x, i) {
+                    Some(t) if t.active() => t.kind,
+                    _ => continue,
+                };
+                if kind != 0 {
+                    if kind == num2 {
+                        num3 += num7;
+                        continue;
+                    }
+                    if (num2 as usize) < self.tile_counts.len() {
+                        self.tile_counts[num2 as usize] += num3;
+                    }
+                    num2 = kind;
+                    num3 = num7;
+                }
+            }
+            if (num2 as usize) < self.tile_counts.len() {
+                self.tile_counts[num2 as usize] += num3;
+            }
+            num3 = 0;
+            num4 += 1;
+        }
+        self.add_up_alignment_counts(false);
+        // `:72002-72005`: `if (X == Main.maxTilesX - 1) Skyblock.Calculate();`
+        // — a finished sweep has just visited exactly the `ScanTiles`
+        // interior, so the existing full-scan twin reproduces its ledgers.
+        if x == self.width - 1 {
+            self.scan_skyblock_low_tiles();
+        }
+    }
+
+    /// `WorldFile.LoadWorldTiles`'s per-record fold into `WorldGen.tileCounts`
+    /// (`WorldFile.cs:2719-2738`; old format `:3846-3865`) — A06-0004: a run
+    /// of `run + 1` tiles of `kind` starting at row `y`, weighted ×5 above
+    /// `worldSurface` and ×1 below, the boundary row split at
+    /// `(int)(worldSurface - y + 1.0)`. `kind == u16::MAX` is the C# `num2 == -1`
+    /// (inactive record). A negative `run` is folded exactly as the C# does
+    /// (the caller separately clamps the copy count for the fill walk).
+    pub fn count_tile_run(&mut self, kind: u16, y: i32, run: i32) {
+        if kind == u16::MAX || (kind as usize) >= self.tile_counts.len() {
+            return;
+        }
+        let k = kind as usize;
+        if (y as f64) <= self.world_surface {
+            if ((y + run) as f64) <= self.world_surface {
+                self.tile_counts[k] += (run + 1) * 5;
+            } else {
+                let num4 = (self.world_surface - y as f64 + 1.0) as i32;
+                let num5 = run + 1 - num4;
+                self.tile_counts[k] += num4 * 5 + num5;
+            }
+        } else {
+            self.tile_counts[k] += run + 1;
+        }
+    }
+
+    /// `WorldGen.AddUpAlignmentCounts(bool clearCounts = false)`
+    /// (`WorldGen.cs:72008-72052`) — A06-0004: fold the per-tile
+    /// `tile_counts` into the running totals — the Hallow/Corrupt/Crimson
+    /// `TileID.Sets.*CountCollection` families (`TileID.cs:329/337/347`),
+    /// the remix 474→evil / 195→blood swap, and the solid bases
+    /// `2 + 477 + 1 + 60 + 53 + 161` plus the three alignment sums, then
+    /// `Array.Clear(tileCounts)`.
+    pub fn add_up_alignment_counts(&mut self, clear_counts: bool) {
+        use crate::tiledata::{
+            SET_CORRUPT_COUNT_COLLECTION, SET_CRIMSON_COUNT_COLLECTION,
+            SET_HALLOW_COUNT_COLLECTION,
+        };
+        if clear_counts {
+            self.total_good2 = 0;
+            self.total_evil2 = 0;
+            self.total_blood2 = 0;
+            self.total_solid2 = 0;
+        }
+        let mut num = 0;
+        let mut num2 = 0;
+        let mut num3 = 0;
+        for id in 0..crate::tiledata::TILE_COUNT {
+            let n = self.tile_counts[id];
+            if n == 0 {
+                continue;
+            }
+            if SET_HALLOW_COUNT_COLLECTION[id] != 0 {
+                self.total_good2 += n;
+                num += n;
+            }
+            if SET_CORRUPT_COUNT_COLLECTION[id] != 0 {
+                self.total_evil2 += n;
+                num2 += n;
+            }
+            if SET_CRIMSON_COUNT_COLLECTION[id] != 0 {
+                self.total_blood2 += n;
+                num3 += n;
+            }
+        }
+        if self.seeds.contains(crate::seeds::SeedFlags::REMIX) {
+            // `:72038-72046`: remix swaps the surface evil tiles 474/195 in.
+            let n = self.tile_counts[474];
+            self.total_evil2 += n;
+            num2 += n;
+            let n = self.tile_counts[195];
+            self.total_blood2 += n;
+            num3 += n;
+        }
+        // `:72047-72050`.
+        let solid_base = self.tile_counts[2]
+            + self.tile_counts[477]
+            + self.tile_counts[1]
+            + self.tile_counts[60]
+            + self.tile_counts[53]
+            + self.tile_counts[161];
+        self.total_solid2 += solid_base + num + num2 + num3;
+        // `:72051`: `Array.Clear(tileCounts, 0, tileCounts.Length)`.
+        self.tile_counts.fill(0);
+    }
+
+    /// `WorldGen.UpdateWorld`'s census clock (`WorldGen.cs:72280-72293`) —
+    /// A06-0004: `totalD++; if (totalD >= 30) { totalD = 0;
+    /// CountTiles(totalX); totalX++; if (totalX >= maxTilesX) totalX = 0; }`
+    /// on the `Main.netMode != 1` arm (SP and host only). `net_mode == 2`
+    /// arms the host `57 Unknown57` broadcast (`:71939-71942`) through
+    /// `world_evil_sync_pending` when the `X == 0` share-out ran.
+    pub fn count_tiles_tick(&mut self, net_mode: u8) {
+        if net_mode == 1 {
+            return;
+        }
+        self.total_d += 1;
+        if self.total_d < 30 {
+            return;
+        }
+        self.total_d = 0;
+        let x = self.total_x;
+        self.count_tiles(x);
+        if x == 0 && net_mode == 2 {
+            self.world_evil_sync_pending = true;
+        }
+        self.total_x += 1;
+        if self.total_x >= self.width {
+            self.total_x = 0;
+        }
+    }
+
     /// Recomputes chunk occupancy. Must be called after loading/framing and after any
     /// bulk edit; per-tile edits can call [`World::mark_chunk`].
     pub fn compute_chunks(&mut self) {
@@ -2827,6 +3095,50 @@ impl World {
         } else {
             None
         }
+    }
+
+    /// Live `Main.tileSolid[kind]` for the worldgen pass loop / runtime
+    /// (`A06-0015`): the static `TILE_SOLID` boot table plus the live slots the
+    /// C# passes poke (`WorldGen.cs:11511,15800,16223,16303,16335,16706-16709,
+    /// 16716,16796-16797,16871,16958,17090-17093,17234-17237,17495-17498,
+    /// 17531-17535,17827-17837,18011-18119,18555-18570,18923-18936,19608-19619,
+    /// 21039-21076,21419-21484,21703-22337`). Kind 379 is pass-local and is
+    /// excluded by the callers inside its false windows.
+    #[inline]
+    pub fn tile_solid_live(&self, kind: u16) -> bool {
+        match kind {
+            56 => self.tile_solid_56,
+            137 => self.tile_solid_137,
+            162 => self.tile_solid_162,
+            190 => self.tile_solid_190,
+            192 => self.tile_solid_192,
+            225 => self.tile_solid_225,
+            226 => self.tile_solid_226,
+            229 => self.tile_solid_229,
+            232 => self.tile_solid_232,
+            481..=483 => self.tile_solid_481,
+            484 => self.tile_solid_484,
+            659 => self.tile_solid_659,
+            _ => crate::tiledata::TILE_SOLID.has(kind),
+        }
+    }
+
+    /// `WorldGen.RestoreTemporaryStateChanges` (`WorldGen.cs:22709-22715`):
+    /// every boot-solid kind the pass loop poked is restored after
+    /// `GenerateWorld` (the port's `tile_solid_*` slots all boot true).
+    pub fn restore_tile_solid_boot(&mut self) {
+        self.tile_solid_484 = true;
+        self.tile_solid_225 = true;
+        self.tile_solid_162 = true;
+        self.tile_solid_190 = true;
+        self.tile_solid_192 = true;
+        self.tile_solid_137 = true;
+        self.tile_solid_659 = true;
+        self.tile_solid_226 = true;
+        self.tile_solid_229 = true;
+        self.tile_solid_232 = true;
+        self.tile_solid_56 = true;
+        self.tile_solid_481 = true;
     }
 
     #[inline]
@@ -3329,6 +3641,148 @@ mod tests {
         let mut classic = super::World::new("classic".into(), 100, 100);
         classic.scan_skyblock_low_tiles();
         assert!(!classic.skyblock_low_tiles, "classic worlds never low-tiles");
+    }
+
+    /// A06-0004 — `WorldGen.CountTiles` / `AddUpAlignmentCounts` and the
+    /// `UpdateWorld` 30-tick column clock (`WorldGen.cs:71916-72052,72080,
+    /// 72280-72293`), plus the load-time `tileCounts` fold
+    /// (`WorldFile.cs:2719-2747`). WRITTEN NOT RUN (code-only).
+    #[test]
+    fn a06_0004_count_tiles_census_fills_dryad_bytes() {
+        fn put(w: &mut super::World, x: i32, y: i32, kind: u16) {
+            let i = w.index(x, y);
+            w.tiles[i].kind = kind;
+            w.tiles[i].flags |= crate::tile::FLAG_ACTIVE;
+        }
+
+        // 8×120 world, surface 60 → band 1 = y 40..61 (weight 5),
+        // band 2 = y 61..80 (weight 1).
+        let mut w = super::World::new("census".into(), 8, 120);
+        w.world_surface = 60.0;
+        // Column 0: y 40..60 dirt (2) → 20×5 = 100; y 61..80 corrupt grass
+        // (23) → 19×1 = 19.
+        for y in 40..60 {
+            put(&mut w, 0, y, 2);
+        }
+        for y in 61..80 {
+            put(&mut w, 0, y, 23);
+        }
+        // Column 1: y 45..55 crimson (199) → 10×5 = 50;
+        // y 62..72 hallow (109) → 10×1 = 10.
+        for y in 45..55 {
+            put(&mut w, 1, y, 199);
+        }
+        for y in 62..72 {
+            put(&mut w, 1, y, 109);
+        }
+
+        // 29 ticks: nothing scanned yet.
+        for _ in 0..29 {
+            w.count_tiles_tick(0);
+        }
+        assert_eq!((w.total_d, w.total_x), (29, 0));
+        // 30th tick: column 0 folded into the sweep totals, table cleared,
+        // published bytes untouched until the X == 0 wrap call.
+        w.count_tiles_tick(0);
+        assert_eq!((w.total_d, w.total_x), (0, 1));
+        assert_eq!(
+            (w.total_good2, w.total_evil2, w.total_blood2, w.total_solid2),
+            (0, 19, 0, 119)
+        );
+        assert!(
+            w.tile_counts.iter().all(|&c| c == 0),
+            "AddUpAlignmentCounts clears tileCounts"
+        );
+        assert_eq!((w.t_good, w.t_evil, w.t_blood), (0, 0, 0));
+
+        // 30th..60th tick: column 1 (crimson above the surface, hallow below).
+        for _ in 0..30 {
+            w.count_tiles_tick(0);
+        }
+        assert_eq!(
+            (
+                w.total_x,
+                w.total_good2,
+                w.total_evil2,
+                w.total_blood2,
+                w.total_solid2
+            ),
+            (2, 10, 19, 50, 179)
+        );
+
+        // Columns 2..7 are empty: 6×30 ticks wrap totalX to 0; the publish
+        // only happens on the NEXT CountTiles(0).
+        for _ in 0..(6 * 30) {
+            w.count_tiles_tick(0);
+        }
+        assert_eq!(w.total_x, 0);
+        assert_eq!((w.t_good, w.t_evil, w.t_blood), (0, 0, 0));
+        // The wrap call publishes the completed sweep:
+        // good 10/179 = 5.59 → 6, evil 19/179 = 10.61 → 11,
+        // blood 50/179 = 27.93 → 28; totals restart, column 0 re-counts.
+        for _ in 0..30 {
+            w.count_tiles_tick(0);
+        }
+        assert_eq!(w.total_x, 1);
+        assert_eq!((w.t_good, w.t_evil, w.t_blood), (6, 11, 28));
+        assert_eq!(w.total_solid2, 119);
+        assert_eq!(w.total_evil2, 19);
+
+        // A client (`netMode == 1`) never ticks the census.
+        let mut client = super::World::new("client".into(), 8, 120);
+        client.world_surface = 60.0;
+        for _ in 0..300 {
+            client.count_tiles_tick(1);
+        }
+        assert_eq!((client.total_d, client.total_x), (0, 0));
+        assert_eq!(client.total_solid2, 0);
+
+        // `Math.Round` is banker's rounding and the nonzero-total floor is 1:
+        // 5/200 = 2.5 → 2 (not 3), 3/200 = 1.5 → 2, 1/200 = 0.5 → 0 → floor 1.
+        let mut r = super::World::new("round".into(), 4, 40);
+        r.total_good2 = 5;
+        r.total_evil2 = 3;
+        r.total_blood2 = 1;
+        r.total_solid2 = 200;
+        r.count_tiles(0);
+        assert_eq!((r.t_good, r.t_evil, r.t_blood), (2, 2, 1));
+
+        // Load-time fold (`WorldFile.cs:2719-2747`): a run straddling
+        // worldSurface splits at `(int)(worldSurface - y + 1.0)`.
+        let mut l = super::World::new("load".into(), 4, 120);
+        l.world_surface = 50.5;
+        l.count_tile_run(23, 49, 2); // rows 49..=51: 2 rows ×5 + 1 row ×1 = 11
+        l.count_tile_run(109, 51, 0); // one hallow tile below the surface
+        l.add_up_alignment_counts(true);
+        assert_eq!((l.total_good2, l.total_evil2, l.total_solid2), (1, 11, 12));
+        l.count_tiles(0);
+        assert_eq!((l.t_good, l.t_evil, l.t_blood), (8, 92, 0));
+
+        // Host (`netMode == 2`): the X == 0 recount arms the 57 broadcast;
+        // the first sweep converts the seed totals on the next wrap.
+        let mut host = super::World::new("host".into(), 1, 120);
+        host.world_surface = 60.0;
+        put(&mut host, 0, 61, 23);
+        for _ in 0..30 {
+            host.count_tiles_tick(2);
+        }
+        assert!(host.world_evil_sync_pending, "host recount arms SendData(57)");
+        assert_eq!((host.t_good, host.t_evil, host.t_blood), (0, 0, 0));
+        host.world_evil_sync_pending = false;
+        for _ in 0..30 {
+            host.count_tiles_tick(2);
+        }
+        assert_eq!((host.t_good, host.t_evil, host.t_blood), (0, 100, 0));
+        assert!(host.world_evil_sync_pending);
+        // Single-player runs the same census but never arms a packet.
+        let mut sp = super::World::new("sp".into(), 1, 120);
+        sp.world_surface = 60.0;
+        put(&mut sp, 0, 61, 23);
+        for _ in 0..60 {
+            sp.count_tiles_tick(0);
+        }
+        assert_eq!((sp.t_good, sp.t_evil, sp.t_blood), (0, 100, 0));
+        assert!(!sp.world_evil_sync_pending);
     }
 
     /// I6-2 — `Skyblock.Calculate`'s no* ledgers (`WorldGen.cs:3102-3189`

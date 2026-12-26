@@ -985,19 +985,10 @@ pub(crate) fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
-    // SmoothWorld clears 190/192 until Piles restores them; Reset clears
-    // ShimmerBlock 659 for the whole pass loop (`WorldGen.cs:11511`); the
-    // live `Main.tileSolid[484]` slot follows the DesertBiome / SettleLiquids
-    // pokes (`WorldGen.cs:12548`/`:16303`).
-    if (t.kind == 190 && !world.tile_solid_190)
-        || (t.kind == 192 && !world.tile_solid_192)
-        || (t.kind == 659 && !world.tile_solid_659)
-        || (t.kind == 484 && !world.tile_solid_484)
-    {
-        return false;
-    }
+    // `A06-0015`: the live `Main.tileSolid` table (190/192/659/484/481-483/
+    // 162/225/226/229/232/56 windows ride the World slots).
     t.active()
-        && TILE_SOLID.has(t.kind)
+        && world.tile_solid_live(t.kind)
         && !TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
         && t.slope() == 0

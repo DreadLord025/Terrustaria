@@ -89,9 +89,9 @@ fn add_crystal(world: &mut World, i: i32, j: i32, kind: u16, skyblock: bool) -> 
     let tile_solid = |kind: u16| {
         TILE_SOLID.has(kind)
             && !(ftw && kind == 56)
-            && !(kind == 190 && !world.tile_solid_190)
-            && !(kind == 192 && !world.tile_solid_192)
-            && !(kind == 659 && !world.tile_solid_659)
+            // `A06-0015`: live `Main.tileSolid` (162/226/190/192/484/481-483/
+            // 659 windows at the LifeCrystals pass).
+            && world.tile_solid_live(kind)
     };
     for k in j..world.height {
         let floor_solid = world

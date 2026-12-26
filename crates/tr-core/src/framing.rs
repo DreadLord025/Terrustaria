@@ -3341,6 +3341,44 @@ fn reframe_area_inner(
     )
 }
 
+// `WorldGen.generatingWorld` (`WorldGen.cs:4250`): true for the whole
+// `GenerateWorld` run (`:11099`, cleared in the `finally` at `:11120`). The
+// worldgen pass loop (`worldgen::pipeline::apply_step`) arms this depth
+// counter, so every framing helper reached from a pass — `CleanupArea`,
+// `Convert`, `GERunner`, `SpreadGrass`, the `KillTile` tails — sees the C#
+// `if (!generatingWorld && ...) TileFrameCosmetic(...)` gate
+// (`WorldGen.cs:82889`): no `Next(0, 3)` variant roll and no generic frame
+// rewrite while generating (A06-0007). Strictly generation-only; the
+// load-settle `isGeneratingOrLoadingWorld` flag is a separate counter
+// (`edit::with_generating_or_loading`).
+thread_local! {
+    static GENERATING_WORLD: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// `WorldGen.generatingWorld` for the cosmetic `TileFrame` gate
+/// (`WorldGen.cs:82889`, A06-0007).
+pub(crate) fn generating_world() -> bool {
+    GENERATING_WORLD.with(|d| d.get() > 0)
+}
+
+/// Runs `f` under `WorldGen.generatingWorld = true`. Panic-safe: the guard
+/// restores the previous depth on drop.
+pub(crate) fn with_generating_world<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(u32);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            GENERATING_WORLD.with(|d| d.set(self.0));
+        }
+    }
+    let prev = GENERATING_WORLD.with(|d| {
+        let p = d.get();
+        d.set(p + 1);
+        p
+    });
+    let _restore = Restore(prev);
+    f()
+}
+
 /// The body of [`reframe_area_inner`] with an explicit `genRand` stream:
 /// `pass_rng = Some` draws every reset roll from the worldgen pass stream
 /// (`Main.rand`, what C# `WorldGen.genRand` is inside a pass — `GenBase.cs:9`),
@@ -3410,14 +3448,28 @@ fn reframe_area_inner_rng(
                     }
                 } else if !(important.get(kind as usize).copied().unwrap_or(false)
                     || crate::tileobject::frame_important(kind))
+                    && !generating_world()
                 {
+                    // `WorldGen.cs:82889` — `if (!generatingWorld && ...)
+                    // TileFrameCosmetic(i, j, tile, resetFrame)`: while
+                    // generating, a generic tile gets NO variant roll
+                    // (`:83217`) and NO frame rewrite (A06-0007). The
+                    // inactive cleanup, the drip arm above and `CheckTorch`
+                    // below are the C# `TileFrame`/`TileFrameImportant` halves
+                    // that still run under generatingWorld.
                     // `Main.tileFrameImportant[type]` is the compiled boot
                     // table (`Main.cs:1429`); the per-world mirror is only a
                     // partial boot-statics subset (`boot_statics`), so OR the
                     // compiled truth in — otherwise a generated/fixture world
                     // generic-frames a frame-important tile and clobbers its
                     // stored frames (the 549 re-roll, the 138 boulder frames).
-                    let variant = if is_centre && reset {
+                    // A06-0003 / `WorldGen.cs:82910-82914`, `:83215-83219`:
+                    // `TileFrameCosmetic`'s `case 80` dispatches to
+                    // `CactusFrame(i, j)` BEFORE the generic merge chain, so a
+                    // cactus centre never draws the `resetFrame` roll
+                    // (`genRand.Next(0, 3)`) and never rewrites `frameNumber`
+                    // — only the generic/self-frame arms do.
+                    let variant = if is_centre && reset && kind != 80 {
                         let rolled = match pass_rng.as_mut() {
                             Some(r) => r.next_range(0, 3) as usize,
                             None => world.frame_rng.next_range(0, 3) as usize,

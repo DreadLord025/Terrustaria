@@ -280,6 +280,20 @@ impl tr_core::growth::GrowthSink for GrowthInlineSink<'_> {
     }
 }
 
+/// A09-0013 — the growth tick's `WorldGen.UpdateWorld` census step
+/// (`WorldGen.cs:72280-72293`). `World::count_tiles_tick` owns `CountTiles`
+/// (A06-0004); after it runs, the App's copies of `WorldGen.tGood/tEvil/
+/// tBlood` (`world_evil_*`, the g49 HUD seam / client store) follow the
+/// World fields it published (`WorldGen.cs:71924-71938`), so both stay in
+/// step on SP/host as well as on a client receiving `57`.
+fn count_tiles_tick(app: &mut App) {
+    let net_mode = crate::bug_net::app_net_mode(app);
+    app.world.count_tiles_tick(net_mode);
+    app.world_evil_good = app.world.t_good;
+    app.world_evil_evil = app.world.t_evil;
+    app.world_evil_blood = app.world.t_blood;
+}
+
 pub(crate) fn update_growth(app: &mut App, dt: f32) {
     // The hardmode switch (`WorldGen.StartHardmode`, `WorldGen.cs:31701-
     // 31719`): the dev trigger `TR_HARDMODE=1` runs the runner half only —
@@ -310,6 +324,12 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
         super::step::FixedStepper::new(1.0 / 60.0, 8),
     );
     growth_step.tick(dt.min(0.25), |_| {
+        // A06-0004 / `WorldGen.UpdateWorld` (`WorldGen.cs:72280-72293`):
+        // `totalD++` every UpdateWorld tick on the `Main.netMode != 1` arm
+        // (SP/host) and, every 30th tick, the next `CountTiles(totalX)`
+        // column. Runs before the rate gate, like the C# (`:72280-72308`:
+        // the census sits ahead of `GetWorldUpdateRate`'s zero return).
+        count_tiles_tick(app);
         // `WorldGen.UpdateWorld`'s `SpawnStormLightning()` (`:71535`) —
         // before the update-rate early return, on the UpdateWorldGen stream.
         spawn_storm_lightning_tick(app);
@@ -890,6 +910,55 @@ mod tests {
         // `World::new` hard-codes seed 0.
         app.rngs.reset(app.world.seed as i32);
         app
+    }
+
+    /// A09-0013 / `WorldGen.UpdateWorld` census (`WorldGen.cs:72280-72293`) +
+    /// `CountTiles` publish (`:71916-71947`): 30 ticks recount one column; the
+    /// wrap call publishes the sweep's percentages into the World fields the
+    /// Dryad report reads (`world.t_good/t_evil/t_blood`) and into the App's
+    /// `world_evil_*` copies.
+    #[test]
+    fn a09_0013_census_tick_syncs_world_evil_copies() {
+        let mut app = fresh_app();
+        let mut world = World::new("census".into(), 1, 200);
+        world.world_surface = 100.0; // 40..101 weighs 5, 101..160 weighs 1
+        let put = |w: &mut World, y: i32, kind: u16| {
+            let idx = w.index(0, y);
+            w.tiles[idx] = tr_core::tile::Tile {
+                kind,
+                flags: tr_core::tile::FLAG_ACTIVE,
+                ..Default::default()
+            };
+        };
+        put(&mut world, 50, 2); // dirt above the surface: 5 solid
+        put(&mut world, 120, 23); // corrupt: 1 evil
+        put(&mut world, 130, 109); // hallow: 1 good
+        app.world = world;
+        app.world_evil_good = 0;
+        app.world_evil_evil = 0;
+        app.world_evil_blood = 0;
+        for _ in 0..30 {
+            super::count_tiles_tick(&mut app);
+        }
+        assert_eq!(
+            (app.world.t_good, app.world.t_evil, app.world.t_blood),
+            (0, 0, 0),
+            "the first X==0 publish has empty totals"
+        );
+        for _ in 0..30 {
+            super::count_tiles_tick(&mut app);
+        }
+        // solid = 5 + 1 + 1 = 7; 1/7*100 = 14.28 -> 14 for good and evil.
+        assert_eq!(
+            (app.world.t_good, app.world.t_evil, app.world.t_blood),
+            (14, 14, 0),
+            "the sweep publish lands in the World fields"
+        );
+        assert_eq!(
+            (app.world_evil_good, app.world_evil_evil, app.world_evil_blood),
+            (14, 14, 0),
+            "the App world_evil_* copies follow the publish"
+        );
     }
 
     /// The full tile grid + the metadata the growth pass reads or writes.

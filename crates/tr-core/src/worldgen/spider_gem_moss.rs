@@ -235,12 +235,9 @@ fn has_real_wall(world: &World, x: i32, y: i32) -> bool {
 /// window (`false` inside Spider Caves..Moss, `true` for stalac/webs/long-moss/
 /// runtime).
 fn tile_kind_solid(world: &World, kind: u16, bubble_solid: bool) -> bool {
-    let table = match kind {
-        162 => world.tile_solid_162,
-        TILE_HIVE => world.tile_solid_225,
-        _ => TILE_SOLID.has(kind),
-    };
-    table && (bubble_solid || !matches!(kind, 190 | 226 | 379))
+    // `A06-0015`: live `Main.tileSolid` (162/225/192/481-483/484/659/190/226
+    // windows ride the World slots); 379 stays the pass-local `bubble_solid`.
+    world.tile_solid_live(kind) && (bubble_solid || kind != 379)
 }
 
 /// `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`) — a null tile reads solid;
@@ -1606,6 +1603,18 @@ fn spread_spider(
             if let Some(t) = world.tile_mut(item.0, item.1) {
                 t.wall = WALL_SPIDER;
             }
+            // `:3654-3655`: `tile.wall = wall; SquareWallFrame(item.X, item.Y);`
+            // — `Framing.WallFrame` has no generatingWorld guard, so its centre
+            // reset roll rides the pass stream (A06-0016). The solid/has-wall
+            // arm above (`:3648-3652`) never frames.
+            let _ = crate::framing::reframe_walls_area_with_rng(
+                world,
+                item.0,
+                item.1,
+                1,
+                true,
+                &mut rng.0,
+            );
             let active = world.tile(item.0, item.1).is_some_and(|t| t.active());
             if !active {
                 if let Some(t) = world.tile_mut(item.0, item.1) {
@@ -2822,7 +2831,10 @@ fn place_long_moss(world: &mut World, x: i32, y: i32, rng: &mut Rng) {
             t.frame_x = 0;
             t.frame_y = frame_y as i16;
         }
-        crate::edit::square_tile_frame_gen_legacy(world, x, y);
+        // A06-0010 / `WorldGen.cs:60308` (`SquareTileFrame(i, j)` in PlaceTile's
+        // 184 arm): the pass `genRand` (`Main.rand`) stream, not a seed-fresh
+        // stand-in, under the worldgen generating flag.
+        crate::edit::square_tile_frame_gen_worldgen(world, x, y, &mut rng.0);
     }
     let brick_side = neighbours.iter().any(|&(nx, ny)| {
         world
@@ -2838,7 +2850,8 @@ fn place_long_moss(world: &mut World, x: i32, y: i32, rng: &mut Rng) {
             t.frame_x = 0;
             t.frame_y = frame_y as i16;
         }
-        crate::edit::square_tile_frame_gen_legacy(world, x, y);
+        // A06-0010 / `WorldGen.cs:60316` — same live pass-RNG `SquareTileFrame`.
+        crate::edit::square_tile_frame_gen_worldgen(world, x, y, &mut rng.0);
     }
 }
 

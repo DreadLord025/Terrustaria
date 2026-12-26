@@ -105,8 +105,10 @@ fn build_island(world: &mut World, cx: i32, cy: i32, lake: bool, rng: &mut super
         // `:79681-79719`: the dry surface pockets retype to `num8`.
         surface_pockets(world, bounds, kind, rng);
     }
-    // `:79720-79741` / `:80146-80166`: the wall-73 interior flood.
-    flood_cloud_walls_bbox(world, bounds);
+    // `:79720-79741` / `:80146-80166`: the wall-73 interior flood. The dry
+    // CloudIsland arm calls `SquareWallFrame` (`:79738`); CloudLake does not
+    // (`:80163-80164`) — A06-0016.
+    flood_cloud_walls_bbox(world, bounds, !lake, rng);
     // `:79742-79786` / `:80167-80211`: the per-column water pass.
     column_water(world, bounds, kind, rng);
     // `:79787-79826` / `:80212-80251`: the satellite puffs.
@@ -940,7 +942,7 @@ fn variant_cloud_island(
     variant_surface_ring(world, i, bounds.2, surface_kind, rng);
     variant_surface_pockets(world, bounds, surface_kind, rng);
     // `:78843-78864`: the wall-73 flood over the body bbox ±20.
-    flood_cloud_walls_bbox(world, bounds);
+    flood_cloud_walls_bbox(world, bounds, true, rng);
     variant_column_water(world, bounds, rng);
     variant_satellites(world, bounds, blob_kind, rng);
 }
@@ -948,8 +950,15 @@ fn variant_cloud_island(
 /// The wall-73 flood over a body bbox (`:78843-78864` / `:79279-79300`,
 /// also the `CloudIsland`/`CloudLake` flood at `:79720-79741` /
 /// `:80146-80166`) — the 3×3 active + no-foreign-wall test, the C# bbox
-/// bounds ±20.
-fn flood_cloud_walls_bbox(world: &mut World, bounds: (i32, i32, i32, i32)) {
+/// bounds ±20. `reframe` is the C# `SquareWallFrame(x, y)` after the write
+/// (`:78861`/`:79297`/`:79738`; absent on CloudLake `:80163-80164`) — its
+/// centre reset roll rides the pass stream (A06-0016).
+fn flood_cloud_walls_bbox(
+    world: &mut World,
+    bounds: (i32, i32, i32, i32),
+    reframe: bool,
+    rng: &mut super::Rng,
+) {
     let (num4, num5, num6, num7) = bounds;
     for x in (num4 - 20)..=(num5 + 20) {
         for y in (num6 - 20)..=(num7 + 20) {
@@ -970,6 +979,16 @@ fn flood_cloud_walls_bbox(world: &mut World, bounds: (i32, i32, i32, i32)) {
             if clear {
                 let i = world.index(x, y);
                 world.tiles[i].wall = WALL_CLOUD;
+                if reframe {
+                    let _ = crate::framing::reframe_walls_area_with_rng(
+                        world,
+                        x,
+                        y,
+                        1,
+                        true,
+                        &mut rng.0,
+                    );
+                }
             }
         }
     }

@@ -430,6 +430,35 @@ pub enum TileInteraction {
         buff_type: i32,
         buff_time: i32,
     },
+    /// A06-0002 / `Player.cs:32749-32802`: the old weapon rack (334) arm.
+    /// Vanilla consumes the click (`flag2 = true`) on the
+    /// `!UsingOrReusingItem` branch; the held-item fit test, `PlaceWeapon`
+    /// and the `frameX >= 5000` fail-hit decode are app-side (they need the
+    /// inventory and the world writes).
+    WeaponRackUse {
+        x: i32,
+        y: i32,
+    },
+    /// A06-0002 / `Player.cs:32803-32864`: the gem lock (440) arm. `row` is
+    /// `frameY / 54` (0 = off row → the on branch, 1 = on row → the off
+    /// branch) and `gem` is the gem item decoded from `frameX / 54`
+    /// (`:32806-32834`; `None` = unknown column, the arm is inert but still
+    /// consumes the click).
+    GemLockUse {
+        x: i32,
+        y: i32,
+        row: i32,
+        gem: Option<u16>,
+    },
+    /// A06-0002 / `Player.cs:32865-32894`: the six tile-entity right-click
+    /// arms — 395 item frame, 698 dead-cells display jar, 520 food platter,
+    /// 471 weapons rack, 470 display doll, 475 hat rack. Every arm sets
+    /// `flag2 = true`; the TE `OnPlayerInteraction` bodies are app-side.
+    TileEntityUse {
+        x: i32,
+        y: i32,
+        kind: u16,
+    },
 }
 
 /// The world-interaction dispatcher — the port of the right-click tile hook:
@@ -645,6 +674,44 @@ pub fn interact_at_with_lang(
     // same way the dials/banks do, before the registry lookup.
     if matches!(t.kind, 497 | 89 | 102 | 487) {
         return chair_sit_target(world, i, j, direction);
+    }
+    // A06-0002 / `Player.cs:32749-32894`: the literal arms of
+    // `TileInteractionsUse` that sit between the Eternia Crystal Stand (466)
+    // and the buff stations (125...): the old weapon rack 334, the gem lock
+    // 440 and the six tile-entity tiles (395 item frame, 698 dead-cells jar,
+    // 520 food platter, 471 weapons rack, 470 display doll, 475 hat rack).
+    // Every arm consumes the click (`flag2 = true`); the held-item gates and
+    // the TE/player writes live in the app. The `!UsingOrReusingItem` gates
+    // on 334/395/698 are checked by the app caller (the core has no player).
+    if t.kind == 334 {
+        return TileInteraction::WeaponRackUse { x: i, y: j };
+    }
+    if t.kind == 440 {
+        let col = i32::from(t.frame_x) / 54;
+        let row = i32::from(t.frame_y) / 54;
+        let gem = match col {
+            0 => Some(1526),
+            1 => Some(1524),
+            2 => Some(1525),
+            3 => Some(1523),
+            4 => Some(1522),
+            5 => Some(1527),
+            6 => Some(3643),
+            _ => None,
+        };
+        return TileInteraction::GemLockUse {
+            x: i,
+            y: j,
+            row,
+            gem,
+        };
+    }
+    if matches!(t.kind, 395 | 698 | 520 | 471 | 470 | 475) {
+        return TileInteraction::TileEntityUse {
+            x: i,
+            y: j,
+            kind: t.kind,
+        };
     }
     // W4-c39 exec (research/114 §1h): the Slice of Cake (621) dispatch arm
     // DROPPED — f34's `StationBuff { kind, buff_type, buff_time }` route covers
@@ -3818,5 +3885,60 @@ mod tests {
             TileInteraction::None
         ));
         assert!(!w.fast_forward_to_dawn);
+    }
+
+    /// A06-0002 — `Player.cs:32749-32894`: the old weapon rack 334, the gem
+    /// lock 440 (column → gem, row → on/off) and the six tile-entity kinds
+    /// answer their own variants instead of falling into `StationInteract`.
+    #[test]
+    fn a06_0002_interact_at_dispatches_weapon_rack_gem_lock_and_te_kinds() {
+        let blocked = no_blocker as fn(i32, i32) -> bool;
+        // 334: `WeaponRackUse` carrying the clicked cell.
+        let mut w = object_world();
+        set_object_cell(&mut w, 10, 19, 334, 0, 0);
+        match interact_at(&mut w, 10, 19, 1, &blocked, &mut rng()) {
+            TileInteraction::WeaponRackUse { x, y } => assert_eq!((x, y), (10, 19)),
+            other => panic!("kind 334: expected WeaponRackUse, got {other:?}"),
+        }
+        // 440: `frameX / 54` picks the gem (0→1526, 1→1524, 2→1525,
+        // 3→1523, 4→1522, 5→1527, 6→3643), `frameY / 54` picks the branch.
+        for (col, gem) in [
+            (0i16, 1526u16),
+            (1, 1524),
+            (2, 1525),
+            (3, 1523),
+            (4, 1522),
+            (5, 1527),
+            (6, 3643),
+        ] {
+            for (row, off_y) in [(0i16, 0i16), (1, 54i16)] {
+                let mut w = object_world();
+                set_object_cell(&mut w, 10, 19, 440, col * 54, off_y);
+                match interact_at(&mut w, 10, 19, 1, &blocked, &mut rng()) {
+                    TileInteraction::GemLockUse {
+                        x,
+                        y,
+                        row: r,
+                        gem: g,
+                    } => {
+                        assert_eq!((x, y), (10, 19));
+                        assert_eq!(r, i32::from(row), "col {col}");
+                        assert_eq!(g, Some(gem), "col {col} gem");
+                    }
+                    other => panic!("kind 440 col {col}: expected GemLockUse, got {other:?}"),
+                }
+            }
+        }
+        // The six TE tiles: `TileEntityUse` carrying the clicked cell + kind.
+        for kind in [395u16, 698, 520, 471, 470, 475] {
+            let mut w = object_world();
+            set_object_cell(&mut w, 10, 19, kind, 0, 0);
+            match interact_at(&mut w, 10, 19, 1, &blocked, &mut rng()) {
+                TileInteraction::TileEntityUse { x, y, kind: k } => {
+                    assert_eq!((x, y, k), (10, 19, kind))
+                }
+                other => panic!("kind {kind}: expected TileEntityUse, got {other:?}"),
+            }
+        }
     }
 }

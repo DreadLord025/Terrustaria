@@ -186,8 +186,10 @@ pub(crate) fn pass_smooth_world(world: &mut World, rng: &mut Rng) {
         }
         // `:64542-64545` — `else if (TileID.Sets.TruncatesWalls[tile.type])
         // SquareWallFrame(i, j)`: the radius-1 wall reframe (`:81707`).
+        // A06-0006 / `Framing.cs:390`: the reset roll rides the pass stream,
+        // not `world.frame_rng`.
         if td::SET_TRUNCATES_WALLS.has(kind) {
-            let _ = crate::framing::reframe_walls_area(w, x, y, 1, true);
+            let _ = crate::framing::reframe_walls_area_with_rng(w, x, y, 1, true, &mut rng.0);
         }
         // `:64546-64547` — `tile.type = 0; tile.inActive(false)`.
         w.tiles[idx].kind = 0;
@@ -376,11 +378,13 @@ pub(crate) fn pass_smooth_world(world: &mut World, rng: &mut Rng) {
             t.frame_x = 0;
             t.frame_y = 0;
         }
-        {
-            let t = &mut w.tiles[i];
-            t.flags |= FLAG_ACTIVE;
-            t.kind = 235;
-        }
+        // A06-0017 / `WorldGen.cs:60530-60534` (`PlaceTile` case 235:
+        // `Place3x1(i, j, 235); SquareTileFrame(i, j);`) and
+        // `TeleporterGenerator.cs:255`: the 5-border gate, 3-cell clear scan
+        // (all three inactive), `SolidTile2` floor under every column and the
+        // 3×1 frame write (frameX 0/18/36, frameY 0) all live in
+        // [`super::place_helpers::place_3x1`].
+        super::place_helpers::place_3x1(w, x, y, 235, 0);
         crate::edit::square_tile_frame_gen_legacy(w, x, y);
     }
     fn teleporter_place_plate(w: &mut World, x: i32, y: i32, style: i32) -> bool {
@@ -4682,6 +4686,79 @@ mod tests {
             a.tiles.iter().any(|t| t.active() && t.kind == 488),
             "a fallen log landed"
         );
+    }
+}
+
+#[cfg(test)]
+mod a06_0017_tests {
+    use super::*;
+
+    /// A06-0017 / `WorldGen.cs:60530-60534` (`PlaceTile` case 235):
+    /// `TeleporterGenerator.PlaceTeleporter` (`TeleporterGenerator.cs:255`)
+    /// routes 235 through `Place3x1` — three active cells with frameX
+    /// 0/18/36 and frameY 0 — then `SquareTileFrame`. The pre-fix port wrote
+    /// only the centre cell, leaving a broken 1/3 teleporter that `Check3x1`
+    /// (`WorldGen.cs:49602-49652`) rejects.
+    #[test]
+    fn a06_0017_teleporter_place_tile_235_lays_full_3x1() {
+        // 481 (cracked brick) is `TILE_SOLID` but outside
+        // `SET_CAN_BE_CLEARED_DURING_GENERATION`, so the SmoothWorld repair
+        // blocks leave this seat floor untouched (dirt/stone would not).
+        let floor_kind = 481u16;
+        let mut w = World::new("tp235".into(), 800, 400);
+        w.seeds = SeedFlags::SKYBLOCK;
+        w.micro_seeds = MicroSeedFlags::ADD_TELEPORTERS;
+        w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        w.frame_important[235] = true;
+        for x in 370..=430 {
+            let i = w.index(x, 120);
+            w.tiles[i].kind = floor_kind;
+            w.tiles[i].flags = FLAG_ACTIVE;
+        }
+        let mut rng = Rng::from_seed(3);
+        pass_smooth_world(&mut w, &mut rng);
+
+        let mut cells: Vec<(i32, i32, Tile)> = Vec::new();
+        for y in 0..w.height {
+            for x in 0..w.width {
+                let t = *w.tile(x, y).unwrap();
+                if t.active() && t.kind == 235 {
+                    cells.push((x, y, t));
+                }
+            }
+        }
+        assert!(
+            cells.len() >= 3,
+            "the teleporter pass placed at least one teleporter (got {} cells)",
+            cells.len()
+        );
+        assert_eq!(cells.len() % 3, 0, "every teleporter is a 3-cell object");
+        let mut lefts: Vec<(i32, i32)> = cells
+            .iter()
+            .filter(|(_, _, t)| t.frame_x == 0 && t.frame_y == 0)
+            .map(|(x, y, _)| (*x, *y))
+            .collect();
+        lefts.sort();
+        assert!(!lefts.is_empty(), "each teleporter has a frameX=0 left cell");
+        assert_eq!(
+            lefts.len() * 3,
+            cells.len(),
+            "every 235 cell belongs to a frameX=0 triplet"
+        );
+        for (lx, y) in lefts {
+            assert!(lx >= 379, "left cell comes from a valid generator seat ({lx})");
+            for (col, fx) in [(lx, 0i16), (lx + 1, 18), (lx + 2, 36)] {
+                let t = *w.tile(col, y).unwrap();
+                assert!(
+                    t.active() && t.kind == 235 && t.frame_x == fx && t.frame_y == 0,
+                    "3x1 cell ({col},{y}) must be active 235 frameX {fx} frameY 0; got active={} kind={} frameX={} frameY={}",
+                    t.active(),
+                    t.kind,
+                    t.frame_x,
+                    t.frame_y
+                );
+            }
+        }
     }
 }
 

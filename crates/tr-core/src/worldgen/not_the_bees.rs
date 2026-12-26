@@ -60,7 +60,7 @@ use super::noise::Rng;
 use super::pipeline::{GenVars, Streams};
 use super::spider_gem_moss::spider_wall_remover;
 use super::GenOptions;
-use crate::edit::{kill_tile, kill_tile_legacy};
+use crate::edit::kill_tile;
 use crate::growth::{
     grow_tree, place_flower_tile, spread_grass_bubble_rng, try_growing_tree_by_type,
 };
@@ -175,7 +175,9 @@ fn solid_tile(world: &World, x: i32, y: i32, bubble_solid: bool) -> bool {
         return false;
     };
     t.active()
-        && td::TILE_SOLID.has(t.kind)
+        // `A06-0015`: live `Main.tileSolid` (192/162/225/56/190/481-483/484/
+        // 659 windows ride the World slots).
+        && world.tile_solid_live(t.kind)
         && !td::TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
         && t.slope() == 0
@@ -189,7 +191,7 @@ fn solid_tile2(world: &World, x: i32, y: i32, bubble_solid: bool) -> bool {
         return false;
     };
     t.active()
-        && td::TILE_SOLID.has(t.kind)
+        && world.tile_solid_live(t.kind)
         && ((td::SET_PLATFORMS.has(t.kind) && (t.half_brick() || t.top_slope()))
             || t.slope() == 0)
         && !t.half_brick()
@@ -205,7 +207,9 @@ fn solid_tile2(world: &World, x: i32, y: i32, bubble_solid: bool) -> bool {
 fn solid_or_sloped(world: &World, x: i32, y: i32, obsidian_non_solid: bool) -> bool {
     world.tile(x, y).is_some_and(|t| {
         t.active()
-            && td::TILE_SOLID.has(t.kind)
+            // `A06-0015`: live `Main.tileSolid`; `obsidian_non_solid` stays as
+            // the explicit FTW LifeCrystals window marker.
+            && world.tile_solid_live(t.kind)
             && !(obsidian_non_solid && t.kind == 56)
             && !td::TILE_SOLID_TOP.has(t.kind)
             && !t.inactive()
@@ -828,7 +832,9 @@ fn not_the_bees_cell(
 /// and the plant above swaps to the evil plant (or dies if detritus/herbs).
 /// `radius` is 20 (10 on remix); `crimson` picks the 662/201 pair over 661/24.
 /// The plant swap is `PlaceTile`'s flower arm (`:60104-60166`), so its
-/// `genRand` draws ride `rng`.
+/// `genRand` draws ride `rng`. A06-0010 / `WorldGen.cs:25752/25763/25778/25788`:
+/// the `KillTile` calls likewise draw on that same pass `genRand` (`Main.rand`),
+/// so the kills ride `rng` instead of a seed-fresh stand-in stream.
 fn evil_radius(world: &mut World, rng: &mut Rng, m: i32, n: i32, radius: i32, crimson: bool) {
     let (jungle, plant) = if crimson {
         (TILE_CRIMSON_JUNGLE, TILE_CRIMSON_PLANTS)
@@ -839,7 +845,7 @@ fn evil_radius(world: &mut World, rng: &mut Rng, m: i32, n: i32, radius: i32, cr
         for y in n - radius..=n + radius {
             if active_at(world, x, y) && kind_at(world, x, y) == TILE_JUNGLE_GRASS {
                 if kind_at(world, x, y + 1) == TILE_BEE_HIVE {
-                    kill_tile_legacy(world, x, y + 1, true);
+                    kill_tile(world, x, y + 1, true, &mut rng.0);
                 }
                 set_kind(world, x, y, jungle);
                 let above = kind_at(world, x, y - 1);
@@ -851,14 +857,14 @@ fn evil_radius(world: &mut World, rng: &mut Rng, m: i32, n: i32, radius: i32, cr
                 } else if crimson && (above == TILE_PLANT_DETRITUS || above == TILE_IMMATURE_HERBS) {
                     // `:25507-25515` — the CRIMSON arm nests this else-if
                     // inside the `active && type == 60` block.
-                    kill_tile_legacy(world, x, y - 1, true);
+                    kill_tile(world, x, y - 1, true, &mut rng.0);
                 }
             } else if !crimson {
                 // `:25487-25490` — the CORRUPT arm's else-if hangs off the
                 // 60 test itself (every non-60 cell in the radius).
                 let above = kind_at(world, x, y - 1);
                 if above == TILE_PLANT_DETRITUS || above == TILE_IMMATURE_HERBS {
-                    kill_tile_legacy(world, x, y - 1, true);
+                    kill_tile(world, x, y - 1, true, &mut rng.0);
                 }
             }
         }

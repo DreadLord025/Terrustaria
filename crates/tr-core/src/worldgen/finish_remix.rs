@@ -69,7 +69,11 @@
 //!   The kind-5 arm calls `grow_tree` directly (the `:30650-30652` case-5 arm).
 //! - **`TileFrame`/`SquareTileFrame`** ride the post-pipeline framer (the
 //!   M5-STRUCT-5 idiom) — the 82/83/84 herb re-frames and the pad-move
-//!   re-frames draw nothing in-pass.
+//!   re-frames draw nothing in-pass. Exception (A06-0010): the
+//!   `SquareTileFrame(k, l)` right after the 661/662 → 109 replacement
+//!   (`:26801`) runs in-pass on the pass stream under the generating flag,
+//!   as do the band/dungeon/lily-pad `KillTile` calls (`kill_tile` with
+//!   `&mut rng.0`).
 //! - **The `Convert` seam** is the stream-threaded
 //!   `spread::convert_cell_flavor_rng` (M5-SPREAD-2c): the three band calls
 //!   pass the pass stream, so `Convert_ActuallyConvertTile`'s
@@ -90,7 +94,7 @@
 use super::noise::Rng;
 use super::pipeline::{GenVars, Streams};
 use super::GenOptions;
-use crate::edit::{kill_tile, kill_tile_legacy};
+use crate::edit::kill_tile;
 use crate::growth::{grow_tree, try_growing_tree_by_type};
 use crate::liquid::LiquidSystem;
 use crate::seeds::{MicroSeedFlags, SeedFlags};
@@ -305,7 +309,7 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
                 && k > BEACH_DISTANCE
                 && k < width - BEACH_DISTANCE
             {
-                remix_band_cell(world, k, l, ftw, ntb, drunk, tenth);
+                remix_band_cell(world, rng, k, l, ftw, ntb, drunk, tenth);
             }
             // `:26791-26845` — the surface conversion band (the Next(3)
             // draw runs for EVERY cell — the C# computes the condition
@@ -330,7 +334,11 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
                         let kind = kind_at(world, k, l);
                         if kind == TILE_CORRUPT_JUNGLE || kind == TILE_CRIMSON_JUNGLE {
                             set_kind(world, k, l, TILE_HALLOWED_GRASS);
-                            // SquareTileFrame rides the framer (module note).
+                            // A06-0010 / `WorldGen.cs:26801` — `SquareTileFrame(k, l)`
+                            // right after the 661/662 -> 109 replacement, on the live
+                            // `genRand` (`Main.rand == the pass stream`) under the
+                            // worldgen generating flag (no cosmetic variant roll).
+                            crate::edit::square_tile_frame_gen_worldgen(world, k, l, &mut rng.0);
                             if solid_tile(world, k, l) && !active_at(world, k, l - 1) {
                                 place_hallow_plant(world, rng, k, l);
                             }
@@ -370,9 +378,9 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
                     }
                 }
             }
-            // `:26850-26853` — the obsidian kill.
+            // `:26850-26853` — the obsidian kill (A06-0010: live pass genRand).
             if active_at(world, k, l) && kind_at(world, k, l) == TILE_OBSIDIAN {
-                kill_tile_legacy(world, k, l, true);
+                kill_tile(world, k, l, true, &mut rng.0);
             }
             // `:26854-26857` — the below-rock-layer dirt fill.
             if (l as f64) > world.rock_layer
@@ -472,7 +480,7 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
     for x in 0..width {
         for y in 0..height {
             if kind_at(world, x, y) == TILE_LILY_PAD {
-                check_lily_pad(world, x, y);
+                check_lily_pad(world, rng, x, y);
             }
         }
     }
@@ -480,7 +488,18 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
 
 /// The inland band cell (`:26716-26789`): the wall-87 water arm, then the
 /// FTW / NTB / drunk+anniversary drip arms (mutually exclusive else-if).
-fn remix_band_cell(world: &mut World, k: i32, l: i32, ftw: bool, ntb: bool, drunk: bool, tenth: bool) {
+/// A06-0010 / `WorldGen.cs:26731/26741/26760/26773/26783`: the `KillTile`
+/// calls draw on the live `genRand` (`Main.rand == the pass stream`).
+fn remix_band_cell(
+    world: &mut World,
+    rng: &mut Rng,
+    k: i32,
+    l: i32,
+    ftw: bool,
+    ntb: bool,
+    drunk: bool,
+    tenth: bool,
+) {
     let (wall, liquid, kind) = {
         let Some(t) = world.tile(k, l) else {
             return;
@@ -499,7 +518,7 @@ fn remix_band_cell(world: &mut World, k: i32, l: i32, ftw: bool, ntb: bool, drun
         // `:26725-26747` — the FTW lava arm.
         if liquid > 0 {
             if td::TILE_LAVA_DEATH.has(kind) {
-                kill_tile_legacy(world, k, l, true);
+                kill_tile(world, k, l, true, &mut rng.0);
             }
             if let Some(t) = world.tile_mut(k, l) {
                 t.set_liquid_kind(LiquidKind::Lava);
@@ -509,7 +528,7 @@ fn remix_band_cell(world: &mut World, k: i32, l: i32, ftw: bool, ntb: bool, drun
             set_kind(world, k, l, TILE_LAVA_DRIP);
         }
         if matches!(kind, TILE_CRISPY_HONEY | TILE_HONEY_BLOCK | TILE_SHIMMER_BLOCK | TILE_OBSIDIAN) {
-            kill_tile_legacy(world, k, l, true);
+            kill_tile(world, k, l, true, &mut rng.0);
         }
         // The 82/83/84 TileFrame rides the framer (module note).
     } else if ntb {
@@ -523,13 +542,13 @@ fn remix_band_cell(world: &mut World, k: i32, l: i32, ftw: bool, ntb: bool, drun
             set_kind(world, k, l, TILE_HONEY_DRIP);
         }
         if matches!(kind, TILE_CRISPY_HONEY | TILE_HONEY_BLOCK | TILE_SHIMMER_BLOCK | TILE_OBSIDIAN) {
-            kill_tile_legacy(world, k, l, true);
+            kill_tile(world, k, l, true, &mut rng.0);
         }
     } else if drunk && tenth {
         // `:26767-26789` — the drunk+anniversary shimmer arm.
         if liquid > 0 {
             if td::TILE_LAVA_DEATH.has(kind) {
-                kill_tile_legacy(world, k, l, true);
+                kill_tile(world, k, l, true, &mut rng.0);
             }
             if let Some(t) = world.tile_mut(k, l) {
                 t.set_liquid_kind(LiquidKind::Shimmer);
@@ -539,7 +558,7 @@ fn remix_band_cell(world: &mut World, k: i32, l: i32, ftw: bool, ntb: bool, drun
             set_kind(world, k, l, TILE_SHIMMER_DRIP);
         }
         if matches!(kind, TILE_CRISPY_HONEY | TILE_HONEY_BLOCK | TILE_SHIMMER_BLOCK | TILE_OBSIDIAN) {
-            kill_tile_legacy(world, k, l, true);
+            kill_tile(world, k, l, true, &mut rng.0);
         }
     }
 }
@@ -725,11 +744,13 @@ fn hive_wall_strip(world: &mut World) {
 /// 18, jungle 60 → 36 — the C#'s duplicated `type == 109` clause is dead),
 /// and the pad moves UP into an inactive liquid cell above, else DOWN
 /// into an inactive cell below (liquid-0 gate), else a non-platform
-/// non-solid floor kills it; an unknown floor kills it too.
-fn check_lily_pad(world: &mut World, x: i32, y: i32) {
+/// non-solid floor kills it; an unknown floor kills it too. `rng` is the
+/// shared FinalCleanup `genRand` stream (`Main.rand`): the `KillTile` calls
+/// (`:59808/59891/59901`) draw on it (A06-0010).
+fn check_lily_pad(world: &mut World, rng: &mut Rng, x: i32, y: i32) {
     // The netMode == 1 client gate is single-player-off in the port.
     if world.tile(x, y).is_some_and(|t| t.liquid_kind() != LiquidKind::Water) {
-        kill_tile_legacy(world, x, y, true);
+        kill_tile(world, x, y, true, &mut rng.0);
         return;
     }
     let mut num = y;
@@ -752,7 +773,7 @@ fn check_lily_pad(world: &mut World, x: i32, y: i32) {
         _ => None,
     };
     let Some(frame_row) = frame_row else {
-        kill_tile_legacy(world, x, y, true);
+        kill_tile(world, x, y, true, &mut rng.0);
         return;
     };
     if let Some(t) = world.tile_mut(x, y) {
@@ -782,7 +803,7 @@ fn check_lily_pad(world: &mut World, x: i32, y: i32) {
     if floor.is_some_and(|t| {
         !td::SET_PLATFORMS.has(t.kind) && (!td::TILE_SOLID.has(t.kind) || td::TILE_SOLID_TOP.has(t.kind))
     }) {
-        kill_tile_legacy(world, x, y, true);
+        kill_tile(world, x, y, true, &mut rng.0);
     }
 }
 

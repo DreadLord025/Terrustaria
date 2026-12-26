@@ -977,6 +977,10 @@ pub(crate) fn skyblock_island(
                 if let Some(t) = world.tile_mut(x, y) {
                     t.wall = num10;
                 }
+                // `:23666` `SquareWallFrame(x, y)`: `Framing.WallFrame` has no
+                // generatingWorld guard — its centre reset roll rides the pass
+                // stream (A06-0016). Tile half stays deferred.
+                let _ = crate::framing::reframe_walls_area_with_rng(world, x, y, 1, true, &mut rng.0);
             }
         }
     }
