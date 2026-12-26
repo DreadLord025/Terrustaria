@@ -459,12 +459,11 @@ impl App {
         // live `DrawBackground` of this frame both read the same latched
         // frame (C# bumps AFTER `DrawBackground`, `:63914`/`:63923-63931`).
         crate::render::bg::tick_magma_bg_frame();
-        // The capture's orb-family `Main.rand` stream + the `NewDust` cull
-        // inputs are read from `&self` BEFORE the disjoint field borrows
-        // below (the C# DrawCapture reads the live statics; the port's draws
-        // hold `&World`, so the frame stream rides a copy written back after
-        // the chunk render — the d54 break-seam convention).
-        let mut capture_orb_rand = self.world.frame_rng.clone();
+        // The capture's `NewDust` cull inputs are read from `&self` BEFORE
+        // the disjoint field borrows below. A07-0004 / `Main.cs:1391`: the
+        // orb-family `NewDust` rolls ride the same `main_rand` stream
+        // (`self.rngs.global()`, the bare `Main.rand` stand-in), never a
+        // `world.frame_rng` snapshot.
         let capture_spawn_ctx = self.spawn_ctx();
         // `Main.screenPosition.Y` at `Main.cs:58299` — the LIVE camera top in
         // unscaled world px (`camera - UnscaledSize*0.5`). The
@@ -581,7 +580,6 @@ impl App {
             dust: &mut self.dust,
             spawn_ctx: &capture_spawn_ctx,
             martian_light: self.martian_light,
-            orb_main_rand: &mut capture_orb_rand,
             orb_ctx: &capture_spawn_ctx,
             game_paused: self.game_paused,
             latest_filter_strength: self.filter_driver.latest_filter_strength,
@@ -711,9 +709,6 @@ impl App {
             .unwrap_or_default();
         let (_start, finished) = self.capture.draw_tick(&mut gpu_renderer);
         drop(gpu_renderer);
-        // Write the orb-family stream back (the fused path's
-        // `world.frame_rng = orb_rand`).
-        self.world.frame_rng = capture_orb_rand;
         if finished {
             // `CaptureCamera.FinishCapture` (`:395-399`): only the per-capture
             // `_scaledFrameBuffer` dies with the capture; the 2048²

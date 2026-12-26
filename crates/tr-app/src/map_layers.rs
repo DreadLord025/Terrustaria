@@ -31,7 +31,9 @@ pub(crate) struct MapOverlayContext<'a> {
     map_position: [f32; 2],
     /// The map's top-left on screen (`num - 10f * num5`, `Main.cs:55625`).
     map_offset: [f32; 2],
-    /// The minimap's screen rect (`Main.cs:55703`); `None` on the fullscreen.
+    /// The minimap's screen rect (`Main.cs:57223`, `miniMapX, miniMapY,
+    /// miniMapWidth, miniMapHeight`) as an XNA `Rectangle` `[x, y, width,
+    /// height]` (`mm_panel`); `None` on the fullscreen.
     clip: Option<[f32; 4]>,
     /// `num5`: the px-per-tile scale.
     map_scale: f32,
@@ -56,19 +58,13 @@ impl MapOverlayContext<'_> {
         }
         let pos = overlay_screen_pos(position, self.map_position, self.map_offset, self.map_scale);
         if let Some(c) = self.clip {
-            // `:46`: `_clippingRect.Contains(position.ToPoint())` — a HALF-OPEN
-            // integer test, not a float compare: `position.ToPoint()` truncates
-            // toward zero and the far edge `x+w`/`y+h` is excluded. Same
-            // `Rectangle.Contains(Point)` as the hover rects (`rect_contains_int`).
-            if !rect_contains_int(
-                pos[0] as i32,
-                pos[1] as i32,
-                c[0] as i32,
-                c[1] as i32,
-                c[2] as i32 - c[0] as i32,
-                c[3] as i32 - c[1] as i32,
-            ) {
-                return false; // `:45-48`: `DrawResult.Culled`
+            // `MapOverlayDrawContext.cs:41`: `_clippingRect.Contains(position.ToPoint())`
+            // — a HALF-OPEN integer test, not a float compare: `position.ToPoint()`
+            // truncates toward zero and the far edge `x+w`/`y+h` is excluded.
+            // Same `Rectangle.Contains(Point)` as the hover rects
+            // (`rect_contains_int`). A07-0006: `clip` is `[x, y, w, h]`.
+            if !clip_contains_int(c, pos) {
+                return false; // `:41-44`: `DrawResult.Culled`
             }
         }
         let (drawn_pos, drawn_size) =
@@ -116,14 +112,7 @@ impl MapOverlayContext<'_> {
             (position[1] - self.map_position[1]) * self.map_scale + self.map_offset[1],
         ];
         if let Some(c) = self.clip {
-            if !rect_contains_int(
-                pos[0] as i32,
-                pos[1] as i32,
-                c[0] as i32,
-                c[1] as i32,
-                c[2] as i32 - c[0] as i32,
-                c[3] as i32 - c[1] as i32,
-            ) {
+            if !clip_contains_int(c, pos) {
                 return false; // `MapOverlayDrawContext.cs:41-44`
             }
         }
@@ -216,17 +205,10 @@ impl MapOverlayContext<'_> {
             (position[1] - self.map_position[1]) * self.map_scale + self.map_offset[1],
         ];
         if let Some(c) = self.clip {
-            // `:225`: same `Rectangle.Contains(position.ToPoint())` half-open
-            // integer clip as the plain `Draw` (`:46`) — truncate, far edge out.
-            if !rect_contains_int(
-                pos[0] as i32,
-                pos[1] as i32,
-                c[0] as i32,
-                c[1] as i32,
-                c[2] as i32 - c[0] as i32,
-                c[3] as i32 - c[1] as i32,
-            ) {
-                return false; // `:225-228`
+            // `:220`: same `Rectangle.Contains(position.ToPoint())` half-open
+            // integer clip as the plain `Draw` (`:41`) — truncate, far edge out.
+            if !clip_contains_int(c, pos) {
+                return false; // `:220-223`
             }
         }
         let origin = [size[0] * alignment[0], size[1] * alignment[1]];
@@ -380,6 +362,22 @@ impl MapOverlayContext<'_> {
 /// (research/140 §3).
 fn rect_contains_int(px: i32, py: i32, rx: i32, ry: i32, rw: i32, rh: i32) -> bool {
     px >= rx && px < rx + rw && py >= ry && py < ry + rh
+}
+
+/// `MapOverlayDrawContext`'s `_clippingRect.Contains(position.ToPoint())`
+/// (`MapOverlayDrawContext.cs:41`/`:220`): `clip` is an XNA `Rectangle`
+/// `[x, y, width, height]` (the minimap caller's `mm_panel`), tested
+/// half-open against the truncated screen position. A07-0006: the far edge
+/// is `x + width` / `y + height`, NOT `clip[2]`/`clip[3]` as coordinates.
+fn clip_contains_int(clip: [f32; 4], pos: [f32; 2]) -> bool {
+    rect_contains_int(
+        pos[0] as i32,
+        pos[1] as i32,
+        clip[0] as i32,
+        clip[1] as i32,
+        clip[2] as i32,
+        clip[3] as i32,
+    )
 }
 
 /// `MapOverlayDrawContext.Draw`'s position transform
@@ -1498,6 +1496,47 @@ mod tests {
         let (uv5, _) = team_spawn_frame(600, 20, [0.0, 0.0, 1.0, 1.0], 5);
         assert!((uv5[0] - 500.0 / 600.0).abs() < 1e-6, "col 5 starts at 500");
         assert!((uv5[2] - 598.0 / 600.0).abs() < 1e-6, "598 = 500 + 98");
+    }
+
+    /// A07-0006 — `MapOverlayDrawContext.cs:41`/`:220` + `Main.cs:57223`:
+    /// the minimap clip is the XNA `Rectangle(miniMapX, miniMapY, miniMapWidth,
+    /// miniMapHeight)` that the caller builds as `mm_panel` =
+    /// `scale_rect([origin_raw.x, origin_raw.y, 240, 240], map_scale)`, i.e.
+    /// `[x, y, w, h]`. The old `c[2] - c[0]` reading treated the width as an
+    /// x-coordinate (negative on any normal screen) and culled every layer.
+    #[test]
+    fn a07_0006_minimap_clip_rect_is_xywh_rectangle() {
+        // 1920x1080 screen, MapScale 0.75: origin_raw = (1628, 0) -> mm_panel
+        // = (1221, 0, 180, 180) (the same `scale_rect` the draw caller uses).
+        let panel = crate::ui::minimap::scale_rect([1628.0, 0.0, 240.0, 240.0], 0.75);
+        assert_eq!(panel, [1221.0, 0.0, 180.0, 180.0]);
+        // Inside the panel: near corner, middle, last truncated column/row.
+        assert!(clip_contains_int(panel, [1221.0, 0.0]), "panel origin");
+        assert!(clip_contains_int(panel, [1300.0, 90.0]), "panel centre");
+        assert!(clip_contains_int(panel, [1400.9, 179.9]), "last px column/row");
+        // Half-open `Rectangle.Contains`: far edge x+w / y+h and beyond culled.
+        assert!(!clip_contains_int(panel, [1401.0, 90.0]), "x+w excluded");
+        assert!(!clip_contains_int(panel, [1300.0, 180.0]), "y+h excluded");
+        assert!(!clip_contains_int(panel, [1220.0, 90.0]), "left of panel");
+        assert!(!clip_contains_int(panel, [1300.0, -1.0]), "above panel");
+        assert!(!clip_contains_int(panel, [1500.0, 90.0]), "right of panel");
+        // The regression: reading `panel[2]` (= 180) as x1 computed width
+        // 180 - 1221 = -1041, so `rect_contains_int` rejected even the origin.
+        assert!(!rect_contains_int(
+            1221,
+            0,
+            1221,
+            0,
+            180 - 1221,
+            180 - 0
+        ));
+        // A panel not touching the origin (second monitor / shifted origin):
+        // still cuts on its own [x, x+w) x [y, y+h) box, not on x1/y1.
+        let shifted = [2000.0f32, 300.0, 180.0, 180.0];
+        assert!(clip_contains_int(shifted, [2000.0, 300.0]), "near corner");
+        assert!(clip_contains_int(shifted, [2179.9, 479.9]), "last px column/row");
+        assert!(!clip_contains_int(shifted, [2180.0, 300.0]), "far x");
+        assert!(!clip_contains_int(shifted, [2000.0, 480.0]), "far y");
     }
 }
 

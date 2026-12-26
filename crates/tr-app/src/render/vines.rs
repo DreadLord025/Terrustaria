@@ -254,8 +254,9 @@ pub(crate) fn draw_vines(
     remix_world: bool,
     // `_isActiveAndNotPaused` (`:9298`) — the Dust roll gate.
     emit_effects: bool,
-    // `TileDrawing._rand` (`:9298`, `Next(480)`) — the shared leaf stream.
-    leaf_rng: &mut tr_core::tile_light::FastRandom,
+    // `TileDrawing._rand` (`:9298`, `Next(480)`) — the one persistent
+    // `UnifiedRandom` stream (`tile_draw_rand`, a07-0008), not a FastRandom.
+    rand: &mut tr_core::UnifiedRandom,
     // `Dust.NewDust(..., 267, ...)` (`:9301`): the dust pool, `Main.rand`
     // (`new_dust` internals) and the spawn cull context.
     dust: &mut tr_core::particles::DustPool,
@@ -302,7 +303,7 @@ pub(crate) fn draw_vines(
                         }
                     }
                     if emit_effects
-                        && leaf_rng.next(tr_render::animated_tiles::BIOME_DUST_GATE) == 0
+                        && rand.next_max(tr_render::animated_tiles::BIOME_DUST_GATE) == 0
                     {
                         let color = tr_core::particles::Color::new(
                             sight_color[0],

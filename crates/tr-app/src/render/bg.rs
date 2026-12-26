@@ -323,6 +323,20 @@ fn flat_cave_tint(light: [f32; 3], brightness: f32, shimmer: f32) -> [f32; 4] {
     ]
 }
 
+/// World-px top-left of a screen-space underground-backdrop point
+/// (`Main.cs:54928`/`:55227`/`:54862`: `... + screenPosition` with
+/// `GameViewMatrix.Zoom = Vector2.One` inside the layer target,
+/// `WorldSceneLayerTarget.cs:52`). The pass is laid out in world px and the
+/// background projection (or the target composite, `Main.cs:63919`) scales it
+/// (A07-0007).
+#[inline]
+fn underground_wpos(camera: Vec2, screen: Vec2, pos: [f32; 2]) -> [f32; 2] {
+    [
+        camera.x + (pos[0] - screen.x * 0.5),
+        camera.y + (pos[1] - screen.y * 0.5),
+    ]
+}
+
 /// One 16x16 cell of the underground backdrop, lit by the world tile behind it.
 ///
 /// `pos` is the screen-space top-left of the cell (C#'s
@@ -334,7 +348,6 @@ fn flat_cave_tint(light: [f32; 3], brightness: f32, shimmer: f32) -> [f32; 4] {
 fn push_cave_cell(
     r: &mut SpriteRenderer,
     camera: Vec2,
-    zoom: f32,
     screen: Vec2,
     tex: &BgTex,
     sx: f32,
@@ -372,11 +385,13 @@ fn push_cave_cell(
     let c = light.get(wx, wy);
     let du = (tex.uv[2] - tex.uv[0]) / tex.w;
     let dv = (tex.uv[3] - tex.uv[1]) / tex.h;
-    let wpos = [
-        camera.x + (pos[0] - screen.x * 0.5) / zoom,
-        camera.y + (pos[1] - screen.y * 0.5) / zoom,
-    ];
-    let size = [16.0 / zoom, 16.0 / zoom];
+    // A07-0007 / `WorldSceneLayerTarget.cs:52` + `Main.cs:63919`: the target
+    // render runs with `GameViewMatrix.Zoom = Vector2.One`, so `pos` is a world
+    // offset and the cell is a plain 16 world-px quad; the composite (layer
+    // target) / background projection (fused pass) scales it by `bg_zoom` /
+    // `world_zoom` about the view centre.
+    let wpos = underground_wpos(camera, screen, pos);
+    let size = [16.0, 16.0];
     match light_mode {
         CaveLight::Flat => {
             push_cave_span(
@@ -470,7 +485,7 @@ fn push_cave_cell(
                     )
                 };
                 push_cave_sub_quad(
-                    r, camera, zoom, screen, tex, sx, sy, pos, ox, oy, w, h, du, dv, tint,
+                    r, camera, screen, tex, sx, sy, pos, ox, oy, w, h, du, dv, tint,
                 );
             }
             // The slice arms are gated on `ugBackTransition == 0`, so there is
@@ -499,7 +514,7 @@ fn push_cave_cell(
                     ],
                 );
                 push_cave_sub_quad(
-                    r, camera, zoom, screen, tex, sx, sy, pos, ox, oy, 8.0, 8.0, du, dv, tint,
+                    r, camera, screen, tex, sx, sy, pos, ox, oy, 8.0, 8.0, du, dv, tint,
                 );
             }
             return;
@@ -524,7 +539,7 @@ fn push_cave_cell(
             let a = 1.0 - shimmer;
             push_cave_span(
                 r,
-                [wpos[0], camera.y + (pos_y - screen.y * 0.5) / zoom],
+                [wpos[0], camera.y + (pos_y - screen.y * 0.5)],
                 size,
                 old.w,
                 old.uv[0],
@@ -568,7 +583,6 @@ fn cave_sub_quad_tint(avg: [i32; 3]) -> [f32; 4] {
 fn push_cave_sub_quad(
     r: &mut SpriteRenderer,
     camera: Vec2,
-    zoom: f32,
     screen: Vec2,
     tex: &BgTex,
     sx: f32,
@@ -582,11 +596,9 @@ fn push_cave_sub_quad(
     dv: f32,
     tint: [i32; 3],
 ) {
-    let wpos = [
-        camera.x + (pos[0] + ox - screen.x * 0.5) / zoom,
-        camera.y + (pos[1] + oy - screen.y * 0.5) / zoom,
-    ];
-    let size = [w / zoom, h / zoom];
+    // World px like the parent cell (`WorldSceneLayerTarget.cs:52`, A07-0007).
+    let wpos = underground_wpos(camera, screen, [pos[0] + ox, pos[1] + oy]);
+    let size = [w, h];
     push_cave_span(
         r,
         wpos,
@@ -649,11 +661,19 @@ fn get_rock_transition_point(world: &World, block: f32) -> f32 {
 
 /// Screen-space anchors of the underground backdrop, split out so the layout can be
 /// unit-tested without a GPU.
+///
+/// A07-0007 / `WorldSceneLayerTarget.cs:49-52,60-62`: `UpdateContent` renders the
+/// backdrop with `Main.GameViewMatrix.Zoom = Vector2.One` (zoom 1, world px:
+/// `Main.screenPosition` and `Main.screenWidth/Height` = the unpadded target) and
+/// the target is composited scaled by GameViewMatrix (`Main.cs:63919`). The layout
+/// is therefore zoom-free: the scaling comes from the background projection /
+/// composite, never from a `/ zoom` divide inside the passes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct UndergroundBgLayout {
-    /// `Main.DrawBG` uses `Main.BackgroundViewMatrix` (zoom `ForcedMinimumZoom` = 1), so
-    /// the backdrop lives in *unscaled* screen space: `Main.screenPosition`, i.e.
-    /// `camera - screenSize / 2`, used verbatim.
+    /// Backdrop top-left in world px: `camera - screenSize / 2`
+    /// (`Main.screenPosition` inside the zoom-1 target; `camera` is the view
+    /// centre, so the fused frame path and the layer/capture callbacks share
+    /// this one form).
     screen_pos: Vec2,
     /// `DrawBackground_SurfaceTransitionBackground` `bgTopY = worldSurface*16 - screenPosition.Y`.
     transition_top: f32,
@@ -661,6 +681,10 @@ struct UndergroundBgLayout {
     dirt_top: f32,
     /// `Main.Camera.ScaledPosition.Y + screenHeight`: the dirt sheet is clamped at the
     /// rock transition while this bottom edge is below `GetRockTransitionPoint`.
+    /// Inside the target `GameViewMatrix.Translation` is zero (`Zoom = One`,
+    /// `WorldSceneLayerTarget.cs:52`), so `ScaledPosition.Y = screen_pos.y` and the
+    /// bottom edge is `camera.y + screen.y / 2` (the world view's
+    /// `screenSize.Y / 2 * (1 - 1 / zoom)` translation does not apply here).
     scaled_bottom: f32,
     /// Effective `Main.offScreenRange` (`live_offscreen_range`), threaded from the
     /// frame so `pass_prologue` and the dirt visibility pad follow `drawToScreen`
@@ -671,7 +695,6 @@ struct UndergroundBgLayout {
 fn underground_bg_layout(
     world: &World,
     camera: Vec2,
-    zoom: f32,
     screen: Vec2,
     offscreen_range: f32,
 ) -> UndergroundBgLayout {
@@ -681,10 +704,9 @@ fn underground_bg_layout(
         screen_pos,
         transition_top,
         dirt_top: transition_top + 16.0,
-        // `ScaledPosition.Y = UnscaledPosition.Y + GameViewMatrix.Translation.Y` and the
-        // translation is `screenSize.Y / 2 * (1 - 1 / zoom)`, so the top-left of the
-        // scaled view is `camera.Y - screenSize.Y / (2 * zoom)`.
-        scaled_bottom: camera.y - screen.y / (2.0 * zoom) + screen.y,
+        // `Camera.ScaledPosition.Y + screenHeight` with `GameViewMatrix.Zoom = One`
+        // (`WorldSceneLayerTarget.cs:52`): `Main.screenPosition.Y + screenHeight`.
+        scaled_bottom: camera.y - screen.y * 0.5 + screen.y,
         offscreen_range,
     }
 }
@@ -1104,7 +1126,12 @@ fn magma_layer_of(world: &World) -> f64 {
 pub(crate) fn draw_background(
     r: &mut SpriteRenderer,
     camera: Vec2,
-    zoom: f32,
+    // A07-0007 / `WorldSceneLayerTarget.cs:52`: the underground passes lay out
+    // in world px at zoom 1 (the layer target renders with `GameViewMatrix.Zoom
+    // = One`; the fused frame path runs through the back-range background
+    // projection `bg_zoom`, the layer path through the world-zoom composite), so
+    // the view zoom is no longer divided out here. Kept for the three call sites.
+    _zoom: f32,
     screen: Vec2,
     world: &World,
     sky: &SkyAssets,
@@ -1169,7 +1196,6 @@ pub(crate) fn draw_background(
         old_draw_background(
             r,
             camera,
-            zoom,
             screen,
             world,
             sky,
@@ -1192,12 +1218,12 @@ pub(crate) fn draw_background(
     let Some(dirt) = sky.underground else {
         return;
     };
-    // `Main.DrawBG` runs the backdrop under `Main.BackgroundViewMatrix`, whose zoom is
-    // `ForcedMinimumZoom` (1 for any viewport <= 1920x1200), so the matrix is identity
-    // and the layout is in *unzoomed* screen coordinates: `Main.screenPosition`
-    // (`camera - screenSize / 2`) is used verbatim, never divided by the game zoom.
-    // `push_cave_cell` maps those screen px 1:1 with a fixed 16 px cell.
-    let layout = underground_bg_layout(world, camera, zoom, screen, off_screen_range);
+    // A07-0007 / `WorldSceneLayerTarget.cs:49-52,60-62`: the backdrop is laid out in
+    // world px at zoom 1 (`Main.GameViewMatrix.Zoom = Vector2.One` inside the target,
+    // `Main.screenPosition = camera - screenSize / 2`), one fixed 16 px cell per tile,
+    // and the composite / back-range background projection scales it about the view
+    // centre (`Main.cs:63919`; `BackgroundViewMatrix.Zoom = ForcedMinimumZoom`).
+    let layout = underground_bg_layout(world, camera, screen, off_screen_range);
     let screen_pos = layout.screen_pos;
     // `Main.cs:54280-54282`: the whole pass starts from
     // `Lighting.GlobalBrightness` (1.2, or 1.0 while `player[myPlayer].blind`,
@@ -1266,7 +1292,6 @@ pub(crate) fn draw_background(
     draw_background_surface_transition_background(
         r,
         camera,
-        zoom,
         screen,
         world,
         sky,
@@ -1281,7 +1306,6 @@ pub(crate) fn draw_background(
     draw_background_dirt_background(
         r,
         camera,
-        zoom,
         screen,
         world,
         sky,
@@ -1299,7 +1323,6 @@ pub(crate) fn draw_background(
     draw_background_draw_underworld_black_box(
         r,
         camera,
-        zoom,
         screen,
         world,
         sky,
@@ -1313,7 +1336,6 @@ pub(crate) fn draw_background(
     draw_background_draw_rock_layer(
         r,
         camera,
-        zoom,
         screen,
         world,
         sky,
@@ -1337,7 +1359,6 @@ pub(crate) fn draw_background(
     draw_background_draw_magma_layer(
         r,
         camera,
-        zoom,
         screen,
         world,
         sky,
@@ -1372,7 +1393,6 @@ pub(crate) fn draw_background(
 fn draw_background_surface_transition_background(
     r: &mut SpriteRenderer,
     camera: Vec2,
-    zoom: f32,
     screen: Vec2,
     world: &World,
     sky: &SkyAssets,
@@ -1409,7 +1429,6 @@ fn draw_background_surface_transition_background(
             push_cave_cell(
                 r,
                 camera,
-                zoom,
                 screen,
                 transition,
                 16.0 * j as f32 + n2 + 16.0,
@@ -1456,12 +1475,9 @@ fn draw_background_surface_transition_background(
             let color = ug_old_sheet_tint(c, bg_brightness, 1.0, old.transition);
             let du = (old_tex.uv[2] - old_tex.uv[0]) / old_tex.w;
             let sx = 16.0 * j as f32 + n5 + 16.0;
-            push_screen(
-                r,
-                camera,
-                zoom,
-                screen,
-                [cell_x + n5, surface_screen],
+            // World px like the base cells (`WorldSceneLayerTarget.cs:52`, A07-0007).
+            r.push_back_sprite(
+                underground_wpos(camera, screen, [cell_x + n5, surface_screen]),
                 [16.0, 16.0],
                 [
                     old_tex.uv[0] + du * sx,
@@ -1482,7 +1498,6 @@ fn draw_background_surface_transition_background(
 fn draw_background_dirt_background(
     r: &mut SpriteRenderer,
     camera: Vec2,
-    zoom: f32,
     screen: Vec2,
     world: &World,
     sky: &SkyAssets,
@@ -1582,7 +1597,6 @@ fn draw_background_dirt_background(
                             push_cave_cell(
                                 r,
                                 camera,
-                                zoom,
                                 screen,
                                 dirt_tex,
                                 16.0 * k as f32 + n2 + 16.0,
@@ -1614,7 +1628,7 @@ fn draw_background_dirt_background(
     // OLD sheet's own width, corner-lit (`GetCornerColors(.., ugBackTransition)`
     // scales the corner sum by the transition, `Lighting.cs:299`), every
     // corner's alpha `(byte)(255 * transition)` (`:55144-55148`). J5-11 feeds
-    // the four corners as PER-VERTEX colours (`push_screen_corners`) — the
+    // the four corners as PER-VERTEX colours (`push_back_sprite_corners`) — the
     // transition rides each corner's rgb AND the alpha. The light gate is
     // `InWorld` + any-channel-nonzero (`:55134-55141`), NOT the base pass's
     // wall-light gate; the row count is the base pass's `bgLoopsY`.
@@ -1668,12 +1682,9 @@ fn draw_background_dirt_background(
                                 let du = (old_tex.uv[2] - old_tex.uv[0]) / old_tex.w;
                                 let dv = (old_tex.uv[3] - old_tex.uv[1]) / old_tex.h;
                                 let sx = 16.0 * k as f32 + on2 + 16.0;
-                                push_screen_corners(
-                                    r,
-                                    camera,
-                                    zoom,
-                                    screen,
-                                    [cell_x + on2, cell_y],
+                                // World px like the base cells (A07-0007).
+                                r.push_back_sprite_corners(
+                                    underground_wpos(camera, screen, [cell_x + on2, cell_y]),
                                     [16.0, 16.0],
                                     [
                                         old_tex.uv[0] + du * sx,
@@ -1715,7 +1726,6 @@ fn draw_background_dirt_background(
             push_cave_cell(
                 r,
                 camera,
-                zoom,
                 screen,
                 band,
                 16.0 * j as f32 + band_jitter + 16.0,
@@ -1742,7 +1752,6 @@ fn draw_background_dirt_background(
 fn draw_background_draw_underworld_black_box(
     r: &mut SpriteRenderer,
     camera: Vec2,
-    zoom: f32,
     screen: Vec2,
     world: &World,
     sky: &SkyAssets,
@@ -1785,12 +1794,10 @@ fn draw_background_draw_underworld_black_box(
         .black_tile
         .as_ref()
         .map_or_else(|| r.white_uv(), |t| t.uv);
-    push_screen(
-        r,
-        camera,
-        zoom,
-        screen,
-        [-draw_offset.x, -draw_offset.y],
+    // A07-0007: same world-px convention as the cave cells (`Main.cs:54862`
+    // draws the quad in the zoom-1 target; the composite scales it).
+    r.push_back_sprite(
+        underground_wpos(camera, screen, [-draw_offset.x, -draw_offset.y]),
         [width as f32, num as f32],
         uv,
         [0.0, 0.0, 0.0, 1.0],
@@ -1804,7 +1811,6 @@ fn draw_background_draw_underworld_black_box(
 fn draw_background_draw_rock_layer(
     r: &mut SpriteRenderer,
     camera: Vec2,
-    zoom: f32,
     screen: Vec2,
     world: &World,
     sky: &SkyAssets,
@@ -1922,7 +1928,6 @@ fn draw_background_draw_rock_layer(
                     push_cave_cell(
                         r,
                         camera,
-                        zoom,
                         screen,
                         tex,
                         16.0 * k as f32 + num4 + 16.0,
@@ -1945,7 +1950,6 @@ fn draw_background_draw_rock_layer(
     draw_background_draw_magma_transition(
         r,
         camera,
-        zoom,
         screen,
         world,
         sky,
@@ -1971,7 +1975,6 @@ fn draw_background_draw_rock_layer(
 fn draw_background_draw_magma_transition(
     r: &mut SpriteRenderer,
     camera: Vec2,
-    zoom: f32,
     screen: Vec2,
     world: &World,
     sky: &SkyAssets,
@@ -2012,7 +2015,6 @@ fn draw_background_draw_magma_transition(
             push_cave_cell(
                 r,
                 camera,
-                zoom,
                 screen,
                 tex,
                 16.0 * j as f32 + diff + 16.0,
@@ -2039,7 +2041,6 @@ fn draw_background_draw_magma_transition(
 fn draw_background_draw_magma_layer(
     r: &mut SpriteRenderer,
     camera: Vec2,
-    zoom: f32,
     screen: Vec2,
     world: &World,
     sky: &SkyAssets,
@@ -2146,7 +2147,6 @@ fn draw_background_draw_magma_layer(
                     push_cave_cell(
                         r,
                         camera,
-                        zoom,
                         screen,
                         tex,
                         16.0 * k as f32 + num2 + 16.0,
@@ -2188,7 +2188,6 @@ fn draw_background_draw_magma_layer(
             push_cave_cell(
                 r,
                 camera,
-                zoom,
                 screen,
                 bottom,
                 16.0 * j as f32 + num2 + 16.0,
@@ -3606,13 +3605,13 @@ fn old_scale_color(c: [f32; 4], t: f32) -> [f32; 4] {
     [ch(c[0]), ch(c[1]), ch(c[2]), ch(c[3])]
 }
 
-/// One flat screen-space sheet sprite (`spriteBatch.Draw(Background[id], ...)`
-/// under the unpadded visible viewport; `PointClamp` split via [`push_cave_span`]).
+/// One flat sheet sprite of the legacy backdrop (`spriteBatch.Draw(Background[id],
+/// ...)`: world px like the modern pass — `WorldSceneLayerTarget.cs:52`, A07-0007 —
+/// `PointClamp` split via [`push_cave_span`]).
 #[allow(clippy::too_many_arguments)]
 fn push_flat_sheet(
     r: &mut SpriteRenderer,
     camera: Vec2,
-    zoom: f32,
     screen: Vec2,
     tex: &BgTex,
     pos: [f32; 2],
@@ -3622,16 +3621,13 @@ fn push_flat_sheet(
     sh: f32,
     color: [f32; 4],
 ) {
-    let wpos = [
-        camera.x + (pos[0] - screen.x * 0.5) / zoom,
-        camera.y + (pos[1] - screen.y * 0.5) / zoom,
-    ];
+    let wpos = underground_wpos(camera, screen, pos);
     let du = (tex.uv[2] - tex.uv[0]) / tex.w;
     let dv = (tex.uv[3] - tex.uv[1]) / tex.h;
     push_cave_span(
         r,
         wpos,
-        [sw / zoom, sh / zoom],
+        [sw, sh],
         tex.w,
         tex.uv[0],
         tex.uv[1],
@@ -3651,7 +3647,6 @@ fn push_flat_sheet(
 fn old_push_corners(
     r: &mut SpriteRenderer,
     camera: Vec2,
-    zoom: f32,
     screen: Vec2,
     tex: &BgTex,
     pos: [f32; 2],
@@ -3663,12 +3658,9 @@ fn old_push_corners(
     let dv = (tex.uv[3] - tex.uv[1]) / tex.h;
     let csx = sx.clamp(0.0, (tex.w - 16.0).max(0.0));
     let csy = sy.clamp(0.0, (tex.h - 16.0).max(0.0));
-    push_screen_corners(
-        r,
-        camera,
-        zoom,
-        screen,
-        pos,
+    // World px like `push_cave_cell` (A07-0007).
+    r.push_back_sprite_corners(
+        underground_wpos(camera, screen, pos),
         [16.0, 16.0],
         [
             tex.uv[0] + du * csx,
@@ -3686,7 +3678,6 @@ fn old_push_corners(
 fn old_push_quad(
     r: &mut SpriteRenderer,
     camera: Vec2,
-    zoom: f32,
     screen: Vec2,
     tex: &BgTex,
     pos: [f32; 2],
@@ -3701,7 +3692,6 @@ fn old_push_quad(
     push_flat_sheet(
         r,
         camera,
-        zoom,
         screen,
         tex,
         pos,
@@ -3724,7 +3714,6 @@ fn old_push_quad(
 fn old_draw_background(
     r: &mut SpriteRenderer,
     camera: Vec2,
-    zoom: f32,
     screen: Vec2,
     world: &World,
     sky: &SkyAssets,
@@ -3861,7 +3850,6 @@ fn old_draw_background(
                 push_flat_sheet(
                     r,
                     camera,
-                    zoom,
                     screen,
                     tex0,
                     [cell_x + pro.jitter, surface_y],
@@ -3876,7 +3864,6 @@ fn old_draw_background(
                 push_flat_sheet(
                     r,
                     camera,
-                    zoom,
                     screen,
                     ot,
                     [cell_x + pro.jitter, surface_y],
@@ -3899,7 +3886,10 @@ fn old_draw_background(
             dirt_top as i32 as f32
         };
         let mut loops_y = ((screen.y - start_y) / h2) as i32 + 1;
-        let scaled_top = camera.y - screen.y / (2.0 * zoom);
+        // `Main.cs:55917`: `Camera.ScaledPosition.Y + 600f` — inside the layer
+        // target `GameViewMatrix.Zoom = One` (`WorldSceneLayerTarget.cs:52`), so
+        // `ScaledPosition.Y` is the unzoomed `screen_pos.y` (A07-0007).
+        let scaled_top = screen_pos.y;
         let mut flag2 = false;
         if world.rock_layer * 16.0 < (scaled_top + 600.0) as f64 {
             loops_y = ((world.rock_layer * 16.0 - screen_pos.y as f64 + 600.0 - start_y as f64)
@@ -3936,7 +3926,6 @@ fn old_draw_background(
                                 old_push_corners(
                                     r,
                                     camera,
-                                    zoom,
                                     screen,
                                     dtex,
                                     [cell_x + pro.jitter, cell_y],
@@ -3953,7 +3942,6 @@ fn old_draw_background(
                                 push_flat_sheet(
                                     r,
                                     camera,
-                                    zoom,
                                     screen,
                                     dtex,
                                     [cell_x + pro.jitter, cell_y],
@@ -4004,7 +3992,6 @@ fn old_draw_background(
                             old_push_corners(
                                 r,
                                 camera,
-                                zoom,
                                 screen,
                                 ot,
                                 [cell_x + pro.jitter, cell_y],
@@ -4037,7 +4024,6 @@ fn old_draw_background(
                         push_flat_sheet(
                             r,
                             camera,
-                            zoom,
                             screen,
                             band,
                             [cell_x + pro.jitter, band_top],
@@ -4051,7 +4037,6 @@ fn old_draw_background(
                             push_flat_sheet(
                                 r,
                                 camera,
-                                zoom,
                                 screen,
                                 ob,
                                 [cell_x + pro.jitter, band_top],
@@ -4158,7 +4143,6 @@ fn old_draw_background(
                                     old_push_quad(
                                         r,
                                         camera,
-                                        zoom,
                                         screen,
                                         tex3,
                                         [pos[0] + ox, pos[1] + oy],
@@ -4186,7 +4170,6 @@ fn old_draw_background(
                                     old_push_quad(
                                         r,
                                         camera,
-                                        zoom,
                                         screen,
                                         tex3,
                                         [pos[0] + ox, pos[1] + oy],
@@ -4204,7 +4187,6 @@ fn old_draw_background(
                                 push_flat_sheet(
                                     r,
                                     camera,
-                                    zoom,
                                     screen,
                                     tex3,
                                     pos,
@@ -4219,7 +4201,6 @@ fn old_draw_background(
                                     push_flat_sheet(
                                         r,
                                         camera,
-                                        zoom,
                                         screen,
                                         ot,
                                         [pos[0], old_y],
@@ -4251,7 +4232,6 @@ fn old_draw_background(
                     push_flat_sheet(
                         r,
                         camera,
-                        zoom,
                         screen,
                         tex4,
                         [cell_x + pro.jitter, band_top],
@@ -4265,7 +4245,6 @@ fn old_draw_background(
                         push_flat_sheet(
                             r,
                             camera,
-                            zoom,
                             screen,
                             ob,
                             [cell_x + pro.jitter, band_top],
@@ -4365,7 +4344,6 @@ fn old_draw_background(
                                     old_push_quad(
                                         r,
                                         camera,
-                                        zoom,
                                         screen,
                                         tex5,
                                         [pos[0] + ox, pos[1] + oy],
@@ -4393,7 +4371,6 @@ fn old_draw_background(
                                     old_push_quad(
                                         r,
                                         camera,
-                                        zoom,
                                         screen,
                                         tex5,
                                         [pos[0] + ox, pos[1] + oy],
@@ -4411,7 +4388,6 @@ fn old_draw_background(
                                 push_flat_sheet(
                                     r,
                                     camera,
-                                    zoom,
                                     screen,
                                     tex5,
                                     pos,
@@ -4502,7 +4478,7 @@ mod underground_bg_tests {
         // `Terrustaria.trwld` reference camera: tile (2196, 361) at 1600x900.
         let w = world();
         let cam = Vec2::new(2196.0 * TILE_PX, 361.0 * TILE_PX);
-        let l = underground_bg_layout(&w, cam, 1.28, Vec2::new(1600.0, 900.0), 192.0);
+        let l = underground_bg_layout(&w, cam, Vec2::new(1600.0, 900.0), 192.0);
         assert_eq!(l.screen_pos, Vec2::new(cam.x - 800.0, cam.y - 450.0));
         // bgTopY = worldSurface*16 - screenPosition.Y  (+16 for the dirt sheet)
         assert_eq!(l.transition_top, 356.0 * 16.0 - (cam.y - 450.0));
@@ -4511,18 +4487,97 @@ mod underground_bg_tests {
 
     #[test]
     fn backdrop_is_zoom_invariant() {
-        // `Main.BackgroundViewMatrix.Zoom == ForcedMinimumZoom == 1`, so the game zoom
-        // must not move the backdrop: only `ScaledPosition`, the rock clamp, does.
+        // A07-0007 / `WorldSceneLayerTarget.cs:52`: the backdrop content renders
+        // with `GameViewMatrix.Zoom = Vector2.One`, so the whole layout —
+        // including `Camera.ScaledPosition.Y` (no GameView translation) — is
+        // zoom-free; the composite / background projection scales it instead.
         let w = world();
         let cam = Vec2::new(2196.0 * TILE_PX, 361.0 * TILE_PX);
         let screen = Vec2::new(1600.0, 900.0);
-        let a = underground_bg_layout(&w, cam, 1.0, screen, 192.0);
-        let b = underground_bg_layout(&w, cam, 2.0, screen, 192.0);
-        assert_eq!(a.transition_top, b.transition_top);
-        assert_eq!(a.dirt_top, b.dirt_top);
-        // The rock clamp *is* scaled: `camera.Y - screenHeight / (2 * zoom)`.
+        let a = underground_bg_layout(&w, cam, screen, 192.0);
+        assert_eq!(a.transition_top, 356.0 * 16.0 - (cam.y - 450.0));
+        assert_eq!(a.dirt_top, a.transition_top + 16.0);
+        // The rock clamp bottom edge is `screen_pos.y + screenHeight`.
         assert_eq!(a.scaled_bottom, cam.y - 450.0 + 900.0);
-        assert_eq!(b.scaled_bottom, cam.y - 225.0 + 900.0);
+    }
+
+    /// A07-0007 — at `ForcedMinimumZoom > 1` (2560x1440: `bg_zoom = 171/128`) the
+    /// underground backdrop is laid out in world px like the C# layer-target
+    /// content (`WorldSceneLayerTarget.cs:52` sets `GameViewMatrix.Zoom = One`)
+    /// and the background projection (`BackgroundViewMatrix.Zoom =
+    /// ForcedMinimumZoom`, `Main.cs:63703`; composite `:63919`) scales it about
+    /// the view centre. The helpers must not divide by the view zoom: 16 world-px
+    /// cells become `16 * bg_zoom` device px, the surface line lands at
+    /// `(worldSurface*16 - cam.y) * bg_zoom + screen.y/2`, the light is sampled
+    /// at the cell's own world tile and `scaled_bottom` is the unzoomed target
+    /// bottom `cam.y + screen.y/2`.
+    #[test]
+    fn a07_0007_underground_layout_is_world_px_scaled_by_bg_zoom() {
+        let w = world();
+        let cam = Vec2::new(2196.0 * TILE_PX, 361.0 * TILE_PX);
+        let screen = Vec2::new(2560.0, 1440.0);
+        let bg_zoom = 171.0f32 / 128.0; // snapped ForcedMinimumZoom at 2560x1440
+        let l = underground_bg_layout(&w, cam, screen, 192.0);
+        // `Camera.ScaledPosition.Y + screenHeight` inside the zoom-1 target:
+        // (cam.y - 720) + 1440, not the world-view `cam.y - 720/bg_zoom + 1440`.
+        assert_eq!(l.scaled_bottom, cam.y - 720.0 + 1440.0);
+        let old_scaled_bottom = cam.y - screen.y / (2.0 * bg_zoom) + screen.y;
+        assert!(((old_scaled_bottom - l.scaled_bottom) - 181.05).abs() < 0.1);
+        // The surface row cell (`pos = [cell_x, transition_top]`) is a 16 world-px
+        // quad anchored to `worldSurface*16` in world space ...
+        let pos = [l.screen_pos.x + 48.0, l.transition_top];
+        let wpos = underground_wpos(cam, screen, pos);
+        assert!((wpos[1] - w.world_surface as f32 * TILE_PX).abs() < 1e-3);
+        // ... and the background projection maps it to the scaled device line,
+        // with the 16 px cell covering 16 * bg_zoom device px.
+        let device = |p: [f32; 2]| {
+            [
+                (p[0] - cam.x) * bg_zoom + screen.x * 0.5,
+                (p[1] - cam.y) * bg_zoom + screen.y * 0.5,
+            ]
+        };
+        let tl = device(wpos);
+        let want_y = (w.world_surface as f32 * TILE_PX - cam.y) * bg_zoom + screen.y * 0.5;
+        assert!((tl[1] - want_y).abs() < 1e-2, "surface line {tl:?} vs {want_y}");
+        let br = device(underground_wpos(cam, screen, [pos[0] + 16.0, pos[1] + 16.0]));
+        assert!((br[1] - tl[1] - 16.0 * bg_zoom).abs() < 1e-2);
+        assert!((br[0] - tl[0] - 16.0 * bg_zoom).abs() < 1e-2);
+        // The light sample point reads the same world tile as the drawn quad.
+        let sample = [pos[0] + 8.0, pos[1] + 8.0];
+        let sp = cam - screen * 0.5;
+        let sampled_tile = ((sample[0] + sp.x) / TILE_PX) as i32;
+        let drawn_tile = ((wpos[0] + 8.0) / TILE_PX) as i32;
+        assert_eq!(sampled_tile, drawn_tile);
+        // Structural: the underground helpers no longer divide by the view zoom
+        // and push through the world-px helper; the black box uses it too.
+        let src = include_str!("bg.rs").replace("\r\n", "\n");
+        let code_only = |s: &str| -> String {
+            s.lines()
+                .map(|line| line.split("//").next().unwrap_or(""))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let body = |name: &str| {
+            let start = src.find(name).expect("function present");
+            let rest = &src[start..];
+            let end = rest.find("\n}\n").expect("function end");
+            code_only(&rest[..end])
+        };
+        for name in [
+            "fn push_cave_cell(",
+            "fn push_cave_sub_quad(",
+            "fn push_flat_sheet(",
+            "fn old_push_corners(",
+            "fn draw_background_draw_underworld_black_box(",
+        ] {
+            let b = body(name);
+            assert!(
+                !b.contains("zoom"),
+                "{name} must stay in world px (no view-zoom divide): A07-0007"
+            );
+            assert!(b.contains("underground_wpos("), "{name} uses underground_wpos");
+        }
+        assert!(!body("fn draw_background_draw_underworld_black_box(").contains("push_screen("));
     }
 
     #[test]

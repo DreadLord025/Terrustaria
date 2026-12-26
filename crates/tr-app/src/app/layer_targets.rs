@@ -93,9 +93,6 @@ pub(crate) struct LayerFrame<'a> {
     pub martian_light: f32,
     /// `MoonLordScreenShaderData.LatestFilterStrength`.
     pub latest_filter_strength: f32,
-    /// `world.frame_rng` snapshot the orb-family's `NewDust` rolls ride
-    /// (the fused path clones/restores it around the pass).
-    pub orb_main_rand: &'a mut tr_core::UnifiedRandom,
     /// The orb-family's `Dust.NewDust` cull inputs (same `spawn_ctx`).
     pub orb_ctx: &'a tr_core::particles::SpawnCtx,
     /// `Main.gamePaused` (`Main.cs:38427`).
@@ -266,23 +263,11 @@ pub(crate) fn render_layer_targets(
     // callback re-renders (`render_count == 2`, once per 4 frames). The tick
     // is at the DoDraw head (`capture_driver.rs`, `capture_draw_tick`), once
     // per frame for the fused and the layer path alike.
-    // GATE RNG fix (`TileDrawing._rand`, `TileDrawing.cs:104,191`): ONE
-    // persistent stream across frames, the halves and the direct-screen
-    // blocks — C# `_rand` is a single `UnifiedRandom` that lives for the
-    // whole session. The fused walk rolls the kind-192 leaf cells (all SOLID
-    // — `TILE_SOLID.has(192)`) row-major AND the non-solid decorative cells
-    // (grass 184, sunflower 27, multi-tile grass/vines, windy grass —
-    // `leaf_rng.next(4) == 0`), then the foliage `EmitTreeLeaves` rolls.
-    // The gated path runs Solid (`RenderTiles`) then NonSolid (`RenderTiles2`)
-    // per `Main.cs:58905-58906`, then the extras foliage; the stream is
-    // parked in `scratch.leaf_rng` between calls and frames (seeded once
-    // with the fused pin) instead of being re-seeded per call.
-    frame.scratch.leaf_rng_shared = true;
-    if frame.scratch.leaf_rng.is_none() {
-        frame.scratch.leaf_rng = Some(tr_core::tile_light::FastRandom::new(
-            frame.sparkle_seed ^ 0x9E37_79B9_7F4A_7C15,
-        ));
-    }
+    // `TileDrawing._rand` (`TileDrawing.cs:104,191`, a07-0008): ONE
+    // persistent `UnifiedRandom` — `frame.tile_draw_rand` — across every
+    // `Draw`/`PostDrawTiles` call, the halves, the direct-screen blocks and
+    // frames. No per-frame stream is seeded or parked here; the solid half's
+    // cell rolls advance the same stream the extras foliage reads.
     // `Main.Camera.Center` / `Camera.ScaledSize` (`Camera.cs:12-14`): the
     // port's camera is the view centre; `ScaledSize = UnscaledSize -
     // GameViewMatrix.Translation * 2`, with the rounded world-zoom
@@ -323,10 +308,11 @@ pub(crate) fn render_layer_targets(
     // The composites + the interleaved direct-screen blocks. The parked
     // world range stays parked until after the tile composite (the
     // direct-screen blocks render their own batches into the slot).
-    let screen_position = [
-        frame.camera.x - frame.screen.x * 0.5 / frame.zoom,
-        frame.camera.y - frame.screen.y * 0.5 / frame.zoom,
-    ];
+    // a07-0005: the composites draw at `target.Position - Main.screenPosition`
+    // (`Main.cs:65051`), i.e. the UNSCALED top-left (`Camera.cs:8`), not
+    // `Camera.ScaledPosition` (the batch `GameViewMatrix` already translates
+    // by `T`).
+    let screen_position = unscaled_screen_position(frame.camera, frame.screen, frame.zoom);
     // `Main.cs:63901` / `:63918-63919` — the background halves under the
     // world; a13-090 — MoonMoon (`Main.cs:64989`) before `DoDraw_WallsAndBlacks`
     // (`:64990`) and `DoDraw_Tiles_NonSolid` (`:64998`); a13-091 — WoF/BackGore
@@ -391,10 +377,6 @@ pub(crate) fn render_layer_targets(
             }
         }
     });
-    // GATE RNG fix: drop the shared mode so a later fused call (gate toggled
-    // off) re-seeds from its own pin; the stream itself stays parked in
-    // `scratch.leaf_rng` and continues next frame like C# `TileDrawing._rand`.
-    frame.scratch.leaf_rng_shared = false;
     stats
 }
 
@@ -414,10 +396,9 @@ pub(crate) fn composite_water(
     now_secs: f32,
 ) {
     let target = &family.water;
-    let screen_position = [
-        frame.camera.x - frame.screen.x * 0.5 / frame.zoom,
-        frame.camera.y - frame.screen.y * 0.5 / frame.zoom,
-    ];
+    // a07-0005: `Main.cs:64013` — `target.Position - Main.screenPosition`
+    // (unscaled), same as the `render_layer_targets` composites.
+    let screen_position = unscaled_screen_position(frame.camera, frame.screen, frame.zoom);
     let position = tr_render::layer_composite_position(
         SceneLayer::Water,
         target.position(),
@@ -792,7 +773,6 @@ fn draw_tile_pass(
         frame.dust,
         frame.spawn_ctx,
         frame.martian_light,
-        frame.orb_main_rand,
         frame.orb_ctx,
         frame.game_paused,
         frame.latest_filter_strength,
@@ -847,6 +827,26 @@ fn scaled_view_size(screen: Vec2, zoom: f32) -> [f32; 2] {
     );
     let scaled = screen - translation * 2.0;
     [scaled.x, scaled.y]
+}
+
+/// A07-0005 — `Main.screenPosition` = `Camera.UnscaledPosition`
+/// (`Graphics/Camera.cs:8`) recovered from the frame's world view centre:
+/// `frame.camera` is `draw_cam` = `Main.screenPosition +
+/// GameViewMatrix.Translation + screen/(2*world_zoom)` (`draw.rs:779-787`,
+/// `SpriteViewMatrix.cs:149-151`; `Main.cs:64357-64358` truncates the
+/// unscaled top-left). The layer composites subtract `Main.screenPosition`
+/// (`Main.cs:63901`/`:63919`/`:64013`/`:65051`/`:65085`/`:65165`), NOT
+/// `Camera.ScaledPosition` (= `screenPosition + Translation`): the
+/// composite's own `GameViewMatrix` already adds the zoom translation `T`,
+/// so subtracting the scaled position double-applies `T`.
+fn unscaled_screen_position(camera: Vec2, screen: Vec2, zoom: f32) -> [f32; 2] {
+    let half = screen * 0.5;
+    let translation = Vec2::new(
+        (half.x - half.x / zoom).round_ties_even(),
+        (half.y - half.y / zoom).round_ties_even(),
+    );
+    let p = camera - translation - half / zoom;
+    [p.x, p.y]
 }
 
 /// `TileDrawing.GetScreenDrawArea(!Main.drawToScreen, ...)`
@@ -1308,20 +1308,105 @@ mod tests {
         );
     }
 
-    /// c1990: the gated leaf stream is seeded once and parked across gated
-    /// calls/frames (`TileDrawing._rand` persists, `TileDrawing.cs:104,191`) —
-    /// no per-call re-seed and no clear at the tail. Non-solid decorative
-    /// cells also roll it (grass 184, sunflower 27, multi-tile grass/vines,
-    /// windy grass), so the comment no longer claims NonSolid rolls nothing.
+    /// a07-0008: the gated layer path shares the App's one persistent
+    /// `TileDrawing._rand` stream (`TileDrawing.cs:104,191`) through
+    /// `frame.tile_draw_rand` — it no longer seeds or parks a per-frame
+    /// `FastRandom`, and every callback hands the same stream to `draw_tiles`.
     #[test]
-    fn the_gated_leaf_stream_is_seeded_once_and_persists() {
+    fn the_gated_layer_path_threads_the_one_tile_draw_rand_stream() {
         let src = include_str!("layer_targets.rs");
         let body = &src[src.find("pub(crate) fn render_layer_targets").unwrap()
             ..src.find("pub(crate) fn composite_water").unwrap()];
-        assert!(body.contains("if frame.scratch.leaf_rng.is_none() {"));
-        assert!(!body.contains("frame.scratch.leaf_rng = None;"));
-        assert!(body.contains("frame.scratch.leaf_rng_shared = true;"));
-        assert!(body.contains("frame.scratch.leaf_rng_shared = false;"));
-        assert!(body.contains("grass 184, sunflower 27"));
+        assert!(!body.contains("leaf_rng"));
+        assert!(!body.contains("FastRandom"));
+        let pass = &src[src.find("fn draw_tile_pass(").unwrap()..];
+        assert!(pass.contains("frame.tile_draw_rand,"));
+        assert!(src.contains("pub sparkle_seed: u64,"));
+    }
+
+    /// A07-0005: the layer composites subtract `Main.screenPosition` =
+    /// `Camera.UnscaledPosition` (`Camera.cs:8`, `Main.cs:65051` etc.), not
+    /// `Camera.ScaledPosition` (`screenPosition + GameViewMatrix.Translation`).
+    /// `frame.camera` is `draw_cam` = `screenPosition + T + screen/(2*zoom)`
+    /// (`draw.rs:779-787`), so the composite at `position - screenPosition`
+    /// holding world point `p` at texel `p - position` maps to
+    /// `(p - screenPosition - T) * zoom` — identical to the direct world pass
+    /// `(p - draw_cam) * zoom + screen/2`. The old scaled-position input
+    /// (`draw_cam - screen/(2*zoom) = screenPosition + T`) shifted every
+    /// composite by `-T * zoom` whenever world zoom != 1.
+    #[test]
+    fn a07_0005_layer_composite_subtracts_unscaled_main_screen_position() {
+        for (screen, zoom) in [
+            (Vec2::new(1280.0, 720.0), 1.0f32),
+            (Vec2::new(1280.0, 720.0), 1.5),
+            (Vec2::new(2560.0, 1440.0), 2.0),
+            (Vec2::new(1600.0, 900.0), 1.25),
+        ] {
+            let half = screen * 0.5;
+            // Main.screenPosition: truncated unscaled top-left (`draw.rs:781`).
+            let raw_center = Vec2::new(1400.6, 850.2);
+            let main_sp = (raw_center - half).trunc();
+            // GameViewMatrix.Translation (`SpriteViewMatrix.cs:149-151`).
+            let t = Vec2::new(
+                (half.x - half.x / zoom).round_ties_even(),
+                (half.y - half.y / zoom).round_ties_even(),
+            );
+            // `draw_cam_for` (`draw.rs:779-787`): frame.camera = draw_cam.
+            let draw_cam = main_sp + t + half / zoom;
+            let got = unscaled_screen_position(draw_cam, screen, zoom);
+            assert!(
+                (got[0] - main_sp.x).abs() < 0.01 && (got[1] - main_sp.y).abs() < 0.01,
+                "screen {screen:?} zoom {zoom}: got {got:?}, Main.screenPosition {main_sp:?}"
+            );
+            // The pre-fix input was `draw_cam - half/zoom = main_sp + T`
+            // (Camera.ScaledPosition).
+            let scaled = draw_cam - half / zoom;
+            assert!(
+                ((scaled.x - got[0]) - t.x).abs() < 0.01
+                    && ((scaled.y - got[1]) - t.y).abs() < 0.01,
+                "scaled position differs from Main.screenPosition by exactly T"
+            );
+            // Composite mapping: target position = round(center - screen/2) - osr
+            // = main_sp - osr = main_sp - 192 (`WorldSceneLayerTarget.cs:51,57`).
+            let position = [main_sp.x - 192.0, main_sp.y - 192.0];
+            let p = [1400.6f32, 850.2];
+            let composite_pos = tr_render::layer_composite_position(
+                SceneLayer::Tile,
+                position,
+                (1664, 1104),
+                got,
+                draw_cam.to_array(),
+                1.0,
+            );
+            let texel = [p[0] - position[0], p[1] - position[1]];
+            let via_layer = [
+                (composite_pos[0] + texel[0] - t.x) * zoom,
+                (composite_pos[1] + texel[1] - t.y) * zoom,
+            ];
+            let direct = [
+                (p[0] - draw_cam.x) * zoom + half.x,
+                (p[1] - draw_cam.y) * zoom + half.y,
+            ];
+            assert!(
+                (via_layer[0] - direct[0]).abs() < 0.01
+                    && (via_layer[1] - direct[1]).abs() < 0.01,
+                "screen {screen:?} zoom {zoom}: composite {via_layer:?} vs world {direct:?}"
+            );
+            // The old scaled input double-applied T: composite was off by -T*zoom.
+            let old_pos = tr_render::layer_composite_position(
+                SceneLayer::Tile,
+                position,
+                (1664, 1104),
+                [scaled.x, scaled.y],
+                draw_cam.to_array(),
+                1.0,
+            );
+            let old_shift_x = (old_pos[0] + texel[0] - t.x) * zoom - direct[0];
+            let old_shift_y = (old_pos[1] + texel[1] - t.y) * zoom - direct[1];
+            assert!(
+                (old_shift_x + t.x * zoom).abs() < 0.01 && (old_shift_y + t.y * zoom).abs() < 0.01,
+                "old scaled input shifted the layer by -T*zoom"
+            );
+        }
     }
 }

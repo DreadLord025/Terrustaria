@@ -142,8 +142,6 @@ pub(crate) struct CaptureWorld<'a> {
     pub spawn_ctx: &'a tr_core::particles::SpawnCtx,
     /// `Main.martianLight` (`Main.cs:1231`).
     pub martian_light: f32,
-    /// `world.frame_rng` snapshot (the orb-family `NewDust` stream).
-    pub orb_main_rand: &'a mut tr_core::UnifiedRandom,
     /// The orb-family's `NewDust` cull inputs.
     pub orb_ctx: &'a tr_core::particles::SpawnCtx,
     /// `Main.gamePaused` (`Main.cs:38427`).
@@ -604,10 +602,14 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                         live_pos.y
                             + ((live.y * 0.5) * (1.0 - 1.0 / bg_zoom)).round_ties_even(),
                     );
-                    // `:58389-58391`: vector5 = RenderZoom / GameViewZoom (the
-                    // capture installs a fresh zoom-1 GameViewMatrix, `:58294`);
+                    // `:58293` + `:58389-58391`: vector5 = BackgroundViewMatrix.RenderZoom
+                    // / gameViewMatrix.RenderZoom — the SAVED live game view matrix
+                    // (`ForcedMinimumZoom * Clamp(GameZoomTarget, 1, 2)`, `:63704`),
+                    // NOT the fresh zoom-1 GameViewMatrix installed at `:58294`.
                     // vector6 = screenPosition + screen/2*(1 - vector5) - vector4.
-                    let vector5 = Vec2::new(bg_zoom, bg_zoom);
+                    // A07-0002 / Main.cs:58389.
+                    let game_view_zoom = capture_game_view_zoom(live, self.cw.game_zoom);
+                    let vector5 = Vec2::splat(bg_zoom / game_view_zoom);
                     let vector6 = vector3
                         + Vec2::new(num6 as f32, num7 as f32) * 0.5
                             * Vec2::new(1.0 - vector5.x, 1.0 - vector5.y)
@@ -637,7 +639,9 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                         crate::render::sky::CaptureBgOverride {
                             view_top: tl.y,
                             screen_logical: Vec2::new(ww as f32, wh as f32),
-                            scale: bg_zoom,
+                            // `:58389`/`:58391`: the transform scales by
+                            // `vector5` = bg RenderZoom / live game RenderZoom.
+                            scale: vector5.x,
                             origin,
                             screen_tl: tl,
                             vertical_parallax_override: None,
@@ -1121,13 +1125,9 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         let cw = &mut self.cw;
         let capture_background = settings.capture_background;
         let anim_time = cw.anim_time;
-        // GATE RNG fix: one leaf-roll stream per chunk render — the C#
-        // `DrawCapture`'s `DrawTiles` calls share the live `TileDrawing._rand`
-        // (`TileDrawing.cs:104`); the port pins the chunk's stream to the
-        // capture's sparkle seed (0) so the halves consume it in order.
-        cw.scratch.leaf_rng_shared = true;
-        cw.scratch.leaf_rng =
-            Some(tr_core::tile_light::FastRandom::new(0x9E37_79B9_7F4A_7C15));
+        // a07-0008: `DrawCapture`'s `DrawTiles` calls share the App's one
+        // persistent `TileDrawing._rand` stream (`cw.tile_draw_rand`,
+        // `TileDrawing.cs:104,191`); the chunk halves advance it in order.
         // The chunk renders through a CAPTURE-SIZED family, not the App's live
         // family: the live layer targets are backbuffer-sized
         // (`init_target_layout`'s `min(backbuffer, 1920) + 2*osr`), while the
@@ -1602,10 +1602,6 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         } else {
             &fb
         };
-        // GATE RNG fix: the chunk's stream is consumed; restore the fused
-        // per-call re-seed semantics for whatever draws next.
-        self.cw.scratch.leaf_rng_shared = false;
-        self.cw.scratch.leaf_rng = None;
         self.renderer.set_screen_override(None);
         // `UseScaling`: downscale the framebuffer into the scaled buffer
         // (`CaptureCamera.cs:196-200`) and read it back (`:202`). The C#
@@ -1968,7 +1964,6 @@ fn draw_capture_tiles(
         cw.dust,
         cw.spawn_ctx,
         cw.martian_light,
-        cw.orb_main_rand,
         cw.orb_ctx,
         cw.game_paused,
         cw.latest_filter_strength,
@@ -2209,6 +2204,17 @@ fn capture_downscale_zoom(size: u32) -> f32 {
 /// sprites by it.
 fn capture_background_zoom(screen: Vec2) -> f32 {
     let zoom = crate::app::App::forced_minimum_zoom((screen.x, screen.y));
+    (zoom / (1.0 / 128.0)).round_ties_even() * (1.0 / 128.0)
+}
+
+/// `Main.GameViewMatrix.RenderZoom.X` (`Main.cs:63704`, `SpriteViewMatrix.cs:149-153`):
+/// the live `ForcedMinimumZoom * Clamp(GameZoomTarget, 1, 2)` snapped to 1/128
+/// with banker's rounding. `DrawCapture` saves that live matrix at `:58293` and
+/// divides the background zoom by it (`vector5 = BackgroundViewMatrix.RenderZoom
+/// / gameViewMatrix.RenderZoom`, `:58389`) — A07-0002.
+fn capture_game_view_zoom(screen: Vec2, game_zoom: f32) -> f32 {
+    let zoom = crate::app::App::forced_minimum_zoom((screen.x, screen.y))
+        * game_zoom.clamp(1.0, 2.0);
     (zoom / (1.0 / 128.0)).round_ties_even() * (1.0 / 128.0)
 }
 
@@ -2980,5 +2986,57 @@ mod tests {
         let driver = include_str!("capture_driver.rs");
         assert!(driver.contains("perspective_player: self.player.as_ref(),"));
         assert!(driver.contains("scene_state: &self.scene_state,"));
+    }
+
+    /// A07-0002 — `DrawCapture`'s CSE head (Main.cs:58389) builds
+    /// `vector5 = BackgroundViewMatrix.RenderZoom / gameViewMatrix.RenderZoom`,
+    /// where `gameViewMatrix` is the SAVED live matrix (`:58293`), i.e.
+    /// `snapped(ForcedMinimumZoom * Clamp(GameZoomTarget, 1, 2))` (`:63704`),
+    /// not the fresh zoom-1 `GameViewMatrix` installed at `:58294`. At
+    /// 2560x1440/zoom 1 the ratio is 1 (FMZ cancels); at zoom 1.5 it is
+    /// `(171/128)/2`.
+    #[test]
+    fn a07_0002_cse_capture_vector5_divides_bg_zoom_by_live_game_view_zoom() {
+        // At or below 1920x1200 the background zoom is 1 and the ratio is
+        // 1 / game zoom.
+        let small = Vec2::new(1280.0, 720.0);
+        assert_eq!(capture_background_zoom(small), 1.0);
+        assert_eq!(capture_game_view_zoom(small, 1.0), 1.0);
+        assert_eq!(capture_game_view_zoom(small, 1.5), 192.0 / 128.0);
+        assert_eq!(capture_game_view_zoom(small, 2.0), 2.0);
+        // 2.0 gates the clamp (Main.cs:63704): 3.0 -> 2.0, 0.5 -> 1.0.
+        assert_eq!(capture_game_view_zoom(small, 3.0), 2.0);
+        assert_eq!(capture_game_view_zoom(small, 0.5), 1.0);
+
+        // 2560x1440: FMZ = 2560/1920 = 4/3 -> bg zoom 171/128.
+        let wide = Vec2::new(2560.0, 1440.0);
+        let bg = capture_background_zoom(wide);
+        assert!((bg - 171.0 / 128.0).abs() < 1e-6, "bg {bg}");
+        // Zoom 1: the live game view matrix is also 171/128, so the ratio is 1
+        // (the old vector5 = bg_zoom gave 1.336 here).
+        let gv1 = capture_game_view_zoom(wide, 1.0);
+        assert!((gv1 - 171.0 / 128.0).abs() < 1e-6, "gv1 {gv1}");
+        assert!((bg / gv1 - 1.0).abs() < 1e-6);
+        // Zoom 1.5: 4/3 * 1.5 = 2.0 -> snapped 2.0; ratio 171/256.
+        let gv15 = capture_game_view_zoom(wide, 1.5);
+        assert_eq!(gv15, 2.0);
+        assert!((bg / gv15 - 171.0 / 256.0).abs() < 1e-6, "{}", bg / gv15);
+
+        // 4K (3840x2160): FMZ = 2.0 -> bg zoom 2.0; zoom 1.5 -> 3.0, ratio 2/3.
+        let uhd = Vec2::new(3840.0, 2160.0);
+        let bg4k = capture_background_zoom(uhd);
+        assert_eq!(bg4k, 2.0);
+        assert_eq!(capture_game_view_zoom(uhd, 1.0), 2.0);
+        assert_eq!(capture_game_view_zoom(uhd, 1.5), 3.0);
+        assert!((bg4k / capture_game_view_zoom(uhd, 1.5) - 2.0 / 3.0).abs() < 1e-6);
+
+        // Source wiring: the CSE head feeds the ratio to vector5 (and so to
+        // vector6 and CaptureBgOverride.scale), not the raw bg_zoom.
+        let src = include_str!("capture_render.rs").replace("\r\n", "\n");
+        let chunk = &src[src.find("fn render_chunk(").unwrap()..src.find("fn save_chunk(").unwrap()];
+        assert!(chunk.contains("capture_game_view_zoom(live, self.cw.game_zoom)"));
+        assert!(chunk.contains("let vector5 = Vec2::splat(bg_zoom / game_view_zoom);"));
+        assert!(chunk.contains("scale: vector5.x,"));
+        assert!(!chunk.contains("scale: bg_zoom,"), "CSE bg must not scale by bg_zoom alone");
     }
 }

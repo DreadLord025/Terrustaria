@@ -91,23 +91,6 @@ pub(crate) struct DrawScratch {
     /// (`TileDrawing.cs:435`), the tail of the same `PostDrawTiles(false)`
     /// batch the fused seam draws.
     pub(crate) reverse_vine_roots: Vec<(i32, i32)>,
-    /// S1-G-13 consumers (GATE RNG fix): the shared leaf-roll stream the
-    /// gated halves continue (`TileDrawing._rand` is ONE `UnifiedRandom`
-    /// across every `Draw`/`PostDrawTiles` call, `TileDrawing.cs:104,191`).
-    /// The fused default re-seeds per call (the frozen per-frame pin) and
-    /// never reads this; the gated path seeds it once
-    /// (`layer_targets::render_layer_targets`) and each `draw_tiles` call
-    /// takes/continues/returns it, so the stream persists across frames like
-    /// C# `_rand` and the solid half's 192-cell rolls advance the stream the
-    /// extras block's `EmitTreeLeaves` rolls read —
-    /// the fused single-stream shape. ANALYSIS "The render-target family
-    /// (S1-G-13)" A/B section.
-    pub(crate) leaf_rng: Option<tr_core::tile_light::FastRandom>,
-    /// Whether [`Self::leaf_rng`] rides along: the gated consumers set it
-    /// (the layer callbacks AND their direct-screen blocks share one
-    /// stream per frame); the fused default leaves it false — every fused
-    /// call re-seeds from `sparkle_seed` and never touches the slot.
-    pub(crate) leaf_rng_shared: bool,
     /// W4-d127 — `Main.wofDrawFrameIndex` (`Main.cs:844`): the WoF body's
     /// 18-tick mouth clock (`DrawWOFBody`, `:39464-39467`). Advances once
     /// per frame unless paused; feeds `WorldFrameKey.wof_key` so the
@@ -154,8 +137,6 @@ impl Default for DrawScratch {
             multi_tile_grass: Vec::new(),
             windy_grass: Vec::new(),
             reverse_vine_roots: Vec::new(),
-            leaf_rng: None,
-            leaf_rng_shared: false,
             wof_draw_frame_index: 0,
             wall_anim_ticks: 0,
             // `public static float gfxQuality = 1f;` (`Main.cs:1036`): the
@@ -365,6 +346,26 @@ pub(crate) fn resolve_tile_frame(
     frame_y: i16,
     dd: &tr_core::drawdata::TileDrawData,
 ) -> Option<assets::FrameTex> {
+    // a07-0009 / `Minecart.cs:1503-1549`: tile 314 (MinecartTrack) stores FRAME
+    // IDS (`frameX` = front track, `frameY` = back track or -1 for a
+    // single-layer rail; `Minecart.PlaceTrack`), not pixel offsets.
+    // `DrawTile_MinecartTrack` (`TileDrawing.cs:3818-3854`) samples them via
+    // `Minecart.GetSourceRect`; frame_y == -1 is a valid rail with no back
+    // layer, so it must not be dropped as unframed. Return a placeholder sheet
+    // frame (the 314 arm ignores `tf`) so the cell reaches the visibility
+    // gates and the track arm, and keep the missing-sheet repack request.
+    if kind == 314 {
+        if lookups
+            .tiles
+            .get(kind as usize)
+            .and_then(|t| t.as_ref())
+            .is_none()
+        {
+            lookups.missing_tiles.insert(kind);
+            return None;
+        }
+        return atlas.and_then(|a| lookups.rect_uv(a, kind, 0, 0, 16, 16));
+    }
     if frame_x < 0 || frame_y < 0 {
         return None;
     }
@@ -490,6 +491,239 @@ fn push_shroom_cap(
         [c[0], c[1], c[2], 1.0],
     );
     1
+}
+
+/// `Minecart.GetSourceRect` (`Minecart.cs:1536-1549`): the 16x16 source cell
+/// of a track frame id in `Tiles_314`. Frame ids 0..39 index
+/// `_texturePosition` (18 px grid); booster frames (0..36, `_trackType == 2`)
+/// add `18 * animationFrame` (`Main.tileFrame[314]`). `None` is the C#
+/// `Rectangle(0, 0, 0, 0)` for an out-of-range id (nothing drawn).
+fn minecart_source_rect(frame_id: i16, animation_frame: i32) -> Option<(i16, i16)> {
+    if !(0..40).contains(&frame_id) {
+        return None;
+    }
+    let idx = frame_id as usize;
+    let (x, y) = crate::minecart::TEXTURE_POSITION[idx];
+    let mut y = y as i32;
+    if idx < 36 && tr_core::minecart::TRACK_TYPE[idx] == 2 {
+        y += 18 * animation_frame;
+    }
+    Some((x as i16, y as i16))
+}
+
+/// `Minecart.DrawLeftDecoration` (`Minecart.cs:1459-1466`): the track frame
+/// carries the left-side (`_leftSideConnection == 2`) ramp decoration.
+fn minecart_draw_left_decoration(frame_id: i16) -> bool {
+    (0..36).contains(&frame_id)
+        && tr_core::minecart::LEFT_SIDE_CONNECTION[frame_id as usize] == 2
+}
+
+/// `Minecart.DrawRightDecoration` (`Minecart.cs:1468-1475`): the right-side
+/// (`_rightSideConnection == 2`) ramp decoration.
+fn minecart_draw_right_decoration(frame_id: i16) -> bool {
+    (0..36).contains(&frame_id)
+        && tr_core::minecart::RIGHT_SIDE_CONNECTION[frame_id as usize] == 2
+}
+
+/// `Minecart.DrawBumper` (`Minecart.cs:1477-1488`): a regular bumper frame
+/// (`_tileHeight[frame][0] == -1`, else the right edge `[7] == -1`).
+fn minecart_draw_bumper(frame_id: i16) -> bool {
+    if !(0..36).contains(&frame_id) {
+        return false;
+    }
+    let h = crate::minecart::TRACK_FRAMES[frame_id as usize].tile_height;
+    if h[0] != -1 {
+        h[7] == -1
+    } else {
+        true
+    }
+}
+
+/// `Minecart.DrawBouncyBumper` (`Minecart.cs:1490-1501`): a bouncy bumper
+/// frame (`_tileHeight[frame][0] == -2`, else the right edge `[7] == -2`).
+fn minecart_draw_bouncy_bumper(frame_id: i16) -> bool {
+    if !(0..36).contains(&frame_id) {
+        return false;
+    }
+    let h = crate::minecart::TRACK_FRAMES[frame_id as usize].tile_height;
+    if h[0] != -2 {
+        h[7] == -2
+    } else {
+        true
+    }
+}
+
+/// `Minecart.TrackColors` (`Minecart.cs:1338-1457`): the front and back
+/// painted sheets of a track cell. Both start at the cell's own paint; a
+/// single-layer track (`frameY == -1`) keeps them equal. Otherwise the four
+/// side neighbours named by the front/back frames' connection tables
+/// (`_leftSideConnection`/`_rightSideConnection` at `frameX` and `frameY`)
+/// tint the piece that visually continues into each neighbour. Non-314
+/// tiles yield `(0, 0)`.
+fn minecart_track_colors(world: &World, tx: i32, ty: i32, tile: &Tile) -> (u8, u8) {
+    if tile.kind != 314 {
+        return (0, 0);
+    }
+    let mut front_color = tile.paint();
+    let mut back_color = front_color;
+    if tile.frame_y == -1 {
+        return (front_color, back_color);
+    }
+    if tile.frame_x < 0 || tile.frame_y < 0 {
+        return (front_color, back_color);
+    }
+    let Some(&num) = tr_core::minecart::LEFT_SIDE_CONNECTION.get(tile.frame_x as usize) else {
+        return (front_color, back_color);
+    };
+    let Some(&num2) = tr_core::minecart::RIGHT_SIDE_CONNECTION.get(tile.frame_x as usize) else {
+        return (front_color, back_color);
+    };
+    let Some(&num3) = tr_core::minecart::LEFT_SIDE_CONNECTION.get(tile.frame_y as usize) else {
+        return (front_color, back_color);
+    };
+    let Some(&num4) = tr_core::minecart::RIGHT_SIDE_CONNECTION.get(tile.frame_y as usize) else {
+        return (front_color, back_color);
+    };
+    let mut num5 = 0u8;
+    let mut num6 = 0u8;
+    let mut num7 = 0u8;
+    let mut num8 = 0u8;
+    let conns = [num, num2, num3, num4];
+    for (k, &conn) in conns.iter().enumerate() {
+        let num9 = match conn {
+            0 => -1,
+            1 => 0,
+            2 => 1,
+            _ => 0,
+        };
+        let nx = if k % 2 != 0 { tx + 1 } else { tx - 1 };
+        let num10 = match world.tile(nx, ty + num9) {
+            Some(t) if t.active() && t.kind == 314 => t.paint(),
+            _ => 0,
+        };
+        match k {
+            1 => num6 = num10,
+            2 => num7 = num10,
+            3 => num8 = num10,
+            _ => num5 = num10,
+        }
+    }
+    if num == num3 {
+        if num6 != 0 {
+            front_color = num6;
+        } else if num5 != 0 {
+            front_color = num5;
+        }
+        if num8 != 0 {
+            back_color = num8;
+        } else if num7 != 0 {
+            back_color = num7;
+        }
+        return (front_color, back_color);
+    }
+    if num2 == num4 {
+        if num5 != 0 {
+            front_color = num5;
+        } else if num6 != 0 {
+            front_color = num6;
+        }
+        if num7 != 0 {
+            back_color = num7;
+        } else if num8 != 0 {
+            back_color = num8;
+        }
+        return (front_color, back_color);
+    }
+    if num6 == 0 {
+        if num5 != 0 {
+            front_color = num5;
+        }
+    } else if num5 != 0 {
+        front_color = if num2 <= num { num6 } else { num5 };
+    }
+    if num8 == 0 {
+        if num7 != 0 {
+            back_color = num7;
+        }
+    } else if num7 != 0 {
+        back_color = if num4 <= num3 { num8 } else { num7 };
+    }
+    (front_color, back_color)
+}
+
+/// `TileDrawing.DrawTile_MinecartTrack` (`TileDrawing.cs:3818-3854`): the
+/// track cell's back layer (`frameY != -1`), front layer, left/right
+/// decorations one cell down (frame ids 36/37) and the regular/bouncy bumper
+/// one cell up (39/38), each painted with its `TrackColors` sheet and tinted
+/// with `light` (= `GetFinalLight`, `:3820`). The back rope (`:3824`) already
+/// drew before this arm. Returns the quad count.
+#[allow(clippy::too_many_arguments)]
+fn push_minecart_track(
+    r: &mut SpriteRenderer,
+    world: &World,
+    lookups: &assets::Lookups,
+    atlas: Option<&Atlas>,
+    tile: &Tile,
+    light: [f32; 3],
+    style: &LightStyle,
+    tx: i32,
+    ty: i32,
+    anim_time: f32,
+    anim_frame: i32,
+) -> u32 {
+    let (front_color, back_color) = minecart_track_colors(world, tx, ty, tile);
+    let c = style.shade(light, tx, ty, anim_time);
+    let color = [c[0], c[1], c[2], 1.0];
+    let cell = [tx as f32 * TILE_PX, ty as f32 * TILE_PX];
+    let push =
+        |r: &mut SpriteRenderer, dx: i32, dy: i32, frame_id: i16, anim: i32, paint: u8| -> u32 {
+            let Some((sx, sy)) = minecart_source_rect(frame_id, anim) else {
+                return 0;
+            };
+            let Some(a) = atlas else {
+                return 0;
+            };
+            let Some(tex) = lookups.rect_uv(a, 314, sx, sy, 16, 16) else {
+                return 0;
+            };
+            r.push_sprite_paint(
+                [
+                    cell[0] + dx as f32 * TILE_PX,
+                    cell[1] + dy as f32 * TILE_PX,
+                ],
+                [16.0, 16.0],
+                tex.uv,
+                color,
+                0.0,
+                paint,
+            );
+            1
+        };
+    let fx = tile.frame_x;
+    let fy = tile.frame_y;
+    let mut quads = 0u32;
+    if fy != -1 {
+        quads += push(r, 0, 0, fy, anim_frame, back_color);
+    }
+    quads += push(r, 0, 0, fx, anim_frame, front_color);
+    if minecart_draw_left_decoration(fy) {
+        quads += push(r, 0, 1, 36, 0, back_color);
+    }
+    if minecart_draw_left_decoration(fx) {
+        quads += push(r, 0, 1, 36, 0, front_color);
+    }
+    if minecart_draw_right_decoration(fy) {
+        quads += push(r, 0, 1, 37, 0, back_color);
+    }
+    if minecart_draw_right_decoration(fx) {
+        quads += push(r, 0, 1, 37, 0, front_color);
+    }
+    if minecart_draw_bumper(fx) {
+        quads += push(r, 0, -1, 39, 0, front_color);
+    } else if minecart_draw_bouncy_bumper(fx) {
+        quads += push(r, 0, -1, 38, 0, front_color);
+    }
+    quads
 }
 
 /// One cell of the sunflower's special-pass sway
@@ -1354,8 +1588,8 @@ pub(crate) fn draw_tiles(
     sunflower_wind_counter: f64,
     // `EmitTreeLeaves` spawns now go straight into the gore pool (W4-g68):
     // this is the pool (`Main.gore`) and the `Main.rand` stream the
-    // `NewGore*` internals roll on. The gate draws stay on `leaf_rng`
-    // (the `TileDrawing._rand` stand-in below).
+    // `NewGore*` internals roll on. The gate draws stay on `tile_draw_rand`
+    // (the `TileDrawing._rand` stream).
     gore: &mut tr_core::gore::GorePool,
     main_rand: &mut tr_core::UnifiedRandom,
     // `TileDrawing._isActiveAndNotPaused` (`TileDrawing.cs:469`,
@@ -1430,12 +1664,11 @@ pub(crate) fn draw_tiles(
     // `TileDrawing.cs:7335-7347`/`:7413-7529`, entry gate `:965-968`).
     // The pool is the SAME `dust` above (`Main.dust`) — the union's second
     // `dust` param was an aliasing duplicate and cannot be inhabited by
-    // two simultaneous `&mut`; the body reads `dust`. `orb_main_rand` is the
-    // `Main.rand` stand-in for the `NewDust` internals (`world.frame_rng`,
-    // borrowed through the draw like the d54 break seam). `orb_ctx` carries
-    // the `Dust.NewDust` cull inputs (`App::spawn_ctx`). The `_rand` gate
-    // stream is the pass-local `leaf_rng` (the pinned per-rebuild stand-in).
-    orb_main_rand: &mut tr_core::UnifiedRandom,
+    // two simultaneous `&mut`; the body reads `dust`. A07-0004 / `Main.cs:1391`:
+    // the orb-family `NewDust` internals roll on the SAME `main_rand` stream
+    // above (the bare `Main.rand` stand-in), not a separate snapshot. `orb_ctx`
+    // carries the `Dust.NewDust` cull inputs (`App::spawn_ctx`). The `_rand`
+    // gate stream is `tile_draw_rand` (C# `TileDrawing._rand`).
     orb_ctx: &tr_core::particles::SpawnCtx,
     // W4-d127 — `Main.gamePaused` for the WoF mouth clock's advance gate
     // (`DrawWOFBody`, `Main.cs:39465`).
@@ -1473,10 +1706,11 @@ pub(crate) fn draw_tiles(
     // `None` (`Main.DrawCapture`'s `DrawTiles` draws no entities).
     perspective_player: Option<&Player>,
     // `TileDrawing._rand` (`TileDrawing.cs:104/:191`): the App's persistent
-    // `UnifiedRandom` stand-in (`tile_draw_rand`). The foliage leaf/light
-    // gates (`draw_tree_foliage`) step this same stream as the drip gate
-    // (`emit_liquid_drops_area`) and the other `_rand` consumers
-    // (c20045-c20057).
+    // `UnifiedRandom` stand-in (`tile_draw_rand`, seeded once at session
+    // start). EVERY `_rand` consumer steps this one stream: the vision dust
+    // gates, the emit battery, the special-arm Next(4) rolls (a07-0008),
+    // the back-rope/foliage leaf/light gates (`draw_tree_foliage`), the dry
+    // drip gate (`emit_liquid_drops_area`), vines and the pylon gates.
     tile_draw_rand: &mut tr_core::UnifiedRandom,
     // `Filters.Scene["Noir"].Opacity` (`Filter.Opacity` / `GameEffect.Opacity`,
     // `GameEffect.cs:7`; read by the 725 monolith overlay, `TileDrawing.cs:
@@ -1503,19 +1737,11 @@ pub(crate) fn draw_tiles(
     // `Main.wofDrawFrameIndex` is read from the PRE-increment value and the
     // tick runs only after the body actually draws (`Main.cs:39464-39467`);
     // it is applied at the WoF seam below.
-    // `TileDrawing._rand` (`TileDrawing.cs:104,191`): ONE `UnifiedRandom`
-    // lives across every `Draw`/`PostDrawTiles` call. The fused default
-    // keeps the frozen per-frame pin (re-seed each call); the gated halves
-    // continue the shared stream the caller pre-seeded once per frame
-    // (GATE RNG fix — the solid half's cell rolls must advance the stream
-    // the extras block's foliage rolls read, exactly like the fused walk).
-    let mut leaf_rng = if scratch.leaf_rng_shared {
-        scratch.leaf_rng.take().unwrap_or_else(|| {
-            tr_core::tile_light::FastRandom::new(sparkle_seed ^ 0x9E37_79B9_7F4A_7C15)
-        })
-    } else {
-        tr_core::tile_light::FastRandom::new(sparkle_seed ^ 0x9E37_79B9_7F4A_7C15)
-    };
+    // `TileDrawing._rand` (`TileDrawing.cs:104,191`): ONE persistent
+    // `UnifiedRandom` lives across every `Draw`/`PostDrawTiles` call — the
+    // `tile_draw_rand` argument (a07-0008). Every `_rand` gate in this pass
+    // (vision dust, the emit battery, special-arm rolls, foliage/vines)
+    // draws from that single stream; no per-call `FastRandom` copy.
     // R-6/J7-11: `TileDrawing.GetScreenDrawArea` (`TileDrawing.cs:6672-6709`)
     // then the `Draw` loop's own padding (`:504-506`): X `first-2 ..< last+2`,
     // Y `first ..< last+4`, with the 4-cell world-edge clamps. The old
@@ -2088,9 +2314,6 @@ pub(crate) fn draw_tiles(
     // 22869`), so a double tail would double-spawn bone-arm dust and
     // double-consume `Main.rand`.
     if tile_filter == TileFilter::ScreenBehindNonSolid {
-        if scratch.leaf_rng_shared {
-            scratch.leaf_rng = Some(leaf_rng);
-        }
         stats.instances = stats.quads;
         stats.draw_ms = t_total.elapsed().as_secs_f32() * 1000.0;
         return stats;
@@ -2725,9 +2948,9 @@ pub(crate) fn draw_tiles(
                 // land on the full 49-id table. The floors are per-channel
                 // maxima, so the earlier pre-lift composes exactly with
                 // `vision_changer_light`; the dust rolls run in C# order
-                // (danger :911 → spelunker :930 → biome :955) on the shared
-                // `leaf_rng` (`TileDrawing._rand`). a16-t03-1: `remix_world` is
-                // the hoisted seed bit above.
+                // (danger :911 → spelunker :930 → biome :955) on the one
+                // persistent `tile_draw_rand` (`TileDrawing._rand`, a07-0008).
+                // a16-t03-1: `remix_world` is the hoisted seed bit above.
                 // c20896: `TileDrawing.Draw`'s switch (`:539-728`) `continue`s
                 // a special-point kind (vine threads, MultiTileVine/Grass, 27,
                 // 184 and the ShouldSwayInWind grass) BEFORE `DrawSingleTile`,
@@ -2764,14 +2987,14 @@ pub(crate) fn draw_tiles(
                 let active_and_not_paused = emit_effects;
                 let danger_hit = danger
                     && active_and_not_paused
-                    && leaf_rng.next(tr_render::animated_tiles::DANGER_DUST_GATE) == 0;
+                    && tile_draw_rand.next_max(tr_render::animated_tiles::DANGER_DUST_GATE) == 0;
                 let spelunker_hit = spelunk
                     && !skip_single
                     && active_and_not_paused
-                    && leaf_rng.next(tr_render::animated_tiles::SPELUNKER_DUST_GATE) == 0;
+                    && tile_draw_rand.next_max(tr_render::animated_tiles::SPELUNKER_DUST_GATE) == 0;
                 let biome_hit = sight_color.is_some()
                     && active_and_not_paused
-                    && leaf_rng.next(tr_render::animated_tiles::BIOME_DUST_GATE) == 0;
+                    && tile_draw_rand.next_max(tr_render::animated_tiles::BIOME_DUST_GATE) == 0;
                 let vision = if skip_single {
                     // c20896: the cell never enters DrawSingleTile — no vision
                     // chain (and no `_rand` roll); its special branch draws
@@ -2809,7 +3032,7 @@ pub(crate) fn draw_tiles(
                     )
                 };
                 // The `Dust.NewDust` requests (`:913`/`:932`/`:957`), in the
-                // chain's source order, on `Main.rand` (`orb_main_rand`).
+                // chain's source order, on `Main.rand` (`main_rand`).
                 for d in vision.dust.into_iter().flatten() {
                     let pos = Vec2::new((tx * 16) as f32, (ty * 16) as f32);
                     let color = match d.color {
@@ -2817,7 +3040,7 @@ pub(crate) fn draw_tiles(
                         None => tr_core::particles::Color::default(),
                     };
                     let n = dust.new_dust(
-                        orb_main_rand,
+                        main_rand,
                         orb_ctx,
                         world,
                         pos,
@@ -2917,9 +3140,9 @@ pub(crate) fn draw_tiles(
                 // a fully dark cell still runs the battery (the ambient arm has
                 // no light test; the shine arm's dark return is inside the
                 // body). The entry quarter-roll is a fresh per-tile FastRandom
-                // derivation (no stream state); the arm gates ride `leaf_rng`
-                // (the `_rand` stand-in) and the NewDust/NewGore internals ride
-                // `orb_main_rand` (the Main.rand stand-in).
+                // derivation (no stream state); the arm gates ride
+                // `tile_draw_rand` (C# `_rand`, a07-0008) and the
+                // NewDust/NewGore internals ride `main_rand` (Main.rand).
                 if !skip_single
                     && active
                     && crate::render::orb_draw::emit_entry_gate(
@@ -2987,8 +3210,8 @@ pub(crate) fn draw_tiles(
                         eff_frame_y as i32,
                         light_bytes,
                         &emit_ctx,
-                        &mut leaf_rng,
-                        orb_main_rand,
+                        tile_draw_rand,
+                        main_rand,
                         dust,
                         orb_ctx,
                         gore,
@@ -3007,9 +3230,8 @@ pub(crate) fn draw_tiles(
                     // RainbowBoulder3 49 / NatureFly 53; none of those bodies
                     // reads `WorldGen.genRand`, so the `gen_rng` slot stays a
                     // throwaway clone (C# `WorldGen.genRand == Main.rand`,
-                    // `WorldGen.cs:4349`; the shared stream is `orb_main_rand`).
+                    // `WorldGen.cs:4349`; the shared stream is `main_rand`).
                     let players = [player];
-                    let mut gen_rng = world.frame_rng.clone();
                     for req in emit_out.particles.drain(..) {
                         let settings = crate::orchestrator_dust::OrchestraSettings {
                             position: req.position,
@@ -3020,8 +3242,7 @@ pub(crate) fn draw_tiles(
                         crate::orchestrator_dust::spawn_orchestra(
                             req.kind,
                             &settings,
-                            orb_main_rand,
-                            &mut gen_rng,
+                            main_rand,
                             params.disco,
                             dust,
                             gore,
@@ -3055,16 +3276,15 @@ pub(crate) fn draw_tiles(
                             // `WorldGen.genRand` == `Main.rand` stream
                             // (`WorldGen.cs:4349`): route both the genRand
                             // ladder draws and the dust spawns through the one
-                            // `orb_main_rand` snapshot (written back to
-                            // `world.frame_rng` by the caller after the pass)
-                            // instead of a throwaway clone.
+                            // `main_rand` stream (A07-0004) instead of a
+                            // throwaway clone.
                             let idx =
                                 tr_core::worldgen_dust_tile::kill_tile_make_tile_dust_shared(
                                     tx,
                                     ty,
                                     tile,
                                     (params.disco[0], params.disco[1], params.disco[2]),
-                                    orb_main_rand,
+                                    main_rand,
                                     dust,
                                     orb_ctx,
                                     world,
@@ -3301,7 +3521,7 @@ pub(crate) fn draw_tiles(
                     // roll; it gates the vision-changer dust (`:8587`,
                     // `canDoDust = flag`), the light override (`:8588`) and
                     // the flag-gated `DrawTiles_EmitParticles` (`:8589-8592`).
-                    let hit = leaf_rng.next(4) == 0;
+                    let hit = tile_draw_rand.next_max(4) == 0;
                     let danger_184 = player.is_some_and(|p| p.danger_sense)
                         && tr_render::animated_tiles::is_tile_dangerous(
                             tile.kind,
@@ -3321,13 +3541,13 @@ pub(crate) fn draw_tiles(
                     let dust_ok_184 = emit_effects && hit;
                     let danger_hit_184 = danger_184
                         && dust_ok_184
-                        && leaf_rng.next(tr_render::animated_tiles::DANGER_DUST_GATE) == 0;
+                        && tile_draw_rand.next_max(tr_render::animated_tiles::DANGER_DUST_GATE) == 0;
                     let spelunker_hit_184 = spelunk
                         && emit_effects
-                        && leaf_rng.next(tr_render::animated_tiles::SPELUNKER_DUST_GATE) == 0;
+                        && tile_draw_rand.next_max(tr_render::animated_tiles::SPELUNKER_DUST_GATE) == 0;
                     let biome_hit_184 = sight_184.is_some()
                         && dust_ok_184
-                        && leaf_rng.next(tr_render::animated_tiles::BIOME_DUST_GATE) == 0;
+                        && tile_draw_rand.next_max(tr_render::animated_tiles::BIOME_DUST_GATE) == 0;
                     let vision_in_184 =
                         tr_render::quality_light::tile_light_bytes(raw_l, style.brightness);
                     let vision_184 = tr_render::animated_tiles::vision_changer_light(
@@ -3348,7 +3568,7 @@ pub(crate) fn draw_tiles(
                             None => tr_core::particles::Color::default(),
                         };
                         let n = dust.new_dust(
-                            orb_main_rand,
+                            main_rand,
                             orb_ctx,
                             world,
                             dpos,
@@ -3444,8 +3664,8 @@ pub(crate) fn draw_tiles(
                                 255,
                             ),
                             &emit_ctx,
-                            &mut leaf_rng,
-                            orb_main_rand,
+                            tile_draw_rand,
+                            main_rand,
                             dust,
                             orb_ctx,
                             gore,
@@ -3453,7 +3673,6 @@ pub(crate) fn draw_tiles(
                             &mut emit_out,
                         );
                         let players = [player];
-                        let mut gen_rng = world.frame_rng.clone();
                         for req in emit_out.particles.drain(..) {
                             let settings = crate::orchestrator_dust::OrchestraSettings {
                                 position: req.position,
@@ -3464,8 +3683,7 @@ pub(crate) fn draw_tiles(
                             crate::orchestrator_dust::spawn_orchestra(
                                 req.kind,
                                 &settings,
-                                orb_main_rand,
-                                &mut gen_rng,
+                                main_rand,
                                 params.disco,
                                 dust,
                                 gore,
@@ -3484,7 +3702,7 @@ pub(crate) fn draw_tiles(
                                     ty,
                                     tile,
                                     (params.disco[0], params.disco[1], params.disco[2]),
-                                    orb_main_rand,
+                                    main_rand,
                                     dust,
                                     orb_ctx,
                                     world,
@@ -3638,7 +3856,7 @@ pub(crate) fn draw_tiles(
                         // `TileDrawing.cs:611-692`) -> no roll.
                         None
                     } else {
-                        let hit_s = leaf_rng.next(4) == 0;
+                        let hit_s = tile_draw_rand.next_max(4) == 0;
                         let danger_s = player.is_some_and(|p| p.danger_sense)
                             && tr_render::animated_tiles::is_tile_dangerous(
                                 tile.kind,
@@ -3661,16 +3879,16 @@ pub(crate) fn draw_tiles(
                         let danger_hit_s = danger_s
                             && emit_effects
                             && hit_s
-                            && leaf_rng.next(tr_render::animated_tiles::DANGER_DUST_GATE) == 0;
+                            && tile_draw_rand.next_max(tr_render::animated_tiles::DANGER_DUST_GATE) == 0;
                         // `:8699`: the spelunker roll runs whenever active; the
                         // spawn is gated by `canDoDust = flag_s`.
                         let spelunker_hit_s = spelunk
                             && emit_effects
-                            && leaf_rng.next(tr_render::animated_tiles::SPELUNKER_DUST_GATE) == 0;
+                            && tile_draw_rand.next_max(tr_render::animated_tiles::SPELUNKER_DUST_GATE) == 0;
                         let biome_hit_s = sight_s.is_some()
                             && emit_effects
                             && hit_s
-                            && leaf_rng.next(tr_render::animated_tiles::BIOME_DUST_GATE) == 0;
+                            && tile_draw_rand.next_max(tr_render::animated_tiles::BIOME_DUST_GATE) == 0;
                         let vision_in_s =
                             tr_render::quality_light::tile_light_bytes(raw_l, style.brightness);
                         let vision_s = tr_render::animated_tiles::vision_changer_light(
@@ -3691,7 +3909,7 @@ pub(crate) fn draw_tiles(
                                 None => tr_core::particles::Color::default(),
                             };
                             let n = dust.new_dust(
-                                orb_main_rand,
+                                main_rand,
                                 orb_ctx,
                                 world,
                                 dpos,
@@ -3777,8 +3995,8 @@ pub(crate) fn draw_tiles(
                                     255,
                                 ),
                                 &emit_ctx,
-                                &mut leaf_rng,
-                                orb_main_rand,
+                                tile_draw_rand,
+                                main_rand,
                                 dust,
                                 orb_ctx,
                                 gore,
@@ -3786,7 +4004,6 @@ pub(crate) fn draw_tiles(
                                 &mut emit_out,
                             );
                             let players = [player];
-                            let mut gen_rng = world.frame_rng.clone();
                             for req in emit_out.particles.drain(..) {
                                 let settings = crate::orchestrator_dust::OrchestraSettings {
                                     position: req.position,
@@ -3797,8 +4014,7 @@ pub(crate) fn draw_tiles(
                                 crate::orchestrator_dust::spawn_orchestra(
                                     req.kind,
                                     &settings,
-                                    orb_main_rand,
-                                    &mut gen_rng,
+                                    main_rand,
                                     params.disco,
                                     dust,
                                     gore,
@@ -3818,7 +4034,7 @@ pub(crate) fn draw_tiles(
                                             ty,
                                             tile,
                                             (params.disco[0], params.disco[1], params.disco[2]),
-                                            orb_main_rand,
+                                            main_rand,
                                             dust,
                                             orb_ctx,
                                             world,
@@ -3897,7 +4113,27 @@ pub(crate) fn draw_tiles(
                 } else {
                     0.0
                 };
-                if is_tree {
+                if tile.kind == 314 {
+                    // a07-0009 / `DrawTile_MinecartTrack` (`TileDrawing.cs:3818-3854`,
+                    // the `DrawBasicTile` sibling dispatch at `:1184-1187`). The
+                    // back rope (`:3824`) already drew above; now the back layer
+                    // (`frameY != -1`), the front layer, the side decorations
+                    // (`y + 1`) and the bumper (`y - 1`) — all on `GetFinalLight`
+                    // (`:3820`) and the `TrackColors` sheets.
+                    stats.quads += push_minecart_track(
+                        r,
+                        world,
+                        lookups,
+                        atlas,
+                        tile,
+                        l,
+                        style,
+                        tx,
+                        ty,
+                        anim_time,
+                        tile_anim.animation_row(314),
+                    );
+                } else if is_tree {
                     // 20x20 trunk sprite, drawn like `TileDrawing` does: the 20 px
                     // sprite is centred on the 16 px cell (position shifted by -2),
                     // which is what makes branches meet the trunk exactly.
@@ -4173,8 +4409,8 @@ pub(crate) fn draw_tiles(
                     // origin cell gates the OBJECT (an active origin frame of
                     // the same kind inside the walked draw area), never the
                     // cell's own draw. The `special_chain` roll stays burned per
-                    // cell (the recorded d60 deviation), so the `leaf_rng`
-                    // stream is unchanged.
+                    // cell (the recorded d60 deviation), so the
+                    // `tile_draw_rand` stream is unchanged.
                     let anchor_ok = tlx >= x0
                         && tlx <= x1
                         && tly >= y0
@@ -4915,9 +5151,9 @@ pub(crate) fn draw_tiles(
                 player.is_some_and(|p| p.biome_sight),
                 world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
                 emit_effects,
-                &mut leaf_rng,
+                tile_draw_rand,
                 dust,
-                orb_main_rand,
+                main_rand,
                 orb_ctx,
             );
         }
@@ -5011,10 +5247,6 @@ pub(crate) fn draw_tiles(
             scratch.windy_grass = std::mem::take(&mut deferred_windy);
             scratch.reverse_vine_roots = std::mem::take(&mut reverse_vine_roots);
         }
-        // GATE RNG fix: hand the advanced stream to the next gated call.
-        if scratch.leaf_rng_shared {
-            scratch.leaf_rng = Some(leaf_rng);
-        }
         stats.instances = stats.quads;
         stats.draw_ms = t_total.elapsed().as_secs_f32() * 1000.0;
         return stats;
@@ -5104,9 +5336,9 @@ pub(crate) fn draw_tiles(
             player.is_some_and(|p| p.biome_sight),
             world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
             emit_effects,
-            &mut leaf_rng,
+            tile_draw_rand,
             dust,
-            orb_main_rand,
+            main_rand,
             orb_ctx,
         );
     }
@@ -5161,11 +5393,6 @@ pub(crate) fn draw_tiles(
                 latest_filter_strength,
                 Some(&*lookups),
             );
-        }
-        // GATE RNG fix: the extras block consumed the foliage rolls; the
-        // entity tail (`Screen`) draws none, but keep the stream parked.
-        if scratch.leaf_rng_shared {
-            scratch.leaf_rng = Some(leaf_rng);
         }
         stats.instances = stats.quads;
         stats.draw_ms = t_total.elapsed().as_secs_f32() * 1000.0;
@@ -5399,11 +5626,6 @@ pub(crate) fn draw_tiles(
         + stats.items;
     stats.draw_ms = t_total.elapsed().as_secs_f32() * 1000.0;
     scratch.shimmer_shine = shimmer_shine;
-    // GATE RNG fix: the tail exit parks the stream too (the fused default
-    // never reads the slot — `leaf_rng_shared` is false there).
-    if scratch.leaf_rng_shared {
-        scratch.leaf_rng = Some(leaf_rng);
-    }
     stats
 }
 
@@ -7309,7 +7531,7 @@ mod tests {
             "special-family cells never reach the DrawSingleTile battery"
         );
         let hit = body
-            .find("let hit_s = leaf_rng.next(4) == 0;")
+            .find("let hit_s = tile_draw_rand.next_max(4) == 0;")
             .expect("special-family consumed _rand.Next(4) roll");
         let emit = body
             .find("if emit_effects && hit_s {")
@@ -8970,71 +9192,55 @@ mod tests {
         }
     }
 
-    /// The shared-stream mechanics: a gated call takes the parked stream,
-    /// advances it, and parks it back; the next call continues from the
-    /// advanced state — NOT from the pristine seed. The fused default
-    /// (`leaf_rng_shared == false`) ignores the slot entirely.
+    /// a07-0008: `TileDrawing._rand` (`TileDrawing.cs:104,191`) is ONE
+    /// persistent `UnifiedRandom`. Every `_rand` consumer in `draw_tiles`
+    /// (vision dust gates, special-arm `Next(4)` rolls, the emit battery,
+    /// foliage and vines) steps the `tile_draw_rand` argument — the stream
+    /// continues across calls, and the split per-frame `FastRandom leaf_rng`
+    /// / `leaf_rng_shared` / `scratch.leaf_rng` mechanism is gone.
     #[test]
-    fn the_shared_leaf_stream_continues_across_gated_calls() {
-        use tr_core::tile_light::FastRandom;
-        let seed = 0x1234_5678_9ABC_DEF0u64 ^ 0x9E37_79B9_7F4A_7C15;
-        let mut scratch = DrawScratch::default();
-        scratch.leaf_rng_shared = true;
-        scratch.leaf_rng = Some(FastRandom::new(seed));
-        // Call 1 (the Solid half): take + roll + park.
-        let mut rng = scratch.leaf_rng.take().unwrap();
-        let first = rng.next_range(0, 500);
-        scratch.leaf_rng = Some(rng);
-        // Call 2 (the extras foliage): continues — the fused single-stream
-        // shape. Re-seeding here (the pre-fix bug) would repeat `first`.
-        let mut rng = scratch.leaf_rng.take().unwrap();
-        let second = rng.next_range(0, 500);
-        scratch.leaf_rng = Some(rng);
-        // The reference: one uninterrupted stream from the same seed.
-        let mut reference = FastRandom::new(seed);
-        assert_eq!(first, reference.next_range(0, 500));
-        assert_eq!(second, reference.next_range(0, 500));
-        // The pristine re-seed (the pre-fix gated behaviour) repeats the
-        // FIRST draw instead of continuing the stream, so the two draws must
-        // differ for the pin to mean anything.
-        let mut pristine = FastRandom::new(seed);
-        assert_eq!(pristine.next_range(0, 500), first);
-        assert_ne!(
-            first,
-            second,
-            "the pre-fix re-seed repeats the first draw — the divergence pin"
-        );
-        // The fused default never reads the slot: with the flag off the
-        // parked stream stays untouched while the call re-seeds its own.
-        scratch.leaf_rng_shared = false;
-        let parked_seed = scratch.leaf_rng.unwrap().seed;
-        let mut fused = FastRandom::new(seed);
-        let _ = fused.next_range(0, 500);
-        assert_eq!(scratch.leaf_rng.unwrap().seed, parked_seed);
-        assert_ne!(fused.seed, parked_seed);
-    }
-
-    /// The gated frame pre-seeds the shared stream with the fused pin
-    /// (`sparkle_seed ^ 0x9E37…`) and clears the shared mode at the tail;
-    /// the capture chunk pins its own stream once per render.
-    #[test]
-    fn the_gated_consumers_pre_seed_and_clear_the_shared_stream() {
-        let lt = include_str!("../app/layer_targets.rs");
-        assert!(lt.contains("frame.scratch.leaf_rng_shared = true;"));
-        assert!(lt.contains("frame.sparkle_seed ^ 0x9E37_79B9_7F4A_7C15"));
-        assert!(lt.contains("frame.scratch.leaf_rng_shared = false;"));
-        let cr = include_str!("../app/capture_render.rs");
-        assert!(cr.contains("cw.scratch.leaf_rng_shared = true;"));
-        assert!(cr.contains("self.cw.scratch.leaf_rng_shared = false;"));
-        // Every draw_tiles exit parks the stream back when shared.
+    fn a07_0008_one_persistent_unified_random_steps_every_tile_rand_gate() {
         let src = include_str!("tiles.rs");
         let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
         let body = &body[..body.find("#[cfg(test)]").unwrap()];
-        assert_eq!(
-            body.matches("scratch.leaf_rng = Some(leaf_rng);").count(),
-            4,
-            "all four exits (the early ScreenBehindNonSolid return, halves, extras, tail) park the stream"
+        assert!(!body.contains("leaf_rng"), "no split FastRandom stream in draw_tiles");
+        assert!(!body.contains("0x9E37_79B9_7F4A_7C15"), "no per-call sparkle seed");
+        // `FastRandom::next` returns [0, max) == UnifiedRandom::next_max.
+        assert!(body.contains("tile_draw_rand.next_max(tr_render::animated_tiles::DANGER_DUST_GATE)"));
+        assert!(body.contains("tile_draw_rand.next_max(tr_render::animated_tiles::SPELUNKER_DUST_GATE)"));
+        assert!(body.contains("tile_draw_rand.next_max(tr_render::animated_tiles::BIOME_DUST_GATE)"));
+        assert!(body.contains("let hit_s = tile_draw_rand.next_max(4) == 0;"));
+        assert!(body.contains("let hit = tile_draw_rand.next_max(4) == 0;"));
+        // The emit battery and the foliage/vines take the same stream.
+        assert!(body.contains("draw_tree_foliage(") && body.contains("tile_draw_rand,"));
+        assert!(body.contains("crate::tile_draw_particles::draw_tiles_emit_particles("));
+        // The App's persistent `UnifiedRandom` continues across calls: the
+        // solid half's roll advances the stream the extras foliage reads.
+        let mut stream = tr_core::UnifiedRandom::new(12345);
+        let mut reference = tr_core::UnifiedRandom::new(12345);
+        let first = stream.next_max(20);
+        let second = stream.next_max(20);
+        assert_eq!(first, reference.next_max(20));
+        assert_eq!(second, reference.next_max(20));
+        // The gated consumers no longer seed/clear a scratch stream, and the
+        // capture chunk no longer pins a per-chunk FastRandom.
+        let lt = include_str!("../app/layer_targets.rs");
+        assert!(!lt.contains("leaf_rng_shared"));
+        assert!(!lt.contains("scratch.leaf_rng"));
+        assert!(!lt.contains("FastRandom::new"));
+        let cr = include_str!("../app/capture_render.rs");
+        assert!(!cr.contains("leaf_rng_shared"));
+        assert!(!cr.contains("scratch.leaf_rng"));
+        // The `EmitRand` impl for the FastRandom stand-in is removed.
+        let tdp = include_str!("../tile_draw_particles.rs");
+        assert!(
+            !tdp.contains("impl EmitRand for tr_core::tile_light::FastRandom"),
+            "the FastRandom EmitRand adapter is gone"
         );
+        // The vine gate takes the UnifiedRandom stream.
+        let vines = include_str!("vines.rs");
+        assert!(vines.contains("rand: &mut tr_core::UnifiedRandom,"));
+        assert!(vines.contains("rand.next_max(tr_render::animated_tiles::BIOME_DUST_GATE) == 0"));
     }
 
     // ---- W4-g80: the actuated draw lane — disco finalColor + ghost ----
@@ -10223,7 +10429,7 @@ mod audit3_fix_tests {
         let arm = &body[body.find("} else if windy_grass {").unwrap()..];
         let arm = &arm[..arm.find("} else if tile.slope() != 0").unwrap()];
         assert!(
-            body.contains("let hit_s = leaf_rng.next(4) == 0;")
+            body.contains("let hit_s = tile_draw_rand.next_max(4) == 0;")
                 && arm.contains("special_chain.unwrap_or(raw_light_bytes)"),
             "the DrawGrass roll + chain live in special_chain, the arm tints from it"
         );
@@ -10269,6 +10475,162 @@ mod audit3_fix_tests {
         assert!(body.contains("advance_sun_circle(&mut scratch.sun_circle);"));
         assert!(body.contains("scratch.sun_circle,"));
         assert!(!body.contains("params.time_for_visuals * 0.01"));
+    }
+
+    /// a07-0009: `Minecart.GetSourceRect` (`Minecart.cs:1536-1549`) — frame
+    /// ids 0..35 index the 18 px `_texturePosition` grid, booster frames
+    /// (`_trackType == 2`: ids 30..35) add `18 * animationFrame`
+    /// (`Main.tileFrame[314]`), the decoration/bumper rows 36..39 are fixed
+    /// (`(0,108)`, `(18,108)`, `(18,126)`, `(0,126)`), out-of-range ids draw
+    /// nothing (`Rectangle(0,0,0,0)`).
+    #[test]
+    fn a07_0009_minecart_get_source_rect_matches_the_texture_table() {
+        assert_eq!(minecart_source_rect(-1, 0), None);
+        assert_eq!(minecart_source_rect(40, 0), None);
+        assert_eq!(minecart_source_rect(0, 3), Some((0, 0)), "plain rail ignores animation");
+        assert_eq!(minecart_source_rect(1, 3), Some((18, 0)));
+        assert_eq!(minecart_source_rect(2, 0), Some((36, 18)), "bumper-left glyph row 1");
+        assert_eq!(minecart_source_rect(4, 0), Some((0, 36)));
+        assert_eq!(minecart_source_rect(21, 2), Some((18, 72)), "pressure rail not animated");
+        assert_eq!(minecart_source_rect(29, 2), Some((126, 36)));
+        // Boosters (`_trackType == 2`, frames 30..35): +18 per animation frame.
+        for f in 30..36i16 {
+            let (x0, y0) = minecart_source_rect(f, 0).unwrap();
+            let (x1, y1) = minecart_source_rect(f, 3).unwrap();
+            assert_eq!(x0, x1);
+            assert_eq!(y1, y0 + 54, "frame {f} booster animation row");
+        }
+        assert_eq!(minecart_source_rect(30, 0), Some((36, 54)));
+        assert_eq!(minecart_source_rect(31, 4), Some((54, 54 + 72)));
+        assert_eq!(minecart_source_rect(35, 1), Some((126, 54 + 18)));
+        // 36..39: left decor, right decor, bouncy bumper, regular bumper.
+        assert_eq!(minecart_source_rect(36, 2), Some((0, 108)));
+        assert_eq!(minecart_source_rect(37, 2), Some((18, 108)));
+        assert_eq!(minecart_source_rect(38, 2), Some((18, 126)));
+        assert_eq!(minecart_source_rect(39, 2), Some((0, 126)));
+    }
+
+    /// a07-0009: `Minecart.DrawLeftDecoration`/`DrawRightDecoration`
+    /// (`Minecart.cs:1459-1475`) — side connection 2; ids outside 0..36
+    /// return false.
+    #[test]
+    fn a07_0009_minecart_decorations_follow_the_connection_tables() {
+        let left: Vec<i16> = (0..36).filter(|&f| minecart_draw_left_decoration(f)).collect();
+        let right: Vec<i16> = (0..36).filter(|&f| minecart_draw_right_decoration(f)).collect();
+        assert_eq!(left, vec![4, 9, 10, 16, 26, 33, 35]);
+        assert_eq!(right, vec![5, 8, 11, 17, 27, 32, 34]);
+        for f in [-1i16, 36, 37, 100] {
+            assert!(!minecart_draw_left_decoration(f));
+            assert!(!minecart_draw_right_decoration(f));
+        }
+    }
+
+    /// a07-0009: `Minecart.DrawBumper`/`DrawBouncyBumper`
+    /// (`Minecart.cs:1477-1501`) — `_tileHeight[frame][0]` first, else the
+    /// `[7]` edge, for the -1 (regular: frames 2/3/10-13) and -2 (bouncy:
+    /// 24..29) sentinels.
+    #[test]
+    fn a07_0009_minecart_bumpers_match_the_tile_height_sentinels() {
+        let bumper: Vec<i16> = (0..36).filter(|&f| minecart_draw_bumper(f)).collect();
+        let bouncy: Vec<i16> = (0..36).filter(|&f| minecart_draw_bouncy_bumper(f)).collect();
+        assert_eq!(bumper, vec![2, 3, 10, 11, 12, 13]);
+        assert_eq!(bouncy, vec![24, 25, 26, 27, 28, 29]);
+        for f in [-1i16, 36, 40] {
+            assert!(!minecart_draw_bumper(f));
+            assert!(!minecart_draw_bouncy_bumper(f));
+        }
+    }
+
+    /// a07-0009: `Minecart.TrackColors` (`Minecart.cs:1338-1457`) — a
+    /// single-layer track (`frameY == -1`) keeps front == back == own paint;
+    /// a double-layer cell borrows the paint of the side neighbour a piece
+    /// continues into (left/right at `j - 1 / j / j + 1` per the connection
+    /// class), with the `num == num3`, `num2 == num4` and final
+    /// `num2 <= num` / `num4 <= num3` branches.
+    #[test]
+    fn a07_0009_minecart_track_colors_use_neighbour_paint() {
+        use tr_core::tile::FLAG_ACTIVE;
+        let mut w = World::new("tracks".into(), 16, 16);
+        let put = |w: &mut World, x: i32, y: i32, kind: u16, fx: i16, fy: i16, paint: u8| {
+            let t = w.tile_mut(x, y).unwrap();
+            t.kind = kind;
+            t.flags |= FLAG_ACTIVE;
+            t.frame_x = fx;
+            t.frame_y = fy;
+            t.set_paint(paint);
+        };
+        // Non-314 -> (0, 0).
+        let other = *w.tile(1, 1).unwrap();
+        assert_eq!(minecart_track_colors(&w, 1, 1, &other), (0, 0));
+
+        // Single layer (frameY == -1): both sheets keep the cell's paint.
+        put(&mut w, 6, 6, 314, 1, -1, 7);
+        let single = *w.tile(6, 6).unwrap();
+        assert_eq!(minecart_track_colors(&w, 6, 6, &single), (7, 7));
+
+        // Double straight layer (frame 1: conns (1,1) both): num == num3.
+        put(&mut w, 6, 6, 314, 1, 1, 7);
+        put(&mut w, 5, 6, 314, 1, -1, 3);
+        put(&mut w, 7, 6, 314, 1, -1, 5);
+        let center = *w.tile(6, 6).unwrap();
+        assert_eq!(minecart_track_colors(&w, 6, 6, &center), (5, 5), "front num6=5, back num8=5");
+
+        // No right neighbour: num6 == 0 -> front falls back to num5; num8 == 0
+        // -> back falls back to num7 (the left paint).
+        put(&mut w, 7, 6, 0, 0, 0, 0);
+        assert_eq!(minecart_track_colors(&w, 6, 6, &center), (3, 3));
+
+        // Curved mixed pair: frameX=4 (l=2,r=1), frameY=5 (l=1,r=2):
+        // num=2, num2=1, num3=1, num4=2 -> neither side matches equally nor
+        // straight -> final branch: front = num6 (num2<=num), back = num7
+        // (num4>num3).
+        put(&mut w, 8, 8, 314, 4, 5, 7);
+        put(&mut w, 7, 9, 314, 1, -1, 11); // k=0: left, j+1 -> num5
+        put(&mut w, 9, 8, 314, 1, -1, 12); // k=1: right, j -> num6
+        put(&mut w, 7, 8, 314, 1, -1, 13); // k=2: left, j -> num7
+        put(&mut w, 9, 9, 314, 1, -1, 14); // k=3: right, j+1 -> num8
+        let curve = *w.tile(8, 8).unwrap();
+        assert_eq!(minecart_track_colors(&w, 8, 8, &curve), (12, 13));
+
+        // Same mixed pair without the two "matching" neighbours: the fallback
+        // arms pick num5 for front and num7 for back.
+        put(&mut w, 9, 8, 0, 0, 0, 0);
+        put(&mut w, 9, 9, 0, 0, 0, 0);
+        assert_eq!(minecart_track_colors(&w, 8, 8, &curve), (11, 13));
+    }
+
+    /// a07-0009: the track arm is wired into `draw_tiles` before the
+    /// `DrawBasicTile` chain and `resolve_tile_frame` accepts the negative
+    /// track frame (`frameY == -1`) instead of dropping the cell as unframed.
+    #[test]
+    fn a07_0009_minecart_track_arm_is_wired_and_frame_y_minus_one_survives() {
+        let raw = include_str!("tiles.rs");
+        let src = raw.replace("\r\n", "\n");
+        let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
+        let body = &body[..body.find("#[cfg(test)]").unwrap()];
+        let call = body
+            .find("stats.quads += push_minecart_track(")
+            .expect("314 track call");
+        let arm = body[..call].rfind("if tile.kind == 314 {").expect("314 arm");
+        let chain = body.find("} else if is_tree {").expect("DrawBasicTile chain head");
+        assert!(arm < chain, "the 314 arm heads the cell-sprite chain");
+        let rope = body.find("ropes::wants_back_rope").expect("back rope hook");
+        assert!(rope < arm, "the back rope (TileDrawing.cs:3824) draws first");
+        let arm_txt = &body[arm..chain];
+        assert!(arm_txt.contains("push_minecart_track("));
+        assert!(arm_txt.contains("tile_anim.animation_row(314)"));
+        assert!(arm_txt.contains(" l,"), "tinted with GetFinalLight");
+        // resolve_tile_frame: the 314 branch precedes the negative-frame drop.
+        let rtf = &src[src.find("pub(crate) fn resolve_tile_frame(").unwrap()..];
+        let rtf = &rtf[..rtf.find("fn shroom_cap_frame(").unwrap()];
+        let k314 = rtf.find("if kind == 314 {").expect("314 frame branch");
+        let neg = rtf.find("if frame_x < 0 || frame_y < 0 {").expect("negative-frame drop");
+        assert!(k314 < neg, "314 frameY == -1 is accepted before the unframed drop");
+        // Missing track sheet still records itself for the repack.
+        let mut lookups = assets::Lookups::default();
+        let dd = tr_core::drawdata::TileDrawData::default();
+        assert!(resolve_tile_frame(&mut lookups, None, false, 0, 314, 0, -1, &dd).is_none());
+        assert!(lookups.missing_tiles.contains(&314));
     }
 }
 
@@ -10396,7 +10758,7 @@ mod f576_audit3_tests {
         let gate_end = gate + arm[gate..].find("continue;").expect("gate continue");
         assert!(arm[gate..gate_end].contains("cattail_should_draw(world, tx, ty)"));
         let roll = body
-            .find("let hit_s = leaf_rng.next(4) == 0;")
+            .find("let hit_s = tile_draw_rand.next_max(4) == 0;")
             .expect("special_chain roll");
         let arm_at = body
             .find("236 | 238 | 702 | 485 | 490 | 652")
