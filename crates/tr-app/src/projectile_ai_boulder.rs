@@ -54,7 +54,9 @@
 //! calls. SKIPPED with their layers: the
 //! `ParticleOrchestrator.RequestParticleSpawn` bodies (the shadowbeam
 //! precedent `projectile.rs:8543` — the port has no particle orchestration,
-//! `app/netmodules.rs:448`; their SETTINGS draws stay), `Lighting.AddLight`/
+//! `app/netmodules.rs:448`; their SETTINGS draws stay — EXCEPT the
+//! RainbowBoulder1/4 bodies, which `orch_dust_boulder` replays inline on this
+//! stream at their `:20199`/`:20253` sites, A04-0029), `Lighting.AddLight`/
 //! `CastLightOpen` and the sounds (parked on `wants_sound`; the death cues
 //! push straight into `pending_proj_sounds`). `Collision.HitTiles`
 //! (`Collision.cs:3076-3121`) is ported as [`hit_tiles_dust`] at its bounce
@@ -256,12 +258,25 @@ fn plate_scan_kind(kind: u16) -> bool {
 /// 11 boulder kinds carry an explicit `false` — `flag4 = true` suppresses
 /// the `:19879` pad call for them. The 1005 (and the 763) are unlisted
 /// (`null`): `flag4 = false`, the pad call may fire.
-fn force_plate_detection_false(kind: u16) -> bool {
+pub(crate) fn force_plate_detection_false(kind: u16) -> bool {
     matches!(
         kind,
         BOULDER | ROLLING_CACTUS | BEE_HIVE | BOUNCY_BOULDER | LIFE_CRYSTAL_BOULDER
             | RAINBOW_BOULDER | POULDER | LAVA_BOULDER | SPIDER_BOULDER | GHOULDER
             | BOULDER_THAT_SPAWNS_PET
+    )
+}
+
+/// A04-0005 — the `true` rows of `ProjectileID.Sets.ForcePlateDetection`
+/// (`ProjectileID.cs:297-383`): `flag5` lets the `:19879-19884` tail
+/// `SwitchTiles` run even when `tileCollide` is false (the rope coils, the
+/// sticky glowstick 53, the falling-block family, ...).
+pub(crate) fn force_plate_detection_true(kind: u16) -> bool {
+    matches!(
+        kind,
+        397 | 37 | 470 | 53 | 911 | 1087 | 773 | 519 | 171 | 505 | 475 | 506 | 186 | 80
+            | 40 | 241 | 411 | 56 | 413 | 67 | 414 | 31 | 412 | 812 | 17 | 166 | 109 | 354
+            | 65 | 68 | 42
     )
 }
 
@@ -445,10 +460,16 @@ pub(crate) fn rainbow_spam_survives_live(p: &Projectile) -> bool {
 
 /// `RainbowBoulder_HighlightNearbyTreasure` (`Projectile.cs:20185-20212`):
 /// the 5×5 tile box around the centre tile; every lure-able ore-finder tile
-/// draws the particle settings' `NextVector2Circular(16, 16)` pair (the
-/// RainbowBoulder1 body is the skipped particle layer) and skips the next
-/// row (`j++`).
-fn rainbow_highlight_treasure(p: &Projectile, world: &World, rng: &mut dyn DropRng) {
+/// draws the particle settings' `NextVector2Circular(16, 16)` pair, runs the
+/// synchronous `Spawn_RainbowBoulder1` body (`ParticleOrchestrator.cs:1506-
+/// 1560`) inline on the same stream and skips the next row (`j++`).
+fn rainbow_highlight_treasure(
+    p: &Projectile,
+    world: &World,
+    rng: &mut dyn DropRng,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+) {
     let c = center(p);
     // `:20187` + `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`):
     // `new Point((int)vec.X >> 4, (int)vec.Y >> 4)` — truncate to int THEN
@@ -473,10 +494,19 @@ fn rainbow_highlight_treasure(p: &Projectile, world: &World, rng: &mut dyn DropR
                     && tr_core::scene::is_valid_for_ore_finder(tile)
             });
             if lure {
-                // `:20199` — the settings' circular pair (2 floats).
-                let _ = (rng.next_float(), rng.next_float());
-                // The RainbowBoulder1 body (`ParticleOrchestrator.cs:1502`)
-                // is the particle layer — skipped.
+                // `:20199` — the settings' `NextVector2Circular(16, 16)`
+                // pair; the `for (num = 0; num < 0.5; num++)` request runs
+                // ONCE with MovementVector = UnitX.RotatedBy(0) * 16 (no
+                // draws), and its synchronous Spawn_RainbowBoulder1 body
+                // (`ParticleOrchestrator.cs:1506-1560`) drains inline on the
+                // same stream (A04-0029).
+                let pos = Vec2::new(i as f32 * 16.0 + 8.0, j as f32 * 16.0 + 8.0)
+                    + next_vector2_circular(rng, 16.0, 16.0);
+                if let Some(ur) = rng.as_unified_random() {
+                    crate::orch_dust_boulder::rainbow_boulder1(
+                        &mut *ur, dust, dust_ctx, world, pos,
+                    );
+                }
                 j += 1; // `:20187`
             }
             j += 1;
@@ -556,18 +586,41 @@ fn rainbow_treasure_coords(
 }
 
 /// `RainbowBoulder_JumpToPosition` (`Projectile.cs:20243-20277`): the
-/// distance-remapped launch speed, the 8..32 intercept-solve sweep (the LAST
-/// successful solve wins — the C# loop has no break) and the
+/// distance-remapped launch speed, the owner-gated synchronous
+/// `Spawn_RainbowBoulder4` body (`:20251-20258`), the 8..32 intercept-solve
+/// sweep (the LAST successful solve wins — the C# loop has no break) and the
 /// `FactorAcceleration` gravity lead; `ai[1]` carries the flight time.
-fn rainbow_jump_to(p: &mut Projectile, target: Vec2, target_vel: Vec2, local_owner: u8) {
+#[allow(clippy::too_many_arguments)]
+fn rainbow_jump_to(
+    p: &mut Projectile,
+    target: Vec2,
+    target_vel: Vec2,
+    local_owner: u8,
+    rng: &mut dyn DropRng,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    world: &World,
+) {
     let c = center(p);
     let v = target - c;
     let speed = remap(v.length(), 0.0, 200.0, 4.0, 32.0);
     let mut flight = v.length() / speed;
     let descend = Vec2::new(0.0, 0.6);
     p.vel = safe_normalize_default(v, Vec2::new(0.0, -1.0)) * speed;
-    // `:20251-20258` — the owner-gated RainbowBoulder4 particle: no settings
-    // draws, the body is the skipped layer.
+    // `:20251-20258` — the owner-gated RainbowBoulder4 request: the settings
+    // (Center, velocity) draw nothing; the synchronous Spawn_RainbowBoulder4
+    // body (`ParticleOrchestrator.cs:1435-1504`, non-pet) runs inline on the
+    // same stream (14 hue type-66 dust + 20 sparkle draw sets), and its
+    // non-pet `SoundID.RainbowBoulder` cue (`:1439`) parks on `wants_sound`
+    // (A04-0029).
+    if p.owner == local_owner {
+        if let Some(ur) = rng.as_unified_random() {
+            crate::orch_dust_boulder::rainbow_boulder4(
+                &mut *ur, dust, dust_ctx, world, c, p.vel, false, None,
+            );
+        }
+        p.wants_sound = Some((42, 274, c.x, c.y, 0.0, 1.0));
+    }
     let mut solved = false;
     let mut s = 8.0f32;
     while s <= 32.0 {
@@ -583,7 +636,6 @@ fn rainbow_jump_to(p: &mut Projectile, target: Vec2, target_vel: Vec2, local_own
     }
     p.ai[1] = flight;
     p.net_update = true;
-    let _ = local_owner; // the particle gate's only read (body skipped)
 }
 
 /// `RainbowBoulder_PerformSmartBounce` (`Projectile.cs:20132-20183`): the
@@ -619,7 +671,7 @@ fn rainbow_smart_bounce(
         }
         return;
     }
-    rainbow_highlight_treasure(p, world, rng);
+    rainbow_highlight_treasure(p, world, rng, dust, dust_ctx);
     let (cp, play, close) = rainbow_areas(p, player);
     // `:20156`/`:20164-20167` — the C# keeps the chosen `NPC nPC` reference
     // and `RainbowBoulder_JumpToEnemy` (`:20206-20209`) reads that NPC's
@@ -656,7 +708,7 @@ fn rainbow_smart_bounce(
     if let Some((nc, lead)) = nearest {
         // `RainbowBoulder_JumpToEnemy` (`:20206-20209`): the chosen NPC's
         // velocity is the intercept lead (`npcProj.velocity`, `:20208`).
-        rainbow_jump_to(p, nc, lead, local_owner);
+        rainbow_jump_to(p, nc, lead, local_owner, rng, dust, dust_ctx, world);
         return;
     }
     if let Some((tx, ty)) = rainbow_treasure_coords(p, world, play) {
@@ -666,6 +718,10 @@ fn rainbow_smart_bounce(
             Vec2::new(tx as f32 * 16.0 + 8.0, ty as f32 * 16.0 + 8.0),
             Vec2::ZERO,
             local_owner,
+            rng,
+            dust,
+            dust_ctx,
+            world,
         );
     } else if center(p).distance(cp.center) < 3000.0 {
         // `RainbowBoulder_JumpToPlayer` (`:20201-20204`): the player's
@@ -674,7 +730,7 @@ fn rainbow_smart_bounce(
         let lead = player
             .map(|pl| Vec2::new(pl.x, pl.y))
             .unwrap_or(Vec2::ZERO);
-        rainbow_jump_to(p, cp.center, lead, local_owner);
+        rainbow_jump_to(p, cp.center, lead, local_owner, rng, dust, dust_ctx, world);
     }
 }
 
@@ -734,7 +790,11 @@ fn rainbow_check_bounce(
         hit_tiles_dust(
             world, p.pos, p.vel, p.w as i32, p.h as i32, rng, gen_rng, dust, dust_ctx,
         );
-        p.wants_sound = Some((42, 274, p.pos.x, p.pos.y, 0.0, 1.0));
+        // `:20124` — the hard-hit cue; `wants_sounds` drains ahead of the
+        // single `wants_sound` slot so a same-tick smart-bounce jump's
+        // RainbowBoulder4 cue (`:20253` -> `ParticleOrchestrator.cs:1439`)
+        // follows it in C# order (A04-0029).
+        p.wants_sounds.push((42, 274, p.pos.x, p.pos.y, 0.0, 1.0));
     }
     if bounced {
         rainbow_smart_bounce(
@@ -1169,10 +1229,10 @@ const BOULDER_DISCO: [u8; 3] = [255, 0, 0];
 /// `KillTile_GetTileDustAmount(fail, tile)` calls of
 /// `KillTile_MakeTileDust` on the passed tile snapshot. Production streams
 /// (a concrete `UnifiedRandom`, `DropRng::as_unified_random`) run the full
-/// body through [`crate::world_dust_tile::tile_break_burst`] with the
-/// `WorldGen.genRand` mirror on `gen_rng` (the `editing::break_tile` /
-/// `world_sim/projectiles.rs` dd2-shake convention: `rng` = the
-/// `UpdateProjectiles` stream, `gen_rng` = the `frame_rng` snapshot).
+/// body through [`crate::world_dust_tile::tile_break_burst`] on the one
+/// `UpdateProjectiles` stream — `WorldGen.genRand` IS `Main.rand`
+/// (`WorldGen.cs:4349`, A05-0001), so both the ladder arms and the spawn
+/// block draw there and `gen_rng` is no longer consumed.
 /// Scripted test streams replay the `genRand` type-pick draws only.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn kill_tile_dust(
@@ -1181,14 +1241,14 @@ pub(crate) fn kill_tile_dust(
     tile: &tr_core::tile::Tile,
     fail: bool,
     rng: &mut dyn DropRng,
-    gen_rng: &mut tr_core::UnifiedRandom,
+    _gen_rng: &mut tr_core::UnifiedRandom,
     dust: &mut DustPool,
     dust_ctx: &SpawnCtx,
     world: &World,
 ) {
     if let Some(ur) = rng.as_unified_random() {
         crate::world_dust_tile::tile_break_burst(
-            ur, gen_rng, BOULDER_DISCO, dust, dust_ctx, world, x, y, tile, fail,
+            ur, BOULDER_DISCO, dust, dust_ctx, world, x, y, tile, fail,
         );
     } else {
         let amount = crate::collision::tile_dust_amount(tile.kind, fail, tile.frame_x);
@@ -3046,6 +3106,550 @@ pub(crate) fn spike_kill_dust(
     }
 }
 
+// ---------------------------------------------------------------------------
+// A04-0016 — `Kill_DirtAndFluidProjectiles_RunDelegateMethodPushUpForHalfBricks`
+// (`Projectile.cs:71617-71635`) for the liquid/dirt/frost bombs and rockets:
+// `DelegateMethods.SpreadWater/Lava/Honey/Dry/Dirt/IceBlocksOverWater`
+// (`DelegateMethods.cs:459-690`) over `Utils.FloodFillTile` (`Utils.cs:2540-2584`).
+// ---------------------------------------------------------------------------
+
+/// The spread delegate family (`DelegateMethods.cs:459-690`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FluidSpread {
+    /// `SpreadWater` (`:601-624`) — `PlaceLiquid(0, 255)`, `dustWater()`.
+    Water,
+    /// `SpreadLava` (`:650-668`) — `PlaceLiquid(1, 255)`, dust 35.
+    Lava,
+    /// `SpreadHoney` (`:626-648`) — `PlaceLiquid(2, 255)`, dust 152.
+    Honey,
+    /// `SpreadDry` (`:670-690`) — `EmptyLiquid`, dust 31.
+    Dry,
+    /// `SpreadDirt` (`:464-467`) — `SpreadTile(0, 0)`.
+    Dirt,
+    /// `SpreadIceBlocksOverWater` (`:459-462`) — `SpreadTile(161, 80, overLiquid 0)`.
+    Ice,
+}
+
+/// `Dust.dustWater()` (`Dust.cs:410-426`): the biome water-style dust id.
+fn spread_dust_water(style: i32) -> i32 {
+    tr_core::particles::dust_water(style)
+}
+
+fn spread_liquid_code(t: &tr_core::tile::Tile) -> u8 {
+    if t.flags & tr_core::tile::FLAG_LIQUID_LAVA != 0 {
+        1
+    } else if t.flags & tr_core::tile::FLAG_LIQUID_HONEY != 0 {
+        2
+    } else if t.flags & tr_core::tile::FLAG_LIQUID_SHIMMER != 0 {
+        3
+    } else {
+        0
+    }
+}
+
+/// `WorldGen.PlaceLiquid(x, y, liquidType, 255)` (`WorldGen.cs:4482-4533`):
+/// the empty/same-type fill (saturating at 255 + `SquareTileFrame`) and the
+/// merge arm (`Liquid.GetLiquidMergeTypes`, `Liquid.cs:1386-1450`: obsidian
+/// 56 / honey 229-230 / shimmer 659). Returns true when placed.
+fn spread_place_liquid(world: &mut World, x: i32, y: i32, liquid_type: u8) -> bool {
+    if !world.in_bounds(x, y) {
+        return false;
+    }
+    let Some(t) = world.tile(x, y).copied() else {
+        return false;
+    };
+    if t.active()
+        && !t.inactive()
+        && td::TILE_SOLID.has(t.kind)
+        && !td::TILE_SOLID_TOP.has(t.kind)
+    {
+        return false;
+    }
+    let existing = spread_liquid_code(&t);
+    if t.liquid == 0 || existing == liquid_type {
+        use tr_core::tile::LiquidKind;
+        if let Some(tile) = world.tile_mut(x, y) {
+            tile.set_liquid_kind(match liquid_type {
+                0 => LiquidKind::Water,
+                1 => LiquidKind::Lava,
+                2 => LiquidKind::Honey,
+                _ => LiquidKind::Shimmer,
+            });
+            tile.liquid = tile.liquid.saturating_add(255);
+        }
+        let _ = tr_core::framing::reframe_tiles_area(world, x, y, 1, true);
+        return true;
+    }
+    let merge = match (liquid_type, existing) {
+        (0, 1) | (1, 0) => 56,
+        (0, 2) | (2, 0) => 229,
+        (1, 2) | (2, 1) => 230,
+        _ => 659,
+    };
+    if let Some(tile) = world.tile_mut(x, y) {
+        tile.liquid = 0;
+        tile.set_liquid_kind(tr_core::tile::LiquidKind::Water);
+    }
+    let mut place_rng = tr_core::UnifiedRandom::new(world.seed as i32);
+    let _ =
+        tr_core::edit::place_tile_with_entities(world, x, y, merge, true, &mut place_rng, false);
+    let _ = tr_core::framing::reframe_tiles_area(world, x, y, 1, true);
+    true
+}
+
+/// `WorldGen.EmptyLiquid(x, y)` (`WorldGen.cs:4453-4480`).
+fn spread_empty_liquid(world: &mut World, x: i32, y: i32) -> bool {
+    if !world.in_bounds(x, y) {
+        return false;
+    }
+    let Some(t) = world.tile(x, y).copied() else {
+        return false;
+    };
+    if t.active()
+        && !t.inactive()
+        && td::TILE_SOLID.has(t.kind)
+        && !td::TILE_SOLID_TOP.has(t.kind)
+    {
+        return false;
+    }
+    if let Some(tile) = world.tile_mut(x, y) {
+        tile.liquid = 0;
+        tile.clear_liquid_kind();
+    }
+    let _ = tr_core::framing::reframe_tiles_area(world, x, y, 1, false);
+    true
+}
+
+/// One `Dust.NewDustDirect(position, 16, 16, type, 0, 0, 100, Transparent,
+/// scale)` body (the type ids 0/31/33/35/80/152 carry no per-type tweak, so
+/// the pool spends its six internals).
+#[allow(clippy::too_many_arguments)]
+fn spread_one_dust(
+    rng: &mut dyn DropRng,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    world: &World,
+    pos: Vec2,
+    dtype: i32,
+    scale: f32,
+) -> usize {
+    dust.new_dust_direct(
+        &mut DustDraw(rng),
+        dust_ctx,
+        world,
+        pos,
+        16,
+        16,
+        dtype,
+        0.0,
+        0.0,
+        100,
+        Color::default(),
+        scale,
+    )
+}
+
+/// The per-delegate 3-iteration dust pairs (`DelegateMethods.cs:520-530`,
+/// `:609-620`, `:634-644`, `:657-664`, `:678-686`).
+#[allow(clippy::too_many_arguments)]
+fn spread_delegate_dust(
+    rng: &mut dyn DropRng,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    world: &World,
+    x: i32,
+    y: i32,
+    spread: FluidSpread,
+    water_style: i32,
+) {
+    let pos = Vec2::new((x * 16) as f32, (y * 16) as f32);
+    match spread {
+        FluidSpread::Dirt | FluidSpread::Ice => {
+            let dtype = if spread == FluidSpread::Ice { 80 } else { 0 };
+            for _ in 0..3 {
+                let i = spread_one_dust(rng, dust, dust_ctx, world, pos, dtype, 2.2);
+                let d = dust.slot_mut(i);
+                d.no_gravity = true;
+                d.velocity.y -= 1.2;
+                d.velocity *= 4.0;
+                let i = spread_one_dust(rng, dust, dust_ctx, world, pos, dtype, 1.3);
+                let d = dust.slot_mut(i);
+                d.velocity.y -= 1.2;
+                d.velocity *= 2.0;
+            }
+        }
+        FluidSpread::Water => {
+            let dtype = spread_dust_water(water_style);
+            for _ in 0..3 {
+                let i = spread_one_dust(rng, dust, dust_ctx, world, pos, dtype, 2.2);
+                let d = dust.slot_mut(i);
+                d.no_gravity = true;
+                d.velocity.y -= 1.2;
+                d.velocity *= 7.0;
+                let i = spread_one_dust(rng, dust, dust_ctx, world, pos, dtype, 1.3);
+                let d = dust.slot_mut(i);
+                d.velocity.y -= 1.2;
+                d.velocity *= 4.0;
+            }
+        }
+        FluidSpread::Honey => {
+            for _ in 0..3 {
+                let i = spread_one_dust(rng, dust, dust_ctx, world, pos, 152, 2.2);
+                let d = dust.slot_mut(i);
+                d.velocity.y -= 1.2;
+                d.velocity *= 7.0;
+                let i = spread_one_dust(rng, dust, dust_ctx, world, pos, 152, 1.3);
+                let d = dust.slot_mut(i);
+                d.velocity.y -= 1.2;
+                d.velocity *= 4.0;
+            }
+        }
+        FluidSpread::Lava => {
+            for _ in 0..3 {
+                let i = spread_one_dust(rng, dust, dust_ctx, world, pos, 35, 1.2);
+                dust.slot_mut(i).velocity *= 7.0;
+                let i = spread_one_dust(rng, dust, dust_ctx, world, pos, 35, 0.8);
+                dust.slot_mut(i).velocity *= 4.0;
+            }
+        }
+        FluidSpread::Dry => {
+            for _ in 0..3 {
+                let i = spread_one_dust(rng, dust, dust_ctx, world, pos, 31, 1.2);
+                let d = dust.slot_mut(i);
+                d.no_gravity = true;
+                d.velocity *= 7.0;
+                let i = spread_one_dust(rng, dust, dust_ctx, world, pos, 31, 0.8);
+                dust.slot_mut(i).velocity *= 4.0;
+            }
+        }
+    }
+}
+
+/// One `DelegateMethods.SpreadTile(x, y, tileType, dustType, pyramidShape:
+/// false, overLiquidType)` cell (`DelegateMethods.cs:474-599`): the
+/// distance gate, the over-water no-place arm, `TryKillingReplaceableTile` +
+/// `PlaceTile` (+ the dust pair, the y±1 slope flattens and the 3x3
+/// embedded-plant kill), then the failed-place return value.
+#[allow(clippy::too_many_arguments)]
+fn spread_tile_cell(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    tile_type: u16,
+    over_liquid: Option<u8>,
+    origin: Vec2,
+    size: f32,
+    rng: &mut dyn DropRng,
+    gen_rng: &mut tr_core::UnifiedRandom,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    entity_free: bool,
+    drops: &mut Vec<tr_core::edit::TileKill>,
+    sloped: &mut Vec<(i32, i32, bool)>,
+) -> bool {
+    let num = size.max(0.1);
+    if origin.distance(Vec2::new(x as f32, y as f32)) > num {
+        return false;
+    }
+    let Some(tile) = world.tile(x, y).copied() else {
+        return false;
+    };
+    if let Some(ov) = over_liquid {
+        let lt = spread_liquid_code(&tile);
+        if tile.liquid == 0 || lt != ov {
+            if tr_core::edit::solid_tile(world, x, y) && tile.kind != tile_type {
+                return false;
+            }
+            return true;
+        }
+    }
+    // `WorldGen.TryKillingReplaceableTile(x, y, tileType)` (`WorldGen.cs:59909-59937`).
+    let in_world_2 = x >= 2 && y >= 2 && x < world.width - 2 && y < world.height - 2;
+    let replaceable = in_world_2
+        && tile.active()
+        && (tr_core::tileobject::tile_cut(tile.kind)
+            || td::SET_BREAKABLE_WHEN_PLACING.has(tile.kind)
+            || td::SET_IS_A_DRIP_TILE.has(tile.kind))
+        && tile.kind != tile_type;
+    if replaceable {
+        let below_ok = world
+            .tile(x, y + 1)
+            .is_some_and(|t| !matches!(t.kind, 78 | 380 | 579));
+        if below_ok {
+            kill_tile_dust(
+                x, y, &tile, false, &mut *rng, gen_rng, &mut *dust, &*dust_ctx, &*world,
+            );
+            let kill = if let Some(ur) = rng.as_unified_random() {
+                tr_core::edit::kill_tile(world, x, y, false, ur)
+            } else {
+                tr_core::edit::kill_tile_legacy(world, x, y, false)
+            };
+            if let Some(kill) = kill {
+                let mut cell_kills = Vec::with_capacity(kill.cell_kills.len() + 1);
+                if !kill.survived {
+                    cell_kills.push(tr_core::edit::CellKillEvent {
+                        x,
+                        y,
+                        kind: tile.kind,
+                        frame_x: tile.frame_x,
+                        frame_y: tile.frame_y,
+                    });
+                }
+                cell_kills.extend(kill.cell_kills);
+                drops.push(tr_core::edit::TileKill {
+                    object_drops: kill.object_drops,
+                    cell_kills,
+                    ..Default::default()
+                });
+            }
+        }
+    }
+    let mut place_rng = tr_core::UnifiedRandom::new(world.seed as i32);
+    let placed = tr_core::edit::place_tile_with_entities(
+        world,
+        x,
+        y,
+        tile_type,
+        entity_free,
+        &mut place_rng,
+        false,
+    );
+    if placed {
+        spread_delegate_dust(
+            rng,
+            dust,
+            dust_ctx,
+            world,
+            x,
+            y,
+            if tile_type == 161 {
+                FluidSpread::Ice
+            } else {
+                FluidSpread::Dirt
+            },
+            0,
+        );
+        // `DelegateMethods.cs:531-548` — the y+1 / y-1 slope flattens.
+        let below_slope = world
+            .tile(x, y + 1)
+            .is_some_and(|t| !td::SET_PLATFORMS.has(t.kind) && (t.top_slope() || t.half_brick()));
+        if below_slope {
+            spread_slope_flatten(
+                world,
+                x,
+                y + 1,
+                &mut *rng,
+                gen_rng,
+                &mut *dust,
+                &*dust_ctx,
+                sloped,
+            );
+        }
+        let above_slope = world
+            .tile(x, y - 1)
+            .is_some_and(|t| !td::SET_PLATFORMS.has(t.kind) && t.bottom_slope());
+        if above_slope {
+            spread_slope_flatten(
+                world,
+                x,
+                y - 1,
+                &mut *rng,
+                gen_rng,
+                &mut *dust,
+                &*dust_ctx,
+                sloped,
+            );
+        }
+        // `DelegateMethods.cs:549-578` — the 3x3 embedded-plant kill loop.
+        for j in (x - 1)..=(x + 1) {
+            for k in (y - 1)..=(y + 1) {
+                let Some(tile2) = world.tile(j, k).copied() else {
+                    continue;
+                };
+                if !tile2.active()
+                    || tile2.kind == tile_type
+                    || !matches!(tile2.kind, 2 | 23 | 60 | 70 | 109 | 199 | 477 | 492)
+                {
+                    continue;
+                }
+                let mut solid_ring = true;
+                for l in (j - 1)..=(j + 1) {
+                    for m in (k - 1)..=(k + 1) {
+                        if !tr_core::edit::solid_tile(world, l, m) {
+                            solid_ring = false;
+                        }
+                    }
+                }
+                if !solid_ring {
+                    continue;
+                }
+                kill_tile_dust(
+                    j, k, &tile2, true, &mut *rng, gen_rng, &mut *dust, &*dust_ctx, &*world,
+                );
+                let fail_kind = match tile2.kind {
+                    60 | 70 => 59,
+                    _ => 0,
+                };
+                if let Some(t) = world.tile_mut(j, k) {
+                    t.kind = fail_kind;
+                }
+                let _ = tr_core::edit::square_tile_frame_default(world, j, k, gen_rng);
+            }
+        }
+        return true;
+    }
+    // `DelegateMethods.cs:581-598` — the failed-place tail.
+    if over_liquid.is_some() && !entity_free {
+        return true; // `!Collision.EmptyTile(x, y, ignoreTiles: true)`
+    }
+    let Some(tile2) = world.tile(x, y) else {
+        return false;
+    };
+    if td::TILE_SOLID.has(tile2.kind) && !td::SET_PLATFORMS.has(tile2.kind) {
+        return tile2.kind == 380;
+    }
+    true
+}
+
+/// A04-0016 — `Kill_DirtAndFluidProjectiles_RunDelegateMethodPushUpForHalfBricks`
+/// (`Projectile.cs:71617-71635`) + `Utils.FloodFillTile` (`Utils.cs:2540-2584`)
+/// for the liquid/dirt/frost bomb families (784-792, 799-801, 805-807, 810,
+/// 903-906, 910/911, 1077): the half-brick push-up then the BFS flood of
+/// `spread` (radii 3 / 3.5 / 4.2 per `Projectile.cs:79432/79470/79515/79555/
+/// 79595/79635`). `dust = None` runs the flood on a scratch pool so the
+/// `Main.rand` draw ledger stays identical (the rocket census convention);
+/// `entity_free` is the caller's `Collision.EmptyTile` entity half.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fluid_spread_death(
+    p: &Projectile,
+    world: &mut World,
+    spread: FluidSpread,
+    size: f32,
+    rng: &mut dyn DropRng,
+    mut dust: Option<(&mut DustPool, &SpawnCtx)>,
+    water_style: i32,
+    entity_free: &dyn Fn(i32, i32) -> bool,
+    drops: &mut Vec<tr_core::edit::TileKill>,
+    sloped: &mut Vec<(i32, i32, bool)>,
+) {
+    let c = center(p);
+    // `Center.ToTileCoordinates()` (`Utils.cs:1891-1893`): `(int)X >> 4`.
+    let (px0, py0) = ((c.x as i32) >> 4, (c.y as i32) >> 4);
+    if !world.in_bounds(px0, py0) {
+        return;
+    }
+    let (mut px, mut py) = (px0, py0);
+    // `:71619-71631` — the half-brick push-up.
+    let half = world.tile(px, py).is_some_and(|t| t.active() && t.half_brick());
+    if half
+        && py - 1 >= 0
+        && !world
+            .tile(px, py - 1)
+            .is_some_and(|t| crate::collision::solid_or_sloped_tile(t, false))
+    {
+        py -= 1;
+    }
+    let origin = Vec2::new(px as f32, py as f32);
+    let radius = size.max(0.1).ceil() as i32 + 1;
+    let mut scratch: Option<(DustPool, SpawnCtx)> = None;
+    let (pool, ctx): (&mut DustPool, &SpawnCtx) = match dust.as_mut() {
+        Some((d, c)) => (&mut **d, &**c),
+        None => {
+            let (sp, sc) = scratch.insert((
+                DustPool::new(),
+                SpawnCtx {
+                    game_menu: false,
+                    game_paused: false,
+                    generating: false,
+                    screen_position: Vec2::ZERO,
+                    screen_size: Vec2::new(world.width as f32 * 16.0, world.height as f32 * 16.0),
+                    max_dust_to_draw: 6000,
+                },
+            ));
+            (&mut *sp, &*sc)
+        }
+    };
+    let mut gen_rng = world.frame_rng.clone();
+    let mut visited = std::collections::HashSet::new();
+    let mut queue = std::collections::VecDeque::new();
+    visited.insert((px, py));
+    queue.push_back((px, py));
+    while let Some((x, y)) = queue.pop_front() {
+        let within = origin.distance(Vec2::new(x as f32, y as f32)) <= size.max(0.1);
+        let ok = match spread {
+            FluidSpread::Water | FluidSpread::Lava | FluidSpread::Honey => {
+                if !within {
+                    false
+                } else {
+                    let lt = match spread {
+                        FluidSpread::Water => 0,
+                        FluidSpread::Lava => 1,
+                        _ => 2,
+                    };
+                    let placed = spread_place_liquid(world, x, y, lt);
+                    if placed {
+                        spread_delegate_dust(
+                            rng, pool, ctx, world, x, y, spread, water_style,
+                        );
+                    }
+                    placed
+                }
+            }
+            FluidSpread::Dry => {
+                if !within {
+                    false
+                } else {
+                    let emptied = spread_empty_liquid(world, x, y);
+                    if emptied {
+                        spread_delegate_dust(
+                            rng, pool, ctx, world, x, y, spread, water_style,
+                        );
+                    }
+                    emptied
+                }
+            }
+            FluidSpread::Dirt | FluidSpread::Ice => {
+                let (tile_type, over) = if spread == FluidSpread::Ice {
+                    (161u16, Some(0u8))
+                } else {
+                    (0u16, None)
+                };
+                spread_tile_cell(
+                    world,
+                    x,
+                    y,
+                    tile_type,
+                    over,
+                    origin,
+                    size,
+                    rng,
+                    &mut gen_rng,
+                    pool,
+                    ctx,
+                    entity_free(x, y),
+                    drops,
+                    sloped,
+                )
+            }
+        };
+        if !ok {
+            continue;
+        }
+        for (nx, ny) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
+            if (nx - px).abs() > radius || (ny - py).abs() > radius {
+                continue;
+            }
+            if nx < 0 || ny < 0 || nx >= world.width || ny >= world.height {
+                continue;
+            }
+            if visited.insert((nx, ny)) {
+                queue.push_back((nx, ny));
+            }
+        }
+    }
+    world.frame_rng = gen_rng;
+}
+
 // =====================================================================
 // Witnesses — WRITTEN, NOT RUN (code-only mode: no cargo/rustc).
 // Every expected value is hand-derived from the cited C# lines.
@@ -3295,6 +3899,8 @@ mod tests {
     #[test]
     fn w4_d3_the_rainbow_highlight_negative_centre_tiles() {
         let mut w = world();
+        let c = ctx();
+        let mut dust = DustPool::new();
         let mut p = proj(RAINBOW_BOULDER);
         p.pos = Vec2::new(-20.5, -20.5); // Centre = (−5, −5) (31×31 box)
         let kind = (0u16..=700)
@@ -3305,13 +3911,13 @@ mod tests {
         w.tiles[idx].kind = kind;
         w.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
         let mut rng = ScriptRng::new(&[], &[]);
-        rainbow_highlight_treasure(&p, &w, &mut rng);
+        rainbow_highlight_treasure(&p, &w, &mut rng, &mut dust, &c);
         assert_eq!(rng.float_draws, 0, "tile (3, 3) lies outside the C# box");
         let idx2 = w.index(2, 2);
         w.tiles[idx2].kind = kind;
         w.tiles[idx2].flags |= tr_core::tile::FLAG_ACTIVE;
         let mut rng2 = ScriptRng::new(&[], &[]);
-        rainbow_highlight_treasure(&p, &w, &mut rng2);
+        rainbow_highlight_treasure(&p, &w, &mut rng2, &mut dust, &c);
         assert_eq!(rng2.float_draws, 2, "the (2, 2) lure tile's circular pair");
     }
 
@@ -3450,14 +4056,126 @@ mod tests {
     /// FactorAcceleration((32,0), 3.125, (0,0.6), 0) = (32, −0.9375).
     #[test]
     fn w4_d3_the_rainbow_boulder_jump_solve() {
+        let w = world();
+        let c = ctx();
+        let mut dust = DustPool::new();
         let mut p = proj(RAINBOW_BOULDER);
         p.pos = Vec2::new(1600.0, 1600.0);
         let target = Vec2::new(1715.5, 1615.5); // 100 px right of the centre
-        rainbow_jump_to(&mut p, target, Vec2::ZERO, 0);
+        let mut rng = ScriptRng::new(&[], &[]);
+        rainbow_jump_to(&mut p, target, Vec2::ZERO, 0, &mut rng, &mut dust, &c, &w);
         assert!((p.vel.x - 32.0).abs() < 1e-4);
         assert!((p.vel.y + 0.9375).abs() < 1e-4, "0.6 × 3.125 / 2");
         assert_eq!(p.ai[1], 1.0);
         assert!(p.net_update);
+    }
+
+    /// A04-0029 — the synchronous `Spawn_RainbowBoulder4` body
+    /// (`ParticleOrchestrator.cs:1435-1504`) drains on the jump stream at
+    /// `Projectile.cs:20251-20258` (owner-gated) and its non-pet
+    /// `SoundID.RainbowBoulder` cue parks on `wants_sound`; every lure tile
+    /// in `HighlightNearbyTreasure` (`:20185-20212`) drains the
+    /// `Spawn_RainbowBoulder1` body (`:1506-1560`) after the settings'
+    /// `NextVector2Circular(16, 16)` pair.
+    #[test]
+    fn a04_0029_rainbow_boulder_particle_bodies_replay() {
+        let w = world();
+        let c = ctx();
+        let mut dust = DustPool::new();
+
+        // RB4 on a local-owner jump: 14×(hsl NextFloat + NewDust(0,0,66)
+        // internals + circular(30,30) pair) then 20×(Next(20,40) + hsl 1 +
+        // FromRectangle 2 + scale 2 + FromRectangle 2).
+        let mut p = proj(RAINBOW_BOULDER);
+        p.pos = Vec2::new(1600.0, 1600.0);
+        let target = Vec2::new(1715.5, 1615.5);
+        let mut rng = tr_core::UnifiedRandom::new(41);
+        let mut probe = tr_core::UnifiedRandom::new(41);
+        rainbow_jump_to(&mut p, target, Vec2::ZERO, 0, &mut rng, &mut dust, &c, &w);
+        for _ in 0..14 {
+            probe.next_float(); // hslToRgb hue argument
+            probe.next_max(1); // NewDust width 0 → max(5) - 4
+            probe.next_max(1); // NewDust height 0
+            probe.next_range(-20, 21);
+            probe.next_range(-20, 21);
+            probe.next_max(3);
+            probe.next_range(-20, 21);
+            probe.next_float(); // NextVector2Circular(30, 30): angle + radius
+            probe.next_float();
+        }
+        for _ in 0..20 {
+            probe.next_range(20, 40); // num7
+            for _ in 0..7 {
+                // hsl hue (1) + from-rect (2) + scale (2) + from-rect (2).
+                probe.next_float();
+            }
+        }
+        assert_eq!(rng.peek(), probe.peek(), "the RB4 body drains on the jump stream");
+        assert_eq!(
+            p.wants_sound,
+            Some((42, 274, 1615.5, 1615.5, 0.0, 1.0)),
+            "the non-pet RB4 cue is queued at Center"
+        );
+
+        // Non-local owner: the particle gate skips the body AND the cue.
+        let mut other = proj(RAINBOW_BOULDER);
+        other.pos = Vec2::new(1600.0, 1600.0);
+        other.owner = 1;
+        let mut gated = tr_core::UnifiedRandom::new(41);
+        let untouched = tr_core::UnifiedRandom::new(41);
+        rainbow_jump_to(&mut other, target, Vec2::ZERO, 0, &mut gated, &mut dust, &c, &w);
+        assert_eq!(gated.peek(), untouched.peek(), "owner != local_owner draws nothing");
+        assert_eq!(other.wants_sound, None, "no RB4 cue for another owner");
+
+        // RB1 on a lure tile inside the 5×5 box around tile (100, 100):
+        // settings circular pair (2 floats), then the head 4 draws, the
+        // dead-write sparkle loop and 21×(hsl + NewDustDirect 16×16 type-66
+        // internals + circular-edge 1 + speed 1 + fadeIn 1).
+        let mut w2 = world();
+        let kind = (0u16..=700)
+            .find(|&k| td::SET_FRIENDLY_FAIRY_CAN_LURE_TO.has(k))
+            .expect("a lure kind");
+        let idx = w2.index(100, 100);
+        w2.tiles[idx].kind = kind;
+        w2.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut hl = tr_core::UnifiedRandom::new(77);
+        let mut hp = tr_core::UnifiedRandom::new(77);
+        let mut hdust = DustPool::new();
+        rainbow_highlight_treasure(&p, &w2, &mut hl, &mut hdust, &c);
+        hp.next_float(); // NextVector2Circular(16, 16) angle
+        hp.next_float(); // radius
+        hp.next_float(); // Spawn_RainbowBoulder1 head: angle
+        let num2 = 6 + hp.next_max(7); // count
+        hp.next_float(); // num3 hue seed
+        hp.next_max(2); // dead Next(2)
+        let mut num4 = 0.0f32;
+        while num4 < 1.0 {
+            hp.next_float(); // vector
+            hp.next_float(); // num5 (overwritten)
+            hp.next_float(); // vector2
+            hp.next_max(20); // num6
+            hp.next_float(); // NextVector2Circular(16, 16) unit
+            hp.next_float(); // radius
+            hp.next_float(); // NextVector2CircularEdge(1.5, 1.5) unit
+            hp.next_float(); // ColorTint hsl hue
+            hp.next_float(); // ColorTint hsl lum
+            num4 += 1.0 / num2 as f32;
+        }
+        for _ in 0..21 {
+            hp.next_float(); // hslToRgb hue argument
+            hp.next_max(16 - 4); // NewDustDirect width 16
+            hp.next_max(16 - 4); // height 16
+            hp.next_range(-20, 21);
+            hp.next_range(-20, 21);
+            hp.next_max(3);
+            hp.next_range(-20, 21);
+            hp.next_float(); // NextVector2CircularEdge(1, 1) unit
+            hp.next_float(); // 8 + 2 × NextFloat
+            hp.next_float(); // fadeIn = 1 + NextFloat
+        }
+        assert_eq!(hl.peek(), hp.peek(), "the RB1 body drains on the highlight stream");
+        let spawned = (0..6000).filter(|&i| hdust.slot(i).active).count();
+        assert_eq!(spawned, 21, "the 21 type-66 RB1 dust spawned");
     }
 
     /// PreventSpam (`:20044-20068`): seven same-owner same-kind siblings in
@@ -3524,8 +4242,8 @@ mod tests {
         let nc = npc_center(&npcs[1]);
         let mut expected = proj(RAINBOW_BOULDER);
         expected.pos = p.pos;
-        rainbow_jump_to(&mut expected, nc, Vec2::new(8.0, 0.0), 0);
         let mut rng = ScriptRng::new(&[], &[]);
+        rainbow_jump_to(&mut expected, nc, Vec2::new(8.0, 0.0), 0, &mut rng, &mut dust, &c, &w);
         rainbow_smart_bounce(&mut p, &w, &npcs, None, &mut rng, 0, true, &mut dust, &c);
         assert_eq!(p.vel, expected.vel, "the chosen NPC's velocity is the lead");
         assert_eq!(p.ai[1], expected.ai[1]);
@@ -3533,7 +4251,7 @@ mod tests {
         // Sanity: the zero-velocity lead differs from the chosen one.
         let mut zero = proj(RAINBOW_BOULDER);
         zero.pos = p.pos;
-        rainbow_jump_to(&mut zero, nc, Vec2::ZERO, 0);
+        rainbow_jump_to(&mut zero, nc, Vec2::ZERO, 0, &mut rng, &mut dust, &c, &w);
         assert!(zero.ai[1] != expected.ai[1], "the lead actually changes the solve");
     }
 

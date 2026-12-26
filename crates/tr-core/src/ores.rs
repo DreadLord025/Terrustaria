@@ -102,10 +102,13 @@ pub fn ore_runner(
     kind: u16,
     rng: &mut UnifiedRandom,
 ) {
-    ore_runner_inner(world, i, j, strength, steps, kind, false, rng);
+    let _ = ore_runner_inner(world, i, j, strength, steps, kind, false, rng);
 }
 
 /// The runtime form — `generatingWorld == false` (the altar smash path).
+/// Returns the `CheckTorch` kills the per-cell `SquareTileFrame` raised
+/// (`A05-0015 / WorldGen.cs:49379`, `:86490-86494`), so the caller can spawn
+/// the torch drops.
 pub fn ore_runner_runtime(
     world: &mut World,
     i: i32,
@@ -114,8 +117,8 @@ pub fn ore_runner_runtime(
     steps: i32,
     kind: u16,
     rng: &mut UnifiedRandom,
-) {
-    ore_runner_inner(world, i, j, strength, steps, kind, true, rng);
+) -> Vec<crate::torch::TorchKill> {
+    ore_runner_inner(world, i, j, strength, steps, kind, true, rng)
 }
 
 fn ore_runner_inner(
@@ -127,7 +130,7 @@ fn ore_runner_inner(
     kind: u16,
     runtime: bool,
     rng: &mut UnifiedRandom,
-) {
+) -> Vec<crate::torch::TorchKill> {
     let strength = strength as f64;
     let mut num = strength;
     let mut num2 = steps as f64;
@@ -135,6 +138,7 @@ fn ore_runner_inner(
     let mut vx = rng.next_range(-10, 11) as f64 * 0.1;
     let mut vy = rng.next_range(-10, 11) as f64 * 0.1;
     let bees = world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES);
+    let mut torch_kills = Vec::new();
     while num > 0.0 && num2 > 0.0 {
         // The mud walk stops above the sky (`:49332-49335`).
         if py < 0.0 && num2 > 0.0 && kind == 59 {
@@ -171,7 +175,15 @@ fn ore_runner_inner(
                         if runtime {
                             // `:49379` — `SquareTileFrame(k, l)`: the nine
                             // `TileFrame` calls, no `WallFrame` (`:81694-81705`).
-                            crate::framing::reframe_tiles_area(world, k, l, 1, true);
+                            // A05-0015: `TileFrameCosmetic`'s `resetFrame`
+                            // variant roll draws `genRand.Next(0, 3)`
+                            // (`:83215-83218`) from the active smash stream
+                            // (`:4349`, the caller's `rng`), never
+                            // `world.frame_rng`; the `CheckTorch` kills ride
+                            // back so the torch drops are not lost.
+                            torch_kills.extend(crate::framing::reframe_tiles_area_with_rng(
+                                world, k, l, 1, true, rng,
+                            ));
                         }
                     }
                 }
@@ -188,6 +200,7 @@ fn ore_runner_inner(
             vx = -1.0;
         }
     }
+    torch_kills
 }
 
 /// The saved ore tiers (`SavedOreTiers`, `WorldGen.cs:3221-3236`): the four
@@ -286,6 +299,17 @@ fn smash_y(world: &World, ore: i32, remix: bool, rng: &mut UnifiedRandom) -> i32
     j2
 }
 
+/// [`smash_altar_with_kills`] discarding the `CheckTorch` kills — the ore
+/// tile kind only (for callers/tests that resolve no drops).
+pub fn smash_altar(
+    world: &mut World,
+    tiers: &mut SavedOreTiers,
+    altar_count: i32,
+    rng: &mut UnifiedRandom,
+) -> u16 {
+    smash_altar_with_kills(world, tiers, altar_count, rng).0
+}
+
 /// The altar smash (`WorldGen.cs:49416-49600`): the tier by
 /// `altarCount % 3`, the 50/50 alternate roll, the blob count
 /// `(scale·310 − 85·tier) · 0.85 / (altarCount/3 + 1)` (the smash
@@ -293,7 +317,8 @@ fn smash_y(world: &World, ore: i32, remix: bool, rng: &mut UnifiedRandom) -> i32
 /// with the alternate ×0.9 and the cobalt ×1.05, the placement band per the
 /// tier, the `OreRunner` batches (`Next(5, 9 + num4)` — `num4` stays 1, so
 /// `Next(5, 10)`; the anniversary arm is `Next(5, 11 + num4)` = `Next(5, 12)`).
-/// Returns the ore tile kind placed.
+/// Returns the ore tile kind placed plus the `CheckTorch` kills the runtime
+/// `OreRunner` -> `SquareTileFrame` raised (`A05-0015`, `:49379`).
 ///
 /// The seed arms (W4-d103 tail P6): the drunk world flips the tier pair
 /// BEFORE the tier's own arm (`:49430-49440` the adamantite pre-flip,
@@ -310,12 +335,12 @@ fn smash_y(world: &World, ore: i32, remix: bool, rng: &mut UnifiedRandom) -> i32
 /// no NPC roster; `world_sim/editing.rs::hammer_tile_hit` runs the
 /// `Main.rand.Next(2) + 1` count + `SpawnOnPlayer(82)`'s 200×30 scan on
 /// the returned smash (W4-d103 WG-POST RETIRE — the g8-kind activation).
-pub fn smash_altar(
+pub fn smash_altar_with_kills(
     world: &mut World,
     tiers: &mut SavedOreTiers,
     altar_count: i32,
     rng: &mut UnifiedRandom,
-) -> u16 {
+) -> (u16, Vec<crate::torch::TorchKill>) {
     let scale = world.width as f64 / 4200.0;
     let tier = (altar_count % 3) as i32;
     let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
@@ -390,6 +415,7 @@ pub fn smash_altar(
     };
     let generation = altar_count / 3 + 1;
     let blobs = blob_count(scale, tier, generation, alternate, tier == 0);
+    let mut torch_kills = Vec::new();
     for _ in 0..blobs {
         let i2 = rng.next_range(100, world.width - 100);
         let j2 = smash_y(world, ore, remix, rng);
@@ -397,9 +423,11 @@ pub fn smash_altar(
         let hi = if anniversary { 11 + num4 } else { 9 + num4 };
         let strength = rng.next_range(5, hi);
         let steps = rng.next_range(5, hi);
-        ore_runner_runtime(world, i2, j2, strength, steps, ore as u16, rng);
+        torch_kills.extend(ore_runner_runtime(
+            world, i2, j2, strength, steps, ore as u16, rng,
+        ));
     }
-    ore as u16
+    (ore as u16, torch_kills)
 }
 
 /// The hammer-smash gate on the altar tile (`Player.cs:46149-46153`):
@@ -698,5 +726,75 @@ mod tests {
             !w3.tiles.iter().any(|t| t.active() && t.kind == 59),
             "no mud placed above the sky"
         );
+    }
+
+    /// A05-0015 / `WorldGen.cs:49379` -> `:83215-83218`: the runtime
+    /// `SquareTileFrame`'s `resetFrame` variant roll draws `genRand.Next(0, 3)`
+    /// from the active smash stream (`:4349`, the caller's `rng`), never
+    /// `world.frame_rng`.
+    #[test]
+    fn a05_0015_runtime_reframe_draws_variant_from_caller_rng() {
+        let mut w = World::new("t".into(), 1200, 800);
+        let stone = w.index(600, 400);
+        w.tiles[stone] = Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        w.tiles[stone].flags |= FLAG_ACTIVE;
+        let frame_before = w.frame_rng.clone();
+        let mut rng = UnifiedRandom::new(17);
+        let mut mirror = rng.clone();
+        let kills = ore_runner_runtime(&mut w, 600, 400, 10, 1, 107, &mut rng);
+        assert!(kills.is_empty(), "no torch in the 3x3");
+        assert_eq!(w.tile(600, 400).map(|t| t.kind), Some(107));
+        assert_eq!(w.frame_rng, frame_before, "frame_rng stays untouched");
+        // The exact draw order: vx, vy, then the 10x10 box wobble draws
+        // (595..605 x 395..405, x-outer/y-inner), with the centre variant
+        // roll immediately after the single replaced cell (600, 400), then
+        // the drift draw.
+        let _vx = mirror.next_range(-10, 11);
+        let _vy = mirror.next_range(-10, 11);
+        for k in 595..605 {
+            for l in 395..405 {
+                let _wobble = mirror.next_range(-10, 11);
+                if (k, l) == (600, 400) {
+                    let _variant = mirror.next_range(0, 3);
+                }
+            }
+        }
+        let _drift = mirror.next_range(-10, 11);
+        assert_eq!(rng, mirror, "the variant roll rides the caller's rng");
+    }
+
+    /// A05-0015 / `WorldGen.cs:86490-86494` -> `:87772`: a `CheckTorch` kill
+    /// raised by the runtime `SquareTileFrame` rides back so the caller can
+    /// spawn the torch drop.
+    #[test]
+    fn a05_0015_runtime_reframe_surfaces_torch_kills() {
+        let mut w = World::new("t".into(), 1200, 800);
+        let ore_cell = w.index(601, 401);
+        w.tiles[ore_cell] = Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        w.tiles[ore_cell].flags |= FLAG_ACTIVE;
+        // An unsupported torch diagonally adjacent: the `SquareTileFrame(601,
+        // 401)` 3x3 reaches it, and its below/left/right neighbours are empty
+        // (wall 0), so `CheckTorch` kills it.
+        let torch_cell = w.index(600, 400);
+        w.tiles[torch_cell] = Tile {
+            kind: 4,
+            ..Default::default()
+        };
+        w.tiles[torch_cell].flags |= FLAG_ACTIVE;
+        let mut rng = UnifiedRandom::new(19);
+        let kills = ore_runner_runtime(&mut w, 601, 401, 10, 1, 107, &mut rng);
+        assert_eq!(
+            w.tile(600, 400).map(|t| t.active()),
+            Some(false),
+            "the unsupported torch is gone"
+        );
+        assert_eq!(kills.len(), 1, "the CheckTorch kill is surfaced");
+        assert_eq!((kills[0].x, kills[0].y, kills[0].kind), (600, 400, 4));
     }
 }

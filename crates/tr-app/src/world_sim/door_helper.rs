@@ -192,6 +192,9 @@ fn open_door_at(app: &mut App, x: i32, y: i32, direction: i32) -> bool {
             y as f32 * TILE_PX,
             app.rngs.stream(RngKey::UpdatePlayers),
         );
+        // A05-0003 / `DoorOpeningHelper.cs:94-105`: a successful auto-open
+        // sends `19 ToggleDoorState` (action 0, the opening direction).
+        app.send_door_toggle(0, x, y, direction);
         app.world_key = None;
     }
     spawn_door_drops(app, &drops);
@@ -220,6 +223,10 @@ fn close_door_at(app: &mut App, p: &Player, x: i32, y: i32) -> bool {
             y as f32 * TILE_PX,
             app.rngs.stream(RngKey::UpdatePlayers),
         );
+        // A05-0003 / `DoorOpeningHelper.cs:134-138`: a successful auto-close
+        // sends `13 PlayerState(Main.myPlayer)` then `19` (action 1, dir 1f).
+        app.send_switch_player_state();
+        app.send_door_toggle(1, x, y, 1);
         app.world_key = None;
     }
     spawn_door_drops(app, &drops);
@@ -248,6 +255,15 @@ fn shift_tall_gate_at(app: &mut App, p: &Player, x: i32, y: i32, closing: bool) 
             app.rngs.stream(RngKey::UpdatePlayers),
         );
         app.world_key = None;
+    }
+    if res.shifted {
+        // A05-0003 / `DoorOpeningHelper.cs:181-184,206-210`: the tall-gate
+        // shift sends `19` action `4 + flag` (4 open / 5 close, dir 0); the
+        // closing half also sends `13 PlayerState(Main.myPlayer)` first.
+        if closing {
+            app.send_switch_player_state();
+        }
+        app.send_door_toggle(if closing { 5 } else { 4 }, x, y, 0);
     }
     spawn_door_drops(app, &res.object_drops);
     res.shifted
@@ -587,5 +603,53 @@ mod tests {
         p.control_right = true;
         update(&mut app, &mut p);
         assert_eq!(app.world.tile(10, 18).map(|t| t.kind), Some(10));
+    }
+
+    /// A05-0003: the Smart Doors open/close/gate wrappers must emit the net
+    /// messages the C# sends on success — `19 ToggleDoorState` (action 0 open,
+    /// 1 close dir 1f, 4/5 tall gate) plus `13 PlayerState(Main.myPlayer)` on
+    /// the close halves (`DoorOpeningHelper.cs:94-106,134-139,180-186,205-211`).
+    #[test]
+    fn a05_0003_smart_doors_emit_door_toggle_and_close_player_state() {
+        let src = include_str!("door_helper.rs");
+        let body = |sig: &str| -> String {
+            let start = src.find(sig).expect("signature present") + sig.len();
+            let rest = &src[start..];
+            let cut = ["\nfn ", "\n/// "]
+                .iter()
+                .filter_map(|m| rest.find(m))
+                .min()
+                .unwrap_or(rest.len());
+            rest[..cut].to_string()
+        };
+        let open = body("fn open_door_at(");
+        assert!(
+            open.contains("send_door_toggle(0, x, y, direction)"),
+            "common door open sends 19 action 0 with the intended direction"
+        );
+        assert!(
+            !open.contains("send_switch_player_state"),
+            "common door open sends no 13"
+        );
+        let close = body("fn close_door_at(");
+        let c13 = close
+            .find("send_switch_player_state()")
+            .expect("common door close sends 13");
+        let c19 = close
+            .find("send_door_toggle(1, x, y, 1)")
+            .expect("common door close sends 19 action 1 dir 1");
+        assert!(c13 < c19, "13 precedes 19 on close");
+        let gate = body("fn shift_tall_gate_at(");
+        assert!(
+            gate.contains("send_door_toggle(if closing { 5 } else { 4 }, x, y, 0)"),
+            "tall gate sends 19 action 4 open / 5 close"
+        );
+        let g13 = gate
+            .find("send_switch_player_state()")
+            .expect("tall gate close sends 13");
+        assert!(
+            gate[..g13].contains("if closing"),
+            "13 only on the tall-gate closing half"
+        );
     }
 }

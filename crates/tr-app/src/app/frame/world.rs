@@ -223,6 +223,16 @@ impl App {
     // (`NPCChatPanel.DrawButtons`, `NPCChatPanel.cs:88-162`) — the press
     // is consumed before the chest/crafting/inventory handlers see it.
     self.handle_npc_chat_clicks();
+    // A08-0013 — `Main.DrawInterface_21_HairWindow` (`Main.cs:46952-46958`)
+    // → `Main.DrawHairWindow` (`Main.cs:44856-45293`): layer 21 sits after
+    // the layer-12 fancy-UI stop and the layer-11 options stop, and before
+    // layer 23 (chat) / layer 27 (inventory). The stateful half (gate,
+    // arrows/wheel clamp, Buy/Cancel hover latches + click, slider drags,
+    // seed/recompose, grid pick); the paint half is
+    // `ui::hair_window::draw_hair_window` inside `draw_hud`.
+    if self.hair_window && !self.fancy_overlay_open() && !self.ingame_options.open {
+        crate::hair_window::frame_tick(self);
+    }
     // The world housing banners' right-click kick-out (`DrawNPCHousesInWorld`,
     // `Main.cs:40824-40829`, W4-g21 batch 4 host 53) — the banner hover box
     // consumes the right press before the chest/crafting/inventory handlers.
@@ -1217,6 +1227,12 @@ impl App {
         crate::world_sim::step::FixedStepper::new(1.0 / 60.0, 8),
     );
     step.tick(1.0 / 60.0, |s| {
+        // A05-0010 — `Main.cs:66984`'s `if (dayTime)` reads the post-add,
+        // PRE-boundary day flag: capture it ahead of `advance_time_with_events`
+        // (and of `update_world_time`, which does not touch the clock flag),
+        // because the advance can run `UpdateTime_StartNight` (flips
+        // `day_time`) or `UpdateTime_StartDay` on this tick.
+        let was_day = self.world.day_time;
         crate::world_sim::weather::update_world_time(self, s);
         // `CreditsRollEvent.UpdateTime` (called at `Main.cs:66805` →
         // `CreditsRollEvent.cs:35-38`): one decrement per UpdateTime call,
@@ -1272,6 +1288,17 @@ impl App {
             // `SendData(7)` (`Main.cs:67123-67203`, `:67271-67281`).
             crate::world_sim::clock::spawn_pending_night_bosses(self);
         }
+        // A05-0010 — `Main.cs:66984-66995`: the `else` (`dayTime`) branch of
+        // `UpdateTime` calls `UpdateTime_SpawnTownNPCs()` AFTER the clock add
+        // and after `UpdateTime_StartNight` (dusk crossing) — never in the
+        // `npcs` phase. `was_day` is the C# `dayTime` read at `:66984`
+        // (post-add, pre-boundary): on a dusk crossing StartNight has already
+        // reset `checkForSpawns`/`dayTime`, and the C# still calls the function
+        // once on that tick (the counter becomes 1; no check, no draws); a
+        // dawn crossing takes the `!dayTime` branch and skips it. This also
+        // puts the Old Man FTW `Next(3)` / party `Next(40)` draws after
+        // travel/homeless/deerclops on the `UpdateTime` stream.
+        crate::world_sim::npcs::update_time_spawn_town_npcs_day_branch(self, was_day);
         // F-07: `Main.UpdateTime`'s Moon-Lord countdown (`:66825-66832`, the
         // boss spawn + shake) and tax pump (`:66833-66841`) run ABOVE the
         // add at their C# slot relative to the boundary functions
@@ -1787,7 +1814,10 @@ impl App {
     /// snaps the same `forced_minimum_zoom * zoom` product (`c1870`). The
     /// per-slot sizes are `MeasureString(displayText)` (`:672`), the
     /// renderer-free `text::ui_font_*` twins with the bitmap estimate
-    /// fallback. No RNG.
+    /// fallback. The only RNG is the `ItemCraft` popup's frame-8
+    /// `EmitFancyFlashDust` (`PopupText.cs:681-684`) on the
+    /// `SwapRandom("UpdateFloatingText")` stream (`Main.cs:18071-18074`,
+    /// A08-0014).
     fn update_popup_texts(&mut self, screen: Vec2) {
         // `UpdateItemText` walks all 20 slots and refreshes `numActive` even
         // when none is active (`PopupText.cs:752-764`) — no early return.
@@ -1815,7 +1845,18 @@ impl App {
                 ];
             }
         }
-        crate::popup_text::update_all(&mut self.popup_texts, target_scale, env, &sizes);
+        let spawn_ctx = self.spawn_ctx();
+        let rng = self.rngs.stream(crate::app::RngKey::UpdateFloatingText);
+        crate::popup_text::update_all_with_dust(
+            &mut self.popup_texts,
+            target_scale,
+            env,
+            &sizes,
+            rng,
+            &mut self.dust,
+            &spawn_ctx,
+            &self.world,
+        );
     }
 
     /// `Main.cs:63522-63529`/`:63566` — the map countdown, export and
@@ -1838,6 +1879,8 @@ impl App {
                 s.tail,
                 crate::app::flow::KeyboardTail::ChestRename
                     | crate::app::flow::KeyboardTail::SignEdit
+                    | crate::app::flow::KeyboardTail::DebugCommandSearch
+                    | crate::app::flow::KeyboardTail::DebugLoadoutSearch
             )
     );
     if self.menu.is_some() || (self.front.is_some() && !in_world_keyboard) {
@@ -3296,5 +3339,70 @@ mod fix_f573_tests {
             tail.contains("step.tick(1.0 / 60.0, |_| {"),
             "animate_tiles_phase feeds its stepper 1/60, not dt"
         );
+    }
+
+    /// A05-0010 — `Main.cs:66984-66995`: `Main.UpdateTime_SpawnTownNPCs` is
+    /// called in the `else` (`dayTime`) branch of `Main.UpdateTime`, AFTER the
+    /// clock add and after `UpdateTime_StartNight` — never in the NPC phase.
+    /// `time_phase` runs the town check with the post-add, PRE-boundary day
+    /// flag: a normal day check tick parks the Old Man; a dusk-crossing tick
+    /// has already been reset by `UpdateTime_StartNight` (`checkForSpawns = 0`,
+    /// `Main.cs:67070`), so the same call only bumps the counter to 1 and
+    /// draws nothing; `update_npcs` alone never runs the town check.
+    #[test]
+    fn a05_0010_town_check_runs_in_time_phase_after_boundary() {
+        let mut app = in_world_app();
+        app.world.dungeon_x = 100;
+        app.world.dungeon_y = 119;
+        app.world.day_time = true;
+        app.world.time = 1000.0;
+        app.town_arrival.check_for_spawns = 7199;
+        // The NPC phase no longer owns UpdateTime_SpawnTownNPCs.
+        crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
+        assert!(
+            !app.npcs.iter().any(|n| n.kind == crate::npc::NpcKind::OldMan),
+            "update_npcs must not run the UpdateTime town check (A05-0010)"
+        );
+        assert_eq!(
+            app.town_arrival.check_for_spawns, 7199,
+            "the npcs phase leaves checkForSpawns alone"
+        );
+        // The time phase runs it after the clock add: the 7200 check fires.
+        app.time_phase(1.0 / 60.0);
+        assert!(
+            app.npcs.iter().any(|n| n.kind == crate::npc::NpcKind::OldMan),
+            "time_phase runs UpdateTime_SpawnTownNPCs on the day branch"
+        );
+        assert_eq!(
+            app.town_arrival.check_for_spawns, 0,
+            "the 7200 check reset the counter"
+        );
+        crate::app::frame::phase_trace::take(); // keep the thread-local trace clean
+
+        // Dusk-crossing tick: `UpdateTime_StartNight` runs first (resets
+        // checkForSpawns to 0, flips dayTime), then the C# still calls
+        // UpdateTime_SpawnTownNPCs once — no check, no Old Man, counter 1.
+        let mut dusk = in_world_app();
+        dusk.world.dungeon_x = 100;
+        dusk.world.dungeon_y = 119;
+        dusk.world.day_time = true;
+        dusk.world.time = 54000.5;
+        dusk.town_arrival.check_for_spawns = 7199;
+        dusk.time_phase(1.0 / 60.0);
+        assert!(!dusk.world.day_time, "the dusk boundary flipped dayTime");
+        assert_eq!(dusk.world.time, 0.0, "UpdateTime_StartNight zeroed time");
+        assert_eq!(
+            dusk.town_arrival.check_for_spawns, 1,
+            "StartNight's reset precedes the town call; the counter becomes 1"
+        );
+        assert!(
+            !dusk.npcs.iter().any(|n| n.kind == crate::npc::NpcKind::OldMan),
+            "no 7200 check on the dusk-crossing tick"
+        );
+        assert_eq!(
+            dusk.town_arrival.prioritized, None,
+            "the ladder does not run on the dusk-crossing tick"
+        );
+        crate::app::frame::phase_trace::take(); // keep the thread-local trace clean
     }
 }

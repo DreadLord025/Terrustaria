@@ -22,6 +22,7 @@ use tr_core::TILE_PX;
 
 use crate::ambience::{self, AmbienceCtx, SkyEntityType};
 use crate::app::{App, NetRole};
+use crate::creative::{PowerId, PowerState};
 use crate::net::{self, C2s, S2c};
 use crate::player;
 
@@ -30,9 +31,13 @@ use crate::player;
 /// are reserved: 0 NetLiquid (the batched liquid sync — the port's clients
 /// simulate liquids locally, M6-NET-5), 5/7 NetCreativeUnlocks (+Report) and
 /// 6/10 NetCreativePowers (+Permissions) — the creative registry's
-/// per-player split is the M6-CREATIVE follow-up — and 8 NetTeleportPylon
-/// (the relay is not ported; `tr_core::pylons` + `render/pylons.rs` cover the
-/// single-player system). Module 4 NetBestiary is implemented client-side
+/// per-player split is the M6-CREATIVE follow-up. Module 8 NetTeleportPylon
+/// is the request/response pair: a client sends `PlayerRequestsTeleport`
+/// (sub 2) and the host answers with the kind-0 `65 TeleportEntity`
+/// broadcast or a targeted refusal (`host_module`'s `TELEPORT_PYLON` arm,
+/// A08-0004; `client_module` only well-formed-checks the `[sub][x][y][type]`
+/// body — the client pylon list is scanned from the replicated tile
+/// entities). Module 4 NetBestiary is implemented client-side
 /// (`client_module`'s `BESTIARY` arm, sent from `netglue.rs`).
 pub mod module_id {
     pub const LIQUID: u16 = 0; // NetLiquidModule.cs
@@ -1030,6 +1035,167 @@ impl App {
             module_id::UNBREAKABLE_WALL => {
                 // A server refuses the whole module (`:13-16`).
             }
+            module_id::CREATIVE_POWERS => {
+                // A08-0011 — `NetCreativePowersModule.Deserialize`
+                // (`NetCreativePowersModule.cs:16-25`) on the server
+                // (`Main.netMode == 2`): `[u16 wire id]` + the power's own
+                // `DeserializeNetMessage` body. Every family checks the
+                // sender's permission (`CreativePowersHelper.
+                // IsAvailableForPlayer`, `CreativePowersHelper.cs:182-197`,
+                // `Main.countsAsHostForGameplay[userId]` on the host) and a
+                // shared power re-broadcasts its frame (`CreativePowers.cs:
+                // 481-494, 568-582`).
+                let Some(id) = r.u16() else { return };
+                let Some(power) = crate::creative::wire_power(id) else {
+                    return;
+                };
+                let counts_as_host = self
+                    .remote_players
+                    .get(&from)
+                    .is_some_and(|p| p.counts_as_host);
+                let available = self
+                    .creative_powers
+                    .is_available_for_player(power, counts_as_host);
+                let my_player = self.local_id as u8;
+                match power {
+                    // `ASharedTogglePower.DeserializeNetMessage`
+                    // (`CreativePowers.cs:481-494`): `[bool state]`; the
+                    // server sets and re-broadcasts the same frame.
+                    PowerId::FreezeTime
+                    | PowerId::FreezeRain
+                    | PowerId::FreezeWind
+                    | PowerId::StopBiomeSpread => {
+                        let Some(on) = r.bool() else { return };
+                        if !available {
+                            return;
+                        }
+                        let mut body = id.to_le_bytes().to_vec();
+                        body.push(u8::from(on));
+                        self.creative_powers.set(power, PowerState::Toggle(on));
+                        server.broadcast(&S2c::NetModule {
+                            module: module_id::CREATIVE_POWERS,
+                            body,
+                        });
+                    }
+                    // `APerPlayerTogglePower.DeserializeNetMessage`
+                    // (`:53-76`): SyncEveryone (`:78-102`) or SyncOnePlayer.
+                    // On the server `playerIndex = userId` (`:66`) and the
+                    // permission gate refuses before `SetEnabledState`
+                    // (`:104-115`), which re-broadcasts `[1][player][state]`.
+                    PowerId::Godmode | PowerId::FarPlacementRange => {
+                        let Some(sub) = r.u8() else { return };
+                        match sub {
+                            0 => {
+                                // Clients only send SyncOnePlayer; drain the
+                                // 32-byte mask (`:80-85`) without touching
+                                // the host's folded (local-player) row.
+                                for _ in 0..32 {
+                                    if r.u8().is_none() {
+                                        return;
+                                    }
+                                }
+                            }
+                            1 => {
+                                let Some(_sent) = r.u8() else { return };
+                                let Some(on) = r.bool() else { return };
+                                if !available {
+                                    return;
+                                }
+                                // `SetEnabledState(playerIndex = userId,
+                                // state)` (`:66`, `:72`, `:104-115`).
+                                let mut body = id.to_le_bytes().to_vec();
+                                body.push(1);
+                                body.push(from as u8);
+                                body.push(u8::from(on));
+                                let _ = self
+                                    .creative_powers
+                                    .deserialize_net_message(&body, my_player);
+                                server.broadcast(&S2c::NetModule {
+                                    module: module_id::CREATIVE_POWERS,
+                                    body,
+                                });
+                            }
+                            _ => {}
+                        }
+                    }
+                    // `ASharedButtonPower.DeserializeNetMessage`
+                    // (`:407-413`): no payload; on the server `UsePower` →
+                    // `Main.SkipToTime` (`:776-781`), whose `SendData(7)`
+                    // re-pushes the world header to clients.
+                    PowerId::SetDay
+                    | PowerId::SetNight
+                    | PowerId::SetNoon
+                    | PowerId::SetMidnight => {
+                        if available {
+                            let _ = self.set_time_of_day(power);
+                        }
+                    }
+                    // `ASharedSliderPower.DeserializeNetMessage` (`:568-582`):
+                    // `[f32 cache]`; the server stores the cache, runs
+                    // `UpdateInfoFromSliderValueCache` and broadcasts the
+                    // same cache.
+                    PowerId::WindStrength
+                    | PowerId::RainStrength
+                    | PowerId::TimeRate
+                    | PowerId::Difficulty => {
+                        let Some(cache) = r.f32() else { return };
+                        if !available {
+                            return;
+                        }
+                        let mut body = id.to_le_bytes().to_vec();
+                        body.extend_from_slice(&cache.to_le_bytes());
+                        let (_, effect) = self
+                            .creative_powers
+                            .deserialize_net_message_effect(&body, my_player);
+                        self.apply_creative_power_effect(effect);
+                        server.broadcast(&S2c::NetModule {
+                            module: module_id::CREATIVE_POWERS,
+                            body,
+                        });
+                    }
+                    // `APerPlayerSliderPower.DeserializeNetMessage`
+                    // (`:236-254`): `[byte player][f32 cache]`; on the
+                    // server `num = userId` (`:242`) and the permission gate
+                    // refuses first (`:243-246`). No broadcast.
+                    PowerId::SpawnRate => {
+                        let Some(_sent) = r.u8() else { return };
+                        let Some(cache) = r.f32() else { return };
+                        if !available {
+                            return;
+                        }
+                        let mut body = id.to_le_bytes().to_vec();
+                        body.push(from as u8);
+                        body.extend_from_slice(&cache.to_le_bytes());
+                        let _ = self
+                            .creative_powers
+                            .deserialize_net_message(&body, my_player);
+                    }
+                }
+            }
+            module_id::TELEPORT_PYLON => {
+                // A08-0004 — `NetTeleportPylonModule.Deserialize`
+                // (`NetTeleportPylonModule.cs:36-80`): `[byte sub][short x]
+                // [short y][byte type]`. `PylonWasAdded`/`PylonWasRemoved`
+                // (`0`/`1`) are client-bound (a server returns false for them,
+                // `:42-59`); sub `2` (`PlayerRequestsTeleport`, `:68-76`) runs
+                // the server's `HandleTeleportRequest(info, userId)`.
+                let Some(sub) = r.u8() else { return };
+                let (Some(x), Some(y), Some(style)) = (r.i16(), r.i16(), r.u8()) else {
+                    return;
+                };
+                if sub != 2 {
+                    return;
+                }
+                // `(TeleportPylonType)reader.ReadByte()`: the unchecked
+                // byte-typed cast keeps any undefined byte as `Unknown(raw)`.
+                let pylon_type = tr_core::pylons::PylonType::from_id(style)
+                    .unwrap_or(tr_core::pylons::PylonType::Unknown(style));
+                self.host_pylon_teleport_request(
+                    server,
+                    from,
+                    tr_core::pylons::PylonInfo { x, y, pylon_type },
+                );
+            }
             _ => {}
         }
     }
@@ -1076,6 +1242,38 @@ impl App {
             .get(&from)
             .map_or(0, |p| p.difficulty.clamp(0, u8::MAX as i32) as u8);
         crate::chat::chat_color(difficulty)
+    }
+
+    /// The module-6 slider side effect (`CreativePowers.cs:1207-1210` wind
+    /// target, `:1339-1349` rain ladder) shared by the client receive arm
+    /// (`client_module`) and the host apply+broadcast arm (`host_module`).
+    fn apply_creative_power_effect(&mut self, effect: Option<crate::creative::NetPowerEffect>) {
+        match effect {
+            Some(crate::creative::NetPowerEffect::SetWindTarget(target)) => {
+                self.wind.speed_current = target;
+                self.wind.speed_target = target;
+            }
+            Some(crate::creative::NetPowerEffect::SetRainCache(cache)) => {
+                let luck = self.player.as_ref().map(|p| p.luck()).unwrap_or(0.0);
+                // `Main.cs:66491`: the StartRain coin-rain broadcast
+                // (`Lang.gen[93]`) is inside StartRain itself, so the
+                // replicated slider path fires it too.
+                let coin_before = self.world.coin_rain;
+                let rng = self.rngs.global();
+                self.rain.set_rain_power(
+                    &mut Some(rng),
+                    cache,
+                    &mut self.world,
+                    self.wind.remix_world,
+                    luck,
+                );
+                if coin_before == 0 && self.world.coin_rain > 0 {
+                    self.chat
+                        .new_text(crate::lang::world_gen(93), [255, 200, 150]);
+                }
+            }
+            None => {}
+        }
     }
 
     /// Client side: a module arrives from the host.
@@ -1148,8 +1346,8 @@ impl App {
                 // (`:28`) — the synchronous router (`orchestrator_dust::
                 // spawn_orchestra`). The handler runs outside every
                 // `SwapRandom`, so the draws ride the bare `Main.rand`
-                // stand-in (`rngs.global()`); `gen` is the `frame_rng` clone
-                // the pass-tail orchestra drain uses.
+                // stand-in (`rngs.global()`); `WorldGen.genRand` is that same
+                // `Main.rand` (A05-0001), so the tile sweeps draw on it too.
                 let Some(p) = Particles::read_from(&mut r) else {
                     return;
                 };
@@ -1161,13 +1359,11 @@ impl App {
                 };
                 let ctx = self.spawn_ctx();
                 let disco = self.disco;
-                let mut gen_rng = self.world.frame_rng.clone();
                 let players = [self.player.as_ref()];
                 crate::orchestrator_dust::spawn_orchestra(
                     p.kind,
                     &settings,
                     self.rngs.global(),
-                    &mut gen_rng,
                     disco,
                     &mut self.dust,
                     &mut self.gore,
@@ -1178,7 +1374,6 @@ impl App {
                     self.scene_state.shimmer_alpha,
                     Some(&mut self.audio),
                 );
-                self.world.frame_rng = gen_rng;
             }
             module_id::BESTIARY => {
                 // `NetBestiaryModule.Deserialize`'s three arms
@@ -1250,32 +1445,7 @@ impl App {
                 let (_, effect) = self
                     .creative_powers
                     .deserialize_net_message_effect(body, my_player);
-                match effect {
-                    Some(crate::creative::NetPowerEffect::SetWindTarget(target)) => {
-                        self.wind.speed_current = target;
-                        self.wind.speed_target = target;
-                    }
-                    Some(crate::creative::NetPowerEffect::SetRainCache(cache)) => {
-                        let luck = self.player.as_ref().map(|p| p.luck()).unwrap_or(0.0);
-                        // `Main.cs:66491`: the StartRain coin-rain broadcast
-                        // (`Lang.gen[93]`) is inside StartRain itself, so the
-                        // replicated slider path fires it too.
-                        let coin_before = self.world.coin_rain;
-                        let rng = self.rngs.global();
-                        self.rain.set_rain_power(
-                            &mut Some(rng),
-                            cache,
-                            &mut self.world,
-                            self.wind.remix_world,
-                            luck,
-                        );
-                        if coin_before == 0 && self.world.coin_rain > 0 {
-                            self.chat
-                                .new_text(crate::lang::world_gen(93), [255, 200, 150]);
-                        }
-                    }
-                    None => {}
-                }
+                self.apply_creative_power_effect(effect);
             }
             module_id::TELEPORT_PYLON => {
                 // `NetTeleportPylonModule.cs:36-80`: `[byte sub][short x]
@@ -2600,5 +2770,288 @@ mod tests {
             post,
             "the PARTICLES arm dispatched the orchestra (stream advanced) instead of dropping the body"
         );
+    }
+
+    /// A08-0011 — the host's module-6 arm (`NetCreativePowersModule.Deserialize`
+    /// on the server, `NetCreativePowersModule.cs:16-25`): a shared toggle/slider
+    /// applies on the host and is broadcast to every client
+    /// (`CreativePowers.cs:481-494, 568-582`); the permission gate refuses
+    /// before acting (`CreativePowersHelper.cs:182-197`); a shared button runs
+    /// `SkipToTime` (`CreativePowers.cs:407-413, 776-781`); per-player
+    /// toggle/slider frames use the sender's slot id (`:66`, `:242`).
+    #[test]
+    fn a08_0011_host_creative_powers_module_applies_and_broadcasts() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let (server, clients, ids) = server_with_clients(2);
+        let (from, other) = (ids[0], ids[1]);
+        let mut host = host_app();
+        host.remote_players.insert(
+            from,
+            net::PlayerNet { id: from, ..Default::default() },
+        );
+        let drain_power = |client: &net::Client| -> Vec<Vec<u8>> {
+            let mut out = Vec::new();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(120);
+            loop {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    return out;
+                }
+                match client.events.recv_timeout(left) {
+                    Ok(net::ClientEvent::Frame(S2c::NetModule { module, body }))
+                        if module == module_id::CREATIVE_POWERS =>
+                    {
+                        out.push(body);
+                    }
+                    Ok(_) => {}
+                    Err(_) => return out,
+                }
+            }
+        };
+        // Shared toggle FreezeTime (wire id 0): [0, 0, 1] -> host sets + broadcasts.
+        assert!(!host.creative_powers.toggle(PowerId::FreezeTime));
+        host.host_module(&server, from, module_id::CREATIVE_POWERS, &[0, 0, 1]);
+        assert!(host.creative_powers.toggle(PowerId::FreezeTime), "host applies the shared toggle");
+        assert_eq!(drain_power(&clients[0]), vec![vec![0, 0, 1]], "sender receives the broadcast");
+        assert_eq!(drain_power(&clients[1]), vec![vec![0, 0, 1]], "every client receives it");
+
+        // Unknown wire id: ignored, nothing broadcast.
+        host.host_module(&server, from, module_id::CREATIVE_POWERS, &[99, 0, 1]);
+        assert!(drain_power(&clients[0]).is_empty());
+
+        // Permission gate: locked -> refused, state unchanged, no broadcast.
+        host.creative_powers.set_permission_level(
+            PowerId::FreezeTime,
+            crate::creative::PowerPermissionLevel::LockedForEveryone,
+        );
+        host.host_module(&server, from, module_id::CREATIVE_POWERS, &[0, 0, 0]);
+        assert!(host.creative_powers.toggle(PowerId::FreezeTime), "refused change leaves the state");
+        assert!(drain_power(&clients[0]).is_empty(), "refused change is not broadcast");
+        // Host-alone: refused for an ordinary client, allowed for a counts-as-host slot.
+        host.creative_powers.set_permission_level(
+            PowerId::FreezeWind,
+            crate::creative::PowerPermissionLevel::CanBeChangedByHostAlone,
+        );
+        host.host_module(&server, from, module_id::CREATIVE_POWERS, &[10, 0, 1]);
+        assert!(!host.creative_powers.freeze_wind());
+        assert!(drain_power(&clients[0]).is_empty());
+        host.remote_players.get_mut(&from).unwrap().counts_as_host = true;
+        host.host_module(&server, from, module_id::CREATIVE_POWERS, &[10, 0, 1]);
+        assert!(host.creative_powers.freeze_wind(), "counts_as_host may change host-alone powers");
+        assert_eq!(drain_power(&clients[0]), vec![vec![10, 0, 1]]);
+        assert_eq!(drain_power(&clients[1]), vec![vec![10, 0, 1]]);
+
+        // Shared slider wind (wire id 6), cache 0.25 -> target -0.8 + 1.6*0.25 = -0.4;
+        // the host applies the effect and broadcasts the same [u16][f32] frame.
+        let mut wind_body = 6u16.to_le_bytes().to_vec();
+        wind_body.extend_from_slice(&0.25f32.to_le_bytes());
+        host.host_module(&server, from, module_id::CREATIVE_POWERS, &wind_body);
+        assert!((host.wind.speed_target + 0.4).abs() < 1e-6, "host wind target applied");
+        assert!((host.creative_powers.slider(PowerId::WindStrength) + 0.4).abs() < 1e-6);
+        assert_eq!(drain_power(&clients[0]), vec![wind_body.clone()]);
+        assert_eq!(drain_power(&clients[1]), vec![wind_body.clone()]);
+        // Locked slider: refused, no broadcast.
+        host.creative_powers.set_permission_level(
+            PowerId::WindStrength,
+            crate::creative::PowerPermissionLevel::LockedForEveryone,
+        );
+        let mut locked_body = 6u16.to_le_bytes().to_vec();
+        locked_body.extend_from_slice(&0.75f32.to_le_bytes());
+        host.host_module(&server, from, module_id::CREATIVE_POWERS, &locked_body);
+        assert!((host.wind.speed_target + 0.4).abs() < 1e-6, "locked slider leaves the wind");
+        assert!(drain_power(&clients[0]).is_empty());
+        assert!(drain_power(&clients[1]).is_empty());
+
+        // Shared button SetNoon (wire id 2): no payload; the host runs
+        // `SkipToTime(27000, day)`.
+        host.world.day_time = false;
+        host.world.time = 0.0;
+        host.creative_powers.set_permission_level(
+            PowerId::SetNoon,
+            crate::creative::PowerPermissionLevel::LockedForEveryone,
+        );
+        host.host_module(&server, from, module_id::CREATIVE_POWERS, &[2, 0]);
+        assert_eq!(host.world.time, 0.0, "locked button refused");
+        host.creative_powers.set_permission_level(
+            PowerId::SetNoon,
+            crate::creative::PowerPermissionLevel::CanBeChangedByEveryone,
+        );
+        host.host_module(&server, from, module_id::CREATIVE_POWERS, &[2, 0]);
+        assert!(host.world.day_time && host.world.time == 27000.0, "host runs SkipToTime");
+
+        // Per-player toggle Godmode (wire id 5): the sent player byte is
+        // overridden with the sender's slot; the host's own folded row is
+        // untouched and the broadcast carries the sender's id (`:66`, `:104-115`).
+        assert!(!host.creative_powers.god_mode());
+        host.host_module(&server, from, module_id::CREATIVE_POWERS, &[5, 0, 1, 0, 1]);
+        assert!(!host.creative_powers.god_mode(), "a remote toggle does not touch the host's own row");
+        let expected = vec![5u8, 0, 1, from as u8, 1];
+        assert_eq!(drain_power(&clients[0]), vec![expected.clone()]);
+        assert_eq!(drain_power(&clients[1]), vec![expected]);
+
+        // Per-player slider SpawnRate (wire id 14): stored for the sender's slot
+        // (`:236-254`), the spoofed player byte is overridden, nothing broadcast.
+        let mut spawn_body = 14u16.to_le_bytes().to_vec();
+        spawn_body.push(9); // spoofed slot
+        spawn_body.extend_from_slice(&0.0f32.to_le_bytes());
+        host.host_module(&server, from, module_id::CREATIVE_POWERS, &spawn_body);
+        assert!(host.creative_powers.spawn_rate_disabled_for(from as usize));
+        assert!(!host.creative_powers.spawn_rate_disabled_for(other as usize));
+        assert!(
+            (host.creative_powers.slider(PowerId::SpawnRate) - 0.5).abs() < 1e-6,
+            "host's own spawn-rate row untouched"
+        );
+        assert!(drain_power(&clients[0]).is_empty(), "per-player slider is not broadcast");
+    }
+
+    /// A08-0004 — `NetTeleportPylonModule.Deserialize`'s
+    /// `PlayerRequestsTeleport` arm (`NetTeleportPylonModule.cs:68-76`) on the
+    /// host: `TeleportPylonsSystem.HandleTeleportRequest`
+    /// (`TeleportPylonsSystem.cs:100-207`) runs the gate ladder for the
+    /// requester (`from`) over the host's world and NPC homes. Success:
+    /// `Teleport(newPos, 9, typeOfPylon)` + `velocity = 0`, `CheckSection`, and
+    /// a kind-0 `65 TeleportEntity` broadcast to every client (`:197-201`).
+    /// Refusal: the keyed `Net.CannotTeleportToPylon*` chat line goes ONLY to
+    /// the requester (`ChatHelper.SendChatMessageToClient`, `:203-206`).
+    #[test]
+    fn a08_0004_pylon_host_module_teleports_requester_and_refuses_to_requester_only() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let (server, clients, ids) = server_with_clients(2);
+        let (from, _other) = (ids[0], ids[1]);
+        let mut host = host_app();
+        // One Victory pylon (style 8): needs no NPC homes and accepts at any
+        // biome; standing in its reach satisfies the "another usable pylon"
+        // loop with the pylon itself.
+        let mut world = tr_core::World::new("pylon".into(), 800, 400);
+        let (px, py) = (100i16, 100i16);
+        let ti = world.index(px as i32, py as i32);
+        world.tiles[ti] = tr_core::tile::Tile {
+            kind: 597,
+            frame_x: 8 * 54,
+            ..Default::default()
+        };
+        world.tiles[ti].flags |= tr_core::tile::FLAG_ACTIVE;
+        world.tile_entities.place_unchecked(
+            tr_core::tile_entities::TeKind::TeleportationPylon,
+            px,
+            py,
+        );
+        host.world = world;
+        host.remote_players.insert(
+            from,
+            net::PlayerNet {
+                id: from,
+                x: px as f32 * 16.0 - 8.0,
+                y: py as f32 * 16.0 - 42.0,
+                ..Default::default()
+            },
+        );
+        let mut body = vec![2u8];
+        body.extend_from_slice(&px.to_le_bytes());
+        body.extend_from_slice(&py.to_le_bytes());
+        body.push(8); // TeleportPylonType.Victory
+        host.host_module(&server, from, module_id::TELEPORT_PYLON, &body);
+
+        // `newPos = PositionInTiles.ToWorldCoordinates() - (0, HeightOffsetBoost)`;
+        // the peer has no mount, so the boost is 0.
+        let (want_x, want_y) = (px as f32 * 16.0 + 8.0, py as f32 * 16.0 + 8.0);
+        let peer = host.remote_players.get(&from).expect("peer snapshot");
+        assert_eq!((peer.x, peer.y), (want_x, want_y), "requester moved to the pylon");
+        assert_eq!((peer.vx, peer.vy), (0.0, 0.0), "Teleport's velocity = 0");
+        assert_eq!(
+            host.net_unacked_teleports.get(&from).copied(),
+            Some(1),
+            "the kind-0 broadcast bumps the subject's unacked teleport counter"
+        );
+        let drain_teleports = |client: &net::Client| -> Vec<net::TeleportEntity> {
+            let mut out = Vec::new();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(400);
+            loop {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    return out;
+                }
+                match client.events.recv_timeout(left) {
+                    Ok(net::ClientEvent::Frame(S2c::TeleportEntity(t))) => out.push(t),
+                    Ok(_) => {}
+                    Err(_) => return out,
+                }
+            }
+        };
+        for client in &clients {
+            let got = drain_teleports(client);
+            assert_eq!(got.len(), 1, "every client gets the msg-65 broadcast");
+            assert_eq!(got[0].entity, from as i16);
+            assert_eq!(got[0].kind, 0);
+            assert_eq!(got[0].style, 9);
+            assert_eq!(got[0].extra_info, Some(8), "typeOfPylon rides extraInfo");
+            assert_eq!((got[0].x, got[0].y), (want_x, want_y));
+            assert!(!got[0].get_pos_from_player);
+        }
+
+        // Refusal: the requester is far from any pylon -> NotNear. Only the
+        // requester gets the keyed chat line; the host chat log and the other
+        // client stay clean, and no TeleportEntity is broadcast.
+        host.remote_players.get_mut(&from).unwrap().x = 700.0 * 16.0;
+        host.remote_players.get_mut(&from).unwrap().y = 300.0 * 16.0;
+        let host_chat_before = host.chat.messages.len();
+        host.host_module(&server, from, module_id::TELEPORT_PYLON, &body);
+        let key = "Net.CannotTeleportToPylonBecausePlayerIsNotNearAPylon";
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(400);
+        let mut refusal = None;
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            match clients[0].events.recv_timeout(left) {
+                Ok(net::ClientEvent::Frame(S2c::NetModule { module, body }))
+                    if module == module_id::TEXT =>
+                {
+                    refusal = ServerMessage::read_from(&mut net::NetReader::new(&body));
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        let refusal = refusal.expect("the requester got the refusal chat line");
+        assert_eq!(refusal.author, 255);
+        assert_eq!(refusal.text, crate::lang::text(key));
+        assert_eq!(
+            refusal.color,
+            net::Rgb(255, 240, 20),
+            "ChatColors.ServerMessage"
+        );
+        assert_eq!(
+            host.chat.messages.len(),
+            host_chat_before,
+            "the refusal never lands in the host's own chat log"
+        );
+        assert!(
+            drain_teleports(&clients[1]).is_empty(),
+            "no teleport broadcast on refusal"
+        );
+        // The other client got neither the refusal text nor a teleport.
+        let mut other_text = false;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(120);
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            match clients[1].events.recv_timeout(left) {
+                Ok(net::ClientEvent::Frame(S2c::NetModule { module, .. }))
+                    if module == module_id::TEXT =>
+                {
+                    other_text = true;
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        assert!(!other_text, "the other client never sees the refusal");
     }
 }

@@ -909,14 +909,13 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
     // `:63179-63183` — `KillTile_GetTileDustAmount(fail: false)` + the
     // `KillTile_MakeTileDust` burst at the moved anchor, before the sounds
     // and the drops. The player tick's `Main.rand` is the `UpdatePlayers`
-    // stream (same as `play_kill_sounds` below) and `genRand` the frame rng.
+    // stream (same as `play_kill_sounds` below) and `genRand` IS that
+    // `Main.rand` (`WorldGen.cs:4349`, A05-0001).
     {
         let dctx = app.spawn_ctx();
-        let mut gen_rng = app.world.frame_rng.clone();
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         crate::world_dust_tile::tile_break_burst(
             rng,
-            &mut gen_rng,
             app.disco,
             &mut app.dust,
             &dctx,
@@ -926,7 +925,6 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
             &old,
             false,
         );
-        app.world.frame_rng = gen_rng;
     }
     // `:63184` — the sounds (ED-14: the faithful per-case path).
     play_kill_sounds(app, old.kind, old.frame_x, false, ax as f32 * 16.0, ay as f32 * 16.0);

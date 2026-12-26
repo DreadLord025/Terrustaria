@@ -803,7 +803,7 @@ pub(crate) fn format_c(
 /// tint with another `NextFloat`) and the scale `NextFloat`. The
 /// PrettySparkle particle requests are the documented renderer skip
 /// (research/15); the draws ride the caller's stream in statement order.
-fn stellar_tune(s: &OrchestraSettings, rng: &mut UnifiedRandom) {
+pub(crate) fn stellar_tune(s: &OrchestraSettings, rng: &mut UnifiedRandom) {
     let num = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3677`
     let vector = Vec2::new(0.7, 0.7); // `:3679`
     let num2 = 5.0f32; // `:3678`
@@ -948,32 +948,38 @@ pub(crate) mod orchestra_kind {
     pub const HARPY_CHARM: u8 = 70;
     pub const PHOENIX_QUIVER: u8 = 76;
     pub const SERAPH_NECKLACE: u8 = 78;
-    /// The enum bytes whose `Spawn_*` bodies are STILL UNPORTED (c12829).
-    /// `spawn_orchestra` logs each of these once through
-    /// `report_unported_kind` instead of dropping it silently, and
-    /// `router_kind_sets_partition_the_enum` pins e4 + d54 + this list
-    /// against the 82-value `ParticleOrchestraType`.
-    pub const UNPORTED: &[u8] = &[
-        4, 6, 11, 16, 17, 18, 19, 22, 23, 24, 33, 34, 40, 43, 45, 46, 51, 52, 54, 62, 64, 66, 67, 71,
-    ];
-}
-
-/// Once-per-kind log gate for the unported `Spawn_*` bodies (`c12829`).
-static UNPORTED_LOGGED: [std::sync::atomic::AtomicBool; 82] =
-    [const { std::sync::atomic::AtomicBool::new(false) }; 82];
-
-/// `SpawnParticlesDirect` handles every `ParticleOrchestraType` value
-/// (`ParticleOrchestrator.cs:166-414`); the port has no body for
-/// `orchestra_kind::UNPORTED` yet, so its request is recorded once per kind
-/// instead of silently vanishing (and any future kind-coverage census sees
-/// it in the log).
-#[cold]
-fn report_unported_kind(kind: u8) {
-    if (kind as usize) < UNPORTED_LOGGED.len()
-        && !UNPORTED_LOGGED[kind as usize].swap(true, std::sync::atomic::Ordering::Relaxed)
-    {
-        log::warn!("ParticleOrchestraType {kind} is unported; Spawn_* body dropped");
-    }
+    // A05-0002 — the 24 `Spawn_*` bodies that were parked in `UNPORTED`
+    // (c12829) are now ported in C# statement order (`ParticleOrchestrator.cs`).
+    pub const BLACK_LIGHTNING_HIT: u8 = 4;
+    pub const BLACK_LIGHTNING_SMALL: u8 = 6;
+    pub const SILVER_BULLET_SPARKLE: u8 = 11;
+    pub const CHLOROPHYTE_LEAF_CRYSTAL_PASSIVE: u8 = 16;
+    pub const CHLOROPHYTE_LEAF_CRYSTAL_SHOT: u8 = 17;
+    pub const BEST_REFORGE: u8 = 18;
+    pub const PET_EXCHANGE: u8 = 19;
+    pub const VAMPIRE_ON_FIRE: u8 = 22;
+    pub const GAS_TRAP: u8 = 23;
+    pub const ITEM_TRANSFER: u8 = 24;
+    pub const SHIMMER_TOWN_NPC_SEND: u8 = 33;
+    pub const DEAD_CELLS_MUSHROOM_BOI_EXPLOSION: u8 = 34;
+    pub const DEAD_CELLS_BEHEADED_EFFECT: u8 = 40;
+    pub const DEAD_CELLS_MUSHROOM_BOI_TARGET_FOUND: u8 = 43;
+    pub const MOON_LORD_WHIP_EYE: u8 = 45;
+    pub const PLAYER_VOICE_OVERRIDE_SOUND: u8 = 46;
+    pub const FAKE_FISH: u8 = 51;
+    pub const LAKE_SPARKLE: u8 = 52;
+    pub const FAKE_FISH_JUMP: u8 = 54;
+    pub const STORMLIGHTNING_WINDUP: u8 = 62;
+    pub const HEROICIS_SET_SPAWN_SOUND: u8 = 64;
+    pub const IN_SCREEN_DUNGEON_SPAWN: u8 = 66;
+    pub const CATTIVA_HIT: u8 = 67;
+    pub const ARC_SURGE: u8 = 71;
+    /// The enum bytes whose `Spawn_*` bodies are STILL UNPORTED. A05-0002
+    /// ported the last 24 (4,6,11,16,17,18,19,22,23,24,33,34,40,43,45,46,51,
+    /// 52,54,62,64,66,67,71), so the list is empty; it stays so
+    /// `router_kind_sets_partition_the_enum` keeps pinning e4 + d54 + this
+    /// list against the 82-value `ParticleOrchestraType`.
+    pub const UNPORTED: &[u8] = &[];
 }
 
 /// `ParticleOrchestrator.Spawn_Chlorophyte` (`:3798-3814`): the
@@ -1012,13 +1018,413 @@ pub(crate) fn shimmer_block(s: &OrchestraSettings, rng: &mut UnifiedRandom) {
     let _scale = (0.5 + 0.5 * rng.next_float()) * num;
 }
 
+// ---------------------------------------------------------------------------
+// A05-0002 — the 24 `Spawn_*` bodies that were parked in `UNPORTED` (c12829),
+// ported in C# statement order (`ParticleOrchestrator.cs:166-414`). Every arm
+// replays the lexical `Main.rand.*` draws of its `Spawn_*` body; the particle
+// pool objects (PrettySparkle / Fading / RandomizedFrame / Gas / …) stay the
+// documented renderer skip (research/15), while the ported `GorePool` allocator
+// runs its full body (`Gore.cs:1360-1422`).
+// ---------------------------------------------------------------------------
+
+/// `Spawn_BlackLightningSmall` (byte 6, `ParticleOrchestrator.cs:3513-3552`)
+/// and `Spawn_BlackLightningHit` (byte 4, `:3554-3593`). Head: phase
+/// `NextFloat*2π`; Hit fixes `num2 = 7f`, Small draws `num2 = Next(1,3)`.
+/// Per iteration: `NextFloatDirection` (`:3525`/`:3566`), speed `NextFloat`
+/// (`:3526`/`:3567`), `NextVector2Circular(12,12)` (`:3527`/`:3568`), two
+/// colour `NextFloat`s (`:3528`/`:3569`), `Next(4)` (`:3530`/`:3571`) and
+/// the 1/2-arm tint `NextFloat` (`:3533`/`:3537`/`:3574`/`:3578`).
+fn black_lightning_ring(
+    rng: &mut UnifiedRandom,
+    s: &OrchestraSettings,
+    num: f32,
+    num2: f32,
+    small: bool,
+) {
+    let mut num5 = 0.0f32;
+    while num5 < 1.0 {
+        let f = std::f32::consts::PI * 2.0 * num5 + num + rng.next_float_direction() * 0.25; // `:3525`/`:3566`
+        let speed = rng.next_float() * 4.0 + 0.1; // `:3526`/`:3567`
+        let vector = next_vector2_circular(rng, 12.0, 12.0) * 0.7; // `:3527`/`:3568`
+        let _tint_a = rng.next_float() * 0.5; // `:3528`/`:3569` Lerp(Black, Indigo, …)
+        let _tint_b = rng.next_float() * 0.6; // `:3528`/`:3569` Lerp(…, value, …)
+        let color_pick = rng.next_max(4); // `:3530`/`:3571`
+        if color_pick == 1 {
+            let _t = rng.next_float(); // `:3533`/`:3574`
+        }
+        if color_pick == 2 {
+            let _t = rng.next_float(); // `:3537`/`:3578`
+        }
+        // RandomizedFrameParticle (`:3539-3550`/`:3580-3591`): renderer skip;
+        // velocities derived for the seam.
+        let _velocity = if small {
+            to_rotation_vector2(f) * speed * Vec2::new(1.0, 0.5) * 0.2 + s.movement // `:3542`
+        } else {
+            to_rotation_vector2(f) * speed * Vec2::new(1.0, 0.5) // `:3583`
+        };
+        let _local = s.position + vector; // `:3544`/`:3585`
+        num5 += 1.0 / num2;
+    }
+}
+
+pub(crate) fn black_lightning_hit(s: &OrchestraSettings, rng: &mut UnifiedRandom) {
+    let num = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3556`
+    black_lightning_ring(rng, s, num, 7.0, false); // `:3557-3592`
+}
+
+fn black_lightning_small(s: &OrchestraSettings, rng: &mut UnifiedRandom) {
+    let num = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3515`
+    let num2 = rng.next_range(1, 3) as f32; // `:3516`
+    black_lightning_ring(rng, s, num, num2, true); // `:3523-3551`
+}
+
+/// `Spawn_SilverBulletSparkle` (byte 11, `ParticleOrchestrator.cs:3278-3300`)
+/// — the Silver Bullet (proj 981) death burst (`Projectile.cs:77667-77676`,
+/// queued at `projectile.rs:41157` with Center / Zero movement / info 0) and
+/// the Seraph Necklace sparkle (`:71911-71922`). Five `NextFloat` draws in C#
+/// order: discarded phase angle (`:3280`), scale `NextFloat*0.2+0.4` (`:3282`),
+/// discarded `NextFloat` (`:3283`), then the `NextVector2Circular(4,4)`
+/// unit+radius pair (`:3285`). The PrettySparkleParticle fields
+/// (`:3286-3299`) are derived here for the future renderer seam.
+pub(crate) fn silver_bullet_sparkle(s: &OrchestraSettings, rng: &mut UnifiedRandom) {
+    let _phase = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3280`
+    let vector = rng.next_float() * 0.2 + 0.4; // `:3282`
+    let _discarded = rng.next_float(); // `:3283`
+    let _rotation = std::f32::consts::PI / 2.0; // `:3284`
+    let vector2 = next_vector2_circular(rng, 4.0, 4.0) * vector; // `:3285`
+    // PrettySparkleParticle (`:3286-3299`, renderer skip).
+    let _acceleration_per_frame = -s.movement / 30.0; // `:3287`
+    let _velocity = s.movement; // `:3288`
+    let _local_position = s.position + vector2; // `:3290`
+    let _scale = Vec2::splat(vector); // `:3292`
+    let _fade_in = 5e-6f32; // `:3293`
+    let _fade_out = 0.95f32; // `:3294`
+    let _ttl = 30.0f32; // `:3298`
+}
+
+/// `Spawn_LeafCrystalPassive` (byte 16, `:3104-3128`): one phase `NextFloat`
+/// (`:3107`), then three RNG-free PrettySparkle ring particles.
+fn chlorophyte_leaf_crystal_passive(rng: &mut UnifiedRandom) {
+    let _num2 = std::f32::consts::PI * 2.0 * rng.next_float(); // `:3107`
+}
+
+/// `Spawn_BestReforge` (byte 18, `:3084-3102`): 8 iterations of
+/// `NextVector2Circular(3,4)` (`:3090`, 16 `NextFloat`s).
+fn best_reforge(rng: &mut UnifiedRandom) {
+    for _ in 0..8 {
+        let _vector = next_vector2_circular(rng, 3.0, 4.0); // `:3090`
+    }
+}
+
+/// `Spawn_PetExchange` (byte 19, `:2704-2713`): 13 gore spawns, each with the
+/// argument draws in C# order — `NextVector2Circular(20,20)` (2 floats),
+/// `Next(61,64)`, `1 + NextFloat*0.3` — then `Gore.NewGore`'s body kicks
+/// (`Next(10,31)`, `Next(-20,21)`, `Gore.cs:1401-1402`, skipped while
+/// paused/generating), then the alpha write and the velocity
+/// `(2π * Next()).ToRotationVector2() * NextFloat() + MovementVector * 0.5`
+/// (`:2711`, one `Next()` int draw then one `NextFloat`).
+fn pet_exchange(
+    s: &OrchestraSettings,
+    rng: &mut UnifiedRandom,
+    gore: &mut tr_core::gore::GorePool,
+    ctx: &SpawnCtx,
+    world: &World,
+) {
+    for _ in 0..13 {
+        let jitter = next_vector2_circular(rng, 20.0, 20.0); // `:2709`
+        let gpos = s.position + Vec2::new(-20.0, -20.0) + jitter; // `:2709`
+        let gtype = rng.next_range(61, 64); // `:2709`
+        let scale = 1.0 + rng.next_float() * 0.3; // `:2709`
+        let idx = if ctx.game_paused || ctx.generating {
+            tr_core::gore::GORE_SENTINEL
+        } else {
+            gore.new_gore_direct(rng, world, gpos, Vec2::ZERO, gtype, scale)
+        };
+        let g = gore.slot_mut(idx);
+        g.alpha = 100; // `:2710`
+        let angle = std::f32::consts::PI * 2.0 * (rng.next() as f32); // `:2711`
+        let mag = rng.next_float(); // `:2711`
+        g.velocity = to_rotation_vector2(angle) * mag + s.movement * 0.5; // `:2711`
+    }
+}
+
+/// `Spawn_GasTrap` (byte 23, `:2924-2968`): the sound is the call-site lane's
+/// (`Item16`, no draws). Loop `i < 12`: radius `NextFloat` (`:2938`),
+/// `RotatedByRandom(π/20)` (2 `NextDouble`, `Utils.cs:1777-1780`),
+/// `50 + Next(20)` (`:2946`), `1 + NextFloat*0.35` (`:2947`). Loop `j < 10`:
+/// radius `NextFloat` (`:2952`), `RotatedByRandom(π/15)` (2 `NextDouble`,
+/// `:2953`), `80 + Next(30)` (`:2964`), `1 + NextFloat*0.5` (`:2965`).
+fn gas_trap(rng: &mut UnifiedRandom) {
+    let num5 = (std::f32::consts::PI / 20.0) as f64; // `:2934`
+    let num6 = (std::f32::consts::PI / 15.0) as f64; // `:2935`
+    for _ in 0..12 {
+        let len = 5.0 + rng.next_float() * 1.0; // `:2938`
+        let _spin = crate::bow_launch::rotated_by_random(Vec2::new(len, 0.0), num5, rng); // `:2939`
+        let _ttl = 50 + rng.next_max(20); // `:2946`
+        let _scale = 1.0 + rng.next_float() * 0.35; // `:2947`
+    }
+    for _ in 0..10 {
+        let len = 2.5 + rng.next_float() * 1.45; // `:2952`
+        let _spin = crate::bow_launch::rotated_by_random(Vec2::new(len, 0.0), num6, rng); // `:2953`
+        let _ttl = 80 + rng.next_max(30); // `:2964`
+        let _scale = 1.0 + rng.next_float() * 0.5; // `:2965`
+    }
+}
+
+/// `Spawn_ItemTransfer` (byte 24, `:2682-2702`): the gate
+/// `ContentSamples.ItemsByType.TryGetValue(key) && !value.IsAir`
+/// (`ContentSamples.cs:867-876`: every `key in 1..ItemID.Count` gets a
+/// non-air sample, 0 is air) then `Next(60,80)` (`:2695`) and
+/// `NextVector2Square(-1,1)` = two `NextDouble`s (`:2697`). The
+/// ItemTransferParticle.Prepare internals are the renderer skip.
+fn item_transfer(s: &OrchestraSettings, rng: &mut UnifiedRandom) {
+    let key = s.info & 0xFFFFFF; // `:2686`
+    if key > 0 && key < tr_core::loot::ITEM_COUNT {
+        let _num = rng.next_range(60, 80); // `:2695`
+        let _vector2 = next_vector2_square(rng, -1.0, 1.0); // `:2697`
+    }
+}
+
+/// `Spawn_ShimmerTownNPCSend` (byte 33, `:2224-2261`): 20 iterations of
+/// `Next(20,40)` (`:2230`) + hue `NextFloat` (`:2231`) +
+/// `NextVector2FromRectangle` (2 floats, `:2232`) + two scale `NextFloat`s
+/// (`:2234`) + the second particle's rectangle (2 floats, `:2247`) = 8 draws
+/// each (160 total). Unlike ShimmerTownNPC (32) there is no dust tail.
+fn shimmer_town_npc_send(s: &OrchestraSettings, rng: &mut UnifiedRandom) {
+    let rx = (s.position.x - 15.0) as i32;
+    let ry = (s.position.y - 30.0) as i32;
+    for _ in 0..20 {
+        let _ttl = rng.next_range(20, 40); // `:2230`
+        let _hue = rng.next_float(); // `:2231`
+        let _p1 = next_vector2_from_rectangle(rng, rx, ry, 30, 60); // `:2232`
+        let _sx = rng.next_float(); // `:2234`
+        let _sy = rng.next_float(); // `:2234`
+        let _p2 = next_vector2_from_rectangle(rng, rx, ry, 30, 60); // `:2247`
+    }
+}
+
+/// `Spawn_DeadCellsMushroomBoiExplosion` (byte 34, `:2426-2517`):
+/// `Next(2) == 0` → `Next(3)` sound-slot pick (`:2431-2433`,
+/// `_mushBoiExplosionSounds.Length` = 3), the Fading rotation `NextFloat`
+/// (`:2462`) + `NextFloatDirection` (`:2463`), then the `1f/6f` loop (6
+/// iterations) with the two `SetBasicInfo` argument floats (`:2506`) and the
+/// scale float (`:2514`).
+fn dead_cells_mushroom_boi_explosion(rng: &mut UnifiedRandom) {
+    if rng.next_max(2) == 0 {
+        let _sound_slot = rng.next_max(3); // `:2433`
+    }
+    let _rotation = rng.next_float() * (std::f32::consts::PI * 2.0); // `:2462`
+    let _rotation_velocity =
+        std::f32::consts::PI * 2.0 * (1.0 / 15.0) * rng.next_float_direction(); // `:2463`
+    let mut num3 = 0.0f32;
+    while num3 < 1.0 {
+        let _velocity = 4.0 + 7.0 * rng.next_float(); // `:2506`
+        let _local = 10.0 + 90.0 * rng.next_float(); // `:2506`
+        let _scale = 0.6 + 0.6 * rng.next_float(); // `:2514`
+        num3 += 1.0 / 6.0;
+    }
+}
+
+/// `Spawn_DeadCellsHeadEffect` (byte 40, `:1920-1954`): only when the
+/// invoking player slot is active (`:1927-1928`); the `num += 0.5f` loop
+/// (2 iterations) draws the angle `NextFloat` (`:1937`) and
+/// `NextVector2Circular(4,4)` (`:1938`) each.
+fn dead_cells_beheaded_effect(
+    s: &OrchestraSettings,
+    rng: &mut UnifiedRandom,
+    players: &crate::orch_dispatch::D54Players<'_>,
+) {
+    if !matches!(players.get(s.invoker as usize), Some(Some(_))) {
+        return; // `player.active` gate (`:1928`)
+    }
+    let mut num = 0.0f32;
+    while num < 1.0 {
+        let _f = std::f32::consts::PI * 2.0 * rng.next_float(); // `:1937`
+        let _vector = next_vector2_circular(rng, 4.0, 4.0) * 0.5; // `:1938` (× num2)
+        num += 0.5;
+    }
+}
+
+/// `Spawn_MoonLordWhipEye` (byte 45, `:1897-1918`): the asset-loaded gate is
+/// always true in game; two `NextFloat`s — the phase (`:1904`) and the scale
+/// (`:1915`).
+pub(crate) fn moon_lord_whip_eye(rng: &mut UnifiedRandom) {
+    let _f = std::f32::consts::PI * 2.0 * rng.next_float(); // `:1904`
+    let _scale = 0.7 + 0.45 * rng.next_float(); // `:1915`
+}
+
+/// `Spawn_PlayerVoiceOverrideSound` (byte 46, `:2870-2885`): swaps the
+/// player's `voiceOverride` to `(sbyte)info` and calls `PlayHurtSound`
+/// (`Player.cs:38948-39092`); only voice 6 draws `Next(5)` (`Player.cs:38981`,
+/// and the stoned early return `:38955` pre-empts it).
+fn player_voice_override_sound(
+    s: &OrchestraSettings,
+    rng: &mut UnifiedRandom,
+    players: &crate::orch_dispatch::D54Players<'_>,
+) {
+    if s.invoker >= u8::MAX {
+        return; // `:2873`
+    }
+    let Some(Some(player)) = players.get(s.invoker as usize) else { return }; // `:2875`
+    if player.dead {
+        return; // `player.active && !player.dead` (`:2876`)
+    }
+    if (s.info as i8) == 6 && !player.stoned {
+        let _rare = rng.next_max(5); // `Player.cs:38981`
+    }
+}
+
+/// `ItemID.Sets.IsFishingCrate` (`ItemID.cs:1084`) — the crate item ids that
+/// make a `FakeFishParticle` inanimate (`FakeFishParticle.cs:424`; the other
+/// inanimate id is `ItemID.Sets.FakeFishInanimate` = {2423}, `ItemID.cs:1080`).
+const FISHING_CRATES: &[i32] = &[
+    2334, 2335, 2336, 3203, 3204, 3205, 3206, 3207, 3208, 4405, 4407, 4877, 5002, 3979, 3980, 3981, 3982,
+    3983, 3984, 3985, 3986, 3987, 4406, 4408, 4878, 5003,
+];
+
+/// `Spawn_FakeFish` (byte 51, `:1355-1370`) / `Spawn_FakeFishJump` (byte 54,
+/// same body with `jumping: true`): `lifeTimeTotal = Next(240,421)` (`:1360`),
+/// then `FakeFishParticle.Prepare` (`FakeFishParticle.cs:415-434`):
+/// `NextFloat` (`:418`), `Next(3)` state (`:422`), the inanimate gate by item
+/// id (`:424-429`), `PickNewVelocity` — `NextVector2Circular(1.5,0.6)` and,
+/// only when InterestedInBobber, one more `NextFloat` (`:404-407`) —
+/// `Next(30,121)` (`:431`); `TryJumping` adds `Next(0,11)` when not inanimate
+/// (`:438-443`).
+fn fake_fish(s: &OrchestraSettings, rng: &mut UnifiedRandom, jumping: bool) {
+    let item_type = s.info; // `UniqueInfoPiece = fisher.rolledItemDrop` (`Projectile.cs:20875`)
+    let _life_time = rng.next_range(240, 421); // `:1360`
+    let _total_scale = 0.6 + 0.15 * rng.next_float(); // `FakeFishParticle.cs:418`
+    let mut interested = rng.next_max(3) != 0; // `:422`
+    let inanimate = FISHING_CRATES.contains(&item_type) || item_type == 2423; // `:424`
+    if inanimate {
+        interested = false;
+        // `_state = FreeRoaming; _isInanimate = true` (`:426-428`)
+    }
+    let _target_velocity = next_vector2_circular(rng, 1.5, 0.6); // `:404`
+    if interested {
+        let _bobber_scale = rng.next_float(); // `:407`
+    }
+    let _steer_time = rng.next_range(30, 121); // `:431`
+    if jumping && !inanimate {
+        let _jump_delay = rng.next_range(0, 11); // `:443`
+    }
+}
+
+/// `Spawn_LakeSparkle` (byte 52, `:1336-1353`): six `NextFloat`s in C# order —
+/// discarded sink `-0.1 - 0.4*NextFloat` (`:1339`), lifetime
+/// `50 + 90*NextFloat` (`:1342`), tint `NextFloat` (`:1345`), rotation
+/// `NextFloat*2π` (`:1348`), `NextFloatDirection*2π/32` (`:1349`), scale
+/// `0.5 + 0.5*NextFloat` (`:1351`).
+fn lake_sparkle(s: &OrchestraSettings, rng: &mut UnifiedRandom) {
+    let _sink = -0.1 - 0.4 * rng.next_float(); // `:1339`
+    let _num = 50.0 + 90.0 * rng.next_float(); // `:1342`
+    let _tint = rng.next_float(); // `:1345`
+    let _rotation = rng.next_float() * (std::f32::consts::PI * 2.0); // `:1348`
+    let _rotation_velocity = rng.next_float_direction() * (std::f32::consts::PI * 2.0) / 32.0; // `:1349`
+    let _scale = 0.5 + 0.5 * rng.next_float(); // `:1351`
+    let _ = s;
+}
+
+/// `Spawn_StormLightningWindup` (byte 62, `:975-1025`): phase `NextFloat`
+/// (`:977`), `num2 = Next(1,3)` (`:978`), then `num2` iterations:
+/// `Next(7,11)` (`:990`), `NextFloatDirection` (`:991`), `NextFloat` speed
+/// (`:992`), `NextVector2Circular(6,6)` (`:993`), `Next(3)` flip gate (`:1006`).
+fn stormlightning_windup(rng: &mut UnifiedRandom) {
+    let num = rng.next_float() * (std::f32::consts::PI * 2.0); // `:977`
+    let num2 = rng.next_range(1, 3) as f32; // `:978`
+    let mut num5 = 0.0f32;
+    while num5 < 1.0 {
+        let _num6 = rng.next_range(7, 11); // `:990`
+        let _f = std::f32::consts::PI * 2.0 * num5 + num + rng.next_float_direction() * 0.25; // `:991`
+        let _num7 = rng.next_float() * 3.0 + 0.1; // `:992`
+        let _vector = next_vector2_circular(rng, 6.0, 6.0) * 0.7; // `:993`
+        if rng.next_max(3) == 0 {
+            // `:1006-1010` — position/velocity writes only, no extra draw.
+        }
+        num5 += 1.0 / num2;
+    }
+}
+
+/// `Spawn_InScreenDungeonSpawn` (byte 66, `:882-896`): `num = Next(2,5)`
+/// (`:888`); per iteration the `NewGorePerfect` argument draws in C# order —
+/// `movementVector * new Vector2(NextFloat, 0.5 + NextFloat*0.5)` (2 floats),
+/// `NextVector2Circular(2,2)` (2 floats), `Next(61,64)` — then
+/// `Gore.NewGorePerfect` (`Gore.cs:1347-1353` → `NewGore` kicks
+/// `Next(10,31)`, `Next(-20,21)` unless paused/generating), then
+/// `scale *= 1f; position -= velocity * 5f` (`:892-893`).
+fn in_screen_dungeon_spawn(
+    s: &OrchestraSettings,
+    rng: &mut UnifiedRandom,
+    gore: &mut tr_core::gore::GorePool,
+    ctx: &SpawnCtx,
+    world: &World,
+) {
+    let vector = s.position + Vec2::new(-0.5, -1.0) * s.movement; // `:887`
+    let num = rng.next_range(2, 5); // `:888`
+    for _ in 0..num {
+        let fx = rng.next_float(); // `:891`
+        let fy = 0.5 + rng.next_float() * 0.5; // `:891`
+        let gpos = vector + Vec2::new(-16.0, -16.0) + s.movement * Vec2::new(fx, fy); // `:891`
+        let gvel = next_vector2_circular(rng, 2.0, 2.0); // `:891`
+        let gtype = rng.next_range(61, 64); // `:891`
+        let idx = if ctx.game_paused || ctx.generating {
+            tr_core::gore::GORE_SENTINEL
+        } else {
+            gore.new_gore_perfect(rng, world, gpos, gvel, gtype, 1.0)
+        };
+        let g = gore.slot_mut(idx);
+        g.scale *= 1.0; // `:892`
+        let v = g.velocity;
+        g.position -= v * 5.0; // `:893`
+    }
+}
+
+/// `Spawn_CattivaHit` (byte 67, `:3765-3796`): phase `NextFloat` (`:3767`),
+/// then the `1f/6f` loop (6 iterations): `NextFloatDirection` (`:3772`),
+/// `NextVector2Circular(6,6)` (`:3775`), tint `NextFloat` (`:3776`),
+/// `Next(2)` (`:3777`) with its `NextFloat` re-tint (`:3779`), scale
+/// `NextFloat*0.7+0.1` (`:3787`).
+pub(crate) fn cattiva_hit(rng: &mut UnifiedRandom) {
+    let num = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3767`
+    let num2 = 6.0f32; // `:3768`
+    let mut num3 = 0.0f32;
+    while num3 < 1.0 {
+        let _num4 = std::f32::consts::PI * 2.0 * num3 + num + rng.next_float_direction() * 0.25; // `:3772`
+        let _vector3 = next_vector2_circular(rng, 6.0, 6.0) * 0.7; // `:3775`
+        let _tint = rng.next_float(); // `:3776`
+        if rng.next_max(2) == 0 {
+            let _tint2 = rng.next_float(); // `:3779`
+        }
+        let _scale = rng.next_float() * 0.7 + 0.1; // `:3787`
+        num3 += 1.0 / num2;
+    }
+}
+
+/// `Spawn_ArcLightning` (byte 71, `:1245-1321`): `num2 = 1`, so each of the
+/// two sparkle loops runs once. Draw order: the `SoundID.ArcSurge` pitch
+/// `NextFloatDirection` (`:1268`); loop 1 — discarded `Next(4,9)` (`:1274`),
+/// `NextVector2Circular(6,6)` (`:1275`), `Next(6)` frame (`:1278`); loop 2 —
+/// `Next(4,9)` (`:1293`), `NextVector2Circular(6,6)` (`:1294`).
+fn arc_surge(rng: &mut UnifiedRandom) {
+    let _pitch = rng.next_float_direction(); // `:1268`
+    for _ in 0..1 {
+        let _num4 = rng.next_range(4, 9); // `:1274`
+        let _circ = next_vector2_circular(rng, 6.0, 6.0) * 0.7; // `:1275`
+        let _frame = rng.next_max(6); // `:1278`
+    }
+    for _ in 0..1 {
+        let _num6 = rng.next_range(4, 9); // `:1293`
+        let _circ = next_vector2_circular(rng, 6.0, 6.0) * 0.7; // `:1294`
+    }
+}
+
 /// `ParticleOrchestrator.SpawnParticlesDirect` (`ParticleOrchestrator.cs:162-
 /// 416`) — the synchronous dispatch the `RequestParticleSpawn` head (`:52-59`)
 /// calls. ONE composed router (research/131 §8.5, the d54j declaration):
 /// this match owns e4's lane kinds (sites 41-61 plus the draw-free Night's
 /// Edge 10, BlueLightningSmallLong 65, SporeCloud 73, the HarpyCharm trio
-/// 70/76/78 and the sound-only 20/21/30); still-unported enum values are
-/// logged once (`orchestra_kind::UNPORTED`, c12829); the `_` arm delegates
+/// 70/76/78, the sound-only 20/21/22/30/64 and the 24 bodies A05-0002
+/// ported out of `orchestra_kind::UNPORTED`); the `_` arm delegates
 /// to `orch_dispatch::spawn_orchestra_d54` (d54's 24 arms / 31 kind bytes,
 /// sites 1-40, research/370) — never both for one kind (the kind sets are
 /// DISJOINT, verified byte-for-byte and pinned by
@@ -1028,9 +1434,11 @@ pub(crate) fn shimmer_block(s: &OrchestraSettings, rng: &mut UnifiedRandom) {
 /// `GetLightningColor(1122).PackedValue` into `settings.info` (the emitter's
 /// `info != 0` arm re-types 226→331 and re-colours). The draws ride the
 /// CALLER's pass stream in C# statement order (the module contract).
-/// `gen` is `WorldGen.genRand`'s runtime stand-in (`World::frame_rng`),
-/// `disco` the `Main.DiscoR/G/B` snapshot, `players` the `Main.player`
-/// resolution slice — the d54 arms' inputs (the e4 arms ignore them).
+/// `WorldGen.genRand` is `Main.rand` (`WorldGen.cs:4349`), so the d54 tile
+/// sweeps' ladder draws ride that same pass stream (A05-0001 — no separate
+/// `frame_rng` clone). `disco` the `Main.DiscoR/G/B` snapshot, `players`
+/// the `Main.player` resolution slice — the d54 arms' inputs (the e4 arms
+/// ignore them).
 /// `flashy_effects_world`/`shimmer_alpha` are the
 /// `Main.FlashyEffectsWorld`/`Main.shimmerAlpha` pair `Main.NewLightning`
 /// reads (`Main.cs:60344`; the d54 StormLightning arm's `!weapon` gate).
@@ -1039,7 +1447,6 @@ pub(crate) fn spawn_orchestra(
     kind: u8,
     s: &OrchestraSettings,
     rng: &mut UnifiedRandom,
-    gen_rng: &mut UnifiedRandom,
     disco: [u8; 3],
     dust: &mut DustPool,
     gore: &mut tr_core::gore::GorePool,
@@ -1079,15 +1486,41 @@ pub(crate) fn spawn_orchestra(
         HARPY_CHARM => crate::projectile_harpy_charm::harpy_charm_particle_draws(rng, 6166),
         PHOENIX_QUIVER => crate::projectile_harpy_charm::harpy_charm_particle_draws(rng, 6181),
         SERAPH_NECKLACE => crate::projectile_harpy_charm::harpy_charm_particle_draws(rng, 6180),
-        // The three sound-only hit orchestras live in the audio lane (the
-        // call sites play Item175/Item178/Item16); no draws here.
+        // The sound-only hit orchestras live in the audio lane (the call
+        // sites play Item175/Item178/Item16); no draws here.
         SLAP_HAND | FLY_MEAL | WAFFLE_IRON => {}
-        // Still-unported `Spawn_*` bodies (`orchestra_kind::UNPORTED`):
-        // log once per kind instead of dropping silently (c12829).
-        _ if orchestra_kind::UNPORTED.contains(&kind) => report_unported_kind(kind),
+        // A05-0002 — the last 24 bodies (C# statement-order `Main.rand` draws).
+        BLACK_LIGHTNING_HIT => black_lightning_hit(s, rng),
+        BLACK_LIGHTNING_SMALL => black_lightning_small(s, rng),
+        SILVER_BULLET_SPARKLE => silver_bullet_sparkle(s, rng),
+        CHLOROPHYTE_LEAF_CRYSTAL_PASSIVE => chlorophyte_leaf_crystal_passive(rng),
+        // `Spawn_LeafCrystalShot` (`:3130-3153`): RNG-free particle-only body.
+        CHLOROPHYTE_LEAF_CRYSTAL_SHOT => {}
+        BEST_REFORGE => best_reforge(rng),
+        PET_EXCHANGE => pet_exchange(s, rng, gore, ctx, world),
+        // `Spawn_VampireOnFire` (`:2919-2922`): sound only (Item20), no draws.
+        VAMPIRE_ON_FIRE => {}
+        GAS_TRAP => gas_trap(rng),
+        ITEM_TRANSFER => item_transfer(s, rng),
+        SHIMMER_TOWN_NPC_SEND => shimmer_town_npc_send(s, rng),
+        DEAD_CELLS_MUSHROOM_BOI_EXPLOSION => dead_cells_mushroom_boi_explosion(rng),
+        DEAD_CELLS_BEHEADED_EFFECT => dead_cells_beheaded_effect(s, rng, players),
+        // `Spawn_DeadCellsMushroomBoiTargetFound` (`:2519-2532`): RNG-free.
+        DEAD_CELLS_MUSHROOM_BOI_TARGET_FOUND => {}
+        MOON_LORD_WHIP_EYE => moon_lord_whip_eye(rng),
+        PLAYER_VOICE_OVERRIDE_SOUND => player_voice_override_sound(s, rng, players),
+        FAKE_FISH => fake_fish(s, rng, false),
+        LAKE_SPARKLE => lake_sparkle(s, rng),
+        FAKE_FISH_JUMP => fake_fish(s, rng, true),
+        STORMLIGHTNING_WINDUP => stormlightning_windup(rng),
+        // `Spawn_HeroicisSetSpawnSound` (`:898-901`): sound only, no draws.
+        HEROICIS_SET_SPAWN_SOUND => {}
+        IN_SCREEN_DUNGEON_SPAWN => in_screen_dungeon_spawn(s, rng, gore, ctx, world),
+        CATTIVA_HIT => cattiva_hit(rng),
+        ARC_SURGE => arc_surge(rng),
         // The d54 half of the ONE composed router (research/131 §8.5):
         // its 31 kind bytes (24 arms) own the remaining ported bodies.
-        _ => crate::orch_dispatch::spawn_orchestra_d54(kind, s, rng, gen_rng, disco, dust, ctx, world, players, flashy_effects_world, shimmer_alpha, audio, Some(gore)),
+        _ => crate::orch_dispatch::spawn_orchestra_d54(kind, s, rng, disco, dust, ctx, world, players, flashy_effects_world, shimmer_alpha, audio, Some(gore)),
     }
 }
 
@@ -1617,8 +2050,8 @@ mod tests {
 
     /// c12829 — the three router sets partition the 82-value
     /// `ParticleOrchestraType` (`ParticleOrchestraType.cs:5-86`): e4's
-    /// match arms (27 bytes), d54's 31 kind bytes, and `UNPORTED` (the
-    /// still-unported `Spawn_*` bodies `spawn_orchestra` logs once).
+    /// match arms (51 bytes after A05-0002 ported the 24 `UNPORTED`
+    /// bodies), d54's 31 kind bytes, and `UNPORTED` (now empty).
     /// Disjoint, and every enum value sits in exactly one set.
     #[test]
     fn router_kind_sets_partition_the_enum() {
@@ -1638,6 +2071,21 @@ mod tests {
             orchestra_kind::SERAPH_NECKLACE, orchestra_kind::SLAP_HAND,
             orchestra_kind::FLY_MEAL, orchestra_kind::WAFFLE_IRON,
             orchestra_kind::STELLAR_TUNE,
+            orchestra_kind::BLACK_LIGHTNING_HIT, orchestra_kind::BLACK_LIGHTNING_SMALL,
+            orchestra_kind::SILVER_BULLET_SPARKLE,
+            orchestra_kind::CHLOROPHYTE_LEAF_CRYSTAL_PASSIVE,
+            orchestra_kind::CHLOROPHYTE_LEAF_CRYSTAL_SHOT, orchestra_kind::BEST_REFORGE,
+            orchestra_kind::PET_EXCHANGE, orchestra_kind::VAMPIRE_ON_FIRE,
+            orchestra_kind::GAS_TRAP, orchestra_kind::ITEM_TRANSFER,
+            orchestra_kind::SHIMMER_TOWN_NPC_SEND,
+            orchestra_kind::DEAD_CELLS_MUSHROOM_BOI_EXPLOSION,
+            orchestra_kind::DEAD_CELLS_BEHEADED_EFFECT,
+            orchestra_kind::DEAD_CELLS_MUSHROOM_BOI_TARGET_FOUND,
+            orchestra_kind::MOON_LORD_WHIP_EYE, orchestra_kind::PLAYER_VOICE_OVERRIDE_SOUND,
+            orchestra_kind::FAKE_FISH, orchestra_kind::LAKE_SPARKLE,
+            orchestra_kind::FAKE_FISH_JUMP, orchestra_kind::STORMLIGHTNING_WINDUP,
+            orchestra_kind::HEROICIS_SET_SPAWN_SOUND, orchestra_kind::IN_SCREEN_DUNGEON_SPAWN,
+            orchestra_kind::CATTIVA_HIT, orchestra_kind::ARC_SURGE,
         ];
         let d54 = [
             d54_kind::TOWN_SLIME_TRANSFORM, d54_kind::LOADOUT_CHANGE, d54_kind::DIGESTION,
@@ -1665,5 +2113,268 @@ mod tests {
             }
         }
         assert_eq!(e4.len() + d54.len() + orchestra_kind::UNPORTED.len(), 82);
+    }
+
+    /// A05-0002 — the 24 former `UNPORTED` `Spawn_*` bodies now consume the
+    /// C# `Main.rand` draws in statement order: run `spawn_orchestra` on a
+    /// seed and check the post-call stream position against a mirror replay
+    /// of the C# draw sequence (`ParticleOrchestrator.cs:3278-3300` et al.).
+    #[test]
+    fn a05_0002_unported_bodies_replay_csharp_main_rand_draws() {
+        let w = world();
+        let c = ctx();
+        let players: &[Option<&crate::player::Player>] = &[];
+        let s = settings();
+        let run = |kind: u8, s: &OrchestraSettings, seed: i32| -> UnifiedRandom {
+            let mut rng = UnifiedRandom::new(seed);
+            let mut dust = DustPool::new();
+            let mut gore = tr_core::gore::GorePool::new();
+            spawn_orchestra(
+                kind, s, &mut rng, [0, 0, 0], &mut dust, &mut gore, &c, &w, players, false, 0.0, None,
+            );
+            rng
+        };
+        let same = |kind: u8, s: &OrchestraSettings, replay: fn(&mut UnifiedRandom)| {
+            for seed in [7, 12345] {
+                let mut rng = run(kind, s, seed);
+                let mut m = UnifiedRandom::new(seed);
+                replay(&mut m);
+                assert_eq!(
+                    rng.next_range(0, 1_000_000),
+                    m.next_range(0, 1_000_000),
+                    "kind {kind} seed {seed} stream position"
+                );
+            }
+        };
+        const TWO_PI: f32 = std::f32::consts::PI * 2.0;
+
+        // 11 SilverBulletSparkle (`:3280-3285`): exactly five NextFloat draws.
+        same(orchestra_kind::SILVER_BULLET_SPARKLE, &s, |m: &mut UnifiedRandom| {
+            for _ in 0..5 {
+                m.next_float();
+            }
+        });
+        // 6 BlackLightningSmall (`:3515-3551`).
+        same(orchestra_kind::BLACK_LIGHTNING_SMALL, &s, |m: &mut UnifiedRandom| {
+            let num = m.next_float() * TWO_PI;
+            let num2 = m.next_range(1, 3) as f32;
+            let mut num5 = 0.0f32;
+            while num5 < 1.0 {
+                let _f = TWO_PI * num5 + num + m.next_float_direction() * 0.25;
+                m.next_float();
+                m.next_float();
+                m.next_float();
+                m.next_float();
+                m.next_float();
+                let pick = m.next_max(4);
+                if pick == 1 || pick == 2 {
+                    m.next_float();
+                }
+                num5 += 1.0 / num2;
+            }
+        });
+        // 4 BlackLightningHit (`:3556-3592`): fixed 7 iterations.
+        same(orchestra_kind::BLACK_LIGHTNING_HIT, &s, |m: &mut UnifiedRandom| {
+            let _num = m.next_float() * TWO_PI;
+            let mut num5 = 0.0f32;
+            while num5 < 1.0 {
+                m.next_float_direction();
+                for _ in 0..5 {
+                    m.next_float();
+                }
+                let pick = m.next_max(4);
+                if pick == 1 || pick == 2 {
+                    m.next_float();
+                }
+                num5 += 1.0 / 7.0;
+            }
+        });
+        // 16 (`:3107`) and 45 (`:1904`, `:1915`).
+        same(orchestra_kind::CHLOROPHYTE_LEAF_CRYSTAL_PASSIVE, &s, |m: &mut UnifiedRandom| {
+            m.next_float();
+        });
+        same(orchestra_kind::MOON_LORD_WHIP_EYE, &s, |m: &mut UnifiedRandom| {
+            m.next_float();
+            m.next_float();
+        });
+        // 18 BestReforge (`:3090`): 8 × NextVector2Circular(3,4).
+        same(orchestra_kind::BEST_REFORGE, &s, |m: &mut UnifiedRandom| {
+            for _ in 0..8 {
+                m.next_float();
+                m.next_float();
+            }
+        });
+        // 52 LakeSparkle (`:1339-1351`): six NextFloat draws.
+        same(orchestra_kind::LAKE_SPARKLE, &s, |m: &mut UnifiedRandom| {
+            for _ in 0..6 {
+                m.next_float();
+            }
+        });
+        // 33 ShimmerTownNPCSend (`:2227-2260`): 20 × (Next(20,40) + 7 floats).
+        same(orchestra_kind::SHIMMER_TOWN_NPC_SEND, &s, |m: &mut UnifiedRandom| {
+            for _ in 0..20 {
+                m.next_range(20, 40);
+                for _ in 0..7 {
+                    m.next_float();
+                }
+            }
+        });
+        // 23 GasTrap (`:2936-2967`): NextFloat + RotatedByRandom pair + Next + NextFloat.
+        same(orchestra_kind::GAS_TRAP, &s, |m: &mut UnifiedRandom| {
+            for _ in 0..12 {
+                m.next_float();
+                m.next_double();
+                m.next_double();
+                m.next_max(20);
+                m.next_float();
+            }
+            for _ in 0..10 {
+                m.next_float();
+                m.next_double();
+                m.next_double();
+                m.next_max(30);
+                m.next_float();
+            }
+        });
+        // 67 CattivaHit (`:3767-3793`).
+        same(orchestra_kind::CATTIVA_HIT, &s, |m: &mut UnifiedRandom| {
+            let _num = m.next_float() * TWO_PI;
+            let mut num3 = 0.0f32;
+            while num3 < 1.0 {
+                m.next_float_direction();
+                m.next_float();
+                m.next_float();
+                m.next_float();
+                if m.next_max(2) == 0 {
+                    m.next_float();
+                }
+                m.next_float();
+                num3 += 1.0 / 6.0;
+            }
+        });
+        // 71 ArcSurge (`:1268-1294`): one iteration of each loop (num2 = 1).
+        same(orchestra_kind::ARC_SURGE, &s, |m: &mut UnifiedRandom| {
+            m.next_float_direction();
+            m.next_range(4, 9);
+            m.next_float();
+            m.next_float();
+            m.next_max(6);
+            m.next_range(4, 9);
+            m.next_float();
+            m.next_float();
+        });
+        // 62 StormlightningWindup (`:977-1024`).
+        same(orchestra_kind::STORMLIGHTNING_WINDUP, &s, |m: &mut UnifiedRandom| {
+            let _num = m.next_float() * TWO_PI;
+            let num2 = m.next_range(1, 3) as f32;
+            let mut num5 = 0.0f32;
+            while num5 < 1.0 {
+                m.next_range(7, 11);
+                m.next_float_direction();
+                m.next_float();
+                m.next_float();
+                m.next_float();
+                m.next_max(3);
+                num5 += 1.0 / num2;
+            }
+        });
+        // 34 DeadCellsMushroomBoiExplosion (`:2431-2516`).
+        same(orchestra_kind::DEAD_CELLS_MUSHROOM_BOI_EXPLOSION, &s, |m: &mut UnifiedRandom| {
+            if m.next_max(2) == 0 {
+                m.next_max(3);
+            }
+            m.next_float();
+            m.next_float_direction();
+            let mut num3 = 0.0f32;
+            while num3 < 1.0 {
+                for _ in 0..3 {
+                    m.next_float();
+                }
+                num3 += 1.0 / 6.0;
+            }
+        });
+        // 24 ItemTransfer (`:2692-2701`): valid key → Next(60,80) + 2 NextDouble; 0 → nothing.
+        let mut s_item = s;
+        s_item.info = 5;
+        same(orchestra_kind::ITEM_TRANSFER, &s_item, |m: &mut UnifiedRandom| {
+            m.next_range(60, 80);
+            m.next_double();
+            m.next_double();
+        });
+        let mut s_air = s;
+        s_air.info = 0;
+        same(orchestra_kind::ITEM_TRANSFER, &s_air, |_m: &mut UnifiedRandom| {});
+        // 51 / 54 FakeFish / FakeFishJump (`:1360`, `FakeFishParticle.cs:402-443`).
+        same(orchestra_kind::FAKE_FISH, &s, |m: &mut UnifiedRandom| {
+            m.next_range(240, 421);
+            m.next_float();
+            let interested = m.next_max(3) != 0;
+            m.next_float();
+            m.next_float();
+            if interested {
+                m.next_float();
+            }
+            m.next_range(30, 121);
+        });
+        same(orchestra_kind::FAKE_FISH_JUMP, &s, |m: &mut UnifiedRandom| {
+            m.next_range(240, 421);
+            m.next_float();
+            let interested = m.next_max(3) != 0;
+            m.next_float();
+            m.next_float();
+            if interested {
+                m.next_float();
+            }
+            m.next_range(30, 121);
+            m.next_range(0, 11);
+        });
+        // Inanimate crate (2334): no bobber float, no TryJumping draw.
+        let mut s_crate = s;
+        s_crate.info = 2334;
+        same(orchestra_kind::FAKE_FISH_JUMP, &s_crate, |m: &mut UnifiedRandom| {
+            m.next_range(240, 421);
+            m.next_float();
+            m.next_max(3);
+            m.next_float();
+            m.next_float();
+            m.next_range(30, 121);
+        });
+        // 19 PetExchange (`:2709-2711`): argument draws + NewGore kicks + velocity draws.
+        same(orchestra_kind::PET_EXCHANGE, &s, |m: &mut UnifiedRandom| {
+            for _ in 0..13 {
+                m.next_float();
+                m.next_float();
+                m.next_range(61, 64);
+                m.next_float();
+                m.next_range(10, 31);
+                m.next_range(-20, 21);
+                m.next();
+                m.next_float();
+            }
+        });
+        // 66 InScreenDungeonSpawn (`:888-894`): 2..4 gore bodies.
+        same(orchestra_kind::IN_SCREEN_DUNGEON_SPAWN, &s, |m: &mut UnifiedRandom| {
+            let num = m.next_range(2, 5);
+            for _ in 0..num {
+                m.next_float();
+                m.next_float();
+                m.next_float();
+                m.next_float();
+                m.next_range(61, 64);
+                m.next_range(10, 31);
+                m.next_range(-20, 21);
+            }
+        });
+        // Draw-free bodies: 17, 22, 43, 64 (particle/sound only); 46 with no player slot.
+        for kind in [
+            orchestra_kind::CHLOROPHYTE_LEAF_CRYSTAL_SHOT,
+            orchestra_kind::VAMPIRE_ON_FIRE,
+            orchestra_kind::DEAD_CELLS_MUSHROOM_BOI_TARGET_FOUND,
+            orchestra_kind::HEROICIS_SET_SPAWN_SOUND,
+            orchestra_kind::PLAYER_VOICE_OVERRIDE_SOUND,
+            orchestra_kind::DEAD_CELLS_BEHEADED_EFFECT,
+        ] {
+            same(kind, &s, |_m: &mut UnifiedRandom| {});
+        }
     }
 }

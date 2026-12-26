@@ -1549,8 +1549,10 @@ fn overworld_mushroom_growth(
     }
     // The 3×3 mud→mushroom-grass scan (`:75561-75582`). `color5` is the
     // growth cell's colour cache (`:75562`); the converted cell takes it and
-    // re-frames (`:75572`).
+    // re-frames (`:75572`, the SECOND SquareTileFrame after the `:76056` one
+    // inside `SpreadGrass`). `flag11` latches the host broadcast (`:75578`).
     let color = grass::block_color_at(world, i, j);
+    let mut flag11 = false;
     for num23 in min_i..max_i {
         for num24 in min_j..max_j {
             if (i != num23 || j != num24)
@@ -1559,7 +1561,20 @@ fn overworld_mushroom_growth(
                     .is_some_and(|t| t.active() && t.kind == 59)
             {
                 grass::spread_grass_colored(world, num23, num24, 59, 70, color, rng, reborrow_sink(&mut sink));
+                // `:75570-75574`: caller-side reframe + flag latch (A05-0014).
+                if world.tile(num23, num24).is_some_and(|t| t.kind == 70) {
+                    decorations::square_tile_frame_runtime(world, num23, num24, true, rng);
+                    flag11 = true;
+                }
             }
+        }
+    }
+    // `:75578-75581`: `if ((Main.netMode == 2) & flag11)
+    // NetMessage.SendTileSquare(-1, i, j, 3)` — centred 3×3, origin (i - 1,
+    // j - 1); the sink relays it on the host only.
+    if flag11 {
+        if let Some(sink) = reborrow_sink(&mut sink) {
+            sink.tile_square(world, rng, i - 1, j - 1, 3, 3);
         }
     }
 }
@@ -5828,6 +5843,114 @@ pub(super) mod tests {
             "the tree grows without a player in LOS"
         );
         assert!(rec2.0.is_empty(), "no FX without PlayerLOS");
+    }
+
+    /// A05-0014 — the surface mushroom-grass arm (`WorldGen.cs:75561-75581`)
+    /// caller-side re-frames every mud cell it turned into mushroom grass
+    /// (the SECOND `SquareTileFrame`, after the one inside `SpreadGrass`) on
+    /// the active genRand stream and latches the host
+    /// `SendTileSquare(-1, i, j, 3)` broadcast (3×3, origin `(i - 1, j - 1)`).
+    #[test]
+    fn a05_0014_mushroom_conversion_reframes_and_broadcasts() {
+        struct SquareRecorder(Vec<(i32, i32, i32, i32)>);
+        impl GrowthSink for SquareRecorder {
+            fn kill(
+                &mut self,
+                _world: &mut World,
+                _rng: &mut UnifiedRandom,
+                _kill: crate::edit::TileKill,
+            ) {
+            }
+            fn town_spawn(
+                &mut self,
+                _world: &mut World,
+                _rng: &mut UnifiedRandom,
+                _x: i32,
+                _y: i32,
+            ) -> bool {
+                false
+            }
+            fn tile_square(
+                &mut self,
+                _world: &mut World,
+                _rng: &mut UnifiedRandom,
+                x: i32,
+                y: i32,
+                w: i32,
+                h: i32,
+            ) {
+                self.0.push((x, y, w, h));
+            }
+        }
+        let build = || {
+            let mut w = World::new("t".into(), 200, 200);
+            w.world_surface = 100.0;
+            // The growth cell (100, 100), an active mushroom grass above it
+            // (100, 99 — skips the plant-71 roll) and the mud cell (101, 100).
+            for &(x, y, kind) in &[(100, 100, 70u16), (100, 99, 70), (101, 100, 59)] {
+                let idx = w.index(x, y);
+                w.tiles[idx] = crate::tile::Tile {
+                    kind,
+                    ..Default::default()
+                };
+                w.tiles[idx].flags |= FLAG_ACTIVE;
+            }
+            w
+        };
+        let (gx, gy) = (100, 100);
+        let (cx, cy) = (101, 100);
+        // A seed whose first draw (the `Next(300)` tree roll) misses.
+        let seed = (1..500i32)
+            .find(|&s| {
+                let mut p = UnifiedRandom::new(s);
+                p.next_max(300) != 0
+            })
+            .expect("a seed with a missed tree roll");
+        let mut w = build();
+        let color = grass::block_color_at(&w, gx, gy);
+        let mut rng = UnifiedRandom::new(seed);
+        let mut rec = SquareRecorder(Vec::new());
+        overworld_mushroom_growth(
+            &mut w,
+            gx,
+            gy,
+            gx - 1,
+            gx + 2,
+            gy - 1,
+            gy + 2,
+            &mut rng,
+            Some(&mut rec as &mut dyn GrowthSink),
+        );
+        assert_eq!(
+            w.tile(cx, cy).map(|t| t.kind),
+            Some(70),
+            "mud 59 converted to mushroom grass 70"
+        );
+        // C# order: SpreadGrass (internal frame included) -> caller's extra
+        // `SquareTileFrame(101, 100)` -> `flag11` broadcast.
+        let mut rng_expected = UnifiedRandom::new(seed);
+        let _ = rng_expected.next_max(300);
+        let mut w_expected = build();
+        grass::spread_grass_colored(
+            &mut w_expected,
+            cx,
+            cy,
+            59,
+            70,
+            color,
+            &mut rng_expected,
+            None,
+        );
+        decorations::square_tile_frame_runtime(&mut w_expected, cx, cy, true, &mut rng_expected);
+        assert_eq!(
+            rng, rng_expected,
+            "the caller-side SquareTileFrame draws from the active genRand stream"
+        );
+        assert_eq!(
+            rec.0,
+            vec![(gx - 1, gy - 1, 3, 3)],
+            "flag11 broadcasts SendTileSquare(-1, i, j, 3)"
+        );
     }
 }
 

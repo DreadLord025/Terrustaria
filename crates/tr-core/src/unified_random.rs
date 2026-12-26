@@ -28,12 +28,24 @@ const MSEED: i32 = 161803398;
 
 /// The `Terraria.Utilities.UnifiedRandom` state: the ring cursor plus the
 /// 56-int subtractive seed array (`UnifiedRandom.cs:14-16`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Eq)]
 pub struct UnifiedRandom {
     /// `inext` (`UnifiedRandom.cs:14`).
     inext: u32,
     /// `SeedArray` (`UnifiedRandom.cs:16`).
     seed_array: [i32; 56],
+    /// A05-0013 — `InternalSample` draws since the seed/`set_seed`/`skip`
+    /// (not part of the C# state; lets the deferred orchestra drain re-base
+    /// a queue-point snapshot and advance the live stream by its draw count).
+    /// Deliberately ignored by `PartialEq` (state equality stays the C#
+    /// `inext` + `SeedArray` comparison the existing twin tests pin).
+    draws: u64,
+}
+
+impl PartialEq for UnifiedRandom {
+    fn eq(&self, other: &Self) -> bool {
+        self.inext == other.inext && self.seed_array == other.seed_array
+    }
 }
 
 /// A fixed seed-0 placeholder, so structs that hold a stream can keep
@@ -59,6 +71,7 @@ impl UnifiedRandom {
         let mut r = Self {
             inext: 0,
             seed_array: [0; 56],
+            draws: 0,
         };
         r.set_seed(seed);
         r
@@ -102,10 +115,12 @@ impl UnifiedRandom {
         }
         // :60
         self.inext = 0;
+        self.draws = 0;
     }
 
     /// `InternalSample` (`UnifiedRandom.cs:68-89`): one subtractive step.
     fn internal_sample(&mut self) -> i32 {
+        self.draws = self.draws.wrapping_add(1);
         // :70-74
         let mut num = self.inext + 1;
         if num > 55 {
@@ -132,6 +147,21 @@ impl UnifiedRandom {
     /// `Sample` (`UnifiedRandom.cs:63-66`): `InternalSample() * 2^-31`.
     fn sample(&mut self) -> f64 {
         self.internal_sample() as f64 * 4.656612875245797e-10
+    }
+
+    /// A05-0013 — `InternalSample` samples drawn since the seed/`set_seed`/`skip`.
+    pub fn draws(&self) -> u64 {
+        self.draws
+    }
+
+    /// A05-0013 — advance the stream by `n` samples without using the values
+    /// (the deferred orchestra drain's queue-point snapshot re-base and the
+    /// live-stream catch-up for an emitter body that ran in C# at the queue
+    /// point, `ParticleOrchestrator.cs:52-59`).
+    pub fn skip(&mut self, n: u64) {
+        for _ in 0..n {
+            self.internal_sample();
+        }
     }
 
     /// `Peek` (`UnifiedRandom.cs:91-104`): the next raw difference, no advance.

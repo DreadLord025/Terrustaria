@@ -29,11 +29,13 @@ use tr_core::{UnifiedRandom, World};
 
 /// The `KillTile` / `ReplaceTile` dust loop (`WorldGen.cs:64328-64332`
 /// / `:63179-63183`): `KillTile_GetTileDustAmount` calls of the body.
-/// `gen_rng` is the caller's `frame_rng` snapshot; `t` the pre-kill tile.
+/// `t` is the pre-kill tile. C# `WorldGen.genRand` is `Main.rand`
+/// (`WorldGen.cs:4349`) and the callers already hold that pass stream
+/// (`Main.rand` / `Main.SwapRandom`), so the ladder and the spawn tail
+/// both draw on `rng` (A05-0001, single-stream `_shared` entry).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn tile_break_burst(
     rng: &mut UnifiedRandom,
-    gen_rng: &mut UnifiedRandom,
     disco: [u8; 3],
     dust: &mut DustPool,
     ctx: &SpawnCtx,
@@ -45,13 +47,12 @@ pub(crate) fn tile_break_burst(
 ) {
     let count = crate::collision::tile_dust_amount(t.kind, fail, t.frame_x);
     for _ in 0..count {
-        tr_core::worldgen_dust_tile::kill_tile_make_tile_dust(
+        tr_core::worldgen_dust_tile::kill_tile_make_tile_dust_shared(
             i,
             j,
             t,
             (disco[0], disco[1], disco[2]),
             rng,
-            gen_rng,
             dust,
             ctx,
             world,
@@ -614,11 +615,10 @@ mod tests {
         let disco = [0u8; 3];
         let mut rng = UnifiedRandom::new(54);
         let mut rng_p = UnifiedRandom::new(54);
-        let mut gen_rng = UnifiedRandom::new(7);
         let mut dust = DustPool::new();
         let t = tile(1, 0, 0);
         for i in 0..20 {
-            tile_break_burst(&mut rng, &mut gen_rng, disco, &mut dust, &ctx, &w, 10, 20, &t, false);
+            tile_break_burst(&mut rng, disco, &mut dust, &ctx, &w, 10, 20, &t, false);
             for _ in 0..10 {
                 block(&mut rng_p, 1, 16, 16);
             }
@@ -627,7 +627,34 @@ mod tests {
         }
         // The zero-amount kind (654) draws nothing.
         let mut rng = UnifiedRandom::new(54);
-        tile_break_burst(&mut rng, &mut gen_rng, disco, &mut dust, &ctx, &w, 10, 20, &tile(654, 0, 0), false);
+        tile_break_burst(&mut rng, disco, &mut dust, &ctx, &w, 10, 20, &tile(654, 0, 0), false);
         assert_eq!(rng.peek(), UnifiedRandom::new(54).peek());
+    }
+
+    /// A05-0001 — `WorldGen.genRand => Main.rand` (`WorldGen.cs:4349`):
+    /// the `KillTile_MakeTileDust` loop (`WorldGen.cs:64328-64332`) draws
+    /// both the ladder's genRand arm (grass 2: `Next(2)` → 2/0) and the
+    /// `Dust.NewDust` spawn block from the ONE pass stream, in source order.
+    #[test]
+    fn a05_0001_tile_break_burst_ladder_draws_on_pass_stream() {
+        let w = World::new("t".into(), 200, 200);
+        let ctx = dust_ctx(&w);
+        let disco = [0u8; 3];
+        let t = tile(2, 0, 0); // grass: genRand.Next(2) arm (`WorldGen.cs:69097-69100`)
+        for seed in [1, 54, 99] {
+            let mut rng = UnifiedRandom::new(seed);
+            let mut probe = UnifiedRandom::new(seed);
+            let mut dust = DustPool::new();
+            tile_break_burst(&mut rng, disco, &mut dust, &ctx, &w, 10, 20, &t, false);
+            for _ in 0..10 {
+                let want = if probe.next_max(2) != 0 { 2 } else { 0 };
+                block(&mut probe, want, 16, 16);
+            }
+            assert_eq!(
+                rng.peek(),
+                probe.peek(),
+                "seed {seed}: ladder + spawn draws advance the one Main.rand stream"
+            );
+        }
     }
 }

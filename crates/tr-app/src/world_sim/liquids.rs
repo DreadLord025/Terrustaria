@@ -38,8 +38,9 @@ impl tr_core::liquid::LiquidSink for LiquidInlineSink<'_> {
 
     /// `WorldGen.ReplaceTile`'s dust burst (`WorldGen.cs:63179-63183`) on
     /// the pre-swap anchor cell: the `UpdateLiquid` stream is `Main.rand`
-    /// (the `SwapRandom("UpdateLiquid")` swap, `WorldGen.cs:72297`) and the
-    /// world's `frame_rng` is `genRand`, then the world is swapped back.
+    /// (the `SwapRandom("UpdateLiquid")` swap, `WorldGen.cs:72297`), and
+    /// `WorldGen.genRand` IS that `Main.rand` (`WorldGen.cs:4349`), so the
+    /// ladder and spawn draws both ride the swapped stream (A05-0001).
     fn tile_dust(
         &mut self,
         world: &mut tr_core::World,
@@ -52,10 +53,8 @@ impl tr_core::liquid::LiquidSink for LiquidInlineSink<'_> {
         let key = crate::app::RngKey::UpdateLiquid;
         std::mem::swap(rng, self.app.rngs.stream(key));
         let ctx = self.app.spawn_ctx();
-        let mut gen_rng = self.app.world.frame_rng.clone();
         crate::world_dust_tile::tile_break_burst(
             rng,
-            &mut gen_rng,
             self.app.disco,
             &mut self.app.dust,
             &ctx,
@@ -65,7 +64,6 @@ impl tr_core::liquid::LiquidSink for LiquidInlineSink<'_> {
             &old,
             false,
         );
-        self.app.world.frame_rng = gen_rng;
         std::mem::swap(rng, self.app.rngs.stream(key));
         std::mem::swap(world, &mut self.app.world);
     }
