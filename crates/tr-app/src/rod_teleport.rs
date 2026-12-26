@@ -327,7 +327,15 @@ pub(crate) fn rod_item_check(app: &mut App, press_edge: bool) -> bool {
         run_rod_arm(app, held);
         return false;
     }
-    if app.mine_down && !app.inventory_open && press_edge {
+    // A10-0004 / `TriggersSet.cs:837-843`: `controlUseItem` is cleared by
+    // `Main.blockMouse` and `p.mouseInterface` (hovered hotbar/HUD/chat), so
+    // the press start must not read the raw physical button alone.
+    if app.mine_down
+        && !app.inventory_open
+        && !app.mouse_interface_now()
+        && !app.block_mouse
+        && press_edge
+    {
         // `ItemCheck_StartActualUse` → ApplyItemAnimation (`:52404`): the
         // swing lasts useAnimation (20 ticks, no melee/summon scaling —
         // the rows are class None); the Item8 UseSound plays at the start.
@@ -765,6 +773,64 @@ mod tests {
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.hp, max_hp, "no window, no tax — the buff re-arms fresh");
         assert!(p.buffs.find_buff_index(88).is_some());
+    }
+
+    /// A10-0004 — `TriggersSet.cs:837-843`: `controlUseItem` is
+    /// `MouseLeft && !Main.blockMouse && !p.mouseInterface`, so the press
+    /// start (`Player.cs:43143`) must refuse while the pointer hovers a
+    /// closed-hotbar slot (`Main.cs:44764`) or `block_mouse` is armed: no
+    /// swing, no teleport, no chaos-state tax. Once the UI claims clear, the
+    /// same press starts the rod.
+    #[test]
+    fn a10_0004_rod_start_is_gated_by_mouse_interface_and_block_mouse() {
+        let mut app = rig(ROD_OF_DISCORD);
+        let start = {
+            let p = app.player.as_ref().unwrap();
+            (p.x, p.y)
+        };
+        // Hovered closed-hotbar slot 0 → `player.mouseInterface = true`.
+        app.mouse_pos = Vec2::new(30.0, 30.0);
+        assert_eq!(app.slot_at_mouse(), Some(0), "the pointer hovers hotbar slot 0");
+        assert!(app.mouse_interface_now(), "hotbar hover sets mouseInterface");
+        press(&mut app);
+        assert!(
+            !rod_item_check(&mut app, true),
+            "mouseInterface clears controlUseItem → no press start"
+        );
+        assert_eq!(app.swing, 0.0, "no swing started");
+        assert_eq!(app.inventory[app.selected].count, 1, "rod stack untouched");
+        {
+            let p = app.player.as_ref().unwrap();
+            assert_eq!((p.x, p.y), start, "no teleport on the hovered hotbar click");
+            assert!(p.buffs.find_buff_index(88).is_none(), "no chaos state armed");
+            assert_eq!(p.hp, p.max_hp, "no life tax");
+        }
+
+        // `Main.blockMouse` armed (held-click slot switch, `player.rs:1973`):
+        // still no start even with the cursor back over the world.
+        let (sw, sh) = app.screen_size();
+        app.mouse_pos = Vec2::new(sw * 0.5, sh * 0.5);
+        assert!(!app.mouse_interface_now(), "cursor over the world");
+        app.block_mouse = true;
+        press(&mut app);
+        assert!(
+            !rod_item_check(&mut app, true),
+            "blockMouse clears controlUseItem → no press start"
+        );
+        assert_eq!(app.swing, 0.0, "no swing started");
+        {
+            let p = app.player.as_ref().unwrap();
+            assert_eq!((p.x, p.y), start, "no teleport while blockMouse is armed");
+            assert!(p.buffs.find_buff_index(88).is_none());
+        }
+
+        // Control: once `blockMouse` clears, the same press starts and lands.
+        app.block_mouse = false;
+        press(&mut app);
+        assert!(rod_item_check(&mut app, true), "unblocked press starts the rod");
+        let p = app.player.as_ref().unwrap();
+        assert_ne!((p.x, p.y), start, "teleport landed");
+        assert!(p.buffs.find_buff_index(88).is_some(), "chaos state armed");
     }
 }
 

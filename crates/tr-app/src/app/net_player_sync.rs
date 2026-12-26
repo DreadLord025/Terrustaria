@@ -108,6 +108,17 @@ pub(crate) enum PlayerSend {
         dodgeable: bool,
         cooldown_counter: i8,
     },
+    /// `118 PlayerDeathV2` (`NetMessage.cs:2756-2762`, `Player.cs:39302-39305`,
+    /// A10-0002): the local client's own `KillMe` tail —
+    /// `SendPlayerDeath(whoAmI, damageSource, (int)dmg, hitDirection, pvp)`.
+    /// Queued by `death::death_pipeline` in netMode 1 only; the drain sends
+    /// `C2s::PlayerDeathV2`.
+    Death {
+        reason: net::PlayerDeathReason,
+        damage: i16,
+        hit_direction: i16,
+        pvp: bool,
+    },
     /// `138 ClientSyncedInventory` (`Main.cs:17978-17981`) — a bodyless ping.
     InventorySynced,
 }

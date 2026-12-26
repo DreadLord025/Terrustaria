@@ -1424,12 +1424,22 @@ fn stock_chest(
     // C# position and returns the pick as the event's `main_item`; recognise
     // those picks so the family flags still classify a resolved chest.
     let desert_resolved = matches!(main_item, 4056 | 4055 | 4262 | 4263 | 4061 | 4062 | 4276);
-    // 997 is NOT in the resolved-ice set: the Extractinator is only an ice
-    // PICK's 1/20 override (`:36496-36499`); a preset 997 main on another
-    // style never lights `flag2` in C# (the arm's `num10 == 0` probe fails
-    // and the style pair does not match). A core-resolved ice 997 carries
-    // `ctx.flag2` from the placement core instead.
-    let ice_resolved = matches!(main_item, 670 | 724 | 950 | 1319 | 725 | 987 | 1579 | 6153);
+    // A10-0001 / `WorldGen.cs:36480-36504`: the ice arm's 1/20 Extractinator
+    // override (`:36496-36499`) is a resolved ice main too — the core returns
+    // 997 in `main_item` when the arm fired and the C# writes it as the chest
+    // main (`:36647`), so the hook must neither re-roll `ice_chest_main`
+    // (extra `Next(7)`/`Next(20)` draws) nor drop `flag2`. It counts as
+    // resolved when the ice arm fired: `ctx.flag2` from the placement core,
+    // the arm's style pairs, or the `num9 = 11` the arm sets on a kind-21
+    // chest (`:36483-36486`). A preset 997 on another style (the style-17
+    // water chest) stays outside: its `num10 == 0` probe fails and the style
+    // pair does not match, so it neither lights `flag2` nor re-rolls.
+    let ice_997 = main_item == EXTRACTINATOR
+        && (ctx.flag2
+            || (chest_kind == 21 && (raw_style == 11 || chest_style == 11))
+            || (chest_kind == 467 && raw_style == 24));
+    let ice_resolved =
+        ice_997 || matches!(main_item, 670 | 724 | 950 | 1319 | 725 | 987 | 1579 | 6153);
     let desert_probe = main_item == 0
         && y <= ev.height - 205
         && (y as f64) >= ev.world_surface
@@ -5375,5 +5385,120 @@ mod tests {
             }
         }
         assert!(samples > 0, "the deepest torch row fired on some stream");
+    }
+
+    /// A10-0001 / `WorldGen.cs:36480-36504` + `:36645-36649`: the ice arm's
+    /// 1/20 Extractinator 997 is a RESOLVED ice main. A deep ice chest whose
+    /// core pick is 997 (flag2 lit) must keep 997 in slot 0 and draw no
+    /// `ice_chest_main` (`Next(7)` table + `Next(20)` override): the stream
+    /// opens with the deep flag2 extra `Next(5)` followed by the band's own
+    /// `Next(5)`, `Next(3)` (`5,5,3`), never `7,20`. The fallback path
+    /// (resolved `num9 = 11`, `ctx.flag2` not carried) keeps both 997 and
+    /// `flag2`; a preset 997 on another style (17) still lights no flag2.
+    #[test]
+    fn a10_0001_core_resolved_ice_997_is_not_rerolled_and_keeps_flag2() {
+        struct Rec {
+            log: Vec<i32>,
+            s: u64,
+        }
+        impl tr_core::worldgen::chest_stock::WorldGenRand for Rec {
+            fn next(&mut self, max: i32) -> i32 {
+                self.log.push(max);
+                self.s = self
+                    .s
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                if max <= 0 {
+                    0
+                } else {
+                    ((self.s >> 33) as i32) % max
+                }
+            }
+            fn range(&mut self, lo: i32, hi: i32) -> i32 {
+                self.next(hi - lo) + lo
+            }
+        }
+        let mut w = deep_rig();
+        put_chest(&mut w, 100, 340);
+        let run = |stock: &mut ChestStock,
+                   w: &World,
+                   raw_style: i32,
+                   resolved_style: i32,
+                   flag2: bool|
+         -> (Vec<ChestItem>, Vec<i32>) {
+            let mut ctx = tr_core::worldgen::chest_stock::context_at(w, 100, 340);
+            ctx.flag2 = flag2;
+            let ev = tr_core::worldgen::chest_stock::ChestSiteEvent {
+                x: 100,
+                y: 340,
+                chest_style: raw_style,
+                resolved_style,
+                chest_tile_type: 21,
+                main_item: 997,
+                not_near_other_chests: false,
+                hell: false,
+                plain_wood: None,
+                ctx,
+                band: tr_core::worldgen::chest_stock::band_for_remix(
+                    340,
+                    w.world_surface,
+                    w.rock_layer,
+                    w.height,
+                    stock.remix,
+                    raw_style,
+                ),
+                world_surface: w.world_surface,
+                rock_layer: w.rock_layer,
+                height: w.height,
+                lava_line: w.lava_line,
+                silver_is_tungsten: false,
+                ore_tiers: w.ore_tiers,
+                get_good: false,
+                anniversary: false,
+                rainbow: false,
+                vampire: false,
+                not_the_bees: false,
+                dual_dungeons: false,
+            };
+            let mut rng = Rec {
+                log: Vec::new(),
+                s: 0x1234,
+            };
+            let rows = stock.stock(&ev, &mut rng);
+            (rows, rng.log)
+        };
+        // (a) placement-core path: raw style -1, resolved `num9 = 11`,
+        // `ctx.flag2` carried by `stock_placed_chest_resolved`.
+        let mut stock = ChestStock::new(42, false);
+        let (rows, log) = run(&mut stock, &w, -1, 11, true);
+        assert_eq!(rows[0].kind, 997, "the core-resolved Extractinator rides slot 0");
+        assert_eq!(rows[0].prefix, 0, "997 takes no prefix (`:36648` CanHavePrefixes)");
+        assert_eq!(
+            &log[..3],
+            &[5, 5, 3],
+            "no ice re-roll: the deep flag2 extra Next(5) leads the band's 5,3 (never 7,20): {:?}",
+            &log[..log.len().min(10)]
+        );
+        // (b) `fallback_buried_chest` path: a house style argument, resolved
+        // `num9 = 11` from the ice arm, `ctx.flag2` not carried.
+        let (rows, log) = run(&mut stock, &w, 0, 11, false);
+        assert_eq!(rows[0].kind, 997, "the fallback path keeps the core-resolved 997");
+        assert_eq!(
+            &log[..3],
+            &[5, 5, 3],
+            "resolved num9 = 11 still lights flag2: the deep flag2 Next(5) fires: {:?}",
+            &log[..log.len().min(10)]
+        );
+        // (c) a preset 997 on another style (17, the water chest) is not an
+        // ice arm: no flag2 extra, and the style-17 flag5 pair opens the
+        // stream (`2,2` then the band's `5,3`), never an ice re-roll.
+        let (rows, log) = run(&mut stock, &w, 17, 17, false);
+        assert_eq!(rows[0].kind, 997, "the preset 997 stays the chest main");
+        assert_eq!(
+            &log[..4],
+            &[2, 2, 5, 3],
+            "a preset 997 on style 17 does not light flag2 (no leading Next(5) extra): {:?}",
+            &log[..log.len().min(10)]
+        );
     }
 }

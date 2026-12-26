@@ -191,7 +191,11 @@ pub(crate) struct SpelunkerSpot<'a> {
     pub player_center: Option<Vec2>,
     pub screen_width: f32,
     pub net_mode_ok: bool,
-    pub out: &'a mut Vec<crate::spelunker_helper::SpelunkerDust>,
+    /// A10-0005: the pass's dust pool + `SpawnCtx` — the helper spawns the
+    /// 204 dust inline through `DustPool::new_dust_direct` (the C#
+    /// `Dust.NewDustDirect` guard/cull/pressure-band chain, `Dust.cs:76-200`).
+    pub dust: &'a mut tr_core::particles::DustPool,
+    pub dust_ctx: &'a tr_core::particles::SpawnCtx,
 }
 
 /// The `None`-attach head draws NOTHING through the helper (the 473 arm's
@@ -240,7 +244,7 @@ fn glowstick_head_inner(
                     s.player_center,
                     s.screen_width,
                 ) {
-                    s.helper.add_spot_to_check(world, center, rng, s.out);
+                    s.helper.add_spot_to_check(world, center, rng, &mut *s.dust, s.dust_ctx);
                 }
             }
         }
@@ -828,7 +832,7 @@ fn fairy_glowstick_hover(p: &mut Projectile, world: &World) {
 /// flight/stick state machine, the rotation, then the movement
 /// ([`flare_movement`]).
 pub(crate) fn flare_step(p: &mut Projectile, world: &mut World, rng: &mut dyn tr_core::loot::DropRng) {
-    flare_step_inner(p, world, rng, None, None);
+    flare_step_inner(p, world, rng, None, 0.0);
 }
 
 /// The live-dust form of the aiStyle-33 tick: the `alpha < 70` trail
@@ -836,18 +840,18 @@ pub(crate) fn flare_step(p: &mut Projectile, world: &mut World, rng: &mut dyn tr
 /// pool/ctx (`ProjDustRng3`, the light-pets `light_pet_step_dust` pattern).
 /// `global_time` is `Main.GlobalTimeWrappedHourly` (the 1010 rainbow hsl
 /// colour, `:27417`); `spot` carries the optional W4-g78 SpelunkerSpot (the
-/// 1008 stuck arm). Wired from `projectile.rs`'s aiStyle-33 arm
-/// (`self.visual_scene.3` is the wrapped hourly clock).
+/// 1008 stuck arm) — A10-0005: the spot also carries the pass's dust pool +
+/// `SpawnCtx`, which is the SAME pool/ctx the trail uses. Wired from
+/// `projectile.rs`'s aiStyle-33 arm (`self.visual_scene.3` is the wrapped
+/// hourly clock).
 pub(crate) fn flare_step_dust(
     p: &mut Projectile,
     world: &mut World,
     rng: &mut dyn tr_core::loot::DropRng,
     spot: Option<SpelunkerSpot<'_>>,
-    dust: &mut tr_core::particles::DustPool,
-    dust_ctx: &tr_core::particles::SpawnCtx,
     global_time: f32,
 ) {
-    flare_step_inner(p, world, rng, spot, Some((dust, dust_ctx, global_time)));
+    flare_step_inner(p, world, rng, spot, global_time);
 }
 
 /// The W4-g78 attach form (research/77 §1.2): the 1008 Spelunker Flare's
@@ -860,7 +864,7 @@ pub(crate) fn flare_step_with_spot(
     rng: &mut dyn tr_core::loot::DropRng,
     spot: Option<SpelunkerSpot<'_>>,
 ) {
-    flare_step_inner(p, world, rng, spot, None);
+    flare_step_inner(p, world, rng, spot, 0.0);
 }
 
 fn flare_step_inner(
@@ -868,11 +872,7 @@ fn flare_step_inner(
     world: &mut World,
     rng: &mut dyn tr_core::loot::DropRng,
     mut spot: Option<SpelunkerSpot<'_>>,
-    dust_seam: Option<(
-        &mut tr_core::particles::DustPool,
-        &tr_core::particles::SpawnCtx,
-        f32,
-    )>,
+    global_time: f32,
 ) {
     // `:27366-27373` — the alpha −50 fade (the AI_001 head `:55592-55602`
     // also fades −25, but that is the aiStyle-1 path; the flare's own arm
@@ -907,8 +907,10 @@ fn flare_step_inner(
             SHIMMER_FLARE => 310,   // 1011
             _ => 127,               // 163 (and the default)
         };
-        match dust_seam {
-            Some((dust, ctx, global_time)) => {
+        match spot.as_mut() {
+            Some(s) => {
+                let ctx: &tr_core::particles::SpawnCtx = s.dust_ctx;
+                let dust: &mut tr_core::particles::DustPool = &mut *s.dust;
                 let mut proj_rng = crate::projectile_dust3::ProjDustRng3(rng);
                 let idx = dust.new_dust(
                     &mut proj_rng,
@@ -987,7 +989,7 @@ fn flare_step_inner(
                         s.player_center,
                         s.screen_width,
                     ) {
-                        s.helper.add_spot_to_check(world, center, rng, s.out);
+                        s.helper.add_spot_to_check(world, center, rng, &mut *s.dust, s.dust_ctx);
                     }
                 }
             }
@@ -1785,6 +1787,17 @@ mod tests {
         w
     }
 
+    fn spawn_ctx(w: &World) -> tr_core::particles::SpawnCtx {
+        tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * 16.0, w.height as f32 * 16.0),
+            max_dust_to_draw: 6000,
+        }
+    }
+
     /// `Projectile.cs:25069-25081` — the 473 counter-wrap calls
     /// AddSpotToCheck on the 10th tick ONLY, behind the distance gate; the
     /// helper's Next(4) rides the caller's stream. Ticks 1-9 draw nothing.
@@ -1795,7 +1808,8 @@ mod tests {
         p.pos = Vec2::new(40.0 * 16.0, 40.0 * 16.0); // centre tile (40, 40)
         p.vel = Vec2::ZERO;
         let mut helper = crate::spelunker_helper::SpelunkerProjectileHelper::default();
-        let mut out = Vec::new();
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = spawn_ctx(&w);
         let mut rng = SpotRng { draws: vec![0; 7], pos: 0, ranges: vec![] };
         for _ in 0..9 {
             let spot = SpelunkerSpot {
@@ -1803,18 +1817,20 @@ mod tests {
                 player_center: Some(p.pos),
                 screen_width: 1280.0,
                 net_mode_ok: true,
-                out: &mut out,
+                dust: &mut dust,
+                dust_ctx: &ctx,
             };
             glowstick_head_inner(&mut p, &w, Some(spot), &mut rng);
         }
         assert_eq!(rng.pos, 0, "ticks 1-9: no wrap, no rolls");
-        assert!(out.is_empty());
+        assert!(!dust.slots().iter().any(|d| d.active));
         let spot = SpelunkerSpot {
             helper: &mut helper,
             player_center: Some(p.pos),
             screen_width: 1280.0,
             net_mode_ok: true,
-            out: &mut out,
+            dust: &mut dust,
+            dust_ctx: &ctx,
         };
         glowstick_head_inner(&mut p, &w, Some(spot), &mut rng);
         assert_eq!(p.local_ai[0], 0.0, "the counter wrapped");
@@ -1831,9 +1847,13 @@ mod tests {
             ],
             "the Next(4) gate + the six inline NewDust draws"
         );
-        assert_eq!(out.len(), 1, "the 0-roll spawned the 204 request");
-        assert_eq!(out[0].dust_type, 204);
-        assert_eq!(out[0].fade_in, 0.75);
+        assert_eq!(
+            dust.slots().iter().filter(|d| d.active).count(),
+            1,
+            "the 0-roll spawned the 204 dust into the pool"
+        );
+        assert_eq!(dust.slot(0).dust_type, 204);
+        assert_eq!(dust.slot(0).fade_in, 0.75);
     }
 
     /// `:25069` — `Main.netMode != 2` gates the WHOLE 473 block: on the
@@ -1843,7 +1863,8 @@ mod tests {
         let w = ore_world();
         let mut p = glow(SPELUNKER_GLOWSTICK);
         let mut helper = crate::spelunker_helper::SpelunkerProjectileHelper::default();
-        let mut out = Vec::new();
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = spawn_ctx(&w);
         let mut rng = SpotRng { draws: vec![], pos: 0, ranges: vec![] };
         for _ in 0..12 {
             let spot = SpelunkerSpot {
@@ -1851,13 +1872,14 @@ mod tests {
                 player_center: Some(p.pos),
                 screen_width: 1280.0,
                 net_mode_ok: false,
-                out: &mut out,
+                dust: &mut dust,
+                dust_ctx: &ctx,
             };
             glowstick_head_inner(&mut p, &w, Some(spot), &mut rng);
         }
         assert_eq!(p.local_ai[0], 0.0, "the counter never ticks on the server");
         assert_eq!(rng.pos, 0);
-        assert!(out.is_empty());
+        assert!(!dust.slots().iter().any(|d| d.active));
     }
 
     /// `:27442-27449` — the 1008 stuck arm calls AddSpotToCheck EVERY stuck
@@ -1884,19 +1906,22 @@ mod tests {
         p.local_ai[0] = 1.0; // stuck
         p.local_ai[1] = 30.0;
         let mut helper = crate::spelunker_helper::SpelunkerProjectileHelper::default();
-        let mut out = Vec::new();
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = spawn_ctx(&w);
         let mut rng = SpotRng { draws: vec![0; 7], pos: 0, ranges: vec![] };
         let spot = SpelunkerSpot {
             helper: &mut helper,
             player_center: Some(Vec2::new(40.0 * 16.0, 40.0 * 16.0)),
             screen_width: 1280.0,
             net_mode_ok: true,
-            out: &mut out,
+            dust: &mut dust,
+            dust_ctx: &ctx,
         };
         flare_step_with_spot(&mut p, &mut w, &mut rng, Some(spot));
         assert_eq!(p.local_ai[0], 1.0, "the flare stays stuck on the stone");
         assert_eq!(rng.pos, 7, "the first stuck tick scans (gate + six dust draws)");
-        assert_eq!(out.len(), 1);
+        assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 1);
+        assert_eq!(dust.slot(0).dust_type, 204);
         assert_eq!(p.damage, 0, "the stuck arm zeroes the damage");
         // The second stuck tick: the SAME centre is deduped — no rolls.
         let spot = SpelunkerSpot {
@@ -1904,11 +1929,12 @@ mod tests {
             player_center: Some(Vec2::new(40.0 * 16.0, 40.0 * 16.0)),
             screen_width: 1280.0,
             net_mode_ok: true,
-            out: &mut out,
+            dust: &mut dust,
+            dust_ctx: &ctx,
         };
         flare_step_with_spot(&mut p, &mut w, &mut rng, Some(spot));
         assert_eq!(rng.pos, 7, "the repeat position rolls nothing");
-        assert_eq!(out.len(), 1);
+        assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 1);
     }
 
     /// The distance gate at the attach seam: a player beyond
@@ -1921,7 +1947,8 @@ mod tests {
         p.pos = Vec2::new(40.0 * 16.0, 40.0 * 16.0);
         p.local_ai[0] = 9.0; // wraps this tick
         let mut helper = crate::spelunker_helper::SpelunkerProjectileHelper::default();
-        let mut out = Vec::new();
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = spawn_ctx(&w);
         let mut rng = SpotRng { draws: vec![], pos: 0, ranges: vec![] };
         let spot = SpelunkerSpot {
             helper: &mut helper,
@@ -1929,12 +1956,13 @@ mod tests {
             player_center: Some(Vec2::new(40.0 * 16.0 + 2000.0, 40.0 * 16.0)),
             screen_width: 1280.0,
             net_mode_ok: true,
-            out: &mut out,
+            dust: &mut dust,
+            dust_ctx: &ctx,
         };
         glowstick_head_inner(&mut p, &w, Some(spot), &mut rng);
         assert_eq!(p.local_ai[0], 0.0, "the counter still wraps");
         assert_eq!(rng.pos, 0, "the gate refused the scan");
-        assert!(out.is_empty());
+        assert!(!dust.slots().iter().any(|d| d.active));
     }
 
     /// c18281 — the pass-level wiring: `ProjectilePool::update_dust`'s real

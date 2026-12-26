@@ -9,8 +9,9 @@
 //! **WIRED (W4-g78):** the pool owns one shared helper
 //! (`ProjectilePool::spelunker_helper`, ≈ `Main.instance.SpelunkerProjectileHelper`
 //! `Main.cs:2415`); `update_dust` calls `on_pre_update_all_projectiles` once
-//! per pass, passes `Some(SpelunkerSpot)` to the aiStyle-14/33 arms and
-//! drains the dust requests inline; the held-3002 caller
+//! per pass and passes `Some(SpelunkerSpot)` (helper + player/screen
+//! snapshot + the pass's dust pool/ctx) to the aiStyle-14/33 arms, where the
+//! helper spawns the dust inline; the held-3002 caller
 //! (`world_sim/editing.rs`'s ItemCheck port, `ProjectilePool::held_spelunker_tick`)
 //! ticks `held_3002_tick` on the `UpdatePlayers` stream. Call sites:
 //! * `Main.PreUpdateAllProjectiles` (`Main.cs:17815-17819`, called from
@@ -30,23 +31,23 @@
 //!   (called from `world_sim/editing.rs`'s ItemCheck block).
 //! The helper's `Main.rand` is the caller's stage stream (the `DropRng`
 //! seam, the d60 particles convention): `UpdateProjectiles` for the two
-//! projectile callers, `UpdatePlayers` for the held 3002. The dust spawns
-//! are returned as [`SpelunkerDust`] records whose `Dust.NewDust` default
-//! block (16×16 box, alpha 150, scale 0.3) was ALREADY rolled inline in
-//! `check_spot`, right after each successful `Next(4)` (C#
-//! `SpelunkerProjectileHelper.cs:54-61` runs `Dust.NewDustDirect` inside the
-//! tile loop); the caller drains them into `app.dust` via
-//! [`spawn_spelunker_dust`] (no further RNG) + the fadeIn 0.75 / velocity
-//! ×0.1 / noLight post-arms.
+//! projectile callers, `UpdatePlayers` for the held 3002. On a successful
+//! `Next(4)` gate the dust spawns INLINE through `DustPool::new_dust_direct`
+//! (≈ `Dust.NewDustDirect`, `SpelunkerProjectileHelper.cs:58`): the guards,
+//! off-screen cull, pressure bands and the six-draw default block all run in
+//! the C# `NewDust` order on the same stream, then the three post-arms
+//! (`fadeIn = 0.75`, `velocity *= 0.1`, `noLight = true`, `:59-61`).
 //!
 //! RNG census: ONE `Main.rand.Next(4)` per NEWLY-checked spelunkable tile
 //! (`:54` — `_tilesChecked.Add(item) && Main.rand.Next(4) == 0`, the `&&`
 //! short-circuits: a tile already in the set rolls NOTHING), and on a 0 the
-//! SIX `NewDust` default-block draws follow immediately (`Next(12)` x2,
-//! `Next(-20,21)` x2, `Next(3)`, `Next(-20,21)`) before the next tile's
-//! gate. The dedupe sets
-//! clear every 10th `OnPreUpdateAllProjectiles` call (`:19-24`), so a parked
-//! glowstick re-rolls its whole window every 10 ticks.
+//! `NewDust` chain runs (`Dust.cs:76-200`, A10-0005): a culled spot draws
+//! nothing and spawns no dust, a pressure-band refusal draws its one band
+//! roll and returns the 6000 sentinel, an admitted spot draws the six
+//! default-block rolls (`Next(12)` x2, `Next(-20,21)` x2, `Next(3)`,
+//! `Next(-20,21)`) before the next tile's gate. The dedupe sets clear every
+//! 10th `OnPreUpdateAllProjectiles` call (`:19-24`), so a parked glowstick
+//! re-rolls its whole window every 10 ticks.
 //!
 //! The `Main.IsTileSpelunkable(Tile)` overload (`Main.cs:22197-22200`) reads
 //! `t.type/frameX/frameY` — the same predicate d9 landed canonically in
@@ -59,6 +60,7 @@
 use std::collections::HashSet;
 
 use glam::Vec2;
+use tr_core::particles::{Color, DustPool, DustRng, SpawnCtx, DUST_SENTINEL};
 use tr_core::World;
 
 /// `Main.tileSpelunker[type]` (`Main.cs:9706-9753` + `:9937`): the 49 true
@@ -73,41 +75,20 @@ use tr_core::World;
 /// table and `tr_render::animated_tiles`'s copy) live outside this file.
 pub use crate::projectile_ai_style90::{is_tile_spelunkable, TILE_SPELUNKER};
 
-/// One `Dust.NewDustDirect` spawn the spot check emits
-/// (`SpelunkerProjectileHelper.cs:58-61`): type 204, 16x16 at the tile's
-/// top-left, alpha 150, scale 0.3, then `fadeIn = 0.75f`,
-/// `velocity *= 0.1f`, `noLight = true`. `NewDustDirect` wraps `NewDust`
-/// (`Dust.cs:65-73`) — the SAME spawn rolls; because the C# runs it INSIDE
-/// the tile loop, right after each successful `Next(4)`, its default-block
-/// draws are already consumed at `check_spot` time and the rolled result is
-/// carried here (drain with [`spawn_spelunker_dust`], no further RNG).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SpelunkerDust {
-    /// The dust's final world position: `i * 16 + Next(12) + 4` and
-    /// `j * 16 + Next(12) + 4` (`Dust.cs:160-169`, `:177-178`: a 16-size box
-    /// clamps to 5+ and rolls `Next(16 - 4)`).
-    pub x: f32,
-    pub y: f32,
-    /// `Dust.NewDust` type — always 204 here.
-    pub dust_type: i32,
-    /// `Alpha` — 150.
-    pub alpha: i32,
-    /// `Scale` — `(1 + Next(-20, 21) * 0.01) * 0.3` (`Dust.cs:197-198`).
-    pub scale: f32,
-    /// `velocity.X` from `NewDust`: `Next(-20, 21) * 0.1` (`Dust.cs:179`).
-    pub velocity_x: f32,
-    /// `velocity.Y` from `NewDust`: `Next(-20, 21) * 0.1` (`Dust.cs:180`).
-    pub velocity_y: f32,
-    /// `frame.X` — `10 * 204 - 2 * 1000 = 40` (`Dust.cs:181-193`).
-    pub frame_x: i32,
-    /// `frame.Y` — `10 * Next(3) + 2 * 30` (`Dust.cs:182-193`).
-    pub frame_y: i32,
-    /// `fadeIn = 0.75f` (NOT the vision-floor arms' 1f).
-    pub fade_in: f32,
-    /// `velocity *= 0.1f` (applied by [`spawn_spelunker_dust`]).
-    pub velocity_scale: f32,
-    /// `noLight = true`.
-    pub no_light: bool,
+/// The pool's [`DustRng`] over the caller's `Main.rand` stream: `Next(max)`
+/// is `Next(0, max)` (`UnifiedRandom.cs:136-139`), one draw either way.
+struct SpelunkerDustRng<'a>(&'a mut dyn tr_core::loot::DropRng);
+
+impl DustRng for SpelunkerDustRng<'_> {
+    fn next_max(&mut self, max: i32) -> i32 {
+        self.0.next_range(0, max)
+    }
+    fn next_range(&mut self, min: i32, max: i32) -> i32 {
+        self.0.next_range(min, max)
+    }
+    fn next_float(&mut self) -> f32 {
+        self.0.next_float()
+    }
 }
 
 /// `SpelunkerProjectileHelper` (`SpelunkerProjectileHelper.cs:6-67`): the
@@ -155,20 +136,22 @@ impl SpelunkerProjectileHelper {
     /// `AddSpotToCheck` (`:27-33`): a NEW position runs `CheckSpot`; a
     /// repeat position is a no-op (no scan, no rolls). `rng` is the
     /// caller's projectile-stage `Main.rand` (the `DropRng` seam — the
-    /// 473 head already carries one).
+    /// 473 head already carries one); `pool` + `ctx` are the pass's dust pool
+    /// and `NewDust` spawn context (A10-0005 — the dust spawns inline).
     pub fn add_spot_to_check(
         &mut self,
         world: &World,
         spot: Vec2,
         rng: &mut dyn tr_core::loot::DropRng,
-        out: &mut Vec<SpelunkerDust>,
+        pool: &mut DustPool,
+        ctx: &SpawnCtx,
     ) {
         // `HashSet<Vector2>.Add`: `-0.0` equals `+0.0` and NaN never equals
         // itself, so a NaN spot is always "new" in C# (never dedupe it).
         let nan = spot.x.is_nan() || spot.y.is_nan();
         let key = (canon_bits(spot.x), canon_bits(spot.y));
         if nan || self.positions_checked.insert(key) {
-            self.check_spot(world, spot, rng, out);
+            self.check_spot(world, spot, rng, pool, ctx);
         }
     }
 
@@ -215,7 +198,8 @@ impl SpelunkerProjectileHelper {
         center: Vec2,
         spelunker_timer: &mut u8,
         rng: &mut dyn tr_core::loot::DropRng,
-        out: &mut Vec<SpelunkerDust>,
+        pool: &mut DustPool,
+        ctx: &SpawnCtx,
     ) {
         // `:50765-50769` — the counter wrap: ++ then >= 10 resets and scans.
         *spelunker_timer = spelunker_timer.wrapping_add(1);
@@ -225,25 +209,33 @@ impl SpelunkerProjectileHelper {
             // helper instance (`Main.instance.SpelunkerProjectileHelper`,
             // `Main.cs:2415`) — the held scan dedupes against the projectile
             // callers' sets and the pass-head 10-tick clear (§1.1).
-            self.add_spot_to_check(world, center, rng, out);
+            self.add_spot_to_check(world, center, rng, pool, ctx);
         }
     }
 
     /// `CheckSpot` (`:35-66`): the ±30-tile window around the spot's tile
     /// (clamped to the box), x outer / y inner; an active spelunkable tile
     /// within 30 tiles (`!(Length() > 30f)`) that is NEW to `_tilesChecked`
-    /// rolls `Next(4)` — a 0 immediately runs `Dust.NewDustDirect`'s `NewDust`
-    /// default block on the SAME stream (position/velocity/frame/scale,
-    /// `Dust.cs:177-197`) and emits the rolled 204 dust record. The
-    /// off-screen cull and pool pressure-band rolls of `NewDust`
-    /// (`Dust.cs:97-152`) stay outside this pre-roll (on-screen, low-pressure
-    /// path — the `projectile_ai_201_210::new_dust_direct_draws` convention).
+    /// rolls `Next(4)` — a 0 immediately runs `Dust.NewDustDirect(position,
+    /// 16, 16, 204, 0f, 0f, 150, default, 0.3f)` on the SAME stream
+    /// (`SpelunkerProjectileHelper.cs:58`), then the three post-arms
+    /// (`fadeIn = 0.75f`, `velocity *= 0.1f`, `noLight = true`, `:59-61`).
+    ///
+    /// A10-0005 / `Dust.cs:76-200`: the spawn goes through `DustPool`'s
+    /// verbatim `NewDustDirect` — guards, off-screen cull (`:102-108`, no
+    /// draw), the slot scan's pressure bands (`:121-159`, one band draw and
+    /// an early 6000 sentinel on refusal, `dCount = 0f` in the low band), and
+    /// only then the six default-block draws (`:177-198`) with
+    /// `customData = null` (`:183-184`). The C# writes the post-arms into
+    /// `Main.dust[6000]` on a refusal (the never-scanned sentinel slot); the
+    /// port skips that unobservable write.
     fn check_spot(
         &mut self,
         world: &World,
         center: Vec2,
         rng: &mut dyn tr_core::loot::DropRng,
-        out: &mut Vec<SpelunkerDust>,
+        pool: &mut DustPool,
+        ctx: &SpawnCtx,
     ) {
         let num = center.x as i32 / 16;
         let num2 = center.y as i32 / 16;
@@ -272,89 +264,41 @@ impl SpelunkerProjectileHelper {
                 }
                 // `:54-61` — the Add && Next(4) short-circuit: only a NEW
                 // tile rolls; a repeat tile draws nothing. On 0, C#'s
-                // `Dust.NewDustDirect(position, 16, 16, 204, 0f, 0f, 150,
-                // default, 0.3f)` (`Dust.cs:65-73`, `:177-197`) rolls the
-                // default block from the SAME `Main.rand` stream RIGHT HERE,
-                // before the loop advances to the next tile (`Next(12)`x2
-                // position, `Next(-20, 21)`x2 velocity, `Next(3)` frame row,
-                // `Next(-20, 21)` scale).
+                // `Dust.NewDustDirect(new Vector2(i * 16, j * 16), 16, 16,
+                // 204, 0f, 0f, 150, default, 0.3f)` rolls the NewDust chain
+                // from the SAME `Main.rand` stream RIGHT HERE, before the
+                // loop advances to the next tile (guard/cull, pressure band,
+                // then `Next(12)`x2 position, `Next(-20, 21)`x2 velocity,
+                // `Next(3)` frame row, `Next(-20, 21)` scale).
                 if self.tiles_checked.insert((i, j)) && rng.next_range(0, 4) == 0 {
-                    let px = rng.next_max(12);
-                    let py = rng.next_max(12);
-                    let vx = rng.next_range(-20, 21);
-                    let vy = rng.next_range(-20, 21);
-                    let row = rng.next_max(3);
-                    let sc = rng.next_range(-20, 21);
-                    out.push(SpelunkerDust {
-                        x: (i * 16) as f32 + px as f32 + 4.0,
-                        y: (j * 16) as f32 + py as f32 + 4.0,
-                        dust_type: 204,
-                        alpha: 150,
-                        scale: (1.0 + sc as f32 * 0.01) * 0.3,
-                        velocity_x: vx as f32 * 0.1,
-                        velocity_y: vy as f32 * 0.1,
-                        // `Dust.cs:181-193`: 204 crosses the per-100 loop
-                        // twice (204 -> 104 -> 4): frame.X 2040-2000 = 40,
-                        // frame.Y 10*row + 60.
-                        frame_x: 10 * 204 - 2 * 1000,
-                        frame_y: 10 * row + 2 * 30,
-                        fade_in: 0.75,
-                        velocity_scale: 0.1,
-                        no_light: true,
-                    });
+                    let mut dust_rng = SpelunkerDustRng(&mut *rng);
+                    let idx = pool.new_dust_direct(
+                        &mut dust_rng,
+                        ctx,
+                        world,
+                        Vec2::new((i * 16) as f32, (j * 16) as f32),
+                        16,
+                        16,
+                        204,
+                        0.0,
+                        0.0,
+                        150,
+                        Color::default(),
+                        0.3,
+                    );
+                    if idx != DUST_SENTINEL {
+                        // `:59-61` — the helper's three post-arms. 204 hits
+                        // no ChildSafety / per-type tweak, so the block above
+                        // left fadeIn 0 / noLight false for this write.
+                        let d = pool.slot_mut(idx);
+                        d.fade_in = 0.75;
+                        d.velocity *= 0.1;
+                        d.no_light = true;
+                    }
                 }
             }
         }
     }
-}
-
-/// Spawns a pre-rolled [`SpelunkerDust`] into `pool` WITHOUT touching any
-/// RNG: the `Dust.NewDust` default-block draws were already consumed inline
-/// in [`SpelunkerProjectileHelper::check_spot`] (so the `Main.rand` order
-/// matches `SpelunkerProjectileHelper.cs:54-61`: gate, dust rolls, next
-/// gate, ...). Reproduces the taken slot's fields (`Dust.cs:171-200`) plus
-/// the three C# post-arms (`fadeIn = 0.75f`, `velocity *= 0.1f`,
-/// `noLight = true`). The pool's off-screen cull / pressure bands are the
-/// documented pre-roll caveat (see `check_spot`).
-pub fn spawn_spelunker_dust(
-    pool: &mut tr_core::particles::DustPool,
-    d: &SpelunkerDust,
-) -> usize {
-    let limit = pool
-        .slots()
-        .len()
-        .saturating_sub(1)
-        .min(tr_core::particles::DUST_SENTINEL);
-    for i in 0..limit {
-        if pool.slots()[i].active {
-            continue;
-        }
-        let slot = pool.slot_mut(i);
-        slot.fade_in = d.fade_in;
-        slot.active = true;
-        slot.lit = false;
-        slot.light_scale_sample = 0.0;
-        slot.dust_type = d.dust_type;
-        slot.no_gravity = false;
-        slot.color = tr_core::particles::Color::TRANSPARENT;
-        slot.alpha = d.alpha;
-        slot.position.x = d.x;
-        slot.position.y = d.y;
-        slot.velocity.x = d.velocity_x * d.velocity_scale;
-        slot.velocity.y = d.velocity_y * d.velocity_scale;
-        slot.frame_x = d.frame_x;
-        slot.frame_y = d.frame_y;
-        slot.frame_w = 8;
-        slot.frame_h = 8;
-        slot.rotation = 0.0;
-        slot.scale = d.scale;
-        slot.no_light = d.no_light;
-        slot.no_light_emittance = false;
-        slot.full_bright = false;
-        slot.first_frame = true;
-        return i;
-    }
-    tr_core::particles::DUST_SENTINEL
 }
 
 #[cfg(test)]
@@ -438,6 +382,24 @@ mod tests {
             w.tiles[i].flags |= FLAG_ACTIVE;
         }
         w
+    }
+
+    /// A screen covering the 80×80 test worlds at `dCount = 0`: the cull
+    /// margin is 400, so the accepted rectangle is (-400,-400)..(1680,1680)
+    /// (`Dust.cs:102-108`).
+    fn ctx() -> SpawnCtx {
+        SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(80.0 * 16.0, 80.0 * 16.0),
+            max_dust_to_draw: 6000,
+        }
+    }
+
+    fn active_count(pool: &DustPool) -> usize {
+        pool.slots().iter().filter(|d| d.active).count()
     }
 
     /// `Main.cs:9706-9753` + `:9937`: every listed id is spelunkable; the
@@ -525,31 +487,38 @@ mod tests {
         draws.push(gate(0));
         draws.extend(new_dust(3, 4, -2, 8, 2, 10));
         let mut rng = Scripted::new(&draws);
-        let mut out = Vec::new();
-        h.add_spot_to_check(&w, spot, &mut rng, &mut out);
+        let mut pool = DustPool::new();
+        let ctx = ctx();
+        h.add_spot_to_check(&w, spot, &mut rng, &mut pool, &ctx);
         assert_eq!(
             rng.pos, 14,
             "two gates + six NewDust draws per spawned tile, interleaved"
         );
-        assert_eq!(out.len(), 2, "the ore + the chest each spawn once");
-        assert_eq!(out[0].x, 40.0 * 16.0 + 1.0 + 4.0);
-        assert_eq!(out[0].y, 40.0 * 16.0 + 2.0 + 4.0);
-        assert_eq!(out[1].x, 41.0 * 16.0 + 3.0 + 4.0);
-        assert_eq!(out[1].y, 40.0 * 16.0 + 4.0 + 4.0);
-        assert_eq!(out[0].dust_type, 204);
-        assert_eq!(out[0].alpha, 150);
-        assert_eq!(out[0].scale, 0.3);
-        assert_eq!(out[0].velocity_x, 0.5);
-        assert_eq!(out[0].velocity_y, -0.7);
-        assert_eq!(out[0].frame_x, 40);
-        assert_eq!(out[0].frame_y, 70);
-        assert_eq!(out[1].frame_y, 80);
-        assert_eq!(out[0].fade_in, 0.75);
-        assert_eq!(out[0].velocity_scale, 0.1);
-        assert!(out[0].no_light);
-        // The same spot: deduped, no new requests, no rolls.
-        h.add_spot_to_check(&w, spot, &mut rng, &mut out);
-        assert_eq!(out.len(), 2, "the repeat spot scans nothing");
+        assert_eq!(
+            active_count(&pool),
+            2,
+            "the ore + the chest each spawn once"
+        );
+        let d0 = *pool.slot(0);
+        let d1 = *pool.slot(1);
+        assert_eq!(d0.position.x, 40.0 * 16.0 + 1.0 + 4.0);
+        assert_eq!(d0.position.y, 40.0 * 16.0 + 2.0 + 4.0);
+        assert_eq!(d1.position.x, 41.0 * 16.0 + 3.0 + 4.0);
+        assert_eq!(d1.position.y, 40.0 * 16.0 + 4.0 + 4.0);
+        assert_eq!(d0.dust_type, 204);
+        assert_eq!(d0.alpha, 150);
+        assert_eq!(d0.scale, 0.3);
+        // The `NewDust` velocity (`5 * 0.1`) then the helper's `*= 0.1`.
+        assert_eq!(d0.velocity.x, 5.0 * 0.1 * 0.1);
+        assert_eq!(d0.velocity.y, -7.0 * 0.1 * 0.1);
+        assert_eq!(d0.frame_x, 40);
+        assert_eq!(d0.frame_y, 70);
+        assert_eq!(d1.frame_y, 80);
+        assert_eq!(d0.fade_in, 0.75);
+        assert!(d0.no_light);
+        // The same spot: deduped, no new dust, no rolls.
+        h.add_spot_to_check(&w, spot, &mut rng, &mut pool, &ctx);
+        assert_eq!(active_count(&pool), 2, "the repeat spot scans nothing");
         assert_eq!(rng.pos, 14, "the repeat spot rolls nothing");
     }
 
@@ -562,12 +531,13 @@ mod tests {
         let mut h = SpelunkerProjectileHelper::default();
         let spot = Vec2::new(648.0, 648.0);
         let mut rng = Scripted::new(&[gate(3), gate(3)]);
-        let mut out = Vec::new();
-        h.add_spot_to_check(&w, spot, &mut rng, &mut out);
+        let mut pool = DustPool::new();
+        let ctx = ctx();
+        h.add_spot_to_check(&w, spot, &mut rng, &mut pool, &ctx);
         assert_eq!(rng.pos, 2);
-        assert!(out.is_empty(), "both rolls non-zero: no dust");
+        assert_eq!(active_count(&pool), 0, "both rolls non-zero: no dust");
         // Same spot again: deduped (no rolls), even though nothing spawned.
-        h.add_spot_to_check(&w, spot, &mut rng, &mut out);
+        h.add_spot_to_check(&w, spot, &mut rng, &mut pool, &ctx);
         assert_eq!(rng.pos, 2, "the tiles stay checked after a miss");
     }
 
@@ -586,21 +556,22 @@ mod tests {
             draws.extend(new_dust(0, 0, 0, 0, 0, 0));
         }
         let mut rng = Scripted::new(&draws);
-        let mut out = Vec::new();
-        h.add_spot_to_check(&w, spot, &mut rng, &mut out);
-        assert_eq!(out.len(), 2);
+        let mut pool = DustPool::new();
+        let ctx = ctx();
+        h.add_spot_to_check(&w, spot, &mut rng, &mut pool, &ctx);
+        assert_eq!(active_count(&pool), 2);
         assert_eq!(rng.pos, 14);
         for _ in 0..9 {
             h.on_pre_update_all_projectiles();
         }
         // 9 passes: counter 9, no clear — the spot stays deduped.
-        h.add_spot_to_check(&w, spot, &mut rng, &mut out);
-        assert_eq!(out.len(), 2, "no clear yet");
+        h.add_spot_to_check(&w, spot, &mut rng, &mut pool, &ctx);
+        assert_eq!(active_count(&pool), 2, "no clear yet");
         assert_eq!(rng.pos, 14);
         // The 10th pass clears; the spot re-scans and re-rolls.
         h.on_pre_update_all_projectiles();
-        h.add_spot_to_check(&w, spot, &mut rng, &mut out);
-        assert_eq!(out.len(), 4, "the clear reopens the spot");
+        h.add_spot_to_check(&w, spot, &mut rng, &mut pool, &ctx);
+        assert_eq!(active_count(&pool), 4, "the clear reopens the spot");
         assert_eq!(rng.pos, 28);
         assert_eq!(h.frame_counter, 0, "the counter wrapped");
     }
@@ -620,21 +591,22 @@ mod tests {
         draws.push(gate(0));
         draws.extend(new_dust(0, 0, 0, 0, 0, 0));
         let mut rng = Scripted::new(&draws);
-        let mut out = Vec::new();
+        let mut pool = DustPool::new();
+        let ctx = ctx();
         for _ in 0..9 {
-            h.held_3002_tick(&w, spot, &mut timer, &mut rng, &mut out);
+            h.held_3002_tick(&w, spot, &mut timer, &mut rng, &mut pool, &ctx);
         }
         assert_eq!(timer, 9);
         assert_eq!(rng.pos, 0, "no scan before the wrap");
-        assert!(out.is_empty());
-        h.held_3002_tick(&w, spot, &mut timer, &mut rng, &mut out);
+        assert_eq!(active_count(&pool), 0);
+        h.held_3002_tick(&w, spot, &mut timer, &mut rng, &mut pool, &ctx);
         assert_eq!(timer, 0, "the >= 10 arm resets");
         assert_eq!(rng.pos, 14, "the wrap scans once (two tiles + dust)");
-        assert_eq!(out.len(), 2);
+        assert_eq!(active_count(&pool), 2);
         // The NEXT 9 ticks stay quiet again (the spot dedupe would ALSO
         // refuse, but the counter gate fires first — zero calls).
         for _ in 0..9 {
-            h.held_3002_tick(&w, spot, &mut timer, &mut rng, &mut out);
+            h.held_3002_tick(&w, spot, &mut timer, &mut rng, &mut pool, &ctx);
         }
         assert_eq!(rng.pos, 14);
     }
@@ -658,24 +630,25 @@ mod tests {
             draws.extend(new_dust(0, 0, 0, 0, 0, 0));
         }
         let mut rng = Scripted::new(&draws);
-        let mut out = Vec::new();
+        let mut pool = DustPool::new();
+        let ctx = ctx();
         // The projectile caller scans first (the C# order is reversed in
         // the frame, but the SET semantics are order-free: one scan wins).
-        h.add_spot_to_check(&w, spot, &mut rng, &mut out);
+        h.add_spot_to_check(&w, spot, &mut rng, &mut pool, &ctx);
         assert_eq!(rng.pos, 14);
         // The held wrap fires the same tick: deduped, NOTHING rolls.
-        h.held_3002_tick(&w, spot, &mut timer, &mut rng, &mut out);
+        h.held_3002_tick(&w, spot, &mut timer, &mut rng, &mut pool, &ctx);
         assert_eq!(timer, 0);
         assert_eq!(rng.pos, 14, "the shared position set refuses the scan");
-        assert_eq!(out.len(), 2);
+        assert_eq!(active_count(&pool), 2);
         // The pass-head clear reopens both: the next held wrap re-scans.
         for _ in 0..10 {
             h.on_pre_update_all_projectiles();
         }
         timer = 9;
-        h.held_3002_tick(&w, spot, &mut timer, &mut rng, &mut out);
+        h.held_3002_tick(&w, spot, &mut timer, &mut rng, &mut pool, &ctx);
         assert_eq!(rng.pos, 28, "the clear reopened the held scan too");
-        assert_eq!(out.len(), 4);
+        assert_eq!(active_count(&pool), 4);
     }
 
     /// `Player.cs:796` — the counter is a `byte`: the port's u8 wraps like
@@ -688,11 +661,19 @@ mod tests {
         let mut h = SpelunkerProjectileHelper::default();
         let mut timer = 255u8;
         let mut rng = Scripted::new(&[]);
-        let mut out = Vec::new();
-        h.held_3002_tick(&w, Vec2::new(648.0, 648.0), &mut timer, &mut rng, &mut out);
+        let mut pool = DustPool::new();
+        let ctx = ctx();
+        h.held_3002_tick(
+            &w,
+            Vec2::new(648.0, 648.0),
+            &mut timer,
+            &mut rng,
+            &mut pool,
+            &ctx,
+        );
         assert_eq!(timer, 0, "the byte wraps 255 -> 0");
         assert_eq!(rng.pos, 0, "the wrapped 0 is below 10: no scan");
-        assert!(out.is_empty());
+        assert_eq!(active_count(&pool), 0);
     }
 
     /// `:50`: the 30-tile radius gate — a spelunkable tile INSIDE the ±30
@@ -713,19 +694,20 @@ mod tests {
         let mut draws = vec![gate(0)];
         draws.extend(new_dust(1, 2, 0, 0, 0, 0));
         let mut rng = Scripted::new(&draws);
-        let mut out = Vec::new();
-        h.add_spot_to_check(&w, spot, &mut rng, &mut out);
+        let mut pool = DustPool::new();
+        let ctx = ctx();
+        h.add_spot_to_check(&w, spot, &mut rng, &mut pool, &ctx);
         assert_eq!(rng.pos, 7, "one gate + six dust draws for the one tile");
-        assert_eq!(out.len(), 1, "only the 30-tile ore passes");
-        assert_eq!(out[0].x, 70.0 * 16.0 + 1.0 + 4.0);
-        assert_eq!(out[0].y, 50.0 * 16.0 + 2.0 + 4.0);
+        assert_eq!(active_count(&pool), 1, "only the 30-tile ore passes");
+        assert_eq!(pool.slot(0).position.x, 70.0 * 16.0 + 1.0 + 4.0);
+        assert_eq!(pool.slot(0).position.y, 50.0 * 16.0 + 2.0 + 4.0);
     }
 
     /// `SpelunkerProjectileHelper.cs:54-61` + `Dust.cs:177-197` — each
     /// successful `Next(4)` consumes the six `NewDust` default-block draws
     /// RIGHT THERE (the Scripted stream pins gate -> 6 dust draws -> gate ->
-    /// 6 dust draws), and `spawn_spelunker_dust` places the pre-rolled
-    /// values into the pool without touching any RNG.
+    /// 6 dust draws), and the spawn lands in the pool's first free slots
+    /// with the helper's `fadeIn = 0.75` / `velocity *= 0.1` / `noLight`.
     #[test]
     fn w4_g78_dust_draws_interleave_with_the_next4_gates() {
         let w = world_with_ore();
@@ -736,13 +718,11 @@ mod tests {
         draws.push(gate(0));
         draws.extend(new_dust(6, 7, -8, 9, 2, -20));
         let mut rng = Scripted::new(&draws);
-        let mut out = Vec::new();
-        h.add_spot_to_check(&w, spot, &mut rng, &mut out);
+        let mut pool = DustPool::new();
+        let ctx = ctx();
+        h.add_spot_to_check(&w, spot, &mut rng, &mut pool, &ctx);
         assert_eq!(rng.pos, 14);
-        let mut pool = tr_core::particles::DustPool::new();
-        let i0 = spawn_spelunker_dust(&mut pool, &out[0]);
-        let i1 = spawn_spelunker_dust(&mut pool, &out[1]);
-        assert_eq!((i0, i1), (0, 1));
+        assert_eq!(active_count(&pool), 2);
         let d0 = *pool.slot(0);
         assert_eq!(d0.dust_type, 204);
         assert_eq!(d0.alpha, 150);
@@ -756,6 +736,10 @@ mod tests {
         assert_eq!(d0.frame_y, 10 * 1 + 60);
         assert_eq!(d0.scale, (1.0 + 20.0 * 0.01) * 0.3);
         assert_eq!((d0.frame_w, d0.frame_h), (8, 8));
+        let d1 = *pool.slot(1);
+        assert_eq!(d1.position.x, 41.0 * 16.0 + 6.0 + 4.0);
+        assert_eq!(d1.position.y, 40.0 * 16.0 + 7.0 + 4.0);
+        assert_eq!(d1.frame_y, 10 * 2 + 60);
     }
 
     /// `SpelunkerProjectileHelper.cs:8`/`:29` — `_positionsChecked` is a
@@ -767,13 +751,130 @@ mod tests {
         let w = world_with_ore();
         let mut h = SpelunkerProjectileHelper::default();
         let mut rng = Scripted::new(&[]);
-        let mut out = Vec::new();
-        h.add_spot_to_check(&w, Vec2::new(0.0, 0.0), &mut rng, &mut out);
-        h.add_spot_to_check(&w, Vec2::new(-0.0, -0.0), &mut rng, &mut out);
+        let mut pool = DustPool::new();
+        let ctx = ctx();
+        h.add_spot_to_check(&w, Vec2::new(0.0, 0.0), &mut rng, &mut pool, &ctx);
+        h.add_spot_to_check(&w, Vec2::new(-0.0, -0.0), &mut rng, &mut pool, &ctx);
         assert_eq!(h.positions_checked.len(), 1, "-0.0 dedupes against +0.0");
-        h.add_spot_to_check(&w, Vec2::new(f32::NAN, 0.0), &mut rng, &mut out);
-        h.add_spot_to_check(&w, Vec2::new(f32::NAN, 0.0), &mut rng, &mut out);
+        h.add_spot_to_check(&w, Vec2::new(f32::NAN, 0.0), &mut rng, &mut pool, &ctx);
+        h.add_spot_to_check(&w, Vec2::new(f32::NAN, 0.0), &mut rng, &mut pool, &ctx);
         assert_eq!(h.positions_checked.len(), 1, "a NaN spot is never stored");
-        assert!(out.is_empty(), "no ore near tile (0,0): nothing spawned");
+        assert_eq!(active_count(&pool), 0, "no ore near tile (0,0): nothing spawned");
+    }
+
+    /// A10-0005 / `Dust.cs:102-159`: the `Next(4) == 0` gate only ADMITS the
+    /// `Dust.NewDustDirect` chain — the cull rectangle and the pool
+    /// pressure bands run BEFORE the six default-block draws:
+    /// * a spot outside the cull rectangle returns 6000 with ZERO further
+    ///   draws (no 6-draw default block, no dust);
+    /// * a first free slot in a pressure band draws its one band roll; a
+    ///   refusal (`Next(k) == 0` in the `> 0.5 * maxDustToDraw` band) returns
+    ///   6000 with no default block, no dust, and leaves `dCount` untouched;
+    /// * an admitted band spawn takes the first free slot, clears the stale
+    ///   `custom_*` tag fields (`customData = null`, `:183-184`) and then
+    ///   applies `fadeIn = 0.75` / `velocity *= 0.1` / `noLight = true`.
+    #[test]
+    fn a10_0005_cull_and_pressure_band_gate_the_new_dust_draws() {
+        // ---- (1) off-screen cull: one gate draw, nothing else ----
+        let mut w = World::new("t".into(), 140, 80);
+        let i = w.index(110, 30); // 10 tiles east of the spot: inside ±30
+        w.tiles[i].kind = 6;
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        let spot = Vec2::new(100.0 * 16.0 + 8.0, 30.0 * 16.0 + 8.0);
+        // screen 1280 wide at dCount 0 -> margin 400 -> right edge 1680;
+        // the tile's dust position starts at 110 * 16 = 1760: culled
+        // (`Dust.cs:102-108`) before the slot scan.
+        let ctx = ctx();
+        let mut h = SpelunkerProjectileHelper::default();
+        let mut rng = Scripted::new(&[gate(0)]);
+        let mut pool = DustPool::new();
+        h.add_spot_to_check(&w, spot, &mut rng, &mut pool, &ctx);
+        assert_eq!(rng.pos, 1, "culled: only the Next(4) gate drew");
+        assert_eq!(active_count(&pool), 0, "culled: no dust spawned");
+        assert_eq!(pool.d_count, 0.0);
+
+        // ---- (2) pressure band refusal + (3) band admission ----
+        // World back near the screen: ore at (40, 40), the two ore-with-
+        // chest fixture (2 spelunkable tiles, x-then-y order).
+        let w = world_with_ore();
+        let spot = Vec2::new(40.0 * 16.0 + 8.0, 40.0 * 16.0 + 8.0);
+        // maxDustToDraw 20 -> band thresholds 10/12/14/16/18. Occupying
+        // slots 0..=10 puts the first free slot at 11: > 0.5*20 (10) and
+        // <= 0.6*20 (12) -> the `Next(5)` band (`Dust.cs:149-155`).
+        let mut band_ctx = ctx();
+        band_ctx.max_dust_to_draw = 20;
+        let mut pool = DustPool::new();
+        for i in 0..=10 {
+            pool.slot_mut(i).active = true;
+        }
+        pool.d_count = 0.25;
+        // Band roll Next(5) == 0 -> return 6000: no default block, and the
+        // second tile's gate still rolls on the same stream.
+        let mut rng = Scripted::new(&[gate(0), (0, 5, 0), gate(0), (0, 5, 0)]);
+        let mut h = SpelunkerProjectileHelper::default();
+        h.add_spot_to_check(&w, spot, &mut rng, &mut pool, &band_ctx);
+        assert_eq!(rng.pos, 4, "gate + band roll per tile, no default block");
+        assert_eq!(active_count(&pool), 11, "both band rolls refused: no dust");
+        assert_eq!(pool.d_count, 0.25, "a band refusal leaves dCount untouched");
+
+        // Admission: Next(5) != 0 -> slot 11 is written; the six default
+        // draws follow, custom_* stale fields clear, dCount stays (not the
+        // low band).
+        let mut pool = DustPool::new();
+        for i in 0..=10 {
+            pool.slot_mut(i).active = true;
+        }
+        pool.d_count = 0.25;
+        {
+            let stale = pool.slot_mut(11);
+            stale.custom_color = Some(Color::WHITE);
+            stale.custom_npc = Some(7);
+            stale.custom_vec = Some(Vec2::new(1.0, 2.0));
+            stale.custom_int = Some(3);
+            stale.custom_float = Some(0.5);
+            stale.custom_player = true;
+            stale.custom_projectile = Some(9);
+            stale.no_light = true;
+            stale.fade_in = 5.0;
+            stale.alpha = 999;
+        }
+        let mut draws = vec![gate(0), (0, 5, 1)];
+        draws.extend(new_dust(2, 3, 4, -5, 1, 20));
+        draws.push(gate(0));
+        draws.push((0, 5, 2));
+        draws.extend(new_dust(6, 7, -8, 9, 2, -20));
+        let mut rng = Scripted::new(&draws);
+        let mut h = SpelunkerProjectileHelper::default();
+        h.add_spot_to_check(&w, spot, &mut rng, &mut pool, &band_ctx);
+        assert_eq!(rng.pos, 16, "2 band rolls + 2 gates + 12 default draws");
+        assert_eq!(active_count(&pool), 13, "slots 11 and 12 took the dust");
+        let d = *pool.slot(11);
+        assert!(d.active);
+        assert_eq!(d.dust_type, 204);
+        assert_eq!(d.alpha, 150, "the stale alpha is overwritten");
+        assert_eq!(d.position.x, 40.0 * 16.0 + 2.0 + 4.0);
+        assert_eq!(d.position.y, 40.0 * 16.0 + 3.0 + 4.0);
+        assert_eq!(d.velocity.x, 4.0 * 0.1 * 0.1);
+        assert_eq!(d.velocity.y, -5.0 * 0.1 * 0.1);
+        assert_eq!(d.frame_x, 40);
+        assert_eq!(d.frame_y, 10 * 1 + 60);
+        assert_eq!(d.scale, (1.0 + 20.0 * 0.01) * 0.3);
+        assert_eq!(d.fade_in, 0.75, "the stale fadeIn is overwritten");
+        assert!(d.no_light);
+        assert!(!d.no_gravity);
+        assert_eq!(d.custom_color, None, "customData = null clears the tags");
+        assert_eq!(d.custom_npc, None);
+        assert_eq!(d.custom_vec, None);
+        assert_eq!(d.custom_int, None);
+        assert_eq!(d.custom_float, None);
+        assert!(!d.custom_player);
+        assert_eq!(d.custom_projectile, None);
+        assert_eq!(pool.d_count, 0.25, "band admission leaves dCount untouched");
+        // The second tile took slot 12 through the SAME band (12 <= 12).
+        let d1 = *pool.slot(12);
+        assert!(d1.active);
+        assert_eq!(d1.position.x, 41.0 * 16.0 + 6.0 + 4.0);
+        assert_eq!(d1.frame_y, 10 * 2 + 60);
+        assert_eq!(pool.d_count, 0.25);
     }
 }

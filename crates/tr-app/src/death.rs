@@ -948,6 +948,7 @@ pub fn kill_me_for_good(app: &mut App) {
     // the bound `.plr` path (`App::play_player`, the erased character's file).
     app.session_draft = None;
     app.play_player = None;
+    app.loaded_player_path = None;
 }
 
 /// `Lang.cs:1043-1165` `CreateDeathMessage`'s `other` switch — the
@@ -973,6 +974,29 @@ pub fn death_text_key(death: DotDeath) -> (&'static str, u32) {
         DotDeath::Teleport => ("DeathText.Teleport_1", 1),
         DotDeath::TeleportGendered => ("DeathText.Teleport_2_Male", 1),
         DotDeath::TeleportGenderedFemale => ("DeathText.Teleport_2_Female", 1),
+    }
+}
+
+/// `PlayerDeathReason.ByOther(N)` a DoT death is killed with (A10-0002): the
+/// same `N` as `death_text_key`'s `Lang.cs:1126-1162` switch — the C# DoT kill
+/// sites `KillMe(PlayerDeathReason.ByOther(n), 10.0, 0)` (`Player.cs:19429-19488`,
+/// `:22492`/`:22496`, `:23439`, `:24249`/`:24282`) and the rod's chaos-state
+/// `ByOther(13/14/15)` (`:45995-45998`). The client's `118 SendPlayerDeath`
+/// carries this reason so the host's `GetDeathText` and relay match.
+fn dot_reason_index(death: DotDeath) -> i16 {
+    match death {
+        DotDeath::Drowned => 1,
+        DotDeath::Suffocation => 7,
+        DotDeath::Burned => 8,
+        DotDeath::Poison => 9,
+        DotDeath::Electrified => 10,
+        DotDeath::Tongued => 12,
+        DotDeath::VampireSunlight => 22,
+        DotDeath::ChlorophyteSpore => 23,
+        DotDeath::Starved => 18,
+        DotDeath::Teleport => 13,
+        DotDeath::TeleportGendered => 14,
+        DotDeath::TeleportGenderedFemale => 15,
     }
 }
 
@@ -1543,6 +1567,46 @@ fn death_pipeline(
         }
     };
     app.death_text = death_text.clone();
+    // A10-0002 / `Player.cs:39302-39305`: `if (Main.netMode == 1 && whoAmI ==
+    // Main.myPlayer) NetMessage.SendPlayerDeath(whoAmI, damageSource, (int)dmg,
+    // hitDirection, pvp);` — the client's own `KillMe` reports the death to the
+    // host, which runs `KillMe` on its copy of the peer and relays `118`
+    // (`MessageBuffer.cs:3990-4005`). Queued into the client player outbox; the
+    // 60 Hz drain sends `C2s::PlayerDeathV2`. The reason is the killing `Hurt`
+    // latch (`death_reason`), the DoT attribution's `ByOther(n)`, or the Slain
+    // row (4) when the caller supplied a pre-made line only; `(int)dmg` is the
+    // lethal `Hurt`'s integer damage (`death_damage`), or the C# DoT constants
+    // 10 / 1 (chaos-state teleport, `:46002`).
+    if crate::bug_net::app_net_mode(app) == 1 {
+        let death_damage = app.player.as_ref().map_or(0, |p| p.death_damage);
+        let (reason, damage) = match pending {
+            Some(PendingDeath::Reason(r)) | Some(PendingDeath::LocalReason(r)) => {
+                (r.clone(), death_damage)
+            }
+            Some(PendingDeath::Dot(dot)) => {
+                let dmg = if matches!(
+                    dot,
+                    DotDeath::Teleport
+                        | DotDeath::TeleportGendered
+                        | DotDeath::TeleportGenderedFemale
+                ) {
+                    1
+                } else {
+                    10
+                };
+                (crate::net::PlayerDeathReason::by_other(dot_reason_index(dot)), dmg)
+            }
+            None => (crate::net::PlayerDeathReason::by_other(4), death_damage),
+        };
+        let hit_direction = app.player.as_ref().map_or(0, |p| p.death_hit_dir);
+        app.net_player_outbox
+            .push(crate::app::net_player_sync::PlayerSend::Death {
+                reason,
+                damage: damage.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
+                hit_direction: hit_direction.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
+                pvp,
+            });
+    }
     // `:39306-39317` — `DropCoins` for difficulty 0/3; a PvP death
     // (`if (pvp) lostCoins = 0L;` `:39308-39311`) keeps the coins and draws no
     // DropCoins RNG. Mediumcore/hardcore keep the `coinsOwned` booking above
@@ -1829,6 +1893,30 @@ mod tests {
             ("DeathText.VampireBurningInDaylight", 6)
         ); // 22
         assert_eq!(death_text_key(DotDeath::ChlorophyteSpore), ("DeathText.Spored", 1)); // 23
+    }
+
+    /// A10-0002 / `Player.cs:19429-19488`, `:22492`/`:22496`, `:23439`,
+    /// `:24249`/`:24282`, `:45995-45998`: the `PlayerDeathReason.ByOther(N)` a
+    /// DoT death sends in the client's `118 SendPlayerDeath` matches the
+    /// `death_text_key` row family (same `Lang.cs:1126-1162` switch).
+    #[test]
+    fn a10_0002_dot_reason_index_matches_the_by_other_table() {
+        for (death, by_other) in [
+            (DotDeath::Drowned, 1),
+            (DotDeath::Suffocation, 7),
+            (DotDeath::Burned, 8),
+            (DotDeath::Poison, 9),
+            (DotDeath::Electrified, 10),
+            (DotDeath::Tongued, 12),
+            (DotDeath::VampireSunlight, 22),
+            (DotDeath::ChlorophyteSpore, 23),
+            (DotDeath::Starved, 18),
+            (DotDeath::Teleport, 13),
+            (DotDeath::TeleportGendered, 14),
+            (DotDeath::TeleportGenderedFemale, 15),
+        ] {
+            assert_eq!(dot_reason_index(death), by_other);
+        }
     }
 
     #[test]

@@ -91,7 +91,10 @@ pub(crate) fn pass_water_chests<'p, 'h>(
                     &mut gv.hell_chest, &gv.hell_chest_item, rng,
                 ) {
                     super::chest_stock::stock_placed_chest_plain_flag12(
-                        world, stock.as_deref_mut(), rng, p.x, p.y, p.style, p.style, p.kind, main,
+                        // A10-0006 / WorldGen.cs:36545,36647: pass the core's resolved
+                        // main (getGood 52 override), not the caller's preset only.
+                        world, stock.as_deref_mut(), rng, p.x, p.y, p.style, p.style, p.kind,
+                        p.main_item,
                         false, Some(p.plain_wood), p.flag12,
                     );
                     flag = true;
@@ -166,7 +169,7 @@ pub(crate) fn pass_water_chests<'p, 'h>(
                 &mut gv.hell_chest, &gv.hell_chest_item, rng,
             ) {
                 super::chest_stock::stock_placed_chest_plain_flag12(
-                    world, stock.as_deref_mut(), rng, p.x, p.y, p.style, p.style, p.kind, num6,
+                    world, stock.as_deref_mut(), rng, p.x, p.y, p.style, p.style, p.kind, p.main_item,
                     false, Some(p.plain_wood), p.flag12,
                 );
                 flag2 = true;
@@ -202,7 +205,7 @@ pub(crate) fn pass_water_chests<'p, 'h>(
                 &mut gv.hell_chest, &gv.hell_chest_item, rng,
             ) {
                 super::chest_stock::stock_placed_chest_plain_flag12(
-                    world, stock.as_deref_mut(), rng, p.x, p.y, p.style, p.style, p.kind, num6,
+                    world, stock.as_deref_mut(), rng, p.x, p.y, p.style, p.style, p.kind, p.main_item,
                     false, Some(p.plain_wood), p.flag12,
                 );
                 flag2 = true;
@@ -287,5 +290,63 @@ mod tests {
         pass_water_chests(&mut a, &mut gva, 20.0, 200.0, ChestSeedFlags::default(), false, &mut Rng(42), None, None);
         pass_water_chests(&mut b, &mut gvb, 20.0, 200.0, ChestSeedFlags::default(), false, &mut Rng(42), None, None);
         assert_eq!(a.tiles, b.tiles, "a == b");
+    }
+
+    /// A10-0006 / WorldGen.cs:36542-36549,36647: on a For-the-Worthy world
+    /// the style-17 getGood override (`genRand.Next(num) == 0` -> num10 = 52)
+    /// runs in the placement core; the stocking hook must receive that
+    /// resolved main (`p.main_item`), not the caller's preset.
+    #[test]
+    fn a10_0006_water_chest_hook_receives_core_resolved_get_good_main() {
+        use super::super::chest_stock::{ChestSiteEvent, ChestStockHook, WorldGenRand};
+        use crate::seeds::SeedFlags;
+        let mut seen: Vec<u16> = Vec::new();
+        {
+            let mut hook = |ev: &ChestSiteEvent, _rng: &mut dyn WorldGenRand| -> Vec<crate::save::ChestItem> {
+                seen.push(ev.main_item);
+                Vec::new()
+            };
+            let flags = ChestSeedFlags {
+                get_good: true,
+                ..ChestSeedFlags::default()
+            };
+            for seed in 1u64..=60 {
+                let mut world = water_world();
+                world.seeds |= SeedFlags::FOR_THE_WORTHY;
+                // Widen the water pool so both scatter arms land quickly.
+                for y in 60..64 {
+                    for x in 200..600 {
+                        let i = world.index(x, y);
+                        world.tiles[i].flags &= !FLAG_ACTIVE;
+                        world.tiles[i].liquid = 255;
+                    }
+                }
+                let mut gv = super::super::pipeline::GenVars::default();
+                gv.num_ocean_cave_treasure = 1;
+                gv.ocean_cave_treasure[0] = (100, 62);
+                let hook_ref: &mut ChestStockHook<'_> = &mut hook;
+                pass_water_chests(
+                    &mut world,
+                    &mut gv,
+                    20.0,
+                    200.0,
+                    flags,
+                    false,
+                    &mut Rng(seed as i32),
+                    Some(hook_ref),
+                    None,
+                );
+            }
+        }
+        assert!(!seen.is_empty(), "the pass places water chests");
+        assert!(
+            seen.iter()
+                .all(|&m| matches!(m, 863 | 186 | 277 | 187 | 4404 | 268 | 52)),
+            "hook mains are the water presets or the core's FTW 52: {seen:?}"
+        );
+        assert!(
+            seen.iter().any(|&m| m == 52),
+            "the core's FTW 52 override reaches the hook (a10_0006): {seen:?}"
+        );
     }
 }
