@@ -52876,9 +52876,11 @@ mod tests {
                 idx = name_start;
             }
         }
+        // 441: fix5 A02-0003 added the missing `GoblinShark` (620, aiStyle 107)
+        // arm to `update_kind_ai` (`NPC.cs:64421`).
         assert_eq!(
             counts.len(),
-            440,
+            441,
             "the arm census moved ({} kinds) - a lost arm is as fatal as a duplicate",
             counts.len()
         );

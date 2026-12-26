@@ -26833,13 +26833,13 @@ mod tests {
             Some(NpcKind::PartyGirl),
             "the chance gate refuses with Next(40) != 0"
         );
-        // 2) 19 residents with roll == 0 (seed 45 → Next(40) == 0): the
+        // 2) 19 residents with roll == 0 (seed 35 → Next(40) == 0): the
         // `num40 >= 20` term still refuses (`Main.cs:67631`).
         app.npcs.retain(|n| n.kind != NpcKind::Princess);
         assert_eq!(resident_count(&app.npcs), 19, "one resident short");
-        *app.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(45);
+        *app.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(35);
         let mut twin = app.rngs.stream(crate::app::RngKey::UpdateTime).clone();
-        assert_eq!(twin.next_max(40), 0, "seed 45 rolls Next(40) == 0");
+        assert_eq!(twin.next_max(40), 0, "seed 35 rolls Next(40) == 0");
         app.town_arrival.check_for_spawns = 7199;
         super::update_time_spawn_town_npcs_day_branch(&mut app, true);
         assert_eq!(
@@ -26863,9 +26863,9 @@ mod tests {
         princess.hp = princess.max_hp;
         app.npcs.push(princess);
         assert_eq!(resident_count(&app.npcs), 20, "twenty residents again");
-        *app.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(45);
+        *app.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(35);
         let mut twin = app.rngs.stream(crate::app::RngKey::UpdateTime).clone();
-        assert_eq!(twin.next_max(40), 0, "seed 45 rolls Next(40) == 0");
+        assert_eq!(twin.next_max(40), 0, "seed 35 rolls Next(40) == 0");
         app.town_arrival.check_for_spawns = 7199;
         super::update_time_spawn_town_npcs_day_branch(&mut app, true);
         assert_eq!(
@@ -27256,9 +27256,11 @@ mod tests {
         // The Guide (22, head 1) + the housed Bartender (550, head 24).
         app.npcs.push(housed(NpcKind::Guide));
         app.npcs.push(housed(NpcKind::DD2Bartender));
-        // A homeless Merchant: `!homeless` refuses him.
+        // A homeless Merchant: `!homeless` refuses him (the flag is the
+        // vanilla gate — a home-less NPC is not homeless until flagged).
         let mut homeless = Npc::new(NpcKind::Merchant, 64.0, 100.0, 1, 0.0);
         homeless.hp = homeless.max_hp;
+        homeless.homeless = true;
         app.npcs.push(homeless);
         // A housed bound Goblin: his `net_id` folds onto the Tinkerer's
         // row (head 8), but the C#'s type 105 has no head row — excluded.
