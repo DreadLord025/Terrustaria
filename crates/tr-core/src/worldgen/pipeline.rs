@@ -13440,7 +13440,11 @@ mod tests {
         for kind in [56u16, 137, 162, 190, 192, 225, 226, 229, 232, 481, 482, 483, 484, 659] {
             assert!(TILE_SOLID.has(kind) && w.tile_solid_live(kind), "boot {kind} solid");
         }
-        assert!(w.tile_solid_live(1) && !w.tile_solid_live(0), "table fallback");
+        // TileID 0/1 = Dirt/Stone (both `tileSolid` boot true), 3 = Plants (false).
+        assert!(
+            w.tile_solid_live(1) && w.tile_solid_live(0) && !w.tile_solid_live(3),
+            "table fallback"
+        );
 
         // Spawn Point window state: SmoothWorld cleared 190/192/481-483,
         // Reset cleared 659, CaveWalls/TemplePart2 cleared 162/232, Piles

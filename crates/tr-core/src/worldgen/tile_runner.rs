@@ -1074,6 +1074,11 @@ mod tests {
         replay.range(-10, 11); // initial velocity x
         replay.range(-10, 11); // initial velocity y
         replay.range(0, 4); // the num3 lottery
+        // A06-0016: every `PlaceWall` write runs `SquareWallFrame(k, l)`, whose
+        // centre reset roll (`Next(0, 3)`) rides the same pass stream. The arm
+        // writes wall 15 (lava_line 0), so the four-neighbour gate (`!= 64`,
+        // `:78006-78015`) passes for every candidate inside the 0.45 disc and
+        // each one draws its reset roll.
         for k in 48i32..52 {
             for l in 48i32..52 {
                 let w1 = replay.range(-10, 11) as f64;
@@ -1085,6 +1090,7 @@ mod tests {
                 let w2 = replay.range(-10, 11) as f64; // :78003 — the 0.45 wobble
                 if manhattan < 4.0 * 0.45 * (1.0 + w2 * 0.01) {
                     replay.range(0, 4); // :78005 — the lava-line split draw
+                    replay.range(0, 3); // :75970 — SquareWallFrame centre reset roll
                 }
             }
         }

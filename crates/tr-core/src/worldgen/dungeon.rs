@@ -7478,7 +7478,6 @@ mod tests {
         let blocking = [(40, 40, 61, 61)];
         let mut wb = flat_world(100, 120, 100);
         let mut rb = HallSeed::new(0xA06);
-        let mut mirror = HallSeed::new(0xA06);
         let mut loot_b = DungeonLootCycle::new();
         let mut hell_b = 0usize;
         let placed_b = generate_regular_chest(
@@ -7500,14 +7499,18 @@ mod tests {
             "no chest lands when the pit bounds veto"
         );
         // `DungeonUtils.cs:337-342`: the two `NextDouble` draws run BEFORE the
-        // gate and the veto returns before the loot/style draws.
-        assert_eq!(rb.next_double(), mirror.next_double(), "draw 1 is NextDouble");
-        assert_eq!(rb.next_double(), mirror.next_double(), "draw 2 is NextDouble");
-        assert_eq!(
-            rb.next_double(),
-            mirror.next_double(),
-            "no third draw on the veto path"
-        );
+        // gate and the veto returns before the loot/style draws — the post-veto
+        // stream equals a fresh stream advanced by exactly those two draws.
+        let mut mirror = HallSeed::new(0xA06);
+        let _ = mirror.next_double();
+        let _ = mirror.next_double();
+        for i in 0..4 {
+            assert_eq!(
+                rb.next_double(),
+                mirror.next_double(),
+                "no draw past the two NextDouble picks on the veto path ({i})"
+            );
+        }
         assert_eq!(loot_b.style, 0, "the loot cycle did not advance on veto");
 
         // Control: with no generated-feature bounds the same call passes the
@@ -7531,8 +7534,8 @@ mod tests {
         assert!(placed_a, "no pit bounds -> the chest places");
         assert_eq!(
             wa.tiles.iter().filter(|t| t.active() && t.kind == 21).count(),
-            2,
-            "the 2x2 chest writes two 21 cells"
+            4,
+            "the 2x2 chest writes four 21 cells"
         );
         assert_eq!(loot_a.style, 1, "the loot cycle advances once");
     }

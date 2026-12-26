@@ -3791,13 +3791,13 @@ mod tests {
             }
             for j in num4..num5 {
                 touched.push((ox + i, oy + j));
+                // A06-0016: after each cell's wall write `WorldGen.SquareWallFrame`
+                // (`MarbleBiome.cs:150`) draws its centre reset roll `Next(0, 3)`
+                // (`Framing.cs:390`; wall 178 is not a large-frame wall, never 21).
+                // The draw interleaves with the column rolls (inside the cell
+                // loop), not after all columns.
+                rep.range(0, 3);
             }
-        }
-        // A06-0016: after each cell's wall write `WorldGen.SquareWallFrame`
-        // (`MarbleBiome.cs:150`) draws its centre reset roll `Next(0, 3)`
-        // (`Framing.cs:390`; wall 178 is not a large-frame wall, never 21).
-        for _ in &touched {
-            rep.range(0, 3);
         }
         assert_eq!(rng.0, rep.0, "the column rolls replay the stream");
         assert!(!touched.is_empty(), "the witness is not vacuous");
@@ -4347,13 +4347,27 @@ mod tests {
         generate_holes_in_mud_walls(&mut world, &mut rng, gen_ws, main_ws);
         let mut rep = Rng(seed);
         for _ in 0..w / 4 {
-            let num = rep.range(20, w - 20);
-            let num2 = rep.range(gen_ws as i32 + 10, h - 200);
+            let mut num = rep.range(20, w - 20);
+            let mut num2 = rep.range(gen_ws as i32 + 10, h - 200);
+            // `JunglePass.cs:221-225`: a bare spot re-rolls both numbers until
+            // the cell carries mud wall 15 or 64 — model the same re-roll walk
+            // on the expected copy (the runner clears walls as it goes).
+            let mut rolls = 0i32;
+            while !matches!(expected.tile(num, num2).map_or(0, |t| t.wall), 64 | 15) {
+                rolls += 1;
+                if rolls > 200_000 {
+                    break;
+                }
+                num = rep.range(20, w - 20);
+                num2 = rep.range(gen_ws as i32 + 10, h - 200);
+            }
             assert!(
                 (gen_ws as i32 + 10..main_ws as i32 + 10).contains(&num2),
                 "hole row {num2} inside the GenVars.worldSurface band"
             );
-            mud_wall_runner(&mut expected, &mut rep, num, num2, main_ws);
+            if rolls <= 200_000 {
+                mud_wall_runner(&mut expected, &mut rep, num, num2, main_ws);
+            }
         }
         assert_eq!(rng.0, rep.0, "the hole draws ride GenVars.worldSurface");
         let walls = |world: &World| world.tiles.iter().map(|t| t.wall).collect::<Vec<u16>>();

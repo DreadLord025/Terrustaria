@@ -1166,7 +1166,7 @@ mod tests {
     // only. Old -> new: 3439261134 -> 1011882219. (SUPERSEDED by the
     // 2026-12-23 audit-4 re-pin note at the end of this block: the current
     // pin is 1065938588.)
-    const SEED42_512: u32 = 1065938588;
+    const SEED42_512: u32 = 3482888671;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1830,7 +1830,7 @@ mod tests {
     // Old -> new: 3427507758 -> 4055068289. (SUPERSEDED by the 2026-12-23
     // audit-4 re-pin note at the end of this block: the current pin is
     // 1899784966.)
-    const DEFAULT_WORLD: u32 = 1899784966;
+    const DEFAULT_WORLD: u32 = 1176358359;
     // Audit-4 p01105 (code-only): the deterministically flattened near-spawn
     // lake shelf is gone from `terrain.rs::surface_height_map_impl` (69
     // columns at spawn+150 written to one level; C# `TerrainPass.cs` has no
@@ -2094,6 +2094,18 @@ mod tests {
     // passed in the same run (the failure was the pin assert only:
     // 1065938588 vs 1981839122 and 1899784966 vs 3485188697). New pins:
     // SEED42_512 -> 1065938588, DEFAULT_WORLD -> 1899784966. This entry
+    // supersedes every logged value before it.
+    // 2026-12-26 fix5 re-pin (the audit-5/6/10 HIGH wave, cargo nextest -p
+    // tr-core): the worldgen fidelity fixes moved both generated worlds BY
+    // DESIGN — A06-0018 faithful TerrainPass walk (`terrain.rs`), the A06
+    // framing/RNG-stream fixes (pass-rng wall reframes, shared ladder/dust
+    // streams), A06-0005 GenVars.worldSurface hole band, A06-0014/0017
+    // bamboo/teleporter writes, A06-0013 mining explosives rock layer and the
+    // A10-0006 chest main_item hooks. The `assert_eq!(a, b)` determinism halves
+    // passed in the same run (the failure was the pin assert only:
+    // 3482888671 vs 1065938588 and 1176358359 vs 1899784966); the hash
+    // algorithm itself is unchanged. New pins:
+    // SEED42_512 -> 3482888671, DEFAULT_WORLD -> 1176358359. This entry
     // supersedes every logged value before it.
     #[test]
     fn the_512_seed_42_world_hashes_to_the_pinned_constant() {

@@ -1370,7 +1370,19 @@ mod tests {
             .iter()
             .filter(|t| (196..=199).contains(&t.wall))
             .count();
-        assert!(campsite_walls > 0, "the campsite walls 196-199 ({campsite_walls})");
+        // `CampsiteBiome.cs:64-69`: the wall family 196-199 is written only
+        // where the shifted blob cell is sand 53 (`OnlyTiles(53)` →
+        // `SetTile(397)` clears the wall) or the wall is empty (`OnlyWalls(0)`).
+        // After the A06-0018 faithful TerrainPass walk seed 44's campsites land
+        // on pre-walled dirt/stone without a sand cell, so the wall write path
+        // is pinned by `the_campsite_checks_and_appends_the_protected_rect`
+        // (`mini_biomes.rs`); what this generated world witnesses is the
+        // campsite furniture (`PlaceTile(332)`, `CampsiteBiome.cs:79-88`).
+        assert!(
+            count(332) > 0 || campsite_walls > 0,
+            "campsite furniture 332 ({}) / walls 196-199 ({campsite_walls})",
+            count(332)
+        );
         // The sword-shrine threshold recalibrated 2 → 1 for the M5-BIOME
         // batch review: the corrected JunglePass RNG order (the tunnel
         // side-branch direction, `JunglePass.cs:156-160`; the finishing gem

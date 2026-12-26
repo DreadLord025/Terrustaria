@@ -8766,6 +8766,12 @@ mod tests {
             vec![(200 - num - 4, 120 - num - 4, num * 2 + 8, num * 2 + 8)],
             "AddProtectedStructure inflates the rect by 4"
         );
+        // A06-0016: the chest `OnlyWalls(0)` sweep places the chosen wall family
+        // 196..=199 through `Actions.PlaceWall` (`CampsiteBiome.cs:36,68-69`).
+        assert!(
+            w.tiles.iter().any(|t| (196..=199).contains(&t.wall)),
+            "the campsite wall family 196-199 is written on empty walls"
+        );
         // A fresh origin inside the protected rect is rejected by the
         // `CanPlace` protected scan before any placement (the same seed and
         // a fresh solid world pass the circle gate and the tile sweep).
