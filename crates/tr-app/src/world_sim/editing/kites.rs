@@ -127,9 +127,9 @@ pub(super) fn kite_channel_release(app: &App, held: ItemSlot) -> bool {
             || app.map.as_ref().is_some_and(|m| m.open)
             || app.minimap_hover.is_some()
             // `:43206-43209` — `Main.LocalPlayerHasPendingInventoryActions`
-            // forces flag5 false (the hoisted clear's model, editing.rs).
-            || !app.mouse_item.is_air()
-            || app.fake_cursor.item_type() != 0
+            // forces flag5 false (the hoisted clear's model, editing.rs):
+            // an armed fake cursor only, not a held mouseItem (A01-0002).
+            || crate::app::clicks::local_player_has_pending_inventory_actions(app)
             // `:43210-43213` — the buffered switch forces flag5 false for
             // EVERY item, kites included.
             || app.selection.has_buffered_change())
@@ -153,8 +153,9 @@ pub(super) fn kite_channel_arm(app: &mut App, held: ItemSlot, hold_out: bool) ->
         || app.mine_down
         || !app.mine_released
         || app.selected == 58
-        || !app.mouse_item.is_air()
-        || app.fake_cursor.item_type() != 0
+        // `:31822` — `LocalPlayerHasPendingInventoryActions`: an armed fake
+        // cursor only, not a held mouseItem (A01-0002).
+        || crate::app::clicks::local_player_has_pending_inventory_actions(app)
         || app.selection.has_buffered_change()
     {
         return false;
@@ -609,9 +610,11 @@ mod w4_d16_kite_use_tests {
         app.mine_released = false;
         assert!(!kite_channel_arm(&mut app, held, true), "no releaseUseItem");
         app.mine_released = true;
+        // A held mouseItem is not a pending inventory action (A01-0002).
         app.mouse_item = ItemSlot { kind: 1, name: "", count: 1, prefix: 0 };
-        assert!(!kite_channel_arm(&mut app, held, true), "pending inventory actions");
+        assert!(kite_channel_arm(&mut app, held, true), "a held mouseItem is not pending");
         app.mouse_item = crate::item::EMPTY_SLOT;
+        app.player.as_mut().unwrap().channel = false;
         app.fake_cursor.add(99, 1, 0);
         assert!(!kite_channel_arm(&mut app, held, true), "the fake cursor pending");
         app.fake_cursor.reset();
@@ -633,7 +636,10 @@ mod w4_d16_kite_use_tests {
         // (`:43206-43209`).
         assert!(!kite_channel_release(&app, held));
         app.mouse_item = ItemSlot { kind: 1, name: "", count: 1, prefix: 0 };
-        assert!(kite_channel_release(&app, held), "pending inventory actions");
+        assert!(
+            !kite_channel_release(&app, held),
+            "a held mouseItem does not drop the channel (A01-0002)"
+        );
         app.mouse_item = crate::item::EMPTY_SLOT;
         app.fake_cursor.add(99, 1, 0);
         assert!(kite_channel_release(&app, held), "the fake cursor pending");

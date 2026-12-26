@@ -138,7 +138,8 @@ pub(crate) fn use_buckets(app: &mut App, tx: i32, ty: i32) -> bool {
     // `itemAnimation == 0` (`:24892-24895`), so an extra `attack_cd` gate
     // delayed the auto-reuse by one tick (15 vs 14 tick cycle). The same
     // gate vetoes a buffered selection change (`:43143`
-    // `HasBufferedChange`) and pending inventory actions (`:52704-52707`).
+    // `HasBufferedChange`) and pending inventory actions (`:52704-52707`: an
+    // armed fake cursor only, not a held mouseItem — A01-0002).
     // `start_use_timers` is the port's
     // ApplyItemAnimation + reuse-lock + UseSound seam (buckets carry no
     // UseSound, so the start is silent). `item_time` is left alone — the C#
@@ -147,7 +148,7 @@ pub(crate) fn use_buckets(app: &mut App, tx: i32, ty: i32) -> bool {
         && !app.mouse_interface_now()
         && app.swing <= 0.0
         && app.reuse_delay <= 0.0
-        && app.mouse_item.is_air()
+        && !crate::app::clicks::local_player_has_pending_inventory_actions(app)
         && !app.selection.has_buffered_change()
     {
         super::start_use_timers(app, held);

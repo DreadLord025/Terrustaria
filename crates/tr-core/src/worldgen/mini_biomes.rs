@@ -86,11 +86,10 @@ pub(crate) fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
-    if (t.kind == 190 && !world.tile_solid_190) || (t.kind == 192 && !world.tile_solid_192) {
-        return false;
-    }
+    // `A06-0015`: live `Main.tileSolid` (190/192/481-483/484/659 windows at
+    // the MicroBiomes/TrackGenerator call sites).
     t.active()
-        && crate::tiledata::TILE_SOLID.has(t.kind)
+        && world.tile_solid_live(t.kind)
         && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
         && t.slope() == 0
@@ -101,14 +100,45 @@ fn active_at(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| t.active())
 }
 
+/// `Actions.ClearWall(frameNeighbors: true)` (`Actions.cs:171-185` →
+/// `WorldUtils.ClearWall`, `WorldUtils.cs:67-77`): wall 0, then
+/// `WorldGen.SquareWallFrame` on the four neighbours only (no centre call).
+/// `Framing.WallFrame` has no generatingWorld guard, so each neighbour reframe
+/// draws its centre reset roll on the pass stream (A06-0016).
+fn clear_wall_action_neighbors(world: &mut World, rng: &mut super::Rng, x: i32, y: i32) {
+    if let Some(t) = world.tile_mut(x, y) {
+        t.wall = 0;
+    }
+    crate::framing::reframe_walls_area_with_rng(world, x + 1, y, 1, true, &mut rng.0);
+    crate::framing::reframe_walls_area_with_rng(world, x - 1, y, 1, true, &mut rng.0);
+    crate::framing::reframe_walls_area_with_rng(world, x, y + 1, 1, true, &mut rng.0);
+    crate::framing::reframe_walls_area_with_rng(world, x, y - 1, 1, true, &mut rng.0);
+}
+
+/// `Actions.PlaceWall(type)` (`Actions.cs:524-549`, default `neighbors: true`):
+/// the wall write, then `WorldGen.SquareWallFrame` for the cell and its four
+/// neighbours (five 3×3 wall reframes with the centre reset roll on the pass
+/// stream — A06-0016; the `wall_variety.rs::place_wall_skip` precedent). The
+/// tile half of `SquareTileFrame` stays deferred under generatingWorld.
+fn place_wall_action(world: &mut World, rng: &mut super::Rng, x: i32, y: i32, wall: u16) {
+    if let Some(t) = world.tile_mut(x, y) {
+        t.wall = wall;
+    }
+    crate::framing::reframe_walls_area_with_rng(world, x, y, 1, true, &mut rng.0);
+    crate::framing::reframe_walls_area_with_rng(world, x + 1, y, 1, true, &mut rng.0);
+    crate::framing::reframe_walls_area_with_rng(world, x - 1, y, 1, true, &mut rng.0);
+    crate::framing::reframe_walls_area_with_rng(world, x, y - 1, 1, true, &mut rng.0);
+    crate::framing::reframe_walls_area_with_rng(world, x, y + 1, 1, true, &mut rng.0);
+}
+
 /// `HouseBuilder.PlaceEmptyRooms`'s interior chain (`HouseBuilder.cs:417`):
 /// `Actions.ClearTile` → `WorldUtils.ClearTile` → `Tile.ClearTile`
 /// (`Actions.cs:155-169`, `Tile.cs:123-128`: slope/half-brick cleared,
 /// active/inActive off — the stale kind, frames, paint, coating, wall, wall
 /// frames and liquid survive), then `Actions.PlaceWall(WallType)`
-/// (`Actions.cs:524-549`: the wall write; `SquareWallFrame` rides the
-/// deferred wall framer like every micro pass).
-fn clear(world: &mut World, x: i32, y: i32, wall: u16) {
+/// (`Actions.cs:538-545`: the wall write + five `SquareWallFrame` calls;
+/// A06-0016 — the centre reset roll rides the pass stream).
+fn clear(world: &mut World, x: i32, y: i32, wall: u16, rng: &mut super::Rng) {
     if x < 2 || y < 2 || x >= world.width - 2 || y >= world.height - 2 {
         return;
     }
@@ -116,6 +146,11 @@ fn clear(world: &mut World, x: i32, y: i32, wall: u16) {
     let t = &mut world.tiles[i];
     t.clear_tile();
     t.wall = wall;
+    crate::framing::reframe_walls_area_with_rng(world, x, y, 1, true, &mut rng.0);
+    crate::framing::reframe_walls_area_with_rng(world, x + 1, y, 1, true, &mut rng.0);
+    crate::framing::reframe_walls_area_with_rng(world, x - 1, y, 1, true, &mut rng.0);
+    crate::framing::reframe_walls_area_with_rng(world, x, y - 1, 1, true, &mut rng.0);
+    crate::framing::reframe_walls_area_with_rng(world, x, y + 1, 1, true, &mut rng.0);
 }
 
 /// `Actions.SetTileKeepWall` (`Actions.cs:272-307`) and `WorldGen.PlaceTile`'s
@@ -1142,20 +1177,26 @@ fn age_room(
             if rng.next_f64() < 0.85 {
                 continue;
             }
-            blotches(rng, x, y, 2, 2, 2, 2, 0.3, |bx, by| {
+            let mut cells: Vec<(i32, i32)> = Vec::new();
+            blotches(rng, x, y, 2, 2, 2, 2, 0.3, |bx, by| cells.push((bx, by)));
+            for (bx, by) in cells {
                 let Some(t) = world.tile(bx, by) else {
-                    return;
+                    continue;
                 };
                 if t.wall != wall_type {
-                    return;
+                    continue;
                 }
                 if t.active() && SKIP_TILES.contains(&t.kind) {
-                    return;
+                    continue;
                 }
-                if let Some(t) = world.tile_mut(bx, by) {
-                    t.wall = if clear_walls { 0 } else { 2 };
+                if clear_walls {
+                    // `Actions.ClearWall(frameNeighbors: true)` (`Actions.cs:171-185`).
+                    clear_wall_action_neighbors(world, rng, bx, by);
+                } else {
+                    // `Actions.PlaceWall(2)` (`Actions.cs:524-549`).
+                    place_wall_action(world, rng, bx, by, 2);
                 }
-            });
+            }
         }
     }
     // `:37`: `Dither(0.95)` + `OnlyTiles(30, 321, 158)` + `ClearTile`.
@@ -1276,13 +1317,21 @@ fn age_room_ice(
             if rng.next_f64() < 0.85 {
                 continue;
             }
+            let mut cells: Vec<(i32, i32)> = Vec::new();
             blotches(rng, x, y, 2, 2, 2, 2, 0.8, |bx, by| {
                 if skip_tiles(world, bx, by, &SKIP) {
-                    if let Some(t) = world.tile_mut(bx, by) {
-                        t.wall = if clear_walls { 0 } else { 40 };
-                    }
+                    cells.push((bx, by));
                 }
             });
+            for (bx, by) in cells {
+                if clear_walls {
+                    // `Actions.ClearWall(frameNeighbors: true)` (`Actions.cs:171-185`).
+                    clear_wall_action_neighbors(world, rng, bx, by);
+                } else {
+                    // `Actions.PlaceWall(40)` (`Actions.cs:524-549`).
+                    place_wall_action(world, rng, bx, by, 40);
+                }
+            }
         }
     }
 }
@@ -1349,13 +1398,16 @@ fn age_room_desert(
             if rng.next_f64() < 0.8 {
                 continue;
             }
+            let mut cells: Vec<(i32, i32)> = Vec::new();
             blotches(rng, x, y, 2, 2, 2, 2, 0.3, |bx, by| {
                 if world.tile(bx, by).is_some_and(|t| t.wall == wall_type) {
-                    if let Some(t) = world.tile_mut(bx, by) {
-                        t.wall = 216;
-                    }
+                    cells.push((bx, by));
                 }
             });
+            for (bx, by) in cells {
+                // `DesertHouseBuilder.cs:34`: `Actions.PlaceWall(216)`.
+                place_wall_action(world, rng, bx, by, 216);
+            }
         }
     }
 }
@@ -1424,11 +1476,16 @@ fn age_room_jungle(
             if rng.next_f64() < 0.85 {
                 continue;
             }
+            let mut cells: Vec<(i32, i32)> = Vec::new();
             blotches(rng, x, y, 2, 2, 2, 2, 0.3, |bx, by| {
-                if let Some(t) = world.tile_mut(bx, by) {
-                    t.wall = 64;
+                if world.tile(bx, by).is_some() {
+                    cells.push((bx, by));
                 }
             });
+            for (bx, by) in cells {
+                // `JungleHouseBuilder.cs:32`: `Actions.PlaceWall(64)`.
+                place_wall_action(world, rng, bx, by, 64);
+            }
         }
     }
 }
@@ -1481,11 +1538,16 @@ fn age_room_granite(
             if rng.next_f64() < 0.85 {
                 continue;
             }
+            let mut cells: Vec<(i32, i32)> = Vec::new();
             blotches(rng, x, y, 2, 2, 2, 2, 0.3, |bx, by| {
-                if let Some(t) = world.tile_mut(bx, by) {
-                    t.wall = 180;
+                if world.tile(bx, by).is_some() {
+                    cells.push((bx, by));
                 }
             });
+            for (bx, by) in cells {
+                // `GraniteHouseBuilder.cs:31`: `Actions.PlaceWall(180)`.
+                place_wall_action(world, rng, bx, by, 180);
+            }
         }
     }
 }
@@ -1534,11 +1596,16 @@ fn age_room_marble(
             if rng.next_f64() < 0.85 {
                 continue;
             }
+            let mut cells: Vec<(i32, i32)> = Vec::new();
             blotches(rng, x, y, 2, 2, 2, 2, 0.3, |bx, by| {
-                if let Some(t) = world.tile_mut(bx, by) {
-                    t.wall = 178;
+                if world.tile(bx, by).is_some() {
+                    cells.push((bx, by));
                 }
             });
+            for (bx, by) in cells {
+                // `MarbleHouseBuilder.cs:31`: `Actions.PlaceWall(178)`.
+                place_wall_action(world, rng, bx, by, 178);
+            }
         }
     }
 }
@@ -1888,6 +1955,7 @@ fn place_stairs(
     rooms: &[(i32, i32, i32, i32)],
     platform_style: i32,
     wall_type: u16,
+    rng: &mut super::Rng,
 ) {
     for i in 1..rooms.len() {
         let (rx, ry, rw, rh) = rooms[i];
@@ -1919,11 +1987,10 @@ fn place_stairs(
                 continue;
             }
             // `Actions.Clear()` → `Tile.ClearEverything` then
-            // `Actions.PlaceWall(WallType)` (`Actions.cs:146-153`, `:524-549`).
+            // `Actions.PlaceWall(WallType)` (`Actions.cs:146-153`, `:524-549`:
+            // wall write + five `SquareWallFrame` calls, A06-0016).
             super::desert_entrances::clear_everything(world, x, by);
-            if let Some(t) = world.tile_mut(x, by) {
-                t.wall = wall_type;
-            }
+            place_wall_action(world, rng, x, by, wall_type);
             place_platform_action(world, x, by, platform_style);
         }
     }
@@ -2670,7 +2737,9 @@ fn fallback_buried_chest(
     ) else {
         return false;
     };
-    super::chest_stock::stock_placed_chest_plain_flag12(
+    // A10-0001: carry the core-resolved `flag2` (the ice arm, incl. its 1/20
+    // Extractinator 997) so the hook does not drop it on the fallback path.
+    super::chest_stock::stock_placed_chest_resolved(
         world,
         stock.as_deref_mut(),
         rng,
@@ -2683,6 +2752,7 @@ fn fallback_buried_chest(
         false,
         Some(place.plain_wood),
         place.flag12,
+        place.flag2,
     );
     true
 }
@@ -2837,7 +2907,7 @@ fn place_cave_house(
         }
         for px in (rx + 1)..(rx + rw - 1) {
             for py in (ry + 1)..(ry + rh - 1) {
-                clear(world, px, py, mats.wall_type);
+                clear(world, px, py, mats.wall_type, rng);
             }
         }
         gv.protected_structures.push((rx - 8, ry - 8, rw + 16, rh + 16));
@@ -2845,7 +2915,7 @@ fn place_cave_house(
     // `HouseBuilder.cs:397-402`: the Place chain between PlaceEmptyRooms and
     // AgeRoom, in C# order — PlaceStairs, PlaceDoors, PlacePlatforms,
     // PlaceSupportBeams, PlaceBiomeSpecificPriorityTool, FillRooms.
-    place_stairs(world, &rooms, mats.platform_style, mats.wall_type);
+    place_stairs(world, &rooms, mats.platform_style, mats.wall_type, rng);
     place_doors(world, &rooms, mats.door_style, rng);
     place_platforms(world, &rooms, mats.platform_style);
     place_support_beams(world, &rooms, &mats, rng);
@@ -3110,19 +3180,26 @@ fn place_buried_chest_at(
     );
     match p {
         Some(p) => {
-            super::chest_stock::stock_placed_chest_plain_flag12(
+            super::chest_stock::stock_placed_chest_resolved(
                 world,
                 stock.as_deref_mut(),
                 rng,
                 p.x,
                 p.y,
-                p.style,
+                // A06-0012 / WorldGen.cs:17133,17159,36435: the scatter calls
+                // pass `chestStyle = -1`; `p.style` is the core-resolved
+                // `num9` (separate `resolved_style` slot), not the argument.
+                -1,
                 p.style,
                 p.kind,
-                0,
+                // A10-0006 / WorldGen.cs:36534,36647: the stocking main is the
+                // placement core's resolved num10 (hell/desert/ice/getGood 52).
+                p.main_item,
                 false,
                 Some(p.plain_wood),
                 p.flag12,
+                // A10-0001: carry the core-resolved flag2 alongside flag12.
+                p.flag2,
             );
             true
         }
@@ -3518,54 +3595,63 @@ fn place_campsite(
         }
     }
     // `:67-69`: the `Slime(num)` + `Blotches(num2,num2,num2,1,1.0)` body.
+    // `Shapes.Slime` emits its cells row by row; each cell's chain runs its
+    // Blotches draws and then the per-cell `PlaceWall(type)` `SquareWallFrame`
+    // rolls (`CampsiteBiome.cs:68`, A06-0016) on the same pass stream, so the
+    // shape cells are materialised first and replayed in the same order.
     let mut shape: Vec<(i32, i32)> = Vec::new();
+    let mut slime_cells: Vec<(i32, i32)> = Vec::new();
     for_slime(
-        |x, y| {
-            blotches(
-                rng,
-                x,
-                y,
-                num2,
-                num2,
-                num2,
-                1,
-                1.0,
-                |bx, by| {
-                    shape.push((bx, by));
-                    // `Offset(0,-2)` then the tile/wall actions. The C# chain
-                    // is `OnlyTiles(53)` → `SetTile(397)` → `OnlyWalls(0)` →
-                    // `PlaceWall(type)` (`CampsiteBiome.cs:68`): a cell that
-                    // fails `OnlyTiles` never reaches the wall write.
-                    if world
-                        .tile(bx, by - 2)
-                        .is_some_and(|t| t.active() && t.kind == 53)
-                    {
-                        // `Actions.SetTile(397)` clears everything but the
-                        // wiring/actuator bits (the wall included), then writes
-                        // the type — so the following `OnlyWalls(0)` always
-                        // passes and the wall is placed.
-                        set_tile_clear(world, bx, by - 2, 397);
-                        if let Some(t) = world.tile_mut(bx, by - 2) {
-                            t.wall = wall_type;
-                        }
-                    }
-                },
-            );
-        },
+        |x, y| slime_cells.push((x, y)),
         ox,
         oy,
         num,
         1.0,
         1.0,
     );
+    for (x, y) in slime_cells {
+        let mut wall_cells: Vec<(i32, i32)> = Vec::new();
+        blotches(
+            rng,
+            x,
+            y,
+            num2,
+            num2,
+            num2,
+            1,
+            1.0,
+            |bx, by| {
+                shape.push((bx, by));
+                // `Offset(0,-2)` then the tile/wall actions. The C# chain
+                // is `OnlyTiles(53)` → `SetTile(397)` → `OnlyWalls(0)` →
+                // `PlaceWall(type)` (`CampsiteBiome.cs:68`): a cell that
+                // fails `OnlyTiles` never reaches the wall write.
+                if world
+                    .tile(bx, by - 2)
+                    .is_some_and(|t| t.active() && t.kind == 53)
+                {
+                    // `Actions.SetTile(397)` clears everything but the
+                    // wiring/actuator bits (the wall included), then writes
+                    // the type — so the following `OnlyWalls(0)` always
+                    // passes and the wall is placed.
+                    set_tile_clear(world, bx, by - 2, 397);
+                    wall_cells.push((bx, by - 2));
+                }
+            },
+        );
+        for (wx, wy) in wall_cells {
+            // `Actions.PlaceWall(type)` (`Actions.cs:538-545`): the wall
+            // write + five `SquareWallFrame` calls.
+            place_wall_action(world, rng, wx, wy, wall_type);
+        }
+    }
     // The second `ModShapes.All(data)` sweep (no offset): clear, drain, wall.
     for &(x, y) in &shape {
         clear_tile_keep(world, x, y);
         set_liquid(world, x, y, crate::tile::LiquidKind::Water, 0);
         if world.tile(x, y).is_some_and(|t| t.wall == 0) {
-            if let Some(t) = world.tile_mut(x, y) {
-                t.wall = wall_type;
-            }
+            // `OnlyWalls(0)` → `Actions.PlaceWall(type)` (`CampsiteBiome.cs:69`).
+            place_wall_action(world, rng, x, y, wall_type);
         }
     }
     // `:70-73`: `Searches.Down(10)` for solid.
@@ -4294,12 +4380,13 @@ pub(crate) fn pass_sword_shrines_protected(
                     set_liquid(world, px, py, crate::tile::LiquidKind::Water, 255);
                 }
             }
-            // `:96`: `PlaceWall(68)` then `OnlyTiles(2)`, `Offset(0,1)",
+            // `:96`: `PlaceWall(68)` (`Actions.cs:538-545`: wall write + five
+            // `SquareWallFrame` calls, A06-0016) then `OnlyTiles(2)`, `Offset(0,1)",
             // `ActionVines(3,5,382)`.
             for &(sx, sy) in &shape {
                 let (px, py) = (point.0 + sx, point.1 + sy);
-                if let Some(t) = world.tile_mut(px, py) {
-                    t.wall = 68;
+                if world.tile(px, py).is_some() {
+                    place_wall_action(world, rng, px, py, 68);
                 }
                 if world.tile(px, py).is_some_and(|t| t.active() && t.kind == 2) {
                     let len = rng.range(3, 6);
@@ -5103,8 +5190,9 @@ fn shape_root(
 /// (`AddBuriedChest(result.X + 3, result.Y - 1, GetNextJungleChestItem(),
 /// false, 10, false, 0)`, `:89`).
 ///
-/// Deviations (ANALYSIS "Micro-biomes"): the `SetFrames`/`PlaceWall`
-/// framing rides the post-pipeline framing seam. The chest rides the shared
+/// Deviations (ANALYSIS "Micro-biomes"): the `SetFrames` framing rides the
+/// post-pipeline framing seam; the `Actions.PlaceWall(78)` `SquareWallFrame`
+/// calls are live (A06-0016). The chest rides the shared
 /// `buried_chest::add_buried_chest` core (the remix centre-bottom veto, the
 /// special-seed arms and the stocking); the `dualDungeons` origin veto rides
 /// [`pass_mahogany_trees`].
@@ -5209,12 +5297,13 @@ pub(crate) fn place_mahogany_tree(
                 set_tile_clear(w, x, y, 383);
             }
         });
-        // `:56`: the hollow interior — ClearTile + PlaceWall(78).
+        // `:56`: the hollow interior — ClearTile + PlaceWall(78) (the wall
+        // write + five `SquareWallFrame` calls, `Actions.cs:538-545`, A06-0016).
         rect_gen(world, sx + 2, sy, 2 + (off - prev).abs(), 5, |w, x, y| {
             if mahogany_guard(w, x, y) {
                 clear_tile_keep(w, x, y);
-                if let Some(t) = w.tile_mut(x, y) {
-                    t.wall = 78; // Actions.PlaceWall (`Actions.cs:524-549`)
+                if w.tile(x, y).is_some() {
+                    place_wall_action(w, rng, x, y, 78);
                 }
             }
         });
@@ -5222,8 +5311,8 @@ pub(crate) fn place_mahogany_tree(
         rect_gen(world, rx + prev + 2, ry - i * 5, 2, 2, |w, x, y| {
             if mahogany_guard(w, x, y) {
                 clear_tile_keep(w, x, y);
-                if let Some(t) = w.tile_mut(x, y) {
-                    t.wall = 78;
+                if w.tile(x, y).is_some() {
+                    place_wall_action(w, rng, x, y, 78);
                 }
             }
         });
@@ -6318,6 +6407,11 @@ fn explosive_trap_count(count: i32, flags: crate::seeds::SeedFlags) -> i32 {
 /// `SEED42_512` is unchanged. The `DualDungeons` +
 /// `InAnyPotentialDungeonBounds` veto (`WorldGen.cs:21263-21268`) skips the
 /// `Place` on a vetoed draw while keeping the budget decrement/attempt.
+///
+/// Band arguments (`WorldGen.cs:21255-21261`): `world_surface` is
+/// `(int)Main.worldSurface` (remix top) and `rock_layer` is
+/// `(int)GenVars.rockLayer` — the RAW running line (`world.rock_raw`), not the
+/// /6-snapped `Main.rockLayer` (A06-0013).
 pub(crate) fn pass_mining_explosives(
     world: &mut World,
     world_surface: f64,
@@ -6337,8 +6431,10 @@ pub(crate) fn pass_mining_explosives(
     if x_hi < x_lo {
         return 0;
     }
-    // `:21255-21261`: the classic band is rockLayer..maxY-200; remix swaps
-    // to worldSurface..maxY-rockLayer.
+    // `:21255-21261`: the classic band is GenVars.rockLayer..maxY-200; remix
+    // swaps to worldSurface..maxY-GenVars.rockLayer. A06-0013: the caller
+    // passes the RAW running `GenVars.rockLayer` (`world.rock_raw`), not the
+    // /6-snapped `Main.rockLayer`.
     let y_lo = if remix { world_surface as i32 } else { rock_layer as i32 };
     let y_hi = world.height - if remix { rock_layer as i32 } else { 200 };
     if y_hi <= y_lo {
@@ -7046,6 +7142,149 @@ mod tests {
             rock_high: 440.0,
         });
         gv
+    }
+
+    /// A10-0006 / WorldGen.cs:36534,36647: the underworld chest core picks
+    /// `hellChestItem[hellChest]` into `BuriedChestPlace::main_item`; the
+    /// stocking hook must receive that resolved main (not 0, which the app
+    /// hook turns into the table head 274).
+    #[test]
+    fn a10_0006_underworld_chest_hook_receives_core_resolved_main() {
+        use super::super::chest_stock::{ChestSiteEvent, ChestStockHook, WorldGenRand};
+        let mut w = World::new("hell".into(), 200, 500);
+        for y in 0..500 {
+            for x in 0..200 {
+                let i = w.index(x, y);
+                w.tiles[i].kind = 1;
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        // Air pocket rows 480..484 over the floor row 484 (> height - 205).
+        for y in 480..484 {
+            for x in 90..110 {
+                let i = w.index(x, y);
+                w.tiles[i].flags &= !FLAG_ACTIVE;
+            }
+        }
+        let mut gv = crate::worldgen::pipeline::GenVars::default();
+        gv.hell_chest = 0;
+        gv.hell_chest_item = [220, 112, 218, 3019, 274];
+        let flags = super::super::buried_chest::ChestSeedFlags::default();
+        let mut seen: Vec<(i32, i32, u16)> = Vec::new();
+        let placed;
+        {
+            let mut hook = |ev: &ChestSiteEvent, _rng: &mut dyn WorldGenRand| -> Vec<crate::save::ChestItem> {
+                seen.push((ev.chest_style, ev.resolved_style, ev.main_item));
+                Vec::new()
+            };
+            let hook_ref: &mut ChestStockHook<'_> = &mut hook;
+            placed = place_buried_chest_at(
+                &mut w,
+                &mut gv,
+                100,
+                480,
+                20.0,
+                200.0,
+                flags,
+                &mut Rng(7),
+                &mut Some(hook_ref),
+            );
+        }
+        assert!(placed, "the pocket floor takes the underworld chest");
+        assert_eq!(seen.len(), 1, "one chest stocked");
+        assert_eq!(
+            (seen[0].0, seen[0].1),
+            (-1, 4),
+            // A06-0012: the scatter call's chestStyle argument is -1; the hell
+            // arm resolves num9 to 4 in the separate resolved_style slot.
+            "chestStyle stays -1, the hell arm retypes the chest to style 4"
+        );
+        assert_eq!(
+            seen[0].2, 220,
+            "the hook gets hellChestItem[hellChest], not 0/274 (a10_0006)"
+        );
+        assert_eq!(gv.hell_chest, 1, "the hell counter advanced");
+    }
+
+    /// A06-0012 / WorldGen.cs:17133,17159,36435-36439: the cave/underworld
+    /// scatter calls `AddBuriedChest(..., chestStyle: -1, ...)`, so the
+    /// stocking event carries `chest_style = -1` (the argument the C# flag
+    /// tests read) and the core-resolved `num9` in `resolved_style`, with the
+    /// core-resolved main in `main_item`.
+    #[test]
+    fn a06_0012_scatter_chest_event_keeps_call_site_style_and_resolved_main() {
+        use super::super::chest_stock::{ChestSiteEvent, ChestStockHook, WorldGenRand};
+        let flags = super::super::buried_chest::ChestSeedFlags::default();
+        let run = |desert_walls: bool, pocket_top: i32| -> (Vec<(i32, i32, u16, u16)>, usize) {
+            let mut w = World::new("scatter".into(), 200, 500);
+            for y in 0..500 {
+                for x in 0..200 {
+                    let i = w.index(x, y);
+                    w.tiles[i].kind = 1;
+                    w.tiles[i].flags |= FLAG_ACTIVE;
+                    if desert_walls {
+                        w.tiles[i].wall = 187;
+                    }
+                }
+            }
+            // Air pocket rows `pocket_top..pocket_top + 4` over the floor row
+            // `pocket_top + 4` (hell: row 484 > 500 - 205; desert: 154 <= 295).
+            for y in pocket_top..pocket_top + 4 {
+                for x in 90..110 {
+                    let i = w.index(x, y);
+                    w.tiles[i].flags &= !FLAG_ACTIVE;
+                }
+            }
+            let mut gv = crate::worldgen::pipeline::GenVars::default();
+            gv.hell_chest = 0;
+            gv.hell_chest_item = [220, 112, 218, 3019, 274];
+            let mut seen: Vec<(i32, i32, u16, u16)> = Vec::new();
+            let placed;
+            {
+                let mut hook = |ev: &ChestSiteEvent,
+                                _rng: &mut dyn WorldGenRand|
+                 -> Vec<crate::save::ChestItem> {
+                    seen.push((ev.chest_style, ev.resolved_style, ev.chest_tile_type, ev.main_item));
+                    Vec::new()
+                };
+                let hook_ref: &mut ChestStockHook<'_> = &mut hook;
+                placed = place_buried_chest_at(
+                    &mut w,
+                    &mut gv,
+                    100,
+                    pocket_top,
+                    20.0,
+                    200.0,
+                    flags,
+                    &mut Rng(7),
+                    &mut Some(hook_ref),
+                );
+            }
+            assert!(placed, "the pocket floor takes the chest");
+            assert_eq!(seen.len(), 1, "one chest stocked");
+            (seen, gv.hell_chest)
+        };
+        // Underworld scatter: chestStyle -1, resolved num9 = 4, hell main.
+        let (seen, hell) = run(false, 480);
+        assert_eq!(
+            (seen[0].0, seen[0].1, seen[0].2),
+            (-1, 4, 21),
+            "hell: chestStyle argument -1, resolved style 4, kind 21"
+        );
+        assert_eq!(seen[0].3, 220, "hell main is hellChestItem[hellChest]");
+        assert_eq!(hell, 1, "the hell counter advanced");
+        // Underground desert scatter: chestStyle -1, resolved num9 = 10, kind 467.
+        let (seen, _) = run(true, 150);
+        assert_eq!(
+            (seen[0].0, seen[0].1, seen[0].2),
+            (-1, 10, 467),
+            "desert: chestStyle argument -1, resolved style 10, kind 467"
+        );
+        assert!(
+            matches!(seen[0].3, 4056 | 4055 | 4262 | 4263 | 4061 | 4062 | 4276),
+            "desert main is the core SelectRandom pick, got {}",
+            seen[0].3
+        );
     }
 
     /// Run only the cave-house loop (the chest/underworld/desert counts 0) —
@@ -9074,7 +9313,7 @@ mod tests {
         // (21,41)..(26,46) with slope 1 (CreateStairsList's right-shift arm).
         let mut w = World::new("st".into(), 80, 80);
         let rooms = vec![(20, 20, 15, 8), (20, 40, 15, 8)];
-        place_stairs(&mut w, &rooms, 0, 27);
+        place_stairs(&mut w, &rooms, 0, 27, &mut Rng(1));
         let t = w.tile(21, 41).expect("stair head");
         assert!(t.active() && t.kind == 19, "platform stair head");
         assert_eq!(t.slope(), 1, "slope 1 for dir == 1");
@@ -9275,7 +9514,11 @@ mod tests {
             | crate::tile::FLAG_INACTIVE
             | crate::tile::FLAG_HALF_BRICK
             | crate::tile::FLAG_ACTUATOR;
-        clear(&mut w, 20, 20, 27);
+        // A06-0016: `Actions.PlaceWall(27)` also runs `SquareWallFrame(x, y)`
+        // (`Actions.cs:538-545`, `Framing.cs:390`), so the stale wall frame is
+        // re-rolled on the pass stream right here.
+        let mut rng = Rng(0x27);
+        clear(&mut w, 20, 20, 27, &mut rng);
         let t = &w.tiles[i];
         assert_eq!(t.wall, 27, "PlaceWall writes the interior wall");
         assert_eq!(t.kind, 53, "the stale kind survives ClearTile");
@@ -9291,7 +9534,13 @@ mod tests {
             crate::tile::LiquidKind::Lava,
             "the liquid kind survives"
         );
-        assert_eq!(t.wall_frame, 4 | (2 << 4), "wall frames survive until the framer");
+        let mut expected = Rng(0x27);
+        let rolled = expected.range(0, 3);
+        assert_eq!(rng.0, expected.0, "one centre reset roll on the pass stream");
+        assert_eq!(
+            w.wall_frame_number(i) as i32, rolled,
+            "the wall variant is the pass-stream reset roll"
+        );
     }
 
     /// c3294: `put()` mirrors `Actions.SetTileKeepWall` (`Actions.cs:287-307`):

@@ -19308,26 +19308,22 @@ Deviations and accepted changes:
   `fill_terrain`. The wall pre-lay is the compact baseline consumed through
   `cave_walls.rs::BASELINE_WALLS` (see "Cave decorations" and the mud-wall arm
   above); the ash floor is the Underworld pass stand-in.
-- **Terrain height map is the compact fbm model, not the `TerrainPass` walk**
-  (audit c31886/c31891). `terrain.rs::surface_height_map_impl` builds
-  `heights[x]` from two fbm octaves (`avg + hills*42 + detail*5`) with the
-  synthetic spawn plateau, desert dunes, the 3x +/-1 slope smoothing, a fixed
-  lake span and the flat beach shelf; it does not run the vanilla per-column
-  feature state machine (`TerrainPass.cs:88-205`: `Next(0,5)`/`Next(5,40)`
-  feature runs, `GenerateWorldSurfaceOffset` at `:293-401`), a seeded `num3`
-  walk, `SurfaceHistory(500)` (`:86`) or `RetargetSurfaceHistory` (`:189-204`,
-  `:403-427`). The walk's RNG schedule is replayed only for the stream
-  position (`pipeline.rs::replay_terrain_walk`), so heights do not come from
-  it. The near-beach shelf is held at `sea_level = 0.21 H`
-  (`height * 21 / 100`) instead of the C# per-column beach clamp
-  `[num10 H, num9 = 0.23 H]` (`:85`, `:136-137`) plus the right-beach
-  retarget to `num9`. The band `[num10 H, num11 H]` (classic `0.17/0.26`,
-  small-world floor `0.19`, `surfaceIsInSpace` ceiling `0.2199999988079071`,
-  `drunkWorldGen` `0.15/0.28`, all in f64 as the C# `double`) is applied to
-  every column, not only the beach bands / overshoot columns. The remix
-  `num4` rock line uses the `0.5 H` / `0.6 H` (cap `0.6 H` / `0.7 H`) band of
-  `:66-74, 164-177` with the compact noise walk in place of the `num4` RNG
-  walk.
+- **Terrain height map and fill are the `TerrainPass` walk (A06-0018).**
+  The former compact fbm model (`surface_height_map_impl`: fbm octaves, spawn
+  plateau, +/-1 slope smoothing, flat 0.21 H beach shelf, noise rock line)
+  and the unused per-column `TerrainWalk` fields were replaced: both
+  `step_terrain_height_map` (`SurfaceMap::heights` via
+  `terrain::surface_map_from_walk`) and `terrain::fill_terrain` now read the
+  faithful walk (`pipeline.rs::replay_terrain_walk`, `TerrainPass.cs:62-205`)
+  — `heights[x] = (int)num3`, dirt/stone split at fractional `num4`
+  (`FillColumn`, `:246-271`), `surfaceIsInSpace` headroom / `noSurface` rows /
+  `drunk`/`remix` bands from the walk. `SurfaceHistory(500)` (`:86`) is kept
+  and `RetargetSurfaceHistory` (`:189-204`, `:273-291`, `:403-427`) lowers the
+  last <= 500 columns before the right-beach retarget when `num3 > num9`
+  (rewriting their walked surface rows, so map and fill stay faithful).
+  Remaining deviations: the baseline dirt/stone walls plus the underworld ash
+  floor stay as the compact deviations above. `sea_level` remains a legacy
+  fixture field (`0.21 H`) and the fill reads no shelf.
 - **`tileSolid[192] = true` deferred.** `RemoveSurfaceWaterAboveSand`'s tail
   mutation (`WorldGen.cs:16335`, `TileID.LeafBlock`; flipped back at `:16708`,
   table `false` from `:15800`) has no port counterpart: the tile sets are
