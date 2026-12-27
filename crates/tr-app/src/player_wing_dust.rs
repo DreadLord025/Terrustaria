@@ -422,7 +422,9 @@ fn vortex_sparkles(app: &mut App, b: &WingFrameDust) {
             continue;
         }
         let ang = -0.74539816f32 + std::f32::consts::PI / 8.0 * j as f32 + 0.03 * j as f32;
-        let off = Vec2::new(ang.cos(), ang.sin()) * Vec2::new(-dir * 20.0, 20.0);
+        // `ToRotationVector2` (`Utils.cs:1733-1736`): double cos/sin of the
+        // widened f32 angle, cast back (A01-0057).
+        let off = crate::orchestrator_dust::to_rotation_vector2(ang) * Vec2::new(-dir * 20.0, 20.0);
         let idx = nd(app, center, 0, 0, 229, 0.0, 0.0, 100, Color::WHITE, 0.8);
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         let d = app.dust.slot_mut(idx);
@@ -430,7 +432,7 @@ fn vortex_sparkles(app: &mut App, b: &WingFrameDust) {
         d.no_light_emittance = b.no_light_emittance;
         d.position = center + off;
         let delta = d.position - center;
-        d.velocity = if delta == Vec2::ZERO { Vec2::ZERO } else { delta.normalize() * 2.0 };
+        d.velocity = crate::bow_launch::safe_normalize(delta, Vec2::ZERO) * 2.0;
         if rng.next_max(10) == 0 {
             d.fade_in = 0.5;
         }
@@ -441,7 +443,7 @@ fn vortex_sparkles(app: &mut App, b: &WingFrameDust) {
         }
         let ang = -0.7053982f32 + std::f32::consts::PI / 8.0 * k as f32 + 0.03 * k as f32;
         let shift = Vec2::new(-dir * 16.0, 0.0);
-        let off = Vec2::new(ang.cos(), ang.sin()) * Vec2::new(dir * 20.0, 24.0) + shift;
+        let off = crate::orchestrator_dust::to_rotation_vector2(ang) * Vec2::new(dir * 20.0, 24.0) + shift;
         let idx = nd(app, center, 0, 0, 229, 0.0, 0.0, 100, Color::WHITE, 0.5);
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         let d = app.dust.slot_mut(idx);
@@ -449,7 +451,7 @@ fn vortex_sparkles(app: &mut App, b: &WingFrameDust) {
         d.no_light_emittance = b.no_light_emittance;
         d.position = center + off;
         let delta = d.position - center - shift;
-        d.velocity = if delta == Vec2::ZERO { Vec2::ZERO } else { delta.normalize() * 2.0 };
+        d.velocity = crate::bow_launch::safe_normalize(delta, Vec2::ZERO) * 2.0;
         d.position += d.velocity * 5.0;
         if rng.next_max(10) == 0 {
             d.fade_in = 0.5;
@@ -541,7 +543,10 @@ fn arkhalis_orbits(app: &mut App, b: &WingFrameDust) {
             (Vec2::new(-31.0, -6.0), -20.0, 0.49),
         ] {
             let ang = num34 as f32 / denom * tau;
-            let off = anchor * dirs + Vec2::new(2.0, 0.0).rotate(Vec2::from_angle(ang));
+            // `new Vector2(2f, 0f).RotatedBy(floatAngle)` — `Utils.RotatedBy`
+            // (`Utils.cs:1744-1751`): double cos/sin cast to f32 (A01-0057).
+            let off = anchor * dirs
+                + crate::bow_launch::rotated_by(Vec2::new(2.0, 0.0), ang as f64);
             let ctx = app.spawn_ctx();
             let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
             let idx = app.dust.new_dust_perfect(
@@ -1205,6 +1210,19 @@ mod tests {
         }
     }
 
+    /// `Utils.ToRotationVector2` in explicit form (A01-0057): double cos/sin
+    /// of the widened f32 angle, cast back.
+    fn rot_vec(f: f32) -> Vec2 {
+        Vec2::new((f as f64).cos() as f32, (f as f64).sin() as f32)
+    }
+
+    /// XNA `Vector2.Normalize` (`Entity.DirectionTo`) in explicit form
+    /// (A01-0057): f32 sum of squares, double root, f32 reciprocal product.
+    fn xna_normalize(v: Vec2) -> Vec2 {
+        let inv = 1.0 / ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32;
+        Vec2::new(v.x * inv, v.y * inv)
+    }
+
     /// `:29714-29785` — the jetpack flap flames: 2 puffs (4 hover-up), the
     /// inner-box pick, the type-6 tweak, the Y folds.
     #[test]
@@ -1262,13 +1280,14 @@ mod tests {
                 continue;
             }
             let ang = -0.74539816f32 + std::f32::consts::PI / 8.0 * j as f32 + 0.03 * j as f32;
-            let off = Vec2::new(ang.cos(), ang.sin()) * Vec2::new(-dir * 20.0, 20.0);
+            // A01-0057 — `ToRotationVector2`: double cos/sin of the f32 angle.
+            let off = rot_vec(ang) * Vec2::new(-dir * 20.0, 20.0);
             let (_, _, sc) = default_block(&mut rng, center, 5, 5, 0.8);
             let pos = center + off;
             // `:30068` - `DirectionTo(dust.position)` is `Normalize(position -
             // Center)`, i.e. the cancellation of the big centre is part of the
             // C# float result (not a bare `off.normalize()`).
-            let vel = (pos - center).normalize() * 2.0;
+            let vel = xna_normalize(pos - center) * 2.0;
             let fade = if rng.next_max(10) == 0 { 0.5 } else { 0.0 };
             expect.push((pos, vel, sc, fade));
         }
@@ -1278,10 +1297,10 @@ mod tests {
             }
             let ang = -0.7053982f32 + std::f32::consts::PI / 8.0 * k as f32 + 0.03 * k as f32;
             let shift = Vec2::new(-dir * 16.0, 0.0);
-            let off = Vec2::new(ang.cos(), ang.sin()) * Vec2::new(dir * 20.0, 24.0) + shift;
+            let off = rot_vec(ang) * Vec2::new(dir * 20.0, 24.0) + shift;
             let (_, _, sc) = default_block(&mut rng, center, 5, 5, 0.5);
             let pos0 = center + off;
-            let vel = (pos0 - center - shift).normalize() * 2.0;
+            let vel = xna_normalize(pos0 - center - shift) * 2.0;
             let pos = pos0 + vel * 5.0;
             let fade = if rng.next_max(10) == 0 { 0.5 } else { 0.0 };
             expect.push((pos, vel, sc, fade));
@@ -1467,7 +1486,9 @@ mod tests {
             {
                 let d = slots[n * 3 + k];
                 let ang = 7.0 / denom * tau;
-                let off = anchor + Vec2::new(2.0, 0.0).rotate(Vec2::from_angle(ang));
+                // A01-0057 — `new Vector2(2, 0).RotatedBy(...)`: double trig.
+                let u = rot_vec(ang);
+                let off = anchor + Vec2::new(2.0 * u.x, 2.0 * u.y);
                 let _ = default_block(&mut rng, center + off + fold, 5, 5, 1.0);
                 assert_eq!(d.dust_type, 267);
                 assert_eq!(d.color, tint);
@@ -1855,5 +1876,34 @@ mod tests {
             assert_eq!(dl.velocity, dr.velocity, "puff {i}");
             assert_eq!(dl.scale, dr.scale, "puff {i}");
         }
+    }
+
+    /// A01-0057 — the Vortex-30 sparkles and Arkhalis-38 orbits use
+    /// `ToRotationVector2` / `RotatedBy` (double cos/sin of the f32 angle,
+    /// narrowed) and XNA `Normalize` (`Player.cs:30063`, `:30084`,
+    /// `:30712-30726`, `Utils.cs:1733-1736`).
+    #[test]
+    fn a01_0057_wing_dust_trig_and_normalize_are_double_precision() {
+        // C# `(float)Math.Cos(1.0)` / `(float)Math.Sin(1.0)`.
+        let u = rot_vec(1.0);
+        assert_eq!(u.x.to_bits(), 0x3f0a5140);
+        assert_eq!(u.y.to_bits(), 0x3f576aa4);
+        // Arkhalis-38 at miscCounter 38: `38f / -15f * 2πf` has a double
+        // sin one ulp away from f32 sinf; the first orbit puff (anchor
+        // (-39, 6), denom -15) must carry the double-trig offset.
+        let mut app = rig(0x5EED);
+        let mut b = frame_burst(38);
+        b.misc_counter = 38;
+        drain_wing_frame(&mut app, b);
+        let slots = live(&app);
+        assert_eq!(slots.len(), 9);
+        let center = Vec2::new(310.0, 621.0);
+        let tau = std::f32::consts::PI * 2.0;
+        let ang = 38.0f32 / -15.0 * tau;
+        let u = rot_vec(ang);
+        assert_eq!(u.x.to_bits(), 0xbf7a67e0);
+        assert_eq!(u.y.to_bits(), 0x3e54e6ea);
+        let off = Vec2::new(-39.0, 6.0) + Vec2::new(2.0 * u.x, 2.0 * u.y);
+        assert_eq!(slots[0].position, center + off);
     }
 }

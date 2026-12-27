@@ -1409,6 +1409,93 @@ impl ItemDropRule for DropBasedOnMasterMode {
 }
 impl_chains!(DropBasedOnMasterMode);
 
+/// `DropBasedOnMasterAndExpertMode` (`DropBasedOnMasterAndExpertMode.cs`,
+/// an `INestedItemDropRule`): master takes precedence over expert, then the
+/// default rule. Replaces the earlier nested
+/// `DropBasedOnMasterMode(DropBasedOnExpertMode(..))` emulation, whose extra
+/// level called the leaf `CanDrop` 3x instead of the C# 2x (A10-0075).
+pub struct DropBasedOnMasterAndExpertMode {
+    pub normal: Box<dyn ItemDropRule>,
+    pub expert: Box<dyn ItemDropRule>,
+    pub master: Box<dyn ItemDropRule>,
+    chains: Vec<ChainRule>,
+}
+
+impl DropBasedOnMasterAndExpertMode {
+    pub fn new(
+        normal: Box<dyn ItemDropRule>,
+        expert: Box<dyn ItemDropRule>,
+        master: Box<dyn ItemDropRule>,
+    ) -> Box<Self> {
+        Box::new(Self {
+            normal,
+            expert,
+            master,
+            chains: Vec::new(),
+        })
+    }
+}
+
+impl ItemDropRule for DropBasedOnMasterAndExpertMode {
+    fn chained_rules(&self) -> &[ChainRule] {
+        &self.chains
+    }
+    fn try_dropping_item(
+        &self,
+        _info: &mut DropAttemptInfo,
+        _out: &mut dyn DropSink,
+    ) -> DropAttemptResult {
+        // `DropBasedOnMasterAndExpertMode.TryDroppingItem` (`:36-42`).
+        DropAttemptResult {
+            state: DropResultState::DidNotRunCode,
+        }
+    }
+    /// `DropBasedOnMasterAndExpertMode.CanDrop` (`:23-34`).
+    fn can_drop(&self, info: &mut DropAttemptInfo) -> bool {
+        if info.is_master {
+            self.master.can_drop(info)
+        } else if info.is_expert {
+            self.expert.can_drop(info)
+        } else {
+            self.normal.can_drop(info)
+        }
+    }
+    /// `DropBasedOnMasterAndExpertMode.TryDroppingItem(info, resolveAction)`
+    /// (`:44-55`).
+    fn try_nested(
+        &self,
+        info: &mut DropAttemptInfo,
+        out: &mut dyn DropSink,
+    ) -> Option<DropAttemptResult> {
+        Some(if info.is_master {
+            resolve_rule(self.master.as_ref(), info, out)
+        } else if info.is_expert {
+            resolve_rule(self.expert.as_ref(), info, out)
+        } else {
+            resolve_rule(self.normal.as_ref(), info, out)
+        })
+    }
+
+    /// `DropBasedOnMasterAndExpertMode.ReportDroprates` (`:57-71`): master
+    /// under `IsMasterMode`, expert under `NotMasterMode` + `IsExpert`,
+    /// default under `NotMasterMode` + `NotExpert` (all `With(1f)`).
+    fn report_droprates(&self, drops: &mut Vec<DropRateInfo>, feed: &DropRateInfoChainFeed) {
+        let mut master_feed = feed.with(1.0);
+        master_feed.add_condition(Cond::IsMasterMode);
+        self.master.report_droprates(drops, &master_feed);
+        let mut expert_feed = feed.with(1.0);
+        expert_feed.add_condition(Cond::NotMasterMode);
+        expert_feed.add_condition(Cond::IsExpert);
+        self.expert.report_droprates(drops, &expert_feed);
+        let mut normal_feed = feed.with(1.0);
+        normal_feed.add_condition(Cond::NotMasterMode);
+        normal_feed.add_condition(Cond::NotExpert);
+        self.normal.report_droprates(drops, &normal_feed);
+        report_chained_rules(self.chained_rules(), 1.0, drops, feed);
+    }
+}
+impl_chains!(DropBasedOnMasterAndExpertMode);
+
 /// `DropLocalPerClientAndResetsNPCMoneyTo0` (`DropLocalPerClient...cs`): the
 /// boss-bag drop whose `CommonCode` side effect zeroes `npc.value`
 /// (`CommonCode.cs:29-39`).
@@ -2093,6 +2180,14 @@ pub enum Cond {
     YoyosAmarok,
     YoyosYelets,
     YoyosHelFire,
+    /// `Conditions.YoyosKraken` (`Conditions.cs:1202-1222`).
+    YoyosKraken,
+    /// `Conditions.IsCrimson` (`Conditions.cs:712-728`).
+    IsCrimson,
+    /// `Conditions.IsCorruption` (`Conditions.cs:730-746`).
+    IsCorruption,
+    /// `Conditions.SkyblockIsNotUp` (`Conditions.cs:1534-1550`).
+    SkyblockIsNotUp,
     /// `Conditions.NeverTrue` (the explicit dead rule).
     NeverTrue,
     /// `Conditions.RedHatSkeletron` (`Conditions.cs:543`).
@@ -2276,6 +2371,23 @@ impl DropCondition for Cond {
                     && n.value > 0.0
                     && !info.is_in_simulation
             }
+            // `Conditions.YoyosKraken` (`Conditions.cs:1204-1211`).
+            Cond::YoyosKraken => {
+                f.hard_mode
+                    && f.zone_dungeon
+                    && f.downed_plant_boss
+                    && n.life_max > 5
+                    && n.has_player_target
+                    && !n.friendly
+                    && n.value > 0.0
+                    && !info.is_in_simulation
+            }
+            // `Conditions.IsCrimson` / `IsCorruption` / `SkyblockIsNotUp`
+            // (`Conditions.cs:714-740,1536-1544`): `WorldGen.crimson` /
+            // `!WorldGen.Skyblock.lowTiles`.
+            Cond::IsCrimson => f.crimson_world,
+            Cond::IsCorruption => !f.crimson_world,
+            Cond::SkyblockIsNotUp => !f.skyblock,
             Cond::NeverTrue => false,
             // `Conditions.RedHatSkeletron` (`Conditions.cs:543-548`) →
             // `NPC.RedHatSkeletronAdjustmentsEnabled` (`NPC.cs:67535-67546`):
@@ -2326,6 +2438,9 @@ impl Cond {
             Cond::LegacyHack_IsBossAndNotExpert => !expert,
             Cond::IsCrimsonAndNotExpert => flags.crimson_world && !expert,
             Cond::IsCorruptionAndNotExpert => !flags.crimson_world && !expert,
+            Cond::IsCrimson => flags.crimson_world,
+            Cond::IsCorruption => !flags.crimson_world,
+            Cond::SkyblockIsNotUp => !flags.skyblock,
             Cond::RemixSeed => flags.remix_seed,
             Cond::NotRemixSeed => !flags.remix_seed,
             Cond::NotRemixSeedHardmode => !flags.remix_seed && flags.hard_mode,
@@ -3234,7 +3349,7 @@ mod tests {
     use super::*;
     use super::s1_e_14_tests::{info_npc, ScriptRng};
 
-    fn info<'a>(rng: &'a mut dyn DropRng) -> DropAttemptInfo<'a> {
+    pub(super) fn info<'a>(rng: &'a mut dyn DropRng) -> DropAttemptInfo<'a> {
         DropAttemptInfo {
             rng,
             luck: 0.0,
@@ -5111,4 +5226,192 @@ mod s1_e_14_tests {
         assert!((drops[0].drop_rate - 0.25).abs() < 1e-6, "{drops:?}");
     }
 
+    /// A10-0075: the real `DropBasedOnMasterAndExpertMode` routes
+    /// master -> expert -> default and calls the routed leaf's `CanDrop`
+    /// exactly twice (outer `CanDrop` + `ResolveRule(leaf)`), matching
+    /// `DropBasedOnMasterAndExpertMode.cs:23-55` — the old nested emulation
+    /// added a third call. Also pins the 3-way report conditions (`:57-71`).
+    #[test]
+    fn a10_0075_master_and_expert_routes_and_calls_leaf_can_drop_twice() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        struct CountingRule {
+            item: i32,
+            calls: Arc<AtomicUsize>,
+            chains: Vec<ChainRule>,
+        }
+        impl AsChains for CountingRule {
+            fn chains_mut(&mut self) -> &mut Vec<ChainRule> {
+                &mut self.chains
+            }
+        }
+        impl ItemDropRule for CountingRule {
+            fn chained_rules(&self) -> &[ChainRule] {
+                &self.chains
+            }
+            fn can_drop(&self, info: &mut DropAttemptInfo) -> bool {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                CommonDrop::new(self.item, 1, 1, 1).can_drop(info)
+            }
+            fn try_dropping_item(
+                &self,
+                info: &mut DropAttemptInfo,
+                out: &mut dyn DropSink,
+            ) -> DropAttemptResult {
+                CommonDrop::new(self.item, 1, 1, 1).try_dropping_item(info, out)
+            }
+        }
+        let counts: Vec<Arc<AtomicUsize>> =
+            (0..3).map(|_| Arc::new(AtomicUsize::new(0))).collect();
+        let leaf = |i: usize| -> Box<dyn ItemDropRule> {
+            Box::new(CountingRule {
+                item: 10 + i as i32,
+                calls: Arc::clone(&counts[i]),
+                chains: Vec::new(),
+            })
+        };
+        let rule = DropBasedOnMasterAndExpertMode::new(leaf(0), leaf(1), leaf(2));
+        for (is_master, is_expert, expected_item, expected_idx) in [
+            (false, false, 10, 0usize),
+            (false, true, 11, 1usize),
+            (true, false, 12, 2usize),
+            (true, true, 12, 2usize),
+        ] {
+            for c in &counts {
+                c.store(0, Ordering::SeqCst);
+            }
+            let mut rng = crate::tile_light::FastRandom::new(5);
+            let mut i = super::tests::info(&mut rng);
+            i.is_master = is_master;
+            i.is_expert = is_expert;
+            let mut out = Vec::new();
+            let r = resolve_rule(rule.as_ref(), &mut i, &mut out);
+            assert_eq!(r.state, DropResultState::Success);
+            assert_eq!(out.len(), 1);
+            assert_eq!(out[0].item, expected_item);
+            for (idx, c) in counts.iter().enumerate() {
+                let want = if idx == expected_idx { 2 } else { 0 };
+                assert_eq!(
+                    c.load(Ordering::SeqCst),
+                    want,
+                    "master={is_master} expert={is_expert} leaf={idx}"
+                );
+            }
+        }
+
+        // `ReportDroprates` (`:57-71`): master -> [IsMasterMode],
+        // expert -> [NotMasterMode, IsExpert],
+        // default -> [NotMasterMode, NotExpert].
+        let report_rule = DropBasedOnMasterAndExpertMode::new(
+            common(10, 1, 1, 1),
+            common(11, 1, 1, 1),
+            common(12, 1, 1, 1),
+        );
+        let mut drops = Vec::new();
+        report_rule.report_droprates(&mut drops, &DropRateInfoChainFeed::new(1.0));
+        assert_eq!(
+            drops.iter().map(|d| d.item_id).collect::<Vec<_>>(),
+            vec![12, 11, 10]
+        );
+        assert_eq!(drops[0].conditions, vec![Cond::IsMasterMode]);
+        assert_eq!(
+            drops[1].conditions,
+            vec![Cond::NotMasterMode, Cond::IsExpert]
+        );
+        assert_eq!(
+            drops[2].conditions,
+            vec![Cond::NotMasterMode, Cond::NotExpert]
+        );
+    }
+
+    /// A10-0077: the ported `Conditions.IsCrimson` / `IsCorruption` /
+    /// `SkyblockIsNotUp` / `YoyosKraken` bodies match `Conditions.cs`.
+    #[test]
+    fn a10_0077_crimson_corruption_skyblock_not_up_and_kraken() {
+        let mut rng = ScriptRng::new(&[], &[]);
+        let mut crimson = DropAttemptInfo {
+            flags: LootFlags {
+                crimson_world: true,
+                skyblock: true,
+                ..Default::default()
+            },
+            ..info_npc(&mut rng, LootNpc::default())
+        };
+        assert!(Cond::IsCrimson.can_drop(&mut crimson));
+        assert!(!Cond::IsCorruption.can_drop(&mut crimson));
+        assert!(!Cond::SkyblockIsNotUp.can_drop(&mut crimson));
+        drop(crimson);
+        let mut corruption = DropAttemptInfo {
+            flags: LootFlags {
+                crimson_world: false,
+                skyblock: false,
+                ..Default::default()
+            },
+            ..info_npc(&mut rng, LootNpc::default())
+        };
+        assert!(!Cond::IsCrimson.can_drop(&mut corruption));
+        assert!(Cond::IsCorruption.can_drop(&mut corruption));
+        assert!(Cond::SkyblockIsNotUp.can_drop(&mut corruption));
+        drop(corruption);
+        // YoyosKraken: hardmode + ZoneDungeon + downedPlantBoss + worth-dropping
+        // NPC + not in simulation (`Conditions.cs:1204-1211`).
+        let kraken_npc = LootNpc {
+            life_max: 6,
+            has_player_target: true,
+            value: 1.0,
+            ..Default::default()
+        };
+        let mut i = DropAttemptInfo {
+            flags: LootFlags {
+                hard_mode: true,
+                zone_dungeon: true,
+                downed_plant_boss: true,
+                ..Default::default()
+            },
+            ..info_npc(&mut rng, kraken_npc)
+        };
+        assert!(Cond::YoyosKraken.can_drop(&mut i));
+        i.flags.zone_dungeon = false;
+        assert!(!Cond::YoyosKraken.can_drop(&mut i));
+        i.flags.zone_dungeon = true;
+        i.is_in_simulation = true;
+        assert!(!Cond::YoyosKraken.can_drop(&mut i));
+        drop(i);
+        // CanShowItemDropInUI: IsCrimson / IsCorruption / SkyblockIsNotUp
+        // mirror the world flags; YoyosKraken returns true
+        // (`Conditions.cs:1213-1216`).
+        let crimson_flags = LootFlags {
+            crimson_world: true,
+            skyblock: true,
+            ..Default::default()
+        };
+        assert!(Cond::IsCrimson.can_show_item_drop_in_ui(
+            &crimson_flags,
+            false,
+            false,
+            false,
+            0.0
+        ));
+        assert!(!Cond::IsCorruption.can_show_item_drop_in_ui(
+            &crimson_flags,
+            false,
+            false,
+            false,
+            0.0
+        ));
+        assert!(!Cond::SkyblockIsNotUp.can_show_item_drop_in_ui(
+            &crimson_flags,
+            false,
+            false,
+            false,
+            0.0
+        ));
+        assert!(Cond::YoyosKraken.can_show_item_drop_in_ui(
+            &LootFlags::default(),
+            false,
+            false,
+            false,
+            0.0
+        ));
+    }
 }

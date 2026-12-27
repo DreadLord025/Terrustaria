@@ -103,7 +103,7 @@ pub(super) fn overworld_grass_growth(
             num17 = 110;
         }
         if num17 != -1 {
-            place_flower_above(world, i, j, min_j, num17 as u16, rng);
+            place_flower_above(world, i, j, min_j, num17 as u16, rng, super::reborrow_sink(&mut sink));
         }
     }
     // The thorn/golf remap (`:75423-75446`): 32→23 and 352→199 return early
@@ -189,7 +189,9 @@ pub(super) fn overworld_grass_growth(
                     kind == num10 || (num18 > -1 && kind == num18)
                 });
                 if took {
-                    super::decorations::square_tile_frame_runtime(world, num19, num20, true, rng);
+                    super::decorations::square_tile_frame_runtime(
+                        world, num19, num20, true, rng, super::reborrow_sink(&mut sink),
+                    );
                     flag7 = true;
                 }
             }
@@ -216,7 +218,9 @@ pub(super) fn overworld_grass_growth(
                 // `:75522-75526`: the hallow block's caller-side
                 // `SquareTileFrame` + `flag7` latch.
                 if world.tile(num19, num20).is_some_and(|t| t.kind as i32 == num10) {
-                    super::decorations::square_tile_frame_runtime(world, num19, num20, true, rng);
+                    super::decorations::square_tile_frame_runtime(
+                        world, num19, num20, true, rng, super::reborrow_sink(&mut sink),
+                    );
                     flag7 = true;
                 }
             }
@@ -243,13 +247,21 @@ fn place_flower_above(
     min_j: i32,
     num: u16,
     rng: &mut UnifiedRandom,
+    mut sink: Option<&mut dyn super::GrowthSink>,
 ) {
-    place_flower_tile(world, i, min_j, num, rng);
+    place_flower_tile_sink(world, i, min_j, num, rng, super::reborrow_sink(&mut sink));
     // `WorldGen.PlaceTile`'s tail (`:60852-60858`): an active cell runs
     // `SquareTileFrame(i, minJ)` (the plant kinds never `TruncatesWalls`),
     // BEFORE the caller's `CopyPaintAndCoating` (`:75415`).
     if world.tile(i, min_j).is_some_and(|t| t.active()) {
-        super::decorations::square_tile_frame_runtime(world, i, min_j, true, rng);
+        super::decorations::square_tile_frame_runtime(
+            world,
+            i,
+            min_j,
+            true,
+            rng,
+            super::reborrow_sink(&mut sink),
+        );
     }
     if world.tile(i, min_j).is_some_and(|t| t.active() && t.kind == num) {
         copy_paint_from(world, i, min_j, i, j);
@@ -270,6 +282,20 @@ pub(crate) fn place_flower_tile(
     j: i32,
     num: u16,
     rng: &mut UnifiedRandom,
+) {
+    place_flower_tile_sink(world, i, j, num, rng, None);
+}
+
+/// [`place_flower_tile`] with the growth-kill sink threaded (A05-0098): the
+/// thorn branches' `SquareTileFrame` (`:60112`/`:60118`) hand their `Check*`
+/// kill records to the caller's sink.
+pub(super) fn place_flower_tile_sink(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    num: u16,
+    rng: &mut UnifiedRandom,
+    mut sink: Option<&mut dyn super::GrowthSink>,
 ) {
     // `:60051-60069`: the PlaceTile liquid gate — 3/24/201/637 sit in the
     // `:60065` refusal list (110 does NOT). The C# test is `tile.liquid > 0 ||
@@ -306,12 +332,16 @@ pub(crate) fn place_flower_tile(
     // then frames the active cell a second time).
     if num == 24 && rng.next_max(13) == 0 {
         write_plant(world, i, j, 32, 0);
-        super::decorations::square_tile_frame_runtime(world, i, j, true, rng);
+        super::decorations::square_tile_frame_runtime(
+            world, i, j, true, rng, super::reborrow_sink(&mut sink),
+        );
         return;
     }
     if num == 201 && rng.next_max(13) == 0 {
         write_plant(world, i, j, 352, 0);
-        super::decorations::square_tile_frame_runtime(world, i, j, true, rng);
+        super::decorations::square_tile_frame_runtime(
+            world, i, j, true, rng, super::reborrow_sink(&mut sink),
+        );
         return;
     }
     // `:60120-60139`: the planter boxes 78/380/579 — the 22-style list, the
@@ -364,11 +394,12 @@ pub(crate) fn place_flower_tile(
 }
 
 /// The plant cell write (`PlaceTile`'s `tile.active(true); tile.type = num;
-/// tile.frameX = …`): the dispatcher's free-above gate proved the cell
-/// inactive, so the C# `WorldGen.cs:60070-60073` `Clear(Tile | TilePaint |
-/// Slope)` runs first — the block paint, Glow (`fullbrightBlock`), Echo
-/// (`invisibleBlock`), slope and halfBrick reset while the wall (with its
-/// paint and wall coatings), liquid and wiring survive.
+/// tile.frameX = …`): the C# `Clear(Tile | TilePaint | Slope)`
+/// (`WorldGen.cs:60070-60073`) runs only on an inactive target, so an
+/// already-active cell keeps its frameY, paint, Glow (`fullbrightBlock`),
+/// Echo (`invisibleBlock`) coating, slope and halfBrick; only the inactive
+/// target is reset (wall with paint/coatings, liquid and wiring survive in
+/// both cases). A05-0177.
 ///
 /// No `frame_important[kind]` write: `Main.tileFrameImportant` is the static
 /// boot table (`Main.cs:1530`, never assigned outside `Main.cs`); the
@@ -376,24 +407,28 @@ pub(crate) fn place_flower_tile(
 /// the thorn kinds 32/352/69 are `false` in the registry table.
 pub(super) fn write_plant(world: &mut World, i: i32, j: i32, kind: u16, frame_x: i16) {
     let idx = world.index(i, j);
-    // `Clear(Tile)`: active(false)/type 0/frameX 0/frameY 0 — then the write
-    // below sets active(true)/kind/frameX/frameY 0.
-    // `Clear(TilePaint)`: `ClearBlockPaintAndCoating` — color(0),
+    // A05-0177 / `WorldGen.cs:60070-60073`: `if (!tile.active()) tile.Clear(
+    // Tile | TilePaint | Slope)`. `Clear(Tile)`: active(false)/type 0/frameX
+    // 0/frameY 0. `Clear(TilePaint)`: `ClearBlockPaintAndCoating` — color(0),
     // fullbrightBlock(false), invisibleBlock(false). The wall bits in
     // `extras` (0x1F wall paint, 0x40 invisibleWall, 0x80 fullbrightWall)
-    // survive; only the block Echo bit 0x20 is cleared.
-    // `Clear(Slope)`: slope(0) + halfBrick(false). `meta = 0` zeroes the
-    // slope and paint together.
+    // survive; only the block Echo bit 0x20 is cleared. `Clear(Slope)`:
+    // slope(0) + halfBrick(false). `meta = 0` zeroes the slope and paint
+    // together. An active target (PlaceTile on a cuttable/breakable plant)
+    // skips the Clear: only active/kind/frameX are written.
     let tile = &mut world.tiles[idx];
+    let was_active = tile.active();
     tile.flags |= FLAG_ACTIVE;
-    tile.flags &= !(FLAG_HALF_BRICK | FLAG_FULLBRIGHT);
     tile.kind = kind;
     tile.frame_x = frame_x;
-    tile.frame_y = 0;
-    tile.meta = 0;
-    let extras = world.extras_at(idx);
-    if extras & 0x20 != 0 {
-        world.set_extras_at(idx, extras & !0x20);
+    if !was_active {
+        tile.flags &= !(FLAG_HALF_BRICK | FLAG_FULLBRIGHT);
+        tile.frame_y = 0;
+        tile.meta = 0;
+        let extras = world.extras_at(idx);
+        if extras & 0x20 != 0 {
+            world.set_extras_at(idx, extras & !0x20);
+        }
     }
 }
 
@@ -465,12 +500,14 @@ pub(super) fn overworld_jungle_growth(
         // The `WorldGen.PlaceTile` num-61 arm (`:60179-60227`): the flat
         // 60/226 soil gate, then the thorn/bamboo/flower frame ladder.
         // The `:75589-75592` paint copy is gated on the cell taking.
-        place_jungle_plant_tile(world, i, min_j, rng);
+        place_jungle_plant_tile(world, i, min_j, rng, super::reborrow_sink(&mut sink));
         // `WorldGen.PlaceTile`'s tail (`:60852-60858`): an active cell runs
         // `SquareTileFrame(i, minJ)` (the thorn 69 already ran its own
         // `:60193` frame, so it is framed twice like the C#).
         if world.tile(i, min_j).is_some_and(|t| t.active()) {
-            super::decorations::square_tile_frame_runtime(world, i, min_j, true, rng);
+            super::decorations::square_tile_frame_runtime(
+                world, i, min_j, true, rng, super::reborrow_sink(&mut sink),
+            );
         }
         if world.tile(i, min_j).is_some_and(|t| t.active()) {
             copy_paint_from(world, i, min_j, i, j);
@@ -525,7 +562,9 @@ pub(super) fn overworld_jungle_growth(
                 // `:75633-75637`: the caller-side `SquareTileFrame` after the
                 // nested `SpreadGrass` took the jungle grass.
                 if world.tile(num21, num22).is_some_and(|t| t.kind == 60) {
-                    super::decorations::square_tile_frame_runtime(world, num21, num22, true, rng);
+                    super::decorations::square_tile_frame_runtime(
+                        world, num21, num22, true, rng, super::reborrow_sink(&mut sink),
+                    );
                     flag9 = true;
                 }
             }
@@ -550,7 +589,13 @@ pub(super) fn overworld_jungle_growth(
 /// the REMIX seed flag stands in, the trees.rs precedent). Shared by the
 /// overworld case-60/226 rolls and the underground slice's `PlaceTile`
 /// (`:75198`); the caller's paint copy is gated on the placed type.
-pub(super) fn place_jungle_plant_tile(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
+pub(super) fn place_jungle_plant_tile(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    rng: &mut UnifiedRandom,
+    mut sink: Option<&mut dyn super::GrowthSink>,
+) {
     // `WorldGen.PlaceTile`'s pre-dispatch `Clear(Tile | TilePaint | Slope)`
     // (`WorldGen.cs:60070-60073`): an inactive target is cleared BEFORE the
     // num-61 soil gate (`:60181`), so a refused placement still wipes the
@@ -591,7 +636,9 @@ pub(super) fn place_jungle_plant_tile(world: &mut World, i: i32, j: i32, rng: &m
         // `:60193`: the `SquareTileFrame(i, j)` right after the type-69 write
         // (69 is not frame-important — the caller's PlaceTile tail at
         // `:60858` frames the active cell a second time).
-        super::decorations::square_tile_frame_runtime(world, i, j, true, rng);
+        super::decorations::square_tile_frame_runtime(
+            world, i, j, true, rng, super::reborrow_sink(&mut sink),
+        );
         return;
     }
     // `:60195-60206`: the `&` conjunctions — BOTH draws happen regardless of
@@ -628,6 +675,7 @@ pub(super) fn overworld_jungle_plant_growth(
     j: i32,
     min_j: i32,
     rng: &mut UnifiedRandom,
+    mut sink: Option<&mut dyn super::GrowthSink>,
 ) {
     // `:75103`: the entry guard binds the overworld switch too.
     if !in_world_10(world, i, j) {
@@ -642,11 +690,13 @@ pub(super) fn overworld_jungle_plant_growth(
         && rng.next_max(7) == 0
         && !super::jungle::too_many_jungle_plants_nearby(world, i, min_j, 2)
     {
-        place_jungle_plant_tile(world, i, min_j, rng);
+        place_jungle_plant_tile(world, i, min_j, rng, super::reborrow_sink(&mut sink));
         // `WorldGen.PlaceTile`'s tail (`:60852-60858`): an active cell runs
         // `SquareTileFrame(i, minJ)` before the caller's paint copy.
         if world.tile(i, min_j).is_some_and(|t| t.active()) {
-            super::decorations::square_tile_frame_runtime(world, i, min_j, true, rng);
+            super::decorations::square_tile_frame_runtime(
+                world, i, min_j, true, rng, super::reborrow_sink(&mut sink),
+            );
         }
         // `:75651-75654`: the paint copy on the cell taking.
         if world.tile(i, min_j).is_some_and(|t| t.active()) {
@@ -690,7 +740,7 @@ pub(super) fn overworld_ash_growth(
     // `:75675`: the ash→ash-grass conversions inherit the source colours.
     let color = block_color_at(world, i, j);
     if !world.tile(i, min_j).is_some_and(|t| t.active()) && rng.next_max(10) == 0 {
-        place_flower_above(world, i, j, min_j, 637, rng);
+        place_flower_above(world, i, j, min_j, 637, rng, super::reborrow_sink(&mut sink));
     }
     // The 3×3 ash→ash-grass scan (`:75676-75691`).
     let mut flag6 = false;
@@ -705,7 +755,9 @@ pub(super) fn overworld_ash_growth(
                 // `:75684-75688`: the caller-side `SquareTileFrame` after the
                 // nested `SpreadGrass` took the ash grass.
                 if world.tile(num11, num12).is_some_and(|t| t.kind == 633) {
-                    super::decorations::square_tile_frame_runtime(world, num11, num12, true, rng);
+                    super::decorations::square_tile_frame_runtime(
+                        world, num11, num12, true, rng, super::reborrow_sink(&mut sink),
+                    );
                     flag6 = true;
                 }
             }
@@ -934,7 +986,7 @@ mod tests {
         for seed in 1i32..200 {
             let mut rng = UnifiedRandom::new(seed);
             let mut witness = UnifiedRandom::new(seed);
-            overworld_jungle_plant_growth(&mut w, 100, 200, 199, &mut rng);
+            overworld_jungle_plant_growth(&mut w, 100, 200, 199, &mut rng, None);
             let _roll = witness.next_max(7);
             assert_eq!(rng, witness, "seed {seed}: the roll draws, the veto adds none");
             if w.tile(100, 199).is_some_and(|t| t.active()) {
@@ -1060,5 +1112,39 @@ mod tests {
         assert!(w.invisible_wall(100, 200), "wall Echo coating survives");
         assert!(w.fullbright_wall(100, 200), "wall Glow coating survives");
         assert_eq!(t.liquid, 128, "liquid survives");
+    }
+
+    /// A05-0177: `WorldGen.cs:60070-60073` runs `Clear(Tile | TilePaint |
+    /// Slope)` only when `!tile.active()`. An already-active target (e.g.
+    /// `PlaceTile` replacing a cuttable plant) writes only active/kind/frameX
+    /// and keeps its frameY, paint, coatings, slope and halfBrick.
+    #[test]
+    fn a05_0177_write_plant_on_active_cell_preserves_framey_paint_coatings_slope() {
+        let mut w = world();
+        let idx = w.index(100, 200);
+        w.tiles[idx] = Tile {
+            kind: 3,
+            frame_x: 0,
+            frame_y: 222,
+            flags: FLAG_ACTIVE | FLAG_FULLBRIGHT | FLAG_HALF_BRICK,
+            ..Default::default()
+        };
+        w.tiles[idx].set_paint(7);
+        w.tiles[idx].set_slope(2);
+        w.set_extras_at(idx, 0x05 | 0x20 | 0x40 | 0x80);
+        let meta_before = w.tiles[idx].meta;
+
+        write_plant(&mut w, 100, 200, 32, 144);
+
+        let t = *w.tile(100, 200).unwrap();
+        assert!(t.active());
+        assert_eq!(t.kind, 32, "the write still sets the new kind");
+        assert_eq!(t.frame_x, 144, "the write still sets frameX");
+        assert_eq!(t.frame_y, 222, "active target keeps frameY");
+        assert_eq!(t.meta, meta_before, "active target keeps paint and slope");
+        assert!(t.half_brick(), "active target keeps halfBrick");
+        assert!(t.fullbright_block(), "active target keeps Glow");
+        assert!(w.invisible_block(100, 200), "active target keeps Echo coating");
+        assert_eq!(w.extras_at(idx) & 0x20, 0x20, "block Echo bit 0x20 survives");
     }
 }

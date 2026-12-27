@@ -324,33 +324,33 @@ pub fn find_frame_extra2_with(
             }
         }
         // `case 93` / `case 137` in the bat/floater group
-        // (`NPC.cs:74823-74884`, shared with 48/49/51/60/82/182/210/
+        // (`NPC.cs:75772-75835`, shared with 48/49/51/60/82/182/210/
         // 211/253/316/634/662/664): the spriteDirection rides the
         // velocity's sign (0 leaves it alone), the tilt is
         // `rotation = vx * 0.1`, and the flap steps every 6 ticks
-        // (`num291` = 6 — the 5 is type 48's, `:74871-74874`) over the
-        // FULL 4 rows (`num292` — the `--` list 49/51/60/634
-        // `:74867-74870` carries neither 93 nor 137). The 60/634 dust
+        // (`num296` = 6 — the 5 is type 48's, `:75821-75824`) over the
+        // FULL 4 rows (`num297` — the `--` list 49/51/60/634
+        // `:75817-75820` carries neither 93 nor 137). The 60/634 dust
         // spawns and the 210/211 double-increment are other kinds'.
         FindFrameExtra2Kind::GiantBat | FindFrameExtra2Kind::IlluminantBat => {
-            // `:74850-74857`.
+            // `:75800-75807`.
             if i.vx > 0.0 {
                 s.sprite_dir = 1;
             }
             if i.vx < 0.0 {
                 s.sprite_dir = -1;
             }
-            // `:74858`.
+            // `:75808`.
             s.rotation = i.vx * 0.1;
-            // `:74864` (the single increment — 210/211's extra one at
-            // `:74861` is not this group's).
+            // `:75814` (the single increment — 210/211's extra one at
+            // `:75809-75813` is not this group's).
             s.counter += 1.0;
-            // `:74875-74879`.
+            // `:75825-75829`.
             if s.counter >= 6.0 {
                 s.row += 1;
                 s.counter = 0.0;
             }
-            // `:74880-74883`.
+            // `:75830-75833`.
             if s.row >= count {
                 s.row = 0;
             }
@@ -476,14 +476,16 @@ pub fn find_frame_extra2_with(
         // it — unlike the cursed-hammer group's nesting).
         FindFrameExtra2Kind::TheHungryII => {
             // `:75040-75049`.
+            // A02-0133 / `NPC.cs:75043`: `(float)Math.Atan2(vy, vx)` is
+            // the double atan2 rounded to f32, not `f32::atan2`.
             if i.vx > 0.0 {
                 s.sprite_dir = 1;
-                s.rotation = i.vy.atan2(i.vx);
+                s.rotation = (i.vy as f64).atan2(i.vx as f64) as f32;
             }
             if i.vx < 0.0 {
                 s.sprite_dir = -1;
                 // The original adds the literal `3.14f`, not PI.
-                s.rotation = i.vy.atan2(i.vx) + 3.14;
+                s.rotation = (i.vy as f64).atan2(i.vx as f64) as f32 + 3.14;
             }
             // `:75050-75059`.
             s.counter += 1.0;
@@ -614,7 +616,7 @@ pub fn find_frame_extra2_with(
                         i.ai[1],
                         i.ai[2],
                         s.row,
-                        s.counter as f32,
+                        s.counter,
                         count,
                         4,
                         34,
@@ -623,7 +625,7 @@ pub fn find_frame_extra2_with(
                     )
                 {
                     s.row = row;
-                    s.counter = counter as f64;
+                    s.counter = counter;
                 } else if i.vx == 0.0 {
                     // `:70430-70434`.
                     s.row = 0;
@@ -883,10 +885,43 @@ mod tests {
         assert_eq!((s.sprite_dir, s.rotation), (-1, 9.0), "vx == 0 freezes both");
         find_frame_extra2(FindFrameExtra2Kind::TheHungryII, &mut s, &input(-1.0, 0.0));
         assert_eq!(s.sprite_dir, -1);
-        assert_eq!(s.rotation, 0.0f32.atan2(-1.0) + 3.14, "the literal 3.14f, not PI");
+        assert_eq!(
+            s.rotation,
+            (0.0f64).atan2(-1.0) as f32 + 3.14,
+            "the literal 3.14f, not PI"
+        );
         find_frame_extra2(FindFrameExtra2Kind::TheHungryII, &mut s, &input(2.0, 1.0));
         assert_eq!(s.sprite_dir, 1);
-        assert_eq!(s.rotation, 1.0f32.atan2(2.0));
+        assert_eq!(s.rotation, (1.0f64).atan2(2.0) as f32);
+    }
+
+    /// A02-0133 / `NPC.cs:75043,75048`: the Hungry II aim is
+    /// `(float)Math.Atan2(vy, vx)` — double atan2 rounded to f32, not
+    /// `f32::atan2` (one ulp apart on e.g. vy 8.03 / vx 131.35).
+    #[test]
+    fn a02_0133_hungry_two_aim_uses_f64_atan2() {
+        let pairs = [
+            (1.0f32, 2.0f32),
+            (-3.0, 4.0),
+            (0.25, -7.5),
+            (-1.0, 1.0),
+            (8.03, 131.35),
+            (0.0, -1.0),
+        ];
+        for (vy, vx) in pairs {
+            let mut s = FrameState::default();
+            find_frame_extra2(FindFrameExtra2Kind::TheHungryII, &mut s, &input(vx, vy));
+            let want = (vy as f64).atan2(vx as f64) as f32;
+            let want = if vx < 0.0 { want + 3.14 } else { want };
+            assert_eq!(s.rotation.to_bits(), want.to_bits(), "vy {vy}, vx {vx}");
+        }
+        // The discriminating pair: f32::atan2(8.03, 131.35) is one ulp
+        // below the double-rounded value.
+        assert_ne!(
+            8.03f32.atan2(131.35).to_bits(),
+            ((8.03f64).atan2(131.35) as f32).to_bits(),
+            "the pair must distinguish f32 and f64 atan2"
+        );
     }
 
     /// `NPC.cs:69422-70570` via the wave-B helper: the Chaos Elemental

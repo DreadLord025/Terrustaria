@@ -2017,12 +2017,18 @@ impl NpcBuffs {
 ///
 /// The lethal chunk (`:93142-93149`): the C# clamps `life = 1`, then on
 /// `netMode != 1` calls `StrikeNPCNoInteraction(9999, 0f, 0)` in the same
-/// tick. The port folds that instant kill to `hp = 0` (the house convention
-/// of the aiStyle-122 orphan strike, `npc_ai_style122.rs:191-193`): the
-/// `world_sim/npcs.rs` death retain then drops the NPC and runs the normal
-/// coin/gel path exactly once. A client (`netMode == 1`) keeps `life = 1`
-/// and waits for the server's kill, matching the C# gate. The drain loops
-/// keep running (`NPC.cs:93005-93018` have no break).
+/// tick, which subtracts 9999 (`:82222`/`:82368`: `num = max(1,
+/// 9999 - defense * 0.5)`) and leaves `life = 1 - 9999 = -9998` at defense
+/// 0 (the Spore's row, `NPC.cs:12469`). The port keeps that negative
+/// remainder (`-9998`; only the sign is modelled, the defense-scaled
+/// remainder is not): the `world_sim/npcs.rs` death retain collects
+/// `hp <= 0` (`n.hp > 0` retain) and runs the normal coin/gel path exactly
+/// once, while `HitEffect` arms gated on the raw sign — the Spore's
+/// `if (life >= 0) return;` (`NPC.cs:88361`, A02-0069) — still see C#'s
+/// `life < 0` (an overkill strike already leaves `hp < 0`; an exact kill
+/// leaves `hp == 0`). A client (`netMode == 1`) keeps `life = 1` and waits
+/// for the server's kill, matching the C# gate. The drain loops keep
+/// running (`NPC.cs:93005-93018` have no break).
 fn get_hurt_by_debuff(
     target: &mut NpcDotLife<'_>,
     amount: i32,
@@ -2035,9 +2041,10 @@ fn get_hurt_by_debuff(
         *target.hp -= amount; // NPC.cs:93139
         if *target.hp <= 0 {
             // NPC.cs:93144 `life = 1`; `:93145-93148` the host's
-            // `StrikeNPCNoInteraction(9999, 0f, 0)` (the port's hp=0 fold);
+            // `StrikeNPCNoInteraction(9999, 0f, 0)` leaves `life = 1 - 9999
+            // = -9998` (the negative remainder is preserved: A02-0069);
             // `hitDirection = 0` resets the death dust's strike side.
-            *target.hp = if net_mode == 1 { 1 } else { 0 };
+            *target.hp = if net_mode == 1 { 1 } else { -9998 };
             if net_mode != 1 {
                 if let Some(dir) = target.hit_dir.as_deref_mut() {
                     *dir = 0;
@@ -2224,9 +2231,11 @@ mod tests {
     fn dot_drain_crosses_zero_by_at_most_one_chunk_per_tick() {
         // NPC.cs:93003-93018 — the C# loop keeps chunking and its kill half
         // (NPC.cs:93142-93149) clamps life to 1 then runs
-        // StrikeNPCNoInteraction(9999) on netMode != 1. The port folds that
-        // kill to hp = 0 (the world_sim death retain's collect predicate);
-        // a client (netMode == 1) keeps the C# life = 1 and waits for the
+        // StrikeNPCNoInteraction(9999) on netMode != 1, leaving life = 1 - 9999
+        // = -9998. The port keeps that negative remainder (A02-0069: the
+        // world_sim death retain's collect predicate is hp <= 0, and the
+        // Spore's `life >= 0` HitEffect gate needs the negative sign); a
+        // client (netMode == 1) keeps the C# life = 1 and waits for the
         // server. Bleeding(24) + Poisoned(12) = 36/tick with
         // ExpectedDamagePerSecond 4 → 4-damage chunks at -480; 480/36 = 13.33,
         // so the first chunk lands on tick 14 (-504, overshoot -24).
@@ -2237,14 +2246,17 @@ mod tests {
         for _ in 0..14 {
             b.update_buffs_tick(&mut hp, 45);
         }
-        assert_eq!(hp, 0, "the death chunk kills on the host (hp = 0 fold)");
+        assert_eq!(
+            hp, -9998,
+            "the death chunk kills on the host (life = 1 - 9999 = -9998)"
+        );
         // Ten further ticks accumulate -360 (count -384, above the -480
         // threshold): no second chunk in the window where the collect
         // (world_sim/npcs.rs:30) would already have removed the NPC.
         for _ in 0..10 {
             b.update_buffs_tick(&mut hp, 45);
         }
-        assert_eq!(hp, 0, "no death spiral once hp <= 0");
+        assert_eq!(hp, -9998, "no death spiral once hp <= 0");
 
         // Client (netMode == 1): NPC.cs:93144-93148 sets life = 1 and skips
         // the strike; the server's kill lands later.
@@ -2324,11 +2336,12 @@ mod tests {
     #[test]
     fn dw_3_4_drain_stops_at_zero_and_death_reaches_the_collect() {
         // NPC.cs:93142-93149 kills via life = 1 + StrikeNPCNoInteraction(9999):
-        // the lethal chunk clamps to 1 and the host instant kill folds to
-        // hp = 0 (the existing hp<=0 collect, world_sim/npcs.rs:30, then runs
-        // the normal coin/gel drop path exactly once; the dead NPC is
-        // retained out in the same update_npcs pass, so it never ticks
-        // again). A zombie: 45 hp, no poison immunity.
+        // the lethal chunk clamps to 1 and the host instant kill leaves
+        // hp = 1 - 9999 = -9998 (the negative remainder kept, A02-0069; the
+        // existing hp<=0 collect, world_sim/npcs.rs:30, then runs the normal
+        // coin/gel drop path exactly once; the dead NPC is retained out in the
+        // same update_npcs pass, so it never ticks again). A zombie: 45 hp,
+        // no poison immunity.
         let w = flat_world();
         let mut npc = crate::npc::Npc::spawn_zombie(&w, 20).unwrap(); // 45 hp
         npc.buffs.add_buff(20, 1000); // Poisoned: 1 damage per 10 ticks
@@ -2336,13 +2349,13 @@ mod tests {
             npc.buffs.update_buffs_tick(&mut npc.hp, npc.max_hp);
         }
         assert_eq!(
-            npc.hp, 0,
-            "45 hp drained in 45 chunks; the lethal chunk folds the host kill to hp = 0"
+            npc.hp, -9998,
+            "45 hp drained in 45 chunks; the lethal chunk leaves life = 1 - 9999 = -9998"
         );
         // One more tick on the dead NPC: the count sits below the chunk
         // threshold, so nothing further drains within the tick.
         npc.buffs.update_buffs_tick(&mut npc.hp, npc.max_hp);
-        assert_eq!(npc.hp, 0);
+        assert_eq!(npc.hp, -9998);
         // The world_sim collect predicate (world_sim/npcs.rs:30) picks it up —
         // the same filter a melee kill satisfies, so coins/gel drop once.
         let dead: Vec<&crate::npc::Npc> = std::iter::once(&npc).filter(|n| n.hp <= 0).collect();

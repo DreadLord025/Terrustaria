@@ -67,6 +67,23 @@ impl tr_core::liquid::LiquidSink for LiquidInlineSink<'_> {
         std::mem::swap(rng, self.app.rngs.stream(key));
         std::mem::swap(world, &mut self.app.world);
     }
+
+    /// `Liquid.cs:1366-1369` + `WorldGen.PlayLiquidChangeSound`
+    /// (`WorldGen.cs:4535-4558`): the live merge cue plays INLINE at the
+    /// merge cell on the detached `UpdateLiquid` stream (A05-0154), so the
+    /// shimmer case-19 `Main.rand.Next(-20, 1)` pitch draw interleaves with
+    /// the pass's own draws (`Next(30)`, kill drops) exactly like the C#.
+    /// No state swap is needed: the audio path consumes only `rng`.
+    fn liquid_change(
+        &mut self,
+        _liquids: &mut tr_core::liquid::LiquidSystem,
+        rng: &mut tr_core::UnifiedRandom,
+        kind: tr_core::liquid::TileChangeType,
+        x: i32,
+        y: i32,
+    ) {
+        self.app.audio.play_liquid_change(kind, x, y, rng);
+    }
 }
 
 /// Fixed 60 Hz liquid stepping; the `WorldGen.UpdateWorld` driver
@@ -117,10 +134,11 @@ pub(crate) fn update_liquids(app: &mut App, dt: f32) {
         };
         if ran {
             // `Liquid.cs:1366-1369`: the live merge plays its
-            // `PlayLiquidChangeSound` inline — the port's engine is pure,
-            // so it queues the events and the tick plays them here
-            // (S1-E-25). The C#'s `!Main.gameMenu` half of the gate is the
-            // caller's own: the settlement pass never runs in the menu.
+            // `PlayLiquidChangeSound` inline — [`LiquidInlineSink::liquid_change`]
+            // plays it at the merge cell on the pass stream (A05-0154). The
+            // drain stays as a fallback for any event queued without a sink.
+            // The C#'s `!Main.gameMenu` half of the gate is the caller's own:
+            // the settlement pass never runs in the menu.
             for (kind, x, y) in liquids.drain_merge_events() {
                 app.audio.play_liquid_change(kind, x, y, &mut stream);
             }

@@ -144,6 +144,11 @@ pub struct Rain {
     lightning_speed: f32,
     /// `Main.lightningDecay`: the flash fall rate.
     lightning_decay: f32,
+    /// Pending extra `Lighting.LightTiles` calls queued by `Main.UpdateWeather`'s
+    /// lightning arm (`Main.cs:60407-60408` rise, `:60413-60414` decay): each
+    /// tick with an active flash calls `LightTiles` twice. Drained by the modern
+    /// light-cycle emulation (`app/frame/draw.rs`, A06-0020).
+    lightning_light_steps: u32,
     /// `Main.thunderSkipSound` (`Main.cs:60361`): set by `NewLightning`'s
     /// `skipSound` parameter, read by the strike cue gate (`:60393`).
     thunder_skip_sound: bool,
@@ -377,6 +382,7 @@ impl Rain {
             lightning_speed: 0.0,
             // `Main.cs:2687`: `private static float lightningDecay = 1f;`.
             lightning_decay: 1.0,
+            lightning_light_steps: 0,
             thunder_skip_sound: false,
             drops: vec![Drop::default(); MAX_DROPS],
             sparkles: Vec::with_capacity(64),
@@ -444,6 +450,13 @@ impl Rain {
     /// lerp-to-white reads (`SetBackColor`, `:65624-65633`). W4-g70 lane 8.
     pub fn flash(&self) -> f32 {
         self.flash
+    }
+
+    /// Drains the pending extra `Lighting.LightTiles` calls queued by the
+    /// lightning arms of `Main.UpdateWeather` (`Main.cs:60407-60414`, A06-0020):
+    /// two per tick while the flash rises or decays.
+    pub(crate) fn take_lightning_light_steps(&mut self) -> u32 {
+        std::mem::take(&mut self.lightning_light_steps)
     }
 
     /// `Main.cloudAlpha` RAW (W4-g11): `Main.snowing()`'s formulas read the
@@ -548,6 +561,16 @@ impl Rain {
         self.rain_time = rain_time;
         self.target = max_raining;
         self.intensity = max_raining;
+    }
+
+    /// A09-0131 / `MessageBuffer.cs:558-559` (`case 7`): the in-world header
+    /// sets only `Main.maxRaining` and `Main.raining = maxRaining > 0f`. It does
+    /// NOT touch `Main.cloudAlpha` (`intensity`) — `UpdateWeather` ramps that
+    /// (`Main.cs:63615-63641`); only the state-4 join snaps `cloudAlpha :=
+    /// maxRaining` (`Netplay.cs:751`, the install's [`Self::restore_saved`]).
+    pub(crate) fn set_event_from_wire(&mut self, raining: bool, max_raining: f32) {
+        self.raining = raining;
+        self.target = max_raining;
     }
 
     /// Fresh-world install: `SecretSeed.DoRainsForAYear`'s `moreLightning`
@@ -989,9 +1012,11 @@ impl Rain {
     /// `for (i = 0; i < dayRate; i++) UpdateWeather(...)` (`Main.cs:17503-17505`),
     /// so a frozen `dayRate` (0) skips it — the caller's `if day_rate > 0`
     /// guard (`world_sim/weather.rs`) is the loop's entry condition. The same
-    /// `Main.cs:60373` outer gate also requires `netMode != 2`: a host skips
-    /// the delay/flash/NewLightning chain (the caller's `thunder_chain_runs`,
-    /// `world_sim/weather.rs`, owns that half — c2040).
+    /// `Main.cs:60373` outer gate also has `netMode != 2`, which excludes only
+    /// the C# dedicated server process: Host & Play's netMode-1 client
+    /// (`Netplay.cs:707`) runs the delay/flash/NewLightning chain (A09-0213;
+    /// the caller's `thunder_chain_runs`, `world_sim/weather.rs`, owns that
+    /// half — c2040).
     pub(crate) fn thunder_step_gated(
         &mut self,
         weather: ThunderInputs,
@@ -1043,11 +1068,15 @@ impl Rain {
                 self.flash = 1.0;
                 self.lightning_speed = 0.0;
             }
+            // `:60407-60408`: `Lighting.LightTiles(GetAreaToLight())` twice.
+            self.lightning_light_steps = self.lightning_light_steps.saturating_add(2);
         } else if self.flash > 0.0 {
             // `:60410-60415`: the flash decay — no floor in the C#; the value
             // may go slightly negative and the next strike's rise starts from
             // it (`SetBackColor`'s `lightning > 0` gate hides the tick).
             self.flash -= self.lightning_decay;
+            // `:60413-60414`: `Lighting.LightTiles(GetAreaToLight())` twice.
+            self.lightning_light_steps = self.lightning_light_steps.saturating_add(2);
         } else if self.thunder_delay <= 0
             && weather.above_rock_layer
             && weather.atmo >= 1.0
@@ -3113,6 +3142,35 @@ mod tests {
         assert_eq!(rain.thunder_step(weather, &|_| false), None);
     }
 
+    /// A06-0020 — `Main.UpdateWeather`'s lightning arm (`Main.cs:60407-60408`
+    /// rise, `:60413-60414` decay) calls `Lighting.LightTiles` twice per tick
+    /// while the flash is active, including the final decay tick that crosses
+    /// zero. The draw cycle (`app/frame/draw.rs`) drains this queue.
+    #[test]
+    fn a06_0020_lightning_arm_queues_two_light_tiles_calls_per_tick() {
+        let mut rain = Rain::with_forced(41, None, false);
+        // Rise arm: `lightningSpeed > 0f`.
+        rain.lightning_speed = 0.2;
+        rain.thunder_step(ThunderInputs::default(), &|_| false);
+        assert!(rain.flash > 0.0);
+        assert_eq!(rain.take_lightning_light_steps(), 2);
+        assert_eq!(rain.take_lightning_light_steps(), 0, "drained");
+        // Decay arm: `lightning > 0f`, including the tick that crosses zero.
+        rain.lightning_speed = 0.0;
+        rain.flash = 0.01;
+        rain.lightning_decay = 0.05;
+        rain.thunder_step(ThunderInputs::default(), &|_| false);
+        assert!(rain.flash <= 0.0, "decay crossed zero: {}", rain.flash);
+        assert_eq!(
+            rain.take_lightning_light_steps(),
+            2,
+            "the last decay tick still calls LightTiles twice"
+        );
+        // Idle: neither arm ran, so nothing is queued.
+        rain.thunder_step(ThunderInputs::default(), &|_| false);
+        assert_eq!(rain.take_lightning_light_steps(), 0);
+    }
+
     // E3-9/E3-10: the ambient `Main.UpdateWeather` chain is gated ONLY on
     // `Main.IsItStorming` (`Main.cs:60416-60467`); the `noLightning` /
     // `moreLightning` seeds belong to `WorldGen.SpawnStormLightning`, and
@@ -3415,6 +3473,26 @@ mod tests {
             (app.rain.flash - 0.95).abs() < 1e-6,
             "the decay ran exactly once per tick: flash {}",
             app.rain.flash
+        );
+    }
+
+    /// A09-0213 — `Main.cs:60373` `if (netMode != 2 && currentDayRateIteration == 0)`
+    /// + Host & Play (`Main.cs:53415` → `Netplay.cs:707`): `NetRole::Host`
+    /// folds the netMode-1 client with the server, so the UpdateWeather thunder
+    /// arm still counts `thunderDelay` down on host ticks (the old `!is_host`
+    /// gate skipped it, so storms never flashed or thundered for the host).
+    #[test]
+    fn a09_0213_host_play_runs_the_thunder_arm() {
+        use crate::app::flow::front_flow_tests::flow_app;
+        let mut app = flow_app(None, vec![], vec![]);
+        let server = crate::net::Server::start(0, String::new()).expect("ephemeral bind");
+        app.net = crate::app::NetRole::Host(server);
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app.rain.thunder_delay = 3;
+        crate::world_sim::weather::update_world_tick(&mut app, 1.0 / 60.0);
+        assert_eq!(
+            app.rain.thunder_delay, 2,
+            "Host & Play runs the thunder arm (netMode != 2 is the dedicated server only)"
         );
     }
 

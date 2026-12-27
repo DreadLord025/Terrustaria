@@ -687,6 +687,25 @@ mod tests {
         );
     }
 
+    /// A08-0392 — the bitmap fallback measures UTF-16 code units (like the
+    /// wrap builder and C# `MeasureString`), and the render fallback twin
+    /// (`SpriteRenderer::push_text`/`text_width`) must count the same units so
+    /// a non-BMP scalar advances 16 px in measure, width and draw alike.
+    #[test]
+    fn a08_0392_bitmap_fallback_counts_utf16_units() {
+        // Two UTF-16 code units × 8 px, one 8 px fallback line.
+        assert_eq!(measure_string(None, "😀"), (16.0, 8.0));
+        let src = include_str!("../../../tr-render/src/sprite.rs");
+        let push = src.split("pub fn push_text").nth(1).unwrap();
+        let push = &push[..push.find("pub fn white_uv").unwrap()];
+        assert!(push.contains("text.encode_utf16()"));
+        assert!(!push.contains("text.chars()"));
+        let width = src.split("pub fn text_width").nth(1).unwrap();
+        let width = &width[..width.find("fn clear_ranges").unwrap()];
+        assert!(width.contains("text.encode_utf16()"));
+        assert!(!width.contains("text.chars()"));
+    }
+
     /// `DynamicSpriteFont.cs:311` — `zero.Y = Math.Max(zero.Y, Padding.Height)`:
     /// the line-height floor is the glyph's `Padding.Height` (`FontGlyph.pad[3]`),
     /// not its drawn height `h` (c3818).

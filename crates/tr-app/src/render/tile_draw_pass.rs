@@ -104,9 +104,10 @@
 //!   union fold; the port frames in `tr-core::framing`).
 //! * The fixed 1000 legacy slots (`:70`, `:100-102`) throw
 //!   `IndexOutOfRangeException` in C# (`AddSpecialLegacyPoint` writes
-//!   `_specialTileX[_specialTilesCount]` with no guard, `:6729-6734`);
-//!   they grow here instead and the port drops the excess — a documented
-//!   deviation (the g30 convention), not C# behaviour.
+//!   `_specialTileX[_specialTilesCount]` with no guard, `:6729-6734`),
+//!   which the frame loop catches and logs (`Main.cs:65055-65058`);
+//!   A07-0247: the port keeps the first 1000 points and drops the excess
+//!   instead of panicking out of the render loop.
 #![allow(dead_code)] // UNWIRED — see the module doc; wiring is the family merge step.
 
 // The g29 seam's `LegacyCacheClear` + the per-layer `LayerCacheClear` stay
@@ -318,17 +319,14 @@ impl LegacyCaches {
     /// `AddSpecialLegacyPoint` (`TileDrawing.cs:6724-6734`): append, no
     /// dedup (the per-kind dictionaries dedup upstream). C# indexes a
     /// fixed `int[1000]` (`:100-102`) with no guard and throws
-    /// `IndexOutOfRangeException` on the 1001st write (`:6731-6733`); the
-    /// port panics at the same cap (`MAX_SPECIALS_LEGACY` `:70`) instead
-    /// of silently dropping the excess.
+    /// `IndexOutOfRangeException` on the 1001st write (`:6731-6733`),
+    /// which the frame loop catches (`Main.cs:58948-58955`,
+    /// `:65055-65058`); A07-0247: the port drops the excess instead of
+    /// panicking out of the render loop.
     pub fn add_special_legacy_point(&mut self, x: i32, y: i32) {
-        assert!(
-            self.legacy_points.len() < MAX_SPECIALS_LEGACY,
-            "AddSpecialLegacyPoint: index {} out of bounds for int[{}] (TileDrawing.cs:6731-6733)",
-            self.legacy_points.len(),
-            MAX_SPECIALS_LEGACY
-        );
-        self.legacy_points.push((x, y));
+        if self.legacy_points.len() < MAX_SPECIALS_LEGACY {
+            self.legacy_points.push((x, y));
+        }
     }
 
     /// `ClearLegacyCachedDraws` (`TileDrawing.cs:6736-6745`): the six
@@ -871,8 +869,9 @@ mod tests {
     /// (`TileDrawing.cs:6724-6734`) appends without dedup. The C# body
     /// indexes the fixed `_specialTileX/Y = new int[1000]` arrays with NO
     /// bounds guard (`:6731-6733`), so index 1000 throws
-    /// `IndexOutOfRangeException`; the port panics at the same call
-    /// (`MAX_SPECIALS_LEGACY` `:70`) — no silent drop.
+    /// `IndexOutOfRangeException` (caught per frame, `Main.cs:65055-65058`);
+    /// A07-0247: the port drops the excess at `MAX_SPECIALS_LEGACY`
+    /// (`:70`) instead of panicking.
     #[test]
     fn w4_g32_the_legacy_points_append_and_cap_at_1000() {
         let mut c = LegacyCaches::default();
@@ -884,13 +883,33 @@ mod tests {
         }
         assert_eq!(c.legacy_points.len(), MAX_SPECIALS_LEGACY);
         assert_eq!(c.legacy_points[2], (0, 0));
-        // The 1001st write is out of bounds in C# (`:6731-6733` on
-        // `int[1000]`): the port panics instead of dropping the excess.
-        let over = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            c.add_special_legacy_point(0, 0);
-        }));
-        assert!(over.is_err(), "1001st AddSpecialLegacyPoint must panic like C#");
+        // A07-0247: the 1001st write is out of bounds in C# (`:6731-6733`
+        // on `int[1000]`), caught per frame (`Main.cs:65055-65058`); the
+        // port drops the excess instead of panicking.
+        c.add_special_legacy_point(7, 7);
         assert_eq!(c.legacy_points.len(), MAX_SPECIALS_LEGACY);
+        assert_eq!(c.legacy_points[0], (1, 2), "the excess point is not stored");
+    }
+
+    /// A07-0247: `AddSpecialLegacyPoint` overflow (`TileDrawing.cs:6729-6734`):
+    /// C# throws `IndexOutOfRangeException` on the 1001st write and the frame
+    /// loop catches it (`Main.cs:58948-58955`, `:65055-65058`); the port must
+    /// not panic on >1000 points and must ignore the excess in both storage
+    /// copies (`LegacyCaches` and the g29 `LegacySpecialPoints`).
+    #[test]
+    fn a07_0247_legacy_points_overflow_is_dropped_not_panicked() {
+        let mut c = LegacyCaches::default();
+        for i in 0..(MAX_SPECIALS_LEGACY + 5) {
+            c.add_special_legacy_point(i as i32, i as i32);
+        }
+        assert_eq!(c.legacy_points.len(), MAX_SPECIALS_LEGACY);
+        assert_eq!(c.legacy_points[MAX_SPECIALS_LEGACY - 1], (999, 999));
+        let mut p = crate::render::tile_pass::LegacySpecialPoints::default();
+        for i in 0..(MAX_SPECIALS_LEGACY + 5) {
+            p.add(i as i32, i as i32);
+        }
+        assert_eq!(p.points.len(), MAX_SPECIALS_LEGACY);
+        assert_eq!(p.points[MAX_SPECIALS_LEGACY - 1], (999, 999));
     }
 
     /// Witness: `ClearLegacyCachedDraws` (`TileDrawing.cs:6736-6745`)

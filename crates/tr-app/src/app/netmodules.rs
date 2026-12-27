@@ -240,10 +240,18 @@ impl ServerMessage {
         module_body(text.write_to(net::NetWriter::open(0).u8(author)).rgb(color))
     }
     pub fn read_from(r: &mut net::NetReader) -> Option<Self> {
+        Self::read_from_with(r, false)
+    }
+    /// `NetTextModule.DeserializeAsClient` (`NetTextModule.cs:33-40`) →
+    /// `ChatHelper.DisplayMessage` → `NetworkText.ToString()` with the local
+    /// `Main.HidePassword` mask (`NetworkText.cs:146-165`, A09-0148): a
+    /// `Crossplay.UPNPMessage` body masks its literal substitutions when
+    /// `hide_password` is on.
+    pub fn read_from_with(r: &mut net::NetReader, hide_password: bool) -> Option<Self> {
         let author = r.u8()?;
         // `NetTextModule.cs:36`: `NetworkText.Deserialize(reader)` — the
         // resolved text (`NetworkText.cs:132-177`), then the RGB (`:37`).
-        let text = net::NetText::read_from(r)?.resolve();
+        let text = net::NetText::read_from(r)?.resolve_with(hide_password);
         let color = r.rgb()?;
         Some(Self {
             author,
@@ -457,12 +465,15 @@ impl BannerMessage {
         Some(match r.u8()? {
             0 => {
                 let n = r.i16()?.max(0);
-                let mut kill_counts = Vec::with_capacity(n as usize);
+                // A09-0178: each kill count is 4 bytes on the wire — clamp the
+                // pre-allocation to the actual body (C# reads without new List(n)).
+                let mut kill_counts = Vec::with_capacity((n as usize).min(r.remaining() / 4));
                 for _ in 0..n {
                     kill_counts.push(r.i32()?);
                 }
                 let n = r.i16()?.max(0);
-                let mut claimable = Vec::with_capacity(n as usize);
+                // A09-0178: each claimable banner id is 2 bytes on the wire.
+                let mut claimable = Vec::with_capacity((n as usize).min(r.remaining() / 2));
                 for _ in 0..n {
                     claimable.push(r.u16()?);
                 }
@@ -673,6 +684,95 @@ const REGISTERED_COMMANDS: [&str; 11] = [
     "BossDamage",
 ];
 
+/// A09-0152 — the `Main.player` slot table the invoker-indexed particle
+/// orchestras resolve against (`ParticleOrchestrator.cs:420`/`:439`/`:456`/
+/// `:915-918`/`:1927`/`:2381-2382`/`:2875`): the local player at `local_id`,
+/// each synced peer snapshot at its net slot (rebuilt as a `Player` via
+/// `remote_draw_player` with the synced position/hitbox, no draw netOffset).
+/// Only the seven kinds that actually read `players` pay for the rebuild.
+fn with_particle_players<R>(
+    local_id: u32,
+    local: Option<&crate::player::Player>,
+    remotes: &std::collections::HashMap<u32, net::PlayerNet>,
+    world: &tr_core::World,
+    kind: u8,
+    f: impl FnOnce(&[Option<&crate::player::Player>]) -> R,
+) -> R {
+    use crate::orch_dispatch::d54_kind;
+    use crate::orchestrator_dust::orchestra_kind;
+    let reads_players = matches!(
+        kind,
+        orchestra_kind::DEAD_CELLS_BEHEADED_EFFECT
+            | orchestra_kind::PLAYER_VOICE_OVERRIDE_SOUND
+            | d54_kind::ARMLET_OF_RUIN_RECHARGE
+            | d54_kind::PYROCLASTIC_STONE_RECHARGE
+            | d54_kind::SNAPPING_STONE_RECHARGE
+            | d54_kind::PALADINS_SHIELD_HIT
+            | d54_kind::LOADOUT_CHANGE
+    );
+    let mut owned: Vec<(usize, crate::player::Player)> = Vec::new();
+    if reads_players {
+        for (&id, rp) in remotes {
+            let slot = id as usize;
+            if slot >= 256 || id == local_id {
+                continue;
+            }
+            let (mut pl, _, _) = crate::render::tiles::remote_draw_player(rp, world);
+            let (_, _, w, h) = rp.hitbox();
+            pl.x = rp.x;
+            pl.y = rp.y;
+            pl.vx = rp.vx;
+            pl.vy = rp.vy;
+            pl.width = w as f32;
+            pl.height = h as f32;
+            owned.push((slot, pl));
+        }
+    }
+    let mut table: Vec<Option<&crate::player::Player>> = vec![None; 256];
+    for (slot, pl) in &owned {
+        table[*slot] = Some(pl);
+    }
+    if let Some(lp) = local {
+        if let Some(cell) = table.get_mut(local_id as usize) {
+            *cell = Some(lp);
+        }
+    }
+    f(&table)
+}
+
+/// A09-0208 — `App::net_send_particle` against the bare `NetRole` (callers
+/// holding disjoint `App` field borrows, e.g. `loot_rng = app.rngs.stream(..)`
+/// or the item pass's `world`/`items` borrows, cannot borrow the whole `App`).
+/// Same routing as `App::send_module`: Client → `C2s::NetModule`, Host →
+/// `S2c::NetModule` broadcast, SP → nothing.
+pub(crate) fn net_send_particle_on(
+    net: &NetRole,
+    kind: u8,
+    settings: &crate::orchestrator_dust::OrchestraSettings,
+) {
+    let body = Particles {
+        kind,
+        x: settings.position.x,
+        y: settings.position.y,
+        vx: settings.movement.x,
+        vy: settings.movement.y,
+        info: settings.info,
+        invoker: settings.invoker,
+    }
+    .encode();
+    match net {
+        NetRole::Client(client) => client.send(&C2s::NetModule {
+            module: module_id::PARTICLES,
+            body,
+        }),
+        NetRole::Host(server) => server.broadcast(&S2c::NetModule {
+            module: module_id::PARTICLES,
+            body,
+        }),
+        NetRole::Off => {}
+    }
+}
+
 impl App {
     /// Sends a module envelope to the host (the client-side send) or, on a
     /// host, to every client (the server's own outgoing module packet, e.g.
@@ -687,6 +787,42 @@ impl App {
                 module,
                 body: body.to_vec(),
             }),
+            NetRole::Off => {}
+        }
+    }
+
+    /// A09-0208 — the network tail of `ParticleOrchestrator.RequestParticleSpawn`
+    /// (`clientOnly: false`, `ParticleOrchestrator.cs:52-63`) and of
+    /// `BroadcastOrRequestParticleSpawn` (`:79-90`): the local
+    /// `SpawnParticlesDirect` already ran at the call site, and the caller now
+    /// ships `NetParticlesModule.Serialize(type, settings)` (`NetParticlesModule.cs:
+    /// 9-15`): `[u8 type][f32 x][f32 y][f32 vx][f32 vy][i32 info][u8 invoker]`.
+    /// A client sends it to the server (`SendToServer`); a Host&Play host
+    /// broadcasts it to its clients (`SendToServerOrBroadcast` — the host's own
+    /// player already spawned locally); SP sends nothing. `settings.invoker`
+    /// must carry the wire invoker (`Main.myPlayer` / the override slot).
+    pub(crate) fn net_send_particle(
+        &self,
+        kind: u8,
+        settings: &crate::orchestrator_dust::OrchestraSettings,
+    ) {
+        net_send_particle_on(&self.net, kind, settings);
+    }
+
+    /// A09-0151 — `CreativeUI.SacrificeItem`'s net report (`CreativeUI.cs:308-
+    /// 309`): `NetCreativeUnlocksPlayerReportModule.SerializeSacrificeRequest(
+    /// Main.myPlayer, item.type, num2)` → `SendToServer(packet)` on a client.
+    /// In Host&Play the host process is the server, so its frame rides the same
+    /// `Broadcast(..., userId)` to every peer (the host's own tracker already
+    /// registered locally).
+    pub(crate) fn send_creative_sacrifice_report(&self, item_id: u16, amount: u32) {
+        let mut body = vec![self.local_id as u8];
+        body.extend_from_slice(&item_id.to_le_bytes());
+        body.extend_from_slice(&(amount.min(u16::MAX as u32) as u16).to_le_bytes());
+        let module = module_id::CREATIVE_UNLOCKS_REPORT;
+        match &self.net {
+            NetRole::Client(client) => client.send(&C2s::NetModule { module, body }),
+            NetRole::Host(server) => server.broadcast(&S2c::NetModule { module, body }),
             NetRole::Off => {}
         }
     }
@@ -812,6 +948,17 @@ impl App {
                         // made/requested the bubble, so a relayed copy is a
                         // no-op on the host.
                         if crate::chat::command_runs_on_outgoing_side(other) {
+                            return;
+                        }
+                        // A09-0149 — `BossDamageCommand.ProcessIncomingMessage`
+                        // (`BossDamageCommand.cs:11-25`) sends each finished
+                        // tracker's `GetReport(Main.player[i])` to every ACTIVE
+                        // player slot `i` (targeted, own-name row highlighted per
+                        // recipient). The scratch monitor's `boss_damage_reports`
+                        // is empty on the host, so run the real per-recipient
+                        // fan-out from `npc_damage_trackers.recent_finished`.
+                        if other == "BossDamage" {
+                            self.host_broadcast_boss_damage(server);
                             return;
                         }
                         // The command runs into a SCRATCH monitor: the C#
@@ -956,6 +1103,48 @@ impl App {
                     },
                     from,
                 );
+                // A09-0150 — `NetParticlesModule.Deserialize`
+                // (`NetParticlesModule.cs:22-28`): on a Host&Play server the
+                // host's own client is the loopback peer at slot 0 and receives
+                // the `Broadcast(..., userId)` (not the ignored sender), so it
+                // runs `SpawnParticlesDirect` like `client_module`'s arm. The
+                // port has no separate host client process, so spawn here when
+                // a local player is present (the PING loopback precedent).
+                if self.player.is_some() {
+                    let settings = crate::orchestrator_dust::OrchestraSettings {
+                        position: Vec2::new(p.x, p.y),
+                        movement: Vec2::new(p.vx, p.vy),
+                        info: p.info,
+                        invoker: p.invoker,
+                    };
+                    let ctx = self.spawn_ctx();
+                    let disco = self.disco;
+                    // A09-0152 — full synced slot table, not the 1-element
+                    // `[self.player]` slice (remote invokers resolve too).
+                    with_particle_players(
+                        self.local_id,
+                        self.player.as_ref(),
+                        &self.remote_players,
+                        &self.world,
+                        p.kind,
+                        |players| {
+                            crate::orchestrator_dust::spawn_orchestra(
+                                p.kind,
+                                &settings,
+                                self.rngs.global(),
+                                disco,
+                                &mut self.dust,
+                                &mut self.gore,
+                                &ctx,
+                                &self.world,
+                                players,
+                                self.settings.flashy_effects_world,
+                                self.scene_state.shimmer_alpha,
+                                Some(&mut self.audio),
+                            );
+                        },
+                    );
+                }
             }
             module_id::AMBIENCE => {
                 // The C# refuses ambience messages on a server
@@ -1196,6 +1385,56 @@ impl App {
                     tr_core::pylons::PylonInfo { x, y, pylon_type },
                 );
             }
+            module_id::CREATIVE_UNLOCKS_REPORT => {
+                // A09-0151 — `NetCreativeUnlocksPlayerReportModule.Deserialize`
+                // (`NetCreativeUnlocksPlayerReportModule.cs:17-34`) on the
+                // server (`Main.dedServ`): `[byte userId][ushort itemId]
+                // [ushort amount]`, `num = userId`, then
+                // `Broadcast(SerializeSacrificeRequest(num, itemId, amount), num)`
+                // — the sender's slot is authoritative and the frame goes to
+                // every OTHER client. The host's own client (slot `local_id`)
+                // receives the broadcast and applies the team-gated
+                // `RegisterItemSacrifice` below. (`NetCreativeUnlocksModule`,
+                // module 5, returns false on a server: :19-22, no host arm.)
+                let (Some(_sent_user), Some(item_id), Some(amount)) = (r.u8(), r.u16(), r.u16())
+                else {
+                    return;
+                };
+                let mut body = vec![from as u8];
+                body.extend_from_slice(&item_id.to_le_bytes());
+                body.extend_from_slice(&amount.to_le_bytes());
+                server.broadcast_except(
+                    &S2c::NetModule {
+                        module: module_id::CREATIVE_UNLOCKS_REPORT,
+                        body,
+                    },
+                    from,
+                );
+                // Host-client loopback (`NetCreativeUnlocksPlayerReportModule
+                // .cs:28-32`): `LocalPlayer.team > 0 && == player[num].team`.
+                let local_team = self
+                    .player
+                    .as_ref()
+                    .map_or(0, |p| p.team);
+                if local_team > 0
+                    && self
+                        .remote_players
+                        .get(&from)
+                        .is_some_and(|p| p.team == local_team)
+                {
+                    let name = self
+                        .remote_players
+                        .get(&from)
+                        .map(|p| p.name.clone())
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or_else(|| server.slot_name(from));
+                    self.research.register_teammate_unlock(
+                        item_id,
+                        u32::from(amount),
+                        &name,
+                    );
+                }
+            }
             _ => {}
         }
     }
@@ -1276,12 +1515,75 @@ impl App {
         }
     }
 
+    /// `BossDamageCommand.ProcessIncomingMessage` (`BossDamageCommand.cs:11-25`)
+    /// on the host: for every finished attempt in `RecentAttempts()` send
+    /// `item.GetReport(Main.player[i])` in `ChatColors.World` to each ACTIVE
+    /// player slot `i` (`ChatHelper.SendChatMessageToClient`, targeted, the
+    /// own-name row highlighted per recipient). Active slots are the host's
+    /// own player at `local_id` (Host&Play loopback) plus every IN_WORLD
+    /// server slot in slot order (`Main.player[id].active` on a server is the
+    /// IN_WORLD state, `MessageBuffer.cs:1128`). A09-0149.
+    /// A09-0173: the report is `GetReport`'s `NetworkText.FromFormattable`
+    /// (`NPCDamageTracker.cs:363-409`) — the wire frame keeps mode 1 with the
+    /// keyed Title/KillTime/WorldCreditName substitutions so each client
+    /// localizes them in its own culture (the host loopback resolves locally).
+    pub(crate) fn host_broadcast_boss_damage(&mut self, server: &net::Server) {
+        let color = crate::chat::COLOR_WORLD;
+        let rgb = net::Rgb(color[0], color[1], color[2]);
+        let mut recipients: Vec<(u32, String)> = Vec::new();
+        if self.player.is_some() {
+            recipients.push((self.local_id, self.player_name.clone()));
+        }
+        let mut slots = server.slot_ids();
+        slots.sort_unstable();
+        for slot in slots {
+            if server.state(slot) < net::slot_state::IN_WORLD {
+                continue;
+            }
+            let name = self
+                .remote_players
+                .get(&slot)
+                .map(|p| p.name.clone())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| server.slot_name(slot));
+            recipients.push((slot, name));
+        }
+        for (slot, name) in recipients {
+            let reports = self.npc_damage_trackers.recent_report_wires(&name);
+            if reports.is_empty() {
+                continue;
+            }
+            let is_local = slot == self.local_id;
+            for report in reports {
+                if is_local {
+                    // `SendChatMessageToClientAs` → `DisplayMessage` →
+                    // `NetworkText.ToString()` in the host's culture.
+                    let rng = self.rngs.global();
+                    self.chat.new_text_rng(report.resolve(), color, rng);
+                } else {
+                    let body = ServerMessage::net_text_body(255, &report, rgb);
+                    server.send(
+                        slot,
+                        &S2c::NetModule {
+                            module: module_id::TEXT,
+                            body,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
     /// Client side: a module arrives from the host.
     pub(crate) fn client_module(&mut self, module: u16, body: &[u8]) {
         let mut r = net::NetReader::new(body);
         match module {
             module_id::TEXT => {
-                let Some(sm) = ServerMessage::read_from(&mut r) else {
+                // A09-0148 — `ChatHelper.DisplayMessage` resolves the
+                // `NetworkText` through `ToString()` with `Main.HidePassword`
+                // (`NetworkText.cs:146-165`), not the unmasked `resolve()`.
+                let Some(sm) = ServerMessage::read_from_with(&mut r, self.settings.hide_password)
+                else {
                     return;
                 };
                 let color = [sm.color.0, sm.color.1, sm.color.2];
@@ -1359,20 +1661,29 @@ impl App {
                 };
                 let ctx = self.spawn_ctx();
                 let disco = self.disco;
-                let players = [self.player.as_ref()];
-                crate::orchestrator_dust::spawn_orchestra(
-                    p.kind,
-                    &settings,
-                    self.rngs.global(),
-                    disco,
-                    &mut self.dust,
-                    &mut self.gore,
-                    &ctx,
+                // A09-0152 — full synced slot table (`ParticleOrchestrator.cs:420`).
+                with_particle_players(
+                    self.local_id,
+                    self.player.as_ref(),
+                    &self.remote_players,
                     &self.world,
-                    &players[..],
-                    self.settings.flashy_effects_world,
-                    self.scene_state.shimmer_alpha,
-                    Some(&mut self.audio),
+                    p.kind,
+                    |players| {
+                        crate::orchestrator_dust::spawn_orchestra(
+                            p.kind,
+                            &settings,
+                            self.rngs.global(),
+                            disco,
+                            &mut self.dust,
+                            &mut self.gore,
+                            &ctx,
+                            &self.world,
+                            players,
+                            self.settings.flashy_effects_world,
+                            self.scene_state.shimmer_alpha,
+                            Some(&mut self.audio),
+                        );
+                    },
                 );
             }
             module_id::BESTIARY => {
@@ -1427,6 +1738,62 @@ impl App {
                         let _ = self.achievements.try_grant_bestiary_100(&self.bestiary);
                     }
                     _ => {}
+                }
+            }
+            module_id::CREATIVE_UNLOCKS => {
+                // A09-0151 — `NetCreativeUnlocksModule.Deserialize`
+                // (`NetCreativeUnlocksModule.cs:17-28`) on a client:
+                // `[short item net id][ushort sacrificeCount]` →
+                // `ItemPersistentIdsByNetIds[key]` (the port's
+                // `itemdata::NAMES` row) →
+                // `SetSacrificeCountDirectly(persistentId, sacrificeCount)`.
+                // The C# throws on an unknown key (packet dropped); the port
+                // validates and ignores it.
+                let (Some(key), Some(count)) = (r.i16(), r.u16()) else {
+                    return;
+                };
+                let Some(name) = usize::try_from(key)
+                    .ok()
+                    .and_then(|k| crate::itemdata::NAMES.get(k))
+                    .copied()
+                else {
+                    return;
+                };
+                self.research
+                    .set_sacrifice_count_directly(name, i32::from(count));
+            }
+            module_id::CREATIVE_UNLOCKS_REPORT => {
+                // A09-0151 — `NetCreativeUnlocksPlayerReportModule.Deserialize`
+                // (`NetCreativeUnlocksPlayerReportModule.cs:17-34`) on a peer:
+                // `[byte userId][ushort itemId][ushort amount]`; when the local
+                // player's team is non-zero and matches `Main.player[num].team`
+                // the teammate's sacrifice registers (`RegisterItemSacrifice(
+                // itemId, amount, player.name)`).
+                let (Some(num), Some(item_id), Some(amount)) = (r.u8(), r.u16(), r.u16())
+                else {
+                    return;
+                };
+                let Some(local_team) = self
+                    .player
+                    .as_ref()
+                    .map(|p| p.team)
+                    .filter(|t| *t > 0)
+                else {
+                    return;
+                };
+                let (team, name) = if num as u32 == self.local_id {
+                    (local_team, self.player_name.clone())
+                } else {
+                    self.remote_players
+                        .get(&(num as u32))
+                        .map_or((0, String::new()), |p| (p.team, p.name.clone()))
+                };
+                if team == local_team {
+                    self.research.register_teammate_unlock(
+                        item_id,
+                        u32::from(amount),
+                        &name,
+                    );
                 }
             }
             module_id::CREATIVE_PERMISSIONS => {
@@ -1637,26 +2004,37 @@ impl App {
             .filter(|i| self.world_chests[*i].tile != crate::chest::removed_tile())
             .filter(|i| self.can_craft_from_chest(*i, from))
             .collect();
+        // A09-0154 — `Recipe.cs:21-23`: `IsRecipeGroup` is `id >=
+        // FakeItemIdOffset` and `RecipeGroup` is the Dictionary lookup
+        // `recipeGroups[id - FakeItemIdOffset]`; an out-of-range key throws
+        // in C# (handler aborted, nothing consumed). Never narrow via
+        // `as u16`: `1_065_536` would alias group 0 (Birds).
         let requirements: Vec<crate::craft::Requirement> = req
             .items
             .iter()
             .map(|(id, stack)| {
                 if *id >= FAKE_ITEM_ID_OFFSET {
-                    let group = (*id - FAKE_ITEM_ID_OFFSET) as u16;
-                    crate::craft::Requirement {
+                    let off = id.checked_sub(FAKE_ITEM_ID_OFFSET)?;
+                    let group = u16::try_from(off)
+                        .ok()
+                        .filter(|g| crate::craft::group(*g).is_some())?;
+                    Some(crate::craft::Requirement {
                         item: 0,
                         stack: *stack,
                         group,
-                    }
+                    })
                 } else {
-                    crate::craft::Requirement {
-                        item: u16::try_from(*id).unwrap_or(0),
+                    // A non-group entry outside the u16 item-id space can
+                    // never match any item type (`:38-41`), not alias to 0.
+                    let item = u16::try_from(*id).ok()?;
+                    Some(crate::craft::Requirement {
+                        item,
                         stack: *stack,
                         group: crate::craft::NO_GROUP,
-                    }
+                    })
                 }
             })
-            .collect();
+            .collect::<Option<Vec<_>>>()?;
         // `:310` — every requirement must be satisfiable before consuming.
         for r in &requirements {
             let have: u32 = chest_ids
@@ -1799,6 +2177,9 @@ impl App {
             day_rate: crate::world_sim::weather::weather_day_rate(self),
             // The scheduling player's `whoAmI` (`NetAmbienceModule.cs:13`).
             player_id: self.local_id as u8,
+            // `AnActiveSkyConflictsWithAmbience` (`AmbientSky.cs:1362-1369`,
+            // A09-0039).
+            ambience_conflict: self.event_skies.conflicts_with_ambience(),
         }
     }
 
@@ -1855,6 +2236,33 @@ impl App {
             out.push((sky_kind_to_type(e.kind), e.net_seed, e.net_player));
         }
         out
+    }
+
+    /// A09-0314 — `AmbienceServer.SpawnForPlayer` → `NetManager.BroadcastOrLoopback`
+    /// (`AmbienceServer.cs:199-202`, `NetManager.cs:99-104,176-187`): the
+    /// `NetAmbienceModule` for a freshly constructed sky entity leaves the
+    /// socket in the frame it is constructed (`ambience_spawn_drain`), not on
+    /// the 10 Hz `net_timer` tick. Non-host roles only consume their flags.
+    pub(crate) fn flush_ambience_spawns(&mut self) {
+        let spawns = self.take_unsent_ambience();
+        if spawns.is_empty() {
+            return;
+        }
+        let crate::app::NetRole::Host(server) = &self.net else {
+            return;
+        };
+        for (ty, seed, player) in spawns {
+            let body = AmbienceSpawn {
+                player,
+                seed,
+                kind: sky_entity_type_byte(ty),
+            }
+            .encode();
+            server.broadcast(&crate::net::S2c::NetModule {
+                module: module_id::AMBIENCE,
+                body,
+            });
+        }
     }
 
     /// `ChatHelper.DisplayMessage`'s `Main.player[author].name` (`:88`) on a
@@ -3053,5 +3461,772 @@ mod tests {
             }
         }
         assert!(!other_text, "the other client never sees the refusal");
+    }
+
+    fn drain_module_frames(
+        client: &net::Client,
+        module: u16,
+        wait: std::time::Duration,
+    ) -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        let deadline = std::time::Instant::now() + wait;
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return out;
+            }
+            match client.events.recv_timeout(left) {
+                Ok(net::ClientEvent::Frame(S2c::NetModule { module: m, body }))
+                    if m == module =>
+                {
+                    out.push(body);
+                }
+                Ok(_) => {}
+                Err(_) => return out,
+            }
+        }
+    }
+
+    /// A09-0148 — `NetTextModule.DeserializeAsClient` (`NetTextModule.cs:33-40`)
+    /// resolves the `NetworkText` through `ChatHelper.DisplayMessage` →
+    /// `NetworkText.ToString()` with `Main.HidePassword` (`NetworkText.cs:146-165`):
+    /// a `Crossplay.UPNPMessage` body masks its literal substitutions when the
+    /// client's `hide_password` setting is on (and only then).
+    #[test]
+    fn a09_0148_net_text_module_honours_hide_password() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let color = net::Rgb(255, 240, 20);
+        let body = net::NetWriter::open(0)
+            .u8(255)
+            .u8(2) // Mode.LocalizationKey
+            .str("Crossplay.UPNPMessage")
+            .u8(1)
+            .u8(0) // literal substitution
+            .str("secret12")
+            .rgb(color)
+            .finish()[3..]
+            .to_vec();
+        let masked = net::NetText::from_key(
+            "Crossplay.UPNPMessage",
+            vec![crate::chat::WireText::literal("secret12")],
+        )
+        .resolve_with(true);
+        let plain = net::NetText::from_key(
+            "Crossplay.UPNPMessage",
+            vec![crate::chat::WireText::literal("secret12")],
+        )
+        .resolve_with(false);
+        let mut app = host_app();
+        app.settings.hide_password = true;
+        app.client_module(module_id::TEXT, &body);
+        assert_eq!(
+            app.chat.messages[0].text, masked,
+            "the client TEXT arm resolves with resolve_with(hide_password)"
+        );
+        assert!(!app.chat.messages[0].text.contains("secret12"));
+        let mut app = host_app();
+        app.settings.hide_password = false;
+        app.client_module(module_id::TEXT, &body);
+        assert_eq!(app.chat.messages[0].text, plain);
+        // `read_from` keeps the unmasked default; `read_from_with(true)` masks.
+        let back = ServerMessage::read_from_with(&mut net::NetReader::new(&body), true)
+            .expect("upnp body");
+        assert_eq!(back.text, masked);
+        assert_eq!(
+            ServerMessage::read_from(&mut net::NetReader::new(&body))
+                .expect("upnp body")
+                .text,
+            plain
+        );
+    }
+
+    /// A09-0149 — `BossDamageCommand.ProcessIncomingMessage`
+    /// (`BossDamageCommand.cs:11-25`) on the host: every finished tracker's
+    /// `GetReport(Main.player[i])` goes to each ACTIVE player slot `i`
+    /// (`SendChatMessageToClient`, targeted, own-name row highlighted), not an
+    /// empty scratch monitor. Host player (slot 0) + two peers: each gets its
+    /// own report form.
+    #[test]
+    fn a09_0149_host_bossdamage_relay_sends_per_recipient_reports() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let (server, clients, ids) = server_with_clients(2);
+        let (from, other) = (ids[0], ids[1]);
+        let mut host = host_app();
+        let world = tr_core::World::new("boss".into(), 64, 800);
+        host.player = Some(crate::player::Player::spawn(&world));
+        host.player_name = "Host".into();
+        host.remote_players.insert(
+            from,
+            net::PlayerNet {
+                id: from,
+                name: "client1".into(),
+                ..Default::default()
+            },
+        );
+        host.remote_players.insert(
+            other,
+            net::PlayerNet {
+                id: other,
+                name: "client2".into(),
+                ..Default::default()
+            },
+        );
+        let mut slime =
+            crate::npc::Npc::new(crate::npc::NpcKind::KingSlime, 0.0, 0.0, 1, 0.0);
+        slime.boss = true;
+        let life = slime.hp;
+        let npcs = vec![slime];
+        host.npc_damage_trackers
+            .add_damage(&npcs, 0, from as i32, 60, life, Some("client1"));
+        host.npc_damage_trackers
+            .add_damage(&npcs, 0, host.local_id as i32, 40, life, Some("Host"));
+        host.npc_damage_trackers.update(&[], 0, false, false);
+        assert_eq!(
+            host.npc_damage_trackers.recent_reports("client1").len(),
+            1,
+            "one finished attempt in RecentAttempts()"
+        );
+        let before_host_log = host.chat.messages.len();
+        host.host_module(
+            &server,
+            from,
+            module_id::TEXT,
+            &ChatMessage {
+                command: "BossDamage".into(),
+                text: String::new(),
+            }
+            .encode(),
+        );
+        // Requester (slot 1, client1): report with its own row highlighted.
+        let to_from = drain_text_frames(&clients[0], std::time::Duration::from_millis(500));
+        assert_eq!(to_from.len(), 1, "client1 gets one report");
+        assert!(to_from[0].text.contains("client1"), "{}", to_from[0].text);
+        assert!(to_from[0].text.contains("Host"), "{}", to_from[0].text);
+        assert!(
+            to_from[0].text.contains("[c/FFAF00:"),
+            "client1's own row is wrapped: {}",
+            to_from[0].text
+        );
+        assert_eq!(to_from[0].author, 255);
+        assert_eq!(to_from[0].color, net::Rgb(50, 255, 130), "ChatColors.World");
+        // The other client (slot 2, client2): its own report form, no highlight.
+        let to_other = drain_text_frames(&clients[1], std::time::Duration::from_millis(500));
+        assert_eq!(to_other.len(), 1, "client2 gets one report");
+        assert!(
+            !to_other[0].text.contains("[c/FFAF00:"),
+            "no own-name row for client2: {}",
+            to_other[0].text
+        );
+        assert!(to_other[0].text.contains("client1"), "{}", to_other[0].text);
+        assert!(to_other[0].text.contains("Host"), "{}", to_other[0].text);
+        // Host local player (slot 0) shows its own-name report locally.
+        assert_eq!(
+            host.chat.messages.len(),
+            before_host_log + 1,
+            "the host's own client receives its loopback report"
+        );
+        let host_line = &host.chat.messages[0];
+        assert_eq!(host_line.color, crate::chat::COLOR_WORLD);
+        assert!(host_line.text.contains("Host"), "{}", host_line.text);
+        assert!(host_line.text.contains("client1"), "{}", host_line.text);
+    }
+
+    /// A09-0173 — `BossDamageCommand.ProcessIncomingMessage`
+    /// (`BossDamageCommand.cs:11-25`) sends `NPCDamageTracker.GetReport`
+    /// (`NPCDamageTracker.cs:363-410`), a `NetworkText.FromFormattable`: the
+    /// wire frame is mode 1 (not a pre-rendered literal) with the keyed Title
+    /// (`BossDamageCommand.Title` + `Name.ToNetworkText()`), KillTime and
+    /// WorldCreditName substitutions, plus the recipient's own-name row
+    /// highlighted in the template.
+    #[test]
+    fn a09_0173_host_bossdamage_report_wire_is_formattable_and_keyed() {
+        use crate::chat::WireText;
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let (server, clients, ids) = server_with_clients(2);
+        let (from, other) = (ids[0], ids[1]);
+        let mut host = host_app();
+        let world = tr_core::World::new("boss".into(), 64, 800);
+        host.player = Some(crate::player::Player::spawn(&world));
+        host.player_name = "Host".into();
+        host.remote_players.insert(
+            from,
+            net::PlayerNet {
+                id: from,
+                name: "client1".into(),
+                ..Default::default()
+            },
+        );
+        host.remote_players.insert(
+            other,
+            net::PlayerNet {
+                id: other,
+                name: "client2".into(),
+                ..Default::default()
+            },
+        );
+        let mut slime =
+            crate::npc::Npc::new(crate::npc::NpcKind::KingSlime, 0.0, 0.0, 1, 0.0);
+        slime.boss = true;
+        let life = slime.hp;
+        let npcs = vec![slime];
+        host.npc_damage_trackers
+            .add_damage(&npcs, 0, from as i32, 60, life, Some("client1"));
+        // Owner 255 (out of 0..255) is the `WorldCreditEntry`
+        // (`NPCDamageTracker.cs:341-348`), a keyed `WorldCreditName` sub.
+        host.npc_damage_trackers
+            .add_damage(&npcs, 0, 255, 40, life, None);
+        host.npc_damage_trackers.update(&[], 0, false, false);
+        host.host_module(
+            &server,
+            from,
+            module_id::TEXT,
+            &ChatMessage {
+                command: "BossDamage".into(),
+                text: String::new(),
+            }
+            .encode(),
+        );
+        let drain_bodies = |client: &net::Client| -> Vec<Vec<u8>> {
+            let mut out = Vec::new();
+            let deadline =
+                std::time::Instant::now() + std::time::Duration::from_millis(500);
+            loop {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    return out;
+                }
+                match client.events.recv_timeout(left) {
+                    Ok(net::ClientEvent::Frame(S2c::NetModule { module, body }))
+                        if module == module_id::TEXT =>
+                    {
+                        out.push(body)
+                    }
+                    Ok(_) => {}
+                    Err(_) => return out,
+                }
+            }
+        };
+        let bodies = drain_bodies(&clients[0]);
+        assert_eq!(bodies.len(), 1, "client1 gets one report");
+        let mut r = net::NetReader::new(&bodies[0]);
+        assert_eq!(r.u8(), Some(255), "author = server");
+        assert_eq!(
+            r.u8(),
+            Some(1),
+            "NetworkText mode 1 (Formattable), not a pre-rendered literal"
+        );
+        let mut r = net::NetReader::new(&bodies[0]);
+        let _ = r.u8();
+        let decoded = net::NetText::read_from(&mut r).expect("NetworkText body");
+        let WireText::Formattable { template, subs } = &decoded.0 else {
+            panic!("expected Formattable NetworkText, got {:?}", decoded.0);
+        };
+        // Sub 0: keyed Title whose substitution is `Name.ToNetworkText()`
+        // (keyed, `LocalizedText.cs:136-139`) — `NPCName.KingSlime`.
+        match &subs[0] {
+            WireText::Key { key, subs } => {
+                assert_eq!(key, "BossDamageCommand.Title");
+                assert!(
+                    matches!(&subs[0], WireText::Key { key, .. }
+                        if key.as_str() == "NPCName.KingSlime"),
+                    "Name.ToNetworkText() is keyed: {subs:?}"
+                );
+            }
+            other => panic!("title sub is not keyed: {other:?}"),
+        }
+        // Sub 1: keyed KillTime (the attempt ended without `OnBossKilled`).
+        assert!(
+            matches!(&subs[1], WireText::Key { key, subs }
+                if key.as_str() == "BossDamageCommand.KillTimeEscaped"
+                    && subs.len() == 1
+                    && matches!(&subs[0], WireText::Literal(t) if t.as_str() == "0:00")),
+            "kill time sub: {:?}",
+            subs.get(1)
+        );
+        // Subs 2/3: the literal player credit (60) and the World credit key (40).
+        assert_eq!(subs.len(), 4, "title + kill time + two credits");
+        assert!(matches!(&subs[2], WireText::Literal(t) if t.as_str() == "client1"));
+        assert!(
+            matches!(&subs[3], WireText::Key { key, .. }
+                if key.as_str() == "BossDamageCommand.WorldCreditName"),
+            "world credit is keyed: {:?}",
+            subs.get(3)
+        );
+        // client1's own row `{2}` is wrapped, the world row `{3}` is not.
+        assert!(
+            template.contains("[c/FFAF00:") && template.contains("{2}]"),
+            "own row highlight: {template}"
+        );
+        let row3 = template
+            .lines()
+            .find(|l| l.contains("{3}"))
+            .expect("world row");
+        assert!(!row3.contains("[c/FFAF00:"), "world row not highlighted: {row3}");
+        assert_eq!(r.rgb(), Some(net::Rgb(50, 255, 130)), "ChatColors.World");
+        let resolved = decoded.resolve();
+        assert!(resolved.contains("client1"), "{resolved}");
+        assert!(resolved.contains("40"), "{resolved}");
+        // client2 gets its own Formattable body with no highlighted row.
+        let other_bodies = drain_bodies(&clients[1]);
+        assert_eq!(other_bodies.len(), 1, "client2 gets one report");
+        let mut r2 = net::NetReader::new(&other_bodies[0]);
+        let _ = r2.u8();
+        let decoded2 = net::NetText::read_from(&mut r2).expect("NetworkText body");
+        let WireText::Formattable { template: t2, .. } = &decoded2.0 else {
+            panic!("expected Formattable for client2, got {:?}", decoded2.0);
+        };
+        assert!(!t2.contains("[c/FFAF00:"), "client2 has no own row: {t2}");
+        // The host loopback line is the locally resolved report.
+        let host_line = &host.chat.messages[0];
+        assert_eq!(host_line.color, crate::chat::COLOR_WORLD);
+        assert!(host_line.text.contains("client1"), "{}", host_line.text);
+        assert!(host_line.text.contains("40"), "{}", host_line.text);
+    }
+
+    /// A09-0150 — `NetParticlesModule.Deserialize` (`NetParticlesModule.cs:22-28`)
+    /// on the host: the frame is relayed to every other client AND the host's
+    /// own client (Host&Play loopback) runs `SpawnParticlesDirect` — the
+    /// orchestra consumes its draws on the host `Main.rand` stream.
+    #[test]
+    fn a09_0150_host_particles_arm_spawns_locally_and_relays() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let (server, clients, ids) = server_with_clients(2);
+        let from = ids[0];
+        let mut host = host_app();
+        let world = tr_core::World::new("parts".into(), 64, 800);
+        host.player = Some(crate::player::Player::spawn(&world));
+        let body = Particles {
+            kind: 28, // ShimmerBlock (`Spawn_ShimmerBlock` draws on Main.rand)
+            x: 100.0,
+            y: 200.0,
+            vx: 1.0,
+            vy: -1.0,
+            info: 0,
+            invoker: from as u8,
+        }
+        .encode();
+        let mut pre = host.rngs.global().clone();
+        host.host_module(&server, from, module_id::PARTICLES, &body);
+        assert_ne!(
+            pre.next(),
+            host.rngs.global().clone().next(),
+            "the host ran SpawnParticlesDirect locally"
+        );
+        let relayed =
+            drain_module_frames(&clients[1], module_id::PARTICLES, std::time::Duration::from_millis(400));
+        assert_eq!(relayed, vec![body.clone()], "relayed to the other client");
+        assert!(
+            drain_module_frames(&clients[0], module_id::PARTICLES, std::time::Duration::from_millis(120))
+                .is_empty(),
+            "not echoed to the sender"
+        );
+    }
+
+    /// A09-0151 — creative modules 5/7 (`NetCreativeUnlocksModule.cs:17-28`,
+    /// `NetCreativeUnlocksPlayerReportModule.cs:17-34`):
+    /// - client module-5 applies `[short net id][ushort count]` through
+    ///   `SetSacrificeCountDirectly` (clamped 0..=9999, unknown id ignored);
+    /// - client module-7 registers a same-team (team > 0) teammate sacrifice;
+    /// - host module-7 rewrites the user byte to the sender's slot, relays to
+    ///   every other client and applies the team-gated loopback on the host.
+    #[test]
+    fn a09_0151_creative_unlocks_and_player_report_modules() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        // --- module 5: NetCreativeUnlocksModule on a client.
+        let mut app = host_app();
+        let mut body = Vec::new();
+        body.extend_from_slice(&8i16.to_le_bytes()); // Torch = net id 8
+        body.extend_from_slice(&42u16.to_le_bytes());
+        app.client_module(module_id::CREATIVE_UNLOCKS, &body);
+        assert_eq!(app.research.sacrificed(8), 42);
+        body[2..4].copy_from_slice(&50_000u16.to_le_bytes());
+        app.client_module(module_id::CREATIVE_UNLOCKS, &body);
+        assert_eq!(app.research.sacrificed(8), 9999, "clamped to 9999");
+        body[0..2].copy_from_slice(&(-1i16).to_le_bytes());
+        app.client_module(module_id::CREATIVE_UNLOCKS, &body);
+        assert_eq!(app.research.sacrificed(8), 9999, "unknown net id ignored");
+        assert_eq!(
+            app.research.sacrificed(9),
+            0,
+            "the ignored frame did not alias another item"
+        );
+
+        let world = tr_core::World::new("creative".into(), 64, 800);
+        let report = |user: u8, item: u16, amount: u16| {
+            let mut b = vec![user];
+            b.extend_from_slice(&item.to_le_bytes());
+            b.extend_from_slice(&amount.to_le_bytes());
+            b
+        };
+        // --- module 7: NetCreativeUnlocksPlayerReportModule on a client.
+        let mut client = host_app();
+        let mut plr = crate::player::Player::spawn(&world);
+        plr.team = 1;
+        client.player = Some(plr);
+        client.remote_players.insert(
+            2,
+            net::PlayerNet {
+                id: 2,
+                name: "Mate".into(),
+                team: 1,
+                ..Default::default()
+            },
+        );
+        client.remote_players.insert(
+            3,
+            net::PlayerNet {
+                id: 3,
+                name: "Foe".into(),
+                team: 2,
+                ..Default::default()
+            },
+        );
+        client.client_module(
+            module_id::CREATIVE_UNLOCKS_REPORT,
+            &report(2, 8, 30),
+        );
+        assert_eq!(client.research.sacrificed(8), 30, "same-team report registers");
+        client.client_module(
+            module_id::CREATIVE_UNLOCKS_REPORT,
+            &report(3, 8, 30),
+        );
+        assert_eq!(
+            client.research.sacrificed(8),
+            30,
+            "another team's report is ignored"
+        );
+        client.client_module(
+            module_id::CREATIVE_UNLOCKS_REPORT,
+            &report(99, 8, 30),
+        );
+        assert_eq!(
+            client.research.sacrificed(8),
+            30,
+            "unknown player slot (team 0) is ignored"
+        );
+        // Team 0 local player never registers teammate reports.
+        client.player.as_mut().unwrap().team = 0;
+        client.remote_players.get_mut(&2).unwrap().team = 0;
+        client.client_module(
+            module_id::CREATIVE_UNLOCKS_REPORT,
+            &report(2, 8, 30),
+        );
+        assert_eq!(
+            client.research.sacrificed(8),
+            30,
+            "team 0 local player is not eligible"
+        );
+
+        // --- module 7 on the host: relay + team-gated host loopback.
+        let (server, clients, ids) = server_with_clients(2);
+        let (from, other) = (ids[0], ids[1]);
+        let mut host = host_app();
+        let mut hplr = crate::player::Player::spawn(&world);
+        hplr.team = 1;
+        host.player = Some(hplr);
+        host.remote_players.insert(
+            from,
+            net::PlayerNet {
+                id: from,
+                name: "client1".into(),
+                team: 1,
+                ..Default::default()
+            },
+        );
+        host.remote_players.insert(
+            other,
+            net::PlayerNet {
+                id: other,
+                name: "client2".into(),
+                team: 2,
+                ..Default::default()
+            },
+        );
+        // Spoofed user byte 99 is overridden with the sender's slot.
+        host.host_module(
+            &server,
+            from,
+            module_id::CREATIVE_UNLOCKS_REPORT,
+            &report(99, 8, 25),
+        );
+        let relayed = drain_module_frames(
+            &clients[1],
+            module_id::CREATIVE_UNLOCKS_REPORT,
+            std::time::Duration::from_millis(400),
+        );
+        assert_eq!(
+            relayed,
+            vec![report(from as u8, 8, 25)],
+            "relayed to the other client with the sender's slot"
+        );
+        assert!(
+            drain_module_frames(
+                &clients[0],
+                module_id::CREATIVE_UNLOCKS_REPORT,
+                std::time::Duration::from_millis(120)
+            )
+            .is_empty(),
+            "not echoed to the sender"
+        );
+        assert_eq!(
+            host.research.sacrificed(8),
+            25,
+            "host loopback registers a same-team sender's report"
+        );
+        // A sender on another team is relayed but not applied on the host.
+        host.remote_players.get_mut(&from).unwrap().team = 2;
+        host.host_module(
+            &server,
+            from,
+            module_id::CREATIVE_UNLOCKS_REPORT,
+            &report(from as u8, 8, 25),
+        );
+        let _ = drain_module_frames(
+            &clients[1],
+            module_id::CREATIVE_UNLOCKS_REPORT,
+            std::time::Duration::from_millis(200),
+        );
+        assert_eq!(
+            host.research.sacrificed(8),
+            25,
+            "another team's sender is not applied on the host"
+        );
+        // Module 5 is client-bound: the server returns false (no relay).
+        host.host_module(
+            &server,
+            from,
+            module_id::CREATIVE_UNLOCKS,
+            &body,
+        );
+        assert!(drain_module_frames(
+            &clients[1],
+            module_id::CREATIVE_UNLOCKS,
+            std::time::Duration::from_millis(120)
+        )
+        .is_empty());
+    }
+
+    /// A09-0152 — `ParticleOrchestrator.Spawn_ArmletOfRuinRecharge`
+    /// (`ParticleOrchestrator.cs:418-423`) resolves
+    /// `Main.player[settings.IndexOfPlayerWhoInvokedThis]` on the full synced
+    /// slot table: a relayed module-9 frame whose invoker is a remote slot
+    /// spawns at the peer instead of dropping on a 1-element local slice.
+    #[test]
+    fn a09_0152_client_particles_resolves_remote_invoker_slot() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut app = host_app();
+        app.world = tr_core::World::new("particles".into(), 200, 200);
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app.remote_players.insert(
+            2,
+            net::PlayerNet {
+                id: 2,
+                x: 100.0,
+                y: 120.0,
+                ..Default::default()
+            },
+        );
+        // Kind 81 = ArmletOfRuinRecharge, invoker = remote slot 2.
+        let body = Particles {
+            kind: 81,
+            x: 0.0,
+            y: 0.0,
+            vx: 0.0,
+            vy: 0.0,
+            info: 0,
+            invoker: 2,
+        }
+        .encode();
+        app.client_module(module_id::PARTICLES, &body);
+        let active: Vec<_> = app
+            .dust
+            .slots()
+            .iter()
+            .filter(|d| d.active)
+            .collect();
+        assert_eq!(
+            active.len(),
+            10,
+            "the 10 type-15 recharge dusts spawn at the remote invoker"
+        );
+        assert!(active.iter().all(|d| d.dust_type == 15));
+        assert!(
+            active
+                .iter()
+                .all(|d| (d.position.y - (120.0 + 42.0 / 2.0)).abs() < 0.001),
+            "dust Y is snapped to the remote player's mid-height (`:428`)"
+        );
+    }
+
+    /// A09-0154 — `CraftingRequests.HandleRequest` (`CraftingRequests.cs:307-320`)
+    /// resolves a recipe-group key through `RecipeGroup.recipeGroups[id -
+    /// FakeItemIdOffset]` (`Recipe.cs:21-23`): an out-of-range key throws in C#
+    /// (handler aborted, nothing consumed) and must never narrow modulo 65536
+    /// onto an unrelated group. `1_065_536` = offset + 65536 would alias group 0
+    /// (Birds) and consume the chest's Bird.
+    #[test]
+    fn a09_0154_crafting_request_rejects_wrapped_recipe_group_key() {
+        let mut app = host_app();
+        let max = crate::chest::DEFAULT_MAX_ITEMS as usize;
+        app.world_chests.clear();
+        let mut slots = vec![crate::item::EMPTY_SLOT; max];
+        slots[0] = crate::item::ItemSlot {
+            kind: 2015, // Bird, a member of recipe group 0
+            count: 5,
+            ..crate::item::EMPTY_SLOT
+        };
+        app.world_chests.push(crate::chest::WorldChest {
+            tile: (3, 3),
+            max_items: max,
+            slots,
+            ..Default::default()
+        });
+        let wrapped = CraftingRequest {
+            items: vec![(1_065_536, 1)],
+            chests: vec![0],
+        };
+        assert!(
+            app.consume_crafting_request(&wrapped).is_none(),
+            "a wrapped group key is rejected instead of aliasing group 0"
+        );
+        assert_eq!(
+            app.world_chests[0].slots[0].count, 5,
+            "the wrapped request consumed nothing"
+        );
+        // Just past the 34 registered groups (offset + 34) is also rejected.
+        let unknown = CraftingRequest {
+            items: vec![(1_000_034, 1)],
+            chests: vec![0],
+        };
+        assert!(app.consume_crafting_request(&unknown).is_none());
+        assert_eq!(app.world_chests[0].slots[0].count, 5);
+        // A non-group id outside the u16 item space never aliases item 0.
+        let negative = CraftingRequest {
+            items: vec![(-1, 1)],
+            chests: vec![0],
+        };
+        assert!(app.consume_crafting_request(&negative).is_none());
+        // The legitimate group 0 entry (offset + 0) still consumes one Bird.
+        let legit = CraftingRequest {
+            items: vec![(1_000_000, 1)],
+            chests: vec![0],
+        };
+        assert!(app.consume_crafting_request(&legit).is_some());
+        assert_eq!(app.world_chests[0].slots[0].count, 4);
+    }
+
+    /// A09-0208 — `NetParticlesModule` producer (`ParticleOrchestrator.cs:52-90`):
+    /// a client's `RequestParticleSpawn(clientOnly: false)` sends
+    /// `C2s::NetModule{module:9, body: Particles.encode()}` to the server; the
+    /// host relays it to the other clients (and runs its local copy); a
+    /// Host&Play host (`NetRole::Host`) broadcasts `S2c::NetModule` to every
+    /// client; SP (`NetRole::Off`) sends nothing.
+    #[test]
+    fn a09_0208_net_send_particle_host_broadcasts_and_client_sends() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        // --- client half: app.net = Client(raw_client) sends C2s NetModule (9).
+        let (server, mut clients, ids) = server_with_clients(2);
+        let raw_client = clients.remove(0);
+        let mut client_app = host_app();
+        client_app.net = NetRole::Client(raw_client);
+        client_app.local_id = ids[0];
+        let settings = crate::orchestrator_dust::OrchestraSettings {
+            position: glam::Vec2::new(12.5, -4.0),
+            movement: glam::Vec2::new(0.25, 3.0),
+            info: 7,
+            invoker: ids[0] as u8,
+        };
+        // ParticleOrchestraType.BlackLightningHit (4).
+        client_app.net_send_particle(4, &settings);
+        let c2s_body = {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                assert!(!left.is_zero(), "no C2s NetModule(9) frame arrived");
+                match server.events.recv_timeout(left) {
+                    Ok(net::ServerEvent::Frame {
+                        id,
+                        msg: C2s::NetModule { module, body },
+                    }) if module == module_id::PARTICLES => {
+                        assert_eq!(id, ids[0], "sent from the client's own slot");
+                        break body;
+                    }
+                    Ok(_) => {}
+                    Err(_) => panic!("no C2s NetModule(9) frame arrived"),
+                }
+            }
+        };
+        let expected = Particles {
+            kind: 4,
+            x: 12.5,
+            y: -4.0,
+            vx: 0.25,
+            vy: 3.0,
+            info: 7,
+            invoker: ids[0] as u8,
+        };
+        assert_eq!(
+            c2s_body,
+            expected.encode(),
+            "NetParticlesModule.Serialize wire body"
+        );
+        assert_eq!(
+            Particles::read_from(&mut net::NetReader::new(&c2s_body)),
+            Some(expected),
+            "the body round-trips through the host decoder"
+        );
+        // Host relay: the received C2S body is rebroadcast to the other client.
+        let mut host = host_app();
+        host.world = tr_core::World::new("parts".into(), 64, 800);
+        host.player = Some(crate::player::Player::spawn(&host.world));
+        host.host_module(&server, ids[0], module_id::PARTICLES, &c2s_body);
+        let relayed = drain_module_frames(
+            &clients[0],
+            module_id::PARTICLES,
+            std::time::Duration::from_millis(400),
+        );
+        assert_eq!(relayed, vec![c2s_body], "the relay forwarded the module body");
+        // --- host half: NetRole::Host broadcasts S2c NetModule (9) to every client.
+        let settings_host = crate::orchestrator_dust::OrchestraSettings {
+            position: glam::Vec2::new(100.0, 200.0),
+            movement: glam::Vec2::ZERO,
+            info: 1,
+            invoker: 0,
+        };
+        let loadout_kind = crate::orch_dispatch::d54_kind::LOADOUT_CHANGE;
+        host.net = NetRole::Host(server);
+        host.net_send_particle(loadout_kind, &settings_host);
+        let expected_host = Particles {
+            kind: loadout_kind,
+            x: 100.0,
+            y: 200.0,
+            vx: 0.0,
+            vy: 0.0,
+            info: 1,
+            invoker: 0,
+        }
+        .encode();
+        for client in &clients {
+            let got = drain_module_frames(
+                client,
+                module_id::PARTICLES,
+                std::time::Duration::from_millis(500),
+            );
+            assert_eq!(
+                got,
+                vec![expected_host.clone()],
+                "the host broadcast reached every client"
+            );
+        }
+        // --- SP: NetRole::Off sends nothing (no peer, no panic).
+        let sp_app = host_app();
+        sp_app.net_send_particle(4, &settings);
     }
 }

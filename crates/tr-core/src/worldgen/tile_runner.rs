@@ -47,8 +47,9 @@
 use super::dungeon_bounds::DungeonBounds;
 use super::dungeon_genvars::create_potential_dungeon_bounds;
 use super::dungeon_room_content::{
-    is_considered_dungeon_tile, is_considered_dungeon_wall, DungeonTileSets, CAVERN, CORRUPTION,
-    CRIMSON, DESERT, HALLOW, JUNGLE, SNOW, TEMPLE,
+    is_considered_cracked_dungeon_tile, is_considered_dungeon_tile, is_considered_dungeon_wall,
+    is_considered_dungeon_wall_edge, is_considered_dungeon_wall_glass, DungeonTileSets, CAVERN,
+    CORRUPTION, CRIMSON, DESERT, HALLOW, JUNGLE, SNOW, TEMPLE,
 };
 use super::noise::Rng;
 use super::{TILE_ASH, TILE_SAND, WALL_DIRT, WALL_SANDSTONE, WALL_STONE};
@@ -317,6 +318,46 @@ impl DualDungeonVeto {
     /// (`DungeonUtils.cs:1936-1957`).
     pub(crate) fn is_considered_dungeon_wall(&self, wall: u16) -> bool {
         is_considered_dungeon_wall(&self.sets, 0, wall, true)
+    }
+
+    /// `DungeonUtils.IsConsideredCrackedDungeonTile(type, allDungeons: true)`
+    /// (`DungeonUtils.cs:1874-1891`).
+    pub(crate) fn is_considered_cracked_dungeon_tile(&self, kind: u16) -> bool {
+        is_considered_cracked_dungeon_tile(&self.sets, 0, kind, true)
+    }
+
+    /// `DungeonUtils.IsConsideredDungeonWallEdge(wall, allDungeons: true)`
+    /// (`DungeonUtils.cs:1959-1980`).
+    pub(crate) fn is_considered_dungeon_wall_edge(&self, wall: u16) -> bool {
+        is_considered_dungeon_wall_edge(&self.sets, 0, wall, true)
+    }
+
+    /// `DungeonUtils.IsConsideredDungeonWallGlass(wall, allDungeons: true)`
+    /// (`DungeonUtils.cs:1982-1999`).
+    pub(crate) fn is_considered_dungeon_wall_glass(&self, wall: u16) -> bool {
+        is_considered_dungeon_wall_glass(&self.sets, 0, wall, true)
+    }
+
+    /// `WorldGen.SkipOnDualDungeons(x, y)` (`WorldGen.cs:25363-25379`):
+    /// true when `(x, y)` lies inside any potential dungeon outer bounds and
+    /// is an active considered dungeon/cracked tile or carries a considered
+    /// dungeon wall/edge/glass wall (`allDungeons: true`). Draws nothing.
+    pub(crate) fn skip_on_dual_dungeons(&self, world: &World, x: i32, y: i32) -> bool {
+        if !self.in_any_potential_dungeon_bounds(x, y) {
+            return false;
+        }
+        let Some(tile) = world.tile(x, y) else {
+            return false;
+        };
+        if tile.active()
+            && (self.is_considered_dungeon_tile(tile.kind)
+                || self.is_considered_cracked_dungeon_tile(tile.kind))
+        {
+            return true;
+        }
+        self.is_considered_dungeon_wall(tile.wall)
+            || self.is_considered_dungeon_wall_edge(tile.wall)
+            || self.is_considered_dungeon_wall_glass(tile.wall)
     }
 }
 

@@ -185,8 +185,13 @@ fn dont_starve_night(bg: [u8; 3], moon_phase: i32, time: f64) -> [u8; 3] {
     let to_black = remap(f, 0.0, 0.5);
     let back = remap(f, 0.5, 1.0);
     std::array::from_fn(|c| {
-        let darkened = bg[c] as f32 * (1.0 - to_black);
-        b(darkened + (bg[c] as f32 - darkened) * back)
+        // `DontStarveSeed.cs:19`: `Color.Lerp(Color.Lerp(bg, black, amount),
+        // bg, amount2)` — XNA `Color.Lerp` truncates each channel to a byte,
+        // so the inner lerp is quantised before the outer one
+        // (`(int)MathHelper.Lerp(R, 0, amount)` -> `R + (0 - R) * amount`).
+        let from = bg[c] as f32;
+        let darkened = b(from + (0.0 - from) * to_black) as f32;
+        b(darkened + (from - darkened) * back)
     })
 }
 
@@ -477,11 +482,77 @@ pub fn smooth_mushroom_influence(current: f32, mushroom_tile_count: i32) -> f32 
 }
 
 /// `Main.ApplyColorOfTheSkiesToTiles` (`Main.cs:64891-64899`): the integer
-/// `(R + G + B + 7·channel) / 10` per channel. `SkyManager.ProcessTileColor`
-/// (`:64898`) has no active sky in the port.
+/// `(R + G + B + 7·channel) / 10` per channel, followed by
+/// `SkyManager.Instance.ProcessTileColor` (`:64898`) — the active skies'
+/// `OnTileColor` pass lives in [`process_tile_color`].
 pub fn apply_sky_to_tiles(bg: [u8; 3]) -> [u8; 3] {
     let sum = bg[0] as u32 + bg[1] as u32 + bg[2] as u32;
     std::array::from_fn(|c| ((sum + 7 * bg[c] as u32) / 10) as u8)
+}
+
+/// The active-sky inputs of `SkyManager.ProcessTileColor`
+/// (`SkyManager.cs:92-99`, called from `Main.ApplyColorOfTheSkiesToTiles`,
+/// `Main.cs:64898`). Of the registered skies only the four lunar-pillar skies
+/// (`NebulaSky.cs:59-62`, `SolarSky.cs:69-72`, `StardustSky.cs:64-67`,
+/// `VortexSky.cs:86-89` — their monolith instances are the same classes,
+/// `ScreenEffectInitializer.cs:58-70`) and the two `MoonLordSky` instances
+/// (`MoonLordSky.cs:57-61`) override `CustomSky.OnTileColor`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TileColorSkies {
+    /// `_fadeOpacity` of each active pillar / monolith-pillar sky (0 when not
+    /// in `_activeSkies`): each lerps toward white by `fade * 0.5`.
+    pub pillar_fades: [f32; 8],
+    /// The for-player `MoonLordSky` ("MonolithMoonLord", `SceneState.cs:115`)
+    /// `_fadeOpacity`, which is its `GetIntensity()`; `None` when inactive.
+    pub moon_lord_monolith: Option<f32>,
+    /// The boss `MoonLordSky` ("MoonLord", `SceneState.cs:109`) intensity
+    /// (`SceneMetrics.MoonLordSkyIntensity`); `None` when inactive.
+    pub moon_lord_boss: Option<f32>,
+}
+
+/// `MoonLordSky.OnTileColor` (`MoonLordSky.cs:57-61`): `new Color(
+/// Vector4.Lerp(new Vector4(0.5f, 0.8f, 1f, 1f), inColor.ToVector4(), 1f - intensity))`
+/// — the `Color(Vector4)` ctor clamps to 0..1 and truncates to a byte.
+fn moon_lord_tile_color(color: [u8; 3], intensity: f32) -> [u8; 3] {
+    let t = 1.0 - intensity;
+    let base = [0.5f32, 0.8, 1.0];
+    std::array::from_fn(|c| {
+        let to = color[c] as f32 / 255.0;
+        let v = base[c] + (to - base[c]) * t;
+        (v.clamp(0.0, 1.0) * 255.0) as u8
+    })
+}
+
+/// `SkyManager.ProcessTileColor` (`SkyManager.cs:92-99`): every active sky's
+/// `OnTileColor` in turn, after the 7/10 blend of [`apply_sky_to_tiles`].
+/// The pillar / monolith-pillar skies lerp `inColor` toward white by
+/// `_fadeOpacity * 0.5f` (`NebulaSky.cs:59-62` and the Solar/Stardust/Vortex
+/// twins), then each `MoonLordSky` lerps toward `(0.5, 0.8, 1)` by its
+/// intensity. The port applies the fixed `EventSkies` order (pillars 0..=7,
+/// then MonolithMoonLord, then boss MoonLord); C# uses `_activeSkies`
+/// activation order, which only matters if two of these overlap.
+pub fn process_tile_color(tile: [u8; 3], skies: &TileColorSkies) -> [u8; 3] {
+    let mut color = tile;
+    for &fade in &skies.pillar_fades {
+        if fade > 0.0 {
+            // `NebulaSky.cs:61`: `new Color(Vector4.Lerp(inColor.ToVector4(),
+            // Vector4.One, _fadeOpacity * 0.5f))`.
+            let t = fade * 0.5;
+            let prev = color;
+            color = std::array::from_fn(|c| {
+                let from = prev[c] as f32 / 255.0;
+                let v = from + (1.0 - from) * t;
+                (v.clamp(0.0, 1.0) * 255.0) as u8
+            });
+        }
+    }
+    if let Some(intensity) = skies.moon_lord_monolith {
+        color = moon_lord_tile_color(color, intensity);
+    }
+    if let Some(intensity) = skies.moon_lord_boss {
+        color = moon_lord_tile_color(color, intensity);
+    }
+    color
 }
 
 /// The colour half of `Main.UpdateAtmosphereTransparencyToSkyColor`
@@ -862,6 +933,24 @@ mod tests {
         assert_eq!(set_back_color(&w).bg, [35, 35, 35]);
     }
 
+    /// A06-0097 — `DontStarveSeed.cs:19` is
+    /// `Color.Lerp(Color.Lerp(bg, black, amount), bg, amount2)`; XNA
+    /// `Color.Lerp` truncates each channel to a byte, so the inner lerp is
+    /// quantised as `(int)(bg + (0 - bg) * amount)` before the outer one.
+    #[test]
+    fn a06_0097_dont_starve_night_quantises_the_inner_lerp() {
+        // time 5400 → f = 5400/32400 = 1/6 (f32), amount = f / 0.5 = 1/3:
+        // inner = 24 + (0 - 24)*(1/3) = 16.0 (C#) not 24*(1 - 1/3) = 15.999999.
+        assert_eq!(dont_starve_night([24, 48, 96], 4, 5400.0), [16, 32, 64]);
+        // time 9720 → f = 0.3, amount = 0.6: 35 + (-35)*0.6 = 14.0.
+        assert_eq!(dont_starve_night([35, 35, 35], 4, 9720.0), [14, 14, 14]);
+        // Second half (back > 0, to_black = 1) keeps the outer lerp: midnight
+        // 16200 forces black.
+        assert_eq!(dont_starve_night([100, 50, 25], 4, 16200.0), [0, 0, 0]);
+        // Full moon (phase 0) skips ModifyNightColor entirely.
+        assert_eq!(dont_starve_night([24, 48, 96], 0, 5400.0), [24, 48, 96]);
+    }
+
     #[test]
     fn dont_starve_out_of_range_phase_keeps_the_15_seed() {
         // `DontStarveSeed.cs:26-46`: the switch enumerates the eight
@@ -948,6 +1037,53 @@ mod tests {
         assert_eq!(apply_sky_to_tiles([19, 19, 19]), [19, 19, 19]);
         // (100,50,25): sum 175 → R (175+700)/10 = 87, G 52, B 35.
         assert_eq!(apply_sky_to_tiles([100, 50, 25]), [87, 52, 35]);
+    }
+
+    /// A06-0041 — `SkyManager.ProcessTileColor` (`SkyManager.cs:92-99`,
+    /// `Main.cs:64898`) applies `CustomSky.OnTileColor` after the 7/10 blend:
+    /// the pillar skies lerp toward white by `fade * 0.5`
+    /// (`NebulaSky.cs:59-62`, Solar/Stardust/Vortex twins) and `MoonLordSky`
+    /// lerps toward `(0.5, 0.8, 1)` by its intensity (`MoonLordSky.cs:57-61`),
+    /// each through the byte-truncating `Color(Vector4)` ctor.
+    #[test]
+    fn a06_0041_process_tile_color_applies_pillar_and_moon_lord_skies() {
+        let base = apply_sky_to_tiles([100, 50, 25]); // [87, 52, 35]
+        let none = TileColorSkies::default();
+        assert_eq!(process_tile_color(base, &none), base, "no active sky: no tint");
+
+        // One pillar sky at half fade: t = 0.25 toward white.
+        // R: 87*0.75 + 63.75 = 129; G: 52*0.75 + 63.75 = 102.75 → 102;
+        // B: 35*0.75 + 63.75 = 90.
+        let mut pillar = none;
+        pillar.pillar_fades[3] = 0.5;
+        assert_eq!(process_tile_color(base, &pillar), [129, 102, 90]);
+
+        // Full fade: t = 0.5 toward white (43.5 + 127.5 → 171, 26 + 127.5 =
+        // 153.5 → 153, 17.5 + 127.5 = 145).
+        pillar.pillar_fades = [0.0; 8];
+        pillar.pillar_fades[3] = 1.0;
+        assert_eq!(process_tile_color(base, &pillar), [171, 153, 145]);
+        // Two pillar skies compose sequentially (slot 0 at 0.5, then slot 3 at
+        // 1.0: 128.25 + 63.75 = 192, 114.75 + 63.75 = 178.5 → 178,
+        // 108.75 + 63.75 = 172.5 → 172).
+        pillar.pillar_fades[0] = 0.5;
+        assert_eq!(process_tile_color(base, &pillar), [192, 178, 172]);
+
+        // Moon Lord monolith (`forPlayer: true`) at intensity 1 forces
+        // (0.5, 0.8, 1) → bytes (127, 204, 255).
+        let mut monolith = none;
+        monolith.moon_lord_monolith = Some(1.0);
+        assert_eq!(process_tile_color(base, &monolith), [127, 204, 255]);
+        // At intensity 0.5 the lerp amount is 0.5 toward that same triple:
+        // R: 0.5 + (87/255 - 0.5)*0.5 = 0.4206 → 107.25 → 107;
+        // G: 0.8 + (52/255 - 0.8)*0.5 = 0.50196 → f32 127.99999 → 127;
+        // B: 1.0 + (35/255 - 1.0)*0.5 = 0.5686 → 145.0 → 145.
+        monolith.moon_lord_monolith = Some(0.5);
+        assert_eq!(process_tile_color(base, &monolith), [107, 127, 145]);
+        // Monolith and boss values keep the same formula on the same input.
+        let mut boss = none;
+        boss.moon_lord_boss = Some(1.0);
+        assert_eq!(process_tile_color(base, &boss), [127, 204, 255]);
     }
 
     #[test]

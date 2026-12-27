@@ -149,6 +149,16 @@ pub(crate) fn settle_liquids(world: &mut World, gv: &GenVars, remix: bool) {
     // `SettleWaterAt` keeps BOTH generation re-types (the water-below-line
     // -> lava and the dungeon wall -> water) the old local copy carried.
     let mut sys = LiquidSystem::new(world);
+    // `A06-0109` — `Liquid.wetCounter`/`stuckCount`/`stuckAmount`
+    // (`Liquid.cs:21-37`) are C# statics zeroed only by `Liquid.ReInit`
+    // (`:83-102`, once at `WorldGen.cs:11253`), so they survive from the
+    // prior pass; restore the carry the world holds.
+    let (wet, stuck_count, stuck_amount) = (
+        world.liquid_wet_counter,
+        world.liquid_stuck_count,
+        world.liquid_stuck_amount,
+    );
+    sys.set_gen_settle_carry(wet, stuck_count, stuck_amount);
     sys.set_gen_settle_context(gv.water_line, gv.lava_line, remix);
     sys.set_gen_shimmer_position(gv.shimmer_position);
     // `GenVars.dungeonGenVars` on a classic world has one entry — the
@@ -156,7 +166,7 @@ pub(crate) fn settle_liquids(world: &mut World, gv: &GenVars, remix: bool) {
     sys.set_gen_dungeon_context(Some(dungeon_context(world, gv)));
 
     // `Liquid.worldGenTilesIgnoreWater(ignoreSolids: true)` (`:16250`).
-    sys.world_gen_tiles_ignore_water(true);
+    sys.world_gen_tiles_ignore_water(world, true);
     // `Liquid.QuickWater(3)` (`:16251`) — the union engine's bottom-up sweep
     // (the `ShimmerRemoveWater` arms are `generatingWorld`-gated inside and
     // now read the armed context). It continues the stream the conversion
@@ -179,8 +189,14 @@ pub(crate) fn settle_liquids(world: &mut World, gv: &GenVars, remix: bool) {
     // the 10 rounds with the `num3 * 5` budget, `ClearPendingLiquid` and the
     // `quickSettle` down at the tail.
     sys.gen_settle_loop(world, &mut gen_rng.0);
+    // `A06-0109` — `ClearPendingLiquid` leaves the three statics alone
+    // (`WorldGen.cs:82005-82022`); hand them to `Settle Liquids Again`.
+    let (wet, stuck_count, stuck_amount) = sys.gen_settle_carry();
+    world.liquid_wet_counter = wet;
+    world.liquid_stuck_count = stuck_count;
+    world.liquid_stuck_amount = stuck_amount;
 
-    sys.world_gen_tiles_ignore_water(false);
+    sys.world_gen_tiles_ignore_water(world, false);
     // `Main.tileSolid[484] = false` (`WorldGen.cs:16303`) — the live
     // `World::tile_solid_484` slot is cleared by the `gen_settle_loop` tail
     // (module doc, F432 c3367); the C# restore sites are

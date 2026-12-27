@@ -132,9 +132,11 @@ impl Element {
 
 /// `UIElement.GetElementAt` (`UIElement.cs:330-358`), the flat case: the children
 /// are walked **back to front** (`for (num = Elements.Count - 1; num >= 0; num--)`,
-/// `:333`), an `IgnoresMouseInteraction` element is skipped (`:336`), and the first
-/// hit wins — the C#'s `break` on `!PassThroughMouseInteraction` (`:339-341`), which
-/// every element satisfies because the flag is never set.
+/// `:333`), an `IgnoresMouseInteraction` element and its whole subtree are skipped
+/// (`:336`: the C# never enters the ignored child, so its descendants are
+/// unreachable), and the first hit wins — the C#'s `break` on
+/// `!PassThroughMouseInteraction` (`:339-341`), which every element satisfies
+/// because the flag is never set.
 ///
 /// The C# recursion (`:347`) descends only through a child that contains the
 /// point, and each level re-tests its own `ContainsPoint` (`:353-357`), so a row out
@@ -145,7 +147,7 @@ impl Element {
 /// (`pointer.InputPointerCache.LastDown`/`LastClicked` compare it).
 pub fn get_element_at(elements: &[Element], point: glam::Vec2) -> Option<u32> {
     for element in elements.iter().rev() {
-        if element.ignores_mouse {
+        if element.ignores_mouse || has_ignored_ancestor(elements, element) {
             continue;
         }
         if element.hit_at(point) {
@@ -153,6 +155,29 @@ pub fn get_element_at(elements: &[Element], point: glam::Vec2) -> Option<u32> {
         }
     }
     None
+}
+
+/// `UIElement.GetElementAt` (`UIElement.cs:336`) skips an
+/// `IgnoresMouseInteraction` child before recursing (`:347`), so the flag hides
+/// the element's whole subtree. In the flat table that is the `parent` chain:
+/// a descendant of an ignored element is unreachable. The walk is bounded by
+/// `elements.len()` (a dangling or cyclic `parent` link just stops it, as in
+/// [`bubble_chain`]).
+fn has_ignored_ancestor(elements: &[Element], element: &Element) -> bool {
+    let mut current = element.parent;
+    for _ in 0..elements.len() {
+        let Some(parent) = current else {
+            return false;
+        };
+        let Some(parent_element) = elements.iter().find(|e| e.id == parent) else {
+            return false;
+        };
+        if parent_element.ignores_mouse {
+            return true;
+        }
+        current = parent_element.parent;
+    }
+    false
 }
 
 /// `UIElement`'s child→parent event bubble (`UIElement.cs:420-552`): each `On*`
@@ -245,6 +270,35 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn a08_0327_ignored_element_hides_its_whole_subtree() {
+        // `UIElement.cs:336-347`: the C# never enters an `IgnoresMouseInteraction`
+        // child, so its descendants cannot be hit either.
+        let panel = Element {
+            ignores_mouse: true,
+            ..Element::hit([0.0, 0.0, 100.0, 100.0], 10)
+        };
+        let button = Element::child([0.0, 0.0, 100.0, 100.0], 11, 10);
+        let label = Element::child([10.0, 10.0, 20.0, 20.0], 12, 11);
+        let behind = Element::hit([0.0, 0.0, 100.0, 100.0], 13);
+        let table = [behind, panel, button, label];
+        assert_eq!(get_element_at(&table, Vec2::new(50.0, 50.0)), Some(13));
+        assert_eq!(get_element_at(&table, Vec2::new(15.0, 15.0)), Some(13));
+        // Without the ignored ancestor the child and grandchild stay clickable.
+        let live = [
+            Element::hit([0.0, 0.0, 100.0, 100.0], 10),
+            Element::child([0.0, 0.0, 100.0, 100.0], 11, 10),
+            Element::child([10.0, 10.0, 20.0, 20.0], 12, 11),
+        ];
+        assert_eq!(get_element_at(&live, Vec2::new(15.0, 15.0)), Some(12));
+        // A malformed parent cycle terminates instead of hanging.
+        let cyclic = [
+            Element::child([0.0, 0.0, 100.0, 100.0], 20, 21),
+            Element::child([0.0, 0.0, 100.0, 100.0], 21, 20),
+        ];
+        assert_eq!(get_element_at(&cyclic, Vec2::new(50.0, 50.0)), Some(21));
     }
 
     #[test]

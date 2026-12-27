@@ -133,10 +133,13 @@ pub fn meteor(
     players: &[[f32; 4]],
     ignore_players: bool,
 ) -> bool {
-    meteor_stamp(world, i, j, rng, occupied, players, ignore_players).is_some()
+    meteor_stamp(world, i, j, rng, occupied, players, ignore_players, false).is_some()
 }
 
 /// [`meteor`] returning the stamp's centre and cascade kill records.
+/// `generating` selects the `isGeneratingOrLoadingWorld` arm of the framing
+/// cascade (only [`drop_meteor_generating`] sets it, A06-0111).
+#[allow(clippy::too_many_arguments)]
 fn meteor_stamp(
     world: &mut World,
     i: i32,
@@ -145,6 +148,7 @@ fn meteor_stamp(
     occupied: &[[f32; 4]],
     players: &[[f32; 4]],
     ignore_players: bool,
+    generating: bool,
 ) -> Option<MeteorStamp> {
     // Gate 1 (`:6307-6314`): the 50-tile border.
     if i < 50 || i > world.width - 50 || j < 50 || j > world.height - 50 {
@@ -218,10 +222,16 @@ fn meteor_stamp(
                     if t.active() {
                         t.set_paint(0);
                     }
+                }
+                // A06-0110 / `WorldGen.cs:6385-6388`: `paintTile(0)` →
+                // `paintCoatTile(0)` (its inner `SquareTileFrame(resetFrame:
+                // false)` frames the OLD tile, `:44584-44591`) → `ClearSlope`
+                // → `type = 37`.
+                crate::edit::paint_coat_tile_opt(world, x, y, 0, rng);
+                if let Some(t) = world.tile_mut(x, y) {
                     t.clear_slope();
                     t.kind = METEORITE;
                 }
-                crate::edit::paint_coat_tile_opt(world, x, y, 0, rng);
             }
         }
     }
@@ -302,9 +312,18 @@ fn meteor_stamp(
             // (c3285), so tile centre roll then wall centre roll, per cell as
             // in the C#. `SquareWallFrame` (`:81707-81718`) is the 3x3
             // (radius 1), not a 5x5 superset.
-            let frame_kill = crate::edit::with_generating_or_loading(|| {
+            // A06-0111 / `WorldGen.cs:81694-81705`, `Main.cs:67331-67342`:
+            // `Main.HandleMeteorFall` calls `dropMeteor` with
+            // `isGeneratingOrLoadingWorld == false`; only the generation arm
+            // (`drop_meteor_generating`) runs the framing cascade under the
+            // flag.
+            let frame_kill = if generating {
+                crate::edit::with_generating_or_loading(|| {
+                    crate::edit::square_tile_frame_record(world, x, y, rng)
+                })
+            } else {
                 crate::edit::square_tile_frame_record(world, x, y, rng)
-            });
+            };
             if !frame_kill.is_blank() {
                 kills.push(frame_kill);
             }
@@ -353,21 +372,29 @@ fn meteor_stamp(
                 }
                 if let Some(t) = world.tile_mut(x, y) {
                     t.set_paint(0);
+                }
+                // A06-0110 / `WorldGen.cs:6455-6458`, `:44584-44591` —
+                // `paintTile(0)` → `paintCoatTile(0)` (the coating clear's
+                // inner `SquareTileFrame(resetFrame: false)` frames the OLD
+                // tile) → `ClearSlope` → `type = 37`.
+                crate::edit::paint_coat_tile_opt(world, x, y, 0, rng);
+                if let Some(t) = world.tile_mut(x, y) {
                     t.clear_slope();
                     t.kind = METEORITE;
                 }
-                // `:6455-6458` — the C# also runs `paintCoatTile(..., 0)`
-                // (Glow/Echo coating clears) before the frame write.
-                crate::edit::paint_coat_tile_opt(world, x, y, 0, rng);
                 // `:6459`/`:6484` — the `SquareTileFrame` half:
                 // `square_tile_frame_record` runs the frame-important cascade
                 // and the generic 3x3 reframe with the centre tile variant roll
                 // (`TileFrameCosmetic` `genRand.Next(0, 3)`, `:83217`) on the
                 // caller's `genRand` stream `rng` (c3285; no wall frame in this
                 // phase).
-                let frame_kill = crate::edit::with_generating_or_loading(|| {
+                let frame_kill = if generating {
+                    crate::edit::with_generating_or_loading(|| {
+                        crate::edit::square_tile_frame_record(world, x, y, rng)
+                    })
+                } else {
                     crate::edit::square_tile_frame_record(world, x, y, rng)
-                });
+                };
                 if !frame_kill.is_blank() {
                     kills.push(frame_kill);
                 }
@@ -520,7 +547,9 @@ fn drop_meteor_with(
                 }
             }
             if num8 as f64 >= num3 {
-                if let Some(stamp) = meteor_stamp(world, x, l, rng, occupied, players, ignore_players) {
+                if let Some(stamp) =
+                    meteor_stamp(world, x, l, rng, occupied, players, ignore_players, generating)
+                {
                     return Some(stamp);
                 }
                 // `:6283-6285` — a refused stamp breaks to a new X.
@@ -951,5 +980,112 @@ mod tests {
             }
         }
         assert!(armed, "some seed arms the shower (Next(3)==0)");
+    }
+
+    /// A06-0110 / `WorldGen.cs:6385-6388`, `:6455-6459`, `:44584-44591`:
+    /// `paintTile(0)` → `paintCoatTile(0)` → `ClearSlope` → `type = 37`.
+    /// `paintCoatTile(0)`'s inner `SquareTileFrame(resetFrame: false)` frames
+    /// the OLD tile, so a Glow-coated lone broken boulder trap (138, solid)
+    /// inside the crater is destroyed by `Check2x2` during the coat clear
+    /// (the later `type = 37` write leaves it INACTIVE), while the same
+    /// uncoated boulder takes `paintCoatTile`'s early return and survives as
+    /// an ACTIVE meteorite cell.
+    #[test]
+    fn a06_0110_paint_coat_frames_the_old_tile_before_clear_slope_and_type37() {
+        let stamp = |cell: Option<(i32, i32)>, coat: bool, seed: i32| -> World {
+            let mut w = World::new("t".into(), 400, 400);
+            ground(&mut w, 120);
+            if let Some((tx, ty)) = cell {
+                let idx = w.index(tx, ty);
+                w.tiles[idx].kind = 138; // lone broken boulder trap (solid, frame 0,0)
+                w.tiles[idx].frame_x = 0;
+                w.tiles[idx].frame_y = 0;
+                if coat {
+                    w.tiles[idx].flags |= crate::tile::FLAG_FULLBRIGHT;
+                }
+            }
+            let mut rng = UnifiedRandom::new(seed);
+            assert!(meteor(&mut w, 200, 130, &mut rng, &[], &[], false));
+            w
+        };
+        // Find a base world with an ACTIVE meteorite cell that phase 1 is
+        // guaranteed to hit: `ty >= 128` (above the max `j + 2 - 5` top-band
+        // cut) and `dx^2 + dy^2 <= 121` (inside the min `17*0.9 - 4 = 11.3`
+        // radius). Being active in the base run, the cell was not hollowed by
+        // phase 2 or isolated by phase 3.
+        let (seed, tx, ty) = (0..256i32)
+            .find_map(|seed| {
+                let base = stamp(None, false, seed);
+                base.tiles.iter().enumerate().find_map(|(idx, t)| {
+                    let tx = idx as i32 % base.width;
+                    let ty = idx as i32 / base.width;
+                    let dx = tx - 200;
+                    let dy = ty - 130;
+                    (t.active()
+                        && t.kind == METEORITE
+                        && ty >= 128
+                        && dx * dx + dy * dy <= 121)
+                        .then_some((seed, tx, ty))
+                })
+            })
+            .expect("a phase-1-hit active meteorite cell");
+        let coated = stamp(Some((tx, ty)), true, seed);
+        let t = coated.tile(tx, ty).expect("in-bounds cell");
+        assert!(
+            !t.active(),
+            "coated boulder is Check2x2-killed while the coat clear frames the old tile ({tx},{ty})"
+        );
+        assert_eq!(t.kind, METEORITE, "type = 37 is written after the coat clear");
+        let plain = stamp(Some((tx, ty)), false, seed);
+        let t = plain.tile(tx, ty).expect("in-bounds cell");
+        assert!(
+            t.active() && t.kind == METEORITE,
+            "uncoated boulder: paintCoatTile(0) returns early, the cell stays active ({tx},{ty})"
+        );
+    }
+
+    /// A06-0111 / `Main.cs:67331-67342`, `WorldGen.cs:6186-6228`,
+    /// `:82853-82856`: the `isGeneratingOrLoadingWorld` framing wrapper around
+    /// `SquareTileFrame` belongs to the generation arm
+    /// (`drop_meteor_generating`) only; the runtime `HandleMeteorFall` /
+    /// `WorldGen.meteor` path runs the cascade without the flag. Source-scan
+    /// of the two frame sites + the entry plumbing, plus the runtime call
+    /// leaving the flag clear.
+    #[test]
+    fn a06_0111_framing_generating_flag_is_threaded_only_for_generation() {
+        let src = include_str!("meteor.rs").replace("\r\n", "\n");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or(&src);
+        assert!(
+            src.contains("ignore_players: bool,\n    generating: bool,\n) -> Option<MeteorStamp>"),
+            "meteor_stamp carries the generating flag"
+        );
+        assert!(
+            src.contains(
+                "meteor_stamp(world, i, j, rng, occupied, players, ignore_players, false)"
+            ),
+            "the runtime meteor() entry passes generating = false"
+        );
+        assert!(
+            src.contains(
+                "meteor_stamp(world, x, l, rng, occupied, players, ignore_players, generating)"
+            ),
+            "drop_meteor_with forwards its generating flag"
+        );
+        assert_eq!(
+            prod.matches("let frame_kill = if generating {").count(),
+            2,
+            "both SquareTileFrame sites wrap with_generating_or_loading only when generating"
+        );
+        assert_eq!(
+            prod.matches("crate::edit::with_generating_or_loading(|| {").count(),
+            2,
+            "exactly the two guarded frame sites use the wrapper"
+        );
+        // Runtime behaviour: the public runtime entry leaves the flag clear.
+        let mut w = World::new("t".into(), 400, 400);
+        ground(&mut w, 120);
+        let mut rng = UnifiedRandom::new(9);
+        assert!(meteor(&mut w, 200, 130, &mut rng, &[], &[], false));
+        assert!(!crate::edit::generating_or_loading_frame());
     }
 }

@@ -2437,7 +2437,16 @@ fn house_place_tile(
         10 => {
             let _ = place_door_tile(world, rng, x, y, style);
         }
-        14 | 86 | 87 | 186 | 187 | 377 | 469 => place_3x2(world, x, y, kind, style),
+        14 | 86 | 87 | 186 | 187 | 215 | 377 | 469 => place_3x2(world, x, y, kind, style),
+        332 => {
+            // `WorldGen.cs:60831-60833`: the default arm
+            // `tile.active(true); tile.type = (ushort)num;` — the prologue
+            // clear above already ran on an inactive target cell (A06-0113).
+            if let Some(t) = world.tile_mut(x, y) {
+                t.flags |= FLAG_ACTIVE;
+                t.kind = 332;
+            }
+        }
         16 | 18 => place_2x1(world, x, y, kind, style),
         19 => place_platform_action(world, x, y, style),
         380 => {
@@ -3667,7 +3676,11 @@ fn place_campsite(
         for m in 0..num5 {
             let num7 = rng.range(1, 3);
             for n in 0..num7 {
-                put(world, ox + num6 - m, num4 - n, 332);
+                // `:85`: `WorldGen.PlaceTile(origin.X + num6 - m, num4 - n,
+                // 332, mute: true)` rides the PlaceTile default arm; the raw
+                // `put()` wipes liquid/wall frames that PlaceTile keeps
+                // (A06-0113).
+                let _ = house_place_tile(world, rng, ox + num6 - m, num4 - n, 332, 0, false);
             }
         }
     }
@@ -3699,7 +3712,11 @@ fn place_campsite(
                 .resize(crate::tiledata::TILE_COUNT, false);
         }
         world.frame_important[215] = true;
-        super::place_helpers::place_3x2(world, ox, num4, 215, style);
+        // `:98-102`: `PlaceTile(origin.X, num4, 215, mute: true[, style 5])`
+        // rides the PlaceTile prologue (inactive-anchor `Clear(Tile|TilePaint|
+        // Slope)`, `WorldGen.cs:60070-60079`) before `Place3x2`
+        // (`:60593-60600`, A06-0113).
+        let _ = house_place_tile(world, rng, ox, num4, 215, style, false);
         // `:104-112`: once the fire placed, shift the whole 3×2 footprint to
         // the `frameY +36` variant (`frameY` 36/54 instead of 0/18).
         if world
@@ -5463,7 +5480,7 @@ pub(crate) fn place_mahogany_tree(
         let saved_rock = world.rock_layer;
         world.world_surface = world_surface;
         world.rock_layer = rock_layer;
-        super::chest_stock::stock_placed_chest_plain_flag12(
+        super::chest_stock::stock_placed_chest_resolved(
             world,
             stock,
             rng,
@@ -5476,6 +5493,8 @@ pub(crate) fn place_mahogany_tree(
             false,
             Some(placed.plain_wood),
             placed.flag12,
+            // A10-0040: carry the core-resolved flag2 too.
+            placed.flag2,
         );
         world.world_surface = saved_surface;
         world.rock_layer = saved_rock;
@@ -7287,6 +7306,61 @@ mod tests {
         );
     }
 
+    /// A10-0078 / WorldGen.cs:36402-36430,36435-36531: `ChestSiteEvent::
+    /// chest_style` is the `AddBuriedChest` `chestStyle` ARGUMENT (the C#
+    /// flags read the parameter verbatim), while the `errorWorld` shuffle and
+    /// the dispatch retypes rewrite only the resolved `num9` (`resolved_style`).
+    /// Every `stock_placed_chest_resolved` call in the four placement modules
+    /// must therefore pass the call-site argument, not `p.style`, in the
+    /// `chest_style` slot.
+    #[test]
+    fn a10_0078_chest_hook_receives_call_site_style_argument() {
+        let sources = [
+            ("mini_biomes.rs", include_str!("mini_biomes.rs")),
+            ("dungeon.rs", include_str!("dungeon.rs")),
+            ("living_trees.rs", include_str!("living_trees.rs")),
+            ("islands.rs", include_str!("islands.rs")),
+        ];
+        // Built from two pieces so this test's own source does not match.
+        let needle = ["super::chest_stock::stock_placed_chest", "_resolved("].concat();
+        for (name, raw) in sources {
+            let src = raw.replace("\r\n", "\n");
+            let mut checked = 0;
+            for chunk in src.split(needle.as_str()).skip(1) {
+                let Some(end) = chunk.find("flag2,") else {
+                    continue;
+                };
+                let call = &chunk[..end + "flag2,".len()];
+                let body: String = call
+                    .lines()
+                    .map(|line| line.split("//").next().unwrap_or(""))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let args: Vec<&str> = body.split(',').map(str::trim).collect();
+                // world, hook, rng, x, y, chest_style, resolved_style, ...
+                assert!(
+                    args.len() > 7,
+                    "{name}: unexpected stock_placed_chest_resolved shape: {body}"
+                );
+                let arg_style = args[5];
+                let resolved = args[6];
+                assert!(
+                    resolved.ends_with(".style"),
+                    "{name}: resolved_style slot must carry the core's num9, got {resolved:?} in {body}"
+                );
+                assert!(
+                    arg_style != resolved && !arg_style.contains(".style"),
+                    "{name}: chest_style slot must be the call-site ARGUMENT, got {arg_style:?} in {body}"
+                );
+                checked += 1;
+            }
+            assert!(
+                checked >= 1,
+                "{name}: no stock_placed_chest_resolved call found"
+            );
+        }
+    }
+
     /// Run only the cave-house loop (the chest/underworld/desert counts 0) —
     /// the pass-head draws are the adapter's job.
     fn run_house_pass(world: &mut World, seed: u64, houses: i32) -> u32 {
@@ -8788,6 +8862,57 @@ mod tests {
         let mut protected5 = protected.clone();
         assert!(!place_campsite(&mut w5, 200, 120, &mut protected5, &mut Rng(5)));
         assert_eq!(protected5.len(), 1, "a rejected site pushes nothing");
+    }
+
+    #[test]
+    fn a06_0113_campsite_place_tile_prologue_and_tent_keeps_liquid() {
+        // A06-0113 / `CampsiteBiome.cs:85,98-102` + `WorldGen.cs:60070-60079`:
+        // the campfire 215 and tent 332 ride `WorldGen.PlaceTile`, not the raw
+        // `place_3x2`/`put()`. An inactive anchor cell must lose stale
+        // slope/paint/Echo (`Clear(Tile|TilePaint|Slope)`), and the 1x1 tent
+        // default arm must keep the cell's liquid and wall frame.
+        let mut w = World::new("cp".into(), 60, 60);
+        for x in 0..60 {
+            for y in 40..60 {
+                let i = w.index(x, y);
+                w.tiles[i].kind = 1;
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        {
+            let i = w.index(30, 39);
+            w.tiles[i].set_slope(1);
+            w.tiles[i].set_paint(3);
+            w.set_invisible_block(30, 39, true);
+        }
+        let mut rng = Rng(5);
+        assert!(house_place_tile(&mut w, &mut rng, 30, 39, 215, 0, false));
+        let anchor = *w.tile(30, 39).unwrap();
+        assert!(anchor.active() && anchor.kind == 215);
+        assert_eq!(anchor.slope(), 0, "inactive-anchor Clear resets the slope");
+        assert_eq!(anchor.paint(), 0, "inactive-anchor Clear resets block paint");
+        assert!(!w.invisible_block(30, 39), "Clear resets the Echo coating");
+        assert_eq!(anchor.frame_y, 18, "Place3x2 writes the bottom 215 sheet");
+        {
+            let i = w.index(20, 39);
+            w.tiles[i].liquid = 1;
+            w.tiles[i].wall = 0;
+            w.tiles[i].wall_frame = 5;
+        }
+        assert!(house_place_tile(&mut w, &mut rng, 20, 39, 332, 0, false));
+        let tent = *w.tile(20, 39).unwrap();
+        assert!(tent.active() && tent.kind == 332);
+        assert_eq!(tent.liquid, 1, "PlaceTile(332) keeps the cell liquid");
+        assert_eq!(tent.wall_frame, 5, "PlaceTile(332) keeps the wall frame");
+        let src = include_str!("mini_biomes.rs");
+        let start = src.find("fn place_campsite(").unwrap();
+        let end = src.find("fn spike_solid_tile(").unwrap();
+        let campsite = &src[start..end];
+        assert!(campsite.contains("house_place_tile(world, rng, ox, num4, 215, style, false)"));
+        assert!(campsite
+            .contains("house_place_tile(world, rng, ox + num6 - m, num4 - n, 332, 0, false)"));
+        assert!(!campsite.contains("put(world, ox + num6"));
+        assert!(!campsite.contains("place_3x2(world, ox, num4, 215"));
     }
 
     #[test]

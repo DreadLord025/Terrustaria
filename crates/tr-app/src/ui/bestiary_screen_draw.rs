@@ -26,17 +26,28 @@ fn caret_visible(frame: u32) -> bool {
     frame % 40 <= 20
 }
 
+/// The `UITextBox` text origin inside the 24 px `UISearchBar` box
+/// (`UISearchBar.cs:52-62`; A08-0110): the box's `Height = 100%` (24 px) is
+/// clamped up to the panel's `MinHeight = 16 * 0.8 + 12 + 12 = 36.8`
+/// (`UITextPanel.cs:132-134`, `UIElement.cs:319-326`), so `VAlign = 0.5`
+/// shifts it by `(24 - 36.8) * 0.5 = -6.4`. The inner origin is `+12` padding
+/// minus `2f * TextScale = 1.6` (`UITextPanel.cs:96-106`):
+/// `box.y - 6.4 + 12 - 1.6 = box.y + 4.0 = box.y + box.h * 0.5 - 8.0`.
+fn search_text_origin(box_rect: [f32; 4]) -> [f32; 2] {
+    [
+        box_rect[0] + 12.0,
+        box_rect[1] + box_rect[3] * 0.5 - 8.0,
+    ]
+}
+
 /// `UITextBox.DrawSelf`'s caret seat (`UITextBox.cs:92,107-108`): the
-/// `UITextPanel.TextDrawPosition` (`UITextPanel.cs:96-106`: inner origin with
-/// the panel's 12 px padding minus `2f * TextScale` → `box.y + 12 - 1.6`)
+/// `UITextPanel.TextDrawPosition` ([`search_text_origin`])
 /// plus the measured drawn prefix (`Font.MeasureString(text) * TextScale`)
 /// plus `6f - (IsLarge ? 8f : 4f) * TextScale` with `IsLarge = false`,
 /// `TextScale = 0.8`.
 fn search_caret_pos(box_rect: [f32; 4], text_w: f32) -> [f32; 2] {
-    [
-        box_rect[0] + 12.0 + text_w + 6.0 - 4.0 * 0.8,
-        box_rect[1] + 12.0 - 2.0 * 0.8,
-    ]
+    let origin = search_text_origin(box_rect);
+    [origin[0] + text_w + 6.0 - 4.0 * 0.8, origin[1]]
 }
 
 /// One `UIImageButton` (`UIImageButton.cs:48-56`): the base texture at
@@ -168,9 +179,9 @@ fn draw_search_bar(
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, box_rect, bg);
     panel::draw_panel(r, lookups, lookups.ui_panel_border, box_rect, color::tint(ui.search.border_color));
     // The inner bar's text (`UISearchBar.DrawSelf` → the UITextBox):
-    // Gray placeholder / White contents (`SearchBar::text_color`), the
-    // box's 12 px inner padding minus `2f * TextScale` (`UITextPanel.cs:92-106`),
-    // so the text origin is `(box.x + 12, box.y + 12 - 1.6)`.
+    // Gray placeholder / White contents (`SearchBar::text_color`); the
+    // origin carries the MinHeight/VAlign lift (`search_text_origin`,
+    // A08-0110 / `UITextPanel.cs:96-106,132-134`, `UIElement.cs:319-326`).
     let tc = color::tint(ui.search.bar.text_color());
     // `SetContents` always ends with `TrimDisplayIfOverElementDimensions(0)`
     // (`UISearchBar.cs:83`, body `:91-114`), which writes the surviving prefix
@@ -178,7 +189,8 @@ fn draw_search_bar(
     // path routes through `WrappedSearchBar::set_contents_trimmed`), so the
     // stored display text is already the trimmed string drawn here.
     let shown = &ui.search.bar.display_text;
-    ui_text(r, lookups, box_rect[0] + 12.0, box_rect[1] + 12.0 - 2.0 * 0.8, 0.8, tc, shown);
+    let origin = search_text_origin(box_rect);
+    ui_text(r, lookups, origin[0], origin[1], 0.8, tc, shown);
     // `UISearchBar.ToggleTakingText` mirrors `IsWritingText` into the inner
     // box's `ShowInputTicker` (`UISearchBar.cs:172`); `UITextBox.DrawSelf`
     // (`UITextBox.cs:88-114`) advances `_frameCount` each draw while the
@@ -205,13 +217,14 @@ fn draw_search_bar(
     }
 }
 
-/// The attached option grid over the bestiary space with the frame's live
-/// `UiPulse` (c2423): the filter button tooltip is `ShowButtonName` →
-/// `MouseText` → `MouseTextInner`
-/// (`UIBestiaryFilteringOptionsGrid.cs:218-225`, `Main.cs:20536-20537`), whose
-/// base colour is the pulsing `Main.mouseTextColor` and whose offset reads
-/// `Main.ThickMouse` (`:20489`). `ui/bestiary.rs` (`draw_screen_pulsed`)
-/// forwards the HUD pulse here.
+/// The attached option grid over the bestiary space. A hovered filter button
+/// only queues its label through `ShowButtonName` → `MouseText`
+/// (`UIBestiaryFilteringOptionsGrid.cs:218-225`): `MouseText` fills
+/// `_mouseTextCache` (`Main.cs:20447-20466`) and `DrawPendingMouseText` paints
+/// it after the whole state (`Main.cs:46102-46103`, `:46185-46198`), so the
+/// grid returns the label for `ui/bestiary.rs` to replay at the tail with the
+/// live `UiPulse` (A08-0283; c2423 pulse colour via `draw_info_hover`,
+/// `Main.cs:20536-20537`, `:20489`).
 pub fn draw_option_grid_pulsed(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
@@ -219,12 +232,14 @@ pub fn draw_option_grid_pulsed(
     _tracker: &WorldBestiary,
     ui: &BestiaryUi,
     mouse: Vec2,
-    pulse: super::UiPulse,
-) {
+) -> Option<String> {
     match ui.options {
-        OptionsGrid::None => {}
-        OptionsGrid::Sorting => draw_sorting_grid(r, lookups, scr, ui, mouse),
-        OptionsGrid::Filtering => draw_filtering_grid(r, lookups, scr, ui, mouse, pulse),
+        OptionsGrid::None => None,
+        OptionsGrid::Sorting => {
+            draw_sorting_grid(r, lookups, scr, ui, mouse);
+            None
+        }
+        OptionsGrid::Filtering => draw_filtering_grid(r, lookups, scr, ui, mouse),
     }
 }
 
@@ -338,15 +353,16 @@ fn draw_sorting_grid(
 /// button lattice; available filters carry their icon (the tag frame or
 /// the rank star), unavailable ones the `-2` shadow button at
 /// `FadeFromBlack 0.5` with the `(0, 4)` tag frame at White * 0.2. The
-/// hovered button prints its display name (`ShowButtonName:217-224`).
+/// hovered button's display name (`ShowButtonName:217-224`) is returned —
+/// never painted inline — for the deferred `DrawPendingMouseText` replay
+/// (`Main.cs:46102-46103`, A08-0283).
 fn draw_filtering_grid(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
     scr: Vec2,
     ui: &BestiaryUi,
     mouse: Vec2,
-    pulse: super::UiPulse,
-) {
+) -> Option<String> {
     let container = screen::filter_grid_rect(scr);
     option_panel_chrome(r, lookups, scr, container);
     let mut hover_label: Option<String> = None;
@@ -404,9 +420,7 @@ fn draw_filtering_grid(
             }
         }
     }
-    if let Some(label) = hover_label {
-        super::tooltip::draw_mouse_text(r, lookups, mouse, &label, scr, pulse);
-    }
+    hover_label
 }
 
 /// The filter icon's destination: the frame centred in the button
@@ -464,11 +478,12 @@ mod tests {
         assert!(caret_visible(0));
         // `UITextBox.cs:92,107-108`: after the measured prefix `* TextScale`
         // plus `6f - 4f * 0.8` (IsLarge false, TextScale 0.8), at the box's
-        // text origin `(box.x + 12, box.y + 12 - 2 * 0.8)` (`UITextPanel.cs:96-106`).
+        // text origin (`search_text_origin`: `box.y + 12 - 6.4 - 1.6 = 192.0`
+        // after the MinHeight/VAlign lift, A08-0110).
         let box_rect = [873.0, 188.0, 205.0, 24.0];
         let pos = search_caret_pos(box_rect, 40.0);
         assert!((pos[0] - (873.0 + 12.0 + 40.0 + 6.0 - 3.2)).abs() < 1e-3);
-        assert!((pos[1] - 198.4).abs() < 1e-3, "188 + 12 - 1.6");
+        assert!((pos[1] - 192.0).abs() < 1e-3, "188 + 12 - 6.4 - 1.6");
         // The empty-query placeholder ("Name:"): the caret still rides the
         // placeholder's measured width (`_text.Text` IS the placeholder then).
         let pos = search_caret_pos(box_rect, 0.0);
@@ -538,29 +553,89 @@ mod tests {
 
     #[test]
     fn the_filter_tooltip_reads_the_passed_pulse_not_the_default() {
-        // c2423 — `ShowButtonName` (`UIBestiaryFilteringOptionsGrid.cs:218-225`)
-        // calls `MouseText` -> `MouseTextInner` (`Main.cs:20536-20537`), whose
-        // base colour is the pulsing `Main.mouseTextColor` and whose `+6/+6`
-        // offset reads `Main.ThickMouse` (`:20489`). The grid must forward the
-        // pulse argument, not `UiPulse::default()`.
+        // c2423 / A08-0283 — `ShowButtonName`
+        // (`UIBestiaryFilteringOptionsGrid.cs:218-225`) calls `MouseText` ->
+        // `MouseTextInner` (`Main.cs:20536-20537`), whose base colour is the
+        // pulsing `Main.mouseTextColor` and whose `+6/+6` offset reads
+        // `Main.ThickMouse` (`:20489`). `MouseText` only fills
+        // `_mouseTextCache`; `DrawPendingMouseText` paints it after the state
+        // (`Main.cs:46102-46103`, `:46185-46198`). The grid therefore returns
+        // the label and `draw_screen_pulsed` replays it at the tail through
+        // `draw_info_hover`, which forwards the live pulse and the opaque-box
+        // setting — never `UiPulse::default()` and never an inline draw.
         let src = include_str!("bestiary_screen_draw.rs");
         let start = src.find("fn draw_filtering_grid(").expect("draw_filtering_grid");
         let rest = &src[start..];
         let end = rest.find("/// The filter icon's destination").expect("end marker");
         let body = &rest[..end];
-        assert!(body.contains("draw_mouse_text(r, lookups, mouse, &label, scr, pulse)"));
+        assert!(body.contains("-> Option<String>"));
+        assert!(body.contains("hover_label"));
+        assert!(
+            !body.contains("draw_mouse_text("),
+            "the filter tooltip must be queued, not painted inline"
+        );
         assert!(!body.contains("UiPulse::default()"));
         // c2419 — availability is the UpdateAvailability snapshot, not live.
         assert!(body.contains("ui.filter_available(i)"));
         assert!(!body.contains("bf::filter_available"));
-        // c22076 — the only production caller (`ui/bestiary.rs`) already calls
-        // the pulsed entry point with the live pulse; the old
+        // c22076 — the only production caller (`ui/bestiary.rs`) replays the
+        // returned label in the deferred tail with the live pulse; the old
         // `draw_option_grid` wrapper is gone. Check the production half only:
         // the test literal below would otherwise match itself.
         let prod = &src[..src.find("#[cfg(test)]").unwrap_or(src.len())];
         assert!(prod.contains("pub fn draw_option_grid_pulsed("));
         assert!(!prod.contains("fn draw_option_grid("));
+        assert!(prod.contains("OptionsGrid::Filtering => draw_filtering_grid(r, lookups, scr, ui, mouse)"));
         assert!(include_str!("bestiary.rs")
             .contains("super::bestiary_screen_draw::draw_option_grid_pulsed("));
+    }
+
+    #[test]
+    fn a08_0110_search_text_origin_accounts_for_minheight_valign() {
+        // `UISearchBar`'s `_text` UITextBox (`UISearchBar.cs:52-62`):
+        // `Height = 100%` of the 24 px box is clamped up to
+        // `MinHeight = 16*0.8 + 12 + 12 = 36.8` (`UITextPanel.cs:132-134`,
+        // `UIElement.cs:319-326`), so `VAlign = 0.5` lifts Y by
+        // `(24 - 36.8) * 0.5 = -6.4`; the inner origin (+12 padding) minus
+        // `2*0.8` (`UITextPanel.cs:96-106`) gives `box.y + 4.0`, not the old
+        // `box.y + 10.4`.
+        let box_rect = [873.0, 188.0, 205.0, 24.0];
+        let origin = search_text_origin(box_rect);
+        assert!((origin[0] - 885.0).abs() < 1e-3, "box.x + 12");
+        assert!((origin[1] - 192.0).abs() < 1e-3, "box.y + 24*0.5 - 8.0");
+        // The caret shares the same lifted origin (A08-0110).
+        let pos = search_caret_pos(box_rect, 0.0);
+        assert!((pos[1] - origin[1]).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a08_0283_filter_tooltip_is_replayed_in_the_pending_mouse_text_tail() {
+        // `ShowButtonName` only calls `MouseText`
+        // (`UIBestiaryFilteringOptionsGrid.cs:218-225`), which fills
+        // `_mouseTextCache`; `DrawPendingMouseText` paints it after the
+        // state's interface layers (`Main.cs:46102-46103`, `:46185-46198`).
+        let draw_src = include_str!("bestiary_screen_draw.rs");
+        let prod = &draw_src[..draw_src.find("#[cfg(test)]").unwrap_or(draw_src.len())];
+        let start = prod.find("fn draw_filtering_grid(").expect("draw_filtering_grid");
+        let body = &prod[start..];
+        assert!(
+            !body.contains("draw_mouse_text("),
+            "the filter grid must not paint its tooltip inline"
+        );
+        assert!(body.contains("-> Option<String>"));
+        let bestiary = include_str!("bestiary.rs");
+        let screen = &bestiary[bestiary.find("pub fn draw_screen_pulsed(").expect("pulsed")..];
+        let screen = &screen[..screen.find("fn draw_panel_chrome(").expect("end")];
+        assert!(screen.contains("let option_hover = super::bestiary_screen_draw::draw_option_grid_pulsed("));
+        let back = screen.find("`MakeExitButton` (`:368-383`)").expect("back panel");
+        let replay = screen
+            .find("if let Some(label) = option_hover")
+            .expect("deferred option replay");
+        assert!(replay > back, "the option hover replays after the Back panel");
+        let stmt = &screen[replay..];
+        let stmt = &stmt[..stmt.find('}').expect("replay block")];
+        assert!(stmt.contains(
+            "draw_info_hover(r, lookups, mouse, screen, InfoHover::Text(label), pulse, opaque_tooltip_box)"
+        ));
     }
 }

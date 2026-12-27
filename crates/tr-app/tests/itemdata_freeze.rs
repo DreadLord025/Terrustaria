@@ -70,7 +70,25 @@ use std::path::PathBuf;
 // ResetStats `color = default` reset) plus the generated PLAYER_COLOR table for
 // the eight live player-colour rows (Item.cs:4008/4014/4020/34619/34843/35638);
 // row 226 takes 227's name ("Restoration Potion").
-const DATA_FNV1A64: u64 = 0xb000_691c_947f_4690;
+// Re-pinned for A10-0018 (2026-12-26): gen.py compute_material now emulates
+// CreateReverseWallRecipes / CreateReversePlatformRecipes (Recipe.cs:16648-16694,
+// called at :15148-15149): the crafted walls/fences and platforms become
+// requiredItem[0] of the synthetic reverse recipes (:16657/:16681) and therefore
+// IsAMaterial (:15224). 308 rows flip material false->true (1042 -> 1350 true);
+// the generated test module gains test_a10_0018_*; gen.py --check is green.
+// Re-pinned for A10-0079 (2026-12-26): gen.py now resolves ItemDef.name from
+// the en-US `ItemName.<ItemID const>` rows (`Lang.FillNameCacheArray`,
+// Lang.cs:481-501; `Item.Name`, Item.cs:331; decompiled/Terraria.Localization.
+// Content.en-US.Items.json), keeping NAME_OVERRIDES/display_split only for
+// missing/empty rows. 1748 rows get their localized names (connectors like
+// "Wand of Sparking", "Smoothie of Darkness", "Eye of the Golem"); material
+// columns are unchanged (1350 true). The generated test module gains
+// test_a10_0079_item_names_from_localization; gen.py --check is green.
+// Re-pinned for A10-0029 (2026-12-26): `emit_redirects` drops the
+// `#[allow(dead_code)]` "latent seam" markers now that `canonical_type` /
+// `REDIRECTS` have callers (`registry::net_default` and the save load paths);
+// rows and the generated test module are unchanged, gen.py --check is green.
+const DATA_FNV1A64: u64 = 0xdc2a_8180_74f3_0852;
 /// `ItemID.Count` — the number of `ItemDef` rows: `public static readonly
 /// short Count = 6196;` (`ItemID.cs:13936`; the old `:14861` pin belonged to the
 /// pre-1.4.6.2 dump, the current `ItemID.cs` has 14 719 lines).

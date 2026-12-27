@@ -218,6 +218,9 @@ pub fn inferno_aura_scan_with_sink(
         // two jitters + the scale) ride the caller's stream, so they precede
         // the strike exactly like the melee lane's.
         if npcs[idx].hp > 0 {
+            // A08-0088 — `Player.OnHit`'s first act (`Player.cs:6914-6917`):
+            // `TryTracking(victim.whoAmI)`.
+            crate::ui::bars::request_tracking(npcs[idx].uid);
             let victim_chaseable = crate::projectile::chaseable(&npcs[idx]);
             let victim_vel = Vec2::new(npcs[idx].vx, npcs[idx].vy);
             let victim_blocked =
@@ -354,7 +357,7 @@ pub fn inferno_aura_scan_with_sink(
         if npcs[idx].max_hp > 1 {
             let text = shown.to_string();
             let size = match font {
-                Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
+                Some(f) => crate::ui::text::font_text_size(f, &text),
                 None => [text.chars().count() as f32 * 8.0, 10.0],
             };
             let location = crate::combat_text::Rect { x: nx, y: ny, width: nw, height: nh };
@@ -1015,5 +1018,99 @@ mod tests {
         assert_eq!(strikes.len(), 2, "both zombies struck");
         assert_eq!(order, vec![0, 1], "each landed strike drains per NPC, slot order");
         assert_eq!(texts.len(), 2, "one combat text per struck NPC");
+    }
+
+    /// A01-0004 / `Player.cs:10287-10311`: the Inferno (116) arm runs its NPC
+    /// aura ring INSIDE `UpdateBuffs` — inside `update_with_grapple_pooled`
+    /// right after the buff-frame pass set `inferno` (before the accessory
+    /// pass, `UpdateEquips`, regen and movement) — not from the world-sim's
+    /// post-tick drain list. Driving the pooled tick directly (no world-sim
+    /// drain runs here) must spread Hellfire and land the 60-tick strike.
+    #[test]
+    fn a01_0004_inferno_scan_runs_inside_the_pooled_tick_at_the_116_slot() {
+        let world = World::new("a01-0004".into(), 64, 800);
+        let mut p = Player::spawn(&world);
+        p.buffs.add_buff(116, 600); // Inferno potion
+        // Tick head increments 59 -> 60, `60 % 60 == 0` arms the strike.
+        p.inferno_counter = 59;
+        let (cx, cy) = p.center();
+        let mut npcs = vec![zombie_at(cx - 10.0, cy - 10.0)];
+        let hp0 = npcs[0].hp;
+        let mut pool = crate::projectile::ProjectilePool::default();
+        let mut rng = UnifiedRandom::new(7);
+        let mut texts = Vec::new();
+        let m = metrics();
+        p.update_with_grapple_pooled(
+            &mut crate::player::WorldHandle::Shared(&world),
+            crate::player::PlayerInput::default(),
+            &[],
+            false,
+            false,
+            false,
+            None,
+            &mut rng,
+            &mut npcs,
+            None,
+            true,
+            Some(&mut pool),
+            None,
+            None,
+            None,
+            Some(crate::player::InfernoAuraInputs {
+                metrics: &m,
+                texts: &mut texts,
+                font: None,
+                net_mode: 0,
+            }),
+            true,
+        );
+        assert!(p.inferno, "the 116 arm set the flag in-tick");
+        assert!(
+            npcs[0].buffs.has_buff(323),
+            "Hellfire spread inside the tick (`:10306`)"
+        );
+        assert_eq!(
+            npcs[0].hp,
+            hp0 - 17,
+            "20 - 6/2 = 17 strike landed inside the tick (`:10310`)"
+        );
+        assert_eq!(texts.len(), 1, "the combat text queued inside the tick");
+
+        // Control: without the Inferno buff the pooled tick hits nothing even
+        // on the 60-tick counter, so the ring is tied to the 116 arm's slot.
+        let mut p2 = Player::spawn(&world);
+        p2.inferno_counter = 59;
+        let mut npcs2 = vec![zombie_at(cx - 10.0, cy - 10.0)];
+        let hp0_2 = npcs2[0].hp;
+        let mut pool2 = crate::projectile::ProjectilePool::default();
+        let mut rng2 = UnifiedRandom::new(7);
+        let mut texts2 = Vec::new();
+        p2.update_with_grapple_pooled(
+            &mut crate::player::WorldHandle::Shared(&world),
+            crate::player::PlayerInput::default(),
+            &[],
+            false,
+            false,
+            false,
+            None,
+            &mut rng2,
+            &mut npcs2,
+            None,
+            true,
+            Some(&mut pool2),
+            None,
+            None,
+            None,
+            Some(crate::player::InfernoAuraInputs {
+                metrics: &m,
+                texts: &mut texts2,
+                font: None,
+                net_mode: 0,
+            }),
+            true,
+        );
+        assert!(!p2.inferno);
+        assert_eq!(npcs2[0].hp, hp0_2, "no Inferno buff -> no ring strike");
+        assert!(texts2.is_empty());
     }
 }

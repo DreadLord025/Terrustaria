@@ -21,7 +21,7 @@
 //! seam only carries `(hp, max_hp)`; `draw.rs` fills it through
 //! `set_selected` immediately before the HUD draws.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use glam::Vec2;
 use tr_render::SpriteRenderer;
@@ -122,6 +122,24 @@ thread_local! {
     /// `(hp, max_hp)` across its seam, so `draw.rs` parks the full record
     /// here; a thread-local keeps the parallel test binary from sharing it.
     static SELECTED: Cell<Option<BossBar>> = const { Cell::new(None) };
+    /// A08-0088 — `BigProgressBarSystem.TryTracking` requests (`Player.OnHit`,
+    /// `Player.cs:6914-6917`) queued by local-player hits between the update
+    /// and the draw that resolves them against `npcs` + `BossBarEnv`.
+    static TRACK_REQUESTS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A08-0088 — queues one `TryTracking(victim.whoAmI)` call (`Player.OnHit`,
+/// `Player.cs:6914-6917`). `uid == 0` is the port's unassigned id and never
+/// resolves, so it is dropped here.
+pub fn request_tracking(uid: u32) {
+    if uid != 0 {
+        TRACK_REQUESTS.with(|q| q.borrow_mut().push(uid));
+    }
+}
+
+/// Drains the queued `TryTracking` requests in hit order (the `draw.rs` caller).
+pub fn take_track_requests() -> Vec<u32> {
+    TRACK_REQUESTS.with(|q| std::mem::take(&mut *q.borrow_mut()))
 }
 
 /// `Main.HealthBarDrawSettings` (`Main.cs:582`, initialised to 1):
@@ -230,8 +248,10 @@ pub fn select_boss(
 /// `PlayerFocusedScreenPosition()` is the camera centre minus half the
 /// UNSCALED `Camera.UnscaledSize` (`Graphics/Camera.cs:10`) — no zoom — and
 /// the `(int)` Rectangle construction truncates both components.
-/// c2382: at zoom != 1 the port's caller must pass this top-left together
-/// with `screen_size = screen` instead of a zoom-shrunk top-left.
+/// c2382/A08-0267: the caller passes this top-left together with the
+/// `SetZoom_UI` logical `screen_size = ui_screen` (`Main.screenWidth/Height`
+/// at `BigProgressBarSystem.Update`, `PlayerInput.cs:2537-2540`, `:2579-2586`),
+/// not a zoom-shrunk top-left and not the physical backbuffer size.
 pub fn main_screen_position(camera_center: Vec2, screen: Vec2) -> [f32; 2] {
     let p = camera_center - screen * 0.5;
     [p.x.trunc(), p.y.trunc()]
@@ -255,6 +275,13 @@ pub struct BossBarLatch {
     /// reference dummy is seeded from these, not from the found piece.
     difficulty: f32,
     stats_scaled_for_players: u8,
+}
+
+impl BossBarLatch {
+    /// The latched NPC's stable `Npc.uid` (`uid == 0` never resolves).
+    pub fn uid(&self) -> u32 {
+        self.uid
+    }
 }
 
 /// a13-draw-05-2 — [`select_boss`] with the tracked NPC's slot, so the caller
@@ -294,6 +321,35 @@ pub fn select_boss_latch(
             class,
             difficulty: n.difficulty,
             stats_scaled_for_players: n.stats_scaled_for_players,
+        },
+        bar,
+    ))
+}
+
+/// A08-0088 — `BigProgressBarSystem.TryTracking(npcIndex)`
+/// (`BigProgressBarSystem.cs:121-149`): validate one candidate directly, with
+/// no on-screen rect or nearest scan, and return the latch the caller stores
+/// (the `TryFindingAnother*Piece` rewrite is propagated like
+/// [`select_boss_latch`]). `None` means `TryTracking` returned false and the
+/// caller keeps its previous `_currentBar`/`_info`.
+pub fn try_tracking(
+    npcs: &[Npc],
+    index: usize,
+    screen_top_left: [f32; 2],
+    screen_size: [f32; 2],
+    env: &BossBarEnv,
+) -> Option<(BossBarLatch, BossBar)> {
+    let n = npcs.get(index)?;
+    let class = bar_class(n.kind);
+    let deerclops_rect = Rect::inflated(screen_top_left, screen_size, 960.0);
+    let (resolved, bar) = validate_bar(class, Some(n), index, npcs, env, deerclops_rect, None)?;
+    let r = npcs.get(resolved)?;
+    Some((
+        BossBarLatch {
+            uid: r.uid,
+            class,
+            difficulty: r.difficulty,
+            stats_scaled_for_players: r.stats_scaled_for_players,
         },
         bar,
     ))
@@ -1116,12 +1172,23 @@ fn draw_health_text(
     current_text: &str,
     max_text: &str,
 ) {
-    let line = item_line_height(lookups); // `MeasureString(...).Y` (`:61`)
+    // `MeasureString(text).Y` per string (`:61`, `:65-69`): the `/`, current
+    // and max passes each measure their own text (glyph `Padding.Height`
+    // floor, `DynamicSpriteFont.cs:311`; A09-0386).
     let (slash_at, current_at, max_at) = health_text_positions(
         health_text_anchor(bar),
-        [hud_item_text_width(r, lookups, slash, 1.0), line],
-        [hud_item_text_width(r, lookups, current_text, 1.0), line],
-        [hud_item_text_width(r, lookups, max_text, 1.0), line],
+        [
+            hud_item_text_width(r, lookups, slash, 1.0),
+            item_text_height(lookups, slash),
+        ],
+        [
+            hud_item_text_width(r, lookups, current_text, 1.0),
+            item_text_height(lookups, current_text),
+        ],
+        [
+            hud_item_text_width(r, lookups, max_text, 1.0),
+            item_text_height(lookups, max_text),
+        ],
     );
     draw_border_string_four_way(r, lookups, slash_at, slash);
     draw_border_string_four_way(r, lookups, current_at, current_text);
@@ -1205,9 +1272,8 @@ pub fn icon_center(screen: Vec2) -> [f32; 2] {
 /// `area.Center + (0, 1)` (`:62-63`); each pass draws at
 /// `point - origin` (`Utils.cs:2655`), with origins `(ws/2, hs/2)`,
 /// `(wc, hc/2)` at `anchor.x - 5`, `(0, hm/2)` at `anchor.x + 5`
-/// (`:64-69`). `hs/hc/hm` are `MeasureString(...).Y` — the port passes the
-/// item font's `line_spacing` for all three (the established convention,
-/// `ui/tooltip.rs:151-156`).
+/// (`:64-69`). `hs/hc/hm` are `MeasureString(text).Y` per pass
+/// (`item_text_height`, A09-0386).
 pub fn health_text_positions(
     anchor: [f32; 2],
     slash_wh: [f32; 2],
@@ -1227,12 +1293,13 @@ pub fn health_text_positions(
     (slash, current, max)
 }
 
-/// `MeasureString(...).Y` for `Fonts/Item_Stack` (`:61`): the port passes the
-/// item font's `line_spacing` (the established convention,
-/// `ui/tooltip.rs:151-156`; the built-in bitmap fallback draws 8 px glyphs).
-fn item_line_height(lookups: &assets::Lookups) -> f32 {
+/// `MeasureString(text).Y` for `Fonts/Item_Stack` (`:61`) through
+/// `text_wrap::measure_string`: `LineSpacing` floored with the glyph
+/// `Padding.Height` (`DynamicSpriteFont.cs:311`; A09-0386); the built-in
+/// bitmap fallback draws 8 px glyphs.
+fn item_text_height(lookups: &assets::Lookups, text: &str) -> f32 {
     match &lookups.item_font {
-        Some(f) => f.line_spacing,
+        Some(f) => super::text_wrap::measure_string(Some(f), text).1,
         None => 8.0,
     }
 }
@@ -1368,6 +1435,43 @@ mod tests {
                 [0.0, 2.0],
             ]
         );
+    }
+
+    /// A09-0386 / `BigProgressBarHelper.cs:62-75`: each pass of
+    /// `DrawHealthText` centres on its own `value.MeasureString(text).Y`
+    /// (glyph `Padding.Height` floor, `DynamicSpriteFont.cs:311`), not the
+    /// bare 16 px `LineSpacing`: `W` (pad 20) is 20, a `\n` adds a row, empty
+    /// text is 0, and the bitmap-only fallback stays 8 px.
+    #[test]
+    fn a09_0386_boss_bar_text_height_floors_with_padding() {
+        let mut f = assets::UiFont {
+            line_spacing: 16.0,
+            spacing: 0.0,
+            fallback: '?',
+            glyphs: Default::default(),
+        };
+        for c in ' '..='~' {
+            let pad = if c == 'W' { [0.0, 0.0, 8.0, 20.0] } else { [0.0; 4] };
+            f.glyphs.insert(
+                c,
+                assets::FontGlyph {
+                    uv: [0.0; 4],
+                    w: 8.0,
+                    h: 12.0,
+                    pad,
+                    kerning: [0.0, 8.0, 0.0],
+                    layer: 1,
+                },
+            );
+        }
+        let mut lookups = assets::Lookups::default();
+        assert_eq!(item_text_height(&lookups, "100"), 8.0);
+        lookups.item_font = Some(f);
+        assert_eq!(item_text_height(&lookups, "/"), 16.0);
+        assert_eq!(item_text_height(&lookups, "100"), 16.0);
+        assert_eq!(item_text_height(&lookups, "W"), 20.0);
+        assert_eq!(item_text_height(&lookups, "W\n1"), 32.0);
+        assert_eq!(item_text_height(&lookups, ""), 0.0);
     }
 
     // ---- The `BigProgressBarSystem` selection witnesses (BUG-32) ----------
@@ -2136,5 +2240,109 @@ mod tests {
             main_screen_position(Vec2::new(1003.7, 500.9), Vec2::new(1600.0, 900.0)),
             [603.0, 275.0]
         );
+    }
+
+    // ---- A08-0088 / A08-0089 / A08-0267 (M402) ------------------------------
+
+    /// A08-0088 — `BigProgressBarSystem.TryTracking(npcIndex)`
+    /// (`BigProgressBarSystem.cs:121-149`, called from `Player.OnHit`,
+    /// `Player.cs:6914-6917`): a valid hit target replaces the latch even when
+    /// it is outside the 5000 px rect and a nearer valid boss is latched; a
+    /// refused target reports `None` (caller keeps the old latch).
+    #[test]
+    fn a08_0088_try_tracking_switches_to_hit_boss() {
+        let _ = take_track_requests();
+        let mut king = at(NpcKind::KingSlime, 0.0, 0.0);
+        king.hp = 1500;
+        let king = with_uid(king, 1);
+        let mut eye = at(NpcKind::EyeOfCthulhu, 8000.0, 0.0);
+        eye.hp = 1000;
+        let eye = with_uid(eye, 2);
+        let zombie = with_uid(at(NpcKind::Zombie, 10.0, 0.0), 3);
+        let npcs = vec![king, eye, zombie];
+        // The normal scan latches the nearer King Slime.
+        let (latch, bar) =
+            select_boss_latch(&npcs, (0.0, 0.0), [0.0, 0.0], [1600.0, 900.0], &env()).unwrap();
+        assert_eq!((latch.uid(), bar.head_index), (1, 7));
+        // TryTracking(1) — the Eye is outside the 5000 rect, still valid.
+        let (hit_latch, hit_bar) =
+            try_tracking(&npcs, 1, [0.0, 0.0], [1600.0, 900.0], &env()).unwrap();
+        assert_eq!((hit_latch.uid(), hit_bar.head_index, hit_bar.life_current), (2, 0, 1000));
+        // TryTracking on a non-boss refuses and changes nothing.
+        assert!(try_tracking(&npcs, 2, [0.0, 0.0], [1600.0, 900.0], &env()).is_none());
+        // The hit queue: uid 0 (unassigned) is dropped, others stay in order.
+        request_tracking(0);
+        request_tracking(2);
+        request_tracking(99);
+        assert_eq!(take_track_requests(), vec![2, 99]);
+        assert!(take_track_requests().is_empty());
+    }
+
+    /// A08-0088 — `TryTracking` stores the rewritable
+    /// `info.npcIndexToAimAt` (`BigProgressBarSystem.cs:132-147`): hitting a
+    /// pirate ship cannon validates through `PirateShipBigProgressBar` and
+    /// latches the ship slot (`TryFindingAnotherPirateShipPiece`).
+    #[test]
+    fn a08_0088_try_tracking_propagates_redirect() {
+        let cannon = with_uid(at(NpcKind::FlyingDutchmanCannon, 10.0, 0.0), 5);
+        let ship = with_uid(at(NpcKind::FlyingDutchman, 500.0, 0.0), 6);
+        let npcs = vec![cannon, ship];
+        let (latch, bar) = try_tracking(&npcs, 0, [0.0, 0.0], [1600.0, 900.0], &env()).unwrap();
+        assert_eq!((latch.uid(), bar.head_index), (6, 26));
+    }
+
+    /// A08-0089 — `BigProgressBarSystem.Update` re-validates the latched
+    /// `_currentBar` (`:87-91`); a vanished aimed uid still runs that class's
+    /// `TryFindingAnother*Piece` (`EaterOfWorldsProgressBar.cs:24-28`,
+    /// `:56-68`) instead of dropping the bar for a frame.
+    #[test]
+    fn a08_0089_vanished_aimed_uid_redirects_through_latched_class() {
+        let mut head = at(NpcKind::EaterOfWorldsHead, 0.0, 0.0);
+        head.hp = 100;
+        let head = with_uid(head, 10);
+        let mut body = at(NpcKind::EaterOfWorldsBody, 50.0, 0.0);
+        body.hp = 80;
+        let body = with_uid(body, 11);
+        let roster = vec![head, body.clone()];
+        let (latch, _) =
+            select_boss_latch(&roster, (0.0, 0.0), [0.0, 0.0], [1600.0, 900.0], &env()).unwrap();
+        assert_eq!(latch.uid(), 10);
+        // The aimed head vanished (compacted roster): the body is found.
+        let (next, bar) = bar_for_latch(
+            std::slice::from_ref(&body),
+            &latch,
+            [0.0, 0.0],
+            [1600.0, 900.0],
+            &env(),
+        )
+        .expect("EaterOfWorlds class redirects to the live body");
+        assert_eq!((next.uid(), bar.head_index, bar.life_current), (11, 2, 80));
+    }
+
+    /// A08-0267 — `TryFindingNPCToTrack`'s rect is
+    /// `Main.screenWidth/Height` under `PlayerInput.SetZoom_UI`
+    /// (`BigProgressBarSystem.cs:104-105`, `PlayerInput.cs:2537-2540`): the
+    /// logical `ui_screen` size, not the physical backbuffer.
+    #[test]
+    fn a08_0267_tracking_rect_uses_ui_scaled_screen_size() {
+        let king = at(NpcKind::KingSlime, 6000.0, 0.0);
+        // Physical 1600x900 → right edge 6600: inside; logical 800x450 (UIScale
+        // 2) → right edge 5800: outside.
+        assert!(select_boss(
+            std::slice::from_ref(&king),
+            (0.0, 0.0),
+            [0.0, 0.0],
+            [1600.0, 900.0],
+            &env()
+        )
+        .is_some());
+        assert!(select_boss(
+            std::slice::from_ref(&king),
+            (0.0, 0.0),
+            [0.0, 0.0],
+            [800.0, 450.0],
+            &env()
+        )
+        .is_none());
     }
 }

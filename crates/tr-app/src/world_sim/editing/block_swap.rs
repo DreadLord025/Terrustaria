@@ -667,7 +667,7 @@ pub(crate) fn attempt_fossil_shattering_net(
                 .is_some_and(|t| t.active() && t.kind == 404);
             if (k != x || l != y) && is_fossil {
                 if app.rngs.global().next_max(max_value) == 0 {
-                    super::replicated_break(app, k, l, true, true);
+                    super::replicated_break(app, None, k, l, true, true);
                     shattered.push((k, l));
                 }
             }

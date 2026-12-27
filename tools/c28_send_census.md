@@ -1,6 +1,6 @@
 # W4-c28 — the C# NetMessage.SendData trigger census (generated)
 
-Total literal call sites: **918** across 68 files (decompiled/Terraria).
+Total literal call sites: **922** across 68 files (decompiled/Terraria).
 Regenerate: `python tools/c28_send_census.py` (read-only over the C#).
 
 | id | MessageID name | sites | files (site counts) |
@@ -25,7 +25,7 @@ Regenerate: `python tools/c28_send_census.py` (read-only over the C#).
 | 21 | SyncItem | 4 | Item.cs (2), MessageBuffer.cs (1), WorldItem.cs (1) |
 | 22 | ItemOwner | 3 | MessageBuffer.cs (2), WorldItem.cs (1) |
 | 23 | SyncNPC | 76 | NPC.cs (54), GameContent/Events/DD2Event.cs (6), WorldGen.cs (6), MessageBuffer.cs (4), NetMessage.cs (2), GameContent/CoinLossRevengeSystem.cs (1), GameContent/Events/MysticLogFairiesEvent.cs (1), GameContent/PortalHelper.cs (1), Projectile.cs (1) |
-| 27 | SyncProjectile | 21 | Projectile.cs (10), NPC.cs (6), MessageBuffer.cs (2), Main.cs (1), NetMessage.cs (1), Player.cs (1) |
+| 27 | SyncProjectile | 19 | Projectile.cs (8), NPC.cs (5), MessageBuffer.cs (3), Main.cs (1), NetMessage.cs (1), Player.cs (1) |
 | 28 | DamageNPC | 13 | NPC.cs (12), MessageBuffer.cs (1) |
 | 29 | KillProjectile | 4 | MessageBuffer.cs (2), Projectile.cs (2) |
 | 30 | TogglePVP | 3 | Main.cs (1), MessageBuffer.cs (1), NetMessage.cs (1) |
@@ -48,7 +48,7 @@ Regenerate: `python tools/c28_send_census.py` (read-only over the C#).
 | 48 | LiquidUpdate | 3 | NetMessage.cs (2), MessageBuffer.cs (1) |
 | 49 | InitialSpawn | 1 | MessageBuffer.cs (1) |
 | 50 | PlayerBuffs | 4 | MessageBuffer.cs (2), Main.cs (1), NetMessage.cs (1) |
-| 51 | MiscDataSync | 8 | Main.cs (2), Player.cs (2), GameContent/ConditionalDialogue.cs (1), GameContent/NPCInteractions.cs (1), MessageBuffer.cs (1), NPC.cs (1) |
+| 51 | MiscDataSync | 9 | Main.cs (2), MessageBuffer.cs (2), Player.cs (2), GameContent/ConditionalDialogue.cs (1), GameContent/NPCInteractions.cs (1), NPC.cs (1) |
 | 52 | LockAndUnlock | 8 | Player.cs (5), MessageBuffer.cs (3) |
 | 53 | AddNPCBuff | 1 | NPC.cs (1) |
 | 54 | NPCBuffs | 6 | NPC.cs (4), MessageBuffer.cs (2) |
@@ -152,20 +152,23 @@ Regenerate: `python tools/c28_send_census.py` (read-only over the C#).
 | 160 | ItemPosition | 1 | WorldItem.cs (1) |
 | 161 | HostToken | 1 | MessageBuffer.cs (1) |
 | 162 | DamageNPCAck | 1 | MessageBuffer.cs (1) |
+| 163 | ServerInfo | 2 | MessageBuffer.cs (1), Netplay.cs (1) |
+| 164 | PlayerPlatformInfo | 2 | MessageBuffer.cs (1), NetMessage.cs (1) |
+| 165 | CustomServerAck | 1 | MessageBuffer.cs (1) |
 | relay | ? | 8 | MessageBuffer.cs (8) |
 
 ## NetMessage.Send* wrappers (ids they emit) + call-site counts
 
-- `SendAnglerQuest` → ids 74 — 2 call sites
-- `SendChestContentsTo` → ids 32,155 — 2 call sites
+- `SendAnglerQuest` → ids 74 — 1 call sites
+- `SendChestContentsTo` → ids 32,155 — 1 call sites
 - `SendCoinLossRevengeMarker` → ids 126 — 2 call sites
 - `SendObjectPlacement` → ids 79 — 4 call sites
 - `SendPlayerDeath` → ids 118 — 2 call sites
 - `SendPlayerHurt` → ids 117 — 5 call sites
 - `SendSection` → ids 10,23 — 6 call sites
 - `SendTemporaryAnimation` → ids 77 — 4 call sites
-- `SendTileSquare` → ids 20 — 231 call sites
-- `SendTravelShop` → ids 72 — 2 call sites
+- `SendTileSquare` → ids 20 — 229 call sites
+- `SendTravelShop` → ids 72 — 1 call sites
 
 ## netUpdate / netSpam / spawnNeedsSyncing write-site census
 
@@ -183,24 +186,25 @@ Regenerate: `python tools/c28_send_census.py` (read-only over the C#).
 | NPC.cs | 5 | UpdateNetworkCode (4), NetUpdateIgnoreSpamLimit (1) |
 | Projectile.cs | 4 | Update (3), SetDefaults (1) |
 
-### `netUpdate` — 940 write sites
+### `netUpdate` — 941 write sites
 
 | file | sites | methods (site counts) |
 | --- | --- | --- |
 | NPC.cs | 584 | AI (243), AI_007_TownEntities (69), AI_003_Fighters (38), AI_107_ImprovedWalkers (19), AI_121_QueenSlime (17), AI_069_DukeFishron (17), Vector2 (16), AI_084_LunaticCultist (12), AI_112_FairyCritter (11), AI_081_TrueEyeOfCthulhu (9), AI_005_EaterOfSouls (9), AI_077_MoonLordCore (7), … +42 more |
-| Projectile.cs | 345 | AI (65), Damage_PVE_Inner (29), AI_067_FreakingPirates (17), AI_062 (16), AI_156_Think (14), AI_075 (14), HandleMovement (13), AI_019_Spears_Old (13), AI_003_Boomerang (10), AI_015_Flails (9), AI_120_StardustGuardian (9), AI_001 (8), … +57 more |
-| Player.cs | 4 | TryUsingFoxsparksAbility (1), FreeUpPetsAndMinions (1), ItemCheck_CheckFishingBobber_PullBobber (1), CommandForbiddenStorm (1) |
+| Projectile.cs | 343 | AI (65), Damage_PVE_Inner (29), AI_067_FreakingPirates (17), AI_062 (16), AI_156_Think (14), AI_075 (14), HandleMovement (13), AI_019_Spears_Old (13), AI_003_Boomerang (10), AI_015_Flails (9), AI_120_StardustGuardian (9), AI_001 (8), … +57 more |
+| DataStructures/NPCFollowState.cs | 4 | FollowPlayer (1), StopFollowing (1), MoveNPCBackHome (1), UpdateBreadcrumbs (1) |
 | WorldGen.cs | 4 | ShakeTree (4) |
+| Player.cs | 3 | TryUsingFoxsparksAbility (1), ItemCheck_CheckFishingBobber_PullBobber (1), CommandForbiddenStorm (1) |
 | GameContent/CoinLossRevengeSystem.cs | 1 | SpawnEnemy (1) |
 | GameContent/UI/EmoteBubble.cs | 1 | CheckForNPCsToReactToEmoteBubble (1) |
 | NetMessage.cs | 1 | SendData (1) |
 
-### `netUpdate2` — 7 write sites
+### `netUpdate2` — 8 write sites
 
 | file | sites | methods (site counts) |
 | --- | --- | --- |
+| Projectile.cs | 4 | Update (2), SetDefaults (1), RemoveStardustDragonSegment (1) |
 | Player.cs | 3 | ItemCheck_Shoot (1), Vector2 (1), ItemCheck_PullFishingBobbers (1) |
-| Projectile.cs | 3 | Update (2), SetDefaults (1) |
 | GameContent/Golf/GolfState.cs | 1 | ResetGolfBall (1) |
 
 ### `netUpdatePendingFullSpamCooldown` — 3 write sites
@@ -221,12 +225,12 @@ Regenerate: `python tools/c28_send_census.py` (read-only over the C#).
 
 | file | sites | methods (site counts) |
 | --- | --- | --- |
-| NetMessage.cs | 1 | SendData (1) |
 | NPC.cs | 1 | NewNPC (1) |
+| NetMessage.cs | 1 | SendData (1) |
 
 ## The netSpam priority-helper call sites
 
 | helper | sites | lines (NPC.cs unless noted) |
 | --- | --- | --- |
-| `NetUpdateIgnoreSpamLimit` | 28 | NPC.cs:20215, NPC.cs:20281, NPC.cs:20522, NPC.cs:20572, NPC.cs:20588, NPC.cs:20687, NPC.cs:20720, NPC.cs:23980, NPC.cs:32481, NPC.cs:32507, NPC.cs:32525, NPC.cs:44047, NPC.cs:44081, NPC.cs:44089, NPC.cs:44124, NPC.cs:44137, NPC.cs:44154, NPC.cs:44164, NPC.cs:44175, NPC.cs:44186, NPC.cs:44199, NPC.cs:44215, NPC.cs:44231, NPC.cs:44281, NPC.cs:44319, NPC.cs:44339, NPC.cs:44347, NPC.cs:44402 |
-| `NetUpdateLowPriority` | 4 | NPC.cs:25641, NPC.cs:81238, NPC.cs:92503, NPC.cs:94913 |
+| `NetUpdateIgnoreSpamLimit` | 28 | NPC.cs:20281, NPC.cs:20347, NPC.cs:20590, NPC.cs:20640, NPC.cs:20656, NPC.cs:20755, NPC.cs:20789, NPC.cs:24124, NPC.cs:32768, NPC.cs:32794, NPC.cs:32812, NPC.cs:44541, NPC.cs:44575, NPC.cs:44583, NPC.cs:44618, NPC.cs:44631, NPC.cs:44649, NPC.cs:44659, NPC.cs:44670, NPC.cs:44681, NPC.cs:44694, NPC.cs:44710, NPC.cs:44726, NPC.cs:44777, NPC.cs:44815, NPC.cs:44835, NPC.cs:44843, NPC.cs:44898 |
+| `NetUpdateLowPriority` | 4 | NPC.cs:25811, NPC.cs:82221, NPC.cs:93785, NPC.cs:96528 |

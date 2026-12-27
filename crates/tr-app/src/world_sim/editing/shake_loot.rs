@@ -168,9 +168,13 @@ pub(super) fn shake_tree_loot(
     if flags.get_good && rng.next_max(num2) == 0 {
         let vx = rng.next_range(-100, 101) as f32 * 0.002;
         // `Projectile.NewProjectile(..., bottomX*16, bottomY*16, vx, 0, type,
-        // 0, 0, myPlayer, 16, 16)`; the ai0/ai1 args are 16/16.
+        // 0, 0, myPlayer, 16, 16)` (`WorldGen.cs:63803`); the ai0/ai1 args are
+        // 16/16. A05-0146: NewProjectile stores the passed point minus half the
+        // box (`Projectile.cs:10943-10944`, 22x22 → -11, -11), so `spawn_center`
+        // converts the centre to the top-left the port's spawn seam takes.
+        let (sx, sy) = super::spawn_center(bomb_type, bx as f32 * TILE_PX, by as f32 * TILE_PX);
         let _ = app.projectiles.spawn_with_data_ai(
-            bomb_type, bx as f32 * TILE_PX, by as f32 * TILE_PX, vx, 0.0, 0, 0.0, 16.0, 16.0,
+            bomb_type, sx, sy, vx, 0.0, 0, 0.0, 16.0, 16.0,
         );
         return;
     }
@@ -722,5 +726,28 @@ mod tests {
         let happy = crate::projectile::proj_data(75).expect("75 HappyBomb row");
         assert!(!happy.trap, "HappyBomb 75 sets no trap (:1578-1586)");
         assert!(crate::projectile::proj_data(655).is_some(), "655 BeeHive row");
+    }
+
+    /// A05-0146 / `WorldGen.cs:63803` + `Projectile.cs:10943-10944`: the getGood
+    /// shake bomb is spawned at `(bottomX*16, bottomY*16)` as the CENTRE —
+    /// `NewProjectile` stores `X - width/2, Y - height/2` (22x22 box → -11, -11)
+    /// — so the ladder must route it through `spawn_center` (top-left seam).
+    #[test]
+    fn a05_0146_get_good_bomb_spawn_is_centred() {
+        for kind in [1136u16, 75] {
+            let (sx, sy) = super::super::spawn_center(kind, 10.0 * TILE_PX, 20.0 * TILE_PX);
+            assert_eq!(
+                (sx, sy),
+                (10.0 * TILE_PX - 11.0, 20.0 * TILE_PX - 11.0),
+                "kind {kind} box 22x22 centres by 11px"
+            );
+        }
+        let src = include_str!("shake_loot.rs").replace("\r\n", "\n");
+        assert!(
+            src.contains(
+                "let (sx, sy) = super::spawn_center(bomb_type, bx as f32 * TILE_PX, by as f32 * TILE_PX);"
+            ),
+            "getGood arm must spawn the bomb at the half-box-centred position"
+        );
     }
 }

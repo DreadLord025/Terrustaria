@@ -442,12 +442,14 @@ pub(crate) fn ai_life_drain(
     let Some(player) = player else { return };
     // `:43373-43382` — the NPC scan: active, not town, not
     // dontTakeDamage, not friendly, hitbox overlap. The port's liveness
-    // is `hp > 0`; the town gate rides `is_town_npc_like` (the vanilla
-    // `townNPC` flag set).
+    // is `hp > 0`; the town gate rides `is_town_npc_flag` (the C#
+    // `townNPC` boolean itself, not `isLikeATownNPC`: the Skeleton
+    // Merchant 453 is `townNPC = false` with `friendly = true`,
+    // `NPC.cs:14439-14441`, so `!friendly` excludes it — A04-0159).
     let mut flag = false;
     for n in npcs {
         if n.hp > 0
-            && !n.kind.is_town_npc_like()
+            && !n.kind.is_town_npc_flag()
             && !n.dont_take_damage
             && !n.friendly
         {
@@ -1377,6 +1379,51 @@ mod tests {
         assert_eq!(r.local_ai[0], 0.0);
     }
 
+    /// A04-0159 (`Projectile.cs:43377`): the NPC scan's town gate is the
+    /// C# `townNPC` boolean, not `isLikeATownNPC`. The Skeleton Merchant
+    /// (453) carries `townNPC = false` + `friendly = true`
+    /// (`NPC.cs:14439-14441`), so `!friendly` excludes it; a real town NPC
+    /// (`Guide`, `townNPC = true`) is refused by the town gate itself.
+    #[test]
+    fn a04_0159_soul_drain_town_gate_uses_townnpc_flag() {
+        let w = world();
+        let mut pl = crate::player::Player::spawn(&w);
+        pl.held_item_kind = 3006; // the Soul Drain
+        pl.mana = 100;
+        pl.mana_cost = 1.0;
+        let p0 = proj(476);
+        let (x, y) = (p0.pos.x + 10.0, p0.pos.y + 10.0);
+
+        // Seeded Skeleton Merchant: friendly (`NPC.cs:14441`) → no latch.
+        let mut skel = Npc::new(NpcKind::SkeletonMerchant, x, y, 1, 0.0);
+        skel.max_hp = 250;
+        skel.hp = 250;
+        assert!(skel.friendly, "NPC.cs:14441");
+        let mut p = p0.clone();
+        ai_life_drain(&mut p, Some(&mut pl), &[skel], 0);
+        assert_eq!(p.local_ai[0], 0.0, "453 is excluded by !friendly even in C#");
+
+        // The live friendly cleared: 453 is still not townNPC, so the town
+        // gate passes it and the Soul Drain latches (`Projectile.cs:43377`).
+        let mut skel2 = Npc::new(NpcKind::SkeletonMerchant, x, y, 1, 0.0);
+        skel2.max_hp = 250;
+        skel2.hp = 250;
+        skel2.friendly = false;
+        let mut q = p0.clone();
+        ai_life_drain(&mut q, Some(&mut pl), &[skel2], 0);
+        assert_eq!(q.local_ai[0], 1.0, "453 does not hold the C# townNPC flag");
+
+        // A real town NPC (Guide, townNPC=true) is refused by the town
+        // gate even with its live friendly cleared.
+        let mut guide = Npc::new(NpcKind::Guide, x, y, 1, 0.0);
+        guide.max_hp = 250;
+        guide.hp = 250;
+        guide.friendly = false;
+        let mut r = p0.clone();
+        ai_life_drain(&mut r, Some(&mut pl), &[guide], 0);
+        assert_eq!(r.local_ai[0], 0.0, "Guide holds townNPC=true");
+    }
+
     /// Style 186 (`:43404-43422`, `:43502`): the 60-tick kill, the opacity
     /// fade, the eased scale and the tick-50 burst gate. The two dust
     /// rings roll 3 `Next(2)` gates each while `ai[0]/60 < 0.9`.
@@ -1466,7 +1513,7 @@ mod tests {
             max_dust_to_draw: 6000,
         };
         crate::projectile_ai_torch_god::ai_184_bad_torch_luck(
-            p, Some(pl), 0, rng, &mut dust, &ctx, w, [255, 0, 0],
+            p, Some(pl), 0, 0, rng, &mut dust, &ctx, w, [255, 0, 0],
         );
     }
 

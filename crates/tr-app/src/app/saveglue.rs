@@ -141,9 +141,10 @@ fn header_last_played_offset(name_len: usize) -> usize {
 #[cfg(test)]
 fn v23_section_bytes(world: &tr_core::World) -> usize {
     // v28: the five empty side counts (shimmered, towers, town rooms,
-    // bestiary sights, bestiary chats — 5 * u32 = 20 B) always ride the v23
-    // tail before the seed text.
-    173 + world.party_celebrants.len() * 4
+    // bestiary sights, bestiary chats - 5 * u32 = 20 B) always ride the v23
+    // tail before the seed text. v30 adds the 1-byte `no_spiders_seed`
+    // trailer (`save.rs` `write_flags_v23`).
+    174 + world.party_celebrants.len() * 4
         + world.extra_spawn_points.len() * 4
         + world.manifest_json.len()
         // a20-002: `write_flags_v23` writes the optional seed text before the
@@ -294,7 +295,7 @@ impl App {
     /// `WorldGen.saveToonWhilePlaying` (`Main.cs:20028`/:20042, the client
     /// 5-min toon save): achievements + the explored map + the character `.plr`,
     /// no world write.
-    pub(crate) fn save_toon(&self) {
+    pub(crate) fn save_toon(&mut self) {
         self.achievements.save();
         // a13-save-02-1 — `Player.InternalSavePlayer` (`Player.cs:55423-55424`)
         // runs `Main.Achievements.Save()` then `InternalSaveMap(...)` before
@@ -625,15 +626,24 @@ impl App {
                     given_name: n.given_name.clone(),
                     x: n.x,
                     y: n.y,
-                    homeless: n.homeless || n.home.is_none(),
-                    home_x: n.home.map_or(-1, |(hx, _)| hx),
-                    home_y: n.home.map_or(-1, |(_, hy)| hy),
+                    // A09-0157 / `SaveNPCs:1750-1752`: `homeless` is its own
+                    // C# field, written raw (not derived from the home pair —
+                    // a housed-but-no-home record stays false, a homeless one
+                    // with stale tiles stays true, like `npc::to_wld`).
+                    homeless: n.homeless,
+                    // A03-0022 / `SaveNPCs:1750-1752`: the raw `homeTileX/Y`
+                    // pair survives on `home_anchor` while `home` is None.
+                    home_x: n.home.or(n.home_anchor).map_or(-1, |(hx, _)| hx),
+                    home_y: n.home.or(n.home_anchor).map_or(-1, |(_, hy)| hy),
                     // W4-f43b: `SaveNPCs:1758`'s variation payload — the
                     // license pets' rolled variant persists (the v18
                     // per-record tail byte).
                     variation_index: n.variation_index,
                     // v27: `SaveNPCs:1760` `homelessDespawn`.
                     homeless_despawn: n.homeless_despawn,
+                    // v29: the stable NPC uid (A09-0156) — the native
+                    // `party_celebrants` list holds these uids.
+                    uid: n.uid,
                 })
                 .collect();
             // `WorldGen.SavedOreTiers` (`WorldGen.cs:3221-3236`): the seven
@@ -704,8 +714,19 @@ impl App {
             // (the skipped `Player.SavePlayer` write) are not written either.
             let player = if host { None } else { self.player.as_ref() };
             if let Some(p) = player {
-                let inv =
-                    std::array::from_fn(|i| (self.inventory[i].kind, self.inventory[i].count));
+                // A09-0377 (`Player.cs:55549-55552`): the v14 sidecar carries
+                // the full inventory row `type stack prefix favorited` — the
+                // live reforge prefix and the grid favorite bit (`Item.favorited`
+                // lives positionally in `App.favorite_slots`, `favorite_bits`).
+                let inv: [persist::InvSlotSave; 50] = std::array::from_fn(|i| {
+                    let s = self.inventory[i];
+                    persist::InvSlotSave {
+                        kind: s.kind,
+                        count: s.count,
+                        prefix: if s.kind != 0 { s.prefix } else { 0 },
+                        favorited: s.kind != 0 && self.favorite_slots.contains(&i),
+                    }
+                });
                 // `Player.armor[0..3]`'s kinds — the equipped armor persists
                 // with the rest of the character (vanilla `Player.SavePlayer`).
                 let armor: [u16; 3] = std::array::from_fn(|i| self.equip.armor[i].kind);
@@ -723,11 +744,11 @@ impl App {
                 // active `.plr` folder keys it (`Player.cs:55440-55471`), the
                 // world-adjacent file stays only as the file-less fallback.
                 let save_result = match self.play_player.as_deref() {
-                    Some(plr) => persist::save_for_player(
+                    Some(plr) => persist::save_for_player_with_inventory(
                         &self.world_path,
                         plr,
                         p,
-                        inv,
+                        &inv,
                         self.coins,
                         armor,
                         &dye,
@@ -736,10 +757,10 @@ impl App {
                         // block (`EquipmentLoadout.cs:31-45`, the g55 fold).
                         self.equip_share_flags,
                     ),
-                    None => persist::save(
+                    None => persist::save_with_inventory(
                         &self.world_path,
                         p,
-                        inv,
+                        &inv,
                         self.coins,
                         armor,
                         &dye,
@@ -769,7 +790,7 @@ impl App {
             }
         } else {
             let sections = self.wld_sections();
-            match tr_core::wld::save(&self.world_path, &self.world, &sections) {
+            match tr_core::wld::save(&self.world_path, &mut self.world, &sections) {
                 Ok(()) => {
                     finish_world_write(&self.world_path, keep, old_world.as_deref(), |b| {
                         tr_core::wld::parse(b).is_ok()
@@ -841,7 +862,7 @@ impl App {
     /// mirror is no longer authoritative), so the grid + coin/ammo slots and
     /// the favourite bits must ride this save or session pickups would be
     /// lost on the next Play (`Player.SavePlayer`, `Player.cs:55396-55417`).
-    pub(crate) fn save_player_plr(&self) {
+    pub(crate) fn save_player_plr(&mut self) {
         // No active character (the boot backdrop, a front screen between
         // selections) — nothing to write. A disk-backed card has no
         // `session_draft`; it still saves under its bound `.plr` so the file
@@ -849,10 +870,24 @@ impl App {
         if self.play_player.is_none() && self.session_draft.is_none() {
             return;
         }
-        let name = self.session_draft.as_ref().map_or_else(
-            || self.player_name.clone(),
-            |d| d.name.clone(),
-        );
+        // A09-0159 / `Player.cs:55425-55430`: `InternalSavePlayer` skips
+        // `InternalSavePlayerFile` when `Main.ServerSideCharacter` is set — the
+        // server owns the character, so the local `.plr` keeps its pre-join
+        // state instead of being overwritten with the server slots.
+        if self.world.server_side_character {
+            return;
+        }
+        // A09-0160 / `Player.cs:55475`: the serialised name is the active
+        // `PlayerFileData.Player.name` (`player_name`, hydrated from the chosen
+        // `.plr` by `apply_loaded_character`), not a creation draft; the draft
+        // names only the file-less session stand-in.
+        let name = if self.play_player.is_some() && !self.player_name.is_empty() {
+            self.player_name.clone()
+        } else {
+            self.session_draft
+                .as_ref()
+                .map_or_else(|| self.player_name.clone(), |d| d.name.clone())
+        };
         let Some(path) = self
             .play_player
             .clone()
@@ -869,7 +904,9 @@ impl App {
         // The existing file's stats/inventory halves are preserved (the
         // port's writer is the created-character one); only the
         // research/powers fields are refreshed from the live state.
-        let read = crate::player_file::read_player_file(&path);
+        // A01-0059: the re-read draws a rejected-prefix re-roll on the shared
+        // `Main.rand` (`rngs.global()`), like the C# `LoadPlayer`.
+        let read = crate::player_file::read_player_file_with_rng(&path, self.rngs.global());
         let mut file = match read {
             Ok(f) => crate::player_file::PlayerFileWrite {
                 // W4-f44 SEAL: the whole read `.plr` rides the re-save so the
@@ -992,10 +1029,16 @@ impl App {
             }
         };
         file.name = name;
-        file.difficulty = self
-            .session_draft
-            .as_ref()
-            .map_or(file.difficulty, |d| d.difficulty);
+        // A09-0160: a disk-backed card's difficulty is the live body's
+        // (`apply_loaded_character` hydrated it from the card), never a stale
+        // creation draft; the draft arm is the file-less stand-in only.
+        file.difficulty = if self.play_player.is_some() {
+            self.player.as_ref().map_or(file.difficulty, |p| p.difficulty)
+        } else {
+            self.session_draft
+                .as_ref()
+                .map_or(file.difficulty, |d| d.difficulty)
+        };
         file.research = self.research.save_pairs();
         file.powers = crate::player_file::CreativePowersSave {
             godmode: self.creative_powers.god_mode(),
@@ -1079,6 +1122,20 @@ impl App {
             file.hb_locked = p.hb_locked;
             file.hair = p.hair;
             file.hair_color = p.hair_color;
+            // A09-0323 - `Player.Serialize` writes the LIVE
+            // `(byte)newPlayer.skinVariant` (`Player.cs:55494`),
+            // `(byte)newPlayer.voiceVariant` (`:55648`) and
+            // `newPlayer.voicePitchOffset` (`:55649`), not the stale re-read
+            // `.plr`; the live variant is clamped 1..=4 (`:56558`).
+            file.skin_variant = p.skin_variant;
+            file.voice_variant = p.voice_variant.clamp(1, 4) as u8;
+            file.voice_pitch_offset = p.voice_pitch_offset;
+            // A09-0324 - `Player.Serialize` writes the LIVE
+            // `newPlayer.hideInfo[]` (`Player.cs:55613-55616`), not the stale
+            // read copy. (The Dpad bindings, bartenderQuestLog, refunds and
+            // oneTimeDialoguesSeen have no live port owner yet and keep the
+            // read-back rows.)
+            file.hide_info = p.hide_info;
             // a15-plr07-1 - `Player.Serialize` writes the LIVE one-use unlock
             // flags (`Player.cs:55504-55509`, after the dead `false` at
             // `:55503`) and `newPlayer.ateArtisanBread` (`:55502`), not the
@@ -1599,12 +1656,25 @@ impl App {
     /// 234-243` — K5-7), and — like `Player.InternalSaveMap`'s
     /// empty-`playerPathName` early return (`Player.cs:55762-55765`) — write
     /// nothing when no `.plr` is parked (`play_player == None`). Gated on
-    /// `Main.mapEnabled` (`MapHelper.cs:3033`).
-    pub(crate) fn save_map(&self) {
+    /// `Main.mapEnabled` (`MapHelper.cs:3033`). A07-0182: the save goes through
+    /// `WorldMap::save_map`, which increments the in-memory
+    /// `Main.MapFileMetadata` revision (no read of the existing `.map`).
+    pub(crate) fn save_map(&mut self) {
         if !self.settings.map_enabled {
             return;
         }
-        let Some(map) = self.map.as_ref() else { return };
+        let Some(map) = self.map.as_mut() else { return };
+        // A09-0325 - `MapHelper.SaveMap`'s catch (`MapHelper.cs:3039-3047`):
+        // a failed map write appends `DateTime.Now`, the error and a blank
+        // line to `client-crashlog.txt` (the `WorldMap.Load` catch twin).
+        let crash_log = |e: &std::io::Error| {
+            let msg = format!("MapHelper.SaveMap: {e}");
+            let entry = crate::crash_log_entry(crate::crash_log_now_unix_secs(), &msg);
+            let _ = crate::append_crash_log(
+                std::path::Path::new("client-crashlog.txt"),
+                &entry,
+            );
+        };
         match self.play_player.as_deref() {
             Some(player) => {
                 // D4-A1: `InternalSaveMap` (`MapHelper.cs:3054-3064`):
@@ -1620,16 +1690,18 @@ impl App {
                     log::warn!("map folder create failed: {e}");
                 }
                 let vanilla = folder.join(format!("{name}.map"));
-                if let Err(e) = map::save_map_file(&self.world, &map.tiles, &vanilla) {
+                if let Err(e) = map.save_map(&self.world, &vanilla) {
                     log::warn!("map save failed: {e}");
+                    crash_log(&e);
                 }
                 // K5-7: the listing cannot parse the v6 ids from its 8 KiB
                 // header slice, so the world-stem sidecar is also written as
                 // the `has_been_played` carrier (documented port stand-in).
                 let stem = persist::map_path_for_player(&self.world_path, player);
                 if stem != vanilla {
-                    if let Err(e) = map::save_map_file(&self.world, &map.tiles, &stem) {
+                    if let Err(e) = map.save_map(&self.world, &stem) {
                         log::warn!("map save failed: {e}");
+                        crash_log(&e);
                     }
                 }
             }
@@ -3835,10 +3907,13 @@ mod chest_save_tests {
             .find(|n| n.kind == NpcKind::Merchant)
             .expect("the merchant rides the load");
         assert_eq!(restored.given_name, "Bsmith", "the given name survives");
+        // A03-0098 / `WorldFile.cs:1921-1922`: `KickOut(nPC)` + `homeless = true`
+        // leaves the raw `homeTileX/Y` pair in place.
         assert_eq!(
-            restored.home, None,
-            "a room-less rig fails StartRoomCheck: the home is kicked out"
+            restored.home, Some((x_tile, 190)),
+            "a room-less rig fails StartRoomCheck: kicked out, home tiles kept"
         );
+        assert!(restored.homeless, "the home re-validation made the Merchant homeless");
         // The reload's roster starts from the saved records — the home-less
         // Guide rides its record (the arrival pass's absence check never
         // spawns a second one), and the other town kinds still arrive on
@@ -3861,6 +3936,56 @@ mod chest_save_tests {
             .find(|n| n.kind == NpcKind::Guide)
             .expect("the saved Guide rides the record");
         assert!(guide.home.is_none(), "the Guide's recorded homelessness");
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A03-0022 / `WorldFile.cs:2944-2946,1750-1752`: a homeless NPC whose
+    /// raw `homeTileX/Y` lives in `home_anchor` keeps that pair through the
+    /// `.trwld` save/load — the record carries (65, 105) beside `homeless=true`
+    /// and the reloaded NPC folds it back to `home` like `npc::from_wld`.
+    #[test]
+    fn a03_0022_a_homeless_npc_keeps_its_home_pair_through_the_trwld_round_trip() {
+        let dir = scratch("a03-0022-homeless-home");
+        let path = dir.join("world.trwld");
+        let mut app = app_for(
+            chest_rig(),
+            WorldSections::native(save::WorldSide::default()),
+            path.clone(),
+        );
+        let mut anchor = Npc::new(NpcKind::Guide, 65.0 * 16.0, 108.0 * 16.0, 1, 0.0);
+        anchor.given_name = "Anchor".into();
+        anchor.hp = anchor.max_hp;
+        anchor.home = None;
+        anchor.home_anchor = Some((65, 105));
+        anchor.homeless = true;
+        app.npcs.push(anchor);
+        app.player = None;
+        app.settings.map_enabled = false;
+        app.save_world();
+
+        let (world, sections) = crate::app::load_world(&path).expect("the saved world reloads");
+        let _ = std::fs::remove_file(&path);
+        let record = sections
+            .native
+            .npcs
+            .iter()
+            .find(|r| r.given_name.as_str() == "Anchor")
+            .expect("the anchor record is saved");
+        assert!(record.homeless, "the flag rides beside the pair");
+        assert_eq!((record.home_x, record.home_y), (65, 105));
+
+        let back = app_for(world, sections, path);
+        let restored = back
+            .npcs
+            .iter()
+            .find(|n| n.given_name.as_str() == "Anchor")
+            .expect("the anchor NPC rides the load");
+        assert!(restored.homeless);
+        assert_eq!(
+            restored.home,
+            Some((65, 105)),
+            "the .trwld loader keeps the raw pair of a homeless record"
+        );
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
@@ -3979,7 +4104,8 @@ mod chest_save_tests {
     #[test]
     fn c0413_v23_section_bytes_counts_the_optional_seed_text() {
         let mut world = World::new("seeds".into(), 8, 6);
-        let base = 173
+        // +1 byte for the v30 `no_spiders_seed` flag (A09-0130).
+        let base = 174
             + world.party_celebrants.len() * 4
             + world.extra_spawn_points.len() * 4
             + world.manifest_json.len();
@@ -4382,6 +4508,113 @@ mod chest_save_tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
+    /// A09-0323: `Player.Serialize` writes the LIVE `(byte)skinVariant`
+    /// (`Player.cs:55494`), `(byte)voiceVariant` (`:55648`) and
+    /// `voicePitchOffset` (`:55649`), not the stale re-read `.plr` copies.
+    #[test]
+    fn a09_0323_resave_writes_live_skin_and_voice_not_stale_plr() {
+        let dir = scratch("live-skin-voice");
+        let bound = dir.join("Voice.plr");
+        let stale = crate::player_file::PlayerFileWrite {
+            name: "Voice".into(),
+            skin_variant: 0,
+            voice_variant: 1,
+            voice_pitch_offset: 0.0,
+            ..Default::default()
+        };
+        crate::player_file::write_player_file(&bound, &stale).expect("the stale .plr writes");
+        let mut app = app_for(
+            chest_rig(),
+            WorldSections::native(tr_core::save::WorldSide::default()),
+            dir.join("w.trwld"),
+        );
+        app.play_player = Some(bound.clone());
+        {
+            let p = app.player.as_mut().expect("the fresh spawn");
+            p.skin_variant = 4;
+            p.voice_variant = 2;
+            p.voice_pitch_offset = -0.25;
+        }
+        app.save_player_plr();
+        let back = crate::player_file::read_player_file(&bound).expect("reads back");
+        assert_eq!(back.skin_variant, 4, "live skinVariant");
+        assert_eq!(back.voice_variant, 2, "live voiceVariant");
+        assert_eq!(back.voice_pitch_offset, -0.25, "live voicePitchOffset");
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A09-0324: `Player.Serialize` writes the LIVE `newPlayer.hideInfo[]`
+    /// (`Player.cs:55613-55616`), not the stale read copy. (The remaining
+    /// fields of the finding have no live port field yet and stay on the
+    /// read-back rows.)
+    #[test]
+    fn a09_0324_resave_writes_live_hide_info_not_stale_plr() {
+        let dir = scratch("live-hide-info");
+        let bound = dir.join("Info.plr");
+        let stale = crate::player_file::PlayerFileWrite {
+            name: "Info".into(),
+            hide_info: [false; 13],
+            ..Default::default()
+        };
+        crate::player_file::write_player_file(&bound, &stale).expect("the stale .plr writes");
+        let mut app = app_for(
+            chest_rig(),
+            WorldSections::native(tr_core::save::WorldSide::default()),
+            dir.join("w.trwld"),
+        );
+        app.play_player = Some(bound.clone());
+        {
+            let p = app.player.as_mut().expect("the fresh spawn");
+            p.hide_info[3] = true;
+            p.hide_info[12] = true;
+        }
+        app.save_player_plr();
+        let back = crate::player_file::read_player_file(&bound).expect("reads back");
+        assert!(
+            back.hide_info[3] && back.hide_info[12],
+            "live hideInfo rows"
+        );
+        assert!(!back.hide_info[0], "unchanged slot stays off");
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A09-0325: `MapHelper.SaveMap`'s catch (`MapHelper.cs:3039-3047`)
+    /// appends the failure to `client-crashlog.txt`; both `.map` write arms
+    /// (player folder + world-stem sidecar) route their error through the
+    /// crash log, not only `log::warn!`. Source-scanned in the loop.rs witness
+    /// style (the crash log is the CWD file, so a live failure test would
+    /// pollute the test runner's working directory).
+    #[test]
+    fn a09_0325_map_save_failure_appends_crashlog() {
+        let src = include_str!("saveglue.rs").replace("\r\n", "\n");
+        let at = src
+            .find("pub(crate) fn save_map(&mut self)")
+            .expect("save_map exists");
+        let body = &src[at..at + src[at..].find("pub(crate) fn load_map").expect("next fn")];
+        assert!(
+            body.contains("crate::append_crash_log(")
+                && body.contains("\"client-crashlog.txt\""),
+            "save_map writes the crash log like MapHelper.cs:3043"
+        );
+        let vanilla = body
+            .find("map.save_map(&self.world, &vanilla)")
+            .expect("the player-folder arm exists");
+        let stem = body
+            .find("map.save_map(&self.world, &stem)")
+            .expect("the stem arm exists");
+        let stem_let = body
+            .find("let stem = persist::map_path_for_player")
+            .expect("the stem path");
+        assert!(
+            body[vanilla..stem_let].contains("crash_log(&e);"),
+            "the player-folder Err arm appends client-crashlog.txt"
+        );
+        assert!(
+            body[stem..].contains("crash_log(&e);"),
+            "the stem Err arm appends client-crashlog.txt"
+        );
+    }
+
     /// c0418 (AUDIT a20-006/007/008/010): `Player.Serialize` writes the LIVE
     /// `hairDye` (`Player.cs:55479`), `extraAccessory` (`:55499`),
     /// `unlockedBiomeTorches` (`:55500`) and `UsingBiomeTorches` (`:55501`),
@@ -4468,7 +4701,7 @@ mod chest_save_tests {
         file.bank4[3] = (5, 1, 0, true);
         crate::player_file::write_player_file(&plr, &file).expect("the .plr writes");
         let world_path = dir.join("w.trwld");
-        let app = App::new(
+        let mut app = App::new(
             settings::Settings::default(),
             chest_rig(),
             WorldSections::native(save::WorldSide::default()),
@@ -4577,6 +4810,204 @@ mod chest_save_tests {
         assert_eq!(back.spawn_points[0], (14, 32, wid, wname), "live bed spawn at index 0");
         assert_eq!(back.spawn_points.len(), 2, "other worlds' rows kept");
         assert!(back.bank4[0].3, "live bank4 favorited flag");
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A09-0156: the native `.trwld` writes the party-celebrant list as stable
+    /// `Npc.uid`s and v29 persists each town record's uid, so a roster whose
+    /// uids shifted (an earlier NPC died / a later one arrived) keeps the
+    /// celebrants pointing at the same NPCs after the load (no first-tick
+    /// renumbering to 1..k loses them).
+    #[test]
+    fn a09_0156_trwld_native_party_celebrants_keep_uid_across_roster_shift() {
+        let dir = scratch("a09-0156-party-uid");
+        let path = dir.join("party.trwld");
+        let mut app = app_for(
+            chest_rig(),
+            WorldSections::native(save::WorldSide::default()),
+            path.clone(),
+        );
+        let mut first = Npc::new(NpcKind::Guide, 65.0 * 16.0, 108.0 * 16.0, 1, 0.0);
+        first.given_name = "First".into();
+        first.homeless = true;
+        first.home_anchor = Some((65, 105));
+        first.uid = 3;
+        let mut party = Npc::new(NpcKind::Merchant, 70.0 * 16.0, 108.0 * 16.0, 1, 0.0);
+        party.given_name = "Party".into();
+        party.homeless = true;
+        party.home_anchor = Some((70, 105));
+        party.uid = 9;
+        app.npcs.push(first);
+        app.npcs.push(party);
+        app.world_events.genuine_party = true;
+        app.world_events.celebrating_npcs = vec![9];
+        app.player = None;
+        app.settings.map_enabled = false;
+        app.save_world();
+
+        let (world, sections) = crate::app::load_world(&path).expect("the saved world reloads");
+        let _ = std::fs::remove_file(&path);
+        let rec = sections
+            .native
+            .npcs
+            .iter()
+            .find(|r| r.given_name == "Party")
+            .expect("the party NPC record");
+        assert_eq!(rec.uid, 9, "the v29 record persists the stable uid");
+        assert_eq!(world.party_celebrants, vec![9]);
+
+        let back = app_for(world, sections, path);
+        let restored = back
+            .npcs
+            .iter()
+            .find(|n| n.given_name == "Party")
+            .expect("the party NPC rides the load");
+        assert_eq!(restored.uid, 9, "the restored roster keeps the saved uid");
+        assert_eq!(
+            back.world_events.celebrating_npcs,
+            vec![9],
+            "the celebrant list still names the same NPC"
+        );
+        assert!(
+            back.next_npc_uid > 9,
+            "new spawns get fresh uids past the saved ones"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A09-0157 / `SaveNPCs:1750-1752`: `homeless` and the raw
+    /// `homeTileX/homeTileY` pair are independent fields — `.trwld` writes
+    /// the raw flag, not `homeless || home.is_none()`, and the stale pair
+    /// survives beside `homeless = true`.
+    #[test]
+    fn a09_0157_trwld_saves_raw_homeless_flag_not_derived_from_home() {
+        let dir = scratch("a09-0157-homeless-raw");
+        let path = dir.join("raw.trwld");
+        let mut app = app_for(
+            chest_rig(),
+            WorldSections::native(save::WorldSide::default()),
+            path.clone(),
+        );
+        // Housed flag false with no home tile: the raw flag stays false.
+        let mut housed_no_home = Npc::new(NpcKind::Merchant, 65.0 * 16.0, 108.0 * 16.0, 1, 0.0);
+        housed_no_home.given_name = "NoHomeHoused".into();
+        housed_no_home.home = None;
+        housed_no_home.homeless = false;
+        housed_no_home.uid = 11;
+        // Homeless flag true with a stale home pair: the pair survives.
+        let mut homeless_stale = Npc::new(NpcKind::Nurse, 70.0 * 16.0, 108.0 * 16.0, 1, 0.0);
+        homeless_stale.given_name = "StaleHomeless".into();
+        homeless_stale.home = Some((70, 105));
+        homeless_stale.homeless = true;
+        homeless_stale.uid = 12;
+        app.npcs.push(housed_no_home);
+        app.npcs.push(homeless_stale);
+        app.player = None;
+        app.settings.map_enabled = false;
+        app.save_world();
+
+        let (world, sections) = crate::app::load_world(&path).expect("the saved world reloads");
+        let _ = std::fs::remove_file(&path);
+        let raw = sections
+            .native
+            .npcs
+            .iter()
+            .find(|r| r.given_name == "NoHomeHoused")
+            .expect("the housed record");
+        assert!(
+            !raw.homeless,
+            "homeless is written raw, not derived from home == None"
+        );
+        assert_eq!((raw.home_x, raw.home_y), (-1, -1));
+        let stale = sections
+            .native
+            .npcs
+            .iter()
+            .find(|r| r.given_name == "StaleHomeless")
+            .expect("the homeless record");
+        assert!(stale.homeless);
+        assert_eq!(
+            (stale.home_x, stale.home_y),
+            (70, 105),
+            "the stale home pair survives beside homeless = true"
+        );
+        let back = app_for(world, sections, path);
+        let restored_raw = back
+            .npcs
+            .iter()
+            .find(|n| n.given_name == "NoHomeHoused")
+            .expect("the record rides the load");
+        assert!(!restored_raw.homeless, "the raw false flag survives the reload");
+        assert_eq!(restored_raw.home, None);
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A09-0159 / `Player.cs:55425-55430`: `InternalSavePlayer` skips
+    /// `InternalSavePlayerFile` under `Main.ServerSideCharacter` — the local
+    /// `.plr` must stay byte-identical when the server owns the character.
+    #[test]
+    fn a09_0159_ssc_skips_the_local_plr_save() {
+        let dir = scratch("a09-0159-ssc");
+        let bound = dir.join("Ssc.plr");
+        let file = crate::player_file::PlayerFileWrite {
+            name: "Ssc".into(),
+            life: 200,
+            ..Default::default()
+        };
+        crate::player_file::write_player_file(&bound, &file).expect("seed .plr");
+        let before = std::fs::read(&bound).expect("seed bytes");
+        let mut app = app_for(
+            chest_rig(),
+            WorldSections::native(tr_core::save::WorldSide::default()),
+            dir.join("w.trwld"),
+        );
+        app.play_player = Some(bound.clone());
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        if let Some(p) = app.player.as_mut() {
+            p.hp = 37;
+        }
+        app.world.server_side_character = true;
+        app.save_player_plr();
+        let after = std::fs::read(&bound).expect("bytes after");
+        assert_eq!(
+            before, after,
+            "the SSC server owns the character; the local .plr is untouched"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A09-0160 / `Player.cs:55475`: the serialised name is the active card's
+    /// `Player.name` (`player_name`), never a stale creation draft; the draft's
+    /// difficulty cannot bleed into B's `.plr` either.
+    #[test]
+    fn a09_0160_stale_session_draft_does_not_rename_another_cards_plr() {
+        let dir = scratch("a09-0160-stale-draft");
+        let bound = dir.join("B.plr");
+        let file_b = crate::player_file::PlayerFileWrite {
+            name: "B".into(),
+            difficulty: 0,
+            ..Default::default()
+        };
+        crate::player_file::write_player_file(&bound, &file_b).expect("B.plr writes");
+        let mut app = app_for(
+            chest_rig(),
+            WorldSections::native(tr_core::save::WorldSide::default()),
+            dir.join("w.trwld"),
+        );
+        app.play_player = Some(bound.clone());
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        let loaded_b = crate::player_file::read_player_file(&bound).expect("B.plr reads back");
+        app.apply_loaded_character(&loaded_b);
+        // A stale draft for the freshly created "A" (hardcore stand-in).
+        app.session_draft = Some(crate::ui::char_creation::NewPlayerDraft {
+            name: "A".into(),
+            difficulty: 2,
+            ..Default::default()
+        });
+        app.save_player_plr();
+        let back = crate::player_file::read_player_file(&bound).expect("B.plr reads back");
+        assert_eq!(back.name, "B", "B's .plr keeps its own name");
+        assert_eq!(back.difficulty, 0, "B's difficulty is not overwritten by A's draft");
         crate::test_world_helpers::remove_scratch(&dir);
     }
 }

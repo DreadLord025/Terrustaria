@@ -219,6 +219,45 @@ fn cave_slice_mode(
     }
 }
 
+/// A07-0051 / `Main.cs:54921-55108`: the modern dirt backdrop's per-cell light
+/// arm. `!drawToScreen` takes `GetCornerColors` for every lit cell. Under
+/// `drawToScreen` (Retro/Trippy at 1x zoom) the C# runs its own 9-slice arm
+/// (`over(q1) && !tile.active() && WallLightAt && ugBackTransition == 0`; no
+/// `NotRetro` gate — `drawToScreen` already implies it), else its 4-slice arm
+/// (`over(q2) && ugBackTransition == 0`, no activity or wall-light gate),
+/// else the flat cell. Shimmer > 0 or a dark cell always takes the flat arm.
+fn dirt_cell_light(
+    draw_to_screen: bool,
+    local_shimmer: f32,
+    light: [f32; 3],
+    brightness: f32,
+    tile_active: bool,
+    wall_light: bool,
+    transition: f32,
+    q1: i32,
+    q2: i32,
+) -> CaveLight {
+    if local_shimmer != 0.0 || !light_any_nonzero(light, brightness) {
+        return CaveLight::Flat;
+    }
+    if !draw_to_screen {
+        return CaveLight::Corners;
+    }
+    let (r, g, b) = (
+        lit_byte(light[0], brightness),
+        lit_byte(light[1], brightness),
+        lit_byte(light[2], brightness),
+    );
+    let over = |q: i32| r > q || g as f64 > q as f64 * 1.1 || b as f64 > q as f64 * 1.2;
+    if over(q1) && !tile_active && wall_light && transition == 0.0 {
+        CaveLight::Slice9
+    } else if over(q2) && transition == 0.0 {
+        CaveLight::Slice4
+    } else {
+        CaveLight::Flat
+    }
+}
+
 /// One sprite for one source span, honouring `SamplerState.PointClamp`
 /// (`Main.cs:2774`): a source coordinate past the sheet's right edge repeats
 /// the last column, so an overhanging span is split into the in-sheet part plus
@@ -246,9 +285,12 @@ fn push_cave_span(
     let frac = |v: f32| (v - sx) / sw;
     let x0 = sx.max(0.0);
     let x1 = (sx + sw).min(sheet_w);
+    // A07-0133: `DrawBackground`/`OldDrawBackground` run inside
+    // `tileBatch.Begin()/End()` (`Main.cs:54272`, `:55586`): PointClamp even
+    // under `drawToScreen`.
     if x1 > x0 {
         let (f0, f1) = (frac(x0), frac(x1));
-        r.push_back_sprite(
+        r.push_back_sprite_point_clamp(
             [wpos[0] + size[0] * f0, wpos[1]],
             [size[0] * (f1 - f0), size[1]],
             [
@@ -263,7 +305,7 @@ fn push_cave_span(
     // The tail past the sheet repeats the LAST source column (`PointClamp`).
     if sx + sw > sheet_w {
         let f0 = frac(sheet_w.max(sx));
-        r.push_back_sprite(
+        r.push_back_sprite_point_clamp(
             [wpos[0] + size[0] * f0, wpos[1]],
             [size[0] * (1.0 - f0), size[1]],
             [
@@ -438,9 +480,10 @@ fn push_cave_cell(
             // the cell quad, bottom corners ×`backgroundColor` 0.9. The dirt
             // pass always stays inside the sheet (`num = backgroundWidth - 32`),
             // so the corners quad keeps the clamped source rect (no split).
+            // `Main.cs:54923-54929`: this arm draws no old-sheet overlay.
             let corners = light.corner4(wx, wy);
             let csx = sx.clamp(0.0, tex.w - 16.0);
-            r.push_back_sprite_corners(
+            r.push_back_sprite_corners_point_clamp(
                 wpos,
                 size,
                 [
@@ -451,6 +494,7 @@ fn push_cave_cell(
                 ],
                 cave_cell_vertex_colors(corners, bg_brightness),
             );
+            return;
         }
         CaveLight::Slice9 => {
             // `Main.cs:54724-54760` (rock) / `:54377-54466` (magma): nine
@@ -460,7 +504,7 @@ fn push_cave_cell(
             // (`:54704-54706`), and only then applies the 0.9
             // `backgroundColor` (`:54707-54709`). The slice applies only while
             // the matching neighbour tile is INACTIVE; the active arm keeps
-            // `color3 = color`.
+            // `color3 = color`, and so does case 4 (`:54663-54668`, A07-0187).
             let slices = light.slice9_raw(wx, wy);
             let own = [
                 lit_byte(c[0], bg_brightness),
@@ -472,18 +516,16 @@ fn push_cave_cell(
                 let neighbor_active = world
                     .tile(wx + dx, wy + dy)
                     .is_some_and(|t| t.active());
-                let tint = if neighbor_active {
-                    own
-                } else {
-                    slice_sub_quad_tint(
-                        own,
-                        [
-                            lit_byte_slice(slice[0], bg_brightness),
-                            lit_byte_slice(slice[1], bg_brightness),
-                            lit_byte_slice(slice[2], bg_brightness),
-                        ],
-                    )
-                };
+                let tint = slice9_sub_quad_tint(
+                    m,
+                    neighbor_active,
+                    own,
+                    [
+                        lit_byte_slice(slice[0], bg_brightness),
+                        lit_byte_slice(slice[1], bg_brightness),
+                        lit_byte_slice(slice[2], bg_brightness),
+                    ],
+                );
                 push_cave_sub_quad(
                     r, camera, screen, tex, sx, sy, pos, ox, oy, w, h, du, dv, tint,
                 );
@@ -566,6 +608,25 @@ fn slice_sub_quad_tint(own: [i32; 3], slice: [i32; 3]) -> [i32; 3] {
         (own[1] + slice[1]) / 2,
         (own[2] + slice[2]) / 2,
     ]
+}
+
+/// A07-0187 / `Main.cs:54663-54668` (`:54417-54422`, `:55994-55999`,
+/// `:56281-56286`): `case 4` of the 9-slice loop leaves `color3 = color`, so
+/// the 8x8 centre sub-quad keeps the plain `Lighting.GetColor` byte and never
+/// reads `GetColor9Slice[4]` (whose left-associative byte cast can differ by
+/// one LSB from `GetColor`'s). Every other sub-quad averages with its slice
+/// only while the matching neighbour tile is inactive.
+fn slice9_sub_quad_tint(
+    m: usize,
+    neighbor_active: bool,
+    own: [i32; 3],
+    slice: [i32; 3],
+) -> [i32; 3] {
+    if m == 4 || neighbor_active {
+        own
+    } else {
+        slice_sub_quad_tint(own, slice)
+    }
 }
 
 /// The averaged 9-/4-slice byte after the `backgroundColor` 0.9 re-truncation
@@ -982,12 +1043,13 @@ fn magma_cell_skipped(
 }
 
 /// `Main.magmaBGFrameCounter` (`Main.cs:63923-63931`) / `Main.magmaBGFrame`:
-/// the C# `DoDraw` bumps this static once per RENDERED frame (not once per
-/// 60 Hz tick), independent of how often `RenderBackground` re-renders its
+/// the C# `DoDraw` bumps this static once per IN-WORLD rendered frame (not
+/// once per 60 Hz tick; the `gameMenu` `:63822-63835`, `onlyDrawFancyUI`
+/// `:63837-63847` and `mapFullscreen` `:63852-63886` early returns skip it —
+/// A07-0139), independent of how often `RenderBackground` re-renders its
 /// target, flips `magmaBGFrame` every 8 draws and wraps it at 3. The tick is
-/// [`tick_magma_bg_frame`], called once per frame at the DoDraw-equivalent
-/// seam of every render path (`app/frame/draw.rs`, `app/layer_targets.rs`,
-/// `app/capture_driver.rs`); `draw_background` only reads the latched frame.
+/// [`tick_magma_bg_frame`], called once per in-world frame before the world
+/// draw (`app/frame/draw.rs`); `draw_background` only reads the latched frame.
 static MAGMA_BG_FRAME_COUNTER: AtomicU32 = AtomicU32::new(0);
 
 /// The frame [`tick_magma_bg_frame`] latched for the current draw.
@@ -1006,7 +1068,8 @@ fn magma_bg_frame(draws: u32) -> usize {
 /// One `DoDraw` tick of [`MAGMA_BG_FRAME_COUNTER`] (see [`magma_bg_frame`]):
 /// latches the frame for THIS draw from the pre-increment count — the C#
 /// bump happens AFTER `DrawBackground` (`Main.cs:63914`, `:63923-63931`).
-/// Called ONCE per rendered frame, never from `draw_background` itself.
+/// Called ONCE per in-world rendered frame (`Main.cs:63923`, past the
+/// gameMenu/mapFullscreen returns), never from `draw_background` itself.
 pub(crate) fn tick_magma_bg_frame() {
     let frame = magma_bg_frame(MAGMA_BG_FRAME_COUNTER.fetch_add(1, Ordering::Relaxed));
     MAGMA_BG_FRAME_NOW.store(frame as u32, Ordering::Relaxed);
@@ -1175,6 +1238,10 @@ pub(crate) fn draw_background(
     // Effective `Main.offScreenRange` / `drawOffset` (`Main.cs:54279`): 0 under
     // `drawToScreen`, else the live `InitTargets` clamp (`live_offscreen_range`).
     off_screen_range: f32,
+    // `Main.drawToScreen` (`Main.cs:63436-63443`): Retro/Trippy lighting at 1x
+    // zoom. A07-0051: the modern dirt pass's 9-/4-slice arms and per-cell
+    // old-sheet overlay only run under `drawToScreen`.
+    draw_to_screen: bool,
 ) {
     // The frame's magma index was latched by the DoDraw-equivalent tick
     // (`Main.cs:63923-63931`, [`tick_magma_bg_frame`]); the pass only reads
@@ -1319,6 +1386,10 @@ pub(crate) fn draw_background(
         &dirt,
         dirt_sheet,
         &old,
+        draw_to_screen,
+        show_invisible_walls,
+        q1,
+        q2,
     );
     draw_background_draw_underworld_black_box(
         r,
@@ -1475,8 +1546,9 @@ fn draw_background_surface_transition_background(
             let color = ug_old_sheet_tint(c, bg_brightness, 1.0, old.transition);
             let du = (old_tex.uv[2] - old_tex.uv[0]) / old_tex.w;
             let sx = 16.0 * j as f32 + n5 + 16.0;
-            // World px like the base cells (`WorldSceneLayerTarget.cs:52`, A07-0007).
-            r.push_back_sprite(
+            // World px like the base cells (`WorldSceneLayerTarget.cs:52`, A07-0007);
+            // A07-0133: inside `DrawBackground`'s `tileBatch` pass → PointClamp.
+            r.push_back_sprite_point_clamp(
                 underground_wpos(camera, screen, [cell_x + n5, surface_screen]),
                 [16.0, 16.0],
                 [
@@ -1516,6 +1588,13 @@ fn draw_background_dirt_background(
     // draws like the C#'s own missing-texture arm).
     dirt_sheet: Option<&BgTex>,
     old: &UgOld<'_>,
+    // A07-0051: the C# dirt pass's `drawToScreen` slice arms (Retro/Trippy at
+    // 1x), plus the `q1`/`q2` `gfxQuality` thresholds and the `WallLightAt`
+    // invisible-wall flag the 9-slice arm reads.
+    draw_to_screen: bool,
+    show_invisible_walls: bool,
+    q1: i32,
+    q2: i32,
 ) {
     let screen_pos = layout.screen_pos;
     let surface_screen = layout.transition_top;
@@ -1565,12 +1644,12 @@ fn draw_background_dirt_background(
     // The band below still draws when the row count collapses (`Main.cs:55166` gates on
     // its own top), so the cells run under an `if`, not an early return.
     //
-    // The dirt cells' per-cell overlay twins (`Main.cs:55022-55030` /
-    // `:55070-55078` / `:55087-55095`) live ONLY inside the 9-slice/4-slice
-    // arms, which the port collapses to the plain cell (`Main.cs:55098-55108`
-    // — the plain arm draws NO overlay). The dirt overlay is instead the
-    // SECOND whole corner-lit loop after the cells (`Main.cs:55113-55156`),
-    // ported below — so the base cells draw with the fade disabled.
+    // A07-0051 / `Main.cs:54923-55108`: the per-cell old-sheet overlays INSIDE
+    // the 9-/4-slice arms (`:55022-55030` / `:55070-55078`) are dead in the C#
+    // — both arms require `ugBackTransition == 0f`. The live per-cell overlay
+    // sits in the plain flat `else` arm (`:55087-55095`) under `drawToScreen`,
+    // while the corner arm (`:54923-54929`, `!drawToScreen`) draws none; the
+    // SECOND whole corner-lit loop below (`:55113-55156`) runs for both.
     let no_fade = UgFade { sheet: None, transition: 0.0, old_pitch: 0.0 };
     // `num2` is a single C# local: the band at `:55185-55192` reuses whatever
     // the last loop wrote — the dirt pass's jitter, or the old-sheet overlay's
@@ -1594,6 +1673,33 @@ fn draw_background_dirt_background(
                             if !in_world_0(world, wx, wy) {
                                 continue;
                             }
+                            let c = light.get(wx, wy);
+                            // `Main.cs:54921-55108` (A07-0051): corner path under
+                            // `!drawToScreen`, the 9-/4-slice arms otherwise.
+                            let tile_active =
+                                world.tile(wx, wy).is_some_and(|t| t.active());
+                            let light_mode = dirt_cell_light(
+                                draw_to_screen,
+                                shimmer_alpha,
+                                c,
+                                bg_brightness,
+                                tile_active,
+                                wall_light_at(world, wx, wy, show_invisible_walls),
+                                old.transition,
+                                q1,
+                                q2,
+                            );
+                            // `Main.cs:55087-55095`: the flat arm's per-cell old-sheet
+                            // overlay (`localShimmerAlpha == 0` + lit cell, flat arm only).
+                            let fade = if draw_to_screen
+                                && shimmer_alpha == 0.0
+                                && light_any_nonzero(c, bg_brightness)
+                                && matches!(light_mode, CaveLight::Flat)
+                            {
+                                old.fade(1, dirt_tex.h)
+                            } else {
+                                no_fade
+                            };
                             push_cave_cell(
                                 r,
                                 camera,
@@ -1605,16 +1711,9 @@ fn draw_background_dirt_background(
                                 [cell_x + 8.0, cell_y + 8.0],
                                 light,
                                 bg_brightness,
-                                no_fade,
+                                fade,
                                 j,
-                                // `Main.cs:54921`: the corner path is gated
-                                // `localShimmerAlpha == 0`; otherwise the flat
-                                // arm dims by `1 - alpha` (`:55103-55105`).
-                                if shimmer_alpha == 0.0 {
-                                    CaveLight::Corners
-                                } else {
-                                    CaveLight::Flat
-                                },
+                                light_mode,
                                 world,
                                 shimmer_alpha,
                             );
@@ -1683,7 +1782,8 @@ fn draw_background_dirt_background(
                                 let dv = (old_tex.uv[3] - old_tex.uv[1]) / old_tex.h;
                                 let sx = 16.0 * k as f32 + on2 + 16.0;
                                 // World px like the base cells (A07-0007).
-                                r.push_back_sprite_corners(
+                                // A07-0133: `tileBatch` pass → PointClamp.
+                                r.push_back_sprite_corners_point_clamp(
                                     underground_wpos(camera, screen, [cell_x + on2, cell_y]),
                                     [16.0, 16.0],
                                     [
@@ -1796,7 +1896,8 @@ fn draw_background_draw_underworld_black_box(
         .map_or_else(|| r.white_uv(), |t| t.uv);
     // A07-0007: same world-px convention as the cave cells (`Main.cs:54862`
     // draws the quad in the zoom-1 target; the composite scales it).
-    r.push_back_sprite(
+    // A07-0133: inside `DrawBackground`'s `tileBatch` pass → PointClamp.
+    r.push_back_sprite_point_clamp(
         underground_wpos(camera, screen, [-draw_offset.x, -draw_offset.y]),
         [width as f32, num as f32],
         uv,
@@ -2334,9 +2435,14 @@ pub(crate) fn draw_sandwich_band(r: &mut SpriteRenderer, p: &mut AmbiencePass<'_
 pub(crate) struct FrontLayer {
     pub tex: Option<BgTex>,
     pub scale: f32,
-    pub parallax: f32,
+    /// A07-0188 / `Main.cs:946`: `Main.bgParallax` is a C# `double`; every
+    /// phase (`IEEERemainder((double)screenPosition.X * bgParallax, …)`) reads
+    /// the exact double literal (`0.4`, `0.43`, `0.3499999940395355` for the
+    /// C# `0.35f` table entries, …), never the f32-widened value.
+    pub parallax: f64,
     pub k: f32,
     pub top: f32,
+    /// `1f / (float)bgParallax` (the f32 copy is kept only here).
     pub depth: f32,
     /// `SpriteEffects.FlipHorizontally` on this row.
     pub flip: bool,
@@ -2373,7 +2479,9 @@ pub(crate) struct FrontLayer {
 /// because the C# applies them *after* `SetBackgroundOffsets`.
 pub(crate) fn front_layers(
     ids: [i32; 3],
-    base: [(f32, f32, f32, f32); 3],
+    // `(bgScale, bgParallax, num, num2)`: A07-0188 — `bgParallax` is the C#
+    // `double` literal (`Main.cs:946`).
+    base: [(f32, f64, f32, f32); 3],
     texs: [Option<BgTex>; 3],
     hack: f32,
 ) -> [FrontLayer; 3] {
@@ -2397,7 +2505,8 @@ pub(crate) fn front_layers(
             parallax,
             k,
             top: top + hack,
-            depth: 1.0 / parallax,
+            // `1f / (float)bgParallax` (the f32 copy only for the depth boundary).
+            depth: 1.0 / parallax as f32,
             flip: false,
             x_shift: 0.0,
             extra: 0,
@@ -2468,13 +2577,13 @@ pub(crate) fn forest_layers(
     // id's scale ends UN-multiplied. Rows 1/2 multiply FIRST (`:63073`,
     // `:63137`) and call the offsets once after (`:63076`, `:63140`), so
     // their tabled scales are un-multiplied too.
-    let row = |i: usize, scale: f32, parallax: f32, k: f32, top: f32| FrontLayer {
+    let row = |i: usize, scale: f32, parallax: f64, k: f32, top: f32| FrontLayer {
         tex: texs[i],
         scale,
         parallax,
         k,
         top: top + hack,
-        depth: 1.0 / parallax,
+        depth: 1.0 / parallax as f32,
         flip: false,
         x_shift: 0.0,
         extra: 0,
@@ -2492,10 +2601,11 @@ pub(crate) fn forest_layers(
         row(2, 1.34 * 2.0, 0.49, 2100.0, 2000.0),
     ];
     // Row 0's pre-offset overrides (`Main.cs:62960-62983`), on the
-    // un-multiplied scale.
+    // un-multiplied scale. A07-0188: the C# literals are `0.27000001072883606`
+    // (`0.27f`), `0.25`, `0.30000001192092896` (`0.30f`), `0.25`.
     match ids[0] {
         91 => {
-            rows[0].parallax = 0.27;
+            rows[0].parallax = 0.27000001072883606;
             rows[0].scale = 1.2;
         }
         173 => {
@@ -2503,7 +2613,7 @@ pub(crate) fn forest_layers(
             rows[0].scale = 1.3;
         }
         178 => {
-            rows[0].parallax = 0.30;
+            rows[0].parallax = 0.30000001192092896;
             rows[0].scale = 1.2;
         }
         184 => {
@@ -2536,12 +2646,12 @@ pub(crate) fn forest_layers(
     apply_offsets(&mut rows[0], ids[0], true);
     rows[0].scale *= 2.0;
     apply_offsets(&mut rows[0], ids[0], true);
-    rows[0].depth = 1.0 / rows[0].parallax;
+    rows[0].depth = 1.0 / rows[0].parallax as f32;
     // Rows 1/2: the single post-multiply offsets call (`:61391`, `:61455`).
     apply_offsets(&mut rows[1], ids[1], false);
-    rows[1].depth = 1.0 / rows[1].parallax;
+    rows[1].depth = 1.0 / rows[1].parallax as f32;
     apply_offsets(&mut rows[2], ids[2], false);
-    rows[2].depth = 1.0 / rows[2].parallax;
+    rows[2].depth = 1.0 / rows[2].parallax as f32;
     // Row 0's post-offset top rewrites + nudges (`Main.cs:62993-63040`).
     match ids[0] {
         91 | 173 | 184 => {
@@ -2701,8 +2811,14 @@ pub(crate) fn mushroom_tint(
 /// the W4-g72 lane. The forest tree-set ids ride here since W4-g70 (styles
 /// 9..13; the classic 9..11/50..55 rows have no C# entry); the snow/desert/
 /// ocean rows since W4-g71.
+/// Parallax half of `Main.SetBackgroundOffsets` is A07-0188: `Main.bgParallax`
+/// is a C# `double` (`Main.cs:946`), so each entry carries the exact double
+/// literal the decompiled switch assigns — plain doubles (`0.23`, `0.3`, `0.4`,
+/// …) and the float literals widened to double (`0.3499999940395355` = C#
+/// `0.35f`, `0.25999999046325684` = `0.26f`, …). The phase math never widens an
+/// f32 approximation.
 #[allow(clippy::type_complexity)]
-pub(crate) fn bg_offsets(id: i32) -> Option<(Option<f32>, Option<f32>, i32, i32)> {
+pub(crate) fn bg_offsets(id: i32) -> Option<(Option<f32>, Option<f64>, i32, i32)> {
     Some(match id {
         // Snow styles 5/6/7/8 (`Main.cs:62072-62125`, `:62302-62312`).
         258 => (Some(1.25), Some(0.23), 1800, 850),
@@ -2714,8 +2830,8 @@ pub(crate) fn bg_offsets(id: i32) -> Option<(Option<f32>, Option<f32>, i32, i32)
         267 => (Some(1.25), Some(0.23), 1700, 1300),
         266 => (Some(1.31), Some(0.33), 1950, 1600),
         268 => (Some(1.34), Some(0.41), 2100, 1850),
-        298 => (Some(1.25), Some(0.35), 2000, 1700),
-        299 => (None, Some(0.28), 1600, 1400),
+        298 => (Some(1.25), Some(0.3499999940395355), 2000, 1700),
+        299 => (None, Some(0.2800000011920929), 1600, 1400),
         // Desert style 4 (`Main.cs:62126-62143`) and style 2's parallax-only
         // row (`:62299-62301`).
         248 => (Some(1.30), Some(0.37), 1800, 1100),
@@ -2725,16 +2841,16 @@ pub(crate) fn bg_offsets(id: i32) -> Option<(Option<f32>, Option<f32>, i32, i32)
         // Desert styles 51/52/53 (`Main.cs:62331-62354`): the middle rows
         // share one arm, the far rows another.
         303 | 304 | 305 | 307 | 308 | 309 | 311 | 312 | 313 | 315 | 316 | 317 => {
-            (None, Some(0.35), 2400, 1900)
+            (None, Some(0.3499999940395355), 2400, 1900)
         }
-        306 | 310 | 314 | 318 => (None, Some(0.26), 1800, 1700),
+        306 | 310 | 314 | 318 => (None, Some(0.25999999046325684), 1800, 1700),
         240 => (Some(1.15), Some(0.30), 1800, 1500),
         241 => (Some(1.21), Some(0.43), 1950, 1300),
         242 => (Some(1.34), Some(0.49), 2100, 1400),
         243 => (Some(1.15), Some(0.25), 1800, 1400),
         244 => (Some(1.21), Some(0.35), 1950, 1550),
         245 => (Some(1.24), Some(0.45), 2100, 1650),
-        273 => (None, Some(0.49), 2100, 1560),
+        273 => (None, Some(0.49000000953674316), 2100, 1560),
         234 => (None, Some(0.23), 1700, 1150),
         235 => (None, Some(0.33), 1950, 1550),
         236 => (None, Some(0.41), 2100, 2000),
@@ -2755,36 +2871,36 @@ pub(crate) fn bg_offsets(id: i32) -> Option<(Option<f32>, Option<f32>, i32, i32)
         287 => (None, Some(0.21), 1700, 1560),
         288 => (None, Some(0.33), 1950, 1730),
         289 => (None, Some(0.41), 2100, 1400),
-        300 => (Some(2.41), Some(0.53), 3000, 2050),
-        301 => (Some(2.36), Some(0.415), 2200, 1700),
-        302 => (Some(2.25), Some(0.24), 1400, 950),
-        319 => (None, Some(0.60), 4600, 3250),
-        320 => (None, Some(0.30), 2250, 1950),
+        300 => (Some(2.41), Some(0.5299999713897705), 3000, 2050),
+        301 => (Some(2.36), Some(0.41499999165534973), 2200, 1700),
+        302 => (Some(2.25), Some(0.23999999463558197), 1400, 950),
+        319 => (None, Some(0.6000000238418579), 4600, 3250),
+        320 => (None, Some(0.30000001192092896), 2250, 1950),
         321 => (None, Some(0.25), 0, 0),
-        322 => (None, Some(0.45), 2400, 1950),
+        322 => (None, Some(0.44999998807907104), 2400, 1950),
         323 => (None, Some(0.35), 1900, 1500),
         324 => (None, Some(0.25), 1600, 1300),
-        325 => (None, Some(0.49), 2800, 2400),
-        326 => (None, Some(0.33), 2000, 1740),
-        327 => (None, Some(0.22), 1450, 1165),
-        337 => (Some(1.01), Some(0.35), 2500, 2200),
-        338 => (Some(0.98), Some(0.24), 1900, 1650),
-        339 => (Some(0.94), Some(0.20), 1600, 1350),
+        325 => (None, Some(0.49000000953674316), 2800, 2400),
+        326 => (None, Some(0.33000001311302185), 2000, 1740),
+        327 => (None, Some(0.2199999988079071), 1450, 1165),
+        337 => (Some(1.01), Some(0.3499999940395355), 2500, 2200),
+        338 => (Some(0.98), Some(0.23999999463558197), 1900, 1650),
+        339 => (Some(0.94), Some(0.20000000298023224), 1600, 1350),
         255 => (Some(1.15), Some(0.25), 1800, 1450),
         256 => (Some(1.21), Some(0.32), 1950, 1550),
         257 => (Some(1.34), Some(0.40), 2100, 1550),
         // W4-g70: the forest tree-set ids (`SetForestBGSet` styles 9..13).
-        279 => (Some(2.5), Some(0.35), 1850, 1750),
+        279 => (Some(2.5), Some(0.3499999940395355), 1850, 1750),
         282 => (Some(2.6), Some(0.25), 1800, 1340),
-        328 => (Some(2.01), Some(0.34), 0, 0),
-        329 => (Some(2.29), Some(0.26), 0, 0),
+        328 => (Some(2.01), Some(0.3400000035762787), 0, 0),
+        329 => (Some(2.29), Some(0.25999999046325684), 0, 0),
         330 => (None, Some(0.25), 1750, 1450),
-        333 => (Some(2.01), Some(0.37), 0, 0),
-        334 => (None, Some(0.26), 0, 0),
-        335 => (None, Some(0.22), 1650, 1470),
-        341 => (None, Some(0.30), 0, 0),
+        333 => (Some(2.01), Some(0.3700000047683716), 0, 0),
+        334 => (None, Some(0.25999999046325684), 0, 0),
+        335 => (None, Some(0.2199999988079071), 1650, 1470),
+        341 => (None, Some(0.30000001192092896), 0, 0),
         342 => (None, Some(0.25), 0, 0),
-        343 => (None, Some(0.20), 1650, 1550),
+        343 => (None, Some(0.20000000298023224), 1650, 1550),
         _ => return None,
     })
 }
@@ -3053,7 +3169,8 @@ pub(crate) fn draw_bg_layer(
     screen: Vec2,
     tex: &BgTex,
     scale: f32,
-    parallax: f32,
+    // A07-0188: `Main.bgParallax` is the C# `double`.
+    parallax: f64,
     top: f32,
     flip: bool,
     tint: [f32; 3],
@@ -3096,7 +3213,7 @@ pub(crate) fn draw_bg_layer_x(
     screen: Vec2,
     tex: &BgTex,
     scale: f32,
-    parallax: f32,
+    parallax: f64,
     top: f32,
     flip: bool,
     tint: [f32; 3],
@@ -3137,7 +3254,7 @@ fn draw_bg_layer_impl(
     screen: Vec2,
     tex: &BgTex,
     scale: f32,
-    parallax: f32,
+    parallax: f64,
     top: f32,
     flip: bool,
     tint: [f32; 3],
@@ -3190,7 +3307,9 @@ pub(crate) fn draw_bg_layer_shifted(
     screen: Vec2,
     tex: &BgTex,
     scale: f32,
-    parallax: f32,
+    // A07-0188: the C# `Main.bgParallax` double literal (`0.12`, and
+    // `0.09000000357627869` for the `0.09f` far-cloud literal at `:61053`).
+    parallax: f64,
     top: f32,
     flip: bool,
     tint: [f32; 3],
@@ -3222,7 +3341,7 @@ pub(crate) fn draw_bg_layer_shifted(
     if num10_i <= 0 {
         return;
     }
-    let start = cloud_bg_start_f64(logical_left as f64 * parallax as f64, num10, x_shift);
+    let start = cloud_bg_start_f64(logical_left as f64 * parallax, num10, x_shift);
     // `bgLoops = screenWidth / (int)num10 + 2 + 2` (`Main.cs:61074`/`:61109`)
     // — a fixed count, not a scan to the right edge.
     for i in 0..(logical_w / num10_i + 4) {
@@ -3260,7 +3379,8 @@ pub(crate) fn tiled_device_quads(
     tex_w: f32,
     tex_h: f32,
     scale: f32,
-    parallax: f32,
+    // A07-0188: `Main.bgParallax` (`Main.cs:946`) as the exact C# double.
+    parallax: f64,
     top: f32,
     x_shift: f32,
     extra: u8,
@@ -3284,7 +3404,7 @@ pub(crate) fn tiled_device_quads(
     } else {
         (stride as i32 / 2) as f64
     };
-    let start = tiled_start_x(logical_left, parallax, stride, half, x_shift);
+    let start = tiled_start_x_f64(logical_left, parallax, stride, half, x_shift);
     let stride_i = stride as i32;
     if stride_i <= 0 {
         return Vec::new();
@@ -3309,7 +3429,7 @@ fn draw_tiled(
     screen: Vec2,
     tex: &BgTex,
     scale: f32,
-    parallax: f32,
+    parallax: f64,
     top: f32,
     flip: bool,
     tint: [f32; 3],
@@ -3402,6 +3522,11 @@ fn tiled_stride(tex_w: f32, scale: f32, float_stride: bool, phase_width: Option<
 /// `Math.IEEERemainder` overload and the sum truncates once; `half` is the
 /// already-truncated integer half-stride (or the float `num / 2f` for the desert
 /// row 0), `x_shift` the post-truncation integer `bgStartX` adjustment.
+///
+/// Kept as the f32-parallax entry for the old callers/tests; A07-0188 — the
+/// live surface pass feeds [`tiled_start_x_f64`] with the C# double
+/// `Main.bgParallax` instead of widening an f32 literal.
+#[allow(dead_code)]
 pub(crate) fn tiled_start_x(
     logical_left: f32,
     parallax: f32,
@@ -3641,8 +3766,42 @@ fn push_flat_sheet(
     );
 }
 
+/// A07-0052 / `Main.cs:55948` + `TileBatch.cs:199` (`SamplerState.PointClamp`):
+/// split one 16-px source span `sx..sx+16` over a `sheet_w`-wide sheet into
+/// destination quads `(x_offset, width, src_x0, src_x1, frac0, frac1)`: the
+/// in-sheet part first, then — when the span overhangs the right edge — a
+/// strip sampling the LAST source column (`sheet_w - 1 .. sheet_w`) stretched
+/// over the remainder, exactly what PointClamp repeats. `frac0`/`frac1` are
+/// the piece's bounds within the original 16-px quad (corner-colour lerp).
+fn old_corner_x_pieces(sx: f32, sheet_w: f32) -> Vec<(f32, f32, f32, f32, f32, f32)> {
+    let mut out = Vec::with_capacity(2);
+    if sheet_w <= 0.0 {
+        return out;
+    }
+    let frac = |v: f32| (v - sx) / 16.0;
+    let x0 = sx.max(0.0);
+    let x1 = (sx + 16.0).min(sheet_w);
+    if x1 > x0 {
+        let (f0, f1) = (frac(x0), frac(x1));
+        out.push((16.0 * f0, 16.0 * (f1 - f0), x0, x1, f0, f1));
+    }
+    if sx + 16.0 > sheet_w {
+        let f0 = frac(sheet_w.max(sx));
+        out.push((16.0 * f0, 16.0 * (1.0 - f0), sheet_w - 1.0, sheet_w, f0, 1.0));
+    }
+    out
+}
+
 /// One corner-lit 16x16 legacy dirt cell (`Lighting.GetCornerColors` quad,
 /// `Main.cs:55947-55948` — no bottom 0.9 fold, no biome tint).
+///
+/// A07-0052 / `Main.cs:55948` + `TileBatch.cs:199`: the C# `tileBatch.Draw`
+/// samples the sheet with `SamplerState.PointClamp` and never clamps the
+/// source rectangle; `num3 = 128` with `16 * num20 + num18 + 16` reaches 136
+/// on the 128-px `Background_2`, so the overhang repeats the sheet's last
+/// column. Same in-sheet + last-column strip split as `push_cave_span`
+/// ([`old_corner_x_pieces`]); each piece's corner colours are interpolated at
+/// the split line.
 #[allow(clippy::too_many_arguments)]
 fn old_push_corners(
     r: &mut SpriteRenderer,
@@ -3656,20 +3815,35 @@ fn old_push_corners(
 ) {
     let du = (tex.uv[2] - tex.uv[0]) / tex.w;
     let dv = (tex.uv[3] - tex.uv[1]) / tex.h;
-    let csx = sx.clamp(0.0, (tex.w - 16.0).max(0.0));
     let csy = sy.clamp(0.0, (tex.h - 16.0).max(0.0));
-    // World px like `push_cave_cell` (A07-0007).
-    r.push_back_sprite_corners(
-        underground_wpos(camera, screen, pos),
-        [16.0, 16.0],
+    let wpos = underground_wpos(camera, screen, pos);
+    let lerp = |a: [f32; 4], b: [f32; 4], t: f32| -> [f32; 4] {
         [
-            tex.uv[0] + du * csx,
-            tex.uv[1] + dv * csy,
-            tex.uv[0] + du * (csx + 16.0),
-            tex.uv[1] + dv * (csy + 16.0),
-        ],
-        corners,
-    );
+            a[0] + (b[0] - a[0]) * t,
+            a[1] + (b[1] - a[1]) * t,
+            a[2] + (b[2] - a[2]) * t,
+            a[3] + (b[3] - a[3]) * t,
+        ]
+    };
+    for (dx, dw, x0, x1, f0, f1) in old_corner_x_pieces(sx, tex.w) {
+        // A07-0133: `OldDrawBackground`'s `tileBatch` pass → PointClamp.
+        r.push_back_sprite_corners_point_clamp(
+            [wpos[0] + dx, wpos[1]],
+            [dw, 16.0],
+            [
+                tex.uv[0] + du * x0,
+                tex.uv[1] + dv * csy,
+                tex.uv[0] + du * x1,
+                tex.uv[1] + dv * (csy + 16.0),
+            ],
+            [
+                lerp(corners[0], corners[1], f0),
+                lerp(corners[0], corners[1], f1),
+                lerp(corners[2], corners[3], f0),
+                lerp(corners[2], corners[3], f1),
+            ],
+        );
+    }
 }
 
 /// One legacy 9-/4-slice sub-quad (`Main.cs:56328`, `:56577`): the averaged
@@ -4128,18 +4302,17 @@ fn old_draw_background(
                                     let nact = world
                                         .tile(tx + dx, ty + dy)
                                         .is_some_and(|tl| tl.active());
-                                    let tint = if nact {
-                                        own
-                                    } else {
-                                        slice_sub_quad_tint(
-                                            own,
-                                            [
-                                                lit_byte(slice[0], bg_brightness),
-                                                lit_byte(slice[1], bg_brightness),
-                                                lit_byte(slice[2], bg_brightness),
-                                            ],
-                                        )
-                                    };
+                                    // A07-0187: case 4 keeps `color3 = color`.
+                                    let tint = slice9_sub_quad_tint(
+                                        m,
+                                        nact,
+                                        own,
+                                        [
+                                            lit_byte(slice[0], bg_brightness),
+                                            lit_byte(slice[1], bg_brightness),
+                                            lit_byte(slice[2], bg_brightness),
+                                        ],
+                                    );
                                     old_push_quad(
                                         r,
                                         camera,
@@ -4329,18 +4502,17 @@ fn old_draw_background(
                                     let nact = world
                                         .tile(tx + dx, ty + dy)
                                         .is_some_and(|tl| tl.active());
-                                    let tint = if nact {
-                                        own
-                                    } else {
-                                        slice_sub_quad_tint(
-                                            own,
-                                            [
-                                                lit_byte(slice[0], bg_brightness),
-                                                lit_byte(slice[1], bg_brightness),
-                                                lit_byte(slice[2], bg_brightness),
-                                            ],
-                                        )
-                                    };
+                                    // A07-0187: case 4 keeps `color3 = color`.
+                                    let tint = slice9_sub_quad_tint(
+                                        m,
+                                        nact,
+                                        own,
+                                        [
+                                            lit_byte(slice[0], bg_brightness),
+                                            lit_byte(slice[1], bg_brightness),
+                                            lit_byte(slice[2], bg_brightness),
+                                        ],
+                                    );
                                     old_push_quad(
                                         r,
                                         camera,
@@ -5223,6 +5395,142 @@ mod underground_bg_tests {
             (2, 0, 1)
         );
     }
+
+    /// A07-0187 / `Main.cs:54663-54668` (`:54417-54422`, `:55994-55999`):
+    /// the 9-slice `case 4` centre sub-quad keeps `color3 = color`, so its tint
+    /// is `own` alone and `GetColor9Slice[4]` is never averaged in. The
+    /// left-associative slice byte cast can differ by one LSB from `GetColor`'s
+    /// (`lit_byte_slice == 25` vs `lit_byte == 26` for this sample pair).
+    #[test]
+    fn a07_0187_slice9_centre_sub_quad_keeps_own_byte() {
+        let (v, b) = (0.31795245f32, 0.32067934f32);
+        let own_byte = lit_byte(v, b);
+        let slice_byte = lit_byte_slice(v, b);
+        assert_eq!((own_byte, slice_byte), (26, 25));
+        let own = [own_byte, 0, 0];
+        let slice = [slice_byte, 0, 0];
+        // m == 4: C# leaves color3 = color, so color2 == color (own byte, 26).
+        assert_eq!(slice9_sub_quad_tint(4, false, own, slice), own);
+        // The old averaged centre gave (26 + 25) / 2 = 25 (one LSB darker).
+        assert_eq!(slice_sub_quad_tint(own, slice), [25, 0, 0]);
+        // Other sub-quads average only while their neighbour tile is inactive.
+        assert_eq!(slice9_sub_quad_tint(1, false, own, slice), [25, 0, 0]);
+        assert_eq!(slice9_sub_quad_tint(1, true, own, slice), own);
+        // Source guard: all three 9-slice loops (modern rock/magma + legacy
+        // rock/magma) route through the helper (scan the non-test code only).
+        let src = include_str!("bg.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("mod underground_bg_tests").unwrap()];
+        assert_eq!(code.matches("let tint = slice9_sub_quad_tint(").count(), 3);
+    }
+
+    /// A07-0052 / `Main.cs:55948` + `TileBatch.cs:199`: the legacy corner quad
+    /// samples with `PointClamp`, so an overhanging 16-px span repeats the last
+    /// column instead of clamping `sx` to `tex.w - 16` (which shifted the whole
+    /// quad to a full in-sheet tile).
+    #[test]
+    fn a07_0052_old_push_corners_splits_pointclamp_overhang() {
+        // `Background_2` is 128 px wide = 8 columns; k = 6/7 with jitter -8..8
+        // gives sx = 112..136.
+        // k=5, jitter=4: sx = 100, 100..116 fits -> one full-width piece.
+        let full = old_corner_x_pieces(100.0, 128.0);
+        assert_eq!(full, vec![(0.0, 16.0, 100.0, 116.0, 0.0, 1.0)]);
+        // k=6, jitter=0: sx = 112, 112..128 ends exactly on the sheet edge.
+        assert_eq!(
+            old_corner_x_pieces(112.0, 128.0),
+            vec![(0.0, 16.0, 112.0, 128.0, 0.0, 1.0)]
+        );
+        // k=6, jitter=4: sx = 116 -> 12 px in-sheet + a 4 px strip of col 127.
+        let split = old_corner_x_pieces(116.0, 128.0);
+        assert_eq!(split.len(), 2);
+        assert_eq!(split[0], (0.0, 12.0, 116.0, 128.0, 0.0, 0.75));
+        assert_eq!(split[1], (12.0, 4.0, 127.0, 128.0, 0.75, 1.0));
+        // k=7, jitter=-4: sx = 124 -> 4 px in-sheet + 12 px strip of col 127.
+        let split = old_corner_x_pieces(124.0, 128.0);
+        assert_eq!(split[0], (0.0, 4.0, 124.0, 128.0, 0.0, 0.25));
+        assert_eq!(split[1], (4.0, 12.0, 127.0, 128.0, 0.25, 1.0));
+        // k=7, jitter=4: sx = 132 -> fully past the edge, the whole quad is the
+        // last column (old clamp moved it to 112..128, a full wrong tile).
+        let past = old_corner_x_pieces(132.0, 128.0);
+        assert_eq!(past, vec![(0.0, 16.0, 127.0, 128.0, 0.0, 1.0)]);
+        // No clamp-to-(w-16) source survives in old_push_corners.
+        let src = include_str!("bg.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("mod underground_bg_tests").unwrap()];
+        let start = code.find("fn old_push_corners(").unwrap();
+        let end = start + code[start..].find("\n}\n").unwrap();
+        let body = &code[start..end];
+        assert!(!body.contains("tex.w - 16.0"));
+        assert!(body.contains("old_corner_x_pieces("));
+    }
+
+    /// A07-0051 / `Main.cs:54921-55108`: the modern dirt backdrop under
+    /// `drawToScreen` (Retro/Trippy at 1x) takes the C# 9-/4-slice arms instead
+    /// of the corner gradient, with the dirt-only gates (`WallLightAt` on the
+    /// 9-slice arm, no activity/wall-light gate on the 4-slice arm, no
+    /// `NotRetro` gate — `drawToScreen` already implies it).
+    #[test]
+    fn a07_0051_dirt_draw_to_screen_slice_arms_match_csharp() {
+        // 0.7 * 1.2 * 255 = 214 (> q1 = 140, > q2 = 40).
+        let bright = [0.7f32; 3];
+        let dim = [0.3f32; 3]; // 0.3 * 1.2 * 255 = 91 (> q2, < q1)
+        let dark = [0.0f32; 3];
+        assert_eq!(lit_byte(0.7, 1.2), 214);
+        assert_eq!(lit_byte(0.3, 1.2), 91);
+        // `!drawToScreen`: every lit cell is the corner path.
+        assert_eq!(
+            dirt_cell_light(false, 0.0, bright, 1.2, true, false, 0.0, 140, 40),
+            CaveLight::Corners
+        );
+        // drawToScreen, bright, inactive, wall light, no transition -> 9-slice.
+        assert_eq!(
+            dirt_cell_light(true, 0.0, bright, 1.2, false, true, 0.0, 140, 40),
+            CaveLight::Slice9
+        );
+        // The 9-slice arm needs the centre tile inactive, wall light and transition 0.
+        assert_eq!(
+            dirt_cell_light(true, 0.0, bright, 1.2, true, true, 0.0, 140, 40),
+            CaveLight::Slice4
+        );
+        assert_eq!(
+            dirt_cell_light(true, 0.0, bright, 1.2, false, false, 0.0, 140, 40),
+            CaveLight::Slice4
+        );
+        assert_eq!(
+            dirt_cell_light(true, 0.0, bright, 1.2, false, true, 0.25, 140, 40),
+            CaveLight::Flat
+        );
+        // 4-slice has no activity or wall-light gate: dim but > q2 -> Slice4.
+        assert_eq!(
+            dirt_cell_light(true, 0.0, dim, 1.2, true, false, 0.0, 140, 40),
+            CaveLight::Slice4
+        );
+        // transition > 0 sends both slice arms to the flat arm (overlay cell).
+        assert_eq!(
+            dirt_cell_light(true, 0.0, dim, 1.2, true, false, 0.25, 140, 40),
+            CaveLight::Flat
+        );
+        // Dimmer than q2 -> flat; shimmer > 0 or dark -> flat.
+        assert_eq!(
+            dirt_cell_light(true, 0.0, [0.1f32; 3], 1.2, false, true, 0.0, 140, 40),
+            CaveLight::Flat
+        );
+        assert_eq!(
+            dirt_cell_light(true, 0.5, bright, 1.2, false, true, 0.0, 140, 40),
+            CaveLight::Flat
+        );
+        assert_eq!(
+            dirt_cell_light(false, 0.0, dark, 1.2, false, true, 0.0, 140, 40),
+            CaveLight::Flat
+        );
+        // Structural: the live dirt pass selects via `dirt_cell_light` and wires
+        // the flat-arm per-cell overlay only on the drawToScreen path; sky.rs
+        // feeds `r.draw_to_screen()` into `draw_background`.
+        let src = include_str!("bg.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("mod underground_bg_tests").unwrap()];
+        assert!(code.contains("let light_mode = dirt_cell_light("));
+        assert!(code.contains("old.fade(1, dirt_tex.h)"));
+        let sky = include_str!("sky.rs").replace("\r\n", "\n");
+        assert!(sky.contains("let draw_to_screen = r.draw_to_screen();"));
+    }
 }
 
 #[cfg(test)]
@@ -5244,10 +5552,11 @@ mod surface_variant_bg_tests {
         // corrupt style 4, jungle style 5, mushroom style 2, crimson style 6.
         assert_eq!(bg_offsets(240), Some((Some(1.15), Some(0.30), 1800, 1500)));
         assert_eq!(bg_offsets(242), Some((Some(1.34), Some(0.49), 2100, 1400)));
-        assert_eq!(bg_offsets(273), Some((None, Some(0.49), 2100, 1560)));
+        // 273 is `0.49f` widened (`Main.cs:62199`, A07-0188).
+        assert_eq!(bg_offsets(273), Some((None, Some(0.49000000953674316), 2100, 1560)));
         assert_eq!(bg_offsets(235), Some((None, Some(0.33), 1950, 1550)));
-        assert_eq!(bg_offsets(326), Some((None, Some(0.33), 2000, 1740)));
-        assert_eq!(bg_offsets(337), Some((Some(1.01), Some(0.35), 2500, 2200)));
+        assert_eq!(bg_offsets(326), Some((None, Some(0.33000001311302185), 2000, 1740)));
+        assert_eq!(bg_offsets(337), Some((Some(1.01), Some(0.3499999940395355), 2500, 2200)));
         // `261`/`262`/`219`/`220`/`221`/`321` set only the parallax — the caller's
         // `bgTopY` magic numbers survive.
         assert_eq!(bg_offsets(261), Some((None, Some(0.27), 0, 0)));
@@ -5313,8 +5622,9 @@ mod surface_variant_bg_tests {
         assert_eq!(bg_offsets(266), Some((Some(1.31), Some(0.33), 1950, 1600)));
         assert_eq!(bg_offsets(268), Some((Some(1.34), Some(0.41), 2100, 1850)));
         // Style 8's rows: 298 keeps the scale, 299 keeps the caller's scale.
-        assert_eq!(bg_offsets(298), Some((Some(1.25), Some(0.35), 2000, 1700)));
-        assert_eq!(bg_offsets(299), Some((None, Some(0.28), 1600, 1400)));
+        // Both C# literals are `0.35f`/`0.28f` widened to double (A07-0188).
+        assert_eq!(bg_offsets(298), Some((Some(1.25), Some(0.3499999940395355), 2000, 1700)));
+        assert_eq!(bg_offsets(299), Some((None, Some(0.2800000011920929), 1600, 1400)));
         // Desert style 4 (`:62126-62143`) + style 2's parallax-only 207.
         assert_eq!(bg_offsets(248), Some((Some(1.30), Some(0.37), 1800, 1100)));
         assert_eq!(bg_offsets(249), Some((Some(1.40), Some(0.43), 1950, 1200)));
@@ -5323,10 +5633,10 @@ mod surface_variant_bg_tests {
         // Desert styles 51/52/53: the shared middle-row arm and far-row arm
         // (`:62331-62354`); the 2x2-animated middles keep their frame steps.
         for id in [303, 304, 305, 307, 308, 309, 311, 312, 313, 315, 316, 317] {
-            assert_eq!(bg_offsets(id), Some((None, Some(0.35), 2400, 1900)), "id {id}");
+            assert_eq!(bg_offsets(id), Some((None, Some(0.3499999940395355), 2400, 1900)), "id {id}");
         }
         for id in [306, 310, 314, 318] {
-            assert_eq!(bg_offsets(id), Some((None, Some(0.26), 1800, 1700)), "id {id}");
+            assert_eq!(bg_offsets(id), Some((None, Some(0.25999999046325684), 1800, 1700)), "id {id}");
         }
         // Classic snow/desert/ocean ids are NOT in the C# table.
         for id in [37, 38, 39, 95, 96, 97, 21, 20, 108, 109, 217, 218, 28, 110, 111, 209, 210, 283, 332, 340] {
@@ -5566,6 +5876,52 @@ mod surface_variant_bg_tests {
         // Phase/stride are the shared 2048 px: IEEERemainder(0, 2048) - 1024.
         assert_eq!(tiled_start_x(0.0, 0.15, 2048.0, 1024.0, 0.0), -1024.0);
     }
+
+    /// A07-0188 / `Main.cs:946`, `:61492`: `Main.bgParallax` is a C# `double`;
+    /// widening the f32 literal `0.4f` (0.4000000059604645) moves
+    /// `IEEERemainder(1280 * 0.4, 1024)` off the exact `+512` tie, flipping
+    /// `bgStartX` from -1024 to 0 (a whole block phase jump).
+    #[test]
+    fn a07_0188_bg_parallax_is_double_in_phase_and_offsets() {
+        // Exact double 0.4: 1280 * 0.4 rounds to 512.0 ->
+        // IEEERemainder(512, 1024) = +512 (banker's round of 0.5 -> 0).
+        assert_eq!(tiled_start_x_f64(1280.0, 0.4, 1024.0, 512.0, 0.0), -1024.0);
+        // f32-widened 0.4f: product 512.0000076 -> remainder -511.9999924 -> 0.
+        assert_eq!(tiled_start_x(1280.0, 0.4, 1024.0, 512.0, 0.0), 0.0);
+        // `tiled_device_quads` carries the double through to the phase.
+        let camera = Vec2::new(1280.0 + 50.0, 0.0);
+        let screen = Vec2::new(100.0, 100.0);
+        let quads = tiled_device_quads(
+            camera, 1.0, screen, 1024.0, 64.0, 1.0, 0.4, 0.0, 0.0, 0, false, None,
+        );
+        assert_eq!(quads[0].0[0], -1024.0);
+        let widened = tiled_device_quads(
+            camera,
+            1.0,
+            screen,
+            1024.0,
+            64.0,
+            1.0,
+            f64::from(0.4f32),
+            0.0,
+            0.0,
+            0,
+            false,
+            None,
+        );
+        assert_eq!(widened[0].0[0], 0.0);
+        // The offsets table keeps the C# double literals: plain `0.3` stays the
+        // double 0.3, the C# `0.35f` entries arrive widened as 0.3499999940395355.
+        assert_eq!(bg_offsets(240).and_then(|o| o.1), Some(0.3));
+        assert_eq!(bg_offsets(298).and_then(|o| o.1), Some(0.3499999940395355));
+        assert_ne!(f64::from(0.35f32), 0.35);
+        // Forest row 0 base is the C# double 0.4; 91 is the widened `0.27f`.
+        let rows = forest_layers([9, 10, 11], [None; 3], -150.0, None, false);
+        assert_eq!(rows[0].parallax, 0.4);
+        assert_eq!(rows[0].depth, 1.0f32 / 0.4f32);
+        let r91 = forest_layers([91, -1, 92], [None, None, None], -150.0, None, false);
+        assert_eq!(r91[0].parallax, 0.27000001072883606);
+    }
 }
 
 /// W4-g70: `DrawSurfaceBG_Forest`'s per-id parallax math (`Main.cs:62955-63204`)
@@ -5643,7 +5999,7 @@ mod w4_g70_forest_layer_tests {
     #[test]
     fn style_91_rewrites_row_zero_and_drops_row_two() {
         let rows = forest_layers([91, -1, 92], [tex(), None, tex()], HACK, None, false);
-        assert_eq!(rows[0].parallax, 0.27);
+        assert_eq!(rows[0].parallax, 0.27000001072883606);
         assert!((rows[0].scale - 2.4).abs() < 1e-6);
         assert_eq!((rows[0].k, rows[0].top), (1600.0, 1450.0));
         assert!(rows[1].tex.is_none(), "-1 draws nothing");
@@ -5697,10 +6053,10 @@ mod w4_g70_forest_layer_tests {
         assert_eq!(rows[0].parallax, 0.25);
         assert_eq!((rows[0].k, rows[0].top), (1750.0, 1150.0));
         assert_eq!(rows[1].scale, 2.29);
-        assert_eq!(rows[1].parallax, 0.26);
+        assert_eq!(rows[1].parallax, 0.25999999046325684);
         assert_eq!((rows[1].k, rows[1].top), (1900.0, 1300.0));
         assert_eq!(rows[2].scale, 2.01);
-        assert_eq!(rows[2].parallax, 0.34);
+        assert_eq!(rows[2].parallax, 0.3400000035762787);
         assert_eq!((rows[2].k, rows[2].top), (2600.0, 2000.0));
     }
 
@@ -5710,11 +6066,11 @@ mod w4_g70_forest_layer_tests {
     #[test]
     fn style_13_nudges_and_animates_row_two() {
         let rows = forest_layers([343, 342, 341], [tex(); 3], HACK, None, false);
-        assert_eq!(rows[0].parallax, 0.20);
+        assert_eq!(rows[0].parallax, 0.20000000298023224);
         assert_eq!((rows[0].k, rows[0].top), (1650.0, 1100.0));
         assert_eq!(rows[1].parallax, 0.25);
         assert_eq!(rows[1].top, 1300.0);
-        assert_eq!(rows[2].parallax, 0.30);
+        assert_eq!(rows[2].parallax, 0.30000001192092896);
         assert_eq!(rows[2].top, 1800.0);
         assert_eq!(rows[2].frame_step, 15);
     }
@@ -5724,17 +6080,17 @@ mod w4_g70_forest_layer_tests {
     /// the caller's value.
     #[test]
     fn the_forest_offsets_rows_match_the_csharp_switch() {
-        assert_eq!(bg_offsets(279), Some((Some(2.5), Some(0.35), 1850, 1750)));
+        assert_eq!(bg_offsets(279), Some((Some(2.5), Some(0.3499999940395355), 1850, 1750)));
         assert_eq!(bg_offsets(282), Some((Some(2.6), Some(0.25), 1800, 1340)));
-        assert_eq!(bg_offsets(328), Some((Some(2.01), Some(0.34), 0, 0)));
-        assert_eq!(bg_offsets(329), Some((Some(2.29), Some(0.26), 0, 0)));
+        assert_eq!(bg_offsets(328), Some((Some(2.01), Some(0.3400000035762787), 0, 0)));
+        assert_eq!(bg_offsets(329), Some((Some(2.29), Some(0.25999999046325684), 0, 0)));
         assert_eq!(bg_offsets(330), Some((None, Some(0.25), 1750, 1450)));
-        assert_eq!(bg_offsets(333), Some((Some(2.01), Some(0.37), 0, 0)));
-        assert_eq!(bg_offsets(334), Some((None, Some(0.26), 0, 0)));
-        assert_eq!(bg_offsets(335), Some((None, Some(0.22), 1650, 1470)));
-        assert_eq!(bg_offsets(341), Some((None, Some(0.30), 0, 0)));
+        assert_eq!(bg_offsets(333), Some((Some(2.01), Some(0.3700000047683716), 0, 0)));
+        assert_eq!(bg_offsets(334), Some((None, Some(0.25999999046325684), 0, 0)));
+        assert_eq!(bg_offsets(335), Some((None, Some(0.2199999988079071), 1650, 1470)));
+        assert_eq!(bg_offsets(341), Some((None, Some(0.30000001192092896), 0, 0)));
         assert_eq!(bg_offsets(342), Some((None, Some(0.25), 0, 0)));
-        assert_eq!(bg_offsets(343), Some((None, Some(0.20), 1650, 1550)));
+        assert_eq!(bg_offsets(343), Some((None, Some(0.20000000298023224), 1650, 1550)));
         // The classic rows have no entry — the caller's bases survive.
         assert_eq!(bg_offsets(9), None);
         assert_eq!(bg_offsets(50), None);

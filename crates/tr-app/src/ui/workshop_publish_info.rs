@@ -881,6 +881,11 @@ pub const HIT_BACK: u32 = 0x7700;
 pub const HIT_PUBLISH: u32 = 0x7701;
 pub const HIT_DISCLAIMER: u32 = 0x7702;
 pub const HIT_PREVIEW: u32 = 0x7703;
+/// The nested 60-px `UIElement` inside the disclaimer `GroupOptionButton`
+/// (`AWorkshopPublishInfoState.cs:226-233`): `GetElementAt` returns it for
+/// the bottom 60 px while the button's own top 4 px return the
+/// `GroupOptionButton` (A08-0398).
+pub const HIT_DISCLAIMER_BODY: u32 = 0x7704;
 pub const HIT_PUBLICITY_BASE: u32 = 0x7710;
 pub const HIT_TAG_BASE: u32 = 0x7720;
 pub const HIT_SCROLLBAR: u32 = 0x7730;
@@ -909,7 +914,20 @@ pub fn hit_id(
     match click_at(l, tag_count, scroll, mouse)? {
         FormClick::Back => Some(HIT_BACK),
         FormClick::Publish => Some(HIT_PUBLISH),
-        FormClick::Disclaimer => Some(HIT_DISCLAIMER),
+        FormClick::Disclaimer => {
+            // `CreateSteamDisclaimer` (`:212-255`): the nested 60-px
+            // `UIElement` is bottom-aligned (button.y+4..+64) and is the
+            // `GetElementAt` target there; only the top 4 px are the group
+            // button itself. `UserInterface.Update` re-fires MouseOver when
+            // the target flips across `button.y+4` (A08-0398).
+            let rect = scrolled(l.list_items[1], scroll);
+            let body = [rect[0], rect[1] + rect[3] - 60.0, rect[2], 60.0];
+            if crate::ui::in_rect(mouse, body) {
+                Some(HIT_DISCLAIMER_BODY)
+            } else {
+                Some(HIT_DISCLAIMER)
+            }
+        }
         FormClick::Preview => Some(HIT_PREVIEW),
         FormClick::Publicity(i) => Some(HIT_PUBLICITY_BASE + i as u32),
         FormClick::Tag(i) => Some(HIT_TAG_BASE + i as u32),
@@ -941,20 +959,28 @@ pub fn click_at(
     }
     let items = effective_items(l, can_scroll);
     let item = |i: usize| scrolled(items[i], scroll);
-    // Publicity radio (`:389-403`).
+    // Publicity radio (`:389-403`). `CreateStylizedCategoryPanel`'s header
+    // `UIText` (`:462-474`) is appended last, so `GetElementAt`'s reverse
+    // walk (`UIElement.cs:333-344`) checks it before `innerPanel` and it
+    // owns the 1-px row its box shares with the first button row
+    // (`plate.y+48`; A08-0397).
     if crate::ui::in_rect(mouse, item(3)) {
-        for i in 0..PUBLICITY_OPTIONS.len() {
-            if crate::ui::in_rect(mouse, publicity_rect(item(3), i)) {
-                return Some(FormClick::Publicity(i));
+        if !category_title_hit(item(3), mouse) {
+            for i in 0..PUBLICITY_OPTIONS.len() {
+                if crate::ui::in_rect(mouse, publicity_rect(item(3), i)) {
+                    return Some(FormClick::Publicity(i));
+                }
             }
         }
         return None;
     }
-    // Tag grid (`:416-434`).
+    // Tag grid (`:416-434`), same title-owned top row as the publicity panel.
     if crate::ui::in_rect(mouse, item(4)) {
-        for i in 0..tag_count {
-            if crate::ui::in_rect(mouse, tag_rect(item(4), tag_count, i)) {
-                return Some(FormClick::Tag(i));
+        if !category_title_hit(item(4), mouse) {
+            for i in 0..tag_count {
+                if crate::ui::in_rect(mouse, tag_rect(item(4), tag_count, i)) {
+                    return Some(FormClick::Tag(i));
+                }
             }
         }
         return None;
@@ -1297,6 +1323,23 @@ fn list_item_hover(mouse: Vec2, list: [f32; 4], item: [f32; 4]) -> bool {
     crate::ui::in_rect(mouse, list) && crate::ui::in_rect(mouse, item)
 }
 
+/// `CreateStylizedCategoryPanel`'s header `UIText` (`:462-474`): HAlign 0,
+/// VAlign 0, Width 100 %, Height 44, Top 5, appended after `innerPanel`.
+/// `GetElementAt` (`UIElement.cs:330-358`) walks children in reverse, so the
+/// title is checked before the publicity/tag buttons and claims its whole
+/// box `plate.y+5..plate.y+49` — including the 1-px row at `plate.y+48`
+/// where the first button row starts (A08-0397).
+fn category_title_hit(panel: [f32; 4], mouse: Vec2) -> bool {
+    crate::ui::in_rect(mouse, [panel[0], panel[1] + 5.0, panel[2], 44.0])
+}
+
+/// The hover target of a publicity/tag `GroupOptionButton`: inside the list
+/// viewport and the button, but not under the category title that
+/// `GetElementAt` returns first (A08-0397).
+fn option_button_hover(mouse: Vec2, list: [f32; 4], panel: [f32; 4], button: [f32; 4]) -> bool {
+    list_item_hover(mouse, list, button) && !category_title_hit(panel, mouse)
+}
+
 /// The sheet the preview frame (list item 2) draws: `_defaultPreviewImageTexture`
 /// only while `state.preview_is_default` holds. `UpdateImagePreview`
 /// (`AWorkshopPublishInfoState.cs:739-763`) swaps the `UIImage` to the decoded
@@ -1309,6 +1352,19 @@ pub fn preview_frame_sheet(
     default_sheet: Option<tr_render::SheetRect>,
 ) -> Option<tr_render::SheetRect> {
     if preview_is_default { default_sheet } else { None }
+}
+
+/// `UIImage.DrawSelf` with `ScaleToFit` (`UIImage.cs:86-89`): the image is
+/// drawn into `dimensions.ToRectangle()`, whose `CalculatedStyle.ToRectangle`
+/// (`CalculatedStyle.cs:15-18`) `(int)`-casts X/Y/Width/Height (truncation) —
+/// unlike the float overload used when `!ScaleToFit`. A08-0400.
+fn preview_image_rect(frame: [f32; 4]) -> [f32; 4] {
+    [
+        (frame[0] + 2.0).trunc(),
+        (frame[1] + 2.0).trunc(),
+        (frame[2] - 4.0).trunc(),
+        (frame[3] - 4.0).trunc(),
+    ]
 }
 
 /// `AWorkshopPublishInfoState.DrawSelf`'s element tree: the panel, the list
@@ -1345,19 +1401,21 @@ pub fn draw_form(
     let list_hover = crate::ui::in_rect(mouse, list);
     if list_hover {
         if crate::ui::in_rect(mouse, scrolled(items[3], state.scroll)) {
-            for i in 0..PUBLICITY_OPTIONS.len() {
-                if crate::ui::in_rect(mouse, publicity_rect(scrolled(items[3], state.scroll), i))
-                {
-                    hovered = Some(HoveredOption::Publicity(i));
+            let panel = scrolled(items[3], state.scroll);
+            if !category_title_hit(panel, mouse) {
+                for i in 0..PUBLICITY_OPTIONS.len() {
+                    if crate::ui::in_rect(mouse, publicity_rect(panel, i)) {
+                        hovered = Some(HoveredOption::Publicity(i));
+                    }
                 }
             }
         } else if crate::ui::in_rect(mouse, scrolled(items[4], state.scroll)) {
-            for i in 0..state.tags.len() {
-                if crate::ui::in_rect(
-                    mouse,
-                    tag_rect(scrolled(items[4], state.scroll), state.tags.len(), i),
-                ) {
-                    hovered = Some(HoveredOption::Tag(i));
+            let panel = scrolled(items[4], state.scroll);
+            if !category_title_hit(panel, mouse) {
+                for i in 0..state.tags.len() {
+                    if crate::ui::in_rect(mouse, tag_rect(panel, state.tags.len(), i)) {
+                        hovered = Some(HoveredOption::Tag(i));
+                    }
                 }
             }
         } else {
@@ -1434,7 +1492,7 @@ pub fn draw_form(
                 // and falls back to `_defaultPreviewImageTexture` only
                 // otherwise (`:755-763`), so the default shows only while
                 // `state.preview_is_default` holds (audit 4 c23485).
-                let inner = [frame[0] + 2.0, frame[1] + 2.0, frame[2] - 4.0, frame[3] - 4.0];
+                let inner = preview_image_rect(frame);
                 if let Some(sheet) = preview_frame_sheet(
                     state.preview_is_default,
                     lookups.workshop_default_preview,
@@ -1509,7 +1567,7 @@ pub fn draw_form(
                         0.7,
                         selected,
                         true,
-                        list_item_hover(mouse, list, br),
+                        option_button_hover(mouse, list, rect, br),
                         lookups.workshop_publicity_icons[i],
                         Some((&label, 1.0, [255; 4])),
                     );
@@ -1529,7 +1587,7 @@ pub fn draw_form(
                         if state.tag_touched[i] { 1.0 } else { 0.7 },
                         state.tag_selected[i],
                         false,
-                        list_item_hover(mouse, list, br),
+                        option_button_hover(mouse, list, rect, br),
                         None,
                         Some((&label, 0.5, [255; 4])),
                     );
@@ -2209,5 +2267,149 @@ mod tests {
         );
         assert!(preview_frame_sheet(false, Some(default)).is_none());
         assert!(preview_frame_sheet(true, None).is_none());
+    }
+
+    /// A08-0397 — `CreateStylizedCategoryPanel` (`:439-476`): the header
+    /// `UIText` (`:462-474`, Top 5, Height 44, appended last) is checked by
+    /// `GetElementAt` before `innerPanel`, so its bottom row (`plate.y+48`)
+    /// belongs to the title, not the top button row that starts there.
+    #[test]
+    fn a08_0397_category_title_owns_the_top_button_row() {
+        let l = form_layout(Vec2::new(1600.0, 900.0), 4);
+        // Publicity panel at y=373: title box 378..422, buttons start 421.
+        let p0 = publicity_rect(l.list_items[3], 0);
+        assert_eq!(p0[1], 421.0);
+        let px = p0[0] + 10.0;
+        assert!(category_title_hit(l.list_items[3], Vec2::new(px, 421.0)));
+        assert_eq!(click_at(&l, 4, 0.0, Vec2::new(px, 421.0)), None);
+        assert_eq!(hit_id(&l, 4, 0.0, Vec2::new(px, 421.0)), None);
+        assert_eq!(
+            click_at(&l, 4, 0.0, Vec2::new(px, 422.0)),
+            Some(FormClick::Publicity(0))
+        );
+        assert_eq!(
+            hit_id(&l, 4, 0.0, Vec2::new(px, 422.0)),
+            Some(HIT_PUBLICITY_BASE)
+        );
+        // Tag row 0 starts at 470+48 = 518; the title box ends at 519.
+        let t0 = tag_rect(l.list_items[4], 4, 0);
+        assert_eq!(t0[1], 518.0);
+        let tx = t0[0] + 10.0;
+        assert_eq!(click_at(&l, 4, 0.0, Vec2::new(tx, 518.0)), None);
+        assert_eq!(
+            click_at(&l, 4, 0.0, Vec2::new(tx, 519.0)),
+            Some(FormClick::Tag(0))
+        );
+        // Row 1 (y=562) is below the title box and still hits.
+        let t3 = tag_rect(l.list_items[4], 4, 3);
+        assert_eq!(t3[1], 562.0);
+        assert_eq!(
+            click_at(&l, 4, 0.0, Vec2::new(t3[0] + 10.0, 562.0)),
+            Some(FormClick::Tag(3))
+        );
+        // Hover highlight uses the same gate, with the list-viewport gate.
+        assert!(!option_button_hover(
+            Vec2::new(px, 421.0),
+            l.list,
+            l.list_items[3],
+            p0
+        ));
+        assert!(option_button_hover(
+            Vec2::new(px, 422.0),
+            l.list,
+            l.list_items[3],
+            p0
+        ));
+        assert!(!option_button_hover(
+            Vec2::new(tx, 518.0),
+            l.list,
+            l.list_items[4],
+            t0
+        ));
+        assert!(option_button_hover(
+            Vec2::new(tx, 519.0),
+            l.list,
+            l.list_items[4],
+            t0
+        ));
+        assert!(option_button_hover(
+            Vec2::new(t3[0] + 10.0, 562.0),
+            l.list,
+            l.list_items[4],
+            t3
+        ));
+        // Outside the list viewport the button never hovers.
+        assert!(!option_button_hover(
+            Vec2::new(px, 422.0),
+            [517.0, 500.0, 566.0, 100.0],
+            l.list_items[3],
+            p0
+        ));
+    }
+
+    /// A08-0398 — `CreateSteamDisclaimer` (`:212-255`): the nested 60-px
+    /// `UIElement` (`:226-233`, VAlign 1) is the `GetElementAt` target for
+    /// the disclaimer's bottom 60 px; only the top 4 px return the
+    /// `GroupOptionButton` itself, so `UserInterface.Update` re-fires
+    /// `MouseOver` when the pointer crosses `button.y+4`.
+    #[test]
+    fn a08_0398_disclaimer_hover_id_splits_at_the_nested_child() {
+        let l = form_layout(Vec2::new(1600.0, 900.0), 4);
+        let item = l.list_items[1];
+        assert_eq!(item[3], 64.0);
+        let x = item[0] + 10.0;
+        assert_eq!(
+            hit_id(&l, 4, 0.0, Vec2::new(x, item[1])),
+            Some(HIT_DISCLAIMER)
+        );
+        assert_eq!(
+            hit_id(&l, 4, 0.0, Vec2::new(x, item[1] + 3.0)),
+            Some(HIT_DISCLAIMER)
+        );
+        assert_eq!(
+            hit_id(&l, 4, 0.0, Vec2::new(x, item[1] + 4.0)),
+            Some(HIT_DISCLAIMER_BODY)
+        );
+        assert_eq!(
+            hit_id(&l, 4, 0.0, Vec2::new(x, item[1] + 63.0)),
+            Some(HIT_DISCLAIMER_BODY)
+        );
+        // The click table still covers the whole 64 px group button.
+        assert_eq!(
+            click_at(&l, 4, 0.0, Vec2::new(x, item[1] + 3.0)),
+            Some(FormClick::Disclaimer)
+        );
+        assert_eq!(
+            click_at(&l, 4, 0.0, Vec2::new(x, item[1] + 4.0)),
+            Some(FormClick::Disclaimer)
+        );
+    }
+
+    /// A08-0400 — `UIImage.ScaleToFit` (`UIImage.cs:86-89`) draws into the
+    /// int-truncated `CalculatedStyle.ToRectangle()` (`CalculatedStyle.cs:15-18`).
+    /// At an odd logical screen width the frame's x carries .5; the preview
+    /// rect must truncate it rather than keep the half pixel.
+    #[test]
+    fn a08_0400_preview_image_rect_truncates_like_to_rectangle() {
+        let l = form_layout(Vec2::new(1601.0, 900.0), 4);
+        let (frame, _) = preview_parts(l.list_items[2]);
+        assert_eq!(frame[0].fract(), 0.5, "frame = {frame:?}");
+        let inner = preview_image_rect(frame);
+        assert_eq!(
+            inner,
+            [
+                (frame[0] + 2.0).trunc(),
+                (frame[1] + 2.0).trunc(),
+                68.0,
+                68.0
+            ]
+        );
+        assert_eq!(inner[0], frame[0].trunc() + 2.0);
+        assert!(inner.iter().all(|v| v.fract() == 0.0));
+        // Even screen width: no fractional part either way.
+        let even = form_layout(Vec2::new(1600.0, 900.0), 4);
+        let (f2, _) = preview_parts(even.list_items[2]);
+        assert_eq!(f2[0].fract(), 0.0);
+        assert_eq!(preview_image_rect(f2), [f2[0] + 2.0, f2[1] + 2.0, 68.0, 68.0]);
     }
 }

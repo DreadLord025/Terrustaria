@@ -2642,12 +2642,12 @@ fn poulder_spread_cells<F>(
     let half = world
         .tile(px, py)
         .is_some_and(|t| t.active() && t.half_brick());
-    if half
-        && py - 1 >= 0
-        && !world
-            .tile(px, py - 1)
-            .is_some_and(|t| crate::collision::solid_or_sloped_tile(t, false))
-    {
+    let above_solid = {
+        let w: &World = world;
+        w.tile(px, py - 1)
+            .is_some_and(|t| crate::collision::solid_or_sloped_tile(w, t, false))
+    };
+    if half && py - 1 >= 0 && !above_solid {
         py -= 1;
     }
     let size = 2.0f32.max(0.1);
@@ -3541,12 +3541,12 @@ pub(crate) fn fluid_spread_death(
     let (mut px, mut py) = (px0, py0);
     // `:71619-71631` — the half-brick push-up.
     let half = world.tile(px, py).is_some_and(|t| t.active() && t.half_brick());
-    if half
-        && py - 1 >= 0
-        && !world
-            .tile(px, py - 1)
-            .is_some_and(|t| crate::collision::solid_or_sloped_tile(t, false))
-    {
+    let above_solid = {
+        let w: &World = world;
+        w.tile(px, py - 1)
+            .is_some_and(|t| crate::collision::solid_or_sloped_tile(w, t, false))
+    };
+    if half && py - 1 >= 0 && !above_solid {
         py -= 1;
     }
     let origin = Vec2::new(px as f32, py as f32);

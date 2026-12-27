@@ -254,7 +254,7 @@ fn draw_label(
     main_color: [f32; 4],
 ) {
     let w = text::hud_text_width(r, lookups, label, 1.0);
-    let h = text::ui_font_height(lookups, 1.0).unwrap_or(8.0);
+    let h = text::ui_font_text_height(lookups, label, 1.0).unwrap_or(8.0);
     let scale = if hovered { 1.1 } else { 0.9 };
     let cx = x + w * 0.5;
     let cy = y + h * 0.5;

@@ -16,6 +16,8 @@
 //! stream through the blanket `WorldGenRand` adapter below (S1-A-4: vanilla's
 //! single `genRand`, `Item.cs:522`).
 
+use std::cell::Cell;
+
 use crate::itemdata::ItemDef;
 use crate::player::Player;
 use tr_core::UnifiedRandom;
@@ -161,16 +163,71 @@ pub(crate) fn explicit_prefix_without_reroll(kind: u16, prefix_want: u16) -> u16
     prefix_want
 }
 
+/// A08-0227 — the RNG-less twin of [`roll_prefix_live`] (`ItemTagHandler.Parse`
+/// `[i/pN,pM:…]` on the measure/hover parses, `ItemTagHandler.cs:88-91`): an
+/// explicit prefix is checked against the item's LIVE stats (the earlier `p`
+/// options already applied) and its multiplier block is applied on success.
+pub(crate) fn explicit_prefix_live(
+    kind: u16,
+    prefix_want: u16,
+    live: &mut PrefixedStats,
+) -> u16 {
+    if prefix_want == 0 || !can_have_prefixes(kind) || crate::registry::item(kind).is_none() {
+        return 0;
+    }
+    let m = Multipliers::stat_switch(prefix_want);
+    if m.rejected_live(live.damage, live.use_animation, live.mana, live.knock_back) {
+        return 0;
+    }
+    apply_prefix_stats(live, prefix_want);
+    prefix_want
+}
+
+thread_local! {
+    /// A01-0027 — the scoped TE-decode raw-prefix mode (see
+    /// [`defer_te_prefix_reroll`]).
+    static TE_PREFIX_DEFER: Cell<bool> = const { Cell::new(false) };
+}
+
+/// A01-0027 — restores [`TE_PREFIX_DEFER`] on drop.
+pub(crate) struct TePrefixDeferGuard {
+    prev: bool,
+}
+
+impl Drop for TePrefixDeferGuard {
+    fn drop(&mut self) {
+        TE_PREFIX_DEFER.with(|c| c.set(self.prev));
+    }
+}
+
+/// A01-0027 — the TE `ReadExtraData` decode scope for `item.Prefix(byte)`
+/// (`Item.cs:498-613`, `TEItemFrame.cs:50-51`). `TeItem::read` carries no RNG,
+/// so inside this scope [`validate_te_prefix`] keeps the raw wire byte of a
+/// prefixable kind (0 and non-prefixable kinds still collapse to 0,
+/// `Item.cs:505-512`) and the caller runs the C# re-roll on its own stream
+/// right after the decode through [`reroll_te_entity_prefixes`] /
+/// [`reroll_wld_tile_entities`] / [`reroll_world_tile_entities`], which wrap
+/// [`apply_loaded_prefix`].
+pub(crate) fn defer_te_prefix_reroll() -> TePrefixDeferGuard {
+    let prev = TE_PREFIX_DEFER.with(|c| c.replace(true));
+    TePrefixDeferGuard { prev }
+}
+
 /// The TE `ReadExtraData` decode gate (`TEItemFrame.cs:50-51` and its five
 /// twins: `item.netDefaults(short); item.Prefix(reader.ReadByte());`), installed
 /// into tr-core (`tr_core::tile_entities::set_te_prefix_validator`). `0` and
-/// non-prefixable kinds collapse to 0 (`Item.cs:505-512`); a prefix whose
-/// rounded stat change is invisible on the kind (`TryGetPrefixStatMultipliers
-/// ForItem`, `:558-562`) resets to 0. The C# retries a rejected byte through
-/// `Next(4)` / `RollAPrefix` on `Main.rand`; `TeItem::read` carries no RNG, so
-/// the re-roll is not reproduced here (the placing/sync paths that do hold the
-/// stream call [`roll_prefix`] directly).
+/// non-prefixable kinds collapse to 0 (`Item.cs:505-512`, no draw). Inside
+/// [`defer_te_prefix_reroll`] a prefixable kind keeps its raw wire byte for the
+/// caller's re-roll pass; outside it (RNG-less decode) the byte goes through
+/// the RNG-less gate [`explicit_prefix_without_reroll`] (a prefix invisible on
+/// the kind resets to 0, `:558-562`).
 fn validate_te_prefix(kind: u16, prefix: u8) -> u8 {
+    if prefix == 0 || !can_have_prefixes(kind) {
+        return 0;
+    }
+    if TE_PREFIX_DEFER.with(|c| c.get()) {
+        return prefix;
+    }
     explicit_prefix_without_reroll(kind, u16::from(prefix)) as u8
 }
 
@@ -628,6 +685,124 @@ pub(crate) fn apply_loaded_prefix<T: PrefixRandom + ?Sized>(
     roll_prefix(kind, i32::from(prefix), rng) as u8
 }
 
+// --- A01-0027: the TE `ReadExtraData` post-decode re-roll pass --------------
+//
+// `validate_te_prefix` under [`defer_te_prefix_reroll`] keeps the raw wire
+// prefix byte; these walkers replay `Item.Prefix(byte)` (`Item.cs:498-613`)
+// slot by slot in the C# `ReadExtraData` order on the caller's stream: an
+// accepted byte takes no draw, a rejected one retries through `Next(4)` /
+// `RollAPrefix` (`:535-568`) — `apply_loaded_prefix` is that exact call.
+
+fn reroll_te_slot<T: PrefixRandom + ?Sized>(
+    slot: &mut Option<tr_core::tile_entities::TeItem>,
+    rng: &mut T,
+) {
+    if let Some(item) = slot.as_mut() {
+        item.prefix = apply_loaded_prefix(item.kind, item.prefix, rng);
+    }
+}
+
+/// The `TeData` item slots in `ReadExtraData` order (item-holder triple;
+/// hat-rack items then dyes, `TEHatRack.cs:86-111`; display-doll equip, dye,
+/// misc, `TEDisplayDoll.cs:217-278`).
+pub(crate) fn reroll_te_data_prefixes<T: PrefixRandom + ?Sized>(
+    data: &mut tr_core::tile_entities::TeData,
+    rng: &mut T,
+) {
+    use tr_core::tile_entities::TeData;
+    match data {
+        TeData::Item(slot) => reroll_te_slot(slot, rng),
+        TeData::HatRack(items, dyes) => {
+            for slot in items.iter_mut().chain(dyes.iter_mut()) {
+                reroll_te_slot(slot, rng);
+            }
+        }
+        TeData::DisplayDoll {
+            equip, dye, misc, ..
+        } => {
+            for slot in equip.iter_mut().chain(dye.iter_mut()) {
+                reroll_te_slot(slot, rng);
+            }
+            reroll_te_slot(misc, rng);
+        }
+        _ => {}
+    }
+}
+
+/// One decoded entity (`TileEntity::read_net` from the `86` sharing message,
+/// `TileEntity::read_cs_save` from the `10` trailer) — A01-0027.
+pub(crate) fn reroll_te_entity_prefixes<T: PrefixRandom + ?Sized>(
+    entity: &mut tr_core::tile_entities::TileEntity,
+    rng: &mut T,
+) {
+    reroll_te_data_prefixes(&mut entity.data, rng);
+}
+
+fn reroll_wld_slot<T: PrefixRandom + ?Sized>(
+    item: &mut tr_core::wld::sections::tile_entities::WldTeItem,
+    rng: &mut T,
+) {
+    if item.kind <= 0 {
+        return; // type 0 (air): `CanHavePrefixes` false, no draw
+    }
+    item.prefix = apply_loaded_prefix(item.kind as u16, item.prefix, rng);
+}
+
+/// The `.wld` TE section records after [`defer_te_prefix_reroll`], in file
+/// order (the C# `LoadTileEntities` → `TileEntity.Read` → `ReadExtraData`
+/// `item.Prefix(byte)` draws, `WorldFile.cs:3377-3392`) — A01-0027. Walks the
+/// raw records, so a record the later validity pass drops still pays its draws
+/// like the C#; the display doll's `gameVersion == 311` tail equate slot is
+/// re-rolled in array order (the port's `WldTeExtra` keeps no version).
+pub(crate) fn reroll_wld_tile_entities<T: PrefixRandom + ?Sized>(
+    records: &mut [tr_core::wld::sections::tile_entities::WldTileEntity],
+    rng: &mut T,
+) {
+    use tr_core::wld::sections::tile_entities::WldTeExtra;
+    for rec in records.iter_mut() {
+        match &mut rec.extra {
+            WldTeExtra::Item { item } => reroll_wld_slot(item, rng),
+            WldTeExtra::HatRack { items, dyes } => {
+                for slot in items.iter_mut().chain(dyes.iter_mut()) {
+                    if let Some(item) = slot.as_mut() {
+                        reroll_wld_slot(item, rng);
+                    }
+                }
+            }
+            WldTeExtra::DisplayDoll {
+                equip, dye, misc, ..
+            } => {
+                for slot in equip.iter_mut().chain(dye.iter_mut()) {
+                    if let Some(item) = slot.as_mut() {
+                        reroll_wld_slot(item, rng);
+                    }
+                }
+                if let Some(item) = misc.as_mut() {
+                    reroll_wld_slot(item, rng);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The live tile entities after the native `.trwld` decode — A01-0027.
+pub(crate) fn reroll_world_tile_entities<T: PrefixRandom + ?Sized>(
+    world: &mut tr_core::World,
+    rng: &mut T,
+) {
+    let ids: Vec<u32> = world
+        .tile_entities
+        .live_entities()
+        .map(|e| e.id)
+        .collect();
+    for id in ids {
+        if let Some(entity) = world.tile_entities.by_id_mut(id) {
+            reroll_te_data_prefixes(&mut entity.data, rng);
+        }
+    }
+}
+
 /// `Item.Prefix`'s multiplier block (`Item.cs:571-611`) applied to a LIVE
 /// item stats snapshot — the C# mutates the `Item` fields in place.
 fn apply_prefix_stats(live: &mut PrefixedStats, prefix: u16) {
@@ -758,28 +933,25 @@ pub(crate) fn reforge_roll(kind: u16, rng: &mut impl PrefixRandom) -> (u16, bool
 // spawns particles AFTER the `Prefix(-2)` roll, all drawing the shared
 // `Main.rand`. The port consumes those draws on the bare-`Main.rand` stand-in
 // (`NamedRngs::global`) in the C#'s order so the shared-stream interleave
-// stays exact; the particle VISUALS are the documented skip (the
-// `npc_ai_empress.rs::do_magic_effect_draws` convention — the port has no
-// `ParticleOrchestrator` renderer). The sounds play through the existing
+// stays exact. The sounds play through the existing
 // `Audio::play_use_sound` façade (the audio-only `GetRandomPitch` draw rides
 // `sound_style_random`, never the gameplay stream).
 //
-// THE WIRING-WAVE FOLD (research/66, W4-e4): the FULL `RainbowRodHit` emitter
-// now lives in `orchestrator_dust.rs::rainbow_rod_hit` and owns every IN-WORLD
-// site (the 79 projectile hit/death, the Kaleidoscope tag). The reforge tail
-// KEEPS this count-only drain as its ONE draw path — the two are disjoint by
-// call site, so no site double-draws (the "keep ONE" reconciliation). The
-// count-only form is exact under the documented empty-pool / on-screen
-// assumption: `Dust.NewDust`'s cull (`Dust.cs:102-108`) and pressure bands
-// (`:121-155`) add no draws when the pool is empty and the spawn is on-screen
-// (the reforge anchors at `LocalPlayer.MountedCenter`, always on-screen), so
-// the 272-draw body is the pool-free contract. With the first free slot past
-// `0.5 * maxDustToDraw` the C# takes a band `Next(5/4/2/3/4)` and can return
-// 6000 before the six draws — an accepted, documented RNG desync (ANALYSIS,
-// S1-P-i45). A pool-aware fold would make the reforge stream
-// occupancy-dependent and re-pin the frozen 602 witness
-// (`the_reforge_tail_consumes_the_cited_draws` + `flow.rs`'s replay), so the
-// tail stays count-only.
+// A01-0028/A01-0066: the live path (`App::reforge_click` ->
+// `reforge_presentation_tail_fx`) routes the two `RainbowRodHit` spawns
+// through the real pool-aware `orchestrator_dust::rainbow_rod_hit` emitter and
+// the three `BestReforge` spawns through `orchestrator_dust::best_reforge`, so
+// the 267-sparkle dust lands in `DustPool` and the `Dust.NewDust` cull /
+// pressure-band draws and early-outs (`Dust.cs:78-155`, `CloneDust`
+// `if (num6 != 6000)`) depend on the live pool occupancy like the C#.
+// The RNG-only callers (the flow replay witnesses, the secret-seed UI draws)
+// keep the count-only helpers below: those are exact under the documented
+// empty-pool / on-screen assumption (`Dust.NewDust`'s cull `Dust.cs:102-108`
+// and pressure bands `:121-155` add no draws when the pool is empty and the
+// spawn is on-screen, and the 267-sparkle body is then the pool-free 272-draw
+// contract). The PrettySparkle / CreativeSacrificeParticle particle-pool
+// requests remain the port-wide renderer skip (research/15: no particle
+// renderer exists); their `Main.rand` draws are still consumed verbatim.
 
 /// `Utils.NextVector2Circular` (`Utils.cs:1293-1296`): the unit draw
 /// (`NextVector2Unit`, one `NextFloat`) THEN a second `NextFloat` radius
@@ -817,11 +989,13 @@ fn reforge_new_dust_draws(rng: &mut UnifiedRandom) {
 /// Total 2 + 6×7 + 12×19 = 272 draws (the settings' own circular is drawn by
 /// the caller, `Main.cs:43012`/`:43017`, BEFORE this spawn).
 ///
-/// KEEP-ONE (the W4-e4 wiring fold, research/66): this count-only drain is
-/// the reforge tail's ONE RainbowRodHit draw path; the full emitter
-/// (`orchestrator_dust.rs::rainbow_rod_hit`) owns the in-world sites only.
-/// The 272 contract holds under the empty-pool / on-screen assumption (the
-/// module note above) — the reforge never culls or hits a pressure band.
+/// The count-only `Spawn_RainbowRodHit` replay (A01-0028): the live reforge
+/// tail (`reforge_presentation_tail_fx`, `fx = Some`) and every in-world site
+/// run the full pool-aware emitter (`orchestrator_dust.rs::rainbow_rod_hit`);
+/// this drain stays for the RNG-only contexts (`fx = None` replays, the
+/// secret-seed UI draws). The 272 contract holds under the empty-pool /
+/// on-screen assumption (the module note above) — a live pool past half
+/// capacity takes the C# pressure-band draws/early-outs instead.
 /// `pub(crate)` so the wiring witness can pin the stream equivalence.
 pub(crate) fn reforge_rainbow_rod_hit_draws(rng: &mut UnifiedRandom) {
     rng.next_float(); // :3464 — num
@@ -926,6 +1100,18 @@ pub(crate) fn secret_seeds_enable_particle_draws(rng: &mut UnifiedRandom) {
     }
 }
 
+/// The live reforge presentation tail context — A01-0028/A01-0066: the
+/// `DustPool` / `SpawnCtx` / `World` the `RainbowRodHit` spawns draw against,
+/// plus the `LocalPlayer.MountedCenter` (and `gravDir`) the C# anchors the
+/// particles at (`Main.cs:43011-43023`).
+pub(crate) struct ReforgeTailFx<'a> {
+    pub dust: &'a mut tr_core::particles::DustPool,
+    pub ctx: &'a tr_core::particles::SpawnCtx,
+    pub world: &'a tr_core::World,
+    pub mounted_center: glam::Vec2,
+    pub grav_dir: f32,
+}
+
 /// The reforge presentation tail (`Main.ReforgeItemInReforgeSlot`,
 /// `Main.cs:43000-43031`): the draws + sounds that follow the `Prefix(-2)`
 /// roll, in the C#'s order on the shared `Main.rand` (the port's `global()`).
@@ -937,8 +1123,23 @@ pub(crate) fn secret_seeds_enable_particle_draws(rng: &mut UnifiedRandom) {
 /// - non-top: `Item37` sound (`:43029`, case-2's one `Next(-6,7)` pitch draw).
 /// `PopupText.NewText` (`:43004`) draws no `Main.rand` at spawn for the reforge
 /// contexts (`PopupText.cs:194-412` — the effects are `ItemCraft`-only), so it
-/// adds no draw. The particle visuals are the documented skip.
-pub(crate) fn reforge_presentation_tail(top_tier: bool, rng: &mut UnifiedRandom, audio: &mut crate::audio::Audio) {
+/// adds no draw.
+///
+/// With `fx = Some(...)` (the live `App::reforge_click` path) the particle
+/// spawns run through the real pool-aware emitters (`orchestrator_dust::
+/// rainbow_rod_hit` / `best_reforge`): the dust is spawned into the live
+/// `DustPool` and the `Dust.NewDust` cull / pressure bands apply; `fx = None`
+/// keeps the count-only replays (exact for an empty on-screen pool).
+pub(crate) fn reforge_presentation_tail_fx(
+    top_tier: bool,
+    rng: &mut UnifiedRandom,
+    audio: &mut crate::audio::Audio,
+    fx: Option<&mut ReforgeTailFx<'_>>,
+) {
+    let Some(fx) = fx else {
+        reforge_presentation_tail(top_tier, rng, audio);
+        return;
+    };
     if top_tier {
         // `:43007` — SoundID.BestReforge (trackable id 42, no gameplay draw;
         // the GetRandomPitch NextFloat rides the audio-only stream).
@@ -948,8 +1149,69 @@ pub(crate) fn reforge_presentation_tail(top_tier: bool, rng: &mut UnifiedRandom,
         {
             audio.play_use_sound(idx as u16, -1.0, -1.0, 0.0, rng);
         }
+        // A01-0028/A01-0066 — `Main.cs:43009-43025` through the live
+        // emitters: `PositionInWorld = MountedCenter + (0, -16 * gravDir)`.
+        let origin = fx.mounted_center + glam::Vec2::new(0.0, -16.0 * fx.grav_dir);
+        // `:43009-43013` — RainbowRodHit #1: `MovementVector = (48,0) +
+        // NextVector2Circular(16,16)`.
+        let movement = glam::Vec2::new(48.0, 0.0)
+            + crate::orchestrator_dust::next_vector2_circular(rng, 16.0, 16.0);
+        let s1 = crate::orchestrator_dust::OrchestraSettings {
+            position: origin,
+            movement,
+            info: 0,
+            invoker: 0,
+        };
+        crate::orchestrator_dust::rainbow_rod_hit(&s1, rng, &mut *fx.dust, fx.ctx, fx.world);
+        // `:43014-43018` — RainbowRodHit #2: `MovementVector = (0,16) +
+        // NextVector2Circular(5,5)`.
+        let movement = glam::Vec2::new(0.0, 16.0)
+            + crate::orchestrator_dust::next_vector2_circular(rng, 5.0, 5.0);
+        let s2 = crate::orchestrator_dust::OrchestraSettings {
+            position: origin,
+            movement,
+            info: 0,
+            invoker: 0,
+        };
+        crate::orchestrator_dust::rainbow_rod_hit(&s2, rng, &mut *fx.dust, fx.ctx, fx.world);
+        // `:43019-43025` — three BestReforge spawns, each preceded by
+        // `PositionInWorld = MountedCenter + NextVector2Circular(16,16)`.
+        for _ in 0..3 {
+            let _offset = crate::orchestrator_dust::next_vector2_circular(rng, 16.0, 16.0);
+            crate::orchestrator_dust::best_reforge(rng);
+        }
+    } else {
+        // `:43029` — SoundID.Item37 (case 2: the GetRandomPitch audio draw,
+        // then ONE Main.rand.Next(-6,7) pitch roll after the attenuation gate).
+        if let Some(idx) = crate::soundid::SOUND_STYLES
+            .iter()
+            .position(|s| s.name == "Item37")
+        {
+            audio.play_use_sound(idx as u16, -1.0, -1.0, 0.0, rng);
+        }
+    }
+}
+
+/// The count-only reforge presentation tail (the RNG-only callers: the flow
+/// replay witnesses and any caller with no live dust pool — exact for an
+/// empty on-screen pool: 2×(2 + 272) + 3×(2 + 16) = 602 draws top-tier, one
+/// `Next(-6,7)` otherwise). `App::reforge_click` uses
+/// [`reforge_presentation_tail_fx`] with the live pool instead.
+pub(crate) fn reforge_presentation_tail(
+    top_tier: bool,
+    rng: &mut UnifiedRandom,
+    audio: &mut crate::audio::Audio,
+) {
+    if top_tier {
+        // `:43007` — SoundID.BestReforge (trackable id 42, no gameplay draw).
+        if let Some(idx) = crate::soundid::SOUND_STYLES
+            .iter()
+            .position(|s| s.name == "BestReforge")
+        {
+            audio.play_use_sound(idx as u16, -1.0, -1.0, 0.0, rng);
+        }
         // `:43009-43013` — RainbowRodHit #1: the settings' MovementVector
-        // circular (`:43012`) then the spawn body.
+        // circular (`:43012`) then the count-only spawn body.
         reforge_circular_draws(rng); // :43012 — NextVector2Circular(16,16)
         reforge_rainbow_rod_hit_draws(rng);
         // `:43014-43018` — RainbowRodHit #2.
@@ -1924,5 +2186,186 @@ mod tests {
             six02.next_float(); // one internal sample each
         }
         assert_eq!(rng_top, six02, "the top-tier tail is 2×274 + 3×18 = 602 draws");
+    }
+
+    /// A01-0027: the TE `ReadExtraData` `item.Prefix(byte)` decode
+    /// (`Item.cs:498-613`) keeps the raw wire byte for a prefixable kind inside
+    /// [`defer_te_prefix_reroll`] and the post-decode walker replays
+    /// `Item.Prefix(byte)` on the caller's stream: rejected -> `Next(4)` +
+    /// `RollAPrefix`, accepted -> byte kept with no draw.
+    #[test]
+    fn a01_0027_te_decode_deferred_reroll_matches_item_prefix() {
+        use tr_core::tile_entities::{TeData, TeItem, TeKind, TileEntity};
+        use tr_core::wld::sections::tile_entities::{WldTeExtra, WldTeItem, WldTileEntity};
+        install_te_prefix_validator();
+        let encoded = |kind: i16, prefix: u8| {
+            let mut w = tr_core::binio::Writer::new();
+            w.i16(kind);
+            w.u8(prefix);
+            w.i16(1);
+            w.into_inner()
+        };
+        // Outside the defer scope the RNG-less gate keeps zeroing a rejected
+        // prefix (3507 Copper Shortsword, damage 5: Dangerous 3 rounds 5*1.05
+        // back to 5, `Item.cs:558-562`).
+        let raw = encoded(3507, 3);
+        let plain = TeItem::read(&mut tr_core::binio::Reader::new(&raw)).expect("triple");
+        assert_eq!(plain.prefix, 0);
+        // Inside the defer scope the raw byte is kept for the re-roll pass;
+        // a non-prefixable kind still collapses to 0 (no draw, `Item.cs:509-512`).
+        let deferred = {
+            let _g = defer_te_prefix_reroll();
+            TeItem::read(&mut tr_core::binio::Reader::new(&raw)).expect("triple")
+        };
+        assert_eq!(deferred, TeItem { kind: 3507, prefix: 3, stack: 1 });
+        let non = {
+            let _g = defer_te_prefix_reroll();
+            TeItem::read(&mut tr_core::binio::Reader::new(&encoded(29, 81))).expect("triple")
+        };
+        assert_eq!(non.prefix, 0, "non-prefixable kind collapses to 0");
+        // The entity walker re-rolls the rejected byte exactly like
+        // `roll_prefix(kind, 3)` (`Next(4)` then `RollAPrefix`).
+        let mut rng = test_rng(0x27A);
+        let mut twin = test_rng(0x27A);
+        let want = roll_prefix(3507, 3, &mut twin);
+        assert_ne!(want, 3);
+        assert_ne!(twin, test_rng(0x27A), "the rejected byte consumed draws");
+        let mut entity = TileEntity {
+            id: 1,
+            x: 2,
+            y: 3,
+            kind: TeKind::ItemFrame,
+            data: TeData::Item(Some(deferred)),
+        };
+        reroll_te_entity_prefixes(&mut entity, &mut rng);
+        assert_eq!(rng, twin, "Next(4) + RollAPrefix draws match roll_prefix(kind, 3)");
+        assert_eq!(
+            entity.data,
+            TeData::Item(Some(TeItem {
+                kind: 3507,
+                prefix: want as u8,
+                stack: 1,
+            }))
+        );
+        // An accepted prefix is kept and consumes no draw.
+        let mut accepted = TeData::Item(Some(TeItem {
+            kind: 3507,
+            prefix: 81,
+            stack: 1,
+        }));
+        let mut rng_ok = test_rng(0x99);
+        let before = rng_ok.clone();
+        reroll_te_data_prefixes(&mut accepted, &mut rng_ok);
+        assert_eq!(rng_ok, before);
+        assert_eq!(
+            accepted,
+            TeData::Item(Some(TeItem {
+                kind: 3507,
+                prefix: 81,
+                stack: 1,
+            }))
+        );
+        // The `.wld` section walker: hat-rack items in file order; a rejected
+        // slot re-rolls, an accepted one (3507/81) takes no draw.
+        let mut records = vec![WldTileEntity {
+            id: 0,
+            ty: TeKind::HatRack as u8,
+            x: 5,
+            y: 5,
+            extra: WldTeExtra::HatRack {
+                items: [
+                    Some(WldTeItem {
+                        kind: 3507,
+                        prefix: 3,
+                        stack: 1,
+                    }),
+                    Some(WldTeItem {
+                        kind: 3507,
+                        prefix: 81,
+                        stack: 1,
+                    }),
+                ],
+                dyes: [None, None],
+            },
+        }];
+        let mut rng_w = test_rng(0x27A);
+        let mut twin_w = test_rng(0x27A);
+        let want_w = roll_prefix(3507, 3, &mut twin_w);
+        reroll_wld_tile_entities(&mut records, &mut rng_w);
+        assert_eq!(rng_w, twin_w, "the .wld walker draws like Item.Prefix(byte)");
+        match &records[0].extra {
+            WldTeExtra::HatRack { items, .. } => {
+                assert_eq!(items[0].as_ref().map(|i| i.prefix), Some(want_w as u8));
+                assert_eq!(items[1].as_ref().map(|i| i.prefix), Some(81));
+            }
+            _ => panic!("hat rack"),
+        }
+    }
+
+    /// A01-0028/A01-0066: the live reforge tail runs through the pool-aware
+    /// `orchestrator_dust::rainbow_rod_hit` emitter — the two RainbowRodHit
+    /// spawns put their 267-sparkle dust (+ clones) into the live `DustPool`,
+    /// and a pool past half capacity takes the `Dust.cs:121-159` pressure-band
+    /// draws the count-only replay cannot model.
+    #[test]
+    fn a01_0028_a01_0066_reforge_tail_spawns_into_the_live_dust_pool() {
+        let w = tr_core::World::new("reforge".into(), 200, 200);
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: glam::Vec2::ZERO,
+            screen_size: glam::Vec2::new(3200.0, 3200.0),
+            max_dust_to_draw: 6000,
+        };
+        let mut audio = crate::audio::Audio::new(None);
+        let mut pool = tr_core::particles::DustPool::new();
+        let mut rng = test_rng(0xB0B);
+        {
+            let mut fx = ReforgeTailFx {
+                dust: &mut pool,
+                ctx: &ctx,
+                world: &w,
+                mounted_center: glam::Vec2::new(900.0, 900.0),
+                grav_dir: 1.0,
+            };
+            reforge_presentation_tail_fx(true, &mut rng, &mut audio, Some(&mut fx));
+        }
+        let active: Vec<_> = pool.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(
+            active.len(),
+            48,
+            "2 RainbowRodHit x 12 dust x (orig + clone) land in the pool"
+        );
+        assert!(active.iter().all(|d| d.dust_type == 267));
+        // An empty on-screen pool at full budget draws exactly the count-only 602.
+        let mut twin = test_rng(0xB0B);
+        let mut twin_audio = crate::audio::Audio::new(None);
+        reforge_presentation_tail(true, &mut twin, &mut twin_audio);
+        assert_eq!(rng, twin, "empty pool / on-screen: live tail == count-only 602");
+        // A pool whose first free slot is past 0.5 * maxDustToDraw takes the
+        // pressure-band draws; the live tail follows it, the count-only cannot.
+        let mut busy = tr_core::particles::DustPool::new();
+        for d in busy.slots_mut().iter_mut().take(3600) {
+            d.active = true;
+        }
+        let mut rng_busy = test_rng(0xB0B);
+        {
+            let mut fx = ReforgeTailFx {
+                dust: &mut busy,
+                ctx: &ctx,
+                world: &w,
+                mounted_center: glam::Vec2::new(900.0, 900.0),
+                grav_dir: 1.0,
+            };
+            reforge_presentation_tail_fx(true, &mut rng_busy, &mut audio, Some(&mut fx));
+        }
+        let mut count_only = test_rng(0xB0B);
+        let mut count_audio = crate::audio::Audio::new(None);
+        reforge_presentation_tail(true, &mut count_only, &mut count_audio);
+        assert_ne!(
+            rng_busy, count_only,
+            "the live pool tail takes the Dust.NewDust pressure-band draws"
+        );
     }
 }

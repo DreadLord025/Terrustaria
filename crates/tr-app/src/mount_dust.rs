@@ -90,6 +90,14 @@ pub(crate) fn math_sign(v: f32) -> i32 {
     }
 }
 
+/// XNA `Vector2.Length()`: `(float)Math.Sqrt(X * X + Y * Y)` — the sum of
+/// squares in f32, the root in double, cast back (A01-0057; the
+/// `bow_launch::safe_normalize` sequence). `Vector2.Distance(a, b)` is the
+/// same over `a - b`.
+fn xna_length(v: Vec2) -> f32 {
+    ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32
+}
+
 /// Sites 3113/3170 — `UseDrill`'s spark pair (`Mount.cs:3118-3128` /
 /// `:3175-3185`), one per picked tile. `aim` = `(tileCentre -
 /// player.Center).ToRotation()` computed by the caller at the pick
@@ -348,7 +356,7 @@ pub(crate) fn basilisk_charge_trail(
 ) {
     let count = (3.0 * charge) as i32; // `:4151` — the float product truncates.
     let target = centre + Vec2::new(sign * 40.0, 12.0); // `:4154`
-    let plen = Vec2::new(pvx, pvy).length();
+    let plen = xna_length(Vec2::new(pvx, pvy)); // `:4162` — `velocity.Length()`
     for _ in 0..count {
         let idx = dust.new_dust(rng, ctx, world, bottom_left, width, 6, 6, 0.0, 0.0, 0, Color::default(), 1.0);
         let d = dust.slot_mut(idx);
@@ -515,7 +523,7 @@ pub(crate) fn confetti_minecart_effect(
     world: &World,
 ) {
     let vel = Vec2::new(p.vx, p.vy);
-    let num = vel.length(); // `:4824`
+    let num = xna_length(vel); // `:4824`
     if (num < 1.0 && rng.next_max(6) != 0) || (num < 3.0 && rng.next_max(3) != 0) {
         return; // `:4825-4828`
     }
@@ -593,7 +601,7 @@ pub(crate) fn witch_broom_trinket(
         d.fade_in = 0.3; // `:4891`
         d.no_light_emittance = true; // `:4892`
     }
-    let num12 = 0.1 + Vec2::new(p.vx, p.vy).length() / 30.0; // `:4896-4897`
+    let num12 = 0.1 + xna_length(Vec2::new(p.vx, p.vy)) / 30.0; // `:4896-4897`
     let (cx, cy) = p.center();
     let centre = Vec2::new(cx, cy);
     let off4 = Vec2::new(18.0 - 20.0 * rng.next_float() * p.facing as f32, 12.0); // `:4898`
@@ -639,7 +647,7 @@ pub(crate) fn drill_mount_trail_v1(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let dist = current.distance(old); // `:5116`
+    let dist = xna_length(current - old); // `:5116`
     if dist > 3.0 {
         let mut num10 = dist as i32 / 3; // `:5118`
         if dist % 3.0 != 0.0 {
@@ -1071,7 +1079,7 @@ mod tests {
         let mut p = parked_player(&w);
         p.vx = 4.0; // num12 = 0.1 + 4/30 ≈ 0.2333
         let origin = Vec2::new(929.0, 896.0);
-        let num12 = 0.1 + Vec2::new(p.vx, p.vy).length() / 30.0;
+        let num12 = 0.1 + xna_length(Vec2::new(p.vx, p.vy)) / 30.0;
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(213);
         let mut mirror = UnifiedRandom::new(213);
@@ -1215,7 +1223,7 @@ mod tests {
         exhaust_minecart_smoke_folded(centre, 1, vel, 31, rot, &mut rng, &mut pool, &c, &w);
         let slots = active(&pool);
         assert_eq!(slots.len(), 2);
-        let mut num2 = 1 + (vel.length() as i32) / 6;
+        let mut num2 = 1 + (xna_length(vel) as i32) / 6;
         for &i in &slots {
             num2 -= 1;
             let off = next_vector2_square(&mut mirror, -1.0, 1.0) * Vec2::new(3.0, 3.0);
@@ -1433,7 +1441,7 @@ pub fn dash_ring_20(
         let d = dust.slot_mut(idx);
         d.position = anchor + spoke * spread; // `:3972`/`:4033`
         // `:3973`/`:4034` — Sign(velocity.Length()) is 0 or 1.
-        d.velocity = spoke + Vec2::new(run_speed - sign_i(vel.length()) as f32, 0.0);
+        d.velocity = spoke + Vec2::new(run_speed - sign_i(xna_length(vel)) as f32, 0.0);
         if vel.x > 0.0 {
             d.velocity.x *= -1.0; // `:3974-3977`/`:4035-4038`
         }
@@ -1619,7 +1627,7 @@ pub fn basilisk_charge_dust(
             d.velocity.y *= 1.0 + 2.0 * rng.next_float(); // `:4157-4160`
         }
         d.velocity += vel * 0.55; // `:4161`
-        d.velocity *= vel.length() / run_speed; // `:4162`
+        d.velocity *= xna_length(vel) / run_speed; // `:4162`
         d.velocity *= charge; // `:4163`
         d.no_gravity = true; // `:4164`
         d.no_light = true; // `:4165`
@@ -1908,7 +1916,7 @@ fn exhaust_minecart_smoke_folded(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let num = vel.length(); // `:4788`
+    let num = xna_length(vel); // `:4788`
     if num < 1.0 && rng.next_max(4) != 0 {
         return; // `:4789-4792` — the Next(4) only when slow.
     }
@@ -1985,7 +1993,7 @@ fn confetti_minecart_burst_folded(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let num = vel.length(); // `:4824`
+    let num = xna_length(vel); // `:4824`
     // `:4825` — the two-clause gate; each Next draws only when its `num`
     // threshold holds and the earlier clause did not already return.
     if num < 1.0 && rng.next_max(6) != 0 {
@@ -2134,7 +2142,7 @@ pub fn drill_mount_trail(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let dist = (anchor_now - anchor_old).length(); // `:5116`
+    let dist = xna_length(anchor_now - anchor_old); // `:5116`
     if dist > 3.0 {
         // `:5118-5122` — the integer step count, +1 on a remainder.
         let mut num10 = dist as i32 / 3;
@@ -2628,7 +2636,7 @@ pub fn pixie_tail(
     if !time_gate {
         return false;
     }
-    let speed_gate = flag || ((rng.next_max(6) + 1) as f32) < vel.length();
+    let speed_gate = flag || ((rng.next_max(6) + 1) as f32) < xna_length(vel);
     if !speed_gate {
         return false;
     }
@@ -2648,7 +2656,7 @@ pub fn pixie_tail(
     if flag {
         d.velocity *= 0.4; // `:5217-5220`
     } else {
-        d.velocity *= 0.04 * vel.length(); // `:5221-5224`
+        d.velocity *= 0.04 * xna_length(vel); // `:5221-5224`
     }
     d.velocity += vel * 0.3; // `:5225`
     d.position += vel * 0.7; // `:5226`
@@ -3708,7 +3716,7 @@ mod tests_union_b {
                 md.velocity.y *= 1.0 + 2.0 * mirror.next_float();
             }
             md.velocity += vel * 0.55;
-            md.velocity *= vel.length() / 10.0;
+            md.velocity *= xna_length(vel) / 10.0;
             md.velocity *= 1.0;
             md.no_gravity = true;
             md.no_light = true;
@@ -3908,7 +3916,7 @@ mod tests_union_b {
         exhaust_minecart_smoke(center, 1, vel, 31, &mut rng, &mut pool, &c, &w);
         let mut mpool = DustPool::new();
         let mut mirror = UnifiedRandom::new(8);
-        let num = vel.length();
+        let num = xna_length(vel);
         let mut num2 = 1 + (num as i32) / 6;
         let mut count = 0;
         while num2 > 0 {
@@ -3974,7 +3982,7 @@ mod tests_union_b {
         confetti_minecart_burst(center, -1, vel, &mut rng, &mut pool, &c, &w);
         let mut mpool = DustPool::new();
         let mut mirror = UnifiedRandom::new(12);
-        let num = vel.length();
+        let num = xna_length(vel);
         let dir = -1.0f32;
         let mut num2 = 1 + (num as i32) / 6;
         let mut count = 0;
@@ -4324,7 +4332,7 @@ mod tests_union_b {
         loop {
             let mut p = UnifiedRandom::new(seed);
             let flag = p.next_max(15) == 0;
-            if flag || ((p.next_max(6) + 1) as f32) < vel.length() {
+            if flag || ((p.next_max(6) + 1) as f32) < xna_length(vel) {
                 break;
             }
             seed += 1;
@@ -4349,7 +4357,7 @@ mod tests_union_b {
         if flag {
             md.velocity *= 0.4;
         } else {
-            md.velocity *= 0.04 * vel.length();
+            md.velocity *= 0.04 * xna_length(vel);
         }
         md.velocity += vel * 0.3;
         md.position += vel * 0.7;
@@ -4887,5 +4895,22 @@ mod tests_union_b {
                 seed + 1
             );
         }
+    }
+
+    /// A01-0057 — XNA `Vector2.Length()` is `(float)Math.Sqrt(X*X + Y*Y)`
+    /// (f32 sum of squares, double root, narrowed) and `Vector2.Distance`
+    /// is the same over the difference: the mount emitters' gates and
+    /// velocity scales read it (`Mount.cs:3973`, `:4162`, `:4788`, `:4824`,
+    /// `:4897`, `:5116`, `:5211`).
+    #[test]
+    fn a01_0057_xna_length_is_vector2_length() {
+        assert_eq!(xna_length(Vec2::new(3.0, 4.0)), 5.0);
+        assert_eq!(xna_length(Vec2::new(1.0, 2.0)).to_bits(), 0x400f1bbd); // sqrt 5
+        assert_eq!(xna_length(Vec2::new(2.0, 3.0)).to_bits(), 0x4066c15a); // sqrt 13
+        assert_eq!(xna_length(Vec2::ZERO), 0.0);
+        // `Vector2.Distance(a, b)` == `Length(a - b)` (drill trail, `:5116`).
+        let a = Vec2::new(902.0, 900.0);
+        let b = Vec2::new(900.0, 900.0);
+        assert_eq!(xna_length(a - b), 2.0);
     }
 }

@@ -57,9 +57,18 @@ fn custom_boss_types(npc_type: i32) -> Option<(&'static [i32], Option<&'static s
     })
 }
 
-/// `NPC.type` for the port's kind (`bestiary` net id, the `spawn_heals`
-/// convention — slime variants map to their bestiary type).
+/// `NPC.type` for the port's kind (`bestiary` net id fallback, the
+/// `spawn_heals` convention; A02-0128: slime variants keep vanilla type 1).
 fn npc_net_type(npc: &Npc) -> i32 {
+    // A02-0128 / `NPCDamageTracker.cs:140`: every slime variant keeps the
+    // vanilla `NPC.type == 1` (`SetDefaultsFromNetId` runs `SetDefaults(1)`
+    // and only then overwrites `netID = id`, `NPC.cs:7688-7696`, `:8373`).
+    // The negative bestiary net ids are credit/save ids only; the King Slime
+    // tracker (`RegisterMobsForBoss(50, 1, 535)`) must see type 1 for the
+    // Red/Green/... variants too.
+    if npc.kind == crate::npc::NpcKind::Slime {
+        return 1;
+    }
     crate::bestiary::try_entry_for_npc(npc.kind, npc.slime)
         .map(|e| e.net_id)
         .unwrap_or_else(|| npc.kind.net_id())
@@ -90,15 +99,6 @@ struct CreditEntry {
     key: CreditKey,
     damage: i32,
     hit_count: i32,
-}
-
-impl CreditEntry {
-    fn display_name(&self) -> String {
-        match &self.key {
-            CreditKey::World => crate::lang::text("BossDamageCommand.WorldCreditName"),
-            CreditKey::Player { name } => name.clone(),
-        }
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -210,6 +210,13 @@ impl DamageTracker {
     /// `BossDamageTracker.cs:50-72`). The boss arm reads the live roster in
     /// place of `NPC.npcsFoundForCheckActive` (refreshed each tick by
     /// `NPC.UpdateFoundActiveNPCs`).
+    ///
+    /// A10-0058: a dead clone (`hp <= 0`) still in the roster is a pending
+    /// death — the port defers C#'s `checkDead` -> `NPCLoot` ->
+    /// `BossKilled` (`NPC.cs:79977`) to the death batch at the end of
+    /// `update_npcs`, after this update. C# still has the NPC `active` at the
+    /// tick-head `UpdateFoundActiveNPCs` and retires the tracker on the next
+    /// tick, so the pending clone must count as active here too.
     fn is_active(
         &self,
         npcs: &[Npc],
@@ -233,7 +240,7 @@ impl DamageTracker {
                 custom,
                 ..
             } => {
-                let live = |t: i32| npcs.iter().any(|n| n.hp > 0 && npc_net_type(n) == t);
+                let live = |t: i32| npcs.iter().any(|n| npc_net_type(n) == t);
                 if *custom {
                     group.iter().any(|&t| live(t))
                 } else {
@@ -303,19 +310,26 @@ impl DamageTracker {
         }
     }
 
-    /// `Name` (`InvasionDamageTracker.cs:22-30`,
-    /// `BossDamageTracker.cs:13-23`).
-    fn name(&self) -> String {
+    /// `Name` key (`InvasionDamageTracker.cs:22-30`,
+    /// `BossDamageTracker.cs:13-23`): `None` mirrors `LocalizedText.Empty`.
+    fn name_key(&self) -> Option<String> {
         match &self.kind {
-            TrackerKind::Invasion { group } => invasion_name_key(*group)
-                .map(crate::lang::text)
-                .unwrap_or_default(),
+            TrackerKind::Invasion { group } => invasion_name_key(*group).map(str::to_string),
             TrackerKind::Boss {
                 npc_type, name_key, ..
             } => match name_key {
-                Some(key) => crate::lang::text(key),
-                None => crate::lang::npc_name(*npc_type),
+                Some(key) => Some((*key).to_string()),
+                None => crate::lang::npc_name_key(*npc_type),
             },
+        }
+    }
+
+    /// `Name.ToNetworkText()` (`LocalizedText.cs:136-139`): keyed so each
+    /// client resolves the boss/invasion name in its own culture.
+    fn name_wire(&self) -> crate::chat::WireText {
+        match self.name_key() {
+            Some(key) => crate::chat::WireText::key(&key, Vec::new()),
+            None => crate::chat::WireText::literal(String::new()),
         }
     }
 
@@ -332,12 +346,16 @@ impl DamageTracker {
         }
     }
 
-    /// `GetReport` (`NPCDamageTracker.cs:363-410`) rendered to its final
-    /// display string (the NetworkText substitutions are resolved here; the
-    /// own-name row keeps the `[c/FFAF00:...]` wrapper).
-    fn report(&self, for_player: &str) -> String {
+    /// `GetReport` (`NPCDamageTracker.cs:363-410`) as its `NetworkText`:
+    /// `FromFormattable(template, [FromKey("BossDamageCommand.Title", Name),
+    /// KillTime key, credit names / WorldCreditName key ...])`, the
+    /// recipient's own row wrapped in `[c/FFAF00:...]`. The wire keeps modes
+    /// 1/2 so each client localizes the title/kill-time/world-credit rows
+    /// (A09-0173).
+    fn report_wire(&self, for_player: &str) -> Option<crate::chat::WireText> {
+        use crate::chat::WireText;
         if self.credits.is_empty() {
-            return String::new();
+            return None;
         }
         // `_list.Sort()` (`:365`, `CreditEntry.CompareTo` `:28-40`): damage
         // descending, then hit count descending, stable.
@@ -354,13 +372,21 @@ impl DamageTracker {
             .map(|e| e.damage.to_string().len())
             .max()
             .unwrap_or(0);
-        let mut out = crate::lang::text_args("BossDamageCommand.Title", &[self.name()]);
+        let mut subs: Vec<WireText> = Vec::with_capacity(list.len() + 2);
+        subs.push(WireText::key(
+            "BossDamageCommand.Title",
+            vec![self.name_wire()],
+        ));
+        let mut template = String::from("{0}");
         if let Some(key) = self.kill_time_key() {
+            template.push_str("\n{1}");
             let secs = self.last_hit_time as f64 / 60.0;
             let mins = (secs / 60.0) as i64;
             let rem = (secs % 60.0) as i64;
-            out.push('\n');
-            out.push_str(&crate::lang::text_args(key, &[format!("{mins}:{rem:02}")]));
+            subs.push(WireText::key(
+                key,
+                vec![WireText::literal(format!("{mins}:{rem:02}"))],
+            ));
         }
         for (i, e) in list.iter().enumerate() {
             let mut row = format!("{}%", pct[i]);
@@ -371,18 +397,37 @@ impl DamageTracker {
             while row.chars().count() < 8 + max_len {
                 row.push(' ');
             }
-            row.push_str(&e.display_name());
-            let own = matches!(&e.key, CreditKey::Player { name } if name.as_str() == for_player);
-            out.push('\n');
+            // `stringBuilder2.Append('{').Append(list.Count).Append('}')`
+            // runs BEFORE `list.Add(creditEntry.Name)` (`:394-395`).
+            row.push('{');
+            row.push_str(&subs.len().to_string());
+            row.push('}');
+            subs.push(match &e.key {
+                CreditKey::World => {
+                    WireText::key("BossDamageCommand.WorldCreditName", Vec::new())
+                }
+                CreditKey::Player { name } => WireText::literal(name.clone()),
+            });
+            let own =
+                matches!(&e.key, CreditKey::Player { name } if name.as_str() == for_player);
+            template.push('\n');
             if own {
-                out.push_str("[c/FFAF00:");
-                out.push_str(&row);
-                out.push(']');
+                template.push_str("[c/FFAF00:");
+                template.push_str(&row);
+                template.push(']');
             } else {
-                out.push_str(&row);
+                template.push_str(&row);
             }
         }
-        out
+        Some(WireText::formattable(&template, subs))
+    }
+
+    /// `GetReport` (`NPCDamageTracker.cs:363-410`) rendered to its final
+    /// display string (`NetworkText.ToString()` in the active culture).
+    fn report(&self, for_player: &str) -> String {
+        self.report_wire(for_player)
+            .map(|w| w.resolve())
+            .unwrap_or_default()
     }
 }
 
@@ -508,9 +553,12 @@ impl NpcDamageTrackerSet {
         self.active.last_mut()
     }
 
-    /// `NPCDamageTracker.AddDamage` (`:213-228`). `life_before` is the
-    /// victim's pre-strike life (the C# `Math.Min(damage, npc.life)` runs
-    /// before the `life -= num` write, `NPC.cs:82356` → `:82368`).
+    /// `NPCDamageTracker.AddDamage` (`:213-228`). A02-0129: `life_before`
+    /// is the CARRIER's (`GetRealActiveNPC` `realLife` redirect, `:170-181`)
+    /// pre-strike life — the C# `npc.life <= 0` gate and the
+    /// `Math.Min(damage, npc.life)` cap (`:215-227`) read the carrier's pool
+    /// before the `life -= num` write (`NPC.cs:82356` → `:82368`), never the
+    /// struck segment's own life.
     pub(crate) fn add_damage(
         &mut self,
         npcs: &[Npc],
@@ -535,9 +583,9 @@ impl NpcDamageTrackerSet {
         }
     }
 
-    /// `NPCDamageTracker.AddDamageToLastAttack` (`:230-236`; the EoW/BoC
-    /// segment fold `NPC.cs:52090-52110`).
-    #[allow(dead_code)] // `NPC.cs:52090-52110` segment fold: API ported, hook site not wired yet
+    /// `NPCDamageTracker.AddDamageToLastAttack` (`:230-236`; the EoW
+    /// segment fold `NPC.cs:52090-52110`, wired from the worm pass in
+    /// `world_sim/npcs.rs` — A02-0068).
     pub(crate) fn add_damage_to_last_attack(&mut self, npcs: &[Npc], idx: usize, life: i32) {
         if life <= 0 {
             return;
@@ -557,11 +605,12 @@ impl NpcDamageTrackerSet {
     }
 
     /// `NPCDamageTracker.BossKilled` (`:243-249`; `NPC.cs:79977`).
-    pub(crate) fn boss_killed(&mut self, npcs: &[Npc], idx: usize) {
-        let real = Npc::carrier_index(npcs, idx).unwrap_or(idx);
-        let Some(npc) = npcs.get(real) else {
-            return;
-        };
+    ///
+    /// A10-0058 / A10-0039: the death batch runs after the `hp > 0` retain
+    /// dropped the dying NPC from `app.npcs`, so the caller passes the dead
+    /// clone (`dead` batch) instead of a roster index; match the active
+    /// tracker by the clone's type (`TryGetTrackerFor` -> `IncludeDamageFor`).
+    pub(crate) fn boss_killed(&mut self, npc: &Npc) {
         let npc_type = npc_net_type(npc);
         if let Some(pos) = self
             .active
@@ -579,6 +628,16 @@ impl NpcDamageTrackerSet {
             .iter()
             .map(|t| t.report(for_player))
             .filter(|s| !s.is_empty())
+            .collect()
+    }
+
+    /// `NPCDamageTracker.RecentAttempts()` (`:262-265`) as the `NetworkText`
+    /// of `GetReport` (`:363-410`): the Formattable/keyed wire form the host
+    /// sends per recipient (`BossDamageCommand.cs:19`, A09-0173).
+    pub(crate) fn recent_report_wires(&self, for_player: &str) -> Vec<crate::chat::WireText> {
+        self.recent_finished
+            .iter()
+            .filter_map(|t| t.report_wire(for_player))
             .collect()
     }
 }
@@ -632,5 +691,190 @@ mod tests {
         assert!(set.active.is_empty());
         assert_eq!(set.recent_finished.len(), 1, "non-empty attempt kept");
         assert_eq!(set.recent_reports("Belsin").len(), 1);
+    }
+
+    /// A10-0058 / A10-0039 — a boss struck to `hp <= 0` before the NPC phase
+    /// (`NPCDamageTracker.cs:267-285`, `NPC.cs:7268-7270`) keeps its tracker
+    /// active through the deferred dead batch: the pending-death clone still
+    /// counts as active in `update`, `boss_killed` marks it from the dead
+    /// clone (already dropped from `app.npcs` by the `hp > 0` retain), and
+    /// the report prints KillTime instead of KillTimeEscaped.
+    #[test]
+    fn a10_0058_boss_killed_before_the_dead_batch_reports_kill_time() {
+        let mut set = NpcDamageTrackerSet::default();
+        let mut slime = Npc::new(crate::npc::NpcKind::KingSlime, 0.0, 0.0, 1, 0.0);
+        slime.boss = true;
+        let life_before = slime.hp;
+        assert!(life_before > 40, "King Slime life {life_before}");
+        set.add_damage(std::slice::from_ref(&slime), 0, 0, 40, life_before, Some("Belsin"));
+        assert_eq!(set.active.len(), 1);
+        assert_eq!(
+            set.active[0].kill_time_key(),
+            Some("BossDamageCommand.KillTimeEscaped")
+        );
+        // Killing blow lands before `update_npcs`: the dead clone is still in
+        // `app.npcs` when the tick-head `update` runs.
+        let mut dead = slime;
+        dead.hp = 0;
+        let pending = [dead.clone()];
+        set.update(&pending, 0, false, false);
+        assert_eq!(set.active.len(), 1, "the pending death clone keeps the tracker");
+        assert!(set.recent_finished.is_empty());
+        // Death batch: retain drops the clone, then `boss_killed(&dead)`.
+        set.boss_killed(&dead);
+        assert!(matches!(
+            &set.active[0].kind,
+            TrackerKind::Boss { killed: true, .. }
+        ));
+        set.update(&[], 0, false, false);
+        assert!(set.active.is_empty());
+        assert_eq!(set.recent_finished.len(), 1);
+        assert_eq!(
+            set.recent_finished[0].kill_time_key(),
+            Some("BossDamageCommand.KillTime")
+        );
+        let report = set.recent_reports("Belsin").remove(0);
+        assert!(report.contains("100%  40"), "damage row: {report}");
+        assert!(
+            report.contains(&crate::lang::text_args(
+                "BossDamageCommand.KillTime",
+                &["0:00".to_string()]
+            )),
+            "KillTime line: {report}"
+        );
+        assert!(
+            !report.contains(&crate::lang::text("BossDamageCommand.KillTimeEscaped")),
+            "no escaped line: {report}"
+        );
+    }
+
+    /// A02-0128 / `NPCDamageTracker.cs:140`: every slime variant keeps the
+    /// vanilla `NPC.type == 1` (`SetDefaultsFromNetId` -> `SetDefaults(1)`,
+    /// then `netID = id`; `NPC.cs:7688-7696`, `:8373`), so the King Slime
+    /// tracker (`RegisterMobsForBoss(50, 1, 535)`) must credit damage dealt to
+    /// ANY slime variant — not only Blue (net_id 1).
+    #[test]
+    fn a02_0128_slime_variants_credit_the_king_slime_tracker() {
+        use crate::npc::{NpcKind, SlimeVariant};
+        let mut king = Npc::new(NpcKind::KingSlime, 0.0, 0.0, 1, 0.0);
+        king.boss = true;
+        let king_hp = king.hp;
+        assert!(king_hp >= 10, "King Slime life {king_hp}");
+        let mut set = NpcDamageTrackerSet::default();
+        set.add_damage(std::slice::from_ref(&king), 0, 0, 10, king_hp, Some("Belsin"));
+        assert_eq!(set.active.len(), 1);
+        assert!(matches!(
+            &set.active[0].kind,
+            TrackerKind::Boss { npc_type: 50, .. }
+        ));
+        let mut expected = 10;
+        for variant in [
+            SlimeVariant::Blue,
+            SlimeVariant::Green,
+            SlimeVariant::Pinky,
+            SlimeVariant::Baby,
+            SlimeVariant::Black,
+            SlimeVariant::Purple,
+            SlimeVariant::Red,
+            SlimeVariant::Yellow,
+            SlimeVariant::Jungle,
+            SlimeVariant::Slimeling,
+        ] {
+            let mut slime = Npc::new(NpcKind::Slime, 0.0, 0.0, 1, 0.0);
+            slime.slime = variant;
+            assert_eq!(npc_net_type(&slime), 1, "{variant:?} keeps NPC.type 1");
+            let life = slime.hp.max(1);
+            set.add_damage(std::slice::from_ref(&slime), 0, 1, 7, life, Some("Alex"));
+            expected += 7;
+        }
+        assert_eq!(set.active.len(), 1, "all slimes feed the one King Slime tracker");
+        assert_eq!(set.active[0].credits.len(), 2);
+        let alex = set.active[0]
+            .credits
+            .iter()
+            .find(|e| e.key == CreditKey::Player { name: "Alex".to_string() })
+            .expect("the slime damage credited to Alex");
+        assert_eq!(alex.damage, expected - 10, "all 10 variants credited");
+        assert_eq!(alex.hit_count, 10);
+        assert!(set.active[0].report("Belsin").contains("Alex"));
+    }
+
+    /// A02-0129 / `NPCDamageTracker.cs:170-181,213-227`: the tracker's
+    /// `npc.life <= 0` gate and `Math.Min(damage, npc.life)` cap use the
+    /// CARRIER's pre-hit life after the `realLife` redirect — not the struck
+    /// segment's own life.
+    #[test]
+    fn a02_0129_add_damage_caps_at_the_carrier_pre_hit_life() {
+        use crate::npc::NpcKind;
+        let mut head = Npc::new(NpcKind::TheDestroyer, 0.0, 0.0, 1, 0.0);
+        head.boss = true;
+        head.worm_id = 7;
+        head.seg_index = 0;
+        head.hp = 100;
+        let mut body = Npc::new(NpcKind::TheDestroyerBody, 0.0, 0.0, 1, 0.0);
+        body.worm_id = 7;
+        body.seg_index = 1;
+        body.hp = 500; // the segment's own life is far above the pool
+        let npcs = vec![head, body];
+        let mut set = NpcDamageTrackerSet::default();
+        // The caller passes the carrier's pre-hit life (100): the overkill
+        // 140 is capped to 100 even though the segment reports 500.
+        set.add_damage(&npcs, 1, 0, 140, 100, Some("Belsin"));
+        assert_eq!(set.active.len(), 1, "the carrier (head, boss) opens the tracker");
+        assert_eq!(set.active[0].credits[0].damage, 100);
+        // A dead carrier (pre-hit life 0) gates the credit (`npc.life <= 0`).
+        let mut dead = NpcDamageTrackerSet::default();
+        dead.add_damage(&npcs, 1, 0, 25, 0, Some("Belsin"));
+        assert!(dead.active.is_empty(), "no tracker fed by a dead carrier");
+    }
+
+    /// A02-0068 / `NPCDamageTracker.cs:230-236,328-331`: the EoW segment fold
+    /// adds the remaining life to the LAST attacker only (no new hit count, no
+    /// last-hit-time reset) and ignores a non-positive life.
+    #[test]
+    fn a02_0068_add_damage_to_last_attack_credits_only_the_last_attacker() {
+        use crate::npc::NpcKind;
+        let mut seg = Npc::new(NpcKind::EaterOfWorldsHead, 0.0, 0.0, 1, 0.0);
+        seg.worm_id = 5;
+        seg.seg_index = 0;
+        seg.worm_inited = true;
+        seg.hp = 150;
+        let npcs = vec![seg];
+        let mut set = NpcDamageTrackerSet::default();
+        set.add_damage(&npcs, 0, 0, 40, 150, Some("Belsin"));
+        set.add_damage(&npcs, 0, 255, 10, 110, None);
+        set.add_damage(&npcs, 0, 0, 5, 100, Some("Belsin"));
+        set.active[0].tick();
+        set.add_damage_to_last_attack(&npcs, 0, 95);
+        let t = &set.active[0];
+        assert_eq!(t.credits.len(), 2);
+        assert_eq!(t.credits[0].damage, 140, "last attacker: 40 + 5 + 95");
+        assert_eq!(t.credits[0].hit_count, 2, "the fold is not a hit");
+        assert_eq!(t.credits[1].damage, 10, "earlier attacker untouched");
+        assert_eq!(t.last_hit_time, 0, "last-hit time untouched");
+        set.add_damage_to_last_attack(&npcs, 0, 0);
+        assert_eq!(set.active[0].credits[0].damage, 140, "life <= 0 is ignored");
+    }
+
+    /// A02-0130 / `NPC.cs:82354`: `Main.netMode != 1` gates the `AddDamage`
+    /// funnels — the melee strike and the projectile drain feed the trackers
+    /// only when `!app.is_client()`.
+    #[test]
+    fn a02_0130_add_damage_call_sites_are_gated_off_clients() {
+        let editing = include_str!("world_sim/editing.rs");
+        assert!(editing.contains(
+            "if landed && !app.npcs[idx].immortal && !app.is_client() {"
+        ));
+        let projectiles = include_str!("world_sim/projectiles.rs");
+        let drain = projectiles
+            .find("let damage_events = app.projectiles.drain_npc_damage_events();")
+            .expect("the projectile damage drain");
+        let gate = projectiles[drain..]
+            .find("if !app.is_client() {")
+            .expect("the client gate after the drain");
+        let feed = projectiles[drain..]
+            .find("for (idx, owner, damage) in damage_events {")
+            .expect("the host-only feed");
+        assert!(gate < feed, "the projectile drain is gated before feeding trackers");
     }
 }

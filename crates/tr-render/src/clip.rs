@@ -26,7 +26,7 @@
 //! stamped into each `SpriteInstance` (`clip`) and the fragment shader discards
 //! the fragments outside it. A pixel mask at the fragment stage is the faithful
 //! equivalent of XNA's scissor test (unlike shrinking the quad geometry, which
-//! would move the half-texel sampling inset and shift edge pixels).
+//! would perturb the uv interpolation and shift edge pixels).
 
 /// A screen-space rect `[x, y, w, h]`, in framebuffer pixels (the UI camera is
 /// identity at zoom 1, so `ui::in_rect`'s space is this one).

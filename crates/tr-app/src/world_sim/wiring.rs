@@ -48,6 +48,9 @@ pub(crate) fn stamp_wiring_entity_boxes(app: &mut App) {
         .npcs
         .iter()
         .filter(|n| n.hp > 0)
+        // A05-0073 — `NPC.MechSpawn` scans only `i < Main.maxNPCs`
+        // (`NPC.cs:7459`): the snapshot stops at the first 200 live rows.
+        .take(crate::npc_ai_style59::MAX_NPCS as usize)
         .map(|n| (n.x, n.y, n.kind.cs_id()))
         .collect();
     app.wiring.set_npc_mech_snapshot(npcs);
@@ -279,6 +282,9 @@ pub(crate) fn update_pressure_plate_wakeup(app: &mut App) {
 /// seam. One insertion-ordered list preserves that sequence across the drain.
 enum TeleportReplay {
     Player(crate::main_dust::PlayerTeleportReq),
+    /// A05-0088 — a remote peer's pad move (`Wiring.cs:3227-3243`): the host
+    /// moves `Main.player[j]` and broadcasts `SendData(65, ..., 0, j, x, y)`.
+    Peer { slot: u32, new_x: f32, new_y: f32 },
     Npc(crate::main_dust::NpcTeleportReq),
 }
 
@@ -298,6 +304,7 @@ enum TeleportReplay {
 /// (the hook caller re-stamps the entity boxes).
 fn queue_pad_pair(
     player: &mut Option<Player>,
+    peers: &mut std::collections::HashMap<u32, crate::net::PlayerNet>,
     npcs: &mut [Npc],
     replays: &mut Vec<TeleportReplay>,
     from: (f32, f32),
@@ -310,6 +317,10 @@ fn queue_pad_pair(
     let (bx, by) = pad(to);
     let mut moved = false;
     let mut player_done = false;
+    // A05-0088 — `Wiring.cs:3229-3232`: `Main.player[j].teleporting` stays set
+    // across both pad iterations of one `Teleport()` call, so each remote
+    // peer can move at most once per pair.
+    let mut peer_done: Vec<u32> = Vec::new();
     let mut npc_done: Vec<usize> = Vec::new();
     for (ox, oy, dx, dy) in [
         (ax, ay, (bx - ax) as f32, (by - ay) as f32),
@@ -362,6 +373,39 @@ fn queue_pad_pair(
                             p.teleport_move_inline_latch(nx, ny, style);
                             moved = true;
                         }
+                    }
+                }
+            }
+        }
+        // A05-0088 — `Wiring.cs:3227-3243`: the player loop walks all 255
+        // slots, so remote peers under their own slots move too. The host
+        // copy moves inline (the hook re-stamps the boxes) and the `65
+        // TeleportEntity` kind 0 for the peer's slot drains with the replay.
+        // Membership is `active`; `!dead` + `hp > 0` mirror the C# gate and
+        // `PlayerNet::hitbox()` the live `Main.player[j].Hitbox`.
+        if !block_player {
+            let mut slots: Vec<u32> = peers.keys().copied().collect();
+            slots.sort_unstable();
+            for slot in slots {
+                if peer_done.contains(&slot) {
+                    continue;
+                }
+                let Some(peer) = peers.get_mut(&slot) else {
+                    continue;
+                };
+                if peer.dead || peer.hp <= 0 {
+                    continue;
+                }
+                let (hx, hy, hw, hh) = peer.hitbox();
+                if hits(hx as f32, hy as f32, hw as f32, hh as f32) {
+                    peer_done.push(slot);
+                    let (old_x, old_y) = (peer.x, peer.y);
+                    let (new_x, new_y) = (old_x + dx, old_y + dy);
+                    replays.push(TeleportReplay::Peer { slot, new_x, new_y });
+                    if move_now {
+                        peer.x = new_x;
+                        peer.y = new_y;
+                        moved = true;
                     }
                 }
             }
@@ -471,6 +515,9 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
             .npcs
             .iter()
             .filter(|n| n.hp > 0)
+            // A05-0073 — `NPC.MechSpawn` scans only `i < Main.maxNPCs`
+            // (`NPC.cs:7459`): the snapshot stops at the first 200 live rows.
+            .take(crate::npc_ai_style59::MAX_NPCS as usize)
             .map(|n| (n.x, n.y, n.kind.cs_id()))
             .collect();
         app.wiring.set_npc_mech_snapshot(npcs);
@@ -507,6 +554,7 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                             event: ((f32, f32), (f32, f32), bool)| {
                 let moved = queue_pad_pair(
                     &mut app.player,
+                    &mut app.remote_players,
                     &mut app.npcs,
                     &mut teleport_replays,
                     event.0,
@@ -568,6 +616,9 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                         app.npcs
                             .iter()
                             .filter(|n| n.hp > 0)
+                            // A05-0073 — `NPC.MechSpawn` (`NPC.cs:7459`) scans
+                            // only the first `Main.maxNPCs` rows.
+                            .take(crate::npc_ai_style59::MAX_NPCS as usize)
                             .map(|n| (n.x, n.y, n.kind.cs_id())),
                         &caps,
                         npc_id as u16,
@@ -583,7 +634,11 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                         npc.npc_slots = 0.0;
                         npc.spawned_from_statue = true;
                         npc.can_be_replaced_by_other_npcs = true;
-                        app.npcs.push(npc);
+                        // A05-0073 — `NPC.NewNPC` -> `GetAvailableNPCSlot`
+                        // (`NPC.cs:81776-81807`): append below 200 live rows,
+                        // else overwrite the first replaceable row, else no
+                        // spawn (`:81773`).
+                        crate::npc::place_new_npc(&mut app.npcs, npc);
                     }
                 }
                 tr_core::wiring::StatueSpawn::BlockedPoof {
@@ -605,6 +660,9 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                         app.npcs
                             .iter()
                             .filter(|n| n.hp > 0)
+                            // A05-0073 — `NPC.MechSpawn` (`NPC.cs:7459`) scans
+                            // only the first `Main.maxNPCs` rows.
+                            .take(crate::npc_ai_style59::MAX_NPCS as usize)
                             .map(|n| (n.x, n.y, n.kind.cs_id())),
                         &caps,
                         npc_id as u16,
@@ -845,6 +903,7 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         for (from, to, block_player) in app.wiring.take_teleport_events() {
             let _ = queue_pad_pair(
                 &mut app.player,
+                &mut app.remote_players,
                 &mut app.npcs,
                 &mut teleport_replays,
                 from,
@@ -940,6 +999,39 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                 // 0, j, vector2.X, vector2.Y);` — host-only by the helper's
                 // role dispatch (A09-0029).
                 app.send_player_teleport_65(nx, ny, 0, 0, None);
+            }
+            TeleportReplay::Peer { slot, new_x, new_y } => {
+                // A05-0088 — `Wiring.cs:3237-3242`: `Main.player[j].Teleport`
+                // writes the position, zeroes `netOffset` and latches
+                // `teleportTime = 1f`/`teleportStyle = 0`; the server then
+                // sends `SendData(65, -1, -1, null, 0, j, vector2.X,
+                // vector2.Y)` (host only; `NetMessage.cs:1114-1117` bumps the
+                // peer's unacknowledged counter since ignoreClient = -1).
+                let now = app.game_update_count;
+                if let Some(peer) = app.remote_players.get_mut(&slot) {
+                    peer.x = new_x;
+                    peer.y = new_y;
+                    peer.off_x = 0.0;
+                    peer.off_y = 0.0;
+                    peer.teleport_time = 1.0;
+                    peer.teleport_style_id = 0;
+                    peer.teleport_tick = now;
+                }
+                let out = crate::net::TeleportEntity {
+                    entity: slot as i16,
+                    x: new_x,
+                    y: new_y,
+                    style: 0,
+                    kind: 0,
+                    get_pos_from_player: false,
+                    extra_info: None,
+                };
+                if let crate::app::NetRole::Host(server) = &app.net {
+                    server.broadcast(&crate::net::S2c::TeleportEntity(out));
+                }
+                if matches!(&app.net, crate::app::NetRole::Host(_)) {
+                    app.note_teleport_broadcast(&out, None);
+                }
             }
             TeleportReplay::Npc(req) => {
                 let (idx, nx, ny, st) =
@@ -1754,17 +1846,21 @@ fn extractinator_roll(app: &mut App, i: i32, j: i32, kind: u16) {
 
 /// `WorldGen.BunnyCannonCanFire` (`WorldGen.cs:51229-51270`): at least one free
 /// NPC slot (of the first 100) survives the live type-281 projectiles and the
-/// live type-614 bunnies, and neither family reaches 4. The port's npc list
-/// holds only live NPCs, so the free-slot count is `100 - live` bounded by the
-/// list.
+/// live type-614 bunnies, and neither family reaches 4. A05-0090: the port's
+/// npc list can still hold dead rows (`hp <= 0`) until the next retain (see
+/// `collect_entity_boxes`); the C# `!nPC.active` test counts those rows as
+/// FREE slots and never as type-614 bunnies (`WorldGen.cs:51239-51250`).
 fn bunny_cannon_can_fire(app: &App) -> bool {
-    let live = app.npcs.len().min(100);
-    let mut free = (100 - live) as i32;
+    let mut free = 100i32;
     let mut bunnies = 0;
-    // `WorldGen.cs:51236-51251`: only the first 100 slots are scanned; live
-    // type-614 NPCs (the For-the-Worthy bunny remap) count toward the 4 cap
-    // before the projectile scan.
+    // `WorldGen.cs:51236-51251`: only the first 100 slots are scanned; inactive
+    // (dead) rows count as free, live type-614 NPCs (the For-the-Worthy bunny
+    // remap) count toward the 4 cap before the projectile scan.
     for n in app.npcs.iter().take(100) {
+        if n.hp <= 0 {
+            continue; // `!nPC.active` -> `num2++`, not a type-614 bunny
+        }
+        free -= 1;
         if n.kind == NpcKind::ExplosiveBunny {
             bunnies += 1;
             if bunnies >= 4 {
@@ -1981,6 +2077,20 @@ pub(crate) fn mass_wire_operation(
         &mut |kind: u8, x: i32, y: i32| edits.push((kind, x, y)),
     );
     for (kind, x, y) in edits {
+        // A05-0064 / `Wiring.cs:3437-3500`: every successful step calls
+        // `NetMessage.SendData(17, -1, -1, null, b14, pt.X, pt.Y)`. On the
+        // host (`netMode == 2`) that reaches every client; the off arm is
+        // single-player (SendData no-op) and a client never reaches this
+        // local apply from the 3625 arm (it sent `109` and returned).
+        if let crate::app::NetRole::Host(server) = &app.net {
+            server.broadcast(&crate::net::S2c::TileEdit(crate::net::TileEdit {
+                kind,
+                x: x as i16,
+                y: y as i16,
+                value: 0,
+                style: 0,
+            }));
+        }
         // `PlaySound(0)` inside every Place*/Kill* (`Wiring.cs:3437-3500`;
         // place 5/12/10/16/8, cut 6/13/11/17/9).
         let _ = app.audio.play_place_sound(
@@ -4075,6 +4185,49 @@ mod tests {
         assert_eq!(app.inventory[0].count, 8, "two channels billed two wires");
     }
 
+    /// A05-0064 / `Wiring.cs:3437-3500` (`MassWireOperationStep`): each emitted
+    /// edit sends `NetMessage.SendData(17, -1, -1, null, b14, pt.X, pt.Y)`.
+    /// The single-tool 17s and the client's `109` arm are covered by
+    /// `editing::wiring::tests::a09_0034_wiring_tools_send_17_and_109`; this
+    /// pins the host's own local 3625 apply: the emitted edits are broadcast
+    /// as `S2c::TileEdit` on the Host arm (a client never reaches the local
+    /// apply; SP `Off` sends nothing).
+    #[test]
+    fn a05_0064_host_local_mass_wire_operation_broadcasts_17_edits() {
+        let src = include_str!("wiring.rs");
+        let body = &src[..src.find("#[cfg(test)]").expect("test module")];
+        let start = body.find("pub(crate) fn mass_wire_operation(").expect("mass fn");
+        let f = &body[start..];
+        let edit_loop = f.find("for (kind, x, y) in edits {").expect("edit loop");
+        let tail = &f[edit_loop..];
+        let audio = tail
+            .find("let _ = app.audio.play_place_sound(")
+            .expect("audio replay");
+        let host_gate = tail
+            .find("if let crate::app::NetRole::Host(server) = &app.net {")
+            .expect("host gate");
+        let broadcast = tail
+            .find("server.broadcast(&crate::net::S2c::TileEdit(crate::net::TileEdit {")
+            .expect("17 broadcast");
+        assert!(host_gate < broadcast, "the 17 broadcast is Host-gated");
+        assert!(broadcast < audio, "the broadcast rides the edit replay loop");
+        // The host arm still applies the local edit and bills the stock.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = tr_core::world::World::new("t".into(), 40, 40);
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        let i = app.world.index(10, 19);
+        app.world.tiles[i].kind = 1;
+        app.world.tiles[i].flags |= FLAG_ACTIVE;
+        app.inventory[0] = crate::item::ItemSlot { kind: 530, name: "", count: 4, prefix: 0 };
+        app.net = crate::app::NetRole::Host(crate::net::Server::start(0, String::new()).unwrap());
+        let mode = tr_core::smart_cursor::multi_tool_mode::RED
+            | tr_core::smart_cursor::multi_tool_mode::BLUE;
+        mass_wire_operation(&mut app, (10, 19), (10, 19), mode, crate::app::RngKey::UpdatePlayers, true);
+        assert!(app.world.wires.get(10, 19, tr_core::wiring::WireColor::Red));
+        assert!(app.world.wires.get(10, 19, tr_core::wiring::WireColor::Blue));
+        assert_eq!(app.inventory[0].count, 2, "two channels billed on the host");
+    }
+
     /// c2932 — `Item.DropCache` casts its position to int before the
     /// obsolete `NewItem` rect overload (`Item.cs:450-469`: `NewItem(reason,
     /// (int)pos.X, (int)pos.Y, (int)spread.X, (int)spread.Y, t, num2)` →
@@ -4178,5 +4331,79 @@ mod tests {
         assert!(t.flags & tr_core::tile::FLAG_ACTUATOR != 0, "the actuator landed unmasked");
         assert_eq!(app.inventory[0].count, 9, "one wire billed");
         assert_eq!(app.inventory[1].count, 9, "one actuator billed");
+    }
+
+    /// A05-0088 — `Wiring.Teleport`'s player loop (`Wiring.cs:3227-3243`)
+    /// walks every remote peer too: the host moves the peer's copy, latches
+    /// `teleportTime`/`Style`, and broadcasts `65 TeleportEntity` kind 0 for
+    /// the peer's slot (`note_teleport_broadcast` bumps its ack counter); a
+    /// dead peer is skipped.
+    #[test]
+    fn a05_0088_pad_walk_moves_remote_peers_and_sends_65() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = tr_core::world::World::new("pads".into(), 64, 64);
+        app.net = crate::app::NetRole::Host(crate::net::Server::start(0, String::new()).unwrap());
+        // Pad A at (10, 20) is the box [160,208)x[272,320); pad B at (30, 24).
+        let mut peer = crate::net::PlayerNet { id: 7, ..Default::default() };
+        peer.x = 170.0;
+        peer.y = 278.0;
+        app.remote_players.insert(7, peer);
+        let mut dead = crate::net::PlayerNet { id: 8, ..Default::default() };
+        dead.x = 170.0;
+        dead.y = 278.0;
+        dead.dead = true;
+        app.remote_players.insert(8, dead);
+        let mut away = crate::net::PlayerNet { id: 9, ..Default::default() };
+        away.x = 1000.0;
+        away.y = 1000.0;
+        app.remote_players.insert(9, away);
+        app.wiring
+            .push_teleport_event_for_test(((10.0, 20.0), (30.0, 24.0), false));
+        update_wiring(&mut app, 1.0 / 60.0);
+        // The pad delta: (30-10)*16 = 320 x, (24-20)*16 = 64 y.
+        let peer = app.remote_players.get(&7).expect("peer 7");
+        assert_eq!((peer.x, peer.y), (490.0, 342.0), "the peer took the pad");
+        assert_eq!(peer.teleport_time, 1.0, "Teleport latches teleportTime");
+        assert_eq!(peer.teleport_style_id, 0, "pad style 0");
+        assert_eq!(
+            app.net_unacked_teleports.get(&7),
+            Some(&1),
+            "the host broadcast 65 kind 0 for the peer slot"
+        );
+        let dead = app.remote_players.get(&8).expect("peer 8");
+        assert_eq!((dead.x, dead.y), (170.0, 278.0), "dead peer is skipped");
+        assert_eq!(app.net_unacked_teleports.get(&8), None, "no 65 for the dead peer");
+        let away = app.remote_players.get(&9).expect("peer 9");
+        assert_eq!((away.x, away.y), (1000.0, 1000.0), "peer off the pads stays");
+        assert_eq!(app.net_unacked_teleports.get(&9), None, "no 65 off the pads");
+    }
+
+    /// A05-0090 — `WorldGen.BunnyCannonCanFire` (`WorldGen.cs:51236-51251`):
+    /// dead (inactive) NPC rows still in `app.npcs` count as FREE slots and
+    /// never as type-614 bunnies; four LIVE bunnies still refuse.
+    #[test]
+    fn a05_0090_bunny_cannon_can_fire_ignores_dead_npc_rows() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.npcs.clear();
+        let bunny = |hp: i32| {
+            let mut n = npc_of(crate::npc::NpcKind::ExplosiveBunny, 100.0, 100.0);
+            n.hp = hp;
+            n
+        };
+        // Three live + one dead type-614: only 3 active bunnies, dead slot free.
+        app.npcs.push(bunny(10));
+        app.npcs.push(bunny(10));
+        app.npcs.push(bunny(10));
+        app.npcs.push(bunny(0));
+        assert!(bunny_cannon_can_fire(&app), "the dead type-614 row is not counted");
+        // The fourth live bunny trips the 4-bunny cap.
+        app.npcs[3].hp = 10;
+        assert!(!bunny_cannon_can_fire(&app), "4 live bunnies refuse the shot");
+        // 100 dead rows are 100 free slots (the old count saw 0 free).
+        app.npcs.clear();
+        for _ in 0..100 {
+            app.npcs.push(bunny(0));
+        }
+        assert!(bunny_cannon_can_fire(&app), "dead rows leave the slots free");
     }
 }

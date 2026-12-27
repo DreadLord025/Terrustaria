@@ -183,11 +183,13 @@ pub fn angry_nimbus_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut 
     // spans the player's box (`x + width > player.x && x < player.x +
     // player.width`), its BOTTOM edge is strictly ABOVE the player's
     // top (`y + height < player.y`), a clear sight line, and the host
-    // path (`Main.netMode != 1` folds true — see the module doc).
+    // role (`Main.netMode != 1`, A02-0027: the live synced
+    // `npc.buffs.net_mode`).
     let (w, h) = npc.size();
     if npc.x + w > player.x
         && npc.x < player.x + player.width
         && npc.y + h < player.y
+        && npc.buffs.net_mode != 1
         && crate::projectile::can_hit(
             world,
             npc.x,

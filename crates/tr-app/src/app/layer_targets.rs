@@ -41,9 +41,13 @@ pub(crate) struct LayerFrame<'a> {
     pub light: &'a mut LightMap,
     pub scratch: &'a mut DrawScratch,
     pub params: &'a LightParams,
-    /// `Main.essScale` (the world-drop `ItemSlot.GetItemLight` pulse arms,
-    /// G1-5).
-    pub ess_scale: f32,
+    /// `Main.essScale` / `Main.essDir` (the world-drop `ItemSlot.GetItemLight`
+    /// pulse arms, G1-5), borrowed live so the split `Screen` entity tail
+    /// steps the drift at the `Main.cs:63969-63982` seam (A07-0172): the
+    /// tile/NPC callbacks read the previous frame's value, `DrawItems` the
+    /// stepped one.
+    pub ess_scale: &'a mut f32,
+    pub ess_dir: &'a mut i32,
     pub style: &'a LightStyle,
     pub entity_lights: &'a crate::entity_lights::EntityLights,
     pub anim_time: f32,
@@ -148,8 +152,8 @@ pub(crate) struct LayerFrame<'a> {
     pub allow_misc_dust: bool,
     /// `Main.SceneMetrics` — the g72e 14-arg `draw_background`'s style-pick
     /// input (W4-g72 closeout delta 64d §2). `show_invisible_blocks` above
-    /// is the TILE-pass flag; the bg call reads `env::show_invisible()`
-    /// directly, the same pin.
+    /// is the live `Main.ShouldShowInvisibleBlocksAndWalls()` predicate shared
+    /// by the tile, wall and background passes (`Main.cs:56664-56666`).
     pub metrics: &'a tr_core::scene::SceneMetrics,
     /// The live `Main.bgStyle` (`Main.cs:57398-57453`) — the water sheet's
     /// primary selector (`CalculateWaterStyle`).
@@ -168,12 +172,27 @@ pub(crate) struct LayerFrame<'a> {
 /// (`LightingEngine.cs:82-115`, `:244`): `Rebuild` resets `_state` to
 /// `EngineState.MinimapUpdate` (publish 3), then ExportMetrics(0) → Scan(1) →
 /// Blur(2) → MinimapUpdate(3), so the initial 99 resumes at 3.
-fn advance_layer_render_count(count: i32) -> i32 {
-    match count {
-        3 => 0,
-        0 => 1,
-        1 => 2,
-        _ => 3,
+///
+/// A07-0177 / `LegacyLighting.cs:327-367`, `:847`: the White/Retro/Trippy
+/// legacy engine (`Lighting.cs:45-56`) instead does `renderCount++` and
+/// `PreRenderPhase` resets it to 0 once it exceeds `RenderPhases` (4),
+/// publishing 1, 2, 3, 4, 0.
+fn advance_layer_render_count(count: i32, mode: tr_core::lighting::LightMode) -> i32 {
+    if mode == tr_core::lighting::LightMode::Color {
+        match count {
+            3 => 0,
+            0 => 1,
+            1 => 2,
+            _ => 3,
+        }
+    } else {
+        match count {
+            0 => 1,
+            1 => 2,
+            2 => 3,
+            3 => 4,
+            _ => 0,
+        }
     }
 }
 
@@ -200,6 +219,9 @@ enum LayerPass {
     Extras,
     Tile,
     WorldOverlay,
+    /// A07-0040 — `DrawProjectiles()` (`Main.cs:63956`), between the over-tile
+    /// world passes and the entity tail (`:63961`-`:63983`).
+    Projectiles,
     EntityTail,
     ParkWires,
 }
@@ -222,6 +244,7 @@ fn drive_layer_passes(mut f: impl FnMut(LayerPass)) {
         LayerPass::Extras,
         LayerPass::Tile,
         LayerPass::WorldOverlay,
+        LayerPass::Projectiles,
         LayerPass::EntityTail,
         LayerPass::ParkWires,
     ] {
@@ -246,6 +269,10 @@ fn drive_layer_passes(mut f: impl FnMut(LayerPass)) {
 /// `render_count` is `Main.renderCount`'s port (the lighting phase index,
 /// `LightingEngine.cs:82-115`); it advances one step per call
 /// (`IncrementState`, `:110-115`), resuming from `MinimapUpdate` (`:244`).
+/// `render_now` is the pre-clear `Main.renderNow` flag of this frame: a
+/// `renderNow` frame pins `renderCount = 99` and forces the
+/// `renderNow || renderCount == 1` Water arm (`Main.cs:63546-63556`,
+/// `:58892-58894`, A07-0178).
 /// Returns the accumulated tile stats.
 pub(crate) fn render_layer_targets(
     gpu: &tr_render::Gpu,
@@ -254,15 +281,22 @@ pub(crate) fn render_layer_targets(
     frame: &mut LayerFrame<'_>,
     compositor: &mut tr_render::TargetCompositor,
     render_count: &mut i32,
+    render_now: bool,
+    // A07-0040: the length of the `fx`-range prefix that holds
+    // `DrawProjectiles` (`Main.cs:63956`) — the passes re-tagged into `fx`
+    // before rain/gore/dust — so the projectile pass renders under the
+    // entity tail (`:63961`-`:63983`).
+    projectile_fx_len: usize,
     dst: &wgpu::TextureView,
     now_secs: f32,
 ) -> TileDrawStats {
     let mut stats = TileDrawStats::default();
-    // `Main.DoDraw` ticks `magmaBGFrameCounter` once per rendered frame
-    // (`Main.cs:63923-63931`), independent of how often the Background layer
-    // callback re-renders (`render_count == 2`, once per 4 frames). The tick
-    // is at the DoDraw head (`capture_driver.rs`, `capture_draw_tick`), once
-    // per frame for the fused and the layer path alike.
+    // `Main.DoDraw` ticks `magmaBGFrameCounter` once per in-world rendered
+    // frame (`Main.cs:63923-63931`, past the gameMenu/fullscreen-map returns,
+    // A07-0139), independent of how often the Background layer callback
+    // re-renders (`render_count == 2`, once per 4 frames). The tick is in the
+    // world draw path (`frame/draw.rs`, before `draw_sky`), once per frame for
+    // the fused and the layer path alike.
     // `TileDrawing._rand` (`TileDrawing.cs:104,191`, a07-0008): ONE
     // persistent `UnifiedRandom` — `frame.tile_draw_rand` — across every
     // `Draw`/`PostDrawTiles` call, the halves, the direct-screen blocks and
@@ -279,7 +313,11 @@ pub(crate) fn render_layer_targets(
     // own batches into the same slot (the C# keeps one spriteBatch per
     // callback, `Main.cs:58938-58995`).
     let parked_world = renderer.take_world();
-    let count = *render_count;
+    // A07-0178 / `Main.cs:63546-63556`, `:58892-58894`: a `renderNow` frame
+    // pins `Main.renderCount = 99` before `RenderToTargets`; the executor's
+    // `renderNow || ...` arms then take the Water arm regardless of the stale
+    // phase index.
+    let count = if render_now { 99 } else { *render_count };
     // The padded layer-target size (`Main.InitTargets`, `Main.cs:59794-
     // 59808`): every `WorldSceneLayerTarget` is `screen + 2*offScreenRange`.
     // C# shrinks `Main.screenWidth/Height` to the logical size but draws the
@@ -292,7 +330,7 @@ pub(crate) fn render_layer_targets(
         &gpu.device,
         &gpu.queue,
         true,
-        false,
+        render_now,
         count,
         camera_center,
         camera_scaled_size,
@@ -304,7 +342,12 @@ pub(crate) fn render_layer_targets(
     // 115`): `Rebuild` resets `_state` to `EngineState.MinimapUpdate` (`:244`),
     // so the first published `Main.renderCount` is 3, then ExportMetrics(0) →
     // Scan(1) → Blur(2) → MinimapUpdate(3): the initial 99 resumes at 3.
-    *render_count = advance_layer_render_count(count);
+    *render_count = advance_layer_render_count(count, frame.style.mode);
+    // A07-0178 / `Main.cs:63548-63556`: on a `renderNow` frame the phase
+    // index stays pinned at 99 (no per-frame advance into the next group).
+    if render_now {
+        *render_count = 99;
+    }
     // The composites + the interleaved direct-screen blocks. The parked
     // world range stays parked until after the tile composite (the
     // direct-screen blocks render their own batches into the slot).
@@ -365,6 +408,25 @@ pub(crate) fn render_layer_targets(
                     gpu, dst, frame.camera.to_array(), frame.zoom, now_secs, None,
                 );
                 parked_wires = Some(wires);
+            }
+        }
+        // A07-0040 / `Main.cs:63956-63983`: `DrawProjectiles()` runs BEFORE
+        // `DrawPlayers_AfterProjectiles` (`:63961`), the cached over-player
+        // NPCs (`:63968`) and `DrawItems` (`:63983`). The projectiles are the
+        // `fx`-range prefix `frame/draw.rs` re-tags right after the projectile
+        // loop; render just that prefix over the over-tile world passes and
+        // under the entity tail, leaving the rest of `fx` (rain/gore/dust/...)
+        // for the caller's post-tail `render_fx_only`.
+        LayerPass::Projectiles => {
+            if projectile_fx_len > 0 && projectile_fx_len <= renderer.fx.len() {
+                let rest = renderer.fx.split_off(projectile_fx_len);
+                renderer.render_fx_only(
+                    gpu, dst, frame.camera.to_array(), frame.zoom, now_secs,
+                );
+                // Drop the rendered projectile prefix so the caller's trailing
+                // `render_fx_only` draws only the remaining fx passes (rain,
+                // gore, dust, wire kite, screen-fx).
+                renderer.fx = rest;
             }
         }
         // The entity tail (`:65019` NPCs over tiles, `:62256` players,
@@ -606,8 +668,13 @@ fn render_one_layer(
                 frame.scratch.gfx_quality,
                 area.first_tile_x, area.first_tile_y,
                 area.last_tile_x, area.last_tile_y,
-                frame.show_invisible_blocks, frame.params.disco, stats, false,
+                frame.show_invisible_blocks, frame.params.disco, stats,
+                // A07-0042 / `Main.cs:59569`, `DrawBlackHelper.cs:32`:
+                // `Main.shimmerAlpha == 1f` skips the wall black strips.
+                frame.scene_state.shimmer_alpha == 1.0,
                 frame.scratch.wall_anim_ticks,
+                // A07-0259 / `DebugOptions.ShowUnbreakableWall`: default false.
+                false,
             );
             renderer.render_world_only(
                 gpu, view, layer_cam.to_array(), cam.zoom, frame.anim_time, None,
@@ -672,21 +739,27 @@ fn render_one_layer(
             let mut hell_bottom = f32::from_bits(
                 HELL_BLACK_BOX_BOTTOM.load(std::sync::atomic::Ordering::Relaxed),
             );
-            // W4-g72 closeout delta 64d §2: the 10→14-arg append — the
-            // `TR_SHOW_INVISIBLE` env pin (NOT `show_invisible_blocks`,
-            // which is the tile-pass flag but rides the same pin), the
-            // frame's scene metrics, the App's live cavern-style latch,
-            // and the unwired shimmer ramp at 0.0 (draw.rs feeds 0.0 too).
+            // W4-g72 closeout delta 64d §2: the 10→14-arg append.
+            // A07-0043 / `Main.cs:56664-56666`: `WallLightAt` reads the live
+            // `ShouldShowInvisibleBlocksAndWalls()` predicate, i.e. the frame's
+            // combined `show_invisible_blocks` (env pin || echo monolith ||
+            // Spectre Goggles), not the raw env pin.
+            // A07-0042 / `Main.cs:54260-54265`: thread the live `Main.shimmerAlpha`
+            // (1.0 skips the background pass, >0 kills the cross-fade).
             crate::render::bg::draw_background(
                 renderer, layer_cam, 1.0, layer_screen, frame.world,
                 frame.sky, frame.light, frame.not_retro, frame.cave_parallax, frame.anim_time,
                 &mut hell_bottom,
-                crate::env::show_invisible(), frame.metrics, frame.ug_back, 0.0,
+                frame.show_invisible_blocks, frame.metrics, frame.ug_back,
+                frame.scene_state.shimmer_alpha,
                 frame.background_enabled,
                 frame.global_brightness,
                 // `!drawToScreen` under the layer family: `InitTargets`' 192 clamp
                 // (`Main.cs:59802-59806`) from the live backbuffer size.
                 crate::render::bg::live_offscreen_range(frame.screen, false),
+                // A07-0051: the layer family stands down under `drawToScreen`
+                // (A07-0037), so the background capture is always `!drawToScreen`.
+                false,
             );
             HELL_BLACK_BOX_BOTTOM.store(
                 hell_bottom.to_bits(),
@@ -711,12 +784,10 @@ fn draw_tile_pass(
     zoom: f32,
     screen: Vec2,
 ) -> TileDrawStats {
-    // The shared `Main.essScale` drift (`app/frame/draw.rs`: `Main.cs:
-    // 63969-63982`) owns the live field; the split layer callbacks read a
-    // local copy (the fused `All` walk is the one that steps it inside
-    // `draw_tiles`).
-    let mut ess_scale = frame.ess_scale;
-    let mut ess_dir = 0;
+    // A07-0172: borrow the live `Main.essScale`/`essDir` pair — the split
+    // `Screen` entity tail steps the drift inside `draw_tiles` between the
+    // players/NPCs and `DrawItems` (`Main.cs:63969-63982`); every other
+    // filter only reads it (pre-drift, as in C#).
     draw_tiles(
         renderer,
         frame.world,
@@ -729,8 +800,8 @@ fn draw_tile_pass(
         // (the fused 4-state engine cycle lives in the default path).
         true,
         frame.params,
-        &mut ess_scale,
-        &mut ess_dir,
+        &mut *frame.ess_scale,
+        &mut *frame.ess_dir,
         frame.light,
         frame.scratch,
         frame.style,
@@ -907,7 +978,7 @@ fn accumulate(dst: &mut TileDrawStats, src: &TileDrawStats) {
 fn draw_direct_moon_moon(
     gpu: &tr_render::Gpu,
     renderer: &mut SpriteRenderer,
-    frame: &LayerFrame<'_>,
+    frame: &mut LayerFrame<'_>,
     dst: &wgpu::TextureView,
     now_secs: f32,
     stats: &mut TileDrawStats,
@@ -929,6 +1000,8 @@ fn draw_direct_moon_moon(
         None,
         frame.latest_filter_strength,
         Some(&*frame.lookups),
+        // A07-0055 — the shared `Main.rand` stream (`LayerFrame.main_rand`).
+        frame.main_rand,
     );
     renderer.render_world_only(
         gpu, dst, frame.camera.to_array(), frame.zoom, now_secs, None,
@@ -1109,6 +1182,9 @@ mod tests {
                 LayerPass::Extras,
                 LayerPass::Tile,
                 LayerPass::WorldOverlay,
+                // A07-0040: `DrawProjectiles` (`Main.cs:63956`) between the
+                // over-tile world passes and the entity tail.
+                LayerPass::Projectiles,
                 LayerPass::EntityTail,
                 LayerPass::ParkWires,
             ],
@@ -1273,7 +1349,7 @@ mod tests {
         let mut c = 99;
         let seq: Vec<i32> = (0..5)
             .map(|_| {
-                c = advance_layer_render_count(c);
+                c = advance_layer_render_count(c, tr_core::lighting::LightMode::Color);
                 c
             })
             .collect();
@@ -1408,5 +1484,378 @@ mod tests {
                 "old scaled input shifted the layer by -T*zoom"
             );
         }
+    }
+
+    /// A07-0172: `Main.essScale`'s drift (`Main.cs:63969-63982`) runs after
+    /// the tile/NPC passes and before `DrawItems` (`:63983`). The layer path
+    /// must not step it before the callbacks; `LayerFrame` borrows the live
+    /// pair and the split `Screen` entity tail steps it between
+    /// `draw_post_projectile_players_and_npcs` and the items loop.
+    #[test]
+    fn a07_0172_layer_ess_scale_drift_runs_before_items_not_before_callbacks() {
+        let lt = include_str!("layer_targets.rs").replace("\r\n", "\n");
+        let lt = &lt[..lt.find("\n#[cfg(test)]\nmod ").unwrap()];
+        let frame = &lt[lt.find("pub(crate) struct LayerFrame").unwrap()..];
+        let frame = &frame[..frame.find("pub style:").unwrap()];
+        assert!(
+            frame.contains("pub ess_scale: &'a mut f32,"),
+            "LayerFrame must borrow the live Main.essScale"
+        );
+        assert!(
+            frame.contains("pub ess_dir: &'a mut i32,"),
+            "LayerFrame must borrow the live Main.essDir"
+        );
+        let pass = &lt[lt.find("fn draw_tile_pass(").unwrap()..];
+        let call_at = pass.find("draw_tiles(").unwrap();
+        assert!(
+            !pass[..call_at].contains("let mut ess_scale = frame.ess_scale"),
+            "draw_tile_pass must not drift a local copy"
+        );
+        let args = &pass[call_at..];
+        let args = &args[..args.find("frame.light,").unwrap()];
+        assert!(args.contains("&mut *frame.ess_scale,"));
+        assert!(args.contains("&mut *frame.ess_dir,"));
+
+        let draw = include_str!("frame/draw.rs").replace("\r\n", "\n");
+        let draw = &draw[..draw.find("\n#[cfg(test)]\nmod ").unwrap()];
+        let layer = &draw[draw.rfind("if layer_targets_on {").unwrap()..];
+        let lf_at = layer
+            .find("let mut lf = crate::app::layer_targets::LayerFrame")
+            .unwrap();
+        assert!(
+            !layer[..lf_at].contains("update_ess_scale("),
+            "layer path must not step essScale before the layer callbacks"
+        );
+        let lf = &layer[lf_at..];
+        let lf = &lf[..lf.find("scene_state,").unwrap()];
+        assert!(lf.contains("ess_scale: &mut self.ess_scale,"));
+        assert!(lf.contains("ess_dir: &mut self.ess_dir,"));
+
+        let tiles = include_str!("../render/tiles.rs").replace("\r\n", "\n");
+        let tiles = &tiles[..tiles.find("\n#[cfg(test)]\nmod ").unwrap()];
+        let tail = &tiles[tiles.find("if tile_filter != TileFilter::All {").unwrap()..];
+        let tail = &tail[..tail.find("if let Some((tx, ty)) = edit_target").unwrap()];
+        let players = tail
+            .find("draw_post_projectile_players_and_npcs(")
+            .unwrap();
+        let drift = tail.find("update_ess_scale(").unwrap();
+        let items = tail.find("for it in items {").unwrap();
+        assert!(
+            players < drift && drift < items,
+            "essScale drift must sit between the player/NPC pass and DrawItems"
+        );
+        assert!(
+            tail[drift.saturating_sub(64)..drift].contains("if !game_paused {"),
+            "the drift must stay behind !Main.gamePaused"
+        );
+
+        // Behaviour: tile/NPC callbacks on frame N read the pre-drift value;
+        // only the items (and frame N+1) see the 0.01 step.
+        let mut ess_scale = 0.75f32;
+        let mut ess_dir = -1i32;
+        let tiles_seen = ess_scale;
+        crate::item_lights::update_ess_scale(&mut ess_scale, &mut ess_dir);
+        assert_eq!(tiles_seen, 0.75);
+        assert!((ess_scale - 0.74).abs() < 1e-6);
+    }
+
+    /// A07-0178 — `Main.cs:63543-63556`, `:58892-58894`: a `renderNow` frame
+    /// pins `Main.renderCount = 99`, so `RenderToTargets` takes the
+    /// `renderNow || renderCount == 1` Water arm instead of the stale phase
+    /// group; the phase index is not advanced for the frame. The layer path
+    /// must hand the pre-clear `render_now_frame` flag (not a hardcoded
+    /// `false`) and count 99 to the executor and keep `layer_render_count`
+    /// pinned at 99.
+    #[test]
+    fn a07_0178_render_now_forces_water_arm_and_pins_render_count() {
+        let lt = include_str!("layer_targets.rs").replace("\r\n", "\n");
+        let lt = &lt[..lt.find("\n#[cfg(test)]\nmod ").unwrap()];
+        let sig = lt.find("pub(crate) fn render_layer_targets(").unwrap();
+        let sig_end = sig + lt[sig..].find(") -> TileDrawStats").unwrap();
+        assert!(
+            lt[sig..sig_end].contains("render_now: bool,"),
+            "render_layer_targets must take the pre-clear renderNow flag"
+        );
+        let body = &lt[sig..lt.find("pub(crate) fn composite_water").unwrap()];
+        let pin = "let count = if render_now { 99 } else { *render_count };";
+        assert!(body.contains(pin), "renderNow pins renderCount = 99");
+        let call = body.find("tr_render::render_to_targets(").unwrap();
+        let call_rest = &body[call..];
+        let args = &call_rest[..call_rest.find("|layer, view, cam|").unwrap()];
+        assert!(
+            args.contains("render_now,"),
+            "the executor must receive render_now, not a hardcoded false"
+        );
+        assert!(!args.contains("false,"), "hardcoded render_now = false is gone");
+        assert!(args.contains("count,"), "the executor receives the pinned count");
+        let advance = body
+            .find("*render_count = advance_layer_render_count(")
+            .unwrap();
+        let pin_at = body
+            .find("if render_now {\n        *render_count = 99;\n    }")
+            .expect("renderNow leaves layer_render_count pinned at 99");
+        assert!(
+            advance < pin_at,
+            "the renderNow pin sits after the per-frame advance"
+        );
+
+        let draw = include_str!("frame/draw.rs").replace("\r\n", "\n");
+        let draw = &draw[..draw.find("\n#[cfg(test)]\nmod ").unwrap()];
+        let call = draw.find("render_layer_targets(").unwrap();
+        let call_end = call + draw[call..].find(");").unwrap();
+        let args = &draw[call..call_end];
+        assert!(
+            args.contains("render_now_frame"),
+            "draw passes the pre-clear render_now_frame (reset happens later)"
+        );
+        assert!(
+            !args.contains("*render_now"),
+            "draw must not pass the already-cleared Main.renderNow"
+        );
+
+        // Behaviour: the executor's pure plan with renderNow=true takes the
+        // Water arm even when the stale phase count is 2/3; an ordinary
+        // frame keeps its stale phase arm.
+        use tr_render::{render_to_targets_plan, LayerUpdate};
+        for stale in [2, 3, 99] {
+            let plan =
+                render_to_targets_plan(true, true, stale, false, |_| false, || false);
+            assert_eq!(
+                plan,
+                vec![LayerUpdate::Render(SceneLayer::Water)],
+                "renderNow frame with stale count {stale} must take the Water arm"
+            );
+        }
+        let ordinary = render_to_targets_plan(true, false, 2, false, |_| false, || false);
+        assert_eq!(ordinary.first(), Some(&LayerUpdate::Render(SceneLayer::BackWater)));
+    }
+
+    /// A07-0040 / `Main.cs:63956-63983`: under the layer path
+    /// `DrawProjectiles()` must render BEFORE `DrawPlayers_AfterProjectiles`
+    /// (`:63961`), the over-player NPC cache (`:63968`) and `DrawItems`
+    /// (`:63983`). The projectiles are the fx-range prefix `frame/draw.rs`
+    /// re-tags; the pass sequencer draws that prefix in its own `Projectiles`
+    /// pass between `WorldOverlay` and `EntityTail`.
+    #[test]
+    fn a07_0040_layer_path_draws_projectiles_before_entity_tail() {
+        let mut seen = Vec::new();
+        drive_layer_passes(|pass| seen.push(pass));
+        let overlay = seen
+            .iter()
+            .position(|p| *p == LayerPass::WorldOverlay)
+            .unwrap();
+        let projectiles = seen
+            .iter()
+            .position(|p| *p == LayerPass::Projectiles)
+            .unwrap();
+        let tail = seen
+            .iter()
+            .position(|p| *p == LayerPass::EntityTail)
+            .unwrap();
+        assert!(
+            overlay < projectiles && projectiles < tail,
+            "DrawProjectiles (Main.cs:63956) must sit between the over-tile world \
+             passes and the entity tail (Main.cs:63961-63983)"
+        );
+
+        let lt = include_str!("layer_targets.rs").replace("\r\n", "\n");
+        let lt = &lt[..lt.find("\n#[cfg(test)]\nmod ").unwrap()];
+        let arm = &lt[lt.find("LayerPass::Projectiles => {").unwrap()..];
+        let arm = &arm[..arm.find("LayerPass::EntityTail =>").unwrap()];
+        assert!(
+            arm.contains("split_off(projectile_fx_len)"),
+            "the projectile pass renders only the fx prefix"
+        );
+        assert!(
+            arm.contains("renderer.render_fx_only("),
+            "the projectile prefix goes through the fx-range draw"
+        );
+        assert!(
+            arm.contains("renderer.fx = rest;") && !arm.contains("renderer.fx.extend(rest)"),
+            "the rendered projectile prefix is dropped before the trailing fx draw"
+        );
+
+        let draw = include_str!("frame/draw.rs").replace("\r\n", "\n");
+        let draw = &draw[..draw.find("\n#[cfg(test)]\nmod ").unwrap()];
+        let retag = draw
+            .find("projectile_fx_len = renderer.fx.len();")
+            .expect("projectile_fx_len captured right after the projectile fx retag");
+        let tail_gate = draw[retag..].find("if !layer_targets_on {").unwrap() + retag;
+        assert!(
+            retag < tail_gate,
+            "projectile_fx_len is captured before the fused entity tail"
+        );
+        let call = draw
+            .find("crate::app::layer_targets::render_layer_targets(")
+            .unwrap();
+        let call_end = call + draw[call..].find(");").unwrap();
+        assert!(
+            draw[call..call_end].contains("projectile_fx_len,"),
+            "the layer path hands the projectile fx prefix length to the sequencer"
+        );
+    }
+
+    /// A07-0041 / `Main.cs:63805`, `:64036`, `FilterManager.cs:146-199`:
+    /// when `flag3` (`sky_active`) holds and the post pipeline exists, the
+    /// layer path captures the world into `screenTarget` (cleared transparent),
+    /// composites it for EndCapture and runs the active `Filters.Scene` chain
+    /// (`filter_driver.chain` + `post.apply_filters`) onto the backbuffer
+    /// before the map/interface.
+    #[test]
+    fn a07_0041_layer_path_captures_screen_target_and_applies_filters() {
+        let draw = include_str!("frame/draw.rs").replace("\r\n", "\n");
+        let draw = &draw[..draw.find("\n#[cfg(test)]\nmod ").unwrap()];
+        let layer_at = draw
+            .find("let capture = sky_active")
+            .expect("layer-path capture gate");
+        let layer = &draw[layer_at..];
+        let screen_clear = layer
+            .find("family.screen.clear_transparent(&gpu.device, &gpu.queue)")
+            .expect("BeginCapture clears screenTarget");
+        let world_dst = layer
+            .find("let world_dst: &wgpu::TextureView =")
+            .expect("layer passes render into the capture target");
+        let sky_call = layer.find("render_sky_target(").expect("sky composite");
+        let layer_call = layer
+            .find("crate::app::layer_targets::render_layer_targets(")
+            .expect("layer passes");
+        assert!(
+            screen_clear < world_dst && world_dst < sky_call && world_dst < layer_call,
+            "BeginCapture must clear/screenTarget before the sky and layer draws"
+        );
+        let layer_args = &layer[layer_call..layer_call + layer[layer_call..].find(");").unwrap()];
+        assert!(
+            layer_args.contains("world_dst, now_secs,"),
+            "world layers render into the capture target under flag3"
+        );
+
+        let composite = layer
+            .find("let scene = post.scene_view(gpu).clone();")
+            .expect("EndCapture filter source target");
+        let clear_draw = layer
+            .find("wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),")
+            .expect("EndCapture clears the final target before drawing screenTarget");
+        let chain = layer
+            .find("let mut chain = filter_driver.chain(water_in_view);")
+            .expect("Filters.Scene chain");
+        let apply = layer
+            .find("post.apply_filters(")
+            .expect("Filters.Scene EndCapture output");
+        assert!(
+            composite < clear_draw && clear_draw < chain && chain < apply,
+            "EndCapture order: composite screenTarget, build chain, apply filters"
+        );
+        assert!(
+            layer[composite..chain].contains("family.screen.view(),")
+                && layer[composite..apply].contains("family.screen.texture().size()"),
+            "EndCapture draws the captured screenTarget at the screen origin"
+        );
+        let ui = layer.find("render_map_ui(").expect("map/UI");
+        assert!(apply < ui, "map/UI batches draw onto the filtered backbuffer");
+    }
+
+    /// A07-0042 / `DrawBlackHelper.cs:32`, `Main.cs:59569`, `:54260-54265`:
+    /// the split path's `SceneLayer::Wall` callback passes the live
+    /// `Main.shimmerAlpha == 1` as `black_off`, and the Background callback
+    /// threads the live shimmer alpha instead of a literal 0.0.
+    #[test]
+    fn a07_0042_layer_wall_black_off_and_bg_shimmer_use_live_scene_state() {
+        let lt = include_str!("layer_targets.rs").replace("\r\n", "\n");
+        let lt = &lt[..lt.find("\n#[cfg(test)]\nmod ").unwrap()];
+        let wall = &lt[lt.find("SceneLayer::Wall => {").unwrap()..];
+        let wall = &wall[..wall.find("SceneLayer::Water | SceneLayer::BackWater =>").unwrap()];
+        assert!(
+            wall.contains("frame.scene_state.shimmer_alpha == 1.0,"),
+            "Wall callback must pass Main.shimmerAlpha == 1f as black_off"
+        );
+        assert!(
+            !wall.contains("disco, stats, false,"),
+            "the hardcoded black_off=false is gone"
+        );
+        let bg = &lt[lt.find("SceneLayer::Background | SceneLayer::BackgroundSwap => {").unwrap()..];
+        let bg = &bg[..bg
+            .find("renderer.render_back(gpu, view, layer_cam.to_array(), 1.0")
+            .unwrap()];
+        assert!(
+            bg.contains("frame.scene_state.shimmer_alpha,"),
+            "Background callback must thread the live Main.shimmerAlpha"
+        );
+        assert!(
+            !bg.contains("frame.ug_back, 0.0,"),
+            "the hardcoded shimmer 0.0 is gone"
+        );
+    }
+
+    /// A07-0043 / `Main.cs:56664-56666`: `WallLightAt` reads the live
+    /// `ShouldShowInvisibleBlocksAndWalls()` predicate; the layer path's
+    /// Background callback must pass `frame.show_invisible_blocks` (env pin ||
+    /// echo monolith || Spectre Goggles) to `draw_background`, not the raw
+    /// `env::show_invisible()` pin.
+    #[test]
+    fn a07_0043_layer_background_sight_uses_live_show_invisible_predicate() {
+        let lt = include_str!("layer_targets.rs").replace("\r\n", "\n");
+        let lt = &lt[..lt.find("\n#[cfg(test)]\nmod ").unwrap()];
+        let bg = &lt[lt.find("SceneLayer::Background | SceneLayer::BackgroundSwap => {").unwrap()..];
+        let bg = &bg[..bg
+            .find("renderer.render_back(gpu, view, layer_cam.to_array(), 1.0")
+            .unwrap()];
+        assert!(
+            bg.contains("frame.show_invisible_blocks, frame.metrics, frame.ug_back,"),
+            "draw_background reads the live ShouldShowInvisibleBlocksAndWalls predicate"
+        );
+        assert!(
+            !bg.contains("crate::env::show_invisible()"),
+            "the raw env pin must not feed the underground backdrop sight gate"
+        );
+        let wall = &lt[lt.find("SceneLayer::Wall => {").unwrap()..];
+        let wall = &wall[..wall.find("SceneLayer::Water | SceneLayer::BackWater =>").unwrap()];
+        assert!(
+            wall.contains("frame.show_invisible_blocks,"),
+            "the Wall callback already threads the same combined predicate"
+        );
+    }
+
+    /// A07-0177 / `LegacyLighting.cs:327-367`, `:847`: White/Retro/Trippy use
+    /// the legacy engine whose `renderCount++` / `PreRenderPhase` cycle is
+    /// 1, 2, 3, 4, 0 (`RenderPhases = 4`), while `LightMode::Color` keeps the
+    /// modern `LightingEngine` 3, 0, 1, 2 cycle.
+    #[test]
+    fn a07_0177_legacy_light_modes_cycle_render_count_1_2_3_4_0() {
+        use tr_core::lighting::LightMode;
+        let mut c = 0;
+        let seq: Vec<i32> = (0..6)
+            .map(|_| {
+                c = advance_layer_render_count(c, LightMode::White);
+                c
+            })
+            .collect();
+        assert_eq!(seq, vec![1, 2, 3, 4, 0, 1]);
+        for mode in [LightMode::Retro, LightMode::Trippy] {
+            let mut c = 3;
+            let seq: Vec<i32> = (0..3)
+                .map(|_| {
+                    c = advance_layer_render_count(c, mode);
+                    c
+                })
+                .collect();
+            assert_eq!(seq, vec![4, 0, 1], "{mode:?} rides the legacy cycle");
+        }
+        // A stale count above RenderPhases resets to 0 after the increment
+        // (`LegacyLighting.cs:364-366`, `:847`).
+        assert_eq!(advance_layer_render_count(99, LightMode::White), 0);
+        // The modern Color engine keeps 3, 0, 1, 2.
+        let mut c = 99;
+        let seq: Vec<i32> = (0..5)
+            .map(|_| {
+                c = advance_layer_render_count(c, LightMode::Color);
+                c
+            })
+            .collect();
+        assert_eq!(seq, vec![3, 0, 1, 2, 3]);
+        // Source pin: the call site reads the live style's mode.
+        let lt = include_str!("layer_targets.rs").replace("\r\n", "\n");
+        assert!(lt.contains(
+            "*render_count = advance_layer_render_count(count, frame.style.mode);"
+        ));
     }
 }

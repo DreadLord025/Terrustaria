@@ -177,7 +177,7 @@ pub(crate) fn step(
     match p.kind {
         BULLET_SNOWMAN => {
             // `:56193-56197` — `ai[1] = 1f` + `SoundID.Item11` (S1-E-21h d76).
-            latch_ai1(p, 11);
+            latch_ai1(p, 11, rng);
             // `:56562` + `:56575-56582` — the alpha switch: `alpha -= 15`
             // while positive, clamp 0.
             fade_alpha(p, 15);
@@ -198,7 +198,7 @@ pub(crate) fn step(
                 }
             }
             // `:56285-56294` — `ai[1] = 1f` + `SoundID.Item17` (S1-E-21h d76).
-            latch_ai1(p, 17);
+            latch_ai1(p, 17, rng);
             // 275/276 are NOT on the flag3 skip list — they count into the
             // 35/0.025 gravity arm (`:58161-58175`).
             finish(p, world, true, Gravity::Seed, Rot::Default, owner);
@@ -236,10 +236,15 @@ pub(crate) fn step(
 /// The `ai[1] == 0f → ai[1] = 1f` first-tick latch. S1-E-21h d76: the
 /// arm's `SoundID.ItemN` cue queues with the latch at `base.position`
 /// (110→Item11 `:56196`, 275/276→Item17 `:56288`/`:56293`); the latch
-/// state gates the cue to one play in C#.
-fn latch_ai1(p: &mut Projectile, style: i32) {
+/// state gates the cue to one play in C#. A04-0080: the id-2 case-2 pitch
+/// roll (`Main.rand.Next(-6, 7)`, `LegacySoundPlayer.cs:632`) draws inline
+/// here on the `UpdateProjectiles` stream, BEFORE any later draw of the
+/// tick, and rides `wants_sound_prepitch` so the drain replays it without a
+/// second draw (the slice-A `latch_ai1` shape).
+fn latch_ai1(p: &mut Projectile, style: i32, rng: &mut dyn DropRng) {
     if p.ai[1] == 0.0 {
         p.ai[1] = 1.0;
+        p.wants_sound_prepitch = Some(rng.next_range(-6, 7));
         p.wants_sound = Some((2, style, p.pos.x, p.pos.y, 0.0, 1.0));
     }
 }
@@ -303,9 +308,12 @@ fn blaze(
     if p.ai[1] == 0.0 {
         // `:55430-55435` — the first-tick latch: `ai[1] = 1f`, the dust-orbit
         // phase seed `localAI[0] = -Main.rand.Next(48)` (`:55433`) and the
-        // Item34 cue at base.position (S1-E-21h d76, `:55434`).
+        // Item34 cue at base.position (S1-E-21h d76, `:55434`). A04-0080:
+        // the id-2 case-2 pitch roll (`LegacySoundPlayer.cs:632`) draws
+        // inline at the play, BEFORE the dust gates (`:55537-55595`).
         p.ai[1] = 1.0;
         p.local_ai[0] = -(rng.next_max(48) as f32);
+        p.wants_sound_prepitch = Some(rng.next_range(-6, 7));
         p.wants_sound = Some((2, 34, p.pos.x, p.pos.y, 0.0, 1.0));
     } else if p.ai[1] == 1.0 && p.owner == local_owner {
         // `:55436-55464` — the acquisition scan, gated on
@@ -332,9 +340,13 @@ fn blaze(
             }
         }
         // `:55453-55457` — inside 20 px of the picked target the blaze
-        // detonates: `Kill(); return;` (no rotation/clamp/movement ride).
+        // detonates: `Kill(); return;` leaves AI() (no rotation/clamp ride),
+        // but Update still runs HandleMovement/UpdatePosition (`:17025`/
+        // `:19878`; `if (!active) return;` is at `:17037`) — the movement tail
+        // rides the death tick (A04-0079).
         if best < 20.0 {
             kill(p);
+            move_only(p, world);
             return;
         }
         // `:55458-55463` — the lock: `ai[1] = num26 + 1`, `ai[0] = the
@@ -369,9 +381,11 @@ fn blaze(
             Some((nx, ny)) => {
                 let mut toward = Vec2::new(nx - cx, ny - cy);
                 let len = toward.length();
-                // `:55479-55483` — the detonation radius again.
+                // `:55479-55483` — the detonation radius again; the movement
+                // tail still runs on the death tick (A04-0079, `:17025`/`:19878`).
                 if len < 20.0 {
                     kill(p);
+                    move_only(p, world);
                     return;
                 }
                 // `:55484-55490` — normalize, scale to 6, blend at the
@@ -798,32 +812,61 @@ fn finish(
 /// blocked chain enters the placed-cloud state instead of the default Kill.
 fn move_only(p: &mut Projectile, world: &World) {
     if p.tile_collide {
-        let nx = p.pos.x + p.vel.x;
-        let ny = p.pos.y + p.vel.y;
-        let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
-        let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
+        // A04-0081 / Projectile.cs:19987-19990, :20017-20021 — the dry
+        // TileCollision probes the GetCollisionParams box (634/635: 8x8;
+        // 662/685: (w-12)x(h-12)), not the full w x h rect.
+        let (cw, ch, ox, oy) = p.collision_params();
+        let bx = p.pos.x + ox;
+        let by = p.pos.y + oy;
+        let nx = bx + p.vel.x;
+        let ny = by + p.vel.y;
+        let hit_x = crate::player::collides_rect(world, nx, by, cw, ch);
+        let hit_y = crate::player::collides_rect(world, bx, ny, cw, ch);
         if hit_x || hit_y {
-            // `HandleMovement` overwrites `velocity` with the collision-resolved
-            // vector before the per-type chain (`:17865` `Collision.TileCollision`
-            // — a blocked axis is zeroed; the slice-E `move_only` shape).
-            p.vel = Vec2::new(
-                if hit_x { 0.0 } else { p.vel.x },
-                if hit_y { 0.0 } else { p.vel.y },
-            );
-            // `HandleMovement`'s blocked-move chain: a 645 tile hit ENTERS
-            // the placed-cloud state instead of dying (`:18134-18139`:
-            // `ai[0] = 0f; ai[1] = -1f; netUpdate = true;` — no `ai[1]`
-            // guard). The next tick's cloud branch (`:57940-57963`) then
-            // zeroes velocity and clears `tileCollide`. Every other kind
-            // keeps the default arm (`:19869-19873`: `position += velocity;
-            // Kill();`, the collision-resolved displacement then `kill`).
             if p.kind == POISON_DART {
+                // `HandleMovement`'s blocked-move chain: a 645 tile hit ENTERS
+                // the placed-cloud state instead of dying (`:18134-18139`:
+                // `ai[0] = 0f; ai[1] = -1f; netUpdate = true;` — no `ai[1]`
+                // guard). The next tick's cloud branch (`:57940-57963`) then
+                // zeroes velocity and clears `tileCollide`. `HandleMovement`
+                // overwrote `velocity` with the collision-resolved vector
+                // (`:17865` — the blocked axis zeroed).
+                p.vel = Vec2::new(
+                    if hit_x { 0.0 } else { p.vel.x },
+                    if hit_y { 0.0 } else { p.vel.y },
+                );
                 p.ai[0] = 0.0;
                 p.ai[1] = -1.0;
                 p.net_update = true;
             } else {
-                p.pos += p.vel;
+                // A04-0079 / `:19869-19873` + `:19878` → `:20460-20467` — the
+                // blocked move takes the chain default `position += velocity;
+                // Kill();` with the collision-clipped velocity (`:17865`
+                // `TileCollision` + `:17904-17906` `SlopeCollision`) and the
+                // trailing `UpdatePosition` adds that clipped velocity again
+                // (`if (!active) return;` at `:17037` is only after
+                // HandleMovement). Mirror slice A/B.
+                let tc = crate::collision::tile_collision(
+                    world,
+                    [bx, by],
+                    [p.vel.x, p.vel.y],
+                    cw,
+                    ch,
+                    true,
+                    true,
+                );
+                let sc = crate::collision::slope_collision(
+                    world,
+                    [bx, by],
+                    tc.vel,
+                    cw,
+                    ch,
+                    true,
+                );
+                let clipped = Vec2::new(sc.vel[0], sc.vel[1]);
+                p.pos += clipped;
                 kill(p);
+                p.pos += clipped;
             }
         } else {
             // S1-P-i57 — the `ai_style1_flight` swap rides here too (the
@@ -1522,5 +1565,178 @@ mod tests {
         assert!(p.active, "the blocked 645 arm latches, never kills (`:18134`)");
         assert!(p.net_update, "netUpdate = true (`:18138`)");
         assert_eq!(p.vel, Vec2::ZERO, "the blocked X axis was clipped");
+    }
+
+    /// A04-0080 — the slice-C id-2 cues draw the case-2 pitch `Next(-6, 7)`
+    /// (`LegacySoundPlayer.cs:632`) INLINE at the play site: 110/275/276 via
+    /// `latch_ai1` (`:56196`/`:56288`/`:56293`) and 634/635 at `:55434`
+    /// (right after `-Next(48)` and BEFORE the five dust gates
+    /// `:55537-55595`), parked in `wants_sound_prepitch`.
+    #[test]
+    fn a04_0080_slice_c_latches_roll_the_case2_pitch_inline() {
+        struct Rec {
+            r: tr_core::unified_random::UnifiedRandom,
+            calls: Vec<(i32, i32, i32)>,
+        }
+        impl DropRng for Rec {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                let v = self.r.next_range(min, max);
+                self.calls.push((min, max, v));
+                v
+            }
+            fn next_float(&mut self) -> f32 {
+                self.r.next_float()
+            }
+            fn next_double(&mut self) -> f64 {
+                self.r.next_double()
+            }
+        }
+        let w = world();
+        let ctx = SpawnCtx {
+            screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+            ..Default::default()
+        };
+        let mut dust = DustPool::new();
+        // 110 / 275 / 276 latch ticks: the only draw is the pitch.
+        for kind in [BULLET_SNOWMAN, SEED_PLANTERA, POISON_SEED_PLANTERA] {
+            let mut p = proj(kind, 2.0, 0.0);
+            let mut rec = Rec { r: tr_core::unified_random::UnifiedRandom::new(7), calls: Vec::new() };
+            step(&mut p, &w, &[], -1, 0, None, &mut rec, &mut dust, &ctx);
+            assert_eq!(rec.calls.len(), 1, "kind {kind}: only the pitch draws");
+            assert_eq!((rec.calls[0].0, rec.calls[0].1), (-6, 7), "kind {kind}: Next(-6, 7)");
+            assert_eq!(p.wants_sound_prepitch, Some(rec.calls[0].2), "kind {kind}");
+            assert!(p.wants_sound.is_some(), "kind {kind}: the cue still queues");
+        }
+        // 634: Next(5) pick, Next(48) seed, then the pitch; then the Next(12)
+        // dust gate. 635 adds the Next(3) pick before the seed.
+        for (kind, pitch_at) in [(NEBULA_BLAZE_1, 2usize), (NEBULA_BLAZE_2, 3usize)] {
+            let mut p = proj(kind, 4.0, 0.0);
+            // Latch tick (ai[1] == 0): the seed + pitch live in that branch;
+            // ai[1] = 2 only walks the retry window and draws no pitch.
+            p.ai[1] = 0.0;
+            let mut rec = Rec { r: tr_core::unified_random::UnifiedRandom::new(7), calls: Vec::new() };
+            step(&mut p, &w, &[], -1, 0, None, &mut rec, &mut dust, &ctx);
+            assert_eq!((rec.calls[0].0, rec.calls[0].1), (0, 5), "kind {kind}: SelectRandom pick");
+            assert_eq!(
+                (rec.calls[pitch_at - 1].0, rec.calls[pitch_at - 1].1),
+                (0, 48),
+                "kind {kind}: -Next(48) seed"
+            );
+            assert_eq!(
+                (rec.calls[pitch_at].0, rec.calls[pitch_at].1),
+                (-6, 7),
+                "kind {kind}: A04-0080 pitch right after the seed"
+            );
+            assert_eq!(p.wants_sound_prepitch, Some(rec.calls[pitch_at].2));
+            assert_eq!(
+                (rec.calls[pitch_at + 1].0, rec.calls[pitch_at + 1].1),
+                (0, 12),
+                "kind {kind}: the play precedes the first dust gate (`:55537`)"
+            );
+        }
+    }
+
+    /// A04-0081 — the slice-C movement probe uses the GetCollisionParams box:
+    /// 634/635 probe a centred 8x8 box (`Projectile.cs:20017-20021`) and
+    /// 662/685 probe (w-12)x(h-12) = 4x4 (`:19987-19990`), not the full rect.
+    #[test]
+    fn a04_0081_blaze_and_spear_probes_use_the_get_collision_params_box() {
+        // 634/635: 40x40 body, 8x8 centred probe (offset 16).
+        let mut w = world();
+        // Tile (12, 11) spans px 192..208 x 176..192. Blaze at (160, 160)
+        // with vel 4: the 40x40 full box would probe x 164..204 (hit), the
+        // 8x8 centred box probes x 180..188 x 176..184 (clear).
+        let i = w.index(12, 11);
+        w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut b = proj(NEBULA_BLAZE_2, 4.0, 0.0);
+        b.ai[1] = 2.0; // middle of the retry window: no acquisition branch
+        step_once(&mut b, &w, &[], -1);
+        assert!(b.active, "the 8x8 probe clears the tile");
+        assert!((b.pos.x - 164.0).abs() < 1e-4, "moved by vel 4: {}", b.pos.x);
+        // 662/685: 16x16 body, 4x4 probe (offset 6).
+        let mut w2 = world();
+        // Tile (11, 10) spans px 176..192 x 160..176. Spear at (160, 160)
+        // with vel 5: the full box would probe x 165..181 (hit), the 4x4 box
+        // probes x 171..175 x 166..170 (clear).
+        let j = w2.index(11, 10);
+        w2.tiles[j] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w2.tiles[j].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut s = proj(DD2_SPEAR, 5.0, 0.0);
+        step_once(&mut s, &w2, &[], -1);
+        assert!(s.active, "the 4x4 spear probe clears the tile");
+        assert!((s.pos.x - 165.0).abs() < 1e-4, "moved by vel 5: {}", s.pos.x);
+        // Sanity: the full boxes would have hit.
+        assert!(crate::player::collides_rect(&w, 164.0, 160.0, 40.0, 40.0));
+        assert!(!crate::player::collides_rect(&w, 180.0, 176.0, 8.0, 8.0));
+        assert!(crate::player::collides_rect(&w2, 165.0, 160.0, 16.0, 16.0));
+        assert!(!crate::player::collides_rect(&w2, 171.0, 166.0, 4.0, 4.0));
+    }
+
+    /// A04-0079 / `Projectile.cs:17025` + `:19878` + `:19869-19873` — a slice-C
+    /// tile-hit kill adds the collision-clipped delta twice (HandleMovement
+    /// default arm + trailing UpdatePosition), and the blaze's AI-early
+    /// `Kill(); return;` still runs HandleMovement/UpdatePosition on the death
+    /// tick (the `if (!active) return;` at `:17037` is after HandleMovement).
+    #[test]
+    fn a04_0079_slice_c_tile_hit_and_blaze_death_tick_move() {
+        // 662 DD2_SPEAR: 16x16 body, 4x4 GetCollisionParams probe (offset 6).
+        // Tile (12,11) spans px 192..208 x 176..192; the spear at (180,170)
+        // has its 4x4 probe at (186,176)..(190,180); vel 20 → probe lands at
+        // 206..210 (hit) and TileCollision clips X to 192-190 = 2:
+        // 180 + 2 (`:19871`) + 2 (`:20466`) = 184.
+        let mut w = world();
+        let i = w.index(12, 11);
+        w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut s = proj(DD2_SPEAR, 20.0, 0.0);
+        s.pos = Vec2::new(180.0, 170.0);
+        step_once(&mut s, &w, &[], -1);
+        assert!(!s.active, "the blocked move kills (`:19872`)");
+        assert_eq!(s.time_left, 0);
+        assert_eq!(
+            s.pos,
+            Vec2::new(184.0, 170.0),
+            "clipped step (`:19871`) + UpdatePosition (`:20466`)"
+        );
+
+        // 634 NEBULA_BLAZE_1 detonation (`:55453-55457` `Kill(); return;`):
+        // open air → the death tick still integrates velocity once
+        // (`UpdatePosition` `:20466`), 160 + 4 = 164.
+        let air = world();
+        let mut p = proj(NEBULA_BLAZE_1, 4.0, 0.0);
+        p.ai[1] = 1.0;
+        let mut n = npc_at(174.0, 164.0);
+        n.size_override = Some((32.0, 32.0));
+        let npcs = [n];
+        step_once(&mut p, &air, &npcs, -1);
+        assert!(!p.active, "the detonation Kill (`:55455`)");
+        assert_eq!(p.time_left, 0);
+        assert_eq!(
+            p.pos,
+            Vec2::new(164.0, 160.0),
+            "HandleMovement/UpdatePosition still run after Kill(); return;"
+        );
+
+        // Same detonation against the wall: 40x40 blaze with the 8x8 probe
+        // (offset 16) at (165,160) → box (181,176)..(189,184); vel 4 → probe
+        // lands at 185..193 (hit), TileCollision clips X to 192-189 = 3:
+        // 165 + 3 + 3 = 171.
+        let mut b = proj(NEBULA_BLAZE_1, 4.0, 0.0);
+        b.pos = Vec2::new(165.0, 160.0);
+        b.ai[1] = 1.0;
+        let mut n2 = npc_at(174.0, 164.0);
+        n2.size_override = Some((32.0, 32.0));
+        // The NPC sits right of the blaze; the wall at (12,11) is below-right
+        // of the line (blaze centre (185,180) → NPC centre (190,180)).
+        let npcs2 = [n2];
+        step_once(&mut b, &w, &npcs2, -1);
+        assert!(!b.active, "the detonation Kill on the blocked tick");
+        assert_eq!(
+            b.pos,
+            Vec2::new(171.0, 160.0),
+            "the movement tail kills on the wall with the clipped double add"
+        );
     }
 }

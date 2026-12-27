@@ -429,7 +429,7 @@ function enumIds(prefix, exclude = []) {
 // default (style 0) surface backgrounds, the Tiles_0 fallback.
 const WORLD_BG_DEFAULT = [12, 13, 14, 15, 16, 17, 29, 30, 31, 43, 44, 45, 46, 47, 48];
 
-function buildSheetList({ gores = false, mountAdditions = false, font = false, staticNames = STATIC_NAMES, dedup = true } = {}) {
+function buildSheetList({ gores = true, mountAdditions = false, font = false, staticNames = STATIC_NAMES, dedup = true } = {}) {
   const sheets = []; // {name, w, h} in loader order
   const seen = new Set(); // name dedup: a duplicate decode packs twice but the
   // sheets HashMap keeps one rect — the later copy's pixels are dead weight.
@@ -445,9 +445,18 @@ function buildSheetList({ gores = false, mountAdditions = false, font = false, s
   for (const id of WORLD_BG_DEFAULT) add('Background_' + id);
   add('Tiles_0');
   for (const name of staticNames) add(name);
+  // W4-c4: candidate sheets under measurement BEFORE they are committed to
+  // STATIC_SHEET_NAMES — `EXTRA_SHEETS=NPC_57,NPC_157,... node tools/atlas_sim.js`
+  // appends them exactly where the static list packs, so the reported height is
+  // the real post-add skyline height (the headroom gate).
+  for (const name of (process.env.EXTRA_SHEETS || '').split(',').map(s => s.trim()).filter(Boolean)) add(name);
   for (const kind of [...PROJ_KINDS].sort((a, b) => a - b)) add('Projectile_' + kind);
   for (const id of enumIds('Item_')) add('Item_' + id);
   for (const id of enumIds('Buff_')) add('Buff_' + id);
+  // E-4b landed on main: load_static_sheets now ALWAYS enumerates the gore
+  // set (assets.rs:1353, enumerate_gore_sheet_ids — 910/911 excluded, they
+  // ride STATIC_SHEET_NAMES). The `gores` flag is kept for the historical
+  // pre-E-4b scenarios but defaults on.
   if (gores) for (const id of enumIds('Gore_', [910, 911])) add('Gore_' + id);
   for (let style = 0; style < 32; style++)
     for (const prefix of ['Tree_Tops_', 'Tree_Branches_']) add(prefix + style);

@@ -102,7 +102,7 @@ fn spawn_mana_text(app: &mut App, amount: i32) {
     let (x, y, width, height) = (p.x as i32 as f32, p.y as i32 as f32, p.width, p.height);
     let text = amount.to_string();
     let size = match app.lookups.combat_text_font.as_ref() {
-        Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
+        Some(f) => crate::ui::text::font_text_size(f, &text),
         None => [text.chars().count() as f32 * 8.0, 10.0],
     };
     let location = crate::combat_text::Rect {

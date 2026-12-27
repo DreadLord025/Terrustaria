@@ -175,6 +175,8 @@ pub fn give_town_unique_data(
         variation = 1;
         npc.variation_index = 1;
     }
+    // `:81833` — `nPC.needsUniqueInfoUpdate = true` (A02-0022).
+    npc.needs_unique_info_update = true;
     variation
 }
 

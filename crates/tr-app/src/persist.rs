@@ -86,7 +86,27 @@
 //! sidecars). Version 12 writes/reads the C# 20-armor + 10-dye
 //! `type prefix favorited` triples (`Player.cs:55535-55546`) and keeps
 //! the post-dye block of v11; a v4-v11 kind-only armor/dye line
-//! back-reads with prefix 0 and unfavorited (c12846).
+//! back-reads with prefix 0 and unfavorited (c12846). Version 13 added the
+//! loadout-slot stack counts and the `dh` enabled token; version 14
+//! (A09-0377) widens the inventory line to the C# `type stack prefix
+//! favorited` quads (`Player.cs:55549-55552`); a v1-v13 `type stack` line
+//! back-reads with prefix 0 and unfavorited.
+//!
+//! ## Scope: live-session mirror, not a full character file (A09-0376)
+//!
+//! The `.trplayer` sidecar is a live-session mirror of the fields the port
+//! needs to resume a session without a readable `.plr` (position, hp/mana,
+//! permanent and effective maxima, unlocks, loadouts, the inventory/coin
+//! grid, armor/dye rows, kills, the `dh` pair and the biome-torch pair). It
+//! is NOT a file-less persistence contract for the whole character: the C#
+//! per-character file (`Player.Serialize`, `Player.cs:55481-55616`) also
+//! owns `miscEquips`/`miscDyes`, `hideVisibleAccessory`, `hideMisc`, the 13
+//! `hideInfo` toggles, active buffs and the four bank/coin/ammo blocks; none
+//! of those are written here, so a file-less session (no parked `.plr`:
+//! `TR_FAKE_CHARS`, a booted world with no card, or a failed `.plr` read)
+//! resets them to defaults on reload. `.plr`-backed characters are
+//! unaffected because the `.plr` owns that state (bank/ammo hydration is the
+//! CRIT `.plr` gap lane).
 
 use std::path::{Path, PathBuf};
 
@@ -100,6 +120,18 @@ use crate::player::Player;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EquipSlotSave {
     pub kind: u16,
+    pub prefix: u16,
+    pub favorited: bool,
+}
+
+/// One `Player.inventory` slot exactly as the C# `.plr` writer stores it:
+/// `type`, `stack`, `prefix`, `favorited` (`Player.cs:55549-55552`).
+/// Version 14 of the `.trplayer` sidecar (A09-0377); older v1-v13
+/// `type stack` lines load with prefix 0 and unfavorited.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InvSlotSave {
+    pub kind: u16,
+    pub count: u32,
     pub prefix: u16,
     pub favorited: bool,
 }
@@ -200,7 +232,12 @@ pub struct SavedPlayer {
     /// The LIVE equip set's share flags (`Item.favorited` over armor[0..20]
     /// then dye[0..10]) — version 7 (W4-g55); older files load 0.
     pub equip_share_flags: u32,
+    /// The `(kind, count)` view of the 50-slot grid (kept for all versions).
     pub inventory: [(u16, u32); 50],
+    /// `Player.inventory[0..50]`'s full v14 `type stack prefix favorited`
+    /// rows (`Player.cs:55549-55552`, A09-0377). Older v1-v13 `type stack`
+    /// lines load with prefix 0 and unfavorited.
+    pub inventory_slots: [InvSlotSave; 50],
     pub coins: u64,
     /// `Player.armor[0..3]` item ids — head, body, legs (0 = empty), the
     /// vanilla `type, prefix, favorited` triple per slot
@@ -383,6 +420,13 @@ fn write_vault_favorites(
         // rethrows) instead of silently saving with no previous generation.
         std::fs::copy(path, path.with_extension("trvault.bak"))?;
     }
+    // A09-0182/A09-0183 (`MapHelper.cs:3059-3062` creates the character
+    // folder only on the map-save path, which the port skips when
+    // `MapEnabled` is off): create the parent folder here so the per-character
+    // sidecar write cannot fail with `NotFound` (idempotent).
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
     let tmp = path.with_extension("trvault.tmp");
     std::fs::write(&tmp, s)?;
     std::fs::rename(&tmp, path)
@@ -494,10 +538,52 @@ pub fn map_path_for_player(world: &Path, player_path: &Path) -> PathBuf {
     folder.join(format!("{stem}.map"))
 }
 
+/// One v14 inventory row from the legacy `(kind, count)` pair: the pair-only
+/// callers and the pre-v14 back-read carry no prefix/favorited (A09-0377).
+fn legacy_inventory_slot(pair: (u16, u32)) -> InvSlotSave {
+    InvSlotSave {
+        kind: pair.0,
+        count: pair.1,
+        prefix: 0,
+        favorited: false,
+    }
+}
+
+fn legacy_inventory_slots(inventory: [(u16, u32); 50]) -> [InvSlotSave; 50] {
+    std::array::from_fn(|i| legacy_inventory_slot(inventory[i]))
+}
+
 pub fn save(
     world: &Path,
     player: &Player,
     inventory: [(u16, u32); 50],
+    coins: u64,
+    armor: [u16; 3],
+    dye: &[u16; 10],
+    kills: &[(String, i32)],
+    equip_share_flags: u32,
+) -> std::io::Result<()> {
+    let slots = legacy_inventory_slots(inventory);
+    write_player_state(
+        &player_path(world),
+        player,
+        &slots,
+        coins,
+        armor,
+        dye,
+        kills,
+        equip_share_flags,
+    )
+}
+
+/// [`save`] with the full v14 inventory rows (`type stack prefix favorited`,
+/// `Player.cs:55549-55552`, A09-0377): a file-less session keeps reforged
+/// prefixes and inventory favorite bits across save/reload. The pair-only
+/// [`save`] writes prefix 0 / unfavorited for every slot.
+pub fn save_with_inventory(
+    world: &Path,
+    player: &Player,
+    inventory: &[InvSlotSave; 50],
     coins: u64,
     armor: [u16; 3],
     dye: &[u16; 10],
@@ -531,6 +617,32 @@ pub fn save_for_player(
     kills: &[(String, i32)],
     equip_share_flags: u32,
 ) -> std::io::Result<()> {
+    let slots = legacy_inventory_slots(inventory);
+    write_player_state(
+        &player_path_for_player(world, player_path),
+        player,
+        &slots,
+        coins,
+        armor,
+        dye,
+        kills,
+        equip_share_flags,
+    )
+}
+
+/// [`save_for_player`] with the full v14 inventory rows (A09-0377): the
+/// character-scoped twin of [`save_with_inventory`].
+pub fn save_for_player_with_inventory(
+    world: &Path,
+    player_path: &Path,
+    player: &Player,
+    inventory: &[InvSlotSave; 50],
+    coins: u64,
+    armor: [u16; 3],
+    dye: &[u16; 10],
+    kills: &[(String, i32)],
+    equip_share_flags: u32,
+) -> std::io::Result<()> {
     write_player_state(
         &player_path_for_player(world, player_path),
         player,
@@ -543,11 +655,24 @@ pub fn save_for_player(
     )
 }
 
-/// The current `.trplayer` format version: 13 = the v12 layout plus the
-/// per-slot stack counts appended to the 20-armor + 10-dye loadout set lines
-/// (101 tokens; 41/71-token lines back-read count 1, `Item.cs:42102-42120`)
-/// and the `enabledSuperCart` third token on the `dh` line (`Player.cs:55638-55642`).
-const SIDECAR_VERSION: u32 = 13;
+/// The current `.trplayer` format version: 14 = the v13 layout plus the
+/// inventory line widened to the C# `type stack prefix favorited` quads
+/// (`Player.cs:55549-55552`, A09-0377; a v1-v13 `type stack` line back-reads
+/// prefix 0 / unfavorited). v13 was the v12 layout plus the per-slot stack
+/// counts appended to the 20-armor + 10-dye loadout set lines (101 tokens;
+/// 41/71-token lines back-read count 1, `Item.cs:42102-42120`) and the
+/// `enabledSuperCart` third token on the `dh` line (`Player.cs:55638-55642`).
+const SIDECAR_VERSION: u32 = 14;
+
+/// A09-0185: safety ceiling for the sidecar's derived effective caps
+/// (`statLifeMax2`/`statManaMax2`). C# never reads these from a file — they
+/// are rebased from the permanent caps in `ResetEffects` (`Player.cs:18388-
+/// 18389`) and raised only by gear/buffs (life at most 500 + Life Force's
+/// +100 = 600, `:10275`; mana stays below 500 with every armor/accessory
+/// row), so 1000 is above every reachable value while keeping a hand-edited
+/// sidecar from driving an unbounded HUD star loop (`mana_star_count`) or
+/// overflowing `28 * mana_max` / `26 * stat_life_max2`.
+const MAX_SIDECAR_EFFECTIVE_CAP: i32 = 1000;
 
 /// c1223 (a13-213): bounded probe of an existing sidecar's first line before
 /// the writer overwrites it. This is a **deliberate port-side fail-closed
@@ -593,7 +718,7 @@ fn existing_sidecar_version(file: &Path) -> std::io::Result<Option<u32>> {
 fn write_player_state(
     file: &Path,
     player: &Player,
-    inventory: [(u16, u32); 50],
+    inventory: &[InvSlotSave; 50],
     coins: u64,
     armor: [u16; 3],
     dye: &[u16; 10],
@@ -634,8 +759,17 @@ fn write_player_state(
         "TRPLAYER {}\n{} {} {} {}\n",
         SIDECAR_VERSION, player.x, player.y, player.hp, player.mana
     );
-    for (kind, count) in inventory {
-        s.push_str(&format!("{kind} {count} "));
+    // Version 14 (A09-0377): `Player.inventory[0..50]` as the C#
+    // `type stack prefix favorited` quads (`Player.cs:55549-55552`); a
+    // v1-v13 `type stack` line back-reads prefix 0 / unfavorited.
+    for slot in inventory {
+        s.push_str(&format!(
+            "{} {} {} {} ",
+            slot.kind,
+            slot.count,
+            slot.prefix,
+            u8::from(slot.favorited)
+        ));
     }
     s.push_str(&format!("\n{coins}\n"));
     // Version 12 (c1222/a13-214): `Player.armor[0..20]` as the C#
@@ -787,6 +921,13 @@ fn write_player_state(
         // instead of silently replacing the live file with no `.bak`.
         std::fs::copy(file, file.with_extension("trplayer.bak"))?;
     }
+    // A09-0182/A09-0183: the per-character folder `<Players>/<Name>/` is
+    // otherwise created only by the map save (`MapHelper.cs:3059-3062`),
+    // which is skipped when `MapEnabled` is off; create it before the write
+    // (as `write_player_file` does) so the sidecar never fails with `NotFound`.
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
     let tmp = file.with_extension("trplayer.tmp");
     std::fs::write(&tmp, s)?;
     std::fs::rename(&tmp, file)
@@ -903,10 +1044,17 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
         _ => header,
     };
     // v13 extends v12 (loadout set lines carry 30 appended stack counts; the
-    // `dh` line carries the `enabledSuperCart` third token); every structural
-    // version gate below is identical to v12, and the two extensions are
-    // recognised by shape, so normalise v13 to "12" for those gates.
-    let version = if version == "13" { "12" } else { version };
+    // `dh` line carries the `enabledSuperCart` third token); v14 (A09-0377)
+    // widens the inventory line to `type stack prefix favorited` quads
+    // (`Player.cs:55549-55552`). Every structural version gate below is
+    // identical to v12 and the extensions are recognised by shape/version,
+    // so normalise v13/v14 to "12" for those gates.
+    let v14_inventory = version == "14";
+    let version = if version == "13" || version == "14" {
+        "12"
+    } else {
+        version
+    };
     let migrate = match version {
         // Version 4 adds the equipped armor line; 5 the bestiary kills; 6 the
         // dye kinds; 7 the SUPERSET post-dye block (the module header's
@@ -953,25 +1101,64 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
         .map(|m| m.min(400));
     // Version 1 stored up to ten hotbar slots; version 2 stores all fifty. Accept
     // any number up to the version's cap and leave the remaining slots empty.
-    let mut inv_line = lines.next().unwrap_or("").split_whitespace();
+    // v14 (A09-0377): `type stack prefix favorited` quads
+    // (`Player.cs:55549-55552`), sanitised like the armor/dye rows; a v1-v13
+    // `type stack` line back-reads prefix 0 and unfavorited.
+    let inv_text = lines.next().unwrap_or("");
+    let mut inv_line = inv_text.split_whitespace();
     let mut inventory = [(0u16, 0u32); 50];
-    for slot in &mut inventory {
-        let Some(kind) = inv_line.next() else { break };
-        let mut kind: u16 = kind.parse().unwrap_or(0);
-        if migrate {
-            kind = crate::registry::migrate_kind(kind);
+    let mut inventory_slots = [InvSlotSave::default(); 50];
+    if v14_inventory {
+        for slot in &mut inventory_slots {
+            let Some(kind) = inv_line.next() else { break };
+            let Some(count) = inv_line.next() else { break };
+            let Some(prefix) = inv_line.next() else { break };
+            let Some(fav) = inv_line.next() else { break };
+            let kind = sanitize_kind(kind.parse().unwrap_or(0));
+            let count: u32 = count.parse().unwrap_or(0);
+            // `FixAgainstExploit` (`Item.cs:41680-41696`): a stack over the
+            // item's `maxStack` is clamped on load; air keeps count 0.
+            let count = if kind == 0 {
+                0
+            } else {
+                count.min(crate::registry::max_stack(kind))
+            };
+            *slot = InvSlotSave {
+                kind,
+                count,
+                prefix: if kind == 0 {
+                    0
+                } else {
+                    sanitize_prefix(kind, prefix.parse().unwrap_or(0))
+                },
+                favorited: kind != 0 && fav == "1",
+            };
         }
-        let count: u32 = inv_line.next().and_then(|c| c.parse().ok()).unwrap_or(0);
-        // `FixAgainstExploit` (`Item.cs:41680-41696`): a stack over the
-        // item's `maxStack` is clamped on load.
-        let kind = sanitize_kind(kind);
-        // A banned/unknown kind is air (`TurnToAir`), so its stack is 0 too.
-        let count = if kind == 0 {
-            0
-        } else {
-            count.min(crate::registry::max_stack(kind))
-        };
-        *slot = (kind, count);
+        for (i, slot) in inventory_slots.iter().enumerate() {
+            inventory[i] = (slot.kind, slot.count);
+        }
+    } else {
+        for slot in &mut inventory {
+            let Some(kind) = inv_line.next() else { break };
+            let mut kind: u16 = kind.parse().unwrap_or(0);
+            if migrate {
+                kind = crate::registry::migrate_kind(kind);
+            }
+            let count: u32 = inv_line.next().and_then(|c| c.parse().ok()).unwrap_or(0);
+            // `FixAgainstExploit` (`Item.cs:41680-41696`): a stack over the
+            // item's `maxStack` is clamped on load.
+            let kind = sanitize_kind(kind);
+            // A banned/unknown kind is air (`TurnToAir`), so its stack is 0 too.
+            let count = if kind == 0 {
+                0
+            } else {
+                count.min(crate::registry::max_stack(kind))
+            };
+            *slot = (kind, count);
+        }
+        for (i, &pair) in inventory.iter().enumerate() {
+            inventory_slots[i] = legacy_inventory_slot(pair);
+        }
     }
     // The coin line was added after the original format; older files default to 0.
     let coins = lines
@@ -1176,9 +1363,11 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
         // false". Its token 7+ is a reserved future unlock flag (DD2) — skip it.
         let v7_flags = version == "7";
         if matches!(version, "8" | "9" | "10" | "11" | "12") {
-            while post.first().is_some_and(|t| t.is_empty()) {
-                post.remove(0);
-            }
+            // A09-0184: skip leading blank lines in ONE pass — the old
+            // `while post.remove(0) {}` was O(n^2) on a ~1 MiB sidecar padded
+            // with empty lines (~1M shifts, minutes on load).
+            let blank = post.iter().take_while(|t| t.is_empty()).count();
+            post.drain(..blank);
             let unlock = post.first().filter(|t| {
                 (2..=7).contains(&t.len()) && t.iter().all(|tok| *tok == "0" || *tok == "1")
             })?;
@@ -1355,11 +1544,20 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
                     // `:45276-45280`; armor rows `:11890`/`:13350`/`:13724`/
                     // `:13973` add another +20; Life Force `:10200` adds up to
                     // +100 life; `:25925` writes 400 mana), so it rides through
-                    // unchanged - clamping it would drop real reloaded caps.
+                    // unchanged - clamping it to 500/200 would drop real
+                    // reloaded caps. A09-0185: only a safety ceiling far above
+                    // the reachable C# range (`MAX_SIDECAR_EFFECTIVE_CAP`)
+                    // bounds a hand-edited/corrupt value.
                     if life_max.is_none() {
-                        life_max = Some((base.min(500), effective));
+                        life_max = Some((
+                            base.min(500),
+                            effective.clamp(1, MAX_SIDECAR_EFFECTIVE_CAP),
+                        ));
                     } else if mana_max.is_none() {
-                        mana_max = Some((base.min(200), effective));
+                        mana_max = Some((
+                            base.min(200),
+                            effective.clamp(1, MAX_SIDECAR_EFFECTIVE_CAP),
+                        ));
                     }
                 }
                 len if len == SET_TOKENS
@@ -1467,6 +1665,7 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
         loadouts,
         equip_share_flags,
         inventory,
+        inventory_slots,
         coins,
         armor,
         armor_slots,
@@ -1583,8 +1782,8 @@ mod tests {
         save(&path, &p, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0).unwrap();
         let text = std::fs::read_to_string(player_path(&path)).unwrap();
         assert!(
-            text.starts_with("TRPLAYER 13\n"),
-            "the merged writer emits the v13 superset"
+            text.starts_with("TRPLAYER 14\n"),
+            "the merged writer emits the v14 superset"
         );
         assert!(
             text.lines().any(|l| l == "dh 1 1 0"),
@@ -2039,7 +2238,7 @@ mod tests {
     /// a v7 line with ONE token (the artisan-bread flag). f33's reader is
     /// token-count tolerant — a 1-token v7 line loads the torch pair false
     /// (the correct default for a character that never used the favor), no
-    /// error. The current v13 superset writer carries both shapes on
+    /// error. The current superset writer carries both shapes on
     /// separate lines (the biome-torch pair is the LAST post-dye line).
     #[test]
     fn w4_f33_a_one_token_v7_line_loads_the_torch_pair_false() {
@@ -2332,7 +2531,7 @@ mod tests {
         let path = dir.join("tr-persist-v11-superset.trwld");
         save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 1 << 5).unwrap();
         let text = std::fs::read_to_string(player_path(&path)).unwrap();
-        assert!(text.starts_with("TRPLAYER 13\n"), "the superset writer emits v13");
+        assert!(text.starts_with("TRPLAYER 14\n"), "the superset writer emits v14");
         let post_dye: Vec<&str> = text.lines().skip(7).collect();
         assert_eq!(
             post_dye.len(),
@@ -3132,7 +3331,7 @@ mod tests {
         let path = dir.join("tr-persist-magic.trwld");
         save(&path, &p, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0).unwrap();
         let text = std::fs::read_to_string(player_path(&path)).unwrap();
-        assert!(text.starts_with("TRPLAYER 13\n"), "the magic rides line 1");
+        assert!(text.starts_with("TRPLAYER 14\n"), "the magic rides line 1");
         // A magic line naming an unsupported version fails the load.
         std::fs::write(player_path(&path), "TRPLAYER 99\n1.0 2.0 100\n").unwrap();
         assert!(load(&path).is_none(), "an unknown version is rejected");
@@ -3298,7 +3497,7 @@ mod tests {
         save(&path, &p, [(0, 0); 50], 0, [89, 80, 76], &dye, &[], share).unwrap();
         let text = std::fs::read_to_string(player_path(&path)).unwrap();
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines[0], "TRPLAYER 13", "the v13 header");
+        assert_eq!(lines[0], "TRPLAYER 14", "the v14 header");
         assert_eq!(
             lines[4].split_whitespace().count(),
             crate::inv::ARMOR * 3,
@@ -3408,7 +3607,7 @@ mod tests {
         std::fs::write(&side, &bad).unwrap();
         save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 0).unwrap();
         assert!(
-            std::fs::read_to_string(&side).unwrap().starts_with("TRPLAYER 13\n"),
+            std::fs::read_to_string(&side).unwrap().starts_with("TRPLAYER 14\n"),
             "a non-UTF-8 sidecar does not block saving"
         );
         assert_eq!(
@@ -3420,15 +3619,15 @@ mod tests {
         std::fs::write(&side, b"not a sidecar\n").unwrap();
         save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 0).unwrap();
         assert!(
-            std::fs::read_to_string(&side).unwrap().starts_with("TRPLAYER 13\n"),
+            std::fs::read_to_string(&side).unwrap().starts_with("TRPLAYER 14\n"),
             "a foreign header does not block saving"
         );
-        // An older (v11) header is still overwritten by the v13 writer.
+        // An older (v11) header is still overwritten by the v14 writer.
         std::fs::write(&side, "TRPLAYER 11\nstale\n").unwrap();
         save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 0).unwrap();
         assert!(
-            std::fs::read_to_string(&side).unwrap().starts_with("TRPLAYER 13\n"),
-            "an older sidecar is replaced by v13"
+            std::fs::read_to_string(&side).unwrap().starts_with("TRPLAYER 14\n"),
+            "an older sidecar is replaced by v14"
         );
         crate::test_world_helpers::remove_scratch(&dir);
     }
@@ -3550,6 +3749,221 @@ mod tests {
             std::fs::read_to_string(&live).unwrap(),
             "TRPLAYER 99\n1.0 2.0 100\n",
             "the newer file survives"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A09-0182 / A09-0183 (`MapHelper.cs:3059-3064`): the character folder
+    /// `<Players>/<Name>/` used to be created only by the map save (skipped
+    /// when `MapEnabled` is off), so `.trplayer`/`.trvault` writes failed with
+    /// `NotFound`. Both writers now create their parent folder.
+    #[test]
+    fn a09_0182_sidecar_writers_create_the_character_folder() {
+        let world = World::new("t".into(), 32, 32);
+        let p = Player::spawn(&world);
+        let dir = crate::test_world_helpers::test_scratch("persist-a09-0182");
+        let plr = dir.join("Players").join("Alice.plr");
+        let folder = dir.join("Players").join("Alice");
+        assert!(!folder.exists(), "the character folder does not exist yet");
+        let world_path = dir.join("Worlds").join("W.trwld");
+        save_for_player(
+            &world_path,
+            &plr,
+            &p,
+            [(0, 0); 50],
+            0,
+            [0; 3],
+            &[0; 10],
+            &[],
+            0,
+        )
+        .expect("the .trplayer write creates the character folder");
+        assert!(player_path_for_player(&world_path, &plr).exists());
+        assert!(load_for_player(&world_path, &plr).is_some());
+        let mut favs = [false; crate::bank::BANK_SLOTS];
+        favs[0] = true;
+        favs[crate::bank::BANK_SLOTS - 1] = true;
+        save_vault_favorites_for_player(&world_path, &plr, &favs)
+            .expect("the .trvault write creates the character folder");
+        assert_eq!(
+            load_vault_favorites_for_player(&world_path, &plr),
+            Some(favs)
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A09-0184: a crafted `TRPLAYER 12` sidecar padded with 100k leading
+    /// blank lines must skip them in one pass (the old `while remove(0)` was
+    /// O(n^2): ~5e9 element shifts on this ~100 KiB input). The old code
+    /// takes minutes; the drain takes milliseconds (the generous 5 s bound
+    /// is not flaky on the linear path).
+    #[test]
+    fn a09_0184_leading_blank_lines_skip_in_one_pass() {
+        let dir = crate::test_world_helpers::test_scratch("persist-a09-0184");
+        let path = dir.join("tr-persist-a09-0184.trwld");
+        let mut s = String::from("TRPLAYER 12\n1.0 2.0 100\n");
+        for _ in 0..50 {
+            s.push_str("0 0 ");
+        }
+        s.push_str("\n0\n");
+        for _ in 0..20 {
+            s.push_str("0 0 0 ");
+        }
+        s.push_str("\n0\n");
+        for _ in 0..10 {
+            s.push_str("0 0 0 ");
+        }
+        s.push('\n');
+        for _ in 0..100_000 {
+            s.push('\n');
+        }
+        s.push_str("0 0 0 0 0 0\n");
+        s.push_str("405 405\n");
+        s.push_str("200 200\n");
+        s.push_str("0\n0 0\n");
+        for _ in 0..3 {
+            for _ in 0..40 {
+                s.push_str("0 ");
+            }
+            s.push_str("0\n");
+        }
+        s.push_str("0 0\ndh 0 0 1\n");
+        assert!(s.len() < (1 << 20), "under the 1 MiB sidecar read cap");
+        std::fs::write(player_path(&path), &s).unwrap();
+        let started = std::time::Instant::now();
+        let saved = load(&path).expect("the blank-padded v12 sidecar loads");
+        let elapsed = started.elapsed();
+        assert_eq!(
+            saved.life_max,
+            Some((405, 405)),
+            "the unlock line after the blanks is the unlock line"
+        );
+        assert_eq!(saved.mana_max, Some((200, 200)));
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "leading blank lines must be skipped in one pass, took {elapsed:?}"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A09-0185: a hand-edited `.trplayer` carrying `2_000_000_000` as the
+    /// derived effective cap (`statLifeMax2`/`statManaMax2`) must be clamped
+    /// to the safety ceiling — C# never reads the effective halves from a
+    /// file and legitimately reaches at most 600 life / < 500 mana. Without
+    /// the clamp `mana_star_count(2e9)` = 100M HUD sprites.
+    #[test]
+    fn a09_0185_huge_effective_caps_are_clamped() {
+        let dir = crate::test_world_helpers::test_scratch("persist-a09-0185");
+        let path = dir.join("tr-persist-a09-0185.trwld");
+        let mut s = String::from("TRPLAYER 12\n1.0 2.0 100\n");
+        for _ in 0..50 {
+            s.push_str("0 0 ");
+        }
+        s.push_str("\n0\n");
+        for _ in 0..20 {
+            s.push_str("0 0 0 ");
+        }
+        s.push_str("\n0\n");
+        for _ in 0..10 {
+            s.push_str("0 0 0 ");
+        }
+        s.push_str("\n0 0 0 0 0 0\n");
+        s.push_str("500 2000000000\n");
+        s.push_str("200 2000000000\n");
+        s.push_str("0\n0 0\n");
+        for _ in 0..3 {
+            for _ in 0..40 {
+                s.push_str("0 ");
+            }
+            s.push_str("0\n");
+        }
+        s.push_str("0 0\ndh 0 0 1\n");
+        std::fs::write(player_path(&path), &s).unwrap();
+        let saved = load(&path).expect("the v12 sidecar loads");
+        assert_eq!(saved.life_max, Some((500, MAX_SIDECAR_EFFECTIVE_CAP)));
+        assert_eq!(saved.mana_max, Some((200, MAX_SIDECAR_EFFECTIVE_CAP)));
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A09-0377 (`Player.cs:55549-55552`): the v14 inventory line carries the
+    /// C# `type stack prefix favorited` quads — a reforged prefix and a
+    /// favorite bit survive the write/read round trip, an unrollable prefix
+    /// resets to 0, and a v13 `type stack` line back-reads prefix 0 /
+    /// unfavorited.
+    #[test]
+    fn a09_0377_inventory_line_carries_prefix_and_favorited_bits() {
+        let world = World::new("t".into(), 32, 32);
+        let p = Player::spawn(&world);
+        let dir = crate::test_world_helpers::test_scratch("persist-a09-0377");
+        let path = dir.join("tr-persist-a09-0377.trwld");
+        let (kind, prefix) = {
+            let kind = (1u16..5000)
+                .find(|&k| {
+                    crate::prefix::rollable_prefixes(k)
+                        == Some(crate::prefix::PREFIXES_FOR_ACCESSORIES)
+                })
+                .expect("a prefixable accessory kind");
+            (kind, crate::prefix::PREFIXES_FOR_ACCESSORIES[3])
+        };
+        let mut slots = [InvSlotSave::default(); 50];
+        slots[0] = InvSlotSave {
+            kind,
+            count: 1,
+            prefix,
+            favorited: true,
+        };
+        slots[1] = InvSlotSave {
+            kind: 2,
+            count: 7,
+            prefix: 0,
+            favorited: false,
+        };
+        // An unrollable prefix is reset on read (`Item.FixAgainstExploit`,
+        // `Item.cs:41688-41695`).
+        slots[2] = InvSlotSave {
+            kind,
+            count: 3,
+            prefix: u16::MAX,
+            favorited: false,
+        };
+        save_with_inventory(&path, &p, &slots, 0, [0; 3], &[0; 10], &[], 0).unwrap();
+        let text = std::fs::read_to_string(player_path(&path)).unwrap();
+        assert!(text.starts_with("TRPLAYER 14\n"), "the v14 header");
+        let s = load(&path).expect("v14 sidecar");
+        assert_eq!(
+            s.inventory_slots[0], slots[0],
+            "prefix + favorited round-trip"
+        );
+        assert_eq!(s.inventory[0], (kind, 1), "the (kind, count) view still loads");
+        assert_eq!(
+            s.inventory_slots[1], slots[1],
+            "an unfavorited row with no prefix"
+        );
+        assert_eq!(
+            s.inventory_slots[2].prefix, 0,
+            "an unrollable prefix resets to 0"
+        );
+        assert_eq!(s.inventory_slots[2].count, 3);
+        assert_eq!(s.inventory_slots[49], InvSlotSave::default(), "empty tail");
+
+        // v13 back-read: the legacy `type stack` inventory line loads prefix 0 /
+        // unfavorited (the rest of the layout is identical to v12/v13).
+        let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+        lines[0] = "TRPLAYER 13".to_string();
+        lines[2] = format!("2 12 {} ", "0 0 ".repeat(49));
+        let old_path = dir.join("tr-persist-a09-0377-old.trwld");
+        std::fs::write(player_path(&old_path), lines.join("\n") + "\n").unwrap();
+        let old = load(&old_path).expect("a v13 sidecar back-reads");
+        assert_eq!(old.inventory[0], (2, 12));
+        assert_eq!(
+            old.inventory_slots[0],
+            InvSlotSave {
+                kind: 2,
+                count: 12,
+                prefix: 0,
+                favorited: false,
+            },
+            "v13 rows have no prefix/favorited"
         );
         crate::test_world_helpers::remove_scratch(&dir);
     }

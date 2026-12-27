@@ -309,8 +309,9 @@ pub(crate) fn click_at(
 pub(crate) struct PublishRow {
     /// The 82 px card panel (`:97-99`).
     pub card: [f32; 4],
-    /// The icon element — 72x72 for packs (`:49-55`), the 60x58 world
-    /// icon for worlds (`UIWorkshopPublishWorldListItem.cs:32-34`).
+    /// The icon element — 72x72 for packs, clamped by `Recalculate` to the
+    /// panel's 70 px inner height (`UIElement.cs:35,322`; A08-0394), the
+    /// 60x58 world icon for worlds (`UIWorkshopPublishWorldListItem.cs:32-34`).
     pub icon: [f32; 4],
     /// The pack icon's inner `UIImage` — `(-6, 1)` centred, `ScaleToFit`
     /// (`:57-66`); `None` on world rows.
@@ -346,21 +347,25 @@ pub(crate) fn publish_row(
 ) -> PublishRow {
     let card = super::workshop_rows::row_card(row_rect, index, 82.0, 87.0);
     let inner = uistate::inner(card, [6.0; 4]);
+    // `Height 72` is clamped by `UIElement.Recalculate` to the panel's 70 px
+    // inner height (`MaxHeight = Fill`; `UIElement.cs:35,312-322`):
+    // `UIWorkshopPublishResourcePackListItem.cs:49-66`, A08-0394.
+    let area_h = icon_h.min(inner[3]);
     // `Left 4`, `VAlign 0.5` of the inner (`:53-54` / `:33-34`).
     let icon = [
         inner[0] + 4.0,
-        inner[1] + (inner[3] - icon_h) * 0.5,
+        inner[1] + (inner[3] - area_h) * 0.5,
         icon_w,
-        icon_h,
+        area_h,
     ];
     let pack_icon = if icon_w == 72.0 {
-        // `(-6, 1)` centred in the 72x72 area (`:59-62`).
-        Some([icon[0] + 3.0, icon[1] + 3.0, 66.0, 66.0])
+        // `(-6, 1)` centred in the clamped 72x70 area (`:59-62`).
+        Some([icon[0] + 3.0, icon[1] + 3.0, icon_w - 6.0, area_h - 6.0])
     } else {
         None
     };
     let icon_border = if icon_w == 72.0 {
-        // The 72x72 frame centred in the area (`:69-70`).
+        // The 72x72 frame centred in the clamped area (`:69-70`).
         Some(icon)
     } else {
         None
@@ -739,6 +744,11 @@ pub(crate) struct PublishWorldsState {
     pub scroll: f32,
     /// `_menuToGoBackTo` (`:28`) — the hub.
     pub back: Option<Box<crate::app::flow::FrontScreen>>,
+    /// A08-0052 — the rows' fresh `UICyclingImage`/`UpdateGlitchAnimation`
+    /// walkers (`PopulateEntries` builds new `UIWorkshopPublishWorldListItem`s
+    /// on every `OnActivate`, `:134-149`): the frame counter starts at 0 per
+    /// activation and ticks once per UI update while the list is live.
+    pub icon_state: crate::ui::world_select::WorldIconState,
 }
 
 /// The world row's Publish button rect for the click table / hit ids.
@@ -762,6 +772,61 @@ pub(crate) fn world_icon_rect(lookups: &assets::Lookups, row_rect: [f32; 4], i: 
     .icon
 }
 
+/// The 60x58 row icon (`GetIconElement`, `AWorldListItem.cs:171-185`): a
+/// Zenith world draws the animated 7x16 `IconEverythingAnimated` cell of its
+/// per-activation [`GlitchAnimation`](crate::ui::world_select::GlitchAnimation)
+/// (`:173-179`), every other world cycles `GetIcons()` on the row list's own
+/// `UICyclingImage` clock (`WorldIconState::cycle_time`, 45 updates/step,
+/// restarted at 0 per activation — A08-0052). A stripped content pack
+/// without the animated/variant sheet keeps the plain icon (`draw_card`'s
+/// fallback).
+fn draw_row_world_icon(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    icon_state: &crate::ui::world_select::WorldIconState,
+    index: usize,
+    entry: &save_list::WorldEntry,
+    rect: [f32; 4],
+) {
+    let flags = crate::ui::world_select::WorldIconFlags::from_entry(entry);
+    if flags.zenith {
+        if let Some(sheet) = lookups
+            .world_icons
+            .get(crate::ui::world_select::EVERYTHING_ANIMATED_SHEET)
+        {
+            let glitch = icon_state
+                .glitch
+                .get(index)
+                .copied()
+                .flatten()
+                .unwrap_or_default();
+            let src = glitch.frame_src(sheet);
+            let (aw, ah) = (lookups.atlas_size.0 as f32, lookups.atlas_size.1 as f32);
+            let x0 = sheet.x as f32 + src[0];
+            let y0 = sheet.y as f32 + src[1];
+            let uv = [x0 / aw, y0 / ah, (x0 + src[2]) / aw, (y0 + src[3]) / ah];
+            r.push_ui_sprite([rect[0], rect[1]], [src[2], src[3]], uv, [1.0; 4]);
+            return;
+        }
+    } else {
+        let icon_name = crate::ui::world_select::world_icon_sheet_name(
+            &flags,
+            icon_state.cycle_time(),
+        );
+        if let Some(sheet) = lookups
+            .world_icons
+            .get(&icon_name)
+            .or(lookups.ui_world_icon.as_ref())
+        {
+            crate::ui::push_whole(r, lookups, sheet, rect, [1.0; 4]);
+            return;
+        }
+    }
+    if let Some(sheet) = lookups.ui_world_icon.as_ref() {
+        crate::ui::push_whole(r, lookups, sheet, rect, [1.0; 4]);
+    }
+}
+
 /// `UIWorkshopSelectWorldToPublish.Draw` (`:151-160` → `base.Draw`): the
 /// shared chrome plus one `UIWorkshopPublishWorldListItem` per valid
 /// world (`:107-139`'s DrawSelf — the name, the difficulty/size plates,
@@ -772,7 +837,6 @@ pub(crate) fn draw_publish_worlds(
     state: &PublishWorldsState,
     screen: Vec2,
     mouse: Vec2,
-    anim_time: f32,
     scroll_drag: bool,
 ) {
     let l = list_layout(screen, state.worlds.len(), 82.0);
@@ -807,20 +871,10 @@ pub(crate) fn draw_publish_worlds(
         let (bg, border) = publish_row_colors(hover, true);
         panel::draw_panel(r, lookups, lookups.ui_panel_bg, row.card, color::tint(bg));
         panel::draw_panel(r, lookups, lookups.ui_panel_border, row.card, color::tint(border));
-        // The 60x58 world icon (`GetIconElement`, `AWorldListItem.cs:181-184`):
-        // the seed/evil/hardmode cycling sheet, like the world-select card.
-        // K9-14.
-        let icon_name = crate::ui::world_select::world_icon_sheet_name(
-            &crate::ui::world_select::WorldIconFlags::from_entry(entry),
-            anim_time,
-        );
-        let sheet = lookups
-            .world_icons
-            .get(&icon_name)
-            .or(lookups.ui_world_icon.as_ref());
-        if let Some(sheet) = sheet {
-            crate::ui::push_whole(r, lookups, sheet, row.icon, [1.0; 4]);
-        }
+        // The 60x58 world icon (`GetIconElement`, `AWorldListItem.cs:171-185`):
+        // the seed/evil/hardmode cycling sheet (or the Zenith glitch cell) of
+        // this list's own per-activation icon state. A08-0052.
+        draw_row_world_icon(r, lookups, &state.icon_state, i, entry, row.icon);
         // The name (`:115-116`): White (the rows are all valid — the Gray arm
         // is unreachable after PopulateEntries' RemoveAll), cropped at
         // 494 px (`GetWorldName(allowCropping: true)`, `WorldFileData.cs:
@@ -875,6 +929,10 @@ pub(crate) struct ImportWorldsState {
     pub scroll: f32,
     /// `_uiStateToGoBackTo` (`:32`) — the hub.
     pub back: Option<Box<crate::app::flow::FrontScreen>>,
+    /// A08-0052 — the rows' per-activation `UICyclingImage`/
+    /// `UpdateGlitchAnimation` walkers (`UpdateWorldsList` builds new
+    /// `UIWorkshopImportWorldListItem`s on every `OnActivate`, `:155-166`).
+    pub icon_state: crate::ui::world_select::WorldIconState,
 }
 
 /// One import row's geometry — `UIWorkshopImportWorldListItem`
@@ -1052,7 +1110,6 @@ pub(crate) fn draw_import_worlds(
     state: &ImportWorldsState,
     screen: Vec2,
     mouse: Vec2,
-    anim_time: f32,
     scroll_drag: bool,
 ) {
     let l = list_layout(screen, state.worlds.len(), 96.0);
@@ -1091,19 +1148,10 @@ pub(crate) fn draw_import_worlds(
         let (bg, border) = publish_row_colors(hover, true);
         panel::draw_panel(r, lookups, lookups.ui_panel_bg, row.card, color::tint(bg));
         panel::draw_panel(r, lookups, lookups.ui_panel_border, row.card, color::tint(border));
-        // The 60x58 world icon at the inner top (no VAlign); K9-14 cycles the
-        // seed/evil/hardmode sheet like the world-select card.
-        let icon_name = crate::ui::world_select::world_icon_sheet_name(
-            &crate::ui::world_select::WorldIconFlags::from_entry(entry),
-            anim_time,
-        );
-        let sheet = lookups
-            .world_icons
-            .get(&icon_name)
-            .or(lookups.ui_world_icon.as_ref());
-        if let Some(sheet) = sheet {
-            crate::ui::push_whole(r, lookups, sheet, row.icon, [1.0; 4]);
-        }
+        // The 60x58 world icon at the inner top (no VAlign): the same
+        // per-activation cycling/glitch icon as the publish list and the
+        // world-select card. A08-0052.
+        draw_row_world_icon(r, lookups, &state.icon_state, i, entry, row.icon);
         // The name (`:157-167`): `GetWorldName(allowCropping: true)` crops it
         // at 494 px (`WorldFileData.cs:126-130`) BEFORE the invalid prefix;
         // White, or Gray with `"(" + StatusID.Search.GetName(LoadStatus) + ") "`
@@ -1276,9 +1324,11 @@ mod tests {
         let list = [100.0, 200.0, 626.0, 546.0];
         let row = publish_row(list, 1, 72.0, 72.0, [100.0, 40.0], 0.0);
         assert_eq!(row.card, [100.0, 287.0, 626.0, 82.0]); // 87 pitch
-        // inner = (106, 293, 614, 70); icon y = 293 + (70-72)/2 = 292.
-        assert_eq!(row.icon, [110.0, 292.0, 72.0, 72.0]);
-        assert_eq!(row.pack_icon.unwrap(), [113.0, 295.0, 66.0, 66.0]);
+        // inner = (106, 293, 614, 70); the 72 px area clamps to 70, so y =
+        // 293 + (70-70)/2 = 293; the inner icon is 66x64 at +3 (`:59-62`).
+        assert_eq!(row.icon, [110.0, 293.0, 72.0, 70.0]);
+        assert_eq!(row.pack_icon.unwrap(), [113.0, 296.0, 66.0, 64.0]);
+        assert_eq!(row.icon_border.unwrap(), [110.0, 293.0, 72.0, 70.0]);
         assert_eq!(row.publish, [620.0, 323.0, 100.0, 40.0]);
         assert_eq!(row.name_pos, [190.0, 296.0]);
         // num2 = (614 - 22 - 72 - 100)/2 = 210.
@@ -1292,6 +1342,20 @@ mod tests {
         assert_eq!(w.name_pos, [176.0, 209.0]);
         // num2 = (614 - 22 - 60 - 100)/2 = 216.
         assert_eq!(w.plate2[2], 256.0);
+    }
+
+    /// A08-0394 — `_iconArea` is 72x72 but `UIElement.Recalculate` clamps
+    /// it to the 70 px panel inner height (`MaxHeight = Fill`,
+    /// `UIElement.cs:35,312-322`; `UIWorkshopPublishResourcePackListItem.cs:
+    /// 49-66`), and its `(-6, 1)` inner `UIImage` is 66x64 at +3; the pack
+    /// icon/border are not 1-2 px taller/higher than vanilla.
+    #[test]
+    fn a08_0394_pack_icon_area_clamps_to_the_inner_height() {
+        let row = publish_row([100.0, 200.0, 626.0, 546.0], 0, 72.0, 72.0, [100.0, 40.0], 0.0);
+        // inner = (106, 206, 614, 70): VAlign 0.5 of the clamped 70 px area.
+        assert_eq!(row.icon, [110.0, 206.0, 72.0, 70.0]);
+        assert_eq!(row.pack_icon.unwrap(), [113.0, 209.0, 66.0, 64.0]);
+        assert_eq!(row.icon_border.unwrap(), [110.0, 206.0, 72.0, 70.0]);
     }
 
     /// The grey pair (`:109-110`, `:120-121`) — unreachable live (no
@@ -1521,5 +1585,87 @@ mod tests {
                  (panel {panel}, rows {clip}, bar {bar}, head {head})"
             );
         }
+    }
+
+    /// A08-0052 — `UIWorkshopSelectWorldToPublish`/`UIWorkshopWorldImport`
+    /// build fresh list items on `OnActivate` (`:125-149` / `:131-166`), so
+    /// each row's `GetIconElement` (`AWorldListItem.cs:171-185`) restarts its
+    /// `UICyclingImage` frame counter at 0 and runs its own
+    /// `UpdateGlitchAnimation` for a Zenith world. Both lists carry their own
+    /// `icon_state`, which `enter_front` resets and the frame tick advances.
+    #[test]
+    fn a08_0052_world_rows_use_the_per_activation_icon_state() {
+        // Fresh state: the cycling clock starts at 0 (first icon).
+        let mut state = PublishWorldsState::default();
+        let seeds =
+            tr_core::seeds::SeedFlags::ZENITH | tr_core::seeds::SeedFlags::FOR_THE_WORTHY;
+        let entry = save_list::WorldEntry {
+            seeds,
+            ..save_list::WorldEntry::default()
+        };
+        state.worlds = vec![entry.clone()];
+        state.icon_state.reset(&state.worlds);
+        assert_eq!(state.icon_state.frames, 0);
+        assert!(state.icon_state.glitch[0].is_some(), "a Zenith row gets a walker");
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        state.icon_state.tick(&state.worlds, &mut rng);
+        assert_eq!(state.icon_state.frames, 1, "one tick per MenuUI.Update");
+        // 45 updates swap the cycling image (UICyclingImage.cs:20-28).
+        for _ in 1..45 {
+            state.icon_state.tick(&state.worlds, &mut rng);
+        }
+        assert_eq!(state.icon_state.cycle_time(), 45.0 / 60.0);
+        // The import twin carries the same per-activation state.
+        let mut import = ImportWorldsState::default();
+        import.worlds = vec![entry];
+        import.icon_state.reset(&import.worlds);
+        assert_eq!(import.icon_state.frames, 0);
+        import.icon_state.tick(&import.worlds, &mut rng);
+        assert_eq!(import.icon_state.frames, 1);
+
+        // Source witnesses: the two draw fns read the per-activation state
+        // (never a global anim_time) and route both Zenith and cycling icons
+        // through the shared GetIconElement model.
+        let src = include_str!("workshop_publish.rs");
+        let body = &src[..src.find("#[cfg(test)]").unwrap()];
+        assert!(
+            !body.contains("anim_time"),
+            "the workshop row icons must not ride the global clock"
+        );
+        for name in ["draw_publish_worlds", "draw_import_worlds"] {
+            let start = body.find(&format!("pub(crate) fn {name}(")).unwrap();
+            let rest = &body[start..];
+            let end = rest[1..].find("\npub(crate) fn ").map_or(rest.len(), |i| i + 1);
+            let fbody = &rest[..end];
+            assert!(
+                fbody.contains("draw_row_world_icon(r, lookups, &state.icon_state, i, entry, row.icon)"),
+                "{name}: the row icon reads state.icon_state"
+            );
+        }
+        let helper = &body[body.find("fn draw_row_world_icon(").unwrap()..];
+        let helper = &helper[..helper.find("\npub(crate) fn draw_publish_worlds(").unwrap()];
+        assert!(helper.contains("icon_state.cycle_time()"));
+        assert!(helper.contains("EVERYTHING_ANIMATED_SHEET"));
+        assert!(helper.contains("glitch"));
+    }
+
+    /// A08-0052 wiring witnesses in the App: `enter_front` resets the icon
+    /// state at the `OnActivate`/`PopulateEntries`/`UpdateWorldsList` point
+    /// and `frame_shared_setup` ticks it once per UI update under the capture
+    /// gate.
+    #[test]
+    fn a08_0052_app_resets_and_ticks_the_workshop_world_icon_state() {
+        let app_mod = include_str!("../app/mod.rs");
+        let enter = &app_mod[app_mod.find("FrontScreen::WorkshopPublishWorlds(ref mut state) => {").unwrap()..];
+        let enter = &enter[..enter.find("FrontScreen::WorkshopHub(_) => {}").unwrap()];
+        assert_eq!(
+            enter.matches("state.icon_state.reset(&state.worlds);").count(),
+            2,
+            "both workshop world lists reset the per-activation walkers"
+        );
+        let frame = include_str!("../app/frame.rs");
+        assert!(frame.contains("state.icon_state.tick(&state.worlds, rngs.global());"));
+        assert!(frame.contains("FrontScreen::WorkshopPublishWorlds(state)"));
+        assert!(frame.contains("FrontScreen::WorkshopImportWorlds(state)"));
     }
 }

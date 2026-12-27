@@ -178,6 +178,7 @@ pub(super) fn place_cat_tail_with_rng(
     x: i32,
     j: i32,
     rng: &mut UnifiedRandom,
+    mut sink: Option<&mut dyn crate::growth::GrowthSink>,
 ) -> (i32, i32) {
     let mut num = j;
     let result = (-1i32, -1i32);
@@ -308,7 +309,7 @@ pub(super) fn place_cat_tail_with_rng(
     // case 519 → `CheckCatTail` (WorldGen.cs:86480-86482 → :59337) re-derives
     // the stalk's column and kills it when the water/ground run fails
     // re-validation; its Next(4) rolls draw the SAME live genRand stream.
-    crate::edit::square_tile_frame_gen(world, x, num, rng);
+    super::square_tile_frame_growth(world, x, num, rng, &mut sink);
     (x, num)
 }
 
@@ -379,7 +380,7 @@ mod tests {
             w.tiles[i].liquid = 255;
         }
         let mut rng = UnifiedRandom::new(7);
-        let (px, py) = place_cat_tail_with_rng(&mut w, 100, 209, &mut rng);
+        let (px, py) = place_cat_tail_with_rng(&mut w, 100, 209, &mut rng, None);
         assert_eq!((px, py), (100, 209), "the stalk base sits one above the ground");
         let t = *w.tile(100, 209).unwrap();
         assert_eq!(t.kind, 519);
@@ -391,7 +392,7 @@ mod tests {
         w2.tiles[i].liquid = 255;
         let mut rng2 = UnifiedRandom::new(7);
         assert_eq!(
-            place_cat_tail_with_rng(&mut w2, 100, 209, &mut rng2),
+            place_cat_tail_with_rng(&mut w2, 100, 209, &mut rng2, None),
             (-1, -1),
             "the shallow column refuses"
         );
@@ -400,7 +401,7 @@ mod tests {
         put(&mut w3, 100, 210, 70);
         let mut rng3 = UnifiedRandom::new(7);
         assert_eq!(
-            place_cat_tail_with_rng(&mut w3, 100, 209, &mut rng3),
+            place_cat_tail_with_rng(&mut w3, 100, 209, &mut rng3, None),
             (-1, -1),
             "the dry cell refuses"
         );
@@ -434,7 +435,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(seed);
         let mut witness = UnifiedRandom::new(seed);
         let _ = witness.next_max(4);
-        let (px, py) = place_cat_tail_with_rng(&mut w, 100, 209, &mut rng);
+        let (px, py) = place_cat_tail_with_rng(&mut w, 100, 209, &mut rng, None);
         assert_eq!((px, py), (100, 209), "the stalk base sits one above the ground");
         assert_eq!(
             rng, witness,

@@ -692,8 +692,8 @@ fn not_the_bees_with(
     let num2 = if remix { height - 180 } else { (lava_line + height - 180) / 2 };
     // The dungeon side is `gv.dungeon_side_left` (`GenVars.CurrentDungeonGenVars
     // .dungeonSide`, M5-BIOME): the `<= Left` arm reads `i < width/2`,
-    // `>= Right` reads `i > width/2`; a dual-dungeon world's effective side is
-    // the second dungeon's (see `not_the_bees_cell`).
+    // `>= Right` reads `i > width/2`; on a dual-dungeon world this is still
+    // dungeon 0's side (see `not_the_bees_cell`, A06-0055).
     for i in 5..width - 5 {
         for j in 5..height - 180 {
             not_the_bees_cell(
@@ -742,11 +742,12 @@ fn not_the_bees_cell(
     }
     // `:25132-25149` — the ocean/dungeon-side arm (the C# `&` is
     // non-short-circuit, but `flag` is already computed). The side is
-    // `GenVars.CurrentDungeonGenVars.dungeonSide` (`:25406`):
-    // `gv.dungeon_side_left` for a classic world; on a dual-dungeon world the
-    // Reset block flips it to the second dungeon's side (`:11486`), so the
-    // effective side is the opposite of `gv.dungeon_side_left`.
-    let side_left = if dual { !gv.dungeon_side_left } else { gv.dungeon_side_left };
+    // `GenVars.CurrentDungeonGenVars.dungeonSide` (`:25406`; A06-0055):
+    // `CurrentDungeon` is reset to 0 at the end of the Dungeon pass
+    // (`:14934`), so Final Cleanup's `NotTheBees` reads dungeon 0's side
+    // (`gv.dungeon_side_left`) even on a dual-dungeon world — the `:11486`
+    // flip only applies to dungeon 1's vars.
+    let side_left = gv.dungeon_side_left;
     let side_hit = if side_left { i < width / 2 } else { i > width / 2 };
     if ((tenth || dst || side_hit) && !remix) && flag {
         ocean_side_arm(world, i, j);
@@ -1043,6 +1044,19 @@ fn place_larva(world: &mut World, x: i32, y: i32) {
             t.flags &= !(FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
         }
         world.set_invisible_block(x, y, false);
+    } else if td::SET_RESETS_HALF_BRICK_PLACEMENT_ATTEMPT.has(TILE_LARVA)
+        && !world
+            .tile(x, y)
+            .is_some_and(|t| world.frame_important.get(t.kind as usize).copied().unwrap_or(false))
+    {
+        // `:60074-60079` (A06-0056): an ACTIVE non-frame-important occupant
+        // gets its half-brick and frames reset even though the 231 `Place3x3`
+        // below refuses the occupied 3×3.
+        if let Some(t) = world.tile_mut(x, y) {
+            t.flags &= !FLAG_HALF_BRICK;
+            t.frame_x = 0;
+            t.frame_y = 0;
+        }
     }
     let mut ok = true;
     for i in x - 1..x + 2 {
@@ -1820,6 +1834,73 @@ mod tests {
         put(&mut blocked, 50, 61, TILE_STONE); // roof blocker
         place_larva(&mut blocked, 50, 62);
         assert_ne!(blocked.tiles[blocked.index(50, 62)].kind, TILE_LARVA);
+    }
+
+    /// A06-0055 (`WorldGen.cs:25406`): `NotTheBees` reads
+    /// `CurrentDungeonGenVars.dungeonSide`, and `CurrentDungeon` is reset to 0
+    /// at the end of the Dungeon pass (`:14934`), so a dual-dungeon world
+    /// still uses dungeon 0's side (`gv.dungeon_side_left`), not the flip.
+    #[test]
+    fn a06_0055_dual_dungeons_uses_dungeon_zero_side_in_not_the_bees() {
+        let mut w = air(900, 400, 100.0, 180.0);
+        put(&mut w, 100, 120, TILE_HONEY_BLOCK); // left ocean band
+        put(&mut w, 800, 120, TILE_HONEY_BLOCK); // right ocean band
+        let mut g = gv(300);
+        g.dungeon_side_left = true; // dungeon 0's side = Left
+        let o = GenOptions {
+            flags: SeedFlags::from(SeedFlags::NOT_THE_BEES),
+            micro_flags: MicroSeedFlags::from(MicroSeedFlags::DUAL_DUNGEONS),
+            ..Default::default()
+        };
+        not_the_bees(&mut w, &g, &mut Streams::new(3).pass_rng(), &o);
+        let left = w.index(100, 120);
+        let right = w.index(800, 120);
+        assert!(
+            !w.tiles[left].active() && w.tiles[left].liquid == 255,
+            "left band hits the dungeon-0 side arm (`i < width/2`)"
+        );
+        assert!(
+            w.tiles[right].active() && w.tiles[right].liquid == 0,
+            "right band is outside the dungeon-0 side arm"
+        );
+    }
+
+    /// A06-0056 (`WorldGen.cs:60074-60079`): `PlaceTile(x, y, 231)` resets
+    /// half-brick/frameX/frameY on an ACTIVE non-frame-important occupant even
+    /// though `Place3x3` then refuses the occupied 3×3; a frame-important
+    /// occupant keeps its shape and frames.
+    #[test]
+    fn a06_0056_place_larva_resets_half_brick_on_active_non_important_occupant() {
+        let mut w = air(120, 120, 40.0, 60.0);
+        for px in 49..52 {
+            put(&mut w, px, 63, TILE_STONE);
+        }
+        put(&mut w, 50, 62, TILE_STONE);
+        let i = w.index(50, 62);
+        w.tiles[i].flags |= FLAG_HALF_BRICK;
+        w.tiles[i].frame_x = 18;
+        w.tiles[i].frame_y = 36;
+        place_larva(&mut w, 50, 62);
+        assert_eq!(w.tiles[i].kind, TILE_STONE, "occupied 3x3 refuses the larva");
+        assert_eq!(w.tiles[i].flags & FLAG_HALF_BRICK, 0, "half-brick reset");
+        assert_eq!(w.tiles[i].frame_x, 0);
+        assert_eq!(w.tiles[i].frame_y, 0);
+
+        let mut w = air(120, 120, 40.0, 60.0);
+        for px in 49..52 {
+            put(&mut w, px, 63, TILE_STONE);
+        }
+        w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        w.frame_important[TILE_LARVA as usize] = true; // Main.tileFrameImportant[231]
+        put(&mut w, 50, 62, TILE_LARVA);
+        let i = w.index(50, 62);
+        w.tiles[i].flags |= FLAG_HALF_BRICK;
+        w.tiles[i].frame_x = 18;
+        w.tiles[i].frame_y = 36;
+        place_larva(&mut w, 50, 62);
+        assert_ne!(w.tiles[i].flags & FLAG_HALF_BRICK, 0, "frame-important kept");
+        assert_eq!(w.tiles[i].frame_x, 18);
+        assert_eq!(w.tiles[i].frame_y, 36);
     }
 
     /// The `no_spider_caves_actually` veto (`WorldGen.cs:305-315`, read at

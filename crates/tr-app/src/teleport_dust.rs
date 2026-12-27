@@ -211,6 +211,14 @@ pub(crate) fn teleport_effect<R: DustRng>(
             }
         }
         4 => {
+            // A09-0103 — the C# server (`netMode == 2`): `PlaySound(Item8)`
+            // is refused before any `Main.rand` draw
+            // (`LegacySoundPlayer.cs:386-389`) and every `Dust.NewDust`
+            // returns 6000 before its internals (`Dust.cs:94-97`): 0 words,
+            // no dust spawned.
+            if env.net_mode == 2 {
+                return;
+            }
             // `:13589-13605` — the portal pair: W*H/5×mult type-263
             // dust coloured by GetPortalColor(extraInfo), noLight +
             // noGravity + scale 1.2 + fadeIn 0.4, then the alpha-255

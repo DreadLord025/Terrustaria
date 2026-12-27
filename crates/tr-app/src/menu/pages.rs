@@ -3,47 +3,20 @@
 //! constants the screens and their toggles share.
 
 use super::actions::{Act, Action, Toggle};
-use super::{Item, Menu, Page};
+use super::{Item, Layout, Menu, Page};
+
+/// The connecting overlay's layout (`Main.cs:49948-49958`): `num2 = 300`
+/// over the vanilla `num4 = 80` default (`Main.cs:49767`), not the current
+/// page's layout.
+pub(super) const CONNECTING_LAYOUT: Layout = Layout { y0: 300.0, row: 80.0, scale: 1.0 };
 
 /// The menuMode 27 `Lang.menu` indices (`Main.cs:51875-51888`):
 /// `[74]..[85]`, `[120]`, `[130]`.
 const KEYBIND_MENU: [usize; 14] = [74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 120, 130];
 
-/// The en-US `LegacyMenu` values of the menuMode 27 rows
-/// (`Main.cs:51875-51888`), with vanilla's trailing-space column alignment
-/// kept byte for byte — the no-resource fallback of [`bind_row_prefix`].
-const KEYBIND_ROWS: [&str; 14] = [
-    "Up                ",    // `Lang.menu[74]`
-    "Down             ",     // [75]
-    "Left               ",   // [76]
-    "Right             ",    // [77]
-    "Jump             ",     // [78]
-    "Throw            ",     // [79]
-    "Inventory         ",    // [80]
-    "Quick Heal       ",     // [81]
-    "Quick Mana      ",      // [82]
-    "Quick Buff       ",     // [83]
-    "Grapple           ",    // [84]
-    "Auto Select       ",    // [85] (the torch bind)
-    "Smart Cursor    ",      // [120]
-    "Mount             ",    // [130]
-];
-
 /// The menuMode 272727 `Lang.menu` indices (`Main.cs:51785-51790`):
 /// `[106]..[111]`.
 const MAP_KEY_MENU: [usize; 6] = [106, 107, 108, 109, 110, 111];
-
-/// The en-US `LegacyMenu` values of the menuMode 272727 rows
-/// (`Main.cs:51785-51790`), same trailing-space values — the no-resource
-/// fallback of [`bind_row_prefix`].
-const MAP_KEY_ROWS: [&str; 6] = [
-    "Toggle Map Style           ",   // `Lang.menu[106]`
-    "Toggle Fullscreen           ",  // [107]
-    "Zoom In                      ", // [108]
-    "Zoom Out                    ",  // [109]
-    "Decrease Transparency     ",    // [110]
-    "Increase Transparency      ",   // [111]
-];
 
 /// The nine `MinimapFrameManager` option keys in `CreateAndAdd` order
 /// (`MinimapFrameManager.cs:25-33`) — the same order as
@@ -157,16 +130,10 @@ fn password_display(m: &Menu) -> String {
 }
 
 /// `Lang.menu[index].Value` for a bind row (`Main.cs:51875-51888`,
-/// `:51785-51790`). When no localization resource is loaded the manager
-/// answers the bare `LegacyMenu.N` key; keep the raw `en-US.Legacy.json`
-/// value (trailing-space alignment included) as that no-resource fallback.
-fn bind_row_prefix(index: usize, fallback: &str) -> String {
-    let value = crate::lang::menu(index);
-    if value == format!("LegacyMenu.{index}") {
-        fallback.to_string()
-    } else {
-        value
-    }
+/// `:51785-51790`). A missing key stays the bare `LegacyMenu.N` key, like
+/// `LanguageManager.GetTextValue` (`LanguageManager.cs:458-465`).
+fn bind_row_prefix(index: usize) -> String {
+    crate::lang::menu(index)
 }
 
 /// `Main.DrawMenu`'s on/off row label pair, shared by the settings arms.
@@ -184,10 +151,13 @@ fn on_off(b: bool, on: &str, off: &str) -> String {
 /// the vanilla credits roll scrolls (`CreditsRollComposer.cs:278-291`).
 /// `title` marks a category row (`…_Creator.1`), which
 /// is the category name itself in the resource files.
+/// `category` is the index into [`CREDITS_CATEGORY_KEYS`]: the timeline groups
+/// rows by this index, not by `title` (A08-0255).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct CreditsLine {
     pub text: String,
     pub title: bool,
+    pub category: usize,
 }
 
 /// The `CreditsRollCategory_*` keys in `CreditsRollComposer.FillSegments`
@@ -225,15 +195,16 @@ pub(super) const CREDITS_CATEGORY_KEYS: [&str; 18] = [
 /// lexical mis-sort. No name is invented here.
 pub(super) fn credits_lines() -> Vec<CreditsLine> {
     let mut lines = Vec::new();
-    for key in CREDITS_CATEGORY_KEYS {
+    for (category, key) in CREDITS_CATEGORY_KEYS.iter().enumerate() {
         let prefix = format!("{key}.");
         let count = crate::lang::dialog_count(&prefix);
         for i in 0..count {
             let text = crate::lang::dialog_row(&prefix, i);
-            if text.is_empty() {
-                continue;
-            }
-            lines.push(CreditsLine { text, title: i == 0 });
+            // A08-0255: every `FindAll` row counts toward the segment's
+            // `array.Length * 55 - 55` (`CreditsRollComposer.cs:332-340`), even
+            // an empty value; the category index (not the `title` flag) keeps
+            // the `FillSegments` blocks aligned.
+            lines.push(CreditsLine { text, title: i == 0, category });
         }
     }
     lines
@@ -246,13 +217,19 @@ impl Menu {
     /// Cancel row (`Lang.menu[6]`, `:49958`; slot 1 is the only active row,
     /// `:49961`). Every other click is inert (`Menu::activate`).
     fn connecting_items(&self) -> Vec<Item> {
-        let status = self
-            .status
-            .clone()
-            .unwrap_or_else(|| "Connecting…".to_string());
+        // `Main.cs:49951-49958`: `array9[0] = statusText`, `array[0] = true`,
+        // `num11 = statusText.Split('\n').Length - 1`,
+        // `array7[0] = 1f - num11 * 0.04f`, `array4[0] = num11 * -18`,
+        // `array4[1] = num11 * 28`, `array9[1] = Lang.menu[6].Value`.
+        // `statusText` starts as "" (`Main.cs:1254`).
+        let status = self.status.clone().unwrap_or_default();
+        let num11 = status.split('\n').count().saturating_sub(1) as f32;
         vec![
-            Item::new(status, Act::None).heading(),
-            Item::new(crate::lang::menu(6), Act::None).at(28.0),
+            Item::new(status, Act::None)
+                .heading()
+                .at(num11 * -18.0)
+                .scaled(1.0 - num11 * 0.04),
+            Item::new(crate::lang::menu(6), Act::None).at(num11 * 28.0),
         ]
     }
 
@@ -947,10 +924,10 @@ impl Menu {
     // the 888 UIState) — `TR_PAGE=27` only.
     fn keybindings_items(&self) -> Vec<Item> {
             let mut rows = Vec::new();
-            for (i, &fallback) in KEYBIND_ROWS.iter().enumerate() {
+            for i in 0..KEYBIND_MENU.len() {
                 let bind =
                     if self.set_key == Some(i) { "_" } else { self.keybinds[i].as_str() };
-                let prefix = bind_row_prefix(KEYBIND_MENU[i], fallback);
+                let prefix = bind_row_prefix(KEYBIND_MENU[i]);
                 rows.push(
                     Item::new(format!("{prefix}{bind}"), Act::BindKey { index: i })
                         .scaled(0.45)
@@ -978,9 +955,9 @@ impl Menu {
     // upstream — `TR_PAGE=272727` only.
     fn map_keys_items(&self) -> Vec<Item> {
             let mut rows = Vec::new();
-            for (i, &fallback) in MAP_KEY_ROWS.iter().enumerate() {
+            for i in 0..MAP_KEY_MENU.len() {
                 let bind = if self.set_key == Some(i) { "_" } else { self.map_binds[i].as_str() };
-                let prefix = bind_row_prefix(MAP_KEY_MENU[i], fallback);
+                let prefix = bind_row_prefix(MAP_KEY_MENU[i]);
                 rows.push(
                     Item::new(format!("{prefix}{bind}"), Act::BindKey { index: i })
                         .scaled(0.55)
@@ -1357,21 +1334,13 @@ mod tests {
         // `[130]`) and `:51785-51790` (mode 272727: `Lang.menu[106..111]`).
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         crate::lang::init(GameCulture::English);
-        let expected_prefix = |index: usize, fallback: &str| {
-            let key = format!("LegacyMenu.{index}");
-            if crate::lang::exists(&key) {
-                crate::lang::menu(index)
-            } else {
-                fallback.to_string()
-            }
-        };
         let keys = menu(Page::Keybindings);
         let items = keys.items();
         for i in 0..14 {
             let index = KEYBIND_MENU[i];
             assert_eq!(
                 items[i].label,
-                format!("{}{}", expected_prefix(index, KEYBIND_ROWS[i]), keys.keybinds[i]),
+                format!("{}{}", crate::lang::menu(index), keys.keybinds[i]),
                 "keybind row {i} must use Lang.menu[{index}]"
             );
         }
@@ -1381,12 +1350,12 @@ mod tests {
             let index = MAP_KEY_MENU[i];
             assert_eq!(
                 items[i].label,
-                format!("{}{}", expected_prefix(index, MAP_KEY_ROWS[i]), map.map_binds[i]),
+                format!("{}{}", crate::lang::menu(index), map.map_binds[i]),
                 "map row {i} must use Lang.menu[{index}]"
             );
         }
         // Under a non-English culture the rows must follow `Lang.menu`, not
-        // the hardcoded en-US table.
+        // the en-US text.
         crate::lang::set_language(GameCulture::Russian);
         let keys = menu(Page::Keybindings);
         let map = menu(Page::MapKeys);
@@ -1403,13 +1372,59 @@ mod tests {
             );
             assert_ne!(
                 key_items[0].label,
-                format!("{}{}", KEYBIND_ROWS[0], keys.keybinds[0])
+                format!("{}{}", "Up                ", keys.keybinds[0])
             );
             assert_ne!(
                 map_items[0].label,
-                format!("{}{}", MAP_KEY_ROWS[0], map.map_binds[0])
+                format!("{}{}", "Toggle Map Style           ", map.map_binds[0])
             );
         }
         crate::lang::set_language(GameCulture::English);
+    }
+
+    #[test]
+    fn a08_0263_bind_row_missing_key_stays_key() {
+        // `LanguageManager.GetTextValue` (`LanguageManager.cs:458-465`) and
+        // `Lang.menu` (`Lang.cs:510-513`): a key the active culture lacks
+        // resolves to the bare key, never an en-US fallback.
+        assert_eq!(bind_row_prefix(999_999), "LegacyMenu.999999");
+    }
+
+    #[test]
+    fn a08_0086_connecting_overlay_layout_and_rows() {
+        // `Main.cs:49948-49958`: `num2 = 300` over the default `num4 = 80`,
+        // `num11 = statusText.Split('\n').Length - 1`, status scale
+        // `1 - num11 * 0.04`, `array4[0] = num11 * -18`,
+        // `array4[1] = num11 * 28`.
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(
+            (CONNECTING_LAYOUT.y0, CONNECTING_LAYOUT.row, CONNECTING_LAYOUT.scale),
+            (300.0, 80.0, 1.0)
+        );
+        let mut m = menu(Page::JoinPort);
+        m.connecting = true;
+        m.status = Some("Connecting to 127.0.0.1".into());
+        let items = m.items();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].label, "Connecting to 127.0.0.1");
+        assert!(items[0].header, "array[0] = true");
+        assert_eq!(items[0].scale, 1.0);
+        assert_eq!(items[0].y, 0.0);
+        assert_eq!(items[1].label, crate::lang::menu(6));
+        assert_eq!(items[1].y, 0.0);
+        assert_eq!(CONNECTING_LAYOUT.y0 + items[0].y, 300.0);
+        assert_eq!(CONNECTING_LAYOUT.y0 + CONNECTING_LAYOUT.row + items[1].y, 380.0);
+        // Multi-line status (num11 = 2).
+        m.status = Some("line1\nline2\nline3".into());
+        let items = m.items();
+        assert_eq!(items[0].label, "line1\nline2\nline3");
+        assert_eq!(items[0].y, -36.0);
+        assert!((items[0].scale - 0.92).abs() < 1e-6);
+        assert_eq!(items[1].y, 56.0);
+        assert_eq!(CONNECTING_LAYOUT.y0 + items[0].y, 264.0);
+        assert_eq!(CONNECTING_LAYOUT.y0 + CONNECTING_LAYOUT.row + items[1].y, 436.0);
+        // `Main.statusText` defaults to "" (`Main.cs:1254`).
+        m.status = None;
+        assert_eq!(m.items()[0].label, "");
     }
 }

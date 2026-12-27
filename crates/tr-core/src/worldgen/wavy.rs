@@ -32,7 +32,7 @@
 //!   [`lava_layer_caverer_at`], the single entry point.
 
 use crate::seeds::SeedFlags;
-use crate::tile::{FLAG_ACTIVE, FLAG_FULLBRIGHT, FLAG_HALF_BRICK, FLAG_INACTIVE, LiquidKind};
+use crate::tile::{FLAG_ACTIVE, LiquidKind};
 use crate::world::World;
 use super::noise::Rng;
 use super::pipeline::{GenVars, Streams};
@@ -53,81 +53,18 @@ fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
 
-/// `WorldGen.KillTile`'s generation-time strip (`WorldGen.cs:64145`, tail
-/// `:64485-64548`, the `isGeneratingOrLoadingWorld → noItem` path): the
-/// `CheckTileBreakability` refusal (`:64165-64173`), the 51-on-wall-62
-/// `Next(4)` draw (`:64485`), `active(false)` / `halfBrick(false)` / frames
-/// `-1` / `ClearBlockPaintAndCoating()` / `frameNumber(0)` (`:64514-64519`),
-/// the `netMode != 1` liquid arms (`:64522-64536`, with their `Next(2)`
-/// draws), the `TruncatesWalls` `SquareWallFrame` (`:64542-64545`), then
-/// `type = 0`, `inActive(false)` and the 3×3 `SquareTileFrame`
-/// (`:64546-64548`). The item-drop / net / sound arms do not exist in the
-/// port's worldgen and the 419 logic-lamp poke is app-side wiring.
+/// `WorldGen.KillTile`'s generation-time strip (`WorldGen.cs:64145-64548`, the
+/// `isGeneratingOrLoadingWorld → noItem` path): A06-0118 — the shared
+/// [`super::surface::kill_tile_gen`] helper (breakability refusals, the
+/// goodWorld 57 spread, the 481-483 cracked-brick cascade, the 51-on-wall-62
+/// `Next(4)` draw, the clear with `ClearBlockPaintAndCoating()` /
+/// `frameNumber(0)`, the `netMode != 1` liquid arms, the 419/`TruncatesWalls`
+/// wall reframe and `type = 0` / `inActive(false)`), then the trailing 3×3
+/// `SquareTileFrame` (`:64548`).
 fn kill_tile_gen(world: &mut World, rng: &mut Rng, x: i32, y: i32, flags: SeedFlags) {
-    let Some(head) = world.tile(x, y).copied() else {
-        return;
-    };
-    if !head.active() {
-        return;
+    if super::surface::kill_tile_gen(world, x, y, rng, flags) {
+        crate::edit::square_tile_frame_gen_worldgen(world, x, y, &mut rng.0);
     }
-    // `:64165-64173`: `2` refuses silently; `1` only flips `fail`, which
-    // affects the sound path the worldgen does not run.
-    if crate::edit::check_tile_breakability(world, x, y) == 2 {
-        return;
-    }
-    let i = world.index(x, y);
-    let kind = head.kind;
-    // `:64485-64488`: the 51-on-wall-62 `noItem` roll still burns one draw.
-    if kind == 51 && head.wall == 62 {
-        let _ = rng.range(0, 4);
-    }
-    // `:64514-64519`: active(false), halfBrick(false), frameX/Y = -1,
-    // ClearBlockPaintAndCoating(), frameNumber(0).
-    {
-        let t = &mut world.tiles[i];
-        t.flags &= !(FLAG_ACTIVE | FLAG_HALF_BRICK | FLAG_INACTIVE);
-        t.set_slope(0);
-        t.frame_x = -1;
-        t.frame_y = -1;
-        t.set_paint(0);
-        t.flags &= !FLAG_FULLBRIGHT;
-    }
-    world.set_invisible_block(x, y, false);
-    world.set_frame_number(i, 0);
-    // `:64520-64536`: the liquid arms read the original type.
-    if kind == 58 && y > world.height - 200 {
-        // `:64522-64526`: hellstone below `Main.UnderworldLayer`.
-        let t = &mut world.tiles[i];
-        t.liquid = 128;
-        t.set_liquid_kind(LiquidKind::Lava);
-    } else if kind == 230 && flags.contains(SeedFlags::FOR_THE_WORTHY) && rng.range(0, 2) == 0 {
-        // `:64527-64531`: crispy honey on a good world.
-        let t = &mut world.tiles[i];
-        t.liquid = 128;
-        t.set_liquid_kind(LiquidKind::Lava);
-    } else if kind != 0
-        && (kind as usize) < crate::tiledata::TILE_COUNT
-        && (kind == 147 || kind == 224 || crate::tiledata::SET_ICES.has(kind))
-        && flags.contains(SeedFlags::FOR_THE_WORTHY)
-        && flags.contains(SeedFlags::REMIX)
-        && !flags.contains(SeedFlags::DRUNK)
-        && rng.range(0, 2) == 0
-    {
-        // `:64532-64536`: good-world remix ice melt.
-        let t = &mut world.tiles[i];
-        t.liquid = 64;
-        t.set_liquid_kind(LiquidKind::Water);
-    }
-    // `:64538-64545`: the 419 logic-lamp poke is app-side wiring; the
-    // `TruncatesWalls` wall reframe is the radius-1 wall pass. A06-0006 /
-    // `Framing.cs:390`: the reset roll rides the pass stream, not `frame_rng`.
-    if kind != 419 && crate::tiledata::SET_TRUNCATES_WALLS.has(kind) {
-        let _ = crate::framing::reframe_walls_area_with_rng(world, x, y, 1, true, &mut rng.0);
-    }
-    // `:64546-64548`: type = 0, inActive(false), SquareTileFrame(i, j).
-    world.tiles[i].kind = 0;
-    world.tiles[i].flags &= !FLAG_INACTIVE;
-    crate::edit::square_tile_frame_gen_worldgen(world, x, y, &mut rng.0);
 }
 
 /// A `Main.tile[x, y].wall` read. An out-of-bounds cell is air, exactly like
@@ -475,6 +412,7 @@ pub(crate) fn lava_layer_caverer_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tile::{FLAG_FULLBRIGHT, FLAG_HALF_BRICK, FLAG_INACTIVE};
 
     const CONSTANT: u16 = SeedFlags::DONT_STARVE;
 
@@ -798,5 +736,33 @@ mod tests {
         kill_tile_gen(&mut world, &mut rng, ix, iy, remix);
         let t = world.tiles[world.index(ix, iy)];
         assert_eq!((t.liquid, t.liquid_kind()), (64, LiquidKind::Water));
+    }
+
+    /// A06-0118: the WavyCaves/LavaLayer `kill_tile_gen` now shares the full
+    /// gen-time `KillTile` tail: the 481-483 cascade (`WorldGen.cs:64418-64480`)
+    /// that the pass-local copy used to skip.
+    #[test]
+    fn a06_0118_kill_tile_gen_481_483_cascade() {
+        let mut world = World::new("constant".into(), 80, 80);
+        for (x, y, kind) in [(40, 40, 481u16), (39, 40, 483)] {
+            let idx = world.index(x, y);
+            world.tiles[idx].kind = kind;
+            world.tiles[idx].flags |= FLAG_ACTIVE;
+        }
+        let mut seed = 1u64;
+        let mut rng = loop {
+            let mut probe = Streams::new(seed).pass_rng();
+            if probe.next_max(6) == 0 {
+                break Streams::new(seed).pass_rng();
+            }
+            seed += 1;
+        };
+        kill_tile_gen(&mut world, &mut rng, 40, 40, SeedFlags::from(CONSTANT));
+        assert!(!world.tile(40, 40).unwrap().active(), "the outer brick dies");
+        let left = world.tile(39, 40).unwrap();
+        assert!(
+            !left.active() && left.kind == 0,
+            "the cascade killed the left brick"
+        );
     }
 }

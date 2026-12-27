@@ -786,6 +786,15 @@ pub(crate) fn settle_liquids_again(
     let remix = opts.flags.contains(crate::seeds::SeedFlags::REMIX);
     // The per-pass instance - the C# statics' stand-in (the f25 core).
     let mut sys = LiquidSystem::new(world);
+    // `A06-0109` — continue the `Liquid.wetCounter`/`stuckCount`/`stuckAmount`
+    // statics from `Settle Liquids` (no `Liquid.ReInit`, `Liquid.cs:83-102`,
+    // between the two passes in C#).
+    let (wet, stuck_count, stuck_amount) = (
+        world.liquid_wet_counter,
+        world.liquid_stuck_count,
+        world.liquid_stuck_amount,
+    );
+    sys.set_gen_settle_carry(wet, stuck_count, stuck_amount);
     // `Liquid.worldGenTilesIgnoreWater(ignoreSolids: true)` (`:21440`).
     // The C3-4 dedupe: arm the same union generation context the
     // `Settle Liquids` driver uses (the strict `generatingWorld` flag, the
@@ -794,7 +803,7 @@ pub(crate) fn settle_liquids_again(
     sys.set_gen_settle_context(gv.water_line, gv.lava_line, remix);
     sys.set_gen_shimmer_position(gv.shimmer_position);
     sys.set_gen_dungeon_context(Some(super::settle_liquids::dungeon_context(world, gv)));
-    sys.world_gen_tiles_ignore_water(true);
+    sys.world_gen_tiles_ignore_water(world, true);
     // `Liquid.QuickWater(3)` (`:21441`) - the shared f25 sweep, continuing
     // the pass stream the conversion advanced.
     sys.quick_water(world, &mut gen_rng.0, 3, -1);
@@ -805,10 +814,16 @@ pub(crate) fn settle_liquids_again(
     // `:21452-21458` - Part2's budget break is a bare `break`: no
     // `extraLiquid` refund (unlike `SettleLiquids`, `:16267-16270`).
     sys.gen_settle_loop_part2(world, &mut gen_rng.0);
+    // `A06-0109` — keep the C# statics' final values on the world (they stay
+    // until the next `Liquid.ReInit`, `Liquid.cs:83-102`).
+    let (wet, stuck_count, stuck_amount) = sys.gen_settle_carry();
+    world.liquid_wet_counter = wet;
+    world.liquid_stuck_count = stuck_count;
+    world.liquid_stuck_amount = stuck_amount;
     // `:21481-21483` — `ClearPendingLiquid`, `quickSettle = false`,
     // `worldGenTilesIgnoreWater(false)`; the tail's `Main.tileSolid[484] =
     // false` (`:21484`) rides the shared loop tail (`World::tile_solid_484`).
-    sys.world_gen_tiles_ignore_water(false);
+    sys.world_gen_tiles_ignore_water(world, false);
 }
 
 #[cfg(test)]
@@ -1344,5 +1359,31 @@ mod tests {
             .find(|t| t.liquid > 0)
             .expect("the cell landed on the floor row");
         assert_eq!(landed.liquid_kind(), LiquidKind::Lava, "below waterLine -> lava");
+    }
+
+    /// `A06-0109` — `Liquid.wetCounter`/`stuckCount`/`stuckAmount`
+    /// (`Liquid.cs:21-37`) are C# statics zeroed only by `Liquid.ReInit`
+    /// (`:83-102`, once at `WorldGen.cs:11253`), so `Settle Liquids` and
+    /// `Settle Liquids Again` share them. A dry world runs no `UpdateLiquid`
+    /// in either pass, so the carried statics must survive both drivers.
+    #[test]
+    fn a06_0109_settle_carries_wet_counter_and_stuck_statistics() {
+        let mut w = perched_world();
+        w.world_surface = 30.0;
+        w.rock_layer = 70.0;
+        // Remove the perched water: neither pass advances the counters.
+        let k6040 = w.index(60, 40);
+        w.tiles[k6040].liquid = 0;
+        w.liquid_wet_counter = 7;
+        w.liquid_stuck_count = 5;
+        w.liquid_stuck_amount = 9;
+        crate::worldgen::settle_liquids::settle_liquids(&mut w, &settle_gv(), false);
+        assert_eq!(w.liquid_wet_counter, 7, "Settle Liquids keeps wetCounter");
+        assert_eq!(w.liquid_stuck_count, 5, "Settle Liquids keeps stuckCount");
+        assert_eq!(w.liquid_stuck_amount, 9, "Settle Liquids keeps stuckAmount");
+        settle_liquids_again(&mut w, &settle_gv(), &classic_opts());
+        assert_eq!(w.liquid_wet_counter, 7, "Settle Liquids Again keeps wetCounter");
+        assert_eq!(w.liquid_stuck_count, 5, "Settle Liquids Again keeps stuckCount");
+        assert_eq!(w.liquid_stuck_amount, 9, "Settle Liquids Again keeps stuckAmount");
     }
 }

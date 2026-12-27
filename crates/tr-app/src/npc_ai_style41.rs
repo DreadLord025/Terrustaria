@@ -57,10 +57,13 @@
 //! / lava+water 0.5 — `NPC.cs:6029-6035`), the ±0.005 f64 X deadband
 //! (`:91712`). `oldVelocity` is captured before the tile clip (`:93821`)
 //! and `collideX`/`collideY` latch on a changed axis (`:93880-93887`/
-//! `:94075-94084`) — the next tick's wet bounce reads them. Slopes stay
-//! unported like every family arm (the `TileCollision` clip + dry/wet
-//! move: `Collision_MoveNormal` `:94006-94009`, `MoveWhileDry`
-//! `:93874-93888`, `MoveWhileWet` `:94068-94088`).
+//! `:94075-94084`) — the next tick's wet bounce reads them. The slope
+//! passes are ported (A02-0061): `Collision_WalkDownSlopes` (`:93807`,
+//! `:94625-94633`) before the wet probe and the `TileCollision` clip,
+//! and `Collision_MoveSlopesAndStairFall` (`:93857`, `:93917-93985`,
+//! `fall = false`) after the dry/wet move (`Collision_MoveNormal`
+//! `:94006-94009`, `MoveWhileDry` `:93874-93888`, `MoveWhileWet`
+//! `:94068-94088`).
 //!
 //! ## Documented stand-ins
 //!
@@ -186,11 +189,27 @@ pub fn style41_step(
     // and the dry/wet move (`Collision_MoveWhileDry` `:93874-93888` /
     // `Collision_MoveWhileWet` `:94068-94088` — a clipped axis moves at its
     // full clipped speed, only the free axis is scaled). `WalkDownSlopes`
-    // is the recorded fold (slopes/platforms unported).
+    // ahead of the wet probe and `MoveSlopesAndStairFall` after the move
+    // are ported (A02-0061).
     npc.apply_depth_gravity(world);
     if (npc.vx as f64) < 0.005 && (npc.vx as f64) > -0.005 {
         npc.vx = 0.0;
     }
+    // `Collision_WalkDownSlopes` (`NPC.cs:93807`, `:94625-94633`) — the
+    // velocity-only slope snap BEFORE the wet probe and the tile clip,
+    // gated on the tick's depth-scaled gravity (`Collision.cs:1688`).
+    let (w, h) = npc.size();
+    let gravity = npc.depth_gravity(world);
+    let wd = crate::collision::walk_down_slope(
+        world,
+        [npc.x, npc.y],
+        [npc.vx, npc.vy],
+        w,
+        h,
+        gravity,
+    );
+    npc.vx = wd[0];
+    npc.vy = wd[1];
     // `UpdateCollision`'s wet probe (`NPC.cs:93808-93819`): the exact
     // `Collision.WetCollision` box (`Collision.cs:1575-1655`) runs BEFORE
     // `oldVelocity` is captured (`:93821`), so the per-liquid `Slowdown`
@@ -210,7 +229,6 @@ pub fn style41_step(
     // `ambient_sound.rs:1639-2126`), which runs for these kinds
     // (`no_tile_collide` is false) and spawns the dust bursts with the
     // `DustPool` + `water_style` seam on the caller's `UpdateNPCs` stream.
-    let (w, h) = npc.size();
     let (wet_now, honey_now, shimmer_now) =
         crate::npc_ai_slime::wet_collision(world, npc.x, npc.y, w as i32, h as i32);
     npc.wet = wet_now;
@@ -280,6 +298,26 @@ pub fn style41_step(
         npc.x += npc.vx;
         npc.y += npc.vy;
     }
+    // `Collision_MoveSlopesAndStairFall` (`NPC.cs:93857`,
+    // `:93917-93985`) — `Collision.SlopeCollision` with `fall = false`
+    // for aiStyle 41 (`Collision_DecideFallThroughPlatforms`
+    // `:94200-94333`).
+    let sc = crate::collision::slope_collision(
+        world,
+        [npc.x, npc.y],
+        [npc.vx, npc.vy],
+        w,
+        h,
+        false,
+    );
+    if sc.stair && (sc.pos[1] - npc.y).abs() > 8.0 {
+        npc.gfx_off_y -= sc.pos[1] - npc.y;
+        npc.step_speed = 2.0;
+    }
+    npc.x = sc.pos[0];
+    npc.y = sc.pos[1];
+    npc.vx = sc.vel[0];
+    npc.vy = sc.vel[1];
     npc.on_ground = npc.collide_y && npc.vy >= 0.0;
 }
 
@@ -1464,5 +1502,42 @@ mod tests {
         n.ai[0] = -1000.0;
         style41_step(&mut n, &w, &player, 174, &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w));
         assert_eq!(n.ai[0], -1000.0 + 5.0 + 5.0, "live 14x8 box: dist 800 → bonus 5");
+    }
+
+    /// A02-0061 — the aiStyle-41 integration runs the slope passes:
+    /// `Collision_WalkDownSlopes` (`NPC.cs:93807`, `:94625-94633`) adds
+    /// |vx| to the gravity-row vy at the top of a descending ramp BEFORE
+    /// the clip, and `Collision_MoveSlopesAndStairFall` (`:93857`,
+    /// `:93917-93985`) snaps the body onto the ramp surface and zeroes
+    /// the downward vy AFTER the dry move.
+    #[test]
+    fn a02_0061_the_slope_passes_snap_down_the_ramp() {
+        let mut w = arena();
+        // The upper ledge at row 119 (cols 70..80) ends in a slope-1 ramp
+        // tile at col 80 that descends right onto the row-120 floor.
+        for x in 70..80 {
+            let i = w.index(x, 119);
+            w.tiles[i] = Tile { kind: 1, ..Default::default() };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let si = w.index(80, 119);
+        w.tiles[si] = Tile { kind: 1, ..Default::default() };
+        w.tiles[si].flags |= FLAG_ACTIVE;
+        w.tiles[si].set_slope(1);
+        let player = player_at(&w, 300.0 * 16.0, 100.0 * 16.0);
+        let mut n = hopper(174, 80.0 * 16.0 - 40.0);
+        n.y = 119.0 * 16.0 - 26.0; // feet on the row-119 ledge top (1904)
+        n.vy = 0.0;
+        n.vx = 2.0;
+        n.ai[2] = 1.0;
+        n.ai[0] = -100000.0; // grounded windup far below 0: no hop
+        style41_step(&mut n, &w, &player, 174, &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w));
+        // The grounded AI damped the walk to 1.6; WalkDownSlope added
+        // |vx| on top of the gravity row (1.9) and SlopeCollision then
+        // snapped the body back up to the ramp top, zeroing vy.
+        assert_eq!(n.vx, 1.6);
+        assert_eq!(n.x, 80.0 * 16.0 - 40.0 + 1.6, "the dry move advanced x");
+        assert_eq!(n.y, 119.0 * 16.0 - 26.0, "snapped onto the ramp surface");
+        assert_eq!(n.vy, 0.0, "the ramp zeroed the downward velocity");
     }
 }

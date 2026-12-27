@@ -2794,10 +2794,23 @@ fn hungry_death(
     world: &World,
     hit_direction: f32,
     outcome: &mut HitEffectOutcomeD,
+    net_mode: i32,
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     if npc_type == 115 {
+        // A03-0063 / `NPC.cs:88566-88568`: the C# `NewNPC(..., 116)` precedes
+        // the 10-dust burst and is gated on `Main.netMode != 1`; its
+        // `getGoodWorld` roll (`NPC.cs:81731`) is paid HERE, before the dust
+        // draws, not in the consumer after them.
+        if net_mode != 1 {
+            crate::world_sim::npcs::ftw_new_npc_draw(
+                rng,
+                world
+                    .seeds
+                    .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+            );
+        }
         // `:88566-88573` — the 116 spawn (the consumer appends it, no
         // draw here) + the 10x dust-5 burst + return.
         outcome.hungry_spawn = Some((npc.x + half_i(w), npc.y + h));
@@ -6093,6 +6106,29 @@ pub fn hit_effect_d_with_party_hat(
     npc: &Npc,
     npc_type: i32,
     hit_direction: f32,
+    dmg: f64,
+    gore: &mut GorePool,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    rng: &mut UnifiedRandom,
+    world: &World,
+    party_hat: bool,
+) -> HitEffectOutcomeD {
+    // A03-0063 — the solo/headless wrapper: `Main.netMode == 0`.
+    hit_effect_d_with_party_hat_net(
+        npc, npc_type, hit_direction, dmg, gore, dust, dust_ctx, rng, world, party_hat, 0,
+    )
+}
+
+/// [`hit_effect_d_with_party_hat`] with the live `Main.netMode` (`1` =
+/// client): the 115 Hungry death's `NewNPC(..., 116)` For-the-Worthy roll
+/// (`NPC.cs:88566-88568`, `:81731`) runs only off-client, at its C# position
+/// BEFORE the 10-dust burst (A03-0063).
+#[allow(clippy::too_many_arguments)]
+pub fn hit_effect_d_with_party_hat_net(
+    npc: &Npc,
+    npc_type: i32,
+    hit_direction: f32,
     _dmg: f64,
     gore: &mut GorePool,
     dust: &mut DustPool,
@@ -6100,6 +6136,7 @@ pub fn hit_effect_d_with_party_hat(
     rng: &mut UnifiedRandom,
     world: &World,
     party_hat: bool,
+    net_mode: i32,
 ) -> HitEffectOutcomeD {
     let mut outcome = HitEffectOutcomeD::default();
     // `:86694-86801` - the 59/60/151 lava arm: NO gore sites. Its 40x
@@ -6446,6 +6483,7 @@ pub fn hit_effect_d_with_party_hat(
             world,
             hit_direction,
             &mut outcome,
+            net_mode,
         );
     }
     // `:88582-88597` вЂ” the 117-119 Leech arm (site 411).
@@ -9572,6 +9610,58 @@ mod tests {
             let _kx = twin.next_range(-20, 21);
         }
         assert_eq!(rng.peek(), twin.peek(), "the 116 mirrors the C# draws");
+    }
+
+    /// A03-0063 — the 115 Hungry's `NewNPC(..., 116)` For-the-Worthy Next(3)
+    /// roll (`NPC.cs:88568` -> `:81731`) lands BEFORE the 10-dust burst
+    /// (`:88569-88572`); on the client (`netMode == 1`) the gate `:88566`
+    /// skips the roll.
+    #[test]
+    fn a03_0063_hungry_ftw_draw_precedes_ten_dust_and_is_client_gated() {
+        let mut w_ftw = air();
+        w_ftw
+            .seeds
+            .insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let w_plain = air();
+        let n = mob(100.0, 100.0, 30.0, 30.0);
+        // Reference: the 10-dust burst alone (non-FTW host).
+        let mut r_plain = UnifiedRandom::new(431);
+        {
+            let mut g = GorePool::new();
+            let mut d = DustPool::new();
+            let _ = hit_effect_d(&n, 115, 1.0, 10.0, &mut g, &mut d, &ctx(), &mut r_plain, &w_plain);
+        }
+        // Expected FTW stream: Next(3) FIRST, then the same 10-dust burst.
+        let mut expected = UnifiedRandom::new(431);
+        let _ = expected.next_max(3);
+        {
+            let mut g = GorePool::new();
+            let mut d = DustPool::new();
+            let _ = hit_effect_d(&n, 115, 1.0, 10.0, &mut g, &mut d, &ctx(), &mut expected, &w_plain);
+        }
+        let mut r_ftw = UnifiedRandom::new(431);
+        {
+            let mut g = GorePool::new();
+            let mut d = DustPool::new();
+            let out = hit_effect_d_with_party_hat_net(
+                &n, 115, 1.0, 10.0, &mut g, &mut d, &ctx(), &mut r_ftw, &w_ftw, false, 0,
+            );
+            assert_eq!(out.hungry_spawn, Some((115.0, 130.0)));
+        }
+        assert_eq!(
+            r_ftw, expected,
+            "the FTW Next(3) precedes the 10-dust draws (:88568-88572)"
+        );
+        // Client on FTW: no Next(3) roll (the consumer spawn is gated too).
+        let mut r_client = UnifiedRandom::new(431);
+        {
+            let mut g = GorePool::new();
+            let mut d = DustPool::new();
+            let _ = hit_effect_d_with_party_hat_net(
+                &n, 115, 1.0, 10.0, &mut g, &mut d, &ctx(), &mut r_client, &w_ftw, false, 1,
+            );
+        }
+        assert_eq!(r_client, r_plain, "client skips the Next(3) roll (:88566)");
     }
 
     /// `NPC.cs:88596` вЂ” the Leech single: 134 + (type - 117), this.scale

@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen_recipes  # noqa: E402
 
-# The executed Add* sites of `Recipe.SetupRecipes` (1.4.5.8) — 3 292 rows:
+# The executed Add* sites of `Recipe.SetupRecipes` (1.4.6.2) — 3 292 rows:
 # 2 893 authored rows plus the 21 `Recipe.AddStandardFurnitureSetRecipes(...)`
 # calls x 19 pieces = 399 furniture-set rows (G2-1; Pine calls the helper
 # twice). The 2 895 base counted two phantom `<`-loop rows (FireworkFountain

@@ -20,6 +20,30 @@ impl LanguageManager {
         let parsed: serde_json::Value = serde_json::from_str(&normalize_newtonsoft_json(file_text))
             .context("localization json")?;
         let categories = parsed.as_object().context("localization root object")?;
+        // `LanguageManager.cs:287` deserializes the whole file into
+        // `Dictionary<string, Dictionary<string, string>>` before the loop: a
+        // non-object category or a leaf object/array throws
+        // `JsonSerializationException` there, before any `UpdateTextValue`.
+        // Validate the whole document up front so a bad entry cannot leave the
+        // earlier entries of the file partially applied.
+        for (category, entries) in categories {
+            match entries.as_object() {
+                Some(entries) => {
+                    for (name, value) in entries {
+                        if value.is_object() || value.is_array() {
+                            anyhow::bail!(
+                                "localization value {category}.{name} is not a string"
+                            );
+                        }
+                    }
+                }
+                // A JSON null category becomes a null dictionary in C# and fails
+                // when the loop reaches it (after earlier categories applied), so
+                // the apply loop below keeps handling it at that point.
+                None if entries.is_null() => {}
+                None => anyhow::bail!("localization category '{category}' is not an object"),
+            }
+        }
         for (category, entries) in categories {
             let entries = entries
                 .as_object()
@@ -337,6 +361,26 @@ mod tests {
                 m.load_language_from_file_text_json(bad, true).is_err(),
                 "must reject {bad}"
             );
+        }
+    }
+
+    /// `LanguageManager.cs:287` deserializes the whole file into
+    /// `Dictionary<string, Dictionary<string, string>>` before the loop, so a
+    /// non-object category or leaf object/array rejects the file without any
+    /// earlier entry being applied.
+    #[test]
+    fn a05_0183_rejects_bad_json_types_before_applying_any_entry() {
+        for bad in [
+            r#"{"A":{"Good":"one"},"B":{"Bad":{"Nested":1}}}"#,
+            r#"{"A":{"Good":"one"},"B":{"Bad":[1]}}"#,
+            r#"{"A":{"Good":"one"},"B":42}"#,
+        ] {
+            let mut m = LanguageManager::new();
+            assert!(
+                m.load_language_from_file_text_json(bad, true).is_err(),
+                "must reject {bad}"
+            );
+            assert!(!m.exists("A.Good"), "no partial apply for {bad}");
         }
     }
 

@@ -14,6 +14,7 @@ pub use place::{
     place_item_tile_kills_with_rng, place_item_tile_kills_with_rng_players,
     place_item_tile_kills_with_rng_players_forced,
     place_item_tile_kills_with_rng_players_full, place_item_tile_kills_with_rng_players_full_tracked,
+    place_legacy_tile_kills_with_rng_players_forced,
     place_item_tile_with_rng, place_object,
     place_object_with_landed, place_object_with_landed_rng, place_tile, place_tile_forced,
     place_tile_with_entities, place_torch,
@@ -32,8 +33,9 @@ pub use wall::{
 mod hammer;
 pub use hammer::{
     can_pound_tile, forbids_sloping, is_a_hammer_target, is_tile_poundable, pound_damage,
-    pound_tile, pound_tile_record, slope_tile, slope_tile_record, smooth_slope, smooth_slope_one,
-    try_finding_wall_to_hammer, try_pound_tile, try_pound_tile_record, PoundOutcome,
+    pound_tile, pound_tile_record, pound_tile_write, slope_tile, slope_tile_record,
+    slope_tile_write, smooth_slope, smooth_slope_one, try_finding_wall_to_hammer,
+    try_pound_tile, try_pound_tile_record, PoundOutcome,
 };
 mod paint;
 pub use paint::{
@@ -54,7 +56,8 @@ pub use replace::{
 mod kill;
 pub use kill::{
     actuation_square_frame, actuation_square_frame_3x3, actuation_square_frame_3x3_legacy,
-    actuation_square_frame_legacy, can_kill_tile, check_alch,
+    actuation_square_frame_3x3_record, actuation_square_frame_legacy,
+    actuation_square_frame_record, can_kill_tile, check_alch,
     check_lily_pad, check_tile_breakability, item_drop_chests, kill_tile, kill_tile_effect_only,
     kill_tile_legacy,
     kill_tile_sound_with_rng, kill_tile_with_cascade_hook,
@@ -64,7 +67,7 @@ pub use kill::{
     solid_tile,
     drop_precedes_cells,
     square_tile_frame_default, square_tile_frame_default_legacy, square_tile_frame_record,
-    square_tile_frame_with_hook,
+    square_tile_frame_with_hook, square_tile_frame_with_hook_record,
     clear_protected_spots, protect_spot, spot_protected,
     BulbSummonEvent, CellKillEvent, HerbEvent, KillSounds, MannequinDropEvent, ObjectDrop,
     PileLootEvent, PotEvent,
@@ -79,7 +82,7 @@ pub(crate) use kill::{
     solid_tile_allow_left_slope, solid_tile_allow_right_slope, solid_tile_allow_top_slope,
     square_tile_frame_gen, square_tile_frame_gen_legacy, square_tile_frame_gen_legacy_runtime,
     square_tile_frame_gen_worldgen, tile_frame_at, tile_frame_at_gen, tile_frame_at_reset,
-    tile_frame_gen_legacy, with_generating_or_loading,
+    tile_frame_gen_legacy, tile_survives_break, with_generating_or_loading,
 };
 
 /// `WallID.UnbreakableBlockWall` / `WallID.Count - 1` region used by the dungeon
@@ -242,13 +245,13 @@ pub fn paint_coat_tile(
     paint_coat_id: u8,
     rng: &mut UnifiedRandom,
 ) -> bool {
-    paint_coat_tile_drops(world, x, y, paint_coat_id, rng).0
+    paint_coat_tile_kill(world, x, y, paint_coat_id, rng).0
 }
 
 /// [`paint_coat_tile`] carrying the `SquareTileFrame` cascade's object drops
 /// (`CheckTorch` -> `KillTile`, `WorldGen.cs:87772` -> `:64584`): the 0/2
 /// arms can pop a support-less torch, and the caller must spawn its item
-/// (c27771/c27772/c27773).
+/// (c27771/c27772/c27773). Full record variant: [`paint_coat_tile_kill`].
 pub fn paint_coat_tile_drops(
     world: &mut World,
     x: i32,
@@ -258,12 +261,30 @@ pub fn paint_coat_tile_drops(
 ) -> (bool, Vec<ObjectDrop>) {
     let (applied, drops) = paint::paint_coat_tile_drops(world, x, y, paint_coat_id, rng);
     if applied {
+        touch(world, x, y);
+    }
+    (applied, drops)
+}
+
+/// A06-0032 — [`paint_coat_tile_drops`] returning the WHOLE `TileKill` of the
+/// 0/2 arm's 3×3 `SquareTileFrame` cascade (nested `Check*` → `KillTile`
+/// `cell_kills`, check-level `events`, `liquid_wakes`, ...; C# runs them
+/// inline, `WorldGen.cs:64489-64492`, `:82853-82856`).
+pub fn paint_coat_tile_kill(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    paint_coat_id: u8,
+    rng: &mut UnifiedRandom,
+) -> (bool, TileKill) {
+    let (applied, kill) = paint::paint_coat_tile_kill(world, x, y, paint_coat_id, rng);
+    if applied {
         // The `paint` body flips the Glow/Echo flag words in place (the id-1
         // arm has no re-frame to bump anything), so the cache key is bumped
         // here, like the actuator writers (a18-e1-3).
         touch(world, x, y);
     }
-    (applied, drops)
+    (applied, kill)
 }
 
 /// `WorldGen.paintCoatWall` (`WorldGen.cs:44620-44666`): the wall's Glow/Echo
@@ -318,9 +339,12 @@ pub enum TileInteraction {
         bank: i32,
     },
     /// The dial branch fired: `Main.Sundialing()`/`Moondialing()` armed the
-    /// fast-forward (`Main.cs:6461-6463`/:6476-6478, SP branch). `sundial`
-    /// picks which dial — the cue is the same `SoundID.Item4` for both
-    /// (`Player.cs:32943`/:32952).
+    /// fast-forward (`Main.cs:6461-6463`/:6476-6478, SP/host branch). On a
+    /// `Main.netMode == 1` client the branch plays the same cue but does not
+    /// arm locally — the app sends the `51 MiscDataSync` kind 3/6 request
+    /// when the client's cooldown is 0 (`Main.cs:6456-6460`/`:6471-6475`,
+    /// A06-0026). `sundial` picks which dial — the cue is the same
+    /// `SoundID.Item4` for both (`Player.cs:32943`/:32952).
     DialStarted {
         sundial: bool,
     },
@@ -496,6 +520,24 @@ pub fn interact_at(
     interact_at_with_lang(world, i, j, direction, cell_blocked, rng, en_us)
 }
 
+/// A06-0026: [`interact_at`] with the session `Main.netMode == 1` flag
+/// threaded as `is_mp_client`. The dial arms (`Player.cs:32940`/`:32949`)
+/// bypass the cooldown conjunct on a client and leave the `51 MiscDataSync`
+/// send to the app (`Main.cs:6456-6460`/`:6471-6475`); single-player/host
+/// callers pass `false`. The clock read resolves the en-US table.
+pub fn interact_at_with_net(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    direction: i32,
+    cell_blocked: &dyn Fn(i32, i32) -> bool,
+    rng: &mut UnifiedRandom,
+    is_mp_client: bool,
+) -> TileInteraction {
+    let en_us: &dyn Fn(&str, &[String]) -> String = &clock_lang_en_us;
+    interact_at_dispatch(world, i, j, direction, cell_blocked, rng, en_us, is_mp_client)
+}
+
 /// The en-US rows the clock read resolves (`Terraria.Localization.Content.
 /// en-US.json:95` `"Game.Time": "Time: {0}"`, `:744-745`
 /// `"TimeAtMorning": "AM"`, `"TimePastMorning": "PM"`). The live culture
@@ -524,6 +566,19 @@ pub fn interact_at_with_lang(
     cell_blocked: &dyn Fn(i32, i32) -> bool,
     rng: &mut UnifiedRandom,
     lang: &dyn Fn(&str, &[String]) -> String,
+) -> TileInteraction {
+    interact_at_dispatch(world, i, j, direction, cell_blocked, rng, lang, false)
+}
+
+fn interact_at_dispatch(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    direction: i32,
+    cell_blocked: &dyn Fn(i32, i32) -> bool,
+    rng: &mut UnifiedRandom,
+    lang: &dyn Fn(&str, &[String]) -> String,
+    is_mp_client: bool,
 ) -> TileInteraction {
     // `TileInteractionsCheck` (`Player.cs:32326-32337`): active tiles only.
     let Some(t) = world.tile(i, j).copied() else {
@@ -577,9 +632,9 @@ pub fn interact_at_with_lang(
     // defs for 356/663 (they place through the legacy single-tile route), so
     // this arm reads the kind the same way, before the registry lookup.
     if t.kind == 356 || t.kind == 663 {
-        // `Main.netMode == 1` — the port is singleplayer (same convention as
-        // the smart-interact candidate provider, `smart_interact.rs:755`).
-        return dial_interaction(world, t.kind == 356, false);
+        // A06-0026 — the session's `Main.netMode == 1` rides `is_mp_client`
+        // (single-player/host callers keep false).
+        return dial_interaction(world, t.kind == 356, is_mp_client);
     }
     // The nine monolith kinds (`Player.cs:32572-32578`, W4-c42 final): the
     // C# arm sets `flag2`, plays the Mech-28 click, arms the grapple
@@ -1082,13 +1137,16 @@ pub fn sleeping_target_info(world: &World, x: i32, y: i32) -> Option<(f32, f32, 
 /// unconditionally (`flag2 = true`, `:32939`); the arm fires only under the
 /// compound gate `!fastForwardTimeToX && (netMode == 1 || cooldown == 0)`
 /// (`:32940`/:32949). `is_mp_client` is the `Main.netMode == 1` disjunct —
-/// a client bypasses the cooldown and arms the send (not the local timer)
-/// via `Main.Sundialing`'s client branch (`Main.cs:6456-6460`); the port is
-/// single-player, so the sole caller passes `false` (`Main.netMode == 0`).
-/// On fire, `Main.Sundialing()`/`Moondialing()` (`Main.cs:6452-6480`, SP
-/// branch) arm the fast-forward and start the 8-day cooldown; a refused
-/// click changes nothing and plays no sound. `sundial` selects the dial
-/// (356) over the moondial (663).
+/// a client bypasses the cooldown conjunct (the branch still enters and plays
+/// the `SoundID.Item4` cue, `:32943`/`:32952`), and `Main.Sundialing`'s
+/// client branch (`Main.cs:6456-6460`/`:6471-6475`) sends `51 MiscDataSync`
+/// kind 3/6 behind its own `cooldown == 0` gate instead of arming the local
+/// fast-forward/cooldown. The core leaves that send to the app and never
+/// writes the world flags for a client (A06-0026). On fire, the
+/// `Main.Sundialing()`/`Moondialing()` SP/host branch (`Main.cs:6452-6480`)
+/// arms the fast-forward and starts the 8-day cooldown; a refused click
+/// changes nothing and plays no sound. `sundial` selects the dial (356) over
+/// the moondial (663).
 fn dial_interaction(world: &mut World, sundial: bool, is_mp_client: bool) -> TileInteraction {
     let (already_ff, cooling) = if sundial {
         (
@@ -1103,13 +1161,18 @@ fn dial_interaction(world: &mut World, sundial: bool, is_mp_client: bool) -> Til
     };
     // `:32940`/:32949 — `Main.netMode == 1` short-circuits the cooldown
     // conjunct, so a client still enters the arm while its own copy of the
-    // cooldown is running (the authority sends the FF). The port has no
-    // session net mode; the caller passes `false`, which reduces this to the
-    // single-player `cooldown == 0` gate.
+    // cooldown is running (the cue plays; `Main.Sundialing`'s inner
+    // `cooldown == 0` decides whether the 51 request goes out, app-side).
     if already_ff || (!is_mp_client && cooling) {
         // Refused: the gate at `:32940`/:32949 is false — the click was still
         // consumed, but no dial arms and no sound plays.
         return TileInteraction::DialRefused;
+    }
+    if is_mp_client {
+        // A06-0026 — `Main.cs:6454-6460`/`:6469-6475`: the client branch
+        // returns before `fastForwardTimeToX = true`/`cooldown = 8`; it only
+        // sends the 51 request (when the client's cooldown is 0).
+        return TileInteraction::DialStarted { sundial };
     }
     if sundial {
         world.sundialing(); // Main.Sundialing, Main.cs:6452-6465
@@ -1172,10 +1235,19 @@ pub struct ShiftResult {
     /// c27867 — the hit cells + nested `KillTile` cascade cells of the
     /// closing row's cut/drip kills (`WorldGen.cs:52094-52100` runs
     /// `KillTile` with `noItem: false`): the app resolves them through
-    /// `cell_drops` (the per-cell `KillTile_DropItems` table).
+    /// `cell_drops` (the per-cell `KillTile_DropItems` table). A06-0032 —
+    /// also carries the trailing `TileFrame` loop's nested `KillTile` cells.
     pub cell_kills: Vec<CellKillEvent>,
     pub refuse_cue: Option<(i32, i32)>,
     pub wire_skips: Vec<(i32, i32)>,
+    /// A06-0032 — the trailing `TileFrame` loop's remaining `TileKill`
+    /// channels (`events`/`herb_events`/`pile_events`/`tree_events`/...,
+    /// `liquid_wakes`, `hit_cells`, `check_cues`, ...), with `object_drops`
+    /// and `cell_kills` cleared because they are drained through the two
+    /// fields above. C# runs these inline in `TileFrame` → `Check*` →
+    /// `KillTile` (`WorldGen.cs:64489-64492`, `:82853-82856`); drain with
+    /// `resolve_*_edit_kills` (app-side) or read directly in tests.
+    pub tail: TileKill,
 }
 
 /// `WorldGen.ShiftTrapdoor` (`WorldGen.cs:51976-52127`): the 2x2 open
@@ -1218,7 +1290,11 @@ pub fn shift_trapdoor(
     let mut cues: Vec<(bool, i32, i32)> = Vec::new();
     // The old duplicate's `CanKillTile` holds closure was `|_, _| false`.
     let can_kill = |w: &World, cx: i32, cy: i32| can_kill_tile(w, cx, cy, |_, _| false);
-    let shifted = shift::shift_trapdoor(
+    // A06-0032 — `shift::shift_trapdoor_kill` accumulates the whole tail
+    // `TileKill`; keep `object_drops`/`cell_kills` on the fields the app
+    // already drains and carry the rest in `tail`.
+    let mut kill = TileKill::default();
+    let shifted = shift::shift_trapdoor_kill(
         world,
         x,
         y,
@@ -1226,12 +1302,19 @@ pub fn shift_trapdoor(
         only_close_or_open,
         cell_blocked,
         &can_kill,
-        &mut out.object_drops,
-        &mut out.cell_kills,
+        &mut kill,
         Some(&mut out.wire_skips),
         &mut cues,
         rng,
     );
+    out.object_drops = std::mem::take(&mut kill.object_drops);
+    out.cell_kills = std::mem::take(&mut kill.cell_kills);
+    // Nested framing kills record the same cell in `cell_kills` and
+    // `hit_cells`; the caller resolves `cell_kills` through `spawn_cell_kills`,
+    // so drop `hit_cells` to keep the generic resolver from rolling the first
+    // one a second time.
+    kill.hit_cells.clear();
+    out.tail = kill;
     out.shifted = shifted;
     if shifted {
         // The success cue rides `Some`, the `:52125` fall-through
@@ -1276,23 +1359,45 @@ pub fn shift_tall_gate(
 ) -> (ShiftResult, Option<(i32, i32)>) {
     let mut out = ShiftResult::default();
     let mut cues: Vec<(bool, i32, i32)> = Vec::new();
-    let shifted = shift::shift_tall_gate(
+    // A06-0032 — whole tail `TileKill` (see `ShiftResult::tail`).
+    let mut kill = TileKill::default();
+    let shifted = shift::shift_tall_gate_kill(
         world,
         x,
         y,
         closing,
         forced,
         cell_blocked,
-        &mut out.object_drops,
+        &mut kill,
         Some(&mut out.wire_skips),
         &mut cues,
         rng,
     );
+    out.object_drops = std::mem::take(&mut kill.object_drops);
+    out.cell_kills = std::mem::take(&mut kill.cell_kills);
+    kill.hit_cells.clear();
+    out.tail = kill;
     out.shifted = shifted;
     if let Some(&(_, px, py)) = cues.iter().find(|c| c.0) {
         return (out, Some((px, py)));
     }
     (out, None)
+}
+
+/// The validated `WorldGen.OpenDoor` plan ([`open_door_prepare`]): the
+/// opening column (`num7`), the 2x3 write geometry/frame rows and the
+/// cut / 165 / drip cells the C# `:38125-38132` loop kills. Split out for the
+/// `19` client reader (A09-0260): it replays each cell's `KillTile_PlaySounds`
+/// + `KillTile_MakeTileDust` BEFORE the core kill, then `PlaySound(8)`, then
+/// [`open_door_commit`] (write + 4x4 `TileFrame`), matching the C# order.
+pub struct OpenDoorPlan {
+    num: i32,
+    num6: i32,
+    num2: i32,
+    num8: i32,
+    cache: [(u8, bool, bool); 3],
+    /// The opening-column cells of the C# `:38125-38132` kill loop, in order.
+    pub cut_cells: Vec<(i32, i32)>,
 }
 
 /// `WorldGen.OpenDoor` (`WorldGen.cs:38046-38202`): turns the closed door
@@ -1311,7 +1416,9 @@ pub fn shift_tall_gate(
 /// by the research/95 union-exec (W4-c42).
 /// `rng` threads the caller's ACTIVE `genRand` stream (W4-g83 contract §2):
 /// the validate-cleanup and cut/drip `KillTile`s' framing dispatch draws its
-/// seaweed tip re-rolls on it.
+/// seaweed tip re-rolls on it. Split into [`open_door_prepare`] →
+/// [`open_door_kill_cut_cells`] → [`open_door_commit`] (same behavior;
+/// `open_door` is the one-call form).
 pub fn open_door(
     world: &mut World,
     i: i32,
@@ -1321,16 +1428,33 @@ pub fn open_door(
     wire_skips: Option<&mut Vec<(i32, i32)>>,
     rng: &mut UnifiedRandom,
 ) -> bool {
-    // The per-cell null-init guards (:38049-38064) are managed-Tile engine
-    // noise; the port reads through `World::tile`'s `Option` instead.
-    let Some(tile) = world.tile(i, j) else {
+    let Some(plan) = open_door_prepare(world, i, j, direction, drops, rng) else {
         return false;
     };
+    open_door_kill_cut_cells(world, &plan, drops, rng);
+    open_door_commit(world, &plan, wire_skips)
+}
+
+/// The pre-kill half of `WorldGen.OpenDoor` (`WorldGen.cs:38046-38124`):
+/// validates the 1x3 closed door, decodes frames/paint, applies the world-edge
+/// guard and the opening-column blocker scan. `drops`/`rng` feed the
+/// validation kills only; `cut_cells` names the cells to kill next.
+pub fn open_door_prepare(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    direction: i32,
+    drops: &mut Vec<ObjectDrop>,
+    rng: &mut UnifiedRandom,
+) -> Option<OpenDoorPlan> {
+    // The per-cell null-init guards (:38049-38064) are managed-Tile engine
+    // noise; the port reads through `World::tile`'s `Option` instead.
+    let tile = *world.tile(i, j)?;
     if tile.kind != 10 {
-        return false; // :38066-38069
+        return None; // :38066-38069
     }
-    if is_locked_door(tile) {
-        return false; // :38070-38073 → IsLockedDoor :69947
+    if is_locked_door(&tile) {
+        return None; // :38070-38073 → IsLockedDoor :69947
     }
     // Frame decode (:38074-38088): `frameY` splits into a 54 px style row
     // (`num4`) and an 18 px in-door row (`num3`); `frameX >= 54` carries
@@ -1352,7 +1476,7 @@ pub fn open_door(
     // is killed and the open refused. C# validates BEFORE the direction split
     // and the blocker scan (no bounds guard ahead of it; OpenDoor has none).
     if !validate_tile_square(world, i, num, 1, 3, 10, drops, rng) {
-        return false;
+        return None;
     }
     // `:38106-38116` — the opening column (`num6`) and the target column
     // (`num7`); `num2` takes the +36 sheet half for a left-hand open.
@@ -1371,7 +1495,7 @@ pub fn open_door(
     // `CanPlace`'s 5-tile margin makes the case unreachable in play. Placed
     // AFTER the validate so the cleanup kills match the C# order (a18-e3-6).
     if !world.in_bounds(num6, num) || !world.in_bounds(num6 + 1, num + 2) {
-        return false;
+        return None;
     }
     // `BlockColorAndCoating` caches (:38094-38104), read before any write at
     // column `i` (the clicked hinge column), one per door row. Each row
@@ -1397,12 +1521,13 @@ pub fn open_door(
                 && t.kind != 165
                 && !crate::tileobject::is_drip_tile(t.kind)
             {
-                return false;
+                return None;
             }
         }
     }
     // Cut / 165 / drip tiles in the way die with a full `KillTile`
     // (:38125-38132; default flags — no suppression exists in the C# body).
+    let mut cut_cells = Vec::new();
     for l in num..num + 3 {
         if let Some(t) = world.tile(num7, l) {
             if t.active()
@@ -1410,12 +1535,54 @@ pub fn open_door(
                     || t.kind == 165
                     || crate::tileobject::is_drip_tile(t.kind))
             {
-                if let Some(kill) = kill_tile(world, num7, l, false, rng) {
+                cut_cells.push((num7, l));
+            }
+        }
+    }
+    Some(OpenDoorPlan {
+        num,
+        num6,
+        num2,
+        num8: num4 % 36 * 54, // :38142 — the open door's style row
+        cache,
+        cut_cells,
+    })
+}
+
+/// The cut / 165 / drip `KillTile(num7, l)` loop of the prepared plan
+/// (`WorldGen.cs:38125-38132`): each cell's full core kill on `rng`, its
+/// drops appended. Exposed so a caller can interleave its own
+/// `KillTile_PlaySounds`/`KillTile_MakeTileDust` BEFORE each core kill.
+pub fn open_door_kill_cut_cells(
+    world: &mut World,
+    plan: &OpenDoorPlan,
+    drops: &mut Vec<ObjectDrop>,
+    rng: &mut UnifiedRandom,
+) {
+    for &(x, y) in &plan.cut_cells {
+        if let Some(t) = world.tile(x, y) {
+            if t.active()
+                && (crate::tileobject::tile_cut(t.kind)
+                    || t.kind == 165
+                    || crate::tileobject::is_drip_tile(t.kind))
+            {
+                if let Some(kill) = kill_tile(world, x, y, false, rng) {
                     drops.extend(kill.object_drops);
                 }
             }
         }
     }
+}
+
+/// The post-sound write half of `WorldGen.OpenDoor` (`WorldGen.cs:38133-
+/// 38201`): wiring skips, the 2x3 open-door write with the cached paint/
+/// coating, and the trailing 4x4 `TileFrame` walk.
+pub fn open_door_commit(
+    world: &mut World,
+    plan: &OpenDoorPlan,
+    wire_skips: Option<&mut Vec<(i32, i32)>>,
+) -> bool {
+    let (num, num6, num2, num8, cache) = (plan.num, plan.num6, plan.num2, plan.num8, plan.cache);
     // `Wiring.SkipWire` ×6 (:38133-38141) — the `Wiring.running`-gated block;
     // the wired caller collects them through `wire_skips` (the §1 Option
     // seam), the interaction path has no running flood.
@@ -1425,9 +1592,8 @@ pub fn open_door(
             skips.push((num6 + 1, num + dy));
         }
     }
-    let num8 = num4 % 36 * 54; // :38142 — the open door's style row
     // `SoundEngine.PlaySound(8, i*16, j*16)` (:38143) — app-side, via
-    // `TileInteraction::DoorOpened`.
+    // `TileInteraction::DoorOpened`, BEFORE this write/reframe.
     // The 2x3 open door (:38144-38193): `frameX = num2 + dx*18`, `frameY =
     // num8 + dy*18`, `UseBlockColors(cache)` row by row.
     for dy in 0..3i32 {
@@ -3318,7 +3484,11 @@ mod tests {
             None,
         )
         .unwrap();
-        assert!(crate::tileobject::place(&mut w, &inst));
+        assert!(crate::tileobject::place(
+            &mut w,
+            &inst,
+            &mut crate::unified_random::UnifiedRandom::new(0)
+        ));
         // Clear the floor cells the object now covers is NOT done by Place; the
         // object's own cells are what the dispatch reads.
         w
@@ -3684,6 +3854,58 @@ mod tests {
         }
         assert!(w.fast_forward_to_dusk);
         assert_eq!(w.moondial_cooldown, 8);
+    }
+
+    #[test]
+    fn a06_0026_client_dial_skips_local_fast_forward_and_cue_gate() {
+        // `Player.cs:32937-32954` + `Main.cs:6454-6460`/`:6469-6475`
+        // (A06-0026): on a `Main.netMode == 1` client the dial branch plays
+        // the cue but `Main.Sundialing`/`Moondialing` return before arming
+        // the fast-forward/cooldown; the 51 send is app-side.
+        let blocked = no_blocker as fn(i32, i32) -> bool;
+        // Sundial with cooldown 0: fired, no local world write.
+        let mut w = object_world();
+        set_active(&mut w, 10, 19, 356);
+        match interact_at_with_net(&mut w, 10, 19, 1, &blocked, &mut rng(), true) {
+            TileInteraction::DialStarted { sundial } => assert!(sundial),
+            other => panic!("expected DialStarted, got {other:?}"),
+        }
+        assert!(!w.fast_forward_to_dawn, "client never arms the local FF");
+        assert_eq!(w.sundial_cooldown, 0, "client never starts the local cooldown");
+
+        // Client with a running cooldown: the outer `netMode == 1` disjunct
+        // still enters the arm (cue plays); the inner `cooldown == 0` gate in
+        // `Main.Sundialing` leaves the send app-side, world untouched.
+        let mut w = object_world();
+        set_active(&mut w, 10, 19, 356);
+        w.sundial_cooldown = 3;
+        match interact_at_with_net(&mut w, 10, 19, 1, &blocked, &mut rng(), true) {
+            TileInteraction::DialStarted { sundial } => assert!(sundial),
+            other => panic!("expected DialStarted, got {other:?}"),
+        }
+        assert!(!w.fast_forward_to_dawn);
+        assert_eq!(w.sundial_cooldown, 3, "the client cooldown is untouched");
+
+        // Client with the FF flag already armed: the outer gate is false —
+        // refused, no cue (`:32940`).
+        let mut w = object_world();
+        set_active(&mut w, 10, 19, 663);
+        w.fast_forward_to_dusk = true;
+        match interact_at_with_net(&mut w, 10, 19, 1, &blocked, &mut rng(), true) {
+            TileInteraction::DialRefused => {}
+            other => panic!("expected DialRefused, got {other:?}"),
+        }
+        assert_eq!(w.moondial_cooldown, 0);
+
+        // Moondial mirror with cooldown 0: fired, no local write.
+        let mut w = object_world();
+        set_active(&mut w, 10, 19, 663);
+        match interact_at_with_net(&mut w, 10, 19, 1, &blocked, &mut rng(), true) {
+            TileInteraction::DialStarted { sundial } => assert!(!sundial),
+            other => panic!("expected DialStarted, got {other:?}"),
+        }
+        assert!(!w.fast_forward_to_dusk);
+        assert_eq!(w.moondial_cooldown, 0);
     }
 
     #[test]

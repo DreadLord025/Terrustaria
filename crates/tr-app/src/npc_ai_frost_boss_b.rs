@@ -186,6 +186,8 @@ pub struct FrostBossBState {
     /// `NPC.despawnEncouraged` (`NPC.cs:7289`) — written by the day
     /// arms; no rand impact.
     pub despawn_encouraged: bool,
+    /// `NPC.netUpdate` (`NPC.cs:34065` — Santa's idle→volley flip).
+    pub net_update: bool,
 }
 
 impl FrostBossBState {
@@ -208,6 +210,7 @@ impl FrostBossBState {
             height,
             time_left: 750,
             despawn_encouraged: false,
+            net_update: false,
         }
     }
 
@@ -229,6 +232,7 @@ impl FrostBossBState {
             height,
             time_left: 750,
             despawn_encouraged: false,
+            net_update: false,
         }
     }
 
@@ -645,7 +649,8 @@ pub fn santa_nk1_ai(
             // `:34062` — TargetClosest() (the caller's seam).
             s.ai[1] = 0.0;
             s.ai[0] = 1.0;
-            // `:34065` — netUpdate (no rand).
+            // `:34065` — A02-0035: netUpdate (no rand).
+            s.net_update = true;
         }
     } else if s.ai[0] == 1.0 {
         // `:34068-34108` — the bullet volley.
@@ -928,6 +933,7 @@ pub fn frost_boss_b_step(
         // the C#'s fresh 750 default until a day arm writes 10.
         time_left: if npc.despawn_timer < 0 { 750 } else { npc.despawn_timer },
         despawn_encouraged: false,
+        net_update: false,
     };
     // The resolved target box — the session player (the `target_closest`
     // pick above; Santa's `flag64` reads `active`/`dead`, `:34029`).
@@ -951,6 +957,9 @@ pub fn frost_boss_b_step(
     // onto the port's `despawn_timer` (the day arms, `:33081` / `:34050`).
     if s.despawn_encouraged {
         npc.encourage_despawn(s.time_left);
+    }
+    if s.net_update {
+        npc.net_update = true;
     }
     // Drain the shot requests into the sim's hostile-shot lanes. The
     // zero-ai0/ai1 shots ride the plain lane; the Everscream's needle

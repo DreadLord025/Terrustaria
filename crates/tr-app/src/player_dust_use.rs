@@ -530,15 +530,12 @@ pub fn chillet_mount_swing_dust(
     d.velocity *= 0.2;
     // `:45511-45516` — `num29 = NextFloat()`; the colour lerps white by
     // `num29^3` from the mount's base (`63`/`65` warm, else violet). The
-    // base is `new Color(0.9f, 0.7f, 1f)` / `(1f, 0.7f, 0.5f)` — the
-    // ctor's truncating `*255` → (229, 178, 255) / (255, 178, 127).
+    // base is `new Color(0.9f, 0.7f, 1f)` / `(1f, 0.7f, 0.5f)` — the FNA
+    // float ctor's banker's `Math.Round(v*255)` → (230, 178, 255) /
+    // (255, 178, 128) (A01-0056).
     let num29 = rng.next_float();
     let t = num29 * num29 * num29;
-    let base = if mount_kind == 63 || mount_kind == 65 {
-        Color::new(255, 178, 127, 255)
-    } else {
-        Color::new(229, 178, 255, 255)
-    };
+    let base = crate::player_dust::chillet_base_color(mount_kind == 63 || mount_kind == 65);
     d.color = lerp_color(base, Color::WHITE, t);
 }
 
@@ -845,7 +842,7 @@ mod tests {
         assert!((d.scale - scale).abs() < 1e-6, "scale {} != {scale}", d.scale);
         assert_eq!(
             d.color,
-            lerp_color(Color::new(229, 178, 255, 255), Color::WHITE, t),
+            lerp_color(Color::new(230, 178, 255, 255), Color::WHITE, t),
             "the 62/64 violet base lerps white by NextFloat^3"
         );
         // `:45513-45516` — mounts 63/65 take the warm base (same t).
@@ -859,7 +856,7 @@ mod tests {
             .expect("the warm arm spawned one dust");
         assert_eq!(
             warm.slot(wi).color,
-            lerp_color(Color::new(255, 178, 127, 255), Color::WHITE, t),
+            lerp_color(Color::new(255, 178, 128, 255), Color::WHITE, t),
             "the 63/65 warm base lerps white by NextFloat^3"
         );
     }

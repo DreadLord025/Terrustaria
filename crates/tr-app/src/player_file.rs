@@ -873,7 +873,12 @@ fn read_player_bytes_with_rng<T: crate::prefix::PrefixRandom + ?Sized>(
             r2.skip(4 + 20)
                 .ok_or(PlayerFileError::Truncated("legacy"))?;
             match read_legacy_port_subset(&mut r2, revision, is_favorite, rng) {
-                Ok(f) if envelope_ends_at(plain, r2.pos(), version) => Ok(f),
+                // A01-0025: the envelope alone is not enough — a genuine
+                // vanilla 279 file chopped at the inventory block boundary
+                // also ends on a zero tail at the subset stop; require the
+                // subset's own signature ([`legacy_port_subset_plausible`]).
+                Ok(f) if envelope_ends_at(plain, r2.pos(), version)
+                    && legacy_port_subset_plausible(&f, plain) => Ok(f),
                 _ => Err(e),
             }
         }
@@ -968,6 +973,57 @@ fn envelope_ends_at(plain: &[u8], pos: usize, version: i32) -> bool {
     // Current PKCS7 pad: 1..=16 bytes of the pad value.
     let pkcs7 = 16 - pos % 16;
     tail.len() == pkcs7 && tail.iter().all(|&b| b as usize == pkcs7)
+}
+
+/// A01-0025: can `plain` be the header of a GENUINE vanilla release-279 file
+/// (its stats, read at the `Deserialize` gates `Player.cs:55916-55958` — with
+/// `hideMisc` at `:55916-55919`), and does that header's inventory fit? The
+/// subset omits `hideMisc` and reads eleven unlock bools, while at release 279
+/// the C# reads only `extraAccessory` (`:55959-55962`) and `dd2`
+/// (`:55987-55990`), so a genuine 279 header through the inventory ends eight
+/// bytes before the subset's stop; a chopped genuine file carries zero bytes
+/// there. The old port writer only ever wrote in-game stats, so the header is
+/// "plausible" inside the physical ranges (`statLife` <= 600 with the 1.2x
+/// Lifeforce cap, `statLifeMax` <= 500, `statMana` <= 400, `statManaMax` <=
+/// 200; the wire clamps `:55945-55958`).
+fn vanilla_279_stats(plain: &[u8]) -> Option<[i32; 4]> {
+    let mut r = Reader::new(plain);
+    if r.i32()? != LEGACY_PORT_RELEASE {
+        return None;
+    }
+    r.skip(20)?; // FileMetadata
+    r.cs_string_lossy()?; // name
+    r.skip(1 + 8 + 4 + 1 + 2)?; // difficulty, playTime, hair, hairDye, two hide bytes
+    r.u8()?; // hideMisc (`Player.cs:55916-55919`)
+    r.u8()?; // skinVariant
+    Some([r.i32()?, r.i32()?, r.i32()?, r.i32()?])
+}
+
+/// A01-0025: the port-only 279 subset is accepted only when ITS stats are
+/// in-game values and the buffered bytes are NOT also a plausible genuine
+/// vanilla-279 header. On a genuine subset the vanilla layout reads shifted
+/// bytes (`life = (life >> 8) | (lifeMax & 0xFF) << 24`, normally `lifeMax <<
+/// 24` — out of range); on a genuine vanilla file the subset layout sees
+/// `hideMisc` as `skinVariant` and every stat shifted by one byte (huge life /
+/// mana), so a truncated vanilla file is refused and `read_player_file`
+/// promotes `<path>.bak` (`Player.cs:56598-56604`).
+fn legacy_port_subset_plausible(file: &PlayerFile, plain: &[u8]) -> bool {
+    let subset_sane = (0..=600).contains(&file.life)
+        && (0..=500).contains(&file.life_max)
+        && (0..=400).contains(&file.mana)
+        && (0..=200).contains(&file.mana_max);
+    if !subset_sane {
+        return false;
+    }
+    match vanilla_279_stats(plain) {
+        Some([life, life_max, mana, mana_max]) => {
+            !((0..=600).contains(&life)
+                && (0..=500).contains(&life_max)
+                && (0..=400).contains(&mana)
+                && (0..=200).contains(&mana_max))
+        }
+        None => true,
+    }
 }
 
 /// `Player.Deserialize`'s pre-38 body validator (`Player.cs:55858-56503` with
@@ -1213,18 +1269,20 @@ fn checked_prefix<T: crate::prefix::PrefixRandom + ?Sized>(
     crate::prefix::apply_loaded_prefix(kind as u16, prefix, rng)
 }
 
-/// `Item.SetDefaults`'s epilogue (`Item.cs:41107-41115`): the old key moulds
-/// 1803..1807 redirect to 1533..1537 (`:41107-41110`), and an
-/// `ItemID.Sets.Deprecated` id (`ItemID.cs:1098`) airs through
+/// `Item.SetDefaults`'s body/epilogue (`Item.cs:3747-3749`, `:41107-41115`):
+/// the 226→227 re-point (`:3747-3749`) and the old key moulds 1803..1807 →
+/// 1533..1537 (`:41107-41110`) come from the shared `itemdata::canonical_type`
+/// table, and an `ItemID.Sets.Deprecated` id (`ItemID.cs:1098`) airs through
 /// `TurnToAir()` -> `SetDefaults(0)` (`:41112-41115`, `:42076-42082`).
 /// `netDefaults` runs this for every `type >= 0` (`:1358-1361`), so the read
-/// paths see the redirected/air type (c13902).
+/// paths see the redirected/air type (c13902). A10-0029.
 fn canonical_set_defaults_id(id: i32) -> i32 {
-    if (1803..=1807).contains(&id) {
-        return 1533 + (id - 1803);
-    }
-    if id > 0 && id < ITEM_ID_COUNT && crate::item_sorting::DEPRECATED_ITEMS.contains(&(id as u16)) {
-        return 0;
+    if (1..ITEM_ID_COUNT).contains(&id) {
+        let id = i32::from(crate::itemdata::canonical_type(id as u16));
+        if crate::item_sorting::DEPRECATED_ITEMS.contains(&(id as u16)) {
+            return 0;
+        }
+        return id;
     }
     id
 }
@@ -3419,16 +3477,47 @@ fn save_favorites_json(
 /// `.trwld`. A legacy `<stem>.trfav` marker is honoured only when
 /// `favorites.json` carries no entry for the file.
 pub fn is_favorite_marker(path: &Path) -> bool {
-    let kind = favorite_file_type(path);
-    let name = favorite_file_name(path);
-    if let Some(flag) = load_favorites_json(path)
-        .get(kind)
-        .and_then(|t| t.get(&name))
-        .and_then(serde_json::Value::as_bool)
-    {
-        return flag;
+    FavoritesSnapshot::from_file(path).is_favorite(path)
+}
+
+/// A snapshot of the central `favorites.json` store (`FavoritesFile.Load`,
+/// `IO/FavoritesFile.cs:77-106`), loaded once per save listing so N cards do
+/// not each re-read and re-parse the JSON (A08-0378: the C# keeps the store
+/// in memory, `FileData.cs:35`). The legacy `<stem>.trfav` fallback is still
+/// probed per file, as in [`is_favorite_marker`].
+#[derive(Clone, Default)]
+pub struct FavoritesSnapshot {
+    root: serde_json::Map<String, serde_json::Value>,
+}
+
+impl FavoritesSnapshot {
+    /// Loads the store that applies to every save inside `dir` (`Players`,
+    /// `Worlds`, or a scratch directory holding saves directly).
+    pub fn load_for_dir(dir: &Path) -> Self {
+        Self::from_file(&dir.join("_"))
     }
-    favorite_marker_path(path).exists()
+
+    /// Loads the store for one save file's directory.
+    pub fn from_file(path: &Path) -> Self {
+        Self {
+            root: load_favorites_json(path),
+        }
+    }
+
+    /// `FavoritesFile.IsFavorite` for `path` against the already-loaded store.
+    pub fn is_favorite(&self, path: &Path) -> bool {
+        let kind = favorite_file_type(path);
+        let name = favorite_file_name(path);
+        if let Some(flag) = self
+            .root
+            .get(kind)
+            .and_then(|t| t.get(&name))
+            .and_then(serde_json::Value::as_bool)
+        {
+            return flag;
+        }
+        favorite_marker_path(path).exists()
+    }
 }
 
 /// `FileData.SetFavorite` -> `FavoritesFile.SaveFavorite`
@@ -3516,8 +3605,9 @@ pub fn backup_path(path: &Path) -> PathBuf {
 /// `Delete` pair runs on the `.plr` first, then `<path>.bak` (`:39174-39181`).
 /// `FileUtilities.Delete` without `forceDeleteFile` routes to
 /// `IPathService.MoveToRecycleBin` (`FileUtilities.cs:23-37`) тАФ the port
-/// deletes outright, the same deviation `save_list::erase_player` documents
-/// (no recycle-bin API). The cloud arm (`IsCloudSave`) has no port carrier тАФ
+/// deletes outright here (this death-path delete is not wired to the recycle
+/// bin yet; `save_list::erase_player` recycles its `.plr`/`.bak` through
+/// `move_to_recycle_bin`, A08-0164). The cloud arm (`IsCloudSave`) has no port carrier тАФ
 /// the path is always local. The caller owns the
 /// `!ServerSideCharacter` gate (`:39171` тАФ the port has no server-side
 /// characters) and the `Main.ActivePlayerFileData = new PlayerFileData()`
@@ -3525,18 +3615,14 @@ pub fn backup_path(path: &Path) -> PathBuf {
 /// `File.Delete` throw would crash the death tick; the port keeps dying.
 ///
 /// Vanilla deletes exactly two files (the `.plr` and its `.bak`) and leaves its
-/// star in the central `FavoritesFile` (`IO/FileData.cs:35`). The port drops
-/// the `favorites.json` entry ([`clear_favorite_entry`]) and any legacy
-/// `<stem>.trfav` marker here too — otherwise a same-named replacement
-/// character inherits the star (and the blocked delete click); the world lane
-/// does the same (`ui/save_list.rs:505-519`, a15-plr09-2).
+/// star in the central `FavoritesFile` (`IO/FileData.cs:35`). The port matches
+/// that (A01-0058): `favorites.json` and any legacy `<stem>.trfav` marker are
+/// NOT touched here — a same-named replacement character inherits the star
+/// exactly like the C# (cleanup stays with the explicit erase action in
+/// `ui/save_list.rs`).
 pub fn kill_player_files(path: &Path) {
-    // `FileData.SetFavorite`/`FavoritesFile`: the star now lives in the central
-    // `favorites.json` (`FavoritesFile.cs:27-36`), so drop its entry too; keep
-    // removing the legacy `<stem>.trfav` marker so a same-named replacement
-    // cannot inherit the star.
-    clear_favorite_entry(path);
-    for target in [path.to_path_buf(), backup_path(path), favorite_marker_path(path)] {
+    // `Player.cs:39174-39181`: only the `.plr` then the string-concat `.bak`.
+    for target in [path.to_path_buf(), backup_path(path)] {
         if target.exists() {
             if let Err(e) = std::fs::remove_file(&target) {
                 log::warn!("hardcore permadeath delete failed ({}): {e}", target.display());
@@ -3556,14 +3642,32 @@ pub fn kill_player_files(path: &Path) {
 /// file with the 20-byte metadata (c13960/c13962/c13964). The load gate is
 /// `Player.GetFileData`'s (`:56589-56612`): a file that cannot load cannot be
 /// renamed either.
+///
+/// The caller-less wrapper: a deterministic `UnifiedRandom(0)` stand-in for
+/// the bare `Main.rand` stream (`read_player_bytes`). App callers that hold
+/// the shared stream pass it through [`rename_player_file_with_rng`]
+/// (A01-0059).
 pub fn rename_player_file(path: &Path, new_name: &str) -> Result<(), PlayerFileError> {
+    let mut rng = tr_core::UnifiedRandom::new(0);
+    rename_player_file_with_rng(path, new_name, &mut rng)
+}
+
+/// [`rename_player_file`] with the load-time `Main.rand` stream (`rngs.global()`
+/// in the app, `Player.cs:55789-55792`): a rejected saved prefix re-rolls on
+/// the shared stream exactly like the listing's `LoadPlayer`, not on a fresh
+/// deterministic `UnifiedRandom(0)` (A01-0059).
+pub fn rename_player_file_with_rng<T: crate::prefix::PrefixRandom + ?Sized>(
+    path: &Path,
+    new_name: &str,
+    rng: &mut T,
+) -> Result<(), PlayerFileError> {
     let raw = std::fs::read(path)?;
     // c13884: the partial final block is dropped like C#'s lazy CryptoStream.
     let plain = decrypt_player_ciphertext(&raw)?;
     // The load gate: a file the listing would skip cannot be renamed either.
     // It yields the Player the C# then re-serialises (the read walk already
     // applied `LoadPlayer_LastMinuteFixes` / `FixLoadedData`).
-    let mut file = PlayerFileWrite::from(read_player_bytes(&plain)?);
+    let mut file = PlayerFileWrite::from(read_player_bytes_with_rng(&plain, rng)?);
     file.name = new_name.trim().to_string(); // `PlayerFileData.cs:214`
     // `Serialize:55632` stamps `DateTime.UtcNow.ToBinary()` on every save; a
     // rename is a save in the C#.
@@ -5542,6 +5646,22 @@ mod tests {
         assert_eq!(read.bank[0], (1535, 1, 0), "1805 -> 1535");
     }
 
+    /// A10-0029 — `Item.netDefaults(226)` runs `SetDefaults(226)`, whose case
+    /// body re-points `this.type = 227` (`Item.cs:3747-3749`): a 1.3-era .plr
+    /// holding Restoration Potion 226 loads as 227 in every item triple, like
+    /// C# (so it stacks with crafted 227 and hits the 227-keyed tables).
+    #[test]
+    fn a10_0029_loaded_items_canonicalize_restoration_potion_226() {
+        let mut file = sample();
+        file.inventory[0] = (226, 3, 0);
+        file.armor[0] = (226, 0, true);
+        file.bank[0] = (227, 2, 0);
+        let read = read_player_bytes(&cbc_decrypt(&write_player_bytes(&file))).unwrap();
+        assert_eq!(read.inventory[0], (227, 3, 0), "inventory 226 -> 227");
+        assert_eq!(read.armor[0], (227, 0, true), "armour 226 -> 227, fav rides");
+        assert_eq!(read.bank[0], (227, 2, 0), "227 stays 227");
+    }
+
     /// The write side is byte-faithful: non-default equip/hide values move
     /// ONLY their documented byte spans, and the fresh-default write still
     /// reproduces the C# golden fixture byte-for-byte.
@@ -6988,6 +7108,161 @@ mod tests {
         assert_eq!(dup_renamed.last_saved_binary as u64 >> 62, 1, "kind Utc");
         assert_eq!(dup_renamed.dialogues, vec![decoy], "the decoy dialogue is untouched");
         assert_eq!(dup_renamed.inventory, sample().inventory);
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A01-0025 — a genuine vanilla release-279 file chopped at the block
+    /// boundary right after the inventory (`hideMisc` `Player.cs:55916-55919`
+    /// present, only the two unlock bools the 279 gates read `:55959-55962`/
+    /// `:55987-55990`) must NOT load through the port-only subset shim: its
+    /// zero tail satisfies `envelope_ends_at` at the subset stop, but the
+    /// one-byte shift (`hideMisc` read as `skinVariant`) turns the stats into
+    /// garbage. The loader reports Truncated and `read_player_file` promotes
+    /// `<path>.bak` (`Player.cs:56598-56604`).
+    #[test]
+    fn a01_0025_truncated_vanilla_279_is_not_taken_for_the_subset_shim() {
+        let mut w = Writer::new();
+        w.i32(279);
+        w.u64(FILE_METADATA_MAGIC | (FILE_TYPE_PLAYER << 56));
+        w.u32(0);
+        w.u64(0);
+        w.cs_string("Belsin");
+        w.u8(0); // difficulty
+        w.u64(0); // playtime
+        w.i32(0); // hair
+        w.u8(0); // hairDye
+        w.bytes(&[0, 0]); // hide BitsBytes
+        w.u8(0); // hideMisc (>= 119)
+        w.u8(0); // skinVariant
+        for v in [100, 100, 20, 20] {
+            w.i32(v);
+        }
+        w.boolean(false); // extraAccessory (>= 125)
+        w.boolean(false); // dd2 (>= 182)
+        w.i32(0); // tax
+        w.i32(0); // deathsPVE (>= 254)
+        w.i32(0); // deathsPVP (>= 254)
+        w.bytes(&[0; 21]); // colors
+        for _ in 0..30 {
+            w.i32(0); // armor + dye pairs, no favourited (< 322)
+            w.u8(0);
+        }
+        for _ in 0..58 {
+            w.bytes(&[0; 10]); // inventory triples + favourited
+        }
+        let mut plain = w.into_inner();
+        assert_eq!(plain.len(), 830, "the vanilla 279 header ends after the inventory");
+        plain.resize(848, 0); // the next 16-byte ciphertext block boundary
+        assert!(
+            matches!(read_player_bytes(&plain), Err(PlayerFileError::Truncated(_))),
+            "a chopped vanilla 279 file must not load through the legacy subset shim"
+        );
+        // The disk wrapper restores the .bak instead of accepting the damage.
+        let dir = crate::test_world_helpers::test_scratch("a01-0025-truncated-279");
+        let path = dir.join("Vanilla.plr");
+        std::fs::write(&path, cbc_encrypt_legacy(&plain)).unwrap();
+        std::fs::write(
+            backup_path(&path),
+            write_player_bytes(&PlayerFileWrite { name: "Backup".into(), ..sample() }),
+        )
+        .unwrap();
+        let restored = read_player_file(&path).expect("the .bak is promoted");
+        assert_eq!(restored.name, "Backup");
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A01-0058 — `Player.KillMeForGood` (`Player.cs:39168-39184`) deletes ONLY
+    /// the `.plr` and `<path>.bak` and leaves the star in the central
+    /// `FavoritesFile` (`IO/FileData.cs:35`); the hardcore deletion must not
+    /// drop the `favorites.json` row or the legacy `.trfav` marker.
+    #[test]
+    fn a01_0058_hardcore_delete_keeps_the_favorite_entry_and_marker() {
+        let dir = crate::test_world_helpers::test_scratch("a01-0058-hardcore-fav");
+        let path = dir.join("Doomed.plr");
+        std::fs::write(&path, b"x").unwrap();
+        std::fs::write(backup_path(&path), b"y").unwrap();
+        set_favorite_marker(&path, true).unwrap();
+        std::fs::write(favorite_marker_path(&path), b"").unwrap(); // legacy marker
+        assert!(is_favorite_marker(&path));
+        kill_player_files(&path);
+        assert!(!path.exists(), "the .plr is deleted");
+        assert!(!backup_path(&path).exists(), "the .bak is deleted");
+        assert!(is_favorite_marker(&path), "the favorites.json entry survives (C#)");
+        assert!(favorite_marker_path(&path).exists(), "the legacy marker is not touched");
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A08-0378 — the listing takes one [`FavoritesSnapshot`] of
+    /// `favorites.json` per directory instead of re-reading and re-parsing the
+    /// JSON for every card (`FavoritesFile.Load` once, `FileData.cs:35`).
+    /// Removing the file after the snapshot proves the flag comes from memory;
+    /// the legacy `.trfav` fallback still applies to files absent from the
+    /// snapshot.
+    #[test]
+    fn a08_0378_favorites_snapshot_reads_the_store_once() {
+        let dir = crate::test_world_helpers::test_scratch("a08-0378-fav-snapshot");
+        let starred = dir.join("Starred.plr");
+        let other = dir.join("Other.plr");
+        std::fs::write(&starred, b"x").unwrap();
+        std::fs::write(&other, b"y").unwrap();
+        std::fs::write(
+            dir.join("favorites.json"),
+            br#"{"Player":{"Starred.plr":true}}"#,
+        )
+        .unwrap();
+        std::fs::write(favorite_marker_path(&other), b"").unwrap(); // legacy marker
+        let snapshot = FavoritesSnapshot::load_for_dir(&dir);
+        std::fs::remove_file(dir.join("favorites.json")).unwrap();
+        assert!(
+            snapshot.is_favorite(&starred),
+            "the snapshot answers from the JSON it loaded once"
+        );
+        assert!(
+            snapshot.is_favorite(&other),
+            "a file absent from the store still honours its .trfav marker"
+        );
+        assert!(
+            !is_favorite_marker(&starred),
+            "a fresh read no longer sees the removed favorites.json"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A01-0059 — the rename load draws a rejected-prefix re-roll on the
+    /// caller's `Main.rand` stream (`Player.cs:55789-55792`), not on a fresh
+    /// `UnifiedRandom(0)` (`rename_player_file_with_rng`).
+    #[test]
+    fn a01_0059_rename_loads_on_the_caller_rng_stream() {
+        let mut written = sample();
+        // PrefixID.Legendary (81) on the Lava Waders (908): `Item.Prefix(81)`
+        // rejects it and re-rolls on the accessory table (c13892-c13899).
+        written.armor[3] = (908, 81, false);
+        let plain = serialize_plaintext(&written);
+        let dir = crate::test_world_helpers::test_scratch("a01-0059-rename-rng");
+        let path = dir.join("Rng.plr");
+        std::fs::write(&path, cbc_encrypt(&plain)).unwrap();
+        let mut caller = tr_core::UnifiedRandom::new(424242);
+        let mut twin = caller.clone();
+        let expected = read_player_bytes_with_rng(&plain, &mut twin)
+            .unwrap()
+            .armor[3]
+            .1;
+        rename_player_file_with_rng(&path, "  New  ", &mut caller).unwrap();
+        assert_ne!(
+            caller,
+            tr_core::UnifiedRandom::new(424242),
+            "the caller stream advances on the re-roll"
+        );
+        assert_eq!(caller, twin, "the rename consumed the same draws as the load");
+        let renamed = read_player_bytes(&cbc_decrypt(&std::fs::read(&path).unwrap())).unwrap();
+        assert_eq!(renamed.name, "New");
+        assert_eq!(renamed.armor[3], (908, expected, false));
+        // The deterministic wrapper (no caller stream) still renames.
+        let zero_path = dir.join("Zero.plr");
+        std::fs::write(&zero_path, cbc_encrypt(&plain)).unwrap();
+        rename_player_file(&zero_path, "Zero").unwrap();
+        let zero = read_player_bytes(&cbc_decrypt(&std::fs::read(&zero_path).unwrap())).unwrap();
+        assert_eq!(zero.name, "Zero");
         crate::test_world_helpers::remove_scratch(&dir);
     }
 }

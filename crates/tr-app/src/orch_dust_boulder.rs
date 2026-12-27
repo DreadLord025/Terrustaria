@@ -339,7 +339,10 @@ pub(crate) fn dead_cells_flint(
     let num8 = 3;
     for i in ax..=bx {
         for j in ay..=by {
-            if Vec2::distance(position, Vec2::new(i as f32 * 16.0, j as f32 * 16.0)) > num4 as f32 {
+            // A05-0116 / `:1815` — XNA Vector2.Distance: f32 deltas and sum of
+            // squares, double Math.Sqrt cast to f32 (not glam's f32 sqrt).
+            let (dx, dy) = (position.x - i as f32 * 16.0, position.y - j as f32 * 16.0);
+            if ((dx * dx + dy * dy) as f64).sqrt() as f32 > num4 as f32 {
                 continue;
             }
             let Some(t) = world.tile(i, j) else { continue };
@@ -478,8 +481,10 @@ pub(crate) fn spawn_in_line(
 ) {
     let delta = position - movement;
     let arg = safe_normalize(delta, Vec2::ZERO) * (info as f32 / 1000.0);
-    let num = delta.length();
-    let mut num2 = arg.length();
+    // A05-0116 / `:2009-2010` — XNA Vector2.Length: f32 sum of squares,
+    // double Math.Sqrt cast to f32.
+    let num = ((delta.x * delta.x + delta.y * delta.y) as f64).sqrt() as f32;
+    let mut num2 = ((arg.x * arg.x + arg.y * arg.y) as f64).sqrt() as f32;
     if num2 < 4.0 {
         num2 = 4.0;
     }

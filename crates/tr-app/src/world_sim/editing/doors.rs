@@ -283,6 +283,19 @@ fn spawn_golem_on_altar(app: &mut App) -> bool {
     // EverLastingTicker stand-in is the port's frame counter convention).
     golem.target = app.local_id as i32;
     golem.target_set_frame = app.frame_count;
+    // A05-0047 / `NPC.cs:81731` — `NPC.NewNPC`'s For-the-Worthy `Next(3)`
+    // draw on the `UpdatePlayers` stream (`Player.cs:33097` spawn path;
+    // `SpawnOnPlayer` case 245 → `SpawnBoss` → `NewNPC`).
+    if app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+    {
+        let _ = app
+            .rngs
+            .stream(crate::app::RngKey::UpdatePlayers)
+            .next_max(3);
+    }
     app.npcs.push(golem);
     // `:81507` — `Announcement.HasAwoken` with the NPC's net name,
     // `ChatColors.BossOrEvent` (the WoF precedent's literal stand-in shape,
@@ -708,10 +721,11 @@ fn place_weapon_334(app: &mut App, x: i32, y: i32) {
         t.frame_x = right_frame as i16;
     }
     if app.is_client() {
-        // `SendTileSquare(-1, x, y)` / `SendTileSquare(-1, x+1, y)`: the
-        // frameX pair rides the port's internal frame edit (kind 24).
-        app.request_edit(xx, yy, 24, left_frame as u16);
-        app.request_edit(xx + 1, yy, 24, right_frame as u16);
+        // `SendTileSquare(-1, x, y)` / `SendTileSquare(-1, x+1, y)` (A09-0084):
+        // the frameX pair rides the standard C# `20` square, not the removed
+        // private `17` kind 24.
+        app.request_tile_square(xx, yy, 1, 1);
+        app.request_tile_square(xx + 1, yy, 1, 1);
     } else {
         app.send_tile_square_echo(xx, yy, 1, 1);
         app.send_tile_square_echo(xx + 1, yy, 1, 1);
@@ -882,6 +896,160 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             ai0,
             0.0,
         );
+        return true;
+    }
+    let Some(cur) = app.world.tile(tx, ty).copied() else {
+        return false;
+    };
+    // A05-0061 / `Player.cs:33253-33325`: the cannon (tile 209) right-click
+    // arm. Always consumes the click (`flag2 = true`): rotates the 4×3 frame
+    // (frameY ±54; frameX ±72 on the side-facing styles 3/4), echoes the 4×3
+    // square when it moved, and fires `WorldGen.ShootFromCannon` from the
+    // middle column (`num60 == 2`) of styles 3/4 with angle `frameY / 54`,
+    // ammo `frameX / 72 + 1`, damage 0, knockback 0, `fromWire: false`.
+    if cur.active() && cur.kind == 209 {
+        let fx = i32::from(cur.frame_x);
+        let fy = i32::from(cur.frame_y);
+        let num54 = fx % 72 / 18;
+        let num55 = fy % 54 / 18;
+        let ax = tx - num54;
+        let ay = ty - num55;
+        let num58 = fy / 54;
+        let num59 = fx / 72;
+        let mut num60 = -1;
+        if num54 == 1 || num54 == 2 {
+            num60 = num55;
+        }
+        let mut num61 = 0;
+        if num54 == 3 || (num54 == 2 && num59 != 3 && num59 != 4) {
+            num61 = -54;
+        }
+        if num54 == 0 || (num54 == 1 && num59 != 3 && num59 != 4) {
+            num61 = 54;
+        }
+        if num58 >= 8 && num61 > 0 {
+            num61 = 0;
+        }
+        if num58 == 0 && num61 < 0 {
+            num61 = 0;
+        }
+        let mut flag10 = false;
+        if num61 != 0 {
+            for x in ax..ax + 4 {
+                for y in ay..ay + 3 {
+                    let next = app.world.tile_frame_y(x, y) + num61;
+                    app.world.set_tile_frame_y(x, y, next);
+                }
+            }
+            flag10 = true;
+        }
+        if (num59 == 3 || num59 == 4) && (num60 == 1 || num60 == 0) {
+            let step = if num59 == 3 { 72 } else { -72 };
+            for x in ax..ax + 4 {
+                for y in ay..ay + 3 {
+                    let next = app.world.tile_frame_x(x, y) + step;
+                    app.world.set_tile_frame_x(x, y, next);
+                }
+            }
+            flag10 = true;
+        }
+        if flag10 {
+            app.send_tile_square_echo(ax, ay, 4, 3);
+        }
+        if num60 != -1 && (num59 == 3 || num59 == 4) && num60 == 2 {
+            crate::world_sim::wiring::replay_wired_cannon_shot(
+                app,
+                ax,
+                ay,
+                num58,
+                num59 + 1,
+                0,
+                0.0,
+            );
+        }
+        app.world_key = None;
+        return true;
+    }
+    // A05-0061 / `Player.cs:33326-33369`: the arrow sign (tiles 510/511)
+    // right-click arm flips the 2×2 frameY by ±36 (wrapping the 8 rows),
+    // echoes the 2×2 square on a change and consumes the click.
+    if cur.active() && (cur.kind == 510 || cur.kind == 511) {
+        let fx = i32::from(cur.frame_x);
+        let fy = i32::from(cur.frame_y);
+        let num66 = fx % 36 / 18;
+        let num67 = fy % 36 / 18;
+        let ax = tx - num66;
+        let ay = ty - num67;
+        let row = fy / 36;
+        let mut step = 0;
+        if num66 == 0 {
+            step = -36;
+        }
+        if num66 == 1 {
+            step = 36;
+        }
+        if row >= 7 && step > 0 {
+            step = -252;
+        }
+        if row == 0 && step < 0 {
+            step = 252;
+        }
+        let mut changed = false;
+        if step != 0 {
+            for x in ax..ax + 2 {
+                for y in ay..ay + 2 {
+                    let next = app.world.tile_frame_y(x, y) + step;
+                    app.world.set_tile_frame_y(x, y, next);
+                }
+            }
+            changed = true;
+        }
+        if changed {
+            app.send_tile_square_echo(ax, ay, 2, 2);
+        }
+        app.world_key = None;
+        return true;
+    }
+    // A05-0061 / `Player.cs:33580-33596`: the minecart track (tile 314)
+    // right-click arm (normal gravity only): consumes the click, dismounts any
+    // active mount (`flag18 = false` for a cart) and launches the track hook.
+    if cur.active()
+        && cur.kind == 314
+        && app.player.as_ref().is_some_and(|p| p.grav_dir == 1.0)
+    {
+        let mut flag18 = true;
+        if let Some(p) = app.player.as_mut() {
+            if p.mount.is_active() {
+                if crate::mount::is_cart(p.mount.kind()) {
+                    flag18 = false;
+                }
+                p.try_dismount(&app.world);
+            }
+        }
+        if flag18 {
+            // `Player.LaunchMinecartHook` (`Player.cs:33873-33880`).
+            let owner = app.local_id as u8;
+            app.projectiles.remove_all_grappling_hooks(owner);
+            let (cx, cy) = (tx as f32 * 16.0 + 8.0, ty as f32 * 16.0 + 8.0);
+            if let Some(d) = crate::projectile::proj_data(crate::projectile::TRACK_HOOK) {
+                app.projectiles.spawn_with_data_ai_owned(
+                    crate::projectile::TRACK_HOOK,
+                    owner,
+                    cx - d.w * 0.5,
+                    cy - d.h * 0.5,
+                    0.0,
+                    0.0,
+                    0,
+                    0.0,
+                    0.0,
+                    0.0,
+                );
+            }
+            if let Some(p) = app.player.as_mut() {
+                p.release_hook = false;
+            }
+        }
+        app.world_key = None;
         return true;
     }
     // `Player.TileInteractionsUse`'s Eternia Crystal Stand arm
@@ -1328,6 +1496,8 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                 mt.flags &= !tr_core::tile::FLAG_ACTIVE;
             }
         }
+        // A05-0060 / `WorldGen.cs:62778`: `NetMessage.SendTileSquare(-1, x, y, 1, 2)`.
+        app.send_tile_square_echo(tx, y, 1, 2);
         app.world_key = None;
         return true;
     }
@@ -1408,13 +1578,20 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         // drops (`res1.object_drops`) are kept, ahead of the retry's.
         let mut drops = std::mem::take(&mut res1.object_drops);
         let mut cell_kills = std::mem::take(&mut res1.cell_kills);
+        // A06-0032 — the trailing `TileFrame` loop's remaining `TileKill`
+        // channels (`events`, `liquid_wakes`, `hit_cells`, ...): kept from
+        // both attempts, drained through the edit-kill resolver below.
+        let mut tails: Vec<edit::TileKill> = Vec::new();
+        if !res1.tail.is_blank() {
+            tails.push(std::mem::take(&mut res1.tail));
+        }
         let (res, cue, attempt) = if res1.shifted {
             (res1, cue1, 1i32)
         } else {
             // `:32595-32599` — the mirror attempt with the flipped side.
             // The C# passes `myX, myY` (the ORIGINAL click) to both calls;
             // each `GetTopLeftAndStyles` re-snaps from there.
-            let (res2, cue2) = edit::shift_trapdoor(
+            let (mut res2, cue2) = edit::shift_trapdoor(
                 &mut app.world,
                 tx,
                 ty,
@@ -1423,6 +1600,9 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                 &blocked,
                 app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             );
+            if !res2.tail.is_blank() {
+                tails.push(std::mem::take(&mut res2.tail));
+            }
             if res2.shifted {
                 // The first call refused (its fall-through 9 already played
                 // below); the second shifted — its 8 plays instead.
@@ -1480,6 +1660,14 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         // (`WorldGen.cs:52094-52100`) resolve through `cell_drops` on the
         // same UpdatePlayers stream.
         super::spawn_cell_kills(app, &cell_kills, Some(crate::app::RngKey::UpdatePlayers));
+        // A06-0032 — the trailing `TileFrame` loop's nested `Check*` →
+        // `KillTile` channels beyond drops/cells (check-level events,
+        // `liquid_wakes`, hit-cell cues) on the same UpdatePlayers stream.
+        super::resolve_edit_kills_on_stream(
+            app,
+            tails,
+            Some(crate::app::RngKey::UpdatePlayers),
+        );
         app.world_key = None;
         return true;
     }
@@ -1488,7 +1676,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         let (player, npcs, peers) = (&app.player, &app.npcs, &app.remote_players);
         let blocked =
             |x: i32, y: i32| cell_blocked_by_entity_peers(player.as_ref(), peers, npcs, x, y);
-        let (res, cue) = edit::shift_tall_gate(
+        let (mut res, cue) = edit::shift_tall_gate(
             &mut app.world,
             tx,
             ty,
@@ -1497,6 +1685,9 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             &blocked,
             app.rngs.stream(crate::app::RngKey::UpdatePlayers),
         );
+        // A05-0062 / `WorldGen.cs:52275-52293`: the validation drops spawn
+        // before `PlaySound(8)`'s pitch draw.
+        spawn_shift_drops(app, &res.object_drops);
         if let Some((cx, cy)) = cue {
             // `:51762` — the pitched 8 (both directions play the OPEN cue,
             // the C# has one play site).
@@ -1507,6 +1698,19 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                 app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             );
         }
+        // A06-0032 — the trailing `TileFrame` loop (after `PlaySound(8)` in
+        // C#, `:52293` → `:52299-52305`) nested `KillTile` channels: per-cell
+        // `cell_kills` plus the remaining record (`events`, `liquid_wakes`,
+        // hit-cell cues) on the UpdatePlayers stream.
+        super::spawn_cell_kills(app, &res.cell_kills, Some(crate::app::RngKey::UpdatePlayers));
+        if !res.tail.is_blank() {
+            let tail = std::mem::take(&mut res.tail);
+            super::resolve_edit_kills_on_stream(
+                app,
+                vec![tail],
+                Some(crate::app::RngKey::UpdatePlayers),
+            );
+        }
         // W5-10 (F2) — `Player.cs:32609-32611`: `if (WorldGen.ShiftTallGate(...))`
         // sends action `4 + flag4` — 4 for the open 388, 5 for the closed
         // 389 — and the message carries no direction byte.
@@ -1514,7 +1718,6 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             let action = if closing { 5 } else { 4 };
             app.send_door_toggle(action, tx, ty, 0);
         }
-        spawn_shift_drops(app, &res.object_drops);
         app.world_key = None;
         return true;
     }
@@ -1541,13 +1744,16 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         |x: i32, y: i32| cell_blocked_by_entity_peers(player.as_ref(), peers, npcs, x, y);
     // W4-g83: the door ops' cleanup kills' framing dispatch rides the
     // UpdatePlayers stream (the active genRand of the player tick).
-    let result = edit::interact_at(
+    let is_client = app.is_client(); // A06-0026 — `Main.netMode == 1`
+    let edit_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+    let result = edit::interact_at_with_net(
         &mut app.world,
         tx,
         ty,
         direction,
         &cell_blocked,
-        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        edit_rng,
+        is_client,
     );
     // The furniture interactions that touch the player/world state ahead of
     // the cue/drop mapping.
@@ -2125,6 +2331,29 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         }
         _ => {}
     }
+    // A06-0026 / `Main.cs:6454-6460`/`:6469-6475`: on a `Main.netMode == 1`
+    // client the dial branch (`DialStarted`) does not arm the local
+    // fast-forward/cooldown (the core leaves the world untouched when
+    // `is_mp_client`); `Main.Sundialing`/`Moondialing` send `51 MiscDataSync`
+    // kind 3 (sundial) / 6 (moondial) behind their own `cooldown == 0` gate.
+    // The cue (`SoundID.Item4`) still plays below (`Player.cs:32943`/`:32952`).
+    if let edit::TileInteraction::DialStarted { sundial } = &result {
+        if app.is_client() {
+            let cooling = if *sundial {
+                app.world.sundial_cooldown != 0
+            } else {
+                app.world.moondial_cooldown != 0
+            };
+            if !cooling {
+                if let crate::app::NetRole::Client(client) = &app.net {
+                    client.send(&crate::net::C2s::MiscDataSync(crate::net::MiscDataSync {
+                        player_id: app.local_id as u8,
+                        kind: if *sundial { 3 } else { 6 },
+                    }));
+                }
+            }
+        }
+    }
     let door_closed = matches!(result, edit::TileInteraction::DoorClosed { .. });
     let Some((cue, drops)) = interaction_events(result) else {
         return false;
@@ -2618,12 +2847,9 @@ mod entity_gate_peer_tests {
 /// `NPC.cs:54464`/`:54476`/`:54678`/`:54687`/`:54696`) for the live owner to
 /// broadcast; non-empty means a world mutation landed.
 pub(crate) fn apply_town_door_ops(
-    world: &mut tr_core::World,
-    audio: &mut crate::audio::Audio,
-    rng: &mut tr_core::unified_random::UnifiedRandom,
+    app: &mut App,
     cell_blocked: &dyn Fn(i32, i32) -> bool,
     ops: &[crate::npc_ai_town::TownDoorAttempt],
-    drops: &mut Vec<edit::ObjectDrop>,
 ) -> Vec<(u8, i32, i32, i32)> {
     use crate::npc_ai_town::TownDoorAttempt;
     let mut toggles = Vec::new();
@@ -2631,37 +2857,75 @@ pub(crate) fn apply_town_door_ops(
         match *op {
             TownDoorAttempt::Open { x, y, direction } => {
                 let mut local = Vec::new();
-                if edit::open_door(world, x, y, direction, &mut local, None, rng) {
-                    audio.play_door_sound(
+                let opened = edit::open_door(
+                    &mut app.world,
+                    x,
+                    y,
+                    direction,
+                    &mut local,
+                    None,
+                    app.rngs.stream(crate::app::RngKey::UpdateNpcs),
+                );
+                // A05-0062 / `WorldGen.cs:38130-38143`: the cleanup `KillTile`
+                // drops (`Item.NewItem` rolls) spawn BEFORE `PlaySound(8)`'s
+                // pitch draw.
+                spawn_town_door_drops(app, &local);
+                if opened {
+                    app.audio.play_door_sound(
                         true,
                         x as f32 * TILE_PX,
                         y as f32 * TILE_PX,
-                        rng,
+                        app.rngs.stream(crate::app::RngKey::UpdateNpcs),
                     );
                     toggles.push((0, x, y, direction));
                 }
-                drops.append(&mut local);
             }
             TownDoorAttempt::Close { x, y, direction } => {
                 let mut local = Vec::new();
-                if edit::close_door(world, x, y, false, cell_blocked, &mut local, None, rng) {
-                    audio.play_door_sound(
+                let closed = edit::close_door(
+                    &mut app.world,
+                    x,
+                    y,
+                    false,
+                    cell_blocked,
+                    &mut local,
+                    None,
+                    app.rngs.stream(crate::app::RngKey::UpdateNpcs),
+                );
+                // A05-0062 / `WorldGen.cs:32178-32218`: the validate-kill drops
+                // spawn before `PlaySound(9)`'s pitch draw.
+                spawn_town_door_drops(app, &local);
+                if closed {
+                    app.audio.play_door_sound(
                         false,
                         x as f32 * TILE_PX,
                         y as f32 * TILE_PX,
-                        rng,
+                        app.rngs.stream(crate::app::RngKey::UpdateNpcs),
                     );
                     toggles.push((1, x, y, direction));
                 }
-                drops.append(&mut local);
             }
             TownDoorAttempt::Shift { x, y, closing } => {
-                let (res, cue) =
-                    edit::shift_tall_gate(world, x, y, closing, false, cell_blocked, rng);
-                drops.extend(res.object_drops);
+                let (res, cue) = edit::shift_tall_gate(
+                    &mut app.world,
+                    x,
+                    y,
+                    closing,
+                    false,
+                    cell_blocked,
+                    app.rngs.stream(crate::app::RngKey::UpdateNpcs),
+                );
+                // A05-0062 / `WorldGen.cs:52275-52293`: the validation drops
+                // spawn before `PlaySound(8)`.
+                spawn_town_door_drops(app, &res.object_drops);
                 if let Some((cx, cy)) = cue {
                     // `:52293` — both directions play the OPEN cue.
-                    audio.play_door_sound(true, cx as f32, cy as f32, rng);
+                    app.audio.play_door_sound(
+                        true,
+                        cx as f32,
+                        cy as f32,
+                        app.rngs.stream(crate::app::RngKey::UpdateNpcs),
+                    );
                 }
                 if res.shifted {
                     toggles.push((if closing { 5 } else { 4 }, x, y, 0));
@@ -2728,6 +2992,9 @@ impl crate::npc_ai_town::TownDoorOps for AppTownDoors<'_> {
             |bx: i32, by: i32| cell_blocked_by_entity_peers(player.as_ref(), peers, npcs, bx, by);
         let closed =
             edit::close_door(&mut self.app.world, x, y, false, &blocked, &mut drops, None, self.app.rngs.stream(crate::app::RngKey::UpdateNpcs));
+        // A05-0062 / `WorldGen.cs:32178-32218`: the validate-kill drops spawn
+        // before `PlaySound(9)`'s pitch draw.
+        spawn_town_door_drops(self.app, &drops);
         if closed {
             self.app.audio.play_door_sound(
                 false,
@@ -2738,7 +3005,6 @@ impl crate::npc_ai_town::TownDoorOps for AppTownDoors<'_> {
             self.app.send_door_toggle(1, x, y, direction);
             self.app.world_key = None;
         }
-        spawn_town_door_drops(self.app, &drops);
         closed
     }
 
@@ -2761,6 +3027,9 @@ impl crate::npc_ai_town::TownDoorOps for AppTownDoors<'_> {
             &blocked,
             self.app.rngs.stream(crate::app::RngKey::UpdateNpcs),
         );
+        // A05-0062 / `WorldGen.cs:52275-52293`: the validation drops spawn
+        // before `PlaySound(8)`'s pitch draw.
+        spawn_town_door_drops(self.app, &res.object_drops);
         if let Some((cx, cy)) = cue {
             self.app.audio.play_door_sound(
                 true,
@@ -2774,7 +3043,6 @@ impl crate::npc_ai_town::TownDoorOps for AppTownDoors<'_> {
             self.app
                 .send_door_toggle(if closing { 5 } else { 4 }, x, y, 0);
         }
-        spawn_town_door_drops(self.app, &res.object_drops);
         res.shifted
     }
 }
@@ -2983,6 +3251,69 @@ mod tests {
             *app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             mirror,
             "the one case-2 pitch draw, nothing else"
+        );
+    }
+
+    /// A06-0026 — `Player.cs:32937-32954` + `Main.cs:6454-6460`/`:6469-6475`:
+    /// a `netMode == 1` client dial click sends `51 MiscDataSync` (kind 3 for
+    /// the SunDial / 6 for the MoonDial, subject = the local player) and never
+    /// arms the local fast-forward/cooldown; the `SoundID.Item4` cue still
+    /// plays. With the client's own cooldown running the outer `netMode == 1`
+    /// disjunct still lets the cue through, while `Main.Sundialing`'s inner
+    /// `cooldown == 0` suppresses the send.
+    #[test]
+    fn a06_0026_client_dial_sends_51_and_keeps_world_state() {
+        let mut w = object_world();
+        set_tile(&mut w, 10, 19, 356);
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        let mut player = Player::spawn(&app.world);
+        player.x = 9.0 * TILE_PX;
+        player.y = 17.0 * TILE_PX;
+        app.player = Some(player);
+        let rx = client_frame_capture(&mut app);
+        app.local_id = 3;
+
+        // Sundial, cooldown 0: fired, 51 kind 3, no local arm.
+        let before = app.audio.played_count();
+        assert!(interact_tile(&mut app, 10, 19), "the sundial click is consumed");
+        assert_eq!(app.audio.played_count(), before + 1, "the Item4 cue still plays");
+        assert!(!app.world.fast_forward_to_dawn, "client never arms the local FF");
+        assert_eq!(app.world.sundial_cooldown, 0, "client never starts the cooldown");
+        let msg = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the client sent 51 kind 3");
+        assert!(
+            matches!(&msg, crate::net::C2s::MiscDataSync(d) if d.player_id == 3 && d.kind == 3),
+            "51 MiscDataSync kind 3 for the sundial"
+        );
+
+        // Running client cooldown: the cue plays, the send is suppressed.
+        let rx = client_frame_capture(&mut app);
+        app.world.sundial_cooldown = 3;
+        let before = app.audio.played_count();
+        assert!(interact_tile(&mut app, 10, 19), "the cooling click is consumed");
+        assert_eq!(app.audio.played_count(), before + 1, "the cue still plays");
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_millis(150)).is_err(),
+            "no 51 while the client cooldown runs"
+        );
+        assert_eq!(app.world.sundial_cooldown, 3, "the client cooldown is untouched");
+
+        // Moondial, cooldown 0: 51 kind 6, no local arm.
+        set_tile(&mut app.world, 12, 19, 663);
+        let rx = client_frame_capture(&mut app);
+        let before = app.audio.played_count();
+        assert!(interact_tile(&mut app, 12, 19), "the moondial click is consumed");
+        assert_eq!(app.audio.played_count(), before + 1, "the Item4 cue still plays");
+        assert!(!app.world.fast_forward_to_dusk, "client never arms the local FF");
+        assert_eq!(app.world.moondial_cooldown, 0, "client never starts the cooldown");
+        let msg = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the client sent 51 kind 6");
+        assert!(
+            matches!(&msg, crate::net::C2s::MiscDataSync(d) if d.player_id == 3 && d.kind == 6),
+            "51 MiscDataSync kind 6 for the moondial"
         );
     }
 
@@ -3366,15 +3697,7 @@ mod tests {
             TownDoorAttempt::Shift { x: 15, y: 16, closing: false },
             TownDoorAttempt::Shift { x: 18, y: 16, closing: true },
         ];
-        let mut drops = Vec::new();
-        let toggles = apply_town_door_ops(
-            &mut app.world,
-            &mut app.audio,
-            app.rngs.stream(crate::app::RngKey::UpdateNpcs),
-            &|_, _| false,
-            &ops,
-            &mut drops,
-        );
+        let toggles = apply_town_door_ops(&mut app, &|_, _| false, &ops);
         assert_eq!(
             toggles,
             vec![
@@ -3388,12 +3711,9 @@ mod tests {
         );
         // A refused op (no door at the cell) returns no toggle.
         let refused = apply_town_door_ops(
-            &mut app.world,
-            &mut app.audio,
-            app.rngs.stream(crate::app::RngKey::UpdateNpcs),
+            &mut app,
             &|_, _| false,
             &[TownDoorAttempt::Open { x: 30, y: 30, direction: 1 }],
-            &mut drops,
         );
         assert!(refused.is_empty(), "the refusal sends nothing");
     }
@@ -5446,6 +5766,264 @@ mod tests {
             app.world = w;
             app.player = Some(Player::spawn(&app.world));
             assert!(interact_tile(&mut app, 10, 19), "kind {kind} consumed");
+        }
+    }
+
+    /// A05-0060 — `WorldGen.LaunchRocket` (`WorldGen.cs:62776-62778`): the
+    /// firework rocket (tile 216) clears both fixture cells and follows them
+    /// with `NetMessage.SendTileSquare(-1, x, y, 1, 2)`. SP drops the echo, so
+    /// the broadcast is pinned by source-scan on the production text.
+    #[test]
+    fn a05_0060_rocket_launch_deactivates_both_cells_and_echoes_the_square() {
+        let mut w = object_world();
+        set_tile(&mut w, 10, 19, 216);
+        set_tile(&mut w, 10, 20, 216);
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        app.player = Some(Player::spawn(&app.world));
+        assert!(interact_tile(&mut app, 10, 19), "rocket click consumed");
+        assert!(!app.world.tile(10, 19).unwrap().active(), "top cell cleared");
+        assert!(!app.world.tile(10, 20).unwrap().active(), "bottom cell cleared");
+        assert!(
+            app.projectiles
+                .slots()
+                .iter()
+                .any(|p| p.active && p.kind == 167),
+            "rocket projectile 167 spawned"
+        );
+        let src = include_str!("doors.rs").replace("\r\n", "\n");
+        let prod = src
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("production part");
+        let echo = prod
+            .find("app.send_tile_square_echo(tx, y, 1, 2);")
+            .expect("rocket 1x2 echo");
+        let deact = prod
+            .find("mt.flags &= !tr_core::tile::FLAG_ACTIVE;")
+            .expect("rocket cell deactivation");
+        assert!(
+            deact < echo,
+            "the 1x2 SendTileSquare follows the two-cell deactivation"
+        );
+    }
+
+    /// A05-0061 — the remaining `TileInteractionsUse` literal arms
+    /// (`Player.cs:33253-33325` cannon 209, `:33326-33369` arrow sign
+    /// 510/511, `:33580-33596` minecart track 314) consume the click and run
+    /// their frame/launch/hook bodies.
+    #[test]
+    fn a05_0061_interact_tile_cannon_arrow_sign_and_minecart_arms() {
+        // --- 209 cannon, front style (col 0, row 0): clicking the middle
+        // column rotates the 4x3 frameY by +54 (`num61 = 54`), no shot.
+        let mut w = object_world();
+        for dx in 0..4i32 {
+            for dy in 0..3i32 {
+                let (x, y) = (10 + dx, 18 + dy);
+                set_tile(&mut w, x, y, 209);
+                let i = w.index(x, y);
+                w.tiles[i].frame_x = (dx * 18) as i16;
+                w.tiles[i].frame_y = (dy * 18) as i16;
+            }
+        }
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        app.player = Some(Player::spawn(&app.world));
+        assert!(interact_tile(&mut app, 11, 18), "cannon click consumed");
+        assert_eq!(app.world.tile(10, 18).unwrap().frame_y, 54, "top-left +54");
+        assert_eq!(app.world.tile(13, 20).unwrap().frame_y, 90, "bottom-right +54");
+        assert_eq!(app.world.tile(10, 18).unwrap().frame_x, 0, "frameX kept");
+
+        // Side style col 3: clicking the middle column's bottom row
+        // (`num59 = 3`, `num60 = 2`) fires ShootFromCannon(ammo 4) -> 601
+        // without rotating (`num54 = 2` on style 3 keeps num61 = 0).
+        let mut w = object_world();
+        for dx in 0..4i32 {
+            for dy in 0..3i32 {
+                let (x, y) = (10 + dx, 18 + dy);
+                set_tile(&mut w, x, y, 209);
+                let i = w.index(x, y);
+                w.tiles[i].frame_x = (3 * 72 + dx * 18) as i16;
+                w.tiles[i].frame_y = (dy * 18) as i16;
+            }
+        }
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        app.player = Some(Player::spawn(&app.world));
+        assert!(interact_tile(&mut app, 12, 20), "side cannon click consumed");
+        assert_eq!(
+            app.world.tile(10, 18).unwrap().frame_y,
+            0,
+            "the firing column does not rotate"
+        );
+        assert!(
+            app.projectiles
+                .slots()
+                .iter()
+                .any(|p| p.active && p.kind == 601),
+            "ShootFromCannon ammo 4 spawned projectile 601"
+        );
+
+        // --- 510/511 arrow sign: frameX col 0 flips frameY by -36 wrapped to
+        // +252 from row 0; col 1 flips back from row 7.
+        for kind in [510u16, 511] {
+            let mut w = object_world();
+            for dx in 0..2i32 {
+                for dy in 0..2i32 {
+                    let (x, y) = (10 + dx, 19 + dy);
+                    set_tile(&mut w, x, y, kind);
+                    let i = w.index(x, y);
+                    w.tiles[i].frame_x = (dx * 18) as i16;
+                    w.tiles[i].frame_y = (dy * 18) as i16;
+                }
+            }
+            let mut app = flow_app(None, vec![], vec![]);
+            app.world = w;
+            app.player = Some(Player::spawn(&app.world));
+            assert!(interact_tile(&mut app, 10, 19), "kind {kind} click consumed");
+            assert_eq!(
+                app.world.tile(10, 19).unwrap().frame_y,
+                252,
+                "kind {kind}: col 0 wraps row 0 to row 7"
+            );
+            assert_eq!(app.world.tile(11, 20).unwrap().frame_y, 18 + 252);
+            assert!(interact_tile(&mut app, 11, 19), "kind {kind} re-click consumed");
+            assert_eq!(
+                app.world.tile(10, 19).unwrap().frame_y,
+                0,
+                "kind {kind}: col 1 wraps row 7 back to row 0"
+            );
+            assert_eq!(app.world.tile(11, 20).unwrap().frame_y, 18);
+        }
+
+        // --- 314 minecart track: with normal gravity the click is consumed
+        // and LaunchMinecartHook spawns the track hook 403 at the tile centre.
+        let mut w = object_world();
+        set_tile(&mut w, 10, 19, 314);
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        app.player = Some(Player::spawn(&app.world));
+        assert!(interact_tile(&mut app, 10, 19), "track click consumed");
+        assert!(
+            app.projectiles
+                .slots()
+                .iter()
+                .any(|p| p.active && p.kind == crate::projectile::TRACK_HOOK),
+            "LaunchMinecartHook spawned 403"
+        );
+
+        // Riding a cart dismounts without hooking (`flag18 = false`).
+        let mut w = object_world();
+        set_tile(&mut w, 10, 19, 314);
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        let mut player = Player::spawn(&app.world);
+        player.mount_cart();
+        app.player = Some(player);
+        assert!(interact_tile(&mut app, 10, 19), "cart track click consumed");
+        assert!(
+            !app.projectiles
+                .slots()
+                .iter()
+                .any(|p| p.active && p.kind == crate::projectile::TRACK_HOOK),
+            "a cart rider dismounts instead of launching the hook"
+        );
+    }
+
+    /// A05-0062 — the cleanup-kill drops of the town/auto door bodies spawn
+    /// BEFORE the pitched door cue draws `Next(-20, 21)`: the RNG order of
+    /// `WorldGen.OpenDoor` (`:38130-38143`), `CloseDoor` (`:32178-32218`) and
+    /// `ShiftTallGate` (`:52275-52293`). Source-scan on the production text
+    /// (the ordering is pure call order in four files' functions).
+    #[test]
+    fn a05_0062_door_cleanup_drops_spawn_before_the_pitched_cue() {
+        let doors = include_str!("doors.rs").replace("\r\n", "\n");
+        let prod = doors
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("doors production part");
+        let method_body = |src: &str, sig: &str| -> String {
+            let start = src.find(sig).expect("signature present") + sig.len();
+            let rest = &src[start..];
+            let cut = ["\n    fn ", "\nfn ", "\n/// ", "\n}\n"]
+                .iter()
+                .filter_map(|m| rest.find(m))
+                .min()
+                .unwrap_or(rest.len());
+            rest[..cut].to_string()
+        };
+        let starts = |src: &str, sig: &str| -> String {
+            let start = src.find(sig).expect("signature present") + sig.len();
+            let rest = &src[start..];
+            let cut = ["\nfn ", "\n/// ", "\n}\n"]
+                .iter()
+                .filter_map(|m| rest.find(m))
+                .min()
+                .unwrap_or(rest.len());
+            rest[..cut].to_string()
+        };
+        // apply_town_door_ops: each of the three arms spawns its drops before
+        // the cue.
+        let apply = starts(prod, "pub(crate) fn apply_town_door_ops(");
+        let arms: Vec<&str> = apply.split("TownDoorAttempt::").skip(1).collect();
+        assert_eq!(arms.len(), 3, "open / close / shift arms");
+        for arm in arms {
+            let spawn = arm
+                .find("spawn_town_door_drops(")
+                .expect("arm spawns its cleanup drops");
+            let sound = arm.find("play_door_sound(").expect("arm plays its cue");
+            assert!(
+                spawn < sound,
+                "apply_town_door_ops: cleanup drops spawn before the pitched cue"
+            );
+        }
+        // AppTownDoors adapter: all three ops on the live app.
+        let impl_start = prod
+            .find("impl crate::npc_ai_town::TownDoorOps for AppTownDoors<'_>")
+            .expect("AppTownDoors impl");
+        let impl_src = &prod[impl_start..];
+        for sig in ["fn open_door(", "fn close_door(", "fn shift_tall_gate("] {
+            let body = method_body(impl_src, sig);
+            let spawn = body
+                .find("spawn_town_door_drops(")
+                .expect("adapter spawns its cleanup drops");
+            let sound = body.find("play_door_sound(").expect("adapter plays its cue");
+            assert!(
+                spawn < sound,
+                "AppTownDoors::{sig}: cleanup drops spawn before the pitched cue"
+            );
+        }
+        // The inline 388/389 tall-gate arm in interact_tile.
+        let arm_start = prod
+            .find("if matches!(door_kind, Some(388 | 389))")
+            .expect("388/389 arm");
+        let arm = &prod[arm_start..];
+        let spawn = arm
+            .find("spawn_shift_drops(")
+            .expect("tall-gate arm spawns its drops");
+        let sound = arm
+            .find("play_door_sound(")
+            .expect("tall-gate arm plays its cue");
+        assert!(
+            spawn < sound,
+            "interact_tile 388/389: cleanup drops spawn before the pitched cue"
+        );
+        // The auto-door helper bodies.
+        let helper = include_str!("../door_helper.rs").replace("\r\n", "\n");
+        let hprod = helper
+            .split("\n#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("door_helper production part");
+        for sig in ["fn open_door_at(", "fn close_door_at(", "fn shift_tall_gate_at("] {
+            let body = starts(hprod, sig);
+            let spawn = body
+                .find("spawn_door_drops(")
+                .expect("helper spawns its cleanup drops");
+            let sound = body.find("play_door_sound(").expect("helper plays its cue");
+            assert!(
+                spawn < sound,
+                "door_helper {sig}: cleanup drops spawn before the pitched cue"
+            );
         }
     }
 }

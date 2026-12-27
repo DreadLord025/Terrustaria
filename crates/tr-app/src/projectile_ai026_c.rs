@@ -87,11 +87,16 @@
 //!   true, Main.cs:9025)` -> `tile_collision_ignore_doors` (the shared
 //!   `tile_collision` + the `ignoreDoors` arm, `Collision.cs:2335-2338`):
 //!   a CLOSED door is non-solid for the pet.
-//! * `base.wet` is LIVE on the projectile row (`Projectile.wet`, written
-//!   by the generic wet machine; the 266 is not `ignoreWater`), so the
-//!   wet-swim branch (`:65496-65510`) runs: owner feet above the pet's
-//!   bottom with `localAI[0] == 0` gives the buoyant `-0.2` / `*0.95`
-//!   arm, otherwise the dry `velocity.Y += 0.4f`.
+//! * `base.wet`: the 266 is not `ignoreWater`. A04-0145: the C# AI reads
+//!   the wet machine's value from the PREVIOUS tick (`:16807` runs after
+//!   `AI()`), so the wet-swim branch (`:65496-65510`) reads the lagged
+//!   `p.wet_latch` latched after `ground_machine` (the p00472 pattern);
+//!   owner feet above the pet's bottom with `localAI[0] == 0` gives the
+//!   buoyant `-0.2` / `*0.95` arm, otherwise the dry `velocity.Y += 0.4f`.
+//!   A04-0082: the fused movement (`ground_movement`) uses the FRESH
+//!   `Collision.WetCollision` probe of the post-AI box instead of the
+//!   tick-tail `p.wet` (`projectile_wet::fresh_wet_factor`, the
+//!   `:16807` → `:17025` C# order).
 //! * The `UpdatePosition` slope pass (`:20468-20495`,
 //!   `correctSlopeCollision = Main.projPet[266] = true`, `:722`) runs
 //!   after the integrate with `fall = false` (the 266 is not in the
@@ -284,6 +289,12 @@ pub(crate) fn ai026_c_tick(
         flag3 = false;
     }
     ground_machine(p, world, npcs, &owner, flag9, flag2, flag3, flag11);
+    // A04-0145 / `:16807`: the C# wet machine probes `WetCollision` AFTER
+    // `AI_026` on this pre-movement box; the NEXT tick's AI reads
+    // (`:65496`) see that value. The port's `wet_block` runs post-move at
+    // the tick tail, so latch the post-AI probe here (the p00472
+    // `wet_latch` pattern, AI_026 kinds disjoint from the 385/DD2 shots).
+    p.wet_latch = crate::projectile_wet::fresh_wet(p, world);
     // `:17023` - `base.oldPosition = base.position` latches BETWEEN
     // `AI()` (`:16785`) and `HandleMovement` (`:17025`): the machine's
     // `flag33` (`:63326`) read the PREVIOUS tick's latch (last tick's
@@ -853,9 +864,10 @@ fn ground_machine(
     // `:65496-65510` - the wet swim: when the pet is wet, the owner's
     // feet are above its bottom and it is not attacking
     // (`localAI[0] == 0`), the buoyant `-0.2` / `*0.95` arm; otherwise
-    // the dry `+0.4` gravity (the 266 is not `ignoreWater`, so `p.wet`
-    // is live).
-    if p.wet && owner.bottom < p.pos.y + p.h && p.local_ai[0] == 0.0 {
+    // the dry `+0.4` gravity. A04-0145: C# `AI_026` reads the wet value
+    // the PREVIOUS tick's wet machine probed (`:16807` runs after
+    // `AI()`), i.e. the post-AI box of last tick = `p.wet_latch` here.
+    if p.wet_latch && owner.bottom < p.pos.y + p.h && p.local_ai[0] == 0.0 {
         if p.vel.y > -4.0 {
             p.vel.y -= 0.2;
         }
@@ -974,10 +986,16 @@ fn ground_movement(
     if !p.tile_collide {
         // `:17490`'s gate - no tile pass, just the `UpdatePosition`
         // integrate (`:20460-20466`: `wet ? wetVelocity : velocity`).
-        // While wet this is the pre-AI capture (`p.wet_capture`,
-        // `:16775`): the fly-out arm's `tileCollide = false` tick never
-        // rewrites `wetVelocity`.
-        let free_disp = crate::projectile_wet::free_move_velocity(p);
+        // A04-0082: the `wet` gate is the FRESH post-AI probe (`:16807`,
+        // the `fresh_wet_factor` helper); while wet this is the pre-AI
+        // capture (`p.wet_capture`, `:16775`): the fly-out arm's
+        // `tileCollide = false` tick never rewrites `wetVelocity`.
+        let free_disp =
+            if crate::projectile_wet::fresh_wet_factor(p, world).is_some() {
+                p.wet_capture.unwrap_or(p.vel)
+            } else {
+                p.vel
+            };
         p.pos += free_disp;
         return;
     }
@@ -999,8 +1017,11 @@ fn ground_movement(
     // `velocity = post`, then builds `wetVelocity = post * factor` with each
     // CHANGED axis restored to the full collision offset (`:17661-17668`).
     // The hoik/dry branches are the C# `else`, so they never run while wet.
+    // A04-0082: `wet` here is the FRESH post-AI probe (`Projectile.cs:16807`
+    // → `:17025`: the wet machine runs after `AI()` and before
+    // `HandleMovement`), not the tick-tail `p.wet` field.
     let mut wet_dispatch: Option<Vec2> = None;
-    if let Some(factor) = crate::projectile_wet::wet_factor(p) {
+    if let Some(factor) = crate::projectile_wet::fresh_wet_factor(p, world) {
         let before = p.vel;
         let tc = crate::collision::tile_collision_ignore_doors(
             world,
@@ -1270,6 +1291,23 @@ mod tests {
         }
         w.compute_column_surface();
         w
+    }
+
+    /// A04-0082: fill water (level 255) into the tile rect
+    /// `[x0, x1) x [y0, y1)` — the fused wet decisions now read the fresh
+    /// `WetCollision` probe, so the wet fixtures pond real liquid.
+    fn flood_water(w: &mut World, x0: i32, x1: i32, y0: i32, y1: i32) {
+        for x in x0..x1 {
+            for y in y0..y1 {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile {
+                    kind: 0,
+                    ..Default::default()
+                };
+                w.tiles[i].liquid = 255;
+                w.tiles[i].set_liquid_kind(tr_core::tile::LiquidKind::Water);
+            }
+        }
     }
 
     fn owner(w: &World) -> Player {
@@ -1581,6 +1619,7 @@ mod tests {
             };
             w.tiles[i].flags |= FLAG_ACTIVE;
         }
+        flood_water(&mut w, 25, 27, 39, 40); // A04-0082: the fresh probe needs a pond
         let mut slot = slime(401.0, 640.0 - 16.0); // 1 px off the wall
         slot.wet = true;
         slot.vel = Vec2::new(-3.2, -5.6);
@@ -1629,6 +1668,7 @@ mod tests {
             };
             w.tiles[i].flags |= FLAG_ACTIVE;
         }
+        flood_water(&mut w, 25, 27, 39, 40); // A04-0082: the fresh probe needs a pond
         let mut slot = slime(401.0, 640.0 - 16.0);
         slot.wet = true;
         slot.vel = Vec2::new(-3.2, -5.6);
@@ -1650,6 +1690,101 @@ mod tests {
             rng.draws.is_empty(),
             "an unblocked move draws no Next(3)"
         );
+    }
+
+    /// A04-0082 / A04-0145 (`Projectile.cs:16807` → `:17025` → `:20460`):
+    /// the C# wet machine probes `Collision.WetCollision` after `AI_026`
+    /// and before `HandleMovement`; its value gates the wet drag THIS tick
+    /// (`:17626`) while the AI's own `wet` read (`:65496`) is last tick's
+    /// probe. The fixture starts stale-dry (`p.wet = false`, `wet_latch =
+    /// false`) with the box already in water: the AI gravity must stay dry
+    /// (`+0.4`, no buoyancy from the fresh probe) while the movement takes
+    /// the wet arm (0.5 drag -> +0.2 displacement).
+    #[test]
+    fn a04_0082_fused_movement_reads_the_fresh_wet_probe() {
+        let mut w = ground_world();
+        flood_water(&mut w, 20, 30, 30, 40);
+        let mut slot = slime(336.0, 600.0);
+        slot.vel = Vec2::ZERO;
+        let mut p = owner(&w);
+        let scx = slot.pos.x + slot.w * 0.5;
+        let (ocx, ocy) = p.center();
+        p.x += scx + 40.0 - ocx; // the formation dead zone: no band steering
+        // Above the pet's bottom (`:65496` swim gate) yet inside the 300-px
+        // vertical / 500-px fly-out band, so `ai[0]` stays 0 (ground arm).
+        p.y += 400.0 - ocy;
+        let mut rng = RecordRng::default();
+        assert!(ai026_c_tick(&mut slot, 0, &mut w, &[], Some(&mut p), &mut rng, 0));
+        assert!(
+            (slot.vel.y - 0.4).abs() < 1e-4,
+            "AI read the lagged dry wet_latch: dry +0.4 gravity, got {}",
+            slot.vel.y
+        );
+        assert!(
+            (slot.pos.y - 600.2).abs() < 1e-3,
+            "fresh probe took the wet arm: 0.4 * 0.5 = +0.2, got {}",
+            slot.pos.y
+        );
+        assert!(slot.wet_latch, "the post-AI probe latches for next tick's AI");
+        // The stale-wet wire: the box is out of the pond while `p.wet` /
+        // `wet_latch` still say wet. The movement must integrate dry (fresh
+        // probe None) even though the AI read is still wet.
+        let mut dry = ground_world();
+        let mut slot = slime(336.0, 600.0);
+        slot.vel = Vec2::ZERO;
+        slot.wet = true;
+        slot.wet_latch = true;
+        let mut p2 = owner(&dry);
+        let (ocx, ocy) = p2.center();
+        p2.x += scx + 40.0 - ocx;
+        p2.y += 400.0 - ocy;
+        let mut rng = RecordRng::default();
+        assert!(ai026_c_tick(&mut slot, 0, &mut dry, &[], Some(&mut p2), &mut rng, 0));
+        // AI: wet_latch true -> buoyancy (vel.y 0 -> -0.2); movement: fresh
+        // dry -> `position += velocity` (-0.2), NOT the 0.5 wet drag (-0.1).
+        assert!(
+            (slot.vel.y - -0.2).abs() < 1e-4,
+            "the lagged wet AI read gives the buoyant -0.2: {}",
+            slot.vel.y
+        );
+        assert!(
+            (slot.pos.y - 599.8).abs() < 1e-3,
+            "the dry fresh probe integrates the full -0.2: {}",
+            slot.pos.y
+        );
+        assert!(!slot.wet_latch, "the dry post-AI box re-latches false");
+    }
+
+    /// A04-0145 (`Projectile.cs:16807`, `:65496`): the C# AI reads the wet
+    /// value from the previous tick's wet machine; the port's tick-tail
+    /// `wet_block` probes after movement, so the fused AI reads the
+    /// `p.wet_latch` latched at the previous tick's post-AI box. In the
+    /// pond the spawn tick is dry (`wet_latch = false` -> `+0.4` gravity)
+    /// and only the second tick sees the latched wet (`-0.2` buoyancy then
+    /// `*0.95` on the positive velocity).
+    #[test]
+    fn a04_0145_ai_wet_read_uses_the_previous_tick_latch() {
+        let mut w = ground_world();
+        flood_water(&mut w, 20, 30, 30, 40);
+        let mut slot = slime(336.0, 600.0);
+        slot.vel = Vec2::ZERO;
+        let mut p = owner(&w);
+        let scx = slot.pos.x + slot.w * 0.5;
+        let (ocx, ocy) = p.center();
+        p.x += scx + 40.0 - ocx;
+        // Above the pet's bottom (`:65496`) yet inside the 300-px vertical /
+        // 500-px fly-out band, so `ai[0]` stays 0 (ground arm).
+        p.y += 400.0 - ocy;
+        let mut rng = RecordRng::default();
+        // Tick 1: the spawn wet is false -> dry gravity +0.4, wet movement.
+        assert!(ai026_c_tick(&mut slot, 0, &mut w, &[], Some(&mut p), &mut rng, 0));
+        assert!((slot.vel.y - 0.4).abs() < 1e-4, "tick 1 dry gravity: {}", slot.vel.y);
+        assert!((slot.pos.y - 600.2).abs() < 1e-3, "tick 1 wet drag: {}", slot.pos.y);
+        assert!(slot.wet_latch, "tick 1 latches the post-AI wet probe");
+        // Tick 2: the AI reads the latched wet -> -0.2 then *0.95.
+        assert!(ai026_c_tick(&mut slot, 0, &mut w, &[], Some(&mut p), &mut rng, 0));
+        assert!((slot.vel.y - 0.19).abs() < 1e-4, "tick 2 buoyancy: {}", slot.vel.y);
+        assert!((slot.pos.y - 600.295).abs() < 1e-3, "tick 2 wet drag: {}", slot.pos.y);
     }
 
     /// A04-0027 / `Projectile.cs:59204-59874`: every aiStyle-26 pet the

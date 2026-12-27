@@ -549,15 +549,16 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     // derives `Main.cloudBGAlpha` from it (`:2169`) and then OVERWRITES the
     // countdown with `-WorldGen.genRand.Next(8640, 86400)` (`:2170`). This
     // reader keeps the raw stored value for the re-save round-trip; the
-    // countdown re-roll lives in the App on its own `LOAD_WEATHER_SEED` stream
-    // (documented deviation, `cloud.rs`), and the alpha derivation seeds
-    // `Rain::cloud_bg` from this value at install (`app/mod.rs`). numClouds
-    // (`:2171`) restores as-is. [a15-sec02-6: the in-reader re-roll needs the
-    // live `WorldGen.genRand` threaded into `read` — cross-file.] [a20-112:
-    // the App's `CloudField::load_from_world` re-rolls on the
-    // `LOAD_WEATHER_SEED` stream and `saveglue` syncs the countdown back into
-    // `World`; a reader-side re-roll would need the RNG in `wld/mod.rs` and
-    // would break the stored-value round-trip the `wld/mod.rs` witnesses pin.]
+    // countdown re-roll lives in the App (`CloudField::load_from_world`,
+    // `cloud.rs`) on the bare `Main.rand` stand-in `NamedRngs::global`
+    // (`WorldGen.genRand => Main.rand`, A09-0072), and the alpha derivation
+    // seeds `Rain::cloud_bg` from this value at install (`app/mod.rs`).
+    // numClouds (`:2171`) restores as-is. [a15-sec02-6: the in-reader re-roll
+    // needs the live `WorldGen.genRand` threaded into `read` — cross-file.]
+    // [a20-112: the App's `CloudField::load_from_world` re-rolls and
+    // `saveglue` syncs the countdown back into `World`; a reader-side re-roll
+    // would need the RNG in `wld/mod.rs` and would break the stored-value
+    // round-trip the `wld/mod.rs` witnesses pin.]
     world.cloud_bg_active = r.i32()?; // cloudBGActive (`:2168`)
     world.num_clouds = r.i16()? as i32; // numClouds (`:2171`)
     // W4-f45: the wind target lands; `:2173` copies it to `windSpeedCurrent`

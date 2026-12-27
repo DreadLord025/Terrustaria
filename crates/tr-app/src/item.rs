@@ -521,6 +521,21 @@ pub(crate) fn fill_pickup_with_sound(
                     count: left,
                     prefix,
                 };
+                // A09-0061 / `Player.cs:39951`: `inventory[i] = returnItem`
+                // carries the incoming `favorited` bit — mirror it into the
+                // positional favorite set for the destination slot.
+                if incoming_favorited {
+                    if let Some(fav) = favorites.as_mut() {
+                        let idx = match target {
+                            PickupSlot::Inventory(i) => i,
+                            PickupSlot::Coin(j) => crate::inv::coin_slot_index(j),
+                            PickupSlot::Ammo(j) => crate::inv::ammo_slot_index(j),
+                        };
+                        if !fav.contains(&idx) {
+                            fav.push(idx);
+                        }
+                    }
+                }
                 left = 0;
                 on_sound(registry::is_coin(kind));
             } else {
@@ -1811,6 +1826,15 @@ fn rotated_by(v: [f32; 2], angle: f32) -> [f32; 2] {
     [v[0] * c - v[1] * s, v[0] * s + v[1] * c]
 }
 
+/// `item.scale` in `Main.DrawItem`'s badge offsets (`Main.cs:39828`,
+/// `:39835`) is `WorldItem.scale => inner.scale` (`WorldItem.cs:100`): a
+/// msg 88 scale tweak overrides the `SetDefaults` registry row (A10-0053).
+fn drop_item_scale(kind: u16, inner: &ItemInner) -> f32 {
+    inner
+        .scale
+        .unwrap_or_else(|| registry::get(kind).map_or(1.0, |d| d.scale))
+}
+
 /// `Item.SetDefaults`'s non-`Color.Transparent` `item.color` rows for the
 /// `Main.DrawItem` second pass (`Main.cs:39782-39785`): 22 `[160,145,130,110]`
 /// (`Item.cs:1600`), 23 Gel `[0,80,255,100]` (`:1614`), 65
@@ -2045,7 +2069,10 @@ impl ItemDrop {
     /// 0.9 trigger check. The dust/light arms are render-layer notes.
     /// `gravity` is the `ref float` the C# zeroes for a shimmered drop
     /// (`:483`) — the movement half reads the overridden value.
-    fn update_shimmer(&mut self, world: &World, dt: f32, gravity: &mut f32) {
+    /// `can_trigger` is the `playerIndexTheItemIsReservedFor == Main.myPlayer`
+    /// gate (`:534`, A05-0068): a host's unreserved drop ramps to 1f but never
+    /// calls `GetShimmered`.
+    fn update_shimmer(&mut self, world: &World, dt: f32, gravity: &mut f32, can_trigger: bool) {
         if self.shimmered {
             // `:457-516` - gravity is zero for the transformed item (`:483`).
             *gravity = 0.0; // :483
@@ -2074,8 +2101,13 @@ impl ItemDrop {
             // `:540-544` — `else if (shimmerTime > 0.9f) { shimmerTime = 0.9f;
             // GetShimmered(); }`: the trigger caps the ramp at exactly 0.9
             // BEFORE the call, so a refused `GetShimmered` (early return) keeps
-            // 0.9 and decays from 0.9, not from the raw 0.91..1.0.
-            if self.shimmer_time > 0.9 {
+            // 0.9 and decays from 0.9, not from the raw 0.91..1.0. The whole
+            // block sits inside `if (playerIndexTheItemIsReservedFor ==
+            // Main.myPlayer)` (`:534`, A05-0068): without the gate the ramp
+            // keeps climbing to 1f and never fires.
+            if !can_trigger {
+                self.shimmer_pending = false;
+            } else if self.shimmer_time > 0.9 {
                 self.shimmer_time = 0.9;
                 self.shimmer_pending = false;
                 // `:540-544` — `GetShimmered()` runs INLINE here, BEFORE
@@ -2304,7 +2336,7 @@ impl ItemDrop {
     /// arms queue [`Self::splash_due`], which [`Self::splash`] drains —
     /// the 347 §2.1 keep-one: e19's `Splash` form).
     pub fn update(&mut self, world: &World, dt: f32) {
-        if let Some(mut phase) = self.shimmer_phase(world, dt) {
+        if let Some(mut phase) = self.shimmer_phase(world, dt, true) {
             self.move_phase(world, &mut phase);
         }
         self.tick_delays();
@@ -2317,8 +2349,10 @@ impl ItemDrop {
     /// the movement state for [`Self::move_phase`], or `None` when the grabbed
     /// arm already ran `ApplyMovement`. The items pass splits the two phases so
     /// the shimmered-repulsion scan (`:801`, inside MoveInWorld) sees the
-    /// transformed drop on the trigger tick.
-    pub fn shimmer_phase(&mut self, world: &World, dt: f32) -> Option<MovePhase> {
+    /// transformed drop on the trigger tick. `can_trigger` is the
+    /// `playerIndexTheItemIsReservedFor == Main.myPlayer` gate (`:534`); the
+    /// standalone `update` passes `true`, the items pass `!reserved_elsewhere`.
+    pub fn shimmer_phase(&mut self, world: &World, dt: f32, can_trigger: bool) -> Option<MovePhase> {
         self.age += dt;
         // `WorldItem.cs:379-396` — the gravity ladder + the wetVelocity
         // scale, read from the PRE-tick wet flags (the probe that refreshes
@@ -2354,7 +2388,7 @@ impl ItemDrop {
             // it later in this same update. The old pre-update full-box
             // re-probe is retired (doc-sweep lane 36): the flag now carries
             // across ticks exactly like the C# Entity field.
-            self.update_shimmer(world, dt, &mut gravity);
+            self.update_shimmer(world, dt, &mut gravity, can_trigger);
             Some(MovePhase {
                 gravity,
                 max_fall,
@@ -3024,7 +3058,7 @@ impl ItemDrop {
         // 0.45 * item.scale`, origin (4,4), rotation 0.
         if crate::id_tables::item_trap_signed(self.kind) {
             if let Some(wire) = lookups.wire.as_ref() {
-                let item_scale = registry::get(self.kind).map_or(1.0, |d| d.scale);
+                let item_scale = drop_item_scale(self.kind, &self.inner);
                 let off = rotated_by(
                     [vis_w, vis_h],
                     rot - std::f32::consts::FRAC_PI_2,
@@ -3042,7 +3076,7 @@ impl ItemDrop {
         if crate::id_tables::item_draw_unsafe_indicator(self.kind) {
             if let Some(rect) = lookups.extra_258.as_ref() {
                 if let Some(uv_u) = lookups.hud_uv(Some(rect)) {
-                    let item_scale = registry::get(self.kind).map_or(1.0, |d| d.scale);
+                    let item_scale = drop_item_scale(self.kind, &self.inner);
                     let off = rotated_by(
                         [vis_w * 0.45 - 4.0, vis_h * 0.45 - 4.0],
                         rot - std::f32::consts::FRAC_PI_2,
@@ -3080,9 +3114,16 @@ impl ItemDrop {
 /// repeats exactly every 1020 updates (byte 150 occurs 18 times per cycle
 /// and 151 once — `0.1f` is not exact in f32).
 pub(crate) fn main_g_fade(anim_time: f32) -> u8 {
+    main_g_fade_ticks((anim_time.max(0.0) * 60.0) as i64)
+}
+
+/// [`main_g_fade`] from a monotonic 60 Hz update tick count instead of the
+/// wrapped `GlobalTimeWrappedHourly` seconds: `DoUpdate_AnimateVisualPlayerAura`
+/// (`Main.cs:17422`) ticks once per game update and `Main.gFade` is static
+/// state that never resets at the 3600 s wrap (A07-0233).
+pub(crate) fn main_g_fade_ticks(ticks: i64) -> u8 {
     const RAMP_TICKS: i64 = 1000;
     const CYCLE_TICKS: i64 = 1020;
-    let ticks = (anim_time.max(0.0) * 60.0) as i64;
     if ticks <= 0 {
         return 0;
     }
@@ -3264,6 +3305,16 @@ pub fn render_key(items: &[ItemDrop], anim_step: u32, anim_time: f32) -> u32 {
         h = h.wrapping_mul(31).wrapping_add(it.vel.x.to_bits());
         h = h.wrapping_mul(31).wrapping_add(it.on_conveyor as u32);
         h = h.wrapping_mul(31).wrapping_add(it.shimmered as u32);
+        // A10-0054 / `Main.cs:39782-39785` — a tweaked `item.inner.color`
+        // selects the second `GetColor` pass, and `inner.scale`
+        // (`WorldItem.cs:100`) moves the TrapSigned/unsafe badges
+        // (`:39828`, `:39835`): both must invalidate the cached range.
+        if let Some(c) = it.inner.color {
+            h = h.wrapping_mul(31).wrapping_add(u32::from_le_bytes(c));
+        }
+        if let Some(s) = it.inner.scale {
+            h = h.wrapping_mul(31).wrapping_add(s.to_bits());
+        }
         if it.shimmered || it.shimmer_time > 0.0 {
             h = h.wrapping_mul(31).wrapping_add(it.shimmer_time.to_bits());
         }
@@ -3636,6 +3687,46 @@ mod tests {
         let off = rotated_by([3.2, 3.2], -std::f32::consts::FRAC_PI_2);
         assert!((off[0] - 3.2).abs() < 1e-5);
         assert!((off[1] + 3.2).abs() < 1e-5);
+    }
+
+    /// A10-0053 / `Main.cs:39828,39835` — the TrapSigned/unsafe badge
+    /// radius multiplies `item.scale`, which is `WorldItem.scale =>
+    /// inner.scale` (`WorldItem.cs:100`): a msg 88 scale tweak wins over
+    /// the registry `SetDefaults` row.
+    #[test]
+    fn a10_0053_badge_scale_reads_tweaked_inner_scale() {
+        let plain = ItemDrop::new(3665, 1, 0, 100.0, 100.0, 0.0, 0.0, 0.0);
+        assert!(crate::id_tables::item_trap_signed(plain.kind));
+        let reg = registry::get(plain.kind).map_or(1.0, |d| d.scale);
+        assert_eq!(drop_item_scale(plain.kind, &plain.inner), reg);
+        let mut tweaked = plain.clone();
+        tweaked.inner.scale = Some(1.5);
+        assert_eq!(drop_item_scale(tweaked.kind, &tweaked.inner), 1.5);
+        let unsafe_drop = ItemDrop::new(5363, 1, 0, 100.0, 100.0, 0.0, 0.0, 0.0);
+        assert!(crate::id_tables::item_draw_unsafe_indicator(unsafe_drop.kind));
+        let mut tweaked_unsafe = unsafe_drop.clone();
+        tweaked_unsafe.inner.scale = Some(0.5);
+        assert_eq!(drop_item_scale(tweaked_unsafe.kind, &tweaked_unsafe.inner), 0.5);
+    }
+
+    /// A10-0054 / `Main.cs:39782-39785` — a tweaked `inner.color` selects
+    /// the second `GetColor` pass, so the G6 key must change; a tweaked
+    /// `inner.scale` (`WorldItem.cs:100`) moves the TrapSigned/unsafe badge
+    /// (`Main.cs:39828`, `:39835`) and must invalidate the range too.
+    #[test]
+    fn a10_0054_render_key_hashes_tweaked_inner_color_and_scale() {
+        let plain = ItemDrop::new(3665, 1, 0, 100.0, 100.0, 0.0, 0.0, 0.0);
+        let k0 = render_key(&[plain.clone()], 0, 1.0);
+        let mut tinted = plain.clone();
+        tinted.inner.color = Some([0, 80, 255, 100]);
+        let k1 = render_key(&[tinted.clone()], 0, 1.0);
+        assert_ne!(k0, k1, "inner.color rides the key");
+        let mut retinted = tinted.clone();
+        retinted.inner.color = Some([255, 0, 0, 255]);
+        assert_ne!(k1, render_key(&[retinted], 0, 1.0), "a new tint re-keys");
+        let mut scaled = plain.clone();
+        scaled.inner.scale = Some(1.5);
+        assert_ne!(k0, render_key(&[scaled], 0, 1.0), "inner.scale rides the key");
     }
 
     fn slot(kind: u16, count: u32) -> ItemSlot {

@@ -62,8 +62,10 @@ pub struct TileDrawData {
     /// `case 129`'s `new Color(255, 255, 255, 100)` / `Color.Transparent`
     /// (`:1101-1118`): the source alpha of the flat draw (1.0 = opaque).
     pub src_alpha: f32,
-    /// `case 129` (`TileDrawing.cs:1103`): the final RGB is fixed white,
-    /// independent of the cell light. `None` = shade the light normally.
+    /// `case 129` (`TileDrawing.cs:1103-1108`): the final RGB is fixed white,
+    /// or black when `frameX >= 324` replaces it with `Color.Transparent`
+    /// `(0, 0, 0, 0)`, independent of the cell light. `None` = shade the light
+    /// normally.
     pub fixed_rgb: Option<[u8; 3]>,
     /// `case 160/692`'s `finalColor = new Color(Main.DiscoR, Main.DiscoG,
     /// Main.DiscoB, 255)` (`TileDrawing.cs:1090-1100`, W4-g80): the final
@@ -1547,9 +1549,13 @@ impl TileDrawData {
             129 => {
                 self.src_alpha = if frame_x >= 324 { 0.0 } else { 100.0 / 255.0 };
                 // `finalColor = new Color(255, 255, 255, 100)`; the
-                // `frameX >= 324` arm swaps only the alpha (`Color.Transparent`
-                // = white with A=0), never the RGB.
-                self.fixed_rgb = Some([255, 255, 255]);
+                // `frameX >= 324` arm replaces the whole colour with
+                // `Color.Transparent` = `new Color(0)` = (0, 0, 0, 0), NOT
+                // white with A=0 (A07-0127 / TileDrawing.cs:1101-1108; white
+                // + A=0 under premultiplied blending is an additive
+                // silhouette).
+                self.fixed_rgb =
+                    Some(if frame_x >= 324 { [0, 0, 0] } else { [255, 255, 255] });
                 let num6 = 2;
                 if frame_y < 36 {
                     self.draw_dy += if frame_y == 0 { num6 } else { -num6 };
@@ -3314,6 +3320,28 @@ mod tests {
             let mut d = draw_data(kind, 3, 4, 0, 0, 0, true);
             d.apply_world_corrections(&w, kind, 3, 4, 0, 0, 0, &Default::default());
             assert_eq!(d.light_scale, 0.5);
+        }
+    }
+
+    /// A07-0127 (`TileDrawing.cs:1101-1108`): tile 129 (crystal shards).
+    /// `frameX < 324` draws `new Color(255, 255, 255, 100)`; `frameX >= 324`
+    /// replaces the whole colour with `Color.Transparent` = `new Color(0)`
+    /// = (0, 0, 0, 0) — the RGB must be black too, not white with A=0
+    /// (premultiplied blending turns white+A0 into an additive silhouette).
+    #[test]
+    fn a07_0127_case_129_transparent_is_black_not_white() {
+        let w = World::new("a07-0127".into(), 60, 40);
+        for (fx, rgb, alpha) in [
+            (0i16, [255u8, 255, 255], 100.0 / 255.0),
+            (306, [255, 255, 255], 100.0 / 255.0),
+            (324, [0, 0, 0], 0.0),
+            (342, [0, 0, 0], 0.0),
+            (450, [0, 0, 0], 0.0),
+        ] {
+            let mut d = TileDrawData::default();
+            d.apply_world_corrections(&w, 129, 20, 20, fx, 18, 0, &Default::default());
+            assert_eq!(d.fixed_rgb, Some(rgb), "129 frameX {fx} final RGB");
+            assert!((d.src_alpha - alpha).abs() < 1e-6, "129 frameX {fx} alpha");
         }
     }
 }

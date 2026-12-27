@@ -1635,6 +1635,7 @@ pub(crate) fn kill_tile_make_tile_dust_replay(kind: u16, frame_x: i16, rng: &mut
             if rng.next_range(0, 2) != 0 { 161 } else { 243 } // `:67833`
         }
         418 | 503 => 135,
+        416 | 501 => 61, // `:67408-67411` (A04-0085, tweaked like 59..=65)
         417 | 502 | 372 => 242,
         415 | 500 | 95 | 98 | 100 | 173 | 174 | 336 => 6,
         340 => 75,
@@ -6815,6 +6816,24 @@ mod tests {
         assert_eq!(rng.ranges[0], (0, 2), "the type-76 dust pick");
         assert_eq!(rng.ranges[1], (0, 12), "the 16x16 NewDust position.X");
         assert_eq!(rng.ranges[7], (-10, 6), "the type-6 velocity.Y tweak");
+    }
+
+    /// A04-0085 (`WorldGen.cs:67408-67411`) — tiles 416/501 pick dust 61
+    /// with no type draw; 61 is in the `59..=65` tweak group (`Dust.cs:221`),
+    /// so its `NewDust` spends the six internals + the `Next(-10, 6)` redraw.
+    #[test]
+    fn a04_0085_tile_416_501_pick_dust_61_and_tweak() {
+        for kind in [416u16, 501] {
+            let mut rng = census();
+            assert_eq!(kill_tile_make_tile_dust_replay(kind, 0, &mut rng), 61);
+            assert!(rng.ranges.is_empty(), "no type-pick draw for {}", kind);
+            new_dust_draws_typed(&mut rng, 16, 16, 61);
+            assert_eq!(rng.ranges.len(), 7, "6 NewDust internals + type-61 tweak");
+            assert_eq!(rng.ranges[6], (-10, 6), "the type-61 velocity.Y tweak");
+        }
+        let mut rng = census();
+        assert_eq!(kill_tile_make_tile_dust_replay(415, 0, &mut rng), 6);
+        assert_eq!(kill_tile_make_tile_dust_replay(417, 0, &mut rng), 242);
     }
 
     /// The follow-through (`:53161-53179`): counts to useAnimation then kills.

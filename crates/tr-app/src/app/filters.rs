@@ -91,6 +91,16 @@ impl EnvPins {
 /// HeatDistortion branches that read it (`SceneState.cs:122,187`) take the
 /// live counter through [`SceneVisualInputs::sun_scorch_counter`].
 
+/// The 672 `DD2ElderWins` marker's filter-driving state (A07-0016 /
+/// `Projectile.cs:36955-37022`): `state` = `localAI[1]` (0 ramp, 1 hold,
+/// 2 vortex, 3 deactivate), `local_ai0` = `localAI[0]`, `center` = `Center`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CrystalDestructionInput {
+    pub(crate) state: i32,
+    pub(crate) local_ai0: f32,
+    pub(crate) center: [f32; 2],
+}
+
 /// The `Main.*` statics and per-frame values `ApplyVisuals` reads
 /// (`SceneState.cs:68-299`).
 pub(crate) struct SceneVisualInputs<'a> {
@@ -171,11 +181,14 @@ pub(crate) struct SceneVisualInputs<'a> {
     pub(crate) retro_monolith_shader: bool,
     /// `Main.onlyDontStarveWorld` (`Main.cs:2861-2871`): `:125`.
     pub(crate) only_dont_starve_world: bool,
-    /// `Main.dayTime` / `Main.time` / `Main.moonPhase` — the
-    /// `SepiaScreenShaderData.Update` inputs (`SepiaScreenShaderData.cs:14-64`).
+    /// `Main.dayTime` / `Main.time` / `Main.moonPhase` / `Main.starGame` /
+    /// `Main.starsHit` — the `SepiaScreenShaderData.Update` inputs
+    /// (`SepiaScreenShaderData.cs:14-64`).
     pub(crate) day_time: bool,
     pub(crate) world_time: f64,
     pub(crate) moon_phase: i32,
+    pub(crate) star_game: bool,
+    pub(crate) stars_hit: i32,
     /// `FocusHelper.GameplayActive` (`FocusHelper.cs:11-17`): the window is
     /// selected and the game is not paused. `FocusHelper.UpdateVisualEffects`
     /// gates the Sandstorm/Blizzard texture scroll (`SandstormShaderData.cs:15-18`,
@@ -183,6 +196,14 @@ pub(crate) struct SceneVisualInputs<'a> {
     /// !GameplayActive` gates `WaterShaderData.Update`'s progress
     /// (`WaterShaderData.cs:119-128`).
     pub(crate) update_visual_effects: bool,
+    /// `DD2Event.Ongoing` (`DD2Event.cs:197-202`): while false the three DD2
+    /// crystal filters deactivate (`UpdateTime`).
+    pub(crate) dd2_ongoing: bool,
+    /// The live 672 defeat-scene marker (`Projectile.cs:36955-37022`), if any.
+    pub(crate) crystal_destruction: Option<CrystalDestructionInput>,
+    /// The drawing winning Eternia crystal 548 (`Main.cs:24501-24515`):
+    /// `(progress = clamp(ai[0]/450, 0, 1), center)`.
+    pub(crate) crystal_win: Option<(f32, [f32; 2])>,
 }
 
 /// `SceneMetrics.NPCEventZoneRadius` (`SceneMetrics.cs:130`): the radius the
@@ -492,6 +513,17 @@ pub(crate) struct FilterDriver {
     /// `(183, 255, 255)` with. Refreshed by the shake's `Apply` each frame
     /// it runs (W4-d70).
     pub(crate) latest_filter_strength: f32,
+    /// `Filters.Scene["CrystalDestructionColor"].GetShader()`'s last
+    /// `UseIntensity` write (`Projectile.cs:36966,36992`); `None` = the
+    /// initializer's `1f` (`ScreenEffectInitializer.cs:42`).
+    crystal_destruction_color_intensity: Option<f32>,
+    /// `Filters.Scene["CrystalDestructionVortex"].GetShader()`'s last
+    /// `(UseIntensity, UseProgress, UseTargetPosition)` write
+    /// (`Projectile.cs:36967-36968,36993-36994,37007`).
+    crystal_destruction_vortex: Option<(f32, f32, [f32; 2])>,
+    /// `Filters.Scene["CrystalWin"].GetShader()`'s last
+    /// `(UseProgress, UseTargetPosition)` write (`Main.cs:24512-24514`).
+    crystal_win: Option<(f32, [f32; 2])>,
 }
 
 impl FilterDriver {
@@ -542,6 +574,9 @@ impl FilterDriver {
             // `LatestFilterStrength` at 1.
             latest_filter_strength: 1.0,
             water: None,
+            crystal_destruction_color_intensity: None,
+            crystal_destruction_vortex: None,
+            crystal_win: None,
         };
         driver.sync_settings(&crate::settings::Settings::default());
         driver
@@ -578,6 +613,58 @@ impl FilterDriver {
         self.board.manage(id, in_zone, skip_transitions);
     }
 
+    /// A09-0327 / `Main.cs:63713-63725` (`Main.Draw`'s `gameMenu` block): while
+    /// the front end draws a generating Don't Starve world (`dontStarveWorld &&
+    /// WorldGen.generatingWorld`) the `Sepia` filter is activated directly
+    /// from Draw (`Filters.Scene.Activate("Sepia", default)`) and deactivated
+    /// once generation ends. The menu never runs `SceneState.ApplyVisuals`,
+    /// so this manages the row and its uniform from the menu's own clock/view
+    /// inputs. The WGSL Sepia pass (`post.wgsl::pass_sepia`) reads only
+    /// color/intensity/progress/opacity, so the shared base fields stay at
+    /// the `ScreenShaderData` defaults (`FilterParams::NEUTRAL`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn manage_menu_sepia(
+        &mut self,
+        wanted: bool,
+        view_center_tile_y: f32,
+        world_surface: f32,
+        cloud_alpha: f32,
+        day_time: bool,
+        world_time: f64,
+        moon_phase: i32,
+        blood_moon: bool,
+        star_game: bool,
+        stars_hit: i32,
+    ) {
+        // The direct Draw call is a plain `Activate`/`Deactivate` edge: no
+        // `skipTransitions` snap (`Filter.cs:37-47`, `FilterManager.cs:44-81`).
+        self.manage(FilterId::Sepia, wanted, false);
+        self.tint.retain(|&(id, _)| id != FilterId::Sepia);
+        // While the row sits in `_activeFilters` (active or fading out) its
+        // shader keeps updating (`FilterManager.Update` → `Filter.Update`,
+        // `FilterManager.cs:105`), so rebuild the values through the fade.
+        if self.board.is_active(FilterId::Sepia) || self.board.opacity(FilterId::Sepia) > 0.0 {
+            let (color, intensity, progress) = tr_core::scene::sepia_shader_params(
+                view_center_tile_y,
+                world_surface,
+                cloud_alpha,
+                day_time,
+                world_time,
+                moon_phase,
+                blood_moon,
+                star_game,
+                stars_hit,
+            );
+            let mut params = FilterParams::NEUTRAL;
+            params.pass_index = tr_render::PassId::SEPIA.0;
+            params.opacity = self.board.opacity(FilterId::Sepia);
+            params.color = [color[0], color[1], color[2], 0.0];
+            params.intensity = intensity;
+            params.progress = progress;
+            self.tint.push((FilterId::Sepia, params));
+        }
+    }
+
     /// `Overlays.Scene` half of `ManageSpecialBiomeVisuals`
     /// (`SceneState.cs:390-400`) plus `OverlayManager.OnActivate`'s
     /// `AddLast` (`OverlayManager.cs:24-49`): records the per-priority
@@ -589,6 +676,14 @@ impl FilterDriver {
         if !self.board.is_active(id) {
             self.overlay_order.retain(|&x| x != id);
         } else if !was_active {
+            // A07-0144 / `OverlayManager.OnActivate` (`OverlayManager.cs:40-47`):
+            // every overlay already in the same-priority list switches to
+            // FadeOut before the new one is appended (`AddLast`).
+            for &other in &self.overlay_order {
+                if other != id {
+                    self.board.deactivate(other);
+                }
+            }
             self.overlay_order.retain(|&x| x != id);
             self.overlay_order.push(id);
         }
@@ -642,6 +737,64 @@ impl FilterDriver {
         }
     }
 
+    /// Simulates the `FilterManager.Update` walk (`FilterManager.cs:90-127`):
+    /// returns for every `active_order` entry whether it passes the
+    /// `num > _activeFilterCount - _filterLimit` window at the moment the walk
+    /// reaches it. In C# `_activeFilterCount` drops inline when a drained node
+    /// leaves the list (`:117-124`), so a removal early in the walk widens the
+    /// window for the nodes after it in the same frame (A07-0145). `dt`
+    /// estimates each removal from the pre-update `Active`/`Opacity` state:
+    /// `!Active && max(Opacity - dt, 0) == 0`.
+    fn update_window(&self, dt: f32) -> Vec<bool> {
+        let mut active_count = self.filter_active_count() as isize;
+        let mut num = 0isize;
+        let mut flags = Vec::with_capacity(self.active_order.len());
+        for &entry in &self.active_order {
+            let counted = entry.priority() >= PRIORITY_THRESHOLD;
+            let mut flag = false;
+            if counted {
+                num += 1;
+                flag = num + FILTER_LIMIT as isize > active_count;
+            }
+            flags.push(flag);
+            let (active, opacity) = match entry {
+                ActiveEntry::Filter(id) => {
+                    (self.board.is_active(id), self.board.state_opacity(id))
+                }
+                ActiveEntry::TowerRow(i) => {
+                    (self.tower_rows[i].active, self.tower_rows[i].opacity)
+                }
+                ActiveEntry::MiniTowerRow(i) => {
+                    (self.minitower_rows[i].active, self.minitower_rows[i].opacity)
+                }
+                ActiveEntry::MoonLordRow(i) => {
+                    (self.moon_lord_rows[i].active, self.moon_lord_rows[i].opacity)
+                }
+            };
+            // `FilterManager.cs:117-124`: `!value.Active && value.Opacity == 0f`
+            // after the 1/s step; only counted nodes lower the counter (`:119-122`).
+            if counted && !active && opacity - dt <= 0.0 {
+                active_count -= 1;
+            }
+        }
+        flags
+    }
+
+    /// The `FilterManager.Update` window flag of `entry` from this frame's
+    /// [`FilterDriver::update_window`] walk (`true` when not listed).
+    fn entry_in_window(&self, window: &[bool], entry: ActiveEntry) -> bool {
+        match self.active_order.iter().position(|&e| e == entry) {
+            Some(pos) => window.get(pos).copied().unwrap_or(true),
+            None => true,
+        }
+    }
+
+    /// Whether the `Filters.Scene` entry `id` sits in `_activeFilters` and is
+    /// inside this frame's update window (`Filter.Update`, `FilterManager.cs:103-107`).
+    fn filter_update_flag(&self, window: &[bool], id: FilterId) -> bool {
+        self.board.in_list(id) && self.entry_in_window(window, ActiveEntry::Filter(id))
+    }
+
     /// [`FilterDriver::in_window`] for a per-row `_activeFilters` node.
     fn row_in_window(&self, entry: ActiveEntry) -> bool {
         match self.active_order.iter().position(|&e| e == entry) {
@@ -657,21 +810,13 @@ impl FilterDriver {
     /// instead of ramping. The board's own `order` omits the per-row
     /// tower/monolith nodes, so the window is computed over the unified
     /// [`FilterDriver::active_order`] here.
-    fn sync_window(&mut self) {
-        let active_count = self.filter_active_count();
+    fn sync_window(&mut self, window: &[bool]) {
         for id in FilterId::ALL {
             self.board.set_out_of_window(id, false);
         }
-        let mut num = 0usize;
-        for entry in &self.active_order {
-            if entry.priority() < PRIORITY_THRESHOLD {
-                continue;
-            }
-            num += 1;
-            // `!(num > activeFilterCount - _filterLimit)` (`FilterManager.cs:103`).
-            let outside = num + FILTER_LIMIT <= active_count;
+        for (entry, &flag) in self.active_order.iter().zip(window) {
             if let ActiveEntry::Filter(id) = *entry {
-                self.board.set_out_of_window(id, outside);
+                self.board.set_out_of_window(id, !flag);
             }
         }
     }
@@ -680,7 +825,7 @@ impl FilterDriver {
     /// each pillar/monolith/`FilterMoonLord` row drains or fills its own 1/s
     /// `Opacity`, and a list entry drops once `!Active && Opacity == 0`
     /// (`:117-124`).
-    fn step_rows_and_prune(&mut self, dt: f32) {
+    fn step_rows_and_prune(&mut self, dt: f32, window: &[bool]) {
         // `Main.ClearVisualPostProcessEffects` deactivates the board slots
         // directly (`saveglue.rs`); mirror that onto the per-row `Active` flags
         // so the rows fade out like `Filter.Deactivate` (`Filter.cs:44-47`)
@@ -709,11 +854,11 @@ impl FilterDriver {
         // latch) and the `Active & flag` fade-in; rows outside the window
         // (`flag` false) drain even while `Active`.
         let tower_in_window: [bool; 4] =
-            std::array::from_fn(|i| self.row_in_window(ActiveEntry::TowerRow(i)));
+            std::array::from_fn(|i| self.entry_in_window(window, ActiveEntry::TowerRow(i)));
         let minitower_in_window: [bool; 4] =
-            std::array::from_fn(|i| self.row_in_window(ActiveEntry::MiniTowerRow(i)));
+            std::array::from_fn(|i| self.entry_in_window(window, ActiveEntry::MiniTowerRow(i)));
         let moon_lord_in_window: [bool; 2] =
-            std::array::from_fn(|i| self.row_in_window(ActiveEntry::MoonLordRow(i)));
+            std::array::from_fn(|i| self.entry_in_window(window, ActiveEntry::MoonLordRow(i)));
         for i in 0..4 {
             step_row(&mut self.tower_rows[i], dt, tower_in_window[i]);
             step_row(&mut self.minitower_rows[i], dt, minitower_in_window[i]);
@@ -971,47 +1116,47 @@ impl FilterDriver {
         self.water.is_some()
     }
 
-    /// `SceneState.ApplyVisuals` (`SceneState.cs:64-253`), phase subset.
-    /// Contract (plan `**Produces:**`): returns the last visible tint
-    /// filter's parameters (`None` when no tint runs); the full stacked chain
-    /// is [`FilterDriver::chain`]. The `pass_index` field carries the WGSL
-    /// pass — the post branch forwards it to `apply_filter`.
-    pub(crate) fn apply_visuals(
+    /// `Filters.Scene.Update(gameTime)` + `Overlays.Scene.Update(gameTime)`
+    /// (`Main.cs:17316-17317`): the filter-list walk and shader clocks.
+    /// `FilterManager.Update` calls `Filter.Update` (`FilterManager.cs:105`,
+    /// `Filter.cs:20-24`) — which latches `UseGlobalOpacity(Opacity)` and runs
+    /// `_shader.Update` — BEFORE it steps `Opacity` (`FilterManager.cs:111-116`)
+    /// and removes a drained filter (`:117-124`), so the shader updates run for
+    /// the list as it stood before the step (the removal frame included).
+    /// `FilterManager.Update`'s priority/count window (`FilterManager.cs:100-116`):
+    /// sync the board's out-of-window flags from the unified list, and only
+    /// listed entries inside the window run `Filter.Update`'s shader update
+    /// (`:105`: `WaterShaderData.Update` / the storm shaders). A07-0145: the
+    /// window is walked with the live `_activeFilterCount` decrement on early
+    /// removals (`FilterManager.cs:90-127`).
+    ///
+    /// A07-0039: this half runs in the DoUpdate head on every accepted
+    /// non-capturing update — above the focus-pause return (`:17402-17413`),
+    /// the `gameMenu` return (`:17441-17447`) and the world-stepper gate
+    /// (`:17553`) — via `App::frame_head`. Only the `SceneState.Update` /
+    /// `ApplyVisuals` manage half stays on the step-gated tail
+    /// ([`FilterDriver::apply_visuals_tail`]).
+    pub(crate) fn update_filters_head(
         &mut self,
-        metrics: &SceneMetrics,
-        state: &mut SceneState,
-        inputs: &SceneVisualInputs<'_>,
-    ) -> Option<FilterParams> {
-        // `Main.Update` runs `Filters.Scene.Update(gameTime)` (`Main.cs:17316`)
-        // before `SceneState.Update` (`:18096`): the fades step first, then the
-        // conditions and parameters. `FilterManager.Update` calls
-        // `Filter.Update` (`FilterManager.cs:105`, `Filter.cs:20-24`) — which
-        // latches `UseGlobalOpacity(Opacity)` and runs `_shader.Update` —
-        // BEFORE it steps `Opacity` (`FilterManager.cs:111-116`) and removes a
-        // drained filter (`:117-124`), so the shader updates run for the list
-        // as it stood before the step (the removal frame included).
-        // `FilterManager.Update`'s priority/count window (`FilterManager.cs:100-116`):
-        // sync the board's out-of-window flags from the unified list, and only
-        // listed entries inside the window run `Filter.Update`'s shader
-        // update (`:105`: `WaterShaderData.Update` / the storm shaders).
-        self.sync_window();
-        let water_updating = self.filter_in_window(FilterId::WaterDistortion);
-        let sandstorm_updating = self.filter_in_window(FilterId::Sandstorm);
-        let blizzard_updating = self.filter_in_window(FilterId::Blizzard);
-        self.board.update(inputs.dt);
+        dt: f32,
+        wind_speed_current: f32,
+        update_visual_effects: bool,
+    ) {
+        let window = self.update_window(dt);
+        self.sync_window(&window);
+        let water_updating = self.filter_update_flag(&window, FilterId::WaterDistortion);
+        let sandstorm_updating = self.filter_update_flag(&window, FilterId::Sandstorm);
+        let blizzard_updating = self.filter_update_flag(&window, FilterId::Blizzard);
+        self.board.update(dt);
         // The per-row pillar/monolith fades step in the same walk, and the
         // list drops inactive rows at opacity 0 (`FilterManager.cs:117-124`).
-        self.step_rows_and_prune(inputs.dt);
-        // `Main.tileColor` (`ApplyColorOfTheSkiesToTiles`, `Main.cs:64891-64899`)
-        // is a Main static in the C#; cache it so consumers outside this pass
-        // (the keyboard text lerp) see the same frame value.
-        self.tile_color = inputs.tile_color;
+        self.step_rows_and_prune(dt, &window);
         // `WaterShaderData.Update` (`WaterShaderData.cs:112-129`) rides the
         // same list walk; its clock uses the previous frame's UseIntensity and
         // only advances while `!FocusHelper.PauseLiquidRenderer`
         // (`WaterShaderData.cs:119`, i.e. `FocusHelper.GameplayActive`).
-        if water_updating && inputs.update_visual_effects {
-            self.water_fx.update(inputs.dt);
+        if water_updating && update_visual_effects {
+            self.water_fx.update(dt);
         }
         // The storm shaders' `Update` runs every frame their filter sits in
         // the active list — `FilterManager.Update` → `Filter.Update` →
@@ -1020,19 +1165,57 @@ impl FilterDriver {
         // `FocusHelper.UpdateVisualEffects` gates only the texture scroll
         // (`SandstormShaderData.cs:15-18`, `BlizzardShaderData.cs:27-30`).
         if sandstorm_updating {
-            self.sandstorm_fx.update_sandstorm_at(
-                inputs.wind_speed_current,
-                inputs.dt,
-                inputs.update_visual_effects,
-            );
+            self.sandstorm_fx
+                .update_sandstorm_at(wind_speed_current, dt, update_visual_effects);
         }
         if blizzard_updating {
-            self.blizzard_fx.update_blizzard_at(
-                inputs.wind_speed_current,
-                inputs.dt,
-                inputs.update_visual_effects,
-            );
+            self.blizzard_fx
+                .update_blizzard_at(wind_speed_current, dt, update_visual_effects);
         }
+    }
+
+    /// `SceneState.ApplyVisuals` (`SceneState.cs:64-253`), phase subset.
+    /// Contract (plan `**Produces:**`): returns the last visible tint
+    /// filter's parameters (`None` when no tint runs); the full stacked chain
+    /// is [`FilterDriver::chain`]. The `pass_index` field carries the WGSL
+    /// pass — the post branch forwards it to `apply_filter`.
+    /// Fused single-call form (`Filters.Scene.Update` head + `ApplyVisuals`
+    /// tail) for direct callers/tests; production runs the head in
+    /// `App::frame_head` ([`FilterDriver::update_filters_head`]) and the tail
+    /// at the step-gated `SceneState.Update` slot
+    /// ([`FilterDriver::apply_visuals_tail`]).
+    pub(crate) fn apply_visuals(
+        &mut self,
+        metrics: &SceneMetrics,
+        state: &mut SceneState,
+        inputs: &SceneVisualInputs<'_>,
+    ) -> Option<FilterParams> {
+        // `Main.Update` runs `Filters.Scene.Update(gameTime)` (`Main.cs:17316`)
+        // before `SceneState.Update` (`:18096`): the fades step first, then the
+        // conditions and parameters.
+        self.update_filters_head(
+            inputs.dt,
+            inputs.wind_speed_current,
+            inputs.update_visual_effects,
+        );
+        self.apply_visuals_tail(metrics, state, inputs)
+    }
+
+    /// The `SceneState.Update` → `ApplyVisuals` half only: manages the filter
+    /// rows from the scanned metrics and rebuilds the visible uniforms. A07-0039:
+    /// the `Filters.Scene.Update`/`Overlays.Scene.Update` stepping already ran
+    /// in `App::frame_head` ([`FilterDriver::update_filters_head`]); this half
+    /// does not advance any opacity or shader clock.
+    pub(crate) fn apply_visuals_tail(
+        &mut self,
+        metrics: &SceneMetrics,
+        state: &mut SceneState,
+        inputs: &SceneVisualInputs<'_>,
+    ) -> Option<FilterParams> {
+        // `Main.tileColor` (`ApplyColorOfTheSkiesToTiles`, `Main.cs:64891-64899`)
+        // is a Main static in the C#; cache it so consumers outside this pass
+        // (the keyboard text lerp) see the same frame value.
+        self.tile_color = inputs.tile_color;
         // S1-G-6: the MoonLordShake gate — `NPC.MoonLordCountdown > 0`
         // (`Main.cs:66810-66823`). `Main.Update` runs `UpdateWorld_Time` (the
         // direct `Filters.Scene.Activate/Deactivate("MoonLordShake")` calls)
@@ -1253,6 +1436,61 @@ impl FilterDriver {
         self.manage(
             FilterId::WaterDistortion,
             water_distortion_active(self.wave_quality),
+            inputs.skip_transitions,
+        );
+        // A07-0016: the DD2 crystal filters are driven outside
+        // `ManageSpecialBiomeVisuals`: the 672 defeat-scene marker
+        // (`Projectile.cs:36955-37022`) and the winning Eternia crystal's draw
+        // (`Main.cs:24501-24515`). `DD2Event.UpdateTime` deactivates all three
+        // while the event is not ongoing (`DD2Event.cs:197-202`).
+        let dst = inputs.crystal_destruction.filter(|_| inputs.dd2_ongoing);
+        let dst_wanted = dst.is_some_and(|c| c.state != 3);
+        if let Some(c) = dst {
+            match c.state {
+                0 => {
+                    // `:36965-36968`: intensity ramps to 1 over 120 ticks
+                    // (`localAI[0] / 120`); vortex 2x, progress 0, target Center.
+                    let num = (c.local_ai0 / 120.0).min(1.0);
+                    self.crystal_destruction_color_intensity = Some(num);
+                    self.crystal_destruction_vortex = Some((num * 2.0, 0.0, c.center));
+                }
+                1 => {
+                    // `:36991-36994`: intensity pinned to 1 / 2.
+                    self.crystal_destruction_color_intensity = Some(1.0);
+                    self.crystal_destruction_vortex = Some((2.0, 0.0, c.center));
+                }
+                2 => {
+                    // `:37004-37007`: vortex intensity 2, progress
+                    // `(localAI[0] / 300) * 30`; the target persists.
+                    let target = self
+                        .crystal_destruction_vortex
+                        .map_or(c.center, |(_, _, target)| target);
+                    self.crystal_destruction_vortex =
+                        Some((2.0, (c.local_ai0 / 300.0) * 30.0, target));
+                }
+                _ => {}
+            }
+        }
+        self.manage(
+            FilterId::CrystalDestructionColor,
+            dst_wanted,
+            inputs.skip_transitions,
+        );
+        self.manage(
+            FilterId::CrystalDestructionVortex,
+            dst_wanted,
+            inputs.skip_transitions,
+        );
+        // `Main.cs:24501-24515` (NPC 548 draw, `ai[1] == 2`): CrystalWin
+        // activates at the crystal's center; `UseProgress` is written on the
+        // already-active frames and `UseTargetPosition` every frame.
+        let crystal_win = inputs.crystal_win.filter(|_| inputs.dd2_ongoing);
+        if let Some((progress, center)) = crystal_win {
+            self.crystal_win = Some((progress, center));
+        }
+        self.manage(
+            FilterId::CrystalWin,
+            crystal_win.is_some(),
             inputs.skip_transitions,
         );
         self.moon_lord_shake = if self.board.is_visible(FilterId::MoonLordShake)
@@ -1746,6 +1984,8 @@ impl FilterDriver {
                     inputs.world_time,
                     inputs.moon_phase,
                     state.blood_moon,
+                    inputs.star_game,
+                    inputs.stars_hit,
                 );
                 params.color = [color[0], color[1], color[2], 0.0];
                 params.intensity = intensity;
@@ -1844,6 +2084,34 @@ impl FilterDriver {
                 );
                 params.target_pos = target;
                 self.latest_filter_strength = strength;
+            }
+            // `ScreenEffectInitializer.cs:42`: UseColor(1, 0, 0.75),
+            // UseIntensity(1), UseOpacity(0.8); the 672 marker writes
+            // `UseIntensity` (`Projectile.cs:36966,36992`).
+            FilterId::CrystalDestructionColor => {
+                params.pass_index = tr_render::PassId::CRYSTAL_DESTRUCTION_COLOR.0;
+                params.color = [1.0, 0.0, 0.75, 0.0];
+                params.intensity = self.crystal_destruction_color_intensity.unwrap_or(1.0);
+                params.opacity *= 0.8;
+            }
+            // `:43`: UseImage(noise); `Projectile.cs:36967-36968,36993-36994,37007`
+            // writes `UseIntensity`/`UseProgress`/`UseTargetPosition`.
+            FilterId::CrystalDestructionVortex => {
+                params.pass_index = tr_render::PassId::CRYSTAL_DESTRUCTION_VORTEX.0;
+                let (intensity, progress, target) = self
+                    .crystal_destruction_vortex
+                    .unwrap_or((1.0, 0.0, [0.0, 0.0]));
+                params.intensity = intensity;
+                params.progress = progress;
+                params.target_pos = target;
+            }
+            // `:44`: no parameters; `Main.cs:24505-24514` writes `UseProgress`
+            // and `UseTargetPosition`.
+            FilterId::CrystalWin => {
+                params.pass_index = tr_render::PassId::CRYSTAL_WIN.0;
+                let (progress, target) = self.crystal_win.unwrap_or((0.0, [0.0, 0.0]));
+                params.progress = progress;
+                params.target_pos = target;
             }
             // Never tint winners (`FilterBoard::winner` pools `FILTERS`):
             // their uniforms are built in `apply_visuals`; the tower/monolith
@@ -1965,7 +2233,12 @@ mod tests {
             day_time: true,
             world_time: 0.0,
             moon_phase: 0,
+            star_game: false,
+            stars_hit: 0,
             update_visual_effects: true,
+            dd2_ongoing: false,
+            crystal_destruction: None,
+            crystal_win: None,
         }
     }
 
@@ -3679,9 +3952,10 @@ mod tests {
         assert!(driver.in_window(2));
         assert!(driver.in_window(17));
 
-        driver.sync_window();
+        let window = driver.update_window(0.25);
+        driver.sync_window(&window);
         driver.board.update(0.25);
-        driver.step_rows_and_prune(0.25);
+        driver.step_rows_and_prune(0.25, &window);
 
         // HeatDistortion (pos 0): `Filter.Update` skipped -> global opacity
         // stays 0 and Opacity drains from the snapped 1 to 0.75.
@@ -3722,5 +3996,373 @@ mod tests {
         driver.active_order.truncate(16);
         assert!(driver.in_window(0));
         assert!(driver.in_window(15));
+    }
+
+    /// A07-0016: the DD2 crystal filters are driven by the 672 defeat marker
+    /// (`Projectile.cs:36955-37022`) and the winning Eternia crystal's draw
+    /// (`Main.cs:24501-24515`); their passes/uniforms reach the chain and
+    /// deactivation drains them to invisible.
+    #[test]
+    fn a07_0016_crystal_filters_activate_and_emit_params() {
+        let metrics = SceneMetrics::new();
+        let mut state = SceneState::new();
+        let storm = Sandstorm::new();
+        let mut inputs = inputs_with(&storm);
+        inputs.dd2_ongoing = true;
+        inputs.crystal_destruction = Some(CrystalDestructionInput {
+            state: 0,
+            local_ai0: 60.0,
+            center: [100.0, 200.0],
+        });
+        let mut driver = FilterDriver::new();
+        driver.use_heat_distortion = false;
+        driver.wave_quality = 0;
+        // Activation frame: `Filter.Activate` latches global opacity 0
+        // (`Filter.cs:37-42`), so nothing applies yet.
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        assert!(driver.board.is_active(FilterId::CrystalDestructionColor));
+        assert!(driver.board.is_active(FilterId::CrystalDestructionVortex));
+        assert!(!driver
+            .chain(false)
+            .iter()
+            .any(|p| p.pass == PassId::CRYSTAL_DESTRUCTION_COLOR));
+
+        // Next frame: `Filters.Scene.Update` latches the previous opacity and
+        // steps the 1/s ramp (`FilterManager.cs:103-116`); after A07-0039 the
+        // tail runs after that head, so the render opacity is non-zero on the
+        // third call. State 0, `localAI[0]` 60: `num1017 = min(1, 60/120) = 0.5`.
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        let passes = driver.chain(false);
+        let color = passes
+            .iter()
+            .find(|p| p.pass == PassId::CRYSTAL_DESTRUCTION_COLOR)
+            .expect("CrystalDestructionColor visible");
+        let vortex = passes
+            .iter()
+            .find(|p| p.pass == PassId::CRYSTAL_DESTRUCTION_VORTEX)
+            .expect("CrystalDestructionVortex visible");
+        assert_eq!(color.params.color, [1.0, 0.0, 0.75, 0.0]);
+        assert!((color.params.intensity - 0.5).abs() < 1e-6);
+        assert!((color.params.opacity - 0.8 * (1.0 / 60.0)).abs() < 1e-6);
+        assert!((vortex.params.intensity - 1.0).abs() < 1e-6);
+        assert_eq!(vortex.params.progress, 0.0);
+        assert_eq!(vortex.params.target_pos, [100.0, 200.0]);
+
+        // State 1 (`:36991-36994`): intensities pinned to 1 and 2.
+        inputs.crystal_destruction = Some(CrystalDestructionInput {
+            state: 1,
+            local_ai0: 10.0,
+            center: [110.0, 210.0],
+        });
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        let passes = driver.chain(false);
+        let color = passes
+            .iter()
+            .find(|p| p.pass == PassId::CRYSTAL_DESTRUCTION_COLOR)
+            .unwrap();
+        let vortex = passes
+            .iter()
+            .find(|p| p.pass == PassId::CRYSTAL_DESTRUCTION_VORTEX)
+            .unwrap();
+        assert_eq!(color.params.intensity, 1.0);
+        assert_eq!(vortex.params.intensity, 2.0);
+        assert_eq!(vortex.params.progress, 0.0);
+        assert_eq!(vortex.params.target_pos, [110.0, 210.0]);
+
+        // State 2 (`:37004-37007`): vortex progress = (localAI[0]/300)*30,
+        // target persists; `CrystalWin` (`Main.cs:24501-24515`) carries the
+        // clamped progress and the crystal centre.
+        inputs.crystal_destruction = Some(CrystalDestructionInput {
+            state: 2,
+            local_ai0: 150.0,
+            center: [999.0, 999.0],
+        });
+        inputs.crystal_win = Some((0.5, [40.0, 50.0]));
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        // CrystalWin activates on the first call; the third call latches dt
+        // into its render opacity (same one-frame trail as the head/tail split).
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        let passes = driver.chain(false);
+        let vortex = passes
+            .iter()
+            .find(|p| p.pass == PassId::CRYSTAL_DESTRUCTION_VORTEX)
+            .unwrap();
+        assert_eq!(vortex.params.intensity, 2.0);
+        assert!((vortex.params.progress - 15.0).abs() < 1e-6);
+        assert_eq!(vortex.params.target_pos, [110.0, 210.0]);
+        let win = passes
+            .iter()
+            .find(|p| p.pass == PassId::CRYSTAL_WIN)
+            .expect("CrystalWin visible");
+        assert_eq!(win.params.progress, 0.5);
+        assert_eq!(win.params.target_pos, [40.0, 50.0]);
+
+        // State 3 (`:37018-37022`): both destruction filters deactivate and
+        // drain to invisible within ~1 s.
+        inputs.crystal_destruction = Some(CrystalDestructionInput {
+            state: 3,
+            local_ai0: 0.0,
+            center: [0.0, 0.0],
+        });
+        for _ in 0..70 {
+            driver.apply_visuals(&metrics, &mut state, &inputs);
+        }
+        let passes = driver.chain(false);
+        assert!(!passes
+            .iter()
+            .any(|p| p.pass == PassId::CRYSTAL_DESTRUCTION_COLOR));
+        assert!(!passes
+            .iter()
+            .any(|p| p.pass == PassId::CRYSTAL_DESTRUCTION_VORTEX));
+        assert!(!driver
+            .active_order
+            .contains(&ActiveEntry::Filter(FilterId::CrystalDestructionColor)));
+        assert!(!driver
+            .active_order
+            .contains(&ActiveEntry::Filter(FilterId::CrystalDestructionVortex)));
+
+        // `DD2Event.UpdateTime` (`DD2Event.cs:197-202`): `!Ongoing`
+        // deactivates CrystalWin too.
+        inputs.crystal_destruction = None;
+        inputs.dd2_ongoing = false;
+        for _ in 0..70 {
+            driver.apply_visuals(&metrics, &mut state, &inputs);
+        }
+        assert!(!driver.board.is_active(FilterId::CrystalWin));
+        assert!(!driver
+            .chain(false)
+            .iter()
+            .any(|p| p.pass == PassId::CRYSTAL_WIN));
+    }
+
+    /// A07-0144: `OverlayManager.OnActivate` (`OverlayManager.cs:40-47`)
+    /// switches every already-listed overlay of the same priority to FadeOut
+    /// when a new one activates.
+    #[test]
+    fn a07_0144_overlay_activation_fades_out_previous_overlay() {
+        let mut driver = FilterDriver::new();
+        driver.manage_overlay(FilterId::SandstormOverlay, true, true);
+        assert!(driver.board.is_active(FilterId::SandstormOverlay));
+        // Activating Blizzard while Sandstorm is active: Sandstorm -> FadeOut.
+        driver.manage_overlay(FilterId::BlizzardOverlay, true, true);
+        assert_eq!(
+            driver.overlay_order,
+            vec![FilterId::SandstormOverlay, FilterId::BlizzardOverlay]
+        );
+        driver.board.update(0.25);
+        assert!(
+            (driver.board.state_opacity(FilterId::SandstormOverlay) - 0.75).abs() < 1e-6,
+            "old overlay fades out"
+        );
+        assert_eq!(
+            driver.board.state_opacity(FilterId::BlizzardOverlay),
+            1.0,
+            "new overlay stays on"
+        );
+        // The old overlay drains to Inactive and leaves the list.
+        for _ in 0..4 {
+            driver.board.update(0.25);
+        }
+        assert!(!driver.board.is_active(FilterId::SandstormOverlay));
+        driver.manage_overlay(FilterId::SandstormOverlay, false, false);
+        assert_eq!(driver.overlay_order, vec![FilterId::BlizzardOverlay]);
+    }
+
+    /// A07-0145: `FilterManager.Update` decrements `_activeFilterCount`
+    /// inline when a drained node leaves the list (`FilterManager.cs:117-124`),
+    /// widening `num > _activeFilterCount - _filterLimit` (`:100-108`) for the
+    /// nodes after it in the same walk.
+    #[test]
+    fn a07_0145_filter_window_uses_live_active_count_during_update() {
+        let mut driver = FilterDriver::new();
+        for id in [FilterId::Tower, FilterId::MiniTower, FilterId::MoonLord] {
+            driver.board.manage(id, true, true);
+        }
+        // Position 0: an inactive filter whose opacity drains to 0 this tick
+        // (`!Active && Opacity - dt <= 0`), so C# removes it inline and lowers
+        // `_activeFilterCount` from 18 to 17.
+        driver.board.manage(FilterId::HeatDistortion, true, true);
+        driver.board.deactivate(FilterId::HeatDistortion);
+        driver.board.update(0.99);
+        assert!(!driver.board.is_active(FilterId::HeatDistortion));
+        assert!((driver.board.state_opacity(FilterId::HeatDistortion) - 0.01).abs() < 1e-6);
+
+        // 17 more counted nodes -> 18 total; static window: num 1, 2 outside
+        // (`1+16 <= 18`, `2+16 <= 18`), num >= 3 inside.
+        let filters = [
+            FilterId::BloodMoon,
+            FilterId::Noir,
+            FilterId::Sepia,
+            FilterId::Graveyard,
+            FilterId::Crt,
+            FilterId::Test2,
+            FilterId::WaterDistortion,
+        ];
+        for &id in &filters {
+            driver.board.manage(id, true, true); // Active, Opacity 1, global 0
+        }
+        driver.tower_rows[0].active = true;
+        driver.tower_rows[0].opacity = 0.25;
+        let mut order = vec![
+            ActiveEntry::Filter(FilterId::HeatDistortion),
+            ActiveEntry::TowerRow(0),
+        ];
+        for i in 1..4 {
+            driver.tower_rows[i].active = true;
+            driver.tower_rows[i].opacity = 0.25;
+            order.push(ActiveEntry::TowerRow(i));
+        }
+        for i in 0..4 {
+            driver.minitower_rows[i].active = true;
+            driver.minitower_rows[i].opacity = 0.25;
+            order.push(ActiveEntry::MiniTowerRow(i));
+        }
+        for i in 0..2 {
+            driver.moon_lord_rows[i].active = true;
+            driver.moon_lord_rows[i].opacity = 0.25;
+            order.push(ActiveEntry::MoonLordRow(i));
+        }
+        for &id in &filters {
+            order.push(ActiveEntry::Filter(id));
+        }
+        assert_eq!(order.len(), 18);
+        driver.active_order = order;
+        // The post-Update (EndCapture) window still sees both early nodes out.
+        assert!(!driver.in_window(0));
+        assert!(!driver.in_window(1));
+
+        let window = driver.update_window(0.25);
+        // Pos 0 is outside (and removed); pos 1 sees the lowered count (17):
+        // `2 + 16 > 17` -> inside, unlike the static `2 + 16 <= 18`.
+        assert!(!window[0]);
+        assert!(window[1], "early removal widens the window for the next node");
+        assert!(window[2]);
+        driver.sync_window(&window);
+        driver.board.update(0.25);
+        driver.step_rows_and_prune(0.25, &window);
+
+        // TowerRow(0) (pos 1) was in the window: ramps 0.25 -> 0.5, latches 0.25.
+        assert!((driver.tower_rows[0].opacity - 0.5).abs() < 1e-6);
+        assert!((driver.tower_rows[0].global_opacity - 0.25).abs() < 1e-6);
+        // BloodMoon latches global opacity 1 and stays 1.
+        assert_eq!(driver.board.state_opacity(FilterId::BloodMoon), 1.0);
+        assert_eq!(driver.board.opacity(FilterId::BloodMoon), 1.0);
+        // The drained HeatDistortion node left the list.
+        assert!(!driver
+            .active_order
+            .contains(&ActiveEntry::Filter(FilterId::HeatDistortion)));
+        assert_eq!(driver.active_order.len(), 17);
+    }
+
+    /// A07-0039 — `Filters.Scene.Update`/`Overlays.Scene.Update` (`Main.cs:17316-17317`)
+    /// is the DoUpdate-head half: `update_filters_head` steps the board and
+    /// latches `UseGlobalOpacity`, while `apply_visuals_tail` (the step-gated
+    /// `SceneState.Update` → `ApplyVisuals` slot) only manages/rebuilds params
+    /// and never advances an opacity on its own.
+    #[test]
+    fn a07_0039_filters_head_steps_and_tail_only_manages() {
+        let mut metrics = SceneMetrics::new();
+        metrics.center = [1600.0, 400.0];
+        let mut state = SceneState::new();
+        state.graveyard_visual_intensity = 1.0;
+        let storm = Sandstorm::new();
+        let mut inputs = inputs_with(&storm);
+        inputs.skip_transitions = true;
+        let mut driver = FilterDriver::new();
+        // Activation/skip frame: manage only latches global opacity 0.
+        assert!(
+            driver
+                .apply_visuals(&metrics, &mut state, &inputs)
+                .is_none(),
+            "activation frame draws no filter (`Filter.cs:37-42`)"
+        );
+        // The tail alone never steps `Filter.Update` / `_globalOpacity`.
+        inputs.skip_transitions = false;
+        assert!(
+            driver
+                .apply_visuals_tail(&metrics, &mut state, &inputs)
+                .is_none(),
+            "apply_visuals_tail does not step the board"
+        );
+        assert!(
+            driver
+                .apply_visuals_tail(&metrics, &mut state, &inputs)
+                .is_none(),
+            "still not stepped after a second tail-only call"
+        );
+        // The head steps the active filter; the tail then reports it visible.
+        driver.update_filters_head(inputs.dt, inputs.wind_speed_current, true);
+        let params = driver
+            .apply_visuals_tail(&metrics, &mut state, &inputs)
+            .expect("the head stepped the active filter");
+        assert_eq!(params.pass_index, tr_render::PassId::GRAVEYARD.0);
+        assert_eq!(params.opacity, 1.0);
+    }
+
+    /// A09-0327 / `Main.cs:63713-63725`: Draw's `gameMenu` block activates
+    /// `Sepia` directly while a Don't Starve world generates and deactivates
+    /// it once generation ends (the fade steps through `Filters.Scene.Update`).
+    /// The port's menu never runs `SceneState.ApplyVisuals`, so
+    /// `manage_menu_sepia` owns both the row and its uniform; the pass is
+    /// emitted while active/fading and gone after the 1 s fade-out.
+    #[test]
+    fn a09_0327_menu_dont_starve_generation_toggles_sepia() {
+        let mut driver = FilterDriver::new();
+        // Not generating: the plain menu has no Sepia row.
+        driver.manage_menu_sepia(false, 100.0, 200.0, 0.0, true, 13500.0, 0, false, false, 0);
+        assert!(!driver.board.is_active(FilterId::Sepia));
+        assert!(driver.chain(false).is_empty());
+
+        // Don't Starve generation live: activate directly from Draw.
+        let args = (100.0_f32, 200.0_f32, 0.0_f32, true, 13500.0_f64, 0, false, false, 0);
+        driver.manage_menu_sepia(true, args.0, args.1, args.2, args.3, args.4, args.5, args.6, args.7, args.8);
+        assert!(driver.board.is_active(FilterId::Sepia));
+        assert!(driver
+            .active_order
+            .contains(&ActiveEntry::Filter(FilterId::Sepia)));
+        // `Filter.Activate` latches `_globalOpacity` 0; two `Filters.Scene.Update`
+        // steps bring the latched render opacity to 0.5 (one-frame trail).
+        driver.update_filters_head(0.5, 0.0, true);
+        driver.update_filters_head(0.5, 0.0, true);
+        driver.manage_menu_sepia(true, args.0, args.1, args.2, args.3, args.4, args.5, args.6, args.7, args.8);
+        let chain = driver.chain(false);
+        let sepia = chain
+            .iter()
+            .find(|p| p.pass == tr_render::PassId::SEPIA)
+            .expect("Sepia pass while generating");
+        assert!((sepia.params.opacity - 0.5).abs() < 1e-6, "latched 0.5, got {}", sepia.params.opacity);
+        let (color, intensity, progress) = tr_core::scene::sepia_shader_params(
+            args.0, args.1, args.2, args.3, args.4, args.5, args.6, args.7, args.8,
+        );
+        assert_eq!(sepia.params.color, [color[0], color[1], color[2], 0.0]);
+        assert_eq!(sepia.params.intensity, intensity);
+        assert_eq!(sepia.params.progress, progress);
+
+        // Generation ended: Deactivate → the fade-out keeps the (rebuilt)
+        // uniform until the row drains at 0 (`FilterManager.cs:109-124`).
+        driver.manage_menu_sepia(false, args.0, args.1, args.2, args.3, args.4, args.5, args.6, args.7, args.8);
+        assert!(!driver.board.is_active(FilterId::Sepia));
+        driver.update_filters_head(0.25, 0.0, true);
+        driver.manage_menu_sepia(false, args.0, args.1, args.2, args.3, args.4, args.5, args.6, args.7, args.8);
+        assert!(
+            driver.chain(false).iter().any(|p| p.pass == tr_render::PassId::SEPIA),
+            "fade-out still renders the Sepia pass"
+        );
+        for _ in 0..3 {
+            driver.update_filters_head(0.25, 0.0, true);
+            driver.manage_menu_sepia(false, args.0, args.1, args.2, args.3, args.4, args.5, args.6, args.7, args.8);
+        }
+        assert!(driver.chain(false).is_empty(), "fade drained: no pass");
+        assert!(!driver
+            .active_order
+            .contains(&ActiveEntry::Filter(FilterId::Sepia)));
+
+        // Wiring: the menu Draw block reads the running job's resolved seed
+        // flags (the sentinel menu world does not carry DONT_STARVE).
+        let draw = include_str!("frame/draw.rs").replace("\r\n", "\n");
+        assert!(draw.contains("filter_driver.manage_menu_sepia("));
+        assert!(draw.contains("j.seed_flags\n                                    .contains(tr_core::seeds::SeedFlags::DONT_STARVE)"));
     }
 }

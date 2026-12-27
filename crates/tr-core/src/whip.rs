@@ -212,13 +212,16 @@ pub fn fill_whip_control_points(i: &WhipCurveInputs, settings: &WhipSettings) ->
     };
     for s in 0..settings.segments {
         let num14 = num4 * (s as f32 / settings.segments as f32) * num9 * num13;
-        let vector4 = vector + Vec2::from_angle(num10) * num8;
-        let vector5 = vector3 + Vec2::from_angle(num12) * (num8 * 2.0);
-        let vector6 = vector2 + Vec2::from_angle(num11) * (num8 * 2.0);
+        // `Projectile.cs:49181-49187`: `ToRotationVector2()` (`Utils.cs:1733-1736`)
+        // is `(float)Math.Cos/Sin`, and XNA `Vector2.Lerp(a, b, t)` is `a + (b - a) * t`.
+        // `Vector2::from_angle` / glam `lerp` differ by 1-2 ULP (A05-0196).
+        let vector4 = vector + to_rotation_vector2(num10) * num8;
+        let vector5 = vector3 + to_rotation_vector2(num12) * (num8 * 2.0);
+        let vector6 = vector2 + to_rotation_vector2(num11) * (num8 * 2.0);
         let num15 = 1.0 - num5;
         let num16 = 1.0 - num15 * num15;
-        let lerp_outer = vector5.lerp(vector4, num16 * 0.9 + 0.1);
-        let lerp_inner = vector6.lerp(lerp_outer, num16 * 0.7 + 0.3);
+        let lerp_outer = xna_lerp(vector5, vector4, num16 * 0.9 + 0.1);
+        let lerp_inner = xna_lerp(vector6, lerp_outer, num16 * 0.7 + 0.3);
         let spinningpoint = arm_position + (lerp_inner - arm_position) * Vec2::new(1.0, num3);
         control_points.push(rotate_by(
             spinningpoint,
@@ -235,9 +238,26 @@ pub fn fill_whip_control_points(i: &WhipCurveInputs, settings: &WhipSettings) ->
     control_points
 }
 
-/// `Vector2.RotatedBy(point, angle, center)` — rotate `point` about `center`.
+/// `Utils.ToRotationVector2(float)` (`Utils.cs:1733-1736`): the trig runs in
+/// double (`Math.Cos`/`Math.Sin`) before the cast back to float (A05-0196).
+fn to_rotation_vector2(angle: f32) -> Vec2 {
+    let a = angle as f64;
+    Vec2::new(a.cos() as f32, a.sin() as f32)
+}
+
+/// XNA `Vector2.Lerp(a, b, t)` = `a + (b - a) * t` per component; glam's
+/// `Vec2::lerp` is `a * (1 - t) + b * t`, which rounds differently (A05-0196).
+fn xna_lerp(a: Vec2, b: Vec2, t: f32) -> Vec2 {
+    a + (b - a) * t
+}
+
+/// `Vector2.RotatedBy(point, angle, center)` (`Utils.cs:1744-1753`) — rotate
+/// `point` about `center`. The angle is widened to double for `Math.Cos/Sin`
+/// and the result cast back to float (A05-0196).
 pub fn rotate_by(point: Vec2, angle: f32, center: Vec2) -> Vec2 {
-    let (sin, cos) = angle.sin_cos();
+    let a = angle as f64;
+    let sin = a.sin() as f32;
+    let cos = a.cos() as f32;
     let d = point - center;
     center + Vec2::new(d.x * cos - d.y * sin, d.x * sin + d.y * cos)
 }
@@ -1072,6 +1092,46 @@ mod tests {
             "seg10 {:?} must follow the corrected spiral",
             pts[10]
         );
+    }
+
+    /// A05-0196 — `FillWhipControlPoints` (`Projectile.cs:49181-49191`):
+    /// `ToRotationVector2`/`RotatedBy` run the trig in double before the float
+    /// cast (`Utils.cs:1733-1753`), and XNA `Vector2.Lerp` is `a + (b - a) * t`.
+    #[test]
+    fn a05_0196_curve_uses_f64_trig_and_xna_lerp() {
+        // `(float)Math.Cos(0.7f)`, `(float)Math.Sin(0.7f)`.
+        let v = to_rotation_vector2(0.7);
+        assert_eq!(v.x.to_bits(), 0x3f43_ccb3, "cos {}", v.x);
+        assert_eq!(v.y.to_bits(), 0x3f24_eb73, "sin {}", v.y);
+        for k in 0..256 {
+            let angle = (k as f32) * 0.0371 - 4.7;
+            let a = angle as f64;
+            assert_eq!(
+                to_rotation_vector2(angle),
+                Vec2::new(a.cos() as f32, a.sin() as f32),
+                "angle {angle}"
+            );
+            let p = Vec2::new(13.25, -7.5);
+            let c = Vec2::new(100.0, 100.0);
+            let (sin, cos) = (a.sin() as f32, a.cos() as f32);
+            let d = p - c;
+            assert_eq!(
+                rotate_by(p, angle, c),
+                c + Vec2::new(d.x * cos - d.y * sin, d.x * sin + d.y * cos),
+                "rotated angle {angle}"
+            );
+        }
+        // XNA `Vector2.Lerp(a, b, t)` is `a + (b - a) * t`:
+        // `-2 + (-1.9 - -2) * 0.01` = -1.9998999 (0xbfffdf3b); glam's
+        // `a * (1 - t) + b * t` rounds to 0xbfffdf3c.
+        let lerped = xna_lerp(Vec2::new(-2.0, -2.0), Vec2::new(-1.9, -1.9), 0.01);
+        assert_eq!(lerped.x.to_bits(), 0xbfff_df3b, "x = {}", lerped.x);
+        assert_eq!(lerped.y.to_bits(), 0xbfff_df3b, "y = {}", lerped.y);
+        let glam = Vec2::new(-2.0f32 * (1.0 - 0.01) + -1.9f32 * 0.01, 0.0);
+        assert_ne!(glam.x.to_bits(), lerped.x.to_bits(), "discriminates glam's lerp");
+        // `0.1 + (1.3 - 0.1) * 0.05` = 0.16 (0x3e23d70a).
+        let simple = xna_lerp(Vec2::new(0.1, 0.1), Vec2::new(1.3, 1.3), 0.05);
+        assert_eq!(simple.x.to_bits(), 0x3e23_d70a, "x = {}", simple.x);
     }
 
     #[test]

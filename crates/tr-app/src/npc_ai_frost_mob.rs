@@ -328,8 +328,10 @@ pub fn flocko_ai(s: &mut FrostMobState, target: &FrostTarget, day_time: bool) {
 /// verbatim. The six `Main.rand` draws of the shot arm (`:34314-34325`)
 /// ride `rng` in the C# order: `Next(-35,36)` ×2 (aim jitter),
 /// `Next(-20,21)` ×2 (aim scale, ×0.015), `Next(-20,21)` ×2 (speed
-/// scale, ×0.0125). The `Main.netMode != 1` gate (`:34306`) is the
-/// port's always-true server/local path. `TargetClosest()` (`:34278`)
+/// scale, ×0.0125). The `Main.netMode != 1` gate (`:34306`) rides
+/// [`elf_copter_ai_net`]'s `net_mode` (A02-0027); this wrapper keeps the
+/// server/local `0` for the pure dispatch and the module witnesses.
+/// `TargetClosest()` (`:34278`)
 /// is the caller's job. `Collision.CanHit(Center,1,1, player.Center,1,1)`
 /// (`:34289`) rides the shared `projectile::can_hit` walk.
 pub fn elf_copter_ai(
@@ -339,6 +341,21 @@ pub fn elf_copter_ai(
     day_time: bool,
     rng: &mut UnifiedRandom,
     shots: &mut Vec<FrostShot>,
+) {
+    elf_copter_ai_net(s, world, target, day_time, rng, shots, 0);
+}
+
+/// [`elf_copter_ai`] with the live `Main.netMode` (A02-0027): a client
+/// (`net_mode == 1`) skips the `localAI[0]` cadence, the six shot draws and
+/// the shot (`NPC.cs:34306` `&& Main.netMode != 1`).
+pub(crate) fn elf_copter_ai_net(
+    s: &mut FrostMobState,
+    world: &World,
+    target: &FrostTarget,
+    day_time: bool,
+    rng: &mut UnifiedRandom,
+    shots: &mut Vec<FrostShot>,
+    net_mode: u8,
 ) {
     // `:34279-34280` — the tilt + sprite flip BEFORE the velocity update.
     s.rotation = s.vx.abs() * s.direction as f32 * 0.1;
@@ -376,7 +393,7 @@ pub fn elf_copter_ai(
     // `:34305-34326` — the hover + the 15-tick shot cadence.
     s.vx *= 0.98;
     s.vy *= 0.98;
-    if s.vx.abs() < 1.0 && s.vy.abs() < 1.0 {
+    if s.vx.abs() < 1.0 && s.vy.abs() < 1.0 && net_mode != 1 {
         s.local_ai[0] += 1.0;
         if s.local_ai[0] >= 15.0 {
             s.local_ai[0] = 0.0;
@@ -424,7 +441,7 @@ pub fn present_mimic_ai(
     target: &FrostTarget,
     snow_moon: bool,
 ) {
-    present_mimic_ai_retarget(s, world, target, snow_moon, &mut |_| {});
+    let _ = present_mimic_ai_retarget(s, world, target, snow_moon, &mut |_| {});
 }
 
 /// The wired form (S1-D-3 W-6): `retarget` runs at each C# `TargetClosest()`
@@ -432,13 +449,18 @@ pub fn present_mimic_ai(
 /// `!flag40`, `:25771` the hop launch under `!flag40`) and syncs the picked
 /// facing back into `s.direction`. The pure [`present_mimic_ai`] passes a
 /// no-op so the module tests keep the resolved-target form.
+///
+/// A02-0111 — returns the C# `netUpdate` flag: `true` at the three
+/// `netUpdate = true` sites of the arm (`:25745` wake on movement, `:25752`
+/// wake on overlap/damage, `:25790` hop launch). The wiring ORs it into
+/// `npc.net_update`.
 pub fn present_mimic_ai_retarget(
     s: &mut FrostMobState,
     world: &World,
     target: &FrostTarget,
     snow_moon: bool,
     retarget: &mut dyn FnMut(&mut FrostMobState),
-) {
+) -> bool {
     // `:25710`.
     let flag40 = !snow_moon;
     // `:25711-25727` — the one-time placement nudge + layer pick.
@@ -463,10 +485,11 @@ pub fn present_mimic_ai_retarget(
             retarget(s);
         }
         // `:25742-25753` — the disguised idle: wake on movement, on the
-        // ±100px inflated overlap, or on any damage.
+        // ±100px inflated overlap, or on any damage. Both wake arms set
+        // `netUpdate = true` (`:25745`, `:25752`; A02-0111).
         if s.vx != 0.0 || s.vy < 0.0 || s.vy as f64 > 0.3 {
             s.ai[0] = 1.0;
-            return;
+            return true;
         }
         // `:25748-25749` — the int-truncated rectangles.
         let (mx, my, mw, mh) = (
@@ -484,14 +507,16 @@ pub fn present_mimic_ai_retarget(
         let intersects = mx < px + pw && px < mx + mw && my < py + ph && py < my + mh;
         if intersects || s.life < s.life_max {
             s.ai[0] = 1.0;
+            return true;
         }
+        false
     } else if s.vy == 0.0 {
         // `:25755-25791` — the grounded hop cycle.
         s.ai[2] += 1.0;
         let num335 = if s.ai[1] == 0.0 { 12.0 } else { 20.0 };
         if s.ai[2] < num335 {
             s.vx *= 0.9;
-            return;
+            return false;
         }
         s.ai[2] = 0.0;
         // `:25769-25772` — TargetClosest() under !flag40.
@@ -513,12 +538,17 @@ pub fn present_mimic_ai_retarget(
             s.vx = s.direction as f32 * 3.5;
             s.vy = -4.0;
         }
+        true // `:25790` — netUpdate = true after the hop velocity.
     } else if s.direction == 1 && s.vx < 1.0 {
         // `:25792-25795`.
         s.vx += 0.1;
+        false
     } else if s.direction == -1 && s.vx > -1.0 {
         // `:25796-25799`.
         s.vx -= 0.1;
+        false
+    } else {
+        false
     }
 }
 
@@ -827,7 +857,15 @@ pub(crate) fn frost_mob_step(
         FrostMobKind::ElfCopter => {
             retarget_state(npc, world, player, &mut s, 62);
             let mut shots = Vec::new();
-            elf_copter_ai(&mut s, world, &target, world.day_time, rng, &mut shots);
+            elf_copter_ai_net(
+                &mut s,
+                world,
+                &target,
+                world.day_time,
+                rng,
+                &mut shots,
+                npc.buffs.net_mode,
+            );
             state_to_npc(npc, &s);
             for shot in shots {
                 npc.wants_hostile_shot.push((
@@ -848,7 +886,7 @@ pub(crate) fn frost_mob_step(
         // (no noGravity/noTileCollide row, `:13314-13326`) → the shared
         // gravity + tile-collision pass after the machine.
         FrostMobKind::PresentMimic => {
-            {
+            let net_update = {
                 let npc_ref: &mut Npc = npc;
                 present_mimic_ai_retarget(
                     &mut s,
@@ -858,9 +896,15 @@ pub(crate) fn frost_mob_step(
                     &mut |st| {
                         retarget_state(npc_ref, world, player, st, 25);
                     },
-                );
-            }
+                )
+            };
             state_to_npc(npc, &s);
+            // A02-0111 / `NPC.cs:25745,25752,25790` — the arm's three
+            // `netUpdate = true` stamps (wake on movement, wake on
+            // overlap/damage, hop launch).
+            if net_update {
+                npc.net_update = true;
+            }
             crate::npc_ai::walker_integrate(
                 npc,
                 world,
@@ -881,17 +925,27 @@ pub(crate) fn frost_mob_step(
         // `:60995-61025` — the frost terms: day-above-surface discourages
         // every type except the snowMoon-gated 343/350, neither of which
         // is here), then the per-type velocity arm (`:58081-58118` 349,
-        // `:58232+` the cap-2 group), then the movement tail. The shared
-        // stuck/jump core stays S1-D-3p's scope — the port's collision
-        // jump (-6.0) is its documented stand-in; the stuck counter
-        // `ai[3]` block (`:57797-57827`) is ported below.
+        // `:58232+` the cap-2 group), then the shared `:60525-60990`
+        // obstacle-scan tail (A02-0055; ground probe, step-up, door bash
+        // and the `:60785-60898` jump ladder — see
+        // `npc_ai_fighter_scan::fighter_obstacle_scan_g`) at the C#
+        // pre-integration position; the stuck counter `ai[3]` block
+        // (`:57797-57827`) is ported below.
         FrostMobKind::Nutcracker | FrostMobKind::NutcrackerSpinning => {
-            // `:57707-57710` — the 55% transform (netMode != 1 always).
-            if let Some(new_type) = nutcracker_transform(kind, npc.hp, npc.max_hp) {
-                transform_nutcracker(npc, world, player, new_type);
-                // Transform re-rolled the kind; re-read the kind + state.
-                kind = wired_kind(npc.kind).expect("the transform stays in the wired set");
-                s = state_from_npc(npc);
+            // A02-0055 / `NPC.cs:57693-57702` — the AI-head `flag6`
+            // (`vx == 0 && !justHit`), sampled BEFORE `Transform(349)` and
+            // before the velocity arm writes vx (the scan's `:60840-60843`
+            // parked re-hop reads it).
+            let flag6 = npc.vx == 0.0 && !npc.just_hit;
+            // `:57707-57710` — the 55% transform, host only (A02-0027: the
+            // live `Main.netMode` skips the Transform on a client).
+            if npc.buffs.net_mode != 1 {
+                if let Some(new_type) = nutcracker_transform(kind, npc.hp, npc.max_hp) {
+                    transform_nutcracker(npc, world, player, new_type);
+                    // Transform re-rolled the kind; re-read the kind + state.
+                    kind = wired_kind(npc.kind).expect("the transform stays in the wired set");
+                    s = state_from_npc(npc);
+                }
             }
             // `:57797-57827` — the AI_003 stuck counter (`num58` = 60 for
             // 348/349, `:57711`; flag8=false but not read in the block,
@@ -971,6 +1025,23 @@ pub(crate) fn frost_mob_step(
                 s.vy = vy;
             }
             state_to_npc(npc, &s);
+            // A02-0055 / `NPC.cs:60525-60990` — the shared `AI_003_Fighters`
+            // obstacle-scan tail at the C# position: AFTER the velocity arm
+            // and BEFORE the gravity/collision integration. `flag8` is false
+            // for 348/349/350 (`:57749`), the frost velocity arms carry no
+            // ladder `hop_flag` (`flag` is never set for them), and the
+            // scan's only draw (the graveyard door bash `:60691`) is behind
+            // `flag8`, so the RNG stream stays untouched.
+            crate::npc_ai_fighter_scan::fighter_obstacle_scan_g(
+                npc,
+                world,
+                rng,
+                false,
+                false,
+                flag6,
+                60.0,
+                player.center(),
+            );
             crate::npc_ai::walker_integrate(
                 npc,
                 world,
@@ -1017,51 +1088,22 @@ fn ai3_discouraged(npc: &Npc, world: &World) -> bool {
 }
 
 /// The Nutcracker's `Transform(349)` (`NPC.cs:57707-57710` →
-/// `Transform` `:82064-82125`): the stats re-roll to the spinning twin
-/// (the same 28×76 box / 1800 lifeMax, `SetDefaults :13456-13482`), the
-/// hp fraction preserved (`life = num * lifeMax / num2`, floored at 1),
-/// the SetDefaults state resets (`justHit` `:8546`, rotation `:8563`,
-/// alpha `:8565`, collide flags `:8567-8568`, `frameCounter` `:8569`,
-/// `timeLeft = activeTime` `:8582`), the ai[] slots zeroed (the call's
-/// default ai0..ai3 = 0), and the `TargetClosest()` re-pick.
-/// `SetDefaults` never rewrites the `frame` source rect (the C# `frame`
-/// is a `Rectangle`; `:82064-82125` has no frame write) and never clears
-/// the buff slots (only the flag booleans `:8530-8546`, which the port
-/// derives from the slots). The C#'s `position.Y += height` / `-= height`
-/// reposition pair is a no-op for the equal-height twins; `TransformVisuals`
-/// (`:81943-82030`) has no 348→349 arm so it draws NOTHING. `value == 0`
-/// stays 0 (the `flag` guard) — both twins carry value 1500, so the guard
-/// never fires here.
+/// `Transform` `:82064-82125`): the full `SetDefaults(newType)` reset via the
+/// port's shared `transform_to_kind_opt` path (kind/stat re-roll to the
+/// spinning twin, the same 28×76 box / 1800 lifeMax, `SetDefaults :13456-13482`;
+/// `netUpdate = true` `:8570`, `dontTakeDamage = false` `:8547`, the
+/// oldPos/oldRot `:8503-8508`, buffImmune `:8509-8512`/`:17862-17882`,
+/// damage/defense/scale and `timeLeft = activeTime` `:8582` resets), then
+/// `TargetClosest()` (`:82081`) and the integer life share
+/// (`life = num * lifeMax / num2`, floored at 1, `:82086-82090`), then the
+/// ai[] slots zeroed (the call's default ai0..ai3 = 0, `:82091-82094`).
+/// A02-0112: the old hand-copied reset block omitted `netUpdate`,
+/// `dontTakeDamage = false`, oldPos/oldRot, buff immunity and the
+/// damage/defense/scale re-roll. `TransformVisuals` (`:81943-82030`) has no
+/// 348→349 arm so it draws NOTHING; `transform_to_kind_opt` draws no RNG.
 fn transform_nutcracker(npc: &mut Npc, world: &World, player: &Player, new_type: u16) {
     debug_assert_eq!(new_type, 349);
-    let old_life = npc.hp;
-    let old_max = npc.max_hp;
-    npc.kind = NpcKind::NutcrackerSpinning;
-    npc.max_hp = NpcKind::NutcrackerSpinning.max_hp();
-    // `:82086-82090` — the hp fraction, floored at 1.
-    let mut life = old_life * npc.max_hp / old_max.max(1);
-    if life <= 0 {
-        life = 1;
-    }
-    npc.hp = life;
-    // `:82091-82094` — the ai[] slots reset to the call's defaults (0).
-    npc.ai = [0.0; 4];
-    // `SetDefaults`' resets: `justHit` (`:8546`), `rotation` (`:8563`),
-    // `alpha` (`:8565`), collide flags (`:8567-8568`), `frameCounter`
-    // (`:8569`), ai[]/localAI[] (`:8604-8611`), and `timeLeft = activeTime`
-    // (`:8582`, 750). The knockBackResist row changes 0.4 → 0.1
-    // (`:13466`/`:13480`) — the kind table reads it live.
-    npc.local_ai = [0.0; 4];
-    npc.frame_counter = 0.0;
-    npc.just_hit = false;
-    npc.rotation = 0.0;
-    npc.alpha = 0;
-    npc.collide_x = false;
-    npc.collide_y = false;
-    npc.despawn_timer = Npc::ACTIVE_TIME;
-    // `:82081` — TargetClosest() after the re-roll.
-    let cand = session_candidate_for(player, npc.kind);
-    target_closest(npc, world, &[cand], true, 3, 0);
+    npc.transform_to_kind_opt(world, Some(player), NpcKind::NutcrackerSpinning);
 }
 
 /// The ElfArcher (350) wiring — the sibling machine
@@ -1075,6 +1117,10 @@ fn transform_nutcracker(npc: &mut Npc, world: &World, player: &Player, new_type:
 /// `rng` in the module's witnessed order; the FlamingArrow 82 request
 /// rides `wants_hostile_shot` (45 dmg, KnockBack 0).
 fn archer_step(npc: &mut Npc, world: &World, player: &mut Player, rng: &mut UnifiedRandom) {
+    // A02-0055 / `NPC.cs:57693-57702` — the AI-head `flag6`
+    // (`vx == 0 && !justHit`), sampled before the shooter machine writes vx
+    // (the shared tail's `:60840-60843` parked re-hop reads it).
+    let flag6 = npc.vx == 0.0 && !npc.just_hit;
     // `NPC.cs:57797-57827` — the shared AI_003 idle/stuck counter at its
     // C# position (inside `AI_003_Fighters`, before the `:58014` head gate
     // `elf_archer_ai_retarget` runs): 350 is in the `:57760-57796` switch,
@@ -1129,6 +1175,7 @@ fn archer_step(npc: &mut Npc, world: &World, player: &mut Player, rng: &mut Unif
         despawn_timer: npc.despawn_timer,
         spawned_from_statue: npc.spawned_from_statue,
         target_zone_graveyard: npc.target_zone_graveyard,
+        net_update: false,
     };
     // The target seam: the C# `TargetClosest()` at `:59897` runs every
     // stopped tick (the callback below); the entry gates read the
@@ -1171,6 +1218,11 @@ fn archer_step(npc: &mut Npc, world: &World, player: &mut Player, rng: &mut Unif
             st.direction = npc_ref.facing;
         });
     }
+    // a02-0113 — the three shooter-block `netUpdate` stamps (`NPC.cs:59786`
+    // justHit, `:60089` fire, `:60374` entry) ORed into the NPC's latch.
+    if s.net_update {
+        npc.net_update = true;
+    }
     npc.x = s.x;
     npc.y = s.y;
     npc.vx = s.vx;
@@ -1181,16 +1233,38 @@ fn archer_step(npc: &mut Npc, world: &World, player: &mut Player, rng: &mut Unif
     npc.sprite_dir = s.sprite_direction;
     npc.rotation = s.rotation;
     npc.despawn_timer = s.despawn_timer;
-    for shot in shots {
-        npc.wants_hostile_shot.push((
-            crate::projectile::FLAMING_ARROW_HOSTILE,
-            shot.x,
-            shot.y,
-            shot.vx,
-            shot.vy,
-            shot.damage,
-        ));
+    // `:60249-60286` — the FlamingArrow spawn is host-only (`Main.netMode
+    // != 1`); the jitter draws and the octant write above run on both roles
+    // (A02-0027).
+    if npc.buffs.net_mode != 1 {
+        for shot in shots {
+            npc.wants_hostile_shot.push((
+                crate::projectile::FLAMING_ARROW_HOSTILE,
+                shot.x,
+                shot.y,
+                shot.vx,
+                shot.vy,
+                shot.damage,
+            ));
+        }
     }
+    // A02-0055 / `NPC.cs:60525-60990` — the shared `AI_003_Fighters`
+    // obstacle-scan tail after the type-350 shooter block and BEFORE the
+    // integration: the ground probe, step-up, door bash and the
+    // `:60785-60894` jump ladder (the archer hops walls / steps ledges like
+    // C#). `flag8` is false for 350 (`:57749`), `hop_flag` is absent (the
+    // ladder declines 350), and the scan's only draw is behind `flag8`, so
+    // the archer's RNG census (two draws per fire/entry) holds.
+    crate::npc_ai_fighter_scan::fighter_obstacle_scan_g(
+        npc,
+        world,
+        rng,
+        false,
+        false,
+        flag6,
+        60.0,
+        player.center(),
+    );
     // The movement tail: 350 is a grounded walker (no noGravity row,
     // `:13484-13496`); the shared AI_003 collision core's stand-in.
     crate::npc_ai::walker_integrate(
@@ -1499,6 +1573,85 @@ mod tests {
         s.vx = -0.5;
         present_mimic_ai(&mut s, &w, &target(5000.0, 600.0), true);
         assert_eq!(s.vx, -0.6);
+    }
+
+    /// a02-0111 — PresentMimic stamps `netUpdate` on wake (movement `:25745`,
+    /// overlap/damage `:25752`) and on the hop launch (`:25790`); a disguised
+    /// untouched mimic and a brake tick leave it clear. The target/facing
+    /// latch is pre-seeded so `TargetClosest`'s own change flag does not fire.
+    #[test]
+    fn a02_0111_present_mimic_sets_net_update_on_wake_and_hop() {
+        let w = wired_world();
+        let quiet = |n: &mut Npc, facing: i32, dy: i32| {
+            n.target = 0;
+            n.old_target = 0;
+            n.facing = facing;
+            n.old_direction = facing;
+            n.direction_y = dy;
+            n.old_direction_y = dy;
+            n.net_update = false;
+        };
+        let mut p_far = wired_player(&w);
+        p_far.x = 5000.0;
+        p_far.y = 600.0;
+        let mut rng = UnifiedRandom::new(11);
+
+        // Disguised + untouched: no stamp.
+        let mut n = wired_npc(NpcKind::PresentMimic, 60.0, 95.0);
+        n.vx = 0.0;
+        n.vy = 0.0;
+        quiet(&mut n, 1, -1);
+        frost_mob_step(&mut n, &w, &mut p_far, &mut rng);
+        assert_eq!(n.ai[0], 0.0, "the far untouched present stays disguised");
+        assert!(!n.net_update, "no wake, no netUpdate");
+
+        // Wake on movement (`:25742-25746`).
+        let mut n_wake = wired_npc(NpcKind::PresentMimic, 60.0, 60.0);
+        n_wake.vx = 0.5;
+        n_wake.vy = 0.0;
+        quiet(&mut n_wake, 1, -1);
+        frost_mob_step(&mut n_wake, &w, &mut p_far, &mut rng);
+        assert_eq!(n_wake.ai[0], 1.0);
+        assert!(n_wake.net_update, "wake on movement stamps netUpdate (`:25745`)");
+
+        // Wake on the ±100px overlap (`:25748-25753`).
+        let mut p_near = wired_player(&w);
+        p_near.x = 1000.0;
+        p_near.y = 980.0;
+        let mut n_ov = wired_npc(NpcKind::PresentMimic, 60.0, 60.0);
+        quiet(&mut n_ov, 1, 1);
+        frost_mob_step(&mut n_ov, &w, &mut p_near, &mut rng);
+        assert_eq!(n_ov.ai[0], 1.0);
+        assert!(n_ov.net_update, "wake on overlap stamps netUpdate (`:25752`)");
+
+        // Wake on damage (`life < lifeMax`).
+        let mut n_dmg = wired_npc(NpcKind::PresentMimic, 60.0, 60.0);
+        n_dmg.hp = n_dmg.max_hp - 1;
+        quiet(&mut n_dmg, 1, -1);
+        frost_mob_step(&mut n_dmg, &w, &mut p_far, &mut rng);
+        assert_eq!(n_dmg.ai[0], 1.0);
+        assert!(n_dmg.net_update, "wake on damage stamps netUpdate (`:25752`)");
+
+        // Hop launch (`:25757-25790`): the 12th grounded tick.
+        let mut n_hop = wired_npc(NpcKind::PresentMimic, 60.0, 95.0);
+        n_hop.ai[0] = 1.0;
+        n_hop.ai[2] = 11.0;
+        n_hop.vx = 0.0;
+        n_hop.vy = 0.0;
+        quiet(&mut n_hop, 1, -1);
+        frost_mob_step(&mut n_hop, &w, &mut p_far, &mut rng);
+        assert!(n_hop.vy < 0.0, "the hop launches");
+        assert!(n_hop.net_update, "the hop launch stamps netUpdate (`:25790`)");
+
+        // A braking tick (ai[2] < 12) does not stamp.
+        let mut n_brake = wired_npc(NpcKind::PresentMimic, 60.0, 60.0);
+        n_brake.ai[0] = 1.0;
+        n_brake.ai[2] = 3.0;
+        n_brake.vx = 1.0;
+        n_brake.vy = 0.0;
+        quiet(&mut n_brake, 1, -1);
+        frost_mob_step(&mut n_brake, &w, &mut p_far, &mut rng);
+        assert!(!n_brake.net_update, "a brake tick leaves netUpdate clear");
     }
 
     // ---- AI_003 walk arms ----
@@ -1949,6 +2102,81 @@ mod tests {
         assert_eq!(n2.kind, NpcKind::Nutcracker, "991 > 990 stays");
     }
 
+    /// a02-0112 — `Transform(349)` runs the full `SetDefaults(349)` reset
+    /// (`NPC.cs:82076`): `netUpdate = true` (`:8570`), `dontTakeDamage = false`
+    /// (`:8547`), oldPos/oldRot (`:8503-8508`) and the damage/defense re-roll
+    /// land, not only the old hand-copied subset.
+    #[test]
+    fn a02_0112_nutcracker_transform_runs_the_set_defaults_resets() {
+        let w = wired_world();
+        let mut p = wired_player(&w);
+        let mut n = wired_npc(NpcKind::Nutcracker, 60.0, 90.0);
+        n.hp = 990; // 990 <= 1800 * 0.55 -> the gate fires
+        n.old_x = n.x;
+        n.net_update = false;
+        n.dont_take_damage = true;
+        n.old_pos[0] = glam::Vec2::new(123.0, 456.0);
+        n.old_rot[0] = 0.7;
+        n.damage_override = Some(999);
+        n.defense_override = Some(999);
+        n.despawn_timer = 5;
+        let mut rng = UnifiedRandom::new(3);
+        frost_mob_step(&mut n, &w, &mut p, &mut rng);
+        assert_eq!(n.kind, NpcKind::NutcrackerSpinning, "Transform(349)");
+        assert_eq!(n.hp, 990, "the hp fraction preserves");
+        assert!(n.net_update, "SetDefaults sets netUpdate = true (`:8570`)");
+        assert!(!n.dont_take_damage, "SetDefaults clears dontTakeDamage (`:8547`)");
+        assert_eq!(n.old_pos[0], glam::Vec2::ZERO, "oldPos reset (`:8503-8508`)");
+        assert_eq!(n.old_rot[0], 0.0, "oldRot reset (`:8505`)");
+        assert_ne!(n.damage_override, Some(999), "damage re-roll drops the stale override");
+        assert_ne!(n.defense_override, Some(999), "defense re-roll drops the stale override");
+        assert_eq!(n.despawn_timer, Npc::ACTIVE_TIME, "timeLeft = activeTime (`:8582`)");
+    }
+
+    /// A02-0055 — the Nutcracker/ElfArcher aiStyle-3 arm runs the shared
+    /// `AI_003_Fighters` obstacle tail (`NPC.cs:60525-60990`) after the
+    /// velocity arm and before the integration: the one-tile wall probe
+    /// (`:60645-60646`, `:60805-60823`) fires the `-6f` hop and stamps
+    /// netUpdate instead of leaving the walker idling into the wall.
+    #[test]
+    fn a02_0055_nutcracker_hops_a_one_tile_wall_in_the_shared_tail() {
+        let mut w = wired_world();
+        // The wall at the probe cell: x = 948 (right edge 976 = tile 61's
+        // left edge), width 28 / height 76; col = (948 + 14 + 15)/16 = 61,
+        // row = (1524 + 76 - 15)/16 = 99 -> the wall tile is (61, 98).
+        {
+            let i = w.index(61, 98);
+            w.tiles[i] = tr_core::tile::Tile {
+                kind: 1,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut p = wired_player(&w);
+        p.x = 120.0 * TILE_PX;
+        p.y = 95.0 * TILE_PX;
+        let mut n = wired_npc(NpcKind::Nutcracker, 60.0, 95.25);
+        n.x = 948.0; // right edge 976 = tile 61's left edge
+        n.y = 1524.0; // resting on the y=100 ground strip (1600 - 76)
+        n.vx = 2.0;
+        n.vy = 0.0;
+        n.on_ground = true;
+        n.sprite_dir = 1;
+        // Pre-seed the target/facing latch so TargetClosest's own change
+        // flag (`NPC.cs:78732-78735`) cannot explain a netUpdate stamp.
+        n.target = 0;
+        n.old_target = 0;
+        n.facing = 1;
+        n.old_direction = 1;
+        n.direction_y = -1; // player bottom (1562) <= npc bottom (1600)
+        n.old_direction_y = -1;
+        n.net_update = false;
+        let mut rng = UnifiedRandom::new(17);
+        frost_mob_step(&mut n, &w, &mut p, &mut rng);
+        assert!(n.vy < 0.0, "the -6f one-tile-wall hop fired (`:60820`)");
+        assert!(n.net_update, "the hop arm stamps netUpdate (`:60822`)");
+    }
+
     /// ElfArcher (350) through the seam: the aggression entry stops the
     /// walk and latches the 110-tick cycle (`NPC.cs:59801-59804`), drawing
     /// exactly two `Next(-40, 41)`; the fire at ai[1] == 55 requests ONE
@@ -2014,5 +2242,158 @@ mod tests {
         let (kind, _sx, _sy, _svx, _svy, dmg) = n.wants_hostile_shot[0];
         assert_eq!(kind, crate::projectile::FLAMING_ARROW_HOSTILE, "num171 = 82 (`:60094`)");
         assert_eq!(dmg, 45, "num170 = 45 (`:60107-60110`)");
+    }
+
+    /// a02-0113 — `archer_step` ORs the three shooter-block `netUpdate`
+    /// stamps (`NPC.cs:59786` justHit, `:60089` fire, `:60374` entry) into
+    /// `Npc::net_update`; the latch is cleared before each tick here so the
+    /// stamping tick is the one that raised it.
+    #[test]
+    fn a02_0113_archer_step_ors_the_net_update_stamps() {
+        let w = wired_world();
+        let mut p = wired_player(&w);
+        p.x = 1280.0;
+        p.y = 1520.0;
+        let mut n = wired_npc(NpcKind::ElfArcher, 60.0, 95.0);
+        n.vx = 1.0;
+        n.facing = 1;
+        let mut rng = UnifiedRandom::new(4242);
+        for _ in 0..30 {
+            crate::npc_ai::walker_integrate(
+                &mut n,
+                &w,
+                crate::npc_ai::WalkerParams {
+                    speed: 1.0,
+                    jump: -6.0,
+                    aggro_x: 0.0,
+                    aggro_y: 0.0,
+                },
+                GRAVITY,
+                MAX_FALL,
+            );
+            if n.on_ground {
+                break;
+            }
+        }
+        assert!(n.on_ground, "the archer settles on the strip");
+        // `:60374` — the entry tick.
+        for _ in 0..30 {
+            n.net_update = false;
+            frost_mob_step(&mut n, &w, &mut p, &mut rng);
+            if n.ai[1] == 110.0 {
+                break;
+            }
+        }
+        assert_eq!(n.ai[1], 110.0, "the entry latches the cycle");
+        assert!(
+            n.net_update,
+            "the entry stamp reaches npc.net_update (`:60374`)"
+        );
+        // `:60089` — the fire tick.
+        let mut fired = false;
+        for _ in 0..60 {
+            n.net_update = false;
+            frost_mob_step(&mut n, &w, &mut p, &mut rng);
+            if !n.wants_hostile_shot.is_empty() {
+                fired = true;
+                break;
+            }
+        }
+        assert!(fired, "the fire tick requests the shot");
+        assert!(
+            n.net_update,
+            "the fire stamp reaches npc.net_update (`:60089`)"
+        );
+        // `:59786` — the justHit interrupt on a stopped non-fire tick.
+        n.ai[2] = 3.0;
+        n.ai[1] = 100.0;
+        n.just_hit = true;
+        n.net_update = false;
+        frost_mob_step(&mut n, &w, &mut p, &mut rng);
+        assert_eq!((n.ai[1], n.ai[2]), (30.0, 0.0));
+        assert!(
+            n.net_update,
+            "the justHit stamp reaches npc.net_update (`:59786`)"
+        );
+    }
+
+    /// A02-0027 — the AI_003_Fighters / AI_062 / AI_350 netMode gates on the
+    /// live synced role (`buffs.net_mode`): a client (`netMode == 1`) skips
+    /// the 348->349 Nutcracker transform (`NPC.cs:57707-57710`), the
+    /// ElfCopter cadence + six draws (`:34306`) and the ElfArcher
+    /// FlamingArrow spawn (`:60249-60286`).
+    #[test]
+    fn a02_0027_client_skips_nutcracker_transform_and_frost_shots() {
+        let w = wired_world();
+        let mut p = wired_player(&w);
+        // 348->349 transform is host-only.
+        let mut n = wired_npc(NpcKind::Nutcracker, 60.0, 90.0);
+        n.hp = 990; // <= 1800 * 0.55
+        n.buffs.net_mode = 1;
+        let mut rng = UnifiedRandom::new(3);
+        frost_mob_step(&mut n, &w, &mut p, &mut rng);
+        assert_eq!(n.kind, NpcKind::Nutcracker, "a client keeps the un-transformed form");
+        let mut host = wired_npc(NpcKind::Nutcracker, 60.0, 90.0);
+        host.hp = 990;
+        frost_mob_step(&mut host, &w, &mut p, &mut rng);
+        assert_eq!(host.kind, NpcKind::NutcrackerSpinning, "the host still transforms");
+
+        // ElfCopter: the client skips the localAI cadence and the six draws.
+        p.x = 1300.0;
+        p.y = 600.0;
+        let mut c = wired_npc(NpcKind::ElfCopter, 60.0, 60.0);
+        c.x = 1000.0;
+        c.y = 600.0;
+        c.local_ai[0] = 14.0;
+        c.buffs.net_mode = 1;
+        let mut rng = UnifiedRandom::new(12345);
+        let mut probe = UnifiedRandom::new(12345);
+        frost_mob_step(&mut c, &w, &mut p, &mut rng);
+        assert_eq!(c.local_ai[0], 14.0, "the client cadence does not tick (`:34306`)");
+        assert!(c.wants_hostile_shot.is_empty(), "no client-side shot");
+        for _ in 0..8 {
+            assert_eq!(rng.next(), probe.next(), "the six draws are skipped on a client");
+        }
+
+        // ElfArcher: the jitter draws + octant still run; the spawn waits.
+        p.x = 1280.0;
+        p.y = 1520.0;
+        let mut a = wired_npc(NpcKind::ElfArcher, 60.0, 95.0);
+        a.vx = 1.0;
+        a.facing = 1;
+        a.buffs.net_mode = 1;
+        let mut rng = UnifiedRandom::new(4242);
+        for _ in 0..30 {
+            crate::npc_ai::walker_integrate(
+                &mut a,
+                &w,
+                crate::npc_ai::WalkerParams {
+                    speed: 1.0,
+                    jump: -6.0,
+                    aggro_x: 0.0,
+                    aggro_y: 0.0,
+                },
+                GRAVITY,
+                MAX_FALL,
+            );
+            if a.on_ground {
+                break;
+            }
+        }
+        assert!(a.on_ground, "the archer settles on the strip");
+        for _ in 0..30 {
+            frost_mob_step(&mut a, &w, &mut p, &mut rng);
+            if a.ai[1] == 110.0 {
+                break;
+            }
+        }
+        assert_eq!(a.ai[1], 110.0, "the client still runs the shooter block");
+        for _ in 0..60 {
+            frost_mob_step(&mut a, &w, &mut p, &mut rng);
+        }
+        assert!(
+            a.wants_hostile_shot.is_empty(),
+            "the FlamingArrow spawn is host-only (`:60249`)"
+        );
     }
 }

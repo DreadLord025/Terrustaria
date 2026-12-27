@@ -21,7 +21,9 @@
 //! Its click (`CardAction::Seed`, `SeedButtonClick` `:452-456`) is wired in
 //! the App click arm (`app/flow.rs`): the clipboard takes
 //! [`full_seed_text_from_entry`] over `WorldEntry::seed_text` and the
-//! `UI.SeedCopied` label rides the `front_hint` channel. The
+//! `UI.SeedCopied` label latches on the card's `_buttonLabel` until
+//! `ButtonMouseOut` (`:321-324`; A08-0209, drawn by [`draw`] from
+//! `seed_copied`). The
 //! `IconCompletion` (Moon Lord defeated) and `IconMixedSeed`
 //! (`GetIcons().Count >= 2 && !ZenithWorld`) overlays are implemented and
 //! drawn in [`draw`] from the entry's v22 header flags; their geometry is
@@ -260,9 +262,12 @@ impl WorldIconFlags {
     /// (`AWorldListItem.cs:87-200`) read, from the v22 world-entry header. A
     /// pre-v22 entry reports `seeds == 0` and `crimson == false`, i.e. the
     /// plain-corruption icon (the old fixed `IconCrimson` was the deviation).
+    /// A08-0413: the saved bits are read as-is, like the C# listing's nine
+    /// `ReadBoolean` fields (`WorldFile.cs:249-289`); `SeedFlags::from_sum`'s
+    /// zenith cascade belongs to `EnableSeedOptions`/world creation only.
     pub fn from_entry(entry: &save_list::WorldEntry) -> Self {
         use tr_core::seeds::SeedFlags as F;
-        let f = F::from_sum(entry.seeds);
+        let f = F::from(entry.seeds);
         Self {
             hardmode: entry.hard_mode,
             // `WorldFileData.HasCorruption` = `!crimson` (`:194-197`).
@@ -408,6 +413,26 @@ pub fn world_icon_sheet_name(flags: &WorldIconFlags, anim_time: f32) -> String {
     let frames = (anim_time.max(0.0) * 60.0) as usize;
     let idx = if icons.is_empty() { 0 } else { (frames / 45) % icons.len() };
     atlas_icon_name(&icons[idx]).to_string()
+}
+
+/// The active `_worldIcon` element size (A08-0174): `GetIconElement`
+/// (`AWorldListItem.cs:171-185`) builds a `UIImageFramed`/`UICyclingImage`
+/// whose dimensions are the texture's own (`UIImage.SetImage`,
+/// `UIImage.cs:52-56`), and `UIWorldListItem.DrawSelf` reads
+/// `_worldIcon.GetDimensions()` (`:490-491`) to place the name, divider and
+/// info panels. `IconEverythingAnimated` is a 434x960 7x16 sheet -> a 62x60
+/// cell; `IconHallowCrimson` / `IconHallowCorruption` are the only 59x58
+/// icons; every other `Icon*.xnb` is 60x58 (the only cycled list with a
+/// 59-wide icon is the plain single-icon `GetIcons()` fallback: special-seed
+/// cycles are all 60x58).
+pub fn world_icon_size(flags: &WorldIconFlags) -> [f32; 2] {
+    if flags.zenith {
+        return [62.0, 60.0];
+    }
+    match world_icon_sheet_name(flags, 0.0).as_str() {
+        "UI/IconHallowCrimson" | "UI/IconHallowCorruption" => [59.0, 58.0],
+        _ => [60.0, 58.0],
+    }
 }
 
 /// `GetIcons().Count >= 2 && !ZenithWorld` (`UIWorldListItem.cs:83`): the
@@ -650,6 +675,22 @@ pub fn card_layout_for(
     non_english: bool,
     has_seed: bool,
 ) -> CardLayout {
+    card_layout_for_icon(row_rect, index, has_been_played, non_english, has_seed, [60.0, 58.0])
+}
+
+/// [`card_layout_for`] with the active `_worldIcon` size ([`world_icon_size`],
+/// A08-0174): the name, divider and info panels derive from the icon's right
+/// edge (`UIWorldListItem.cs:490-502`) and the overlays clamp against its
+/// width/height, so the live draw and the hit table pass the entry's icon
+/// size through here instead of assuming 60x58.
+pub fn card_layout_for_icon(
+    row_rect: [f32; 4],
+    index: usize,
+    has_been_played: bool,
+    non_english: bool,
+    has_seed: bool,
+    icon_size: [f32; 2],
+) -> CardLayout {
     let shift = index as f32 * CARD_PITCH; // 96 px card + 5 px ListPadding
     let card = [row_rect[0], row_rect[1] + shift, row_rect[2], CARD_H]; // `:227` Height.Set(96f)
     let inner = uistate::inner(card, CARD_PADDING); // `SetPadding(6)` (`:229`)
@@ -657,9 +698,10 @@ pub fn card_layout_for(
     let bottom = iy + inner[3]; // the `VAlign 1` anchor
 
     // `GetIconElement()`'s `Left = new StyleDimension(4f, 0f)`
-    // (`AWorldListItem.cs:177`/`:183`); the 60x58 texture/7x16-cell size,
-    // `Top` unset (0).
-    let icon = [ix + 4.0, iy, 60.0, 58.0];
+    // (`AWorldListItem.cs:177`/`:183`); the icon texture's own size
+    // (`UIImage.SetImage`, `UIImage.cs:52-56`; Zenith's 7x16 frame cell
+    // 62x60, Hallow base icons 59x58, else 60x58), `Top` unset (0).
+    let icon = [ix + 4.0, iy, icon_size[0], icon_size[1]];
     let icon_right = icon[0] + icon[2]; // DrawSelf's `num` (`:491`)
 
     // The ctor's `num` walk (`:95-160`): 4 (play), +24 (favorite at 28),
@@ -777,15 +819,17 @@ fn overlay_rects_impl(
     has_been_played: bool,
     newly_right: f32,
 ) -> [[f32; 4]; 3] {
-    // The element box: 64x70 clamped to the 60x58 icon inner by the Fill
-    // maxima. Resolved with the pre-clamped size so the alignment matches the
-    // C# (`x += parentW*HAlign - W*HAlign` on the clamped W/H).
+    // The element box: 64x70 clamped to the icon inner by the Fill maxima
+    // (`MaxWidth`/`MaxHeight` = Fill, `UIElement.cs:33-35`, against the icon's
+    // own size: 60x58, 59x58 or Zenith's 62x60). Resolved with the pre-clamped
+    // size so the alignment matches the C# (`x += parentW*HAlign - W*HAlign`
+    // on the clamped W/H).
     let completion = uistate::resolve(
         icon,
         Style::px(-3.0),  // `:79`
         Style::px(-10.0), // `:78`
-        Style::px(60.0),  // 64 clamped by `MaxWidth = Fill` (60-wide parent)
-        Style::px(58.0),  // 70 clamped by `MaxHeight = Fill` (58-tall parent)
+        Style::px(64.0),  // 64 clamped by `MaxWidth = Fill` (icon-wide parent)
+        Style::px(70.0),  // 70 clamped by `MaxHeight = Fill` (icon-tall parent)
         0.5,              // `HAlign = 0.5f` (`:76`)
         0.5,              // `VAlign = 0.5f` (`:77`)
         0.0,
@@ -925,35 +969,48 @@ const MONTHS: [&str; 12] = [
 /// `None` without a file (a fake entry) or an unreadable clock. The stamp is
 /// UTC; [`created_text`] shifts it to the host's local calendar day before
 /// formatting (`a11-wsel-01-6`), matching vanilla's local `DateTime`.
-pub fn creation_time(path: Option<&std::path::Path>) -> Option<u64> {
+/// A08-0414: signed seconds — `File.GetCreationTime` yields a valid DateTime
+/// for pre-1970 stamps too (`WorldFile.cs:309`), so they must not map to None.
+pub fn creation_time(path: Option<&std::path::Path>) -> Option<i64> {
     let metadata = std::fs::metadata(path?).ok()?;
     // Some filesystems do not expose a creation stamp; the C# falls back to
     // the epoch-ish default, the port keeps the modified stamp instead of
     // dropping the panel.
     let stamp = metadata.created().or_else(|_| metadata.modified()).ok()?;
-    stamp
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .map(|d| d.as_secs())
+    match stamp.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => Some(d.as_secs() as i64),
+        Err(e) => {
+            let d = e.duration();
+            let mut secs = -(d.as_secs() as i64);
+            // A sub-second pre-epoch remainder floors to the previous whole
+            // second, as `DateTime`'s tick truncation does.
+            if d.subsec_nanos() != 0 {
+                secs -= 1;
+            }
+            Some(secs)
+        }
+    }
 }
 
 /// `UI.WorldCreatedFormat` "Created: {0}" filled with
 /// `CreationTime.ToString("d MMMM yyyy")` (`:525`, English culture — the day
 /// unpadded, the full month name). No time -> an empty panel text (the panel
 /// itself still draws).
-pub fn format_created(unix_secs: u64) -> String {
+pub fn format_created(unix_secs: i64) -> String {
     format_created_for(unix_secs, tr_core::localization::GameCulture::English)
 }
 
 /// `UIWorldListItem.cs:525`'s two date arms: the English `"d MMMM yyyy"`
 /// string or, for every other culture, `CreationTime.ToShortDateString()`.
 pub fn format_created_for(
-    unix_secs: u64,
+    unix_secs: i64,
     culture: tr_core::localization::GameCulture,
 ) -> String {
     // `86400` secs/day; the civil-from-days conversion (Hinnant) maps the day
-    // number to `(year, month, day)` without a date library.
-    let days = (unix_secs / 86_400) as i64;
+    // number to `(year, month, day)` without a date library. `div_euclid`
+    // keeps a pre-1970 instant on the right civil day (`-1` -> 31 Dec 1969,
+    // A08-0414); `civil_from_days` already takes signed days.
+    let days = unix_secs.div_euclid(86_400);
     let (year, month, day) = civil_from_days(days);
     if culture == tr_core::localization::GameCulture::English {
         return format!("{day} {} {year}", MONTHS[(month - 1) as usize]);
@@ -1010,12 +1067,12 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
 }
 
 /// `a11-wsel-01-6`: Unix seconds -> the host's LOCAL calendar day, so the
-/// card prints the same date vanilla's Local-kind `CreationTime` does. On
-/// Windows the conversion is the OS's own (`SystemTimeToTzSpecificLocalTime`,
-/// which applies that date's DST rule); other targets keep the documented UTC
+/// card prints the same date vanilla's Local-kind `CreationTime` does. Windows
+/// asks the OS for the date-specific DST rule (`SystemTimeToTzSpecificLocalTime`),
+/// unix POSIX `localtime_r` (A08-0415); other targets keep the documented UTC
 /// stand-in (no time zone database in `std`). The time-of-day rides along
 /// unchanged in its local form; only the day matters to the card.
-fn local_unix_secs(secs: u64) -> u64 {
+fn local_unix_secs(secs: i64) -> i64 {
     #[cfg(windows)]
     {
         /// `SYSTEMTIME` (`minwinbase.h`): eight consecutive `WORD`s.
@@ -1033,12 +1090,14 @@ fn local_unix_secs(secs: u64) -> u64 {
             ) -> i32;
         }
 
-        let days = (secs / 86_400) as i64;
+        // A08-0414: signed seconds; floor day/remainder so pre-1970 stamps
+        // keep their civil date (a pre-epoch `File.GetCreationTime` stamp).
+        let days = secs.div_euclid(86_400);
         let (year, month, day) = civil_from_days(days);
-        if !(1..=9999).contains(&year) {
+        if !(1601..=9999).contains(&year) {
             return secs; // out of SYSTEMTIME's year range: keep the UTC value
         }
-        let rem = secs % 86_400;
+        let rem = secs.rem_euclid(86_400);
         let utc: SystemTime = [
             year as u16,
             month as u16,
@@ -1062,10 +1121,75 @@ fn local_unix_secs(secs: u64) -> u64 {
             u32::from(local[1]),
             u32::from(local[3]),
         );
-        let tod = u64::from(local[4]) * 3600 + u64::from(local[5]) * 60 + u64::from(local[6]);
-        (local_days * 86_400 + tod as i64).max(0) as u64
+        let tod = i64::from(local[4]) * 3600 + i64::from(local[5]) * 60 + i64::from(local[6]);
+        local_days * 86_400 + tod
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        // A08-0415: unix asks POSIX `localtime_r` for the date-specific local
+        // wall-clock fields (the same seam as `tr_core::clock`), so a pre-v23 /
+        // invalid world's `File.GetCreationTime` stamp lands on the host's
+        // local calendar day like C#.
+        #[repr(C)]
+        struct Tm {
+            tm_sec: i32,
+            tm_min: i32,
+            tm_hour: i32,
+            tm_mday: i32,
+            tm_mon: i32,
+            tm_year: i32,
+            tm_wday: i32,
+            tm_yday: i32,
+            tm_isdst: i32,
+            // Slack for the platform-specific `tm_gmtoff`/`tm_zone` tail.
+            _tail: [u8; 32],
+        }
+
+        #[cfg(target_pointer_width = "64")]
+        type TimeT = i64;
+        #[cfg(not(target_pointer_width = "64"))]
+        type TimeT = i32;
+
+        unsafe extern "C" {
+            /// `struct tm *localtime_r(const time_t *timep, struct tm *result);`
+            unsafe fn localtime_r(timep: *const TimeT, result: *mut Tm) -> *mut Tm;
+        }
+
+        // A 32-bit `time_t` cannot hold far pre/post-epoch stamps: keep UTC.
+        #[cfg(target_pointer_width = "32")]
+        if secs < i32::MIN as i64 || secs > i32::MAX as i64 {
+            return secs;
+        }
+        let t = secs as TimeT;
+        let mut tm = Tm {
+            tm_sec: 0,
+            tm_min: 0,
+            tm_hour: 0,
+            tm_mday: 0,
+            tm_mon: 0,
+            tm_year: 0,
+            tm_wday: 0,
+            tm_yday: 0,
+            tm_isdst: 0,
+            _tail: [0; 32],
+        };
+        // SAFETY: `t` is a live `time_t` and `tm` a correctly sized `struct tm`
+        // buffer; `localtime_r` keeps no pointer past the call.
+        let ret = unsafe { localtime_r(&t, &mut tm) };
+        if ret.is_null() || (tm.tm_mon == 0 && tm.tm_mday == 0) {
+            return secs; // unreadable clock: the UTC fallback
+        }
+        let local_days = days_from_civil(
+            i64::from(tm.tm_year) + 1900,
+            (tm.tm_mon + 1) as u32,
+            tm.tm_mday as u32,
+        );
+        local_days * 86_400
+            + i64::from(tm.tm_hour) * 3600
+            + i64::from(tm.tm_min) * 60
+            + i64::from(tm.tm_sec)
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         secs
     }
@@ -1105,10 +1229,11 @@ pub enum CardAction {
     Play(usize),
     ToggleFavorite(usize),
     /// `SeedButtonClick` (`UIWorldListItem.cs:452-456`): the clipboard takes
-    /// `GetFullSeedText()` and the label shows `UI.SeedCopied`. The hit slot
-    /// is this module's; the clipboard write and the label latch ride the
-    /// App's click arm (`app/flow.rs`: `full_seed_text_from_entry` →
-    /// `ui::clipboard::set_text`, `seed_copied_key` → `front_hint`).
+    /// `GetFullSeedText()` and the label shows `UI.SeedCopied` until the
+    /// button's `ButtonMouseOut` (`:321-324`). The hit slot is this module's;
+    /// the clipboard write and the label latch ride the App's click arm
+    /// (`app/flow.rs`: `full_seed_text_from_entry` → `ui::clipboard::set_text`,
+    /// `App.world_seed_copied` → the `seed_copied` draw argument, A08-0209).
     Seed(usize),
     Rename(usize),
     Delete(usize),
@@ -1149,7 +1274,7 @@ pub fn card_hit(
     mouse: Vec2,
     double_click: bool,
 ) -> (Option<usize>, Option<CardAction>) {
-    card_hit_impl(l, favorites, mixed, &[], &[], &[], mouse, double_click)
+    card_hit_impl(l, favorites, mixed, &[], &[], &[], &[], mouse, double_click)
 }
 
 /// [`card_hit`] fed from the live list instead of the pre-mixed flag slices:
@@ -1165,7 +1290,8 @@ pub fn card_hit_worlds(
     double_click: bool,
 ) -> (Option<usize>, Option<CardAction>) {
     let (favorites, mixed, played, newly, seed) = world_card_flags(worlds);
-    card_hit_impl(l, &favorites, &mixed, &played, &newly, &seed, mouse, double_click)
+    let icons = world_card_icon_sizes(worlds);
+    card_hit_impl(l, &favorites, &mixed, &played, &newly, &seed, &icons, mouse, double_click)
 }
 
 /// The per-card columns the entry-fed hit table reads: favourites, mixed-seed
@@ -1184,6 +1310,16 @@ fn world_card_flags(
     )
 }
 
+/// The active `_worldIcon` size per card ([`world_icon_size`], A08-0174):
+/// the entry-fed hit table builds the icon rect, name/divider/panel edges
+/// and mixed-seed overlay from the same draw size `draw_card` uses.
+fn world_card_icon_sizes(worlds: &[save_list::WorldEntry]) -> Vec<[f32; 2]> {
+    worlds
+        .iter()
+        .map(|e| world_icon_size(&WorldIconFlags::from_entry(e)))
+        .collect()
+}
+
 fn card_hit_impl(
     l: &Layout,
     favorites: &[bool],
@@ -1191,10 +1327,11 @@ fn card_hit_impl(
     played: &[bool],
     newly: &[bool],
     seed: &[bool],
+    icons: &[[f32; 2]],
     mouse: Vec2,
     double_click: bool,
 ) -> (Option<usize>, Option<CardAction>) {
-    let table = elements_with(l, favorites, mixed, played, newly, seed);
+    let table = elements_with(l, favorites, mixed, played, newly, seed, icons);
     let Some(id) = super::framework::get_element_at(&table, mouse) else {
         return (None, None);
     };
@@ -1212,7 +1349,8 @@ pub fn card_hit_id_worlds(
     double_click: bool,
 ) -> (Option<usize>, Option<CardAction>) {
     let (favorites, mixed, played, newly, seed) = world_card_flags(worlds);
-    let table = elements_with(l, &favorites, &mixed, &played, &newly, &seed);
+    let icons = world_card_icon_sizes(worlds);
+    let table = elements_with(l, &favorites, &mixed, &played, &newly, &seed, &icons);
     if !table.iter().any(|e| e.id == id) {
         return (None, None);
     }
@@ -1339,7 +1477,7 @@ pub const fn world_icon_id(card: usize, cards: usize) -> u32 {
 /// list's bottom edge is neither painted nor clickable, while a row straddling
 /// the edge is half-painted and still hit above it.
 fn elements(l: &Layout, favorites: &[bool], mixed: &[bool]) -> Vec<super::framework::Element> {
-    elements_with(l, favorites, mixed, &[], &[], &[])
+    elements_with(l, favorites, mixed, &[], &[], &[], &[])
 }
 
 /// [`elements`] plus the two status-icon children (`a11-wsel-02-5`/`03-3`):
@@ -1358,6 +1496,7 @@ fn elements_with(
     played: &[bool],
     newly: &[bool],
     seed: &[bool],
+    icons: &[[f32; 2]],
 ) -> Vec<super::framework::Element> {
     let mut out =
         Vec::with_capacity(favorites.len() * (select_hit::PARTS as usize + 3) + 3);
@@ -1371,7 +1510,14 @@ fn elements_with(
     for i in 0..favorites.len() {
         let played_i = played.get(i).copied().unwrap_or(false);
         let has_seed = seed.get(i).copied().unwrap_or(false);
-        let c = card_layout_for(rows, i, played_i, false, has_seed);
+        let c = card_layout_for_icon(
+            rows,
+            i,
+            played_i,
+            false,
+            has_seed,
+            icons.get(i).copied().unwrap_or([60.0, 58.0]),
+        );
         // The body first: the buttons are the card's appended children
         // (`UIWorldListItem.cs:94-158`), so the reverse walk tests them before
         // the panel they sit on. Each button carries the panel as its `Parent`
@@ -1492,11 +1638,12 @@ pub fn hit_element_worlds(
     mouse: Vec2,
 ) -> Option<u32> {
     let (favorites, mixed, played, newly, seed) = world_card_flags(worlds);
+    let icons = world_card_icon_sizes(worlds);
     if let Some(handle) = super::char_select::scrollbar_hit(l, favorites.len(), mouse) {
         return Some(handle);
     }
     super::framework::get_element_at(
-        &elements_with(l, &favorites, &mixed, &played, &newly, &seed),
+        &elements_with(l, &favorites, &mixed, &played, &newly, &seed, &icons),
         mouse,
     )
 }
@@ -1517,7 +1664,8 @@ pub fn element_rect_worlds(
     id: u32,
 ) -> Option<[f32; 4]> {
     let (favorites, mixed, played, newly, seed) = world_card_flags(worlds);
-    elements_with(l, &favorites, &mixed, &played, &newly, &seed)
+    let icons = world_card_icon_sizes(worlds);
+    elements_with(l, &favorites, &mixed, &played, &newly, &seed, &icons)
         .into_iter()
         .find(|e| e.id == id)
         .map(|e| e.rect)
@@ -1533,6 +1681,27 @@ pub fn hit(l: &Layout, favorites: &[bool], mixed: &[bool], mouse: Vec2) -> Optio
 // The `UITextPanel` styles (`UIWorldSelect.cs:62-66`, `:68-86`), the 3-piece
 // `DrawPanel` info panel (`UIWorldListItem.cs:487-492`) and the image button
 // are the `ui::cards` shared copies — the `UICharacterListItem` twins.
+
+/// A08-0416: the card geometry `UserInterface.Update`'s hover pass reads — at
+/// the LAST DRAWN scroll (`Layout::input_list`), matching the hit table
+/// (`elements_with`), while the card paints at the live `inner_list()` offset
+/// (`UIList.DrawSelf`, `UIList.cs:179-186`).
+fn hover_card_layout(
+    l: &Layout,
+    index: usize,
+    entry: &save_list::WorldEntry,
+    non_english: bool,
+) -> CardLayout {
+    let flags = WorldIconFlags::from_entry(entry);
+    card_layout_for_icon(
+        l.input_list(),
+        index,
+        entry.has_been_played,
+        non_english,
+        entry.has_seed,
+        world_icon_size(&flags),
+    )
+}
 
 /// One card, in the source's z-order (`UIElement.cs:199-230`): the card's own
 /// `DrawSelf` first (the `UIPanel` slice, then the name/divider/info-panel
@@ -1552,19 +1721,31 @@ fn draw_card(
     mouse: Vec2,
     anim_time: f32,
     world_glitch: &[Option<GlitchAnimation>],
+    // A08-0209 — the card index whose seed button shows `UI.SeedCopied`
+    // until `ButtonMouseOut` (`UIWorldListItem.cs:321-324,452-456`).
+    seed_copied: Option<usize>,
 ) {
+    // K5-9/K5-10 — the v22 header flags the card's difficulty/icon read.
+    let flags = WorldIconFlags::from_entry(entry);
     // `_data.WorldGeneratorVersion != 0L` (`:126`) — the port's `has_seed`
     // (see `WorldEntry::has_seed`: the `.trwld` fixed prefix carries no
     // generator version, so a valid header stands in for the non-zero case).
-    let c = card_layout_for(
+    // A08-0174: the icon's own size (Zenith cell 62x60, Hallow base 59x58,
+    // else 60x58) drives the name/divider/panel edges (`:490-502`).
+    let c = card_layout_for_icon(
         l.inner_list(),
         index,
         entry.has_been_played,
         non_english,
         entry.has_seed,
+        world_icon_size(&flags),
     );
-    // K5-9/K5-10 — the v22 header flags the card's difficulty/icon read.
-    let flags = WorldIconFlags::from_entry(entry);
+    // A08-0416: `UserInterface.Update` resolves `MouseOver` BEFORE
+    // `UIList.DrawSelf` lifts the rows to the live scroll (`UIList.cs:179-186`),
+    // so the hovered card/buttons/status icons are the ones at the LAST DRAWN
+    // offset (`Layout::input_list`, the snapshot the hit table reads) while the
+    // card itself paints at the live `inner_list()` offset.
+    let hover_c = hover_card_layout(l, index, entry, non_english);
     // `MouseOver` only reaches an element that `GetElementAt` returns
     // (`UserInterface.cs:202,211`) after descending through every ancestor
     // (`UIElement.cs:324-352`): the header appended after the container
@@ -1573,7 +1754,7 @@ fn draw_card(
     // fails `ContainsPoint` (`UIElement.cs:347-349`). Rest/`MouseOut` colours
     // (`UIWorldListItem.cs:467-477`) follow the same gate.
     let hovered =
-        in_rect(mouse, c.card) && in_rect(mouse, l.list) && !in_rect(mouse, l.header);
+        in_rect(mouse, hover_c.card) && in_rect(mouse, l.list) && !in_rect(mouse, l.header);
     let joinable = joinable(active_difficulty, entry.difficulty);
     let (bg, border) = card_colors(hovered, joinable);
     // `UIPanel.DrawSelf` (`UIPanel.cs:68-76`): background, then border.
@@ -1717,11 +1898,11 @@ fn draw_card(
     }
     // The buttons (`:95-159`), each `VAlign 1` except delete's `HAlign 1` —
     // sheets resolve through [`button_sheet`], never a raw ordinal.
-    let play_hover = hovered && in_rect(mouse, c.play);
-    let fav_hover = hovered && in_rect(mouse, c.favorite);
-    let seed_hover = c.seed.is_some_and(|r| hovered && in_rect(mouse, r));
-    let rename_hover = hovered && in_rect(mouse, c.rename);
-    let delete_hover = hovered && in_rect(mouse, c.delete);
+    let play_hover = hovered && in_rect(mouse, hover_c.play);
+    let fav_hover = hovered && in_rect(mouse, hover_c.favorite);
+    let seed_hover = hover_c.seed.is_some_and(|r| hovered && in_rect(mouse, r));
+    let rename_hover = hovered && in_rect(mouse, hover_c.rename);
+    let delete_hover = hovered && in_rect(mouse, hover_c.delete);
     draw_card_button(
         r,
         lookups,
@@ -1810,8 +1991,14 @@ fn draw_card(
     } else if seed_hover {
         // `SeedMouseOver` (`UIWorldListItem.cs:289-292`): `_buttonLabel` takes
         // `UI.CopySeed` formatted with `GetFullSeedText(allowCropping: true)`
-        // on the left label (`:161-165`).
-        let text = seed_hover_label(entry, |s| hud_text_width(r, lookups, s, 1.0));
+        // on the left label (`:161-165`). After `SeedButtonClick`
+        // (`:452-456`) the same label latches `UI.SeedCopied` until the
+        // button's `ButtonMouseOut` (`:321-324`, A08-0209).
+        let text = if seed_copied == Some(index) {
+            crate::lang::text(seed_copied_key())
+        } else {
+            seed_hover_label(entry, |s| hud_text_width(r, lookups, s, 1.0))
+        };
         border_string(r, lookups, c.label[0], c.label[1] - 2.0, [1.0; 4], &text);
     }
 
@@ -1834,11 +2021,14 @@ fn draw_card(
     // `UIElement.cs:324-352`).
     let status_label = if hovered
         && entry.newly_generated
-        && in_rect(mouse, unshrink_draw(overlays[2]))
+        && in_rect(
+            mouse,
+            unshrink_draw(overlay_rects_for(hover_c.card, hover_c.icon, entry.has_been_played)[2]),
+        )
     {
         Some(status_icon_label_key(true))
     } else if hovered
-        && c
+        && hover_c
             .played_icon
             .is_some_and(|r| in_rect(mouse, unshrink_draw(r)))
     {
@@ -1864,13 +2054,18 @@ fn draw_card(
 /// seconds. `0` is the header's "absent" sentinel (a pre-v23 file); the card
 /// then falls back to [`creation_time`], exactly the C# loader's
 /// `File.GetCreationTime` arm (`WorldFile.cs:301-310`).
-fn header_created_secs(binary: i64) -> Option<u64> {
+/// A08-0417: signed — `DateTime.FromBinary` keeps any pre-1970 `CreationTime`
+/// (`WorldFile.cs:305`) and `UIWorldListItem.cs:525` prints it as-is, so the
+/// pre-epoch seconds are floor-divided (`div_euclid`), not truncated to 0.
+fn header_created_secs(binary: i64) -> Option<i64> {
     if binary == 0 {
         return None;
     }
     let ticks = tr_core::clock::from_binary_ticks(binary);
-    let secs = ticks.checked_sub(tr_core::clock::TICKS_AT_UNIX_EPOCH)? / 10_000_000;
-    (secs >= 0).then_some(secs as u64)
+    let secs = ticks
+        .checked_sub(tr_core::clock::TICKS_AT_UNIX_EPOCH)?
+        .div_euclid(10_000_000);
+    Some(secs)
 }
 
 /// `UIWorldListItem.cs:528`: the created panel's text. The v23 header's
@@ -1889,10 +2084,8 @@ pub(crate) fn created_text(entry: &save_list::WorldEntry, non_english: bool) -> 
     // `UIWorldListItem.cs:525` formats; a Utc (bit 62) or Unspecified stamp
     // prints its stored ticks as-is. Only the filesystem fallback
     // (`File.GetCreationTime`, a UTC instant) still needs the local shift.
-    let secs = match header_created_secs(entry.creation_time) {
-        Some(secs) => Some(secs),
-        None => creation_time(entry.path.as_deref()).map(local_unix_secs),
-    };
+    let secs = header_created_secs(entry.creation_time)
+        .or_else(|| creation_time(entry.path.as_deref()).map(local_unix_secs));
     match secs {
         Some(secs) if non_english => {
             format_created_for(secs, crate::lang::active_culture())
@@ -1920,14 +2113,25 @@ pub fn draw(
     worlds: &[save_list::WorldEntry],
     active_difficulty: u8,
     scroll: f32,
+    // `App.front_scroll_drawn` BEFORE this draw's snapshot: the offset the
+    // previous draw used, which `UserInterface.Update`'s hover pass read
+    // (`UserInterface.cs:206-215`; A08-0416, the `char_select` A08-0300 twin).
+    drawn_scroll: f32,
     mouse: Vec2,
     anim_time: f32,
     // `UIScrollbar._isDragging` (`App.front_scroll_drag.is_some()`,
     // `UIScrollbar.cs:122`): the handle is full white while dragging too.
     scroll_drag: bool,
     world_glitch: &[Option<GlitchAnimation>],
+    // A08-0209 — `App.world_seed_copied`: the card whose seed button latched
+    // `UI.SeedCopied` into `_buttonLabel` (`SeedButtonClick`, `UIWorldListItem
+    // .cs:452-456`) until `ButtonMouseOut` (`:321-324`); `None` shows the
+    // regular `SeedMouseOver` label.
+    seed_copied: Option<usize>,
 ) {
-    let l = resolved_layout(screen, header_w, worlds.len()).with_scroll(scroll, worlds.len());
+    let l = resolved_layout(screen, header_w, worlds.len())
+        .with_scroll(scroll, worlds.len())
+        .with_drawn_scroll(drawn_scroll, worlds.len());
     // `!GameCulture.FromCultureName(GameCulture.CultureName.English).IsActive`
     // (`UIWorldListItem.cs:513`/`:525`): the +40 px size panel and the
     // `ToShortDateString()` created date.
@@ -1955,6 +2159,7 @@ pub fn draw(
             mouse,
             anim_time,
             world_glitch,
+            seed_copied,
         );
     }
     r.pop_clip();
@@ -2102,13 +2307,15 @@ pub fn full_seed_text(
     seed_text: &str,
 ) -> String {
     // A10-11: one canonical `GetFullSeedText` lives in `tr_core::seeds`; this
-    // wrapper feeds the pre-split sum back through the bitmask.
+    // wrapper feeds the pre-split sum back through the bitmask (A08-0413:
+    // pure bits, no zenith cascade — `GetSerializedSeedsSum` sums the saved
+    // booleans as-is, `WorldFileData.cs:169-209`).
     tr_core::seeds::full_seed_text(
         world_size,
         game_mode as i32,
         has_corruption,
         has_crimson,
-        tr_core::seeds::SeedFlags::from_sum(seeds_sum as u16),
+        tr_core::seeds::SeedFlags::from(seeds_sum as u16),
         seed_text,
     )
 }
@@ -2127,7 +2334,7 @@ pub fn full_seed_text_from_entry(entry: &save_list::WorldEntry, seed_text: &str)
         entry.difficulty,
         !entry.crimson,
         entry.crimson,
-        serialized_seeds_sum(tr_core::seeds::SeedFlags::from_sum(entry.seeds)),
+        serialized_seeds_sum(tr_core::seeds::SeedFlags::from(entry.seeds)),
         seed_text,
     )
 }
@@ -2207,6 +2414,38 @@ mod element_tests {
             "0.4.0.256.",
             "a custom size reads 0"
         );
+    }
+
+    /// A08-0413 — the listing reads the saved classic-seed bits as-is (the C#
+    /// nine `ReadBoolean` header fields, `WorldFile.cs:249-289`) instead of
+    /// running `SeedFlags::from_sum`'s zenith cascade: a non-closed mask keeps
+    /// its exact bits for icons, the ForTheWorthy bump and GetFullSeedText.
+    #[test]
+    fn a08_0413_listing_reads_saved_seed_bits_without_cascade() {
+        let entry = |seeds: u16| save_list::WorldEntry {
+            seeds,
+            valid: true,
+            ..save_list::WorldEntry::default()
+        };
+        // Zenith bit alone: no dependency icons/FTW bump synthesised.
+        let z = WorldIconFlags::from_entry(&entry(tr_core::seeds::SeedFlags::ZENITH));
+        assert!(z.zenith);
+        assert!(!z.drunk && !z.ftw && !z.remix && !z.bees && !z.anniversary && !z.dont_starve && !z.no_traps);
+        assert_eq!(
+            full_seed_text_from_entry(&entry(tr_core::seeds::SeedFlags::ZENITH), "x"),
+            "0.1.1.128.x"
+        );
+        // All seven dependencies without zenith: not a Zenith world.
+        let deps = tr_core::seeds::SeedFlags::EVERYTHING_DEPS;
+        let d = WorldIconFlags::from_entry(&entry(deps));
+        assert!(!d.zenith);
+        assert!(d.drunk && d.ftw);
+        assert_eq!(
+            full_seed_text_from_entry(&entry(deps), "x"),
+            format!("0.1.1.{deps}.x")
+        );
+        // The canonical share string of a raw sum stays the raw sum.
+        assert_eq!(full_seed_text((4200, 1200), 0, true, false, 128, "x"), "1.1.1.128.x");
     }
 }
 
@@ -2445,6 +2684,69 @@ mod tests {
         assert_eq!(plain.label, [573.0, 303.0, 0.0, 16.0]);
     }
 
+    /// A08-0174 — the world icon's own texture size drives the card geometry
+    /// (`UIWorldListItem.cs:490-502`): `IconEverythingAnimated` 434x960 -> a
+    /// 62x60 cell, `IconHallowCrimson`/`IconHallowCorruption` 59x58, every
+    /// other `Icon*.xnb` 60x58; the same size feeds the hit table.
+    #[test]
+    fn a08_0174_world_icon_size_follows_the_active_sheet() {
+        use tr_core::seeds::SeedFlags as F;
+        let entry = |seeds: u16, hard_mode: bool, crimson: bool| save_list::WorldEntry {
+            seeds,
+            hard_mode,
+            crimson,
+            valid: true,
+            ..save_list::WorldEntry::default()
+        };
+        let zenith = entry(F::ZENITH, true, false);
+        assert_eq!(world_icon_size(&WorldIconFlags::from_entry(&zenith)), [62.0, 60.0]);
+        assert_eq!(
+            world_icon_size(&WorldIconFlags::from_entry(&entry(0, true, false))),
+            [59.0, 58.0],
+            "IconHallowCorruption 59x58"
+        );
+        assert_eq!(
+            world_icon_size(&WorldIconFlags::from_entry(&entry(0, true, true))),
+            [59.0, 58.0],
+            "IconHallowCrimson 59x58"
+        );
+        assert_eq!(
+            world_icon_size(&WorldIconFlags::from_entry(&entry(0, false, false))),
+            [60.0, 58.0]
+        );
+        assert_eq!(
+            world_icon_size(&WorldIconFlags::from_entry(&entry(F::FOR_THE_WORTHY, true, false))),
+            [60.0, 58.0],
+            "the Hallow<seed> sheets are 60x58"
+        );
+
+        // Zenith: icon right 559 -> name/divider/panels shift +2 vs 60x58.
+        let z = card_layout_for_icon([487.0, 232.0, 626.0, 96.0], 0, false, false, false, [62.0, 60.0]);
+        assert_eq!(z.icon, [497.0, 238.0, 62.0, 60.0]);
+        assert_eq!(z.name_pos, [565.0, 236.0]);
+        assert_eq!(z.divider, [559.0, 259.0, 554.0, 4.0]);
+        assert_eq!(z.difficulty_panel, [565.0, 267.0, 100.0, 27.0]);
+        assert_eq!(z.size_panel, [670.0, 267.0, 150.0, 27.0]);
+        assert_eq!(z.created_panel, [825.0, 267.0, 282.0, 27.0]);
+        // The mixed-seed overlay is a child of the icon (VAlign 1): 238+60-18.
+        assert_eq!(overlay_rects_for(z.card, z.icon, false)[1], [497.0, 280.0, 22.0, 18.0]);
+
+        // Hallow base: icon right 556 -> 1 px left of the 60x58 layout.
+        let h = card_layout_for_icon([487.0, 232.0, 626.0, 96.0], 0, false, false, false, [59.0, 58.0]);
+        assert_eq!(h.icon, [497.0, 238.0, 59.0, 58.0]);
+        assert_eq!(h.name_pos, [562.0, 236.0]);
+        assert_eq!(h.divider, [556.0, 259.0, 557.0, 4.0]);
+        assert_eq!(h.created_panel, [822.0, 267.0, 285.0, 27.0]);
+
+        // The entry-fed hit table uses the same size (Zenith icon id + rect).
+        let l = resolved_layout(SCREEN, 100.0, 1);
+        let icon_id = world_icon_id(0, 1);
+        let rect = element_rect_worlds(&l, &[zenith.clone()], icon_id).expect("world icon rect");
+        assert_eq!(rect[2..], [62.0, 60.0]);
+        let edge = Vec2::new(rect[0] + rect[2] - 0.5, rect[1] + rect[3] * 0.5);
+        assert_eq!(hit_element_worlds(&l, &[zenith], edge), Some(icon_id));
+    }
+
     /// `UIWorldListItem.cs:126-137` (the seed `UIImageButton` child),
     /// `:452-456` (`SeedButtonClick`) and `:289-292` (`SeedMouseOver`): the
     /// seed slot is its own hit element (not the card body), the hover label
@@ -2493,9 +2795,9 @@ mod tests {
         // allowCropping: true) — exact 4200x1200 small / gameMode 0 + 1 /
         // evil 1 / seeds 0 / the header's seed text tail.
         assert_eq!(seed_hover_label(&e, measure), "Copy Seed: 1.1.1.0.0");
-        // Large crimson Master world with drunk|remix|zenith: zenith is the
-        // "Everything" option (`WorldSeedOption_Everything.cs:22-34`), so its
-        // seven dependencies join the flags → sum 1+2+4+8+16+32+64+128 = 255.
+        // Large crimson Master world with drunk|remix|zenith: A08-0413 — the
+        // listing reads the saved seed bits as-is (no zenith cascade,
+        // `WorldFileData.cs:169-209`), so the sum is 1+32+128 = 161.
         // Size 3, gameMode 2 + 1 = 3, crimson overwrites corruption = 2.
         let mut big = world("B", 2, false, false);
         big.size_id = 2;
@@ -2503,8 +2805,8 @@ mod tests {
         big.height = 2400;
         big.crimson = true;
         big.seeds = F::DRUNK | F::REMIX | F::ZENITH;
-        assert_eq!(full_seed_text_from_entry(&big, ""), "3.3.2.255.");
-        assert_eq!(seed_hover_label(&big, measure), "Copy Seed: 3.3.2.255.");
+        assert_eq!(full_seed_text_from_entry(&big, ""), "3.3.2.161.");
+        assert_eq!(seed_hover_label(&big, measure), "Copy Seed: 3.3.2.161.");
         // Width bucket 0 (4200) with a non-standard height: the exact pair
         // `WorldFileData.cs:137-148` matches, so the size code is 0, not 1.
         let mut odd = world("D", 0, false, false);
@@ -3192,6 +3494,25 @@ mod tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
+    /// A08-0414 — a pre-1970 timestamp is a valid DateTime in C#
+    /// (`File.GetCreationTime`, `WorldFile.cs:309`; `UIWorldListItem.cs:525`
+    /// prints any 1601+ date), so the formatting path takes signed seconds
+    /// with floor day division instead of mapping the stamp to empty text.
+    #[test]
+    fn a08_0414_pre_epoch_created_stamps_format_their_civil_day() {
+        use tr_core::localization::GameCulture as C;
+        assert_eq!(format_created(-1), "31 December 1969");
+        assert_eq!(format_created(-86_400), "31 December 1969");
+        assert_eq!(format_created(-86_401), "30 December 1969");
+        assert_eq!(format_created(-2_208_988_800), "1 January 1900");
+        assert_eq!(format_created_for(-1, C::German), "31.12.1969");
+        assert_eq!(format_created_for(-1, C::Russian), "31.12.1969");
+        assert_eq!(format_created_for(-86_401, C::Polish), "30.12.1969");
+        // The filesystem stamp keeps its sign (a pre-epoch created() stamp is
+        // Some(negative), never None); a fake entry still has no stamp.
+        assert_eq!(creation_time(None), None);
+    }
+
     #[test]
     fn w5_non_english_created_text_uses_the_short_date() {
         // `UIWorldListItem.cs:525`'s non-English arm: `ToShortDateString()`
@@ -3433,5 +3754,93 @@ mod tests {
             hit_element_worlds(&l, &[w], body_p),
             Some(select_hit::card_part(0, select_hit::PART_BODY))
         );
+    }
+
+    /// A08-0415 — the filesystem fallback stamp (`File.GetCreationTime`,
+    /// `WorldFile.cs:309`) is a UTC instant that the card prints in the host's
+    /// LOCAL calendar day (`UIWorldListItem.cs:525`). On every target the shift
+    /// agrees with the `tr_core::clock` local seam (`DateTime.FromBinary`'s
+    /// Local arm): Win32 `SystemTimeToTzSpecificLocalTime` / unix `localtime_r`,
+    /// UTC on targets with neither.
+    #[test]
+    fn a08_0415_local_unix_secs_matches_the_local_clock_seam() {
+        for secs in [1_794_960_000i64, 1_793_404_800, 0, -1, -1_000_000, -86_401] {
+            let ticks = tr_core::clock::TICKS_AT_UNIX_EPOCH + secs * 10_000_000;
+            let local_ticks = tr_core::clock::from_binary_ticks(
+                tr_core::clock::to_binary_local(ticks),
+            );
+            let expected = (local_ticks - tr_core::clock::TICKS_AT_UNIX_EPOCH)
+                .div_euclid(10_000_000);
+            assert_eq!(local_unix_secs(secs), expected, "secs {secs}");
+        }
+    }
+
+    /// A08-0416 — `UserInterface.Update`'s hover pass runs before
+    /// `UIList.DrawSelf` lifts the rows (`UIList.cs:179-186`), so on a scroll
+    /// change the hovered card and its buttons are the ones at the LAST DRAWN
+    /// offset while the card paints at the live scroll (`A08-0300` twin).
+    #[test]
+    fn a08_0416_card_hover_reads_the_last_drawn_scroll() {
+        let l = resolved_layout(SCREEN, 100.0, 8);
+        let live = l.with_scroll(120.0, 8);
+        let drawn = live.with_drawn_scroll(40.0, 8);
+        let w = world("W", 0, false, false);
+        // Card 0's drawn box is y 192..288; card 1's live box is y 213..309.
+        // y 272 is inside card 0's drawn body and card 1's live body, so it
+        // isolates the drawn offset: hover picks card 0, not card 1.
+        let p = Vec2::new(787.0, 272.0);
+        let h0 = hover_card_layout(&drawn, 0, &w, false);
+        let h1 = hover_card_layout(&drawn, 1, &w, false);
+        assert!(in_rect(p, h0.card));
+        assert!(!in_rect(p, h1.card));
+        // The painted layout follows the live scroll: p is not card 0's live box.
+        let flags = WorldIconFlags::from_entry(&w);
+        let c0 = card_layout_for_icon(
+            drawn.inner_list(),
+            0,
+            false,
+            false,
+            false,
+            world_icon_size(&flags),
+        );
+        assert!(!in_rect(p, c0.card));
+        // Without a snapshot the live offset stands and p is card 1's live box.
+        assert!(!in_rect(p, hover_card_layout(&live, 0, &w, false).card));
+        assert!(in_rect(p, hover_card_layout(&live, 1, &w, false).card));
+        // The drawn card 0's play button (y 300 - 40 = 260..282) follows the
+        // drawn geometry too, while its live rect (180..202) does not.
+        let play_p = Vec2::new(h0.play[0] + 5.0, h0.play[1] + 5.0);
+        assert!(in_rect(play_p, h0.play));
+        assert!(!in_rect(play_p, c0.play));
+    }
+
+    /// A08-0417 — `WorldFile.cs:305`'s `DateTime.FromBinary` keeps a pre-1970
+    /// `CreationTime` and `UIWorldListItem.cs:525` prints it; the header stamp
+    /// must not be dropped in favour of the filesystem fallback, and a
+    /// sub-second pre-epoch tick floors to the previous civil day.
+    #[test]
+    fn a08_0417_pre_epoch_header_creation_time_is_kept() {
+        let one_sec_before = tr_core::clock::TICKS_AT_UNIX_EPOCH - 10_000_000;
+        let binary = tr_core::clock::to_binary_utc(one_sec_before);
+        assert_eq!(header_created_secs(binary), Some(-1));
+        let entry = save_list::WorldEntry {
+            creation_time: binary,
+            ..save_list::WorldEntry::default()
+        };
+        assert_eq!(created_text(&entry, false), "31 December 1969");
+        // 999_999_900 ns before the epoch: `div_euclid` keeps it at -1 s
+        // instead of truncating to 0 (1 January 1970).
+        let sub_second = tr_core::clock::TICKS_AT_UNIX_EPOCH - 9_999_999;
+        assert_eq!(
+            header_created_secs(tr_core::clock::to_binary_utc(sub_second)),
+            Some(-1)
+        );
+        // 1969-12-30T00:00:00Z and the absent zero sentinel (fs fallback).
+        let two_days = tr_core::clock::TICKS_AT_UNIX_EPOCH - 2 * 86_400 * 10_000_000;
+        assert_eq!(
+            header_created_secs(tr_core::clock::to_binary_utc(two_days)),
+            Some(-172_800)
+        );
+        assert_eq!(header_created_secs(0), None);
     }
 }

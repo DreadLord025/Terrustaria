@@ -661,9 +661,10 @@ gated on `!mouseText && !mouseInterface`. Breaking a sign kills its record
 open/hover indices remap through the dense-store splice and the lazy `sign_tick`
 closes the dialog + editor. Tombstones (tile 85) are `tileSign` kinds with NO
 read-only difference — the epitaph (the d2 sweep's `misc_text` write) reads through
-the same path. Deviations (the sim pause, the screenHeight>700 gate, the final
+the same path. Deviations (the sim pause, the final
 IME/clrInput/blockKey skip, the unreachable gravDir flip, the no-source-scroll
-1200 cap): ANALYSIS "The sign keyboard (W4-f22)".
+1200 cap): ANALYSIS "The sign keyboard (W4-f22)". The `screenHeight > 700`
+keyboard gate + inline `Main.InputTextSign` fallback are ported (A10-0068).
 ### Void vault (`chest = -5`, W4-g56) — the lens projectile + the context-32 grid
 
 The Void Bag's storage is reachable two ways: the Void Vault tile (491, the

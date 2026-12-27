@@ -380,10 +380,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // The storm scroll (uTargetPosition) and the Noir dither (uImageOffset)
     // sample the same noise image at different offsets; both are uniform-flow
     // samples so the pass switch can consume either.
+    // A07-0130 / SandstormShaderData.cs:16-29, BlizzardShaderData.cs:24-35:
+    // the storm shaders feed `_texturePosition` (a world-pixel scroll, wrapped
+    // +-10) through `UseTargetPosition`, so it joins the world-pixel coordinate
+    // BEFORE the uImageSize division — not as a uv-space offset after it.
     let storm_noise = textureSample(
         noise_tex,
         noise_sampler,
-        world_px(in.uv) / params.image_size + params.target_pos,
+        (world_px(in.uv) + params.target_pos) / params.image_size,
     ).r;
     let noir_noise = textureSample(
         noise_tex,

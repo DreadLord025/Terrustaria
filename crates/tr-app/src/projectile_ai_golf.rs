@@ -73,8 +73,9 @@
 //!   [`GolfClubTick::cancel_use`] and the dispatch applies them.
 //! - `player.heldProj` (`Player.cs:1500`) — the port's player carries the
 //!   field now; the writes are the C#'s (`:53391`/`:53436`).
-//! - `CheckSectionsInCaseOwnerIsWatching` (`:20393`) — MP section loading,
-//!   no ported layer (the pool doc's netdeviation).
+//! - `CheckSectionsInCaseOwnerIsWatching` (`:20393`) — the arm reports the
+//!   Moving state through the `local_ai[1]` latch and the pool queues the
+//!   host section check (`pending_section_checks`; A09-0188).
 //! - `Collision.SwitchTiles(..., 4)` (`:20388`) — the ball's pressure-pad
 //!   trip runs pool-side (the arm cannot borrow the wiring); the gate
 //!   `ForcePlateDetection[135]` is null in the set (`ProjectileID.cs:297`
@@ -316,8 +317,9 @@ pub(crate) fn ai_golf_ball(
         // previous sub-step's latch (`ai_old_position`).
         tick.wants_pad_probe = Some((p.pos, p.ai_old_position, p.w, p.h));
     }
-    // `:20391-20394` — CheckSectionsInCaseOwnerIsWatching: MP section
-    // loading, no ported layer (module doc).
+    // `:20391-20394` — CheckSectionsInCaseOwnerIsWatching: the pool dispatch
+    // queues the host section check when this latch says Moving (A09-0188;
+    // the state was written just above at `:20377`).
     //
     // The listener's reported contacts, in COLLISION order (the engine's
     // sub-step order — `GolfContact`'s doc). The cup capture rides out (the
@@ -384,7 +386,7 @@ pub(crate) fn ai_golf_ball(
 
 /// `BallState`'s C# enum values (`BallState.cs:3-8`): Resting 0, Moving 1,
 /// OutOfBounds 2 — the `localAI[1]` latch stores the raw int as a float.
-fn ball_state_f32(state: BallState) -> f32 {
+pub(crate) fn ball_state_f32(state: BallState) -> f32 {
     match state {
         BallState::Resting => 0.0,
         BallState::Moving => 1.0,

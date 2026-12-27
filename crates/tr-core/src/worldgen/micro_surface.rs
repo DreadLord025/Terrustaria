@@ -417,13 +417,12 @@ fn surface_is_desert_no_surface(world: &mut World, rng: &mut super::Rng) {
                 if !active_at(world, k, i) && kind_at(world, k, i) == 0 {
                     set_kind(world, k, i, 147);
                 }
-                // `:2448-2451` — `KillTile(k, i)` for the desert cacti.
+                // `:2448-2451` — `KillTile(k, i)` for the desert cacti
+                // (A06-0112: the full worldgen `noItem` kill — clear tail
+                // plus the 3x3 `SquareTileFrame` — not a raw flag wipe).
                 let kind = kind_at(world, k, i);
                 if kind == 484 || kind == 485 {
-                    if let Some(t) = world.tile_mut(k, i) {
-                        t.kind = 0;
-                        t.flags &= !crate::tile::FLAG_ACTIVE;
-                    }
+                    let _ = crate::edit::kill_tile(world, k, i, true, &mut rng.0);
                 }
                 // `:2452-2468` — the left run.
                 let mut num4 = k;
@@ -786,6 +785,7 @@ fn world_is_frozen_finish(world: &mut World, rng: &mut super::Rng) {
         npc.kind = 142;
         npc.home_x = spawn_x;
         npc.home_y = spawn_y;
+        npc.homeless = true;
         npc.direction = 1;
         npc.given_name_key = "";
         npc.variation = -1;
@@ -1826,6 +1826,7 @@ mod tests {
             y: 32.0,
             home_x: 4,
             home_y: 2,
+            homeless: true,
             direction: -1,
             given_name_key: "",
             variation: -1,
@@ -1841,5 +1842,50 @@ mod tests {
         assert_eq!((n.home_x, n.home_y), (4, 2), "home = spawn tile");
         assert_eq!(n.direction, 1, "direction 1");
         assert_eq!(rng.0, before, "no draws without For the Worthy");
+    }
+
+    /// A06-0112 (`WorldGen.cs:2448-2451`, `:64514-64548`): the desert-rim
+    /// cactus/larva kill is the full `KillTile` (noItem under worldgen): the
+    /// clear tail drops half-brick/slope/paint/Glow/Echo/frameNumber/inActive,
+    /// resets frames and the 3x3 `SquareTileFrame` re-frames the neighbourhood.
+    #[test]
+    fn a06_0112_desert_rim_kill_tile_clears_full_cell_and_reframes_square() {
+        let mut w = World::new("t".into(), 40, 60);
+        w.world_surface = 20.0;
+        w.rock_layer = 30.0;
+        for (x, kind, wall) in [(10, 484u16, 187u16), (14, 485, 216)] {
+            put(&mut w, x, 10, kind, wall, true);
+            let idx = w.index(x, 10);
+            w.tiles[idx].flags |= crate::tile::FLAG_HALF_BRICK
+                | crate::tile::FLAG_INACTIVE
+                | crate::tile::FLAG_FULLBRIGHT;
+            w.tiles[idx].set_slope(2);
+            w.tiles[idx].set_paint(7);
+            w.tiles[idx].frame_x = 18;
+            w.tiles[idx].frame_y = 36;
+            w.set_frame_number(idx, 5);
+            w.set_invisible_block(x, 10, true);
+        }
+        // Unsupported plant directly above the 484: the kill's 3x3
+        // `SquareTileFrame` must reach it (PlantCheck kills it).
+        put(&mut w, 10, 9, 3, 0, true);
+        let mut rng = super::super::Rng(0x5EED);
+        surface_is_desert_no_surface(&mut w, &mut rng);
+        for x in [10, 14] {
+            let t = *w.tile(x, 10).unwrap();
+            assert_eq!(t.kind, 0, "the rim cactus/larva at x = {x} is cleared");
+            assert!(!t.active(), "the cell at x = {x} is inactive");
+            assert!(!t.half_brick() && t.slope() == 0, "half-brick/slope cleared");
+            assert!(!t.inactive(), "the inActive bit is cleared (`:64547`)");
+            assert!(!t.fullbright_block(), "the Glow coating is cleared (`:64518`)");
+            assert_eq!(t.paint(), 0, "the block paint is cleared (`:64518`)");
+            assert_eq!(w.frame_number(w.index(x, 10)), 0, "frameNumber(0) (`:64519`)");
+            assert!(!w.invisible_block(x, 10), "the Echo coating is cleared (`:64518`)");
+            assert_eq!(t.wall, 0, "the rim restoration still clears the wall (`:2501`)");
+        }
+        assert!(
+            !w.tile(10, 9).is_some_and(|t| t.active() && t.kind == 3),
+            "the 3x3 SquareTileFrame re-framed the plant above the killed 484"
+        );
     }
 }

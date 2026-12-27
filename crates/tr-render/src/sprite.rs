@@ -375,6 +375,38 @@ impl TileBatchState {
     }
 }
 
+/// A07-0248: the reserved `TileBatch` stack byte tagging the per-frame
+/// outline quads pushed by
+/// [`SpriteRenderer::push_sprite_between_tiles_and_entities`]. Real tile
+/// pushes only ever arm stack 0 or 1 (`SetLayer(layer, 0/1)`), so
+/// [`SpriteRenderer::clear_world_between_tiles_and_entities`] can strip the
+/// outline quads by this tag; it also parks the outline on top of the cell
+/// layer's stack-0/1 sprites (the C# auto-increment on the outline texture
+/// change, `TileBatch.cs:433-436`).
+const BETWEEN_TILES_STACK: u8 = 0xFE;
+
+/// A07-0248 — the sort key of an outline quad pushed after the tile passes:
+/// the pass that just closed (`epoch - 1` in bits 48..63, strictly below the
+/// `epoch << 48` entity tail) plus the cell's own `TileBatch` layer
+/// (`TileDrawing.cs:885-896`, `single_tile_layer`) composed like a real push
+/// ([`crate::batch::sort_key`]) with the reserved [`BETWEEN_TILES_STACK`]
+/// tag. Epoch 0 (no tile pass ran) keeps key 0 (push order).
+fn between_tiles_key(epoch: u16, layer: u32) -> u64 {
+    if epoch == 0 {
+        return 0;
+    }
+    let pass = ((epoch as u64) - 1) << 48;
+    let stack = crate::batch::layer_stack(layer, BETWEEN_TILES_STACK);
+    pass | crate::batch::sort_key(stack, 0)
+}
+
+/// Whether `sort` is an outline key produced by [`between_tiles_key`]
+/// (A07-0248): the reserved [`BETWEEN_TILES_STACK`] sits in the stack byte
+/// (bits 16..23 of the low word).
+fn is_between_tiles_key(sort: [u32; 2]) -> bool {
+    ((sort[0] >> 16) & 0xFF) == BETWEEN_TILES_STACK as u32
+}
+
 pub struct SpriteRenderer {
     /// One pipeline per [`BlendMode`], indexed by the mode's discriminant
     /// (S1-G-3): alpha-blend (the default), additive, reverse-subtract
@@ -415,10 +447,12 @@ pub struct SpriteRenderer {
     /// coordinate `p` to `p * S` physical pixels (top-left anchored, the
     /// `SpriteBatch.Begin(..., Main.UIScaleMatrix)` convention).
     globals_ui_scaled: wgpu::Buffer,
-    /// Scaled-UI bind groups indexed by [`AtlasSampler::index`]: `ui` and
-    /// `overlay_ui` use [`ui_sampler`] (`AnisotropicClamp`, the
-    /// `UIElement.cs:213-240` interface sampler); the scaled `map_back` keeps
-    /// `PointClamp` (the `DrawMap` batches pin it, `Main.cs:56841`, `:56997`).
+    /// Scaled-UI bind groups indexed by [`AtlasSampler::index`]: `ui` uses
+    /// [`ui_sampler`] (`AnisotropicClamp`, the `UIElement.cs:213-240`
+    /// interface sampler), `overlay_ui` uses [`overlay_ui_sampler`]
+    /// (`LinearClamp`, `Main.cs:57131,57160,57170`); the scaled `map_back`
+    /// keeps `PointClamp` (the `DrawMap` batches pin it, `Main.cs:56841`,
+    /// `:56997`).
     bind_ui_scaled: [wgpu::BindGroup; ATLAS_SAMPLER_COUNT],
     /// The minimap tile `map` bind group under the scaled UI globals (the
     /// fullscreen map stays physical). Built with the map texture.
@@ -562,6 +596,26 @@ pub const ATLAS_SAMPLER_COUNT: usize = 3;
 /// `BlendMode` discriminant).
 pub const MOUNTED_SAMPLER_TAG: u32 = 1 << 8;
 
+/// Bit set in [`SpriteInstance::blend`] above the [`BlendMode`] discriminant and
+/// [`MOUNTED_SAMPLER_TAG`], tagging draws that bind [`AtlasSampler::PointClamp`]
+/// regardless of `Main.drawToScreen`:
+///
+/// * A07-0133 — every `Main.tileBatch` draw: `TileBatch.FlushRenderState` pins
+///   `SamplerStates[0] = SamplerState.PointClamp` (`TileBatch.cs:194-201`), so
+///   tiles, walls, liquids, tile glow/blacks/outlines and the
+///   `DrawBackground`/`OldDrawBackground` underground backdrop (`Main.cs:54272`,
+///   `:55586`) stay nearest-filtered even when `DefaultSamplerState` is
+///   `LinearClamp` (`Main.cs:2984-2994`).
+/// * A07-0134 — `Main.DrawDust`'s batches (`Main.cs:39884`, `:39905`, `:39909`
+///   begin with `SamplerState.PointClamp`).
+///
+/// The shader ignores the high tag bits (CPU-only draw tags, like
+/// [`MOUNTED_SAMPLER_TAG`]).
+pub const POINT_CLAMP_TAG: u32 = 1 << 9;
+
+/// The sampler bits `world_draw_runs` splits runs on.
+const SAMPLER_TAG_MASK: u32 = MOUNTED_SAMPLER_TAG | POINT_CLAMP_TAG;
+
 impl AtlasSampler {
     /// Array index into the per-sampler bind-group families.
     #[inline]
@@ -607,9 +661,20 @@ pub fn player_sampler(draw_to_screen: bool, mounted_rotating: bool) -> AtlasSamp
 /// the legacy interface layers' null sampler is `LinearClamp`
 /// (`GameInterfaceLayer.cs:39`), never `PointClamp`. Both are linear-clamp-like;
 /// the scaled atlas has no mip chain, so the anisotropic variant reproduces the
-/// UIElement path. Only `DrawMap`'s map batches pin `PointClamp`.
+/// UIElement path. Only `DrawMap`'s map batches pin `PointClamp`; its style-2
+/// overlay icons pin `LinearClamp` ([`overlay_ui_sampler`]).
 pub fn ui_sampler() -> AtlasSampler {
     AtlasSampler::AnisotropicClamp
+}
+
+/// A07-0272 — `Main.DrawMap`'s style-2 overlay icons (`MapIcons.Draw`,
+/// `RevengeManager.DrawMapIcons`, `DrawMiscMapIcons`, `DrawNPCMapIcons3`,
+/// player heads) draw in the `SamplerState.LinearClamp` batches
+/// (`Main.cs:57131`, `:57160`, `:57170`), not the `UIElement` anisotropic
+/// sampler. Only `overlay_ui` takes this; the HUD `ui` range keeps
+/// [`ui_sampler`].
+pub fn overlay_ui_sampler() -> AtlasSampler {
+    AtlasSampler::LinearClamp
 }
 
 /// The atlas sampler: XNA `SamplerState.PointClamp` — nearest min/mag/mip,
@@ -1582,9 +1647,24 @@ impl SpriteRenderer {
         [key as u32, (key >> 32) as u32]
     }
 
+    /// A07-0133 / `TileBatch.FlushRenderState` (`TileBatch.cs:194-201`): an
+    /// armed `TileBatch` cursor marks every world push of the pass as a C#
+    /// `tileBatch.Draw` (tiles, walls, liquids, tile glow, blacks), which binds
+    /// `SamplerState.PointClamp` regardless of `Main.drawToScreen`. Pushes after
+    /// `TileBatch.End` (the trailing spriteBatch entities) stay untagged and
+    /// keep [`default_sampler`].
+    fn world_sampler_tag(&self) -> u32 {
+        if self.tile_batch.cursor.is_some() {
+            POINT_CLAMP_TAG
+        } else {
+            0
+        }
+    }
+
     pub fn push_sprite(&mut self, pos: [f32; 2], size: [f32; 2], uv: [f32; 4], color: [f32; 4]) {
         probe(pos, size, uv, color);
         let sort = self.world_sort(uv);
+        let tag = self.world_sampler_tag();
         let (layer, uv0, uv1) = self.atlas_sample(uv);
         self.world.push(SpriteInstance {
             pos,
@@ -1597,21 +1677,24 @@ impl SpriteRenderer {
             dye: 0,
             layer,
             clip: self.clip.current(),
-            blend: 0,
+            blend: tag,
             corners: [color; 4],
             sort,
         });
     }
 
     /// The fused tile+entity pass's inter-layer world push (audit-4
-    /// c20844-c20848): the sort key is the largest key strictly below the
-    /// current `TileBatch` pass epoch's boundary (`(epoch << 48) - 1`), i.e.
-    /// AFTER every push of the finished tile passes (`TileBatch.End`'s epoch
-    /// bumps, `TileBatch.cs:538-555`) and BEFORE the trailing entity pushes
-    /// (with the cursor disarmed they land on `epoch << 48`). Mirrors the C#
+    /// c20844-c20848, A07-0248): the sort key stays strictly below the
+    /// current `TileBatch` pass epoch's boundary (`epoch << 48`), i.e. BEFORE
+    /// the trailing entity pushes (with the cursor disarmed they land on
+    /// `epoch << 48`), and inside the tile batch pass that just closed
+    /// (`TileBatch.End`'s epoch bump, `TileBatch.cs:538-555`) it carries the
+    /// cell's own batch layer `layer` (the `single_tile_layer` pick,
+    /// `TileDrawing.cs:885-896`). Mirrors the C#
     /// `Main.tileBatch.Draw(highlightTexture, ...)` inside `DrawSingleTile`
-    /// (`TileDrawing.cs:885-896`, `:1427`): the smart-cursor outline stays
-    /// in the tile layer UNDER the NPC/player draws. Epoch 0 (no tile pass
+    /// (`:1427`), which never re-arms `SetLayer` and so inherits the tile's
+    /// layer (OverTiles / Tiles / BehindTiles): the smart-cursor outline
+    /// stays at that layer UNDER the NPC/player draws. Epoch 0 (no tile pass
     /// has run — the layer-target callbacks reset the pass state) keeps
     /// key 0.
     pub fn push_sprite_between_tiles_and_entities(
@@ -1620,10 +1703,11 @@ impl SpriteRenderer {
         size: [f32; 2],
         uv: [f32; 4],
         color: [f32; 4],
+        layer: u32,
     ) {
         probe(pos, size, uv, color);
-        let (layer, uv0, uv1) = self.atlas_sample(uv);
-        let key = ((self.tile_batch.epoch as u64) << 48).saturating_sub(1);
+        let (atlas_page, uv0, uv1) = self.atlas_sample(uv);
+        let key = between_tiles_key(self.tile_batch.epoch, layer);
         self.world.push(SpriteInstance {
             pos,
             size,
@@ -1633,9 +1717,11 @@ impl SpriteRenderer {
             rot: 0.0,
             paint: 0.0,
             dye: 0,
-            layer,
+            layer: atlas_page,
             clip: self.clip.current(),
-            blend: 0,
+            // A07-0133: the highlight is a `tileBatch.Draw` (`:1427`) —
+            // PointClamp like every TileBatch pass.
+            blend: POINT_CLAMP_TAG,
             corners: [color; 4],
             sort: [key as u32, (key >> 32) as u32],
         });
@@ -1646,12 +1732,11 @@ impl SpriteRenderer {
     /// range: a G6-cached frame keeps the previous frame's world instances
     /// (`begin_frame_keep_world`), while the outline tracks the mouse every
     /// frame, so the stale quads are dropped before the fresh ones are pushed
-    /// (`WorldFrameKey` stays untouched). The inter-layer key's low 48 bits
-    /// are all ones (`(epoch << 48) - 1`), a pattern no `TileBatch` push
-    /// produces (the layer stack sits above the pass-local texture ordinal).
+    /// (`WorldFrameKey` stays untouched). The outline keys are tagged by the
+    /// reserved [`BETWEEN_TILES_STACK`] stack byte, a pattern no real
+    /// `TileBatch` push produces (they only arm stack 0/1).
     pub fn clear_world_between_tiles_and_entities(&mut self) {
-        self.world
-            .retain(|i| !(i.sort[0] == u32::MAX && (i.sort[1] & 0xFFFF) == 0xFFFF));
+        self.world.retain(|i| !is_between_tiles_key(i.sort));
     }
 
     /// Background-range sprite (sky, parallax layers, clouds, cave fade).
@@ -1715,6 +1800,40 @@ impl SpriteRenderer {
         });
     }
 
+    /// A07-0133: [`Self::push_back_sprite`] for the C# `Main.tileBatch` draws
+    /// inside `DrawBackground` / `OldDrawBackground` (`Main.cs:54272-54313`,
+    /// `:55586-56631`): the underground dirt/rock/magma/transition backdrop and
+    /// the underworld black box. Tagged [`POINT_CLAMP_TAG`], so they stay
+    /// `PointClamp` (`TileBatch.cs:199`) under `drawToScreen`, while the
+    /// sky/clouds/surface backdrop keep [`default_sampler`].
+    pub fn push_back_sprite_point_clamp(
+        &mut self,
+        pos: [f32; 2],
+        size: [f32; 2],
+        uv: [f32; 4],
+        color: [f32; 4],
+    ) {
+        self.push_back_sprite(pos, size, uv, color);
+        if let Some(inst) = self.back.last_mut() {
+            inst.blend |= POINT_CLAMP_TAG;
+        }
+    }
+
+    /// A07-0133: the per-corner twin of [`Self::push_back_sprite_point_clamp`]
+    /// (the `Lighting.GetCornerColors` dirt / old-sheet backdrop arms).
+    pub fn push_back_sprite_corners_point_clamp(
+        &mut self,
+        pos: [f32; 2],
+        size: [f32; 2],
+        uv: [f32; 4],
+        corners: [[f32; 4]; 4],
+    ) {
+        self.push_back_sprite_corners(pos, size, uv, corners);
+        if let Some(inst) = self.back.last_mut() {
+            inst.blend |= POINT_CLAMP_TAG;
+        }
+    }
+
     /// World-range sprite with four per-corner vertex colours and a paint id
     /// (J5-11): `WallDrawing.DrawWalls`'s `Lighting.GetCornerColors(j, i, out
     /// vertices)` arm (`WallDrawing.cs:141`). The C# draws a 32x32 wall sprite
@@ -1731,6 +1850,7 @@ impl SpriteRenderer {
         paint: u8,
     ) {
         let sort = self.world_sort(uv);
+        let tag = self.world_sampler_tag();
         let (layer, uv0, uv1) = self.atlas_sample(uv);
         self.world.push(SpriteInstance {
             pos,
@@ -1743,7 +1863,7 @@ impl SpriteRenderer {
             dye: 0,
             layer,
             clip: self.clip.current(),
-            blend: 0,
+            blend: tag,
             corners,
             sort,
         });
@@ -1834,6 +1954,7 @@ impl SpriteRenderer {
         paint: u8,
     ) {
         let sort = self.world_sort(uv);
+        let tag = self.world_sampler_tag();
         let (layer, uv0, uv1) = self.atlas_sample(uv);
         self.world.push(SpriteInstance {
             pos,
@@ -1846,7 +1967,7 @@ impl SpriteRenderer {
             dye: 0,
             layer,
             clip: self.clip.current(),
-            blend: 0,
+            blend: tag,
             corners: [color; 4],
             sort,
         });
@@ -1867,6 +1988,7 @@ impl SpriteRenderer {
         dye: u32,
     ) {
         let sort = self.world_sort(uv);
+        let tag = self.world_sampler_tag();
         let (layer, uv0, uv1) = self.atlas_sample(uv);
         self.world.push(SpriteInstance {
             pos,
@@ -1879,7 +2001,7 @@ impl SpriteRenderer {
             dye,
             layer,
             clip: self.clip.current(),
-            blend: 0,
+            blend: tag,
             corners: [color; 4],
             sort,
         });
@@ -1956,6 +2078,7 @@ impl SpriteRenderer {
         rot: f32,
     ) {
         let sort = self.world_sort(uv);
+        let tag = self.world_sampler_tag();
         let (layer, uv0, uv1) = self.atlas_sample(uv);
         self.world.push(SpriteInstance {
             pos,
@@ -1968,7 +2091,7 @@ impl SpriteRenderer {
             dye: 0,
             layer,
             clip: self.clip.current(),
-            blend: 0,
+            blend: tag,
             corners: [color; 4],
             sort,
         });
@@ -2092,6 +2215,27 @@ impl SpriteRenderer {
             sort: [0, 0],
         };
         self.push_ui_instance(inst);
+    }
+
+    /// A07-0134: the number of quads currently queued in the per-frame `fx`
+    /// range. Pair with [`Self::pin_fx_point_clamp`] to tag a block of
+    /// `Main.DrawDust` pushes (`Main.cs:39884`, `:39905`, `:39909`: the batch
+    /// begins with `SamplerState.PointClamp` regardless of `drawToScreen`)
+    /// without changing the per-quad push calls.
+    pub fn fx_len(&self) -> usize {
+        self.fx.len()
+    }
+
+    /// A07-0134: ORs [`POINT_CLAMP_TAG`] onto every `fx` instance pushed since
+    /// `from` (a [`Self::fx_len`] snapshot taken at the head of the
+    /// `Main.DrawDust` slot walk). `draw_ranges` splits the `fx` range on the
+    /// sampler tags through [`world_draw_runs`], so the dust runs bind
+    /// `PointClamp` under `drawToScreen` while rain, gore and the smart-cursor
+    /// box keep [`default_sampler`].
+    pub fn pin_fx_point_clamp(&mut self, from: usize) {
+        for inst in self.fx.iter_mut().skip(from) {
+            inst.blend |= POINT_CLAMP_TAG;
+        }
     }
 
     /// Screen-space world-effect sprite (rain, snow, sand dust, leaf gores):
@@ -2274,11 +2418,10 @@ impl SpriteRenderer {
     }
 
     /// One `DynamicSpriteFont` glyph in screen space: `uv` addresses the packed
-    /// page inside the font texture array (`font_atlas::PageRect.layer`),
-    /// already inset by the half texel the main-atlas path applies in the
-    /// shader. `layer` is the 1-based font page; it is tagged with
-    /// [`FONT_LAYER`] so the multi-page atlas's page indices (which start at
-    /// 0) can never collide with a font layer.
+    /// page inside the font texture array (`font_atlas::PageRect.layer`) as the
+    /// glyph's source rect edge-to-edge (A07-0135). `layer` is the 1-based
+    /// font page; it is tagged with [`FONT_LAYER`] so the multi-page atlas's
+    /// page indices (which start at 0) can never collide with a font layer.
     pub fn push_font_glyph(
         &mut self,
         pos: [f32; 2],
@@ -2371,22 +2514,25 @@ impl SpriteRenderer {
     /// (the retail path's newline arm, `ui/text.rs:57-67`); `\r` is skipped. This
     /// mirrors [`Self::text_width`] and `ui::text_wrap::measure_string`'s bitmap
     /// fallback, so a glyph, a measurement and a draw never disagree on rows.
+    /// The walk is over UTF-16 code units (A08-0392), like `MeasureString`
+    /// (`DynamicSpriteFont.cs:274,284`), so a non-BMP scalar advances 2 units.
     pub fn push_text(&mut self, x: f32, y: f32, scale: f32, color: [f32; 4], text: &str) {
         let gw = self.font_glyph_px;
         let du = (self.font_uv1[0] - self.font_uv0[0]) / 96.0;
         let mut cx = x;
         let mut cy = y;
-        for ch in text.chars() {
-            match ch {
-                '\n' => {
+        for u in text.encode_utf16() {
+            match u {
+                10 => {
+                    // '\n'
                     cx = x;
                     cy += gw * scale;
                     continue;
                 }
-                '\r' => continue,
+                13 => continue, // '\r'
                 _ => {}
             }
-            let code = ch as u32;
+            let code = u as u32;
             if code >= 32 && code < 128 {
                 let idx = (code - 32) as f32;
                 let u0 = self.font_uv0[0] + du * idx;
@@ -2421,19 +2567,19 @@ impl SpriteRenderer {
     }
 
     /// The bitmap-font width: the **widest** line, mirroring
-    /// `ui::text_wrap::measure_string`'s fallback (8 px per glyph, `\n` starts
-    /// a new line, `\r` skipped). A multi-line string must not sum its lines —
-    /// `"ab\nab"` measures 16, not 40.
+    /// `ui::text_wrap::measure_string`'s fallback (8 px per UTF-16 code unit,
+    /// `\n` starts a new line, `\r` skipped; A08-0392). A multi-line string must
+    /// not sum its lines — `"ab\nab"` measures 16, not 40.
     pub fn text_width(&self, text: &str, scale: f32) -> f32 {
         let mut cur = 0.0f32;
         let mut max_w = 0.0f32;
-        for ch in text.chars() {
-            match ch {
-                '\n' => {
+        for u in text.encode_utf16() {
+            match u {
+                10 => {
                     max_w = max_w.max(cur);
                     cur = 0.0;
                 }
-                '\r' => {}
+                13 => {}
                 _ => cur += self.font_glyph_px * scale,
             }
         }
@@ -2618,20 +2764,17 @@ impl SpriteRenderer {
         // is the LOGICAL screen (`PlayerInput.SetZoom_UI` sets
         // `(int)(original * (1/UIScale))`, `PlayerInput.cs:2537-2540,2585`).
         // With a `screen_override` that logical extent is the override; else
-        // it is the last observed surface size divided by `ui_scale` (the
-        // HUD grid). Multiplying it by `s` lands on the scaled pixel space of
-        // `scaled_clip_rect`. A rect with a negative origin shifts (C# clamps
-        // X/Y to 0 and keeps the width) instead of cropping: `[-10, 0, 50, 20]`
-        // becomes `[0, 0, 50, 20]`, not `[0, 0, 40, 20]`.
+        // it is the last observed surface size divided by `s = ui_scale *
+        // clip_scale` (the HUD grid physical/UIScale, and A07-0271's
+        // front-end grid physical/clip_scale). Multiplying it by `s` lands on
+        // the scaled pixel space of `scaled_clip_rect`, with `num` equal to
+        // the physical surface — not multiplied by clip_scale twice. A rect
+        // with a negative origin shifts (C# clamps X/Y to 0 and keeps the
+        // width) instead of cropping: `[-10, 0, 50, 20]` becomes
+        // `[0, 0, 50, 20]`, not `[0, 0, 40, 20]`.
         let screen = match self.screen_override {
             Some([w, h]) => [w, h],
-            None => {
-                let inv = if self.ui_scale > 0.0 { 1.0 / self.ui_scale } else { 1.0 };
-                [
-                    (self.surface_size[0] * inv) as i32 as f32,
-                    (self.surface_size[1] * inv) as i32 as f32,
-                ]
-            }
+            None => clip_logical_screen(self.surface_size, s),
         };
         let scaled = scaled_clip_rect(rect, s);
         self.clip
@@ -2822,8 +2965,9 @@ impl SpriteRenderer {
                 time,
                 aberration: self.aberration,
                 _pad: 0.0,
-                // Half-texel inset / aberration offset are measured in the
-                // sampled page's texels, not the virtual grid.
+                // Aberration offset is measured in the sampled page's texels,
+                // not the virtual grid (A07-0135 removed the uv half-texel
+                // inset this `texel` used to drive in `vs_main`).
                 texel: [
                     1.0 / self.page_size.0.max(1) as f32,
                     1.0 / self.page_size.1.max(1) as f32,
@@ -3025,8 +3169,11 @@ impl SpriteRenderer {
 
         // F148 c3444: the world/fx sampler is `Main.DefaultSamplerState`
         // (`Main.cs:2984-2994`): `LinearClamp` under `drawToScreen`, else
-        // `PointClamp` (the frozen default).
-        let sampler_index = default_sampler(self.draw_to_screen).index();
+        // `PointClamp` (the frozen default). A07-0133/A07-0134: the `back`,
+        // `world` and `fx` ranges draw through `draw_world_runs`, which picks
+        // that sampler per run except for `POINT_CLAMP_TAG` quads (C#
+        // `TileBatch` and `Main.DrawDust`, always PointClamp) and
+        // `MOUNTED_SAMPLER_TAG` players.
 
         let mut encoder = gpu
             .device
@@ -3058,8 +3205,17 @@ impl SpriteRenderer {
             pass.set_pipeline(&self.pipelines[0]);
             pass.set_vertex_buffer(0, buffer.slice(..));
             if world_half && !self.back.is_empty() {
-                pass.set_bind_group(0, &self.bind_world[sampler_index], &[]);
-                stats.draw_calls += draw_blend_runs(&mut pass, &self.pipelines, &self.back, 0);
+                // A07-0133: the underground backdrop runs carry
+                // `POINT_CLAMP_TAG` (C# `DrawBackground` runs on `tileBatch`),
+                // the sky/clouds/surface layers stay on `default_sampler`.
+                stats.draw_calls += draw_world_runs(
+                    &mut pass,
+                    &self.pipelines,
+                    &self.bind_world,
+                    &self.back,
+                    0,
+                    self.draw_to_screen,
+                );
             }
             if world_half && !self.world.is_empty() {
                 let start = self.back.len() as u32;
@@ -3093,7 +3249,9 @@ impl SpriteRenderer {
             }
             if world_half && !self.overlay_ui.is_empty() {
                 let start = (self.back.len() + self.world.len() + self.overlay_map.len()) as u32;
-                pass.set_bind_group(0, &self.bind_ui_scaled[ui_sampler().index()], &[]);
+                // A07-0272 / `Main.cs:57131,57160,57170`: style-2 map icons are
+                // drawn in `SamplerState.LinearClamp` batches.
+                pass.set_bind_group(0, &self.bind_ui_scaled[overlay_ui_sampler().index()], &[]);
                 stats.draw_calls +=
                     draw_blend_runs(&mut pass, &self.pipelines, &self.overlay_ui, start);
             }
@@ -3104,8 +3262,17 @@ impl SpriteRenderer {
                     + self.world.len()
                     + self.overlay_map.len()
                     + self.overlay_ui.len()) as u32;
-                pass.set_bind_group(0, &self.bind_ui[sampler_index], &[]);
-                stats.draw_calls += draw_blend_runs(&mut pass, &self.pipelines, &self.fx, start);
+                // A07-0134: `Main.DrawDust`'s quads carry `POINT_CLAMP_TAG`
+                // (`SamplerState.PointClamp`, `Main.cs:39884`); every other fx
+                // draw keeps `default_sampler` — `world_draw_runs` splits.
+                stats.draw_calls += draw_world_runs(
+                    &mut pass,
+                    &self.pipelines,
+                    &self.bind_ui,
+                    &self.fx,
+                    start,
+                    self.draw_to_screen,
+                );
             }
             if ui_half && !self.map_back.is_empty() {
                 let start = (self.back.len()
@@ -3237,6 +3404,22 @@ fn clamp_clip_to_screen(rect: ClipRect, screen: [f32; 2], scale: f32) -> ClipRec
     [x, y, w, h]
 }
 
+/// A07-0271 — the `screen_override == None` logical clip screen fed to
+/// [`clamp_clip_to_screen`]: the physical surface divided by the same
+/// `s = ui_scale * clip_scale` the clip rect is scaled by, so
+/// `num = (int)(screen * s)` lands on the physical surface, matching C#'s
+/// `(int)(Main.screenWidth * Main.UIScale)` with `screenWidth = original /
+/// UIScale` (`UIElement.cs:263-264`, `PlayerInput.cs:2537-2540`). Uses the
+/// same `(int)` truncation as `ui_zoom_scaled` (`app/frame/draw.rs`). Pure so
+/// the front-end math is unit-testable without a GPU.
+fn clip_logical_screen(surface: [f32; 2], scale: f32) -> [f32; 2] {
+    let inv = if scale > 0.0 { 1.0 / scale } else { 1.0 };
+    [
+        (surface[0] * inv) as i32 as f32,
+        (surface[1] * inv) as i32 as f32,
+    ]
+}
+
 /// The number of instances one `draw_ranges` call actually uploads and
 /// draws: the full six-range sum in the fused path (`world_half && ui_half`),
 /// and only its half's ranges in the split post path (`world_half` = back +
@@ -3359,37 +3542,46 @@ fn for_each_blend_run(range: &[SpriteInstance], mut visit: impl FnMut(u32, u32, 
     }
 }
 
-/// The `world`-range draw runs as `(sampler index, blend mode, start, end)`:
-/// contiguous instances sharing the [`MOUNTED_SAMPLER_TAG`] bit and the
-/// [`BlendMode`] discriminant. Untagged runs take the camera sampler
-/// ([`default_sampler`]); tagged runs take `player_sampler(draw_to_screen,
-/// true)` (`MountedSamplerState`, `LegacyPlayerRenderer.cs:264-269`). Pure so
-/// the split is unit-testable without a GPU.
+/// The `world`/`back`/`fx`-range draw runs as `(sampler index, blend mode,
+/// start, end)`: contiguous instances sharing the [`MOUNTED_SAMPLER_TAG`] /
+/// [`POINT_CLAMP_TAG`] bits and the [`BlendMode`] discriminant. Runs tagged
+/// with [`POINT_CLAMP_TAG`] always bind [`AtlasSampler::PointClamp`] (A07-0133
+/// `TileBatch.FlushRenderState`, `TileBatch.cs:199`; A07-0134 `Main.DrawDust`,
+/// `Main.cs:39884`); [`MOUNTED_SAMPLER_TAG`] runs take
+/// `player_sampler(draw_to_screen, true)` (`MountedSamplerState`,
+/// `LegacyPlayerRenderer.cs:264-269`); untagged runs take the camera sampler
+/// ([`default_sampler`]). Pure so the split is unit-testable without a GPU.
 fn world_draw_runs(range: &[SpriteInstance], draw_to_screen: bool) -> Vec<(usize, u32, u32, u32)> {
     let mut runs = Vec::new();
     let mut run_start = 0usize;
     while run_start < range.len() {
-        let tag = range[run_start].blend & MOUNTED_SAMPLER_TAG;
-        let mode = range[run_start].blend & !MOUNTED_SAMPLER_TAG;
+        let tag = range[run_start].blend & SAMPLER_TAG_MASK;
+        let mode = range[run_start].blend & !SAMPLER_TAG_MASK;
         let mut run_end = run_start + 1;
         while run_end < range.len()
-            && range[run_end].blend & MOUNTED_SAMPLER_TAG == tag
-            && range[run_end].blend & !MOUNTED_SAMPLER_TAG == mode
+            && range[run_end].blend & SAMPLER_TAG_MASK == tag
+            && range[run_end].blend & !SAMPLER_TAG_MASK == mode
         {
             run_end += 1;
         }
-        let sampler = player_sampler(draw_to_screen, tag != 0).index();
-        runs.push((sampler, mode, run_start as u32, run_end as u32));
+        let sampler = if tag & POINT_CLAMP_TAG != 0 {
+            // A07-0133/A07-0134: TileBatch / DrawDust pin PointClamp even
+            // under drawToScreen (LinearClamp only affects DefaultSamplerState).
+            AtlasSampler::PointClamp
+        } else {
+            player_sampler(draw_to_screen, tag & MOUNTED_SAMPLER_TAG != 0)
+        };
+        runs.push((sampler.index(), mode, run_start as u32, run_end as u32));
         run_start = run_end;
     }
     runs
 }
 
-/// The `world`-range draw with its per-run sampler bind group: each
-/// [`world_draw_runs`] run sets its [`AtlasSampler`] family (`bind_world`)
-/// and its blend pipeline, then draws its instances. An untagged range yields
-/// the exact pre-`MOUNTED_SAMPLER_TAG` draws (one bind group, one pipeline per
-/// blend run).
+/// One range draw with its per-run sampler bind group: each
+/// [`world_draw_runs`] run sets its [`AtlasSampler`] family (`bind_world`) and
+/// its blend pipeline, then draws its instances. An untagged range yields the
+/// exact pre-`MOUNTED_SAMPLER_TAG` draws (one bind group, one pipeline per blend
+/// run). Shared by the `back`, `world` (A07-0133) and `fx` (A07-0134) ranges.
 fn draw_world_runs(
     pass: &mut wgpu::RenderPass<'_>,
     pipelines: &[wgpu::RenderPipeline; 3],
@@ -3414,29 +3606,35 @@ fn draw_world_runs(
 }
 
 /// S1-G-11: the `TileBatch.End` layered flush applied to one range — each
-/// contiguous same-blend run is stably sorted by the instance's `sort` key,
-/// never across a blend-run boundary (the C# flushes each `Begin` blend batch
-/// before re-beginning the next, `Main.cs:28143-28182`). The flush is inlined
-/// here: the leading `windows(2).any` scan skips an already-ascending range
-/// (the frozen all-zero default) without allocating or sorting, and
-/// `sort_by_key` (the stable sort of `TileBatch.cs:675`, pinned by
-/// `crate::batch::sorted_draw_order`) orders a layered run. The run walk is
-/// in place (`c32275`/`c32277`: no `Vec` per range per frame).
+/// contiguous same-[`BlendMode`] run is stably sorted by the instance's `sort`
+/// key, never across a blend-run boundary (the C# flushes each `Begin` blend
+/// batch before re-beginning the next, `Main.cs:28143-28182`). A07-0133/
+/// A07-0134: the sampler tags in `blend` ([`MOUNTED_SAMPLER_TAG`],
+/// [`POINT_CLAMP_TAG`]) are CPU-only draw tags, NOT blend-batch boundaries, so
+/// the run split masks them out — a `TileBatch` tile and the A07-0248 outline
+/// pushed after the crack pass still sort together into the closed tile pass
+/// (and under the cracks' `epoch << 48` key). The flush is inlined here: the
+/// leading `windows(2).any` scan skips an already-ascending range (the frozen
+/// all-zero default) without allocating or sorting, and `sort_by_key` (the
+/// stable sort of `TileBatch.cs:675`, pinned by
+/// `crate::batch::sorted_draw_order`) orders a layered run. The run walk is in
+/// place (`c32275`/`c32277`: no `Vec` per range per frame).
 fn reorder_layered(range: &mut [SpriteInstance]) {
     let key = |i: &SpriteInstance| (i.sort[1] as u64) << 32 | i.sort[0] as u64;
+    let mode = |i: &SpriteInstance| i.blend & !SAMPLER_TAG_MASK;
     // Fast path: no descending key inside any blend run (an all-zero range
     // included) — nothing to sort, zero allocations.
     if !range
         .windows(2)
-        .any(|w| w[0].blend == w[1].blend && key(&w[0]) > key(&w[1]))
+        .any(|w| mode(&w[0]) == mode(&w[1]) && key(&w[0]) > key(&w[1]))
     {
         return;
     }
     let mut run_start = 0usize;
     while run_start < range.len() {
-        let mode = range[run_start].blend;
+        let m = mode(&range[run_start]);
         let mut run_end = run_start + 1;
-        while run_end < range.len() && range[run_end].blend == mode {
+        while run_end < range.len() && mode(&range[run_end]) == m {
             run_end += 1;
         }
         let run = &mut range[run_start..run_end];
@@ -4351,6 +4549,55 @@ mod tests {
         assert_eq!(tb.next_key(0), 1u64 << 48);
     }
 
+    /// A07-0248 — the outline key rides the tile-batch pass that just closed
+    /// (`epoch - 1`) on the cell's own batch layer (`TileDrawing.cs:885-896`,
+    /// `:1427`), strictly below the `epoch << 48` entity tail; epoch 0 keeps
+    /// key 0; the reserved stack tag marks it for the cached-frame strip.
+    #[test]
+    fn a07_0248_between_tiles_key_uses_the_cell_layer_of_the_closed_pass() {
+        use crate::batch::{
+            layer_stack, sort_key, LAYER_BEHIND_TILES, LAYER_OVER_TILES, LAYER_TILES,
+        };
+        // The fused `All` walk closes walls (0), non-solid (1) and solid (2)
+        // passes, so the outline lands in epoch 2 (the solid-tile pass).
+        let epoch = 3u16;
+        let solid = ((epoch as u64) - 1) << 48;
+        let behind = between_tiles_key(epoch, LAYER_BEHIND_TILES);
+        let tiles = between_tiles_key(epoch, LAYER_TILES);
+        let over = between_tiles_key(epoch, LAYER_OVER_TILES);
+        assert_eq!(behind, (2u64 << 48) | 0x01FE_0000);
+        assert_eq!(tiles, (2u64 << 48) | 0x02FE_0000);
+        assert_eq!(over, (2u64 << 48) | 0x03FE_0000);
+        assert_eq!(between_tiles_key(0, LAYER_TILES), 0, "no tile pass -> key 0");
+        assert!(over < ((epoch as u64) << 48), "always under the entity tail");
+        // Order against solid-pass tile sprites: the BehindTiles outline sits
+        // behind layer-2 tiles, the Tiles outline above the layer-2 tile
+        // sprites (stack 0xFE) but under layer 3, the OverTiles outline above
+        // layer-3 tiles — all still under the epoch's entities.
+        let tile_l2 = solid | sort_key(layer_stack(LAYER_TILES, 0), 7);
+        let tile_l3 = solid | sort_key(layer_stack(LAYER_OVER_TILES, 0), 7);
+        assert!(behind < tile_l2);
+        assert!(tile_l2 < tiles && tiles < tile_l3);
+        assert!(tile_l3 < over && over < ((epoch as u64) << 48));
+        // The strip predicate (clear_world_between_tiles_and_entities) only
+        // matches the reserved outline stack byte.
+        let sort = |k: u64| [k as u32, (k >> 32) as u32];
+        for k in [behind, tiles, over] {
+            assert!(is_between_tiles_key(sort(k)), "outline {k:#x} is stripped");
+        }
+        for k in [
+            0u64,
+            solid | sort_key(layer_stack(LAYER_TILES, 0), 7),
+            solid | sort_key(layer_stack(LAYER_TILES, 1), 7),
+            (epoch as u64) << 48,
+        ] {
+            assert!(
+                !is_between_tiles_key(sort(k)),
+                "real push {k:#x} is never stripped"
+            );
+        }
+    }
+
     /// c32246 — the reverse sheet lookup normalises a flipped uv to the
     /// rect's low corner: a horizontally flipped full-sheet quad swaps
     /// `uv[0]`↔`uv[2]`, so the old `[uv[0], uv[1]]` landed on the exclusive
@@ -4400,9 +4647,11 @@ mod tests {
         assert_eq!(player_sampler(true, false), LinearClamp);
         assert_eq!(player_sampler(false, true), AnisotropicClamp);
         assert_eq!(player_sampler(true, true), LinearClamp);
-        // c32230-c32232: the scaled UI range (`ui`/`overlay_ui`) takes the
-        // UIElement sampler, not the PointClamp default (`UIElement.cs:213-240`).
+        // c32230-c32232: the scaled `ui` range takes the UIElement sampler,
+        // not the PointClamp default (`UIElement.cs:213-240`); A07-0272: the
+        // style-2 `overlay_ui` range takes LinearClamp (`Main.cs:57131`).
         assert_eq!(ui_sampler(), AnisotropicClamp);
+        assert_eq!(overlay_ui_sampler(), LinearClamp);
         assert_eq!(PointClamp.index(), 0);
         assert_eq!(LinearClamp.index(), 1);
         assert_eq!(AnisotropicClamp.index(), 2);
@@ -4431,6 +4680,21 @@ mod tests {
         assert_eq!(pt.mag_filter, wgpu::FilterMode::Nearest);
         assert_eq!(pt.min_filter, wgpu::FilterMode::Nearest);
         assert_eq!(pt.anisotropy_clamp, 1);
+    }
+
+    /// A07-0272 — `Main.DrawMap`'s style-2 overlay icons draw with
+    /// `SamplerState.LinearClamp` (`Main.cs:57131`, `:57160`, `:57170`), while
+    /// the HUD `ui` range keeps the `UIElement` `AnisotropicClamp` sampler.
+    #[test]
+    fn a07_0272_overlay_ui_sampler_is_linear_clamp() {
+        use AtlasSampler::*;
+        assert_eq!(overlay_ui_sampler(), LinearClamp);
+        assert_eq!(overlay_ui_sampler().index(), 1);
+        assert_eq!(ui_sampler(), AnisotropicClamp);
+        let lin = atlas_sampler_descriptor_for(overlay_ui_sampler());
+        assert_eq!(lin.mag_filter, wgpu::FilterMode::Linear);
+        assert_eq!(lin.min_filter, wgpu::FilterMode::Linear);
+        assert_eq!(lin.anisotropy_clamp, 1);
     }
 
     /// c32222-c32226 — the `world` range splits on [`MOUNTED_SAMPLER_TAG`]:
@@ -4479,6 +4743,230 @@ mod tests {
         for (sampler, _, _, _) in world_draw_runs(&range, true) {
             assert_eq!(sampler, AtlasSampler::LinearClamp.index());
         }
+    }
+
+    /// A07-0133 — `TileBatch.FlushRenderState` pins
+    /// `SamplerStates[0] = SamplerState.PointClamp` (`TileBatch.cs:194-201`), so
+    /// every `tileBatch` draw carries [`POINT_CLAMP_TAG`] and keeps
+    /// `PointClamp` under `drawToScreen` (tiles/walls/liquids/underground
+    /// backdrop), while untagged spriteBatch draws (entities, sky/surface
+    /// backdrop) and mounted players keep `default_sampler` / `player_sampler`.
+    #[test]
+    fn a07_0133_tile_batch_runs_stay_point_clamp_under_draw_to_screen() {
+        let inst = |blend: u32| SpriteInstance {
+            pos: [0.0; 2],
+            size: [0.0; 2],
+            uv0: [0.0; 2],
+            uv1: [0.0; 2],
+            color: [1.0; 4],
+            corners: [[1.0; 4]; 4],
+            rot: 0.0,
+            paint: 0.0,
+            dye: 0,
+            layer: 0,
+            clip: crate::clip::NO_CLIP,
+            blend,
+            sort: [0, 0],
+        };
+        let mul = BlendMode::Multiply as u32;
+        // `back` range: sky/surface layer (untagged) then the underground
+        // backdrop (`DrawBackground` runs on `tileBatch`, tagged).
+        let back = [inst(0), inst(POINT_CLAMP_TAG)];
+        assert_eq!(
+            world_draw_runs(&back, true),
+            vec![
+                (AtlasSampler::LinearClamp.index(), 0, 0, 1),
+                (AtlasSampler::PointClamp.index(), 0, 1, 2),
+            ]
+        );
+        for (sampler, _, _, _) in world_draw_runs(&back, false) {
+            assert_eq!(sampler, AtlasSampler::PointClamp.index());
+        }
+        // `world` range: tile-batch runs (tagged), an untagged entity and a
+        // mounted rotating player.
+        let world = [
+            inst(POINT_CLAMP_TAG),
+            inst(POINT_CLAMP_TAG | mul),
+            inst(0),
+            inst(MOUNTED_SAMPLER_TAG),
+        ];
+        assert_eq!(
+            world_draw_runs(&world, true),
+            vec![
+                (AtlasSampler::PointClamp.index(), 0, 0, 1),
+                (AtlasSampler::PointClamp.index(), mul, 1, 2),
+                (AtlasSampler::LinearClamp.index(), 0, 2, 3),
+                (AtlasSampler::LinearClamp.index(), 0, 3, 4),
+            ]
+        );
+        // The tag sits above the blend-mode discriminant and never overlaps
+        // the mounted-player tag.
+        assert_eq!(POINT_CLAMP_TAG & MOUNTED_SAMPLER_TAG, 0);
+        assert!(POINT_CLAMP_TAG > BlendMode::Multiply as u32);
+        // Wiring: the underground backdrop helpers push through the tagged
+        // twins (the sky/surface `push_screen` helpers stay untagged).
+        let bg = include_str!("../../tr-app/src/render/bg.rs").replace("\r\n", "\n");
+        let cave = &bg[bg.find("fn push_cave_span(").unwrap()..];
+        let cave = &cave[..cave.find("fn ug_old_sheet_tint(").unwrap()];
+        assert_eq!(cave.matches("push_back_sprite_point_clamp(").count(), 2);
+        assert!(!cave.contains("r.push_back_sprite("), "no untagged cave span push");
+        let old = &bg[bg.find("fn old_push_corners(").unwrap()..];
+        assert!(old.contains("push_back_sprite_corners_point_clamp("));
+        let screen = &bg[bg.find("pub(crate) fn push_screen(").unwrap()..];
+        assert!(screen.contains("r.push_back_sprite([wx, wy]"));
+    }
+
+    /// A07-0134 — `Main.DrawDust` begins its spriteBatch with
+    /// `SamplerState.PointClamp` (`Main.cs:39884`, `:39905`, `:39909`). Dust
+    /// quads pinned with [`SpriteRenderer::pin_fx_point_clamp`] carry
+    /// [`POINT_CLAMP_TAG`] and split out of the fx range into PointClamp runs
+    /// under `drawToScreen`, while rain/gore/smart-cursor fx keep
+    /// `default_sampler`.
+    #[test]
+    fn a07_0134_fx_dust_runs_stay_point_clamp_under_draw_to_screen() {
+        let inst = |blend: u32| SpriteInstance {
+            pos: [0.0; 2],
+            size: [0.0; 2],
+            uv0: [0.0; 2],
+            uv1: [0.0; 2],
+            color: [1.0; 4],
+            corners: [[1.0; 4]; 4],
+            rot: 0.0,
+            paint: 0.0,
+            dye: 0,
+            layer: 0,
+            clip: crate::clip::NO_CLIP,
+            blend,
+            sort: [0, 0],
+        };
+        // fx order: rain drops (untagged), dust block (tagged), gore (untagged).
+        let fx = [
+            inst(0),
+            inst(0),
+            inst(POINT_CLAMP_TAG),
+            inst(POINT_CLAMP_TAG),
+            inst(0),
+        ];
+        assert_eq!(
+            world_draw_runs(&fx, true),
+            vec![
+                (AtlasSampler::LinearClamp.index(), 0, 0, 2),
+                (AtlasSampler::PointClamp.index(), 0, 2, 4),
+                (AtlasSampler::LinearClamp.index(), 0, 4, 5),
+            ]
+        );
+        for (sampler, _, _, _) in world_draw_runs(&fx, false) {
+            assert_eq!(sampler, AtlasSampler::PointClamp.index());
+        }
+        // Wiring: the live frame's DrawDust slot walk + sparkle lane and the
+        // capture dust passes pin the tag around exactly the dust pushes.
+        let draw = include_str!("../../tr-app/src/app/frame/draw.rs").replace("\r\n", "\n");
+        let from = draw
+            .find("let fx_dust_from = renderer.fx_len();")
+            .expect("live dust fx_len snapshot");
+        let pin = from
+            + draw[from..]
+                .find("renderer.pin_fx_point_clamp(fx_dust_from);")
+                .expect("live dust pin");
+        let sparkles = from + draw[from..].find("rain.draw_sparkles(").expect("sparkles");
+        assert!(from < sparkles && sparkles < pin, "pin covers loop and sparkles");
+        let cap = include_str!("../../tr-app/src/app/capture_entities.rs").replace("\r\n", "\n");
+        let from = cap
+            .find("let fx_dust_from = renderer.fx_len();")
+            .expect("capture fx_len snapshot");
+        let sand = from + cap[from..].find("crate::sand::draw(").expect("sand");
+        let dust = from + cap[from..].find("crate::dust_draw::draw(").expect("dust_draw");
+        let pin = from
+            + cap[from..]
+                .find("renderer.pin_fx_point_clamp(fx_dust_from);")
+                .expect("capture dust pin");
+        assert!(from < sand && sand < dust && dust < pin, "capture pin brackets dust");
+    }
+
+    /// A07-0131 — the linear-light blend on the sRGB targets is the documented
+    /// S1-G-4/F479 deviation (`docs/ANALYSIS.md` "Deviations kept"; pinned by
+    /// `f479_alpha_blend_linear_vs_gamma_delta`): no code change is owed short
+    /// of a global render-format refactor, and the record must stay honest.
+    #[test]
+    fn a07_0131_linear_blend_deviation_stays_documented() {
+        let doc = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/ANALYSIS.md"
+        ))
+        .expect("docs/ANALYSIS.md is readable");
+        assert!(doc.contains("deliberate F479/S1-G-4 linear-blend deviation"));
+        assert!(doc.contains("f479_alpha_blend_linear_vs_gamma_delta"));
+        let src = include_str!("sprite.rs");
+        assert!(src.contains("S1-G-4 deviation (F479 c3445)"));
+        assert!(src.contains("fn f479_alpha_blend_linear_vs_gamma_delta"));
+    }
+
+    /// A07-0270 — already fixed by A07-0248: the smart-cursor outline no longer
+    /// takes the fixed `(epoch << 48) - 1` key above every tile pass; it rides
+    /// the closed tile-batch pass (`epoch - 1`) on the cell's own layer
+    /// (`TileDrawing.cs:885-896`, `:1422-1428`) with the reserved stack tag,
+    /// so it sorts above the layer's stack-0/1 sprites, under the next layer
+    /// (`Layer_OverTiles`), under later passes and under the entity tail.
+    #[test]
+    fn a07_0270_outline_key_rides_the_cell_layer_in_the_closed_pass() {
+        use crate::batch::{layer_stack, sort_key, LAYER_OVER_TILES, LAYER_TILES};
+        let epoch = 3u16;
+        let key = between_tiles_key(epoch, LAYER_TILES);
+        let old_fixed = ((epoch as u64) << 48) - 1;
+        assert_ne!(key, old_fixed, "not the fixed pre-tile-passes key");
+        assert_eq!(
+            key,
+            (2u64 << 48) | sort_key(layer_stack(LAYER_TILES, BETWEEN_TILES_STACK), 0)
+        );
+        let pass = 2u64 << 48;
+        let l2_stack1 = pass | sort_key(layer_stack(LAYER_TILES, 1), 7);
+        let l3_stack0 = pass | sort_key(layer_stack(LAYER_OVER_TILES, 0), 0);
+        assert!(l2_stack1 < key && key < l3_stack0);
+        assert!(key < ((epoch as u64) << 48), "under the epoch's entity tail");
+        // A07-0133: the sampler tag is not a blend-batch boundary — a tile,
+        // an untagged crack push (epoch << 48, after the tile pass) and the
+        // tagged outline still sort as one run, putting the outline back into
+        // the closed tile pass UNDER the cracks and entities.
+        let inst = |blend: u32, k: u64| SpriteInstance {
+            pos: [0.0; 2],
+            size: [0.0; 2],
+            uv0: [0.0; 2],
+            uv1: [0.0; 2],
+            color: [1.0; 4],
+            corners: [[1.0; 4]; 4],
+            rot: 0.0,
+            paint: 0.0,
+            dye: 0,
+            layer: 0,
+            clip: crate::clip::NO_CLIP,
+            blend,
+            sort: [k as u32, (k >> 32) as u32],
+        };
+        let tile = pass | sort_key(layer_stack(LAYER_TILES, 0), 5);
+        let crack = (epoch as u64) << 48;
+        let mut range = vec![
+            inst(POINT_CLAMP_TAG, tile),
+            inst(0, crack),
+            inst(POINT_CLAMP_TAG, key),
+        ];
+        reorder_layered(&mut range);
+        assert_eq!(
+            range.iter().map(|i| i.blend).collect::<Vec<_>>(),
+            vec![POINT_CLAMP_TAG, POINT_CLAMP_TAG, 0],
+            "outline joins the tile run ahead of the untagged crack push"
+        );
+        assert_eq!(range[1].sort, [key as u32, (key >> 32) as u32]);
+        assert_eq!(
+            world_draw_runs(&range, true),
+            vec![
+                (AtlasSampler::PointClamp.index(), 0, 0, 2),
+                (AtlasSampler::LinearClamp.index(), 0, 2, 3),
+            ]
+        );
+        let outlines =
+            include_str!("../../tr-app/src/render/tile_outlines.rs").replace("\r\n", "\n");
+        assert!(outlines.contains("r.push_sprite_between_tiles_and_entities("));
+        assert!(outlines.contains("single_tile_layer("));
     }
 
     // ---- F148 c3447: GetClippingRectangle truncates the difference ----
@@ -4558,6 +5046,34 @@ mod tests {
         );
     }
 
+    /// A07-0271 — `UIElement.cs:263-264`: the clip bound is
+    /// `(int)(Main.screenWidth * Main.UIScale)` with `screenWidth =
+    /// physical/UIScale`, so the bound is the physical surface. On the
+    /// front-end path (`ui_scale = 1.0`, `clip_scale = 1.5`, physical
+    /// 1920x1080) the old `screen = surface / ui_scale` gave
+    /// `num = 1920 * 1.5 = 2880`; the logical screen must divide by
+    /// `s = ui_scale * clip_scale` (`1280x720`), so `num = 1920x1080`.
+    #[test]
+    fn a07_0271_front_clip_bound_is_physical_not_double_scaled() {
+        let s = 1.0f32 * 1.5;
+        let logical = clip_logical_screen([1920.0, 1080.0], s);
+        assert_eq!(logical, [1280.0, 720.0]);
+        let scaled = scaled_clip_rect([0.0, 0.0, 1280.0, 720.0], s);
+        assert_eq!(scaled, [0.0, 0.0, 1920.0, 1080.0]);
+        // Overflow at the right/bottom edge is cut at 1920x1080, not 2880x1620.
+        assert_eq!(
+            clamp_clip_to_screen([1900.0, 1070.0, 50.0, 20.0], logical, s),
+            [1900.0, 1070.0, 20.0, 10.0]
+        );
+        // HUD grid unchanged: physical / UIScale * UIScale = physical.
+        let hud = clip_logical_screen([1920.0, 1080.0], 1.25);
+        assert_eq!(hud, [1536.0, 864.0]);
+        assert_eq!(
+            clamp_clip_to_screen([1900.0, 1070.0, 50.0, 20.0], hud, 1.25),
+            [1900.0, 1070.0, 20.0, 10.0]
+        );
+    }
+
     // ---- F148 c3448: RenderStats counts only the drawn half ----
 
     /// F148 c3448 — `TileBatch.End` flushes only the queued sprites
@@ -4572,5 +5088,92 @@ mod tests {
         // render_map_ui:
         assert_eq!(drawn_instance_count(counts, false, true), 21);
         assert_eq!(drawn_instance_count(counts, false, false), 0);
+    }
+
+    // ---- M360 (audit-07): sprite.wgsl UV / dye pass fixes ----
+
+    /// A07-0135 / `TileBatch.cs:663-664`: `vs_main` maps uv edge-to-edge over
+    /// the source rect (no half-texel inset, no `half_texel` in the shader).
+    /// With the old inset a 16 px sprite drawn at zoom 2 sampled source texels
+    /// 0,1,1,2,... instead of 0,0,1,1,...; the CPU mirror pins the mapping.
+    #[test]
+    fn a07_0135_sprite_wgsl_maps_uv_edge_to_edge() {
+        let src = include_str!("sprite.wgsl");
+        assert!(
+            src.contains("out.uv = mix(inst.uv0, inst.uv1, c);"),
+            "vs_main must map uv0..uv1 edge-to-edge"
+        );
+        assert!(!src.contains("half_texel"), "half-texel inset gone");
+        assert!(!src.contains("inst.uv0 + "), "no uv0 inset");
+        assert!(!src.contains("inst.uv1 - "), "no uv1 inset");
+        // The font layer selector itself stays (sampling still splits on it).
+        assert!(src.contains("(layer & FONT_LAYER) != 0u"));
+
+        // CPU mirror of point sampling a 16 texel sprite at zoom 2:
+        // uv(c) = mix(uv0, uv1, c) -> texel floor(uv * 16) == floor(x / 2).
+        let (u0, u1) = (0.0f32, 1.0f32);
+        for x in 0..32i32 {
+            let c = (x as f32 + 0.5) / 32.0;
+            let uv = u0 + (u1 - u0) * c;
+            let texel = ((uv * 16.0).floor() as i32).clamp(0, 15);
+            assert_eq!(texel, x / 2, "screen pixel {x} at zoom 2");
+        }
+    }
+
+    /// A07-0136: `dye_saturate` keeps raw out-of-unit `uColor`s (Brightness
+    /// 3558 = 1.5, Martian (0,2,3), ArmorGel negatives); the brightness and
+    /// reflective cores no longer clamp per pass, and the only clamp left on
+    /// the dye path is the final store in `fs_main`.
+    #[test]
+    fn a07_0136_sprite_wgsl_dye_saturate_does_not_clamp() {
+        let src = include_str!("sprite.wgsl").replace("\r\n", "\n");
+        let src = src.as_str();
+        let start = src.find("fn dye_saturate(").expect("dye_saturate");
+        let body = &src[start..start + src[start..].find("\n}\n").unwrap() + 3];
+        assert!(!body.contains("clamp"), "dye_saturate must not clamp:\n{body}");
+        assert!(body.contains("return mix(vec3<f32>(luma), col, sat);"));
+
+        let m78 = src.find("if (p.mode == 7u || p.mode == 8u) {").expect("mode 7/8");
+        let m78 = &src[m78..m78 + src[m78..].find("\n    }\n").unwrap()];
+        assert!(!m78.contains("clamp"), "mode 7/8 must keep >1 brightness:\n{m78}");
+        assert!(m78.contains("tex.rgb * srgb_decode_rgb(c)"));
+
+        let m1516 = src.find("if (p.mode == 15u || p.mode == 16u) {").expect("mode 15/16");
+        let m1516 = &src[m1516..m1516 + src[m1516..].find("\n    }\n").unwrap()];
+        assert!(!m1516.contains("clamp"), "mode 15/16 must keep >1 reflective color");
+
+        // The final store is the one clamp (and the S1-G-4 tint algebra
+        // between `baked` and `tint` stays untouched).
+        assert!(src.contains("return vec4<f32>(clamp(tint, vec3<f32>(0.0), vec3<f32>(1.0)), alpha);"));
+        assert!(src.contains(
+            "let baked = srgb_encode_rgb(painted.rgb);\n    let tint = srgb_decode_rgb(baked * max(in.color.rgb, vec3<f32>(0.0)));"
+        ));
+    }
+
+    /// A07-0273 / `AnOutlinedDrawRenderTargetContent.cs:46-57`: ColorOnly
+    /// (mode 32) yields the gamma-domain byte product `uColor * tex.a` decoded
+    /// once, so `fs_main`'s `srgb_encode_rgb` stores `uColor_byte * tex.a_byte
+    /// / 255` (alpha 128 stays 128 instead of encoding to ~188).
+    #[test]
+    fn a07_0273_sprite_wgsl_color_only_mode_32_is_gamma_byte_product() {
+        let src = include_str!("sprite.wgsl").replace("\r\n", "\n");
+        let src = src.as_str();
+        let at = src.find("if (p.mode == 32u) {").expect("mode 32");
+        let block = &src[at..at + src[at..].find("\n    }\n").unwrap()];
+        assert!(
+            block.contains("return vec4<f32>(srgb_decode_rgb(c * tex.a), tex.a);"),
+            "mode 32 must decode the gamma product c * tex.a:\n{block}"
+        );
+        assert!(!block.contains("srgb_decode_rgb(c) * tex.a"), "old linear-alpha bug");
+
+        // CPU parity with the shader's fs_main store (tint = white): the
+        // stored byte is round(encode(decode(c_srgb * a)) * 255).
+        let a = 128.0f32 / 255.0;
+        let painted = srgb_decode(1.0 * a);
+        let stored = (srgb_encode(painted) * 255.0).round() as i32;
+        assert_eq!(stored, 128, "ColorOnly alpha byte passes through unchanged");
+        // The old form (linear alpha encoded as colour) drifted to ~188.
+        let old = (srgb_encode(a) * 255.0).round() as i32;
+        assert_ne!(old, 128, "the pre-fix formula really was wrong");
     }
 }

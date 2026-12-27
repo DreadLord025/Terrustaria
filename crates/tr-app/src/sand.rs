@@ -310,8 +310,11 @@ pub fn draw(
     // `Main.cs:39885` walks `i < Main.maxDustToDraw` (6000 -> 1000 by gfx
     // quality, `:17341-17348`), never the whole pool.
     let limit = (max_dust_to_draw.max(0) as usize).min(DUST_SENTINEL);
+    // `Main.cs:64357-64358`: `Main.screenPosition` is the truncated view
+    // top-left, the origin of the `:39881` cull rect (A10-0067).
+    let screen_pos = (camera - screen * 0.5).trunc();
     for i in 0..limit {
-        draw_slot(pool, i, r, lookups, light, brightness, camera, zoom, screen);
+        draw_slot(pool, i, r, lookups, light, brightness, camera, zoom, screen, screen_pos);
     }
 }
 
@@ -330,6 +333,7 @@ pub(crate) fn draw_slot(
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
+    screen_pos: Vec2,
 ) {
     let to_screen = |p: Vec2| {
         [
@@ -339,9 +343,11 @@ pub(crate) fn draw_slot(
     };
     // `Main.cs:39880-39881`: every DrawDust type shares the wide cull
     // rect and the else-kill (`:40087-40090`). The sand pass had skipped
-    // both (PP5). The rect starts at the UNSCALED view top-left
-    // (`Camera.cs:8-10`, `Main.cs:64280`) — no zoom term (a20-s19-2).
-    let cull = cull_rect(camera, screen);
+    // both (PP5). The rect starts at `Main.screenPosition` — the integer
+    // `(camera_center - screen * 0.5).trunc()` (`Main.cs:64357-64358`),
+    // NOT the zoom-adjusted `draw_cam` (its residual lands 1 px low at
+    // snapped zooms; A10-0067, the `snow.rs` c21314/c21315 precedent).
+    let cull = cull_rect(screen_pos, screen);
     if !pool.slot(i).active || pool.slot(i).dust_type != 268 {
         return;
     }
@@ -425,13 +431,14 @@ fn dust_draw_pos(anchor: [f32; 2], scale: f32, zoom: f32) -> [f32; 2] {
 }
 
 /// The `Main.cs:39881` cull rect for this pass: the ±1000/±1050 box off the
-/// UNSCALED view top-left. `Camera.cs:8-10` / `Main.cs:64280`
-/// (`PlayerFocusedScreenPosition = … - Camera.UnscaledSize * 0.5f`) put that
-/// top-left at `camera - screen * 0.5` at every zoom, so the box is the same
-/// world rect whether the view is at zoom 1 or 2 — the earlier
-/// `camera - screen * 0.5 / zoom` argument drifted with zoom (a20-s19-2).
-fn cull_rect(camera: Vec2, screen: Vec2) -> (i32, i32, i32, i32) {
-    crate::rain::splash_cull_rect(camera - screen * 0.5, screen)
+/// integer `Main.screenPosition` (`Main.cs:64357-64358`), the truncated
+/// UNSCALED view top-left (`Camera.cs:8-10` / `Main.cs:64280`
+/// `PlayerFocusedScreenPosition = … - Camera.UnscaledSize * 0.5f`), so the
+/// box is the same world rect at every zoom — the earlier
+/// `camera - screen * 0.5 / zoom` argument drifted with zoom (a20-s19-2) and
+/// the `draw_cam` one carried the zoom-snap rounding residual (A10-0067).
+fn cull_rect(screen_pos: Vec2, screen: Vec2) -> (i32, i32, i32, i32) {
+    crate::rain::splash_cull_rect(screen_pos, screen)
 }
 
 /// `Lighting.GetColor`'s byte quantisation (`Lighting.cs:230-248`): each
@@ -986,7 +993,8 @@ mod tests {
     /// live dust away from the view edge.
     #[test]
     fn the_draw_cull_uses_the_unscaled_view_top_left() {
-        let cull = cull_rect(CAMERA, SCREEN);
+        let screen_pos = (CAMERA - SCREEN * 0.5).trunc();
+        let cull = cull_rect(screen_pos, SCREEN);
         assert_eq!(
             cull,
             crate::rain::splash_cull_rect(sand_ctx().screen_position, SCREEN),
@@ -1003,6 +1011,59 @@ mod tests {
         let probe = Vec2::new(CAMERA.x - SCREEN.x, CAMERA.y);
         assert!(crate::rain::dust_in_cull_rect(probe, cull));
         assert!(!crate::rain::dust_in_cull_rect(probe, zoom_two));
+    }
+
+    /// A10-0067 / `Main.cs:39881`, `:64357-64358`: the sand draw cull reads
+    /// the integer `Main.screenPosition = (camera_center - screen/2).trunc()`,
+    /// not `draw_cam - screen/2` — at 1920x1080 zoom 1.1 the snapped-zoom
+    /// translation leaves negative residuals on both axes, so the old
+    /// `draw_cam` derivation truncates 1 px low and its ±1000/±1050 box sits
+    /// 1 px up-left of the C# rect. `draw_slot` needs a `SpriteRenderer`; test
+    /// `cull_rect` and that `draw.rs` threads the integer
+    /// `dust_snow_screen_pos` into `sand::draw_slot`.
+    #[test]
+    fn a10_0067_sand_cull_uses_the_integer_screen_position() {
+        let screen = Vec2::new(1920.0, 1080.0);
+        let half = screen * 0.5;
+        let camera_center = Vec2::new(5000.0, 3000.0);
+        let screen_pos = (camera_center - half).trunc();
+        assert_eq!(screen_pos, Vec2::new(4040.0, 2460.0));
+        // `Main.cs:39881`: `(screenX-1000, screenY-1050, W+2000, H+2100)`.
+        let cull = cull_rect(screen_pos, screen);
+        assert_eq!(cull, (3040, 1410, 3920, 3180));
+        let zoom = 1.1f32;
+        let translation = Vec2::new(
+            (half.x - half.x / zoom).round_ties_even(),
+            (half.y - half.y / zoom).round_ties_even(),
+        );
+        let draw_cam = screen_pos + translation + half / zoom;
+        let drifted = (draw_cam - half).trunc();
+        assert_eq!(
+            drifted,
+            Vec2::new(screen_pos.x - 1.0, screen_pos.y - 1.0),
+            "the zoom residual drops 1 px on both axes"
+        );
+        let old_rect = crate::rain::splash_cull_rect(drifted, screen);
+        // Right/bottom edges: inside the C# rect (x < 6960, y < 4590), outside
+        // the drifted one (x < 6959, y < 4589) — the old code killed them.
+        for probe in [Vec2::new(6959.0, 3000.0), Vec2::new(5000.0, 4589.0)] {
+            assert!(crate::rain::dust_in_cull_rect(probe, cull), "kept at {probe:?}");
+            assert!(!crate::rain::dust_in_cull_rect(probe, old_rect), "old rect drops {probe:?}");
+        }
+        // Left/top edges: outside the C# rect (x >= 3036, y >= 1406 fails
+        // `rx < (int)pos + 4`), inside the drifted one — the old code kept them.
+        for probe in [Vec2::new(3036.0, 3000.0), Vec2::new(5000.0, 1406.0)] {
+            assert!(!crate::rain::dust_in_cull_rect(probe, cull), "dropped at {probe:?}");
+            assert!(crate::rain::dust_in_cull_rect(probe, old_rect), "old rect keeps {probe:?}");
+        }
+        let draw_src = include_str!("app/frame/draw.rs");
+        let call = draw_src
+            .find("crate::sand::draw_slot(")
+            .expect("draw.rs calls sand::draw_slot");
+        assert!(
+            draw_src[call..call + 600].contains("dust_snow_screen_pos"),
+            "the main draw pass threads the integer Main.screenPosition to the sand cull"
+        );
     }
 
     /// a17-029: the sand draw quantises the light to `Lighting.GetColor`

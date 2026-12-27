@@ -99,15 +99,22 @@ pub struct BestiaryHoverSounds {
     /// `UIBestiaryTest.cs:368-383`: a `UITextPanel<LocalizedText>` whose
     /// `OnMouseOver += FadedMouseOver` plays sound 12 at `:464-469`).
     pub back_panel: bool,
-    /// The info-page drop row hovered last frame — the row index in the current
-    /// entry's list stack. `UIBestiaryInfoItemLine`'s ctor wires
-    /// `OnMouseOver += MouseOver` unconditionally (`:32`) and that handler opens
-    /// with `SoundEngine.PlaySound(12)` (`:161-165`), so entering a row sounds
-    /// once. The row rects need the list metrics, so the caller resolves the
-    /// hovered row and passes it to [`tick_info_row`] (same shape as
-    /// `info_scrollbar`, K6-20).
+    /// The info-page drop row target hovered last frame: `(row, lock_icon)`
+    /// — the row index in the current entry's list stack, plus whether the
+    /// pointer is on that locked row's `Icon_Locked` child (A08-0280).
+    /// `UIBestiaryInfoItemLine`'s ctor wires `OnMouseOver += MouseOver`
+    /// unconditionally (`:32`) and that handler opens with
+    /// `SoundEngine.PlaySound(12)` (`:161-165`), so entering a row sounds
+    /// once. Below tier 3 the row appends a full-size container holding a
+    /// `UIImage` lock icon (`:36-55`), neither with `IgnoresMouseInteraction`
+    /// (unlike the unlocked arm's `UIItemIcon`/`UITextPanel` at `:59-77`), so
+    /// `UIElement.GetElementAt` alternates the topmost target between the
+    /// container and the `UIImage`; each crossing bubbles MouseOut/MouseOver
+    /// to the row and replays sound 12. The row rects need the list metrics,
+    /// so the caller resolves the hovered target and passes it to
+    /// [`tick_info_row`] (same shape as `info_scrollbar`, K6-20).
     #[allow(dead_code)] // the frame tick adopts `tick_info_row` with the cross-file wiring
-    pub info_row: Option<usize>,
+    pub info_row: Option<(usize, bool)>,
 }
 
 impl BestiaryHoverSounds {
@@ -185,30 +192,38 @@ fn toggle_label_rect(button: [f32; 4], label_w: f32) -> [f32; 4] {
 /// the hovered element, so `UserInterface.Update:209-216` re-raises
 /// `MouseOver`, bubbling from the label to the parent `UIImageButton`
 /// (`UIElement.cs:516-527`), which plays sound 12 (`UIImageButton.cs:58-62`).
+///
+/// A08-0279: `GetElementAt` resolves the child `UIText` only after the
+/// parent `UIImageButton.ContainsPoint` succeeds (`UIElement.cs:336-347`),
+/// so a label wider than the button does not extend the hit target past the
+/// button's edge (it would otherwise catch the 3 px gap / the filter button).
 fn toggle_hover_target(mouse: Vec2, button: [f32; 4], label: [f32; 4]) -> u8 {
-    if crate::ui::in_rect(mouse, label) {
-        2
-    } else if crate::ui::in_rect(mouse, button) {
-        1
-    } else {
+    if !crate::ui::in_rect(mouse, button) {
         0
+    } else if crate::ui::in_rect(mouse, label) {
+        2
+    } else {
+        1
     }
 }
 
 /// The info-page drop-row `MouseOver` edge (`UIBestiaryInfoItemLine.cs:32`
 /// `OnMouseOver += MouseOver;` is unconditional — the locked variant's
 /// `_hideMouseOver` only gates the tooltip, `:118-121` — and the handler at
-/// `:161-165` starts with `SoundEngine.PlaySound(12)`). `hovered` is the row
-/// index under the pointer in the current entry's `UIList` stack, which the
-/// caller resolves from `info_page_rect` + `info_page_row_layout` +
+/// `:161-165` starts with `SoundEngine.PlaySound(12)`). `hovered` is the
+/// target under the pointer in the current entry's `UIList` stack,
+/// `(row index, lock_icon)` (A08-0280): `lock_icon` is true when the pointer
+/// is on a locked row's mouse-interactive `UIImage` (`:48-55`), which is a
+/// distinct topmost element from the row's full-size container (`:40-47`).
+/// The caller resolves it from `info_page_rect` + `info_page_row_layout` +
 /// `info_scroll` exactly as `draw_info_page` stacks them. Returns whether to
-/// play; a new row (or re-entry) sounds once, staying on the same row latches.
+/// play; any target change (row change or crossing body <-> lock icon) sounds
+/// once, staying on the same target latches.
 ///
 /// The C# fires the cue when the element under the pointer changes, so the
 /// caller must clear the latch (`sounds.info_row = None`) whenever the list is
 /// rebuilt for a new entry (`FillInfoForEntry` / `update_contents`).
-#[allow(dead_code)] // the caller's row hit-test lands with the cross-file wiring
-pub fn tick_info_row(sounds: &mut BestiaryHoverSounds, hovered: Option<usize>) -> bool {
+pub fn tick_info_row(sounds: &mut BestiaryHoverSounds, hovered: Option<(usize, bool)>) -> bool {
     let play = hovered.is_some() && hovered != sounds.info_row;
     sounds.info_row = hovered;
     play
@@ -446,18 +461,41 @@ mod tests {
         assert!(tick(&mut sounds, SCREEN, on, OptionsGrid::None, &tracker, &working, 0, false));
     }
 
-    /// The info-page drop row fires on a row change only
+    /// The info-page drop row fires on a target change only
     /// (`UIBestiaryInfoItemLine.MouseOver:161-165`).
     #[test]
     fn the_info_row_sounds_on_a_row_change_only() {
         let mut sounds = BestiaryHoverSounds::default();
-        assert!(tick_info_row(&mut sounds, Some(2))); // enter row 2
-        assert_eq!(sounds.info_row, Some(2));
-        assert!(!tick_info_row(&mut sounds, Some(2))); // stay
-        assert!(tick_info_row(&mut sounds, Some(3))); // new row
+        assert!(tick_info_row(&mut sounds, Some((2, false)))); // enter row 2
+        assert_eq!(sounds.info_row, Some((2, false)));
+        assert!(!tick_info_row(&mut sounds, Some((2, false)))); // stay
+        assert!(tick_info_row(&mut sounds, Some((3, false)))); // new row
         assert!(!tick_info_row(&mut sounds, None)); // off the list
         assert_eq!(sounds.info_row, None);
-        assert!(tick_info_row(&mut sounds, Some(2))); // re-enter
+        assert!(tick_info_row(&mut sounds, Some((2, false)))); // re-enter
+    }
+
+    /// A08-0280 — below tier 3 the drop row's lock icon is a
+    /// mouse-interactive `UIImage` child inside a full-size container
+    /// (`UIBestiaryInfoItemLine.cs:36-55`), so `GetElementAt` alternates the
+    /// topmost target between the container and the icon; each crossing
+    /// bubbles `MouseOver` to the row and replays `PlaySound(12)` (`:161-165`).
+    #[test]
+    fn a08_0280_locked_row_icon_replays_the_info_row_cue() {
+        let mut sounds = BestiaryHoverSounds::default();
+        // Enter the locked row body (its full-size container): sounds.
+        assert!(tick_info_row(&mut sounds, Some((2, false))));
+        // Move onto the lock icon: the topmost element changed -> sounds again.
+        assert!(tick_info_row(&mut sounds, Some((2, true))));
+        assert_eq!(sounds.info_row, Some((2, true)));
+        // Stay on the icon: silent; back to the body: sounds again.
+        assert!(!tick_info_row(&mut sounds, Some((2, true))));
+        assert!(tick_info_row(&mut sounds, Some((2, false))));
+        // The unlocked arm's children ignore the mouse: one target per row.
+        assert!(tick_info_row(&mut sounds, Some((3, false))));
+        assert!(!tick_info_row(&mut sounds, Some((3, false))));
+        assert!(!tick_info_row(&mut sounds, None));
+        assert_eq!(sounds.info_row, None);
     }
 
     /// c2415 — `GroupOptionButton.DrawSelf:212-223`: `_soundedHover` clears
@@ -584,5 +622,53 @@ mod tests {
         assert!(tick(&mut sounds, SCREEN, body, OptionsGrid::None, &tracker, &working, 0, false));
         assert!(!tick(&mut sounds, SCREEN, off, OptionsGrid::None, &tracker, &working, 0, false));
         assert_eq!(sounds.sort_toggle, 0, "off the toggle");
+    }
+
+    /// A08-0279 — the toggle's child label `UIText` is resolved only after
+    /// the parent button's `ContainsPoint` succeeds (`UIElement.GetElementAt:
+    /// 330-358`), so a label wider than the button does not catch the pointer
+    /// outside the button: in the 3 px gap the target is none, over the
+    /// neighbouring filter button it is the filter button.
+    #[test]
+    fn a08_0279_wide_toggle_label_is_clipped_to_its_button() {
+        let mut sounds = BestiaryHoverSounds::default();
+        let tracker = WorldBestiary::new();
+        let working: Vec<usize> = (0..32).collect();
+        let (sort_btn, filter_btn) = screen::sort_filter_buttons_rects(SCREEN);
+        // A long localised display name: wider than 114 - 34 = 80 px, so the
+        // label rect runs past the sort button across the gap and onto the
+        // filter button.
+        sounds.sort_label_w = 120.0;
+        let label = toggle_label_rect(sort_btn, sounds.sort_label_w);
+        assert!(
+            label[0] + label[2] > sort_btn[0] + sort_btn[2] + 3.0,
+            "the label overflows into the filter button"
+        );
+        let body = Vec2::new(sort_btn[0] + 10.0, sort_btn[1] + 20.0);
+        // 1 px left of the filter button: inside the 3 px gap and the label.
+        let gap = Vec2::new(filter_btn[0] - 1.0, label[1] + 5.0);
+        assert!(!crate::ui::in_rect(gap, sort_btn), "gap is outside the sort button");
+        assert!(!crate::ui::in_rect(gap, filter_btn), "gap is outside the filter button");
+        assert!(crate::ui::in_rect(gap, label), "gap is covered by the overflowing label");
+        assert_eq!(toggle_hover_target(gap, sort_btn, label), 0);
+        // Left part of the filter button, under the overflowing sort label.
+        let on_filter = Vec2::new(filter_btn[0] + 5.0, label[1] + 5.0);
+        assert!(crate::ui::in_rect(on_filter, label), "sort label reaches the filter button");
+        assert_eq!(toggle_hover_target(on_filter, sort_btn, label), 0);
+        assert_eq!(
+            toggle_hover_target(on_filter, filter_btn, toggle_label_rect(filter_btn, 0.0)),
+            1,
+            "the filter button itself, not its label"
+        );
+        // Enter the sort body: sounds and latches target 1.
+        assert!(tick(&mut sounds, SCREEN, body, OptionsGrid::None, &tracker, &working, 0, false));
+        assert_eq!(sounds.sort_toggle, 1, "button body");
+        // Cross into the gap on the overflowing label: no target, no cue.
+        assert!(!tick(&mut sounds, SCREEN, gap, OptionsGrid::None, &tracker, &working, 0, false));
+        assert_eq!(sounds.sort_toggle, 0, "outside the button is not the label");
+        // Over the filter button: the filter toggles, the sort stays off.
+        assert!(tick(&mut sounds, SCREEN, on_filter, OptionsGrid::None, &tracker, &working, 0, false));
+        assert_eq!(sounds.sort_toggle, 0, "filter button is not the sort label");
+        assert_eq!(sounds.filter_toggle, 1, "the filter button body");
     }
 }

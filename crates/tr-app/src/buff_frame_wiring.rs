@@ -76,7 +76,9 @@ const INLINE_OWNED: &[i32] = &[
 /// The ids the live accessory pass owns (`buff_effects_accessory.rs`).
 const ACCESSORY_OWNED: &[i32] = &[
     19, 27, 37, 38, 40, 41, 71, 73, 74, 75, 76, 77, 78, 79, 91, 92, 101, 102,
-    148, 152, 155, 190, 191, 200, 201, 202, 217, 218, 219, 258, 259, 260, 261,
+    // 148 (Rabid) is NOT here: its +0.2 adds run in the slot loop below at
+    // the 148 slot (A01-0031); the roll/AddBuff half is pre-wiring.
+    152, 155, 190, 191, 200, 201, 202, 217, 218, 219, 258, 259, 260, 261,
     262, 264, 266, 267, 268, 274, 284, 285, 286, 287, 288, 289, 290, 291, 292,
     293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 317, 327, 328,
     329, 330, 331, 341, 345, 349, 351, 352, 354, 356, 371, 372, 373, 376, 382,
@@ -251,6 +253,10 @@ pub fn update_buff_frame(
         Vec::new()
     };
 
+    // A01-0033 — the fairy arm's `head/body/legs` check (`Player.cs:11357`)
+    // reads the DISPLAYED trio (`PlayerFrame`): social fallback + the
+    // werewolf/merman/face overrides, not the raw functional slots.
+    let (armor_head, armor_body, armor_legs) = displayed_armor(p);
     let misc_ctx = MiscEffectContext {
         owned_projectile_counts: &owned_counts,
         projectiles: &crystal_pool,
@@ -261,9 +267,9 @@ pub fn update_buff_frame(
         wolf_acc: p.wolf_acc,
         merman: p.merman,
         held_item_type: inputs.held_item_type,
-        armor_head: armor_slot(p, 0),
-        armor_body: armor_slot(p, 1),
-        armor_legs: armor_slot(p, 2),
+        armor_head,
+        armor_body,
+        armor_legs,
         lava_wet: p.lava_wet,
         shimmer_wet: p.shimmer_wet,
         x: p.x,
@@ -297,13 +303,35 @@ pub fn update_buff_frame(
     // wrapper (which skips this pass); in production this reset replaces
     // them with the faithful single-pass result.
     p.move_speed = 1.0;
+    // A01-0032 — the SAME one-pass argument for the float stat fields the
+    // inline wave-A match shares with this pass's arms (`Player.cs:9940-12119`
+    // is ONE slot-ordered chain; f32 addition is not associative). The inline
+    // arms ran BEFORE this function, out of slot order relative to the orb /
+    // booster / debuff / status float adds; `ResetEffects` set these bases at
+    // the tick head and nothing else between that reset and this pass touches
+    // them (`UpdateEquips` runs later), so reset to the C# base and replay
+    // every inline-owned float add at its own slot below (`:9968-9976` 7,
+    // `:11961-11967` 29, `:10277-10280` 114, `:11986-12119` Weak/Weak-fed
+    // tiers, `:10209-10212` 104, `:9991-9994` 383). Integer stats (crit /
+    // defense / regen) are associative and stay inline-owned. The inline
+    // writes stay for the no-pool `Player::update` wrapper, which skips this
+    // pass.
+    p.melee_damage = 1.0;
+    p.ranged_damage = 1.0;
+    p.magic_damage = 1.0;
+    p.minion_damage = 1.0;
+    p.minion_kb = 0.0;
+    p.melee_speed_bonus = 0.0;
+    p.endurance = 0.0;
+    p.pick_speed_bonus = 0.0;
 
     let mut j = 0usize;
     while j < MAX_BUFFS {
         let buff = p.buffs.buff_type[j];
-        // c13190 — the entry `DelBuff` compacted into the deleted Wet (103)
-        // slot is skipped by the C# `DelBuff(j); continue;` + `j++` walk.
-        if p.wet_del_skipped_slot() == Some(j) {
+        // c13190 / A01-0030 — the entry `DelBuff` compacted into the deleted
+        // Wet (103) slot is skipped by the C# `DelBuff(j); continue;` + `j++`
+        // walk; match the buff type too (the slot index can shift).
+        if p.wet_del_skips(j, buff) {
             j += 1;
             continue;
         }
@@ -318,6 +346,25 @@ pub fn update_buff_frame(
         }
         let time = p.buffs.buff_time[j];
 
+        // A01-0031 — the fresh Feral Bite debuff the pre-wiring Rabid (148)
+        // arm's `AddBuff` placed in a later slot k > j: the C# `for j` loop
+        // reaches slot k in this same pass (`Player.cs:9940-9949`) and runs
+        // its arm HERE (`:10108-10119`, `:11798-11810`, `:11986-11992`).
+        // Weak's `moveSpeed -= 0.1` (`:11991`) rides the slot match below.
+        let fresh_feral = p.feral_fresh_debuff == Some(buff);
+        if fresh_feral {
+            p.feral_fresh_debuff = None;
+            crate::buff_effects_accessory::feral_bite_debuff_stats(p, buff);
+        }
+        // A01-0032 — a fresh Feral Bite debuff that `AddBuff` dropped into an
+        // earlier hole (`k < j`) carries the NEGATIVE marker: the C# loop has
+        // already passed that slot, so it takes no arm (neither the moveSpeed
+        // match nor the inline float replay below).
+        if p.feral_fresh_debuff == Some(-buff) {
+            j += 1;
+            continue;
+        }
+
         // F609 c0510 — the inline-owned moveSpeed arms at THIS slot, in the
         // same C# chain order (their other writes stay inline-owned: only the
         // `move_speed` mutation is applied here, once).
@@ -329,6 +376,68 @@ pub fn update_buff_frame(
             207 => p.move_speed += 0.4,  // `:12051`
             383 => p.move_speed += 0.15, // `:9991`
             149 => p.move_speed = 0.0,   // `:11951`
+            _ => {}
+        }
+
+        // A01-0032 — the inline-owned FLOAT stat adds at THIS slot, replayed
+        // in the C# chain position (`Player.cs:9940-12119`) on the fields the
+        // reset above cleared. Only the inline ids that share a float field
+        // with the frame/accessory arms live here; int/flag writes stay
+        // inline-owned.
+        match buff {
+            7 => p.magic_damage += 0.2,             // `:9968-9976`
+            29 => p.magic_damage += 0.05,           // `:11961-11967`
+            114 => p.endurance += 0.1,              // `:10277-10280`
+            104 => p.pick_speed_bonus += 0.25,      // `:10209-10212` (−pickSpeed)
+            383 => p.pick_speed_bonus += 0.1,       // `:9991-9994` (−pickSpeed)
+            33 => {
+                // `:11986-11991` — an EXISTING Weak: its inline arm ran before
+                // this pass. A FRESH Feral Bite Weak already took its full arm
+                // at the loop head (`feral_bite_debuff_stats`), so only the
+                // inline-owned slot is replayed.
+                if !fresh_feral {
+                    p.melee_damage -= 0.051;
+                    p.melee_speed_bonus -= 0.051;
+                }
+            }
+            25 => {
+                // `:11993-12005` — Tipsy; the Ale (3821) adds the ranged pair.
+                p.melee_damage += 0.1;
+                p.melee_speed_bonus += 0.1;
+                if inputs.held_item_type == 3821 {
+                    p.ranged_damage += 0.1;
+                }
+            }
+            26 => {
+                // `:12006-12021` — Well Fed.
+                p.melee_damage += 0.05;
+                p.melee_speed_bonus += 0.05;
+                p.ranged_damage += 0.05;
+                p.magic_damage += 0.05;
+                p.minion_damage += 0.05;
+                p.minion_kb += 0.5;
+                p.pick_speed_bonus += 0.05;
+            }
+            206 => {
+                // `:12022-12037` — Well Fed (Plenty Satisfied).
+                p.melee_damage += 0.075;
+                p.melee_speed_bonus += 0.075;
+                p.ranged_damage += 0.075;
+                p.magic_damage += 0.075;
+                p.minion_damage += 0.075;
+                p.minion_kb += 0.75;
+                p.pick_speed_bonus += 0.1;
+            }
+            207 => {
+                // `:12038-12053` — Well Fed (Exquisitely Stuffed).
+                p.melee_damage += 0.1;
+                p.melee_speed_bonus += 0.1;
+                p.ranged_damage += 0.1;
+                p.magic_damage += 0.1;
+                p.minion_damage += 0.1;
+                p.minion_kb += 1.0;
+                p.pick_speed_bonus += 0.15;
+            }
             _ => {}
         }
 
@@ -395,6 +504,21 @@ pub fn update_buff_frame(
             // `(m + 1 + 0.1) * 1.1` vs `(m + 0.1) * 1.1 + 1` (audit v2
             // `a08-be01-2`); 63 is no longer in `DEBUFF_DISPATCH`.
             p.move_speed += 1.0;
+        } else if buff == 148 {
+            // A01-0031 — `Player.cs:11425-11428`: the four +0.2 class damage
+            // adds AT the Rabid slot (the flag / roll / `AddBuff` half runs
+            // in the pre-wiring accessory pass; the fresh debuff's arm runs
+            // at its slot via the marker check at the loop head).
+            p.melee_damage += 0.2;
+            p.magic_damage += 0.2;
+            p.ranged_damage += 0.2;
+            p.minion_damage += 0.2;
+            // A01-0032 — an existing Weak (33) at k > j is now replayed by the
+            // float-stat match above AT its own slot k (after the slots between
+            // j and k), so the pre-wiring arm's `+0.051` restore (wiped by the
+            // reset above) and this marker are only consumed here: the C#
+            // `(x + 0.2) - 0.051` order comes from the slot order itself.
+            p.feral_reapply_weak = false;
         } else if DEBUFF_DISPATCH.contains(&buff) {
             // `:10132-10392` -- the wave-B debuff ids the inline match lacks.
             // 110/150/348 are NOT here: the live summon pass owns the cap rows
@@ -463,14 +587,117 @@ fn is_orb_id(buff: i32) -> bool {
     matches!(buff, 95..=97 | 170..=172 | 98..=100 | 176..=178 | 173..=175 | 179..=181)
 }
 
-/// The armor texture-slot id the fairy override reads (`head`/`body`/`legs`).
-fn armor_slot(p: &Player, idx: usize) -> i32 {
-    let f: fn(&crate::itemdata::ItemDef) -> i16 = match idx {
-        0 => |d| d.head_slot,
-        1 => |d| d.body_slot,
-        _ => |d| d.leg_slot,
+/// A01-0033 — the DISPLAYED (effective) armor texture trio the fairy arm's
+/// `head == 45 && body == 26 && legs == 25` check reads (`Player.cs:11357`).
+/// `PlayerFrame` sets these from the social slots 10..12 when they define a
+/// texture (`>= 0`), else the functional slots 0..2 (`:36103-36105`), then the
+/// werewolf (38/21/20) and merman (39/22/21) look overrides (`:36233-36270`,
+/// c4347) and the `OverrideHelmet` face drop (`:36310-36316`). Mirrors the
+/// live accessory-pass computation (`buff_effects_accessory.rs` 27/101/102).
+fn displayed_armor(p: &Player) -> (i32, i32, i32) {
+    let slot_id = |kind: u16, f: fn(&crate::itemdata::ItemDef) -> i16| {
+        crate::registry::get(kind).map_or(-1, f) as i32
     };
-    crate::registry::get(p.equipped[idx]).map_or(-1, f) as i32
+    let shown = |social: usize, functional: usize, f: fn(&crate::itemdata::ItemDef) -> i16| {
+        let s = slot_id(p.equipped[social], f);
+        if s >= 0 {
+            s
+        } else {
+            slot_id(p.equipped[functional], f)
+        }
+    };
+    let mut head = shown(10, 0, |d| d.head_slot);
+    let mut body = shown(11, 1, |d| d.body_slot);
+    let mut legs = shown(12, 2, |d| d.leg_slot);
+    if (p.were_wolf || p.force_werewolf) && !p.hide_wolf {
+        head = 38;
+        body = 21;
+        legs = 20;
+    }
+    if (p.merman || p.force_merman) && !p.hide_merman {
+        head = 39;
+        body = 22;
+        legs = 21;
+    }
+    if head > 0
+        && p.face > 0
+        && (head != 287 || p.face != 23)
+        && crate::id_tables::FACE_OVERRIDE_HELMET.contains(&(p.face as i32))
+    {
+        head = -1;
+    }
+    (head, body, legs)
+}
+
+/// `WorldGen.SolidTile3` (`WorldGen.cs:71226-71244`) — the Shimmering box scan's
+/// solid predicate (`Player.cs:11886`). Shared by the frame pass and the
+/// A01-0003 pre-tick delete precompute so both read the same world.
+pub(crate) fn solid3_at(world: &World, x: i32, y: i32) -> bool {
+    if x < 1 || x >= world.width - 1 || y < 1 || y >= world.height - 1 {
+        return false;
+    }
+    let Some(t) = world.tile(x, y) else {
+        return false;
+    };
+    t.active()
+        && !t.inactive()
+        && tr_core::tiledata::TILE_SOLID.has(t.kind)
+        && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+}
+
+/// A01-0003 — `Player.cs:11896-11900`: Shimmering (353) deletes via `DelBuff(j)`
+/// with NO `j--` rescan, so the C# loop's `j++` skips the entry the compaction
+/// moves into slot `j` this tick (no `:9948` decrement, no arm). The status arm
+/// runs in the frame pass, AFTER the timer tick and the inline match, so
+/// `player.rs` calls this at the timer head to precompute the skip with the
+/// arm's own predicate. Returns the CURRENT `(slot, buff_type)` of the entry
+/// the delete will compact into 353's slot — the next occupied slot `q` after
+/// 353, which `DelBuff` moves to 353's slot. `None` when 353 is absent,
+/// already skip-recorded, survives, the bar has a hole before 353 (the C#
+/// `j++` then skips every hole-shifted entry at `<= j`; that rarer case is not
+/// emulated), or the next occupied entry is slot 43 (never compacted).
+pub(crate) fn shimmering_delete_skip(p: &Player, world: &World) -> Option<(usize, i32)> {
+    let skip = p.wet_del_skipped.map(|(slot, _)| slot);
+    for i in 0..MAX_BUFFS {
+        // `:9942-9945` — the C# loop visits a slot only while buffTime > 0 at
+        // loop entry (a 0/negative timer is marked -1 by the timer head and
+        // skipped by the frame pass, so 353 would not delete this tick).
+        if skip == Some(i) || p.buffs.buff_type[i] != 353 || p.buffs.buff_time[i] <= 0 {
+            continue;
+        }
+        let solid3 = |x: i32, y: i32| solid3_at(world, x, y);
+        let ctx = StatusEffectContext {
+            owned_projectile_counts: &[],
+            day_time: false,
+            wolf_acc: false,
+            merman: false,
+            shimmer_wet: p.shimmer_wet,
+            x: p.x,
+            y: p.y,
+            width: p.width as i32,
+            height: p.height as i32,
+            underworld_layer: (world.height - 200) as f32,
+            solid3: &solid3,
+        };
+        let mut e = StatusEffects::default();
+        if !apply_status_effect_arm(&mut e, &ctx, 353, p.buffs.buff_time[i])
+            || !e.delete_buff
+            || e.rescan_slot
+        {
+            continue;
+        }
+        // `DelBuff`'s occupied test (`buffs.rs::del_buff`, `Player.cs:5446-5465`).
+        let occupied = |s: usize| p.buffs.buff_time[s] != 0 && p.buffs.buff_type[s] != 0;
+        if (0..i).all(|s| occupied(s)) {
+            // `del_buff` scans 0..MAX_BUFFS-1 only: an entry in slot 43 stays
+            // there and the C# `j++` still reaches it (nothing skipped).
+            if let Some(q) = (i + 1..MAX_BUFFS - 1).find(|&s| occupied(s)) {
+                return Some((q, p.buffs.buff_type[q]));
+            }
+        }
+        return None;
+    }
+    None
 }
 
 /// Apply one wave-E status arm's slot writes + fold its accumulator onto the
@@ -567,8 +794,22 @@ fn apply_status_slot(p: &mut Player, pool: &mut ProjectilePool, e: &StatusEffect
     // The slot delete + rescan semantics.
     if e.delete_buff {
         p.buffs.del_buff(j);
+        p.shift_wet_del_skipped(j); // A01-0030 — later slots shifted left
         if e.rescan_slot {
             return j as i32; // Werewolf's `j--` + the loop's `j++` -> rescan
+        }
+        // A01-0003 — `Player.cs:11898` `DelBuff(j)` without `j--`: the loop's
+        // `j++` steps past the entry the compaction moved into slot `j`, so
+        // it takes no arm this tick. Record it at its post-delete slot for the
+        // accessory pass / `holding()` (the timer and inline passes were
+        // covered by the pre-tick `shimmering_delete_skip` record at its
+        // pre-delete slot, whose buff type is this same compacted entry).
+        let shifted = p.buffs.buff_type[j];
+        if shifted > 0
+            && (p.wet_del_skipped.is_none()
+                || matches!(p.wet_del_skipped, Some((_, ty)) if ty == shifted))
+        {
+            p.wet_del_skipped = Some((j, shifted));
         }
         return j as i32 + 1; // Shimmering's `continue` -> advance
     }
@@ -640,6 +881,16 @@ fn apply_misc_slot(p: &mut Player, _pool: &mut ProjectilePool, e: &MiscEffects, 
     p.on_frost_burn2 |= e.on_frost_burn2;
     if e.delete_buff {
         p.buffs.del_buff(j);
+        p.shift_wet_del_skipped(j); // A01-0030 — later slots shifted left
+        // A01-0003 — the non-rescan `DelBuff(j)` + `j++` skips the compacted
+        // entry (same record as `apply_status_slot`).
+        let shifted = p.buffs.buff_type[j];
+        if shifted > 0
+            && (p.wet_del_skipped.is_none()
+                || matches!(p.wet_del_skipped, Some((_, ty)) if ty == shifted))
+        {
+            p.wet_del_skipped = Some((j, shifted));
+        }
         return j as i32 + 1;
     }
     j as i32 + 1
@@ -1447,5 +1698,176 @@ mod tests {
         run(&mut p, &mut pool);
         assert!(p.hungry, "the 1 -> 0 expiry tick runs the arm (C# :9948-9949)");
         assert_eq!(p.stat_defense, -2, "the Hungry fed-block penalty");
+    }
+
+    /// A01-0033 — the misc fairy arm's armor trio is the DISPLAYED trio
+    /// (`PlayerFrame`: social 10..12 fallback + werewolf/merman/face
+    /// overrides), not the raw functional slots 0..2 (`Player.cs:11357`).
+    #[test]
+    fn a01_0033_displayed_armor_trio_reads_social_slots_and_look_overrides() {
+        let mut p = player();
+        // Reds Helmet / Breastplate / Leggings (666/667/668): texture slots
+        // 45 / 26 / 25 — the Red's set the fairy arm checks (`:11357`).
+        assert_eq!(displayed_armor(&p), (-1, -1, -1), "nothing equipped");
+        // Social column only (10..12) — the functional 0..2 are empty.
+        p.equipped[10] = 666;
+        p.equipped[11] = 667;
+        p.equipped[12] = 668;
+        assert_eq!(displayed_armor(&p), (45, 26, 25), "social trio shown");
+        // Functional column only: the social slots read -1, so the functional
+        // pieces fall through.
+        p.equipped[10] = 0;
+        p.equipped[11] = 0;
+        p.equipped[12] = 0;
+        p.equipped[0] = 666;
+        p.equipped[1] = 667;
+        p.equipped[2] = 668;
+        assert_eq!(displayed_armor(&p), (45, 26, 25), "functional fallback");
+        // A social piece overrides the functional one (`:36103-36105`).
+        p.equipped[10] = 89; // Copper Helmet: head_slot 1, not 45
+        let (head, body, legs) = displayed_armor(&p);
+        assert_eq!(head, 1, "social helmet wins over the functional Reds Helmet");
+        assert_eq!((body, legs), (26, 25), "empty social body/legs fall back");
+        p.equipped[10] = 0;
+        // Werewolf look (`:36233-36270`): 38/21/20, then merman 39/22/21 wins.
+        p.force_werewolf = true;
+        assert_eq!(displayed_armor(&p), (38, 21, 20), "werewolf override");
+        p.force_merman = true;
+        assert_eq!(displayed_armor(&p), (39, 22, 21), "merman override wins");
+        p.hide_merman = true;
+        assert_eq!(
+            displayed_armor(&p),
+            (38, 21, 20),
+            "hideMerman restores the werewolf look"
+        );
+        p.force_werewolf = false;
+        p.force_merman = false;
+        p.hide_merman = false;
+        // OverrideHelmet face item (2) drops the head (`:36310-36316`).
+        p.face = 2;
+        assert_eq!(displayed_armor(&p), (-1, 26, 25), "face override drops head");
+    }
+
+    /// A01-0003 — Shimmering (353) `DelBuff(j)` has no `j--` rescan
+    /// (`Player.cs:11898`): the buff the compaction moves into slot j is
+    /// skipped for the whole tick (no `:9948` timer decrement, no arm),
+    /// exactly like C#'s `j++` after the delete.
+    #[test]
+    fn a01_0003_shimmering_delete_skips_the_compacted_buff_for_the_tick() {
+        let w = world();
+        let mut p = Player::spawn(&w);
+        let mut pool = ProjectilePool::default();
+        p.y = 10_000.0; // y/16 = 625 > UnderworldLayer (600): the arm deletes
+        p.buffs.add_buff(353, 100); // slot 0 — Shimmering
+        p.buffs.add_buff(3, 5); // slot 1 — Swiftness (+0.25 moveSpeed in the slot loop)
+
+        // Pre-tick precompute (`update_with_grapple_pooled`): the entry
+        // DelBuff(0) will compact into slot 0 is slot 1's Swiftness.
+        let (q, ty) =
+            shimmering_delete_skip(&p, &w).expect("353 deletes below the underworld layer");
+        assert_eq!((q, ty), (1, 3), "the to-be-compacted Swiftness sits at slot 1");
+        p.wet_del_skipped = Some((q, ty));
+
+        // Timer head: 353 itself ticks 100 -> 99; the skipped Swiftness keeps 5.
+        p.tick_buff_timers_with_del_skip();
+        assert_eq!(p.buffs.buff_time[0], 99, "353 is decremented before its delete");
+        assert_eq!(p.buffs.buff_time[1], 5, "compacted entry skips the :9948 decrement");
+        assert!(p.wet_del_skips(1, 3), "inline pass skips slot 1 (`wet_del_skips`)");
+
+        // Frame pass: 353 deletes, Swiftness moves to slot 0 and takes no arm:
+        // its `moveSpeed += 0.25` (`:10029`) does NOT run.
+        run(&mut p, &mut pool);
+        assert!(
+            p.buffs.find_buff_slot_including_expired(353).is_none(),
+            "353 deleted"
+        );
+        assert!(p.shimmering && p.frozen, "the absorbed flags still arm (`:11861-11862`)");
+        assert_eq!(p.buffs.buff_type[0], 3, "Swiftness compacted into slot 0");
+        assert_eq!(p.buffs.buff_time[0], 5, "timer untouched");
+        assert_eq!(p.move_speed, 1.0, "its Swiftness +0.25 arm was skipped");
+        assert!(
+            p.wet_del_skips(0, 3),
+            "skip record re-pointed to the post-delete slot"
+        );
+        assert!(!p.holding(3), "holding() skips the compacted entry this tick");
+
+        // The predicate is the arm's own: a solid tile in the box (buffTime
+        // = 6) or shimmerWet (buffTime = 60) keeps 353 alive -> no skip.
+        let mut w2 = world();
+        let mut p2 = Player::spawn(&w2);
+        p2.x = 320.0;
+        p2.y = 160.0;
+        let (tx, ty) = ((p2.x / 16.0) as i32, (p2.y / 16.0) as i32);
+        {
+            let t = w2.tile_mut(tx, ty).expect("inside the test world");
+            t.kind = 1; // stone: solid, not solid-top
+            t.flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        p2.buffs.add_buff(353, 100);
+        p2.buffs.add_buff(3, 5);
+        assert_eq!(
+            shimmering_delete_skip(&p2, &w2),
+            None,
+            "a solid tile keeps 353 alive"
+        );
+        let mut p3 = Player::spawn(&w2);
+        p3.shimmer_wet = true;
+        p3.buffs.add_buff(353, 100);
+        p3.buffs.add_buff(3, 5);
+        assert_eq!(
+            shimmering_delete_skip(&p3, &w2),
+            None,
+            "shimmerWet holds 353 at 60 ticks"
+        );
+    }
+
+    /// A01-0032 — every float buff stat is added in the ONE C# slot-ordered
+    /// chain (`Player.cs:9940-12119`), across the inline / frame / accessory
+    /// ownership split; f32 order is observable at 1 ULP.
+    #[test]
+    fn a01_0032_float_stat_adds_follow_the_slot_ordered_chain() {
+        // Slot 0 = Beetle Might tier III (100, orb/frame-owned: `0.1f * 3` to
+        // meleeDamage + meleeSpeed, `:10506-10507`), slot 1 = Tipsy (25,
+        // inline-owned: +0.1 meleeDamage + 0.1 meleeSpeed, `:11998-11999`).
+        // C# order: (1 + 0.3) + 0.1; the old inline-first order gave
+        // (1 + 0.1) + 0.3 (one ULP higher).
+        let mut p = player();
+        let mut pool = ProjectilePool::default();
+        p.buffs.add_buff(100, 600);
+        p.buffs.add_buff(25, 600);
+        run(&mut p, &mut pool);
+        let csharp = (1.0f32 + 0.1f32 * 3.0f32) + 0.1f32;
+        let inline_first = (1.0f32 + 0.1f32) + 0.1f32 * 3.0f32;
+        assert_ne!(
+            csharp.to_bits(),
+            inline_first.to_bits(),
+            "fixture is order-sensitive"
+        );
+        assert_eq!(
+            p.melee_damage.to_bits(),
+            csharp.to_bits(),
+            "meleeDamage follows slot order: got {}, want {csharp}",
+            p.melee_damage
+        );
+
+        // Rabid (148, +0.2 at its slot, `:11425-11428`) AFTER the frame orb
+        // add (100, +0.3) and the inline Tipsy replay (25, +0.1): C# =
+        // ((1 + 0.3) + 0.1) + 0.2; the old order (inline first, frame, then
+        // Rabid from the accessory pass) gave ((1 + 0.1) + 0.3) + 0.2.
+        let mut p = player();
+        let mut pool = ProjectilePool::default();
+        p.buffs.add_buff(100, 600);
+        p.buffs.add_buff(25, 600);
+        p.buffs.add_buff(148, 600);
+        run(&mut p, &mut pool);
+        let csharp = ((1.0f32 + 0.1f32 * 3.0f32) + 0.1f32) + 0.2f32;
+        let old = ((1.0f32 + 0.1f32) + 0.1f32 * 3.0f32) + 0.2f32;
+        assert_ne!(csharp.to_bits(), old.to_bits(), "fixture is order-sensitive");
+        assert_eq!(
+            p.melee_damage.to_bits(),
+            csharp.to_bits(),
+            "Rabid +0.2 lands at the 148 slot: got {}, want {csharp}",
+            p.melee_damage
+        );
     }
 }

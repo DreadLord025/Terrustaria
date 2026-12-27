@@ -325,8 +325,13 @@ fn torch_scan_step_impl(
         }
     }
     if (luck.next_torch_luck_check_center.1 as f64) < world.world_surface * 16.0 || dead {
-        torch_consume_impl(luck, center, held_torch_style, zones, world, event);
-        return Default::default();
+        let identity_push = torch_consume_impl(luck, center, held_torch_style, zones, world, event);
+        // A01-0029 — the trigger tail's `netMode == 1` SendData(4) rides
+        // this tick's pending struct (`TorchGodPending::identity_push`).
+        return crate::torch_god::TorchGodPending {
+            identity_push,
+            ..Default::default()
+        };
     }
     // `int num = 1; int num2 = 40;` — one row per call, a ±40-tile window.
     let window = 40_i32;
@@ -375,8 +380,13 @@ fn torch_scan_step_impl(
         }
     }
     if row >= bottom {
-        torch_consume_impl(luck, center, held_torch_style, zones, world, event);
-        return Default::default();
+        let identity_push = torch_consume_impl(luck, center, held_torch_style, zones, world, event);
+        // A01-0029 — the trigger tail's `netMode == 1` SendData(4) rides
+        // this tick's pending struct (`TorchGodPending::identity_push`).
+        return crate::torch_god::TorchGodPending {
+            identity_push,
+            ..Default::default()
+        };
     }
     luck.lucky_torch_counter += 1;
     Default::default()
@@ -406,7 +416,7 @@ fn torch_consume_impl(
     zones: Zones,
     world: &World,
     event: Option<&mut crate::torch_god::TorchGodEventCtx<'_>>,
-) {
+) -> bool {
     luck.lucky_torch_counter = 0;
     luck.torch_luck = 0.0;
     luck.next_torch_luck_check_center = center;
@@ -516,10 +526,14 @@ fn torch_consume_impl(
     }
     // The Torch God trigger tail (`:18167-18187`, W4-f33) — AFTER the
     // clamp, BEFORE the `nearbyTorches = 0` reset, the C#'s exact order.
+    // True = the event armed this consume → the `netMode == 1` SendData(4)
+    // tail (`:18182-18185`) is due (A01-0029).
+    let mut identity_push = false;
     if let Some(ctx) = event {
-        crate::torch_god::torch_god_trigger_check(ctx, luck, world.world_surface);
+        identity_push = crate::torch_god::torch_god_trigger_check(ctx, luck, world.world_surface);
     }
     luck.nearby_torches = 0;
+    identity_push
 }
 
 /// The player-side part of `NPC.LadyBugKilled` (`NPC.cs:82558-82590`): the

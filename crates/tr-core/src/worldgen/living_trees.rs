@@ -1916,19 +1916,23 @@ fn grow_living_tree_passage_room(
                         hell_chest_item,
                         rng,
                     ) {
-                        super::chest_stock::stock_placed_chest_plain_flag12(
+                        super::chest_stock::stock_placed_chest_resolved(
                             world,
                             stock.as_deref_mut(),
                             rng,
                             p.x,
                             p.y,
-                            p.style,
+                            // A10-0078 / WorldGen.cs:36439,36505,36531: chest_style
+                            // is the caller's ARGUMENT (`12`), not resolved num9.
+                            12,
                             p.style,
                             p.kind,
                             p.main_item,
                             false,
                             Some(p.plain_wood),
                             p.flag12,
+                            // A10-0040: carry the core-resolved flag2 too.
+                            p.flag2,
                         );
                         placed = true;
                     }
@@ -1955,19 +1959,23 @@ fn grow_living_tree_passage_room(
             hell_chest_item,
             rng,
         ) {
-            super::chest_stock::stock_placed_chest_plain_flag12(
+            super::chest_stock::stock_placed_chest_resolved(
                 world,
                 stock.as_deref_mut(),
                 rng,
                 p.x,
                 p.y,
-                p.style,
+                // A10-0078 / WorldGen.cs:36439,36505,36531: chest_style is the
+                // caller's ARGUMENT (`style` = 14/7), not the resolved num9.
+                style,
                 p.style,
                 p.kind,
                 p.main_item,
                 false,
                 Some(p.plain_wood),
                 p.flag12,
+                // A10-0040: carry the core-resolved flag2 too.
+                p.flag2,
             );
         }
     } else {
@@ -2233,19 +2241,23 @@ fn place_room_chest(
         rng,
     );
     if let Some(p) = placed {
-        super::chest_stock::stock_placed_chest_plain_flag12(
+        super::chest_stock::stock_placed_chest_resolved(
             world,
             stock.as_deref_mut(),
             rng,
             p.x,
             p.y,
-            p.style,
+            // A10-0078 / WorldGen.cs:36439,36505,36531: chest_style is the
+            // caller's ARGUMENT (`12`), not the core-resolved num9.
+            12,
             p.style,
             p.kind,
             p.main_item,
             false,
             Some(p.plain_wood),
             p.flag12,
+            // A10-0040: carry the core-resolved flag2 too.
+            p.flag2,
         );
     }
 }

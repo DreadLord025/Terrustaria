@@ -58,13 +58,24 @@ const ITEM_COUNT: usize = 6196;
 /// `BuffID.Count` (`BuffID.cs:45`'s neighbour).
 const BUFF_COUNT: i32 = 401;
 
-/// `Item.SetDefaults(type)`'s defaults for `kind` — the `ContentSamples` sample
-/// `Item.OriginalRarity/Damage/Defense` and every filter field read.
+/// `ContentSamples.ItemsByType[type]` — the variant-free sample behind
+/// `Item.OriginalRarity/Damage/Defense` (`Item.cs:358-362`). Live `rare`/
+/// `value` reads go through [`live_def`] (A10-0017).
 #[inline]
 fn def(kind: u16) -> &'static ItemDef {
     crate::itemdata::ITEMS
         .get(kind as usize)
         .unwrap_or(&crate::itemdata::ITEMS[0])
+}
+
+/// A10-0017 — `Item.SetDefaults(kind)`'s live effective row: the generated
+/// row with the world's item variant layered on top (`registry::item`), as
+/// `inv[i].rare` / `inv[i].value` read in C# (`ItemSorting.cs:1036/1047/1132`).
+/// Unlike [`def`], which stays the variant-free `ContentSamples` sample the
+/// `OriginalRarity` compares need (`Item.cs:358-362`).
+#[inline]
+fn live_def(kind: u16) -> &'static ItemDef {
+    crate::registry::item(kind).unwrap_or_else(|| def(kind))
 }
 
 /// `ItemSlot.IsAir` for the port's shape: `type == 0 || stack == 0`.
@@ -900,16 +911,17 @@ static SETUP_LAYERS: [Layer; 52] = [
             let d = def(s.kind);
             // `inv[i].rare` is the live (prefix-modified) value, not the
             // content sample (`ItemSorting.cs:1036`).
-            let rare = crate::prefix::prefixed_stats_of(d, s.prefix).rare;
+            let rare = crate::prefix::prefixed_stats_of(live_def(s.kind), s.prefix).rare;
             d.tile.is_none() && d.wall.map_or(true, |w| w < 1) && rare != -1
         },
         compare: |a, b| {
             let (da, db) = (def(a.kind), def(b.kind));
             // `OriginalRarity` is the content sample (`:1044`); `value` is the
-            // live prefix-scaled instance value (`:1047`).
+            // live prefix-scaled instance value (`:1047`) off the variant row
+            // (A10-0017).
             let (va, vb) = (
-                crate::prefix::prefixed_stats_of(da, a.prefix).value,
-                crate::prefix::prefixed_stats_of(db, b.prefix).value,
+                crate::prefix::prefixed_stats_of(live_def(a.kind), a.prefix).value,
+                crate::prefix::prefixed_stats_of(live_def(b.kind), b.prefix).value,
             );
             db.rare
                 .cmp(&da.rare)
@@ -954,9 +966,9 @@ static SETUP_LAYERS: [Layer; 52] = [
         filter: |_s| true,
         compare: |a, b| {
             // `inv[y].value` is the live prefix-scaled instance value
-            // (`ItemSorting.cs:1132`).
-            let va = crate::prefix::prefixed_stats_of(def(a.kind), a.prefix).value;
-            let vb = crate::prefix::prefixed_stats_of(def(b.kind), b.prefix).value;
+            // (`ItemSorting.cs:1132`) off the variant row (A10-0017).
+            let va = crate::prefix::prefixed_stats_of(live_def(a.kind), a.prefix).value;
+            let vb = crate::prefix::prefixed_stats_of(live_def(b.kind), b.prefix).value;
             vb.cmp(&va).then(b.count.cmp(&a.count))
         },
     },
@@ -1516,8 +1528,10 @@ fn deposit_coin_overflow(
     }
     // `GetItem`'s vault tail (`Player.cs:39784-39787` → `GetItem_VoidVault`,
     // `:39791-39812`): occupied stackable slots then one empty slot; the
-    // fills chime inside `void_vault_take` and `DoCoins` reads the player's
-    // slot at the vault index (`carry`).
+    // fills chime inside `void_vault_take_each` and `DoCoins` reads the
+    // player's slot at the vault index (`carry`). Each accepted vault slot
+    // raises its own `ItemPickupToVoidContainer` popup with its portion
+    // (`Player.cs:39842`/`:39854`/`:39930`; A08-0243).
     if left > 0 && vault_enabled && crate::bank::can_void_vault_accept(kind) {
         if let Some(vault) = vault {
             let InvView { grid, coins, ammo } = &mut *inv;
@@ -1525,7 +1539,8 @@ fn deposit_coin_overflow(
             let coin_slots: &mut [ItemSlot] = &mut **coins;
             let ammo_slots: &mut [ItemSlot] = &mut **ammo;
             let mut carry = crate::item::carry_slots_mut(grid_slots, coin_slots, Some(ammo_slots));
-            let taken = crate::bank::void_vault_take(
+            let mut vault_fill = |moved: u32| on_fill(kind, moved, true);
+            let taken = crate::bank::void_vault_take_each(
                 vault,
                 kind,
                 0,
@@ -1536,9 +1551,9 @@ fn deposit_coin_overflow(
                 audio,
                 rng,
                 favorites.as_deref_mut(),
+                &mut vault_fill,
             );
             if taken > 0 {
-                on_fill(kind, taken, true);
                 left -= taken;
             }
         }
@@ -1955,6 +1970,38 @@ mod tests {
         assert_eq!(fills, vec![(71, 5, true)], "one vault fill reported");
     }
 
+    /// A08-0243 — the vault tail raises one `ItemPickupToVoidContainer` popup
+    /// per accepted vault slot with that slot's portion
+    /// (`Player.cs:39842`/`:39854`/`:39930`): a partial occupied merge plus
+    /// the empty-slot remainder report `(40, 30)`, not one summed `70`.
+    #[test]
+    fn a08_0243_vault_tail_popup_per_accepted_slot() {
+        let mut grid = [slot(2, 999); crate::item::INV];
+        let mut coins = [slot(2, 999); crate::inv::COINS];
+        let mut ammo = [EMPTY_SLOT; crate::inv::AMMO];
+        let mut vault = [EMPTY_SLOT; crate::bank::BANK_SLOTS];
+        vault[0] = slot(71, 60); // partial copper stack (max 100)
+        let mut audio = crate::audio::Audio::default();
+        let mut rng = tr_core::UnifiedRandom::default();
+        let mut fills: Vec<(u16, u32, bool)> = Vec::new();
+        let mut on_fill = |kind: u16, moved: u32, to_vault: bool| fills.push((kind, moved, to_vault));
+        {
+            let mut inv = InvView { grid: &mut grid, coins: &mut coins, ammo: &mut ammo };
+            let left = deposit_coin_overflow(
+                &mut inv, 71, 70, Some(&mut vault), true, &mut audio, &mut rng, None, &mut on_fill,
+            );
+            assert_eq!(left, 0, "partial vault slot + empty vault slot swallowed the remainder");
+        }
+        assert_eq!(vault[0].count, 100, "occupied vault slot topped up to maxStack");
+        assert_eq!(vault[1].kind, 71);
+        assert_eq!(vault[1].count, 30, "empty vault slot took the rest");
+        assert_eq!(
+            fills,
+            vec![(71, 40, true), (71, 30, true)],
+            "one popup per accepted vault slot with its portion"
+        );
+    }
+
     /// `cmp_name`'s `OrdinalIgnoreCase` fold (`ItemSorting.cs:1068`): UTF-16
     /// code-unit ordinal compare over invariant simple upper-casing, not
     /// ASCII-only. Cyrillic `ё` (U+0451) folds to `Ё` (U+0401), so it sorts
@@ -2185,5 +2232,41 @@ mod tests {
         assert_eq!(inv.get(7).kind, 73);
         assert_eq!(inv.get(7).count, 11, "the rolled-over gold merged into the gold stack");
         assert!(is_empty(inv.get(4)) && is_empty(inv.get(6)), "untouched air stays air");
+    }
+
+    /// A10-0017 — `ItemSorting.cs:1036/1047/1132`: the live `rare` filter and
+    /// `value` compares read the variant-layered row (`registry::item`),
+    /// while the `OriginalRarity` compares stay on the content sample (`def`).
+    #[test]
+    fn a10_0017_last_materials_and_trash_use_variant_value_and_rare() {
+        let _variants = crate::registry::TestVariantGuard::new();
+        let layer = |name: &str| {
+            SETUP_LAYERS.iter().find(|l| l.name == name).expect(name)
+        };
+        let materials = layer("Last - Materials");
+        let trash = layer("Last - Trash");
+        // Base rows: 112 (Flower of Fire) value 125000 rare 3, 725 (Ice Bow)
+        // value 250000 rare 5, 219 (Phoenix Blaster) value 175000 rare 3.
+        assert_eq!((def(112).value, def(112).rare), (125000, 3));
+        assert_eq!((materials.compare)(&slot(112, 1), &slot(219, 1)), Ordering::Greater);
+        assert_eq!((materials.compare)(&slot(725, 1), &slot(112, 1)), Ordering::Less);
+        assert_eq!((trash.compare)(&slot(112, 1), &slot(725, 1)), Ordering::Greater);
+
+        // Remix: 112 Stronger (rare 6, value 500000; `Item.cs:2495-2502`) and
+        // 725 Weaker (rare 1, value 100000, `Item.cs:35406`).
+        crate::registry::install_variant_flags(crate::variants::SeedFlags {
+            remix_world: true,
+            ..crate::variants::SeedFlags::none()
+        });
+        assert_eq!((materials.compare)(&slot(112, 1), &slot(219, 1)), Ordering::Less);
+        // `OriginalRarity` stays the content sample: 725 (base rare 5) still
+        // leads 219 (base rare 3) although the variant's live rare is 1.
+        assert_eq!((materials.compare)(&slot(725, 1), &slot(219, 1)), Ordering::Less);
+        assert_eq!((trash.compare)(&slot(112, 1), &slot(725, 1)), Ordering::Less);
+        assert_eq!((trash.compare)(&slot(725, 1), &slot(112, 1)), Ordering::Greater);
+        // The live row itself carries the variant rarity (1) the `rare != -1`
+        // Last - Materials filter reads.
+        assert_eq!(crate::prefix::prefixed_stats_of(live_def(725), 0).rare, 1);
+        assert!((materials.filter)(&slot(725, 1)));
     }
 }

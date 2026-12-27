@@ -188,8 +188,10 @@ pub(crate) fn pack_card(row_rect: [f32; 4], index: usize, divider_h: f32) -> Pac
     let content_top = divider_top + divider_h + 5.0;
     PackCard {
         card,
-        icon: [inner[0] + 4.0, inner[1] + 4.0 + 10.0, 64.0, 64.0],
-        icon_border: [inner[0], inner[1] + 10.0, 72.0, 72.0],
+        // A08-0393 / UIResourcePack.cs:112-113: `(int)innerDimensions.X/Y`
+        // truncates the inner origin before the integer offsets.
+        icon: [inner[0].trunc() + 4.0, inner[1].trunc() + 4.0 + 10.0, 64.0, 64.0],
+        icon_border: [inner[0].trunc(), inner[1].trunc() + 10.0, 72.0, 72.0],
         name_pos: [inner[0] + 77.0, inner[1] + 4.0],
         author_pos: [inner[0] + 77.0, inner[1] + 26.0],
         divider: [inner[0] + 72.0, inner[1] + divider_top, inner[2] - 80.0, divider_h],
@@ -459,6 +461,17 @@ mod tests {
         assert!((c.content[1] - 368.2).abs() < 1e-3);
         assert_eq!(c.content[2], 213.0);
         assert!((c.content[3] - 35.8).abs() < 1e-3);
+    }
+
+    /// A08-0393 / `UIResourcePack.cs:112-113`: `(int)innerDimensions.X/Y`
+    /// truncates the inner origin before the icon/border offsets.
+    #[test]
+    fn a08_0393_pack_card_icon_rects_truncate_inner_origin() {
+        let list = [100.5, 200.5, 300.0, 500.0];
+        let c = pack_card(list, 0, 4.0);
+        // inner = [105.5, 205.5, 290.0, 92.0] -> truncated (105, 205).
+        assert_eq!(c.icon, [109.0, 219.0, 64.0, 64.0]);
+        assert_eq!(c.icon_border, [105.0, 215.0, 72.0, 72.0]);
     }
 
     /// `UIList.cs:120-128` — the content heights: one row drops the padding.

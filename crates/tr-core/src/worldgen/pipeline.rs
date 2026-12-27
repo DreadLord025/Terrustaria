@@ -697,6 +697,14 @@ pub(crate) struct GenVars {
     pub(crate) snow_bottom: i32,
     pub(crate) snow_min_x: Vec<i32>,
     pub(crate) snow_max_x: Vec<i32>,
+    /// `Main.slimeRainTime` (`WorldGen.cs:11287-11291`, Reset
+    /// `-genRand.Next(172800, 259200)` or 0 on a `skyblockWorldGen` world) —
+    /// the Reset cooldown A06-0054 keeps and stamps on `World`.
+    pub(crate) slime_rain_time: f64,
+    /// `Main.cloudBGActive` (`WorldGen.cs:11292`,
+    /// `-genRand.Next(8640, 86400)`) — stamped on `World` beside
+    /// `slime_rain_time`.
+    pub(crate) cloud_bg_active: i32,
 }
 
 impl Default for GenVars {
@@ -855,6 +863,8 @@ impl Default for GenVars {
             // `GenVars.cs:270`: the readonly static `oasisHeight = 20`.
             oasis_height: 20,
             hell_chest_item: [0; 5],
+            slime_rain_time: 0.0,
+            cloud_bg_active: 0,
         }
     }
 }
@@ -3042,6 +3052,10 @@ fn step_seed_finish(
         &mut fc_rng,
         opts.flags.contains(crate::seeds::SeedFlags::REMIX),
     );
+    // `WorldGen.cs:22682`: `ExtraSpawnPointManager.PrepareExtraSpawns()`
+    // (A06-0059) — torch scatter + noTraps under-spawn cleanup around the
+    // team spawn points on the same FinalCleanup `genRand` stream.
+    super::seed_tails::prepare_extra_spawns(world, &mut fc_rng, opts.flags);
 }
 
 /// `Main.onlyShimmerOceanWorlds` (`Main.cs:2873-2883`): `drunkWorld &&
@@ -3658,6 +3672,7 @@ fn do_error_world_finish(
         npc.kind = 37;
         npc.home_x = spawn_x;
         npc.home_y = spawn_y;
+        npc.homeless = true;
         npc.direction = 1;
         npc.given_name_key = "";
         npc.variation = -1;
@@ -3847,8 +3862,8 @@ fn step_dunes(
 }
 
 /// `Full Desert` (`WorldGen.cs:12543-12591`): one underground desert opposite
-/// the dungeon (`GenVars.CurrentDungeonGenVars.dungeonSide` — the port's
-/// dungeon sits on the side of `spans().dungeon_x`).
+/// the dungeon (`GenVars.CurrentDungeonGenVars.dungeonSide`, `:12550` — the
+/// Reset-drawn side stored in `gv.dungeon_side_left`, A06-0115).
 fn step_full_desert(
     world: &mut World,
     gv: &mut GenVars,
@@ -3857,11 +3872,9 @@ fn step_full_desert(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    let dungeon_side = if gv.spans().dungeon_x > world.width / 2 {
-        1
-    } else {
-        -1
-    };
+    // A06-0115 / `WorldGen.cs:12550`: the Reset-drawn dungeon side, not the
+    // column side (they diverge on placeholder widths / clamped columns).
+    let dungeon_side = if gv.dungeon_side_left { -1 } else { 1 };
     // `CreateBiome<DesertBiome>()` (`WorldGen.cs:12556`,
     // `WorldGenConfiguration.cs:27-34`): the embedded JSON's
     // `Biomes.DesertBiome.ChanceOfEntrance` = 0.5 populates the field
@@ -5305,6 +5318,11 @@ fn step_dungeon(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // A06-0069 / `WorldGen.cs:9312-9316` + `:18786`: `GenVars.boulderPetsPlaced`
+    // is one world-wide budget shared by the Dungeon trap pass and the later
+    // Traps pass — publish the current count onto the world for the dungeon
+    // trap generator and read it back after the dungeon pass.
+    world.boulder_pets_placed = gv.boulder_pets_placed;
     // The faithful crawler (`DungeonCrawler.MakeDungeon` +
     // `LegacyDungeonLayoutProvider` + the hall/room walkers,
     // `worldgen/dungeon.rs::generate_dungeon`). D1: the crawler rides the
@@ -5437,6 +5455,9 @@ fn step_dungeon(
     // advanced by the Setup prefix + `MakeDungeon`). Carry the stream to
     // `step_constant_lava_layer` (a01-s68-1).
     gv.dungeon_tail_rng = Some(hall.take_inner());
+    // A06-0069: the dungeon's pet-boulder budget returns to `GenVars` so the
+    // later Traps pass continues from the dungeon's count.
+    gv.boulder_pets_placed = world.boulder_pets_placed;
 }
 
 fn step_ocean_caves(
@@ -5474,8 +5495,8 @@ fn step_ocean_caves(
 /// The vanilla Shimmer slot (`WorldGen.cs:15267-15319`) - W4-g36 A1: the
 /// aether biome placement on the pass's own stream. The
 /// `Skyblock.denyAllGeneration` gate (`:15271`) lives here; the dungeon
-/// side is the port's spans-derived side (`step_full_desert`'s idiom —
-/// the C# `GenVars.CurrentDungeonGenVars.dungeonSide`, -1/1).
+/// side is the C# `GenVars.CurrentDungeonGenVars.dungeonSide` (-1/1), the
+/// Reset-drawn `gv.dungeon_side_left` (A06-0115, `:15285`).
 fn step_shimmer(
     world: &mut World,
     gv: &mut GenVars,
@@ -5489,7 +5510,9 @@ fn step_shimmer(
         return;
     }
     let layers = *gv.layers();
-    let dungeon_side = if gv.spans().dungeon_x > world.width / 2 { 1 } else { -1 };
+    // A06-0115 / `WorldGen.cs:15285`: `dungeonSide < DungeonSide.Right`
+    // reads the Reset-drawn side, not the column side.
+    let dungeon_side = if gv.dungeon_side_left { -1 } else { 1 };
     let anniversary = opts.flags.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
     let Some((x, y)) = shimmer::pass_shimmer(
         world,
@@ -5639,6 +5662,8 @@ fn step_chests(
         &mut gv.jungle_chest_cycle,
         &mut streams.pass_rng(),
         streams.chest_stock.as_deref_mut(),
+        &mut gv.hell_chest,
+        &gv.hell_chest_item,
     );
 }
 
@@ -5711,6 +5736,8 @@ fn step_pyramids(
         gv.shimmer_position,
         &mut streams.pass_rng(),
         streams.chest_stock.as_deref_mut(),
+        &mut gv.hell_chest,
+        &gv.hell_chest_item,
     );
 }
 
@@ -6173,13 +6200,16 @@ fn step_temple_part2(
         bottom: tb.t_bottom,
     };
     let mut trng = streams.pass_rng();
+    let world_surface = gv.layers().world_surface;
     temple::pass_temple_part2(
         world,
         bounds,
         tb.t_rooms,
-        gv.layers().world_surface,
+        world_surface,
         &mut trng,
         streams.chest_stock.as_deref_mut(),
+        &mut gv.hell_chest,
+        &gv.hell_chest_item,
     );
 }
 
@@ -10339,8 +10369,14 @@ fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
         opts.flags.contains(crate::seeds::SeedFlags::REMIX),
     );
     // `:11287` slime rain, `:11292` cloud background, `:11301-11324` the four
-    // ore tiers, `:11332` the random-evil coin.
-    super::slime_rain_and_cloud_bg(&mut reset_rng);
+    // ore tiers, `:11332` the random-evil coin. A06-0054: keep the two
+    // cooldown rolls instead of drawing and discarding them.
+    let (slime_rain_time, cloud_bg_active) = super::slime_rain_and_cloud_bg(
+        &mut reset_rng,
+        opts.flags.contains(crate::seeds::SeedFlags::SKYBLOCK),
+    );
+    gv.slime_rain_time = slime_rain_time;
+    gv.cloud_bg_active = cloud_bg_active;
     gv.ore_tiers = super::ore_tier_draws(&mut reset_rng, opts.flags);
     let _ = super::reset_crimson_roll(&mut reset_rng);
     // `:11364` `Main.ActiveWorldFileData.WorldId = genRand.Next(int.MaxValue)`
@@ -10711,10 +10747,20 @@ pub(crate) fn run(
     world.rain_time = gv.rain_time;
     world.max_raining = gv.max_raining;
     world.cloud_alpha = gv.cloud_alpha;
+    // A06-0054: `Main.slimeRainTime` / `Main.cloudBGActive` (`WorldGen.cs:11287-11292`),
+    // the two Reset cooldowns the fresh world used to start at 0.
+    world.slime_rain_time = gv.slime_rain_time;
+    world.cloud_bg_active = gv.cloud_bg_active;
     // `WorldGen.Reset` (`WorldGen.cs:11511`): `Main.tileSolid[659] = false`
     // for the whole pass loop; `RestoreTemporaryStateChanges`
     // (`:11119`/`:22709-22715`) restores it after `GenerateWorld`.
     world.tile_solid_659 = false;
+    // `WorldGen.cs:11253` — `Liquid.ReInit()` at generation entry zeroes the
+    // settle statics (`Liquid.cs:85-94`); they persist across the two settle
+    // passes below (`A06-0109`).
+    world.liquid_wet_counter = 0;
+    world.liquid_stuck_count = 0;
+    world.liquid_stuck_amount = 0;
     if let Some(h) = streams.progress.as_mut() {
         h.begin_generation(total_weight(opts));
     }
@@ -10812,6 +10858,10 @@ impl GenerationRunner {
         world.seed = opts.seed;
         world.seeds = opts.flags;
         world.micro_seeds = opts.micro_flags;
+        // A09-0222 / `WorldGen.InitializeSecretSeeds` (`WorldGen.cs:570-573`):
+        // the one-shot entries stamp the derived no-spiders flag; the runner
+        // must match them (`Main.noSpidersSeed = true` when `Variations.noSpiders`).
+        world.no_spiders_seed = opts.micro_flags.no_spiders();
         // `WorldGen.crimson` — the world evil type (W4-g69; the one-shot
         // entries set the same field).
         world.crimson = opts.crimson;
@@ -10840,9 +10890,18 @@ impl GenerationRunner {
         world.rain_time = gv.rain_time;
         world.max_raining = gv.max_raining;
         world.cloud_alpha = gv.cloud_alpha;
+        // A06-0054: the Reset slime-rain / cloud-background cooldowns, same
+        // stamp as the one-shot `run` path.
+        world.slime_rain_time = gv.slime_rain_time;
+        world.cloud_bg_active = gv.cloud_bg_active;
         // `WorldGen.Reset` (`WorldGen.cs:11511`): `Main.tileSolid[659] = false`
         // for the whole pass loop; restored on completion/abort.
         world.tile_solid_659 = false;
+        // `WorldGen.cs:11253` — `Liquid.ReInit()` at generation entry
+        // (`A06-0109`): the settle statics start zeroed.
+        world.liquid_wet_counter = 0;
+        world.liquid_stuck_count = 0;
+        world.liquid_stuck_amount = 0;
         GenerationRunner {
             world,
             gv,
@@ -12368,6 +12427,44 @@ mod tests {
         assert_eq!(direct.frame_important, via_pipeline.frame_important);
     }
 
+    /// A06-0054: `reset_genvars` keeps `Main.slimeRainTime` /
+    /// `Main.cloudBGActive` (`WorldGen.cs:11287-11292`) and the fresh `World`
+    /// starts from those Reset cooldowns (skyblock zeroes slime rain).
+    #[test]
+    fn a06_0054_fresh_world_starts_with_reset_slime_rain_and_cloud_bg_cooldowns() {
+        let opts = GenOptions {
+            width: 400,
+            height: 300,
+            seed: 12345,
+            ..Default::default()
+        };
+        let gv = reset_genvars_for_test(&opts);
+        assert!(
+            (-259_200.0..=-172_800.0).contains(&gv.slime_rain_time),
+            "slime rain cooldown {}",
+            gv.slime_rain_time
+        );
+        assert!(
+            (-86_400..=-8_640).contains(&gv.cloud_bg_active),
+            "cloud bg active {}",
+            gv.cloud_bg_active
+        );
+        let runner = GenerationRunner::new(&opts);
+        assert_eq!(runner.world().slime_rain_time, gv.slime_rain_time);
+        assert_eq!(runner.world().cloud_bg_active, gv.cloud_bg_active);
+
+        let sky = GenOptions {
+            flags: crate::seeds::SeedFlags::from(crate::seeds::SeedFlags::SKYBLOCK),
+            ..opts.clone()
+        };
+        let sky_gv = reset_genvars_for_test(&sky);
+        assert_eq!(sky_gv.slime_rain_time, 0.0);
+        assert!((-86_400..=-8_640).contains(&sky_gv.cloud_bg_active));
+        let sky_runner = GenerationRunner::new(&sky);
+        assert_eq!(sky_runner.world().slime_rain_time, 0.0);
+        assert_eq!(sky_runner.world().cloud_bg_active, sky_gv.cloud_bg_active);
+    }
+
     /// a19-149 / a19-152: `GenerationRunner::new` is the resumable twin of
     /// `generate_with_chest_stock`'s boot — it must stamp `Main.GameMode`
     /// (`WorldFile.cs:1240`) and keep the requested `opts.width`/`opts.height`
@@ -12395,6 +12492,34 @@ mod tests {
         assert_eq!(world.crimson, opts.crimson);
         assert_eq!(world.seeds, opts.flags);
         assert_eq!(world.micro_seeds, opts.micro_flags);
+    }
+
+    /// A09-0222 / `WorldGen.InitializeSecretSeeds` (`WorldGen.cs:570-573`):
+    /// `Main.noSpidersSeed = true` when `Variations.noSpiders`
+    /// (`noSpiderCaves && !manySpiderCaves`); `GenerationRunner::new` stamps
+    /// the same derived flag as the one-shot entries.
+    #[test]
+    fn a09_0222_runner_boot_stamps_no_spiders_seed() {
+        use crate::seeds::MicroSeedFlags;
+        let base = GenOptions {
+            width: 400,
+            height: 300,
+            seed: 7,
+            ..Default::default()
+        };
+        let mut alone = base.clone();
+        alone.micro_flags = MicroSeedFlags::from(MicroSeedFlags::NO_SPIDER_CAVES);
+        assert!(GenerationRunner::new(&alone).world().no_spiders_seed);
+
+        let mut both = base.clone();
+        both.micro_flags = MicroSeedFlags::from_sum(
+            MicroSeedFlags::NO_SPIDER_CAVES | MicroSeedFlags::MANY_SPIDER_CAVES,
+        );
+        assert!(!GenerationRunner::new(&both).world().no_spiders_seed);
+
+        let mut many = base;
+        many.micro_flags = MicroSeedFlags::from(MicroSeedFlags::MANY_SPIDER_CAVES);
+        assert!(!GenerationRunner::new(&many).world().no_spiders_seed);
     }
 
     /// a19-130: `WorldGenRange.ScaledMinimum`/`ScaledMaximum` for the track
@@ -13522,6 +13647,58 @@ mod tests {
         for kind in [56u16, 137, 162, 190, 192, 225, 226, 229, 232, 481, 482, 483, 484, 659] {
             assert!(w.tile_solid_live(kind), "restored {kind}");
         }
+    }
+
+    /// A06-0115 / `WorldGen.cs:12550,15285`: Full Desert and Shimmer read the
+    /// Reset-drawn `GenVars.CurrentDungeonGenVars.dungeonSide`
+    /// (`gv.dungeon_side_left`), not a side derived from the dungeon column
+    /// (which diverges on sub-vanilla / clamped columns).
+    #[test]
+    fn a06_0115_full_desert_and_shimmer_use_the_drawn_dungeon_side() {
+        let src = include_str!("pipeline.rs");
+        let drawn = concat!("let dungeon_side = if gv.dungeon_side_left ", "{ -1 } else { 1 };");
+        assert_eq!(src.matches(drawn).count(), 2, "full_desert + shimmer");
+        let column = concat!("dungeon_side = if gv.spans()", ".dungeon_x > world.width / 2");
+        assert!(!src.contains(column), "no column-derived dungeon side");
+    }
+
+    /// A06-0116 / `WorldGen.cs:17833-17838`: the Cave Walls pass head pokes
+    /// `Main.tileSolid[162] = false; [226] = true; [232] = false;` OUTSIDE
+    /// the `!Skyblock.denyAllGeneration` gate, so a skyblock world still runs
+    /// them; the body is skipped inside `step_cave_walls` (not list-pruned).
+    #[test]
+    fn a06_0116_cave_walls_solid_pokes_run_on_skyblock() {
+        use crate::seeds::SeedFlags;
+        let opts = GenOptions {
+            width: 64,
+            height: 64,
+            seed: 7,
+            flags: SeedFlags::from(SeedFlags::SKYBLOCK),
+            ..Default::default()
+        };
+        let step = EXECUTED_PIPELINE
+            .iter()
+            .find(|s| s.vanilla == "Cave Walls")
+            .expect("the Cave Walls row exists");
+        let mut world = World::new("sky-cave-walls".into(), 64, 64);
+        world.tile_solid_162 = true;
+        world.tile_solid_226 = false;
+        world.tile_solid_232 = true;
+        let mut gv = GenVars::default();
+        let mut streams = Streams::new(opts.seed);
+        let config = WorldGenConfig::parse();
+        let noise = Noise { seed: opts.seed };
+        let applied = apply_step(step, &mut world, &mut gv, &mut streams, &opts, &noise, &config);
+        assert!(applied, "Cave Walls stays Enabled (body-gated, not pruned)");
+        assert!(
+            !world.tile_solid_162 && world.tile_solid_226 && !world.tile_solid_232,
+            "162/232 cleared, 226 set before the skyblock gate"
+        );
+        assert!(!super::super::skyblock::skyblock_prunes(
+            "Cave Walls",
+            opts.flags,
+            opts.micro_flags
+        ));
     }
 
     /// D2 / pipeline-5936: the dungeon column is the vanilla Reset draw

@@ -80,10 +80,10 @@ pub fn update_world_grass_growth(
             // below-gate + Next(5) frame (the G5 plants-pass arm).
             match plant {
                 3 | 24 | 110 | 201 | 637 => {
-                    super::overworld::place_flower_tile(world, i, min_j, plant as u16, rng);
+                    super::overworld::place_flower_tile_sink(world, i, min_j, plant as u16, rng, super::reborrow_sink(&mut sink));
                 }
                 61 => {
-                    super::overworld::place_jungle_plant_tile(world, i, min_j, rng);
+                    super::overworld::place_jungle_plant_tile(world, i, min_j, rng, super::reborrow_sink(&mut sink));
                 }
                 71 => {
                     // `WorldGen.cs:60248-60276`: the flat mushroom-grass 70
@@ -98,7 +98,7 @@ pub fn update_world_grass_growth(
                         let mut point = (-1i32, -1i32);
                         if (min_j as f64) > world.world_surface {
                             point = super::underground_tail::place_cat_tail_with_rng(
-                                world, i, min_j, rng,
+                                world, i, min_j, rng, super::reborrow_sink(&mut sink),
                             );
                         }
                         // `InWorld(point.X, point.Y)` — a placed cattail
@@ -120,11 +120,17 @@ pub fn update_world_grass_growth(
             // runs `SquareTileFrame(i, j)` (the plant types are not in
             // `TruncatesWalls`, so no `SquareWallFrame`).
             if world.tile(i, min_j).is_some_and(|t| t.active()) {
-                super::decorations::square_tile_frame_runtime(world, i, min_j, true, rng);
+                super::decorations::square_tile_frame_runtime(
+                    world, i, min_j, true, rng, super::reborrow_sink(&mut sink),
+                );
             }
             // `:75199-75201`: CopyPaintAndCoating when the placed type took.
             if world.tile(i, min_j).is_some_and(|t| t.active() && t.kind == plant as u16) {
                 super::overworld::copy_paint_from(world, i, min_j, i, j);
+                // `:75202-75205`: host relays the placed plant cell (A05-0099).
+                if let Some(sink) = super::reborrow_sink(&mut sink) {
+                    sink.tile_square(world, rng, i, min_j, 1, 1);
+                }
             }
         }
     }
@@ -132,6 +138,8 @@ pub fn update_world_grass_growth(
     // cell's `BlockColorAndCoating()` (`:75212`), captured once.
     if soil != -1 {
         let color = block_color_at(world, i, j);
+        // `WorldGen.cs:75211`: `flag3` — the host relays once after the scan.
+        let mut flag3 = false;
         for k in min_i..max_i {
             for l in min_j..max_j {
                 if k < 10
@@ -157,14 +165,28 @@ pub fn update_world_grass_growth(
                 if n.kind == soil as u16 {
                     spread_grass_colored(world, k, l, soil as u16, grass as u16, color, rng, super::reborrow_sink(&mut sink));
                     if world.tile(k, l).is_some_and(|t| t.kind == grass as u16) {
-                        super::decorations::square_tile_frame_runtime(world, k, l, true, rng);
+                        super::decorations::square_tile_frame_runtime(
+                            world, k, l, true, rng, super::reborrow_sink(&mut sink),
+                        );
+                        flag3 = true;
                     }
                 } else if soil2 > -1 && grass2 > -1 && n.kind == soil2 as u16 {
                     spread_grass_colored(world, k, l, soil2 as u16, grass2 as u16, color, rng, super::reborrow_sink(&mut sink));
                     if world.tile(k, l).is_some_and(|t| t.kind == grass2 as u16) {
-                        super::decorations::square_tile_frame_runtime(world, k, l, true, rng);
+                        super::decorations::square_tile_frame_runtime(
+                            world, k, l, true, rng, super::reborrow_sink(&mut sink),
+                        );
+                        flag3 = true;
                     }
                 }
+            }
+        }
+        // `:75241-75244`: `if ((Main.netMode == 2) & flag3)
+        // NetMessage.SendTileSquare(-1, i, j, 3)` — centred 3×3, origin
+        // `(i - 1, j - 1)`, host only (A05-0099).
+        if flag3 {
+            if let Some(sink) = super::reborrow_sink(&mut sink) {
+                sink.tile_square(world, rng, i - 1, j - 1, 3, 3);
             }
         }
     }
@@ -186,7 +208,9 @@ pub fn update_world_grass_growth(
         // `:75330-75333` - the liquid-above cattail, BEFORE the `Next(250)`
         // tree roll. The tree arm stays inline because it feeds `fx`.
         if world.tile(i, j - 1).is_some_and(|t| t.liquid > 0) {
-            let _ = super::underground_tail::place_cat_tail_with_rng(world, i, j - 1, rng);
+            let _ = super::underground_tail::place_cat_tail_with_rng(
+                world, i, j - 1, rng, super::reborrow_sink(&mut sink),
+            );
         }
         // W4-g17 wiring - the mushroom-grass tree arm (`:75334-75338`): the
         // `genRand.Next(250) == 0 && TryGrowingTreeByType(5, i, j) &&
@@ -256,11 +280,15 @@ pub(crate) fn use_block_colors(world: &mut World, x: i32, y: i32, color: BlockCo
 /// `SpecialSeedFeatures.RainbowSandAndBlackSandWalls`
 /// (`SpecialSeedFeatures.cs:93`) — the shimmer-ocean paint seed feature, read
 /// by `SpreadGrass`'s `UseBlockColors` gate (`WorldGen.cs:76058`). It is
-/// `Main.onlyShimmerOceanWorlds`, a world mode the port does not generate
-/// (`worldgen/finish_seeds.rs:60`, `edit/replace.rs:332`), so it is off in
-/// every port world; the gate stays here as the single place to flip it.
-fn rainbow_sand_walls() -> bool {
-    false
+/// `Main.onlyShimmerOceanWorlds` (`Main.cs:2873-2883`):
+/// `drunkWorld && tenthAnniversaryWorld && !remixWorld && !zenithWorld &&
+/// !notTheBeesWorld`, the same flag test `worldgen/pipeline.rs:3047-3056`
+/// and `edit/place.rs:2408-2413` read (A06-0089).
+fn rainbow_sand_walls(world: &World) -> bool {
+    use crate::seeds::SeedFlags as F;
+    world.seeds.contains(F::DRUNK)
+        && world.seeds.contains(F::TENTH_ANNIVERSARY)
+        && !world.seeds.intersects(F::REMIX | F::ZENITH | F::NOT_THE_BEES)
 }
 
 /// `WorldGen.SpreadGrass` (`WorldGen.cs:75978-76089`), the worldgen/legacy
@@ -553,19 +581,27 @@ fn spread_grass_impl(
         // from the caller's stream (c28224/c28225/c28226), so the call goes
         // through the decorations runtime helper (caller `rng`), not the
         // cosmetic-only `reframe_tiles_area` (`world.frame_rng`).
-        super::decorations::square_tile_frame_runtime(world, i, j, true, rng);
+        super::decorations::square_tile_frame_runtime(
+            world, i, j, true, rng, super::reborrow_sink(&mut sink),
+        );
     }
     // `Main.tile[i, j].UseBlockColors(color)` (`:76058-76061`) — runs for EVERY
     // conversion branch (the plain write and the flavour converts): the
     // converted cell inherits the spread source's paint + coatings. The six
     // grasses (`num6`) skip it on the `RainbowSandAndBlackSandWalls` seed
-    // feature, which [`rainbow_sand_walls`] reports off (the port has no
-    // shimmer-ocean mode to enable it).
+    // feature, which [`rainbow_sand_walls`] reads from the world's seed flags
+    // (A06-0089).
     let grassy = matches!(grass, 23 | 661 | 199 | 662 | 109 | 492);
     if let Some(color) = color {
-        if !grassy || !rainbow_sand_walls() {
+        if !grassy || !rainbow_sand_walls(world) {
             use_block_colors(world, i, j, color);
         }
+    }
+    // `NetMessage.SendTileSquare(-1, i, j, 3)` (`WorldGen.cs:76062`): centred
+    // 3×3, origin `(i - 1, j - 1)`; the sink relays it on the host only
+    // (A05-0099). Runs on every branch, before the `repeat` recursion.
+    if let Some(sink) = super::reborrow_sink(&mut sink) {
+        sink.tile_square(world, rng, i - 1, j - 1, 3, 3);
     }
     // The `repeat` recursion (`:76063-76084`): after the spread, re-run
     // `SpreadGrass` over the same 3x3 for every neighbour still of type
@@ -708,10 +744,9 @@ fn moss_conversion(this_type: u16, other_type: u16) -> u16 {
 /// clamped box through [`moss_conversion`] — each conversion re-frames its
 /// cell — and a `Next(6)` roll sprays a loose moss 184 into a free neighbour.
 ///
-/// The port's only omission is the netcode (`NetMessage.SendTileSquare`,
-/// `:73200-73203` / `:74541-74544`): the paint/coating copy and the `color`
-/// argument of `SpreadGrass` are ported ([`block_color_at`] →
-/// [`spread_grass_colored`] / [`copy_paint_and_coating`]).
+/// The paint/coating copy and the `color` argument of `SpreadGrass` are ported
+/// ([`block_color_at`] → [`spread_grass_colored`] / [`copy_paint_and_coating`]);
+/// the host relays ride the sink (A05-0099).
 pub(super) fn grow_moss_arm(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_j: i32, max_j: i32, rng: &mut UnifiedRandom, mut sink: Option<&mut dyn super::GrowthSink>) {
     // `:73178`: the overground-only `NextDouble() < 0.5` gate. The underground
     // twin (`:74519`) has NO such gate — it calls [`moss_arm_body`] directly.
@@ -724,8 +759,8 @@ pub(super) fn grow_moss_arm(world: &mut World, i: i32, j: i32, min_i: i32, max_i
 /// `UpdateWorld_UndergroundTile`'s moss branch (`WorldGen.cs:74519-74575`):
 /// the SAME body as the overground arm but with NO `NextDouble` gate — every
 /// active moss/moss-brick pick converts its box and rolls the 184 spray. The
-/// `flag9` net gate (`:74541-74544`, `netMode == 2 & flag9`) is netcode and
-/// parks with the rest of the growth netcode.
+/// `flag9` net gate (`:74541-74544`, `netMode == 2 & flag9`) rides the sink
+/// like the overground twin (A05-0099).
 pub(super) fn grow_moss_arm_underground(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_j: i32, max_j: i32, rng: &mut UnifiedRandom, mut sink: Option<&mut dyn super::GrowthSink>) {
     moss_arm_body(world, i, j, min_i, max_i, min_j, max_j, rng, super::reborrow_sink(&mut sink));
 }
@@ -740,7 +775,8 @@ pub(super) fn grow_moss_arm_underground(world: &mut World, i: i32, j: i32, min_i
 /// solid-moss/moss-brick 4-neighbour support gate, `frameX = style*18`,
 /// `frameY = Next(3)*18`, `SquareTileFrame`), then copies the source cell's
 /// paint/coating (`:73227`/`:74568`). The C2-13 fix carries the support gate,
-/// the frame roll, the re-frame and the colour copy; only the netcode parks.
+/// the frame roll, the re-frame and the colour copy; the host relays ride the
+/// sink (A05-0099).
 fn moss_arm_body(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_j: i32, max_j: i32, rng: &mut UnifiedRandom, mut sink: Option<&mut dyn super::GrowthSink>) {
     let Some(tile) = world.tile(i, j) else {
         return;
@@ -748,6 +784,8 @@ fn moss_arm_body(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_
     let this_type = tile.kind;
     // `:73182` / `:74523`: the `TileColorCache` the conversions inherit.
     let color = block_color_at(world, i, j);
+    // `:73181` / `:74522`: `flag` — the host relays a converted cell once.
+    let mut flag = false;
     for m in min_i..max_i {
         for n in min_j..max_j {
             if i == m && j == n {
@@ -770,8 +808,19 @@ fn moss_arm_body(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_
                 // tile frames re-derive; `Framing.WallFrame` is NOT called, so
                 // the converted cell's wall frame/paint stays as-is. Caller
                 // `genRand` stream with the `Check*` dispatch (c28224-26).
-                super::decorations::square_tile_frame_runtime(world, m, n, true, rng);
+                super::decorations::square_tile_frame_runtime(
+                    world, m, n, true, rng, super::reborrow_sink(&mut sink),
+                );
+                flag = true;
             }
+        }
+    }
+    // `:73200-73203` / `:74541-74544`: `if ((Main.netMode == 2) & flag)
+    // NetMessage.SendTileSquare(-1, i, j, 3)` — centred 3×3, origin
+    // `(i - 1, j - 1)`, host only (A05-0099).
+    if flag {
+        if let Some(sink) = super::reborrow_sink(&mut sink) {
+            sink.tile_square(world, rng, i - 1, j - 1, 3, 3);
         }
     }
     if rng.next_max(6) == 0 {
@@ -785,11 +834,18 @@ fn moss_arm_body(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_
             2 => ty -= 1,
             _ => ty += 1,
         }
-        if !world.tile(tx, ty).is_some_and(|t| t.active())
-            && place_moss_184(world, tx, ty, rng)
-        {
-            let (dst, src) = (world.index(tx, ty), world.index(i, j));
-            super::copy_paint_and_coating(world, dst, src);
+        if !world.tile(tx, ty).is_some_and(|t| t.active()) {
+            if place_moss_184(world, tx, ty, rng, super::reborrow_sink(&mut sink)) {
+                let (dst, src) = (world.index(tx, ty), world.index(i, j));
+                super::copy_paint_and_coating(world, dst, src);
+            }
+            // `:73229-73232` / `:74570-74573`: `if (Main.netMode == 2 &&
+            // active) NetMessage.SendTileSquare(-1, num20, num21)` (A05-0099).
+            if world.tile(tx, ty).is_some_and(|t| t.active()) {
+                if let Some(sink) = super::reborrow_sink(&mut sink) {
+                    sink.tile_square(world, rng, tx, ty, 1, 1);
+                }
+            }
         }
     }
 }
@@ -803,7 +859,13 @@ fn moss_arm_body(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_
 /// `Clear(Tile | TilePaint | Slope)`), and `PlaceTile`'s active tail
 /// (`:60852-60859`) runs one more `SquareTileFrame` and returns whether the
 /// cell is active.
-fn place_moss_184(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) -> bool {
+fn place_moss_184(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut UnifiedRandom,
+    mut sink: Option<&mut dyn super::GrowthSink>,
+) -> bool {
     // `WorldGen.cs:60070-60073`: an inactive seat is cleared before the type
     // dispatch — `Clear(Tile)` (kind/frames), `Clear(TilePaint)` (paint, Glow,
     // Echo), `Clear(Slope)` (slope, half-brick). The wall (with its paint and
@@ -853,14 +915,18 @@ fn place_moss_184(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) ->
             world.frame_important.resize(crate::tiledata::TILE_COUNT, false);
         }
         world.frame_important[184] = true;
-        super::decorations::square_tile_frame_runtime(world, x, y, true, rng);
+        super::decorations::square_tile_frame_runtime(
+            world, x, y, true, rng, super::reborrow_sink(&mut sink),
+        );
     }
     // `WorldGen.PlaceTile`'s tail (`:60852-60859`): an active cell runs one
     // more `SquareTileFrame` (184 is not in `TruncatesWalls`, so no
     // `SquareWallFrame`) and PlaceTile reports true; c28227/c28229.
     let active = world.tile(x, y).is_some_and(|t| t.active());
     if active {
-        super::decorations::square_tile_frame_runtime(world, x, y, true, rng);
+        super::decorations::square_tile_frame_runtime(
+            world, x, y, true, rng, super::reborrow_sink(&mut sink),
+        );
     }
     active
 }
@@ -1231,6 +1297,7 @@ pub fn spread_grass_walls(
     i: i32,
     j: i32,
     rng: &mut UnifiedRandom,
+    mut sink: Option<&mut dyn super::GrowthSink>,
 ) {
     if i < 10 || j < 10 || i >= world.width - 10 || j >= world.height - 10 {
         return;
@@ -1293,6 +1360,11 @@ pub fn spread_grass_walls(
     // from the caller `rng` (C# `WorldGen.genRand`, c28234); the tiles are NOT
     // framed (`Convert(..., tiles: false)`).
     crate::framing::reframe_walls_area_with_rng(world, x, y, 1, true, rng);
+    // `NetMessage.SendTileSquare(-1, x, y)` (`WorldGen.cs:56895`): the host
+    // relays the converted wall cell (A05-0099).
+    if let Some(sink) = super::reborrow_sink(&mut sink) {
+        sink.tile_square(world, rng, x, y, 1, 1);
+    }
 }
 
 /// `WorldGen.SpreadDesertWalls` (`WorldGen.cs:75816-75955`): the desert walls
@@ -1305,6 +1377,7 @@ pub fn spread_desert_walls(
     i: i32,
     j: i32,
     rng: &mut UnifiedRandom,
+    mut sink: Option<&mut dyn super::GrowthSink>,
 ) {
     if i < 10 || j < 10 || i >= world.width - 10 || j >= world.height - 10 {
         return;
@@ -1387,6 +1460,11 @@ pub fn spread_desert_walls(
     // defaults true (`:81707-81718`), the variant rolls on the caller `rng`
     // (C# `WorldGen.genRand`, c28234), and the tiles are untouched.
     crate::framing::reframe_walls_area_with_rng(world, x, y, 1, true, rng);
+    // `NetMessage.SendTileSquare(-1, x, y)` (`WorldGen.cs:56895`): the host
+    // relays the converted wall cell (A05-0099).
+    if let Some(sink) = super::reborrow_sink(&mut sink) {
+        sink.tile_square(world, rng, x, y, 1, 1);
+    }
 }
 
 #[cfg(test)]
@@ -1701,7 +1779,7 @@ mod tests {
         let mut converted = false;
         for seed in 1..64u64 {
             let mut rng = UnifiedRandom::new(seed as i32);
-            spread_grass_walls(&mut w, 3, 102, 203, &mut rng);
+            spread_grass_walls(&mut w, 3, 102, 203, &mut rng, None);
             // A converted *other* cell counts: the corrupt arm turns the
             // natural grass wall (63) into its corruption wall (69 — `Convert`'s
             // grass-wall ladder, type 1 set 0). The source cell (102, 203)
@@ -1729,7 +1807,7 @@ mod tests {
         }
         set_wall(&mut w2, 102, 203, 69); // the spreading wall, but no evil tile
         let mut rng2 = UnifiedRandom::new(3);
-        spread_grass_walls(&mut w2, 3, 102, 203, &mut rng2);
+        spread_grass_walls(&mut w2, 3, 102, 203, &mut rng2, None);
         assert!(
             (100..110).all(|x| (200..205).all(|y| {
                 // The source cell keeps its own spreading wall by construction.
@@ -2311,7 +2389,7 @@ mod tests {
         let mut w = World::new("c2_13".into(), 64, 64);
         let mut rng = UnifiedRandom::new(1);
         assert!(
-            !place_moss_184(&mut w, 20, 20, &mut rng),
+            !place_moss_184(&mut w, 20, 20, &mut rng, None),
             "no support refuses the placement"
         );
         assert!(!w.tile(20, 20).unwrap().active(), "the cell stays empty");
@@ -2331,7 +2409,7 @@ mod tests {
             ..Default::default()
         };
         let mut rng = UnifiedRandom::new(1);
-        assert!(place_moss_184(&mut w, 20, 20, &mut rng), "the supported cell placed");
+        assert!(place_moss_184(&mut w, 20, 20, &mut rng, None), "the supported cell placed");
         let t = *w.tile(20, 20).unwrap();
         assert_eq!(t.kind, 184);
         assert!(t.active());
@@ -2510,7 +2588,7 @@ mod tests {
             let mut rng = UnifiedRandom::new(seed as i32);
             let mut mirror = rng.clone();
             let before = w.frame_rng.clone();
-            spread_grass_walls(&mut w, 3, 102, 203, &mut rng);
+            spread_grass_walls(&mut w, 3, 102, 203, &mut rng, None);
             // The C# `SpreadGrassWalls` neighbour roll (`Next(-2, 3)` twice) then
             // the `SquareWallFrame` centre reset, all on `WorldGen.genRand`.
             let _ = mirror.next_range(-2, 3);
@@ -2577,7 +2655,7 @@ mod tests {
             let mut rng = UnifiedRandom::new(seed as i32);
             let mut mirror = rng.clone();
             let before = w.frame_rng.clone();
-            spread_desert_walls(&mut w, 3, 102, 203, &mut rng);
+            spread_desert_walls(&mut w, 3, 102, 203, &mut rng, None);
             // The C# `SpreadDesertWalls` neighbour roll (`Next(-2, 3)` twice)
             // then the `SquareWallFrame` centre reset, all on `WorldGen.genRand`.
             let _ = mirror.next_range(-2, 3);
@@ -2615,5 +2693,211 @@ mod tests {
             }
         }
         assert!(converted.is_some(), "the desert corruption arm converts the sandstone wall");
+    }
+
+    /// A06-0089 (`WorldGen.cs:76038,76058-76061`, `SpecialSeedFeatures.cs:93`,
+    /// `Main.cs:2873-2883`): on an `onlyShimmerOceanWorlds` world (drunk +
+    /// tenth-anniversary, not remix/zenith/not-the-bees) `SpreadGrass` skips
+    /// `UseBlockColors` for the six `num6` grasses, so the converted cell keeps
+    /// its existing paint/coatings; every other world and grass still copies
+    /// the spread source's colour.
+    #[test]
+    fn a06_0089_spread_grass_use_block_colors_gate_on_shimmer_ocean_worlds() {
+        use crate::seeds::SeedFlags as F;
+        let rainbow = F::from(F::DRUNK | F::TENTH_ANNIVERSARY);
+        let classic = F::from(F::TENTH_ANNIVERSARY);
+        let run = |seeds: F, grass: u16| -> (u8, bool, bool) {
+            let mut w = World::new("t".into(), 40, 40);
+            w.world_surface = 35.0;
+            w.seeds = seeds;
+            let i = w.index(10, 20);
+            w.tiles[i] = Tile { kind: 0, flags: FLAG_ACTIVE, ..Default::default() };
+            let color = BlockColor { paint: 13, glow: true, echo: true };
+            let mut rng = UnifiedRandom::new(5);
+            spread_grass_colored(&mut w, 10, 20, 0, grass, color, &mut rng, None);
+            let (paint, glow) = {
+                let t = w.tile(10, 20).unwrap();
+                assert_eq!(t.kind, grass, "converted to {grass}");
+                (t.paint(), t.fullbright_block())
+            };
+            (paint, glow, w.invisible_block(10, 20))
+        };
+        for grass in [23u16, 661, 199, 662, 109, 492] {
+            assert_eq!(
+                run(rainbow, grass),
+                (0, false, false),
+                "shimmer-ocean grass {grass} skips UseBlockColors"
+            );
+            assert_eq!(
+                run(classic, grass),
+                (13, true, true),
+                "classic grass {grass} inherits the source colour"
+            );
+        }
+        assert_eq!(run(rainbow, 2), (13, true, true), "grass 2 is not in num6");
+        for bad in [
+            F::from(F::DRUNK | F::TENTH_ANNIVERSARY | F::REMIX),
+            F::from(F::DRUNK | F::TENTH_ANNIVERSARY | F::ZENITH),
+            F::from(F::DRUNK | F::TENTH_ANNIVERSARY | F::NOT_THE_BEES),
+            F::from(F::DRUNK),
+        ] {
+            let mut w = World::new("p".into(), 40, 40);
+            w.seeds = bad;
+            assert!(!rainbow_sand_walls(&w), "flag set {bad:?} is not onlyShimmerOceanWorlds");
+        }
+        let mut w = World::new("p".into(), 40, 40);
+        w.seeds = rainbow;
+        assert!(rainbow_sand_walls(&w), "drunk + anniversary is onlyShimmerOceanWorlds");
+    }
+
+    /// A05-0099 (`WorldGen.cs:76062`, `75241-75244`, `75199-75206`,
+    /// `73200-73203`/`74541-74544`, `73229-73232`/`74570-74573`,
+    /// `56894-56895`): every runtime growth write relays its host tile square
+    /// through the caller's [`crate::growth::GrowthSink`].
+    #[test]
+    fn a05_0099_growth_writes_relay_send_tile_square() {
+        struct SquareRecorder(Vec<(i32, i32, i32, i32)>);
+        impl crate::growth::GrowthSink for SquareRecorder {
+            fn kill(
+                &mut self,
+                _world: &mut World,
+                _rng: &mut UnifiedRandom,
+                _kill: crate::edit::TileKill,
+            ) {
+            }
+            fn town_spawn(
+                &mut self,
+                _world: &mut World,
+                _rng: &mut UnifiedRandom,
+                _x: i32,
+                _y: i32,
+            ) -> bool {
+                false
+            }
+            fn tile_square(
+                &mut self,
+                _world: &mut World,
+                _rng: &mut UnifiedRandom,
+                x: i32,
+                y: i32,
+                w: i32,
+                h: i32,
+            ) {
+                self.0.push((x, y, w, h));
+            }
+        }
+
+        // SpreadGrass: one centred 3x3 square at (i - 1, j - 1).
+        let mut w = World::new("t".into(), 40, 40);
+        w.world_surface = 35.0;
+        put(&mut w, 10, 20, 0, 0);
+        let color = BlockColor { paint: 13, glow: true, echo: true };
+        let mut rng = UnifiedRandom::new(5);
+        let mut rec = SquareRecorder(Vec::new());
+        spread_grass_colored(
+            &mut w,
+            10,
+            20,
+            0,
+            23,
+            color,
+            &mut rng,
+            Some(&mut rec as &mut dyn crate::growth::GrowthSink),
+        );
+        assert_eq!(w.tile(10, 20).map(|t| t.kind), Some(23));
+        assert_eq!(rec.0, vec![(9, 19, 3, 3)], "SpreadGrass relay");
+
+        // Soil scan (`:75241-75244`): the inner SpreadGrass relays its own
+        // 3x3 and, with `flag3`, the scan relays the growth cell's 3x3.
+        let mut w = World::new("t".into(), 40, 40);
+        w.world_surface = 35.0;
+        put(&mut w, 10, 20, 23, 0);
+        put(&mut w, 10, 19, 1, 0); // above active: no plant roll
+        put(&mut w, 11, 20, 0, 0); // dirt neighbour converted by the scan
+        let mut rng = UnifiedRandom::new(7);
+        let mut rec = SquareRecorder(Vec::new());
+        update_world_grass_growth(
+            &mut w,
+            10,
+            20,
+            9,
+            12,
+            19,
+            22,
+            true,
+            &mut rng,
+            &crate::growth::GrowthFxCtx::default(),
+            &mut Vec::new(),
+            Some(&mut rec as &mut dyn crate::growth::GrowthSink),
+        );
+        assert_eq!(w.tile(11, 20).map(|t| t.kind), Some(23), "dirt converted");
+        assert_eq!(
+            rec.0,
+            vec![(10, 19, 3, 3), (9, 19, 3, 3)],
+            "inner SpreadGrass relay then the soil-scan flag3 relay"
+        );
+
+        // Moss arm: the inner SpreadGrass relay, the converted-box 3x3 and
+        // (when the Next(6) spray lands) the 1x1 placed moss cell.
+        let mut w = World::new("t".into(), 40, 40);
+        w.world_surface = 35.0;
+        put(&mut w, 10, 20, 182, 0);
+        put(&mut w, 11, 20, 1, 0);
+        let mut rng = UnifiedRandom::new(7);
+        let mut rec = SquareRecorder(Vec::new());
+        grow_moss_arm_underground(
+            &mut w,
+            10,
+            20,
+            9,
+            12,
+            19,
+            22,
+            &mut rng,
+            Some(&mut rec as &mut dyn crate::growth::GrowthSink),
+        );
+        assert_eq!(w.tile(11, 20).map(|t| t.kind), Some(182));
+        assert_eq!(
+            rec.0.iter().take(2).copied().collect::<Vec<_>>(),
+            vec![(10, 19, 3, 3), (9, 19, 3, 3)],
+            "moss relays"
+        );
+        for &(_, _, sw, sh) in &rec.0[2..] {
+            assert_eq!((sw, sh), (1, 1), "only the sprayed moss 184 cell is a 1x1 relay");
+        }
+
+        // Wall arms: Convert_ActuallyConvertWall's SendTileSquare(-1, x, y).
+        let mut hit = None;
+        for seed in 1..64u64 {
+            let mut w = world();
+            for dx in 0..10 {
+                for dy in 200..205 {
+                    put(&mut w, 100 + dx, dy, 1, 0);
+                    set_wall(&mut w, 100 + dx, dy, 63);
+                }
+            }
+            put(&mut w, 102, 203, 23, 0);
+            set_wall(&mut w, 102, 203, 69);
+            let mut rng = UnifiedRandom::new(seed as i32);
+            let mut rec = SquareRecorder(Vec::new());
+            spread_grass_walls(
+                &mut w,
+                3,
+                102,
+                203,
+                &mut rng,
+                Some(&mut rec as &mut dyn crate::growth::GrowthSink),
+            );
+            let converted = (100..105)
+                .flat_map(|x| (201..205).map(move |y| (x, y)))
+                .find(|&(x, y)| (x, y) != (102, 203) && w.tile(x, y).is_some_and(|t| t.wall == 69));
+            if let Some((x, y)) = converted {
+                assert_eq!(rec.0, vec![(x, y, 1, 1)], "wall arm relay");
+                hit = Some((x, y));
+                break;
+            }
+            assert!(rec.0.is_empty(), "no conversion, no relay");
+        }
+        assert!(hit.is_some(), "some seed converts a natural wall");
     }
 }

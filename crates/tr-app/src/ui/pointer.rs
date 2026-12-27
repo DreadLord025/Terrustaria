@@ -311,7 +311,12 @@ impl PointerState {
         }
         let element = hit.expect("checked above");
         // `if (cache.LastClicked == mouseElement && time - cache.LastTimeDown < 500)` (`:240`).
+        // A08-0156 / UserInterface.cs:240 — C#'s `TotalGameTime` is monotonic,
+        // but the port's `anim_time` wraps at 3600 s (`app/frame.rs:379`), so a
+        // backward clock step made the delta negative and `< 500` true. A
+        // non-negative delta keeps a wrap/step back a plain press, as in C#.
         let double = cache.last_clicked == Some(element)
+            && now_ms >= cache.last_time_down_ms
             && now_ms - cache.last_time_down_ms < DOUBLE_CLICK_MS;
         cache.last_down = Some(element);
         cache.last_down_rect = hit_rect;
@@ -457,6 +462,62 @@ impl PointerState {
         } else {
             Some(PointerEvent::Up)
         }
+    }
+
+    /// Focus-loss release of both button caches (A09-0049): `UserInterface.
+    /// HandleClick`'s release arm (`UserInterface.cs:247-258`) with
+    /// `isDown = false` — while unfocused the C# `MouseInfo` is all-`Released`
+    /// (`PlayerInput.cs:1412-1416`), keeping the frozen `MousePosition`, so a
+    /// latched `LastDown` inside its element raises `Click` (+ paired `Up`,
+    /// `LastClicked = LastDown`), else `Up`; then `LastDown = null` and
+    /// `WasDown = false` unconditionally (`:258`). Returns the event of the
+    /// left button first, else the right (the port's single-event model).
+    pub fn release_on_focus_loss(
+        &mut self,
+        mouse: glam::Vec2,
+        hit: Option<u32>,
+        live_rect: Option<[f32; 4]>,
+    ) -> Option<PointerEvent> {
+        let mut event = None;
+        for (button, rect) in [
+            (PointerButton::Left, live_rect),
+            (PointerButton::Right, None),
+        ] {
+            let cache = match button {
+                PointerButton::Left => &mut self.left,
+                PointerButton::Right => &mut self.right,
+            };
+            if cache.was_down && cache.last_down.is_some() {
+                let last_down = cache.last_down.expect("checked above");
+                // `if (lastDown.ContainsPoint(MousePosition))` (`:250`).
+                let clicked = match rect.or(cache.last_down_rect) {
+                    Some(r) => crate::ui::in_rect_i32(mouse, r),
+                    None => hit == Some(last_down),
+                };
+                if clicked {
+                    // `cache.ClickEvent(...); cache.LastClicked = cache.LastDown;`
+                    // (`:252-253`).
+                    cache.last_clicked = cache.last_down;
+                }
+                cache.last_down = None;
+                cache.last_down_rect = None;
+                // `cache.MouseUpEvent(lastDown, ...)` (`:255`) runs on every
+                // release arm; `Click` carries the paired `Up` via
+                // `last_release_also_up`.
+                cache.last_release_also_up = clicked;
+                if event.is_none() {
+                    event = Some(if clicked {
+                        PointerEvent::Click
+                    } else {
+                        PointerEvent::Up
+                    });
+                }
+            } else {
+                cache.last_release_also_up = false;
+            }
+            cache.was_down = false;
+        }
+        event
     }
 
     /// `MouseCaptured` (`UserInterface.cs:113-124`): a press is still held down
@@ -1090,5 +1151,74 @@ mod tests {
         );
         assert!(m.last_release_also_up(PointerButton::Right));
         assert!(!m.last_release_also_up(PointerButton::Left));
+    }
+
+    /// A09-0049 — `UserInterface.HandleClick` (`UserInterface.cs:247-258`) runs
+    /// with `isDown = false` while unfocused (`PlayerInput.cs:1412-1416`): a
+    /// latched `LastDown` inside its rect fires `Click` (+ paired `Up`,
+    /// `LastClicked = LastDown`), outside fires `Up`; either way `LastDown =
+    /// null` and `WasDown = false`, so the next press is a fresh edge.
+    #[test]
+    fn a09_0049_release_on_focus_loss_mirrors_the_release_arm() {
+        let rect = [10.0f32, 10.0, 20.0, 20.0];
+        let mut m = PointerState::default();
+        assert_eq!(
+            m.press_at(1000.0, PointerButton::Left, Some(7), Some(rect)),
+            Some(PointerEvent::Down)
+        );
+        // Cursor still inside (frozen `MousePosition`): Click + paired Up.
+        assert_eq!(
+            m.release_on_focus_loss(glam::Vec2::new(15.0, 15.0), Some(7), Some(rect)),
+            Some(PointerEvent::Click)
+        );
+        assert_eq!(m.last_clicked(PointerButton::Left), Some(7));
+        assert_eq!(m.last_down(PointerButton::Left), None);
+        assert!(m.last_release_also_up(PointerButton::Left));
+        assert!(!m.mouse_captured(), "WasDown re-synced to false (`:258`)");
+        // The next press is a fresh edge, not a held no-op. `LastClicked = 7`
+        // and `LastTimeDown = 1000` survived the release, so push it past the
+        // 500 ms double-click window to get a plain `Down` (inside the window
+        // C# `UserInterface.cs:240-243` would fire `DoubleClick`).
+        assert_eq!(
+            m.press_at(1600.0, PointerButton::Left, Some(7), Some(rect)),
+            Some(PointerEvent::Down)
+        );
+        // Cursor outside the pressed rect: bare Up, no LastClicked update.
+        assert_eq!(
+            m.release_on_focus_loss(glam::Vec2::new(15.0, 15.0), Some(7), Some([0.0, 0.0, 5.0, 5.0])),
+            Some(PointerEvent::Up)
+        );
+        assert_eq!(m.last_clicked(PointerButton::Left), Some(7));
+        assert_eq!(m.last_down(PointerButton::Left), None);
+        assert!(!m.last_release_also_up(PointerButton::Left));
+        // Idle caches: nothing fires.
+        assert_eq!(
+            m.release_on_focus_loss(glam::Vec2::new(0.0, 0.0), None, None),
+            None
+        );
+    }
+
+    /// A08-0156 — `UserInterface.cs:240` compares against the non-wrapping
+    /// `GameTime.TotalGameTime`; the port's `anim_time` wraps at 3600 s
+    /// (`app/frame.rs:379`). A press after a backward clock step on the same
+    /// element must be a plain `Down`, never a negative-delta `DoubleClick`.
+    #[test]
+    fn a08_0156_backward_clock_step_is_not_a_double_click() {
+        let mut m = PointerState::default();
+        click(&mut m, PointerButton::Left, 3_599_900.0, 7);
+        assert_eq!(
+            m.press(100.0, PointerButton::Left, Some(7)),
+            Some(PointerEvent::Down),
+            "3600 s wrap: now - last_time_down is negative, not < 500 ms"
+        );
+        // The normal forward window still double-clicks after the wrap.
+        assert_eq!(
+            m.release(150.0, PointerButton::Left, Some(7)),
+            Some(PointerEvent::Click)
+        );
+        assert_eq!(
+            m.press(400.0, PointerButton::Left, Some(7)),
+            Some(PointerEvent::DoubleClick)
+        );
     }
 }

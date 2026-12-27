@@ -205,6 +205,10 @@ pub struct CreativePowers {
     /// per-player spawn-rate cache, filled with `_sliderDefaultValue` = 0.5 by
     /// `Reset:354-360`.
     spawn_rate_cache: [f32; 256],
+    /// `APerPlayerTogglePower._perPlayerIsEnabled` (`CreativePowers.cs:34`,
+    /// A01-0036): the 255 per-player slots of Godmode (5) and FarPlacementRange
+    /// (11), seeded with each class's `_defaultToggleState` (`:135`).
+    per_player_toggles: Vec<(PowerId, [bool; 255])>,
 }
 
 impl CreativePowers {
@@ -242,11 +246,33 @@ impl CreativePowers {
             slider_caches: vec![(PowerId::TimeRate, 0.0), (PowerId::Difficulty, 0.0)],
             my_player: 0,
             spawn_rate_cache: [0.5; 256],
+            // `APerPlayerTogglePower.Reset` (`CreativePowers.cs:131-137`):
+            // every slot seeded with `_defaultToggleState` (Godmode false,
+            // FarPlacementRangePower true, `:740`).
+            per_player_toggles: vec![
+                (PowerId::Godmode, [false; 255]),
+                (PowerId::FarPlacementRange, [true; 255]),
+            ],
         }
     }
 
     /// `TogglePower.SetActive`'s shape — a toggle flips, a slider sets.
     pub fn set(&mut self, id: PowerId, state: PowerState) {
+        // A01-0036 / `APerPlayerTogglePower` (`CreativePowers.cs:34, 173, 188`):
+        // the folded toggle is the local player's slot of `_perPlayerIsEnabled`,
+        // so a direct write keeps that slot in step with the folded state.
+        if let PowerState::Toggle(on) = state {
+            let me = self.my_player as usize;
+            if let Some((_, rows)) = self
+                .per_player_toggles
+                .iter_mut()
+                .find(|(pid, _)| *pid == id)
+            {
+                if me < rows.len() {
+                    rows[me] = on;
+                }
+            }
+        }
         // A direct derived slider write has no raw cache: keep the sidecar in
         // step through the section codec's canonical inverse
         // (`ModifyTimeRate.Save:972` / `DifficultySliderPower.Save:1181`).
@@ -448,14 +474,8 @@ impl CreativePowers {
                     body.push(u8::from(self.toggle(wp.port)));
                 }
                 // `ASharedSliderPower.OnPlayerJoining` (`:682-690`) sends the
-                // raw slider cache (`:686-687`).
-                PowerId::WindStrength => {
-                    let cache = wind_cache_from_target(self.slider(wp.port));
-                    body.extend_from_slice(&cache.to_le_bytes());
-                }
-                PowerId::RainStrength => {
-                    body.extend_from_slice(&self.slider(wp.port).to_le_bytes());
-                }
+                // raw slider cache (`:686-687`) only when `_syncToJoiningPlayers`
+                // (`:552`) is set.
                 PowerId::TimeRate | PowerId::Difficulty => {
                     let cache = self.slider_cache(wp.port).unwrap_or_else(|| {
                         tr_core::wld::sections::creative_powers::slider_to_wire(
@@ -465,14 +485,30 @@ impl CreativePowers {
                     });
                     body.extend_from_slice(&cache.to_le_bytes());
                 }
-                // `APerPlayerTogglePower.OnPlayerJoining` (`:139-159`):
-                // sub-message 0 (`SyncEveryone`) + the 255-flag mask
-                // (ceil(255/8) = 32 bytes; the last byte keeps bit 7 clear).
+                // A01-0007 / `ModifyWindDirectionAndStrength` (`:1204`) and
+                // `ModifyRainPower` (`:1336`) clear `_syncToJoiningPlayers` in
+                // their constructors, so `OnPlayerJoining` (`:684`) sends nothing.
+                PowerId::WindStrength | PowerId::RainStrength => continue,
+                // A01-0036 / `APerPlayerTogglePower.OnPlayerJoining` (`:139-159`):
+                // sub-message 0 (`SyncEveryone`) + the real 255-flag
+                // `_perPlayerIsEnabled` mask, 8 bits per byte (32 bytes; the
+                // break at index 255 keeps bit 7 of the last byte clear).
                 PowerId::Godmode | PowerId::FarPlacementRange => {
-                    let on = self.toggle(wp.port) as u8;
+                    let flags = self.per_player_flags(wp.port);
                     body.push(0);
-                    body.extend(std::iter::repeat(if on != 0 { 0xFF } else { 0 }).take(31));
-                    body.push(if on != 0 { 0x7F } else { 0 });
+                    for i in 0..32 {
+                        let mut byte = 0u8;
+                        for j in 0..8 {
+                            let index = i * 8 + j;
+                            if index >= flags.len() {
+                                break;
+                            }
+                            if flags[index] {
+                                byte |= 1u8 << j;
+                            }
+                        }
+                        body.push(byte);
+                    }
                 }
                 // Buttons do not implement `IOnPlayerJoining`; the per-player
                 // slider's handler only calls `ResetForPlayer` (`:372-375`).
@@ -814,21 +850,52 @@ impl CreativePowers {
             PowerId::Godmode | PowerId::FarPlacementRange => {
                 let Some(sub) = r.u8() else { return false };
                 match sub {
-                    // `:92` skips `Main.myPlayer`, so the local folded state
-                    // is untouched by the full sync (the server's array is
-                    // the untouched half).
+                    // A01-0036 / `Deserialize_SyncEveryone` (`:78-102`): 32
+                    // packed bytes; every slot except `Main.myPlayer` (`:92`)
+                    // lands in `_perPlayerIsEnabled` (`:98`), and the tail past
+                    // 255 stops (`:94-97`). Only SyncOnePlayer names the local
+                    // folded row, so the full sync leaves it untouched.
                     0 => {
-                        for _ in 0..32 {
-                            if r.u8().is_none() {
-                                return false;
+                        let mut bytes = [0u8; 32];
+                        for b in bytes.iter_mut() {
+                            let Some(v) = r.u8() else { return false };
+                            *b = v;
+                        }
+                        let me = my_player as usize;
+                        if let Some((_, rows)) = self
+                            .per_player_toggles
+                            .iter_mut()
+                            .find(|(pid, _)| *pid == power)
+                        {
+                            for (i, byte) in bytes.iter().enumerate() {
+                                for j in 0..8 {
+                                    let index = i * 8 + j;
+                                    if index >= rows.len() {
+                                        break;
+                                    }
+                                    if index != me {
+                                        rows[index] = *byte & (1u8 << j) != 0;
+                                    }
+                                }
                             }
                         }
                     }
+                    // `:60-73` → `SetEnabledState(playerIndex, state)`
+                    // (`:104-106`): the named player's slot; the local
+                    // player's slot also folds into the toggle (`:173`).
                     1 => {
                         let Some(player) = r.u8() else { return false };
                         let Some(on) = r.bool() else { return false };
                         if player == my_player {
                             self.set(power, PowerState::Toggle(on));
+                        } else if let Some((_, rows)) = self
+                            .per_player_toggles
+                            .iter_mut()
+                            .find(|(pid, _)| *pid == power)
+                        {
+                            if (player as usize) < rows.len() {
+                                rows[player as usize] = on;
+                            }
                         }
                     }
                     _ => {}
@@ -960,6 +1027,25 @@ impl CreativePowers {
             self.spawn_rate_cache[player_index]
         };
         spawn_rate_multiplier(cache)
+    }
+
+    /// `APerPlayerTogglePower._perPlayerIsEnabled` (`CreativePowers.cs:34`,
+    /// A01-0036): the 255 per-player slots of a per-player toggle (all false
+    /// for a power the table does not carry).
+    fn per_player_flags(&self, id: PowerId) -> [bool; 255] {
+        self.per_player_toggles
+            .iter()
+            .find(|(pid, _)| *pid == id)
+            .map_or([false; 255], |(_, rows)| *rows)
+    }
+
+    /// `APerPlayerTogglePower.IsEnabledForPlayer` (`CreativePowers.cs:44-51`):
+    /// an out-of-range player index answers false.
+    pub fn is_enabled_for_player(&self, id: PowerId, player_index: usize) -> bool {
+        self.per_player_flags(id)[..]
+            .get(player_index)
+            .copied()
+            .unwrap_or(false)
     }
 }
 
@@ -1208,6 +1294,7 @@ mod tests {
             slider_caches: Vec::new(),
             my_player: 0,
             spawn_rate_cache: [0.5; 256],
+            per_player_toggles: Vec::new(),
         };
         assert!(
             persistent_powers(&powers).records.is_empty(),
@@ -1602,5 +1689,104 @@ mod tests {
         assert_eq!(back.time_rate(), 12.0);
         assert_eq!(back.difficulty_strength(), 2.25);
         assert_eq!(persistent_powers(&back), records, "cache round-trips");
+    }
+
+    #[test]
+    fn a01_0007_join_sync_skips_the_unsynced_weather_sliders() {
+        // `ModifyWindDirectionAndStrength` (`CreativePowers.cs:1204`) and
+        // `ModifyRainPower` (`:1336`) set `_syncToJoiningPlayers = false`, so
+        // `ASharedSliderPower.OnPlayerJoining` (`:682-690`) sends no module-6
+        // frame for wire ids 6/7.
+        use crate::app::netmodules::module_id;
+        let mut p = CreativePowers::new();
+        p.set(PowerId::WindStrength, PowerState::Slider(0.4));
+        p.set(PowerId::RainStrength, PowerState::Slider(0.75));
+        let frames = p.join_sync_frames();
+        let power_ids: Vec<u16> = frames
+            .iter()
+            .filter(|(module, _)| *module == module_id::CREATIVE_POWERS)
+            .map(|(_, body)| u16::from_le_bytes([body[0], body[1]]))
+            .collect();
+        assert!(!power_ids.contains(&6), "wind slider (6) is not synced on join");
+        assert!(!power_ids.contains(&7), "rain slider (7) is not synced on join");
+        // The synced set: shared toggles (0, 9, 10, 13), the persistent sliders
+        // (8, 12) and the per-player masks (5, 11) — in registration order.
+        assert_eq!(power_ids, vec![0, 5, 8, 9, 10, 11, 12, 13]);
+        // The permission half still carries every registered power.
+        let perms = frames
+            .iter()
+            .filter(|(module, _)| *module == module_id::CREATIVE_PERMISSIONS)
+            .count();
+        assert_eq!(perms, WIRE_POWERS.len());
+    }
+
+    #[test]
+    fn a01_0036_join_mask_packs_the_per_player_flags() {
+        // `APerPlayerTogglePower.OnPlayerJoining` (`CreativePowers.cs:139-159`):
+        // the 255-flag `_perPlayerIsEnabled` array packed 8 bits per byte.
+        use crate::app::netmodules::module_id;
+        let mask = |frames: &[(u16, Vec<u8>)], wire: u16| -> Vec<u8> {
+            let body = frames
+                .iter()
+                .find(|(m, body)| {
+                    *m == module_id::CREATIVE_POWERS
+                        && body.len() == 35
+                        && u16::from_le_bytes([body[0], body[1]]) == wire
+                })
+                .map(|(_, body)| body)
+                .expect("per-player mask frame");
+            assert_eq!(body[2], 0, "SyncEveryone sub-message");
+            body[3..].to_vec()
+        };
+        let mut p = CreativePowers::new();
+        // Fresh state: Godmode all off (`_defaultToggleState` false), the
+        // placement range all on (`:740`).
+        assert_eq!(mask(&p.join_sync_frames(), 5), vec![0u8; 32]);
+        let mut far = vec![0xFFu8; 31];
+        far.push(0x7F);
+        assert_eq!(mask(&p.join_sync_frames(), 11), far, "255 slots → 31*0xFF + 0x7F");
+
+        // SyncOnePlayer for another player (3) sets only that slot: wire id 5,
+        // sub 1, player 3, on.
+        assert!(p.deserialize_net_message(&power_body(5, &[1, 3, 1]), 0));
+        let god = mask(&p.join_sync_frames(), 5);
+        assert_eq!(god[0], 1 << 3, "bit 3 of byte 0 is player 3");
+        assert_eq!(&god[1..], &[0u8; 31][..]);
+        assert!(p.is_enabled_for_player(PowerId::Godmode, 3));
+        assert!(!p.is_enabled_for_player(PowerId::Godmode, 4));
+        assert!(!p.god_mode(), "the local folded row is untouched");
+
+        // The local player (0) row folds into the toggle and its own bit.
+        assert!(p.deserialize_net_message(&power_body(5, &[1, 0, 1]), 0));
+        assert!(p.god_mode());
+        let god = mask(&p.join_sync_frames(), 5);
+        assert_eq!(god[0], (1 << 3) | 1);
+        assert!(!p.is_enabled_for_player(PowerId::Godmode, 255), "out of range");
+
+        // SyncEveryone (`:78-102`): byte 0 = bit 2 (player 2), byte 31 bit 6
+        // (player 254); bit 7 is past 255 and dropped; slot 0 (`Main.myPlayer`)
+        // is skipped (`:92`), so both the array row and the folded toggle stay.
+        let mut everyone = vec![1u8 << 2];
+        everyone.extend(std::iter::repeat(0).take(30));
+        everyone.push((1 << 6) | (1 << 7));
+        let mut body = power_body(5, &[0]);
+        body.extend_from_slice(&everyone);
+        assert!(p.deserialize_net_message(&body, 0));
+        assert!(p.god_mode(), "SyncEveryone does not touch the local folded row");
+        assert!(p.is_enabled_for_player(PowerId::Godmode, 0), "local slot skipped");
+        assert!(p.is_enabled_for_player(PowerId::Godmode, 2));
+        assert!(!p.is_enabled_for_player(PowerId::Godmode, 3), "slot 3 was overwritten");
+        assert!(p.is_enabled_for_player(PowerId::Godmode, 254));
+        let god = mask(&p.join_sync_frames(), 5);
+        assert_eq!(god[0], (1 << 2) | 1);
+        assert_eq!(&god[1..31], &[0u8; 30][..]);
+        assert_eq!(god[31], 1 << 6);
+
+        // A direct folded write mirrors the local player's slot (`:173`).
+        p.set(PowerId::FarPlacementRange, PowerState::Toggle(false));
+        let far = mask(&p.join_sync_frames(), 11);
+        assert_eq!(far[0], 0xFE, "slot 0 follows the folded toggle");
+        assert_eq!(&far[1..31], &[0xFFu8; 30][..]);
+        assert_eq!(far[31], 0x7F);
     }
 }

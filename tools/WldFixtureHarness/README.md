@@ -1,7 +1,7 @@
 # WldFixtureHarness — the S1-J-3 golden `.wld`/`.plr` fixture generator
 
 Writes `assets/test/golden.wld` and `assets/test/golden.plr` through the **real
-decompiled save path** of Terraria 1.4.5.8, so the Rust port can be compared
+decompiled save path** of Terraria 1.4.6.2, so the Rust port can be compared
 byte-for-byte against C#-written files (the S1-J-1 / S1-A-1 oracle pattern: the
 decompile is the source, only the global lookups become shim state).
 
@@ -20,8 +20,9 @@ decompile is the source, only the global lookups become shim state).
   **W4-c44** extends the extraction to the state-producing chains behind the
   four unowned header fields: `BannerSystem.Load`/`AddNPCKillBy`/`AddKill`/
   `AddClaimableBanner`/`BannerToItem`/`NPCtoBanner`/`BannerToNPC`/
-  `GetKillCount`/`GetClaimableBannerCounts`/`Clear`/the static cctor
-  (`BannerSystem.cs:134-278,341-1457`), `TreeTopsInfo.Load`/
+  `GetKillCount`/`GetClaimableBannerCounts`/`Clear` (1.4.6.2 `BannerSystem.cs`;
+  it has field initializers only, no static cctor — the static arrays at
+  `:124-132` are initialized in `Shims/Trackers.cs`, A10-0042), `TreeTopsInfo.Load`/
   `CopyExistingWorldInfo`/`GetTreeStyle` (`TreeTopsInfo.cs:56-94,222-237`),
   `NetworkText`'s construction + `ToString` path
   (`NetworkText.cs:8-63,115-157`), `Lang.GetNPCName` (`Lang.cs:180-191`) and

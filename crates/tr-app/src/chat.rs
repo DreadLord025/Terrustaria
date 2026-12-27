@@ -129,6 +129,18 @@ fn localized_or(key: &str, english: &str) -> String {
     }
 }
 
+/// A08-0224 — one character's `CultureInfo.InvariantCulture` ignore-case fold
+/// for `Utils.ParseCommandPrefix` (`Utils.cs:2986`): the per-char lowercase,
+/// with `ß`/`ẞ` expanded to `ss` like the NLS invariant sort table (the C#
+/// `StartsWith(..., ignoreCase: true, InvariantCulture)` treats `ß`≡`ss`).
+fn command_case_fold(c: char) -> String {
+    if matches!(c, 'ß' | 'ẞ') {
+        "ss".to_string()
+    } else {
+        c.to_lowercase().collect()
+    }
+}
+
 /// `Utils.ParseCommandPrefix` (`Utils.cs:2983-3000`): case-insensitive
 /// (`CultureInfo.InvariantCulture`) prefix match, then end-of-string or
 /// exactly one space; the remainder is everything after that single space
@@ -137,17 +149,20 @@ fn parse_command_prefix(text: &str, prefix: &str) -> Option<String> {
     if prefix.is_empty() {
         return None;
     }
-    let mut end = text.len();
-    let mut chars = text.char_indices();
-    for p in prefix.chars() {
-        let Some((i, c)) = chars.next() else {
-            return None;
-        };
-        if !c.to_lowercase().eq(p.to_lowercase()) {
+    let folded_prefix: String = prefix.chars().map(command_case_fold).collect();
+    let mut folded = String::new();
+    let mut end = None;
+    for (i, c) in text.char_indices() {
+        folded.push_str(&command_case_fold(c));
+        if !folded_prefix.starts_with(&folded) {
             return None;
         }
-        end = i + c.len_utf8();
+        if folded.len() == folded_prefix.len() {
+            end = Some(i + c.len_utf8());
+            break;
+        }
     }
+    let end = end?;
     if end == text.len() {
         return Some(String::new());
     }
@@ -331,6 +346,12 @@ pub struct ChatSpan {
     pub delete_whole: bool,
     /// `TextSnippet.TextOriginal` — the raw `[tag:…]`.
     pub text_original: String,
+    /// A08-0229 — the parsed `ItemTagHandler.ItemSnippet._item`
+    /// (`ItemTagHandler.cs:13,29-33,46`): the `ItemSnippet` keeps the one
+    /// `Item` built in `Parse` (with the `Item.Prefix` roll), and both
+    /// `OnHover` and `UniqueDraw` read that same instance. Only `Item` spans
+    /// carry it; hover/icon use it instead of an RNG-less re-parse.
+    pub(crate) item: Option<crate::item::ItemSlot>,
 }
 
 impl ChatSpan {
@@ -342,6 +363,7 @@ impl ChatSpan {
             color,
             kind: ChatSnippetKind::Text,
             delete_whole: false,
+            item: None,
         }
     }
 
@@ -353,6 +375,24 @@ impl ChatSpan {
         let mut span = Self::plain(text, color);
         span.text_original = original.to_string();
         span
+    }
+
+    /// `ConvertNormalSnippets` (`ChatManager.cs:46-56`) + `PlainSnippet.GetVisibleColor`
+    /// (`PlainTagHandler.cs:20-23`): a `[c/HEX:…]` / `[color/HEX:…]` snippet is a
+    /// `PlainSnippet` carrying its own `Color(r,g,b)` with A = 255
+    /// (`ColorTagHandler.cs:16`), while plain/name/unknown runs keep the message's
+    /// base colour (whose alpha is the caller's). A08-0367.
+    pub fn has_opaque_color(&self) -> bool {
+        if self.kind != ChatSnippetKind::Text {
+            return false;
+        }
+        let chars: Vec<char> = self.text_original.chars().collect();
+        matches!(
+            find_tag(&chars, 0),
+            Some(m) if m.start == 0
+                && m.end + 1 == chars.len()
+                && (m.tag.eq_ignore_ascii_case("c") || m.tag.eq_ignore_ascii_case("color"))
+        )
     }
 }
 
@@ -452,7 +492,10 @@ fn parse_hex_rgb(options: &str) -> Option<[u8; 3]> {
 /// range. Rust's `FromStr` rejects the whitespace and the negative glyph
 /// index, so the tag parsers need this shape.
 fn try_parse_int(text: &str) -> Option<i32> {
-    let t = text.trim();
+    // A08-0225 — `int.TryParse` (`NumberStyles.Integer`) trims only the ASCII
+    // `Number.IsWhite` set (space, TAB, LF, VT, FF, CR), never NBSP / U+2000…
+    // U+3000 (`ItemTagHandler.cs:57`).
+    let t = text.trim_matches(|c: char| matches!(c, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r'));
     let (negative, digits) = match t.as_bytes().first().copied() {
         Some(b'-') => (true, &t[1..]),
         Some(b'+') => (false, &t[1..]),
@@ -481,12 +524,16 @@ fn try_parse_int(text: &str) -> Option<i32> {
 /// `Item.Prefix` roll (`Item.cs:498-613`, including the rejected-prefix
 /// `Next(4)` + `RollAPrefix` retry); `None` is the RNG-less gate for
 /// measurement / hover re-parses that must not consume the stream
-/// (`prefix::explicit_prefix_without_reroll`).
+/// (`prefix::explicit_prefix_live`).
+///
+/// A08-0227 — returns the slot plus the item's accumulated
+/// `prefix::PrefixedStats` (the C# mutates one `Item` instance across
+/// repeated `p` options, `ItemTagHandler.cs:88-91`, `Item.cs:571-611`).
 fn parse_item_slot_with<'p, 'h>(
     text: &str,
     options: &str,
     mut rng: Option<&'p mut (dyn crate::prefix::PrefixRandom + 'h)>,
-) -> Option<crate::item::ItemSlot> {
+) -> Option<(crate::item::ItemSlot, crate::prefix::PrefixedStats)> {
     let id = try_parse_int(text)?;
     // `Item.SetDefaults(result)` (`ItemTagHandler.cs:59`): a negative id goes
     // through `Item.netDefaults` (`Item.cs:1206-1362`), which remaps the legacy
@@ -500,7 +547,23 @@ fn parse_item_slot_with<'p, 'h>(
         1..=65535 => id as u16,
         _ => return None,
     };
-    let def = crate::itemdata::ITEMS.get(id as usize)?;
+    // A08-0059 — `Item.SetDefaults(result)`'s epilogue (`Item.cs:41112-41115`):
+    // an `ItemID.Sets.Deprecated` id `TurnToAir()`s (`item.type` becomes 0), so
+    // `ItemTagHandler.Parse` returns the plain `TextSnippet(text)` (`:61-64`) —
+    // the id stays literal text, never a `[None]` icon. `net_default` takes an
+    // i16; ids past its range are past `ItemID.Count` and clamp to air too.
+    let id = if id <= i16::MAX as u16 {
+        crate::registry::net_default(id as i16)
+    } else {
+        0
+    };
+    if id == 0 {
+        return None;
+    }
+    // A10-0017 — `Item.SetDefaults` resolves the variant-layered row
+    // (`registry::item`), not the base content-sample table.
+    let def = crate::registry::get(id)?;
+    let mut stats = crate::prefix::prefixed_stats_of(def, 0);
     let mut count = 1u32;
     let mut prefix = 0u16;
     for part in options.split(',') {
@@ -529,21 +592,31 @@ fn parse_item_slot_with<'p, 'h>(
                     // (`ItemTagHandler.cs:90`); `PrefixID.Count` is 98.
                     let want =
                         (v as i64).clamp(0, crate::prefix_id::PREFIX_COUNT as i64) as u16;
-                    // `Item.Prefix((byte)want)` (`Item.cs:498-613`): a
+                    // `Item.Prefix((byte)want)` (`Item.cs:498-613`): `Prefix(0)`
+                    // returns false without touching the item (`:505-508`); a
                     // non-prefixable kind (`CanHavePrefixes` false, e.g. Dirt
                     // Block 2) keeps prefix 0 without a draw; a prefix whose
-                    // rounded stat change is invisible on this kind
+                    // rounded stat change is invisible on the LIVE stats
                     // (`TryGetPrefixStatMultipliersForItem` false, `:558-562`)
                     // sets `rolledPrefix = -1` and rerolls through `Next(4)` /
                     // `RollAPrefix` (`:538-549`, `:1134-1143`) on `Main.rand`
-                    // (`prefix::roll_prefix` is that loop); `Prefix(0)` / a
-                    // rejection does not overwrite an earlier `p` option.
-                    let resolved = match rng.as_deref_mut() {
-                        Some(r) => crate::prefix::roll_prefix(id, i32::from(want), r),
-                        None => crate::prefix::explicit_prefix_without_reroll(id, want),
-                    };
-                    if resolved != 0 {
-                        prefix = resolved;
+                    // (`prefix::roll_prefix_live` is that loop); repeated `p`
+                    // options compound on the item's live stats (A08-0227).
+                    if want != 0 {
+                        if let Some(r) = rng.as_deref_mut() {
+                            prefix = crate::prefix::roll_prefix_live(
+                                id,
+                                i32::from(want),
+                                &mut stats,
+                                r,
+                            );
+                        } else {
+                            let resolved =
+                                crate::prefix::explicit_prefix_live(id, want, &mut stats);
+                            if resolved != 0 {
+                                prefix = resolved;
+                            }
+                        }
                     }
                 }
             }
@@ -554,7 +627,7 @@ fn parse_item_slot_with<'p, 'h>(
     item.kind = id;
     item.count = count;
     item.prefix = prefix;
-    Some(item)
+    Some((item, stats))
 }
 
 /// `ItemTagHandler.ITagHandler.Parse` (`ItemTagHandler.cs:54-98`): the id
@@ -567,10 +640,7 @@ fn item_span<'p, 'h>(
     mouse_text_color: u8,
     rng: Option<&'p mut (dyn crate::prefix::PrefixRandom + 'h)>,
 ) -> ChatSpan {
-    let Some(item) = parse_item_slot_with(text, options, rng) else {
-        return ChatSpan::plain_with_original(text, [255, 255, 255], original);
-    };
-    let Some(def) = crate::itemdata::ITEMS.get(item.kind as usize) else {
+    let Some((item, stats)) = parse_item_slot_with(text, options, rng) else {
         return ChatSpan::plain_with_original(text, [255, 255, 255], original);
     };
     // `ItemSnippet` ctor (`:18-30`): `[AffixName]`, `(stack)` when > 1.
@@ -581,14 +651,16 @@ fn item_span<'p, 'h>(
         format!("[{name}]")
     };
     // `ItemSnippet` reads `item.rare` AFTER `Item.Prefix` applied the stat
-    // shifts (`Item.cs:587-613`): the rarity multiplier moves the colour.
-    let rare = crate::prefix::prefixed_stats_of(def, item.prefix).rare;
+    // shifts (`Item.cs:587-613`): the rarity multiplier moves the colour
+    // (compounded across repeated `p` options, A08-0227).
+    let rare = stats.rare;
     ChatSpan {
         text,
         color: item_rarity_color(rare, mouse_text_color),
         kind: ChatSnippetKind::Item,
         delete_whole: true,
         text_original: original.to_string(),
+        item: Some(item),
     }
 }
 
@@ -609,10 +681,21 @@ fn glyph_span(text: &str, original: &str, style: Option<u8>, tag: &str) -> ChatS
                 kind: ChatSnippetKind::Glyph { index: v, style },
                 delete_whole: true,
                 text_original: original.to_string(),
+                item: None,
             };
         }
     }
     ChatSpan::plain_with_original(text, [255, 255, 255], original)
+}
+
+/// `ChatManager.MayNeedParsing` (`ChatManager.cs:77-84`): a CR or any
+/// `Regexes.Format` tag match selects the `ParseMessage` path.
+pub(crate) fn may_need_parsing(text: &str) -> bool {
+    if text.contains('\r') {
+        return true;
+    }
+    let chars: Vec<char> = text.chars().collect();
+    find_tag(&chars, 0).is_some()
 }
 
 /// `ChatManager.ParseMessage` (`ChatManager.cs:84-116`): walk the markup and
@@ -707,6 +790,7 @@ fn parse_message_core<'p, 'h>(
                         kind: ChatSnippetKind::Achievement,
                         delete_whole: false,
                         text_original: original.clone(),
+                        item: None,
                     }
                 }
             }
@@ -805,7 +889,7 @@ fn item_from_tag_with_rng(
     if !m.tag.eq_ignore_ascii_case("i") && !m.tag.eq_ignore_ascii_case("item") {
         return None;
     }
-    parse_item_slot_with(&m.text, &m.options, rng)
+    parse_item_slot_with(&m.text, &m.options, rng).map(|(slot, _)| slot)
 }
 
 /// The achievement name carried by an `[a:NAME]` / `[achievement:NAME]`
@@ -865,6 +949,13 @@ pub struct ChatLine {
     /// this to clients (`ChatHelper.SendChatMessageFromClient`'s text
     /// module), so the receiver re-parses the same snippets.
     pub original: String,
+    /// The text `ChatManager.ParseMessage` actually parsed at append — the
+    /// C# `ChatMessageContainer.OriginalText` (`ChatMessageContainer.cs:9`)
+    /// that `Refresh` re-parses on a `Main.ChatLineWidthLimit` change (`:70`,
+    /// A08-0234). Differs from [`Self::original`] on the Say path, whose
+    /// relay/wire form is bare (`ChatHelper.cs:84-88`) while the displayed
+    /// line carries the `[n:name]` tag.
+    parse_text: String,
     /// The visible text (markup resolved). Kept for the headless tests and
     /// the draw fallback.
     pub text: String,
@@ -1117,10 +1208,15 @@ impl WireText {
                 &subs.iter().map(WireText::resolve).collect::<Vec<_>>(),
             )
             .unwrap_or_default(),
-            Self::Key { key, subs } => crate::lang::text_args(
+            // A08-0230 — `Mode.LocalizationKey` is inside the same
+            // `NetworkText.ToString()` try: a malformed placeholder makes
+            // `string.Format` throw `FormatException` and the catch returns
+            // the empty literal (`NetworkText.cs:146-176`).
+            Self::Key { key, subs } => crate::lang::text_args_strict(
                 key,
                 &subs.iter().map(WireText::resolve).collect::<Vec<_>>(),
-            ),
+            )
+            .unwrap_or_default(),
         }
     }
     /// `NetworkText.Serialize` (`NetworkText.cs:65-82`).
@@ -1129,11 +1225,18 @@ impl WireText {
             Self::Literal(s) => w.u8(0).str(s),
             Self::Formattable { template, subs } => {
                 let w = w.u8(1).str(template).u8(subs.len() as u8);
-                subs.iter().fold(w, |w, s| s.write_to(w))
+                // A08-0231 — `SerializeSubstitutionList` writes the count
+                // byte `(byte)Length` and serializes only `Length & 0xFF`
+                // substitutions (`NetworkText.cs:72-82`).
+                subs.iter()
+                    .take(usize::from(subs.len() as u8))
+                    .fold(w, |w, s| s.write_to(w))
             }
             Self::Key { key, subs } => {
                 let w = w.u8(2).str(key).u8(subs.len() as u8);
-                subs.iter().fold(w, |w, s| s.write_to(w))
+                subs.iter()
+                    .take(usize::from(subs.len() as u8))
+                    .fold(w, |w, s| s.write_to(w))
             }
         }
     }
@@ -1237,6 +1340,12 @@ pub struct ChatMonitor {
     /// when `_widthLimitInPixels == -1` (`:65-69`). `None` before the first
     /// draw (the monitor has no screen width yet).
     last_width_limit: Option<i32>,
+    /// `RemadeChatMonitor._lastChatWidthLimit` (`RemadeChatMonitor.cs:21`) as
+    /// last latched by [`Self::refresh_width_limit`]: only a change of this
+    /// update-side `Main.ChatLineWidthLimit` invalidates `-1` containers
+    /// (`:116-130`), independent of the draw-reported [`Self::last_width_limit`]
+    /// (whose map-tail path may still compute a different value, A08-0151).
+    last_refresh_limit: Option<i32>,
     /// `Main.cs:18322-18330` — the chat scroll polls the **key state** once
     /// per game update: Up wins over Down (`else if`), and `Offset(0)` runs
     /// on every tick. The event loop writes the held flags; [`Self::update`]
@@ -1370,7 +1479,9 @@ impl ChatMonitor {
         // colour; the `ChatManager.ParseMessage` walk happens in `Refresh`
         // (`:62-77`). The port parses at append (the colour pair is fixed),
         // keeps the wire line for the host relay and the flat visible text for
-        // the headless tests/draw fallback.
+        // the headless tests/draw fallback; a live-width (`-1`) line is
+        // re-parsed from the same display text on a width-limit change
+        // (`refresh_width_limit`, A08-0234).
         let raw = text.into();
         let original = original.into();
         let spans = match rng {
@@ -1386,7 +1497,7 @@ impl ChatMonitor {
         // before any draw; a `-1` line uses the last live limit the draw
         // reported. Wrap now with the bitmap fallback metric, and let the
         // next draw re-wrap with the real `MouseText` font.
-        let live_limit = if width_limit < 0 {
+        let live_limit = if width_limit == -1 {
             self.last_width_limit
         } else {
             Some(width_limit)
@@ -1415,6 +1526,7 @@ impl ChatMonitor {
         self.messages.insert(
             0,
             ChatLine {
+                parse_text: raw,
                 original,
                 text,
                 color,
@@ -1474,6 +1586,63 @@ impl ChatMonitor {
         }
     }
 
+    /// `RemadeChatMonitor.Update`'s width check (`RemadeChatMonitor.cs:116-130`)
+    /// + the `Refresh` re-parse half of `ChatMessageContainer.Update`
+    /// (`ChatMessageContainer.cs:37-43,60-77`): when `Main.ChatLineWidthLimit`
+    /// changes, every live-width (`-1`) container is invalidated
+    /// (`OnWidthLimitChanged`) and its next update re-runs
+    /// `Utils.WordwrapStringSmart(OriginalText, _color, ...)` → `ChatManager.
+    /// ParseMessage` (`Utils.cs:854-871`). That parse draws the `[i/pN:…]`
+    /// `Item.Prefix` reroll on the live `Main.rand` and re-reads the live
+    /// `Main.mouseTextColor` (rarity-0 fallback), so the cached append-time
+    /// spans must be replaced, not just re-laid out (A08-0234). Fixed-width
+    /// containers never invalidate (`:39-42`). The first call only latches the
+    /// limit (the C# `_lastChatWidthLimit` is already latched long before
+    /// in-world messages exist; append-time parses are the `SetContents`
+    /// `Refresh`).
+    pub(crate) fn refresh_width_limit(
+        &mut self,
+        width_limit: i32,
+        mouse_text_color: u8,
+        font: Option<&crate::assets::UiFont>,
+        rng: &mut dyn crate::prefix::PrefixRandom,
+    ) {
+        let changed = matches!(self.last_refresh_limit, Some(prev) if prev != width_limit);
+        self.last_refresh_limit = Some(width_limit);
+        self.last_width_limit = Some(width_limit);
+        if !changed {
+            return;
+        }
+        let culture = crate::lang::active_culture();
+        for line in &mut self.messages {
+            if line.width_limit != -1 {
+                continue;
+            }
+            let spans = parse_message_with_rng(
+                &line.parse_text,
+                line.color,
+                mouse_text_color,
+                rng,
+            );
+            line.text = spans.iter().map(|s| s.text.as_str()).collect();
+            line.spans = spans;
+            line.span_lines = layout_snippets(
+                font,
+                &line.spans,
+                width_limit as f32,
+                MAX_CHAT_LINES,
+                culture,
+            );
+            line.lines = line
+                .span_lines
+                .iter()
+                .map(|row| row.iter().map(|s| s.text.as_str()).collect())
+                .collect();
+            line.wrap_width = width_limit;
+            line.prepared_with_font = font.is_some();
+        }
+    }
+
     /// `ChatMessageContainer.Refresh` (`ChatMessageContainer.cs:60-77`) over
     /// the whole log: wraps every container whose `_widthLimitInPixels`
     /// differs from the live `Main.ChatLineWidthLimit` into at most
@@ -1481,8 +1650,9 @@ impl ChatMonitor {
     /// (`:70`), whose body is `ChatManager.LayoutSnippets`
     /// (`Utils.cs:840-858`). `RemadeChatMonitor.Update` invalidates on a
     /// limit change (`:117-124`); the per-container `wrap_width` comparison
-    /// folds that in. `font = None` is the bitmap fallback (`text_wrap`'s
-    /// 8 px/char stand-in).
+    /// folds that in, and the `Refresh` re-parse lives in
+    /// [`Self::refresh_width_limit`] (A08-0234). `font = None` is the bitmap
+    /// fallback (`text_wrap`'s 8 px/char stand-in).
     pub fn prepare_wrap(
         &mut self,
         font: Option<&crate::assets::UiFont>,
@@ -1493,8 +1663,10 @@ impl ChatMonitor {
         for line in &mut self.messages {
             // `OnWidthLimitChanged` invalidates only the `-1` containers
             // (`ChatMessageContainer.cs:39-43`); a fixed-width line keeps its
-            // own limit across resizes (F7).
-            let limit = if line.width_limit < 0 {
+            // own limit across resizes (F7). Any other negative value is a
+            // fixed limit passed straight to `WordwrapStringSmart` (`:65-69`),
+            // whose `maxWidth >= 0f`/`<= 0` gates leave it unwrapped (A08-0060).
+            let limit = if line.width_limit == -1 {
                 width_limit
             } else {
                 line.width_limit
@@ -1594,24 +1766,35 @@ impl ChatMonitor {
             self.reset_offset();
             return;
         }
-        // `Main.cs:18321-18330`: the scroll polls the key state once per
-        // update — Up's `if` wins over Down's `else if`. The event loop
-        // mirrors the held keys into the two flags (K8-13b).
-        if self.scroll_up_held {
-            self.offset(1);
-        } else if self.scroll_down_held {
-            self.offset(-1);
-        } else {
-            // `Main.cs:18321-18330` always calls `Offset(linesOffset)`, even
-            // at 0; `ClampMessageIndex` re-clamps the window (F17).
-            self.offset(0);
+        // A09-0047 / `Main.cs:18599-18611`: with an active IME composition
+        // (`imeCompositionActive`, mirrored by the non-empty preedit string)
+        // the up/down scroll poll is skipped entirely — the keys belong to
+        // the IME.
+        let ime = !self.ime_composition.is_empty();
+        if !ime {
+            // `Main.cs:18321-18330`: the scroll polls the key state once per
+            // update — Up's `if` wins over Down's `else if`. The event loop
+            // mirrors the held keys into the two flags (K8-13b).
+            if self.scroll_up_held {
+                self.offset(1);
+            } else if self.scroll_down_held {
+                self.offset(-1);
+            } else {
+                // `Main.cs:18321-18330` always calls `Offset(linesOffset)`, even
+                // at 0; `ClampMessageIndex` re-clamps the window (F17).
+                self.offset(0);
+            }
         }
         // `Main.cs:20089-20107`: the held-Backspace repeat machine. The
         // press edge is consumed by `backspace_press` (the event loop),
         // which leaves `backspace_held_old` false so the same-frame tick
         // takes the press-frame `else` arm; the held&old countdown starts on
-        // the next update.
-        if self.backspace_repeat.step(self.backspace_held, self.backspace_held_old) {
+        // the next update. The `!imeCompositionActive` gate (`:20369`) is the
+        // same reset arm while a composition is live (A09-0047).
+        if self
+            .backspace_repeat
+            .step_ime(self.backspace_held, self.backspace_held_old, ime)
+        {
             if !self.text.is_empty() {
                 delete_last_token(&mut self.text);
                 // A Backspace change re-runs the width trim (`Main.cs:
@@ -1861,9 +2044,11 @@ impl ChatMonitor {
                 } else if !text.is_empty() {
                     let color = team_color(team as u8);
                     // `DisplayMessage`'s author arm (`ChatHelper.cs:84-88`):
-                    // the name-tag prefix, the bare text on the wire.
+                    // `NameTagHandler.GenerateTag(name) + " " + text` — brackets
+                    // in the name are escaped so they stay literal text, not
+                    // live markup (A08-0062); bare text on the wire.
                     self.new_text_wire(
-                        format!("<{player_name}> {text}"),
+                        format!("{} {text}", name_tag(player_name)),
                         text.to_string(),
                         color,
                     );
@@ -2150,6 +2335,69 @@ pub fn broadcast_death(chat: &mut ChatMonitor, text: &str) {
 /// banner tallies and the other server announcements.
 pub fn broadcast_death_text(chat: &mut ChatMonitor, text: &str, color: [u8; 3]) {
     chat.new_text(text, color);
+}
+
+/// `ChatHelper.BroadcastChatMessage(NetworkText, Color)` (`ChatHelper.cs:46-65`)
+/// for a resolved system line when the caller has the host server at hand:
+/// the local `ChatMonitor` row plus, when hosting (`netMode == 2`), the
+/// `NetModule{TEXT}` fan-out to every client (`NetTextModule.
+/// SerializeServerMessage` with author 255 — the `clock::announce_world`
+/// shape). A `netMode == 1` client neither displays nor sends (`:53`): the
+/// host's TEXT packet is its display path. `server = None` with
+/// `is_client = false` is single-player (local row only). A05-0029.
+pub fn broadcast_world_text(
+    chat: &mut ChatMonitor,
+    server: Option<&crate::net::Server>,
+    is_client: bool,
+    text: &str,
+    color: [u8; 3],
+) {
+    if is_client {
+        return;
+    }
+    chat.new_text(text, color);
+    if let Some(server) = server {
+        use crate::app::netmodules::ModuleBody;
+        let sm = crate::app::netmodules::ServerMessage {
+            author: 255,
+            text: text.to_string(),
+            color: crate::net::Rgb(color[0], color[1], color[2]),
+        };
+        server.broadcast(&crate::net::S2c::NetModule {
+            module: crate::app::netmodules::module_id::TEXT,
+            body: sm.encode(),
+        });
+    }
+}
+
+/// `ChatHelper.BroadcastChatMessage(NetworkText, Color)` (`ChatHelper.cs:46-65`)
+/// for a keyed `NetworkText` world announcement (A09-0202/0203/0204): the
+/// local `ChatMonitor` row over `wire.resolve()` plus, when hosting
+/// (`netMode == 2`), the keyed `NetModule{TEXT}` fan-out
+/// (`NetTextModule.SerializeServerMessage` with author 255,
+/// `NetTextModule.cs:24-31`) so each client resolves the key in its own
+/// culture. A `netMode == 1` client neither displays nor sends (`:53`).
+pub fn broadcast_world_wire(
+    chat: &mut ChatMonitor,
+    server: Option<&crate::net::Server>,
+    is_client: bool,
+    wire: &WireText,
+    color: [u8; 3],
+) {
+    if is_client {
+        return;
+    }
+    chat.new_text(wire.resolve(), color);
+    if let Some(server) = server {
+        server.broadcast(&crate::net::S2c::NetModule {
+            module: crate::app::netmodules::module_id::TEXT,
+            body: crate::app::netmodules::ServerMessage::net_text_body(
+                255,
+                wire,
+                crate::net::Rgb(color[0], color[1], color[2]),
+            ),
+        });
+    }
 }
 
 #[cfg(test)]
@@ -3138,6 +3386,26 @@ mod tests {
         assert_eq!(chat.messages[0].spans[0].color, [255, 255, 255]);
     }
 
+    /// A10-0017 — `ItemTagHandler.cs:59` (`item.SetDefaults`) + `:18`
+    /// (`ItemRarity.GetColor(item.rare)`): the `[i:112]` snippet colour reads
+    /// the variant-layered row, so a Remix world's Stronger Flower of Fire
+    /// (rare 6) is purple instead of the base rare-3 orange.
+    #[test]
+    fn a10_0017_item_tag_color_reads_variant_rarity() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let _variants = crate::registry::TestVariantGuard::new();
+        let base = parse_message("[i:112]", COLOR_DEATH);
+        assert_eq!(base[0].color, COLOR_RARITY_ORANGE);
+        crate::registry::install_variant_flags(crate::variants::SeedFlags {
+            remix_world: true,
+            ..crate::variants::SeedFlags::none()
+        });
+        let remix = parse_message("[i:112]", COLOR_DEATH);
+        assert_eq!(remix[0].text, base[0].text);
+        assert_eq!(remix[0].color, COLOR_RARITY_PURPLE);
+    }
+
     /// `ItemTagHandler.GenerateTag` (`ItemTagHandler.cs:100-115`) and
     /// `ChatManager.AddChatText` (`ChatManager.cs:118-128`, F5).
     #[test]
@@ -3734,5 +4002,386 @@ mod tests {
                 "*Rookie was slain by other players 0 times.",
             ]
         );
+    }
+
+    /// A08-0059 — `Item.SetDefaults`'s epilogue (`Item.cs:41112-41115`)
+    /// turns a deprecated id to air (`TurnToAir`), so `ItemTagHandler.Parse`
+    /// returns the plain `TextSnippet(text)` (`ItemTagHandler.cs:61-64`):
+    /// `[i:6171]` stays the literal text "6171" in White, not a 24 px
+    /// `[None]` item snippet.
+    #[test]
+    fn a08_0059_deprecated_item_tag_is_plain_text() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        assert!(item_from_tag("[i:6171]").is_none(), "Bejeweled Staff is air");
+        assert!(item_from_tag("[i:2773]").is_none(), "Vortex Chainsaw is air");
+        assert_eq!(item_from_tag("[i:2]").map(|i| i.kind), Some(2));
+        let spans = parse_message("[i:6171]", [255, 255, 255]);
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0].kind, ChatSnippetKind::Text);
+        assert_eq!(spans[0].text, "6171");
+        assert_eq!(spans[0].color, [255, 255, 255]);
+        assert!(!spans[0].delete_whole, "Backspace trims one character");
+        assert_eq!(spans[0].text_original, "[i:6171]");
+        // The full tag range clamps past `ItemID.Count` to air too.
+        assert!(item_from_tag("[i:40000]").is_none());
+    }
+
+    /// A08-0060 — `ChatMessageContainer` treats only `-1` as the live
+    /// `Main.ChatLineWidthLimit` (`ChatMessageContainer.cs:39-42`, `:65-69`).
+    /// Any other negative `_widthLimitInPixels` goes straight to
+    /// `WordwrapStringSmart`, whose `maxWidth >= 0f` / `<= 0` gates
+    /// (`ChatManager.cs:142`, `DynamicSpriteFont.CreateWrappedText`) leave it
+    /// unwrapped and never re-wrap it when the live limit changes.
+    #[test]
+    fn a08_0060_only_minus_one_width_limit_follows_the_live_limit() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut chat = ChatMonitor::default();
+        chat.open = true;
+        chat.prepare_wrap(None, 80);
+        // -1: follows the live limit and re-wraps when it changes.
+        chat.new_text("aaaa bbbb cccc", COLOR_DEATH);
+        assert_eq!(chat.messages[0].line_count(), 2);
+        chat.prepare_wrap(None, 400);
+        assert_eq!(chat.messages[0].line_count(), 1);
+        // -2: a fixed negative limit — one unwrapped row, never re-wrapped.
+        chat.new_text_with_limit("aaaa bbbb cccc", COLOR_DEATH, -2);
+        assert_eq!(chat.messages[0].wrap_width, -2);
+        assert_eq!(chat.messages[0].line_count(), 1);
+        assert_eq!(
+            chat.visible_lines(true).next().unwrap().text,
+            "aaaa bbbb cccc"
+        );
+        chat.prepare_wrap(None, 8);
+        assert_eq!(chat.messages[0].wrap_width, -2);
+        assert_eq!(chat.messages[0].line_count(), 1, "negative limit is not re-wrapped");
+    }
+
+    /// A08-0062 — `ChatHelper.DisplayMessage` prefixes the author through
+    /// `NameTagHandler.GenerateTag` (`ChatHelper.cs:88`,
+    /// `NameTagHandler.cs:13-16`): brackets in a party author's name stay
+    /// literal text, not live chat markup.
+    #[test]
+    fn a08_0062_party_chat_escapes_name_tag_brackets() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut p = crate::player::Player::spawn(&tr_core::World::new("t".into(), 64, 800));
+        p.team = 2;
+        let mut chat = ChatMonitor::default();
+        chat.net_mode = 2;
+        chat.send_with(
+            "/p hi",
+            "[c/FF0000:x]",
+            &mut tr_core::UnifiedRandom::new(7),
+            &mut crate::emotes::EmoteSystem::default(),
+            Some(&p),
+        );
+        assert_eq!(chat.messages[0].text, "<[c/FF0000:x]> hi");
+        let spans = &chat.messages[0].spans;
+        assert_eq!(spans[0].kind, ChatSnippetKind::Text);
+        assert_eq!(spans[0].text, "<[c/FF0000:x]>");
+        assert!(
+            spans.iter().all(|s| s.kind == ChatSnippetKind::Text && s.color != [255, 0, 0]),
+            "the bracket name is no live color tag"
+        );
+        assert_eq!(chat.messages[0].color, team_color(2));
+        assert_eq!(chat.messages[0].original, "hi");
+    }
+
+    /// A08-0224 — `Utils.ParseCommandPrefix` (`Utils.cs:2986`):
+    /// `StartsWith(prefix, ignoreCase: true, CultureInfo.InvariantCulture)`
+    /// folds `ß`/`ẞ` to `ss` (NLS invariant ignore-case: `/ßp` ≡ `/ssp`,
+    /// `/boßschaden` ≡ `/bossschaden`) and the Kelvin sign U+212A to `k`.
+    #[test]
+    fn a08_0224_command_prefix_invariant_case_fold() {
+        assert_eq!(
+            parse_command_prefix("/ßp hi", "/ssp"),
+            Some("hi".to_string())
+        );
+        assert_eq!(parse_command_prefix("/ßp", "/ssp"), Some(String::new()));
+        assert_eq!(parse_command_prefix("/ssp", "/ssp"), Some(String::new()));
+        assert_eq!(
+            parse_command_prefix("/boßschaden x", "/bossschaden"),
+            Some("x".to_string())
+        );
+        assert_eq!(
+            parse_command_prefix("/SSP x", "/ssp"),
+            Some("x".to_string())
+        );
+        assert_eq!(
+            parse_command_prefix("/\u{212A}pn", "/kpn"),
+            Some(String::new())
+        );
+        // Non-matches stay rejected (the space/end rule is untouched).
+        assert_eq!(parse_command_prefix("/ßpx", "/ssp"), None);
+        assert_eq!(parse_command_prefix("/sspx", "/ssp"), None);
+        assert_eq!(parse_command_prefix("/p hi", "/ssp"), None);
+    }
+
+    /// A08-0225 — `int.TryParse` (`NumberStyles.Integer`, `ItemTagHandler.cs:57`)
+    /// accepts only the ASCII whitespace set (space, TAB, LF, VT, FF, CR)
+    /// around the number; Unicode-only spaces (NBSP, U+2003, U+3000) keep the
+    /// item/glyph tag literal text.
+    #[test]
+    fn a08_0225_try_parse_int_ascii_whitespace_only() {
+        assert_eq!(try_parse_int(" 5\t"), Some(5));
+        assert_eq!(try_parse_int("\x0b-7\r\n"), Some(-7));
+        assert_eq!(try_parse_int(" +12 "), Some(12));
+        assert_eq!(try_parse_int("\u{a0}5"), None);
+        assert_eq!(try_parse_int("\u{2003}5"), None);
+        assert_eq!(try_parse_int("5\u{3000}"), None);
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        assert_eq!(
+            parse_message("[i:\u{a0}2]", [255, 255, 255])[0].kind,
+            ChatSnippetKind::Text
+        );
+        assert_eq!(
+            parse_message("[i: 2]", [255, 255, 255])[0].kind,
+            ChatSnippetKind::Item
+        );
+        let glyph = parse_message("[g:\u{2003}5]", [255, 255, 255]);
+        assert_eq!(glyph[0].kind, ChatSnippetKind::Text);
+        assert_eq!(
+            parse_message("[g: 5]", [255, 255, 255])[0].kind,
+            ChatSnippetKind::Glyph { index: 5, style: None }
+        );
+        // `[i/s<U+00A0>5:2]` keeps stack 1 instead of parsing 5.
+        assert_eq!(
+            parse_message("[i/s\u{a0}5:2]", [255, 255, 255])[0].text,
+            "[Dirt Block]"
+        );
+    }
+
+    /// A08-0227 — `ItemTagHandler.Parse` (`ItemTagHandler.cs:88-91`) runs
+    /// `item.Prefix((byte)…)` on ONE item instance, so repeated `p` options
+    /// compound the stat multipliers / rarity shift (`Item.cs:571-611`) and
+    /// the reroll gate reads the LIVE stats (`Item.cs:1058-1074`).
+    #[test]
+    fn a08_0227_repeated_prefix_option_compounds_stats() {
+        use crate::prefix::PrefixRandom;
+        struct SeqRng {
+            next: std::collections::VecDeque<i32>,
+            draws: usize,
+        }
+        impl PrefixRandom for SeqRng {
+            fn next_max(&mut self, max: i32) -> i32 {
+                self.draws += 1;
+                let v = self.next.pop_front().unwrap_or(0);
+                assert!(v < max, "scripted draw {v} >= max {max}");
+                v
+            }
+        }
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        // Wooden Sword (24): base damage 7, rare 0. p5 (dmg ×1.15, value ×1.15
+        // -> rare +1) twice: 7 -> 8 -> 9, rare 0 -> 1 -> 2 (green).
+        let (slot, stats) = parse_item_slot_with("24", "p5,p5", None).unwrap();
+        assert_eq!((slot.kind, slot.prefix), (24, 5));
+        assert_eq!(stats.damage, 9);
+        assert_eq!(stats.rare, 2);
+        let doubled = parse_message("[i/p5,p5:24]", [255, 255, 255]);
+        assert_eq!(doubled[0].color, COLOR_RARITY_GREEN);
+        let single = parse_message("[i/p5:24]", [255, 255, 255]);
+        assert_eq!(single[0].color, COLOR_RARITY_BLUE);
+        // `Prefix(0)` returns false without touching the earlier prefix.
+        let (_, zero) = parse_item_slot_with("24", "p5,p0", None).unwrap();
+        assert_eq!((zero.damage, zero.rare), (8, 1));
+        // Live-stats rejection: Wooden Sword useAnimation 20 under ten p15
+        // (spd ×0.85) walks 20→17→14→12→10→8→7→6→5→4→3; the eleventh p15
+        // rounds 3×0.85=2.55 back to 3 -> rejected, Next(4)=0 ends at prefix 0
+        // (`Item.cs:538-541`), 1 draw. The base-stats gate would accept
+        // (20×0.85=17 != 20) and take no draw, keeping prefix 15.
+        let mut rng = SeqRng {
+            next: [0].into_iter().collect(),
+            draws: 0,
+        };
+        let options = "p15,p15,p15,p15,p15,p15,p15,p15,p15,p15,p15";
+        let slot = item_from_tag_rng(&format!("[i/{options}:24]"), &mut rng).unwrap();
+        assert_eq!(rng.draws, 1);
+        assert_eq!(slot.prefix, 0);
+        // Without the RNG the rejected eleventh p15 leaves the accumulated
+        // ten-step stats chain intact and keeps the earlier prefix.
+        let (slot, stats) =
+            parse_item_slot_with("24", "p15,p15,p15,p15,p15,p15,p15,p15,p15,p15,p15", None)
+                .unwrap();
+        assert_eq!(slot.prefix, 15);
+        assert_eq!(stats.use_animation, 3);
+    }
+
+    /// A08-0229 — `ItemSnippet.OnHover`/`UniqueDraw` read the single `_item`
+    /// built in `Parse` (`ItemTagHandler.cs:13,29-33,46`), whose `[i/pN:…]`
+    /// `Item.Prefix` roll uses `Main.rand`. The span keeps that parsed slot,
+    /// so hover/icon see the rolled prefix instead of the RNG-less re-parse's
+    /// 0 for a rejected prefix.
+    #[test]
+    fn a08_0229_item_span_keeps_rolled_prefix_for_hover() {
+        use crate::prefix::PrefixRandom;
+        struct SeqRng(std::collections::VecDeque<i32>);
+        impl PrefixRandom for SeqRng {
+            fn next_max(&mut self, max: i32) -> i32 {
+                let v = self.0.pop_front().unwrap_or(0);
+                assert!(v < max, "scripted draw {v} >= max {max}");
+                v
+            }
+        }
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        // Iron Broadsword (4), p26 rejected on 0 mana -> Next(4)=1 reroll,
+        // Next(40)=5 -> prefix 6 (same script as the reroll test above).
+        let mut rng = SeqRng([1, 5].into_iter().collect());
+        let spans = parse_message_rng("[i/p26:4]", [255, 255, 255], &mut rng);
+        assert_eq!(spans[0].kind, ChatSnippetKind::Item);
+        assert_eq!(
+            spans[0].item.map(|i| (i.kind, i.prefix, i.count)),
+            Some((4, 6, 1))
+        );
+        // The RNG-less re-parse (old hover/icon path) cannot reproduce it.
+        assert_eq!(item_from_tag(&spans[0].text_original).unwrap().prefix, 0);
+    }
+
+    /// A08-0230 — `NetworkText.ToString()` catches `FormatException` from
+    /// `string.Format` for `Mode.LocalizationKey` and returns `""`
+    /// (`NetworkText.cs:146-176`); an absent key returns the key verbatim
+    /// without formatting (`LanguageManager.cs:494-501`).
+    #[test]
+    fn a08_0230_wire_text_key_malformed_format_resolves_empty() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::test_register_source(
+            "Terraria.Localization.Content.en-US.Chat.json",
+            r#"{
+                "Chat": { "Good": "hello {0}", "Broken": "hello {1}" },
+                "Crossplay": { "UPNPMessage": "IP {1}" }
+            }"#,
+        );
+        assert_eq!(
+            WireText::key("Chat.Good", vec![WireText::literal("world")]).resolve(),
+            "hello world"
+        );
+        assert_eq!(
+            WireText::key("Chat.Broken", vec![WireText::literal("world")]).resolve(),
+            "",
+            "malformed placeholder -> SetToEmptyLiteral()"
+        );
+        assert_eq!(
+            WireText::key("Chat.Missing{1}", Vec::new()).resolve(),
+            "Chat.Missing{1}",
+            "absent key is returned verbatim"
+        );
+        // The masked Crossplay.UPNPMessage path (`net.rs`) resolves through
+        // the same Catch arm.
+        let masked = crate::net::NetText::from_key(
+            "Crossplay.UPNPMessage",
+            vec![WireText::literal("secret12")],
+        );
+        assert_eq!(masked.resolve_with(true), "");
+    }
+
+    /// A08-0231 — `NetworkText.SerializeSubstitutionList`
+    /// (`NetworkText.cs:72-82`) writes the count byte `(byte)Length` and
+    /// serializes only `Length & 0xFF` substitutions.
+    #[test]
+    fn a08_0231_wire_text_serializes_only_counted_substitutions() {
+        use crate::net::NetWriter;
+        let subs = |n: usize| vec![WireText::literal("x"); n];
+        let len = |w: WireText| w.write_to(NetWriter::open(0)).finish().len();
+        let key0 = len(WireText::key("k", Vec::new()));
+        let fmt0 = len(WireText::formattable("t", Vec::new()));
+        // 256 -> count byte 0: no substitution bytes follow.
+        assert_eq!(len(WireText::key("k", subs(256))), key0);
+        assert_eq!(len(WireText::formattable("t", subs(256))), fmt0);
+        // 257 -> count byte 1: exactly one literal (mode + len + char = 3).
+        assert_eq!(len(WireText::key("k", subs(257))), key0 + 3);
+        assert_eq!(len(WireText::formattable("t", subs(257))), fmt0 + 3);
+    }
+
+    /// A08-0234 — `ChatMessageContainer.OnWidthLimitChanged` + `Refresh`
+    /// (`ChatMessageContainer.cs:37-43,60-77`): on a `Main.ChatLineWidthLimit`
+    /// change a live-width (`-1`) container re-runs `WordwrapStringSmart` →
+    /// `ParseMessage` (`Utils.cs:859`), so a rejected `[i/pN:…]` prefix reroll
+    /// draws on the live `Main.rand` again and a rarity-0 item re-reads the
+    /// live `Main.mouseTextColor`; fixed-width containers never invalidate and
+    /// the Say line re-parses its displayed `[n:…]` text, not the bare relay
+    /// form.
+    #[test]
+    fn a08_0234_width_limit_change_reparses_live_lines_on_live_rng() {
+        use crate::prefix::PrefixRandom;
+        struct SeqRng {
+            next: std::collections::VecDeque<i32>,
+            draws: usize,
+        }
+        impl PrefixRandom for SeqRng {
+            fn next_max(&mut self, max: i32) -> i32 {
+                self.draws += 1;
+                let v = self.next.pop_front().unwrap_or(0);
+                assert!(v < max, "scripted draw {v} >= max {max}");
+                v
+            }
+        }
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        // Append parse: Iron Broadsword (4), p26 rejected on 0 mana ->
+        // Next(4)=1, Next(40)=5 -> PREFIXES_FOR_SWORDS[5] = 6; then [2] = 3
+        // and [3] = 4 for the two width-change re-parses.
+        let mut rng = SeqRng {
+            next: [1, 5, 1, 2, 1, 3].into_iter().collect(),
+            draws: 0,
+        };
+        let mut chat = ChatMonitor::default();
+        chat.wave_color = 200;
+        // Fixed-width container (`_widthLimitInPixels != -1`): never invalidated.
+        chat.new_text_with_limit("[i:2]", [255, 255, 255], 460);
+        // Live-width rarity-0 item: the append parse reads wave_color (200).
+        chat.new_text_rng("[i:2]", [255, 255, 255], &mut rng);
+        // Live-width Say line: displayed text has `[n:Belsin]`, relay form is bare.
+        chat.new_text_wire_rng(
+            "[n:Belsin] [i/p26:4]",
+            "[i/p26:4]",
+            [255, 255, 255],
+            &mut rng,
+        );
+        assert_eq!(rng.draws, 2);
+        assert_eq!(chat.messages[0].original, "[i/p26:4]");
+        assert_eq!(chat.messages[0].spans[2].item.unwrap().prefix, 6);
+        assert_eq!(
+            chat.messages[0].text,
+            format!("<Belsin> [{}]", crate::lang::prefixed_item_name(4, 6))
+        );
+        assert_eq!(chat.messages[1].spans[0].color, [200, 200, 200]);
+
+        // First update-side read only latches Main.ChatLineWidthLimit.
+        chat.refresh_width_limit(400, 180, None, &mut rng);
+        assert_eq!(rng.draws, 2);
+        assert_eq!(chat.messages[0].spans[2].item.unwrap().prefix, 6);
+
+        // Limit change: the `-1` lines re-parse on the live stream (prefix 3,
+        // live mouseTextColor 100); the fixed-width line is untouched.
+        chat.refresh_width_limit(500, 100, None, &mut rng);
+        assert_eq!(rng.draws, 4);
+        assert_eq!(chat.messages[0].spans[2].item.unwrap().prefix, 3);
+        assert_eq!(
+            chat.messages[0].text,
+            format!("<Belsin> [{}]", crate::lang::prefixed_item_name(4, 3)),
+            "re-parses the displayed text, not the bare relay form"
+        );
+        assert_eq!(chat.messages[0].wrap_width, 500);
+        assert_eq!(chat.messages[1].spans[0].color, [100, 100, 100]);
+        assert_eq!(chat.messages[2].spans[0].color, [200, 200, 200]);
+        assert_eq!(chat.messages[2].wrap_width, 460);
+        assert_eq!(chat.messages[2].lines.len(), 1);
+
+        // Same limit again: no re-parse, no RNG draw.
+        chat.refresh_width_limit(500, 100, None, &mut rng);
+        assert_eq!(rng.draws, 4);
+        assert_eq!(chat.messages[0].spans[2].item.unwrap().prefix, 3);
+
+        // Next change re-parses again (prefix 4); fixed-width still untouched.
+        chat.refresh_width_limit(600, 100, None, &mut rng);
+        assert_eq!(rng.draws, 6);
+        assert_eq!(chat.messages[0].spans[2].item.unwrap().prefix, 4);
+        assert_eq!(chat.messages[0].wrap_width, 600);
+        assert_eq!(chat.messages[2].spans[0].color, [200, 200, 200]);
+        assert_eq!(chat.messages[2].lines.len(), 1);
     }
 }

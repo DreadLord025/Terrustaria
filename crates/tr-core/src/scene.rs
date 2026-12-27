@@ -53,6 +53,9 @@ pub struct SceneMetrics {
     pub blood_tile_count: i32,
     /// `metrics.HoneyBlockCount` (`SceneMetrics.cs:602`: `_tileCounts[229]`).
     pub honey_block_count: i32,
+    /// `metrics.PartyMonolithCount` (`SceneMetrics.cs:621`: `_tileCounts[455]`),
+    /// the tile-455 count of the Party sky opacity gate (`SceneState.cs:130`).
+    pub party_monolith_count: i32,
     /// `metrics.SurfaceAtmospherics` (`SceneMetrics.cs:700`, `WorldGen.cs:11002`).
     pub surface_atmospherics: bool,
     /// `metrics.ZoneRain` (`SceneMetrics.cs:705`, cleared by the sandstorm
@@ -625,6 +628,27 @@ impl SceneMetrics {
         self.within_range_of_npc(549, NPC_EVENT_ZONE_RADIUS as f64)
     }
 
+    /// `SceneMetrics.DistanceToMoonLord` (`SceneMetrics.cs:286-297`): the
+    /// Euclidean distance from the scan centre to `ClosestNPCPosition[398]`
+    /// (the Moon Lord core), `None` when that slot is still zero.
+    pub fn distance_to_moon_lord(&self) -> Option<f32> {
+        let pos = *self.closest_npc_position.get(398)?;
+        if pos == [0.0, 0.0] {
+            return None;
+        }
+        let dx = self.center[0] - pos[0];
+        let dy = self.center[1] - pos[1];
+        Some((dx * dx + dy * dy).sqrt())
+    }
+
+    /// `SceneMetrics.MoonLordSkyIntensity` (`SceneMetrics.cs:299-310`):
+    /// `1f - Utils.SmoothStep(3000f, 6000f, DistanceToMoonLord)` — 1 within
+    /// 3000 px of the Moon Lord core, 0 beyond 6000 px, `None` without one.
+    pub fn moon_lord_sky_intensity(&self) -> Option<f32> {
+        let d = self.distance_to_moon_lord()?;
+        Some(1.0 - ((d - 3000.0) / (6000.0 - 3000.0)).clamp(0.0, 1.0))
+    }
+
     /// `SceneMetrics.Reset` — zeroed counts and flags.
     pub fn new() -> Self {
         Self {
@@ -648,6 +672,7 @@ impl SceneMetrics {
             evil_tile_count: 0,
             blood_tile_count: 0,
             honey_block_count: 0,
+            party_monolith_count: 0,
             surface_atmospherics: false,
             zone_rain: false,
             deerclops_near: false,
@@ -951,6 +976,8 @@ impl SceneMetrics {
             + self.count(400)
             + self.count(403)
             + self.count(401);
+        // `SceneMetrics.cs:621`: `PartyMonolithCount = _tileCounts[455]`.
+        self.party_monolith_count = self.count(455);
         // `SceneMetrics.cs:622-631`: tombstones minus half the sunflowers
         // (integer division), floored at zero; `HasSunflower` rides the same
         // counts (`:622-631`) — any tile 27 raises it, a graveyard above
@@ -2876,12 +2903,21 @@ pub enum FilterId {
     /// `"FilterMoonLord"`, `EffectPriority.VeryHigh`; also covers the
     /// `MonolithMoonLord` row (`EffectPriority.Medium`, `aimAtPlayer`).
     MoonLord,
+    /// `Filters.Scene["CrystalDestructionColor"]` (`ScreenEffectInitializer.cs:42`),
+    /// `EffectPriority.VeryHigh`; the 672 DD2ElderWins marker drives it
+    /// (`Projectile.cs:36955-36968`).
+    CrystalDestructionColor,
+    /// `Filters.Scene["CrystalDestructionVortex"]` (`:43`), `EffectPriority.VeryHigh`.
+    CrystalDestructionVortex,
+    /// `Filters.Scene["CrystalWin"]` (`:44`), `EffectPriority.VeryHigh`; the
+    /// winning Eternia crystal (548, `ai[1] == 2`) drives it (`Main.cs:24501-24515`).
+    CrystalWin,
 }
 
 impl FilterId {
     /// The board set, in `ScreenEffectInitializer.Load` order (the inert
-    /// tower/monolith/MoonLord ids appended last).
-    pub const ALL: [FilterId; 16] = [
+    /// tower/monolith/MoonLord ids and the DD2 crystal filters appended last).
+    pub const ALL: [FilterId; 19] = [
         FilterId::Graveyard,
         FilterId::BloodMoon,
         FilterId::Noir,
@@ -2898,6 +2934,9 @@ impl FilterId {
         FilterId::Tower,
         FilterId::MiniTower,
         FilterId::MoonLord,
+        FilterId::CrystalDestructionColor,
+        FilterId::CrystalDestructionVortex,
+        FilterId::CrystalWin,
     ];
     /// The UV-distortion filters (phase 4): they run as extra chained passes
     /// around the tint winner, in `priority` order (Low heat first, VeryHigh
@@ -2912,7 +2951,7 @@ impl FilterId {
     /// The post-pass competitors — the `Filters.Scene` entries only. The
     /// overlays render inside the scene (vanilla `RenderLayers.Landscape`),
     /// never in `FilterManager.EndCapture`.
-    pub const FILTERS: [FilterId; 8] = [
+    pub const FILTERS: [FilterId; 11] = [
         FilterId::Graveyard,
         FilterId::BloodMoon,
         FilterId::Noir,
@@ -2921,6 +2960,9 @@ impl FilterId {
         FilterId::Test2,
         FilterId::Sandstorm,
         FilterId::Blizzard,
+        FilterId::CrystalDestructionColor,
+        FilterId::CrystalDestructionVortex,
+        FilterId::CrystalWin,
     ];
 
     /// The `Filters.Scene`/`Overlays.Scene` key (`post.rs::PASS_TABLE`).
@@ -2942,6 +2984,9 @@ impl FilterId {
             FilterId::Tower => "Tower",
             FilterId::MiniTower => "MiniTower",
             FilterId::MoonLord => "MoonLord",
+            FilterId::CrystalDestructionColor => "CrystalDestructionColor",
+            FilterId::CrystalDestructionVortex => "CrystalDestructionVortex",
+            FilterId::CrystalWin => "CrystalWin",
         }
     }
 
@@ -2970,6 +3015,10 @@ impl FilterId {
             // `FilterMoonLord`: the `MoonLord` row is VeryHigh, the
             // `MonolithMoonLord` row Medium.
             FilterId::MoonLord => EffectPriority::VeryHigh,
+            // `ScreenEffectInitializer.cs:42-44`: all three crystal rows VeryHigh.
+            FilterId::CrystalDestructionColor
+            | FilterId::CrystalDestructionVortex
+            | FilterId::CrystalWin => EffectPriority::VeryHigh,
         }
     }
 
@@ -3037,7 +3086,7 @@ impl Default for FilterSlot {
 /// filter per frame — vanilla's stacking collapses to the last entry).
 #[derive(Debug)]
 pub struct FilterBoard {
-    slots: [FilterSlot; 16],
+    slots: [FilterSlot; 19],
     /// `FilterManager._activeFilters` (`FilterManager.cs:13`): the live
     /// `Filters.Scene` list in its exact insertion order (`OnActivate`
     /// `:44-81`, removed by `Update` `:117-124`). Overlays live in
@@ -3050,7 +3099,7 @@ pub struct FilterBoard {
     /// drains instead (`:109-116`). Set each frame by the driver from the
     /// full `_activeFilters` list (the board's `order` omits the per-row
     /// tower/monolith entries); all `false` = the open window (`<= 16` nodes).
-    out_of_window: [bool; 16],
+    out_of_window: [bool; 19],
 }
 
 impl FilterBoard {
@@ -3059,7 +3108,7 @@ impl FilterBoard {
         Self {
             slots: std::array::from_fn(|_| FilterSlot::default()),
             order: Vec::new(),
-            out_of_window: [false; 16],
+            out_of_window: [false; 19],
         }
     }
 
@@ -3501,8 +3550,10 @@ fn day_time_direction(t: f32) -> [f32; 2] {
 /// `SepiaScreenShaderData.Update` (`SepiaScreenShaderData.cs:14-64`): the
 /// Sepia filter's per-frame `(color, intensity, progress)`. The caller's
 /// `view_center_tile_y` is `(Main.screenPosition.Y + Main.screenHeight / 2) / 16`,
-/// `world_time` is `Main.time`; `moon_phase == 0` is `MoonPhase.Full`. The
-/// `Main.starGame` override (`:26-34`) is not ported (no `starsHit` state).
+/// `world_time` is `Main.time`; `moon_phase == 0` is `MoonPhase.Full`.
+/// `star_game` / `stars_hit` are `Main.starGame` / `Main.starsHit`: the
+/// Everything-seed override (`:26-34`) runs `Main.starGameMath()`
+/// (`Main.cs:64548-64560`) and skips the moon/blood arms.
 pub fn sepia_shader_params(
     view_center_tile_y: f32,
     world_surface: f32,
@@ -3511,6 +3562,8 @@ pub fn sepia_shader_params(
     world_time: f64,
     moon_phase: i32,
     blood_moon: bool,
+    star_game: bool,
+    stars_hit: i32,
 ) -> ([f32; 3], f32, f32) {
     let num = 1.0 - smooth_step(world_surface, world_surface + 30.0, view_center_tile_y);
     let vector = [0.191, -0.054, -0.221];
@@ -3536,7 +3589,16 @@ pub fn sepia_shader_params(
         moon_power = remap(n, 0.0, 0.25, 0.0, 1.0);
     }
     let mut num2 = nightlight_power * 0.13;
-    if !day_time {
+    if star_game {
+        // `SepiaScreenShaderData.cs:26-34`: `num3 = (float)Main.starGameMath() - 1f`
+        // with `starGameMath(1.0) = 1 + min(starsHit/200, 1)` (`Main.cs:64548-64560`).
+        let num3 = (1.0 + (stars_hit as f64 / 200.0).min(1.0)) as f32 - 1.0;
+        nightlight_power = num3;
+        daylight_power = 1.0 - num3;
+        moon_power = num3;
+        dawn_power = 1.0 - num3;
+        num2 = nightlight_power * 0.13;
+    } else if !day_time {
         if moon_phase == 0 {
             value = [-0.19, 0.01, 0.22];
             num2 += 0.07 * moon_power;
@@ -4060,6 +4122,16 @@ mod tests {
         let mut m = metrics_with_counts(&[(27, 1)]);
         m.aggregate_tile_counts();
         assert!(!m.has_garden_gnome, "no 567 → no marker");
+    }
+
+    /// A06-0095 / `SceneMetrics.cs:621`: `PartyMonolithCount = _tileCounts[455]`.
+    #[test]
+    fn a06_0095_party_monolith_count_reads_tile_455() {
+        let mut m = metrics_with_counts(&[(455, 3), (1, 10)]);
+        assert_eq!(m.party_monolith_count, 0, "Reset zeroes the count");
+        m.aggregate_tile_counts();
+        assert_eq!(m.party_monolith_count, 3);
+        assert_eq!(metrics_with_counts(&[(455, 0), (1, 10)]).party_monolith_count, 0);
     }
 
     #[test]
@@ -5651,6 +5723,55 @@ mod tests {
         d.deerclops_hostile = true;
         st.update(&d);
         assert_eq!(st.highest_tier_boss_or_event, 668);
+    }
+
+    /// A06-0096 / `SepiaScreenShaderData.cs:26-34`: `Main.starGame` overrides
+    /// the daylight powers with `(float)Main.starGameMath() - 1f`
+    /// (`1 + min(starsHit/200, 1)`, `Main.cs:64548-64560`) and skips the
+    /// night moon/blood arms (`if ... else if`).
+    #[test]
+    fn a06_0096_sepia_star_game_override() {
+        // Surface (num == 1), no cloud, midday (world_time 27000 of 54000):
+        // ordinary day: nightlight 0, daylight 1 -> intensity 1.2, progress 0.3.
+        let day = sepia_shader_params(50.0, 100.0, 0.0, true, 27000.0, 0, false, false, 0);
+        assert!((day.1 - 1.2).abs() < 1e-6, "day intensity {}", day.1);
+        assert!((day.2 - 0.3).abs() < 1e-6, "day progress {}", day.2);
+        // starGame, 0 hits: num3 = 0 -> daylight 1, dawn 1: intensity 1.2,
+        // progress 0.3, color = dawn light (value3) since dawnPower = 1.
+        let star0 = sepia_shader_params(50.0, 100.0, 0.0, true, 27000.0, 0, false, true, 0);
+        assert!((star0.1 - 1.2).abs() < 1e-6, "star0 intensity {}", star0.1);
+        assert!((star0.2 - 0.3).abs() < 1e-6, "star0 progress {}", star0.2);
+        for (c, v) in star0.0.iter().zip([0.0f32, -0.03, 0.15]) {
+            assert!((c - v).abs() < 1e-6, "star0 color {c} != {v}");
+        }
+        // starGame, 100 hits: num3 = 0.5 -> intensity 1.4 - 0.5*0.2 = 1.3,
+        // num2 = 0.5*0.13 = 0.065, progress 0.3 - 0.065*0.5 = 0.2675;
+        // value stays the base vector (moonPower 0.5 lerps vector -> vector)
+        // then dawnPower 0.5 lerps it half-way to value3 (0,-0.03,0.15).
+        let star = sepia_shader_params(50.0, 100.0, 0.0, true, 27000.0, 0, false, true, 100);
+        assert!((star.1 - 1.3).abs() < 1e-6, "star intensity {}", star.1);
+        assert!((star.2 - 0.2675).abs() < 1e-6, "star progress {}", star.2);
+        for (c, v) in star.0.iter().zip([0.0955f32, -0.042, -0.0355]) {
+            assert!((c - v).abs() < 1e-6, "star color {c} != {v}");
+        }
+        // starsHit >= 200 clamps num3 = 1 -> intensity 1.4, progress 0.17.
+        let max = sepia_shader_params(50.0, 100.0, 0.0, true, 27000.0, 0, false, true, 250);
+        assert!((max.1 - 1.4).abs() < 1e-6, "max intensity {}", max.1);
+        assert!((max.2 - 0.17).abs() < 1e-6, "max progress {}", max.2);
+        // Night + full moon + blood moon: the starGame arm is if/else-if, so
+        // the blood-moon colour (0.2,-0.1,-0.221) and num2=0.2 never apply.
+        let star_night =
+            sepia_shader_params(50.0, 100.0, 0.0, false, 0.0, 0, true, true, 200);
+        assert!((star_night.1 - 1.4).abs() < 1e-6);
+        assert!((star_night.2 - 0.17).abs() < 1e-6, "star night progress {}", star_night.2);
+        for (c, v) in star_night.0.iter().zip([0.191f32, -0.054, -0.221]) {
+            assert!((c - v).abs() < 1e-6, "moon/blood arms skipped: {c} != {v}");
+        }
+        // Without starGame the same night rides the blood-moon arm:
+        // num2 = 0.2 -> progress 0.1, value = blood moon tint.
+        let night = sepia_shader_params(50.0, 100.0, 0.0, false, 0.0, 0, true, false, 200);
+        assert!((night.1 - 1.4).abs() < 1e-6, "night intensity {}", night.1);
+        assert!((night.2 - 0.1).abs() < 1e-6, "night progress {}", night.2);
     }
 }
 

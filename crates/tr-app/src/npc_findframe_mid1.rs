@@ -461,13 +461,15 @@ pub(crate) fn humanoid_town_pose_full(
     ai1: f32,
     ai2: f32,
     row: u32,
-    counter: f32,
+    // A02-0033: C# `frameCounter` is a `double` (`NPC.cs:6499`) — the pose
+    // chain rides f64 (the caller's mirror).
+    counter: f64,
     count: u32,
     attack: u32,
     attack_time: i32,
     can_talk: bool,
     env: &FrameEnv,
-) -> Option<(u32, f32)> {
+) -> Option<(u32, f64)> {
     // `:69540` — `num60 = npcFrameCount[type] - AttackFrameCount[type]`.
     let num60 = count.saturating_sub(attack);
     let mut row = row;
@@ -780,9 +782,9 @@ pub(crate) fn humanoid_town_pose(
     ai0: f32,
     ai1: f32,
     row: u32,
-    counter: f32,
+    counter: f64,
     num58: u32,
-) -> Option<(u32, f32)> {
+) -> Option<(u32, f64)> {
     humanoid_town_pose_full(
         ai0,
         ai1,
@@ -833,7 +835,7 @@ fn humanoid_frame_mid1(
             i.ai[1],
             i.ai[2],
             s.row,
-            s.counter as f32,
+            s.counter,
             count,
             attack,
             attack_time,
@@ -841,7 +843,7 @@ fn humanoid_frame_mid1(
             env,
         ) {
             s.row = row;
-            s.counter = counter as f64;
+            s.counter = counter;
             return;
         }
         if i.vx == 0.0 {
@@ -925,8 +927,11 @@ pub(crate) fn town_pose_fx_tail(
     gore: &mut tr_core::gore::GorePool,
     world: &tr_core::World,
     npcs: &[crate::npc::Npc],
-    player: &crate::player::Player,
-    scene: &tr_core::scene::SceneMetrics,
+    // A08-0065: the resolved `Main.player[Player.FindClosest(anchor.Center,
+    // 0, 0)]` view (local session player or nearest synced peer).
+    emote_player: &crate::emotes::NpcEmotePlayer,
+    // A08-0066: `Main.expertMode` (`Main.cs:2899`), the emote-59 gate.
+    expert_mode: bool,
     party_is_up: bool,
     cloud_bg_active: f32,
 ) -> TownPoseFx {
@@ -940,7 +945,7 @@ pub(crate) fn town_pose_fx_tail(
     }
     let num60 = count.saturating_sub(npc.kind.attack_frame_count());
     let ai0 = npc.ai[0];
-    let counter = npc.frame_counter;
+    let counter = npc.frame_counter as f64;
     let net_mode = npc.buffs.net_mode as i32;
     if ai0 == 6.0 {
         // `:69870`/`:69878-69893`: num69 is the row BEFORE this tick, num70
@@ -1031,11 +1036,11 @@ pub(crate) fn town_pose_fx_tail(
     }
     let probe = crate::emotes::NpcEmoteProbe {
         world,
-        player,
+        player: *emote_player,
         npcs,
-        scene,
         party_is_up,
         cloud_bg_active,
+        expert_mode,
     };
     if (ai0 == 7.0 || ai0 == 19.0) && !npc.kind.is_town_pet() {
         // `:69915-69918`/`:69931-69934`: `EmoteBubble.NewBubbleNPC(this,
@@ -1664,5 +1669,121 @@ mod tests {
         assert_eq!(s.row, 0, "29 ticks: counter still < 6.0");
         find_frame_mid1(FindFrameMid1Kind::WallCreeperWall, &mut s, &i);
         assert_eq!(s.row, 1, "30 ticks: double counter 6.0000000894 >= 6.0");
+    }
+
+    /// A02-0070 — the humanoid town-pose side effects already live in
+    /// [`town_pose_fx_tail`] for 550 DD2Bartender and 453 SkeletonMerchant:
+    /// the `ai[0] == 6` bullet-hell wave-edge eight-dust burst
+    /// (`NPC.cs:69879-69893`: 8x `Next(139, 143)` + `NextFloat` on the caller
+    /// stream), the `ai[0] == 16` gossip picker (`:70296-70397`: the
+    /// `Next(2)` loop, `SelectRandom(38, 37, 36)`, partner `localAI[2]/[3]`
+    /// increment, two lifetime-45 bubbles) and the `ai[0] == 11` emote 89
+    /// (`:69846-69850`), which is queued ONCE (the tail owns it; the
+    /// DD2Bartender FindFrame arm no longer duplicates it on `wants_emote`).
+    #[test]
+    fn a02_0070_town_pose_side_effects_cover_453_and_550() {
+        use crate::npc::{Npc, NpcKind};
+        let world = tr_core::World::new("m067".into(), 60, 60);
+        let dctx = crate::npc::permissive_dust_ctx(&world);
+        let emote_player = crate::emotes::NpcEmotePlayer::default();
+        for (kind, partner_kind) in [
+            (NpcKind::DD2Bartender, NpcKind::SkeletonMerchant),
+            (NpcKind::SkeletonMerchant, NpcKind::DD2Bartender),
+        ] {
+            let num60 = kind.humanoid_frame_count() - kind.attack_frame_count();
+            // `:69879-69893`: grounded ai[0] == 6 on the num60-5 -> num60-4
+            // edge spawns the eight-dust burst and advances the stream.
+            let mut n = Npc::new(kind, 100.0, 100.0, 1, 0.0);
+            n.vy = 0.0;
+            n.ai[0] = 6.0;
+            n.frame = num60 - 4;
+            n.frame_counter = 16.0;
+            let mut rng = tr_core::UnifiedRandom::new(0x5eed);
+            let rng_before = rng.clone();
+            let mut dust = tr_core::particles::DustPool::new();
+            let mut gore = tr_core::gore::GorePool::new();
+            let fx = town_pose_fx_tail(
+                &n, 0, num60 - 5, &mut rng, &mut dust, &dctx, &mut gore, &world,
+                std::slice::from_ref(&n), &emote_player, false, false, 0.0,
+            );
+            let spawned = dust
+                .slots()
+                .iter()
+                .filter(|d| d.active && (139..=142).contains(&d.dust_type))
+                .count();
+            assert_eq!(spawned, 8, "{kind:?}: the ai[0]==6 eight-dust burst");
+            assert!(fx.bubbles.is_empty());
+            assert!(rng != rng_before, "{kind:?}: the burst draws on the caller stream");
+            // Off the edge (prev_row != num60 - 5) the burst is silent.
+            let mut rng_off = tr_core::UnifiedRandom::new(0x5eed);
+            let rng_off_before = rng_off.clone();
+            let mut dust_off = tr_core::particles::DustPool::new();
+            let mut gore_off = tr_core::gore::GorePool::new();
+            let _ = town_pose_fx_tail(
+                &n, 0, 0, &mut rng_off, &mut dust_off, &dctx, &mut gore_off, &world,
+                std::slice::from_ref(&n), &emote_player, false, false, 0.0,
+            );
+            assert_eq!(rng_off, rng_off_before, "{kind:?}: no draw off the edge");
+            assert!(!dust_off.slots().iter().any(|d| d.active));
+
+            // `:70195-70397`: ai[0] == 16 at counter 40 picks the partner
+            // emote pair (two lifetime-45 bubbles, anchors self + partner)
+            // and increments the partner's localAI[2] or [3].
+            let mut a = Npc::new(kind, 100.0, 100.0, 1, 0.0);
+            a.vy = 0.0;
+            a.ai[0] = 16.0;
+            a.ai[2] = 1.0;
+            a.frame_counter = 40.0;
+            a.local_ai[2] = 1.0;
+            let p = Npc::new(partner_kind, 140.0, 100.0, -1, 0.0);
+            let npcs = [a, p];
+            let mut rng16 = tr_core::UnifiedRandom::new(0x5eed);
+            let rng16_before = rng16.clone();
+            let mut dust16 = tr_core::particles::DustPool::new();
+            let mut gore16 = tr_core::gore::GorePool::new();
+            let fx = town_pose_fx_tail(
+                &npcs[0], 0, 0, &mut rng16, &mut dust16, &dctx, &mut gore16, &world,
+                &npcs, &emote_player, false, true, 0.0,
+            );
+            assert_eq!(fx.bubbles.len(), 2, "{kind:?}: two gossip bubbles");
+            assert!(fx.bubbles.iter().all(|&(_, _, life)| life == 45));
+            assert_eq!(
+                (fx.bubbles[0].1, fx.bubbles[1].1),
+                (0, 1),
+                "{kind:?}: self + partner anchors"
+            );
+            assert!(rng16 != rng16_before, "{kind:?}: the picker draws on the stream");
+            assert!(
+                matches!(fx.partner_inc, None | Some((1, 2))),
+                "{kind:?}: partner localAI[2] bump or no bump (num106 1/2)"
+            );
+
+            // `:69846-69850`: ai[0] == 11 row 0 -> num60-1 queues exactly one
+            // emote-89 bubble in the tail; FindFrame leaves `wants_emote` empty.
+            let mut b = Npc::new(kind, 100.0, 100.0, 1, 0.0);
+            b.vy = 0.0;
+            b.ai[0] = 11.0;
+            b.frame = 0;
+            b.frame_counter = 19.0;
+            b.frame_counter_f64 = 19.0;
+            let mut rng11 = tr_core::UnifiedRandom::new(0x5eed);
+            b.find_frame_with_rng(&mut rng11);
+            assert_eq!(
+                (b.frame, b.frame_counter_f64),
+                (num60 - 1, 0.0),
+                "{kind:?}: counter 20 raises to num60 - 1"
+            );
+            assert!(
+                b.wants_emote.is_none(),
+                "{kind:?}: the FindFrame arm must not queue a second emote-89"
+            );
+            let mut dust11 = tr_core::particles::DustPool::new();
+            let mut gore11 = tr_core::gore::GorePool::new();
+            let fx = town_pose_fx_tail(
+                &b, 0, 0, &mut rng11, &mut dust11, &dctx, &mut gore11, &world,
+                std::slice::from_ref(&b), &emote_player, false, false, 0.0,
+            );
+            assert_eq!(fx.bubbles, vec![(89, 0, 90)], "{kind:?}: exactly one emote 89");
+        }
     }
 }

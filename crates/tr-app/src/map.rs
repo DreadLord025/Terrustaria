@@ -104,11 +104,27 @@ pub fn overlay_icon_scale(overlay_scale: f32) -> f32 {
 }
 
 /// `Main.cs:56905-56920`: X into `10..=maxTilesX-10`, Y into `10..=maxTilesY-19`.
+/// The C# is the two sequential `if` assignments (lower first, then upper),
+/// NOT `f32::clamp`: on a world under 20 tiles wide or 29 tall the bounds
+/// invert and `clamp` panics (`min > max`) while the C# lands on the upper one.
 pub fn map_clamp_pos(pos: [f32; 2], world: &World) -> [f32; 2] {
-    [
-        pos[0].clamp(10.0, (world.width - 10) as f32),
-        pos[1].clamp(10.0, (world.height - 19) as f32),
-    ]
+    let (min_x, min_y) = (10.0f32, 10.0f32);
+    let (max_x, max_y) = ((world.width - 10) as f32, (world.height - 19) as f32);
+    let mut x = pos[0];
+    let mut y = pos[1];
+    if x < min_x {
+        x = min_x;
+    }
+    if x > max_x {
+        x = max_x;
+    }
+    if y < min_y {
+        y = min_y;
+    }
+    if y > max_y {
+        y = max_y;
+    }
+    [x, y]
 }
 
 /// `Main.cs:55355-55358`: the left-button drag. `delta` is the cursor's pixel
@@ -831,6 +847,14 @@ pub struct WorldMap {
     /// `prepare` (`MapRenderer.CheckMapTargets` uploads every revealed tile on
     /// the first frame).
     needs_full_upload: bool,
+    /// `Main.MapFileMetadata` (`Main.cs:374`, `FileMetadata.cs:6-43`): the
+    /// `.map` sidecar's in-memory revision and favourite flag. `new` is
+    /// `FromCurrentSettings` (0, false); `load` replaces them from the file
+    /// header (`MapHelper.cs:3384`/`:3790`) and `save_map` increments the
+    /// revision (`IncrementAndWrite`, `MapHelper.cs:3079`) without re-reading
+    /// the file (A07-0182).
+    map_file_revision: u32,
+    map_file_favourite: bool,
     /// `Main.resetMapFull`: recentre on the next `prepare`.
     reset_pos: bool,
     /// `Main.PanTargetMapFullscreen` + `PanTargetMapFullscreenEnd`
@@ -955,6 +979,10 @@ impl WorldMap {
             dirty: Vec::new(),
             uploaded: false,
             needs_full_upload: false,
+            // `FileMetadata.FromCurrentSettings` (`FileMetadata.cs:35-43`):
+            // revision 0, not favourite.
+            map_file_revision: 0,
+            map_file_favourite: false,
             // `Main.cs:926`: `Main.resetMapFull` defaults false and the
             // world clear never touches it; only the map-open paths arm it
             // (`Player.cs:29358`, `Main.cs:42190`), matching `set_open`.
@@ -1038,7 +1066,11 @@ impl WorldMap {
 
     /// [`Self::update`] with `Main.SceneMetrics` — the live driver's
     /// `MapHelper.CaptureSceneState` (`MapHelper.cs:1817-1821`) feeds the
-    /// scene-area/snowiness and zone-option arms.
+    /// scene-area/snowiness and zone-option arms. `scene == None` models the
+    /// C# default `MapHelper.sceneArea = Rectangle.Empty` (`MapHelper.cs:199`):
+    /// the intersect is empty and nothing reveals (A07-0180). The `player`
+    /// argument is kept for API compatibility only — the box uses
+    /// `scene.tile_center`, like `CaptureSceneState`.
     pub fn update_with_scene(
         &mut self,
         world: &World,
@@ -1075,12 +1107,21 @@ impl WorldMap {
             return;
         }
         // `:256`: `MapHelper.sceneArea` is the scene-metrics scan's
-        // player-centred box — its C# static defaults to `Rectangle.Empty`,
-        // so without a scan (no player) the intersect is empty and nothing
-        // reveals. `LightingEngine.cs:269` still assigns `Main.updateMap =
-        // area` (Rectangle.Empty) on that empty intersect, so the slot is
-        // armed here too (c6391).
-        let Some(p) = player else {
+        // player-centred box — its C# static defaults to `Rectangle.Empty`
+        // (`MapHelper.cs:199`) and only `CaptureSceneState`
+        // (`MapHelper.cs:1818-1822`, `SceneState.cs:64`) fills it, so without
+        // a scan snapshot the intersect is empty and nothing reveals.
+        // `LightingEngine.cs:269` still assigns `Main.updateMap = area`
+        // (Rectangle.Empty) on that empty intersect, so the slot is armed
+        // here too (c6391).
+        // A07-0180: the box comes from the scan snapshot's `TileCenter`
+        // (`metrics.TileCenter`, `MapHelper.cs:1820`), NOT the live player
+        // centre — object-tracking cameras (golf/drone, spectating) move the
+        // scan without moving `LocalPlayer.Center`, and a missing snapshot
+        // (`scene == None`) is the C# default `Rectangle.Empty` sceneArea.
+        // C# `ExportToMiniMap` reads no player state at all.
+        let _ = player;
+        let Some(scene) = scene else {
             self.update_map = Some([0, 0, 0, 0]);
             return;
         };
@@ -1119,12 +1160,11 @@ impl WorldMap {
         // vanilla Y clamp reads `maxTilesX` too (`Utils.cs:1855-1858`,
         // latent bug pinned in `scene_scan.rs`'s `scan_scene_full`).
         let (zw, zh) = tr_core::scene::ZONE_SCAN_SIZE;
-        // `SceneMetrics.TileCenter` is `Center.ToTileCoordinates()` — the LIVE
-        // hitbox centre (`Entity.cs:50-55`, mounts resize width/height;
-        // `Player::center()`), not the fixed 20x42 constants (c6393).
-        let (pcx, pcy) = p.center();
-        let cx = (pcx as i32) >> 4;
-        let cy = (pcy as i32) >> 4;
+        // A07-0180: `metrics.TileCenter` is the SCAN centre the snapshot was
+        // captured with (`SceneMetrics.cs:333-334`,
+        // `Center.ToTileCoordinates().ClampedInWorld()`), clamped the same way
+        // here (both axes to `maxTilesX - 1`, the vanilla Y clamp bug).
+        let (cx, cy) = scene.tile_center;
         let cx = cx.clamp(0, world.width - 1);
         let cy = cy.clamp(0, world.width - 1);
         x0 = x0.max(cx - zw / 2);
@@ -1140,7 +1180,7 @@ impl WorldMap {
             self.update_map = Some([0, 0, 0, 0]);
             return;
         }
-        let changed = reveal_rect_with_scene(world, &mut self.tiles, light, x0, y0, x1, y1, scene);
+        let changed = reveal_rect_with_scene(world, &mut self.tiles, light, x0, y0, x1, y1, Some(scene));
         self.dirty.extend(changed);
         // `LightingEngine.cs:269`: `Main.updateMap = area` — the revealed
         // rect rides the `Main.cs:63590-63598` consume arm (the port's
@@ -1547,9 +1587,30 @@ impl WorldMap {
             // `try` (`:192`) — a read IO failure (locked/sharing/permission)
             // propagates out of `Load` and never enters the catch arm that
             // copies `.bad` and calls `Clear()` (c6401/c6402). An absent file
-            // (`TryGetMapPath` false, `:185-189`) is the same: no side effects.
-            Err(_) => return false,
+            // (`TryGetMapPath` false, `:185-189`) has no side effects except
+            // resetting the metadata to `FromCurrentSettings` (`:187`,
+            // A07-0182); an IO failure leaves it untouched.
+            Err(_) => {
+                if !path.exists() {
+                    self.map_file_revision = 0;
+                    self.map_file_favourite = false;
+                }
+                return false;
+            }
         };
+        // A07-0182 — `MapHelper.cs:3384`/`:3790` (`FileMetadata.Read`) and
+        // `:3388`/`:3794` (`FromCurrentSettings` for a pre-135 release): the
+        // load latches the header's revision/favourite into the in-memory
+        // `Main.MapFileMetadata` twin before the world-id check. The silent
+        // `UnsupportedVersion` arm never enters a loader, so it changes
+        // nothing; a corrupt-but-present file still latches a valid header
+        // (the C# assignment precedes the throw).
+        if !matches!(outcome, MapLoadOutcome::UnsupportedVersion) {
+            if let Some((revision, favourite)) = peek_map_metadata(path) {
+                self.map_file_revision = revision;
+                self.map_file_favourite = favourite;
+            }
+        }
         if !matches!(outcome, MapLoadOutcome::Loaded) {
             // `WorldMap.Load`'s catch arm (`WorldMap.cs:218-231`): a CORRUPT
             // file (read OK, but truncated/foreign/bad decode) appends to
@@ -1614,6 +1675,19 @@ impl WorldMap {
         self.load_map_lock = true; // `:213`
         self.refresh_map = false; // `:214`
         true
+    }
+
+    /// `WorldMap.Save` -> `MapHelper.SaveMap` -> `InternalSaveMap`
+    /// (`MapHelper.cs:3031-3079`): writes the `.map` sidecar with
+    /// `Main.MapFileMetadata.IncrementAndWrite` — the in-memory
+    /// `(map_file_revision, map_file_favourite)` pair, incremented into the
+    /// header with NO read of the existing file (A07-0182). The in-memory
+    /// revision only advances when the write succeeds.
+    pub fn save_map(&mut self, world: &World, path: &std::path::Path) -> std::io::Result<()> {
+        let revision = self.map_file_revision.saturating_add(1);
+        write_map_file_with_metadata(world, &self.tiles, path, revision, self.map_file_favourite)?;
+        self.map_file_revision = revision;
+        Ok(())
     }
 
     /// `KeyM`: opening also arms the recentre (`Main.resetMapFull = true`) and
@@ -1692,21 +1766,17 @@ impl WorldMap {
         // `MapRenderer.DrawToMap`'s clear arm + full upload (`MapRenderer.cs:
         // 161-173`, `DrawChangesToMap`) and its `MapRenderer.cs:197-200` tail.
         self.upload_staged_map(r, gpu, world, map_enabled);
-        // `MapRenderer.DrawChangesToMap`: one texel per revealed map tile.
-        for (x, y) in self.take_dirty() {
-            if !world.in_bounds(x, y) {
-                continue;
-            }
-            let t = self.tiles[world.index(x, y)];
-            // c6397: opacity is `colorLookup[Type].A` (transparent iff `ty == 0`),
-            // not `light > 0`; RGB already scales by light in get_map_tile_color.
-            let rgba = if t.ty != 0 {
-                let [r, g, b] = get_map_tile_color(t, x, y);
-                [[r, g, b, 255]]
-            } else {
-                [[0, 0, 0, 0]]
-            };
-            r.write_map_region(gpu, x as u32, y as u32, 1, 1, &rgba);
+        // `MapRenderer.DrawChangesToMap` (`MapRenderer.cs:262-297`): coalesce
+        // adjacent same-colour changed tiles into vertical/horizontal runs and
+        // upload each run with ONE `write_texture` (A07-0181) instead of one
+        // copy per texel.
+        let dirty = self.take_dirty();
+        let runs = coalesce_dirty_runs(world, &self.tiles, &dirty);
+        let mut pixels: Vec<[u8; 4]> = Vec::new();
+        for run in runs {
+            pixels.clear();
+            pixels.resize((run.w * run.h) as usize, run.rgba);
+            r.write_map_region(gpu, run.x as u32, run.y as u32, run.w, run.h, &pixels);
         }
     }
 
@@ -1920,6 +1990,83 @@ impl Drop for WorldMap {
     }
 }
 
+/// One coalesced map-texture upload rect (A07-0181 /
+/// `MapRenderer.DrawChangesToMap`, `MapRenderer.cs:262-297`): a vertical
+/// (`w == 1`) or horizontal (`h == 1`) run of adjacent dirty tiles sharing one
+/// colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MapRun {
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+    rgba: [u8; 4],
+}
+
+/// `GetMapTileXnaColor`'s texel (c6397: opacity is `colorLookup[Type].A`, i.e.
+/// transparent iff `ty == 0`, not `light > 0`; RGB already scales by light).
+fn map_tile_rgba(t: MapTile, x: i32, y: i32) -> [u8; 4] {
+    if t.ty != 0 {
+        let [r, g, b] = get_map_tile_color(t, x, y);
+        [r, g, b, 255]
+    } else {
+        [0, 0, 0, 0]
+    }
+}
+
+/// A07-0181 / `MapRenderer.DrawChangesToMap` (`MapRenderer.cs:262-297`):
+/// coalesce dirty tiles into same-colour runs, the vertical arm first
+/// (`:267-280`) and the horizontal arm only when no vertical run formed
+/// (`:281-296`). The port's dirty list can hold duplicates and any order, so
+/// dedupe + sort first; write order cannot change the result because every
+/// run uses the tile's current colour.
+fn coalesce_dirty_runs(world: &World, tiles: &[MapTile], dirty: &[(i32, i32)]) -> Vec<MapRun> {
+    let mut coords: Vec<(i32, i32)> = dirty
+        .iter()
+        .copied()
+        .filter(|&(x, y)| world.in_bounds(x, y))
+        .collect();
+    coords.sort_unstable();
+    coords.dedup();
+    let mut pending: std::collections::HashSet<(i32, i32)> = coords.iter().copied().collect();
+    let mut runs = Vec::new();
+    for &(x, y) in &coords {
+        if !pending.remove(&(x, y)) {
+            continue;
+        }
+        let rgba = map_tile_rgba(tiles[world.index(x, y)], x, y);
+        let same = |pending: &std::collections::HashSet<(i32, i32)>, nx: i32, ny: i32| {
+            world.in_bounds(nx, ny)
+                && pending.contains(&(nx, ny))
+                && map_tile_rgba(tiles[world.index(nx, ny)], nx, ny) == rgba
+        };
+        let mut h = 1u32;
+        loop {
+            let ny = y + h as i32;
+            if !world.in_bounds(x, ny) || !same(&pending, x, ny) {
+                break;
+            }
+            pending.remove(&(x, ny));
+            h += 1;
+        }
+        if h > 1 {
+            runs.push(MapRun { x, y, w: 1, h, rgba });
+            continue;
+        }
+        let mut w = 1u32;
+        loop {
+            let nx = x + w as i32;
+            if !world.in_bounds(nx, y) || !same(&pending, nx, y) {
+                break;
+            }
+            pending.remove(&(nx, y));
+            w += 1;
+        }
+        runs.push(MapRun { x, y, w, h: 1, rgba });
+    }
+    runs
+}
+
 // ---------------------------------------------------------------------------
 // `.map` persistence (`MapHelper.InternalSaveMap` / `LoadMapVersion2`). The
 // byte layout lives in `tr-core`; this crate owns the raw-deflate wrapping and
@@ -1932,7 +2079,24 @@ impl Drop for WorldMap {
 // [`tr_core::map::MAP_FORMAT_VERSION`] is that same 329 — the app-side loader
 // gate is the writer constant itself (no duplicate bound).
 
-/// Writes header + option tables + deflated body (`MapHelper.InternalSaveMap`).
+/// Reads only the 24-byte `FileMetadata` header of an existing `.map`
+/// (`A07-0182`): `MapHelper.cs:3079` writes `old + 1`, but the C# keeps
+/// `Main.MapFileMetadata` in memory and never re-reads the file. The live
+/// save path is [`WorldMap::save_map`] (pure in-memory); this header peek
+/// keeps the stateless [`save_map_file`] helper's contract without pulling a
+/// tens-of-MB file into memory. `None` for an absent/short/foreign header;
+/// `(0, false)` for a pre-135 release (`FileMetadata.FromCurrentSettings`).
+fn peek_map_metadata(path: &std::path::Path) -> Option<(u32, bool)> {
+    use std::io::Read;
+    let mut head = Vec::with_capacity(24);
+    std::fs::File::open(path).ok()?.take(24).read_to_end(&mut head).ok()?;
+    tr_core::map::read_map_metadata(&head)
+}
+
+/// Writes header + option tables + deflated body (`MapHelper.InternalSaveMap`)
+/// with an explicit `FileMetadata` revision/favourite pair (`FileMetadata.cs:
+/// 22-33`). Shared by [`WorldMap::save_map`] (in-memory metadata, no file
+/// read) and [`save_map_file`].
 ///
 /// A map loaded from one of the legacy shapes (Version1/compressed/raw
 /// Version2) is rewritten here with the current `tr-core` writer header, so
@@ -1943,10 +2107,12 @@ impl Drop for WorldMap {
 /// enforced by the live caller (`saveglue::save_map`, its
 /// `!self.settings.map_enabled` gate); moving it behind this seam would need a
 /// new `map_enabled` parameter (a public signature change).
-pub fn save_map_file(
+fn write_map_file_with_metadata(
     world: &World,
     map: &[MapTile],
     path: &std::path::Path,
+    revision: u32,
+    favourite: bool,
 ) -> std::io::Result<()> {
     use std::io::Write;
     // K5-7: the per-player map folder (`<Players>/<plr-stem>/`) may not exist
@@ -1955,15 +2121,7 @@ pub fn save_map_file(
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    // D4-3 — `MapHelper.cs:3079` `Main.MapFileMetadata.IncrementAndWrite`:
-    // read the existing file's revision (0 when absent/pre-135) and write
-    // `old + 1`; the favourite bit rides along (`FileMetadata.cs:22-33`).
-    let (revision, favourite) = std::fs::read(path)
-        .ok()
-        .and_then(|bytes| tr_core::map::read_map_metadata(&bytes))
-        .unwrap_or((0, false));
-    let header =
-        tr_core::map::write_map_header_with_metadata(world, revision.saturating_add(1), favourite);
+    let header = tr_core::map::write_map_header_with_metadata(world, revision, favourite);
     let tables = tr_core::map::write_option_tables();
     let body = tr_core::map::encode_tiles(map, world.width as usize, world.height as usize);
     // The C# `DeflateStream` is raw deflate (no zlib/gzip wrapper); its
@@ -1977,7 +2135,29 @@ pub fn save_map_file(
     out.extend_from_slice(&header);
     out.extend_from_slice(&tables);
     out.extend_from_slice(&deflated);
+    // A09-0158 / `MapHelper.cs:3348` -> `FileUtilities.WriteAllBytes` ->
+    // `RemoveReadOnlyAttribute` (`FileUtilities.cs:145`): clear the target's
+    // ReadOnly bit before overwriting it.
+    tr_core::save::remove_read_only(path);
     std::fs::write(path, out)
+}
+
+/// Writes header + option tables + deflated body (`MapHelper.InternalSaveMap`).
+///
+/// Stateless helper for direct callers (the live map save goes through
+/// [`WorldMap::save_map`], which owns the in-memory metadata like
+/// `Main.MapFileMetadata`, A07-0182). It keeps the D4-3 external contract:
+/// read the existing file's revision (only the 24-byte header, `0` when
+/// absent/pre-135) and write `old + 1`; the favourite bit rides along
+/// (`FileMetadata.cs:22-33`).
+pub fn save_map_file(
+    world: &World,
+    map: &[MapTile],
+    path: &std::path::Path,
+) -> std::io::Result<()> {
+    // D4-3 — `MapHelper.cs:3079` `Main.MapFileMetadata.IncrementAndWrite`.
+    let (revision, favourite) = peek_map_metadata(path).unwrap_or((0, false));
+    write_map_file_with_metadata(world, map, path, revision.saturating_add(1), favourite)
 }
 
 /// The tri-state behind [`load_map_file`]. [`WorldMap::load`] must distinguish
@@ -2049,13 +2229,13 @@ fn load_map_file_outcome(
         let Some(body) = bytes.get(prefix.body_offset..) else {
             return Ok(MapLoadOutcome::Rejected);
         };
-        let chunks =
-            match inflate_compressed_chunks(body, world.width as usize, world.height as usize) {
-                Ok(c) => c,
-                Err(_) => return Ok(MapLoadOutcome::Rejected),
-            };
-        let tiles = match tr_core::map::decode_tiles_compressed(
-            &chunks,
+        // A07-0183 — `LoadMapVersionCompressed` (`MapHelper.cs:3406`,
+        // `:3561-3618`): inflate and decode ONE 64×64 chunk at a time into
+        // the ONE reusable 16 KB buffer instead of holding every inflated
+        // chunk at once (`Vec<Vec<u8>>`, ~82 MB on a large world).
+        let mut pos = 0usize;
+        let tiles = match tr_core::map::decode_tiles_compressed_streaming(
+            |_l, out| inflate_next_chunk(body, &mut pos, out),
             &prefix.header,
             &prefix.tile_options,
             &prefix.wall_options,
@@ -2067,8 +2247,8 @@ fn load_map_file_outcome(
             // unguarded, so an out-of-table `Type` throws
             // `IndexOutOfRangeException` and `WorldMap.Load` takes the
             // `.bad` + `Clear` catch arm (`WorldMap.cs:218-231`). tr-core's
-            // remap decode returns `Err` there; this maps it to `Rejected`
-            // (AUDIT 3 c0731).
+            // remap decode returns `Err` there; a truncated chunk stream is
+            // also `Err`; both map to `Rejected` (AUDIT 3 c0731).
             Err(_) => return Ok(MapLoadOutcome::Rejected),
         };
         return Ok(outcome_of(finish_load(map, &tiles)?));
@@ -2186,57 +2366,76 @@ const MAX_MAP_BODY_BYTES_PER_TILE: usize = 8;
 /// keeps loading the remaining chunks (`:3561-3618`), so ONE corrupt chunk
 /// must not reject the whole map — only a structurally truncated chunk stream
 /// (the bounds checks below) is a load failure.
+///
+/// A07-0183: inflates ONE chunk into the caller's reusable `out` buffer
+/// (`out.len() == sizeof(MapTile) * 64 * 64`); returns the valid byte count
+/// (`out.len()` on success, tail zero-filled) or `0` when the chunk is size 0
+/// or the inflate failed (all-default chunk).
+fn inflate_next_chunk(
+    body: &[u8],
+    pos: &mut usize,
+    out: &mut [u8],
+) -> std::io::Result<usize> {
+    let chunk_bytes = out.len(); // `sizeof(MapTile) * 64 * 64` (`Map/MapHelper.cs:3406`)
+    let Some(size_bytes) = body.get(*pos..*pos + 4) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "truncated .map chunk size",
+        ));
+    };
+    let size = i32::from_le_bytes(size_bytes.try_into().unwrap());
+    *pos += 4;
+    if size <= 0 {
+        return Ok(0); // `:3608-3617` — size 0 is an all-default chunk
+    }
+    let size = size as usize;
+    let Some(src) = body.get(*pos..(*pos).saturating_add(size)) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "truncated .map chunk",
+        ));
+    };
+    *pos += size;
+    out.fill(0);
+    // `DecompressChunk` (`Map/MapHelper.cs:3358-3378`): one
+    // `ZlibCodec.Inflate(FlushType.Finish)` into the fixed 16384-byte
+    // `dstData` (`AvailableBytesOut = dstData.Length`, `:3368`), output kept
+    // only on `Z_OK`/`Z_STREAM_END` with `TotalBytesOut > 0` (`:3370`,
+    // `:3372`). A stream that overflows the buffer (`Z_BUF_ERROR`), stops
+    // short, or fails its adler/header (`Z_DATA_ERROR`) leaves
+    // `resultLength` 0 and the WHOLE 64×64 chunk is zero-filled
+    // (`:3374-3377`) — any partial output is discarded. A clean stream
+    // that ends early keeps its `TotalBytesOut` bytes and zero-fills the
+    // tail (`:3374-3377`).
+    let mut decoder = flate2::Decompress::new(true); // zlib wrapper (`ZlibCodec`)
+    let ended = matches!(
+        decoder.decompress(src, out, flate2::FlushDecompress::Finish),
+        Ok(flate2::Status::Ok | flate2::Status::StreamEnd)
+    );
+    if !ended || decoder.total_out() == 0 {
+        out.fill(0); // `:3374-3377` — the whole chunk is default tiles
+        return Ok(0);
+    }
+    Ok(chunk_bytes)
+}
+
+/// Test-only batch wrapper around [`inflate_next_chunk`] for the c6421
+/// `DecompressChunk` witnesses: zero-filled buffer per failed/empty chunk,
+/// same shape the old loader helper returned. The loader itself no longer
+/// materializes all chunks (A07-0183).
+#[cfg(test)]
 fn inflate_compressed_chunks(
     body: &[u8],
     width: usize,
     height: usize,
 ) -> std::io::Result<Vec<Vec<u8>>> {
-    let chunk_bytes = 64 * 64 * 4; // `sizeof(MapTile) * 64 * 64` (`Map/MapHelper.cs:3406`)
-    let chunks_x = width.div_ceil(64);
-    let chunks_y = height.div_ceil(64);
-    let total = chunks_x * chunks_y;
+    let chunk_bytes = 64 * 64 * 4;
+    let total = width.div_ceil(64) * height.div_ceil(64);
     let mut chunks = Vec::with_capacity(total);
     let mut pos = 0usize;
     for _ in 0..total {
-        let Some(size_bytes) = body.get(pos..pos + 4) else {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::UnexpectedEof,
-                "truncated .map chunk size",
-            ));
-        };
-        let size = i32::from_le_bytes(size_bytes.try_into().unwrap());
-        pos += 4;
-        if size <= 0 {
-            chunks.push(Vec::new());
-            continue;
-        }
-        let size = size as usize;
-        let Some(src) = body.get(pos..pos.saturating_add(size)) else {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::UnexpectedEof,
-                "truncated .map chunk",
-            ));
-        };
-        pos += size;
-        // `DecompressChunk` (`Map/MapHelper.cs:3358-3378`): one
-        // `ZlibCodec.Inflate(FlushType.Finish)` into the fixed 16384-byte
-        // `dstData` (`AvailableBytesOut = dstData.Length`, `:3368`), output kept
-        // only on `Z_OK`/`Z_STREAM_END` with `TotalBytesOut > 0` (`:3370`,
-        // `:3372`). A stream that overflows the buffer (`Z_BUF_ERROR`), stops
-        // short, or fails its adler/header (`Z_DATA_ERROR`) leaves
-        // `resultLength` 0 and the WHOLE 64×64 chunk is zero-filled
-        // (`:3374-3377`) — any partial output is discarded. A clean stream
-        // that ends early keeps its `TotalBytesOut` bytes and zero-fills the
-        // tail (`:3374-3377`).
         let mut out = vec![0u8; chunk_bytes];
-        let mut decoder = flate2::Decompress::new(true); // zlib wrapper (`ZlibCodec`)
-        let ended = matches!(
-            decoder.decompress(src, &mut out, flate2::FlushDecompress::Finish),
-            Ok(flate2::Status::Ok | flate2::Status::StreamEnd)
-        );
-        if !ended || decoder.total_out() == 0 {
-            out.fill(0); // `:3374-3377` — the whole chunk is default tiles
-        }
+        inflate_next_chunk(body, &mut pos, &mut out)?;
         chunks.push(out);
     }
     Ok(chunks)
@@ -2408,6 +2607,76 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// A07-0182 — `Main.MapFileMetadata` is in-memory (`MapHelper.cs:3079`,
+    /// `FileMetadata.cs:29-33`): the port keeps revision/favourite on
+    /// `WorldMap`, latches them in `load` (`MapHelper.cs:3384`/`:3790`) and
+    /// increments them on save WITHOUT re-reading the existing `.map`.
+    #[test]
+    fn a07_0182_world_map_keeps_map_file_metadata_in_memory() {
+        let world = test_world();
+        let tiles = test_tiles(40, 40);
+        let dir = unique_dir("memmeta");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("mem.map");
+
+        // `FromCurrentSettings` (`FileMetadata.cs:35-43`).
+        let mut m = WorldMap::new(&world);
+        assert_eq!((m.map_file_revision, m.map_file_favourite), (0, false));
+        m.tiles = tiles;
+        m.save_map(&world, &path).unwrap();
+        assert_eq!(
+            tr_core::map::read_map_metadata(&std::fs::read(&path).unwrap()),
+            Some((1, false))
+        );
+        assert_eq!(m.map_file_revision, 1);
+
+        // Rewrite the on-disk metadata to (40, favourite): an implementation
+        // that re-read the file would write 41/true; the in-memory pair writes
+        // 2/false.
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[12..16].copy_from_slice(&40u32.to_le_bytes());
+        bytes[16..24].copy_from_slice(&1u64.to_le_bytes());
+        std::fs::write(&path, &bytes).unwrap();
+        m.save_map(&world, &path).unwrap();
+        assert_eq!(
+            tr_core::map::read_map_metadata(&std::fs::read(&path).unwrap()),
+            Some((2, false)),
+            "no file re-read: the in-memory revision 1 increments to 2"
+        );
+        assert_eq!((m.map_file_revision, m.map_file_favourite), (2, false));
+
+        // `WorldMap::load` latches the file's header metadata
+        // (`MapHelper.cs:3384`/`:3790`).
+        let mut loaded = WorldMap::new(&world);
+        assert!(loaded.load(&world, &path));
+        assert_eq!(
+            (loaded.map_file_revision, loaded.map_file_favourite),
+            (2, false)
+        );
+
+        // Favourite rides load -> save (`FileMetadata.cs:22-33`).
+        bytes = std::fs::read(&path).unwrap();
+        bytes[12..16].copy_from_slice(&7u32.to_le_bytes());
+        bytes[16..24].copy_from_slice(&1u64.to_le_bytes());
+        std::fs::write(&path, &bytes).unwrap();
+        let mut fav = WorldMap::new(&world);
+        assert!(fav.load(&world, &path));
+        assert_eq!((fav.map_file_revision, fav.map_file_favourite), (7, true));
+        fav.save_map(&world, &path).unwrap();
+        assert_eq!(
+            tr_core::map::read_map_metadata(&std::fs::read(&path).unwrap()),
+            Some((8, true))
+        );
+        assert_eq!((fav.map_file_revision, fav.map_file_favourite), (8, true));
+
+        // An absent file resets the metadata to FromCurrentSettings
+        // (`WorldMap.cs:185-189`).
+        let absent = dir.join("absent.map");
+        assert!(!fav.load(&world, &absent));
+        assert_eq!((fav.map_file_revision, fav.map_file_favourite), (0, false));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// A successful load copies the tiles and arms the whole-texture upload; a
     /// missing file changes nothing.
     #[test]
@@ -2505,6 +2774,71 @@ mod tests {
             loaded.iter().all(|t| !tr_core::map::is_revealed(*t)),
             "the failed chunk stays the C# zero fill"
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A07-0183 — `LoadMapVersionCompressed` (`MapHelper.cs:3406`,
+    /// `:3561-3618`) inflates and decodes ONE 64×64 chunk at a time into a
+    /// single reusable 16 KB buffer. A 100x80 world is a 2x2 chunk grid: the
+    /// streaming loader must place every chunk in its own corner and still
+    /// reject a structurally truncated chunk stream.
+    #[test]
+    fn a07_0183_compressed_map_streams_chunks_one_buffer_at_a_time() {
+        use std::io::Write;
+        let mut world = World::new("Terrustaria".into(), 100, 80);
+        world.world_id = 77;
+        let t = color_table();
+        let mut bytes = tr_core::map::write_map_header_with_metadata(&world, 3, false);
+        bytes[..4].copy_from_slice(
+            &(tr_core::map::MAP_FORMAT_VERSION | tr_core::map::MAP_VERSION_COMPRESSED_FLAG)
+                .to_le_bytes(),
+        );
+        bytes.extend_from_slice(&tr_core::map::write_option_tables());
+        let mut seeds: Vec<(usize, usize, u16)> = Vec::new();
+        // 2x2 chunks: chunk l holds one revealed tile at its own local cell.
+        for l in 0..4usize {
+            let (cx, cy) = (l % 2, l / 2);
+            let (lx, ly) = (3 + l, 5 + l);
+            let ty = t.tile_lookup[2 + l];
+            let mut chunk = vec![0u8; 64 * 64 * 4];
+            let n = ly * 64 + lx;
+            chunk[n * 4..n * 4 + 2].copy_from_slice(&ty.to_le_bytes());
+            chunk[n * 4 + 2] = 200;
+            let (gx, gy) = (cx * 64 + lx, cy * 64 + ly);
+            assert!(gx < 100 && gy < 80);
+            seeds.push((gx, gy, ty));
+            let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(6));
+            enc.write_all(&chunk).unwrap();
+            let z = enc.finish().unwrap();
+            bytes.extend_from_slice(&(z.len() as i32).to_le_bytes());
+            bytes.extend_from_slice(&z);
+        }
+        let dir = unique_dir("streamchunks");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.map");
+        std::fs::write(&path, &bytes).unwrap();
+        let mut loaded = vec![MapTile::default(); 100 * 80];
+        assert!(load_map_file(&world, &mut loaded, &path).unwrap());
+        for &(gx, gy, ty) in &seeds {
+            let got = loaded[gy * 100 + gx];
+            assert_eq!(got.ty, ty, "chunk tile at ({gx},{gy})");
+            assert_eq!(got.light, 200);
+        }
+        assert_eq!(
+            loaded.iter().filter(|tile| tile.ty != 0).count(),
+            4,
+            "one revealed tile per chunk, nothing smeared"
+        );
+
+        // A truncated chunk stream (the size word promises 10 bytes, only 2
+        // follow) is still `Rejected`, never a partial map.
+        let prefix = read_map_prefix(&bytes).unwrap().unwrap();
+        let mut cut = bytes[..prefix.body_offset].to_vec();
+        cut.extend_from_slice(&10i32.to_le_bytes());
+        cut.extend_from_slice(&[1, 2]);
+        std::fs::write(&path, &cut).unwrap();
+        let mut truncated = vec![MapTile::default(); 100 * 80];
+        assert!(!load_map_file(&world, &mut truncated, &path).unwrap());
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -2670,6 +3004,16 @@ mod tests {
         w.spawn_x = 10;
         w.spawn_y = 40;
         w
+    }
+
+    /// A `SceneMetrics` snapshot whose `TileCenter` matches the live hitbox
+    /// centre (`SceneMetrics.cs:333-334`) — the export's `sceneArea` source
+    /// (`MapHelper.cs:1820`) for tests that drive `update_with_scene`.
+    fn scene_at_player(p: &Player) -> SceneMetrics {
+        let mut s = SceneMetrics::new();
+        let (cx, cy) = p.center();
+        s.tile_center = ((cx as i32) >> 4, (cy as i32) >> 4);
+        s
     }
 
     #[test]
@@ -3060,9 +3404,10 @@ mod tests {
         // export with mapDelay=0 is call #5. The simplified cadence is a
         // deliberate deviation recorded in docs/ANALYSIS.md (c6437); under
         // the real `mapDelay = 2` both sides first export on call #9.
+        let scene = scene_at_player(&p);
         m.map_time_max = 3;
         m.map_delay = 0;
-        m.update(&world, Some(&p), &light, true, 0.016);
+        m.update_with_scene(&world, Some(&p), &light, true, 0.016, Some(&scene));
         assert!(
             m.tiles.iter().any(|t| t.light > 0),
             "the forced map_delay=0 tick exports (port cadence, docs/ANALYSIS.md)"
@@ -3070,11 +3415,11 @@ mod tests {
         let _ = m.take_dirty();
         // The next three calls advance the 4-state cycle without exporting.
         for _ in 0..3 {
-            m.update(&world, Some(&p), &light, true, 0.016);
+            m.update_with_scene(&world, Some(&p), &light, true, 0.016, Some(&scene));
         }
         assert!(m.take_dirty().is_empty(), "nothing exports mid-cycle");
         // The fifth call is the next `MinimapUpdate`: it exports again.
-        m.update(&world, Some(&p), &light, true, 0.016);
+        m.update_with_scene(&world, Some(&p), &light, true, 0.016, Some(&scene));
         assert!(m.take_dirty().is_empty(), "the map is already fully revealed");
         assert_eq!(
             m.map_time(),
@@ -3354,7 +3699,8 @@ mod tests {
         assert_eq!((light.visible_w, light.visible_h), (120, 68));
         let mut m = WorldMap::new(&world);
         m.map_delay = 0; // the mapTime witness, not the mapDelay one
-        m.update(&world, Some(&p), &light, true, 0.3);
+        let scene = scene_at_player(&p);
+        m.update_with_scene(&world, Some(&p), &light, true, 0.3, Some(&scene));
         // `LightingEngine.cs:252` exports the visible rect itself (the
         // `_activeProcessedArea ±28` collapses because the scan area is
         // already padded). Assert the whole window, not one cell.
@@ -3417,7 +3763,11 @@ mod tests {
         let light = LightMap::compute(&world, 100, 0, 219, 67, &LightParams::default());
         let mut m = WorldMap::new(&world);
         m.map_delay = 0;
-        m.update(&world, Some(&p), &light, true, 1.0);
+        // A07-0180: the box uses the scan snapshot's TileCenter, which the
+        // scan computes from this live hitbox centre (`SceneMetrics.cs:333`).
+        let scene = scene_at_player(&p);
+        assert_eq!(scene.tile_center, (100, 102));
+        m.update_with_scene(&world, Some(&p), &light, true, 1.0, Some(&scene));
         // cy = ((1600 + 38) as i32) >> 4 = 102; cy - 124/2 = 40 (the fixed
         // 42-px centre gave 101 -> 39). cx = 100 -> the 169-wide scene box
         // ends at 16 + 169 = 185, the 124-tall box starts at 40 and the
@@ -3447,7 +3797,8 @@ mod tests {
         let mut m = WorldMap::new(&world);
         m.map_time_max = 2;
         m.map_delay = 0; // the mapEnabled witness, not the mapDelay one
-        m.update(&world, Some(&p), &light, false, 0.016);
+        let scene = scene_at_player(&p);
+        m.update_with_scene(&world, Some(&p), &light, false, 0.016, Some(&scene));
         assert!(m.tiles.iter().all(|t| t.light == 0), "the gate refuses");
         assert!(m.take_dirty().is_empty());
         // The modern `ExportToMiniMap` path has no `mapTime` arm (the legacy
@@ -3455,10 +3806,10 @@ mod tests {
         assert_eq!(m.map_time(), 0, "the modern export leaves mapTime alone");
         // The next `MinimapUpdate` slot (4 calls later) with the gate open
         // reveals.
-        m.update(&world, Some(&p), &light, false, 0.016);
-        m.update(&world, Some(&p), &light, false, 0.016);
-        m.update(&world, Some(&p), &light, false, 0.016);
-        m.update(&world, Some(&p), &light, true, 0.016);
+        m.update_with_scene(&world, Some(&p), &light, false, 0.016, Some(&scene));
+        m.update_with_scene(&world, Some(&p), &light, false, 0.016, Some(&scene));
+        m.update_with_scene(&world, Some(&p), &light, false, 0.016, Some(&scene));
+        m.update_with_scene(&world, Some(&p), &light, true, 0.016, Some(&scene));
         assert!(m.tiles.iter().any(|t| t.light > 0), "enabled exports");
     }
 
@@ -3491,33 +3842,34 @@ mod tests {
         );
         let mut m = WorldMap::new(&world);
         assert_eq!(m.map_delay(), 2, "the Main.cs:232 ctor value");
+        let scene = scene_at_player(&p);
         // The first `MinimapUpdate` (call 1) decrements to 1 and skips. The
         // calls between it and the next `MinimapUpdate` leave the counter
         // alone (`ProcessArea` switches on the state).
-        m.update(&world, Some(&p), &light, true, 0.016);
+        m.update_with_scene(&world, Some(&p), &light, true, 0.016, Some(&scene));
         assert_eq!(m.map_delay(), 1);
         assert!(m.tiles.iter().all(|t| t.light == 0), "skip 1");
         assert!(m.update_map.is_none(), "no slot arming during the skip");
         for _ in 0..3 {
-            m.update(&world, Some(&p), &light, true, 0.016);
+            m.update_with_scene(&world, Some(&p), &light, true, 0.016, Some(&scene));
         }
         assert_eq!(m.map_delay(), 1, "no decrement outside MinimapUpdate");
         assert!(m.tiles.iter().all(|t| t.light == 0), "still skipped");
         // The second `MinimapUpdate` (call 5) decrements to 0 and still skips.
-        m.update(&world, Some(&p), &light, true, 0.016);
+        m.update_with_scene(&world, Some(&p), &light, true, 0.016, Some(&scene));
         assert_eq!(m.map_delay(), 0);
         assert!(m.tiles.iter().all(|t| t.light == 0), "skip 2");
         for _ in 0..3 {
-            m.update(&world, Some(&p), &light, true, 0.016);
+            m.update_with_scene(&world, Some(&p), &light, true, 0.016, Some(&scene));
         }
         // The third `MinimapUpdate` (call 9) exports.
-        m.update(&world, Some(&p), &light, true, 0.016);
+        m.update_with_scene(&world, Some(&p), &light, true, 0.016, Some(&scene));
         assert!(m.tiles[world.index(px, py)].light > 0, "the export runs");
         assert!(m.update_map.is_some(), "the slot arms");
         // The world-load re-arm (`WorldGen.cs:6895`) skips two again.
         let mut m = WorldMap::new(&world);
         m.reset_map_delay();
-        m.update(&world, Some(&p), &light, true, 0.016);
+        m.update_with_scene(&world, Some(&p), &light, true, 0.016, Some(&scene));
         assert!(m.update_map.is_none(), "the re-armed delay skips");
         assert_eq!(m.map_delay(), 1);
     }
@@ -3540,7 +3892,9 @@ mod tests {
         let light = LightMap::compute(&world, 0, 0, 199, 127, &LightParams::default());
         let mut m = WorldMap::new(&world);
         m.map_delay = 0; // the scene-box witness, not the mapDelay one
-        m.update(&world, Some(&p), &light, true, 0.016);
+        let scene = scene_at_player(&p);
+        assert_eq!(scene.tile_center, (100, 41));
+        m.update_with_scene(&world, Some(&p), &light, true, 0.016, Some(&scene));
         // Scene box: cx=100, cy=41 → x [16, 185), y [-21, 103); the world
         // inset 40 trims to x [40, 160), y [40, 88). The processed-area
         // shrink is [28, 172) x [28, 100) — the intersection is
@@ -3616,7 +3970,8 @@ mod tests {
         let mut m = WorldMap::new(&world);
         m.map_delay = 0; // the updateMap witness, not the mapDelay one
         assert!(m.update_map.is_none(), "Main.cs:882 starts null");
-        m.update(&world, Some(&p), &light, true, 0.016);
+        let scene = scene_at_player(&p);
+        m.update_with_scene(&world, Some(&p), &light, true, 0.016, Some(&scene));
         let rect = m.update_map.expect("`LightingEngine.cs:269` arms the slot");
         // The scene box ∩ the light rect ∩ the 40-inset world — the same
         // fold `w4_e18_scene_box_is_the_centred_zone_scan_rect` pins.
@@ -3643,7 +3998,7 @@ mod tests {
         m.update_map = None;
         m.map_time = 0;
         for _ in 0..4 {
-            m.update(&world, Some(&p), &light, true, 0.016);
+            m.update_with_scene(&world, Some(&p), &light, true, 0.016, Some(&scene));
         }
         assert!(m.update_map.is_some(), "the next export re-arms");
     }
@@ -3842,12 +4197,118 @@ mod tests {
         );
         let mut m = WorldMap::new(&world);
         m.map_delay = 0; // the empty-intersect witness, not the mapDelay one
-        m.update(&world, Some(&p), &light, true, 0.016);
+        let scene = scene_at_player(&p);
+        m.update_with_scene(&world, Some(&p), &light, true, 0.016, Some(&scene));
         assert_eq!(
             m.update_map,
             Some([0, 0, 0, 0]),
             "`Rectangle.Empty`, not the inverted rect"
         );
+    }
+
+    /// A07-0180 — `LightingEngine.ExportToMiniMap` intersects the processed
+    /// area with `MapHelper.sceneArea` (`LightingEngine.cs:261`), which
+    /// `CaptureSceneState` builds from `metrics.TileCenter`
+    /// (`MapHelper.cs:1818-1822`) — the SCAN centre, not
+    /// `LocalPlayer.Center`. With an object-tracking camera the scan centre
+    /// moves away from the player; with no snapshot at all the C# static is
+    /// `Rectangle.Empty` (`MapHelper.cs:199`) and nothing reveals.
+    #[test]
+    fn a07_0180_scene_box_uses_scene_tile_center_and_none_is_empty() {
+        let mut world = World::new("t".into(), 400, 200);
+        world.world_surface = 160.0;
+        let mut p = Player::spawn(&world);
+        p.x = 100.0 * TILE_PX;
+        p.y = 100.0 * TILE_PX;
+        // The visible rect sits far right of the player (an object-tracking
+        // camera pan), over tiles the scan snapshot centres on (330, 80).
+        let light = LightMap::compute(&world, 300, 60, 359, 99, &LightParams::default());
+        let mut scene = SceneMetrics::new();
+        scene.tile_center = (330, 80);
+
+        let mut m = WorldMap::new(&world);
+        m.map_delay = 0;
+        m.update_with_scene(&world, Some(&p), &light, true, 0.016, Some(&scene));
+        // Scene box (330, 80): x [246, 415), y [18, 142) — the full visible
+        // rect [300, 360) x [60, 100) inside the world inset [40, 360) x
+        // [40, 160). The old player-centre box (100, 101: x [16, 185)) could
+        // not intersect x [300, 360) at all and revealed nothing.
+        assert_eq!(m.update_map, Some([300, 60, 60, 40]));
+        assert!(m.tiles[world.index(330, 80)].light > 0, "scan centre reveals");
+        assert!(m.tiles[world.index(300, 60)].light > 0, "far corner reveals");
+
+        // `scene == None` is the C# default `sceneArea = Rectangle.Empty`:
+        // the intersect is empty, the slot arms Rectangle.Empty and no tile
+        // reveals even though a player and a light rect are present.
+        let light_at_player = LightMap::compute(&world, 60, 70, 139, 129, &LightParams::default());
+        let mut none = WorldMap::new(&world);
+        none.map_delay = 0;
+        none.update_with_scene(&world, Some(&p), &light_at_player, true, 0.016, None);
+        assert_eq!(none.update_map, Some([0, 0, 0, 0]));
+        assert!(none.tiles.iter().all(|t| t.light == 0), "scene=None reveals nothing");
+        // The public scene-less wrapper behaves the same way.
+        let mut wrapper = WorldMap::new(&world);
+        wrapper.map_delay = 0;
+        wrapper.update(&world, Some(&p), &light_at_player, true, 0.016);
+        assert_eq!(wrapper.update_map, Some([0, 0, 0, 0]));
+        assert!(wrapper.tiles.iter().all(|t| t.light == 0));
+    }
+
+    /// A07-0181 — `MapRenderer.DrawChangesToMap` (`MapRenderer.cs:262-297`)
+    /// coalesces adjacent same-colour changed tiles: a vertical run first, then
+    /// a horizontal run when no vertical one formed; duplicates and
+    /// out-of-bounds dirty entries are ignored.
+    #[test]
+    fn a07_0181_dirty_tiles_coalesce_into_vertical_and_horizontal_runs() {
+        let world = World::new("runs".into(), 8, 8);
+        let table = color_table();
+        let mut tiles = vec![MapTile::default(); 8 * 8];
+        let brick = MapTile::create(table.tile_position + 2, 255, 0);
+        let dirt = MapTile::create(table.dirt_position + 1, 255, 0);
+        let stone = MapTile::create(table.rock_position + 1, 255, 0);
+        assert_ne!(map_tile_rgba(brick, 1, 1), map_tile_rgba(dirt, 2, 2));
+        // Vertical run: (1,1), (1,2), (1,3) same colour.
+        for y in 1..=3 {
+            tiles[world.index(1, y)] = brick;
+        }
+        // Horizontal run: (2,2), (3,2) dirt; their upper neighbours stone.
+        tiles[world.index(2, 2)] = dirt;
+        tiles[world.index(3, 2)] = dirt;
+        tiles[world.index(2, 1)] = stone;
+        tiles[world.index(3, 1)] = stone;
+        // Different colour directly below (1,3): stops the vertical run.
+        tiles[world.index(1, 4)] = stone;
+        // Transparent (ty == 0) neighbours coalesce too (c6397 opacity).
+        tiles[world.index(5, 5)] = MapTile::default();
+        tiles[world.index(6, 5)] = MapTile::default();
+        let dirty = vec![
+            (1, 1), (1, 2), (1, 3), (1, 2), // duplicate
+            (1, 4), (2, 2), (3, 2), (2, 1), (3, 1),
+            (5, 5), (6, 5), (99, 99), // out of bounds ignored
+        ];
+        let runs = coalesce_dirty_runs(&world, &tiles, &dirty);
+        let rgba = |x: i32, y: i32| map_tile_rgba(tiles[world.index(x, y)], x, y);
+        let has = |x: i32, y: i32, w: u32, h: u32| {
+            runs.contains(&MapRun { x, y, w, h, rgba: rgba(x, y) })
+        };
+        assert!(has(1, 1, 1, 3), "vertical run: {runs:?}");
+        assert!(has(1, 4, 1, 1), "colour change stops the vertical run");
+        assert!(has(2, 1, 2, 1), "horizontal run of stone: {runs:?}");
+        assert!(has(2, 2, 2, 1), "horizontal run of dirt: {runs:?}");
+        assert!(has(5, 5, 2, 1), "transparent run: {runs:?}");
+        // Every in-bounds dirty tile is covered exactly once, and the number
+        // of uploads is far below the number of dirty entries.
+        let mut seen = std::collections::HashSet::new();
+        for run in &runs {
+            assert!(run.w == 1 || run.h == 1, "runs are 1-wide or 1-tall");
+            for dy in 0..run.h as i32 {
+                for dx in 0..run.w as i32 {
+                    assert!(seen.insert((run.x + dx, run.y + dy)));
+                }
+            }
+        }
+        assert_eq!(seen.len(), 10, "11 entries minus duplicate and OOB");
+        assert_eq!(runs.len(), 5, "runs: {runs:?}");
     }
 
     /// W4-f46 witness (written, not run — code-only): the world-load
@@ -4090,6 +4551,21 @@ mod tests {
         );
     }
 
+    /// A09-0054 — `Main.cs:56905-56920` is the sequential lower/upper `if`
+    /// pair: a sub-20-tile world inverts the bounds and the upper assignment
+    /// wins (the old `f32::clamp` panicked on `min > max`).
+    #[test]
+    fn a09_0054_map_clamp_pos_survives_a_tiny_world() {
+        let tiny = World::new("tiny".into(), 8, 8);
+        // X: 0 -> 10 -> upper (8 - 10 = -2) wins; Y: 0 -> 10 -> (8 - 19 = -11) wins.
+        assert_eq!(map_clamp_pos([0.0, 0.0], &tiny), [-2.0, -11.0]);
+        assert_eq!(map_clamp_pos([1e6, 1e6], &tiny), [-2.0, -11.0]);
+        // Only the height inverts (29 is the floor): X clamps normally, Y
+        // lands on `20 - 19 = 1`.
+        let flat = World::new("flat".into(), 260, 20);
+        assert_eq!(map_clamp_pos([-5.0, 15.0], &flat), [10.0, 1.0]);
+    }
+
     #[test]
     fn drag_pan_is_cursor_pixels_over_scale() {
         // `Main.cs:55355-55358`: `0.06255 * 16` ≈ 1, so 100 px at scale 2.5 ≈ 40
@@ -4139,6 +4615,23 @@ mod tests {
             "the single quad sits below the snapped row by frac(1800 * scale)"
         );
         assert!(overshoot > 0.99 && overshoot < 1.0, "< 1 px: {overshoot}");
+    }
+
+    /// A07-0179 — the single-quad vertical 1800-row snap stays the documented,
+    /// accepted LOW deviation c0728 (`docs/ANALYSIS.md`, "Single-quad vertical
+    /// 1800-row snap"): reproducing the C# per-1800-row `(int)(j * 1800 *
+    /// scale)` bands would split every quad. The geometry functions keep the
+    /// c0728 pointers and the `c0728` witness stays above.
+    #[test]
+    fn a07_0179_vertical_1800_row_snap_stays_documented_c0728() {
+        let analysis_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/ANALYSIS.md");
+        let analysis = std::fs::read_to_string(&analysis_path)
+            .expect("docs/ANALYSIS.md is part of the repo");
+        assert!(analysis.contains("Single-quad vertical 1800-row snap (c0728"));
+        let source = include_str!("map.rs");
+        assert!(source.contains("c0728_vertical_target_snap_is_an_accepted_single_quad_deviation"));
+        assert!(source.contains("Documented single-quad simplification (AUDIT 3 c0728)"));
     }
 
     #[test]
@@ -4933,6 +5426,29 @@ mod tests {
         encoder.write_all(S1_L5_BODY).unwrap();
         let deflated = encoder.finish().unwrap();
         std::fs::write(path, &deflated).unwrap();
+    }
+
+    /// A09-0158 / `MapHelper.InternalSaveMap` -> `FileUtilities.WriteAllBytes`
+    /// -> `RemoveReadOnlyAttribute` (`FileUtilities.cs:145`): saving the map
+    /// over a read-only target clears the attribute and succeeds.
+    #[test]
+    fn a09_0158_map_save_clears_read_only_on_the_target() {
+        let dir = unique_dir("readonly-map");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("42.map");
+        std::fs::write(&path, b"stale").unwrap();
+        let mut perms = std::fs::metadata(&path).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&path, perms).unwrap();
+        let world = test_world();
+        let tiles = test_tiles(40, 40);
+        save_map_file(&world, &tiles, &path).expect("map save replaces a read-only target");
+        assert!(
+            !std::fs::metadata(&path).unwrap().permissions().readonly(),
+            "the replaced .map is writable again"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
     }
 }
 

@@ -142,6 +142,24 @@ pub struct LightMap {
     /// Which `water_decay` slot the next blur reads/writes; flipped on
     /// `Present` (`LightingEngine.cs:140`).
     pub(super) water_decay_parity: usize,
+    /// A06-0091: the Scan call's seed-time snapshot (`ProcessScan`,
+    /// `LightingEngine.cs:118-129`). `TileLightScanner` seeds the working map
+    /// with the `Main` statics and the `GetAreaToLight` rect of the Scan call;
+    /// the Blur call one `LightTiles` later (`:131-136,144-209`) only supplies
+    /// the decay/buff/waterStyle fields and blurs that seeded map. `None` =
+    /// no Scan step since construction / [`LightMap::rebuild`].
+    scan_snapshot: Option<ScanSnapshot>,
+}
+
+/// A06-0091: the seed-time inputs of the engine's Scan state (2): the frame's
+/// `LightParams` and the inclusive `Main.GetAreaToLight` tile rect.
+#[derive(Clone, Copy)]
+pub struct ScanSnapshot {
+    pub params: LightParams,
+    pub x0: i32,
+    pub y0: i32,
+    pub x1: i32,
+    pub y1: i32,
 }
 
 impl Default for LightMap {
@@ -201,7 +219,30 @@ impl LightMap {
             // `LightMap()` constructor (`LightMap.cs:49-53`).
             water_decay: [DEFAULT_WATER_DECAY; 2],
             water_decay_parity: 0,
+            scan_snapshot: None,
         }
+    }
+
+    /// `LightingEngine.Rebuild` (`LightingEngine.cs:240-247`), driven by
+    /// `Lighting.Initialize` (`Lighting.cs:89-98`) at startup, on every
+    /// `SetDisplayMode` resolution change (`Main.cs:68265`) and around every
+    /// capture chunk (`Main.cs:58332`, `:58692`): both processed areas become
+    /// `Rectangle.Empty`, the 4-state cycle restarts at `MinimapUpdate` (0)
+    /// and both light maps are replaced by fresh `LightMap()` instances
+    /// (default water-decay slots, blur RNG, empty colours/mask, no cache).
+    /// A06-0090.
+    pub fn rebuild(&mut self) {
+        let generation = self.generation.wrapping_add(1);
+        *self = Self::new();
+        // Keep the world-instance cache key monotonic across the reset.
+        self.generation = generation;
+    }
+
+    /// A06-0091: record the Scan call's frame statics and area; the next
+    /// `compute_into*` (the Blur call) seeds with them while keeping its own
+    /// `params` decay/buff/waterStyle fields.
+    pub fn set_scan_snapshot(&mut self, snapshot: ScanSnapshot) {
+        self.scan_snapshot = Some(snapshot);
     }
 
     /// `LightMap.Clear` (`LightMap.cs:70-77`): zero the stored colours; the
@@ -217,6 +258,9 @@ impl LightMap {
         self.valid_y0 = 1;
         self.valid_x1 = 0;
         self.valid_y1 = 0;
+        // `LightMap.Clear` zeroes the working map's mask too (`LightMap.cs:
+        // 70-79`), so a Scan snapshot pending for the next Blur is dropped.
+        self.scan_snapshot = None;
         self.generation = self.generation.wrapping_add(1);
     }
 
@@ -475,6 +519,41 @@ impl LightMap {
         lights: &[DynamicLight],
         lights_key: u64,
     ) {
+        // A06-0091: the fused compute runs on the Blur call. If a Scan
+        // snapshot exists, seed with the Scan call's statics and area
+        // (`ProcessScan`, `LightingEngine.cs:99-102,118-129`) and keep this
+        // call's `params` for the blur-time fields (`UpdateLightDecay` /
+        // `ApplyPerFrameLights` / `Blur`, `:103-107,131-136,144-209`): the seed
+        // fields are everything `TileLightScanner` reads; the blur-only ones
+        // are `water_style`, `air_light_decay`, `solid_light_decay` and the
+        // four buff flags.
+        let mut effective = *params;
+        let (x0, y0, x1, y1) = if let Some(scan) = self.scan_snapshot {
+            let s = &scan.params;
+            effective.sky = s.sky;
+            effective.hell_glow = s.hell_glow;
+            effective.mouse_text_color = s.mouse_text_color;
+            effective.demon_torch = s.demon_torch;
+            effective.disco = s.disco;
+            effective.global_time = s.global_time;
+            effective.time_for_visuals = s.time_for_visuals;
+            effective.time = s.time;
+            effective.day_time = s.day_time;
+            effective.raining = s.raining;
+            effective.shimmer_darken = s.shimmer_darken;
+            effective.shimmer_alpha = s.shimmer_alpha;
+            effective.sundial_cooldown = s.sundial_cooldown;
+            effective.moondial_cooldown = s.moondial_cooldown;
+            effective.cage_mode = s.cage_mode;
+            effective.rng_seed = s.rng_seed;
+            effective.draw_invisible_walls = s.draw_invisible_walls;
+            effective.net_mode = s.net_mode;
+            effective.my_player = s.my_player;
+            (scan.x0, scan.y0, scan.x1, scan.y1)
+        } else {
+            (x0, y0, x1, y1)
+        };
+        let params = &effective;
         let mut key = params.key(world.revision);
         // B2: the wall-paint / Echo / Glow setters mutate only `World::extras`
         // and now also bump `revision`; the fold stays as an exact
@@ -657,7 +736,14 @@ fn seed_row_range(
             continue;
         }
         let tile = &world.tiles[row + x as usize];
-        mask_row[lx] = mask_of(tile, x, y, params.draw_invisible_walls, world);
+        mask_row[lx] = mask_of(
+            tile,
+            x,
+            y,
+            params.draw_invisible_walls,
+            world,
+            params.day_time,
+        );
         let c = seed(world, tile, x, y, params);
         if c[0] > 0.0 || c[1] > 0.0 || c[2] > 0.0 {
             lit += 1;
@@ -1037,11 +1123,11 @@ mod tests {
         w.tiles[i].flags |= FLAG_ACTIVE;
         w.set_invisible_block(4, 4, true);
         assert!(
-            blur::mask_of(&w.tiles[i], 4, 4, false, &w) != blur::Mask::Solid,
+            blur::mask_of(&w.tiles[i], 4, 4, false, &w, true) != blur::Mask::Solid,
             "hidden invisible block must not form the Solid mask"
         );
         assert_eq!(
-            blur::mask_of(&w.tiles[i], 4, 4, true, &w),
+            blur::mask_of(&w.tiles[i], 4, 4, true, &w, true),
             blur::Mask::Solid,
             "shown invisible block keeps blocking"
         );
@@ -1050,7 +1136,7 @@ mod tests {
         w.tiles[j].kind = 1;
         w.tiles[j].flags |= FLAG_ACTIVE;
         assert_eq!(
-            blur::mask_of(&w.tiles[j], 5, 4, false, &w),
+            blur::mask_of(&w.tiles[j], 5, 4, false, &w, true),
             blur::Mask::Solid
         );
     }
@@ -1065,14 +1151,35 @@ mod tests {
         w.tiles[i].kind = 1; // stone: TILE_BLOCK_LIGHT
         w.tiles[i].flags |= FLAG_ACTIVE;
         assert_eq!(
-            blur::mask_of(&w.tiles[i], 4, 4, false, &w),
+            blur::mask_of(&w.tiles[i], 4, 4, false, &w, true),
             blur::Mask::Solid
         );
         w.tiles[i].flags |= crate::tile::FLAG_INACTIVE;
         assert_ne!(
-            blur::mask_of(&w.tiles[i], 4, 4, false, &w),
+            blur::mask_of(&w.tiles[i], 4, 4, false, &w, true),
             blur::Mask::Solid,
             "actuated block must not form the Solid mask"
+        );
+    }
+
+    /// A06-0044: `GetTileMask` → `LightIsBlocked` reads the live
+    /// `Main.tileBlockLight[718]` toggled by `UpdateTime` (`Main.cs:66996-67003`):
+    /// StarCloud is air to the mask by day and `Solid` at night.
+    #[test]
+    fn a06_0044_star_cloud_mask_follows_day_time() {
+        let mut w = World::new("t".into(), 8, 8);
+        let i = w.index(4, 4);
+        w.tiles[i].kind = 718;
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        assert_ne!(
+            blur::mask_of(&w.tiles[i], 4, 4, false, &w, true),
+            blur::Mask::Solid,
+            "day StarCloud must stay air to the mask"
+        );
+        assert_eq!(
+            blur::mask_of(&w.tiles[i], 4, 4, false, &w, false),
+            blur::Mask::Solid,
+            "night StarCloud must form the Solid mask"
         );
     }
 
@@ -1429,5 +1536,91 @@ mod tests {
         let mut c = [0.0f32, n, 0.0];
         liquid_light(&t, &mut c, &p);
         assert_eq!(c[1], n, "green at the base must survive");
+    }
+
+    /// A06-0090 — `LightingEngine.Rebuild` (`LightingEngine.cs:240-247`) via
+    /// `Lighting.Initialize` (`Lighting.cs:89-98`): the processed area becomes
+    /// `Rectangle.Empty`, the 4-state cycle restarts at `MinimapUpdate` (0),
+    /// both water-decay slots and the pinned blur RNG return to a fresh
+    /// `LightMap()` and the cache is invalidated (`get` reads zero, generation
+    /// advances so downstream caches never serve the old colours).
+    #[test]
+    fn a06_0090_rebuild_resets_engine_state_area_and_water_decay() {
+        let mut w = World::new("t".into(), 64, 400);
+        w.world_surface = 10.0;
+        let mut map = LightMap::new();
+        map.compute_into(
+            &w,
+            20,
+            4,
+            30,
+            8,
+            &LightParams {
+                water_style: 2,
+                ..Default::default()
+            },
+        );
+        assert!(map.get(25, 6)[0] > 0.9, "sky lit before the rebuild");
+        assert_ne!(map.water_decay[0], DEFAULT_WATER_DECAY);
+        map.engine_state = 3;
+        let gen_before = map.generation();
+        map.rebuild();
+        assert_eq!(map.engine_state, 0, "state restarts at MinimapUpdate");
+        assert_eq!((map.x0, map.y0, map.w, map.h), (0, 0, 0, 0));
+        assert_eq!(
+            (map.visible_x0, map.visible_y0, map.visible_w, map.visible_h),
+            (0, 0, 0, 0)
+        );
+        assert_eq!(map.get(25, 6), [0.0; 3], "GetColor returns 0 outside Empty");
+        assert_eq!(map.water_decay, [DEFAULT_WATER_DECAY; 2]);
+        assert_eq!(map.water_decay_parity, 0);
+        assert_eq!(map.blur_rng.seed, FastRandom::new(0).seed);
+        assert_eq!(map.generation(), gen_before.wrapping_add(1));
+    }
+
+    /// A06-0091 — `LightingEngine.cs:99-107,118-136`: the Scan call seeds the
+    /// working map with its own frame's statics and `GetAreaToLight` area
+    /// (`ProcessScan`), and the Blur call one `LightTiles` later only supplies
+    /// `UpdateLightDecay`'s waterStyle/buff fields and blurs that seeded map.
+    /// The fused Rust compute must therefore take the seed fields + area from
+    /// the Scan snapshot, not from the Blur frame's params.
+    #[test]
+    fn a06_0091_blur_uses_scan_snapshot_seed_fields_and_area() {
+        let mut w = World::new("t".into(), 64, 400);
+        w.world_surface = 10.0;
+        let scan = LightParams {
+            sky: [1.0; 3],
+            mouse_text_color: 255,
+            ..Default::default()
+        };
+        let blur_frame = LightParams {
+            sky: [0.0; 3],
+            mouse_text_color: 190,
+            water_style: 2,
+            ..Default::default()
+        };
+        let mut map = LightMap::new();
+        map.set_scan_snapshot(ScanSnapshot {
+            params: scan,
+            x0: 20,
+            y0: 4,
+            x1: 30,
+            y1: 8,
+        });
+        // The Blur frame asks for a different view and a black sky.
+        map.compute_into(&w, 24, 6, 34, 10, &blur_frame);
+        let c = map.get(25, 6);
+        assert!(c[0] > 0.9, "the Scan-frame sky must seed the map, got {c:?}");
+        assert_eq!(
+            (map.visible_x0, map.visible_y0, map.visible_w, map.visible_h),
+            (20, 4, 11, 5),
+            "the presented area is the Scan call's area"
+        );
+        // The blur-time water decay still comes from the Blur call's params
+        // (`UpdateLightDecay`, `LightingEngine.cs:150-185`).
+        assert_eq!(map.water_decay[0], [0.94 * 0.91, 0.85 * 0.91, 1.01 * 0.91]);
+        // Without a Scan snapshot the same params seed a black-sky map.
+        let dark = LightMap::compute(&w, 24, 6, 34, 10, &blur_frame);
+        assert_eq!(dark.get(25, 6), [0.0; 3], "the Blur frame's own sky is black");
     }
 }

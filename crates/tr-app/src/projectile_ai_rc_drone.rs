@@ -103,14 +103,20 @@ pub(crate) fn ai_remote_control_car(
         let flag2 = bits & (1 << 4) != 0; // the jump latch
         let mut flag3 = bits & (1 << 5) != 0; // the fly mode
         let mut out: u8 = 0;
+        // A05-0075 / `Projectile.cs:38747` — the C# reads
+        // `player.LocalInputCache` (snapshot before the operating-entity
+        // zeroing); `sync_input` returns that cache while operating.
         let (cl, cr, cu, cd, cj) = match player {
-            Some(pl) => (
-                pl.control_left,
-                pl.control_right,
-                pl.control_up,
-                pl.control_down,
-                pl.control_jump,
-            ),
+            Some(pl) => {
+                let c = pl.sync_input();
+                (
+                    c.control_left,
+                    c.control_right,
+                    c.control_up,
+                    c.control_down,
+                    c.control_jump,
+                )
+            }
             None => (false, false, false, false, false),
         };
         if cl {
@@ -432,7 +438,8 @@ pub(crate) fn ai_remote_control_car(
         }
     }
     // `:39107-39114` — the rotation latch, the 16-speed clamp, the light
-    // (skip), the timeLeft refresh and the section check (skip).
+    // (skip), the timeLeft refresh; the section check is queued by the pool
+    // dispatch (`pending_section_checks`, A09-0188).
     p.ai[1] = p.rot;
     if p.vel.length() > 16.0 {
         p.vel *= 16.0 / p.vel.length();
@@ -457,9 +464,9 @@ pub(crate) fn ai_remote_control_car(
 ///
 /// The port keeps `gravDir = 1` (no gravity-flip system — the `mounted_top`
 /// precedent), so `flag2` is false and the input XOR folds to the raw keys.
-/// `Main.DroneCameraTracker.Track` (`:41638`) and
-/// `CheckSectionsInCaseOwnerIsWatching` (`:41753`) are camera/section
-/// bookkeeping — skipped. The tracked-loop sound (`SoundID.JimsDrone`,
+/// `Main.DroneCameraTracker.Track` (`:41638`) is camera bookkeeping — skipped;
+/// `CheckSectionsInCaseOwnerIsWatching` (`:41753`) is queued by the pool
+/// dispatch (`pending_section_checks`, A09-0188). The tracked-loop sound (`SoundID.JimsDrone`,
 /// `:41669-41682`) rides the `EngineLoop` cue (W4-d80): the volume/pitch
 /// envelope from the `localAI[0]`/`[1]` engine-speed state, the ensure into
 /// `localAI[2]` and the per-tick follow.
@@ -517,8 +524,13 @@ pub(crate) fn ai_jims_drone(
         }
         // `gravDir == -1` folds false (the port keeps gravDir = 1).
         let flag2 = false;
+        // A05-0075 / `Projectile.cs:41626` — `player.LocalInputCache` via
+        // `sync_input` (raw snapshot before the operating-entity zeroing).
         let (cl, cr, cu, cd) = player
-            .map(|pl| (pl.control_left, pl.control_right, pl.control_up, pl.control_down))
+            .map(|pl| {
+                let c = pl.sync_input();
+                (c.control_left, c.control_right, c.control_up, c.control_down)
+            })
             .unwrap_or((false, false, false, false));
         // BitsByte: bit0 = left ^ flag2, bit1 = right ^ flag2, bit2 = up,
         // bit3 = down.
@@ -659,7 +671,8 @@ pub(crate) fn ai_jims_drone(
             }
         }
     }
-    // CheckSectionsInCaseOwnerIsWatching — skipped (section bookkeeping).
+    // CheckSectionsInCaseOwnerIsWatching — the pool dispatch queues the check
+    // (`pending_section_checks`, A09-0188).
 }
 
 /// `Collision.SlopeCollision(vector, velocity, colWidth, colHeight, 0f,
@@ -951,20 +964,17 @@ pub(crate) fn drone_move_rng(
             velocity.y = -last_velocity.y * 0.25;
         }
     }
-    // `:17037-17040` — `if (!active) return;` runs before `UpdatePosition`
-    // (`:20466`), so a toy-breaker death tick leaves `position` at its
-    // pre-step value; the type-1020 arm's reflected `velocity`
-    // (`:18073-18083`) is still stored on the projectile.
-    // `UpdatePosition` (`:20460-20467`) — `wet ? position += wetVelocity :
-    // position += velocity` (c18510/c18512/c18513).
-    if p.active {
-        if p.wet {
-            position += wet_velocity;
-        } else {
-            position += velocity;
-        }
-        p.pos = position;
+    // A04-0079 / `:19878` → `:20460-20467` — `UpdatePosition` runs at the END
+    // of `HandleMovement`, BEFORE Update's `if (!active) return;` (`:17037`),
+    // so a toy-breaker death tick still integrates: `wet ? position +=
+    // wetVelocity : position += velocity` (c18510/c18512/c18513), with the
+    // type-1020 arm's reflected `velocity` (`:18073-18083`).
+    if p.wet {
+        position += wet_velocity;
+    } else {
+        position += velocity;
     }
+    p.pos = position;
     p.vel = velocity;
     // `:19879-19884` — the tail `Collision.SwitchTiles(position + vector25,
     // colWidth, colHeight, oldPosition + vector25, 4)`: `!flag2 && !flag4 &&
@@ -1570,10 +1580,13 @@ mod tests {
         assert_eq!(p.time_left, 0, "Kill() zeroes timeLeft (`:71799`)");
         assert_eq!(rng.draws, vec![(0, 3)], "Kill() does not return — Next(3) drawn");
         assert_eq!(p.vel, Vec2::new(-1.5, 0.0), "the 1020 arm: -6 × 0.25");
+        // A04-0079 — UpdatePosition runs at the end of HandleMovement
+        // (`:19878` → `:20466`) BEFORE Update's `if (!active) return;`
+        // (`:17037`), so the death tick still adds the reflected -1.5.
         assert_eq!(
             p.pos,
-            Vec2::new(320.0, 324.0),
-            "!active returns before UpdatePosition (`:17037-17040`)"
+            Vec2::new(318.5, 324.0),
+            "UpdatePosition still integrates after the toy-breaker Kill (`:20466`)"
         );
     }
 

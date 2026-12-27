@@ -9,8 +9,9 @@
 //! via [`body_glow_plan`]): the per-row sheet id, tint class and 4-copy ghost
 //! ring for the plain `DrawNPC` body arms. The arms that already have their
 //! own dedicated draws (427/426, 541, 568/569, 520, 416, 548, 493/507/422/517)
-//! and the still-unwired complex arms (DD2 551/564/565, 402's oldPos trail,
-//! 381's rider frame) are skipped by [`body_glow_plan`].
+//! and the dedicated glow overlays (DD2 551/564/565, 402's oldPos trail/head,
+//! 381's rider frame — `render/entities.rs` `draw_npc_dedicated_glow_overlays`)
+//! are skipped by [`body_glow_plan`].
 //!
 //! Census notes (verbatim source state, not port gaps):
 //! - The Firefly 355 / LightningBug 358 arms draw the NAMED sheets
@@ -111,9 +112,14 @@ pub(crate) fn body_glow_record(npc: u16) -> Option<&'static NpcGlowRecord> {
 /// Resolve the overlay the generic NPC glow pass draws for `npc`, reading the
 /// sheet ids from [`NPC_GLOW_RECORDS`] and the per-row tint/ghost detail from
 /// `Main.cs:25511-26892`. `None` for the rows dedicated arms already draw
-/// (427/426, 541, 568/569, 520, 416, 548, 493/507/422/517) and the still
-/// unwired arms (551, 564/565, 402's trail, 381's rider frame).
-pub(crate) fn body_glow_plan(npc: u16, variation_index: i32) -> Option<NpcGlowPlan> {
+/// (427/426, 541, 568/569, 520, 416, 548, 493/507/422/517) and the dedicated
+/// glow overlays in `render/entities.rs` (`draw_npc_dedicated_glow_overlays`:
+/// 551, 564/565, 402's trail/head, 381's rider frame).
+pub(crate) fn body_glow_plan(
+    npc: u16,
+    variation_index: i32,
+    alt_texture: i32,
+) -> Option<NpcGlowPlan> {
     let rec = body_glow_record(npc)?;
     let mut plan = NpcGlowPlan {
         mask: rec.masks[0],
@@ -127,9 +133,10 @@ pub(crate) fn body_glow_plan(npc: u16, variation_index: i32) -> Option<NpcGlowPl
     match npc {
         // Dedicated arms in `render/entities.rs`.
         427 | 426 | 541 | 568 | 569 | 520 | 416 | 548 | 493 | 507 | 422 | 517 => return None,
-        // Still-unwired complex arms: DD2Betsy (24068), DD2DarkMage (24440),
-        // the StardustWormHead oldPos trail (24824) and BrainScrambler's
-        // Extra[0] rider frame (26442).
+        // Dedicated overlays in `render/entities.rs` (A02-0072): DD2Betsy
+        // (24068), DD2DarkMage (24440), the StardustWormHead oldPos trail +
+        // head glow (24824-24833) and BrainScrambler's Extra[0] rider frame
+        // (26442).
         551 | 564 | 565 | 402 | 381 => return None,
         // `:25164-25172`: (200, 200, 200, 0) at the floored Centre anchor.
         392 | 395 | 394 => {
@@ -222,12 +229,17 @@ pub(crate) fn body_glow_plan(npc: u16, variation_index: i32) -> Option<NpcGlowPl
                 plan.mask = rec.masks[1];
             }
         }
-        // `:26884`: variation != 1 -> 167, else 350 (altTexture != 1; the port
-        // has no altTexture field) / 351.
+        // `:26882-26888`: variation != 1 -> 167, else altTexture != 1 -> 350,
+        // else 351 (A02-0134: the party altTexture=1 arm now reads the port's
+        // `Npc::alt_texture`).
         209 => {
             plan.tint = NpcGlowTint::Grey128A0;
             if variation_index == 1 {
-                plan.mask = rec.masks[1];
+                plan.mask = if alt_texture == 1 {
+                    rec.masks[2]
+                } else {
+                    rec.masks[1]
+                };
             }
         }
         _ => return None,
@@ -414,8 +426,9 @@ pub const NPC_GLOW_RECORDS: &[NpcGlowRecord] = &[
 // (`Main.cs:23873-26888`): 76 records over 74 npc types. The entity renderer's
 // `draw_npc_glow_overlays` (`render/entities.rs`) consumes it through
 // [`body_glow_plan`] for every plain body arm; the dedicated arms listed in
-// the module header draw their own rows, and the unwired complex arms
-// (551/564/565, 402's trail, 381's rider frame) remain as documented gaps.
+// the module header draw their own rows, and the dedicated glow overlays
+// (551/564/565, 402's trail/head, 381's rider frame) draw in
+// `render/entities.rs` (`draw_npc_dedicated_glow_overlays`).
 // The named-sheet arms (Firefly/Lightningbug, Prime's
 // Bone_Eyes/Bone_Laser/EyeLaser/Probe, the Golem extras, the Wraith/Reaper
 // eyes) and the non-glow twins (393, 382, 516) are documented in the module
@@ -466,40 +479,55 @@ mod tests {
     #[test]
     fn body_glow_plan_consumes_the_census_for_the_plain_arms() {
         // 392/394/395 saucers: the Centre-floored (200,200,200,0) overlays.
-        let p = body_glow_plan(392, 0).unwrap();
+        let p = body_glow_plan(392, 0, 0).unwrap();
         assert_eq!((p.mask, p.tint, p.centre_anchor), (48, NpcGlowTint::Grey200A0, true));
-        assert_eq!(body_glow_plan(395, 0).unwrap().mask, 49);
-        assert_eq!(body_glow_plan(394, 0).unwrap().mask, 50);
+        assert_eq!(body_glow_plan(395, 0, 0).unwrap().mask, 49);
+        assert_eq!(body_glow_plan(394, 0, 0).unwrap().mask, 50);
         // 24 FireImp GetAlpha(White) -> the 360 mask, (255-alpha) in all channels.
-        let p = body_glow_plan(24, 0).unwrap();
+        let p = body_glow_plan(24, 0, 0).unwrap();
         assert_eq!((p.mask, p.tint, p.ghosts), (360, NpcGlowTint::Grey255A255, NpcGlowGhosts::None));
         // 653 HellButterfly uses the +3 anchor term; 654 Lavafly +4.
-        assert_eq!(body_glow_plan(653, 0).unwrap().y_plus, 3.0);
-        assert_eq!(body_glow_plan(654, 0).unwrap().mask, 290);
+        assert_eq!(body_glow_plan(653, 0, 0).unwrap().y_plus, 3.0);
+        assert_eq!(body_glow_plan(654, 0, 0).unwrap().mask, 290);
         // 418 = 4 velocity ghosts at 0.25; 518 = 0.5 with the -10 origin shift.
-        let p = body_glow_plan(418, 0).unwrap();
+        let p = body_glow_plan(418, 0, 0).unwrap();
         assert_eq!((p.ghosts, p.ghost_base), (NpcGlowGhosts::Velocity, 0.25));
-        let p = body_glow_plan(518, 0).unwrap();
+        let p = body_glow_plan(518, 0, 0).unwrap();
         assert_eq!((p.ghost_base, p.origin_x), (0.5, -10.0));
         // 346/315 draw their UnitX ghosts BEFORE the body.
-        assert_eq!(body_glow_plan(346, 0).unwrap().ghosts, NpcGlowGhosts::UnitXBefore);
-        assert_eq!(body_glow_plan(315, 0).unwrap().ghost_base, 2.0);
+        assert_eq!(body_glow_plan(346, 0, 0).unwrap().ghosts, NpcGlowGhosts::UnitXBefore);
+        assert_eq!(body_glow_plan(315, 0, 0).unwrap().ghost_base, 2.0);
         // 160/209 pick the town variant mask from the record's alternates.
-        assert_eq!(body_glow_plan(160, 0).unwrap().mask, 166);
-        assert_eq!(body_glow_plan(160, 1).unwrap().mask, 352);
-        assert_eq!(body_glow_plan(209, 0).unwrap().mask, 167);
-        assert_eq!(body_glow_plan(209, 1).unwrap().mask, 350);
+        assert_eq!(body_glow_plan(160, 0, 0).unwrap().mask, 166);
+        assert_eq!(body_glow_plan(160, 1, 0).unwrap().mask, 352);
+        assert_eq!(body_glow_plan(209, 0, 0).unwrap().mask, 167);
+        assert_eq!(body_glow_plan(209, 1, 0).unwrap().mask, 350);
         // 421's body arm is the later record (26721 -> mask 146).
-        assert_eq!(body_glow_plan(421, 0).unwrap().mask, 146);
+        assert_eq!(body_glow_plan(421, 0, 0).unwrap().mask, 146);
         // Dedicated / unwired arms stay with their own draws.
         for npc in [427u16, 426, 541, 568, 569, 520, 416, 548, 493, 507, 422, 517, 551, 564, 565, 402, 381, 393] {
-            assert!(body_glow_plan(npc, 0).is_none(), "npc {npc} is not a generic arm");
+            assert!(body_glow_plan(npc, 0, 0).is_none(), "npc {npc} is not a generic arm");
         }
         // Every plan comes from a census row's masks.
         for npc in [24u16, 392, 399, 405, 412, 415, 418, 419, 429, 437, 518, 533] {
-            let plan = body_glow_plan(npc, 0).unwrap();
+            let plan = body_glow_plan(npc, 0, 0).unwrap();
             let rec = body_glow_record(npc).unwrap();
             assert!(rec.masks.contains(&plan.mask), "npc {npc} mask {} not in census", plan.mask);
         }
+    }
+
+    /// A02-0134 — Cyborg 209's shimmer glow arm reads `Npc::alt_texture`
+    /// (`Main.cs:26888`): `variation != 1 -> 167`, else `altTexture != 1 ->
+    /// 350`, else (party hat, altTexture == 1) -> `351`.
+    #[test]
+    fn a02_0134_cyborg_209_glow_reads_alt_texture() {
+        assert_eq!(body_glow_plan(209, 0, 0).unwrap().mask, 167);
+        assert_eq!(body_glow_plan(209, 0, 1).unwrap().mask, 167);
+        assert_eq!(body_glow_plan(209, 1, 0).unwrap().mask, 350);
+        assert_eq!(body_glow_plan(209, 1, 1).unwrap().mask, 351);
+        // The other variants (Zoologist lycanthrope altTexture=2) stay on 350.
+        assert_eq!(body_glow_plan(209, 1, 2).unwrap().mask, 350);
+        // The party branch does not disturb Truffle 160 (`:26868`).
+        assert_eq!(body_glow_plan(160, 1, 1).unwrap().mask, 352);
     }
 }

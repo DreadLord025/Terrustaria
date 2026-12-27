@@ -844,6 +844,19 @@ pub fn actuation_square_frame(
     y: i32,
     rng: &mut UnifiedRandom,
 ) -> Vec<ObjectDrop> {
+    actuation_square_frame_record(world, x, y, rng).object_drops
+}
+
+/// A06-0032 — [`actuation_square_frame`] returning the WHOLE `TileKill`
+/// record instead of only `object_drops`: the `Check*` dispatch's nested
+/// `KillTile`s (`cell_kills`, check-level `events`, `liquid_wakes`, ...) in
+/// C# spawn/branch inline (`WorldGen.cs:64489-64492`, `:82853-82856`).
+pub fn actuation_square_frame_record(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut UnifiedRandom,
+) -> TileKill {
     let mut destroy_object = false;
     let mut kill = TileKill {
         kind: world.tile(x, y).map(|t| t.kind).unwrap_or(0),
@@ -867,7 +880,7 @@ pub fn actuation_square_frame(
             style: i32::from(tk.frame_y) / 22,
         });
     }
-    kill.object_drops
+    kill
 }
 
 /// `WorldGen.SquareTileFrame(i, j)` (`WorldGen.cs:81694-81705`) — the 3×3
@@ -949,6 +962,9 @@ pub fn square_tile_frame_default(
     y: i32,
     rng: &mut UnifiedRandom,
 ) -> Vec<ObjectDrop> {
+    // A06-0032: drops-only facade; callers that need the nested `Check*` →
+    // `KillTile` channels (`cell_kills`, `events`, `liquid_wakes`, ...) use
+    // [`square_tile_frame_record`], which returns the whole `TileKill`.
     square_tile_frame_record(world, x, y, rng).object_drops
 }
 
@@ -1024,6 +1040,19 @@ pub fn actuation_square_frame_3x3(
     y: i32,
     rng: &mut UnifiedRandom,
 ) -> Vec<ObjectDrop> {
+    actuation_square_frame_3x3_record(world, x, y, rng).object_drops
+}
+
+/// A06-0032 — [`actuation_square_frame_3x3`] returning the WHOLE `TileKill`
+/// record (`cell_kills`, check-level `events`, `liquid_wakes`, ... — the
+/// nested `Check*` → `KillTile` channels `WorldGen.cs:64489-64492`/
+/// `:82853-82856` spawns inline).
+pub fn actuation_square_frame_3x3_record(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut UnifiedRandom,
+) -> TileKill {
     let mut destroy_object = false;
     let mut kill = TileKill {
         kind: world.tile(x, y).map(|t| t.kind).unwrap_or(0),
@@ -1045,7 +1074,7 @@ pub fn actuation_square_frame_3x3(
             style: i32::from(tk.frame_y) / 22,
         });
     }
-    kill.object_drops
+    kill
 }
 
 /// [`actuation_square_frame_3x3`] with the [`legacy_gen_rng`] stand-in.
@@ -1129,6 +1158,20 @@ pub fn square_tile_frame_with_hook(
     reset_frame: bool,
     hook: &mut dyn FnMut(&mut World, &mut UnifiedRandom, i32, i32),
 ) -> Vec<ObjectDrop> {
+    square_tile_frame_with_hook_record(world, x, y, rng, reset_frame, hook).object_drops
+}
+
+/// A06-0032 — [`square_tile_frame_with_hook`] returning the WHOLE `TileKill`
+/// record (the nested `Check*` → `KillTile` channels: `cell_kills`, `events`,
+/// `liquid_wakes`, ...).
+pub fn square_tile_frame_with_hook_record(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut UnifiedRandom,
+    reset_frame: bool,
+    hook: &mut dyn FnMut(&mut World, &mut UnifiedRandom, i32, i32),
+) -> TileKill {
     let mut destroy_object = false;
     let mut kill = TileKill {
         kind: world.tile(x, y).map(|t| t.kind).unwrap_or(0),
@@ -1167,7 +1210,7 @@ pub fn square_tile_frame_with_hook(
             });
         }
     }
-    kill.object_drops
+    kill
 }
 
 /// The body of `KillTile` plus the shared `WorldGen.destroyObject` flag
@@ -1203,6 +1246,10 @@ fn kill_tile_cascading(
     if breakability == 2 {
         return None;
     }
+    // A06-0075 / `WorldGen.cs:64174-64177` — `if (isGeneratingOrLoadingWorld)
+    // noItem = true;`: every kill inside a worldgen pass or the load settle
+    // records no cell drop (and skips the SpotProtected refusal below).
+    let no_item = no_item || generating_or_loading_frame();
     // `:64178-64183` — the `FixExploitManEaters.SpotProtected(i, j)` guard:
     // an aiStyle-13 anchor tile the current tick registered (`NPC.cs:22760`)
     // returns here, before the mannequin/TE arms, the fail arm, the dust
@@ -1833,6 +1880,19 @@ pub fn tile_470_475_survives(world: &World, x: i32, y: i32) -> bool {
         return false;
     };
     if !head.active() || (head.kind != 470 && head.kind != 475) {
+        return false;
+    }
+    should_tile_survive(world, head, x, y, head.kind, &|_, _| false)
+}
+
+/// `CheckTileBreakability2_ShouldTileSurvive` (`WorldGen.cs:63092-63137`) for
+/// the gen-time `KillTile` tail (A06-0118): same gate as
+/// [`tile_470_475_survives`], also covering the stocked 21/467/88 chests.
+pub(crate) fn tile_survives_break(world: &World, x: i32, y: i32) -> bool {
+    let Some(head) = world.tile(x, y) else {
+        return false;
+    };
+    if !head.active() {
         return false;
     }
     should_tile_survive(world, head, x, y, head.kind, &|_, _| false)
@@ -2544,12 +2604,14 @@ fn square_tile_frame_ordered(
         if let Some(h) = hook.as_mut() {
             let f: &mut dyn FnMut(&mut World, &mut UnifiedRandom, i32, i32) = &mut **h;
             f(world, rng, cx, cy);
-        } else if !net_client_kill() && !generating_or_loading_frame() && cell.liquid > 0 {
+        } else if !net_client_kill() && !crate::framing::generating_world() && cell.liquid > 0 {
             // c27571 — `WorldGen.cs:82853-82856` (the per-cell
             // `Liquid.AddWater(cx, cy)` at the `TileFrame` entry): the core
             // has no `LiquidSystem` handle here, so record the cell in
             // `SQUARE_FRAME_ORDER` visit order for the app's kill drains
-            // (`TileKill::liquid_wakes`).
+            // (`TileKill::liquid_wakes`). A06-0075 — the C# gate is
+            // `!generatingWorld`, not `!isGeneratingOrLoadingWorld`: the load
+            // settle still wakes liquid cells.
             kill.liquid_wakes.push((cx, cy));
         }
         let Some(cell) = world.tile(cx, cy).copied() else {
@@ -2566,6 +2628,74 @@ fn square_tile_frame_ordered(
         // `:1185-1213`).
         if cell.kind == 314 {
             let _ = crate::minecart::frame_track(world, cx, cy, false, false);
+            crate::worldgen::pipeline::track_handle_rope_end_framing(world, cx, cy, rng);
+            continue;
+        }
+        // A06-0029 / `WorldGen.cs:86807-86886` — `TileFrameImportant`'s
+        // planter-box 380 arm: `frameX` from the left/right solid kinds (after
+        // the `tileStone` fold and the echo merge cull): 18 both 380, 36 left
+        // only, 54 right only/left open, 0 otherwise; then the rope-end tail.
+        if cell.kind == 380 {
+            if world.tile(cx, cy - 1).is_none()
+                || world.tile(cx, cy + 1).is_none()
+                || world.tile(cx - 1, cy).is_none()
+                || world.tile(cx + 1, cy).is_none()
+                || world.tile(cx - 1, cy + 1).is_none()
+                || world.tile(cx + 1, cy + 1).is_none()
+                || world.tile(cx - 1, cy - 1).is_none()
+                || world.tile(cx + 1, cy - 1).is_none()
+            {
+                continue;
+            }
+            let show_hidden = crate::framing::show_invisible_blocks_and_walls();
+            let centre_hidden = world.invisible_block(cx, cy);
+            let cull = |nx: i32, ny: i32| {
+                !show_hidden && world.invisible_block(nx, ny) != centre_hidden
+            };
+            let left = world.tile(cx - 1, cy).copied().unwrap();
+            let right = world.tile(cx + 1, cy).copied().unwrap();
+            let mut num6 = -1i32;
+            let mut num5 = -1i32;
+            if left.active() {
+                num6 = if td::TILE_STONE.has(left.kind) {
+                    1
+                } else {
+                    i32::from(left.kind)
+                };
+            }
+            if right.active() {
+                num5 = if td::TILE_STONE.has(right.kind) {
+                    1
+                } else {
+                    i32::from(right.kind)
+                };
+            }
+            if num5 >= 0 && cull(cx + 1, cy) {
+                num5 = -1;
+            }
+            if num6 >= 0 && cull(cx - 1, cy) {
+                num6 = -1;
+            }
+            if num5 >= 0 && !td::TILE_SOLID.has(num5 as u16) {
+                num5 = -1;
+            }
+            if num6 >= 0 && !td::TILE_SOLID.has(num6 as u16) {
+                num6 = -1;
+            }
+            let t = 380i32;
+            let frame_x = if num6 == t && num5 == t {
+                18
+            } else if num6 == t && num5 != t {
+                36
+            } else if num6 == t || num5 != t {
+                54
+            } else {
+                0
+            };
+            if let Some(cell) = world.tile_mut(cx, cy) {
+                cell.frame_x = frame_x as i16;
+            }
+            touch(world, cx, cy);
             crate::worldgen::pipeline::track_handle_rope_end_framing(world, cx, cy, rng);
             continue;
         }
@@ -2850,7 +2980,12 @@ fn square_tile_frame_ordered(
                 // `TileFrameCosmetic`'s `case 80` (`WorldGen.cs:82912-82914`)
                 // -> `CactusFrame` (`:56899`): the middle/connection
                 // sprite pieces the single-tile draw was missing.
-                cactus_frame(world, cx, cy);
+                // A06-0076 / `WorldGen.cs:82889-82891`: `TileFrameCosmetic`
+                // (hence `CactusFrame`) is gated on `!generatingWorld`; during
+                // the worldgen passes only `CheckCactus` runs.
+                if !generating_or_loading_frame() {
+                    cactus_frame(world, cx, cy);
+                }
             }
             continue;
         }
@@ -2994,8 +3129,8 @@ fn square_tile_frame_ordered(
             // the 2x2 cells are killed, not inside `check_object` (c27642).
             // c27644 — the whole case-31 drop switch sits inside
             // `if (Main.netMode != 1 && !generatingWorld)` (`:54772`): no
-            // roll on a client / during worldgen.
-            if cell_kind == 31 && !net_client_kill() && !generating_or_loading_frame() {
+            // roll on a client / during worldgen (A06-0075: `generatingWorld`).
+            if cell_kind == 31 && !net_client_kill() && !crate::framing::generating_world() {
                 let crimson = i32::from(cell.frame_x) >= 36;
                 if let Some(drop) = check_drop.as_mut() {
                     drop.item = Some(orb_case31_item(crimson, !world.shadow_orb_smashed, rng));
@@ -3034,7 +3169,9 @@ fn square_tile_frame_ordered(
             // c27644 — the flags sit inside `if (Main.netMode != 1 &&
             // !generatingWorld)` (`:54772`): a replicated client break
             // (`net_client_kill`) or a worldgen pass must not touch them.
-            if cell_kind == 31 && !net_client_kill() && !generating_or_loading_frame() {
+            // A06-0075: the C# gate is `generatingWorld`, not
+            // `isGeneratingOrLoadingWorld`.
+            if cell_kind == 31 && !net_client_kill() && !crate::framing::generating_world() {
                 let flag = i32::from(cell.frame_x) >= 36;
                 world.shadow_orb_smashed = true;
                 world.shadow_orb_count += 1;
@@ -3345,9 +3482,14 @@ pub fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     }
     // `Main.tileSolid[190]`/`[192]` live slots: SmoothWorld clears both
     // (`:16707-16708`), Piles restores both (`:19608-19609`).
+    // `Main.tileSolid[10]`/`[191]` live slots (`A06-0037`):
+    // `Liquid.worldGenTilesIgnoreWater` clears both for the gen settle pass
+    // (`Liquid.cs:75-81`), restored by the `:16302`/`:21483` tail.
     // `Main.tileSolid[659]` live slot (`World::tile_solid_659`): Reset clears
     // ShimmerBlock for the whole pass loop (`:11511`).
-    if (t.kind == 190 && !world.tile_solid_190)
+    if (t.kind == 10 && !world.tile_solid_10)
+        || (t.kind == 191 && !world.tile_solid_191)
+        || (t.kind == 190 && !world.tile_solid_190)
         || (t.kind == 192 && !world.tile_solid_192)
         || (t.kind == 659 && !world.tile_solid_659)
     {
@@ -3388,9 +3530,14 @@ pub(crate) fn solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bo
     }
     // `Main.tileSolid[190]`/`[192]` live slots: SmoothWorld clears both
     // (`:16707-16708`), Piles restores both (`:19608-19609`).
+    // `Main.tileSolid[10]`/`[191]` live slots (`A06-0037`):
+    // `Liquid.worldGenTilesIgnoreWater` clears both for the gen settle pass
+    // (`Liquid.cs:75-81`), restored by the `:16302`/`:21483` tail.
     // `Main.tileSolid[659]` live slot (`World::tile_solid_659`): Reset clears
     // ShimmerBlock for the whole pass loop (`:11511`).
-    if (t.kind == 190 && !world.tile_solid_190)
+    if (t.kind == 10 && !world.tile_solid_10)
+        || (t.kind == 191 && !world.tile_solid_191)
+        || (t.kind == 190 && !world.tile_solid_190)
         || (t.kind == 192 && !world.tile_solid_192)
         || (t.kind == 659 && !world.tile_solid_659)
     {
@@ -3433,9 +3580,14 @@ pub(crate) fn solid_tile_allow_top_slope(world: &World, x: i32, y: i32) -> bool 
     }
     // `Main.tileSolid[190]`/`[192]` live slots: SmoothWorld clears both
     // (`:16707-16708`), Piles restores both (`:19608-19609`).
+    // `Main.tileSolid[10]`/`[191]` live slots (`A06-0037`):
+    // `Liquid.worldGenTilesIgnoreWater` clears both for the gen settle pass
+    // (`Liquid.cs:75-81`), restored by the `:16302`/`:21483` tail.
     // `Main.tileSolid[659]` live slot (`World::tile_solid_659`): Reset clears
     // ShimmerBlock for the whole pass loop (`:11511`).
-    if (t.kind == 190 && !world.tile_solid_190)
+    if (t.kind == 10 && !world.tile_solid_10)
+        || (t.kind == 191 && !world.tile_solid_191)
+        || (t.kind == 190 && !world.tile_solid_190)
         || (t.kind == 192 && !world.tile_solid_192)
         || (t.kind == 659 && !world.tile_solid_659)
     {
@@ -3475,9 +3627,14 @@ pub(crate) fn solid_tile_allow_left_slope(world: &World, x: i32, y: i32) -> bool
     }
     // `Main.tileSolid[190]`/`[192]` live slots: SmoothWorld clears both
     // (`:16707-16708`), Piles restores both (`:19608-19609`).
+    // `Main.tileSolid[10]`/`[191]` live slots (`A06-0037`):
+    // `Liquid.worldGenTilesIgnoreWater` clears both for the gen settle pass
+    // (`Liquid.cs:75-81`), restored by the `:16302`/`:21483` tail.
     // `Main.tileSolid[659]` live slot (`World::tile_solid_659`): Reset clears
     // ShimmerBlock for the whole pass loop (`:11511`).
-    if (t.kind == 190 && !world.tile_solid_190)
+    if (t.kind == 10 && !world.tile_solid_10)
+        || (t.kind == 191 && !world.tile_solid_191)
+        || (t.kind == 190 && !world.tile_solid_190)
         || (t.kind == 192 && !world.tile_solid_192)
         || (t.kind == 659 && !world.tile_solid_659)
     {
@@ -3517,9 +3674,14 @@ pub(crate) fn solid_tile_allow_right_slope(world: &World, x: i32, y: i32) -> boo
     }
     // `Main.tileSolid[190]`/`[192]` live slots: SmoothWorld clears both
     // (`:16707-16708`), Piles restores both (`:19608-19609`).
+    // `Main.tileSolid[10]`/`[191]` live slots (`A06-0037`):
+    // `Liquid.worldGenTilesIgnoreWater` clears both for the gen settle pass
+    // (`Liquid.cs:75-81`), restored by the `:16302`/`:21483` tail.
     // `Main.tileSolid[659]` live slot (`World::tile_solid_659`): Reset clears
     // ShimmerBlock for the whole pass loop (`:11511`).
-    if (t.kind == 190 && !world.tile_solid_190)
+    if (t.kind == 10 && !world.tile_solid_10)
+        || (t.kind == 191 && !world.tile_solid_191)
+        || (t.kind == 190 && !world.tile_solid_190)
         || (t.kind == 192 && !world.tile_solid_192)
         || (t.kind == 659 && !world.tile_solid_659)
     {
@@ -7305,8 +7467,8 @@ fn sign_bottom_edge(world: &World, x: i32, y: i32) -> bool {
 /// column walk (the lean corrections), the three arm cases (0 / -1 / 1) and
 /// the neighbour-driven `frameX`/`frameY` combos. The caller has already run
 /// `CheckCactus` (the C# `CactusFrame` re-runs it and returns on a kill; the
-/// square walk keeps one call). The C# tail's `TileFrameCosmetic` on the four
-/// neighbours is covered by the enclosing `square_tile_frame` 3x3 walk.
+/// square walk keeps one call). A06-0085: a changed frame runs the C# tail's
+/// `TileFrameCosmetic` on the four cardinal neighbours (`:57112-57120`).
 fn cactus_frame(world: &mut World, i: i32, j: i32) {
     let start = match world.tile(i, j) {
         Some(t) if t.active() && t.kind == 80 => *t,
@@ -7447,6 +7609,10 @@ fn cactus_frame(world: &mut World, i: i32, j: i32) {
             t.frame_x = num11;
             t.frame_y = num12;
         }
+        // A06-0085 / `WorldGen.cs:57112-57120`: the changed cactus frame
+        // re-frames its four cardinal neighbours (left, up, down, right) with
+        // their stored variants.
+        crate::framing::cactus_neighbour_tail(world, i, j, 0);
     }
 }
 
@@ -8901,9 +9067,10 @@ fn check_3x3_bottom(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Chec
     }
     // `:53680-53683` — the worldgen-only larva rescue: `generatingWorld &&
     // !Main.tileSolid[225] && type == 231` clears the break flag.
+    // A06-0075: the C# gate is `generatingWorld`, not `isGeneratingOrLoadingWorld`.
     if broken
         && kind == 231
-        && generating_or_loading_frame()
+        && crate::framing::generating_world()
         && !td::TILE_SOLID.has(225)
     {
         broken = false;
@@ -9515,8 +9682,13 @@ fn check_3x2(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> 
     // — the C# calls it only when a real 3x2 altar is reframed broken. The
     // core has no ore/chat/wraith state, so queue the smash for the app.
     // A06-0001 / `SmashAltar` :49418 — `Main.netMode == 1` returns; a client
-    // never queues the smash.
-    if kind == 26 && !generating_or_loading_frame() && !net_client_kill() {
+    // never queues the smash. A06-0075 — Check3x2's `!generatingWorld` and
+    // SmashAltar's own `isGeneratingOrLoadingWorld` (:49418) both gate the smash.
+    if kind == 26
+        && !crate::framing::generating_world()
+        && !generating_or_loading_frame()
+        && !net_client_kill()
+    {
         world.altar_smash_pending.push((x, y));
     }
     Some(CheckPlan {
@@ -11306,7 +11478,9 @@ fn check_alch_plan(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
                 }
                 if s == 5 {
                     // :46500-46527 — the Fireblossom blink (no lava death).
-                    if herb.kind != 82 && any_lava(&herb) {
+                    // A06-0030 / `WorldGen.cs:46505` — `|| Main.netMode == 1`
+                    // skips the whole blink on a client.
+                    if herb.kind != 82 && any_lava(&herb) && !net_client_kill() {
                         let cell = world.tile_mut(x, y).unwrap();
                         if herb.liquid > 16 {
                             if cell.kind == 83 {
@@ -11391,6 +11565,11 @@ pub fn check_alch(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) ->
 /// below (:59871-59888); a pad on an unsupported non-platform open tile
 /// dies (:59889-59896). An unsupported soil kind kills the pad (:59899-59906).
 pub fn check_lily_pad(world: &mut World, x: i32, y: i32, raw_solid: impl Fn(u16) -> bool, rng: &mut UnifiedRandom) -> Option<TileKill> {
+    // A06-0030 / `WorldGen.cs:59802-59805` — `if (Main.netMode == 1) return;`:
+    // a client never walks, moves or kills the pad locally (no genRand draws).
+    if net_client_kill() {
+        return None;
+    }
     // :59806 — the type bits alone, no amount gate (live read: the
     // DelWater drain may have re-typed the cell before this tail).
     if world.tile(x, y)?.liquid_kind() != LiquidKind::Water {
@@ -18802,6 +18981,94 @@ mod tests {
         );
     }
 
+    /// A06-0076 / `WorldGen.cs:82877-82892`, `:82912-82914`: `TileFrame` runs
+    /// `CheckCactus` for kind 80 before the cosmetic half, but `CactusFrame`
+    /// lives in `TileFrameCosmetic`, which is gated on `!generatingWorld`. The
+    /// worldgen wrappers (`square_tile_frame_gen_worldgen`, `tile_frame_at_gen`)
+    /// therefore keep the cactus frames untouched; the runtime path reframes it.
+    #[test]
+    fn a06_0076_worldgen_skips_cactus_frame() {
+        let mut w = object_world();
+        set_active(&mut w, 10, 19, 53); // sand base
+        set_active(&mut w, 10, 18, 80); // cactus
+        let ci = w.index(10, 18);
+        w.tiles[ci].frame_x = 999;
+        w.tiles[ci].frame_y = 999;
+        let mut rng = UnifiedRandom::new(5);
+        square_tile_frame_gen_worldgen(&mut w, 10, 18, &mut rng);
+        let t = *w.tile(10, 18).unwrap();
+        assert!(
+            t.active() && t.kind == 80,
+            "CheckCactus still runs: the cactus survives on sand"
+        );
+        assert_eq!(
+            (t.frame_x, t.frame_y),
+            (999, 999),
+            "generatingWorld skips TileFrameCosmetic -> CactusFrame"
+        );
+
+        let mut w = object_world();
+        set_active(&mut w, 10, 19, 53);
+        set_active(&mut w, 10, 18, 80);
+        let ci = w.index(10, 18);
+        w.tiles[ci].frame_x = 999;
+        w.tiles[ci].frame_y = 999;
+        let mut destroy_object = false;
+        let mut kill = TileKill::default();
+        let mut rng = UnifiedRandom::new(5);
+        tile_frame_at_gen(&mut w, 10, 18, false, &mut destroy_object, &mut kill, &mut rng);
+        let t = *w.tile(10, 18).unwrap();
+        assert_eq!(
+            (t.frame_x, t.frame_y),
+            (999, 999),
+            "tile_frame_at_gen also skips CactusFrame"
+        );
+
+        square_tile_frame_gen(&mut w, 10, 18, &mut rng);
+        let t = *w.tile(10, 18).unwrap();
+        assert_eq!(
+            (t.frame_x, t.frame_y),
+            crate::framing::frame_of_variant(&w, 10, 18, 0).expect("cactus frame"),
+            "runtime TileFrameCosmetic runs CactusFrame"
+        );
+        assert_ne!(
+            (t.frame_x, t.frame_y),
+            (999, 999),
+            "the stale frames are rewritten at runtime"
+        );
+    }
+
+    /// A06-0085 / `WorldGen.cs:57112-57120`: `CactusFrame`'s changed-frame tail
+    /// re-frames the four cardinal neighbours. The edit `square_tile_frame` ring
+    /// covers only the 3x3 around the edited cell, so a cactus at (10,18)
+    /// reframes its right neighbour (11,18) outside a ring centred on (9,18).
+    #[test]
+    fn a06_0085_edit_cactus_frame_tail_reframes_the_outer_neighbour() {
+        let mut w = object_world();
+        set_active(&mut w, 10, 19, 53); // sand base
+        set_active(&mut w, 10, 18, 80); // cactus ring cell
+        let cidx = w.index(10, 18);
+        w.tiles[cidx].frame_x = 999;
+        w.tiles[cidx].frame_y = 999;
+        set_active(&mut w, 11, 18, 0); // dirt right of the cactus, outside x<=10
+        let oidx = w.index(11, 18);
+        w.tiles[oidx].frame_x = 999;
+        w.tiles[oidx].frame_y = 999;
+        let mut rng = UnifiedRandom::new(7);
+        square_tile_frame_gen(&mut w, 9, 18, &mut rng);
+        assert_ne!(
+            (w.tiles[cidx].frame_x, w.tiles[cidx].frame_y),
+            (999, 999),
+            "CactusFrame rewrites the cactus frame"
+        );
+        assert_eq!(
+            (w.tiles[oidx].frame_x, w.tiles[oidx].frame_y),
+            crate::framing::frame_of_variant(&w, 11, 18, w.frame_number(oidx) as usize)
+                .expect("dirt frame"),
+            "the cactus tail reframes the neighbour outside the 3x3 ring"
+        );
+    }
+
     /// A06-0003 / `WorldGen.cs:82889-82891`, `:86490-86494`: the runtime
     /// `SquareTileFrame` cosmetic tail still runs `TileFrameImportant`'s
     /// `CheckTorch` arm and drops a support-less torch in the 3x3 ring.
@@ -19010,6 +19277,130 @@ mod tests {
                 .iter()
                 .any(|d| d.tile_kind == 85 && d.item == Some(321)),
             "the ungated tombstone 321 drop still records"
+        );
+    }
+
+    /// A06-0029 / `WorldGen.cs:86807-86886` — `TileFrameImportant`'s planter
+    /// box 380 arm rewrites `frameX` from the left/right solid kinds:
+    /// 18 both 380, 36 left only, 54 right only / left open, 0 otherwise
+    /// (after the `tileStone` fold and the echo merge cull).
+    #[test]
+    fn a06_0029_planter_box_380_reframes_frame_x() {
+        let frame_for = |left: Option<u16>, right: Option<u16>, echo_right: bool| -> i16 {
+            let mut w = object_world();
+            set_object_cell(&mut w, 10, 18, 380, 999, 0);
+            if let Some(k) = left {
+                set_object_cell(&mut w, 9, 18, k, 0, 0);
+            }
+            if let Some(k) = right {
+                set_object_cell(&mut w, 11, 18, k, 0, 0);
+                if echo_right {
+                    w.set_invisible_block(11, 18, true);
+                }
+            }
+            let mut destroy_object = false;
+            let mut kill = TileKill::default();
+            tile_frame_at(&mut w, 10, 18, &mut destroy_object, &mut kill, &mut rng());
+            w.tile(10, 18).unwrap().frame_x
+        };
+        assert_eq!(frame_for(Some(380), Some(380), false), 18, "both 380");
+        assert_eq!(frame_for(Some(380), None, false), 36, "left 380 only");
+        assert_eq!(frame_for(Some(380), Some(1), false), 36, "left 380, right stone");
+        assert_eq!(frame_for(None, Some(380), false), 0, "right 380 only");
+        assert_eq!(frame_for(Some(1), Some(380), false), 0, "left stone, right 380");
+        assert_eq!(frame_for(None, None, false), 54, "open both sides");
+        assert_eq!(frame_for(Some(1), None, false), 54, "left solid, right open");
+        assert_eq!(
+            frame_for(Some(380), Some(380), true),
+            36,
+            "echo-hidden right neighbour is culled (GetTileMergeCulling)"
+        );
+    }
+
+    /// A06-0030 / `WorldGen.cs:59802-59805`, `:46505` — `Main.netMode == 1`:
+    /// `CheckLilyPad` returns at the top (no walk/move/kill), `CheckAlch`
+    /// skips the Fireblossom blink.
+    #[test]
+    fn a06_0030_lily_pad_and_alch_client_gates() {
+        // Host: the unsupported pad on stone soil dies through CheckLilyPad.
+        let mut host_w = object_world();
+        set_object_cell(&mut host_w, 20, 18, 518, 0, 0);
+        let host_kill = check_lily_pad(&mut host_w, 20, 18, |k| td::TILE_SOLID.has(k), &mut rng());
+        assert!(host_kill.is_some(), "host kills the unsupported pad");
+        assert!(!host_w.tile(20, 18).unwrap().active(), "host pad gone");
+        // Client: the same call returns before the support walk.
+        let mut client_w = object_world();
+        set_object_cell(&mut client_w, 20, 18, 518, 0, 0);
+        let client_kill = with_net_client_kill(true, || {
+            check_lily_pad(&mut client_w, 20, 18, |k| td::TILE_SOLID.has(k), &mut rng())
+        });
+        assert!(client_kill.is_none(), "client CheckLilyPad returns immediately");
+        assert!(
+            client_w.tile(20, 18).unwrap().active(),
+            "client leaves the pad to the server"
+        );
+
+        // CheckAlch style 5: host blinks 83 -> 84 on lava > 16 and the valid
+        // soil clears `flag` (no kill; `WorldGen.cs:46500-46527`); client
+        // skips the blink (`|| Main.netMode == 1`, :46505).
+        let mut host_w = herb_world(57, 83, 90);
+        set_liquid(&mut host_w, 10, 19, 17, true);
+        assert!(
+            check_alch_plan(&mut host_w, 10, 19).is_none(),
+            "host blink only, no kill"
+        );
+        let host = host_w.tile(10, 19).unwrap();
+        assert!(host.active() && host.kind == 84, "host blink");
+        let mut client_w = herb_world(57, 83, 90);
+        set_liquid(&mut client_w, 10, 19, 17, true);
+        let plan = with_net_client_kill(true, || check_alch_plan(&mut client_w, 10, 19));
+        assert!(plan.is_none(), "client CheckAlch skips the blink and the kill");
+        let t = client_w.tile(10, 19).unwrap();
+        assert!(t.active() && t.kind == 83, "client Fireblossom stays unblinked");
+    }
+
+    /// A06-0075 — `generatingWorld` vs `isGeneratingOrLoadingWorld`: the
+    /// `Liquid.AddWater` wake (`WorldGen.cs:82853`) reads `generatingWorld`;
+    /// KillTile's `noItem = true` (`:64174-64177`) reads
+    /// `isGeneratingOrLoadingWorld`.
+    #[test]
+    fn a06_0075_generating_world_vs_loading_world_gates() {
+        // Load settle (`isGeneratingOrLoadingWorld` only): the liquid cell in
+        // the frame square still records its wake.
+        let mut load_w = object_world();
+        set_liquid(&mut load_w, 10, 18, 100, false);
+        let load_rec = with_generating_or_loading(|| {
+            square_tile_frame_record(&mut load_w, 10, 18, &mut rng())
+        });
+        assert!(
+            load_rec.liquid_wakes.contains(&(10, 18)),
+            "load settle still wakes the liquid cell: {:?}",
+            load_rec.liquid_wakes
+        );
+        // Worldgen (`generatingWorld`): no wake.
+        let mut gen_w = object_world();
+        set_liquid(&mut gen_w, 10, 18, 100, false);
+        let gen_rec = crate::framing::with_generating_world(|| {
+            square_tile_frame_record(&mut gen_w, 10, 18, &mut rng())
+        });
+        assert!(
+            gen_rec.liquid_wakes.is_empty(),
+            "generatingWorld skips Liquid.AddWater: {:?}",
+            gen_rec.liquid_wakes
+        );
+
+        // KillTile forces noItem under isGeneratingOrLoadingWorld.
+        let mut plain_w = object_world();
+        let plain = kill_tile(&mut plain_w, 10, 20, false, &mut rng()).expect("floor breaks");
+        assert!(!plain.suppress_cell_drop, "runtime kill reports the cell drop");
+        let mut load_w = object_world();
+        let forced = with_generating_or_loading(|| {
+            kill_tile(&mut load_w, 10, 20, false, &mut rng())
+        })
+        .expect("floor breaks during the load settle");
+        assert!(
+            forced.suppress_cell_drop,
+            "isGeneratingOrLoadingWorld forces noItem (WorldGen.cs:64174-64177)"
         );
     }
 }

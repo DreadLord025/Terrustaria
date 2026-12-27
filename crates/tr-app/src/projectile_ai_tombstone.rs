@@ -220,10 +220,14 @@ pub(crate) fn tombstone_ai(
                     &mut rand,
                     world.tile_object_random_cache,
                 );
-                world.place_rng = rand;
                 if let Some(instance) = instance {
                     let mut kills: Vec<tr_core::edit::TileKill> = Vec::new();
-                    placed = tr_core::tileobject::place_collect(world, &instance, &mut kills);
+                    placed = tr_core::tileobject::place_collect(
+                        world,
+                        &instance,
+                        &mut kills,
+                        &mut rand,
+                    );
                     // c18759-c18763 — the `TileObject.Place` cut/breakable-cell
                     // `KillTile` records (`TileObject.cs:79-93`, `noItem: false`)
                     // spawn their drops inline in C#; park them on the slot's
@@ -232,6 +236,7 @@ pub(crate) fn tombstone_ai(
                     // the `UpdateProjectiles` stream) instead of discarding.
                     p.wants_cut_kill_drops.extend(kills);
                 }
+                world.place_rng = rand;
             }
             if placed {
                 // `:25615-25616` — the SendObjectPlacement wire is the

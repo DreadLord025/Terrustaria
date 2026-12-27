@@ -367,9 +367,14 @@ impl Menu {
                 // `GameAskedToQuit = true` (`:50323`) — NO `PlaySound`.
                 Action::Quit => Action::Quit,
                 Action::Host { port, password } => {
+                    // `HostAndPlay` (`Main.cs:53414`): `statusText = Lang.menu[8].Value`.
+                    self.set_host_status();
                     Action::Host { port: *port, password: password.clone() }
                 }
                 Action::Join { addr, password } => {
+                    // `OnSubmitServerPort` (`Main.cs:53454`): `menuMode = 14`,
+                    // `statusText = Language.GetTextValue("Net.ConnectingTo", getIP)`.
+                    self.set_connecting_status();
                     Action::Join { addr: addr.clone(), password: password.clone() }
                 }
                 // `Main.cs:52333-52338` (menuMode 131 Back): 11 + menuMode = 1.
@@ -570,8 +575,17 @@ impl Menu {
                 } else {
                     "Menu_Tick"
                 });
+                // A08-0247 / `Main.cs:49866` (1213) and `:49832` (1212):
+                // `changeTheTitle = true` — the App re-rolls `SetTitle()`
+                // (`:17171-17175` -> `:6675-6681`) after this action.
+                self.change_title = true;
                 let culture = crate::lang::culture_from_legacy_id(*legacy_id);
                 crate::lang::set_language(culture);
+                // A08-0261 — the credits cache holds resolved `String`s, while
+                // C#'s `LocalizedTextSegment`s point at the live `LocalizedText`
+                // objects `ReloadLanguage` rewrites (`LanguageManager.cs:316`).
+                // Drop it so the next `step_credits` re-resolves the new culture.
+                self.credits = None;
                 self.settings.language = culture.name().to_string();
                 // C# `SaveSettings` reads the live graphics state
                 // (`Main.cs:4383-4401`), not the pre-edit clone: mirror the
@@ -618,15 +632,19 @@ impl Menu {
         // synthesise a focus highlight on the new page's first row until the
         // keyboard (arrow keys) re-arms it.
         self.focus_keyboard = false;
+        self.keyboard_selected = false;
         // `Main.cs:52453-52472`: a `menuMode` change snaps every
         // `menuItemScale` slot back to 0.8 before the new page's rows draw, so
         // the previous page's focused index cannot carry full size/brightness
         // onto the new page.
         self.item_scale = [0.8; MAX_ITEMS];
-        // menuMode 3000's credits roll starts at the top on every entry
-        // (`Main.cs:50312-50318` re-activates the sky event at `:50317`).
+        // `Main.cs:50312-50318`: the UI.Credits row sets `menuMode = 3000` and
+        // calls `SkyManager.Instance.Activate("CreditsRoll")`; `Activate`
+        // resets `_currentTime` only when `_opacity == 0` (`CreditsRollSky.cs:
+        // 110-119`, A08-0083). Leaving the page clears `_wantsToBeSeen` through
+        // `step_credits`'s `CanPlayCreditsRoll` check (`:53-65`), not here.
         if page == Page::Credits {
-            self.credits_scroll = 0.0;
+            self.activate_credits();
         }
         // Vanilla clears the password on every entry to the password screens:
         // 31 is entered only through the demand, which resets
@@ -649,9 +667,10 @@ impl Menu {
         self.error = None;
     }
 
-    /// `Main`/`ItemSlot` toggles. Every row changes the stored setting; the ones the
-    /// renderer reads (`LightMode`, `BackgroundEnabled`, `MapEnabled`, …) are applied by
-    /// `App` when the menu closes.
+    /// `Main`/`ItemSlot` toggles. Every row changes the stored setting in the
+    /// menu's clone; `App::sync_menu_live_render_settings` mirrors the live
+    /// renderer gates (`BackgroundEnabled`/`PlayWhenUnfocused`/`TilesSway`)
+    /// back after every action (A08-0075), the rest fold on menu close.
     pub(super) fn toggle(&mut self, toggle: Toggle) {
         let s = &mut self.settings;
         match toggle {
@@ -751,8 +770,18 @@ impl Menu {
                 s.resource_sets = cycle_previous(&RESOURCE_SET_KEYS, &s.resource_sets)
             }
             // `Main.CycleNPCPortraitMode()` (`Main.cs:41367-41386`): Detailed
-            // -> CloseUp -> FullBodyRetro -> Disabled -> Detailed.
-            Toggle::PortraitPreference => s.portrait_preference = (s.portrait_preference + 1) % 4,
+            // -> CloseUp -> FullBodyRetro -> Disabled -> Detailed. The C#
+            // switch has no default arm, so an out-of-range stored value stays
+            // unchanged (A08-0248).
+            Toggle::PortraitPreference => {
+                s.portrait_preference = match s.portrait_preference {
+                    0 => 1,
+                    1 => 2,
+                    2 => 3,
+                    3 => 0,
+                    other => other,
+                }
+            }
             // `BigProgressBarSystem.ToggleShowText()`
             // (`BigProgressBarSystem.cs:239-242`). Stored only — consumed by
             // the boss bar in P4.
@@ -839,18 +868,17 @@ impl Menu {
                     target.clear();
                     Some(changed)
                 }
+                // A08-0250 / `Main.cs:20315-20323`: the clipboard write is
+                // unconditional (`Value = oldString` even for an empty field);
+                // only the text change is diff-gated for the 12 cue.
                 K::KeyX => {
                     let changed = !target.is_empty();
-                    if changed {
-                        crate::ui::clipboard::set_text(target.as_str());
-                        target.clear();
-                    }
+                    crate::ui::clipboard::set_text(target.as_str());
+                    target.clear();
                     Some(changed)
                 }
                 K::KeyC | K::Insert => {
-                    if !target.is_empty() {
-                        crate::ui::clipboard::set_text(target.as_str());
-                    }
+                    crate::ui::clipboard::set_text(target.as_str());
                     Some(false)
                 }
                 K::KeyV => Some(paste(target)),
@@ -860,10 +888,8 @@ impl Menu {
             match code {
                 K::Delete => {
                     let changed = !target.is_empty();
-                    if changed {
-                        crate::ui::clipboard::set_text(target.as_str());
-                        target.clear();
-                    }
+                    crate::ui::clipboard::set_text(target.as_str()); // `:20335`
+                    target.clear();
                     Some(changed)
                 }
                 K::Insert => Some(paste(target)),
@@ -875,19 +901,24 @@ impl Menu {
     }
 
     pub fn key(&mut self, code: winit::keyboard::KeyCode) -> Action {
-        self.key_with_modifiers(code, false, false, false)
+        let back = code == winit::keyboard::KeyCode::Escape;
+        self.key_with_modifiers(code, false, false, false, back)
     }
 
     /// `Main.GetInputText` (`Main.cs:20290-20395`)'s Ctrl/Shift arms for the
     /// four legacy input screens (13/131/30/31): Ctrl+Z/X/C/V, Ctrl/Shift+Insert
     /// and Shift+Delete, handed the live modifier snapshot by the event loop
-    /// (AUDIT 4 c6568). `key` keeps the no-modifier entry point for tests.
+    /// (AUDIT 4 c6568). `back` is `flag5` (`Main.cs:49785`, A08-0252): the
+    /// event loop's rebound `Inventory` Back key (Escape on the text-entry
+    /// pages); `key` keeps the no-modifier Escape-as-Back entry point for
+    /// tests.
     pub fn key_with_modifiers(
         &mut self,
         code: winit::keyboard::KeyCode,
         control: bool,
         shift: bool,
         alt: bool,
+        back: bool,
     ) -> Action {
         use winit::keyboard::KeyCode as K;
         // The menuMode 27/272727 capture (`Main.cs:51917-51985`,
@@ -912,13 +943,13 @@ impl Menu {
             }
             self.set_key = None;
             // `Main.cs:51901-51906` runs the Back branch (`selectedMenu == 15 |
-            // flag5`) BEFORE the capture block (`:51917-51925`), and the
-            // `flag5` shortcut is the Escape-mapped Inventory key
-            // (`UILinksInitializer.cs:119-129`). So Escape stores the bind and
-            // then still closes the screen to Settings; the other keys only
-            // store. The in-world ManageControls screen is a different UI
-            // state, so it keeps the plain capture there.
-            if code != K::Escape || self.in_game_keybinds {
+            // flag5`) BEFORE the capture block (`:51917-51925`), and `flag5` is
+            // the rebound Inventory Back key (`UILinksInitializer.cs:119-129`,
+            // A08-0252). So the Back key stores the bind and then still closes
+            // the screen to Settings; the other keys only store. The in-world
+            // ManageControls screen is a different UI state, so it keeps the
+            // plain capture there.
+            if !back || self.in_game_keybinds {
                 return Action::None;
             }
         }
@@ -935,6 +966,15 @@ impl Menu {
                 if changed {
                     self.pending_cue = Some("Menu_Tick");
                 }
+                return Action::None;
+            }
+            // A08-0249 / `Main.cs:20309-20364`: while Ctrl (without Alt) is
+            // held the `else` arm — the key loop that sets `inputTextEnter`
+            // (:20351-20354) and `inputTextEscape` (:20355-20358) — never
+            // runs, so an unhandled Ctrl chord must not fall through to the
+            // Enter/Escape arms below. Backspace lives outside that if/else
+            // (:20369) and stays live.
+            if control && !alt && code != K::Backspace {
                 return Action::None;
             }
         }
@@ -955,6 +995,7 @@ impl Menu {
                 if count > 0 {
                     self.selected = self.next_selectable(self.selected, -1);
                     self.focus_keyboard = true;
+                    self.keyboard_selected = true;
                 }
                 return Action::None;
             }
@@ -962,6 +1003,7 @@ impl Menu {
                 if count > 0 {
                     self.selected = self.next_selectable(self.selected, 1);
                     self.focus_keyboard = true;
+                    self.keyboard_selected = true;
                 }
                 return Action::None;
             }
@@ -980,16 +1022,25 @@ impl Menu {
                     if let Some(target) = target {
                         // W4-g22 — the change-diff cue (`Main.cs:52115-52118`
                         // / `:52278-52281` / `:50018-50021` / `:49895-49898`):
-                        // 12 iff the pop CHANGED the string; an empty-string
+                        // 12 iff the trim CHANGED the string; an empty-string
                         // backspace is silent.
-                        if target.pop().is_some() {
+                        // A08-0251 / `Main.cs:20388-20392`: the Backspace trim
+                        // parses the line as `ChatManager.ParseMessage` and
+                        // drops a completed `DeleteWhole` tag (`[i:…]`/`[g:…]`)
+                        // as a unit, else one character (`delete_last_token`).
+                        let before = target.len();
+                        crate::chat::delete_last_token(target);
+                        if target.len() != before {
                             self.pending_cue = Some("Menu_Tick");
                         }
                     }
                 }
                 return Action::None;
             }
-            K::Escape => {
+            // A08-0252 / `Main.cs:49785`: `flag5`
+            // (`UILinkPointNavigator.Shortcuts.BackButtonInUse`) is the
+            // rebound Inventory trigger, not a literal Escape.
+            _ if back => {
                 // W4-g22 DOC-SWEEP — the connecting overlay's gamepad Back
                 // (`flag5` ORs into the Cancel branch, `Main.cs:49961`):
                 // disconnect + 11 (`:49965-49967`), before every other arm.
@@ -1107,33 +1158,41 @@ impl Menu {
                         // the one the address carries.
                         self.pending_cue = None;
                         return match parse_port(&self.get_port) {
-                            Some(_) => Action::Join {
-                                addr: self.join_addr(),
-                                password: String::new(), // autoPass = false
-                            },
+                            Some(_) => {
+                                // `OnSubmitServerPort` (`Main.cs:53454`):
+                                // `statusText = Language.GetTextValue(
+                                // "Net.ConnectingTo", getIP)`.
+                                self.set_connecting_status();
+                                Action::Join {
+                                    addr: self.join_addr(),
+                                    password: String::new(), // autoPass = false
+                                }
+                            }
                             None => Action::None,
                         };
                     }
-                    // `Main.cs:50061-50068`: the Back-row arm
-                    // (`selectedMenu == 3 | flag5`) is tested BEFORE
-                    // `inputTextEnter`, so Enter on the highlighted Back row
-                    // runs `ExitServerPasswordMenu` (`:53419-53430`) —
-                    // silent, clears the password — never `HostAndPlay`.
-                    Page::HostPassword => {
-                        if self.selected == 3 {
-                            self.pending_cue = None;
-                            self.server_password.clear();
-                            return Action::ExitServerPassword;
-                        }
-                        return self.host_and_play();
-                    }
+                    // `Main.cs:50061-50068`: Enter is `inputTextEnter` and
+                    // runs `HostAndPlay`; the `selectedMenu == 3` / `flag5`
+                    // Back arm is click-based (`selectedMenu` is assigned only
+                    // on the left-click release, `Main.cs:53185-53188`) or
+                    // gamepad Back (`flag5` = the Escape arm above), so a
+                    // merely hovered Back row must not turn Enter into
+                    // `ExitServerPasswordMenu` (A08-0077).
+                    Page::HostPassword => return self.host_and_play(),
                     Page::JoinPassword => return self.send_join_password(),
                     _ => {}
                 }
             }
             _ => return Action::None,
         }
-        self.activate(self.selected)
+        // A08-0077 / `Main.cs:53185-53188`: plain Enter is inert on the
+        // non-input DrawMenu pages (`inputTextEnter` is read only in modes
+        // 13/131/30/31) — keep it for the row chosen with the arrow keys
+        // (`keyboard_selected`), never for a row the mouse merely hovers.
+        if self.keyboard_selected {
+            return self.activate(self.selected);
+        }
+        Action::None
     }
 
     /// `Main.OnSubmitServerIP` (`Main.cs:53457-53463`): store the text, then
@@ -1152,6 +1211,8 @@ impl Menu {
     /// the listen port is fixed at 7777 (`:53411`); the password travels with
     /// the request (`OnSubmitServerPassword`, `:53347-53348`).
     fn host_and_play(&mut self) -> Action {
+        // `Main.cs:53414`: `statusText = Lang.menu[8].Value`.
+        self.set_host_status();
         Action::Host { port: 7777, password: self.server_password.clone() }
     }
 
@@ -1160,10 +1221,27 @@ impl Menu {
     /// App sends `38 Password`), against the address collected on 13/131
     /// (`OnSubmitServerPort`, `Main.cs:53446-53455`).
     fn send_join_password(&mut self) -> Action {
+        // `OnSubmitServerPort` (`Main.cs:53454`) already set `statusText`;
+        // keep it filled for the overlay when the submit re-enters mode 14.
+        self.set_connecting_status();
         Action::Join {
             addr: self.join_addr(),
             password: self.join_password.clone(),
         }
+    }
+
+    /// `statusText = Language.GetTextValue("Net.ConnectingTo", getIP)`
+    /// (`Main.cs:52094`, `:52180`, `:53454`): the A08-0085 status row.
+    fn set_connecting_status(&mut self) {
+        self.status = Some(crate::lang::text_args(
+            "Net.ConnectingTo",
+            &[self.get_ip.clone()],
+        ));
+    }
+
+    /// `statusText = Lang.menu[8].Value` (`HostAndPlay`, `Main.cs:53414`).
+    fn set_host_status(&mut self) {
+        self.status = Some(crate::lang::menu(8));
     }
 
     /// The join address `getIP + ":" + ListenPort` (`OnSubmitServerPort`,

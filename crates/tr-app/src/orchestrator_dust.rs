@@ -60,7 +60,7 @@ use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
-use crate::bow_launch::rotated_by;
+use crate::bow_launch::{rotated_by, safe_normalize};
 use crate::ui::color::hsl_to_rgb;
 
 /// `ParticleOrchestraSettings` (`ParticleOrchestraSettings.cs:6-14`):
@@ -589,14 +589,14 @@ pub(crate) fn stardust_punch(
 /// (the 79 projectile hit `Projectile.cs:14226` + death `:72437`/`:72515`, the
 /// Kaleidoscope tag `WhipTagEffect_Kaleidoscope.cs:9`; the 1047
 /// RainbowBoulder's `:71244` loop is deferred with its unported machine).
-/// The REFORGE tail
-/// (`Main.cs:43009-43014`) keeps `prefix.rs`'s count-only 272-draw drain
-/// (S1-P-i45) as its ONE draw path — the two are disjoint by call site, so
-/// no site double-draws. The count-only form is exact under the documented
-/// empty-pool / on-screen assumption (`Dust.cs:97-152` cull + pressure bands
-/// draw nothing then); a pool-aware fold would change the frozen reforge
-/// stream and re-pin the 602 witness, so it stays count-only (recorded
-/// deviation, `prefix.rs::reforge_rainbow_rod_hit_draws`).
+/// A01-0028/A01-0066: the REFORGE tail (`Main.cs:43009-43025`) now also runs
+/// through this emitter — `prefix.rs::reforge_presentation_tail_fx` with
+/// `Some(ReforgeTailFx)` (the live `App::reforge_click` path) calls
+/// `rainbow_rod_hit` for the two RainbowRodHit spawns and `best_reforge` for
+/// the three BestReforge spawns, so the dust lands in the live pool and the
+/// `Dust.cs:97-152` cull + pressure bands apply. `prefix.rs`'s count-only
+/// `reforge_rainbow_rod_hit_draws` remains only for the RNG-only replays
+/// (`fx = None`, exact under the empty-pool / on-screen assumption).
 pub(crate) fn rainbow_rod_hit(
     s: &OrchestraSettings,
     rng: &mut UnifiedRandom,
@@ -642,8 +642,9 @@ pub(crate) fn rainbow_rod_hit(
 
 /// Site 3661 — `Spawn_LightningSmall` (`:3619-3673`). Head: phase float,
 /// `Next(1,3)` count, a DISCARDED `Next(1,3)` (`:3623`); the
-/// `UniqueInfoPiece != 0` arm re-packs the colour (no draws) and the
-/// AddLight is the lights lane's. Per iteration (count = 1 or 2): angle
+/// `UniqueInfoPiece != 0` arm re-packs the colour (no draws); the `:3635`
+/// `Lighting.AddLight` queues on `DustPool::pending_lights` (A05-0115).
+/// Per iteration (count = 1 or 2): angle
 /// dir, speed float, Circular(6,6)×2, colour-lerp float (the
 /// RandomizedFrame particle is the renderer skip), then a `Next(2) == 0`
 /// gate: type 226 (331 when info != 0), NewDustPerfect at the particle's
@@ -678,7 +679,15 @@ pub(crate) fn lightning_small(
             0,
         );
     }
-    // `:3635` — Lighting.AddLight: the lights lane's (W4-c19/g18-g19).
+    // A05-0115 / `:3635` — Lighting.AddLight(settings.PositionInWorld,
+    // new Vector3(0.4f, 0.8f, 1f) * 0.7f): the Vector2 overload truncates
+    // `position / 16f` to tile coords (`Lighting.cs:139-142`). Queued on the
+    // pool (this emitter has no EntityLights sink); the frame pass drains it.
+    dust.pending_lights.push((
+        (s.position.x / 16.0) as i32,
+        (s.position.y / 16.0) as i32,
+        [0.4f32 * 0.7, 0.8f32 * 0.7, 1.0f32 * 0.7],
+    ));
     let mut num5 = 0.0f32;
     while num5 < 1.0 {
         // `:3638-3641` — the particle argument draws.
@@ -722,8 +731,10 @@ pub(crate) fn blue_lightning_small_long(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let vector = s.movement.normalize_or_zero();
-    let num = s.movement.length();
+    // A05-0116 / `:3598-3599` — XNA SafeNormalize / `Vector2.Length`:
+    // f32 sum of squares, double `Math.Sqrt` cast to f32 (`bow_launch::safe_normalize`).
+    let vector = safe_normalize(s.movement, Vec2::ZERO);
+    let num = ((s.movement.x * s.movement.x + s.movement.y * s.movement.y) as f64).sqrt() as f32;
     let mut position_in_world = s.position;
     if num >= 40.0 {
         let mut num4 = 0.0f32;
@@ -1109,8 +1120,11 @@ fn chlorophyte_leaf_crystal_passive(rng: &mut UnifiedRandom) {
 }
 
 /// `Spawn_BestReforge` (byte 18, `:3084-3102`): 8 iterations of
-/// `NextVector2Circular(3,4)` (`:3090`, 16 `NextFloat`s).
-fn best_reforge(rng: &mut UnifiedRandom) {
+/// `NextVector2Circular(3,4)` (`:3090`, 16 `NextFloat`s). The 8
+/// `CreativeSacrificeParticle` adds into `ParticleSystem_World_OverPlayers`
+/// (`:3096`) are the port-wide particle-renderer skip; the reforge tail's
+/// three BestReforge spawns (A01-0066) call this directly.
+pub(crate) fn best_reforge(rng: &mut UnifiedRandom) {
     for _ in 0..8 {
         let _vector = next_vector2_circular(rng, 3.0, 4.0); // `:3090`
     }
@@ -2376,5 +2390,71 @@ mod tests {
         ] {
             same(kind, &s, |_m: &mut UnifiedRandom| {});
         }
+    }
+
+    /// A05-0115 — `Spawn_LightningSmall`'s `Lighting.AddLight`
+    /// (`ParticleOrchestrator.cs:3635`) is queued once per call at the
+    /// position's truncated tile coords with `(0.4, 0.8, 1) * 0.7` before the
+    /// dust gate (so it fires even when no dust spawns); the long variant
+    /// queues one per 25-px step.
+    #[test]
+    fn a05_0115_lightning_small_queues_the_addlight_at_tile_coords() {
+        let c = ctx();
+        let w = world();
+        let s = OrchestraSettings {
+            position: Vec2::new(100.0, 200.0),
+            // length 50 >= 40: two Spawn_LightningSmall steps (num4 = 0, 25).
+            movement: Vec2::new(30.0, 40.0),
+            info: 0,
+            invoker: 0,
+        };
+        let light = (6, 12, [0.4f32 * 0.7, 0.8f32 * 0.7, 1.0f32 * 0.7]);
+        let mut rng = UnifiedRandom::new(7);
+        let mut dust = DustPool::new();
+        lightning_small(&s, &mut rng, &mut dust, &c, &w);
+        assert_eq!(dust.pending_lights, vec![light]);
+        let mut rng = UnifiedRandom::new(7);
+        let mut dust = DustPool::new();
+        blue_lightning_small_long(&s, &mut rng, &mut dust, &c, &w);
+        // The second step lands at position + unit(30,40) * 25 = (115, 220)
+        // -> tiles (7, 13).
+        assert_eq!(
+            dust.pending_lights,
+            vec![light, (7, 13, [0.4f32 * 0.7, 0.8f32 * 0.7, 1.0f32 * 0.7])]
+        );
+    }
+
+    /// A05-0116 — the XNA `Vector2.Length`/`Distance`/`SafeNormalize`
+    /// sequence (f32 sum of squares, double `Math.Sqrt` cast to f32;
+    /// `1f /` + multiply) at the four positional sites instead of glam's f32
+    /// sqrt helpers.
+    #[test]
+    fn a05_0116_orchestrator_lengths_use_the_xna_double_sqrt() {
+        let here = include_str!("orchestrator_dust.rs");
+        let boulder = include_str!("orch_dust_boulder.rs");
+        let town = include_str!("orch_dust_town.rs");
+        assert!(here.contains(concat!("let vector = safe_normalize(s.movement, ", "Vec2::ZERO);")));
+        assert!(here.contains(concat!(
+            "let num = ((s.movement.x * s.movement.x + ",
+            "s.movement.y * s.movement.y) as f64).sqrt() as f32;"
+        )));
+        assert!(boulder.contains(concat!(
+            "((dx * dx + dy * dy) as f64)",
+            ".sqrt() as f32 > num4 as f32"
+        )));
+        assert!(boulder.contains(concat!(
+            "let num = ((delta.x * delta.x + ",
+            "delta.y * delta.y) as f64).sqrt() as f32;"
+        )));
+        assert!(boulder.contains(concat!(
+            "let mut num2 = ((arg.x * arg.x + ",
+            "arg.y * arg.y) as f64).sqrt() as f32;"
+        )));
+        assert!(town.contains(concat!(
+            "((dx * dx + dy * dy) as f64)",
+            ".sqrt() as f32 > num2 as f32"
+        )));
+        assert!(!here.contains(concat!("s.movement.normalize_or", "_zero()")));
+        assert!(!here.contains(concat!("let num = s.movement.", "length();")));
     }
 }

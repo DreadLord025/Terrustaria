@@ -389,9 +389,12 @@ pub enum Click {
     None,
 }
 
-/// The click table over the live geometry. `rows` is [`visible_commands`]'
-/// output; the row hit respects the list viewport (`UIElement.GetElementAt`
-/// descends only through a containing ancestor, `UIElement.cs:327-341`).
+/// The click table over the live geometry (A08-0034: the `OnLeftClick`
+/// handlers are latched on the press and fired on the release inside the
+/// latched element; `Scrollbar`'s `OnLeftMouseDown` acts on the press).
+/// `rows` is [`visible_commands`]' output; the row hit respects the list
+/// viewport (`UIElement.GetElementAt` descends only through a containing
+/// ancestor, `UIElement.cs:327-341`).
 pub fn click_at(screen: Vec2, mouse: Vec2, scroll: f32, rows: &[usize]) -> Click {
     let container = container_rect(screen);
     let panel = panel_rect(&container);
@@ -554,6 +557,7 @@ pub fn draw_screen(
     multiplayer: bool,
     dragging: bool,
     back_faded: bool,
+    pulse: super::UiPulse,
 ) {
     let container = container_rect(screen);
     let panel = panel_rect(&container);
@@ -641,7 +645,7 @@ pub fn draw_screen(
             row_hover(&list, shifted, mouse).then(|| &COMMANDS[rows[first + slot]])
         })
     {
-        draw_command_help_tooltip(r, lookups, mouse, command, screen);
+        draw_command_help_tooltip(r, lookups, mouse, command, screen, pulse);
     }
 }
 
@@ -854,6 +858,7 @@ fn draw_command_help_tooltip(
     mouse: Vec2,
     command: &DebugCommand,
     screen: Vec2,
+    pulse: super::UiPulse,
 ) {
     let wrapped = super::text_wrap::create_wrapped_text(
         lookups.item_font.as_ref(),
@@ -862,7 +867,15 @@ fn draw_command_help_tooltip(
         crate::lang::active_culture(),
     );
     let desc = command_tooltip_text(&wrapped, command.requirements);
-    super::worldgen_debug::draw_fake_item_tooltip(r, lookups, mouse, command.name, &desc, screen);
+    super::worldgen_debug::draw_fake_item_tooltip(
+        r,
+        lookups,
+        mouse,
+        command.name,
+        &desc,
+        screen,
+        pulse,
+    );
 }
 
 #[cfg(test)]

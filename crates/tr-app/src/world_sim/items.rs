@@ -69,6 +69,34 @@ fn copper_slime_pickup(npcs: &[crate::npc::Npc], drop: &ItemDrop) -> Option<usiz
     })
 }
 
+/// `playerIndexTheItemIsReservedFor != Main.myPlayer`'s port answer for slot
+/// `slot` (`WorldItem.cs:159`, `:414`, `:534`, `:602`, `:652`, `:694`;
+/// `Player.cs:35243`'s `!= i` for the local player is the same test). In
+/// singleplayer the ctor/join leaves every drop local (`WorldItem.cs:139`); in
+/// multiplayer (client 1, host 2) an unreserved drop (255 — no `net_reserved`
+/// entry) belongs to nobody yet and is NOT the local player's (A05-0068).
+fn reserved_elsewhere(
+    net_reserved: &std::collections::HashMap<i16, (u8, u32)>,
+    local_id: u32,
+    slot: i16,
+    role_mode: u8,
+) -> bool {
+    match net_reserved.get(&slot) {
+        Some((who, _)) => {
+            if role_mode == 0 {
+                // SP keeps the permissive shape: 255 reads local, an explicit
+                // foreign entry still refuses.
+                *who != local_id as u8 && *who != 255
+            } else {
+                *who != local_id as u8
+            }
+        }
+        // The `ItemOwner` handler drops the entry for 255 (`netglue.rs`), so
+        // an absent key is the C# 255 (unreserved) state.
+        None => role_mode != 0,
+    }
+}
+
 /// `PopupText.NewText(context, newItem, Player.Center, stack, noStack: false,
 /// longText: false)` (`PopupText.cs:194-393`) as `Player.GetItem`'s fill arms
 /// call it under `GetItemSettings.PickupItemFromWorld`
@@ -111,7 +139,7 @@ pub(crate) fn spawn_pickup_popup(
         [
             crate::ui::text::ui_font_width(lookups, s, 1.0)
                 .unwrap_or(s.chars().count() as f32 * 8.0),
-            crate::ui::text::ui_font_height(lookups, 1.0).unwrap_or(8.0),
+            crate::ui::text::ui_font_text_height(lookups, s, 1.0).unwrap_or(8.0),
         ]
     };
     let _ = crate::popup_text::spawn_item_pickup(
@@ -261,7 +289,7 @@ fn client_pickup_consumable(app: &mut App, kind: u16) -> bool {
             );
             let text = amount.to_string();
             let size = match app.lookups.combat_text_font.as_ref() {
-                Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
+                Some(f) => crate::ui::text::font_text_size(f, &text),
                 None => [text.chars().count() as f32 * 8.0, 10.0],
             };
             crate::combat_text::spawn_amount(
@@ -292,7 +320,7 @@ fn client_pickup_consumable(app: &mut App, kind: u16) -> bool {
     crate::app::net_player_sync::mana_effect(amount, net_mode, &mut app.net_player_outbox);
     let text = amount.to_string();
     let size = match app.lookups.combat_text_font.as_ref() {
-        Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
+        Some(f) => crate::ui::text::font_text_size(f, &text),
         None => [text.chars().count() as f32 * 8.0, 10.0],
     };
     let location = crate::combat_text::Rect {
@@ -713,10 +741,28 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
     // `Main.netMode` for the event-site sends (`HealEffect`'s `35` is a
     // client send, `Player.cs:4514-4517`); read before the field borrows.
     let net_mode = u8::from(app.is_client());
+    // A09-0198 — the local player's `HealEffect`/`ManaEffect` half
+    // (`Player.cs:4511-4527`): Host & Play's local client is `netMode == 1`
+    // (its `35`/`43` loop through `drain_player_outbox_host` as S2c
+    // broadcasts and `CombatText.NewText` spawns on the host's own screen);
+    // SP stays 0. Never the dispatch role 2, which suppresses the host text.
+    let pickup_net_mode: u8 = match &app.net {
+        NetRole::Host(_) => 1,
+        _ => 0,
+    };
+    // The 3-way `Main.netMode` (0 SP / 1 client / 2 host) for the
+    // `playerIndexTheItemIsReservedFor != Main.myPlayer` gates (A05-0068) and
+    // the host's 146 ShimmerAction sends (A05-0069).
+    let role_mode = crate::bug_net::role_net_mode(&app.net);
     // `Main.showItemText` (`PopupText.cs:196-199`, the port's
     // `settings.pickup_text`) and `Main.bottomWorld` for the pickup popups.
     let show_item_text = app.settings.pickup_text;
     let bottom_world = app.world.height as f32 * TILE_PX;
+    // A05-0148 — `TryGrantingMakeAWishSet` reads the CLOSEST player's
+    // `ZoneDesert` (`Player.FindClosest(position, width, height)`,
+    // `WorldItem.cs:604-605`), not the local player's last-scan metrics.
+    // Snapshot the roster before the field borrows below.
+    let wish_players = make_a_wish_players(app);
     let world = &app.world;
     let player = &mut app.player;
     // `Main.expertMode` — the port's `buffs.expert_mode` mirror; gates the
@@ -735,12 +781,20 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
     // NPC struck), parked here: the WOF spawn takes `app` wholesale and is
     // RNG-free; the kill half + its `UpdateItems` draws run inline at the slot.
     let mut voodoo_wof: Vec<Vec2> = Vec::new();
+    // A05-0149 — the bestiary credits of the voodoo kills (`WorldItem.cs:724-
+    // 729`, `:757-762`), applied in the post-tick pass (the broadcast/100 %
+    // achievement tail takes the whole `App`).
+    let mut voodoo_credits: Vec<(&'static str, i32)> = Vec::new();
     // W4-g15 lane 5 — the copper-slime unlock latch: the world flag write +
     // the `7` re-push (and the client's `140` request) ride the post-tick
     // pass (the closure holds the world borrow); the latch carries the
     // converted NPC slot and makes a second sword this tick see the lock the
     // C#'s in-loop flag write would show.
     let mut copper_slime: Option<usize> = None;
+    // A09-0199 — the host-local nebula booster pickups (`3453/3454/3455`):
+    // buff kind and the picker's `Center` (`Player.cs:35385`), replayed after
+    // the pass as the `102 NebulaLevelupRequest` relay + its loopback.
+    let mut nebula_due: Vec<(i32, f32, f32)> = Vec::new();
     // The drops whose shimmer ramp crossed 0.9 this step (the post-pass apply).
     let mut shimmer_due: Vec<u32> = Vec::new();
     // Inline-transformed drops whose RNG-free `NotifyProgressionEvent(27)` runs
@@ -791,6 +845,16 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 );
             }
         }
+        // A10-0038 — host instanced-loot placeholders: remember them so a
+        // grabbed copy releases its 54000-tick `net_reserved` hold before the
+        // end-of-pass compaction renumbers the Vec indices (`net_reserved` is
+        // keyed by the slot index).
+        let instanced_slots: Vec<i16> = items
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.instanced)
+            .map(|(i, _)| i as i16)
+            .collect();
         // --- `Player.GrabItems` (`Player.cs:35237-35308`, S1-P-i47) ---------
         // The C# runs it from `Player.Update` (`:27428`) BEFORE the item
         // physics (`Main.cs:17754`'s UpdatePlayers swap precedes `:18024`'s
@@ -806,16 +870,21 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             .as_ref()
             .is_some_and(|p| p.prevent_all_item_pickups);
         while i < items.len() {
+            // A10-0038 — an air tombstone (instanced reservation placeholder
+            // after its host copy was grabbed, or any TurnToAir'd slot) is not
+            // a pickup candidate.
+            if items[i].kind == 0 || items[i].count == 0 {
+                i += 1;
+                continue;
+            }
             let kind = items[i].kind;
             // The `:35243` gate row: shimmering drops wait, the grab delay
             // locks its player (255 = everyone), a foreign reservation is
             // not grabbable, and a shimmered drop must nearly rest first.
             // `CanAcceptItemIntoInventory` (`:35228-35235`) refuses the drop
             // under the Encumbering Stone unless `IgnoresEncumberingStone`.
-            let reserved_elsewhere = app
-                .net_reserved
-                .get(&(i as i16))
-                .is_some_and(|(who, _)| *who != app.local_id as u8 && *who != 255);
+            let reserved_elsewhere =
+                reserved_elsewhere(&app.net_reserved, app.local_id, i as i16, role_mode);
             let delay_locked = items[i].grab_delay_time > 0
                 && (items[i].grab_delay_player == app.local_id as u8
                     || items[i].grab_delay_player == 255);
@@ -905,7 +974,16 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         py as i32 as f32,
                         app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                     );
-                    if let Some(p) = player.as_mut() {
+                    // A09-0199 — `:35383-35390`: `netMode == 0` calls
+                    // `NebulaLevelup(num)` directly; `netMode == 1` (Host &
+                    // Play's local client) sends `102 NebulaLevelupRequest`
+                    // (picker `whoAmI`, buffType, `Center.X/Y`) so the server
+                    // relays it and every client's receive arm
+                    // (`apply_nebula_levelup`, team/700 px fan-out) runs.
+                    // The host replay is parked in `nebula_due` (post-pass).
+                    if matches!(app.net, NetRole::Host(_)) {
+                        nebula_due.push((buff_kind, pc.x, pc.y));
+                    } else if let Some(p) = player.as_mut() {
                         p.nebula_levelup(buff_kind);
                     }
                     items[i] = ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
@@ -944,12 +1022,12 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                             crate::app::net_player_sync::heal_effect(
                                 amount,
                                 true,
-                                net_mode,
+                                pickup_net_mode,
                                 &mut app.net_player_outbox,
                             );
                             let text = amount.to_string();
                             let size = match app.lookups.combat_text_font.as_ref() {
-                                Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
+                                Some(f) => crate::ui::text::font_text_size(f, &text),
                                 None => [text.chars().count() as f32 * 8.0, 10.0],
                             };
                             // c26664/c26665 — `(int)position.X/Y` truncation
@@ -969,7 +1047,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                                 false,
                                 size,
                                 1.0,
-                                crate::bug_net::role_net_mode(&app.net),
+                                pickup_net_mode,
                                 app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                             );
                         }
@@ -994,12 +1072,12 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         // plus the client `43 ManaEffect` send.
                         crate::app::net_player_sync::mana_effect(
                             100,
-                            net_mode,
+                            pickup_net_mode,
                             &mut app.net_player_outbox,
                         );
                         let text = "100".to_string();
                         let size = match app.lookups.combat_text_font.as_ref() {
-                            Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
+                            Some(f) => crate::ui::text::font_text_size(f, &text),
                             None => [text.chars().count() as f32 * 8.0, 10.0],
                         };
                         let location = crate::combat_text::Rect {
@@ -1017,7 +1095,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                             false,
                             size,
                             1.0,
-                            crate::bug_net::role_net_mode(&app.net),
+                            pickup_net_mode,
                             app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                         );
                         if p.mana > p.mana_max {
@@ -1053,12 +1131,12 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         // plus the client `43 ManaEffect` send.
                         crate::app::net_player_sync::mana_effect(
                             50,
-                            net_mode,
+                            pickup_net_mode,
                             &mut app.net_player_outbox,
                         );
                         let text = "50".to_string();
                         let size = match app.lookups.combat_text_font.as_ref() {
-                            Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
+                            Some(f) => crate::ui::text::font_text_size(f, &text),
                             None => [text.chars().count() as f32 * 8.0, 10.0],
                         };
                         let location = crate::combat_text::Rect {
@@ -1076,7 +1154,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                             false,
                             size,
                             1.0,
-                            crate::bug_net::role_net_mode(&app.net),
+                            pickup_net_mode,
                             app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                         );
                         if p.mana > p.mana_max {
@@ -1489,6 +1567,21 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             );
             i += 1;
         }
+        // A10-0038 — a host instanced placeholder the local player just grabbed
+        // stays as an air tombstone with its 54000-tick reservation: the C#
+        // `timeItemSlotCannotBeReusedFor[whoAmI]` hold keeps the slot unusable
+        // for other clients' instanced copies until expiry (`net_tick`).
+        for slot in instanced_slots {
+            let idx = slot as usize;
+            if items
+                .get(idx)
+                .map_or(false, |it| it.kind == 0 || it.count == 0)
+            {
+                let mut tomb = ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                tomb.instanced = true;
+                items[idx] = tomb;
+            }
+        }
         // --- `WorldItem.UpdateItem`'s physics half -------------------------
         // The shimmered-repulsion scan runs PER-DROP below (the e19 KEEP
         // slice form per 379 - the C# scan (WorldItem.cs:790-847) runs inside
@@ -1503,25 +1596,29 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 i += 1;
                 continue;
             }
+            // A10-0038 — host instanced-loot placeholder (`WorldItem.MakeInstanced`,
+            // `WorldItem.cs:330-345`): the C# server slot is `TurnToAir`'d at once
+            // and held only by `timeItemSlotCannotBeReusedFor`; the port keeps the
+            // entry in `app.items` as the slot reservation and skips its physics
+            // until the `net_reserved` 54000-tick hold expires (turned air in
+            // `net_tick`) or the host grabs its own eligible copy (`Player.GrabItems`).
+            if items[i].instanced {
+                i += 1;
+                continue;
+            }
             let mut drop = items[i].clone();
             // W4-g15 lane 5 — the reservation gate
             // `playerIndexTheItemIsReservedFor != Main.myPlayer`
-            // (`WorldItem.cs:692` CheckLavaDeath / `:159` TryCombining):
-            // a drop reserved for ANOTHER peer neither burns nor combines.
-            // The port's host owns every drop in SP (the map is empty);
-            // the MP reservation lives in `net_reserved` (the same read
-            // the grab gate above uses).
-            // The port's host owns every drop in SP (the map is empty); in MP
-            // the `ItemOwner` encoding makes an ABSENT key the C# 255
-            // (unreserved) state, and a `who` of 255 is unreserved too. Both
-            // read as `playerIndex != Main.myPlayer` at `:692`/`:159`.
-            let reserved_elsewhere = match app.net_reserved.get(&(i as i16)) {
-                Some((who, _)) => *who != app.local_id as u8 && *who != 255,
-                // The client `ItemOwner` handler removes the entry when
-                // `reserved_for == 255` (`netglue.rs:6001-6004`), so an absent
-                // key is the UNRESERVED state (`TryGetValue` miss == 255).
-                None => false,
-            };
+            // (`WorldItem.cs:534` UpdateShimmer / `:692` CheckLavaDeath /
+            // `:159` TryCombining / `:602` Heroicis / `:414` monster arms /
+            // `:652` DespawnIfMeetingConditions): a drop not reserved for the
+            // local player neither shimmers nor burns/combines/despawns.
+            // In SP every drop is local (`WorldItem.cs:139`); in MP the
+            // `ItemOwner` encoding makes an ABSENT key / `who == 255` the C#
+            // 255 (unreserved) state, which is NOT `Main.myPlayer` on a
+            // host/client (A05-0068 — see `reserved_elsewhere`).
+            let reserved_elsewhere =
+                reserved_elsewhere(&app.net_reserved, app.local_id, i as i16, role_mode);
             let was_grabbed = drop.being_grabbed;
             // W4-g15 lane 5 — `TryFillBucket` (`WorldItem.cs:408-411`,
             // `:557-580`): an empty bucket (205) resting in the rain on a
@@ -1569,7 +1666,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             let grab_delay_pre = drop.grab_delay_time;
             let (shimmered_pre, shimmer_time_pre, pos_pre) =
                 (drop.shimmered, drop.shimmer_time, drop.pos);
-            let move_state = drop.shimmer_phase(world, step);
+            let move_state = drop.shimmer_phase(world, step, !reserved_elsewhere);
             if !was_grabbed && move_state.is_some() {
                 // `WorldItem.UpdateShimmer`'s shimmered glow (`WorldItem.cs:491`).
                 if let Some((x, y, rgb)) = crate::entity_lights::shimmer_light(
@@ -1580,71 +1677,128 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 ) {
                     app.entity_lights.add(x, y, rgb);
                 }
+                // A05-0071 / `WorldItem.cs:1729-1751,1881-1884`: the CommonCoin
+                // arm (`stack *= multiplier`, `AddCoinLuck`, 146 kind 1,
+                // `type = 0; stack = 0`) runs INSIDE the inline `GetShimmered`
+                // call (`:543`), so the air drop skips combine, the monster
+                // money-suck (`:417-420`), MoveInWorld and the visual arms.
+                let mut coin_merge = false;
+                if drop.shimmer_effects_due() && !drop.shimmered {
+                    if let Some(multiplier) = crate::shimmer::coin_merge_multiplier(drop.kind) {
+                        coin_merge = true;
+                        // `:1739-1744` — platinum floors the stack to 1 first;
+                        // copper has no switch case (×1).
+                        let stack = if multiplier == 1_000_000 {
+                            drop.count.min(1)
+                        } else {
+                            drop.count
+                        };
+                        let merged = stack.saturating_mul(multiplier);
+                        let center = drop.center();
+                        // `:1747` — `Main.player[Main.myPlayer].AddCoinLuck(Center, stack)`.
+                        if let Some(p) = player.as_mut() {
+                            p.add_coin_luck((center.x, center.y), merged as i32);
+                        }
+                        // `:1748` — `NetMessage.SendData(146, -1, -1, null, 1,
+                        // Center.X, Center.Y, stack)`.
+                        if role_mode == 2 {
+                            if let NetRole::Host(server) = &app.net {
+                                server.broadcast(&crate::net::S2c::ShimmerAction(
+                                    crate::net::ShimmerAction::CoinLuck {
+                                        x: center.x,
+                                        y: center.y,
+                                        amount: merged as i32,
+                                    },
+                                ));
+                            }
+                        }
+                    }
+                }
                 // `WorldItem.cs:540-544` -> `GetShimmered` (`:1723-1885`) ->
                 // `ShimmerEffect(Center)` (`:1878`): the inline-transformed drop
-                // (`shimmer_pending && shimmered`) emits its Item176 cue + 20
-                // type-309 dust draws HERE, on the `UpdateItems` stream in slot
-                // order, before combine/monster/move. The RNG-free
-                // `NotifyProgressionEvent(27)` rides the post-tick pass;
-                // non-Transform arms (coin merge / decraft / releases) keep the
-                // app-wholesale post-loop apply (`shimmer::apply_due_transforms`).
-                if drop.shimmer_effects_due() && drop.shimmered {
-                    let sh_idx = crate::soundid::SOUND_STYLES
-                        .iter()
-                        .position(|s| s.name == "Item176")
-                        .expect("Item176 is in the generated style table")
-                        as u16;
+                // (`shimmer_pending && shimmered`) and the inline CoinMerge arm
+                // emit their Item176 cue + 20 type-309 dust draws HERE, on the
+                // `UpdateItems` stream in slot order, before combine/monster/
+                // move. A netMode 2 host sends 146 kind 0 and returns without
+                // the local sound/dust/RNG (`:1695-1699`, A05-0069). The
+                // RNG-free `NotifyProgressionEvent(27)` rides the post-tick
+                // pass; the non-Transform non-coin arms (decraft / releases)
+                // keep the app-wholesale post-loop apply
+                // (`shimmer::apply_due_transforms`).
+                if drop.shimmer_effects_due() && (drop.shimmered || coin_merge) {
                     let center = drop.center();
-                    let sx = center.x as i32 as f32;
-                    let sy = center.y as i32 as f32;
-                    let rng = app.rngs.stream(crate::app::RngKey::UpdateItems);
-                    let _ = audio.play_use_sound(sh_idx, sx, sy, 0.0, rng);
-                    let rng = app.rngs.stream(crate::app::RngKey::UpdateItems);
-                    for _ in 0..20 {
-                        let di = app.dust.new_dust(
-                            rng,
-                            &dust_ctx,
-                            world,
-                            center,
-                            1,
-                            1,
-                            309,
-                            0.0,
-                            0.0,
-                            0,
-                            tr_core::particles::Color::default(),
-                            1.0,
-                        );
-                        let d = app.dust.slot_mut(di);
-                        d.scale *= 1.2;
-                        d.color = match rng.next_max(6) {
-                            0 => tr_core::particles::Color {
-                                r: 255,
-                                g: 255,
-                                b: 210,
-                                a: 255,
-                            },
-                            1 => tr_core::particles::Color {
-                                r: 190,
-                                g: 245,
-                                b: 255,
-                                a: 255,
-                            },
-                            2 => tr_core::particles::Color {
-                                r: 255,
-                                g: 150,
-                                b: 255,
-                                a: 255,
-                            },
-                            _ => tr_core::particles::Color {
-                                r: 190,
-                                g: 175,
-                                b: 255,
-                                a: 255,
-                            },
-                        };
+                    if role_mode == 2 {
+                        if let NetRole::Host(server) = &app.net {
+                            server.broadcast(&crate::net::S2c::ShimmerAction(
+                                crate::net::ShimmerAction::Effect {
+                                    x: center.x,
+                                    y: center.y,
+                                },
+                            ));
+                        }
+                    } else {
+                        let sh_idx = crate::soundid::SOUND_STYLES
+                            .iter()
+                            .position(|s| s.name == "Item176")
+                            .expect("Item176 is in the generated style table")
+                            as u16;
+                        let sx = center.x as i32 as f32;
+                        let sy = center.y as i32 as f32;
+                        let rng = app.rngs.stream(crate::app::RngKey::UpdateItems);
+                        let _ = audio.play_use_sound(sh_idx, sx, sy, 0.0, rng);
+                        let rng = app.rngs.stream(crate::app::RngKey::UpdateItems);
+                        for _ in 0..20 {
+                            let di = app.dust.new_dust(
+                                rng,
+                                &dust_ctx,
+                                world,
+                                center,
+                                1,
+                                1,
+                                309,
+                                0.0,
+                                0.0,
+                                0,
+                                tr_core::particles::Color::default(),
+                                1.0,
+                            );
+                            let d = app.dust.slot_mut(di);
+                            d.scale *= 1.2;
+                            d.color = match rng.next_max(6) {
+                                0 => tr_core::particles::Color {
+                                    r: 255,
+                                    g: 255,
+                                    b: 210,
+                                    a: 255,
+                                },
+                                1 => tr_core::particles::Color {
+                                    r: 190,
+                                    g: 245,
+                                    b: 255,
+                                    a: 255,
+                                },
+                                2 => tr_core::particles::Color {
+                                    r: 255,
+                                    g: 150,
+                                    b: 255,
+                                    a: 255,
+                                },
+                                _ => tr_core::particles::Color {
+                                    r: 190,
+                                    g: 175,
+                                    b: 255,
+                                    a: 255,
+                                },
+                            };
+                        }
                     }
                     shimmer_progression_due += 1;
+                }
+                if coin_merge {
+                    // `:1881-1884` — `stack == 0` -> `TurnToAir()`.
+                    items[i] = ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                    i += 1;
+                    continue;
                 }
                 // `WorldItem.cs:413` — `TryCombiningIntoNearbyItems` right after
                 // UpdateShimmer and BEFORE the monster arms (`:414-421`) and
@@ -1715,6 +1869,22 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                                 world,
                                 Vec2::new(cx, cy),
                                 Vec2::ZERO,
+                            );
+                            // A09-0208 — `BroadcastParticleSpawn(TownSlimeTransform,
+                            // { PositionInWorld = nPC.Center, UniqueInfoPiece = 1 })`
+                            // (`NPC.cs:19222-19227`, `ParticleOrchestrator.cs:66-77`):
+                            // the host relays the module to its clients (SP no-op;
+                            // the local body above is this host's own copy).
+                            let settings = crate::orchestrator_dust::OrchestraSettings {
+                                position: Vec2::new(cx, cy),
+                                movement: Vec2::ZERO,
+                                info: 1,
+                                invoker: app.local_id as u8,
+                            };
+                            crate::app::netmodules::net_send_particle_on(
+                                &app.net,
+                                crate::orch_dispatch::d54_kind::TOWN_SLIME_TRANSFORM,
+                                &settings,
                             );
                         }
                     }
@@ -1833,6 +2003,51 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                                         y: drop.pos.y,
                                     },
                                 ));
+                                // A09-0388 — Host & Play's own client receives
+                                // the broadcast through the C# server loopback
+                                // (`MessageBuffer.cs:3543-3546`): `moneyPing`
+                                // runs BEFORE the total is assigned (the dust
+                                // tier keys on the OLD `extra`) on the bare
+                                // `Main.rand` stream (the client arm
+                                // `S2c::NpcExtraValue` convention), then the
+                                // host's `extraValue` already holds `total`.
+                                audio.play_coin_ping(
+                                    drop.pos.x,
+                                    drop.pos.y,
+                                    app.rngs.global(),
+                                );
+                                let dust_type = if extra >= 1_000_000 {
+                                    247
+                                } else if extra >= 10_000 {
+                                    246
+                                } else if extra >= 100 {
+                                    245
+                                } else {
+                                    244
+                                };
+                                let dust_pos = Vec2::new(drop.pos.x - 1.0, drop.pos.y - 2.0);
+                                for _ in 0..20 {
+                                    let idx = {
+                                        let rng = app.rngs.global();
+                                        app.dust.new_dust(
+                                            rng,
+                                            &dust_ctx,
+                                            world,
+                                            dust_pos,
+                                            10,
+                                            14,
+                                            dust_type,
+                                            0.0,
+                                            0.0,
+                                            254,
+                                            tr_core::particles::Color::default(),
+                                            0.25,
+                                        )
+                                    };
+                                    if idx != tr_core::particles::DUST_SENTINEL {
+                                        app.dust.slot_mut(idx).velocity *= 0.2;
+                                    }
+                                }
                             } else {
                                 // `NPC.moneyPing` (`NPC.cs:91316-91337`): the
                                 // positioned case-38 cue, then the 20-dust burst
@@ -1943,14 +2158,13 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 // slots > i are updated by this same pass while the ones in
                 // slots <= i wait for the next tick (`Main.cs:18307-18311`).
                 if drop.kind == 74
-                    && app.scene_metrics.zone_desert
-                    && player.is_some()
                     && !reserved_elsewhere
                     && drop.wet
                     && drop.count == 1
                     && !drop.shimmer_wet
                     && drop.grab_delay_time > 0
                     && drop.grab_delay_player != 255
+                    && closest_make_a_wish_zone_desert(&wish_players, drop.center())
                 {
                     let center = drop.center();
                     let half = crate::item::SIZE * 0.5;
@@ -2015,6 +2229,12 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                                 && app.npcs[n_idx].hp > 0
                             {
                                 app.npcs[n_idx].hp = 0;
+                                // A05-0149 — `WorldItem.cs:724-729`:
+                                // `if (IsNPCValidForBestiaryKillCredit())
+                                // RegisterKill(npc)` before the strike.
+                                if let Some(entry) = voodoo_kill_credit(&app.npcs[n_idx]) {
+                                    voodoo_credits.push((entry.credit_id, entry.net_id));
+                                }
                                 num -= 1;
                                 flag = true;
                                 voodoo_wof.push(drop.pos);
@@ -2036,6 +2256,11 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                                     as usize;
                                 let j = list.remove(pick);
                                 app.npcs[j].hp = 0;
+                                // A05-0149 — `WorldItem.cs:757-762`: the same
+                                // bestiary credit for the selected town NPC.
+                                if let Some(entry) = voodoo_kill_credit(&app.npcs[j]) {
+                                    voodoo_credits.push((entry.credit_id, entry.net_id));
+                                }
                                 num -= 1;
                             }
                         }
@@ -2203,8 +2428,9 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             // `ShimmerEffect` dust/sound and the app-side arms) run after the
             // step's items borrow is released.
             // The inline-transformed drops already emitted their `ShimmerEffect`
-            // in their own slot above (RNG draws done); only the non-Transform
-            // app-wholesale arms (coin merge / decraft / releases) still need
+            // in their own slot above (RNG draws done), and the CoinMerge arm is
+            // applied inline too (A05-0071); only the remaining non-Transform
+            // app-wholesale arms (decraft / releases / 4986 / 560) still need
             // the post-tick apply, and the RNG-free progression notify below.
             if drop.shimmer_effects_due() && !drop.shimmered {
                 shimmer_due.push(i as u32);
@@ -2231,10 +2457,30 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     }
                 }
             }
-            items.retain(|d| d.kind != 0 && d.count != 0);
+            // A10-0038 — an `instanced` entry is the host's 54000-tick slot
+            // reservation tombstone (`WorldItem.MakeInstanced`): keep it until
+            // `net_tick` clears the hold and turns it into a plain air slot.
+            items.retain(|d| d.instanced || (d.kind != 0 && d.count != 0));
         }
     });
     app.item_step.cap_backlog();
+    // A09-0199 — Host & Play's local nebula pickup replay
+    // (`Player.cs:35383-35390` → server `MessageBuffer.cs:3747-3756` relays
+    // `102`; the host's own client half `:3758-3802` = `apply_nebula_levelup`):
+    // broadcast for the peers, then run the same 102 fan locally so the host's
+    // player levels and nearby teammates' trails draw.
+    for (buff_kind, x, y) in nebula_due {
+        let relayed = crate::net::NebulaLevelupRequest {
+            player_id: app.local_id as u8,
+            buff_type: buff_kind as u16,
+            x,
+            y,
+        };
+        if let NetRole::Host(server) = &app.net {
+            server.broadcast(&crate::net::S2c::NebulaLevelupRequest(relayed));
+        }
+        app.apply_nebula_levelup(&relayed);
+    }
     // W4-g15 lane 5 — `NPC.TransformCopperSlime`'s unlock + `7 WorldData`
     // re-push (`NPC.cs:19210-19221`): the host/SP half sets the world flag
     // here (the closure holds the `world` borrow) and broadcasts the `7`
@@ -2249,11 +2495,20 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             app.net_world_repush();
         }
     }
+    // A05-0149 — the queued voodoo bestiary credits (`WorldItem.cs:724-730`,
+    // `:757-762`), the same RegisterKill + broadcast + 100 % tail the normal
+    // dead batch runs (`npcs.rs`). RNG-free, before the WOF spawns.
+    for (credit_id, net_id) in voodoo_credits {
+        app.bestiary.kills.register_kill(credit_id);
+        app.broadcast_bestiary_kill(net_id, app.bestiary.kills.get_kill_count(credit_id));
+        let _ = app.try_grant_bestiary_100_net();
+    }
     // `NPC.SpawnWOF(position)` for each type-22 NPC struck by a burning doll
     // (the kill half + its `UpdateItems` draws ran inline at the slot; the WOF
-    // spawn is RNG-free and takes `app` wholesale).
+    // spawn takes the `UpdateItems` stream for busy `NewNPC`'s getGoodWorld
+    // `Next(3)`, A03-0057).
     for pos in voodoo_wof {
-        crate::world_sim::npcs::spawn_wof_at(app, pos);
+        crate::world_sim::npcs::spawn_wof_at(app, pos, Some(crate::app::RngKey::UpdateItems));
     }
     // The shimmer transforms apply in the list order (the C#'s single-item
     // `GetShimmered` per tick; a step fires at most one per drop). They run
@@ -2278,6 +2533,87 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
     }
 }
 
+/// A05-0149 — `VoodooDollLavaDeath`'s bestiary kill credit
+/// (`WorldItem.cs:724-729`, `:757-762`): `if (IsNPCValidForBestiaryKillCredit())
+/// Main.BestiaryTracker.Kills.RegisterKill(npc)`. `None` for kinds that never
+/// credit (Slimer 121, non-boss EoW segments) or have no entry.
+fn voodoo_kill_credit(
+    npc: &crate::npc::Npc,
+) -> Option<&'static crate::bestiary::BestiaryEntryDef> {
+    if !crate::banners::is_npc_valid_for_bestiary_kill_credit(npc.kind.cs_id() as i32, npc.boss) {
+        return None;
+    }
+    crate::bestiary::try_entry_for_npc(npc.kind, npc.slime)
+}
+
+/// A05-0148 — one `Main.player[i]` row as `Player.FindClosest(position, width,
+/// height)` (`Player.cs:4939-4967`) sees it.
+#[derive(Clone, Copy)]
+struct MakeAWishPlayer {
+    /// C# player-slot order (local session player + synced peers).
+    slot: u32,
+    cx: f32,
+    cy: f32,
+    active: bool,
+    dead: bool,
+    zone_desert: bool,
+}
+
+/// A05-0148 — snapshot the roster for
+/// [`closest_make_a_wish_zone_desert`]: the local session player carries
+/// `scene_metrics.zone_desert` (the port's last-scan copy of
+/// `Main.player[myPlayer].ZoneDesert`), each synced peer its `36
+/// SyncPlayerZone` `zone2[5]` bit (`Player.ZoneDesert`).
+fn make_a_wish_players(app: &App) -> Vec<MakeAWishPlayer> {
+    let mut rows = Vec::new();
+    if let Some(p) = app.player.as_ref() {
+        let (cx, cy) = p.center();
+        rows.push(MakeAWishPlayer {
+            slot: app.local_id,
+            cx,
+            cy,
+            active: true,
+            dead: p.dead,
+            zone_desert: app.scene_metrics.zone_desert,
+        });
+    }
+    for (&id, peer) in app.remote_players.iter() {
+        let (_, _, w, h) = peer.hitbox();
+        rows.push(MakeAWishPlayer {
+            slot: id,
+            cx: peer.x + w as f32 * 0.5,
+            cy: peer.y + h as f32 * 0.5,
+            active: peer.active,
+            dead: peer.dead,
+            zone_desert: peer.zone.zone2.get(5),
+        });
+    }
+    rows.sort_by_key(|r| r.slot);
+    rows
+}
+
+/// A05-0148 — `Player.FindClosest(position, width, height)`
+/// (`Player.cs:4939-4967`): the first active slot is the fallback, then every
+/// `active && !dead` slot competes by Manhattan centre-to-centre distance
+/// (strict `<`, so ties keep the lower slot). Then `Main.player[b].ZoneDesert`
+/// (`WorldItem.cs:604-605`). No active slot at all (the port has no
+/// `Main.player[0]` row then) refuses the grant.
+fn closest_make_a_wish_zone_desert(rows: &[MakeAWishPlayer], center: Vec2) -> bool {
+    let Some(first) = rows.iter().find(|r| r.active) else {
+        return false;
+    };
+    let mut pick = first;
+    let mut best = -1.0f32;
+    for r in rows.iter().filter(|r| r.active && !r.dead) {
+        let d = (r.cx - center.x).abs() + (r.cy - center.y).abs();
+        if best == -1.0 || d < best {
+            best = d;
+            pick = r;
+        }
+    }
+    pick.zone_desert
+}
+
 /// `WorldItem.TryGrantingMakeAWishSet` (`WorldItem.cs:600-620`, W4-g15
 /// lane 5): a platinum coin (74) that is WET (water), a single stack, NOT
 /// shimmer-wet, still grab-delayed for a NAMED player (`grabDelayTime > 0 &&
@@ -2296,12 +2632,11 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
 ///
 /// The gate `playerIndexTheItemIsReservedFor == Main.myPlayer` (`:602`) is
 /// the port's `net_reserved` answer (a foreign reservation refuses). The
-/// `Player.FindClosest` (`Player.cs:4942-4967`) is the single-session-player
-/// scan — the port's one player is slot 0, so the closest is always it; the
-/// C#'s `b != byte.MaxValue` guard is vacuous (an all-inactive roster returns
-/// 0, never 255), and the port's `app.player.is_none()` is the no-player
-/// case. The `ZoneDesert` read is the port's last-scan `scene_metrics`
-/// (the standing convention — `update_scene` runs after the items pass).
+/// `Player.FindClosest` (`Player.cs:4939-4967`) scans the local session
+/// player + the synced peers in slot order (see
+/// [`closest_make_a_wish_zone_desert`]); `Main.player[b].ZoneDesert` is the
+/// local player's last-scan `scene_metrics.zone_desert` or the peer's
+/// `zone2[5]` bit (A05-0148).
 ///
 /// `SpawnShimmeredItem` (`WorldItem.cs:633-648`): `Item.RequestNewItem` with
 /// the explicit velocity `(itemNumber * (itemNumber % 2 * 2 - 1), 0)` — the
@@ -2317,11 +2652,9 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
 /// until after the pass (c2792).
 #[cfg(test)]
 fn try_granting_make_a_wish_set(app: &mut App) {
-    // The desert zone + a live player are the shared gates (`:604-605`);
-    // capture them once (they cannot change during the scan).
-    if !app.scene_metrics.zone_desert || app.player.is_none() {
-        return;
-    }
+    // A05-0148 — the desert zone belongs to the coin's CLOSEST active player
+    // (`:604-605`); snapshot the roster once (it cannot change during the scan).
+    let wish_players = make_a_wish_players(app);
     let n = app.items.len();
     let mut i = 0;
     while i < n {
@@ -2334,11 +2667,12 @@ fn try_granting_make_a_wish_set(app: &mut App) {
         }
         // `:602` — the gate row. `wet` is the water flag (the C# `base.wet`),
         // `shimmerWet` the shimmer-liquid flag; a coin in shimmer is refused.
-        let reserved_elsewhere = match app.net_reserved.get(&(i as i16)) {
-            Some((who, _)) => *who != app.local_id as u8 && *who != 255,
-            // An absent entry is the unreserved state (see the physics pass).
-            None => false,
-        };
+        let reserved_elsewhere = reserved_elsewhere(
+            &app.net_reserved,
+            app.local_id,
+            i as i16,
+            crate::bug_net::role_net_mode(&app.net),
+        );
         if reserved_elsewhere
             || !drop.wet
             || drop.count != 1
@@ -2350,6 +2684,10 @@ fn try_granting_make_a_wish_set(app: &mut App) {
             continue;
         }
         let center = drop.center();
+        if !closest_make_a_wish_zone_desert(&wish_players, center) {
+            i += 1;
+            continue;
+        }
         // `:607` — `TurnToAirAndSync`.
         app.items.swap_remove(i);
         // `:608-613` — the five pieces, `SpawnShimmeredItem(num++, type)`.
@@ -2452,7 +2790,10 @@ fn try_fill_bucket(
 /// active swap's stream, `Item.cs:41846-41963`) — shared by every pass, so
 /// each caller feeds its own; no field lookups here (the drop list comes in
 /// too, so the caller's stream borrow and the list stay disjoint).
-/// `(tx, ty)` is the tile-cell spawn point (top-left + the 1 px tile bias).
+/// `(tx, ty)` is the tile-cell spawn point: the C# rect overload
+/// `Item.NewItem(..., tx*16, ty*16, 16, 16, ...)` centres at
+/// `(tx*16+8, ty*16+8)` (`Item.cs:41841-41843`), so the 16x16 box lands at
+/// `(tx*16, ty*16)` — no +1 bias (A05-0151).
 pub(crate) fn spawn_item_drop(
     items: &mut Vec<ItemDrop>,
     rng: &mut UnifiedRandom,
@@ -2461,13 +2802,13 @@ pub(crate) fn spawn_item_drop(
     tx: i32,
     ty: i32,
 ) {
-    spawn_item_drop_at(
+    let _ = spawn_item_drop_at(
         items,
         rng,
         kind,
         count,
         Vec2::new(tx as f32 * TILE_PX, ty as f32 * TILE_PX),
-        1.0,
+        0.0,
     );
 }
 
@@ -2487,6 +2828,11 @@ pub(crate) fn spawn_item_drop_with_prefix(
     ty: i32,
     prefix: u16,
 ) {
+    // `Item.cs:41852-41855` — `stack <= 0` returns 400 BEFORE the seasonal
+    // remap/`Prefix` draws (A05-0152).
+    if count == 0 {
+        return;
+    }
     // `Item.cs:41860-41906` — the carried-prefix entry is still an
     // `Item.NewItem` head: remap BEFORE the velocity draws (`:41934-41943`).
     let kind = seasonal_remap(kind, rng);
@@ -2496,7 +2842,7 @@ pub(crate) fn spawn_item_drop_with_prefix(
         kind,
         count,
         Vec2::new(tx as f32 * TILE_PX, ty as f32 * TILE_PX),
-        1.0,
+        0.0,
         prefix,
     );
 }
@@ -2566,7 +2912,7 @@ pub(crate) fn spawn_npc_item_drop(
 /// `ItemID.Sets.OverflowProtectionTimeOffset` (`ItemID.cs:357`) — the
 /// `timeSinceItemSpawned` seed `Item.NewItem` writes at spawn
 /// (`Item.cs:41944`). Kinds outside the set keep 0.
-fn overflow_protection_offset(kind: u16) -> i32 {
+pub(crate) fn overflow_protection_offset(kind: u16) -> i32 {
     match kind {
         2 | 172 | 593 => 200,
         3 | 61 | 836 | 409 | 3271 | 3277 | 3339 | 3276 | 3272 | 3274 | 3275 | 3338 => 150,
@@ -2680,9 +3026,10 @@ pub(crate) fn push_world_drop(items: &mut Vec<ItemDrop>, drop: ItemDrop) -> usiz
     slot
 }
 
-/// The shared spawn body. `x_bias` is the +1 px the tile-cell entry applies
-/// (the C# rect overload's left edge); the CENTRE entry passes 0 so the box
-/// lands exactly on `centre - SIZE/2` (W4-g78).
+/// The shared spawn body. `x_bias` is 0 for every caller since A05-0151: the
+/// C# rect overload's centre `(x*16+8, y*16+8)` (`Item.cs:41841-41843`) puts
+/// the 16x16 `WorldItem` box at `centre - SIZE/2 = (x*16, y*16)`, so both the
+/// tile-cell and CENTRE entries land exactly on `pos - SIZE/2` (W4-g78).
 fn spawn_item_drop_at(
     items: &mut Vec<ItemDrop>,
     rng: &mut UnifiedRandom,
@@ -2690,12 +3037,12 @@ fn spawn_item_drop_at(
     count: u32,
     pos: Vec2,
     x_bias: f32,
-) {
+) -> Option<usize> {
     // `Item.cs:41852-41855` — `if (stack <= 0) return 400;` runs BEFORE the
     // seasonal remap/`Prefix`/scatter, so a zero or negative stack spawns
     // nothing and draws nothing. (`spawn_player_drop` already mirrors this.)
     if count == 0 {
-        return;
+        return None;
     }
     // `Item.cs:41860-41906` — the seasonal Heart 58 / Star 184 remap runs
     // BEFORE `Item.Prefix` (`:41922`) and draws on the anniversary /
@@ -2706,7 +3053,7 @@ fn spawn_item_drop_at(
     // nothing (`Prefix(-1)`'s `CanHavePrefixes` gate). `Item.Prefix` runs
     // BEFORE the velocity scatter (`Item.cs:41922` vs `:41941-41942`).
     let prefix = crate::prefix::roll_prefix(kind, -1, rng);
-    spawn_item_drop_at_with_prefix(items, rng, kind, count, pos, x_bias, prefix);
+    spawn_item_drop_at_with_prefix(items, rng, kind, count, pos, x_bias, prefix)
 }
 
 /// The shared spawn body after the prefix is decided — the `Prefix` roll is
@@ -2784,6 +3131,11 @@ pub(crate) fn spawn_item_drop_centre_prefix(
     centre: Vec2,
     prefix: u16,
 ) {
+    // `Item.cs:41852-41855` — `stack <= 0` returns 400 BEFORE the seasonal
+    // remap/`Prefix` draws (A05-0152).
+    if count == 0 {
+        return;
+    }
     // `Item.cs:41860-41906` — remap BEFORE `Item.Prefix` (`:41922`).
     let kind = seasonal_remap(kind, rng);
     let prefix = crate::prefix::roll_prefix(kind, i32::from(prefix), rng);
@@ -2844,6 +3196,11 @@ pub(crate) fn spawn_item_drop_centre_prefix_at(
     prefix: u16,
     slot: usize,
 ) {
+    // `Item.cs:41852-41855` — `stack <= 0` returns 400 BEFORE the seasonal
+    // remap/`Prefix` draws (A05-0152).
+    if count == 0 {
+        return;
+    }
     // `Item.cs:41860-41906` — remap BEFORE `Item.Prefix` (`:41922`).
     let kind = seasonal_remap(kind, rng);
     let prefix = crate::prefix::roll_prefix(kind, i32::from(prefix), rng);
@@ -2878,6 +3235,11 @@ pub(crate) fn spawn_inventory_overflow_drop(
     centre: Vec2,
     prefix: u16,
 ) {
+    // `Item.cs:41852-41855` — `stack <= 0` returns 400 BEFORE the seasonal
+    // remap/`Prefix` draws (A05-0152).
+    if count == 0 {
+        return;
+    }
     // `RequestNewItem` -> `Item.NewItem` -> the seasonal remap (`Item.cs:41860-41906`)
     // then `item.Prefix(prefix)` (`Item.cs:41922`).
     let kind = seasonal_remap(kind, rng);
@@ -2895,13 +3257,54 @@ pub(crate) fn spawn_inventory_overflow_drop(
     }
 }
 
+/// `Item.RequestNewItem(..., centre, kind, stack, 0,
+/// NewItemOwnership.ReserveForLocalPlayer)` with a plain `0` prefix (the Tax
+/// Collector coin payout, `Main.cs:41262-41285`, A03-0052): the centre spawn
+/// (`worldItem.Center = center`, `Item.cs:41928`) with the seasonal remap and
+/// `Item.Prefix(0)` (`:41922`, no draw for coins), the scatter pair and
+/// `timeSinceItemSpawned` (`:41941-41944`), plus the `ReserveForLocalPlayer`
+/// arm `enemyGrabDelayTime = DefaultGrabDelay` (`:41949-41952`, every mode).
+/// `grabDelayTime`/`grabDelayPlayer` stay untouched: `ApplySpawnOwnership`'s
+/// `ReserveForLocalPlayer` arm (`WorldItem.cs:304-314`) only reserves on the
+/// host (`ReserveFor(local, DefaultGrabDelay)`) and that MP hold/`22 ItemOwner`
+/// has no server seam on the world_sim path (the `editing/paint.rs` c25012
+/// fold). Returns the spawned slot.
+pub(crate) fn spawn_reserve_for_local_drop(
+    items: &mut Vec<ItemDrop>,
+    rng: &mut UnifiedRandom,
+    kind: u16,
+    count: u32,
+    centre: Vec2,
+) -> Option<usize> {
+    // `Item.cs:41852-41855` — `stack <= 0` returns 400 BEFORE the seasonal
+    // remap/`Prefix` draws (A05-0152).
+    if count == 0 {
+        return None;
+    }
+    let kind = seasonal_remap(kind, rng);
+    let prefix = crate::prefix::roll_prefix(kind, 0, rng);
+    let i = spawn_item_drop_at_with_prefix(
+        items,
+        rng,
+        kind,
+        count,
+        centre - Vec2::splat(crate::item::SIZE * 0.5),
+        0.0,
+        prefix,
+    )?;
+    items[i].apply_enemy_grab_delay();
+    Some(i)
+}
+
 /// The CENTRE-position variant — W4-g78's FIX-ONCE for the object-drop
 /// centre gap (research/375 §2). The C# `Check*` routines spawn through the
 /// obsolete rect overload (`Item.cs:41841-41844`: `center = (X + Width/2,
 /// Y + Height/2)`), so `Item.NewItem(…, x*16, y*16, 32, 32, …)` centres the
 /// 16×16 `WorldItem` box (`WorldItem.cs:138`) at `(x*16+16, y*16+16)`; the
-/// tile variant above fed the tile TOP-LEFT (+1 px), landing every object
-/// drop ~15 px left/up of the C# centre. This entry takes the CENTRE (the
+/// tile variant above used to feed the tile TOP-LEFT, landing every object
+/// drop ~15 px left/up of the C# centre (the remaining 16×16-family offset is
+/// documented; the extra +1 px was removed by A05-0151). This entry takes the
+/// CENTRE (the
 /// `ObjectDrop::spawn_center_px` conversion) and places the port's 16×16
 /// box at `centre − SIZE/2` — the same box-centre convention, no +1. The
 /// draws are identical to [`spawn_item_drop_px`] (the same body). The per-cell
@@ -2914,7 +3317,7 @@ pub(crate) fn spawn_item_drop_centre(
     count: u32,
     centre: Vec2,
 ) {
-    spawn_item_drop_at(
+    let _ = spawn_item_drop_at(
         items,
         rng,
         kind,
@@ -2922,6 +3325,35 @@ pub(crate) fn spawn_item_drop_centre(
         centre - Vec2::splat(crate::item::SIZE * 0.5),
         0.0,
     );
+}
+
+/// The CENTRE-position variant with `NewItemOwnership.ReserveForLocalPlayer`
+/// (`Item.RequestNewItem`, `Item.cs:41949-41952`): the same draws and slot
+/// pick as [`spawn_item_drop_centre`], plus `enemyGrabDelayTime =
+/// WorldItem.DefaultGrabDelay` on the spawned slot.
+///
+/// A05-0065: `Player.DropItemFromExtractinator` (`Player.cs:42488`) spawns
+/// with `ReserveForLocalPlayer`, so both extractinator arms arm the 100-tick
+/// monster-grab delay (the `spawn_inventory_overflow_drop` pattern).
+pub(crate) fn spawn_item_drop_centre_reserved(
+    items: &mut Vec<ItemDrop>,
+    rng: &mut UnifiedRandom,
+    kind: u16,
+    count: u32,
+    centre: Vec2,
+) {
+    if let Some(i) = spawn_item_drop_at(
+        items,
+        rng,
+        kind,
+        count,
+        centre - Vec2::splat(crate::item::SIZE * 0.5),
+        0.0,
+    ) {
+        if let Some(drop) = items.get_mut(i) {
+            drop.apply_enemy_grab_delay();
+        }
+    }
 }
 
 /// The field-wise pixel variant of [`spawn_item_drop_px`] — the call sites that
@@ -2941,7 +3373,7 @@ pub(crate) fn spawn_item_drop_px_fields(
 }
 
 /// The field-wise tile variant of [`spawn_item_drop`] — same borrow reason;
-/// the tile cell is the top-left spawn point with the 1 px tile bias.
+/// the tile cell is the top-left spawn point `(tx*16, ty*16)` (A05-0151).
 pub(crate) fn spawn_item_drop_fields(
     items: &mut Vec<ItemDrop>,
     rng: &mut UnifiedRandom,
@@ -2950,13 +3382,13 @@ pub(crate) fn spawn_item_drop_fields(
     tx: i32,
     ty: i32,
 ) {
-    spawn_item_drop_at(
+    let _ = spawn_item_drop_at(
         items,
         rng,
         kind,
         count,
         Vec2::new(tx as f32 * TILE_PX, ty as f32 * TILE_PX),
-        1.0,
+        0.0,
     );
 }
 
@@ -3003,7 +3435,30 @@ pub(crate) fn drop_item_check(app: &mut App, right_click_drop: bool) {
     // centre with the prefix preserved) and airs the slot.
     if !app.in_guide_craft_menu && app.guide_item.kind > 0 {
         let it = app.guide_item;
-        let pending = app.fill_pickup(it.kind, it.prefix, it.count);
+        // A05-0072 / A09-0200 — `GetOrDropItem(Main.guideItem, ReturnItemFromSlot)`
+        // fills like the cursor arm (`ReturnItemFromSlot` is NoSound=false,
+        // `GetItemSettings.cs:17`): `GetItem_FillIntoOccupiedSlot`
+        // (`Player.cs:39879-39882`, before each merge, partial merges
+        // included) and `GetItem_FillEmptyInventorySlot` (`:39947-39950`)
+        // each play the `IsACoin ? 38 : 7` chime and spend one pitch draw on
+        // the `UpdatePlayers` stream, BEFORE the overflow spawn's draws.
+        let favorite_slots = app.favorite_slots.clone();
+        let audio = &mut app.audio;
+        let rngs = &mut app.rngs;
+        let pending = crate::item::fill_pickup_with_sound(
+            &mut app.inventory,
+            &mut app.equip.coins,
+            &mut app.equip.ammo,
+            it.kind,
+            it.prefix,
+            it.count,
+            false,
+            |i| favorite_slots.contains(&i),
+            Some(&mut app.favorite_slots),
+            |is_coin| {
+                audio.play_pickup_sound(is_coin, rngs.stream(crate::app::RngKey::UpdatePlayers));
+            },
+        );
         app.guide_item = crate::item::EMPTY_SLOT;
         if pending > 0 {
             let (cx, cy) = app
@@ -3032,19 +3487,34 @@ pub(crate) fn drop_item_check(app: &mut App, right_click_drop: bool) {
     // (`:41941-41942`). `ReserveForLocalPlayer` also sets
     // `enemyGrabDelayTime = WorldItem.DefaultGrabDelay` (`Item.cs:41949-41952`)
     // in single-player, which `spawn_inventory_overflow_drop` applies.
-    // The fill plays the `IsACoin ? 38 : 7` chime (`GetItem_FillIntoOccupiedSlot`
-    // `Player.cs:39491` — `ReturnItemFromSlot` is NOT NoSound,
-    // `GetItemSettings.cs:17`), once per pickup event (the port's
-    // merged-fill convention), on the `UpdatePlayers` stream.
+    // A09-0200 — the fill plays the `IsACoin ? 38 : 7` chime at every
+    // accepted fill site (`GetItem_FillIntoOccupiedSlot` `Player.cs:39879-39882`
+    // — a partial merge loops on to the next slot — and
+    // `GetItem_FillEmptyInventorySlot` `:39947-39950`; `ReturnItemFromSlot`
+    // is NOT NoSound, `GetItemSettings.cs:17`), each drawing its pitch on the
+    // `UpdatePlayers` stream.
     if app.mouse_item.kind > 0 && !app.inventory_open {
         let it = app.mouse_item;
-        let pending = app.fill_pickup(it.kind, it.prefix, it.count);
-        if it.count > pending {
-            app.audio.play_pickup_sound(
-                crate::registry::is_coin(it.kind),
-                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-            );
-        }
+        // A09-0061: the cursor's `favorited` bit (`Main.mouseItem`) rides
+        // `GetOrDropItem(Main.mouseItem, ReturnItemFromSlot)`.
+        let favorited = app.mouse_favorited;
+        let favorite_slots = app.favorite_slots.clone();
+        let audio = &mut app.audio;
+        let rngs = &mut app.rngs;
+        let pending = crate::item::fill_pickup_with_sound(
+            &mut app.inventory,
+            &mut app.equip.coins,
+            &mut app.equip.ammo,
+            it.kind,
+            it.prefix,
+            it.count,
+            favorited,
+            |i| favorite_slots.contains(&i),
+            Some(&mut app.favorite_slots),
+            |is_coin| {
+                audio.play_pickup_sound(is_coin, rngs.stream(crate::app::RngKey::UpdatePlayers));
+            },
+        );
         if pending > 0 {
             let (cx, cy) = app.player.as_ref().unwrap().center();
             spawn_inventory_overflow_drop(
@@ -3057,6 +3527,7 @@ pub(crate) fn drop_item_check(app: &mut App, right_click_drop: bool) {
             );
         }
         app.mouse_item = crate::item::EMPTY_SLOT;
+        app.mouse_favorited = false;
     }
     // The `controlThrow && releaseThrow` latch read (`:5142`): the C#
     // updates `releaseThrow` at the tick TAIL (`:25248-25255`), so the check
@@ -3198,13 +3669,31 @@ fn drop_selected_item_slot(app: &mut App, cursor: bool, right_click_drop: bool) 
 }
 
 /// `Player.DropSelectedItem_InterruptActionsThatUseAnimations`
-/// (`Player.cs:5227-5245`): the held projectile dies, then every owned
-/// aiStyle-61/160 projectile (the fishing bobbers `AI_061_FishingBobber`
-/// `Projectile.cs:53658` and the kites `AI_160_Kites` `:48421`). The port
-/// has no `heldProj` field and neither family is ported yet, so the sweep
-/// is the shape-keeper (it fires the day a bobber/kite lands).
+/// (`Player.cs:5222-5240`): the held projectile dies first (`:5224-5231`),
+/// then every owned aiStyle-61/160 projectile (the fishing bobbers
+/// `AI_061_FishingBobber` `Projectile.cs:53658` and the kites `AI_160_Kites`
+/// `:48421`). A05-0153: `Player.held_proj` is mirrored now, so the heldProj
+/// arm kills the active owned slot before the sweep.
 fn drop_interrupt_actions(app: &mut App) {
     let owner = app.local_id as u8;
+    // `Player.cs:5224-5231`: `if (heldProj >= 0) { projectile = Main.projectile[heldProj];
+    // if (projectile.active && projectile.owner == whoAmI) projectile.Kill(); }`.
+    if let Some(held) = app
+        .player
+        .as_ref()
+        .map(|p| p.held_proj)
+        .filter(|&h| h >= 0)
+    {
+        let held = held as usize;
+        if app
+            .projectiles
+            .slots()
+            .get(held)
+            .is_some_and(|pr| pr.active && pr.owner == owner)
+        {
+            app.projectiles.kill(held);
+        }
+    }
     let doomed: Vec<usize> = app
         .projectiles
         .slots()
@@ -3904,6 +4393,100 @@ mod shimmer_tests {
         assert_eq!(p.luck_state.luck, luck_before, "no eager RecalculateLuck");
     }
 
+    /// A05-0071 — `WorldItem.cs:1729-1751,1881-1884`: the CommonCoin arm runs
+    /// inside the inline `GetShimmered` call (`:543`), BEFORE the monster arms
+    /// (`:417-420`) and MoveInWorld. The coin is TurnToAir immediately, so an
+    /// expert-mode monster overlapping it never sucks a share and the full
+    /// merged stack feeds AddCoinLuck; the ShimmerEffect burst still fires.
+    #[test]
+    fn a05_0071_coin_merge_airs_out_before_the_monster_money_suck() {
+        use crate::npc::{Npc, NpcKind};
+        let mut app = shimmer_world();
+        app.gfx_quality.max_dust_to_draw = 6000;
+        app.camera = Vec2::new(30.0 * TILE_PX, 58.0 * TILE_PX);
+        app.player.as_mut().unwrap().buffs.expert_mode = true;
+        let mut drop = resting_drop(72, 4); // silver → ×100
+        drop.shimmer_wet = true;
+        drop.shimmer_time = 0.9; // next tick: +0.01 > 0.9 → GetShimmered
+        let dc = drop.center();
+        let mut zombie = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
+        zombie.hp = zombie.max_hp;
+        let (zw, zh) = zombie.size();
+        zombie.x = dc.x - zw * 0.5;
+        zombie.y = dc.y - zh * 0.5;
+        app.npcs.push(zombie);
+        app.items.push(drop);
+        *app.rngs.stream(crate::app::RngKey::UpdateItems) = UnifiedRandom::new(4242);
+        update_items(&mut app, 1.0 / 60.0);
+        assert!(app.items.is_empty(), "the merged coin aired out this tick");
+        assert_eq!(
+            app.npcs[0].extra_value, 0,
+            "no revenge money-suck after TurnToAir (`:417-420` skipped)"
+        );
+        assert_eq!(
+            app.player.as_ref().unwrap().luck_state.coin_luck,
+            400.0,
+            "AddCoinLuck got the full merged stack (4 x 100)"
+        );
+        let n309 = app
+            .dust
+            .slots()
+            .iter()
+            .filter(|d| d.active && d.dust_type == 309)
+            .count();
+        assert!(n309 >= 20, "the ShimmerEffect burst ran: {n309} dust 309");
+    }
+
+    /// A05-0069 — `WorldItem.cs:1695-1699`: on a netMode 2 host the inline
+    /// `ShimmerEffect` only broadcasts 146 ShimmerAction kind 0 — no Item176
+    /// cue, no 20x309 dust and no `Next(6)` draws on UpdateItems; SP keeps the
+    /// local effect.
+    #[test]
+    fn a05_0069_host_inline_shimmer_effect_skips_local_fx() {
+        let mut host = shimmer_world();
+        host.gfx_quality.max_dust_to_draw = 6000;
+        host.camera = Vec2::new(30.0 * TILE_PX, 58.0 * TILE_PX);
+        host.net = NetRole::Host(crate::net::Server::start(0, String::new()).unwrap());
+        let me = host.local_id as u8;
+        // Reserved for the local host player so UpdateShimmer fires
+        // GetShimmered (`WorldItem.cs:534`; A05-0068).
+        host.net_reserved.insert(0, (me, 15));
+        let mut drop = resting_drop(11, 3); // Iron Ore → Tin Ore
+        drop.wet = true;
+        drop.wet_count = 1;
+        drop.shimmer_wet = true;
+        drop.shimmer_time = 0.9;
+        host.items.push(drop);
+        update_items(&mut host, 1.0 / 60.0);
+        assert_eq!(host.items[0].kind, 699, "the host still transforms the drop");
+        let n309 = host
+            .dust
+            .slots()
+            .iter()
+            .filter(|d| d.active && d.dust_type == 309)
+            .count();
+        assert_eq!(n309, 0, "the host draws no local ShimmerEffect dust");
+
+        let mut sp = shimmer_world();
+        sp.gfx_quality.max_dust_to_draw = 6000;
+        sp.camera = Vec2::new(30.0 * TILE_PX, 58.0 * TILE_PX);
+        let mut drop = resting_drop(11, 3);
+        drop.wet = true;
+        drop.wet_count = 1;
+        drop.shimmer_wet = true;
+        drop.shimmer_time = 0.9;
+        sp.items.push(drop);
+        update_items(&mut sp, 1.0 / 60.0);
+        assert_eq!(sp.items[0].kind, 699, "SP transforms too");
+        let n309 = sp
+            .dust
+            .slots()
+            .iter()
+            .filter(|d| d.active && d.dust_type == 309)
+            .count();
+        assert!(n309 >= 20, "SP plays the local ShimmerEffect burst: {n309}");
+    }
+
 }
 
 #[cfg(test)]
@@ -4099,6 +4682,89 @@ mod spawn_rng_tests {
         assert_eq!(items[0].pos, twin_items[0].pos);
         assert_eq!(items[0].vel, twin_items[0].vel);
         assert_eq!(items[0].prefix, twin_items[0].prefix);
+    }
+
+    /// A05-0151 — tile-cell spawns land the 16x16 box at the C# rect
+    /// top-left `(tx*16, ty*16)`: `Item.NewItem(..., tx*16, ty*16, 16, 16, ...)`
+    /// centres at `(tx*16+8, ty*16+8)` (`Item.cs:41841-41843`) and
+    /// `worldItem.Center = center` (`:41928`) puts the 16x16 box back at the
+    /// tile top-left, with no +1 px bias. All three tile-cell entries agree.
+    #[test]
+    fn a05_0151_tile_cell_spawns_land_on_the_tile_top_left() {
+        let want = Vec2::new(10.0 * TILE_PX, 20.0 * TILE_PX);
+        let mut items = Vec::new();
+        let mut rng = UnifiedRandom::new(7);
+        spawn_item_drop(&mut items, &mut rng, 2, 1, 10, 20);
+        assert_eq!(items[0].pos, want, "spawn_item_drop: (tx*16, ty*16)");
+        assert_eq!(items[0].center(), want + Vec2::splat(8.0), "centre x*16+8");
+
+        let mut items = Vec::new();
+        let mut rng = UnifiedRandom::new(7);
+        spawn_item_drop_with_prefix(&mut items, &mut rng, 2, 1, 10, 20, 0);
+        assert_eq!(items[0].pos, want, "spawn_item_drop_with_prefix");
+
+        let mut items = Vec::new();
+        let mut rng = UnifiedRandom::new(7);
+        spawn_item_drop_fields(&mut items, &mut rng, 2, 1, 10, 20);
+        assert_eq!(items[0].pos, want, "spawn_item_drop_fields");
+    }
+
+    /// A05-0152 — `Item.NewItem`'s `stack <= 0` early return
+    /// (`Item.cs:41852-41855`) runs BEFORE the seasonal 58/184 remap
+    /// (`:41860-41906`) and `Item.Prefix` (`:41922`), so a zero-stack spawn
+    /// draws nothing and spawns nothing at every prefix/centre seam.
+    #[test]
+    fn a05_0152_zero_stack_draws_nothing_in_the_prefix_and_centre_seams() {
+        let prev = MAIN_SEASON.with(|c| c.get());
+        MAIN_SEASON.with(|c| c.set((true, false, false))); // tenth anniversary: 58/184 draw Next(3)
+        let centre = Vec2::new(160.0, 320.0);
+        let mut rng = UnifiedRandom::new(7);
+        let twin = UnifiedRandom::new(7);
+        let mut items: Vec<ItemDrop> = Vec::new();
+
+        spawn_item_drop_with_prefix(&mut items, &mut rng, 58, 0, 10, 20, 0);
+        assert_eq!(rng, twin, "spawn_item_drop_with_prefix: no seasonal draw");
+        spawn_item_drop_centre_prefix(&mut items, &mut rng, 58, 0, centre, 0);
+        assert_eq!(rng, twin, "spawn_item_drop_centre_prefix: no remap/prefix draw");
+        spawn_item_drop_centre_prefix_at(&mut items, &mut rng, 58, 0, centre, 0, 3);
+        assert_eq!(rng, twin, "spawn_item_drop_centre_prefix_at: no remap/prefix draw");
+        spawn_inventory_overflow_drop(&mut items, &mut rng, 58, 0, centre, 0);
+        assert_eq!(rng, twin, "spawn_inventory_overflow_drop: no remap/prefix draw");
+        assert!(spawn_reserve_for_local_drop(&mut items, &mut rng, 58, 0, centre).is_none());
+        assert_eq!(rng, twin, "spawn_reserve_for_local_drop: no remap/prefix draw");
+        assert!(items.is_empty(), "no drop spawned at stack 0");
+
+        // Control: stack 1 through the same head does remap and spawn.
+        spawn_item_drop_with_prefix(&mut items, &mut rng, 58, 1, 10, 20, 0);
+        assert_ne!(rng, twin, "the control spawn draws the seasonal remap");
+        assert_eq!(items.len(), 1);
+        MAIN_SEASON.with(|c| c.set(prev));
+    }
+
+    /// A05-0153 — `Player.DropSelectedItem_InterruptActionsThatUseAnimations`
+    /// (`Player.cs:5222-5240`): the owned active `heldProj` slot dies first,
+    /// then the owned aiStyle-61/160 sweep still runs.
+    #[test]
+    fn a05_0153_drop_interrupt_kills_the_owned_held_projectile() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.local_id = 3; // whoAmI
+        let mut player = Player::spawn(&app.world);
+        let slot = app
+            .projectiles
+            .spawn(7, 3, Vec2::ZERO, Vec2::ZERO, 0, 0.0, false)
+            .expect("free projectile slot");
+        // A foreign player's held projectile stays alive.
+        let foreign = app
+            .projectiles
+            .spawn(7, 4, Vec2::ZERO, Vec2::ZERO, 0, 0.0, false)
+            .expect("free projectile slot");
+        player.held_proj = slot as i32;
+        app.player = Some(player);
+
+        drop_interrupt_actions(&mut app);
+
+        assert!(!app.projectiles.slots()[slot].active, "the owned heldProj dies");
+        assert!(app.projectiles.slots()[foreign].active, "a foreign heldProj lives");
     }
 
     /// The revenge coin-suck's faithful share shape
@@ -4422,6 +5088,47 @@ mod lava_burn_tests {
         );
     }
 
+    /// A05-0149 — `VoodooDollLavaDeath` credits the bestiary for the killed
+    /// Guide (`WorldItem.cs:724-729`: `if (IsNPCValidForBestiaryKillCredit())
+    /// RegisterKill(npc)` before `StrikeNPCNoInteraction`), regardless of
+    /// `GetWereThereAnyInteractions` (the dead batch's own NPCLoot gate).
+    #[test]
+    fn a05_0149_voodoo_doll_kill_credits_the_bestiary() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = hell_world();
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.x = 150.0 * TILE_PX;
+        player.y = 496.0 * TILE_PX;
+        app.player = Some(player);
+        let mut guide = Npc::new(NpcKind::Guide, 196.0 * TILE_PX, 496.0 * TILE_PX, 1, 0.0);
+        guide.hp = guide.max_hp;
+        guide.player_interaction = [false; 256];
+        app.npcs.push(guide);
+        app.items.push(ItemDrop::new(
+            267,
+            1,
+            0,
+            200.0 * TILE_PX,
+            498.0 * TILE_PX,
+            0.0,
+            0.0,
+            0.0,
+        ));
+        assert_eq!(app.bestiary.kills.get_kill_count("Guide"), 0);
+        update_items(&mut app, 1.0 / 60.0);
+        assert!(
+            app.npcs
+                .iter()
+                .all(|n| n.kind != NpcKind::Guide || n.hp <= 0),
+            "the sacrifice ran"
+        );
+        assert_eq!(
+            app.bestiary.kills.get_kill_count("Guide"),
+            1,
+            "the voodoo kill registers the Guide bestiary credit"
+        );
+    }
+
     /// W4-g15 lane 5 — the reservation gate (`WorldItem.cs:694` / `:159`):
     /// a drop reserved for ANOTHER peer neither burns in lava nor combines
     /// with its neighbours — the `:167` equal-reservation term refuses to
@@ -4460,6 +5167,63 @@ mod lava_burn_tests {
         app.net_reserved.clear();
         update_items(&mut app, 1.0 / 60.0);
         assert!(app.items.is_empty(), "the unreserved drop burned");
+    }
+
+    /// A05-0068 — `playerIndexTheItemIsReservedFor != Main.myPlayer`
+    /// (`WorldItem.cs:534`, `:694`, `:159`): in multiplayer (host 2 / client
+    /// 1) an unreserved drop (255 — no `net_reserved` entry) is not the local
+    /// player's; only singleplayer (netMode 0) reads 255/absent as local.
+    #[test]
+    fn a05_0068_host_unreserved_drop_skips_the_local_player_gates() {
+        let empty = std::collections::HashMap::new();
+        let mut map = std::collections::HashMap::new();
+        map.insert(0i16, (0u8, 15u32));
+        map.insert(1i16, (255u8, 15u32));
+        map.insert(2i16, (3u8, 15u32));
+        assert!(!reserved_elsewhere(&empty, 0, 0, 0), "SP absent = local");
+        assert!(!reserved_elsewhere(&map, 0, 1, 0), "SP 255 = local");
+        assert!(reserved_elsewhere(&map, 0, 2, 0), "SP foreign = elsewhere");
+        for role in [1u8, 2u8] {
+            assert!(
+                reserved_elsewhere(&empty, 0, 0, role),
+                "MP absent = 255 = elsewhere"
+            );
+            assert!(reserved_elsewhere(&map, 0, 1, role), "MP 255 = elsewhere");
+            assert!(!reserved_elsewhere(&map, 0, 0, role), "MP local reservation");
+            assert!(reserved_elsewhere(&map, 0, 2, role), "MP foreign = elsewhere");
+        }
+        // Host integration: a rare-0 drop in lava whose reservation is 255
+        // survives CheckLavaDeath (`:694`); reserved for the host's player it burns.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = hell_world();
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.x = 150.0 * TILE_PX;
+        player.y = 496.0 * TILE_PX;
+        app.player = Some(player);
+        app.net = NetRole::Host(crate::net::Server::start(0, String::new()).unwrap());
+        app.items.push(ItemDrop::new(
+            2,
+            1,
+            0,
+            200.0 * TILE_PX,
+            498.0 * TILE_PX,
+            0.0,
+            0.0,
+            0.0,
+        ));
+        update_items(&mut app, 1.0 / 60.0);
+        assert_eq!(
+            app.items.len(),
+            1,
+            "host: reservation 255 != Main.myPlayer -> CheckLavaDeath early-returns"
+        );
+        let me = app.local_id as u8;
+        app.net_reserved.insert(0, (me, 15));
+        update_items(&mut app, 1.0 / 60.0);
+        assert!(
+            app.items.is_empty(),
+            "host: the drop reserved for the local player burns"
+        );
     }
 }
 
@@ -4582,6 +5346,52 @@ mod make_a_wish_tests {
         app.items.push(coin);
         try_granting_make_a_wish_set(&mut app);
         assert!(app.items.iter().any(|it| it.kind == 74), "non-desert refuses");
+    }
+
+    /// A05-0148 — `TryGrantingMakeAWishSet` reads the CLOSEST player's
+    /// `ZoneDesert` (`Player.FindClosest(position, width, height)`,
+    /// `Player.cs:4939-4967` + `WorldItem.cs:604-605`), not the local
+    /// player's metrics: picking is the first active slot, then the
+    /// `active && !dead` slot with the smallest Manhattan centre distance
+    /// (strict `<`, ties keep the lower slot).
+    #[test]
+    fn a05_0148_make_a_wish_uses_the_closest_players_desert_zone() {
+        let row = |slot, cx, cy, active, dead, zone_desert| MakeAWishPlayer {
+            slot,
+            cx,
+            cy,
+            active,
+            dead,
+            zone_desert,
+        };
+        let coin = Vec2::new(100.0, 100.0);
+        // Local (slot 0) is not in the desert; remote (slot 2) is in the desert
+        // and closer to the coin -> grants.
+        let rows = vec![
+            row(0, 400.0, 400.0, true, false, false),
+            row(2, 110.0, 100.0, true, false, true),
+        ];
+        assert!(closest_make_a_wish_zone_desert(&rows, coin), "closest peer in desert");
+        // Local is closer -> its non-desert refuses even though the peer is in the desert.
+        let rows = vec![
+            row(0, 120.0, 100.0, true, false, false),
+            row(2, 500.0, 500.0, true, false, true),
+        ];
+        assert!(!closest_make_a_wish_zone_desert(&rows, coin), "closest local not in desert");
+        // A dead slot is skipped by the distance scan; the live peer wins.
+        let rows = vec![
+            row(0, 101.0, 100.0, true, true, false),
+            row(2, 110.0, 100.0, true, false, true),
+        ];
+        assert!(closest_make_a_wish_zone_desert(&rows, coin), "dead slot skipped");
+        // No active player at all -> the grant is refused.
+        let rows = vec![row(0, 100.0, 100.0, false, false, true)];
+        assert!(!closest_make_a_wish_zone_desert(&rows, coin), "no active player refuses");
+        // The snapshot reads the local player's center and scene flag.
+        let app = desert_app();
+        let snap = make_a_wish_players(&app);
+        assert_eq!(snap.len(), 1);
+        assert!(snap[0].active && !snap[0].dead && snap[0].zone_desert);
     }
 
     /// A 100x100 desert world with a water pool at rows 40-41, columns 30-33;
@@ -6501,6 +7311,223 @@ mod pickup_tests {
             "the client early-return branch runs the GrabItems pull half"
         );
     }
+
+    /// A09-0198 — Host & Play's local heart/star pickup is the C#
+    /// `netMode == 1` client half (`Player.cs:4511-4527`, `:35392-35414`):
+    /// the floating HealLife/HealMana text spawns on the host's own screen
+    /// (`CombatText.NewText` is not suppressed by the dispatch role 2) and
+    /// the `35 PlayerHeal` / `43 ManaEffect` sends queue in the player outbox
+    /// (drained by `drain_player_outbox_host` as S2c broadcasts for slot 0).
+    #[test]
+    fn a09_0198_host_heart_and_star_spawn_text_and_queue_35_43() {
+        use crate::app::net_player_sync::PlayerSend;
+        // Heart 58: +20, HealLife text, 35 PlayerHeal.
+        let mut app = pickup_world();
+        app.net = NetRole::Host(crate::net::Server::start(0, String::new()).unwrap());
+        let me = app.local_id as u8;
+        app.net_reserved.insert(0, (me, 15));
+        {
+            let p = app.player.as_mut().unwrap();
+            p.max_hp = 100;
+            p.hp = 50;
+        }
+        let pc = app.player.as_ref().unwrap().center();
+        app.items.push(collectable_drop(58, 1, pc.0 - 4.0, pc.1 - 4.0));
+        update_items(&mut app, 1.0 / 60.0);
+        assert!(app.items.is_empty(), "heart consumed");
+        assert_eq!(app.player.as_ref().unwrap().hp, 70);
+        assert!(
+            app.net_player_outbox
+                .iter()
+                .any(|s| matches!(s, PlayerSend::Heal { amount: 20 })),
+            "host queues the 35 PlayerHeal for the other clients"
+        );
+        let t = app
+            .combat_texts
+            .iter()
+            .find(|t| t.active)
+            .expect("host shows the HealLife text");
+        assert_eq!(
+            (t.text.as_str(), t.color),
+            ("20", crate::combat_text::HEAL_LIFE)
+        );
+
+        // Star 184: +100, HealMana text, 43 ManaEffect.
+        let mut app = pickup_world();
+        app.net = NetRole::Host(crate::net::Server::start(0, String::new()).unwrap());
+        let me = app.local_id as u8;
+        app.net_reserved.insert(0, (me, 15));
+        {
+            let p = app.player.as_mut().unwrap();
+            p.mana_max = 200;
+            p.mana = 100;
+        }
+        let pc = app.player.as_ref().unwrap().center();
+        app.items.push(collectable_drop(184, 1, pc.0 - 4.0, pc.1 - 4.0));
+        update_items(&mut app, 1.0 / 60.0);
+        assert!(app.items.is_empty(), "star consumed");
+        assert_eq!(app.player.as_ref().unwrap().mana, 200);
+        assert!(
+            app.net_player_outbox
+                .iter()
+                .any(|s| matches!(s, PlayerSend::ManaEffect { amount: 100 })),
+            "host queues the 43 ManaEffect for the other clients"
+        );
+        let t = app
+            .combat_texts
+            .iter()
+            .find(|t| t.active)
+            .expect("host shows the HealMana text");
+        assert_eq!(
+            (t.text.as_str(), t.color),
+            ("100", crate::combat_text::HEAL_MANA)
+        );
+
+        // Mana Cloak star 4143: +50, HealMana text, 43 ManaEffect(50).
+        let mut app = pickup_world();
+        app.net = NetRole::Host(crate::net::Server::start(0, String::new()).unwrap());
+        let me = app.local_id as u8;
+        app.net_reserved.insert(0, (me, 15));
+        {
+            let p = app.player.as_mut().unwrap();
+            p.mana_max = 200;
+            p.mana = 100;
+        }
+        let pc = app.player.as_ref().unwrap().center();
+        app.items.push(collectable_drop(4143, 1, pc.0 - 4.0, pc.1 - 4.0));
+        update_items(&mut app, 1.0 / 60.0);
+        assert!(app.items.is_empty(), "4143 consumed");
+        assert_eq!(app.player.as_ref().unwrap().mana, 150);
+        assert!(
+            app.net_player_outbox
+                .iter()
+                .any(|s| matches!(s, PlayerSend::ManaEffect { amount: 50 })),
+            "host queues the 43 ManaEffect(50) for the other clients"
+        );
+        let t = app
+            .combat_texts
+            .iter()
+            .find(|t| t.active)
+            .expect("host shows the 50 HealMana text");
+        assert_eq!(
+            (t.text.as_str(), t.color),
+            ("50", crate::combat_text::HEAL_MANA)
+        );
+    }
+
+    /// A09-0199 — Host & Play's local nebula booster pickup replays the C#
+    /// `netMode == 1` path (`Player.cs:35378-35390` → `102 NebulaLevelupRequest`,
+    /// `MessageBuffer.cs:3747-3802`): the host relays `102` and runs the
+    /// receive fan for its own client, so the local player levels up AND the
+    /// team/700 px teammate gets the spiral dust trail (on the bare
+    /// `Main.rand` global stream). Before the fix the host arm only called
+    /// `NebulaLevelup` locally: no dust, no global draw, nothing for peers.
+    #[test]
+    fn a09_0199_host_nebula_pickup_runs_the_102_fan_for_team_mate() {
+        let mut app = pickup_world();
+        app.net = NetRole::Host(crate::net::Server::start(0, String::new()).unwrap());
+        app.gfx_quality.max_dust_to_draw = 6000;
+        let me = app.local_id as u8;
+        app.net_reserved.insert(0, (me, 15));
+        let pc = app.player.as_ref().unwrap().center();
+        app.camera = Vec2::new(pc.0, pc.1);
+        // A same-team active peer 100 px away: in the 700 px fan, so the
+        // spiral trail spawns dust and draws the global stream.
+        let peer = app.local_id + 1;
+        app.remote_players.insert(
+            peer,
+            crate::net::PlayerNet {
+                id: peer,
+                x: pc.0 + 100.0 - crate::player::WIDTH * 0.5,
+                y: pc.1 - crate::player::HEIGHT * 0.5,
+                hp: 100,
+                max_hp: 100,
+                team: 0,
+                ..Default::default()
+            },
+        );
+        let dust_before = app.dust.slots().iter().filter(|d| d.active).count();
+        let global_before = app.rngs.global().clone();
+        app.items.push(collectable_drop(3453, 1, pc.0 - 4.0, pc.1 - 4.0));
+        update_items(&mut app, 1.0 / 60.0);
+        assert!(app.items.is_empty(), "booster consumed");
+        assert_eq!(
+            app.player.as_ref().unwrap().nebula_level_damage, 1,
+            "host's local player levels from the relayed 102"
+        );
+        let dust_after = app.dust.slots().iter().filter(|d| d.active).count();
+        assert!(dust_after > dust_before, "teammate spiral trail spawned");
+        assert_ne!(*app.rngs.global(), global_before, "trail draws on Main.rand");
+    }
+
+    /// A09-0388 — Host & Play's local coin-suck ping (`WorldItem.cs:1204-1211`
+    /// + the client `92` arm `MessageBuffer.cs:3543-3546`): the host broadcasts
+    /// the running total AND runs the listen-host `moneyPing` locally — the
+    /// positioned coin cue + 20-dust burst keyed on the OLD `extraValue`, on
+    /// the bare `Main.rand` global stream (not `UpdateItems`).
+    #[test]
+    fn a09_0388_host_coin_suck_pings_locally_with_old_extra_value() {
+        use crate::npc::{Npc, NpcKind};
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut w = crate::test_world_helpers::ground();
+        w.compute_column_surface();
+        app.world = w;
+        let mut player = Player::spawn(&app.world);
+        player.buffs.expert_mode = true;
+        app.player = Some(player);
+        app.net = NetRole::Host(crate::net::Server::start(0, String::new()).unwrap());
+        app.gfx_quality.max_dust_to_draw = 6000;
+        let me = app.local_id as u8;
+        app.net_reserved.insert(0, (me, 15));
+        let (px, py) = app.player.as_ref().unwrap().center();
+        app.camera = Vec2::new(px + 200.0, py);
+        let mut drop = ItemDrop::new(
+            71,
+            10,
+            0,
+            px + 200.0 - crate::item::SIZE * 0.5,
+            py - crate::item::SIZE * 0.5,
+            0.0,
+            0.0,
+            0.0,
+        );
+        drop.age = 1.0;
+        let mut zombie = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
+        zombie.hp = zombie.max_hp;
+        let (zw, zh) = zombie.size();
+        let dc = drop.center();
+        zombie.x = dc.x - zw * 0.5;
+        zombie.y = dc.y - zh * 0.5;
+        app.npcs.push(zombie);
+        app.items.push(drop);
+        *app.rngs.stream(crate::app::RngKey::UpdateItems) = UnifiedRandom::new(4242);
+        let global_before = app.rngs.global().clone();
+        update_items(&mut app, 1.0 / 60.0);
+        let sucked = app.npcs[0].extra_value;
+        assert!(sucked > 0, "the revenge share ran on the host");
+        let dust = app
+            .dust
+            .slots()
+            .iter()
+            .filter(|d| d.active && matches!(d.dust_type, 244..=247))
+            .count();
+        assert!(dust >= 20, "listen-host moneyPing dust burst spawned: {dust}");
+        assert_ne!(
+            *app.rngs.global(),
+            global_before,
+            "moneyPing draws on the bare Main.rand stream"
+        );
+        // The `UpdateItems` stream carries ONLY the share draws (`Next(50,76)`,
+        // copper `Next(51)`) — the ping is not drawn on the tick stream.
+        let mut expect = UnifiedRandom::new(4242);
+        expect.next_range(50, 76);
+        expect.next_max(51);
+        assert_eq!(
+            *app.rngs.stream(crate::app::RngKey::UpdateItems),
+            expect,
+            "the host ping does not draw on the UpdateItems stream"
+        );
+    }
 }
 #[cfg(test)]
 mod drop_witness_tests {
@@ -6777,6 +7804,31 @@ mod drop_witness_tests {
         );
     }
 
+    /// A05-0072 — the closed guide-craft return (`Player.cs:5113-5116`:
+    /// `GetOrDropItem(Main.guideItem, returnItemFromSlot)` with
+    /// `ReturnItemFromSlot` NoSound=false, `GetItemSettings.cs:17`; chime at
+    /// `Player.cs:39879`) is not silent: the fill plays the `IsACoin ? 38 : 7`
+    /// chime and spends one `Next(-10, 11)` pitch draw on `UpdatePlayers`,
+    /// exactly like the cursor return.
+    #[test]
+    fn a05_0072_guide_slot_return_plays_the_pickup_chime() {
+        let mut app = drop_app();
+        app.inventory_open = false;
+        app.in_guide_craft_menu = false;
+        app.guide_item = slot(3, 9);
+        let mut expect = app.rngs.stream(RngKey::UpdatePlayers).clone();
+        let _ = expect.next_range(-10, 11); // the Grab chime's one pitch draw
+        drop_item_check(&mut app, false);
+        assert!(app.items.is_empty(), "no world drop when it fits");
+        assert_eq!(app.guide_item.count, 0, "the guide slot aired out");
+        assert!(app.inventory.iter().any(|s| s.kind == 3 && s.count == 9));
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdatePlayers),
+            expect,
+            "the guide return draws the Grab chime's pitch"
+        );
+    }
+
     /// The right-click world drop (open inventory, cursor stack, press edge
     /// outside every slot): the cursor stack drops and the hotbar slot keeps
     /// its own item (`:5188-5209`'s swap + swap-back).
@@ -6873,5 +7925,64 @@ mod drop_witness_tests {
         drop_item_check(&mut app, false);
         assert!(app.items.is_empty(), "stack 0 spawns nothing");
         assert_eq!(app.inventory[0].kind, 0, "the slot aired out");
+    }
+
+    /// A09-0200 — `Player.cs:39879-39882,39947-39950`: the cursor/guide return
+    /// (`GetItem` with `ReturnItemFromSlot`, NoSound=false) plays one
+    /// `IsACoin ? 38 : 7` chime and spends one `Next(-10, 11)` pitch per
+    /// ACCEPTED SLOT: a partial merge into a nearly-full occupied stack (1st
+    /// chime) that then fills an empty slot (2nd chime) draws twice on
+    /// `UpdatePlayers`, not once per pickup.
+    #[test]
+    fn a09_0200_cursor_and_guide_returns_chime_per_accepted_slot() {
+        let max = crate::registry::max_stack(3);
+        // Cursor return: occupied slot takes 2, empty slot takes the 7 left.
+        let mut app = drop_app();
+        app.inventory_open = false;
+        app.inventory[0] = slot(3, max - 2);
+        app.mouse_item = slot(3, 9);
+        let mut expect = app.rngs.stream(RngKey::UpdatePlayers).clone();
+        let _ = expect.next_range(-10, 11); // 1st accepted slot (occupied)
+        let _ = expect.next_range(-10, 11); // 2nd accepted slot (empty)
+        drop_item_check(&mut app, false);
+        assert!(app.items.is_empty(), "everything fit: no overflow drop");
+        assert_eq!(app.inventory[0].count, max, "occupied slot filled");
+        assert!(
+            app.inventory
+                .iter()
+                .enumerate()
+                .any(|(i, s)| i != 0 && s.kind == 3 && s.count == 7),
+            "remainder landed in an empty slot"
+        );
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdatePlayers),
+            expect,
+            "two chimes = two pitch draws in the C# fill order"
+        );
+
+        // Guide return: the same two-site fill.
+        let mut app = drop_app();
+        app.inventory_open = false;
+        app.in_guide_craft_menu = false;
+        app.inventory[0] = slot(3, max - 2);
+        app.guide_item = slot(3, 9);
+        let mut expect = app.rngs.stream(RngKey::UpdatePlayers).clone();
+        let _ = expect.next_range(-10, 11);
+        let _ = expect.next_range(-10, 11);
+        drop_item_check(&mut app, false);
+        assert!(app.items.is_empty(), "everything fit: no overflow drop");
+        assert_eq!(app.inventory[0].count, max);
+        assert!(
+            app.inventory
+                .iter()
+                .enumerate()
+                .any(|(i, s)| i != 0 && s.kind == 3 && s.count == 7),
+            "remainder landed in an empty slot"
+        );
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdatePlayers),
+            expect,
+            "the guide return chimes per accepted slot too"
+        );
     }
 }

@@ -57,7 +57,9 @@ use tr_core::lighting::LightMap;
 /// (76 has no per-type arm — the light itself at alpha 0), the 8×8 frame at
 /// `(4,4)` origin with `GetVisualRotation`/`GetVisualScale` (`:40012`), and
 /// the full-dark byte test AFTER the draw (`:40082-40085`).
-/// The `GetColor` overlay never fires (the spawn colour is default-black).
+/// The `GetColor` overlay (`:40073-40079`) fires only for non-default spawn
+/// colours (projectile-spawned coloured type-76 flakes); `Main.snowing`
+/// spawns default-black so its flakes take the base pass only.
 pub(crate) fn draw_capped(
     pool: &mut DustPool,
     r: &mut SpriteRenderer,
@@ -155,6 +157,27 @@ pub(crate) fn draw_slot(
             ],
             rot,
         );
+        // `:40073-40079`: the `GetColor` overlay pass — only when `dust.color`
+        // is packed non-zero (`Color.Transparent` is `(0,0,0,0)`) and the
+        // result is packed non-zero. Coloured type-76 dust really is spawned
+        // (`Projectile.cs:57159`, `:73984`), e.g. by projectile 587.
+        if d.color != Color::TRANSPARENT {
+            let overlay = tr_core::dust_table::get_color(&d, tint);
+            if overlay != Color::TRANSPARENT {
+                r.push_fx_sprite_rot(
+                    [p[0] - origin[0], p[1] - origin[1]],
+                    [size, size],
+                    uv,
+                    [
+                        overlay.r as f32 / 255.0,
+                        overlay.g as f32 / 255.0,
+                        overlay.b as f32 / 255.0,
+                        overlay.a as f32 / 255.0,
+                    ],
+                    rot,
+                );
+            }
+        }
         // `:40082-40085`: the black test runs AFTER the draw, so a
         // full-dark flake paints one frame and then dies. XNA's Black is
         // `(0, 0, 0, 255)` (packed 0xFF000000), i.e. every quantised
@@ -315,6 +338,52 @@ mod tests {
             !include_str!("snow.rs")
                 .contains(["DUST_SENTINEL", " as i32"].concat().as_str()),
             "snow.rs no longer hardcodes the 6000 sentinel as the draw cap"
+        );
+    }
+
+    /// A10-0032: `Main.DrawDust` draws the `GetColor` overlay pass after the
+    /// base sprite when `dust.color` is packed non-zero and the overlay is
+    /// packed non-zero (`Main.cs:40073-40079`). `draw_slot` needs a
+    /// `SpriteRenderer`, so pin the `draw_slot` source order and check the
+    /// overlay colour arithmetic on a coloured type-76 flake.
+    #[test]
+    fn a10_0032_snowflake_draws_get_color_overlay_for_colored_dust() {
+        let src = include_str!("snow.rs");
+        let body = &src[src.find("pub(crate) fn draw_slot(").expect("draw_slot")..];
+        let base = body.find("r.push_fx_sprite_rot(").expect("base push");
+        let gate = body
+            .find("if d.color != Color::TRANSPARENT {")
+            .expect("overlay gated on non-zero dust.color");
+        let overlay = body[gate..]
+            .find("let overlay = tr_core::dust_table::get_color(&d, tint);")
+            .expect("overlay uses GetColor(newColor)");
+        let push = body[gate + overlay..]
+            .find("r.push_fx_sprite_rot(")
+            .expect("overlay push");
+        let black = body
+            .find("if tint == Color::new(0, 0, 0, 255) {")
+            .expect("black test");
+        assert!(base < gate && gate < black, "overlay sits between base draw and black test");
+        assert!(gate + overlay + push < black, "overlay drawn before the black test kills the slot");
+
+        let mut d = tr_core::particles::Dust {
+            dust_type: 76,
+            ..tr_core::particles::Dust::default()
+        };
+        assert_eq!(d.color, Color::TRANSPARENT, "Main.snowing spawns default-black");
+        let tint = Color::new(128, 128, 128, 255);
+        d.color = Color::new(200, 120, 60, 255);
+        // 200-127=73; 120-127 and 60-127 clamp to 0; alpha 255-0=255.
+        assert_eq!(
+            tr_core::dust_table::get_color(&d, tint),
+            Color::new(73, 0, 0, 255)
+        );
+        // A spawn colour dimmer than the complement yields packed zero, which
+        // the `color6.PackedValue != 0` guard drops.
+        d.color = Color::new(50, 50, 50, 0);
+        assert_eq!(
+            tr_core::dust_table::get_color(&d, tint),
+            Color::TRANSPARENT
         );
     }
 }

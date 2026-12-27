@@ -3097,69 +3097,30 @@ impl NpcKind {
             )
     }
 
-    /// `NPC.netID` as the `.wld` section writes it (`SaveNPCs:1718`): the
-    /// vanilla id, which `crate::bestiary::ENTRIES` carries per kind.
+    /// `NPC.netID` as the `.wld` section writes it (`SaveNPCs:1718`) — the
+    /// kind's OWN vanilla `NPC.type` (`NPC.cs:17861` `netID = type;`).
     /// **Not** [`NpcKind::to_u16`] — that is the port's internal protocol id
     /// space; the wire needs the real one.
     pub fn net_id(self) -> i32 {
-        // `NPC.netID` (`NPC.cs`) is the vanilla type. The bestiary rows
-        // carry it for every credited kind; a kind the database does not
-        // credit (a roster gap: the Empress / Prismatic Lacewing /
-        // Shimmer Slime today) still speaks its vanilla id through
-        // `cs_id` (the same fallback chain `cs_id` itself uses) rather
-        // than panicking the whole tick.
-        // 1.4.6.2 `ContentSamples.ModifyNPCIds` folds the kill credit of the
-        // Hide variants below onto their visible twins (`try_entry_for_npc`),
-        // but their OWN vanilla `NPC.type` stays type-keyed: `npc_ai_style14`
-        // gates the VampireBat on 158, `texture_net_id` defaults to this id
-        // and the display names read it.
-        if matches!(
-            self,
-            NpcKind::VampireBat
-                | NpcKind::WallCreeper
-                | NpcKind::DesertScorpionWalk
-                | NpcKind::BlackDragonfly
-                | NpcKind::BlueDragonfly
-                | NpcKind::GreenDragonfly
-                | NpcKind::OrangeDragonfly
-                | NpcKind::YellowDragonfly
-                | NpcKind::DD2GoblinT1
-                | NpcKind::DD2GoblinT2
-                | NpcKind::DD2GoblinBomberT1
-                | NpcKind::DD2GoblinBomberT2
-                | NpcKind::DD2WyvernT1
-                | NpcKind::DD2WyvernT2
-                | NpcKind::DD2JavelinT1
-                | NpcKind::DD2JavelinT2
-                | NpcKind::DD2DarkMage
-                | NpcKind::DD2SkeletonT1
-                | NpcKind::DD2WitherBeast
-                | NpcKind::DD2DrakinT2
-                | NpcKind::DD2KoboldWalkerT2
-                | NpcKind::DD2KoboldFlyerT2
-                | NpcKind::DD2OgreT2
-                // Audit 4 c8960: the Bone Serpent segments keep their own
-                // vanilla `netID = type` (40/41, `NPC.cs:17861`); only the
-                // bestiary credit folds them onto the head 39.
-                | NpcKind::BoneSerpentBody
-                | NpcKind::BoneSerpentTail
-        ) {
-            return self.cs_id() as i32;
-        }
-        crate::bestiary::try_entry_for_npc(self, SlimeVariant::Blue)
-            .map(|e| e.net_id)
-            .unwrap_or_else(|| {
-                // The `Hide = true` rows have no roster entry; their vanilla
-                // net id still rides `WIRE_IDS` (the spawn/save seam). The
-                // alias rows in the port wire band (`>= PORT_WIRE_BASE`, e.g.
-                // HallowBoss 10773) are wire ids, not vanilla `NPC.netID`
-                // values: skip them and fall through to `cs_id`.
-                WIRE_IDS
-                    .iter()
-                    .find(|&&(kind, id)| kind == self && id < PORT_WIRE_BASE)
-                    .map(|&(_, id)| id as i32)
-                    .unwrap_or_else(|| self.cs_id() as i32)
+        // A02-0046: `NPC.netID` is the NPC's own vanilla `type`, never the
+        // `ContentSamples.ModifyNPCIds` bestiary credit fold
+        // (`try_entry_for_npc`/`cs_id` fold the Hide variants and the worm
+        // segments onto their visible twin/head). `WIRE_IDS` is the
+        // generated per-kind vanilla type table; the fold families carry
+        // their OWN type there (DevourerBody 8, WyvernBody 89, ArmedZombie
+        // 430, OwlMimic 689, ...). The three alias rows in the port wire
+        // band (`>= PORT_WIRE_BASE`: HallowBoss 10773, EmpressButterfly
+        // 10661, VileSpitEoW 10411) are wire ids, not vanilla `NPC.netID`
+        // values: skip them and fall through to the bestiary row / `cs_id`
+        // (636/661/666).
+        WIRE_IDS
+            .iter()
+            .find(|&&(kind, id)| kind == self && id < PORT_WIRE_BASE)
+            .map(|&(_, id)| id as i32)
+            .or_else(|| {
+                crate::bestiary::try_entry_for_npc(self, SlimeVariant::Blue).map(|e| e.net_id)
             })
+            .unwrap_or_else(|| self.cs_id() as i32)
     }
 
     /// The family-scoped defaults above, or `None` outside the 16 kinds.
@@ -5707,6 +5668,73 @@ impl NpcKind {
             | NpcKind::HallowBoss
             | NpcKind::ChaosBallTim
             | NpcKind::VileSpitEaterOfWorlds => true,
+            // A02-0047 — the remaining C# `SetDefaults` `noGravity = true`
+            // rows (mostly kb 0; the water/shimmer gates read the flag): the
+            // bosses (EyeOfCthulhu 4 `:8754`, SkeletronHead 35 `:9216`,
+            // WallOfFlesh/Eye 113/114 `:10393`/`:10411`, Retinazer 125
+            // `:10573`, Spazmatism 126 `:10590`, SkeletronPrime 127 `:10606`,
+            // QueenBee 222 `:11906`, Plantera 262 `:12432`, AncientCultist 439
+            // `:14262`, DD2Betsy 551 `:16569`, Deerclops 668 `:17505`), the
+            // Mech limbs/body (PrimeCannon..PrimeLaser 128-131
+            // `:10623-10668`, TheDestroyerBody/Tail 135/136
+            // `:10731`/`:10751`), the Martian saucer + pieces (392-395
+            // `:14046-14098`), the Moon Lord pieces (396-398/400/401
+            // `:14135-14212`), the flyers (BurningSphere 25 `:9143`,
+            // WaterSphere 33 `:9185`, ChaosBall 30 `:15749`, DetonatingBubble
+            // 371 `:13769`, FlyingDutchmanCannon 492 `:14701`, DD2LanePortal
+            // 549 `:16085`), the lunar towers (422/493/507/517 `:15224`/
+            // `:15040`/`:15153`/`:15301`), the Wyvern chain (87-92 `:9992`/
+            // `:10009-10081`), the Leeches (117-119 `:10456-10488`) and the
+            // Solar Crawltipede (412-414 `:15316`/`:15334`/`:15352`).
+            NpcKind::EyeOfCthulhu
+            | NpcKind::BurningSphere
+            | NpcKind::ChaosBall
+            | NpcKind::WaterSphere
+            | NpcKind::SkeletronHead
+            | NpcKind::WyvernHead
+            | NpcKind::WyvernLegs
+            | NpcKind::WyvernBody
+            | NpcKind::WyvernBody2
+            | NpcKind::WyvernBody3
+            | NpcKind::WyvernTail
+            | NpcKind::WallOfFlesh
+            | NpcKind::WallOfFleshEye
+            | NpcKind::LeechHead
+            | NpcKind::LeechBody
+            | NpcKind::LeechTail
+            | NpcKind::Retinazer
+            | NpcKind::Spazmatism
+            | NpcKind::SkeletronPrime
+            | NpcKind::PrimeCannon
+            | NpcKind::PrimeSaw
+            | NpcKind::PrimeVice
+            | NpcKind::PrimeLaser
+            | NpcKind::TheDestroyerBody
+            | NpcKind::TheDestroyerTail
+            | NpcKind::QueenBee
+            | NpcKind::Plantera
+            | NpcKind::DetonatingBubble
+            | NpcKind::MartianSaucer
+            | NpcKind::MartianSaucerTurret
+            | NpcKind::MartianSaucerCannon
+            | NpcKind::MartianSaucerCore
+            | NpcKind::MoonLordHead
+            | NpcKind::MoonLordHand
+            | NpcKind::MoonLordCore
+            | NpcKind::MoonLordFreeEye
+            | NpcKind::MoonLordLeechBlob
+            | NpcKind::AncientCultist
+            | NpcKind::FlyingDutchmanCannon
+            | NpcKind::VortexTower
+            | NpcKind::StardustTower
+            | NpcKind::NebulaTower
+            | NpcKind::SolarTower
+            | NpcKind::SolarCrawltipedeHead
+            | NpcKind::SolarCrawltipedeBody
+            | NpcKind::SolarCrawltipedeTail
+            | NpcKind::DD2LanePortal
+            | NpcKind::DD2Betsy
+            | NpcKind::Deerclops => true,
             _ => false,
         }
     }
@@ -12301,6 +12329,20 @@ pub fn kind_from_net_id(net_id: i32) -> Option<(NpcKind, SlimeVariant)> {
     // their base vanilla type; the port resolves that base kind here (the
     // per-id scaled stats of `SetDefaultsFromNetId` are not applied).
     if net_id < 0 {
+        // A02-0048 — the pre-1.3 slime variant net ids (`-1` Slimeling,
+        // `-3..-10` Green..Jungle, `NPC.cs:7695-7790`, `netID = id` at
+        // `:8373`) decode to `(NpcKind::Slime, variant)` through the bestiary
+        // `ENTRIES` rows, like `kind_from_legacy_name` / `kind_from_wire_id`
+        // (A02-0008) — never the `NetIdMap` base alone (`-1`'s base 81 would
+        // lose the Slimeling variant and its 0.6 scale / 90 HP row).
+        if let Some(variant) = i16::try_from(net_id)
+            .ok()
+            .and_then(slime_variant_from_wire_id)
+        {
+            return Some((NpcKind::Slime, variant));
+        }
+        // `-2` (Slimer2) and the Little/Big sub-variants (`-11..-65`) still
+        // resolve through `NPCID.FromNetId` / `NetIdMap` to their base kind.
         let base = legacy_net_id_base(net_id)?;
         let (kind, _) = kind_from_net_id(base)?;
         return Some((kind, SlimeVariant::Blue));
@@ -13143,11 +13185,15 @@ mod wire_id_tests {
         assert_eq!(kind_from_wire_id(0), None);
         assert_eq!(kind_from_wire_id(-66), None);
         assert_eq!(kind_from_wire_id(i16::MIN), None);
-        // `kind_from_net_id`'s negative space mirrors `NPCID.FromNetId`.
+        // A02-0048: `kind_from_net_id` decodes the slime variant ids (`-1`,
+        // `-3..-10`) to `NpcKind::Slime` + variant (the ENTRIES row), like
+        // `kind_from_wire_id`; the other legacy negatives mirror
+        // `NPCID.FromNetId` (`NetIdMap`).
         for (id, kind) in [
-            (-1i32, NpcKind::CorruptSlime),
+            (-1i32, NpcKind::Slime),
             (-2, NpcKind::CorruptSlime),
             (-3, NpcKind::Slime),
+            (-10, NpcKind::Slime),
             (-11, NpcKind::EaterOfSouls),
             (-27, NpcKind::Zombie),
             (-43, NpcKind::DemonEye),
@@ -13193,6 +13239,98 @@ mod wire_id_tests {
         assert_eq!(slime_variant_from_wire_id(-11), None);
         assert_eq!(kind_from_wire_id(1), Some(NpcKind::Slime));
         assert_eq!(kind_from_wire_id(-2), Some(NpcKind::CorruptSlime));
+    }
+
+    /// A02-0048 — `kind_from_net_id`'s negative slime variant ids (`-1`
+    /// Slimeling, `-3..-10` Green..Jungle) keep the variant: `(Slime, v)` with
+    /// the variant's stats (Green 14 HP / 6 dmg, `NPC.cs:7713-7722`), not
+    /// `(Slime, Blue)` or the `FromNetId(-1)` base 81 CorruptSlime.
+    #[test]
+    fn a02_0048_kind_from_net_id_negative_slime_variants() {
+        for variant in [
+            SlimeVariant::Slimeling,
+            SlimeVariant::Green,
+            SlimeVariant::Pinky,
+            SlimeVariant::Baby,
+            SlimeVariant::Black,
+            SlimeVariant::Purple,
+            SlimeVariant::Red,
+            SlimeVariant::Yellow,
+            SlimeVariant::Jungle,
+        ] {
+            let id = variant.net_id();
+            assert_eq!(
+                kind_from_net_id(id),
+                Some((NpcKind::Slime, variant)),
+                "net id {id}"
+            );
+            assert_eq!(
+                kind_from_legacy_name(variant.name()),
+                Some((NpcKind::Slime, variant)),
+                "legacy name {}",
+                variant.name()
+            );
+        }
+        // A decodable `SetDefaults(-3)` row: Green Slime's 14 HP / 6 damage,
+        // not Blue's 25 HP / 7 damage (`NPC.cs:7713-7721`).
+        let (_, v) = kind_from_net_id(-3).unwrap();
+        assert_eq!(v.stats().life, 14);
+        assert_eq!(v.stats().damage, 6);
+        // `-2` (Slimer2) and `-11..-65` stay on the NetIdMap base kind.
+        assert_eq!(
+            kind_from_net_id(-2),
+            Some((NpcKind::CorruptSlime, SlimeVariant::Blue))
+        );
+        assert_eq!(
+            kind_from_net_id(-11).map(|(k, _)| k),
+            Some(NpcKind::EaterOfSouls)
+        );
+        assert_eq!(kind_from_net_id(-66), None);
+    }
+
+    /// A02-0046 — `net_id()` is `NPC.netID` = the kind's OWN vanilla type
+    /// (`NPC.cs:17861` `netID = type;`), not the bestiary credit fold: every
+    /// vanilla-range `WIRE_IDS` row is returned as-is (the 29 Hide variants
+    /// and 15 worm segments included); the three port-band aliases keep the
+    /// `cs_id` value.
+    #[test]
+    fn a02_0046_net_id_is_the_own_vanilla_type_not_the_bestiary_fold() {
+        for v in 0..=u16::MAX {
+            let Some(kind) = NpcKind::from_u16(v) else {
+                continue;
+            };
+            let wire = i32::from(wire_net_id(kind));
+            if wire < i32::from(PORT_WIRE_BASE) {
+                assert_eq!(kind.net_id(), wire, "{kind:?} own vanilla netID");
+            } else {
+                assert_eq!(kind.net_id(), i32::from(kind.cs_id()), "{kind:?} alias");
+            }
+        }
+        // The folded kinds called out by the audit report their own id.
+        for (kind, own) in [
+            (NpcKind::DevourerBody, 8),
+            (NpcKind::DevourerTail, 9),
+            (NpcKind::GiantWormTail, 12),
+            (NpcKind::EaterOfWorldsBody, 14),
+            (NpcKind::LeechBody, 118),
+            (NpcKind::WyvernBody, 89),
+            (NpcKind::WyvernTail, 92),
+            (NpcKind::ArmedZombie, 430),
+            (NpcKind::BoneThrowingSkeleton, 449),
+            (NpcKind::OwlMimic, 689),
+            (NpcKind::LihzahrdCrawler, 199),
+            (NpcKind::Salamander, 498),
+            (NpcKind::Crawdad2, 495),
+            (NpcKind::BlackRecluse, 163),
+            (NpcKind::GoldfishWalker, 230),
+            (NpcKind::TheDestroyerBody, 135),
+        ] {
+            assert_eq!(kind.net_id(), own, "{kind:?}");
+        }
+        // The three port-band aliases still speak the vanilla id via cs_id.
+        assert_eq!(NpcKind::HallowBoss.net_id(), 636);
+        assert_eq!(NpcKind::EmpressButterfly.net_id(), 661);
+        assert_eq!(NpcKind::VileSpitEoW.net_id(), 666);
     }
 }
 
@@ -13969,5 +14107,70 @@ mod p00332_audit_tests {
         ] {
             assert!(kind.no_gravity(), "{kind:?} noGravity");
         }
+    }
+
+    /// A02-0047 — the 49 C# `SetDefaults` `noGravity = true` rows
+    /// (`NPC.cs:8754`..`:17505`) the static predicate missed: the bosses, the
+    /// Wyvern/Leech chains, the lunar towers, the Moon Lord pieces, the
+    /// Martian saucer pieces, the Prime limbs, the Destroyer body/tail, the
+    /// DD2 portal/Betsy, Deerclops and the Solar Crawltipede.
+    #[test]
+    fn a02_0047_no_gravity_covers_the_missed_setdefaults_rows() {
+        for kind in [
+            NpcKind::EyeOfCthulhu,
+            NpcKind::BurningSphere,
+            NpcKind::ChaosBall,
+            NpcKind::WaterSphere,
+            NpcKind::SkeletronHead,
+            NpcKind::WyvernHead,
+            NpcKind::WyvernLegs,
+            NpcKind::WyvernBody,
+            NpcKind::WyvernBody2,
+            NpcKind::WyvernBody3,
+            NpcKind::WyvernTail,
+            NpcKind::WallOfFlesh,
+            NpcKind::WallOfFleshEye,
+            NpcKind::LeechHead,
+            NpcKind::LeechBody,
+            NpcKind::LeechTail,
+            NpcKind::Retinazer,
+            NpcKind::Spazmatism,
+            NpcKind::SkeletronPrime,
+            NpcKind::PrimeCannon,
+            NpcKind::PrimeSaw,
+            NpcKind::PrimeVice,
+            NpcKind::PrimeLaser,
+            NpcKind::TheDestroyerBody,
+            NpcKind::TheDestroyerTail,
+            NpcKind::QueenBee,
+            NpcKind::Plantera,
+            NpcKind::DetonatingBubble,
+            NpcKind::MartianSaucer,
+            NpcKind::MartianSaucerTurret,
+            NpcKind::MartianSaucerCannon,
+            NpcKind::MartianSaucerCore,
+            NpcKind::MoonLordHead,
+            NpcKind::MoonLordHand,
+            NpcKind::MoonLordCore,
+            NpcKind::MoonLordFreeEye,
+            NpcKind::MoonLordLeechBlob,
+            NpcKind::AncientCultist,
+            NpcKind::FlyingDutchmanCannon,
+            NpcKind::VortexTower,
+            NpcKind::StardustTower,
+            NpcKind::NebulaTower,
+            NpcKind::SolarTower,
+            NpcKind::SolarCrawltipedeHead,
+            NpcKind::SolarCrawltipedeBody,
+            NpcKind::SolarCrawltipedeTail,
+            NpcKind::DD2LanePortal,
+            NpcKind::DD2Betsy,
+            NpcKind::Deerclops,
+        ] {
+            assert!(kind.no_gravity(), "{kind:?} noGravity");
+        }
+        // Grounded kinds stay false.
+        assert!(!NpcKind::Zombie.no_gravity());
+        assert!(!NpcKind::Squirrel.no_gravity());
     }
 }

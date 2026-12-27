@@ -1129,7 +1129,7 @@ pub fn sync_display(app: &mut crate::app::App) {
     // the readback is unconditional (fullscreen included).
     if let Some(screen_maximized) = screen_maximized_readback(
         cfg!(windows),
-        winit_fullscreen.is_some(),
+        exclusive,
         decorated,
         maximized,
     ) {
@@ -1142,19 +1142,22 @@ pub fn sync_display(app: &mut crate::app::App) {
 /// Windows it reads `form.WindowState == Maximized` unconditionally (fullscreen
 /// included), then a borderless windowed form
 /// (`screenBorderless && screenMaximized && !IsFullScreen`) is forced back to
-/// `Normal` (`:68125-68129`), and non-Windows clears it (`:68132-68135`). The
-/// port's windowed form is `!winit_fullscreen`: a decorated window reads
-/// `is_maximized()`, a decoration-free (borderless) windowed form persists
-/// `false`, and while fullscreen the !IsFullScreen reset is skipped so the live
-/// maximized readback stands (c22577/c22578). c22504/c22505: `on_windows` is
-/// `Platform.IsWindows` — off Windows the result is always `false`.
+/// `Normal` (`:68125-68129`), and non-Windows clears it (`:68132-68135`).
+/// A08-0330 — `IsFullScreen` is `graphics.IsFullScreen`, the exclusive flag
+/// [`live_exclusive_fullscreen`], not the raw winit fullscreen state: a winit
+/// borderless-fullscreen form (`exclusive == false`, `:53717-53728`) still
+/// takes the reset. A decoration-free windowed form persists `false`, a
+/// decorated window reads `is_maximized()`, and an exclusive-fullscreen window
+/// skips the reset so the live maximized readback stands (c22577/c22578).
+/// c22504/c22505: `on_windows` is `Platform.IsWindows` — off Windows the
+/// result is always `false`.
 fn screen_maximized_readback(
     on_windows: bool,
-    winit_fullscreen: bool,
+    exclusive_fullscreen: bool,
     decorated: bool,
     maximized: bool,
 ) -> Option<bool> {
-    let borderless_reset = !decorated && maximized && !winit_fullscreen;
+    let borderless_reset = !decorated && maximized && !exclusive_fullscreen;
     Some(on_windows && maximized && !borderless_reset)
 }
 
@@ -1184,13 +1187,13 @@ const HIDEF_MAX_SCREEN_H: u32 = 4096;
 
 /// `Main.LoadContent_TryEnteringHiDef`'s profile pick (`Main.cs:11112-11130`),
 /// the same gate as `app/loop.rs`'s private `selected_graphics_profile`:
-/// `Support4K` (default true, `loop.rs::SUPPORT_4K`), the adapter supports
-/// HiDef (a wgpu adapter whose 2D texture limit reaches 4096 stands in for
-/// `IsProfileSupported`) and the monitor exceeds `MaxWorldViewSize`
-/// (1920x1200, `:758-762`). Without any of the three the ceiling stays the
-/// static Reach default.
-fn screen_cap(adapter_supports_hidef: bool, monitor: (u32, u32)) -> (u32, u32) {
-    let mut flag = adapter_supports_hidef;
+/// `Support4K` (persisted config flag, default true — [`Settings::support_4k`],
+/// `Main.cs:11117`), the adapter supports HiDef (a wgpu adapter whose 2D
+/// texture limit reaches 4096 stands in for `IsProfileSupported`) and the
+/// monitor exceeds `MaxWorldViewSize` (1920x1200, `:758-762`). Without any of
+/// the three the ceiling stays the static Reach default.
+fn screen_cap(support_4k: bool, adapter_supports_hidef: bool, monitor: (u32, u32)) -> (u32, u32) {
+    let mut flag = support_4k && adapter_supports_hidef;
     if monitor.0 <= REACH_MAX_SCREEN_W && monitor.1 <= REACH_MAX_SCREEN_H {
         flag = false;
     }
@@ -1218,7 +1221,7 @@ pub(crate) fn max_screen_size(app: &crate::app::App, window: &winit::window::Win
         .gpu
         .as_ref()
         .is_some_and(|g| g.adapter.limits().max_texture_dimension_2d >= 4096);
-    screen_cap(adapter_supports_hidef, monitor)
+    screen_cap(app.settings.support_4k(), adapter_supports_hidef, monitor)
 }
 
 /// `Main.SetDisplayMode`'s proportional over-cap clamp (`Main.cs:68160-68171`,
@@ -1326,7 +1329,12 @@ pub(crate) fn display_modes(
 /// it is not fullscreen, and the renderer's logical screen is re-derived from
 /// it in both states (the fullscreen `ApplyChanges`, `:68239-68241`).
 pub fn set_resolution(app: &mut crate::app::App, width: u32, height: u32) {
-    set_display_mode(app, width, height, false);
+    // A09-0379 — `SetResolution` calls `SetDisplayMode(..., graphics.IsFullScreen)`
+    // (`Main.cs:68112-68115`), and a windowed borderless call still enters
+    // `SetDisplayModeAsBorderless` while `screenBorderlessPendingResizes > 0`
+    // (`:53717-53726`), e.g. after a fullscreen boot was left.
+    let borderless_resize = app.ingame_options.borderless_pending_resizes > 0;
+    set_display_mode(app, width, height, borderless_resize);
 }
 
 /// c2493 — `SetDisplayMode`'s `Platform.IsWindows` form read
@@ -1378,8 +1386,8 @@ pub(crate) fn steam_deck_used() -> bool {
 ///   `:68251-68264`).
 ///
 /// `borderless_resize` is `screenBorderlessPendingResizes > 0`; `apply_display`
-/// arms it (`Main.cs:51590`), the in-game row calls [`set_resolution`] with it
-/// off (the counter is long spent by then).
+/// arms it (`Main.cs:51590`) and the in-game [`set_resolution`] passes the live
+/// counter, so both enter the borderless arm while it is unspent.
 fn set_display_mode(app: &mut crate::app::App, width: u32, height: u32, borderless_resize: bool) {
     let d = app.ingame_options.display;
     let window = app.window.clone();
@@ -1440,6 +1448,9 @@ fn set_display_mode(app: &mut crate::app::App, width: u32, height: u32, borderle
                 w = size.width.min(i32::MAX as u32) as i32;
                 h = size.height.min(i32::MAX as u32) as i32;
                 app.settings.try_picking_default_ui_scale(h as f32);
+                // `screenBorderlessPendingResizes--` (`Main.cs:53721`).
+                app.ingame_options.borderless_pending_resizes =
+                    app.ingame_options.borderless_pending_resizes.saturating_sub(1);
                 borderless_bounds = Some(m.position());
             }
         }
@@ -1756,9 +1767,9 @@ pub fn apply_display(app: &mut crate::app::App) {
     }
     // `screenBorderlessPendingResizes = (screenBorderless ? 6 : 0)` (`:51590`):
     // the first `SetDisplayMode` after Apply consumes the pending resize
-    // (`SetDisplayModeAsBorderless`, `:53721`), which is what sizes the
-    // borderless window to the monitor; the port models the 6-deep burst as
-    // this single call.
+    // (`SetDisplayModeAsBorderless`, `:53721`) and picks the default UI scale
+    // (`:53725`), which is what sizes the borderless window to the monitor; the
+    // counter then keeps the next calls in that arm until spent.
     set_display_mode(app, d.width, d.height, d.borderless);
 }
 
@@ -1875,7 +1886,11 @@ pub fn left_row_anchor(screen: Vec2, i: usize) -> [f32; 2] {
 
 /// The left row's label (`Lang.menu[i]` / `Lang.inter[35]`, `:214-306`).
 pub fn left_row_label(i: usize) -> String {
-    let row = LEFT_ROWS[i];
+    // A08-0332 — bounds-checked: the public helper must not panic on an
+    // out-of-range row index (C# loops stay inside the 8 left rows, `:198`).
+    let Some(row) = LEFT_ROWS.get(i) else {
+        return String::new();
+    };
     match (row.menu, row.inter) {
         (Some(m), _) => crate::lang::menu(m as usize),
         (None, Some(k)) => crate::lang::inter(k as usize),
@@ -1895,7 +1910,11 @@ pub fn left_row_rect(screen: Vec2, lookups: &Lookups, i: usize, scale: f32) -> [
     let label = left_row_label(i);
     let w = text::death_font_width(lookups, &label).unwrap_or(7.0 * label.chars().count() as f32)
         * scale;
-    let h = text::death_line_height(lookups) * scale;
+    // `DrawBorderStringBig` returns `MeasureString(label) * scale` (`Utils.cs:2697`),
+    // whose Y floors with the glyph `Padding.Height` (A08-0390).
+    let h = text::death_font_text_height(lookups, &label)
+        .unwrap_or_else(|| text::death_line_height(lookups))
+        * scale;
     // `IngameOptions.cs:1497`: every component is truncated separately —
     // `(int)anchor.X - (int)vector.X / 2`, `(int)(offset.Y * (1 + i))`,
     // `(int)vector.Y / 2`. Truncating the whole expression (the old port)
@@ -1937,7 +1956,12 @@ pub fn right_pitch(category: u8) -> f32 {
 /// the anchor's state machine.
 pub fn right_row_anchor(screen: Vec2, category: u8, i: usize) -> [f32; 2] {
     let a = right_anchor(screen, category);
-    let shift = if matches!(page(category)[i].act, RowAct::Bar(_) | RowAct::ColorBar(_)) {
+    // A08-0332 — a missing row (`i >= page.len()`) takes the unchecked shift
+    // instead of panicking on the table index.
+    let shift = if page(category)
+        .get(i)
+        .is_some_and(|row| matches!(row.act, RowAct::Bar(_) | RowAct::ColorBar(_)))
+    {
         BAR_SHIFT
     } else {
         0.0
@@ -2005,7 +2029,11 @@ fn centred_big_text(
     label: &str,
 ) {
     let w = text::large_text_width(r, lookups, label) * scale;
-    let h = text::death_line_height(lookups) * scale;
+    // `DrawBorderStringBig`'s returned `MeasureString(label) * scale` (`Utils.cs:2697`),
+    // Y floored with the glyph `Padding.Height` (A08-0390).
+    let h = text::death_font_text_height(lookups, label)
+        .unwrap_or_else(|| text::death_line_height(lookups))
+        * scale;
     let ring: Vec<[f32; 2]> = (-1..=1)
         .flat_map(|i| (-1..=1).map(move |j| [i as f32, j as f32]))
         .collect();
@@ -2066,7 +2094,11 @@ pub fn right_row_rect_live(
     // (`IngameOptions.cs:1519`).
     let a = right_row_anchor(screen, category, i);
     let base_y = right_anchor(screen, category)[1];
-    let row = &page(category)[i];
+    // A08-0332 — an out-of-range row returns an empty rect instead of
+    // panicking (the public helper; in-repo callers stay inside `page`).
+    let Some(row) = page(category).get(i) else {
+        return [0.0; 4];
+    };
     let label = row_label_live(row, settings, display, lookups, live);
     let draw_scale = scale * row_draw_scale(category, i);
     // `Utils.DrawBorderStringMeasured` measures the whole block
@@ -3108,12 +3140,16 @@ pub fn update(app: &mut crate::app::App, mouse_down: bool) -> Option<&'static st
     }
     // The live values the scale rows print (`:525`, `:567`): `Main.UIScale` is
     // the *applied* (screen-clamped) scale, sampled from the real screen like
-    // `PlayerInput.RealScreenWidth/Height`, and `Main.GameViewMatrix.Zoom.X`
-    // (`Main.cs:63704`: `ForcedMinimumZoom * Clamp(GameZoomTarget, 1f, 2f)`) is
-    // the port's `App::render_zoom`, not the bare target `App.zoom`.
+    // `PlayerInput.RealScreenWidth/Height`.
+    // A08-0125 — `IngameOptions.cs:525` prints
+    // `Math.Round(Main.GameViewMatrix.Zoom.X * 100f)`: `SpriteViewMatrix.Zoom`
+    // returns the UNSNAPPED `_zoom` (`SpriteViewMatrix.cs:34-38`), set to
+    // `ForcedMinimumZoom * Clamp(GameZoomTarget, 1f, 2f)` (`Main.cs:63704`).
+    // The 1/128 snap (`SpriteViewMatrix.cs:149`) applies only to `ZoomMatrix`
+    // (`App::render_zoom`), so the readout must not use `render_zoom`.
     let (pw, ph) = app.screen_size();
     app.ingame_options.ui_scale_applied = Some(app.settings.applied_ui_scale(pw, ph));
-    let live_zoom = app.render_zoom(Vec2::new(pw, ph));
+    let live_zoom = crate::app::App::forced_minimum_zoom((pw, ph)) * app.zoom;
     app.ingame_options.live_zoom = Some(live_zoom);
     cue.map(|c| match c {
         Cue::Tick => "Menu_Tick",
@@ -3211,6 +3247,12 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                         // `OpenAchievements` (`:293-295`).
                         let _ = app.settings.save();
                         app.audio.play_menu("Menu_Close");
+                        // A08-0126 — `IngameFancyUI.OpenAchievements` ->
+                        // `OpenUIState` (`IngameFancyUI.cs:69-76`):
+                        // `IngameUIWindows.CloseAll(quiet: true)` closes the
+                        // chest/shop/creative/crafting/inventory behind the
+                        // achievements overlay (`IngameUIWindows.cs:50-69`).
+                        app.close_all_ingame_windows();
                         // `UIAchievementsMenu.OnActivate` → `InitializePage`
                         // (`UIAchievementsMenu.cs:28-103`) rebuilds EVERY
                         // per-activation latch; the Back colour/hover pair
@@ -3338,8 +3380,14 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                 if contains(mouse, hit) {
                     // `:181-184`'s press tick ran at the top of `click`; the
                     // press on the TRACK only latches the grab here.
-                    app.ingame_options.right_lock = i as i32;
-                    app.ingame_options.not_bar = false;
+                    // A08-0333 — `:407-410`: `notBar` is cleared only while
+                    // `rightLock == -1`; a lock latched from the previous hover
+                    // (a label/band hover armed `notBar`) keeps it set, so this
+                    // press does not write the bar until the button is released.
+                    if app.ingame_options.right_lock == -1 {
+                        app.ingame_options.not_bar = false;
+                        app.ingame_options.right_lock = i as i32;
+                    }
                     // `:430-437` runs inside Draw against the latched
                     // `rightLock` (`:403-406` clears it only while the button
                     // is up; the hover frame latched it at `:1436-1439`): a
@@ -3469,7 +3517,9 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
     // `Main.cs:46821` — the panel press was swallowed just above), and the
     // press arm resets `mouseOver = false; scale = 0.8f` before the action
     // (`:46831-46846`).
-    if app.ingame_options.button_layout.hit(mouse) {
+    // `Main.cs:46823-46836`: the hit box only fires while
+    // `!PlayerInput.IgnoreMouseInterface` (A08-0127).
+    if !app.ignore_mouse_interface() && app.ingame_options.button_layout.hit(mouse) {
         app.ingame_options.button_scale = BUTTON_SCALE_MIN;
         app.ingame_options.button_mouse_over = false;
         app.ingame_options.close();
@@ -3665,6 +3715,7 @@ pub fn refresh_button(
     extra_accessory: i32,
     push_equipment_up: bool,
     mouse_claimed: bool,
+    ignore_mouse_interface: bool,
 ) -> ButtonLayout {
     let layout = button_layout(
         screen,
@@ -3682,7 +3733,17 @@ pub fn refresh_button(
     advance_button_scale(&mut state.button_scale, state.button_mouse_over);
     // `Main.cs:46821` `&& !LocalPlayer.mouseInterface`; the else arm (`:46839-46842`)
     // clears the latch when the pointer is claimed by another interface element.
-    state.button_mouse_over = !mouse_claimed && layout.hit(mouse);
+    // A08-0127 — `Main.cs:46823-46837`: inside the hit box and unclaimed, the
+    // `!PlayerInput.IgnoreMouseInterface` arm sets `mouseOver = true`; while
+    // `IgnoreMouseInterface` is set (using/reusing an item) `mouseOver` is
+    // left unchanged, not cleared.
+    if !mouse_claimed && layout.hit(mouse) {
+        if !ignore_mouse_interface {
+            state.button_mouse_over = true;
+        }
+    } else {
+        state.button_mouse_over = false;
+    }
     layout
 }
 
@@ -4093,6 +4154,7 @@ mod tests {
             0,
             false,
             false,
+            false,
         );
         assert!(
             (st.button_scale - 0.78).abs() < 0.001,
@@ -4112,6 +4174,7 @@ mod tests {
             0,
             false,
             false,
+            false,
         );
         assert_eq!(st.button_scale, 0.8);
         // Off the label the scale steps *up* one more frame (the latch still
@@ -4125,6 +4188,7 @@ mod tests {
             false,
             Vec2::new(400.0, 400.0),
             0,
+            false,
             false,
             false,
         );
@@ -4141,6 +4205,7 @@ mod tests {
                 false,
                 Vec2::new(400.0, 400.0),
                 0,
+                false,
                 false,
                 false,
             );
@@ -4164,6 +4229,7 @@ mod tests {
             0,
             false,
             true,
+            false,
         );
         assert!(!st.button_mouse_over, "mouseInterface clears mouseOver");
         refresh_button(
@@ -4174,6 +4240,7 @@ mod tests {
             false,
             Vec2::new(1490.0, 875.0),
             0,
+            false,
             false,
             false,
         );
@@ -4498,6 +4565,31 @@ mod tests {
         );
     }
 
+    /// A08-0330 — `SetDisplayMode` (`Main.cs:68125`) gates the borderless reset
+    /// on `!graphics.IsFullScreen` (the exclusive flag), not on the raw winit
+    /// fullscreen state; `sync_display` must pass `exclusive`.
+    #[test]
+    fn a08_0330_screen_maximized_reset_uses_exclusive_fullscreen_flag() {
+        // A borderless winit-fullscreen form has persisted `Fullscreen=false`,
+        // so `graphics.IsFullScreen` is false and the reset applies.
+        assert_eq!(
+            screen_maximized_readback(true, false, false, true),
+            Some(false),
+            "borderless-fullscreen form still resets (`:68125-68129`)"
+        );
+        let src = include_str!("ingame_options.rs");
+        let start = src.find("pub fn sync_display").expect("sync_display");
+        let call = src[start..]
+            .find("screen_maximized_readback(")
+            .map(|at| &src[start + at..])
+            .expect("readback call");
+        let args = &call[..call.len().min(200)];
+        assert!(
+            args.contains("exclusive,"),
+            "A08-0330: sync_display passes the exclusive IsFullScreen flag, got: {args}"
+        );
+    }
+
     /// c2491 (a04-216) — `display_modes` collects every monitor's modes like
     /// `CacheSupportedDisplaySizes` (`Main.cs:10961-10987`): the primary monitor
     /// first then the rest, each ascending by width/height like the driver
@@ -4766,6 +4858,100 @@ mod tests {
             before,
             "Music label hover arms noSound (:424)"
         );
+    }
+
+    /// A08-0332 — the public row helpers must not panic on out-of-range row
+    /// indices; the C# loops stay inside the 8 left rows / `num13` right slots
+    /// (`IngameOptions.cs:198-318`, `:224`).
+    #[test]
+    fn a08_0332_public_row_helpers_bounds_check_the_tables() {
+        assert_eq!(left_row_label(LEFT_ROWS.len()), "");
+        assert_eq!(left_row_label(999), "");
+        let app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        let screen = Vec2::new(1600.0, 900.0);
+        let rect = left_row_rect(screen, &app.lookups, 99, 1.0);
+        assert_eq!(rect.len(), 4, "left_row_rect tolerates an out-of-range row");
+        assert_eq!(
+            right_row_anchor(screen, 0, 999)[0],
+            right_anchor(screen, 0)[0],
+            "a missing row takes the unchecked (non-bar) shift"
+        );
+        let empty = right_row_rect_live(
+            screen,
+            &app.lookups,
+            &app.settings,
+            app.ingame_options.display,
+            0,
+            999,
+            1.0,
+            RowLive::default(),
+        );
+        assert_eq!(empty, [0.0; 4]);
+    }
+
+    /// A08-0333 — `IngameOptions.cs:407-410`: `notBar` is cleared only while
+    /// `rightLock == -1`, so a track press right after a label/band hover
+    /// latched the lock must not clear it (no bar write until release).
+    #[test]
+    fn a08_0333_track_press_keeps_not_bar_while_the_bar_is_locked() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.ingame_options.open();
+        let screen = Vec2::new(1600.0, 900.0);
+        // Hover the Music label (`:420-423`): arms `notBar` and latches the lock.
+        let live = RowLive::sample(&app.ingame_options);
+        let label = right_row_rect_live(
+            screen,
+            &app.lookups,
+            &app.settings,
+            app.ingame_options.display,
+            0,
+            1,
+            1.0,
+            live,
+        );
+        let label_mouse = Vec2::new(label[0] + label[2] * 0.5, label[1] + label[3] * 0.5);
+        let _ = tick_hover(
+            &mut app.ingame_options,
+            &app.lookups,
+            &app.settings,
+            screen,
+            label_mouse,
+            false,
+        );
+        assert_eq!(app.ingame_options.right_lock, 1);
+        assert!(app.ingame_options.not_bar, "label hover arms notBar");
+        // Press on the track while the lock is held: `notBar` stays set.
+        let (_rect, hit) = sliders::value_bar_rects_at(
+            bar_right_x(screen),
+            bar_center_y(screen, 0, 1),
+            BAR_SCALE,
+        );
+        let track_mouse = Vec2::new(hit[0] + hit[2] * 0.5, hit[1] + hit[3] * 0.5);
+        assert!(
+            click(&mut app, screen, track_mouse),
+            "the track takes the press"
+        );
+        assert!(
+            app.ingame_options.not_bar,
+            "A08-0333: a locked bar keeps notBar (`:407-410`)"
+        );
+        // Releasing the button clears the lock and notBar (`:403-410`).
+        let _ = tick_hover(
+            &mut app.ingame_options,
+            &app.lookups,
+            &app.settings,
+            screen,
+            track_mouse,
+            false,
+        );
+        assert_eq!(app.ingame_options.right_lock, 1, "track hover re-latches");
+        assert!(!app.ingame_options.not_bar, "released lock clears notBar");
+        // A cold press with no lock clears notBar (`:407-410`).
+        app.ingame_options.right_lock = -1;
+        app.ingame_options.not_bar = true;
+        assert!(click(&mut app, screen, track_mouse));
+        assert!(!app.ingame_options.not_bar);
+        assert_eq!(app.ingame_options.right_lock, 1);
     }
 
     /// Every toggle flips and flips back — the C#'s `Main.x = !Main.x` arms
@@ -6001,12 +6187,19 @@ mod tests {
     fn c2492_the_screen_cap_follows_the_profile_and_clamps_proportionally() {
         // `LoadContent_TryEnteringHiDef` (`Main.cs:11112-11130`): HiDef needs
         // the adapter, Support4K and a monitor exceeding 1920x1200.
-        assert_eq!(screen_cap(true, (2560, 1440)), (4096, 4096));
-        assert_eq!(screen_cap(true, (3840, 2160)), (4096, 4096));
-        assert_eq!(screen_cap(true, (1920, 1080)), (1920, 1200));
-        assert_eq!(screen_cap(true, (1920, 1200)), (1920, 1200));
-        assert_eq!(screen_cap(false, (3840, 2160)), (1920, 1200));
-        assert_eq!(screen_cap(true, (0, 0)), (1920, 1200));
+        assert_eq!(screen_cap(true, true, (2560, 1440)), (4096, 4096));
+        assert_eq!(screen_cap(true, true, (3840, 2160)), (4096, 4096));
+        assert_eq!(screen_cap(true, true, (1920, 1080)), (1920, 1200));
+        assert_eq!(screen_cap(true, true, (1920, 1200)), (1920, 1200));
+        assert_eq!(screen_cap(true, false, (3840, 2160)), (1920, 1200));
+        assert_eq!(screen_cap(true, true, (0, 0)), (1920, 1200));
+        // A08-0331 — `Support4K && IsProfileSupported(HiDef)` (`:11117`): a
+        // persisted `Support4K=false` keeps the Reach ceiling.
+        assert_eq!(
+            screen_cap(false, true, (3840, 2160)),
+            (1920, 1200),
+            "Support4K=false keeps Reach even on HiDef adapter and 4K monitor"
+        );
         // `Main.cs:68160-68166`: width over the cap scales height by the same
         // ratio (`(int)` truncates); `:68166-68171` then does height.
         assert_eq!(clamp_proportional(5120, 2880, (4096, 4096)), (4096, 2304));
@@ -6321,5 +6514,177 @@ mod tests {
             ),
             (1920, 1080)
         );
+    }
+
+    /// A08-0125 — `IngameOptions.cs:525` prints the live
+    /// `Main.GameViewMatrix.Zoom.X` = `ForcedMinimumZoom * GameZoomTarget`
+    /// (`Main.cs:63704`); `SpriteViewMatrix.Zoom` returns `_zoom` UNSNAPPED
+    /// (`SpriteViewMatrix.cs:34-38`) — the 1/128 snap applies only to the
+    /// render matrix, so the readout must not sample `App::render_zoom`.
+    #[test]
+    fn a08_0125_zoom_readout_uses_the_unsnapped_view_zoom() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(GameCulture::English);
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        // Headless 1280x720: `ForcedMinimumZoom = 1`; the slider step value
+        // from the finding: round(1.055118 * 100) = 106 in C#, while the
+        // snapped 135/128 = 1.0546875 rounds to 105.
+        app.zoom = 1.055_118;
+        app.ingame_options.open = true;
+        assert!(update(&mut app, false).is_none(), "no hover edge, no cue");
+        let live = app.ingame_options.live_zoom.expect("sampled every open frame");
+        assert!(
+            (live - 1.055_118).abs() < 1e-5,
+            "live zoom must stay unsnapped (ForcedMinimumZoom 1 * zoom): {live}"
+        );
+        let snapped = app.render_zoom(Vec2::new(1280.0, 720.0));
+        assert!(
+            (snapped - 1.054_687_5).abs() < 1e-5,
+            "the render matrix keeps the 1/128 snap: {snapped}"
+        );
+        let mut s = Settings::default();
+        s.zoom = app.zoom;
+        let label = row_label_live(
+            &page(0)[6],
+            &s,
+            DisplayState::default(),
+            &app.lookups,
+            RowLive::sample(&app.ingame_options),
+        );
+        assert!(
+            label.contains("106"),
+            "Math.Round(105.5118) = 106, not the snapped 105: {label}"
+        );
+    }
+
+    /// A08-0126 — the Achievements row runs `Close()` then
+    /// `IngameFancyUI.OpenAchievements()` (`IngameOptions.cs:293-294`) →
+    /// `OpenUIState` → `IngameUIWindows.CloseAll(quiet: true)`
+    /// (`IngameFancyUI.cs:73-76`, `IngameUIWindows.cs:50-69`): chest, shop,
+    /// creative, crafting and the inventory close.
+    #[test]
+    fn a08_0126_achievements_row_closes_ingame_windows() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(GameCulture::English);
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app.menu = None;
+        app.inventory_open = true;
+        app.shop_npc = Some(0);
+        app.shop_index = 2;
+        app.crafting_open = true;
+        app.chat.open = true;
+        app.ingame_options.open = true;
+        app.player.as_mut().unwrap().chest = 4;
+        let screen = Vec2::new(1600.0, 900.0);
+        let r = left_row_rect(screen, &app.lookups, 5, LEFT_SCALE_MIN);
+        let mouse = Vec2::new(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
+        assert!(click(&mut app, screen, mouse), "the Achievements row consumes");
+        assert!(!app.ingame_options.open, "IngameOptions.Close");
+        assert!(app.achievements_open, "OpenAchievements");
+        assert_eq!(
+            app.player.as_ref().unwrap().chest,
+            crate::bank::CHEST_CLOSED,
+            "CloseAll sets LocalPlayer.chest = -1 (IngameUIWindows.cs:50-57)"
+        );
+        assert!(app.shop_npc.is_none(), "SetNPCShopIndex(0)");
+        assert_eq!(app.shop_index, 0);
+        assert!(!app.crafting_open, "NewCraftingUI.Close(quiet: true)");
+        assert!(!app.inventory_open, "playerInventory = false");
+        assert!(!app.chat.open, "ClearChat");
+    }
+
+    /// A08-0127 — `Main.cs:46821-46837`: under `IgnoreMouseInterface` the
+    /// Settings button keeps `mouseOver` unchanged inside the hit box and
+    /// clears it outside; the click arm refuses to fire (`:46823`).
+    #[test]
+    fn a08_0127_settings_button_ignores_while_mouse_interface_is_ignored() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(GameCulture::English);
+        let lookups = Lookups::default();
+        let mut st = IngameOptions::new();
+        let screen = Vec2::new(1600.0, 900.0);
+        let layout = button_layout(
+            screen,
+            0.0,
+            false,
+            false,
+            0,
+            false,
+            measure_button(&lookups),
+        );
+        let mouse = Vec2::new(layout.pos[0], layout.pos[1] - 2.0);
+        assert!(layout.hit(mouse));
+        // Normal hover latches.
+        refresh_button(
+            &mut st, &lookups, screen, 0.0, false, mouse, 0, false, false, false,
+        );
+        assert!(st.button_mouse_over);
+        // IgnoreMouseInterface inside the box: unchanged (true stays true).
+        refresh_button(
+            &mut st, &lookups, screen, 0.0, false, mouse, 0, false, false, true,
+        );
+        assert!(
+            st.button_mouse_over,
+            "IgnoreMouseInterface leaves mouseOver unchanged (`Main.cs:46823-46837`)"
+        );
+        // IgnoreMouseInterface inside the box: a cleared latch stays cleared.
+        st.button_mouse_over = false;
+        refresh_button(
+            &mut st, &lookups, screen, 0.0, false, mouse, 0, false, false, true,
+        );
+        assert!(
+            !st.button_mouse_over,
+            "IgnoreMouseInterface must not latch the hover"
+        );
+        // Outside the box the else arm still clears under ignore (`:46839-46842`).
+        st.button_mouse_over = true;
+        refresh_button(
+            &mut st,
+            &lookups,
+            screen,
+            0.0,
+            false,
+            Vec2::new(10.0, 10.0),
+            0,
+            false,
+            false,
+            true,
+        );
+        assert!(
+            !st.button_mouse_over,
+            "off the hit box the hover clears even under ignore"
+        );
+        // The settings-button click arm refuses while ignoring.
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.menu = None;
+        app.ingame_options.open = true;
+        let open_layout = button_layout(
+            screen,
+            0.0,
+            false,
+            true,
+            0,
+            false,
+            measure_button(&app.lookups),
+        );
+        app.ingame_options.button_layout = open_layout;
+        let mouse = Vec2::new(open_layout.pos[0], open_layout.pos[1] - 2.0);
+        app.swing = 1.0;
+        assert!(app.ignore_mouse_interface());
+        assert!(
+            !click(&mut app, screen, mouse),
+            "IgnoreMouseInterface keeps the Settings button inert (`Main.cs:46823`)"
+        );
+        assert!(app.ingame_options.open);
+        app.swing = 0.0;
+        assert!(click(&mut app, screen, mouse), "without ignore it closes");
+        assert!(!app.ingame_options.open);
     }
 }

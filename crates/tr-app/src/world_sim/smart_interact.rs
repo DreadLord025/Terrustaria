@@ -110,6 +110,13 @@ pub(crate) struct SmartInteractState {
     /// `Main.SmartInteractShowingGenuine/Fake` (`:44-51`).
     pub showing_genuine: bool,
     pub showing_fake: bool,
+    /// `Main.CurrentFrameFlags.HadAnActiveInteractableProjectile`
+    /// (`Main.cs:101`): raised by the 525/734/960 AI arms
+    /// (`Projectile.cs:33623`/`:53055`/`:59159`) during the projectile pass,
+    /// cleared at `UpdateWorld_Projectiles`' head (`Main.cs:18280`) and read
+    /// by the NEXT player tick (`Player.cs:23308`). Written by
+    /// `world_sim/projectiles.rs::update_projectiles` (A05-0163).
+    pub had_active_interactable_projectile: bool,
     /// `Main.SmartInteractNPC` (`Main.cs:2211`, the NPC provider's
     /// `WinCandidacy`, `NPCSmartInteractCandidateProvider.cs:16`): the
     /// winning town NPC's index (the port's `Vec<Npc>` index — the C#
@@ -451,19 +458,17 @@ pub(crate) fn try_interact_potion_gate(
 /// exactly three AI arms — aiStyle 97's flying piggy bank 525
 /// (`Projectile.cs:33623`, the only `aiStyle = 97` kind, `:5993-5997`),
 /// `AI_154_VoidLens` 734 (`:53055`) and `AI_026`'s Chester 960 arm
-/// (`:59157-59161`) — and reset every frame (`Main.cs:18280`); the port
-/// derives it from the live pool (the three kinds' AIs run every tick
-/// while active, so the flag ≡ one of them is alive). The Palworld/ClayPot
-/// minions ARE `IsInteractable` (`:80583-80601`) but raise no flag — the
-/// C# quirk the derivation keeps.
+/// (`:59157-59161`) — and reset at the projectile pass head
+/// (`Main.cs:18280`). A05-0163: the flag is stored on
+/// [`SmartInteractState::had_active_interactable_projectile`] by
+/// `world_sim/projectiles.rs::update_projectiles` (the projectile pass runs
+/// after the player pass, so the next player tick sees the previous pass's
+/// flag, not a live-pool rescan). The Palworld/ClayPot minions ARE
+/// `IsInteractable` (`:80583-80601`) but raise no flag — the C# quirk the
+/// stored flag keeps.
 fn update_interactable_projectiles(app: &App) -> Vec<i32> {
     let mut out = Vec::new();
-    let had_flag = app
-        .projectiles
-        .slots()
-        .iter()
-        .any(|q| q.active && matches!(q.kind, 525 | 734 | 960));
-    if !had_flag {
+    if !app.smart_interact.had_active_interactable_projectile {
         return out;
     }
     let Some(p) = app.player.as_ref() else { return out };
@@ -1193,6 +1198,10 @@ mod w4_g86_feed_tests {
             .projectiles
             .spawn_with_data_ai_owned(525, 0, 568.9, 600.9, 0.0, 0.0, 0, 0.0, -1.0, 0.0)
             .expect("the piggy bank spawns");
+        // A05-0163: the list reads the flag raised by the previous projectile
+        // pass (`Main.cs:18280` / `Player.cs:23308`); this fixture spawns the
+        // slot directly, so stamp that pass's flag here.
+        app.smart_interact.had_active_interactable_projectile = true;
         let list = update_interactable_projectiles(&app);
         assert!(list.contains(&(slot as i32)), "the projectile is in the reach list");
         let cand = provide_projectile_candidate(&app, (568.0, 602.0), &[slot as i32])
@@ -1388,5 +1397,92 @@ mod w4_g86_feed_tests {
         let p = app.player.as_ref().unwrap();
         assert_eq!((p.x, p.y), (400.0, 500.0), "teleported via the override");
         assert_eq!(p.potion_of_return_original_use_position, None);
+    }
+
+    /// A05-0163 — `CurrentFrameFlags.HadAnActiveInteractableProjectile`
+    /// (`Main.cs:18280`, `Player.cs:23308`): the flag is raised by the
+    /// projectile pass (the 525/734/960 AI arms) and read by the next player
+    /// tick; a slot spawned between passes is not listed until the pass runs,
+    /// and a dead slot clears the flag on the next pass.
+    #[test]
+    fn a05_0163_interactable_projectile_flag_is_raised_by_the_projectile_pass() {
+        let mut app = altar_app();
+        let slot = app
+            .projectiles
+            .spawn_with_data_ai_owned(525, 0, 568.9, 600.9, 0.0, 0.0, 0, 0.0, -1.0, 0.0)
+            .expect("the piggy bank spawns");
+        assert!(
+            !app.smart_interact.had_active_interactable_projectile,
+            "no projectile pass has run yet"
+        );
+        assert!(
+            update_interactable_projectiles(&app).is_empty(),
+            "the flag is still clear before the pass"
+        );
+        crate::world_sim::projectiles::update_projectiles(&mut app, 1.0 / 60.0);
+        assert!(
+            app.smart_interact.had_active_interactable_projectile,
+            "the pass raised the flag for the live 525"
+        );
+        let list = update_interactable_projectiles(&app);
+        assert!(list.contains(&(slot as i32)), "the next player tick sees it");
+        // Kill the slot: the next pass clears the flag.
+        app.projectiles.slots_mut()[slot].active = false;
+        crate::world_sim::projectiles::update_projectiles(&mut app, 1.0 / 60.0);
+        assert!(
+            !app.smart_interact.had_active_interactable_projectile,
+            "no live 525/734/960 after the pass -> flag clear"
+        );
+        assert!(update_interactable_projectiles(&app).is_empty());
+    }
+
+    /// A05-0165 — `Player.LookForTileInteractions` (`Player.cs:32223-32229`)
+    /// repoints smartInteractX/Y to `Main.SmartInteractX/Y` when
+    /// `SmartInteractShowingGenuine && SmartInteractNPC == -1 &&
+    /// SmartInteractProj == -1`; `TileInteractionsMouseOver` (`:33907-33912`)
+    /// then returns unless that cell equals `tileTargetX/Y`. The hover arms
+    /// must not write the cursor icon when the aimed cell differs from the
+    /// tile target (the container/dresser long-distance arms keep `(tx, ty)`).
+    #[test]
+    fn a05_0165_hover_arms_are_gated_by_the_smart_interact_aimed_cell() {
+        // Aimed == tile target: the altar (26) hover arm writes icon 6135.
+        let mut app = altar_app();
+        app.smart_interact.showing_genuine = true;
+        app.smart_interact.npc = -1;
+        app.smart_interact.proj = -1;
+        app.smart_interact.aimed_x = 41;
+        app.smart_interact.aimed_y = 38;
+        crate::world_sim::editing::look_for_tile_interactions(&mut app, 41, 38);
+        assert!(app.cursor_item_icon_enabled, "aimed cell == tile target -> icon");
+        assert_eq!(app.cursor_item_icon_id, 6135);
+        assert_eq!(app.no_throw, 2);
+
+        // Aimed != tile target: `TileInteractionsMouseOver` returns early.
+        let mut app = altar_app();
+        app.smart_interact.showing_genuine = true;
+        app.smart_interact.npc = -1;
+        app.smart_interact.proj = -1;
+        app.smart_interact.aimed_x = 40;
+        app.smart_interact.aimed_y = 38;
+        app.no_throw = 0;
+        crate::world_sim::editing::look_for_tile_interactions(&mut app, 41, 38);
+        assert!(
+            !app.cursor_item_icon_enabled,
+            "aimed cell != tile target -> no hover icon"
+        );
+        assert_eq!(app.no_throw, 0);
+
+        // An NPC winner does not substitute smartInteractX/Y (stays tileTarget).
+        let mut app = altar_app();
+        app.smart_interact.showing_genuine = true;
+        app.smart_interact.npc = 0;
+        app.smart_interact.proj = -1;
+        app.smart_interact.aimed_x = 40;
+        app.smart_interact.aimed_y = 38;
+        app.no_throw = 0;
+        crate::world_sim::editing::look_for_tile_interactions(&mut app, 41, 38);
+        assert!(app.cursor_item_icon_enabled, "NPC win does not substitute");
+        assert_eq!(app.cursor_item_icon_id, 6135);
+        assert_eq!(app.no_throw, 2);
     }
 }

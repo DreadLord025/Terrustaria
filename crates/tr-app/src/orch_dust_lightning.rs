@@ -15,13 +15,15 @@
 //! `EmitSpawnDust` draws (`:78-135`, including its `Main.rand` internals:
 //! `NewDustPerfect`, `HackFrame(278)` and `CloneDust`), the `!weapon`
 //! camera-punch `NextFloat` + `Main.NewLightning` thunder draws
-//! (`:1041-1047`, `Main.cs:60342-60369`), then [`storm_lightning_dust`] at
+//! (`:1041-1047`, `Main.cs:60342-60369`), the `:1055` PlaySound (A05-0024:
+//! LightningStrikeHit `(2, 204)` in weapon mode / InstantThunder `(42, 308)`
+//! in storm mode, before the tile sweep), then [`storm_lightning_dust`] at
 //! the resolved `EndPosition` (`:1038`). The renderer-side particle
 //! (`StormLightningParticles`/`StormLightningDrawer`), the
-//! `PunchCameraModifier`, the sound and the `AddLight` stay outside this
-//! dust lane. `orch_dispatch.rs`'s `STORM_LIGHTNING` arm calls the full
+//! `PunchCameraModifier` and the `AddLight` stay outside this dust lane.
+//! `orch_dispatch.rs`'s `STORM_LIGHTNING` arm calls the full
 //! [`storm_lightning`] with `settings.position`, the
-//! `settings.movement.x as i32 as u32` seed and the weather fields.
+//! `settings.movement.x as i32 as u32` seed, the weather fields and `audio`.
 //!
 //! WRITTEN NOT RUN (code-only mode).
 
@@ -134,7 +136,8 @@ fn gore_direct(
 /// `Spawn_StormLightning`'s dust half (`:1052-1161`, sites 1084/1091).
 /// `end_position` is the bolt's resolved end (the renderer seam, module
 /// doc); `white` is the settings colour (`Color.White` unless
-/// `UniqueInfoPiece != 0` packs it). The 3×3 tile sweep mirrors the
+/// `UniqueInfoPiece != 0` packs it). The `:1055` `SoundEngine.PlaySound`
+/// runs first (A05-0024). The 3×3 tile sweep mirrors the
 /// PaladinsHammerShockwave shape with `num2 = 3`: the tr-core
 /// `kill_tile_make_tile_dust` delegation + lift arms, then the tree-5 arms — six
 /// type-6 Directs (`velocity *= 2`, `fadeIn += NextFloat`,
@@ -154,8 +157,22 @@ pub(crate) fn storm_lightning_dust(
     end_position: Vec2,
     white: Color,
     weapon: bool,
+    mut audio: Option<&mut crate::audio::Audio>,
     mut gore: Option<&mut GorePool>,
 ) {
+    // A05-0024 / `ParticleOrchestrator.cs:1049-1055` — `SoundEngine.PlaySound`
+    // runs BEFORE the tile sweep (`:1057`). Weapon mode plays
+    // `SoundID.LightningStrikeHit` `(2, 204)`: case-2 default pitch
+    // `Main.rand.Next(-6, 7)` (`LegacySoundPlayer.cs:632`) after the
+    // attenuation gate. Storm mode plays `SoundID.InstantThunder`
+    // `(42, 308)`: a case-42 trackable, no gameplay draw. `volumeScale` is
+    // `Lerp(0.4f, 1f, outsideWeatherEffectIntensity)`; this lane carries no
+    // SceneState, so the clear-weather value 1.0 is passed (the scale never
+    // affects the gate or the RNG draws).
+    if let Some(audio) = audio.as_deref_mut() {
+        let style = if weapon { (2, 204) } else { (42, 308) };
+        let _ = audio.play_proj_sound(style, end_position.x, end_position.y, 0.0, 1.0, rng);
+    }
     let num2 = 3;
     let (px, py) = tile_coords(end_position);
     for i in px - 1..=px + 1 {
@@ -339,8 +356,9 @@ fn new_lightning_draws(rng: &mut UnifiedRandom, flashy_effects_world: bool, shim
 /// camera-punch `Main.rand.NextFloat()` (`:1041`) and the
 /// `Main.NewLightning(instant: true, skipSound: true)` draws (`:1046`).
 /// Returns the bolt's `EndPosition` (`StormLightningParticle.cs:40`). The
-/// renderer-side particle, the `PunchCameraModifier`, the sound and the
-/// `AddLight` stay on the orchestrator's renderer lane.
+/// renderer-side particle, the `PunchCameraModifier` and the `AddLight` stay
+/// on the orchestrator's renderer lane; the `:1055` PlaySound runs at the
+/// head of [`storm_lightning_dust`] (A05-0024).
 #[allow(clippy::too_many_arguments)]
 fn storm_lightning_prepare(
     rng: &mut UnifiedRandom,
@@ -407,8 +425,9 @@ fn storm_lightning_prepare(
 /// `!weapon` draws) then the tile-sweep/explosion tail [`storm_lightning_dust`]
 /// at the resolved `EndPosition` (`:1042`). Wired from `orch_dispatch.rs`'s
 /// `STORM_LIGHTNING` arm with `settings.position`, the
-/// `settings.movement.x as i32 as u32` seed and the weather fields
-/// (`flashy_effects_world`, `shimmer_alpha`).
+/// `settings.movement.x as i32 as u32` seed, the weather fields
+/// (`flashy_effects_world`, `shimmer_alpha`) and `audio` (the `:1055`
+/// PlaySound, A05-0024).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn storm_lightning(
     rng: &mut UnifiedRandom,
@@ -422,6 +441,7 @@ pub(crate) fn storm_lightning(
     weapon: bool,
     flashy_effects_world: bool,
     shimmer_alpha: f32,
+    audio: Option<&mut crate::audio::Audio>,
     gore: Option<&mut GorePool>,
 ) {
     let end_position = storm_lightning_prepare(
@@ -445,6 +465,7 @@ pub(crate) fn storm_lightning(
         end_position,
         white,
         weapon,
+        audio,
         gore,
     );
 }
@@ -702,7 +723,7 @@ mod tests {
         let pos = Vec2::new(tx as f32 * 16.0 + 8.0, ty as f32 * 16.0 + 8.0);
         let mut rng = UnifiedRandom::new(54);
         let mut dust = DustPool::new();
-        storm_lightning_dust(&mut rng, [255, 255, 255], &mut dust, &ctx, &w, pos, Color::WHITE, false, None);
+        storm_lightning_dust(&mut rng, [255, 255, 255], &mut dust, &ctx, &w, pos, Color::WHITE, false, None, None);
         let six: Vec<_> = dust.slots().iter().filter(|d| d.active && d.dust_type == 6).collect();
         let thirty_one: Vec<_> = dust.slots().iter().filter(|d| d.active && d.dust_type == 31).collect();
         assert_eq!(six.len(), 6, "the tree-5 arm spawns six type-6");
@@ -951,5 +972,123 @@ mod tests {
         q.next_range(10, 31);
         q.next_range(-20, 21);
         assert_eq!(r.peek(), q.peek(), "None lane kick stream");
+    }
+
+    /// A05-0024 / `ParticleOrchestrator.cs:1049-1055` — the `:1055`
+    /// `SoundEngine.PlaySound` sits between the `!weapon` camera/NewLightning
+    /// draws and the tile sweep (`:1057`): weapon mode plays
+    /// `SoundID.LightningStrikeHit` `(2, 204)`, whose case-2 default pitch
+    /// draws one `Main.rand.Next(-6, 7)` (`LegacySoundPlayer.cs:632`) after
+    /// the attenuation gate and before the sweep; storm mode plays the
+    /// `InstantThunder` `(42, 308)` trackable, which draws nothing on the
+    /// gameplay stream.
+    #[test]
+    fn a05_0024_storm_lightning_sound_pitch_draws_before_the_sweep() {
+        let w = World::new("t".into(), 200, 200);
+        let ctx = dust_ctx(&w);
+        let pos = Vec2::new(8.0, 8.0); // audible at the default listener (0, 0)
+        let seed = 54;
+        let base = UnifiedRandom::new(seed);
+        // Weapon mode (LightningStrikeHit): one Next(-6, 7) before the sweep.
+        let mut after_pitch = base.clone();
+        let _ = after_pitch.next_range(-6, 7);
+        let mut with_audio = base.clone();
+        let mut audio = crate::audio::Audio::new(None);
+        let mut dust = DustPool::new();
+        storm_lightning_dust(
+            &mut with_audio,
+            [255, 255, 255],
+            &mut dust,
+            &ctx,
+            &w,
+            pos,
+            Color::WHITE,
+            true,
+            Some(&mut audio),
+            None,
+        );
+        let mut probe = after_pitch;
+        let mut dust2 = DustPool::new();
+        storm_lightning_dust(
+            &mut probe,
+            [255, 255, 255],
+            &mut dust2,
+            &ctx,
+            &w,
+            pos,
+            Color::WHITE,
+            true,
+            None,
+            None,
+        );
+        assert_eq!(with_audio.peek(), probe.peek(), "pitch draw precedes the sweep");
+        assert_eq!(with_audio.draws(), probe.draws(), "exactly one Next(-6, 7)");
+        // Muted: the attenuation gate refuses before the pitch roll (no draw).
+        let mut muted = crate::audio::Audio::new(None);
+        let mut l = muted.listener();
+        l.sound_volume = 0.0;
+        muted.set_listener(l);
+        let mut r_muted = base.clone();
+        let mut dust3 = DustPool::new();
+        storm_lightning_dust(
+            &mut r_muted,
+            [255, 255, 255],
+            &mut dust3,
+            &ctx,
+            &w,
+            pos,
+            Color::WHITE,
+            true,
+            Some(&mut muted),
+            None,
+        );
+        let mut r_none = base.clone();
+        let mut dust4 = DustPool::new();
+        storm_lightning_dust(
+            &mut r_none,
+            [255, 255, 255],
+            &mut dust4,
+            &ctx,
+            &w,
+            pos,
+            Color::WHITE,
+            true,
+            None,
+            None,
+        );
+        assert_eq!(r_muted.peek(), r_none.peek(), "muted gate: no draw");
+        assert_eq!(r_muted.draws(), r_none.draws());
+        // Storm mode (InstantThunder, case 42): zero gameplay draws.
+        let mut storm_audio = base.clone();
+        let mut audio2 = crate::audio::Audio::new(None);
+        let mut dust5 = DustPool::new();
+        storm_lightning_dust(
+            &mut storm_audio,
+            [255, 255, 255],
+            &mut dust5,
+            &ctx,
+            &w,
+            pos,
+            Color::WHITE,
+            false,
+            Some(&mut audio2),
+            None,
+        );
+        let mut storm_none = base.clone();
+        let mut dust6 = DustPool::new();
+        storm_lightning_dust(
+            &mut storm_none,
+            [255, 255, 255],
+            &mut dust6,
+            &ctx,
+            &w,
+            pos,
+            Color::WHITE,
+            false,
+            None,
+            None,
+        );
+        assert_eq!(storm_audio.peek(), storm_none.peek(), "InstantThunder draws nothing on rng");
+        assert_eq!(storm_audio.draws(), storm_none.draws());
     }
 }

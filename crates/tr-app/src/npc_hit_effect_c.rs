@@ -3982,6 +3982,7 @@ fn slimer_death(
     world: &World,
     hit_direction: f32,
     outcome: &mut HitEffectOutcomeC,
+    net_mode: i32,
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
@@ -3994,6 +3995,19 @@ fn slimer_death(
         );
         dust.slot_mut(idx).velocity *= 2.0;
     }
+    // `:86569` — everything below is inside `if (Main.netMode != 1)`.
+    if net_mode == 1 {
+        return;
+    }
+    // A03-0063 / `NPC.cs:86573-86577`: the C# `NewNPC(..., 81)` precedes the
+    // gore-94 draw; its `getGoodWorld` roll (`NPC.cs:81731`) is paid HERE
+    // BEFORE the gore's kicks, not in the consumer after gore 94.
+    crate::world_sim::npcs::ftw_new_npc_draw(
+        rng,
+        world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+    );
     // `:86571-86577` — the NPC-81 spawn seam (the anchor is the C#'s
     // `(int)(pos.X + width/2), (int)(pos.Y + height)`). The division is the
     // INTEGER `width / 2` and BOTH coordinates truncate (W7 lane12 F5).
@@ -4023,6 +4037,7 @@ fn corrupt_slime_death(
     world: &World,
     hit_direction: f32,
     outcome: &mut HitEffectOutcomeC,
+    net_mode: i32,
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
@@ -4036,10 +4051,11 @@ fn corrupt_slime_death(
         );
         dust.slot_mut(idx).velocity *= 2.0;
     }
-    // `:86584-86601` — the baby-slime spawn seam: `else if (scale >= 1f)`.
-    // The anchor is the C#'s `(int)(pos.X + width/2), (int)(pos.Y + height)`
-    // (INTEGER width/2, both coords truncate — the `slimer_spawn` rule).
-    if npc.scale >= 1.0 {
+    // `:86584-86601` — the baby-slime spawn seam: `else if (scale >= 1f)`
+    // inside the `Main.netMode != 1` block (`:86569`). The anchor is the
+    // C#'s `(int)(pos.X + width/2), (int)(pos.Y + height)` (INTEGER
+    // width/2, both coords truncate — the `slimer_spawn` rule).
+    if net_mode != 1 && npc.scale >= 1.0 {
         let anchor_x = (npc.x + (w as i32 / 2) as f32) as i32 as f32;
         let anchor_y = (npc.y + h) as i32 as f32;
         outcome.corrupt_slime_spawn = Some((anchor_x, anchor_y));
@@ -4069,6 +4085,29 @@ pub fn hit_effect_c(
     dust_ctx: &SpawnCtx,
     rng: &mut UnifiedRandom,
     world: &World,
+) -> HitEffectOutcomeC {
+    // A03-0063 — the solo/headless wrapper: `Main.netMode == 0`.
+    hit_effect_c_net(
+        npc, npc_type, hit_direction, dmg, gore, dust, dust_ctx, rng, world, 0,
+    )
+}
+
+/// [`hit_effect_c`] with the live `Main.netMode` (`1` = client): the 121
+/// Slimer `NewNPC(..., 81)` For-the-Worthy roll and its gore 94
+/// (`NPC.cs:86569-86583`) are inside `if (Main.netMode != 1)` and the FTW
+/// roll precedes the gore (A03-0063).
+#[allow(clippy::too_many_arguments)]
+pub fn hit_effect_c_net(
+    npc: &mut Npc,
+    npc_type: i32,
+    hit_direction: f32,
+    dmg: f64,
+    gore: &mut GorePool,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    rng: &mut UnifiedRandom,
+    world: &World,
+    net_mode: i32,
 ) -> HitEffectOutcomeC {
     let mut outcome = HitEffectOutcomeC::default();
     // F191 c1189/c1190 — the port's `cs_id()` returns the true vanilla
@@ -4545,10 +4584,10 @@ pub fn hit_effect_c(
     // + the NPC-81 seam, and only the 81 (scale>=1) returns the baby-spawn
     // seam (`:86584-86601`).
     if npc_type == 121 && npc.hp <= 0 {
-        slimer_death(npc, dust, dust_ctx, gore, rng, world, hit_direction, &mut outcome);
+        slimer_death(npc, dust, dust_ctx, gore, rng, world, hit_direction, &mut outcome, net_mode);
     }
     if npc_type == 81 && npc.hp <= 0 {
-        corrupt_slime_death(npc, dust, dust_ctx, rng, world, hit_direction, &mut outcome);
+        corrupt_slime_death(npc, dust, dust_ctx, rng, world, hit_direction, &mut outcome, net_mode);
     }
     outcome
 }
@@ -7090,12 +7129,62 @@ mod tests {
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(491);
         let mut out = HitEffectOutcomeC::default();
-        slimer_death(&n, &mut dust, &ctx(), &mut gore, &mut rng, &w, 1.0, &mut out);
+        slimer_death(&n, &mut dust, &ctx(), &mut gore, &mut rng, &w, 1.0, &mut out, 0);
         assert_eq!(gore.slot(0).gore_type, 94);
         assert_eq!(gore.slot(0).alpha, 55);
         assert_eq!(gore.slot(0).position, Vec2::new(100.0, 100.0));
         // The spawn anchor = (pos.X + width/2, pos.Y + height) = (120,130).
         assert_eq!(out.slimer_spawn, Some((120.0, 130.0)));
+    }
+
+    /// A03-0063 — the 121 Slimer's `NewNPC(..., 81)` For-the-Worthy Next(3)
+    /// roll (`NPC.cs:86573` -> `:81731`) runs BEFORE the gore-94 draw
+    /// (`:86577`), inside the `Main.netMode != 1` block (`:86569`); on the
+    /// client neither the roll, the gore nor the spawn seam is produced.
+    #[test]
+    fn a03_0063_slimer_ftw_draw_precedes_gore_and_is_client_gated() {
+        let mut w = air();
+        w.seeds.insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let mut n = boss(100.0, 100.0, 40.0, 30.0);
+        n.alpha = 55;
+        // Client (netMode 1): the 50-dust burst only — no roll, no gore, no
+        // spawn seam. `r_client` therefore sits right after the 50 dust draws.
+        let mut g_client = GorePool::new();
+        let mut d_client = DustPool::new();
+        let mut r_client = UnifiedRandom::new(491);
+        let mut o_client = HitEffectOutcomeC::default();
+        slimer_death(&n, &mut d_client, &ctx(), &mut g_client, &mut r_client, &w, 1.0, &mut o_client, 1);
+        assert!(o_client.slimer_spawn.is_none(), "client spawns no 81");
+        assert!(
+            !g_client.slots().iter().any(|g| g.active),
+            "client draws no gore 94 (:86569 wraps it)"
+        );
+        assert_eq!(d_client.slots().iter().filter(|d| d.active).count(), 50);
+        // Expected host stream: the client's post-dust state + the FTW
+        // Next(3) at NewNPC, then the same gore-94 draws.
+        let mut expected = r_client.clone();
+        let _ = expected.next_max(3);
+        let mut g_exp = GorePool::new();
+        g_exp.new_gore(
+            &mut expected,
+            &w,
+            Vec2::new(100.0, 100.0),
+            Vec2::new(n.vx, n.vy),
+            94,
+            n.scale,
+        );
+        let mut g_host = GorePool::new();
+        let mut d_host = DustPool::new();
+        let mut r_host = UnifiedRandom::new(491);
+        let mut o_host = HitEffectOutcomeC::default();
+        slimer_death(&n, &mut d_host, &ctx(), &mut g_host, &mut r_host, &w, 1.0, &mut o_host, 0);
+        assert_eq!(o_host.slimer_spawn, Some((120.0, 130.0)));
+        assert_eq!(g_host.slot(0).gore_type, 94);
+        assert_eq!(g_host.slot(0).alpha, 55);
+        assert_eq!(
+            r_host, expected,
+            "the FTW Next(3) sits between the 50 dust draws and the gore-94 draws"
+        );
     }
 
     /// `NPC.cs:86552-86568` / `:86584-86601` — the 81 CorruptSlime death: the shared 50-dust
@@ -7111,7 +7200,7 @@ mod tests {
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(811);
         let mut out = HitEffectOutcomeC::default();
-        corrupt_slime_death(&n, &mut dust, &ctx(), &mut rng, &w, 1.0, &mut out);
+        corrupt_slime_death(&n, &mut dust, &ctx(), &mut rng, &w, 1.0, &mut out, 0);
         assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 50);
         // The anchor = (pos.X + width/2, pos.Y + height) = (122, 133).
         assert_eq!(out.corrupt_slime_spawn, Some((122.0, 133.0)));
@@ -7122,7 +7211,7 @@ mod tests {
         small.hp = 0;
         small.scale = 0.5;
         let mut out2 = HitEffectOutcomeC::default();
-        corrupt_slime_death(&small, &mut dust, &ctx(), &mut rng, &w, 1.0, &mut out2);
+        corrupt_slime_death(&small, &mut dust, &ctx(), &mut rng, &w, 1.0, &mut out2, 0);
         assert!(out2.corrupt_slime_spawn.is_none());
     }
 

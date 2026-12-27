@@ -85,17 +85,29 @@ pub(crate) struct Layout {
 /// The screen's layout for `desc_h` px of wrapped description. The root's
 /// `MinWidth 300` (`:46`) rides `resolve`'s `min_w`.
 pub(crate) fn layout(screen: Vec2, desc_h: f32) -> Layout {
+    layout_with_back_label(screen, desc_h, 0.0)
+}
+
+/// [`layout`] with the measured unscaled Death-font width of the Back label:
+/// `UITextPanel.SetText` (`UITextPanel.cs:132-134`) pins the Back panel's
+/// `MinWidth = 0.7 * label_w + 24` and `MinHeight = 32 * 0.7 + 24 = 46.4`
+/// (`UIResourcePackInfoMenu.cs:137-142`), exactly like the selection
+/// screen's `fat_button_min` (`resource_packs.rs:357-363,554-582`). The hit
+/// tables in `app/flow.rs` pass the live label width so the click rect
+/// matches the drawn one; `layout`'s 0 keeps the bare 24 px minimum.
+pub(crate) fn layout_with_back_label(screen: Vec2, desc_h: f32, back_label_w: f32) -> Layout {
     // The renderer-free twin keeps the 4 px fallback height: the divider is
     // not a click target, so the hit tables in `app/flow.rs` do not need the
     // sheet height. The draw path (`resolved_layout`) passes the real
     // `asset.Height()` instead.
-    layout_with_divider(screen, desc_h, 4.0)
+    layout_with_divider(screen, desc_h, 4.0, back_label_w)
 }
 
 /// `layout` with the divider's real height (`asset.Height()`, `:95`) and a
 /// 4 px fallback while the sheet is absent — the same expression as the
-/// selection screen (`resource_packs.rs`).
-fn layout_with_divider(screen: Vec2, desc_h: f32, divider_h: f32) -> Layout {
+/// selection screen (`resource_packs.rs`). `back_label_w` feeds the Back
+/// `UITextPanel`'s `SetText` minimums (`UITextPanel.cs:132-134`).
+fn layout_with_divider(screen: Vec2, desc_h: f32, divider_h: f32, back_label_w: f32) -> Layout {
     // `:43-50` — Width (0, 0.8), MaxWidth 500, MinWidth 300, Top 230,
     // Height (-230, 1), HAlign 0.5.
     let root = uistate::resolve(
@@ -156,8 +168,23 @@ fn layout_with_divider(screen: Vec2, desc_h: f32, divider_h: f32) -> Layout {
         container[3],
     ];
     let scrollbar = kit::workshop_scrollbar(container);
-    // `:137-142` — the Back panel of the ROOT (not the panel).
-    let back = kit::workshop_back(root);
+    // `:137-142` — the Back panel of the ROOT (not the panel);
+    // `UITextPanel.SetText` (`UITextPanel.cs:132-134`) clamps it to the
+    // label's `MinWidth`/`MinHeight`.
+    let (back_min_w, back_min_h) = super::resource_packs::fat_button_min(back_label_w);
+    let back = uistate::resolve(
+        root,
+        Style::px(0.0),
+        Style::px(-45.0),
+        Style::new(-10.0, 0.5),
+        Style::px(50.0),
+        0.5,
+        1.0,
+        back_min_w,
+        back_min_h,
+        root[2],
+        [0.0; 4],
+    );
     Layout {
         root,
         panel,
@@ -240,9 +267,42 @@ fn description_lines(lookups: &assets::Lookups, description: &str, max_w: f32) -
         .collect()
 }
 
+/// One laid-out row's `GetStringSize` Y contribution (`ChatManager.cs:197`):
+/// every non-unique snippet measures `font.MeasureString(...).Y` = one
+/// `Mouse_Text` line spacing, while a `UniqueDraw` snippet sizes itself:
+/// `32 * 0.75 = 24` for `[i:...]` (`ItemTagHandler.cs:41-49`) and `26` for
+/// `[g:...]` (`GlyphTagHandler.cs:143`) — both under the 29 px line spacing.
+/// A08-0374: a trailing row of only unique snippets is 3-5 px shorter than a
+/// plain line; a row with plain text keeps the line spacing.
+fn row_height(lookups: &assets::Lookups, row: &[ChatSpan]) -> f32 {
+    let line = text::line_height(lookups);
+    row.iter().fold(0.0f32, |acc, span| {
+        let h = match span.kind {
+            ChatSnippetKind::Item => 24.0,
+            ChatSnippetKind::Glyph { .. } => 26.0,
+            _ => line,
+        };
+        acc.max(h)
+    })
+}
+
+/// `ChatManager.GetStringSize`'s Y over the wrapped layout
+/// (`ChatManager.cs:191-199`): each row's `Position.Y` advances by one line
+/// spacing (`:145,:171`) and the total is `max(Position.Y + Size.Y)`, so all
+/// rows before the last contribute one line height and the last row its own
+/// [`row_height`] (trailing empty rows are already dropped by
+/// [`description_rows`]).
+fn rows_height(lookups: &assets::Lookups, rows: &[Vec<ChatSpan>]) -> f32 {
+    let Some((last, head)) = rows.split_last() else {
+        return 0.0;
+    };
+    head.len() as f32 * text::line_height(lookups) + row_height(lookups, last)
+}
+
 /// The wrapped description's content height — the `UIList`'s single wrapped
 /// `UIText` child (`:110-128`): `WrappedTextBottomPadding = 0` (`:117`), so
-/// the height is exactly the wrapped lines' total.
+/// the height is `ChatManager.GetStringSize`'s Y over the laid-out rows
+/// (`ChatManager.cs:191-199`, A08-0374).
 pub(crate) fn description_height(
     lookups: &assets::Lookups,
     pack: &ResourcePack,
@@ -250,7 +310,7 @@ pub(crate) fn description_height(
 ) -> f32 {
     // The list's `PaddingRight 20` (`:125`) shrinks the wrap width.
     let rows = description_rows(lookups, &pack.description, list_w - 20.0);
-    kit::wrapped_height(lookups, rows.len(), 1.0, false, 0.0)
+    rows_height(lookups, &rows)
 }
 
 /// The screen as `Recalculate` leaves it: the description height depends on
@@ -265,13 +325,16 @@ pub(crate) fn resolved_layout(
     // `asset.Height()` (`:95`) — the sheet's real height, 4 px fallback while
     // it is absent (the selection screen reads it the same way).
     let divider_h = lookups.ui_divider.map_or(4.0, |s| s.height as f32);
-    let detached = layout_with_divider(screen, 0.0, divider_h);
+    // `UITextPanel.SetText` (`UITextPanel.cs:132-134`) measures `UI.Back` on
+    // the Death font; without the retail sheet the 24 px minimum never binds.
+    let back_label_w = text::death_font_width(lookups, &crate::lang::text("UI.Back")).unwrap_or(0.0);
+    let detached = layout_with_divider(screen, 0.0, divider_h, back_label_w);
     let desc_h = description_height(lookups, pack, detached.list[2]);
-    let l = layout_with_divider(screen, desc_h, divider_h);
+    let l = layout_with_divider(screen, desc_h, divider_h, back_label_w);
     if l.attached {
         // The attached list is 25 narrower — the wrap may grow a line.
         let desc_h2 = description_height(lookups, pack, l.list[2]);
-        return layout_with_divider(screen, desc_h2, divider_h);
+        return layout_with_divider(screen, desc_h2, divider_h, back_label_w);
     }
     l
 }
@@ -335,6 +398,9 @@ fn draw_row_shadow(
 /// laid-out row: each snippet in its own `GetVisibleColor()` (the parsed
 /// `[c/HEX:]`/`[a:]`/`[n:]` tints), `[i:...]`/`[g:...]` through their unique
 /// draws (`ItemTagHandler.cs:35-51`, `GlyphTagHandler.cs:120-145`).
+/// `pulse`/`glyph_style` are the live `Main.*`/`GlyphHandler.GlyphStyle`
+/// clocks (`[i:]` `ItemSlot.Draw` animation, the `[g:]` index-25 blink on
+/// `GlobalTimeWrappedHourly` and the `ControllerGlyphs` row) — A08-0375.
 #[allow(clippy::too_many_arguments)]
 fn draw_row_colors(
     r: &mut SpriteRenderer,
@@ -345,23 +411,30 @@ fn draw_row_colors(
     scale: f32,
     large: bool,
     spans: &[ChatSpan],
+    pulse: super::UiPulse,
+    glyph_style: i32,
 ) {
-    let pulse = super::UiPulse::default();
     let mut pen = x;
     for span in spans {
-        let c = [
-            span.color[0] as f32 / 255.0,
-            span.color[1] as f32 / 255.0,
-            span.color[2] as f32 / 255.0,
-            1.0,
-        ];
+        let c = span_visible_color(span, pulse.text);
         match span.kind {
             ChatSnippetKind::Item => {
                 super::draw_chat_item_icon(r, lookups, span, pen, y, scale, pulse);
                 pen += 24.0 * scale;
             }
             ChatSnippetKind::Glyph { index, style } => {
-                super::draw_chat_glyph(r, lookups, index, style, pen, y, scale, -1, 0.0, c);
+                super::draw_chat_glyph(
+                    r,
+                    lookups,
+                    index,
+                    style,
+                    pen,
+                    y,
+                    scale,
+                    glyph_style,
+                    pulse.global_time,
+                    c,
+                );
                 pen += 26.0 * scale;
             }
             _ => {
@@ -382,8 +455,30 @@ fn draw_row_colors(
     }
 }
 
+/// `ChatManager.DrawColorCodedString`'s per-snippet colour (`ChatManager.cs:229`)
+/// over `TextSnippet.GetVisibleColor` (`TextSnippet.cs:41-48`), A08-0376:
+/// after `ConvertNormalSnippets` (`ChatManager.cs:46-56`) the plain / `[c/]` /
+/// `[n/]` / unknown snippets are `PlainSnippet`s returning their `Color`
+/// unchanged, while `GlyphSnippet` and `AchievementSnippet` keep `WaveColor`
+/// (`ChatManager.cs:38-44`) over `Main.mouseTextColor` (`mouse_text * 255`).
+fn span_visible_color(span: &ChatSpan, mouse_text: f32) -> [f32; 4] {
+    match span.kind {
+        ChatSnippetKind::Glyph { .. } | ChatSnippetKind::Achievement => {
+            let m = (mouse_text * 255.0).round().clamp(0.0, 255.0) as u8;
+            super::chat_wave_color(span.color, m)
+        }
+        _ => [
+            span.color[0] as f32 / 255.0,
+            span.color[1] as f32 / 255.0,
+            span.color[2] as f32 / 255.0,
+            1.0,
+        ],
+    }
+}
+
 /// `UIResourcePackInfoMenu.Draw` (`:188-192` → `base.Draw` → the children's
 /// `DrawSelf`s). `mouse` drives the Back panel's `FadedMouseOver`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -391,6 +486,8 @@ pub(crate) fn draw(
     screen: Vec2,
     mouse: Vec2,
     scroll_drag: bool,
+    pulse: super::UiPulse,
+    glyph_style: i32,
 ) {
     let Some(pack) = &state.pack else { return };
     let l = resolved_layout(lookups, screen, pack);
@@ -420,6 +517,7 @@ pub(crate) fn draw(
     );
     draw_row_colors(
         r, lookups, text::BorderFont::Death, name_x, name_y, 0.7, true, &name_spans,
+        pulse, glyph_style,
     );
     let author = kit::author_line(pack);
     // The baseline rides the element's outer height, not a measured line: a
@@ -434,6 +532,7 @@ pub(crate) fn draw(
     );
     draw_row_colors(
         r, lookups, text::BorderFont::Ui, l.header[0], line_y, 0.9, false, &author_spans,
+        pulse, glyph_style,
     );
     let version = kit::version_line(pack);
     let version_spans = crate::chat::parse_message(&version, [192, 192, 192]); // Color.Silver
@@ -447,6 +546,7 @@ pub(crate) fn draw(
     );
     draw_row_colors(
         r, lookups, text::BorderFont::Ui, version_x, line_y, 0.9, false, &version_spans,
+        pulse, glyph_style,
     );
 
     // The divider (`:91-100`): the sheet stretched over the padding-6 box.
@@ -469,9 +569,11 @@ pub(crate) fn draw(
     // offset never exceeds `content - view` even when a resize shrinks the
     // list. The port only clamped on the input paths before.
     // `ChatManager.GetStringSize`'s Y over the same laid-out rows
-    // (`ChatManager.cs:191-199`, `UIText.cs:179-183`): one line spacing per
-    // row, `WrappedTextBottomPadding = 0` (`:117`).
-    let desc_h = kit::wrapped_height(lookups, rows.len(), 1.0, false, 0.0);
+    // (`ChatManager.cs:191-199`, `UIText.cs:179-183`): the row positions
+    // advance by one line spacing, the last row keeps its own unique-draw
+    // height (`rows_height`, A08-0374), `WrappedTextBottomPadding = 0`
+    // (`:117`).
+    let desc_h = rows_height(lookups, &rows);
     state.scroll =
         crate::ui::char_select::clamp_scroll(state.scroll, l.container[3], desc_h);
     let ty = l.list[1] - state.scroll - 2.0; // UIText small: Y -= 2*scale
@@ -510,7 +612,9 @@ pub(crate) fn draw(
     let mut y = ty;
     for row in &rows {
         if in_view(y) {
-            draw_row_colors(r, lookups, text::BorderFont::Ui, tx, y, 1.0, false, row);
+            draw_row_colors(
+                r, lookups, text::BorderFont::Ui, tx, y, 1.0, false, row, pulse, glyph_style,
+            );
         }
         y += line_h;
     }
@@ -868,5 +972,98 @@ mod tests {
         state.back_faded =
             uistate::faded_after(state.back_faded, crate::ui::in_rect(outside, l.back));
         assert!(state.back_faded, "the latch persists after FadedMouseOut");
+    }
+
+    /// A08-0373 — `UITextPanel.SetText` (`UITextPanel.cs:132-134`) pins the
+    /// Back panel's `MinWidth = 0.7 * DeathWidth(UI.Back) + 24` and
+    /// `MinHeight = 32 * 0.7 + 24 = 46.4` (`UIResourcePackInfoMenu.cs:137-142`).
+    /// The `(-10, 0.5)` box clamps up to the label minimum on a narrow root,
+    /// while the 50 px height stays above the 46.4 minimum.
+    #[test]
+    fn a08_0373_back_panel_clamps_to_settext_minimums() {
+        let wide = layout_with_back_label(Vec2::new(1600.0, 900.0), 0.0, 100.0);
+        assert_eq!(wide.back[2], 240.0, "94 px minimum does not bind the box");
+        assert_eq!(wide.back[3], 50.0, "MinHeight 46.4 is under Height 50");
+        let clamped = layout_with_back_label(Vec2::new(1600.0, 900.0), 0.0, 600.0);
+        assert_eq!(clamped.back[2], 444.0, "0.7 * 600 + 24 = 444 binds 240");
+        assert_eq!(clamped.back[0], 578.0, "HAlign 0.5 re-centres the clamped width");
+        assert_eq!(clamped.back[3], 50.0);
+        let narrow = layout_with_back_label(Vec2::new(300.0, 900.0), 0.0, 400.0);
+        assert_eq!(narrow.back[2], 304.0, "0.7 * 400 + 24 = 304 binds 140");
+        assert_eq!(narrow.back[0], -2.0, "centred in the 300 px root");
+    }
+
+    /// A08-0374 — `ChatManager.GetStringSize`'s Y (`ChatManager.cs:191-199`)
+    /// adds the `UniqueDraw` box height for a trailing item/glyph-only row:
+    /// 24 for `[i:...]` (`ItemTagHandler.cs:49`), 26 for `[g:...]`
+    /// (`GlyphTagHandler.cs:143`), not the Mouse_Text line spacing.
+    #[test]
+    fn a08_0374_description_height_uses_unique_draw_last_row_height() {
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut lookups = assets::Lookups::default();
+        lookups.ui_font = Some(flat_font());
+        let mut p = pack();
+        p.description = "[i:1]".into();
+        assert_eq!(description_height(&lookups, &p, 1000.0), 24.0, "item-only row = 24");
+        p.description = "[g:1]".into();
+        assert_eq!(description_height(&lookups, &p, 1000.0), 26.0, "glyph-only row = 26");
+        p.description = "one\n[i:1]".into();
+        assert_eq!(description_height(&lookups, &p, 1000.0), 16.0 + 24.0, "line + 24");
+        p.description = "one\n[i:1][g:1]".into();
+        assert_eq!(description_height(&lookups, &p, 1000.0), 16.0 + 26.0, "max(24, 26)");
+        p.description = "one\ntwo".into();
+        assert_eq!(description_height(&lookups, &p, 1000.0), 32.0, "plain rows unchanged");
+    }
+
+    /// A08-0376 — `DrawColorCodedString` (`ChatManager.cs:229`) uses
+    /// `TextSnippet.GetVisibleColor` (`TextSnippet.cs:41-48`): after
+    /// `ConvertNormalSnippets` plain / `[c/...]` snippets keep their stored
+    /// colour, while `[g:]`/`[a:]` snippets apply `ChatManager.WaveColor`
+    /// (`:38-44`) over `Main.mouseTextColor`.
+    #[test]
+    fn a08_0376_glyph_and_achievement_snippets_wave_with_mouse_text_color() {
+        let glyph = ChatSpan {
+            text: "[g:1]".into(),
+            color: [255, 255, 255],
+            kind: ChatSnippetKind::Glyph { index: 1, style: None },
+            delete_whole: true,
+            text_original: "[g:1]".into(),
+            item: None,
+        };
+        let achievement = ChatSpan {
+            text: "Timber".into(),
+            color: crate::chat::COLOR_ACHIEVEMENT,
+            kind: ChatSnippetKind::Achievement,
+            delete_whole: false,
+            text_original: "[a:TIMBER]".into(),
+            item: None,
+        };
+        let plain = ChatSpan {
+            text: "hi".into(),
+            color: [255, 0, 0],
+            kind: ChatSnippetKind::Text,
+            delete_whole: false,
+            text_original: "[c/FF0000:hi]".into(),
+            item: None,
+        };
+        let m = 190.0 / 255.0;
+        assert_eq!(
+            span_visible_color(&plain, m),
+            [1.0, 0.0, 0.0, 1.0],
+            "PlainSnippet returns its stored colour without the wave"
+        );
+        assert_eq!(
+            span_visible_color(&glyph, m),
+            crate::ui::chat_wave_color([255, 255, 255], 190)
+        );
+        assert_eq!(
+            span_visible_color(&achievement, m),
+            crate::ui::chat_wave_color(crate::chat::COLOR_ACHIEVEMENT, 190)
+        );
+        assert_eq!(
+            span_visible_color(&glyph, 1.0),
+            [1.0, 1.0, 1.0, 1.0],
+            "mouseTextColor 255 keeps the stored colour"
+        );
     }
 }

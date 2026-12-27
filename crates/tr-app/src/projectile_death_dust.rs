@@ -559,10 +559,9 @@ pub(crate) struct DeathSnapshot {
     /// (`localAI[1] != 1f` suppresses the fan).
     pub local_ai1: f32,
     /// `Main.player[owner].setApprenticeT3` — the 664/666/668/706 DD2
-    /// explosion's big-burst variant (`:73085-73096`). Populated at the
-    /// death hook from the local player (the pool only dispatches
-    /// locally-owned slots, so owner == myPlayer folds — the beenade
-    /// precedent); no player → false.
+    /// explosion's big-burst variant (`:73085-73096`). A04-0065 — populated at
+    /// the death hook from the SLOT OWNER (the local `Player` or the remote
+    /// peer's synced armor snapshot; no player → false).
     pub apprentice_t3: bool,
     /// `this.MaxUpdates` (`extraUpdates + 1`) — the 634/635 lunar-flare
     /// death's kick vector scales by it (`:73277`).
@@ -701,12 +700,17 @@ pub(crate) fn drain(
 /// `Center` (clamped to `1..max-1`), rolls `Main.rand.Next(5)` per inactive
 /// cell (inactive cells consume the draw even outside the radius, matching
 /// the C# short-circuit order), and places tile 51 (cobweb) when the roll is
-/// non-zero and `|dx|²+|dy|² < 36`. The `netMode == 2` `SendTileSquare`
-/// relay is the MP-only arm (dropped: the pool has no tile-square queue).
+/// non-zero and `|dx|²+|dy|² < 36`. A04-0162 / `Projectile.cs:71708-71712`:
+/// after `PlaceTile` the cell is re-read, and on the host (`netMode == 2`)
+/// each active web parks a `(i, j, 1, 51)` place-edit in `edits` for the
+/// pass-tail `drain_tile_edits` → `request_edit` (the 1×1
+/// `SendTileSquare(-1, i, j)` `20 SectionRange` relay).
 pub(crate) fn spawn_webs(
     world: &mut World,
     p: &Projectile,
     rng: &mut dyn tr_core::loot::DropRng,
+    net_mode: u8,
+    edits: &mut Vec<(i32, i32, u8, u16)>,
 ) {
     const NUM: i32 = 6;
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
@@ -723,6 +727,11 @@ pub(crate) fn spawn_webs(
                 let dy = j - num3;
                 if dx * dx + dy * dy < NUM * NUM {
                     let _ = tr_core::edit::place_tile(world, i, j, 51);
+                    // A04-0162 / `Projectile.cs:71709-71712`: place → re-read
+                    // active → host-only `SendTileSquare(-1, i, j)` relay.
+                    if net_mode == 2 && world.tile(i, j).is_some_and(|t| t.active()) {
+                        edits.push((i, j, 1, 51));
+                    }
                 }
             }
         }
@@ -8638,5 +8647,56 @@ mod tests {
         let mut wr = world();
         wr.seeds |= tr_core::seeds::SeedFlags::REMIX;
         assert!(super::drain(&[arc], &mut DustPool::new(), &mut UnifiedRandom::new(13), &c, &wr, [255, 0, 0], None).is_empty(), "12: remixWorld suppresses the drop");
+    }
+
+    /// A04-0162 / `Projectile.cs:71708-71712`: `SpawnWebs` places cobweb (51)
+    /// and, after re-reading the cell, relays `SendTileSquare(-1, i, j)` — in
+    /// the port a `(i, j, 1, 51)` place-edit on the pool's `pending_tile_edits`
+    /// queue — only on the host (`netMode == 2`). Every placed cell queues
+    /// exactly one relay; SP queues none and the RNG/placement match SP.
+    #[test]
+    fn a04_0162_spawn_webs_host_relays_placed_tiles() {
+        let mut p = Projectile::default();
+        p.pos = Vec2::new(32.0 * 16.0 - 5.0, 32.0 * 16.0 - 5.0);
+        p.w = 10.0;
+        p.h = 10.0;
+
+        let mut w_host = world();
+        let mut rng_host = UnifiedRandom::new(7);
+        let mut edits = Vec::new();
+        spawn_webs(&mut w_host, &p, &mut rng_host, 2, &mut edits);
+        assert!(!edits.is_empty(), "the host queues the placed webs");
+        for &(x, y, kind, tile) in &edits {
+            assert_eq!((kind, tile), (1, 51), "place-edit relay for tile 51");
+            assert!(
+                w_host.tile(x, y).is_some_and(|t| t.active() && t.kind == 51),
+                "each relayed cell is an active cobweb ({x},{y})"
+            );
+            let (dx, dy) = (x - 32, y - 32);
+            assert!(dx * dx + dy * dy < 36, "inside the 6-tile radius");
+        }
+        let mut sorted = edits.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), edits.len(), "one relay per placed cell");
+
+        // SP (netMode 0) places the same webs on the same stream and queues nothing.
+        let mut w_sp = world();
+        let mut rng_sp = UnifiedRandom::new(7);
+        let mut sp_edits = Vec::new();
+        spawn_webs(&mut w_sp, &p, &mut rng_sp, 0, &mut sp_edits);
+        assert!(sp_edits.is_empty(), "SP queues no tile-square relay");
+        assert_eq!(rng_sp, rng_host, "the relay adds no RNG draw");
+        let placed = |w: &World| -> Vec<usize> {
+            w.tiles
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.active() && t.kind == 51)
+                .map(|(k, _)| k)
+                .collect()
+        };
+        let placed_sp = placed(&w_sp);
+        assert_eq!(placed(&w_host), placed_sp, "host places the same webs as SP");
+        assert_eq!(edits.len(), placed_sp.len(), "one relay per active web");
     }
 }

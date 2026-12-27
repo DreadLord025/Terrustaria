@@ -191,7 +191,10 @@ pub(crate) fn dunes(
                 break;
             }
         }
-        dunes_biome_place(world, origin, world_surface, &mut gv.protected_structures, rng);
+        // `DunesBiome.cs:86`: `structures.AddStructure(description.Area, 20)`
+        // writes the NON-protected `StructureMap._structures` list (which no
+        // `CanPlace` reads), never `_protectedStructures` (A06-0047).
+        dunes_biome_place(world, origin, world_surface, &mut gv.structures, rng);
         // The pyramid slot (`:11597-11610`).
         if rng.next_f64() <= chance_of_pyramid {
             let num4 = rng.range(origin.0 - 200, origin.0 + 200);
@@ -215,7 +218,7 @@ fn dunes_biome_place(
     world: &mut World,
     origin: (i32, i32),
     world_surface: f64,
-    protected_structures: &mut Vec<(i32, i32, i32, i32)>,
+    structures: &mut Vec<(i32, i32, i32, i32)>,
     rng: &mut Rng,
 ) {
     let height = rng.range(60, 100);
@@ -232,8 +235,8 @@ fn dunes_biome_place(
         height2,
         rng,
     );
-    place_single(world, &left, world_surface, protected_structures, rng);
-    place_single(world, &right, world_surface, protected_structures, rng);
+    place_single(world, &left, world_surface, structures, rng);
+    place_single(world, &right, world_surface, structures, rng);
 }
 
 /// `PlaceSingle` (`DunesBiome.cs:66-87`): the `Next(3)+8` ridge hills with the
@@ -242,7 +245,7 @@ fn place_single(
     world: &mut World,
     desc: &DunesDescription,
     world_surface: f64,
-    protected_structures: &mut Vec<(i32, i32, i32, i32)>,
+    structures: &mut Vec<(i32, i32, i32, i32)>,
     rng: &mut Rng,
 ) {
     let num = rng.range(0, 3) + 8;
@@ -261,9 +264,11 @@ fn place_single(
         let num6 = desc.area.center_x() + rng.range(-10, 11);
         place_hill(world, num6 - num5 / 2, num6 + num5 / 2, 0.8, desc, world_surface, rng);
     }
-    // `structures.AddStructure(description.Area, 20)` (`DunesBiome.cs:86`):
-    // the dune area inflated by 20 is registered for later `CanPlace` checks.
-    protected_structures.push((
+    // `structures.AddStructure(description.Area, 20)` (`DunesBiome.cs:86`,
+    // `StructureMap.cs:72-79`): adds to the non-protected `_structures` list
+    // only; `CanPlace` reads `_protectedStructures`, so dunes do NOT veto
+    // later passes (A06-0047).
+    structures.push((
         desc.area.x - 20,
         desc.area.y - 20,
         desc.area.w + 40,
@@ -478,8 +483,10 @@ mod tests {
             .filter(|t| t.active() && t.kind == TILE_SAND)
             .count();
         assert!(after > before, "the dunes drop sand ({before} -> {after})");
-        // `DunesBiome.cs:86`: every carver registers its area inflated by 20.
-        assert_eq!(gv.protected_structures.len(), 4, "two groups x two carvers");
+        // `DunesBiome.cs:86`: every carver registers its area inflated by 20 in
+        // the non-protected `_structures` list, not `_protectedStructures` (A06-0047).
+        assert_eq!(gv.structures.len(), 4, "two groups x two carvers");
+        assert!(gv.protected_structures.is_empty(), "dunes must not veto CanPlace");
         // The sand sits at or above the flat surface row plus the dune skirt.
         let width = world.width as usize;
         let shallow = world.tiles.iter().enumerate().any(|(i, t)| {
@@ -488,6 +495,29 @@ mod tests {
             t.active() && t.kind == TILE_SAND && x > 600 && x < world.width - 600 && y < 40
         });
         assert!(shallow, "no dune crest above the flat row");
+    }
+
+    /// A06-0047 / `DunesBiome.cs:86` + `StructureMap.cs:33-39,72-79`:
+    /// `AddStructure(description.Area, 20)` appends the inflated rect to the
+    /// non-protected `_structures` list only; `_protectedStructures` (which
+    /// `CanPlace` scans) stays untouched.
+    #[test]
+    fn a06_0047_dunes_register_only_in_non_protected_structures() {
+        let (mut world, mut gv) = flat(400, 400);
+        let surface = DuneSurface::from_area(&mut world, 0, 400);
+        let desc = DunesDescription {
+            area: Rect::new(100, 20, 200, 60),
+            surface,
+            wind_left: true,
+        };
+        let mut rng = Rng(0x5EED);
+        let cap = world.world_surface;
+        place_single(&mut world, &desc, cap, &mut gv.structures, &mut rng);
+        assert_eq!(gv.structures, vec![(80, 0, 240, 100)]);
+        assert!(
+            gv.protected_structures.is_empty(),
+            "AddStructure must not register in the protected list"
+        );
     }
 
     #[test]

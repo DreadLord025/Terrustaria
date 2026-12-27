@@ -422,7 +422,8 @@ pub(crate) fn decide_fall_through_platforms(npc: &Npc) -> bool {
 /// (`NPC.cs:93805-93863`): `Collision_WalkDownSlopes`, the
 /// `Collision_DecideFallThroughPlatforms` `fall`, `Collision_MoveNormal`'s
 /// `Collision.TileCollision(fall, fall)` (`:94006-94009`),
-/// `Collision_MoveWhileDry` (`:93874-93891`) and
+/// `Collision_MoveWhileDry` (`:93874-93891`) / `Collision_MoveWhileWet`
+/// (`:94075-94090`, A02-0049) and
 /// `Collision_MoveSlopesAndStairFall`'s `Collision.SlopeCollision`
 /// (`:93917-93985`). Extracted so
 /// the ladder variant swaps only the velocity write, never the
@@ -503,22 +504,43 @@ pub(crate) fn walker_integrate(
     );
     npc.vx = tc.vel[0];
     npc.vy = tc.vel[1];
-    // `NPC.cs:93874-93891` — `Collision_MoveWhileDry`: the ceiling bump, the
-    // `oldVelocity` collide latches, the `oldPosition` stamps and the move.
+    // `NPC.cs:93808-93809` — `Collision_LavaCollision`/`Collision_WaterCollision`
+    // resolve the wet latches BEFORE the dry/wet move (`stamp_wet`; A02-0049).
+    npc.stamp_wet(world, w, h);
+    // `NPC.cs:93828-93850` — the wet/dry move pair: `Collision_MoveWhileWet`
+    // (`:94075-94090`) when `wet` (shimmer 0.375 / honey 0.25 / lava & water
+    // 0.5, `:6029-6035`): the scaled move with the clipped axis unscaled and
+    // its collide flag raised; else `Collision_MoveWhileDry` (`:93874-93891`):
+    // the ceiling bump, the `oldVelocity` collide latches, the `oldPosition`
+    // stamps and the raw move. A02-0049.
     if tc.up {
         npc.vy = 0.01;
     }
+    let (mut mx, mut my) = if npc.wet {
+        let slow = if npc.shimmer_wet {
+            0.375
+        } else if npc.honey_wet {
+            0.25
+        } else {
+            0.5
+        };
+        (npc.vx * slow, npc.vy * slow)
+    } else {
+        (npc.vx, npc.vy)
+    };
     if npc.old_vx != npc.vx {
+        mx = npc.vx;
         npc.collide_x = true;
     }
     if npc.old_vy != npc.vy {
+        my = npc.vy;
         npc.collide_y = true;
     }
     npc.old_x = npc.x;
     npc.old_y = npc.y;
     npc.old_direction = npc.facing;
-    npc.x += npc.vx;
-    npc.y += npc.vy;
+    npc.x += mx;
+    npc.y += my;
     // `NPC.cs:93917-93985` — `Collision_MoveSlopesAndStairFall`:
     // `Collision.SlopeCollision(cPosition, velocity, cWidth, cHeight,
     // gravity, stairFall)` then the position/velocity write-back (`cPosition
@@ -535,6 +557,13 @@ pub(crate) fn walker_integrate(
     npc.y = sc.pos[1];
     npc.vx = sc.vel[0];
     npc.vy = sc.vel[1];
+    // `NPC.cs:93858-93861` — `if (ConveyorBeltCollision()) { Collision.StepConveyorBelt(this, 1f); }`.
+    if npc.conveyor_belt_collision() {
+        let mut pos = [npc.x, npc.y];
+        crate::collision::step_conveyor_belt(world, &mut pos, w as i32, h as i32, 1.0);
+        npc.x = pos[0];
+        npc.y = pos[1];
+    }
     npc.on_ground = npc.collide_y && npc.vy >= 0.0;
 }
 
@@ -553,7 +582,7 @@ fn fighter_can_be_busy_with_action(id: u16) -> bool {
 
 /// `AI_003`'s discouraged/wander arm (`NPC.cs:58053-58079`) — the `else`
 /// of the chase gate in both [`walker_step_ladder`] and
-/// [`walker_step_fighter`] (behind the `:58053` `!(ai[2] > 0f) ||
+/// `walker_step_fighter` (behind the `:58053` `!(ai[2] > 0f) ||
 /// !CanBeBusyWithAction(type)` guard, [`fighter_can_be_busy_with_action`]).
 /// By day above the surface (`Main.IsItDay()` = `!remixWorld && dayTime`,
 /// `Main.cs:64539-64546`) it arms
@@ -895,6 +924,11 @@ pub fn fighters_not_discouraged(npc: &Npc, world: &World) -> bool {
 /// (`:78689`, `:78707-78716`), the dropped distance box (the C# chases gated by the
 /// despawn-discouragement arm, not a range window) and the dead-target
 /// facing suppression (`:78690-78693`).
+/// A02-0050 — TEST-ONLY entry: the live callers (`update_skeleton`,
+/// `update_solar_selenian`, ...) thread the `UpdateNPCs` stream through
+/// [`walker_step_fighter_rng`]; this wrapper keeps the seeded-0 stream for
+/// the unit tests that never hit the graveyard door-bash draw.
+#[cfg(test)]
 pub fn walker_step_fighter(
     npc: &mut Npc,
     world: &World,
@@ -903,14 +937,11 @@ pub fn walker_step_fighter(
     gravity: f32,
     max_fall: f32,
 ) {
-    // Test/legacy entry without an `UpdateNPCs` stream: the scan's only draw
-    // (the graveyard door-bash `Next(60)`, `NPC.cs:60691`) runs on a private
-    // stream; the live rng-bearing callers use [`walker_step_fighter_rng`].
     let mut rng = tr_core::UnifiedRandom::new(0);
     walker_step_fighter_rng(npc, world, player, params, gravity, max_fall, &mut rng);
 }
 
-/// [`walker_step_fighter`] with the caller's `UpdateNPCs` stream threaded into
+/// `walker_step_fighter_rng` with the caller's `UpdateNPCs` stream threaded into
 /// the AI_003 obstacle scan (`NPC.cs:60525-60990`, the shared tail after the
 /// ladder and before the integration: ground probe, step-up, door bash, jump
 /// ladder; the only draw is the graveyard bash `Next(60)`).
@@ -1002,29 +1033,35 @@ pub fn fighter_ai3_tail_rng(
         crate::npc::GRAVITY,
         player.dead,
     );
-    if chasing && ladder.is_none() {
+    if ladder.is_none() {
         if npc.kind.cs_id() == 424 {
             // `NPC.cs:60407-60483` — the 424 shooter-walker row uses the
             // defaults `num181 = 1`, `num182 = 0.07`, `num183 = 0.8`: over-cap
             // grounded `velocity *= 0.8`, else accelerate ±0.07 toward
             // `direction` clamped at ±1 (audit 4 c8439-c8443).
-            let cap = 1.0f32;
-            if npc.vx < -cap || npc.vx > cap {
-                if npc.vy == 0.0 {
-                    npc.vx *= 0.8;
-                }
-            } else if npc.vx < cap && npc.facing == 1 {
-                npc.vx += 0.07;
-                if npc.vx > cap {
-                    npc.vx = cap;
-                }
-            } else if npc.vx > -cap && npc.facing == -1 {
-                npc.vx -= 0.07;
-                if npc.vx < -cap {
-                    npc.vx = -cap;
+            // A02-0102: the C# block is a sibling of the `:58014` chase gate
+            // — for 424 its gate is `flag17 == false`, so it runs whenever
+            // `ai[2] <= 0` (also on discouraged ticks), not only while
+            // chasing; the aim pose (`ai[2] > 0`) still skips it.
+            if npc.ai[2] <= 0.0 {
+                let cap = 1.0f32;
+                if npc.vx < -cap || npc.vx > cap {
+                    if npc.vy == 0.0 {
+                        npc.vx *= 0.8;
+                    }
+                } else if npc.vx < cap && npc.facing == 1 {
+                    npc.vx += 0.07;
+                    if npc.vx > cap {
+                        npc.vx = cap;
+                    }
+                } else if npc.vx > -cap && npc.facing == -1 {
+                    npc.vx -= 0.07;
+                    if npc.vx < -cap {
+                        npc.vx = -cap;
+                    }
                 }
             }
-        } else {
+        } else if chasing {
             npc.vx = npc.facing as f32 * params.speed;
         }
     }
@@ -3762,6 +3799,7 @@ mod tests {
             target_stealth: 0.0,
             target_item_animation: 0,
             net_mode: 0,
+            listener: None,
         };
         n.vy = 2.0;
         n.target = 255;
@@ -3964,6 +4002,52 @@ mod tests {
         npc.ai[2] = 1.0;
         let _ = run_ai3_ladder(&mut npc, &w, 60.0 * 16.0, 119.0 * 16.0, 0.4, false);
         assert_eq!(npc.damage_override, Some(42), "(int)(28·1.5) (:58310)");
+    }
+
+    /// A02-0049 / `NPC.cs:93828-93850`, `:94075-94090` — `walker_integrate`
+    /// picks `Collision_MoveWhileWet` when `wet` (shimmer 0.375 / honey 0.25 /
+    /// lava & water 0.5) instead of the dry tail: the unclipped X moves at
+    /// the slowed speed, the clipped Y keeps the unscaled clipped velocity and
+    /// raises `collide_y`; `stamp_wet` resolves the latch before the move.
+    #[test]
+    fn a02_0049_walker_integrate_uses_move_while_wet() {
+        use tr_core::tile::LiquidKind;
+        let run = |liquid: Option<LiquidKind>| -> (f32, bool, bool, bool, bool) {
+            let mut w = ground();
+            if let Some(kind) = liquid {
+                for tx in 88..93 {
+                    let i = w.index(tx, 119);
+                    w.tiles[i].liquid = 255;
+                    w.tiles[i].set_liquid_kind(kind);
+                }
+            }
+            let mut npc =
+                Npc::new(NpcKind::Zombie, 90.0 * 16.0 - 9.0, 120.0 * 16.0 - 40.0, 1, 0.0);
+            npc.on_ground = true;
+            npc.vx = 2.0;
+            let x0 = npc.x;
+            walker_integrate(&mut npc, &w, WalkerParams::ZOMBIE, 0.4, 10.0);
+            (npc.x - x0, npc.collide_x, npc.collide_y, npc.wet, npc.honey_wet || npc.shimmer_wet)
+        };
+        // Dry: full 2.0 px, no X clip.
+        let (dx, cx, cy, wet, flavored) = run(None);
+        assert!((dx - 2.0).abs() < 1e-4, "dry dx {dx}");
+        assert!(!cx && cy && !wet && !flavored, "dry flags");
+        // Water & lava: x0.5 (both `waterMovementSpeed`/`lavaMovementSpeed`).
+        let (dx, _, cy, wet, flavored) = run(Some(LiquidKind::Water));
+        assert!(wet && !flavored && cy, "water latch");
+        assert!((dx - 1.0).abs() < 1e-4, "water dx {dx}");
+        let (dx, _, _, wet, _) = run(Some(LiquidKind::Lava));
+        assert!(wet, "lava is wet");
+        assert!((dx - 2.0 * 0.5).abs() < 1e-4, "lava dx {dx}");
+        // Honey: x0.25, honey latched.
+        let (dx, _, cy, wet, flavored) = run(Some(LiquidKind::Honey));
+        assert!(wet && flavored && cy, "honey latch");
+        assert!((dx - 2.0 * 0.25).abs() < 1e-4, "honey dx {dx}");
+        // Shimmer: x0.375, shimmer latched (wins over honey).
+        let (dx, _, _, wet, flavored) = run(Some(LiquidKind::Shimmer));
+        assert!(wet && flavored, "shimmer latch");
+        assert!((dx - 2.0 * 0.375).abs() < 1e-4, "shimmer dx {dx}");
     }
 }
 

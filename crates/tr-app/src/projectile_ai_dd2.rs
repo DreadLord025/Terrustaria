@@ -2743,6 +2743,7 @@ mod tests {
             w.width as f32 * 16.0,
             &mut rng,
             false,
+            false,
         );
         assert!(field.stars.iter().any(|s| s.falling), ":54023 - a star starts falling");
         assert_eq!(

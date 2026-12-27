@@ -59,7 +59,9 @@ pub fn celestial_mod_y_decay(v: i16) -> i16 {
 
 /// `Main.bgTopY` for the in-game sky pass (`Main.cs:63745`), an `int`:
 /// `(-screenPosition.Y) / (worldSurface * 16 - 600) * 200`. `view_top` is
-/// `Main.screenPosition.Y`.
+/// `Main.screenPosition.Y`. This is the raw formula; `Main.cs:63746-63749`
+/// additionally pins `bgTopY` to 0 when `gameMenu || netMode == 2`, which the
+/// sky pass applies in `render::sky::sky_plane_top_y` (A06-0040).
 pub fn sky_bg_top_y(view_top: f32, world_surface: f64) -> i32 {
     ((-view_top) / (world_surface as f32 * 16.0 - 600.0) * 200.0) as i32
 }

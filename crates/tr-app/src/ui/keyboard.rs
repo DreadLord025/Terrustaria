@@ -1586,10 +1586,10 @@ fn draw_icon(
 /// b, b, 255); _textBox.TextColor = _label.TextColor = Color.Lerp(White, v,
 /// 0.2f);`. XNA's `Color.Lerp` truncates each channel (`(int)(a + (b - a) *
 /// amount)`), so the port truncates too. `tile_color` is `Main.tileColor`
-/// (`ApplyColorOfTheSkiesToTiles`, `Main.cs:64891-64899`; the frame's
-/// `App.filters.tile_color`). a12-s22-2: [`draw`] takes the resulting
-/// `text_tint` from its caller (`app/flow.rs`), which builds it from the
-/// frame's `filters.tile_color`.
+/// (`ApplyColorOfTheSkiesToTiles`, `Main.cs:64891-64899`; the live frame's
+/// `FrontDraw.tile_color` bytes, A08-0206). a12-s22-2: [`draw`] takes the
+/// resulting `text_tint` from its caller (`app/flow.rs`), which builds it
+/// from the frame's `tile_color` just before the draw (A08-0207).
 pub fn text_color(tile_color: [u8; 3]) -> [f32; 4] {
     // `(255 + R*2) / 3`, the C#'s integer division, then the byte cast.
     let dim = ((255 + tile_color[0] as u32 * 2) / 3) as f32;
@@ -1607,10 +1607,10 @@ pub fn text_color(tile_color: [u8; 3]) -> [f32; 4] {
 ///
 /// The textbox text, caret and label all draw in `text_tint` — `DrawSelf`'s
 /// `b = (255 + Main.tileColor.R*2)/3`, `Color.Lerp(White, (b,b,b), 0.2f)`
-/// (`UIVirtualKeyboard.cs:875-878`), built by [`text_color`] from the frame's
-/// `App.filters.tile_color` (`ApplyColorOfTheSkiesToTiles`,
-/// `Main.cs:64891-64899`) and threaded in by the `app/flow.rs` caller
-/// (a12-s22-2, closed).
+/// (`UIVirtualKeyboard.cs:875-878`), built by [`text_color`] from the live
+/// frame's `Main.tileColor` (`ApplyColorOfTheSkiesToTiles`,
+/// `Main.cs:64891-64899`) and threaded in by the `app/flow.rs` caller before
+/// the children draw (a12-s22-2 / A08-0206 / A08-0207).
 pub fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,

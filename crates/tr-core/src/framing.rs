@@ -1022,7 +1022,10 @@ fn find_block_style(t: &Tile) -> (bool, bool, bool, bool) {
         let s = t.slope();
         if s > 0 { s as usize + 1 } else { 0 }
     };
-    BLOCK_STYLES[bt]
+    // A06-0033 / `Framing.cs:141-144`: an out-of-range blockType (slope bits
+    // 5..7) throws in C# inside `TileFrame`'s try/catch (`WorldGen.cs:82894-
+    // 82896`); the port returns the all-false style instead of panicking.
+    BLOCK_STYLES.get(bt).copied().unwrap_or((false, false, false, false))
 }
 
 /// `Framing.WillItBlend` (`Framing.cs:180-191`): forced-dirt gemspark merges
@@ -2017,12 +2020,15 @@ fn generic_merge_chain(
 /// when that framing set the matching `mergeUp/Down/Left/Right` flag. Those
 /// flags are set by the neighbour's `-2` transition table (`:84930-85752`)
 /// exactly for the sides whose slot is `-2` and whose row matched, so the
-/// neighbour's slots are recomputed purely here from the world state. The C#
-/// `TileFrame` call's own frame write belongs to the enclosing 3x3 / whole-world
-/// pass; no frametest partner kind is frame-important, grass-family, cactus or
-/// self-framed. The `TileMergeAttemptFrametest` partner graph of the C# switch
-/// is acyclic (each lookfor leads downward to a kind with no frametest arm), so
-/// the recursion terminates.
+/// neighbour's slots are recomputed purely here from the world state. A06-0083:
+/// the C# `TileFrame` call's own frame write is covered by the enclosing 3x3 /
+/// whole-world pass for the immediate neighbour, but its nested both-axis
+/// cascade beyond that ring is not run (accepted one-ring approximation,
+/// docs/ANALYSIS.md "Tile framing" deviations); no frametest partner kind is
+/// frame-important, grass-family, cactus or self-framed. The
+/// `TileMergeAttemptFrametest` partner graph of the C# switch is acyclic (each
+/// lookfor leads downward to a kind with no frametest arm), so the recursion
+/// terminates.
 fn neighbour_merge_flag(world: &World, nx: i32, ny: i32, face: usize, show_invisible: bool) -> bool {
     if tile_frame_edge(nx, ny, world) {
         return false;
@@ -2401,7 +2407,10 @@ fn frame_of_variant_with_show_invisible(
     // stores the lookup value). Position 3 is real: the rule tables have no
     // fourth column, so the C# `switch` `default` serves 2 and 3 identically,
     // and the large-frame arm below then adds the 90-px row (`:86296-86303`).
-    let large = td::LARGE_FRAMES[me as usize];
+    // A06-0033 / `WorldGen.cs:83224-83241`: C# `Main.tileLargeFrames[num]`
+    // throws on an unknown type (>= TILE_COUNT) and `TileFrame`'s catch
+    // swallows it; the port falls back to the generic large-frame 0.
+    let large = td::LARGE_FRAMES.get(me as usize).copied().unwrap_or(0);
     let variant = match large {
         1 => {
             // `WorldGen.cs:83228-83234`, verbatim; the C# values are 1-based.
@@ -2617,13 +2626,23 @@ pub fn frame_world(world: &mut World) -> usize {
                     // W4-d109: a `.trwld` v18 load restored the variants — reuse
                     // them (`TileFrame` resetFrame:false, WorldGen.cs:83222);
                     // otherwise the reset roll (`:83215-83219`).
-                    let rolled = if world.variants_from_save {
+                    // A06-0034 / `WorldGen.cs:82910-82914`: `case 80` runs
+                    // `CactusFrame` before the generic reset arm, so a cactus
+                    // neither draws `Next(0, 3)` nor rewrites `frameNumber`.
+                    // A06-0084 / `:82862-82868`: the drip kinds are
+                    // frame-important and never reach the generic roll either
+                    // (the 0/0 frame write is only the B19 heal); both use the
+                    // `u8::MAX` sentinel to skip the `set_frame_number` store.
+                    let no_roll = drip || t.kind == 80;
+                    let rolled = if no_roll {
+                        0usize
+                    } else if world.variants_from_save {
                         world.frame_number(y as usize * w + x) as usize
                     } else {
                         rng.next_range(0, 3) as usize
                     };
                     if let Some((fx, fy)) = frame_of_variant(world, x as i32, y, rolled) {
-                        row[x] = (fx, fy, rolled as u8);
+                        row[x] = (fx, fy, if no_roll { u8::MAX } else { rolled as u8 });
                     }
                 }
             });
@@ -2645,7 +2664,9 @@ pub fn frame_world(world: &mut World) -> usize {
                 let t = &mut world.tiles[idx];
                 t.frame_x = fx;
                 t.frame_y = fy;
-                world.set_frame_number(idx, variant);
+                if variant != u8::MAX {
+                    world.set_frame_number(idx, variant);
+                }
                 framed += 1;
             }
         }
@@ -3063,6 +3084,68 @@ pub fn reframe_rect(
     reframe_area_inner(world, x0, y0, x1, y1, None, reset, true, true, true)
 }
 
+/// `WorldGen.RangeFrame(startX, startY, endX, endY)` (`WorldGen.cs:81909-81922`):
+/// the inclusive rectangle `[startX-1 ..= endX+1] × [startY-1 ..= endY+1]`
+/// walked x-outer/y-inner, each cell running `WorldGen.TileFrame(i, j)`
+/// (`resetFrame: false`: the single-cell `TileFrameImportant` `Check*` dispatch
+/// [`crate::edit::tile_frame_at`] PLUS the runtime `TileFrameCosmetic` /
+/// `CheckTorch` tail that dispatcher leaves out, `:82862-82891`/`:86490-86494`)
+/// followed by `Framing.WallFrame(i, j)` (`Framing.cs:399`, stored variant, no
+/// reset roll). Returns the non-blank `TileKill` records (nested `Check*`
+/// drops/events) for the caller to resolve; `rng` is the active `Main.rand`
+/// stream. A09-0288.
+pub fn range_frame(
+    world: &mut World,
+    start_x: i32,
+    start_y: i32,
+    end_x: i32,
+    end_y: i32,
+    rng: &mut crate::unified_random::UnifiedRandom,
+) -> Vec<crate::edit::TileKill> {
+    let show_invisible = show_invisible_blocks_and_walls();
+    let mut kills = Vec::new();
+    for x in (start_x - 1)..=(end_x + 1) {
+        for y in (start_y - 1)..=(end_y + 1) {
+            // `WorldGen.TileFrame(i, j)` (`:82837-82897`) — the important
+            // `Check*` dispatch (skips 5-tile edge cells itself).
+            let mut destroy_object = false;
+            let mut kill = crate::edit::TileKill::default();
+            crate::edit::tile_frame_at(world, x, y, &mut destroy_object, &mut kill, rng);
+            // The runtime `TileFrameCosmetic` + `CheckTorch` half for this one
+            // cell (important tiles are skipped there; torches are checked).
+            for tk in reframe_area_inner_rng(
+                world, x, y, x, y, None, false, true, false, false, None,
+            ) {
+                kill.object_drops.push(crate::edit::ObjectDrop {
+                    prefix: None,
+                    style: i32::from(tk.frame_y) / 22,
+                    tile_kind: tk.kind,
+                    x: tk.x,
+                    y: tk.y,
+                    item: None,
+                });
+            }
+            // `Framing.WallFrame(i, j)` with the stored `wallFrameNumber`.
+            if wall_frame_head(world, x, y) {
+                let idx = world.index(x, y);
+                let variant = world.wall_frame_number(idx) as usize;
+                if let Some(((col, row), effective)) =
+                    wall_frame_of_variant(world, x, y, variant, show_invisible)
+                {
+                    world.set_wall_frame_number(idx, effective as u8);
+                    let t = &mut world.tiles[idx];
+                    t.set_wall_frame(col, t.wall_row());
+                    t.set_wall_frame(t.wall_col(), row);
+                }
+            }
+            if !kill.is_blank() {
+                kills.push(kill);
+            }
+        }
+    }
+    kills
+}
+
 /// `DesertBiome.CleanupArea` (`DesertBiome.cs:55-70`): the walked rectangle runs
 /// `for (i = Left-20; i < Right+20; i++) for (j = Top-20; j < Bottom+20; j++)`
 /// — x OUTER, y INNER — and per cell `WorldGen.SquareWallFrame(i, j)`
@@ -3185,7 +3268,7 @@ pub fn set_show_invisible_blocks_and_walls(show: bool) {
 }
 
 #[inline]
-fn show_invisible_blocks_and_walls() -> bool {
+pub(crate) fn show_invisible_blocks_and_walls() -> bool {
     SHOW_INVISIBLE_BLOCKS_AND_WALLS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
@@ -3193,7 +3276,8 @@ fn show_invisible_blocks_and_walls() -> bool {
 /// a generic block whose frame changed on BOTH axes (with a valid old frame)
 /// re-frames its four cardinal neighbours left, right, up, down with
 /// `resetFrame: false`, while `tileReframeCount < 25`. `count` is the C#
-/// `tileReframeCount` the caller sits at (before its increment).
+/// `tileReframeCount` AFTER the caller's `tileReframeCount++` (`:86308`), i.e.
+/// 1 from the top-level `TileFrameCosmetic` call.
 fn reframe_generic_neighbours(
     world: &mut World,
     x: i32,
@@ -3258,11 +3342,14 @@ fn reframe_rope_neighbours(
     }
     let tile = world.tiles[idx];
     let (up, down) = rope_arm_reframes(world, x, y, &tile);
+    // `TileFrame(i, j - 1)` / `TileFrame(i, j + 1)` (`:83434-83441`) run at the
+    // caller's `tileReframeCount` (the C# counter is incremented only in the
+    // generic tail at `:86308`).
     if up {
-        reframe_rope_neighbour(world, x, y - 1, count + 1, show_invisible);
+        reframe_rope_neighbour(world, x, y - 1, count, show_invisible);
     }
     if down {
-        reframe_rope_neighbour(world, x, y + 1, count + 1, show_invisible);
+        reframe_rope_neighbour(world, x, y + 1, count, show_invisible);
     }
 }
 
@@ -3306,11 +3393,33 @@ fn reframe_cosmetic_cell(
         t.frame_x = fx;
         t.frame_y = fy;
     }
-    // Only the generic arm recurses (`case 80` -> `CactusFrame` and the
-    // `SelfFrame8Way` arm do not, `WorldGen.cs:82910-82922`, `:86344`).
-    let generic = kind != 80 && !uses_self_frame_8way(kind);
-    if generic && fx != old_x && fy != old_y && old_x >= 0 && old_y >= 0 && count + 1 < 25 {
+    // `case 80` -> `CactusFrame` (`WorldGen.cs:57112-57120`): a changed frame
+    // re-frames the four cardinal neighbours (left, up, down, right) with the
+    // stored variant; `CactusFrame` does not increment `tileReframeCount`.
+    // The `SelfFrame8Way` arm does not recurse (`:86344`).
+    if kind == 80 {
+        if fx != old_x || fy != old_y {
+            cactus_neighbour_tail(world, x, y, count);
+        }
+    } else if !uses_self_frame_8way(kind)
+        && fx != old_x
+        && fy != old_y
+        && old_x >= 0
+        && old_y >= 0
+        && count + 1 < 25
+    {
         reframe_generic_neighbours(world, x, y, count + 1, show_invisible);
+    }
+}
+
+/// `WorldGen.CactusFrame`'s changed-frame tail (`WorldGen.cs:57112-57120`): the
+/// four cardinal neighbours are re-framed with their stored variant in the C#
+/// order left, up, down, right. `count` is the current `tileReframeCount`
+/// (`CactusFrame` itself does not increment it).
+pub(crate) fn cactus_neighbour_tail(world: &mut World, x: i32, y: i32, count: u32) {
+    let show_invisible = show_invisible_blocks_and_walls();
+    for (nx, ny) in [(x - 1, y), (x, y - 1), (x, y + 1), (x + 1, y)] {
+        reframe_cosmetic_cell(world, nx, ny, count, show_invisible);
     }
 }
 
@@ -3497,17 +3606,23 @@ fn reframe_area_inner_rng(
                             t.frame_x = fx;
                             t.frame_y = fy;
                         }
-                        // `WorldGen.cs:86306-86325` — a generic block whose
-                        // frame changed on both axes re-frames its four
-                        // cardinal neighbours (the 165/693 cascade).
-                        if kind != 80
-                            && !uses_self_frame_8way(kind)
+                        // `WorldGen.cs:57112-57120` — a changed `CactusFrame`
+                        // re-frames its four cardinal neighbours (left, up,
+                        // down, right).
+                        if kind == 80 {
+                            if fx != old.0 || fy != old.1 {
+                                cactus_neighbour_tail(world, x, y, 0);
+                            }
+                        } else if !uses_self_frame_8way(kind)
                             && fx != old.0
                             && fy != old.1
                             && old.0 >= 0
                             && old.1 >= 0
                         {
-                            reframe_generic_neighbours(world, x, y, 0, show_invisible);
+                            // `WorldGen.cs:86306-86325` — a generic block whose
+                            // frame changed on both axes re-frames its four
+                            // cardinal neighbours (the 165/693 cascade).
+                            reframe_generic_neighbours(world, x, y, 1, show_invisible);
                         }
                     }
                 }
@@ -3559,6 +3674,87 @@ fn reframe_area_inner_rng(
     torch_kills
 }
 
+/// `TileFrameImportant`'s planter-box 380 arm (`WorldGen.cs:86807-86886`):
+/// `frameX` from the left/right solid neighbours after the `tileStone` fold
+/// (`Main.tileStone[type] ? 1 : type`, `:86852`/`:86856`) and the echo merge
+/// cull (`GetTileMergeCulling`, `:86847`). The caller runs the
+/// `HandleRopeEndFraming(i, j)` tail (`:86884`).
+fn reframe_planter_box(world: &mut World, x: i32, y: i32, show_invisible: bool) {
+    if world.tile(x, y - 1).is_none()
+        || world.tile(x, y + 1).is_none()
+        || world.tile(x - 1, y).is_none()
+        || world.tile(x + 1, y).is_none()
+        || world.tile(x - 1, y + 1).is_none()
+        || world.tile(x + 1, y + 1).is_none()
+        || world.tile(x - 1, y - 1).is_none()
+        || world.tile(x + 1, y - 1).is_none()
+    {
+        return;
+    }
+    let centre_hidden = world.invisible_block(x, y);
+    let cull = |nx: i32, ny: i32| {
+        !show_invisible && world.invisible_block(nx, ny) != centre_hidden
+    };
+    let left = world.tile(x - 1, y).copied().unwrap();
+    let right = world.tile(x + 1, y).copied().unwrap();
+    let mut num6 = -1i32;
+    let mut num5 = -1i32;
+    if left.active() {
+        num6 = if td::TILE_STONE.has(left.kind) {
+            1
+        } else {
+            i32::from(left.kind)
+        };
+    }
+    if right.active() {
+        num5 = if td::TILE_STONE.has(right.kind) {
+            1
+        } else {
+            i32::from(right.kind)
+        };
+    }
+    if num5 >= 0 && cull(x + 1, y) {
+        num5 = -1;
+    }
+    if num6 >= 0 && cull(x - 1, y) {
+        num6 = -1;
+    }
+    if num5 >= 0 && !td::TILE_SOLID.has(num5 as u16) {
+        num5 = -1;
+    }
+    if num6 >= 0 && !td::TILE_SOLID.has(num6 as u16) {
+        num6 = -1;
+    }
+    let t = 380i32;
+    let frame_x = if num6 == t && num5 == t {
+        18
+    } else if num6 == t && num5 != t {
+        36
+    } else if num6 == t || num5 != t {
+        54
+    } else {
+        0
+    };
+    if let Some(cell) = world.tile_mut(x, y) {
+        cell.frame_x = frame_x as i16;
+    }
+}
+
+/// Runs `f` with `World::frame_rng` borrowed alongside `&mut World` (the
+/// active `WorldGen.genRand` stand-in).
+fn with_world_frame_rng<R>(
+    world: &mut World,
+    f: impl FnOnce(&mut World, &mut crate::unified_random::UnifiedRandom) -> R,
+) -> R {
+    let mut rng = std::mem::replace(
+        &mut world.frame_rng,
+        crate::unified_random::UnifiedRandom::new(0),
+    );
+    let out = f(world, &mut rng);
+    world.frame_rng = rng;
+    out
+}
+
 /// `WorldGen.SectionTileFrame(startX, startY, endXInclusive, endYInclusive)`
 /// (`WorldGen.cs:81852-81875`) — the `11 TileFrameSection` reader's apply
 /// (`MessageBuffer.cs:895-899`). `GetSectionBounds` (`:81877-81907`) maps the
@@ -3604,14 +3800,44 @@ pub fn section_tile_frame(
             if !tile_frame_edge(x, y, world) {
                 if !active {
                     clear_inactive_tile_frame(world, idx, x, y);
-                } else if !(important.get(kind as usize).copied().unwrap_or(false)
-                    || crate::tileobject::frame_important(kind))
+                } else if important.get(kind as usize).copied().unwrap_or(false)
+                    || crate::tileobject::frame_important(kind)
                 {
-                    let rolled = world.frame_rng.next_range(0, 3) as usize;
-                    world.set_frame_number(idx, rolled as u8);
+                    // A06-0088 / `WorldGen.cs:82863-82866` — `Reframe` calls
+                    // `TileFrame(..., noBreak: true)`, which still runs
+                    // `TileFrameImportant` for `Torches` (the CheckTorch arm
+                    // below) and `FrameImportantEchoCulling` (`TileID.cs:367`:
+                    // the platform family and the planter box 380).
+                    if td::SET_FRAME_IMPORTANT_ECHO_CULLING.has(kind) {
+                        if kind == 380 {
+                            reframe_planter_box(world, x, y, show_invisible);
+                        } else if td::SET_PLATFORMS.has(kind) {
+                            crate::worldgen::dungeon_room_content::tile_frame_platform(
+                                world, x, y,
+                            );
+                        }
+                        if kind == 380 || td::SET_PLATFORMS.has(kind) {
+                            with_world_frame_rng(world, |world, rng| {
+                                crate::worldgen::pipeline::track_handle_rope_end_framing(
+                                    world, x, y, rng,
+                                );
+                            });
+                        }
+                    }
+                } else {
+                    // A06-0034 / `WorldGen.cs:82910-82914`: `case 80` runs
+                    // `CactusFrame` before the generic reset arm, so it neither
+                    // draws `Next(0, 3)` nor rewrites `frameNumber`.
+                    let variant = if kind == 80 {
+                        world.frame_number(idx) as usize
+                    } else {
+                        let rolled = world.frame_rng.next_range(0, 3) as usize;
+                        world.set_frame_number(idx, rolled as u8);
+                        rolled
+                    };
                     let old = (world.tiles[idx].frame_x, world.tiles[idx].frame_y);
                     if let Some((fx, fy)) =
-                        frame_of_variant_with_show_invisible(world, x, y, rolled, show_invisible)
+                        frame_of_variant_with_show_invisible(world, x, y, variant, show_invisible)
                     {
                         // Per-cell write, like `WorldGen.cs:86304-86305`; the
                         // 165/693 merges read the neighbour's stored row, so
@@ -3622,15 +3848,20 @@ pub fn section_tile_frame(
                             t.frame_x = fx;
                             t.frame_y = fy;
                         }
-                        // `WorldGen.cs:86306-86325` — recursive neighbour tail.
-                        if kind != 80
-                            && !uses_self_frame_8way(kind)
+                        // `WorldGen.cs:57112-57120` — a changed `CactusFrame`
+                        // re-frames its four cardinal neighbours; otherwise
+                        // `:86306-86325`, the generic both-axis cascade.
+                        if kind == 80 {
+                            if fx != old.0 || fy != old.1 {
+                                cactus_neighbour_tail(world, x, y, 0);
+                            }
+                        } else if !uses_self_frame_8way(kind)
                             && fx != old.0
                             && fy != old.1
                             && old.0 >= 0
                             && old.1 >= 0
                         {
-                            reframe_generic_neighbours(world, x, y, 0, show_invisible);
+                            reframe_generic_neighbours(world, x, y, 1, show_invisible);
                         }
                     }
                 }
@@ -3832,9 +4063,10 @@ mod tests {
     }
 
     /// B1-3 — `WorldGen.cs:83242-83249` (`TileID.Sets.BlockMergesWithMergeAllBlock`):
-    /// a solid non-rope tile in
-    /// `BlockMergesWithMergeAllBlock` (stone 1) folds a `tileBlendAll` (marble
-    /// 357) neighbour. A 357 above stone must frame exactly like a 1 above it.
+    /// a solid non-rope tile in `BlockMergesWithMergeAllBlock` folds a
+    /// `tileBlendAll` (marble 357) neighbour. Stone 1 is not a Data1 member
+    /// (A05-0103) but is `Main.tileBrick`, so the early `:83061` brick arm
+    /// still folds marble; a 357 above stone frames like a 1 above it.
     #[test]
     fn b1_3_reverse_blend_all_merges_marble_into_stone() {
         fn frame_with_above(above: u16) -> (i16, i16) {
@@ -5533,5 +5765,222 @@ mod tests {
                 assert_eq!(w.tiles[idx].wall_row(), 0, "wall frame untouched at ({x},{y})");
             }
         }
+    }
+
+    /// A06-0033 / `WorldGen.cs:82842-82896`, `:83224`: an out-of-range tile
+    /// type (>= TILE_COUNT 754) or 3-bit slope 5..7 must not panic the framer;
+    /// C# throws inside `TileFrame`'s try/catch. The port falls back to
+    /// `LARGE_FRAMES` 0 / the all-false block style.
+    #[test]
+    fn a06_0033_out_of_range_tile_and_slope_do_not_panic() {
+        let mut w = World::new("t".into(), 11, 11);
+        solid(&mut w, 3, 5, 754);
+        assert!(
+            frame_of_variant(&w, 3, 5, 0).is_some(),
+            "unknown kind frames generically"
+        );
+        solid(&mut w, 6, 5, 255);
+        let i = w.index(6, 5);
+        w.tiles[i].set_slope(5);
+        assert_eq!(find_block_style(&w.tiles[i]), (false, false, false, false));
+        assert!(
+            frame_of_variant(&w, 6, 5, 0).is_some(),
+            "slope 5 gemspark does not panic"
+        );
+    }
+
+    /// A06-0034 / `WorldGen.cs:82910-82914`, `:83215-83219`: `TileFrameCosmetic`
+    /// dispatches `case 80` to `CactusFrame` before the generic reset arm, which
+    /// neither rolls `genRand.Next(0, 3)` nor rewrites `frameNumber`. Both
+    /// `frame_world` (per-row roll stand-in) and `section_tile_frame` must skip
+    /// the roll/store for kind 80 while still framing the cactus.
+    #[test]
+    fn a06_0034_cactus_reset_draws_no_roll_and_keeps_frame_number() {
+        // frame_world: cactus at (10,10) precedes a generic stone at (12,10) in
+        // the same row; the stone takes the FIRST row roll if the cactus draws none.
+        let mut w = World::new("t".into(), 21, 21);
+        w.seed = 0x0A06_0034;
+        solid(&mut w, 10, 11, 53);
+        solid(&mut w, 10, 10, 80);
+        solid(&mut w, 12, 10, 1);
+        let cidx = w.index(10, 10);
+        w.set_frame_number(cidx, 2);
+        let first = {
+            use crate::unified_random::UnifiedRandom;
+            let mut rng = UnifiedRandom::new(w.seed as i32 + 10);
+            rng.next_range(0, 3) as u8
+        };
+        frame_world(&mut w);
+        assert_eq!(w.frame_number(cidx), 2, "the cactus keeps its stored frameNumber");
+        assert_eq!(
+            (w.tiles[cidx].frame_x, w.tiles[cidx].frame_y),
+            frame_of_variant(&w, 10, 10, 2).unwrap(),
+            "the cactus is still framed through CactusFrame"
+        );
+        assert_eq!(
+            w.frame_number(w.index(12, 10)),
+            first,
+            "the later tile takes the first row roll: the cactus drew none"
+        );
+
+        // section_tile_frame: cactus at (10,10) then stone at (12,10); the
+        // cactus draws no `frame_rng` roll and keeps frameNumber 2.
+        let mut w = World::new("t".into(), 400, 300);
+        w.seed = 0x0A06_0034;
+        w.seed_frame_rng();
+        solid(&mut w, 10, 10, 80);
+        solid(&mut w, 12, 10, 1);
+        let cidx = w.index(10, 10);
+        let sidx = w.index(12, 10);
+        w.set_frame_number(cidx, 2);
+        w.set_frame_number(sidx, 1);
+        let first = {
+            use crate::unified_random::UnifiedRandom;
+            let mut rng = UnifiedRandom::new(w.seed as i32);
+            rng.next_range(0, 3) as u8
+        };
+        section_tile_frame(&mut w, 0, 0, 0, 0);
+        assert_eq!(w.frame_number(cidx), 2, "the section pass keeps the cactus frameNumber");
+        assert_eq!(w.frame_number(sidx), first, "the stone takes the first section roll");
+        assert_eq!(
+            (w.tiles[cidx].frame_x, w.tiles[cidx].frame_y),
+            frame_of_variant(&w, 10, 10, 2).unwrap(),
+            "the section pass frames the cactus"
+        );
+    }
+
+    /// A06-0084 / `WorldGen.cs:82862-82868`: the drip kinds are frame-important
+    /// and never reach `TileFrameCosmetic`'s `genRand.Next(0, 3)` roll or the
+    /// `frameNumber` store. `frame_world` still writes the canonical 0/0 frame
+    /// (the B19 heal) but leaves the stored frameNumber alone and draws no roll.
+    #[test]
+    fn a06_0084_frame_world_drip_keeps_frame_number_and_skips_roll() {
+        let mut w = World::new("t".into(), 21, 21);
+        w.seed = 0x0A06_0084;
+        solid(&mut w, 10, 10, 374);
+        solid(&mut w, 12, 10, 1);
+        let didx = w.index(10, 10);
+        w.tiles[didx].frame_x = 999;
+        w.tiles[didx].frame_y = 999;
+        w.set_frame_number(didx, 3);
+        let first = {
+            use crate::unified_random::UnifiedRandom;
+            let mut rng = UnifiedRandom::new(w.seed as i32 + 10);
+            rng.next_range(0, 3) as u8
+        };
+        frame_world(&mut w);
+        assert_eq!(
+            (w.tiles[didx].frame_x, w.tiles[didx].frame_y),
+            (0, 0),
+            "the drip frame heals to 0/0"
+        );
+        assert_eq!(w.frame_number(didx), 3, "the drip keeps its stored frameNumber");
+        assert_eq!(
+            w.frame_number(w.index(12, 10)),
+            first,
+            "the later tile takes the first row roll: the drip drew none"
+        );
+    }
+
+    /// A06-0085 / `WorldGen.cs:57112-57120`: `CactusFrame` re-frames its four
+    /// cardinal neighbours (left, up, down, right) when its frame changes. A
+    /// cactus in the 3x3 ring reframes its outer neighbour (outside the ring).
+    #[test]
+    fn a06_0085_cactus_frame_tail_reframes_the_outer_neighbour() {
+        let mut w = World::new("t".into(), 21, 21);
+        solid(&mut w, 10, 12, 53); // sand base under the cactus
+        solid(&mut w, 10, 11, 80); // cactus, a ring cell with a stale frame
+        let cidx = w.index(10, 11);
+        w.tiles[cidx].frame_x = 999;
+        w.tiles[cidx].frame_y = 999;
+        solid(&mut w, 11, 11, 0); // dirt outside the 3x3 ring around (9,11)
+        let oidx = w.index(11, 11);
+        w.tiles[oidx].frame_x = 999;
+        w.tiles[oidx].frame_y = 999;
+        reframe_area(&mut w, 9, 11, 1, false);
+        assert_ne!(
+            (w.tiles[cidx].frame_x, w.tiles[cidx].frame_y),
+            (999, 999),
+            "the ring cactus is re-framed"
+        );
+        assert_eq!(
+            (w.tiles[oidx].frame_x, w.tiles[oidx].frame_y),
+            frame_of_variant(&w, 11, 11, w.frame_number(oidx) as usize).unwrap(),
+            "the cactus tail reframes the neighbour outside the ring"
+        );
+    }
+
+    /// A06-0086 / `WorldGen.cs:86306-86325`: the recursive `TileFrameCosmetic`
+    /// neighbour tail uses the post-increment `tileReframeCount` (1 from the
+    /// top-level call), so a cascade frames the top-level cell plus counters
+    /// 1..=24 (24 rings) and stops one cell before the old depth-25 walk.
+    #[test]
+    fn a06_0086_tile_reframe_cascade_stops_at_csharp_depth_24() {
+        let mut w = World::new("t".into(), 60, 30);
+        for x in 8..=45 {
+            solid(&mut w, x, 10, 1);
+            let idx = w.index(x, 10);
+            w.tiles[idx].frame_x = 0;
+            w.tiles[idx].frame_y = 0;
+        }
+        reframe_tiles_area(&mut w, 13, 10, 1, false);
+        // The scan's leftmost block (12,10) is the top-level cell: its right
+        // cascade frames counters 1..=24, i.e. through x = 12 + 24 = 36.
+        let last = *w.tile(36, 10).unwrap();
+        assert_eq!(
+            (last.frame_x, last.frame_y),
+            (108, 72),
+            "the cell at counter 24 is still re-framed"
+        );
+        let beyond = *w.tile(37, 10).unwrap();
+        assert_eq!(
+            (beyond.frame_x, beyond.frame_y),
+            (0, 0),
+            "the cell beyond counter 24 is not reached (tileReframeCount < 25)"
+        );
+    }
+
+    /// A06-0088 / `WorldGen.cs:82862-82868`: `Reframe` calls `TileFrame` with
+    /// `noBreak: true`, which still runs `TileFrameImportant` for the
+    /// `FrameImportantEchoCulling` kinds (`TileID.cs:367`: platforms 19/427/
+    /// 435-439 and the planter box 380). `section_tile_frame` must reframe
+    /// those while still skipping other frame-important tiles.
+    #[test]
+    fn a06_0088_section_tile_frame_reframes_echo_culling_platforms_and_planter() {
+        let mut w = World::new("t".into(), 400, 300);
+        w.seed_frame_rng();
+        // Platform 19 between two stone blocks → frameX 90 (`:87060`).
+        solid(&mut w, 11, 12, 1);
+        solid(&mut w, 12, 12, 19);
+        solid(&mut w, 13, 12, 1);
+        // Planter boxes 380 with both neighbours 380 → frameX 18
+        // (`:86875-86882`).
+        solid(&mut w, 19, 12, 380);
+        solid(&mut w, 20, 12, 380);
+        solid(&mut w, 21, 12, 380);
+        // A non-echo-culling frame-important tile (chest 21) is not reframed
+        // under `noBreak: true`.
+        solid(&mut w, 26, 12, 21);
+        for (x, y) in [(12, 12), (20, 12), (26, 12)] {
+            let i = w.index(x, y);
+            w.tiles[i].frame_x = 0;
+            w.tiles[i].frame_y = 0;
+        }
+        section_tile_frame(&mut w, 0, 0, 0, 0);
+        assert_eq!(
+            w.tile(12, 12).unwrap().frame_x,
+            90,
+            "platform 19 is reframed through the platform arm"
+        );
+        assert_eq!(
+            w.tile(20, 12).unwrap().frame_x,
+            18,
+            "planter box 380 is reframed through the 380 arm"
+        );
+        assert_eq!(
+            w.tile(26, 12).unwrap().frame_x,
+            0,
+            "the chest 21 is still skipped (TileFrameImportant is noBreak-gated)"
+        );
     }
 }

@@ -77,13 +77,12 @@ fn composite_instance() -> SpriteInstance {
     }
 }
 
-/// The composite pass globals. `texel` is ZERO on purpose: `sprite.wgsl`'s
-/// vertex stage insets every non-font instance by `globals.texel * 0.5`
-/// (`sprite.wgsl:134-136`), while XNA draws the target at uv 0..1 with no
-/// inset (`spriteBatch.Draw(target.Texture, ..., Color.White)` under
-/// `DefaultSamplerState = PointClamp`, `Main.cs:2988-2990`, `:65050-65051`).
-/// Aberration is zero too, so the fragment stage's only other `texel` use
-/// (`sprite.wgsl:334`) is inert.
+/// The composite pass globals. `texel` is ZERO on purpose: the fragment
+/// stage's aberration offset (`globals.aberration * globals.texel.x`) is inert
+/// without it, and XNA draws the target at uv 0..1 under
+/// `DefaultSamplerState = PointClamp` (`Main.cs:2988-2990`, `:65050-65051`);
+/// A07-0135 removed the sprite stage's uv half-texel inset, so `texel` only
+/// drives the Trippy aberration split now.
 fn composite_globals(screen: [f32; 2], cam: [f32; 2], zoom: f32, time: f32) -> Globals {
     Globals {
         screen,
@@ -374,9 +373,8 @@ mod tests {
     #[test]
     fn composite_globals_disable_the_half_texel_inset() {
         // XNA draws the full target at uv 0..1 under PointClamp
-        // (`Main.cs:2988-2990`, `:65050-65051`); `sprite.wgsl:134-136`
-        // insets non-font instances by `globals.texel * 0.5`, so a zero
-        // texel is the XNA sampling phase.
+        // (`Main.cs:2988-2990`, `:65050-65051`); zero texel keeps the
+        // fragment aberration split inert (A07-0135: uv is edge-to-edge).
         let g = composite_globals([1920.0, 1080.0], [960.0, 540.0], 1.0, 2.5);
         assert_eq!(g.texel, [0.0, 0.0]);
         assert_eq!(g.aberration, 0.0);

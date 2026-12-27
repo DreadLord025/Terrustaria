@@ -1,11 +1,12 @@
 """GenSacrifices: the TSV -> the static sacrifices table (the gen-script
 convention — like GenItemData; a second run must produce an empty diff)."""
 import io
-import os
 import re
 import sys
+from pathlib import Path
 
-os.chdir('C:/Users/DreadLord/Desktop/Terraria-Rust')
+# A10-0080: resolve paths from the script location instead of a hardcoded checkout.
+ROOT = Path(__file__).resolve().parent.parent
 
 GRADES = {
     '': 50, 'a': 50, 'b': 25, 'c': 5, 'd': 1, 'f': 2, 'g': 3, 'h': 10,
@@ -16,10 +17,10 @@ GRADES = {
 # reflects the `public const short NAME = ...;` fields (ItemID.cs:1448+).
 item_names = set(re.findall(
     r'^\s*public const short (\w+) = ',
-    io.open('decompiled/Terraria/ID/ItemID.cs', encoding='utf-8').read(),
+    io.open(ROOT / 'decompiled/Terraria/ID/ItemID.cs', encoding='utf-8').read(),
     re.M))
 
-src = 'decompiled/Terraria.GameContent.Creative.Content.Sacrifices.tsv'
+src = ROOT / 'decompiled/Terraria.GameContent.Creative.Content.Sacrifices.tsv'
 rows = []
 for line in io.open(src, encoding='utf-8'):
     line = line.rstrip('\r\n')
@@ -64,9 +65,11 @@ for name, count in rows:
     out.write('    ("%s", %d),\n' % (name, count))
 out.write('];\n')
 text = out.getvalue()
-dst = 'crates/tr-app/src/creative_sacrifices.rs'
+dst = ROOT / 'crates/tr-app/src/creative_sacrifices.rs'
 if '--check' in sys.argv:
-    current = io.open(dst, encoding='utf-8', newline='').read()
+    # A10-0080 / CreativeItemSacrificesCatalog.cs:19: compare text, not EOL
+    # (universal newlines, like the C# "\r\n|\r|\n" split).
+    current = io.open(dst, encoding='utf-8').read()
     if current != text:
         sys.exit('creative_sacrifices.rs is out of date - rerun tools/GenSacrifices.py')
     print('check ok (%d rows)' % len(rows))

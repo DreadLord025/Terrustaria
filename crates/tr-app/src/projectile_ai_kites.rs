@@ -401,7 +401,9 @@ fn kite_logic(
     let lerp_value = get_lerp_value(5.0, 10.0, num8);
     let y = p.vel.y;
     if num8 > 10.0 {
-        p.vel = Vec2::lerp(p.vel, value2, 0.075 * lerp_value);
+        // A04-0157 / `:49419` — XNA `Vector2.Lerp` is `a + (b - a) * t`, not
+        // glam's `Vec2::lerp` (`a*(1-t) + b*t`, differs by up to 1 ULP).
+        p.vel = p.vel + (value2 - p.vel) * (0.075 * lerp_value);
     }
     p.vel.y = y;
     p.vel.y -= num7;
@@ -1433,5 +1435,26 @@ mod w4_d16_160_tests {
         assert!(p2.active, "a non-toy block does not kill the kite");
         assert_eq!(p2.pos.x, 28.0, "the resolved 1-px x move");
         assert_eq!(rng2.ranges, vec![(0, 3)], "the blocked move's Next(3) roll");
+    }
+
+    /// A04-0157 — the hover steer (`Projectile.cs:49417-49420`, 1.4.6.2)
+    /// uses XNA `Vector2.Lerp` = `a + (b - a) * t`, not glam's
+    /// `Vec2::lerp` (`a*(1-t) + b*t`, up to 1 ULP off).
+    #[test]
+    fn a04_0157_kite_hover_steer_uses_xna_lerp() {
+        let src = include_str!("projectile_ai_kites.rs").replace("\r\n", "\n");
+        let start = src
+            .find("if num8 > 10.0 {")
+            .expect("the hover steer branch exists");
+        let body = &src[start..];
+        let body = &body[..body.find('}').expect("the branch closes")];
+        assert!(
+            body.contains("p.vel + (value2 - p.vel) * (0.075 * lerp_value)"),
+            "the hover steer must expand XNA Lerp: a + (b - a) * t"
+        );
+        assert!(
+            !body.contains("Vec2::lerp("),
+            "glam Vec2::lerp is not XNA Vector2.Lerp"
+        );
     }
 }

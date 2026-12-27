@@ -42,6 +42,17 @@ fn place_pot_runtime(
     rng: &mut UnifiedRandom,
 ) -> bool {
     let mut flag = true;
+    // A06-0077 / `WorldGen.cs:54610-54613` — the Remix centre-strip/underworld
+    // refusal: `remixWorldGen && x > maxTilesX*0.48 && x < maxTilesX*0.52 &&
+    // y > maxTilesY - 220` sets `flag = false` before the 2x2/floor scan (and
+    // skips the `Next(3)` shape roll below).
+    if world.seeds.contains(crate::seeds::SeedFlags::REMIX)
+        && (x as f64) > (world.width as f64) * 0.48
+        && (x as f64) < (world.width as f64) * 0.52
+        && y > world.height - 220
+    {
+        flag = false;
+    }
     for ix in x..x + 2 {
         for jy in (y - 1)..y + 1 {
             if world.tile(ix, jy).is_none_or(|t| t.active()) {
@@ -478,6 +489,9 @@ fn place_tile_with_entities_collect(
             cell.flags |= crate::tile::FLAG_ACTIVE;
             cell.frame_x = 0;
             cell.frame_y = fy;
+            // A06-0078 / `WorldGen.cs:60296` — the arm's own SquareTileFrame;
+            // the common tail (`:60857`) then runs the second 3x3 pass.
+            square_tile_frame_into(world, x, y, kills);
             true
         } else {
             world.tiles[i].active()
@@ -536,7 +550,7 @@ fn place_tile_with_entities_collect(
     }
     // `:60347-60352` — the trap arm (137).
     if num == 137 {
-        return place_trap(world, x, y, 0, forced, kills);
+        return place_trap(world, x, y, 0, forced, entity_free, kills);
     }
     // `:60353-60372` / `:60374-60393` — the hanging-decor arms 136/442: a
     // supported side or floor writes the tile; 136 additionally accepts a
@@ -567,10 +581,10 @@ fn place_tile_with_entities_collect(
         return place_dye_item(world, x, y, 0, kills);
     }
     if num == 19 {
-        return place_platform(world, x, y, 0, forced, kills);
+        return place_platform(world, x, y, 0, forced, entity_free, kills);
     }
     if num == 380 {
-        return place_planter_box(world, x, y, 0, forced, kills);
+        return place_planter_box(world, x, y, 0, forced, entity_free, kills);
     }
     if num == 314 {
         return place_track(world, x, y, 0, kills);
@@ -955,6 +969,33 @@ pub fn place_item_tile_kills_with_rng_players_forced(
     place_item_tile_kills_impl(world, x, y, kind, style, dir, rng, players, forced)
 }
 
+/// The DIRECT `WorldGen.PlaceTile` entry for the net `17` action-1 replay
+/// (`MessageBuffer.cs:1225`: `WorldGen.PlaceTile(num189, num190, num191,
+/// mute: false, forced, -1, num192)`): C# calls `WorldGen.PlaceTile` straight,
+/// NOT `Player.PlaceThing_Tiles_TryPlacing`, so the `TileObjectData.CustomPlace`
+/// registry route (`routes_through_tile_object`, `Player.cs:40164`) never runs
+/// for the packet — every kind takes the legacy arm chain (`place_legacy_tile`,
+/// `WorldGen.cs:59939-60891`). `dir` is not a `WorldGen.PlaceTile` parameter
+/// (the C# `plr = -1` only folds to the `Place4x2` direction 1 inside the
+/// legacy arms). A06-0031.
+pub fn place_legacy_tile_kills_with_rng_players_forced(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    style: i32,
+    rng: &mut UnifiedRandom,
+    players: &[(f32, f32, f32, f32)],
+    forced: bool,
+) -> Option<Vec<super::TileKill>> {
+    let mut kills = Vec::new();
+    if place_legacy_tile(world, x, y, kind, style, &mut kills, rng, players, forced) {
+        Some(kills)
+    } else {
+        None
+    }
+}
+
 fn place_item_tile_kills_impl(
     world: &mut World,
     x: i32,
@@ -1231,7 +1272,9 @@ fn place_item_tile_impl(
             // `WorldGen.SquareTileFrame(tileTargetX, tileTargetY)` runs
             // UNCONDITIONALLY; the Place bool only gates the hook/consume tail
             // (`if (flag) { ... CallPostPlacementPlayerHook ... }`, `:40532-40541`).
-            let placed = crate::tileobject::place_collect_tracked(world, &instance, kills, flattened);
+            // A06-0046 — `TileObject.Place` draws its KillTile / SlopeTile
+            // records on the same active `Main.rand` stream (`rng`).
+            let placed = crate::tileobject::place_collect_tracked(world, &instance, kills, flattened, rng);
             // `SquareTileFrame` is the 3×3 TILE walk only (the C# never runs
             // `SquareWallFrame` here, a18-p2-2); `reframe_tiles_area` leaves
             // `frame_important` tiles intact, so the object's stored frames
@@ -1277,6 +1320,16 @@ fn place_legacy_tile(
     players: &[(f32, f32, f32, f32)],
     forced: bool,
 ) -> bool {
+    // `WorldGen.cs:59970` `Collision.EmptyTile(i, j)` entity half
+    // (`Collision.cs:1363-1374`): the caller's live `(x, y, width, height)`
+    // hitboxes (`players` empty = legacy pass-through). The generic gate and
+    // the solid early arms (19/380/137, which C# checks at the same `:59970`
+    // gate before the arm dispatch) both consult it.
+    let cx = (x as f32) * 16.0;
+    let cy = (y as f32) * 16.0;
+    let entity_free = !players.iter().any(|&(px, py, pw, ph)| {
+        px < cx + 16.0 && px + pw > cx && py < cy + 16.0 && py + ph > cy
+    });
     // Legacy `WorldGen.PlaceTile` dispatcher (`WorldGen.cs:59939`,
     // the case arms at `:60277-60287`/`:60347-60352`/`:60639-60642` and
     // `:60813-60843`): `Main.tileAlch` kinds go to `PlaceAlch`, tile 380 has
@@ -1314,14 +1367,17 @@ fn place_legacy_tile(
         // `WorldGen.cs:60774-60777` ignores PlaceAlch's return and falls to the
         // common tail (`:60852-60859`): an active cell (a fresh herb OR a
         // surviving active occupant that PlaceAlch refused at `:45830`) is
-        // re-framed and the call answers `true`.
+        // re-framed and the call answers `true`. `PlaceAlch` itself never
+        // re-frames (`:45908-45913`).
         let placed_by_alch = place_alch(world, x, y, style);
         let placed = world.tile(x, y).is_some_and(|t| t.active());
-        if placed && !placed_by_alch {
-            touch(world, x, y);
-            // `:60852-60859` — the common tail on the surviving active
-            // occupant: `SquareWallFrame` under `TruncatesWalls`, then the
-            // exact 3x3 `SquareTileFrame` (not the radius-2 `after_edit`).
+        if placed {
+            if !placed_by_alch {
+                touch(world, x, y);
+            }
+            // `:60852-60859` — the common tail on the active cell:
+            // `SquareWallFrame` under `TruncatesWalls`, then the exact 3x3
+            // `SquareTileFrame` (not the radius-2 `after_edit`).
             let occupant = world.tile(x, y).map_or(0, |t| t.kind);
             if td::SET_TRUNCATES_WALLS.has(occupant) {
                 framing::reframe_walls_area(world, x, y, 1, true);
@@ -1331,10 +1387,10 @@ fn place_legacy_tile(
         return placed;
     }
     if kind == 380 {
-        return place_planter_box(world, x, y, style, forced, kills);
+        return place_planter_box(world, x, y, style, forced, entity_free, kills);
     }
     if kind == 19 {
-        return place_platform(world, x, y, style, forced, kills);
+        return place_platform(world, x, y, style, forced, entity_free, kills);
     }
     if kind == 314 {
         return place_track(world, x, y, style, kills);
@@ -1346,7 +1402,7 @@ fn place_legacy_tile(
         return place_crystal_shard(world, x, y, style, kills);
     }
     if kind == 137 {
-        return place_trap(world, x, y, style, forced, kills);
+        return place_trap(world, x, y, style, forced, entity_free, kills);
     }
     if kind == 227 {
         return place_dye_item(world, x, y, style, kills);
@@ -1469,7 +1525,9 @@ fn place_legacy_tile(
         let Some(prev) = world.tile(x, y).copied() else {
             return false;
         };
-        if prev.liquid > 0 {
+        // A06-0079 / `:60051` — `tile.liquid > 0 || tile.checkingLiquid()`
+        // (`:60065` lists 529 among the refused kinds).
+        if prev.liquid > 0 || world.is_checking_liquid(x, y) {
             return false;
         }
         let Some(prev) = legacy_pre_clear(world, x, y, 529) else {
@@ -1574,14 +1632,6 @@ fn place_legacy_tile(
         }
         return finish_legacy_arm_tail(world, x, y, prev, kills);
     }
-    // `WorldGen.cs:59970` `Collision.EmptyTile(i, j)`: the player half of the
-    // occupancy veto over the caller's live `(x, y, width, height)` hitboxes
-    // (`Collision.cs:1363-1374`; `players` empty = legacy pass-through).
-    let cx = (x as f32) * 16.0;
-    let cy = (y as f32) * 16.0;
-    let entity_free = !players.iter().any(|&(px, py, pw, ph)| {
-        px < cx + 16.0 && px + pw > cx && py < cy + 16.0 && py + ph > cy
-    });
     // Legacy single-tile route (`WorldGen.PlaceTile`).
     place_tile_with_entities_collect(world, x, y, kind, entity_free, rng, kills, forced)
 }
@@ -1761,10 +1811,10 @@ fn finish_legacy_arm_tail(
 /// to `PlaceObject` ([`place_object_with_landed_rng`]) and the herb seeds
 /// (`Main.tileAlch` 82/83/84) to [`place_alch`]. The arms still unported
 /// (`10` door, `171` Xmas tree, `139`/`35` music-box, `567` gnome, `27`
-/// sunflower, `55`/`425`/`510`/`511` signs, `85`/`376`/`457` 2x2-horizontal,
-/// `209` cannon) reserve the cleared cell (the `:60070-60079` pre-Clear the
-/// C# mutated before the arm) rather than silently falling into the
-/// single-tile default write. `style` is the direct-wrapper `0`.
+/// sunflower, `55`/`425`/`510`/`511` signs, `209` cannon) reserve the cleared
+/// cell (the `:60070-60079` pre-Clear the C# mutated before the arm) rather
+/// than silently falling into the single-tile default write; `85`/`376`/`457`
+/// ride `Place2x2Horizontal`. `style` is the direct-wrapper `0`.
 /// `true` = the kind is an arm (handled or reserved); `false` = the generic
 /// default write owns it. The caller runs the `:60852-60859` common tail.
 fn legacy_furniture_arm(
@@ -1896,9 +1946,15 @@ fn legacy_furniture_arm(
         | 509 | 657 | 658 | 720 | 721 | 725 | 465 | 531 | 591 | 592 => {
             ph::place_2x_x(world, x, y, kind, 0)
         }
+        // `:60342-60345` 457 + `:60768-60771` 85/376 `Place2x2Horizontal(i, j,
+        // kind, style)`: a refusal leaves the pre-Cleared cell inactive so the
+        // caller's common tail answers `false` (A06-0080).
+        85 | 376 | 457 => {
+            let _ = ph::place_2x2_horizontal(world, x, y, kind, 0);
+        }
         // Arms whose `Place*` helper is not yet ported to the runtime stream:
         // reserve the cell (no single-tile default write).
-        10 | 171 | 139 | 35 | 567 | 27 | 55 | 425 | 510 | 511 | 85 | 376 | 457 | 209 => {}
+        10 | 171 | 139 | 35 | 567 | 27 | 55 | 425 | 510 | 511 | 209 => {}
         _ => return false,
     }
     true
@@ -1949,15 +2005,18 @@ fn place_trap(
     y: i32,
     style: i32,
     forced: bool,
+    entity_free: bool,
     kills: &mut Vec<super::TileKill>,
 ) -> bool {
     let Some(prev) = world.tile(x, y).copied() else {
         return false;
     };
     // `WorldGen.cs:59970` + `:60347-60352`: the 137 arm has no gate of its
-    // own (`active/type/frameY`), so only the occupancy refusal is skipped
-    // when `forced`.
-    if prev.active() && !forced {
+    // own (`active/type/frameY`). The `:59970` gate is `forced ||
+    // Collision.EmptyTile(i, j) || !Main.tileSolid[num]` — tile 137 is solid
+    // (unless the live generation slot is off) and has no convert case, so
+    // `EmptyTile` requires both an inactive cell AND no entity overlap.
+    if !(forced || (!prev.active() && entity_free) || !world.tile_solid_live(137)) {
         return false;
     }
     let i = world.index(x, y);
@@ -2107,7 +2166,7 @@ pub fn place_object_with_landed_rng(
     );
     let mut instance = instance?; // `:51959-51962` (`CanPlace`'s null-data refusal)
     instance.random = random; // `:51964` - the forced roll overrides CanPlace's
-    let landed = crate::tileobject::place(world, &instance);
+    let landed = crate::tileobject::place(world, &instance, rand);
     if landed {
         // `:51967` - `SquareTileFrame(x, y)` (resetFrame: true default) - the
         // 3×3 TILE walk only (`:81694-81705`; a18-p2-2: `reframe_area`'s wall
@@ -2134,8 +2193,8 @@ pub fn place_object_with_landed_rng(
 /// `ItemID.Sets.WaterTorches` (`ItemID.cs:1372`); those three resolve their
 /// `TileObjectData` sub-tile (`D_4_S8/S11/S17`, all `WaterPlacement.Allowed`),
 /// so the `WaterPlacement != Allowed` refusal never fires for them. The C#
-/// also reads `tile.checkingLiquid()` — the port's tile flags carry no
-/// checking bit (`tile.rs`), so that half folds to false (ANALYSIS).
+/// also reads `tile.checkingLiquid()`; the port reads it through the
+/// runtime-published `World::is_checking_liquid` snapshot (A06-0079).
 pub fn place_torch(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     place_torch_collect(world, x, y, style, &mut Vec::new())
 }
@@ -2164,7 +2223,8 @@ fn place_torch_collect(
     let was_active = prev.active();
     // `:60051-60061` — the liquid gate (module doc). `TileID.Sets.Torches[4]`
     // is true, so the arm always judges a torch cell with liquid.
-    if prev.liquid > 0 {
+    // A06-0079 — the full C# gate `tile.liquid > 0 || tile.checkingLiquid()`.
+    if prev.liquid > 0 || world.is_checking_liquid(x, y) {
         // `:60055` — `num == 4 && style != 8 && style != 11 && style != 17`.
         if !matches!(style, 8 | 11 | 17) {
             return false;
@@ -2419,7 +2479,9 @@ fn only_shimmer_ocean_worlds(world: &World) -> bool {
 /// cell as it found it. The `WorldGen.PlaceTile` `:60070-60079` pre-arm
 /// Clear/reset is the dispatcher's (`place_item_tile_impl`'s `Main.tileAlch`
 /// arm); direct `PlaceAlch` callers (e.g. `PlaceSuitableHerbHere`) skip it,
-/// exactly like the C#.
+/// exactly like the C#. `PlaceAlch` also performs no `SquareTileFrame`
+/// (`WorldGen.cs:45908-45913`); that tail belongs to the `WorldGen.PlaceTile`
+/// dispatcher only (`:60852-60859`).
 pub fn place_alch(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     // `WorldGen.cs:45820-45827` — the C# null-creates both cells; the port
     // requires them in-world (an out-of-world write would be lost anyway).
@@ -2477,12 +2539,14 @@ pub fn place_alch(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     world.set_invisible_block(x, y, soil_echo);
     touch(world, x, y);
     // `Main.tileFrameImportant[82..84]` are boot statics (`Main.cs:7971-7973`);
-    // mirror all three so the re-frame below keeps the fresh herb and any
-    // sibling-stage herbs in the 3x3 (their frames are hand-written).
+    // mirror all three so the caller's re-frame keeps the fresh herb and any
+    // sibling-stage herbs in the 3x3 (their frames are hand-written). `PlaceAlch`
+    // itself never re-frames (`WorldGen.cs:45908-45913`): the `PlaceTile` common
+    // tail (`:60852-60859`) runs `SquareTileFrame` once, and direct callers
+    // (`PlaceSuitableHerbHere`, `:46393-46423`) none (A06-0082).
     for alch_kind in crate::tileobject::TILE_ALCH {
         ensure_frame_important(world, *alch_kind);
     }
-    let _ = square_tile_frame(world, x, y);
     true
 }
 
@@ -2501,16 +2565,19 @@ fn place_planter_box(
     y: i32,
     style: i32,
     forced: bool,
+    entity_free: bool,
     kills: &mut Vec<super::TileKill>,
 ) -> bool {
     let Some(prev) = world.tile(x, y).copied() else {
         return false;
     };
     // B3-21 - no wall refusal (the C# `PlaceTile` head has none).
-    // `WorldGen.cs:59970` — the occupancy refusal is skipped when `forced`
-    // (`forced = true` passes the gate and the 380 arm `:60823-60826` has no
-    // further gate: it overwrites an active occupant like the C#).
-    if prev.active() && !forced {
+    // `WorldGen.cs:59970` — the gate is `forced || Collision.EmptyTile(i, j)
+    // || !Main.tileSolid[num]` (tile 380 is solid and has no convert case), so
+    // a non-forced placement refuses an active occupant OR an entity overlap.
+    // The 380 arm `:60823-60826` itself has no further gate: `forced` overwrites
+    // an active occupant like the C#.
+    if !(forced || (!prev.active() && entity_free) || !world.tile_solid_live(380)) {
         return false;
     }
     let i = world.index(x, y);
@@ -2621,16 +2688,19 @@ fn place_platform(
     y: i32,
     style: i32,
     forced: bool,
+    entity_free: bool,
     kills: &mut Vec<super::TileKill>,
 ) -> bool {
     let Some(prev) = world.tile(x, y).copied() else {
         return false;
     };
     // B3-21 - no wall refusal.
-    // `WorldGen.cs:59970` — the occupancy refusal is skipped when `forced`
-    // (`forced = true` passes the gate and the 19 arm `:60818-60822` has no
-    // further gate: it overwrites an active occupant like the C#).
-    if prev.active() && !forced {
+    // `WorldGen.cs:59970` — the gate is `forced || Collision.EmptyTile(i, j)
+    // || !Main.tileSolid[num]` (tile 19 is solid and has no convert case), so
+    // a non-forced placement refuses an active occupant OR an entity overlap.
+    // The 19 arm `:60818-60822` has no further gate: `forced` overwrites an
+    // active occupant like the C#.
+    if !(forced || (!prev.active() && entity_free) || !world.tile_solid_live(19)) {
         return false;
     }
     let i = world.index(x, y);
@@ -2701,12 +2771,20 @@ pub fn place_chest(world: &mut World, x: i32, y: i32, kind: u16, style: i32) -> 
         &mut rand,
         world.tile_object_random_cache,
     );
+    // A06-0046 — `TileObject.Place`'s KillTile/SlopeTile draws stay on the
+    // same stream restored to `world.place_rng` after.
+    let out = match instance {
+        Some(instance) => {
+            if crate::tileobject::place(world, &instance, &mut rand) {
+                Some((instance.x_coord, instance.y_coord))
+            } else {
+                None
+            }
+        }
+        None => None,
+    };
     world.place_rng = rand;
-    let instance = instance?;
-    if !crate::tileobject::place(world, &instance) {
-        return None;
-    }
-    Some((instance.x_coord, instance.y_coord))
+    out
 }
 
 #[cfg(test)]
@@ -4520,6 +4598,328 @@ mod tests {
         assert_eq!(
             (drops[0].tile_kind, drops[0].style, drops[0].x, drops[0].y),
             (4, 5, 10, 10)
+        );
+    }
+
+    /// A06-0081 — the solid legacy early arms 19/380/137 must go through the
+    /// `WorldGen.PlaceTile` `:59970` gate BEFORE the arm dispatch:
+    /// `forced || Collision.EmptyTile(i, j) || !tileSolid[num] || convert`
+    /// (`Collision.EmptyTile` = inactive cell AND no player/NPC hitbox overlap,
+    /// `Collision.cs:1361-1383`). A non-forced placement over an entity box is
+    /// refused; `forced` or a non-overlapping box keeps the arm's write.
+    #[test]
+    fn a06_0081_solid_early_arms_respect_empty_tile_entity_veto() {
+        // Cell (10, 19) spans pixels (160..176, 304..320); this 20x42
+        // player-like box straddles it, the far box does not.
+        let overlapping = [(162.0f32, 306.0f32, 20.0f32, 42.0f32)];
+        let far = [(0.0f32, 0.0f32, 16.0f32, 16.0f32)];
+        for kind in [19u16, 380, 137] {
+            assert!(
+                crate::tiledata::TILE_SOLID.has(kind),
+                "kind {kind} is a solid early arm"
+            );
+            // Non-forced + entity overlap: refused before the pre-Clear.
+            let mut w = object_world();
+            let before = w.revision;
+            assert!(
+                place_item_tile_kills_with_rng_players_forced(
+                    &mut w,
+                    10,
+                    19,
+                    kind,
+                    0,
+                    1,
+                    &mut UnifiedRandom::new(0),
+                    &overlapping,
+                    false,
+                )
+                .is_none(),
+                "kind {kind}: entity overlap vetoes the non-forced placement"
+            );
+            assert!(
+                !w.tile(10, 19).unwrap().active(),
+                "kind {kind}: nothing written on refusal"
+            );
+            assert_eq!(w.revision, before, "kind {kind}: refusal writes nothing");
+            // Non-forced, no entity overlap: places.
+            let mut w = object_world();
+            assert!(
+                place_item_tile_kills_with_rng_players_forced(
+                    &mut w,
+                    10,
+                    19,
+                    kind,
+                    0,
+                    1,
+                    &mut UnifiedRandom::new(0),
+                    &far,
+                    false,
+                )
+                .is_some(),
+                "kind {kind}: a non-overlapping box does not veto"
+            );
+            assert!(w.tile(10, 19).is_some_and(|t| t.active() && t.kind == kind));
+            // `forced` bypasses the `Collision.EmptyTile` gate.
+            let mut w = object_world();
+            assert!(
+                place_item_tile_kills_with_rng_players_forced(
+                    &mut w,
+                    10,
+                    19,
+                    kind,
+                    0,
+                    1,
+                    &mut UnifiedRandom::new(0),
+                    &overlapping,
+                    true,
+                )
+                .is_some(),
+                "kind {kind}: forced bypasses the entity half"
+            );
+            assert!(w.tile(10, 19).is_some_and(|t| t.active() && t.kind == kind));
+        }
+    }
+
+    /// A06-0082 — `WorldGen.PlaceAlch` (`WorldGen.cs:45818-45917`) never calls
+    /// `SquareTileFrame`; the single 3x3 re-frame belongs to the
+    /// `WorldGen.PlaceTile` common tail (`:60852-60859`). A direct `place_alch`
+    /// call (`PlaceSuitableHerbHere`, `:46393-46423`) leaves the 3x3 ring
+    /// untouched, while the `place_item_tile` dispatcher still runs the tail.
+    #[test]
+    fn a06_0082_place_alch_direct_skips_square_tile_frame() {
+        // Direct PlaceAlch (dirt soil, style 2 Blinkroot): the ring cell keeps
+        // its stale paint/slope (no 3x3 SquareTileFrame ran).
+        let mut w = soil_world(0);
+        let ring = w.index(9, 18);
+        w.tiles[ring].set_paint(5);
+        w.tiles[ring].set_slope(2);
+        assert!(place_alch(&mut w, 10, 19, 2));
+        let herb = *w.tile(10, 19).unwrap();
+        assert!(herb.active() && herb.kind == 82 && herb.frame_x == 36);
+        let ring_t = *w.tile(9, 18).unwrap();
+        assert_eq!(
+            (ring_t.paint(), ring_t.slope()),
+            (5, 2),
+            "direct PlaceAlch runs no SquareTileFrame (no 3x3 ring clear)"
+        );
+        // Dispatcher route (PlaceTile common tail) still runs SquareTileFrame
+        // once: the identical ring cell is cleared.
+        let mut w = soil_world(0);
+        let ring = w.index(9, 18);
+        w.tiles[ring].set_paint(5);
+        w.tiles[ring].set_slope(2);
+        assert!(place_item_tile(&mut w, 10, 19, 82, 2, 1));
+        let herb = *w.tile(10, 19).unwrap();
+        assert!(herb.active() && herb.kind == 82 && herb.frame_x == 36);
+        let ring_t = *w.tile(9, 18).unwrap();
+        assert_eq!(
+            (ring_t.paint(), ring_t.slope()),
+            (0, 0),
+            "the PlaceTile common tail still runs SquareTileFrame once"
+        );
+    }
+
+    /// A06-0077 — `WorldGen.PlacePot` (`WorldGen.cs:54610-54613`) refuses the
+    /// Remix centre strip `0.48W < x < 0.52W` below `maxTilesY - 220` before
+    /// the 2x2/floor scan and the `Next(3)` shape roll.
+    #[test]
+    fn a06_0077_pot_remix_centre_strip_refused() {
+        use crate::seeds::SeedFlags;
+        // object_world is 40x40: 0.48*40 = 19.2, 0.52*40 = 20.8 → x = 20 is in
+        // the strip; y = 19 > 40 - 220 = -180.
+        let mut w = object_world();
+        w.seeds.insert(SeedFlags::REMIX);
+        assert!(!place_tile(&mut w, 20, 19, 28), "remix strip refuses the pot");
+        assert!(!w.tile(20, 19).unwrap().active(), "no pot cell written");
+        assert!(!w.tile(21, 19).unwrap().active(), "no second pot column");
+        assert_eq!(w.tile(21, 19).unwrap().kind, 0);
+        // Outside the strip (x = 10) the Remix world still places the pot.
+        let mut w = object_world();
+        w.seeds.insert(SeedFlags::REMIX);
+        assert!(place_tile(&mut w, 10, 19, 28), "outside the strip places");
+        // `PlacePot`: frameX = Next(3)*36 (+18 per column), frameY =
+        // (row+1)*18 + style*36 (`WorldGen.cs:54638-54648`).
+        let top_left = *w.tile(10, 18).unwrap();
+        let top_right = *w.tile(11, 18).unwrap();
+        let bottom_left = *w.tile(10, 19).unwrap();
+        let bottom_right = *w.tile(11, 19).unwrap();
+        for (cx, cy, t) in [
+            (10, 18, top_left),
+            (11, 18, top_right),
+            (10, 19, bottom_left),
+            (11, 19, bottom_right),
+        ] {
+            assert!(t.active() && t.kind == 28, "pot cell ({cx},{cy})");
+        }
+        assert_eq!(top_left.frame_x % 36, 0, "Next(3)*36 shape row");
+        assert_eq!(top_right.frame_x, top_left.frame_x + 18);
+        assert_eq!(bottom_right.frame_x, top_right.frame_x);
+        assert_eq!(bottom_left.frame_x, top_left.frame_x);
+        assert_eq!(top_left.frame_y % 36, 0, "style*36 row");
+        assert_eq!(bottom_left.frame_y, top_left.frame_y + 18);
+        assert_eq!(bottom_right.frame_y, bottom_left.frame_y);
+        assert_eq!(top_right.frame_y, top_left.frame_y);
+        // A classic world places the same centre-strip cell.
+        let mut w = object_world();
+        assert!(place_tile(&mut w, 20, 19, 28), "classic centre places");
+        assert!(w.tile(20, 19).is_some_and(|t| t.active() && t.kind == 28));
+    }
+
+    /// A06-0078 — the legacy 178 (exposed gems) arm runs its own
+    /// `SquareTileFrame` (`WorldGen.cs:60296`) in addition to the common tail
+    /// (`:60857`), like C#. Source-scan + a legacy-path placement sanity check.
+    #[test]
+    fn a06_0078_legacy_178_arm_runs_two_square_tile_frames() {
+        let src = include_str!("place.rs").replace("\r\n", "\n");
+        let start = src.find("if num == 178 {").expect("178 arm");
+        let rel_end = src[start..].find("if num == 184 {").expect("184 arm follows");
+        let arm = &src[start..start + rel_end];
+        assert_eq!(
+            arm.matches("square_tile_frame_into(world, x, y, kills);").count(),
+            2,
+            "178 arm: arm SquareTileFrame (:60296) + common tail (:60857)"
+        );
+        // Legacy wrapper path: the gem places on the solid floor anchor.
+        let mut w = object_world();
+        assert!(place_tile(&mut w, 10, 19, 178), "178 placed on the floor anchor");
+        let t = *w.tile(10, 19).unwrap();
+        assert!(t.active() && t.kind == 178);
+        assert_eq!(t.frame_x, 0);
+        assert_eq!(t.frame_y % 18, 0, "frameY is a Next(3)*18 row");
+    }
+
+    /// A06-0079 — the `:60051` gate is `tile.liquid > 0 ||
+    /// tile.checkingLiquid()`: the 529 sea-oat early branch and the torch arm
+    /// (`place_torch_collect`) must refuse a cell only flagged checking-liquids
+    /// (before the pre-arm Clear, so the stale cell survives).
+    #[test]
+    fn a06_0079_checking_liquid_refuses_529_and_torch() {
+        let seed_stale = |w: &mut World| {
+            let i = w.index(10, 19);
+            w.tiles[i].set_paint(5);
+            w.tiles[i].set_slope(2);
+            w.tiles[i].frame_x = 36;
+            w.tiles[i].flags |= crate::tile::FLAG_HALF_BRICK;
+        };
+        // 529 sea oat: checking_liquid refuses before the pre-Clear.
+        let mut w = object_world();
+        seed_stale(&mut w);
+        w.checking_liquid = vec![w.index(10, 19) as u32];
+        assert!(!place_tile(&mut w, 10, 19, 529), "checking liquid refuses 529");
+        let t = *w.tile(10, 19).unwrap();
+        assert!(!t.active());
+        assert_eq!((t.paint(), t.slope(), t.frame_x), (5, 2, 36), "gate before Clear");
+        assert!(t.half_brick(), "gate before the half-brick clear");
+        // Control: same stale cell without the flag passes the gate (and the
+        // arm's pre-Clear wipes the paint before the soil probe refuses).
+        let mut w = object_world();
+        seed_stale(&mut w);
+        assert!(!place_tile(&mut w, 10, 19, 529), "stone is not sea-oat sand");
+        let t = *w.tile(10, 19).unwrap();
+        assert_eq!((t.paint(), t.slope()), (0, 0), "pre-Clear ran without the flag");
+
+        // Torch (style 0): checking_liquid refuses before its Clear/reset.
+        let mut w = object_world();
+        seed_stale(&mut w);
+        w.checking_liquid = vec![w.index(10, 19) as u32];
+        assert!(!place_item_tile(&mut w, 10, 19, 4, 0, 1), "checking liquid refuses the torch");
+        let t = *w.tile(10, 19).unwrap();
+        assert!(!t.active(), "no torch landed");
+        assert_eq!((t.paint(), t.slope(), t.frame_x), (5, 2, 36), "gate before Clear");
+        // Control: without the flag the same cell places a torch.
+        let mut w = object_world();
+        seed_stale(&mut w);
+        assert!(place_item_tile(&mut w, 10, 19, 4, 0, 1), "dry torch places");
+        assert!(w.tile(10, 19).is_some_and(|t| t.active() && t.kind == 4));
+    }
+
+    /// A06-0080 — `WorldGen.Place2x2Horizontal` (`WorldGen.cs:44300-44356`) on
+    /// the legacy `PlaceTile` arms 85/376/457: 2x2 empty body over two
+    /// `SolidTile2` floor columns, `frameX = 36*style + 18*k`, `frameY = 18*l`.
+    #[test]
+    fn a06_0080_legacy_2x2_horizontal_arm_places_85_376_457() {
+        use crate::worldgen::place_helpers::place_2x2_horizontal;
+        for kind in [85u16, 376, 457] {
+            let mut w = object_world();
+            assert!(place_tile(&mut w, 10, 19, kind), "kind {kind} places");
+            for (cx, fx) in [(10i32, 0i16), (11, 18)] {
+                for (cy, fy) in [(18i32, 0i16), (19, 18)] {
+                    let t = *w.tile(cx, cy).unwrap();
+                    assert!(t.active() && t.kind == kind, "kind {kind} cell ({cx},{cy})");
+                    assert_eq!(
+                        (t.frame_x, t.frame_y),
+                        (fx, fy),
+                        "kind {kind} frame ({cx},{cy})"
+                    );
+                }
+            }
+        }
+        // Style 3 on the helper: frameX = 36*3 + 18*k.
+        let mut w = object_world();
+        assert!(place_2x2_horizontal(&mut w, 10, 19, 85, 3));
+        assert_eq!(w.tile(10, 18).unwrap().frame_x, 108);
+        assert_eq!(w.tile(11, 18).unwrap().frame_x, 126);
+        assert_eq!(w.tile(10, 19).unwrap().frame_y, 18);
+        // A gap under the second floor column refuses; the pre-Cleared cell
+        // stays inactive and the common tail answers false.
+        let mut w = object_world();
+        let k1120 = w.index(11, 20);
+        w.tiles[k1120] = Tile::default();
+        assert!(!place_tile(&mut w, 10, 19, 85), "missing x+1 floor refuses");
+        assert!(!w.tile(10, 19).unwrap().active());
+        assert!(!w.tile(11, 19).unwrap().active());
+        // An occupied 2x2 body cell refuses and keeps the occupant.
+        let mut w = object_world();
+        set_active(&mut w, 11, 18, 1);
+        assert!(!place_tile(&mut w, 10, 19, 85), "occupied body refuses");
+        assert!(!w.tile(10, 19).unwrap().active());
+        assert!(w.tile(11, 18).is_some_and(|t| t.active() && t.kind == 1));
+        // Border guard (`x - 2 < 0`, `x + 3 > maxTilesX`).
+        let mut w = object_world();
+        assert!(!place_2x2_horizontal(&mut w, 1, 19, 85, 0), "x < 2 border guard");
+        assert!(!place_2x2_horizontal(&mut w, 38, 19, 85, 0), "x + 3 > width guard");
+    }
+
+    /// A06-0031 — the direct `WorldGen.PlaceTile` entry (`MessageBuffer.cs:1225`,
+    /// net-17 action 1) bypasses the `TileObjectData.CustomPlace` registry route
+    /// (`Player.cs:40164`): kind 79 (bed, `uses_custom_can_place = true`) takes
+    /// `Place4x2(direction: 1)` (`WorldGen.cs:60799-60809`, `plr = -1`) instead
+    /// of the registry `Place` frames (frameX 0..54).
+    #[test]
+    fn a06_0031_net17_place_tile_bypasses_the_tile_object_route() {
+        assert!(crate::tileobject::routes_through_tile_object(79, 0));
+        let mut w = object_world();
+        let mut rng = super::super::tests::rng();
+        let kills = place_legacy_tile_kills_with_rng_players_forced(
+            &mut w,
+            10,
+            19,
+            79,
+            0,
+            &mut rng,
+            &[],
+            false,
+        );
+        assert!(kills.is_some(), "the legacy Place4x2 arm placed the bed");
+        for col in 9..=12 {
+            for row in 18..=19 {
+                let t = *w.tile(col, row).unwrap();
+                assert!(t.active() && t.kind == 79, "bed cell ({col},{row})");
+            }
+            assert_eq!(
+                w.tile(col, 18).unwrap().frame_x,
+                72 + 18 * (col - 9) as i16,
+                "Place4x2 direction 1 sheet half (col {col})"
+            );
+            assert_eq!(w.tile(col, 19).unwrap().frame_y, 18);
+        }
+        // The Player item route still rides the registry for the same kind.
+        let mut w = object_world();
+        assert!(place_item_tile(&mut w, 10, 19, 79, 0, -1));
+        assert_eq!(
+            w.tile(9, 18).unwrap().frame_x,
+            0,
+            "TileObject.Place route keeps frameX 0"
         );
     }
 }

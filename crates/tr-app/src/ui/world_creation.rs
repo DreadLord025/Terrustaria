@@ -498,9 +498,11 @@ impl NewWorldDraft {
     fn random_name_for_default(world_count: usize) -> String {
         let mut rng = UnifiedRandom::new(world_count as i32 + 1);
         let name = random_world_name(&mut rng);
-        if name.is_empty() {
-            // Missing `RandomWorldName_*` pools (no localization sources):
-            // the old `NewWorldClick` fallback keeps the plate non-empty.
+        if name.is_empty() && crate::env::shot_set() {
+            // A08-0401 / `UIWorldCreation.cs:1027`: with missing
+            // `RandomWorldName_*` pools vanilla assigns `""` and the Create
+            // path prompts via the name keyboard; only the TR_SHOT capture
+            // keeps the stand-in so two shots stay SHA-equal.
             Self::stand_in_name(world_count)
         } else {
             name
@@ -536,7 +538,13 @@ const COPIED_SEED_OPTION_ORDER: [tr_core::seeds::SeedOptionId; 9] = [
 /// tolerates surrounding whitespace; a failed parse must NOT consume the text).
 fn take_seed_option_value(rest: &mut &str) -> Option<i32> {
     let (head, tail) = rest.split_once('.')?;
-    let value = head.trim().parse::<i32>().ok()?;
+    // A08-0402 / `WorldFileData.cs:287`: `int.TryParse` (`NumberStyles.Integer`)
+    // trims ASCII whitespace only (U+0009..U+000D, U+0020), like
+    // `tr_core::seeds::translate_seed`; non-ASCII spaces make the parse fail.
+    let value = head
+        .trim_matches(|c: char| c.is_ascii_whitespace())
+        .parse::<i32>()
+        .ok()?;
     *rest = tail;
     Some(value)
 }
@@ -579,73 +587,28 @@ fn select_random_text(rng: &mut UnifiedRandom, prefix: &str, check_conditions: b
 }
 
 /// `LocalizedText.FormatWith(new { Adjective, Location, Noun })`
-/// (`UIWorldCreation.cs:1015-1021` → `LocalizedText.cs:100-107`): the template
-/// is a `VariableText` (`VariableText.cs:29-118`). A `{Name}` match is a
-/// variable lookup (`[a-zA-Z][\w.]*`); an unknown name fails
-/// `CheckConditionsAndLoadArgs` (`:85-95`), so `FormatWith` falls back to
-/// `Value` — the raw template (`LocalizedText.cs:17-27`,
-/// `VariableText.cs:115-118`). A condition prefix is only `?` or `?!`
-/// (`(\?!?)?`): `{?Name}` requires a true lookup, but the anonymous object's
-/// string is not a bool (`as bool? ?? false`), so it fails to the raw
-/// template; `{?!Name}` requires false, passes, and is stripped from the
-/// output while the other placeholders substitute. A lone `{!Name}` is not
-/// matched by the regex at all: it stays literal and scanning continues.
-/// The substitution is all-or-nothing, never partial.
+/// (`UIWorldCreation.cs:1015-1021` → `LocalizedText.cs:100-107,195-207`): the
+/// template is a `VariableText` (`VariableText.cs:29-118`). Reuse tr-core's
+/// port (`LocalizedText::value_with`: .NET `\w` matcher, `{{`/`}}` escapes and
+/// the `string.Format` pass) so the placeholder grammar and the final formatting
+/// match C# exactly (A08-0403). A name the anonymous object lacks falls back to
+/// `Lang.GetGlobalSubstitution(name)` (`LocalizedText.cs:205`, A08-0405): a
+/// global bool feeds `{?Name}`/`{?!Name}`, a global string/boxed value
+/// substitutes `{Name}`. A lookup that still resolves null fails `TryFormat`,
+/// so `FormatWith` falls back to the raw template; `{?Name}` requires a true
+/// bool lookup (a string is not a bool), `{?!Name}` passes on the same false
+/// result and is stripped. All-or-nothing, never partial.
 fn format_world_name(composition: &str, adjective: &str, location: &str, noun: &str) -> String {
-    let mut out = String::with_capacity(composition.len());
-    let mut rest = composition;
-    while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
-        let after = &rest[open + 1..];
-        let Some(close) = after.find('}') else {
-            out.push_str(&rest[open..]);
-            return out;
+    let text = tr_core::localization::LocalizedText::new("", composition, false);
+    text.value_with(&|name| {
+        let value = match name {
+            "Adjective" => adjective.to_string(),
+            "Location" => location.to_string(),
+            "Noun" => noun.to_string(),
+            _ => return crate::lang::substitution(name),
         };
-        let inner = &after[..close];
-        // `_substitutionRegex = new Regex("{(\\?!?)?([a-zA-Z][\\w\\.]*)}")`
-        // (`VariableText.cs:29`): group 1 is an optional `?` followed by an
-        // optional `!` (`?` or `?!` only), group 2 starts ASCII-alpha and
-        // continues with .NET `\w` (Unicode word chars) or `.`.
-        let (required, name) = if let Some(name) = inner.strip_prefix("?!") {
-            (Some(false), name)
-        } else if let Some(name) = inner.strip_prefix('?') {
-            (Some(true), name)
-        } else {
-            (None, inner)
-        };
-        let mut chars = name.chars();
-        let is_placeholder = matches!(chars.next(), Some(c) if c.is_ascii_alphabetic())
-            && chars.all(|c| c.is_alphanumeric() || c == '_' || c == '.');
-        if !is_placeholder {
-            // Not matched by the regex at this `{`: the brace text stays
-            // literal; continue scanning after the `{` so a later valid
-            // placeholder can still match.
-            out.push('{');
-            rest = after;
-            continue;
-        }
-        rest = &after[close + 1..];
-        if let Some(required_value) = required {
-            // `CheckConditionsAndLoadArgs` (`VariableText.cs:74-84`): a string
-            // property is not a bool, so `(lookup as bool?) ?? false` is
-            // false. `?!` (RequiredValue false) passes and is stripped;
-            // `?` (RequiredValue true) fails, so `FormatWith` returns `Value`.
-            if required_value {
-                return composition.to_string();
-            }
-            continue;
-        }
-        match name {
-            "Adjective" => out.push_str(adjective),
-            "Location" => out.push_str(location),
-            "Noun" => out.push_str(noun),
-            // A lookup the anonymous object lacks: `FormatWith` returns
-            // `Value`, the untouched template.
-            _ => return composition.to_string(),
-        }
-    }
-    out.push_str(rest);
-    out
+        Some(tr_core::localization::Substitution::Text(value))
+    })
 }
 
 /// One `AssignRandomWorldName` iteration (`UIWorldCreation.cs:1009-1027`) —
@@ -1295,9 +1258,9 @@ const DARK_GRAY: [u8; 4] = [169, 169, 169, 255];
 /// `dimensions + (4, 4)` (`:74`), then the 84x84 `PreviewBorder` at the
 /// element origin (`:131`). The bg layer draws White; the size/evil layers
 /// and the bunny draw the difficulty tint (`color`, `:75-91`), the Master
-/// bunny multiplied `* 1.2` (`:125`) through the XNA `(byte)` wrap — e.g.
-/// White → (50, 50, 50, 50), DarkGray → (202, 202, 202, 50): the vanilla
-/// Master bunny draws translucent.
+/// bunny multiplied `* 1.2` (`:125`) through the XNA `Color * float` clamp — e.g.
+/// White → (255, 255, 255, 255), DarkGray → (202, 202, 202, 255): the vanilla
+/// Master bunny stays opaque.
 pub fn draw_preview(r: &mut SpriteRenderer, lookups: &assets::Lookups, l: &Layout, draft: &NewWorldDraft) {
     let (bg, size, evil, bunny) = preview_layers(draft);
     let pos = [l.preview[0] + 4.0, l.preview[1] + 4.0]; // `:74`
@@ -1338,8 +1301,8 @@ pub fn draw_preview(r: &mut SpriteRenderer, lookups: &assets::Lookups, l: &Layou
         frame,
         color::tint(color),
     );
-    // The bunny (`:116-130`), the Master one `* 1.2` (`:125`) — the XNA
-    // `Color * float` `(byte)` wrap (mod 256, `color::mul`), not a clamp.
+    // The bunny (`:116-130`), the Master one `* 1.2` (`:125`) — XNA
+    // `Color * float` truncates then clamps (`color::mul`).
     let bunny_tint = if draft.difficulty == 2 {
         color::mul(color, 1.2)
     } else {
@@ -1443,17 +1406,20 @@ pub fn seed_flags(seed_text: &str) -> tr_core::seeds::SeedFlags {
     tr_core::seeds::SeedFlags::from_seed_text(seed_text)
 }
 
-/// M5-SEED-2: the pure seed-text splitter — the classic options of the base
-/// seed text plus the micro seeds the `|`-separated plaintexts unlock
-/// (`TryApplyingCopiedSeed`'s tail loop, `WorldFileData.cs:292-308`, and
-/// `FinishCreatingWorld`'s join, `UIWorldCreation.cs:988-995`). The creation
-/// path no longer hashes the raw typed text: `create_world_in` /
+/// M5-SEED-2: the pure seed-text splitter — the micro seeds the
+/// `|`-separated leading plaintexts unlock (`TryApplyingCopiedSeed`'s tail
+/// loop, `WorldFileData.cs:295-311`) plus the base seed text itself. The
+/// classic half is ALWAYS `SeedFlags::none()`: `resolve_seed_text` never
+/// derives the classic options from the text (c3140 — `TryApplyingCopiedSeed`
+/// fills them only from the serialized sum via `EnableSeedOptions(value4)`,
+/// `WorldFileData.cs:268-269`), so callers take classic flags from the option
+/// toggles/sum (`NewWorldDraft::option_flags`/`creation_seed_identity`). The
+/// creation path no longer hashes the raw typed text: `create_world_in` /
 /// `WorldGenJob::start` run [`NewWorldDraft::finish_seed_text`] first (the
 /// 40-unit trim and the blank/special random base, K5-11/K5-12), and
-/// [`seed_value`] hashes that resolved join. The creation flags use
-/// [`NewWorldDraft::creation_seed_identity`] (`WorldGen.Reset` reads the live
-/// Enabled states, not the text); this helper stays for the `.wld` load path,
-/// the music flags and the Advanced-tab preview.
+/// [`seed_value`] hashes that resolved join. This helper stays for the `.wld`
+/// load path, the music flags and the Advanced-tab preview, returning
+/// `(SeedFlags::none(), micro)`.
 pub fn seed_identity(seed_text: &str) -> (tr_core::seeds::SeedFlags, tr_core::seeds::MicroSeedFlags) {
     let (micro, classic, _) = tr_core::seeds::resolve_seed_text(seed_text);
     (classic, micro)
@@ -1517,13 +1483,11 @@ fn starter_npc_records(
                 // top-left position.
                 x: rec.x - w * 0.5,
                 y: rec.y - h,
-                // `SpawnStarterNPCs` sets `homeless = true` on every starter
-                // record (`WorldGen.cs:19712/19736/.../19895`); `home_x/y` is
-                // the independent fallback, not a housed anchor. The Old Man
-                // (37) from the default dungeon's
-                // `SetOldManSpawnAndSpawnOldManIfDefaultDungeon` is the one
-                // housed spawn (`homeless = false`, `DungeonUtils.cs:1677`).
-                homeless: rec.kind != 37,
+                // The ledger carries the C# `NPC.homeless` bit (A08-0171):
+                // `SpawnStarterNPCs` and the frozen-finish / error-world
+                // rewrites set it true; only the default dungeon's Old Man
+                // (`DungeonUtils.cs:1677`) is housed (`false`).
+                homeless: rec.homeless,
                 home_x: rec.home_x,
                 home_y: rec.home_y,
                 // -1 is the ledger's untouched sentinel; `SaveNPCs` writes 0 (the
@@ -1531,6 +1495,8 @@ fn starter_npc_records(
                 variation_index: rec.variation.max(0),
                 // Starter records are never `homelessDespawn`.
                 homeless_despawn: false,
+                // A09-0156: the gen-time ledger has no assigned uids.
+                uid: 0,
             })
         })
         .collect()
@@ -1855,7 +1821,7 @@ pub(crate) fn draw_plate(
         10.0,
         10.0,
         10.0,
-        [0.5; 4], // `Color.White * 0.5f` (`:78`)
+        color::tint(color::mul([255, 255, 255, 255], 0.5)), // `Color.White * 0.5f` (`UICharacterNameButton.cs:82`) = (127,127,127,127)
     );
     if hovered {
         uistate::draw_spliced_panel(
@@ -3005,6 +2971,91 @@ mod tests {
         );
     }
 
+    /// A08-0403 / `VariableText.cs:29,49-69,109`: `format_world_name` goes
+    /// through tr-core's VariableText + `string.Format` port, so `{{`/`}}`
+    /// escapes run the format pass (`{{Adjective}}` becomes `{0}`, the
+    /// argument is not substituted), a literal `{0}` in the template is a
+    /// format item for arg 0, and `\w` is the .NET class (Mn/Pc allowed,
+    /// No excluded).
+    #[test]
+    fn a08_0403_format_world_name_uses_variable_text_dotnet_rules() {
+        assert_eq!(
+            format_world_name("{{Adjective}}", "Great", "L", "N"),
+            "{0}"
+        );
+        // `{0}` is not a VariableText token (its first char is a digit), so it
+        // survives into `AppendFormat` and prints arg 0 (Adjective).
+        assert_eq!(format_world_name("{0} {Adjective}", "A", "L", "N"), "A A");
+        // Mn (combining acute) is a .NET `\w` char: `{A\u{0301}}` is a
+        // variable lookup that fails and forces the raw template.
+        assert_eq!(
+            format_world_name("{Adjective} {A\u{0301}}", "A", "L", "N"),
+            "{Adjective} {A\u{0301}}"
+        );
+        // No (superscript two) is not `\w`: the token stays literal and the
+        // valid placeholder still substitutes.
+        assert_eq!(
+            format_world_name("{Adjective} {A\u{00B2}}", "A", "L", "N"),
+            "A {A\u{00B2}}"
+        );
+    }
+
+    /// A08-0405 / `LocalizedText.cs:202-206`, `VariableText.cs:80,85-93`:
+    /// `FormatWith`'s lookup falls back to `Lang.GetGlobalSubstitution` for a
+    /// name the anonymous object lacks — a global bool feeds `{?Name}` /
+    /// `{?!Name}`, a global string substitutes `{Name}` (a string is not a
+    /// bool for `?`), and an unknown name still fails `TryFormat`.
+    #[test]
+    fn a08_0405_format_world_name_falls_back_to_global_substitutions() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::test_set_substitution("BloodMoon", true);
+        crate::lang::test_set_substitution("WorldName", "Terra");
+        assert_eq!(
+            format_world_name("{Adjective} of {WorldName}{?BloodMoon}", "A", "L", "N"),
+            "A of Terra"
+        );
+        assert_eq!(
+            format_world_name("{Adjective}{?!BloodMoon}", "A", "L", "N"),
+            "{Adjective}{?!BloodMoon}"
+        );
+        assert_eq!(
+            format_world_name("{?WorldName}{Adjective}", "A", "L", "N"),
+            "{?WorldName}{Adjective}"
+        );
+        crate::lang::test_remove_substitution("BloodMoon");
+        crate::lang::test_remove_substitution("WorldName");
+        assert_eq!(
+            format_world_name("{?BloodMoon}{Adjective}", "A", "L", "N"),
+            "{?BloodMoon}{Adjective}"
+        );
+    }
+
+    /// A08-0406 / `WorldFileData.cs:268-269,295-311`, c3140: `seed_identity`
+    /// splits the leading micro plaintexts only; the classic half is always
+    /// `SeedFlags::none()` (classic options never come from the text).
+    #[test]
+    fn a08_0406_seed_identity_classic_half_is_always_none() {
+        use tr_core::seeds::{MicroSeedFlags as M, SeedFlags};
+        assert_eq!(
+            seed_identity("fortheworthy"),
+            (SeedFlags::none(), M::none())
+        );
+        assert_eq!(
+            seed_identity("pumpkinseason|12345"),
+            (SeedFlags::none(), M::from_sum(M::HALLOWEEN_GEN))
+        );
+    }
+
+    /// A08-0407 / `UICharacterNameButton.cs:82`: XNA `Color.White * 0.5f`
+    /// truncates to (127,127,127,127) = 127/255 per channel, not 0.5.
+    #[test]
+    fn a08_0407_plate_tint_is_xna_white_half() {
+        assert_eq!(
+            color::tint(color::mul([255, 255, 255, 255], 0.5)),
+            [127.0 / 255.0; 4]
+        );
+    }
+
     #[test]
     fn preview_layers_map_the_difficulty_switches() {
         // `UIWorldCreationPreview.cs:76-91` (bg) and `:116-130` (bunny, over
@@ -3322,6 +3373,29 @@ mod tests {
         assert_eq!(micro, M::from_sum(M::HALLOWEEN_GEN));
     }
 
+    /// A08-0402 / `WorldFileData.cs:279-293`: `int.TryParse` with
+    /// `NumberStyles.Integer` accepts surrounding ASCII whitespace only, so a
+    /// non-ASCII space (NBSP) around an option value rejects the copied seed
+    /// and the text stays a literal seed.
+    #[test]
+    fn a08_0402_copied_seed_option_parse_accepts_ascii_whitespace_only() {
+        let mut rest = " 2 .1";
+        assert_eq!(take_seed_option_value(&mut rest), Some(2));
+        assert_eq!(rest, "1");
+        let mut rest = "\u{00A0}2.1";
+        assert_eq!(take_seed_option_value(&mut rest), None);
+
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut draft = NewWorldDraft::new(0, 0);
+        assert!(draft.set_seed_text("1. 2.1.0.fortheworthy"));
+        assert_eq!(draft.difficulty, 1, "ASCII space parse: value 2 -> Expert");
+        let mut draft = NewWorldDraft::new(0, 0);
+        assert!(!draft.set_seed_text("1.\u{00A0}2.1.0.fortheworthy"));
+        assert_eq!(draft.difficulty, 0, "NBSP rejects the copied seed");
+        assert_eq!(draft.seed, "1.\u{00A0}2.1.0.fortheworthy");
+    }
+
     /// c2616 through `create_world_in`: the saved world carries no flags for
     /// a typed `pumpkinseason|12345` seed (`CheckInputForSecretSeed` matches
     /// only the WHOLE text, `UIWorldCreation.cs:840`), where the old
@@ -3490,15 +3564,14 @@ mod tests {
     }
 
     #[test]
-    fn master_bunny_tint_wraps_like_xna() {
-        // `color * 1.2f` (`UIWorldCreationPreview.cs:125`): XNA's op_Multiply
-        // casts through `(byte)`, which wraps modulo 256 (ECMA-335 conv.u1 —
-        // the repo convention, `color::mul`); nothing clamps.
-        // White * 1.2 = 306 -> 50 on every channel.
-        assert_eq!(color::mul([255, 255, 255, 255], 1.2), [50, 50, 50, 50]);
-        // DarkGray * 1.2 = 202.8 -> 202 per colour channel; the alpha wraps
-        // 306 -> 50 too (`:89`'s tint path — the vanilla ghosted bunny).
-        assert_eq!(color::mul([169, 169, 169, 255], 1.2), [202, 202, 202, 50]);
+    fn master_bunny_tint_clamps_like_xna() {
+        // `color * 1.2f` (`UIWorldCreationPreview.cs:125`): FNA's op_Multiply
+        // truncates via `(int)(channel * scale)` and the `Color(int,int,int,int)`
+        // ctor clamps to 0..=255 (`xna_scale_color` / `color::mul`).
+        // White * 1.2 = 306 -> clamped to 255 on every channel.
+        assert_eq!(color::mul([255, 255, 255, 255], 1.2), [255, 255, 255, 255]);
+        // DarkGray * 1.2 = 202.8 -> 202 per colour channel; alpha clamps 306 -> 255.
+        assert_eq!(color::mul([169, 169, 169, 255], 1.2), [202, 202, 202, 255]);
     }
 
     /// a01-s64-1: the synchronous `create_world_in` tail decodes the gen ledger
@@ -3519,6 +3592,7 @@ mod tests {
                 y: 900.0,
                 home_x: 60,
                 home_y: 52,
+                homeless: true,
                 direction: 1,
                 given_name_key: "GuideNames.Andrew",
                 variation: -1,
@@ -3532,6 +3606,7 @@ mod tests {
                 y: 0.0,
                 home_x: 0,
                 home_y: 0,
+                homeless: true,
                 direction: -1,
                 given_name_key: "",
                 variation: 0,
@@ -3555,6 +3630,47 @@ mod tests {
         );
     }
 
+    /// A08-0171 / `WorldGen.cs:1533-1545`, `:2196-2207`: the ledger's
+    /// `homeless` bit is copied into the save record as-is — the error-world
+    /// and frozen-finish Old Man/Santa rewrites stay homeless, only the
+    /// default dungeon's Old Man (`DungeonUtils.cs:1677`) is housed.
+    #[test]
+    fn a08_0171_starter_npc_records_keep_the_ledger_homeless_bit() {
+        use tr_core::worldgen::starter_npcs::StarterNpc;
+        let ledger = [
+            StarterNpc {
+                kind: 37,
+                x: 1000.0,
+                y: 900.0,
+                home_x: 60,
+                home_y: 52,
+                homeless: false,
+                direction: 1,
+                given_name_key: "",
+                variation: -1,
+                name_roll: 0,
+                name_variation: -1,
+            },
+            StarterNpc {
+                kind: 37,
+                x: 800.0,
+                y: 700.0,
+                home_x: 50,
+                home_y: 40,
+                homeless: true,
+                direction: 1,
+                given_name_key: "",
+                variation: -1,
+                name_roll: 0,
+                name_variation: -1,
+            },
+        ];
+        let records = starter_npc_records(&ledger);
+        assert_eq!(records.len(), 2);
+        assert!(!records[0].homeless, "default-dungeon Old Man is housed");
+        assert!(records[1].homeless, "error-world/frozen rewrite is homeless");
+    }
+
     /// c23510: the starter bunny (netID 656) keeps the rolled
     /// `VariantNPCProfile` name-variant index (`Profiles.cs:214-222`) and
     /// names from `BunnyNames_<rolled variant>`, while the saved variation
@@ -3573,6 +3689,7 @@ mod tests {
             y: 900.0,
             home_x: 60,
             home_y: 52,
+            homeless: true,
             direction: 1,
             given_name_key: "",
             variation: 1,

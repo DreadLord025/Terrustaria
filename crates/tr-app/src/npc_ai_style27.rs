@@ -45,9 +45,13 @@
 //! 5. `Main.rand.Next(10)` (`:26190`) — the free-slot pick loop, up to
 //!    1000 attempts, only when roll 4 lands `<= 1`; it breaks on the
 //!    first slot whose `i * 0.1f - 0.05f` is not already taken.
-//! Nothing else in the arm draws: the tongue cycle (`ai[1]`/`ai[2]`),
-//! the band scans, the speed ladder, the target picks and the init
-//! spawns are deterministic counters/scans. `UnifiedRandom` is the
+//! On a getGood world each `NewNPC` request (`:25840` demon, `:25882`
+//! leech, `:26209` respawn Hungry, `:26218-26224` init eyes+Hungries)
+//! draws `Main.rand.Next(3)` (`NPC.cs:81731`) AT the request site on this
+//! same stream (audit-02 A02-0059) — before the same-tick `:25887` roar
+//! roll for the leech. Nothing else in the arm draws: the tongue cycle
+//! (`ai[1]`/`ai[2]`), the band scans, the speed ladder, the target picks
+//! and the init spawns are deterministic counters/scans. `UnifiedRandom` is the
 //! exact C# `Main.rand` stream (`tr_core::unified_random`), so passing
 //! it through in this order preserves the global draw sequence; the
 //! stream-clone witnesses below are WRITTEN NOT RUN (code-only mode).
@@ -197,6 +201,18 @@ pub struct Style27Spawn {
     pub vx: Option<f32>,
 }
 
+/// Emit one `NewNPC` request, paying `NewNPC`'s For-the-Worthy variant roll
+/// at the call site (`NPC.cs:81731-81741`: `if (Main.getGoodWorld &&
+/// Main.rand.Next(3) != 0)` runs FIRST, before the slot search) on the
+/// caller's `UpdateNPCs` stream (`Main.rand` inside `UpdateNPC`,
+/// `Main.cs:18047-18049`; audit-02 A02-0059).
+fn push_spawn(ctx: &mut Style27Context, spawn: Style27Spawn) {
+    if ctx.get_good_world {
+        let _ = ctx.rng.next_max(3);
+    }
+    ctx.spawns.push(spawn);
+}
+
 /// The `Main` statics + world flags the arm reads/writes through the
 /// caller. The band fields are IN-OUT: the arm eases/clamps them in
 /// place exactly like the C# mutates `Main.wofDrawAreaTop/Bottom`.
@@ -301,7 +317,7 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
             num341 -= 1;
             if !solid_tile(world, num340, num341) {
                 // `:25840` — NewNPC at (col*16+8, row*16), type 24.
-                ctx.spawns.push(Style27Spawn {
+                push_spawn(ctx, Style27Spawn {
                     npc_type: 24,
                     x: num340 * 16 + 8,
                     y: num341 * 16,
@@ -341,7 +357,7 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
         if ctx.not_client && ctx.leech_head_count < 10 {
             // `:25882-25883` — the INTEGER half-extents on the spawn
             // payload, Start = 1, velocity.X = direction * 8.
-            ctx.spawns.push(Style27Spawn {
+            push_spawn(ctx, Style27Spawn {
                 npc_type: 117,
                 x: (npc.x + (wi / 2) as f32) as i32,
                 y: (npc.y + (hi / 2) as f32 + 20.0) as i32,
@@ -659,7 +675,7 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
                 }
                 if num368 >= 0 {
                     // `:26209` — the respawn at (position.X, num355).
-                    ctx.spawns.push(Style27Spawn {
+                    push_spawn(ctx, Style27Spawn {
                         npc_type: 115,
                         x: npc.x as i32,
                         y: num355 as i32,
@@ -676,7 +692,7 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
         npc.local_ai[0] = 2.0;
         let center_y = npc.y + h * 0.5;
         // `:26218` — the top eye, ai0 = 1.
-        ctx.spawns.push(Style27Spawn {
+        push_spawn(ctx, Style27Spawn {
             npc_type: 114,
             x: npc.x as i32,
             y: ((center_y + *ctx.wof_draw_top as f32) / 2.0) as i32,
@@ -685,7 +701,7 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
             vx: None,
         });
         // `:26220` — the bottom eye, ai0 = -1.
-        ctx.spawns.push(Style27Spawn {
+        push_spawn(ctx, Style27Spawn {
             npc_type: 114,
             x: npc.x as i32,
             y: ((center_y + *ctx.wof_draw_bottom as f32) / 2.0) as i32,
@@ -696,7 +712,7 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
         // `:26221-26225` — the 11 Hungries at the bottom-half row.
         let num374 = (center_y + *ctx.wof_draw_bottom as f32) / 2.0;
         for num375 in 0..11 {
-            ctx.spawns.push(Style27Spawn {
+            push_spawn(ctx, Style27Spawn {
                 npc_type: 115,
                 x: npc.x as i32,
                 y: num374 as i32,
@@ -1773,5 +1789,98 @@ mod tests {
         assert_eq!(spawns0[0].npc_type, 24);
         assert_eq!(spawns0[0].x, col0 * 16 + 8);
         assert_eq!(spawns0[0].y, (w.height - 11) * 16);
+    }
+
+    /// audit-02 A02-0059 — `NPC.NewNPC`'s For-the-Worthy roll
+    /// (`NPC.cs:81731`: `if (Main.getGoodWorld && Main.rand.Next(3) != 0)`)
+    /// is drawn at each spawn REQUEST site inside the arm, on the caller's
+    /// `UpdateNPCs` stream (`Main.rand` inside `UpdateNPC`,
+    /// `Main.cs:18047-18049`), not batched after the NPC pass: the `:25882`
+    /// leech's `Next(3)` lands BEFORE the same-tick `:25887` roar `Next(1000)`
+    /// and the 13 init `NewNPC`s (`:26218-26224`) draw `Next(3)` each at the
+    /// tail of their own tick. Classic worlds draw no `Next(3)` at all.
+    #[test]
+    fn a02_0059_ftw_new_npc_draw_rides_the_spawn_request_site() {
+        let w = underworld();
+        let players = [cand(1200.0, 220.0 * 16.0)];
+        // `leech = true`: tongue phase ready (`ai[2] = 1`, `ai[1] = 61 > 60`),
+        // no init (`localAI[0] = 2`). `leech = false`: the one-shot init tick.
+        let run = |get_good_world: bool, leech: bool| {
+            let mut n = wall(1000.0, 220.0 * 16.0);
+            n.local_ai[0] = if leech { 2.0 } else { 1.0 };
+            n.vx = 1.0;
+            if leech {
+                n.ai[2] = 1.0;
+                n.ai[1] = 61.0;
+            }
+            let mut h = Harness::new(7);
+            if !leech {
+                h.top = 3360;
+                h.bottom = 4480;
+            }
+            let mut before = h.rng.clone();
+            let mut ctx = Style27Context {
+                wof_draw_top: &mut h.top,
+                wof_draw_bottom: &mut h.bottom,
+                wof_npc_index: &mut h.index,
+                expert: false,
+                get_good_world,
+                not_client: true,
+                leech_head_count: 0,
+                // `< 4` false: only the `:25818` Next(180) gate draws.
+                demon_count: 4,
+                hungry_ai0s: &[],
+                players: &players,
+                player_gross: GROSS,
+                ticker: 0,
+                rng: &mut h.rng,
+                listener: None,
+                npc_killed_10_playing: false,
+                spawns: &mut h.spawns,
+            };
+            style27_step(&mut n, &w, &mut ctx);
+            if get_good_world {
+                let _ = before.next_max(180);
+            }
+            if leech {
+                if get_good_world {
+                    let _ = before.next_max(3);
+                }
+                let _ = before.next_max(1000);
+            } else {
+                let _ = before.next_max(1000);
+                // 2 eyes (`:26218`/`:26220`) + 11 Hungries (`:26221-26225`).
+                for _ in 0..13 {
+                    let _ = before.next_max(3);
+                }
+            }
+            (h.spawns, h.rng, before)
+        };
+
+        // FTW leech tick: Next(180) gate -> leech NewNPC Next(3) -> roar Next(1000).
+        let (spawns, after, probe) = run(true, true);
+        assert_eq!(spawns.len(), 1);
+        assert_eq!(spawns[0].npc_type, 117);
+        assert_eq!(
+            after, probe,
+            "the leech's Next(3) precedes the same-tick roar Next(1000)"
+        );
+
+        // Classic: no Next(180) (short-circuited) and no Next(3) — only Next(1000).
+        let (spawns_c, after_c, probe_c) = run(false, true);
+        assert_eq!(spawns_c.len(), 1);
+        assert_eq!(after_c, probe_c, "classic draws only the roar roll");
+
+        // FTW init tick: Next(180), roar Next(1000), then 13 Next(3) at the
+        // request sites (not batched after the pass).
+        let (spawns_i, after_i, probe_i) = run(true, false);
+        assert_eq!(spawns_i.len(), 13);
+        assert_eq!(spawns_i[0].npc_type, 114);
+        assert_eq!(spawns_i[1].npc_type, 114);
+        assert!(spawns_i[2..].iter().all(|s| s.npc_type == 115));
+        assert_eq!(
+            after_i, probe_i,
+            "2 eyes + 11 Hungries pay 13 NewNPC Next(3) rolls on the UpdateNPCs stream"
+        );
     }
 }

@@ -59,7 +59,10 @@ pub fn panel_rect(screen: Vec2, in_game: bool) -> [f32; 4] {
         0.0,
         0.0,
         0.0,
-        590.0,
+        // A08-0322: `MaxWidth = StyleDimension.Fill` (`UIElement.cs:33,318-321`)
+        // — the root's width (screen.x), not a 590 constant, so a logical
+        // screen narrower than 590 clamps the panel to the screen.
+        screen.x,
         [0.0; 4],
     )
 }
@@ -87,8 +90,22 @@ pub fn container_inner(panel: &[f32; 4]) -> [f32; 4] {
 /// `Height (-50, 1)`, `Top 50`, `HAlign 0.5` — resolved against the
 /// container's INNER rect.
 pub fn list_rect(panel: &[f32; 4], _scrollbar_attached: bool) -> [f32; 4] {
+    list_rect_detached(panel, false)
+}
+
+/// A08-0323 — the same `UIList` rect with `UIEmotesMenu.Recalculate`'s
+/// attach->detach latch (`UIEmotesMenu.cs:289-294`): after an attached
+/// scrollbar stops being scrollable the list takes `Width(0, 1)` (full inner
+/// width, 25 px wider) until a later re-attach restores `Width(-25, 1)`
+/// (`:295-300`). A page that never attached keeps `-25` (`:63`), which is
+/// the `detached == false` default.
+pub fn list_rect_detached(panel: &[f32; 4], detached: bool) -> [f32; 4] {
     let inner = container_inner(panel);
-    let width = Style::new(-25.0, 1.0);
+    let width = if detached {
+        Style::new(0.0, 1.0)
+    } else {
+        Style::new(-25.0, 1.0)
+    };
     uistate::resolve(
         inner,
         Style::px(0.0),
@@ -234,6 +251,16 @@ pub fn compare_group_order(a: i32, b: i32) -> std::cmp::Ordering {
     a.cmp(&b)
 }
 
+/// The wheel element latched by a left press (`LastDown`): the card's
+/// `EmoteButton` or the Back panel. `UserInterface.HandleClick` fires their
+/// `OnLeftClick` only on the release while the pointer is still inside the
+/// element (`UserInterface.cs:247-255`; A08-0033).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WheelClick {
+    Back,
+    Card(i32),
+}
+
 /// The emote id under the cursor — the `GetElementAt` walk
 /// (`UIElement.cs:324-352`): the point must be inside the `UIList`'s own
 /// rect to descend (the parent chain gates), then inside a group item, then
@@ -252,9 +279,27 @@ pub fn compare_group_order(a: i32, b: i32) -> std::cmp::Ordering {
 /// truncating [`super::in_rect`] (not float edge compares; the half-pixel
 /// centred list at 1280x720 is x = 369.5, C# covers x in 369..910).
 pub fn card_at(screen: Vec2, mouse: Vec2, groups: &[EmoteGroup], scroll: f32) -> Option<i32> {
+    card_at_detached(screen, mouse, groups, scroll, false)
+}
+
+/// A08-0323 — [`card_at`] with the per-open scrollbar detach latch: after an
+/// attached scrollbar detaches, `UIEmotesMenu.Recalculate` sets the list
+/// `Width(0, 1)` (`UIEmotesMenu.cs:289-294`), moving the centred list 12.5 px
+/// left and widening its hit rect (and the group lattice inside it).
+pub fn card_at_detached(
+    screen: Vec2,
+    mouse: Vec2,
+    groups: &[EmoteGroup],
+    scroll: f32,
+    detached: bool,
+) -> Option<i32> {
     let panel = panel_rect(screen, true);
-    let attached = scrollbar_attaches(groups, &panel);
-    let list = list_rect(&panel, attached);
+    let list = list_rect_detached(&panel, detached);
+    // A08-0121: `UIList.DrawSelf` -> `Recalculate` -> `SetView` clamps
+    // `_viewPosition` to the live `[0, maxViewSize - viewSize]`
+    // (`UIList.cs:132-138,179-186`, `UIScrollbar.cs:72-78`); the hit walk
+    // reads the clamped value, so a shrunk range cannot shift the lattice.
+    let scroll = scroll.clamp(0.0, max_scroll(groups, &list));
     if !super::in_rect(mouse, list) {
         return None;
     }
@@ -325,9 +370,9 @@ pub fn back_hit(panel: &[f32; 4], mouse: Vec2) -> bool {
 /// the `SpriteEffects.FlipHorizontally` flag (`direction != -1`, `:193`).
 /// `VisualPosition.Y` (`position.Y + gfxOffY`, `Player.cs:3362`) is passed
 /// in by the caller (`draw` adds `p.gfx_off_y` for the local player);
-/// `VisualPosition`'s net offset stays out (PlayerNet carries no gfxOffY),
-/// and the reverse-gravity arm (`:170-175`) stays out with the unported
-/// gravity flip (`gravDir` is always 1).
+/// `VisualPosition`'s net offset stays out (PlayerNet carries no gfxOffY).
+/// The reverse-gravity arm (`:170-175`) is applied by `draw` after this
+/// anchor (`bubble_screen_anchor_grav`).
 pub fn bubble_anchor(
     player_x: f32,
     player_y: f32,
@@ -343,6 +388,14 @@ pub fn bubble_anchor(
     )
 }
 
+/// A08-0346 — the wheel (`UIEmotesMenu`) draws only when the caller allows it
+/// AND the menu is open; the layer-1_1-only F11 arm passes `false` (the wheel
+/// is layer 12, after the layer-8 hide stop: `Main.cs:47381-47390`,
+/// `:47408-47416`).
+pub(super) fn wheel_draws(draw_wheel: bool, menu_open: bool) -> bool {
+    draw_wheel && menu_open
+}
+
 /// The full wheel + bubble draw (`EmoteBubble.DrawAll` + the menu state).
 /// The bubbles ride the world→UI transform (`Main.GameViewMatrix.ZoomMatrix`,
 /// `DrawInterface_1_1_DrawEmoteBubblesInWorld` `Main.cs:46455-46459`) — the
@@ -355,6 +408,11 @@ pub fn bubble_anchor(
 /// projectiles (`DeserializeNetAnchor`, `EmoteBubble.cs:100-109`) — the
 /// resolver walks the three stores by the wire's (kind, index) pair.
 /// (`ui::resources::draw_breath`).
+///
+/// A08-0346: `draw_wheel` is false on the layer-1_1-only F11 arm — the wheel
+/// (`UIEmotesMenu`) is drawn by layer 12 (`DrawInterface_12_IngameFancyUI`,
+/// `Main.cs:47381-47390`), after the layer-8 hide stop (`:47408-47416`), while
+/// the bubbles are layer 1_1 and keep drawing.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     r: &mut SpriteRenderer,
@@ -370,16 +428,23 @@ pub fn draw(
     remote_players: &std::collections::HashMap<u32, crate::net::PlayerNet>,
     npcs: &[crate::npc::Npc],
     projectiles: &crate::projectile::ProjectilePool,
+    draw_wheel: bool,
 ) {
     // The bubbles (`EmoteBubble.Draw`, `EmoteBubble.cs:161-186`).
     if let Some(sheet) = lookups.ui_emote_sheet {
+        // A08-0124: `Main.player[Main.myPlayer].gravDir == -1f`
+        // (`EmoteBubble.cs:170-175`) flips every bubble vertically, hangs it
+        // from a top origin (`origin.Y = 0`) and mirrors its Y about
+        // `Main.screenHeight` (`Main.ReverseGravitySupport`, `Main.cs:3358-3366`).
+        let reverse_gravity = player.is_some_and(|p| p.grav_dir == -1.0);
         let (aw, ah) = (lookups.atlas_size.0 as f32, lookups.atlas_size.1 as f32);
         // `value.Frame(8, EMOTE_SHEET_VERTICAL_FRAMES, …)` — integer division
         // (`Utils.Frame`): 272/8 = 34 wide, 1092/39 = 28 tall.
         let sw = (sheet.width / 8) as f32;
         let sh = (sheet.height / crate::emotes::SHEET_ROWS as u32) as f32;
         // `origin = (frame.Width/2, frame.Height)` (`:169`): the bubble
-        // hangs from its bottom centre.
+        // hangs from its bottom centre; under reverse gravity `origin.Y = 0`
+        // (`:172`) and the sprite is flipped vertically (`:173`).
         let mut draw_frame = |col: i32, row: i32, anchor: [f32; 2], flip: bool| {
             let x0 = sheet.x as f32 + sw * col as f32;
             let y0 = sheet.y as f32 + sh * row as f32;
@@ -387,30 +452,41 @@ pub fn draw(
             if flip {
                 uv = crate::render::player_layers::flip_uv(uv, true);
             }
+            if reverse_gravity {
+                uv = crate::render::player_layers::flip_uv_v(uv, true);
+            }
             let pos = [
                 anchor[0] - sw * zoom * 0.5,
-                anchor[1] - sh * zoom,
+                if reverse_gravity {
+                    anchor[1]
+                } else {
+                    anchor[1] - sh * zoom
+                },
             ];
             r.push_ui_sprite(pos, [sw * zoom, sh * zoom], uv, [1.0; 4]);
         };
         for b in &emotes.bubbles {
             // `GetPosition`'s entity arm (`:192-194`) on the resolved
             // anchor: the local player, a peer snapshot, an NPC or a
-            // projectile. An unresolvable anchor draws nothing (the C#
-            // entity reference would be null — the port skips it).
+            // projectile. An unresolved kind-2 key falls back to the dummy
+            // `Main.projectile[1000]` and every unknown kind to the screen
+            // centre (A08-0324/A08-0325); only an unresolved kind 0/1 skips.
             let resolved: Option<(f32, f32, f32, i32)> = match b.anchor_kind {
                 1 if b.anchor_index == local_id => {
                     // `Player.VisualPosition.Y = position.Y + gfxOffY`
                     // (`Player.cs:3362`): the bubble rides the step lift.
-                    player.map(|p| (p.x, p.y + p.gfx_off_y, crate::player::WIDTH, p.facing))
+                    // A08-0122: the anchor width is the live `anchor.entity.width`
+                    // (`EmoteBubble.cs:194`) — `Player.width` (8 on the Pixie
+                    // mount, 14 on the Rat), not the 20 px `WIDTH` constant.
+                    player.map(|p| (p.x, p.y + p.gfx_off_y, p.width, p.facing))
                 }
                 1 => remote_players
                     .get(&b.anchor_index)
-                    .map(|p| (p.x, p.y, crate::player::WIDTH, p.facing)),
-                0 => npcs.get(b.anchor_index as usize).map(|n| {
-                    let (w, _) = n.size();
-                    (n.x, n.y, w, n.facing)
-                }),
+                    .map(|p| (p.x, p.y, p.hitbox().2 as f32, p.facing)),
+                // A08-0123: the bubble anchors on the NPC entity
+                // (`EmoteBubble.cs:194`), not on a list slot — resolve the
+                // stable `Npc.uid` so a death-compaction cannot re-target it.
+                0 => npc_bubble_anchor(npcs, b.anchor_index),
                 // The live `anchor.entity.width` is `Projectile.w` (the
                 // per-kind box from the base row, `projectile.rs:1486`): it
                 // feeds both `Top.X`'s centre and the `-direction*w*0.75`
@@ -428,15 +504,37 @@ pub fn draw(
                     .map(|p| (p.pos.x, p.pos.y, p.w, p.direction)),
                 _ => None,
             };
-            let Some((ex, ey, ew, ef)) = resolved else {
+            let (mut anchor, flip0) = if let Some((ex, ey, ew, ef)) = resolved {
+                let (world0, flip0) = bubble_anchor(ex, ey, ew, ef);
+                // `GetPosition` already subtracts `Main.screenPosition`
+                // (`EmoteBubble.cs:188-205`, the entity arm `:192-194`), then
+                // `Draw` floors the SCREEN-space position before the ZoomMatrix:
+                // `position = position.Floor()` (`EmoteBubble.cs:165-166`).
+                (
+                    bubble_screen_anchor_grav(world0, camera, zoom, screen, reverse_gravity),
+                    flip0,
+                )
+            } else if b.anchor_kind == 2 {
+                // A08-0325: a stale/inactive kind-2 `ProjectileKey` anchors on
+                // the dummy `Main.projectile[1000]` (`MessageBuffer.cs:3506-3508`),
+                // the default-constructed `Projectile` (`Entity.cs:20-24`:
+                // position 0,0, width 0, direction 1). The port's pool has no
+                // slot 1000 (`MAX_PROJECTILES = 1000`), so the tuple is a const.
+                let (ex, ey, ew, ef) = DUMMY_PROJECTILE_ANCHOR;
+                let (world0, flip0) = bubble_anchor(ex, ey, ew, ef);
+                (
+                    bubble_screen_anchor_grav(world0, camera, zoom, screen, reverse_gravity),
+                    flip0,
+                )
+            } else if b.anchor_kind >= 3 {
+                // A08-0324: `MessageBuffer.cs:3511-3513`'s default arm builds
+                // `new WorldUIAnchor()` (`AnchorType.None`), whose `GetPosition`
+                // (`EmoteBubble.cs:201-204`) is the screen centre with
+                // `SpriteEffects.None`.
+                (screen_centre_anchor(screen, reverse_gravity), false)
+            } else {
                 continue;
             };
-            let (world0, flip0) = bubble_anchor(ex, ey, ew, ef);
-            // `GetPosition` already subtracts `Main.screenPosition`
-            // (`EmoteBubble.cs:188-205`, the entity arm `:192-194`), then
-            // `Draw` floors the SCREEN-space position before the ZoomMatrix:
-            // `position = position.Floor()` (`EmoteBubble.cs:165-166`).
-            let mut anchor = bubble_screen_anchor(world0, camera, zoom, screen);
             // The pop gate: the first/last 6 ticks draw the closed shell
             // (`:167`, `EmoteBubble::popping`/`shell_column`). The shell
             // draws FIRST with the original flip at the unshifted anchor
@@ -472,7 +570,8 @@ pub fn draw(
         }
     }
     // The wheel (`UIEmotesMenu`): the container panel + the grouped list.
-    if !emotes.menu_open {
+    // A08-0346 — layer 12 (`IngameFancyUI`), skipped by the layer-8 F11 stop.
+    if !wheel_draws(draw_wheel, emotes.menu_open) {
         return;
     }
     let panel = panel_rect(screen, true);
@@ -496,14 +595,27 @@ pub fn draw(
     );
     let groups = &emotes.groups;
     let attached = scrollbar_attaches(groups, &panel);
-    let list = list_rect(&panel, attached);
-    let hovered = card_at(screen, mouse, groups, emotes.scroll);
+    // A08-0323: `UIEmotesMenu.Recalculate`'s detach latch widens the list to
+    // `Width(0, 1)` after an attached scrollbar stops scrolling.
+    let list = list_rect_detached(&panel, emotes.scrollbar_state.detached());
+    // A08-0121: `UIList.DrawSelf` calls `Recalculate` -> `SetView` every
+    // frame (`UIList.cs:132-138,179-186`, `UIScrollbar.cs:72-78`), clamping
+    // `_viewPosition` to the live range; the list draw and hit-test read
+    // that clamped value (`_scrollbar.GetValue()`), not a stale scroll.
+    let scroll = emotes.scroll.clamp(0.0, max_scroll(groups, &list));
+    let hovered = card_at_detached(
+        screen,
+        mouse,
+        groups,
+        scroll,
+        emotes.scrollbar_state.detached(),
+    );
     // The `UIList`'s `OverflowHidden` scissor (`UIList.cs:59`,
     // `UIElement.cs:222-237`): the groups draw shifted by the scrollbar and
     // clip at the list's edges.
     r.push_clip(list);
     for (i, g) in groups.iter().enumerate() {
-        let gr = group_rect(&list, groups, i, emotes.scroll);
+        let gr = group_rect(&list, groups, i, scroll);
         // `UIInnerList.DrawChildren`'s AABB gate (`UIList.cs:27`): a group
         // fully off the list draws nothing.
         if gr[1] + gr[3] <= list[1] || gr[1] >= list[1] + list[3] {
@@ -531,7 +643,7 @@ pub fn draw(
             sb,
             view,
             max_view,
-            emotes.scroll,
+            scroll,
             false,
             lookups.ui_scrollbar_blue,
             panel::scrollbar_handle_tint(emotes.scroll_dragging, emotes.scroll_handle_hover)[0],
@@ -589,6 +701,65 @@ fn bubble_screen_anchor(world: [f32; 2], camera: Vec2, zoom: f32, screen: Vec2) 
         (world[0] - camera.x).floor() * zoom + screen.x * 0.5,
         (world[1] - camera.y).floor() * zoom + screen.y * 0.5,
     ]
+}
+
+/// A08-0124 — `EmoteBubble.Draw`'s reverse-gravity arm (`EmoteBubble.cs:170-175`):
+/// `Main.ReverseGravitySupport(position)` (`Main.cs:3358-3366`) mirrors the
+/// pre-zoom screen Y about `Main.screenHeight`. In the port's screen-centred
+/// anchor (`floor(w - camera) * zoom + screen/2` = `(w - camera) * zoom + H/2`)
+/// reflecting `H/2 + dy` about `H` negates the centre offset, so the anchor
+/// is `screen.y - anchor.y` for any zoom (same as `combat_text::screen_base_y`
+/// / the health-bar mirror at UI scale 1).
+fn bubble_screen_anchor_grav(
+    world: [f32; 2],
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    reverse_gravity: bool,
+) -> [f32; 2] {
+    let mut a = bubble_screen_anchor(world, camera, zoom, screen);
+    if reverse_gravity {
+        a[1] = screen.y - a[1];
+    }
+    a
+}
+
+/// A08-0325 — `MessageBuffer.cs:3506-3508`'s fallback anchor
+/// `Main.projectile[1000]`: the default-constructed `Projectile` (`Entity.cs:20-24`
+/// gives `position = (0, 0)`, `width = 0`, `direction = 1`; `Projectile` adds
+/// no ctor overrides). Tuple `(x, y, width, direction)` for `bubble_anchor`.
+const DUMMY_PROJECTILE_ANCHOR: (f32, f32, f32, i32) = (0.0, 0.0, 0.0, 1);
+
+/// A08-0324 — `EmoteBubble.GetPosition`'s default arm (`EmoteBubble.cs:201-204`):
+/// `(Main.screenWidth, Main.screenHeight) / 2f` with `SpriteEffects.None`.
+/// `Draw` floors it (`:165-166`) and runs the reverse-gravity mirror after
+/// (`:170-175`, `Main.cs:3358-3366`); the screen centre is fixed under the
+/// ZoomMatrix, so the result is the final screen-space anchor.
+fn screen_centre_anchor(screen: Vec2, reverse_gravity: bool) -> [f32; 2] {
+    let mut a = [(screen.x * 0.5).floor(), (screen.y * 0.5).floor()];
+    if reverse_gravity {
+        a[1] = screen.y - a[1];
+    }
+    a
+}
+
+/// A08-0123 — the NPC a kind-0 bubble anchors on (`EmoteBubble.cs:194` keeps
+/// the entity object, not a list slot). Local bubbles carry the stable
+/// `Npc.uid` (`NPC.whoAmI` stand-in), so the death-compaction `retain` cannot
+/// re-target the bubble. A net-synced client roster carries no uids (all
+/// zero), so it still resolves the wire index as before.
+fn npc_bubble_anchor(npcs: &[crate::npc::Npc], anchor: u32) -> Option<(f32, f32, f32, i32)> {
+    let n = npcs
+        .iter()
+        .find(|n| n.uid != 0 && n.uid == anchor)
+        .or_else(|| {
+            npcs.iter()
+                .all(|n| n.uid == 0)
+                .then(|| npcs.get(anchor as usize))
+                .flatten()
+        })?;
+    let (w, _) = n.size();
+    Some((n.x, n.y, w, n.facing))
 }
 
 /// `EmoteButton.DrawSelf`'s border destination (`EmoteButton.cs:60`, `:69`):
@@ -1202,5 +1373,241 @@ mod tests {
         sys.bubbles[0].emote = -1;
         let (c, _) = sys.bubbles[0].emote_frame();
         assert!(c < 0, "negative emote gives an invalid frame column: {c}");
+    }
+
+    #[test]
+    fn a08_0121_scroll_clamps_to_the_live_viewport_on_resize() {
+        // A08-0121 / `UIList.cs:132-138`, `UIScrollbar.cs:72-78`: every draw
+        // re-runs `SetView`, clamping the view to the live range. At 1280x720
+        // the fresh page scrolls to 268; growing the window so the 696 px
+        // content fits (1600x1000 → list viewport 708) shrinks max_scroll to 0
+        // and a stale 268 must not shift the lattice / hit-test.
+        let small = Vec2::new(1280.0, 720.0);
+        let groups = fresh_groups();
+        let list_small = list_rect(&panel_rect(small, true), true);
+        assert_eq!(max_scroll(&groups, &list_small), 268.0);
+        let big = Vec2::new(1600.0, 1000.0);
+        let panel = panel_rect(big, true);
+        let list_big = list_rect(&panel, false);
+        assert_eq!(max_scroll(&groups, &list_big), 0.0);
+        // General's first button centre at scroll 0.
+        let br = button_rect(&group_rect(&list_big, &groups, 0, 0.0), 0);
+        let centre = Vec2::new(br[0] + br[2] * 0.5, br[1] + br[3] * 0.5);
+        assert_eq!(card_at(big, centre, &groups, 0.0), Some(0));
+        assert_eq!(card_at(big, centre, &groups, 268.0), Some(0));
+    }
+
+    #[test]
+    fn a08_0122_player_bubble_anchor_uses_the_live_width() {
+        // A08-0122 / `EmoteBubble.cs:194`: the anchor width is the live
+        // `anchor.entity.width` (`Player.width`: Pixie 8, Rat 14), not 20.
+        let (pos, flip) = bubble_anchor(1000.0, 2000.0, 8.0, -1);
+        assert_eq!(pos, [1010.0, 2002.0]);
+        assert!(!flip);
+        let (pos, flip) = bubble_anchor(1000.0, 2000.0, 14.0, 1);
+        assert_eq!(pos, [996.5, 2002.0]);
+        assert!(flip);
+        // Source pin: the draw resolves the local player's live `p.width` and
+        // the peer's mount-aware hitbox width, never the 20 px constant.
+        let src = include_str!("emotes.rs");
+        let start = src
+            .find("let resolved: Option<(f32, f32, f32, i32)>")
+            .expect("resolved");
+        let end = src[start..]
+            .find("let Some((ex, ey, ew, ef)) = resolved")
+            .expect("resolved tail")
+            + start;
+        let body = &src[start..end];
+        assert!(body.contains("player.map(|p| (p.x, p.y + p.gfx_off_y, p.width, p.facing))"));
+        assert!(body.contains("p.hitbox().2 as f32"));
+        assert!(!body.contains("crate::player::WIDTH"));
+    }
+
+    #[test]
+    fn a08_0123_npc_bubble_anchor_survives_npc_compaction() {
+        use crate::npc::{Npc, NpcKind};
+        // A08-0123 / `EmoteBubble.cs:194`: the kind-0 anchor is the stable
+        // `Npc.uid`, not a Vec index, so the death-compaction `retain` cannot
+        // re-target the bubble to a neighbour or drop it.
+        let mut a = Npc::new(NpcKind::Guide, 100.0, 200.0, 1, 0.0);
+        a.uid = 10;
+        let mut b = Npc::new(NpcKind::Merchant, 300.0, 400.0, -1, 0.0);
+        b.uid = 11;
+        let (bw, _) = b.size();
+        let mut npcs = vec![a, b];
+        assert_eq!(npc_bubble_anchor(&npcs, 11), Some((300.0, 400.0, bw, -1)));
+        npcs.remove(0); // `retain(|n| n.hp > 0)` compaction
+        assert_eq!(npc_bubble_anchor(&npcs, 11), Some((300.0, 400.0, bw, -1)));
+        // A dead uid resolves to nothing (no index fallback on a uid roster).
+        assert_eq!(npc_bubble_anchor(&npcs, 10), None);
+        // A net-synced client roster carries no uids (all zero): the wire
+        // index fallback still resolves it.
+        let net = vec![Npc::new(NpcKind::Guide, 50.0, 60.0, 1, 0.0)];
+        let (nw, _) = net[0].size();
+        assert_eq!(npc_bubble_anchor(&net, 0), Some((50.0, 60.0, nw, 1)));
+        // Source pin: the sim producers store the stable uid, not the index.
+        let sim = include_str!("../world_sim/npcs.rs");
+        assert!(sim.contains("app.emotes.new_bubble_npc(emote, npcs[i].uid, life_time);"));
+        assert!(sim.contains("npcs.get(anchor as usize).map_or(anchor, |n| n.uid)"));
+    }
+
+    #[test]
+    fn a08_0124_bubble_anchor_mirrors_y_under_reverse_gravity() {
+        // A08-0124 / `EmoteBubble.cs:170-175`: `Main.ReverseGravitySupport`
+        // (`Main.cs:3358-3366`) mirrors the PRE-zoom screen Y about
+        // `Main.screenHeight`; the sprite gets FlipVertically and origin.Y = 0.
+        let screen = Vec2::new(1280.0, 720.0);
+        let world = [1000.7, 2000.7];
+        let cam = Vec2::new(0.5, 0.5);
+        assert_eq!(
+            bubble_screen_anchor(world, cam, 1.0, screen),
+            [1640.0, 2360.0]
+        );
+        // Pre-zoom Y 2000 + 360 mirrors about 720: final Y = 360 - 2000.
+        assert_eq!(
+            bubble_screen_anchor_grav(world, cam, 1.0, screen, true),
+            [1640.0, -1640.0]
+        );
+        assert_eq!(
+            bubble_screen_anchor_grav(world, cam, 1.0, screen, false),
+            [1640.0, 2360.0]
+        );
+        // Zoomed: normal y = 49 * 1.5 + 300 = 373.5; mirrored about 600
+        // (reflection of 300 + 49*1.5 about 600 -> 300 - 73.5 = 226.5).
+        assert_eq!(
+            bubble_screen_anchor_grav(
+                [100.9, 50.2],
+                Vec2::new(0.4, 0.7),
+                1.5,
+                Vec2::new(800.0, 600.0),
+                true
+            ),
+            [550.0, 226.5]
+        );
+        // Source pin: the draw reads gravDir, V-flips the UV and hangs the
+        // sprite from the top edge (`origin.Y = 0`).
+        let src = include_str!("emotes.rs");
+        assert!(src.contains("player.is_some_and(|p| p.grav_dir == -1.0)"));
+        let start = src.find("let mut draw_frame =").expect("draw_frame");
+        let end = src[start..].find("for b in &emotes.bubbles").expect("loop") + start;
+        let body = &src[start..end];
+        assert!(body.contains("flip_uv_v(uv, true)"));
+        assert!(body.contains("reverse_gravity"));
+    }
+
+    #[test]
+    fn a08_0322_panel_max_width_is_the_root_fill() {
+        // A08-0322 / `UIElement.cs:33,318-321`: `MaxWidth = StyleDimension.Fill`
+        // clamps the 590-wide panel to the root width when the logical screen
+        // is narrower than 590 (centred at x = 0).
+        let p = panel_rect(Vec2::new(500.0, 720.0), true);
+        assert_eq!(p, [0.0, 120.0, 500.0, 600.0]);
+        let p = panel_rect(Vec2::new(500.0, 720.0), false);
+        assert_eq!(p, [0.0, 220.0, 500.0, 500.0]);
+        // >= 590 stays the `Width.Set(590f, 0f)` box (`UIEmotesMenu.cs:49`).
+        let p = panel_rect(Vec2::new(1280.0, 720.0), true);
+        assert_eq!(p, [345.0, 120.0, 590.0, 600.0]);
+    }
+
+    #[test]
+    fn a08_0323_list_widens_once_the_attached_scrollbar_detaches() {
+        use crate::emotes::ScrollbarState;
+        // `UIEmotesMenu.Recalculate` (`UIEmotesMenu.cs:285-303`): attach when
+        // the scrollbar can scroll, detach on the attached -> !CanScroll edge
+        // (`_list.Width.Set(0f, 1f)`); a page that never attaches keeps
+        // `InitializePage`'s `Width(-25, 1)` (`:63`). Re-attach restores -25.
+        let s0 = ScrollbarState::default();
+        assert_eq!(s0, ScrollbarState::NeverAttached);
+        assert!(!s0.detached());
+        let s_fit = s0.recalc(false);
+        assert_eq!(s_fit, ScrollbarState::NeverAttached, "a fitting page never attaches");
+        let small = panel_rect(Vec2::new(1280.0, 720.0), true);
+        let groups = fresh_groups();
+        let s_att = s0.recalc(scrollbar_attaches(&groups, &small));
+        assert_eq!(s_att, ScrollbarState::Attached);
+        assert_eq!(
+            list_rect_detached(&small, s_att.detached()),
+            list_rect(&small, true),
+            "attached list keeps Width(-25, 1)"
+        );
+        // Window grows to 1600x1000 (content 696 <= viewport 708): detach and
+        // widen the list to Width(0, 1) = 566 (inner x 517, HAlign 0.5).
+        let big = Vec2::new(1600.0, 1000.0);
+        let big_panel = panel_rect(big, true);
+        assert!(!scrollbar_attaches(&groups, &big_panel));
+        let s_det = s_att.recalc(scrollbar_attaches(&groups, &big_panel));
+        assert_eq!(s_det, ScrollbarState::Detached);
+        let list = list_rect_detached(&big_panel, s_det.detached());
+        assert_eq!(list, [517.0, 170.0, 566.0, 708.0]);
+        let old = list_rect(&big_panel, false);
+        assert_eq!(old, [529.5, 170.0, 541.0, 708.0]);
+        // The widened left margin is inside the detached list, not the old.
+        assert!(crate::ui::in_rect(Vec2::new(520.0, 220.0), list));
+        assert!(!crate::ui::in_rect(Vec2::new(520.0, 220.0), old));
+        // General cell 0 (button rect 533..567 x 206..234 detached vs
+        // 545.5..579.5 attached): x = 535 hits the cell only after detach.
+        let br = button_rect(&group_rect(&list, &groups, 0, 0.0), 0);
+        assert_eq!(br, [533.0, 206.0, 34.0, 28.0]);
+        assert_eq!(card_at_detached(big, Vec2::new(550.0, 220.0), &groups, 0.0, true), Some(0));
+        assert_eq!(card_at_detached(big, Vec2::new(535.0, 220.0), &groups, 0.0, true), Some(0));
+        assert_eq!(card_at(big, Vec2::new(535.0, 220.0), &groups, 0.0), None);
+        // Shrinking back re-attaches (`!attached && CanScroll`) and restores -25.
+        let s_re = s_det.recalc(scrollbar_attaches(&groups, &small));
+        assert_eq!(s_re, ScrollbarState::Attached);
+        assert_eq!(
+            list_rect_detached(&small, s_re.detached()),
+            list_rect(&small, true)
+        );
+        // Every open starts a fresh UIEmotesMenu (un-attached latch).
+        let mut sys = EmoteSystem::default();
+        sys.scrollbar_state = ScrollbarState::Detached;
+        sys.open();
+        assert_eq!(sys.scrollbar_state, ScrollbarState::NeverAttached);
+        // Source pin: the tick advances the latch and the draw/hit read it.
+        let src = include_str!("emotes.rs");
+        assert!(src.contains("emotes.scrollbar_state.detached()"));
+        assert!(src.contains("list_rect_detached(&panel, emotes.scrollbar_state.detached())"));
+        let lp = include_str!("../app/loop.rs");
+        assert!(lp.contains("self.emotes.scrollbar_state = self.emotes.scrollbar_state.recalc(can_scroll);"));
+        assert!(lp.contains("card_at_detached("));
+        let cl = include_str!("../app/clicks.rs");
+        assert!(cl.contains("ui::emotes::card_at_detached("));
+    }
+
+    #[test]
+    fn a08_0324_unknown_anchor_kind_uses_the_screen_centre_default_arm() {
+        // `MessageBuffer.cs:3511-3513` default -> `new WorldUIAnchor()`
+        // (AnchorType.None); `EmoteBubble.cs:201-204` GetPosition default:
+        // `(screenWidth, screenHeight) / 2f`, effect None; `Draw` floors it
+        // (`:165-166`) and the reverse-gravity mirror runs after (`:170-175`).
+        assert_eq!(screen_centre_anchor(Vec2::new(1280.0, 720.0), false), [640.0, 360.0]);
+        assert_eq!(screen_centre_anchor(Vec2::new(1281.0, 721.0), false), [640.0, 360.0]);
+        assert_eq!(screen_centre_anchor(Vec2::new(1281.0, 721.0), true), [640.0, 361.0]);
+        // Source pin: kind 3+ reaches the default arm instead of skipping.
+        let src = include_str!("emotes.rs");
+        let start = src.find("let resolved: Option<(f32, f32, f32, i32)>").unwrap();
+        let end = src[start..].find("// The pop gate:").unwrap() + start;
+        let body = &src[start..end];
+        assert!(body.contains("else if b.anchor_kind >= 3 {"));
+        assert!(body.contains("(screen_centre_anchor(screen, reverse_gravity), false)"));
+        assert!(body.contains("_ => None,"), "kind 0/1 unresolved still skip");
+    }
+
+    #[test]
+    fn a08_0325_stale_projectile_key_falls_back_to_the_dummy_projectile() {
+        // `MessageBuffer.cs:3506-3508`: a stale/inactive `ProjectileKey`
+        // anchors on `Main.projectile[1000]`, the default-constructed Entity
+        // (`Entity.cs:20-24`: position (0,0), width 0, direction 1).
+        assert_eq!(DUMMY_PROJECTILE_ANCHOR, (0.0, 0.0, 0.0, 1));
+        let (ex, ey, ew, ef) = DUMMY_PROJECTILE_ANCHOR;
+        let (pos, flip) = bubble_anchor(ex, ey, ew, ef);
+        assert_eq!(pos, [0.0, 2.0], "Top.X 0 + (0, 2)");
+        assert!(flip, "direction 1 != -1 -> FlipHorizontally");
+        let src = include_str!("emotes.rs");
+        let start = src.find("else if b.anchor_kind == 2 {").unwrap();
+        let end = src[start..].find("else if b.anchor_kind >= 3 {").unwrap() + start;
+        let body = &src[start..end];
+        assert!(body.contains("let (ex, ey, ew, ef) = DUMMY_PROJECTILE_ANCHOR;"));
+        assert!(!body.contains("continue;"), "unresolved kind-2 draws the dummy");
     }
 }

@@ -38,6 +38,18 @@ pub(crate) fn portrait_anchor(panel_top_left: Vec2, frame_counter: i32) -> Vec2 
     Vec2::new(v.x, v.y + super::npc_chat::portrait_hop_lift(frame_counter))
 }
 
+/// The world/session inputs the `CloseUp` / `FullBodyRetro` dummy pass needs
+/// beyond the NPC: the birthday-party hat (`A08-0118`: `BirthdayParty.PartyIsUp`,
+/// `Main.moonPhase`, `Main.dayTime`) and the rainbow-slime hue clock
+/// (`A08-0306`: `Main.GlobalTimeWrappedHourly`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PortraitEnv {
+    pub party_is_up: bool,
+    pub moon_phase: i32,
+    pub day_time: bool,
+    pub global_time: f32,
+}
+
 /// `Main.DrawNPCPortrait` (`Main.cs:41388-41527`). `preference`: 0 Detailed /
 /// 1 CloseUp / 2 FullBodyRetro / 3 Disabled — 3 returns (`:41391-41394`);
 /// the provider/texture gates (`:41395-41404`) also return BEFORE the
@@ -55,6 +67,7 @@ pub(crate) fn draw_portrait(
     preference: u8,
     lycanthrope: bool,
     ui_scale: f32,
+    env: PortraitEnv,
 ) -> bool {
     if preference == 3 {
         return false; // `DialoguePortraitDrawOption.Disabled` (`:41391-41394`)
@@ -96,7 +109,7 @@ pub(crate) fn draw_portrait(
     }
     // `:41451-41521` — the CloseUp / FullBodyRetro dummy body.
     match preference {
-        1 | 2 => draw_retro_dummy(r, lookups, npc, anchor, preference, ui_scale),
+        1 | 2 => draw_retro_dummy(r, lookups, npc, anchor, preference, ui_scale, env),
         _ => {}
     }
     draw_name_label(r, lookups, npc, anchor);
@@ -107,12 +120,14 @@ pub(crate) fn draw_portrait(
 /// fresh portrait dummy (`SetDefaults` + `FindFrame`, `:41453-41458` /
 /// `:41496-41501`) drawn through `DrawNPCDirect`'s generic arm (`:26088`).
 /// Only the talkable kinds `portrait_sheet_name` admits reach here; their
-/// `FindFrame` at zero velocity/ai rests on row 0. The Mechanic's 582
-/// headgear overlay (`Main.cs:23571-23607`, `DrawNPCDirect`'s type-124
-/// branch) is ported below; the town-slime rainbow shader
-/// (`:25971-26005`) has no shader pass in this renderer (the plain body is
-/// drawn instead). The party hat is NOT part of `DrawNPCDirect` in C# (it
-/// rides `DrawNPCExtras`, `:27601`, which the portrait never calls).
+/// `FindFrame` at zero velocity/ai rests on row 0. The Mechanic's headgear
+/// overlay (`Main.cs:23571-23607` — Projectile[582], or Extra[263] for the
+/// shimmer variant, `:23586-23589`) is ported below. `DrawNPCDirect` calls
+/// `DrawNPCExtras` when `aiStyle == 7` (`:26897-26900`), which draws the
+/// party hat (`:27601-27877`; `UsesPartyHat` lets a portrait dummy through,
+/// `NPC.cs:67488`) and the Diva Slime's Extra[250] overlay (`:27878-27880`).
+/// The town-slime rainbow shader (`:25971-26005`) stays the documented HSL
+/// stand-in (`diva_body_tint`).
 fn draw_retro_dummy(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
@@ -120,6 +135,7 @@ fn draw_retro_dummy(
     anchor: Vec2,
     preference: u8,
     ui_scale: f32,
+    env: PortraitEnv,
 ) {
     let kind = npc.kind;
     let Some(sheet) = npc_portrait_sheet(lookups, kind) else {
@@ -132,6 +148,9 @@ fn draw_retro_dummy(
     let mut dummy = Npc::new(kind, 0.0, 0.0, 0, 0.0);
     dummy.given_name = npc.given_name.clone();
     dummy.variation_index = npc.variation_index;
+    // `portraitDummy.whoAmI = nPC.whoAmI` (`Main.cs:41455` / `:41498`): the
+    // party-hat colour hash reads whoAmI (`NPC.cs:67511-67512`). A08-0118.
+    dummy.slot = npc.slot;
     dummy.find_frame();
     let net_id = kind.cs_id();
     let (scale, pos) = if preference == 1 {
@@ -171,6 +190,10 @@ fn draw_retro_dummy(
     // `portraitDummy.scale = 3f`/`2f` (`:41460`, `:41503`) before
     // `DrawNPCDirect`; `NPCAddHeight` multiplies by `scale`.
     dummy.scale = scale;
+    // `portraitDummy.position = vector + ...` (`:41474` / `:41506`): the
+    // party-hat pass anchors on `n.Bottom` (`Main.cs:27748-27853`).
+    dummy.x = pos.x;
+    dummy.y = pos.y;
     let rows = crate::render::entities::npc_rows(net_id).max(1);
     let tex_w = sheet.width as f32;
     let tex_h = sheet.height as f32;
@@ -208,10 +231,18 @@ fn draw_retro_dummy(
         r.push_clip([anchor.x - 48.0, anchor.y - 48.0 - lift, 96.0, 96.0 + lift]);
     }
     // `Main.cs:23571-23607`: `DrawNPCDirect`'s type-124 headgear overlay
-    // (Projectile[582], drawn BEFORE the body). The fresh portrait dummy has
-    // `localAI[0] == 0`; `frame.Y` is the row's pixel offset (56 px rows).
+    // (Projectile[582], or Extra[263] for the shimmer variant, drawn BEFORE
+    // the body). The fresh portrait dummy has `localAI[0] == 0`; `frame.Y`
+    // is the row's pixel offset (56 px rows).
     if net_id == 124 && dummy.local_ai[0] == 0.0 {
-        if let Some(p) = lookups.proj_sheets.get(&582u16) {
+        // `Main.cs:23584-23589`: `if (townNpcVariationIndex == 1) value2 =
+        // TextureAssets.Extra[263].Value;` — A08-0307.
+        let headgear_sheet = if dummy.variation_index == 1 {
+            lookups.extra_263.as_ref()
+        } else {
+            lookups.proj_sheets.get(&582u16)
+        };
+        if let Some(p) = headgear_sheet {
             let frame_y = row as i32 * (fh as i32);
             let mut num51 = 0i32;
             if frame_y > 56 {
@@ -252,11 +283,131 @@ fn draw_retro_dummy(
         }
     }
     // `GetAlpha` forces Color.White for `IsABestiaryIconDummy`
-    // (`NPC.cs:94691-94694`; `:41480-41481`, `:41512-41513`).
-    r.push_ui_sprite([top_x, top_y], [tex_w * scale, fh * scale], uv, [1.0; 4]);
+    // (`NPC.cs:94691-94694`; `:41480-41481`, `:41512-41513`). The 683
+    // Mystic Slime arm (`NPC.cs:94760-94768`) clamps `result.B` up to `num4`
+    // = 255 for that White input, so its result is White too (A08-0308
+    // refuted). 681's `case 676: case 681:` body goes through the
+    // RainbowTownSlime shader (`Main.cs:25988-25990`), whose port stand-in is
+    // the HSL hue cycle (A08-0306).
+    let body_tint = diva_body_tint(net_id, env.global_time);
+    r.push_ui_sprite([top_x, top_y], [tex_w * scale, fh * scale], uv, body_tint);
+    // `DrawNPCDirect`'s `if (rCurrentNPC.aiStyle == 7) DrawNPCExtras(...)`
+    // (`Main.cs:26897-26900`), inside the CloseUp scissor: the party hat
+    // (`:27601-27877`) then the Diva Slime Extra[250] overlay
+    // (`:27878-27880`). A08-0118 / A08-0306.
+    draw_party_hat(r, lookups, &dummy, env, fh);
+    if net_id == 681 {
+        if let Some(extra) = lookups.extra_250.as_ref() {
+            // `n.frame` source rect of the dummy (row 0) on Extra[250] at the
+            // body's top-left, `GetAlpha(npcColor)` = White for the portrait
+            // dummy (`NPC.cs:94691-94694`).
+            let mut e_uv = [
+                extra.x as f32 / aw,
+                extra.y as f32 / ah,
+                (extra.x as f32 + tex_w) / aw,
+                (extra.y as f32 + fh) / ah,
+            ];
+            if dummy.sprite_dir == 1 {
+                e_uv = crate::render::entities::flip_uv(e_uv, true);
+            }
+            r.push_ui_sprite([top_x, top_y], [tex_w * scale, fh * scale], e_uv, [1.0; 4]);
+        }
+    }
     if preference == 1 {
         r.pop_clip();
     }
+}
+
+/// The `case 676: case 681:` body tint for the portrait dummy (`A08-0306`,
+/// `Main.cs:25988-25990`): the `RainbowTownSlime` misc shader's documented
+/// port stand-in — the HSL hue cycle `render/entities.rs` uses for
+/// `TownSlimeRainbow` (`docs/ANALYSIS.md`, audit 4 c19939-c19941) — with the
+/// 681 `GetAlpha` white lift `Lerp(rgb, White, 0.4)` (`NPC.cs:94756-94759`,
+/// `fade = 1` for the portrait dummy). Every other kind is plain White.
+pub(super) fn diva_body_tint(net_id: u16, global_time: f32) -> [f32; 4] {
+    if net_id != 681 {
+        return [1.0; 4];
+    }
+    let rgb = tr_core::tile_light::hsl_to_rgb((global_time * 0.1).rem_euclid(1.0), 1.0, 0.5);
+    [
+        rgb[0] + (1.0 - rgb[0]) * 0.4,
+        rgb[1] + (1.0 - rgb[1]) * 0.4,
+        rgb[2] + (1.0 - rgb[2]) * 0.4,
+        1.0,
+    ]
+}
+
+/// `NPC.UsesPartyHat` + `GetPartyHatColor` for a portrait dummy (`A08-0118`):
+/// the dummy's `whoAmI`/`GivenOrTypeName`/`townNpcVariationIndex` were copied
+/// from the talk NPC (`Main.cs:41455-41457` / `:41498-41500`), and
+/// `UsesPartyHat` only rejects bestiary dummies that are NOT portrait dummies
+/// (`NPC.cs:67488-67494`), so a town NPC/pet/slime wears its hat on the
+/// portrait whenever `BirthdayParty.PartyIsUp`.
+pub(super) fn portrait_party_hat_color(dummy: &Npc, env: PortraitEnv) -> Option<crate::party_hat::PartyHatColor> {
+    if !crate::party_hat::uses_party_hat(dummy, env.party_is_up) {
+        return None;
+    }
+    let name = if dummy.given_name.is_empty() {
+        crate::lang::npc_name(dummy.kind.cs_id() as i32)
+    } else {
+        dummy.given_name.clone()
+    };
+    Some(crate::party_hat::party_hat_color(
+        &name,
+        dummy.slot as i32,
+        env.moon_phase,
+        env.day_time,
+    ))
+}
+
+/// `Main.DrawNPCExtras`'s `!beforeDraw && n.UsesPartyHat()` block
+/// (`Main.cs:27601-27877`) for the portrait dummy: the Extra[72] hat strip at
+/// the `hat_draw` anchor, the 2-px trimmed cell (`Width -= 2; Height -= 2`),
+/// `n.scale` and the town-slime flip, in the raw `npcColor * Opacity * num8`
+/// tint (White for the portrait dummy). A08-0118.
+fn draw_party_hat(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    dummy: &Npc,
+    env: PortraitEnv,
+    frame_h: f32,
+) {
+    let Some(color) = portrait_party_hat_color(dummy, env) else {
+        return;
+    };
+    let Some((hat_uv, cell)) = lookups.party_hat_cell(crate::party_hat::hat_frame_column(color)) else {
+        return;
+    };
+    let hd = crate::party_hat::hat_draw(dummy, color, frame_h, cell[0], cell[1]);
+    let draw_size = [hd.cell[0] * hd.scale, hd.cell[1] * hd.scale];
+    let mut top_left = [
+        hd.anchor[0] - hd.origin[0] * hd.scale,
+        hd.anchor[1] - hd.origin[1] * hd.scale,
+    ];
+    // `Main.cs:27864-27874`: `if (n.IsAPortraitDummy) { if (n.scale == 2f)
+    // bottom.Y -= 4f; if (n.scale == 3f) bottom.Y -= 8f; }` — the portrait
+    // hat rides 4/8 logical px higher.
+    if dummy.scale == 2.0 {
+        top_left[1] -= 4.0;
+    } else if dummy.scale == 3.0 {
+        top_left[1] -= 8.0;
+    }
+    // The 2-px trim insets the source rect by 1 px each side (same fold as
+    // `render/entities.rs`'s world hat draw).
+    let du = (hat_uv[2] - hat_uv[0]) / cell[0];
+    let dv = (hat_uv[3] - hat_uv[1]) / cell[1];
+    let trimmed = [
+        hat_uv[0],
+        hat_uv[1],
+        hat_uv[2] - 2.0 * du,
+        hat_uv[3] - 2.0 * dv,
+    ];
+    let huv = if hd.flip {
+        crate::render::entities::flip_uv(trimmed, true)
+    } else {
+        trimmed
+    };
+    r.push_ui_sprite(top_left, draw_size, huv, [1.0; 4]);
 }
 
 /// The NPC's `TextureAssets.Npc[type]` sheet (`NPC_<type>`) from the bestiary

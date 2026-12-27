@@ -111,6 +111,7 @@ mod input_map;
 mod input_profiles;
 mod inv;
 mod house_banners;
+mod golf_ui;
 mod loadout;
 mod luck;
 mod torch_god;
@@ -874,7 +875,10 @@ mod tracked_sound;
 mod touch_damage;
 mod ui;
 mod world_dust;
-mod world_dust_main;
+// A05-0117: the dead duplicate `mod world_dust_main;` (d54's latent snowing +
+// ten-style TeleportEffect, superseded by `main_dust.rs::snowing` and
+// `teleport_dust.rs::teleport_effect`) is retired; the file stays on disk only
+// for the `anchors.txt` row-2642 marker (`pub(crate) fn teleport_effect`).
 mod world_dust_tile;
 mod world_dust_wall;
 
@@ -1154,6 +1158,11 @@ fn main() {
         env_logger::Env::default().default_filter_or("info,wgpu_hal::vulkan::instance=error"),
     )
     .init();
+    // `Program.SetupLogging` (`Program.cs:138-154`, always called from
+    // `LaunchGame` `:191`) has no port seam (A09-0353): `-logfile <dir>`
+    // (`ConsoleOutputMirror.ToFile` of `Log_<timestamp>.log`) and the
+    // `CrashWatcher` dump flags (`-minidump`, `-logerrors`, `-fulldump`) are
+    // ignored; recorded in docs/ANALYSIS.md ("Audit 9 launch diagnostics").
     // The release build has no console; leave evidence for any panic instead of
     // losing the message when the window closes. `Program.DisplayException`
     // (`Program.cs:248-278`) writes `client-crashlog.txt` and then calls
@@ -1189,11 +1198,13 @@ fn main() {
         // `Program.cs:225-241`: the startup + `main.Run()` body sits in a
         // try/catch whose `catch (Exception e)` calls `DisplayException(e)`
         // (the crash log + MessageBox path); every `?` in `run` lands here.
+        // `DisplayException` swallows everything (`:275-277`), so RunGame
+        // returns and vanilla exits with code 0; the port returns from `main`
+        // the same way (A09-0354) instead of `exit(1)`.
         let msg = crash_report(&format!("{e:?}"));
         write_crash_log(&msg);
         show_crash_dialog(&msg);
         write_crash_stderr(&msg);
-        std::process::exit(1);
     }
 }
 
@@ -1235,12 +1246,14 @@ fn run() -> Result<()> {
     // `LaunchInitializer.LoadParameters` (`LaunchInitializer.cs:12-57`,
     // `Program.cs:230`): `-p`/`-port` (`Netplay.ListenPort`, default 7777),
     // `-j`/`-join` + `-pass`/`-password` (URL-unescaped) auto-join, `-host`
-    // auto-hosts on the same port. `-loadlib` and `-nogns` have no port seam
-    // (no plugin loader, no GNS sockets) and are accepted as no-ops.
+    // arms the menu host intent (`HostAndPlay` pins 7777). `-loadlib` and
+    // `-nogns` have no port seam (no plugin loader, no GNS sockets) and are
+    // accepted as no-ops.
     let launch = client_launch_params(&args);
     crate::env::set_launch_params(crate::env::LaunchParams {
         join: launch.join.clone(),
         password: launch.password.clone(),
+        password_present: launch.password_present,
         host: launch.host,
     });
     // `TR_WORLD=<path>` is the explicit debug/test path, and a leading
@@ -1315,8 +1328,10 @@ fn run() -> Result<()> {
         if picked {
             // `TryPickingDefaultUIScale` persists the pick:
             // `Configuration.Put("UIScale", newDefaultUIScale);
-            // Configuration.Save();` (`Main.cs:4515-4516`).
-            let _ = settings.save();
+            // Configuration.Save();` (`Main.cs:4515-4516`) — a `_data` save, not
+            // `SaveSettings`: it must keep a stored `"ResetDefaultUIScale": true`
+            // (A09-0379).
+            let _ = settings.save_ui_scale_pick();
         }
     }
     let culture = boot_culture(&settings);
@@ -1406,6 +1421,9 @@ fn run() -> Result<()> {
 struct ClientLaunchParams {
     join: Option<String>,
     password: String,
+    /// A09-0351 — `-pass`/`-password` appeared on argv (even with an empty
+    /// value: `TryParameter` returns `""`, `LaunchInitializer.cs:225-238`).
+    password_present: bool,
     host: Option<u16>,
     positional: Option<String>,
 }
@@ -1446,8 +1464,11 @@ fn parse_arguments(args: &[String]) -> std::collections::HashMap<String, String>
 }
 
 /// `Uri.UnescapeDataString` (`Main.ConvertFromSafeArgument`,
-/// `Main.cs:5174-5177`): percent-decode `%XX` bytes; an invalid escape stays
-/// literal.
+/// `Main.cs:5174-5177`): percent-decode each maximal run of `%XX` bytes as
+/// UTF-8. An invalid escape, or a byte run that is not well-formed UTF-8,
+/// stays literal as upper-case `%XX` (A09-0357: .NET 4.x leaves `%FF` as
+/// `%FF`, `%C3%28` as `%C3(`, `%E2%82` as `%E2%82`; overlong, surrogate and
+/// > U+10FFFF runs too).
 fn unescape_uri(s: &str) -> String {
     fn hex(b: u8) -> Option<u8> {
         match b {
@@ -1457,45 +1478,99 @@ fn unescape_uri(s: &str) -> String {
             _ => None,
         }
     }
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
+    let mut out = String::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
-                out.push((h << 4) | l);
-                i += 3;
-                continue;
+        if bytes[i] != b'%' {
+            let ch = s[i..].chars().next().expect("index is a char boundary");
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        let start = i;
+        let mut run = Vec::new();
+        while i + 2 < bytes.len() && bytes[i] == b'%' {
+            match (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                (Some(h), Some(l)) => {
+                    run.push((h << 4) | l);
+                    i += 3;
+                }
+                _ => break,
             }
         }
-        out.push(bytes[i]);
-        i += 1;
+        if run.is_empty() {
+            // `%` without two hex digits: literal, continue after it.
+            out.push('%');
+            i = start + 1;
+            continue;
+        }
+        let mut k = 0;
+        while k < run.len() {
+            match std::str::from_utf8(&run[k..]) {
+                Ok(valid) => {
+                    out.push_str(valid);
+                    break;
+                }
+                Err(e) => {
+                    let good = e.valid_up_to();
+                    if good > 0 {
+                        let valid = std::str::from_utf8(&run[k..k + good])
+                            .expect("valid_up_to prefix is valid UTF-8");
+                        out.push_str(valid);
+                        k += good;
+                    }
+                    let bad = e.error_len().unwrap_or(run.len() - k);
+                    for &b in &run[k..k + bad] {
+                        out.push('%');
+                        out.push(HEX[(b >> 4) as usize] as char);
+                        out.push(HEX[(b & 0x0f) as usize] as char);
+                    }
+                    k += bad;
+                }
+            }
+        }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    out
 }
 
 /// `LaunchInitializer.LoadSharedParameters` + `LoadClientParameters`
 /// (`LaunchInitializer.cs:22-57`) for the client. `-p`/`-port` sets
-/// `Netplay.ListenPort` (default 7777, `Netplay.cs:93`); `-j`/`-join` becomes
-/// the `ip:port` auto-join target (`Main.AutoJoin`, `Main.cs:5419-5427`);
-/// `-pass`/`-password` is URL-unescaped (`Main.ConvertFromSafeArgument`,
-/// `:5174-5177`); `-host` is `Main.AutoHost` (`:5429-5435`) — the menu host
-/// intent, not an immediate server boot (A09-0012).
+/// `Netplay.ListenPort` (default 7777, `Netplay.cs:93`; parsed as an `int`,
+/// A09-0358); `-j`/`-join` (bare host/IP — `Netplay.SetRemoteIP` rejects
+/// `host:port`, A09-0359) becomes the `ip:port` auto-join target
+/// (`Main.AutoJoin`, `Main.cs:5419-5427`); `-pass`/`-password` is URL-unescaped
+/// (`Main.ConvertFromSafeArgument`, `:5174-5177`); `-host` is `Main.AutoHost`
+/// (`:5429-5435`) — the menu host intent, not an immediate server boot
+/// (A09-0012), and its listen port is always 7777 (`Main.HostAndPlay`,
+/// `Main.cs:53411`, A09-0360).
 fn client_launch_params(args: &[String]) -> ClientLaunchParams {
     let launch = parse_arguments(args);
+    // A09-0358 / `LaunchInitializer.cs:30-33`: `int.TryParse(s, out var result)`
+    // assigns the int `Netplay.ListenPort` (`Netplay.cs:93`); out-of-range
+    // values are kept and fail at the socket/listen boundary as in C#.
     let port = launch
         .get("-p")
         .or_else(|| launch.get("-port"))
-        .and_then(|v| v.parse::<u16>().ok())
+        .and_then(|v| v.trim().parse::<i32>().ok())
         .unwrap_or(7777);
+    // A09-0359 / `Main.cs:5419-5427` + `Netplay.cs:944-969`: `AutoJoin` hands
+    // the raw `-j` value to `SetRemoteIP`, which accepts an IP literal or a DNS
+    // name only — `host:port` fails `IPAddress.TryParse` and `Dns.GetHostEntry`
+    // and the client never joins; the port always comes from `ListenPort`.
     let join = launch
         .get("-j")
         .or_else(|| launch.get("-join"))
-        .map(|ip| {
-            if ip.is_empty() || ip.contains(':') {
-                ip.clone()
+        .and_then(|ip| {
+            if ip.is_empty() {
+                None
+            } else if ip.parse::<std::net::Ipv6Addr>().is_ok() {
+                Some(format!("[{ip}]:{port}"))
+            } else if ip.contains(':') {
+                None
             } else {
-                format!("{ip}:{port}")
+                Some(format!("{ip}:{port}"))
             }
         });
     let password = launch
@@ -1503,7 +1578,12 @@ fn client_launch_params(args: &[String]) -> ClientLaunchParams {
         .or_else(|| launch.get("-password"))
         .map(|v| unescape_uri(v))
         .unwrap_or_default();
-    let host = launch.contains_key("-host").then_some(port);
+    // A09-0351 / `LaunchInitializer.cs:48-52,225-238`: a present `-pass`
+    // (even with no value) is non-null to `TryParameter` and calls `AutoPass`.
+    let password_present = launch.contains_key("-pass") || launch.contains_key("-password");
+    // A09-0360 / `Main.cs:53411`: `HostAndPlay` always resets
+    // `Netplay.ListenPort = 7777`; `-p` never selects the host port.
+    let host = launch.contains_key("-host").then_some(7777);
     // Only tokens before the first flag are the port's positional debug world
     // path: `Utils.ParseArguements` ignores them (`text` is still null,
     // `Utils.cs:180-212`), and every non-flag token after a flag belongs to
@@ -1524,6 +1604,7 @@ fn client_launch_params(args: &[String]) -> ClientLaunchParams {
     ClientLaunchParams {
         join,
         password,
+        password_present,
         host,
         positional,
     }
@@ -1864,10 +1945,106 @@ mod launch_args_tests {
         assert_eq!(p.host, None);
         let via_long = argv(&["-join", "10.0.0.5:7779", "-password", "pw"]);
         let p = client_launch_params(&via_long);
-        assert_eq!(p.join.as_deref(), Some("10.0.0.5:7779"));
+        // A09-0359: `host:port` is rejected by `Netplay.SetRemoteIP`.
+        assert_eq!(p.join, None);
         assert_eq!(p.password, "pw");
-        assert_eq!(client_launch_params(&argv(&["-host", "-port", "7779"])).host, Some(7779));
+        // A09-0360: `-host` ignores `-p`/`-port` (`HostAndPlay` pins 7777).
+        assert_eq!(client_launch_params(&argv(&["-host", "-port", "7779"])).host, Some(7777));
         assert_eq!(client_launch_params(&argv(&["-host"])).host, Some(7777));
+    }
+
+    #[test]
+    fn a09_0358_port_parses_as_c_int_not_u16() {
+        // LaunchInitializer.cs:30-33: int.TryParse -> Netplay.ListenPort (int).
+        let join_of = |args: &[&str]| client_launch_params(&argv(args)).join;
+        assert_eq!(
+            join_of(&["-p", "70000", "-j", "10.0.0.5"]).as_deref(),
+            Some("10.0.0.5:70000")
+        );
+        assert_eq!(
+            join_of(&["-port", "65536", "-j", "10.0.0.5"]).as_deref(),
+            Some("10.0.0.5:65536")
+        );
+        // int.TryParse failures keep the 7777 default (`Netplay.cs:93`).
+        assert_eq!(
+            join_of(&["-p", "99999999999", "-j", "10.0.0.5"]).as_deref(),
+            Some("10.0.0.5:7777")
+        );
+        assert_eq!(
+            join_of(&["-p", "abc", "-j", "10.0.0.5"]).as_deref(),
+            Some("10.0.0.5:7777")
+        );
+        // `-p -1`: "-1" starts with '-' so ParseArguements makes it its own key
+        // and `-p` gets "", which int.TryParse rejects (7777) in C# too.
+        assert_eq!(
+            join_of(&["-p", "-1", "-j", "10.0.0.5"]).as_deref(),
+            Some("10.0.0.5:7777")
+        );
+        // int.TryParse allows surrounding whitespace (NumberStyles.Integer).
+        assert_eq!(
+            join_of(&["-p", " 7779 ", "-j", "10.0.0.5"]).as_deref(),
+            Some("10.0.0.5:7779")
+        );
+    }
+
+    #[test]
+    fn a09_0359_join_is_host_only_and_rejects_embedded_port() {
+        // Main.cs:5419-5427 -> Netplay.SetRemoteIP (Netplay.cs:944-969): a
+        // `host:port` value fails IPAddress.TryParse and Dns.GetHostEntry, so
+        // vanilla never joins; the port comes only from `ListenPort`.
+        assert_eq!(
+            client_launch_params(&argv(&["-j", "example.com:9999"])).join,
+            None
+        );
+        assert_eq!(
+            client_launch_params(&argv(&["-join", "1.2.3.4:7777"])).join,
+            None
+        );
+        // An empty `-j` value fails SetRemoteIP("") as well.
+        assert_eq!(client_launch_params(&argv(&["-j"])).join, None);
+        // A bare host still joins on the `-p`/`-port` listen port.
+        assert_eq!(
+            client_launch_params(&argv(&["-j", "example.com", "-p", "7778"]))
+                .join
+                .as_deref(),
+            Some("example.com:7778")
+        );
+        // A bare IPv6 literal is a valid IPAddress in C#; the port keeps it as
+        // the host on the listen port (bracketed for `to_socket_addrs`).
+        assert_eq!(
+            client_launch_params(&argv(&["-j", "::1", "-p", "7778"]))
+                .join
+                .as_deref(),
+            Some("[::1]:7778")
+        );
+    }
+
+    #[test]
+    fn a09_0360_host_ignores_the_p_port() {
+        // Main.cs:53362/53411: HostAndPlay always resets ListenPort = 7777 and
+        // spawns the server without -port; `-p` only feeds `-j`.
+        assert_eq!(
+            client_launch_params(&argv(&["-host", "-p", "7778"])).host,
+            Some(7777)
+        );
+        assert_eq!(client_launch_params(&argv(&["-host"])).host, Some(7777));
+        assert_eq!(client_launch_params(&argv(&["-p", "7778"])).host, None);
+    }
+
+    /// A09-0351 — `-pass` with no value is still a present parameter
+    /// (`TryParameter` returns "", `LaunchInitializer.cs:225-238`), so
+    /// `-j host -pass` arms `Main.autoPass` with an empty password.
+    #[test]
+    fn a09_0351_bare_pass_flag_is_present_with_empty_password() {
+        let bare = client_launch_params(&argv(&["-j", "10.0.0.5", "-pass"]));
+        assert_eq!(bare.password, "");
+        assert!(bare.password_present, "`-pass` alone still calls AutoPass");
+        assert_eq!(bare.join.as_deref(), Some("10.0.0.5:7777"));
+        let long_empty = client_launch_params(&argv(&["-j", "10.0.0.5", "-password", ""]));
+        assert!(long_empty.password_present, "`-password \"\"` is present too");
+        let unset = client_launch_params(&argv(&["-j", "10.0.0.5"]));
+        assert!(!unset.password_present, "no `-pass` -> the password page");
+        assert!(!client_launch_params(&argv(&["-host"])).password_present);
     }
 
     #[test]
@@ -1881,5 +2058,37 @@ mod launch_args_tests {
         });
         assert!(r.is_err());
         assert!(!panic_is_recovering(), "the flag resets after the guarded region");
+    }
+
+    #[test]
+    fn a09_0357_unescape_uri_leaves_invalid_utf8_percent_runs_literal() {
+        // `Uri.UnescapeDataString` (`Main.cs:5174-5177`): well-formed UTF-8
+        // `%XX` runs decode; invalid escapes / byte runs stay literal in
+        // upper-case hex (empirical .NET 4.x reference values).
+        assert_eq!(unescape_uri("a%20b"), "a b");
+        assert_eq!(unescape_uri("%C3%A9"), "é");
+        assert_eq!(unescape_uri("%E2%82%AC"), "€");
+        assert_eq!(unescape_uri("%F0%9F%98%80"), "😀");
+        assert_eq!(unescape_uri("%ED%9F%BF"), "\u{D7FF}");
+        assert_eq!(unescape_uri("%FF"), "%FF");
+        assert_eq!(unescape_uri("%ff"), "%FF");
+        assert_eq!(unescape_uri("%C3%28"), "%C3(");
+        assert_eq!(unescape_uri("%c3%28"), "%C3(");
+        assert_eq!(unescape_uri("%C3%28%41"), "%C3(A");
+        assert_eq!(unescape_uri("%E2%82"), "%E2%82");
+        assert_eq!(unescape_uri("%E2%82%28"), "%E2%82(");
+        assert_eq!(unescape_uri("%C0%AF"), "%C0%AF");
+        assert_eq!(unescape_uri("%ED%A0%80"), "%ED%A0%80");
+        assert_eq!(unescape_uri("%F4%90%80%80"), "%F4%90%80%80");
+        assert_eq!(unescape_uri("%C3%FF"), "%C3%FF");
+        assert_eq!(unescape_uri("%%41"), "%A");
+        assert_eq!(unescape_uri("%GG"), "%GG");
+        assert_eq!(unescape_uri("%2"), "%2");
+        assert_eq!(unescape_uri("%25FF"), "%FF");
+        assert_eq!(unescape_uri("%C3©"), "%C3©");
+        assert_eq!(unescape_uri("%E2%82€"), "%E2%82€");
+        // `-pass` goes through it (`LaunchInitializer.cs:48-51`).
+        let args = argv(&["-pass", "p%FFss"]);
+        assert_eq!(client_launch_params(&args).password, "p%FFss");
     }
 }

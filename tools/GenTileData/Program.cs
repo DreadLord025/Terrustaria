@@ -304,18 +304,50 @@ ApplyLoopAssignments(preSnapshotSrc, obsidianLoopBools,
 // (727-732: team-block `tileSolid`/`tileBlockLight`) and `:9986-9995`
 // (435-439: team-platform `tileSolid`/`tileSolidTop`/`tileLavaDeath`/...).
 // The literal-index regex above cannot see these; expand every simple
-// constant-bound loop in file order before deriving `MERGES_WITH_ALL` and the
-// consumer tables. The whole-range derived loops (`for l < TileID.Count`,
+// constant-bound loop in file order before deriving the consumer tables.
+// The whole-range derived loops (`for l < TileID.Count`,
 // e.g. the `:8387-8395` solid -> `tileNoSunLight` sweep) and the
 // `tileObsidianKill` copy (`:8263-8269`) keep their existing dedicated paths.
 ApplyLoopAssignments(mainSrc, mainBools, largeFrames, wallLargeFrames);
 
-// BlockMergesWithMergeAllBlock is derived in Main.SetupTileMerge.
+// BlockMergesWithMergeAllBlock is derived in Main.SetupTileMerge
+// (`Main.cs:3825-3829`), the LAST statement of Initialize_TileAndNPCData1
+// (`Main.cs:10893`). `Initialize_TileAndNPCData1()` runs BEFORE
+// `Initialize_TileAndNPCData2()` (`Main.cs:6894-6895`), so at that point
+// `tileSolid`/`tileSolidTop` hold only the Data1 writes (the Data2 writes at
+// `Main.cs:8142-8147` etc. have not run yet). Replay the Data1 body alone:
+// literals in file order plus its counted loops (`Main.cs:10256-10260`,
+// `:10272-10281`, `:10620-10628`).
+var setupTileMergeLine = FindLine(mainLines, "SetupTileMerge();");
+var data1Solid = new bool[TileCount];
+var data1SolidTop = new bool[TileCount];
+for (int i = data1StartLine; i <= setupTileMergeLine; i++)
+{
+    var dm = Regex.Match(mainLines[i],
+        @"^\s*(?:Main\.)?(tileSolid|tileSolidTop)\[(\d+)\]\s*=\s*(true|false|\d+)\s*;");
+    if (!dm.Success) continue;
+    var idx = int.Parse(dm.Groups[2].Value);
+    if (idx < 0 || idx >= TileCount) continue;
+    bool val = dm.Groups[3].Value switch
+    {
+        "true" => true,
+        "false" => false,
+        _ => int.Parse(dm.Groups[3].Value) != 0,
+    };
+    if (dm.Groups[1].Value == "tileSolid") data1Solid[idx] = val;
+    else data1SolidTop[idx] = val;
+}
+var data1Bools = boolArrays.ToDictionary(n => n, _ => new bool[TileCount]);
+data1Bools["tileSolid"] = data1Solid;
+data1Bools["tileSolidTop"] = data1SolidTop;
+ApplyLoopAssignments(
+    string.Join('\n', mainLines[data1StartLine..(setupTileMergeLine + 1)]),
+    data1Bools, new byte[TileCount], new byte[WallCount]);
 var mergesWithAll = new bool[TileCount];
 for (int j = 0; j < TileCount; j++)
 {
     bool excluded = j is 10 or 387 or 541;
-    mergesWithAll[j] = !excluded && mainBools["tileSolid"][j] && !mainBools["tileSolidTop"][j];
+    mergesWithAll[j] = !excluded && data1Solid[j] && !data1SolidTop[j];
 }
 
 // `Main.Initialize_TileAndNPCData2` sweeps every solid kind into

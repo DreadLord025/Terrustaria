@@ -189,7 +189,9 @@ pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Opt
     // hitboxes `Step_Boulders` (`SmartCursorHelper.cs:941-949`) and
     // `Collision.EmptyTile` (`Collision.cs:1368-1381`) veto against: the
     // local player (`active && !dead && !ghost`), the remote peers (not
-    // dead) and the live NPCs (`hp > 0`).
+    // dead; A05-0160 / `Collision.cs:1370` also excludes `ghost` —
+    // `control_flags_b` bit 6, `MessageBuffer.cs:1041`) and the live NPCs
+    // (`hp > 0`).
     let mut player_hitboxes = Vec::new();
     if !player.dead && !player.ghost {
         player_hitboxes.push(smart_cursor::PlayerHitbox {
@@ -199,7 +201,7 @@ pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Opt
         });
     }
     for peer in app.remote_players.values() {
-        if !peer.dead {
+        if !peer.dead && !peer.control_flags_b.get(6) {
             let (x, y, w, h) = peer.hitbox();
             player_hitboxes.push(smart_cursor::PlayerHitbox {
                 position: (x as f32, y as f32),
@@ -221,6 +223,15 @@ pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Opt
             }
         })
         .collect();
+    // A05-0162 / `SmartCursorHelper.cs:2517-2571` — the mine-solids vote's
+    // client tie-break: `Main.netMode == 1` gates the neighbour-miner scan
+    // over `Main.player[0..255)`.
+    let is_mp_client = crate::bug_net::app_net_mode(app) == 1;
+    let mp_miners = if is_mp_client {
+        mp_miner_counts(app, player)
+    } else {
+        Default::default()
+    };
     let lookup = Lookup {
         grapple_targets,
         item: item_port(app),
@@ -263,16 +274,21 @@ pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Opt
         // `editing/wiring.rs:200-203` and cleared on release).
         actuation_rod_lock: player.actuation_rod_lock,
         actuation_rod_lock_setting: player.actuation_rod_lock_setting,
+        // `PlayerInput.UsingGamepad` — always false: the port has no gamepad
+        // input layer (keyboard+mouse only, docs/ANALYSIS.md "Smart cursor");
+        // A05-0161: the gamepad branches stay parked with it.
         using_gamepad: false,
         gamepad_idle: false,
         // `Player.gravDir` — the port has no gravity flip (1.0).
         grav_dir: 1.0,
-        // `Player.direction` — the port's player has no facing field yet;
-        // the gamepad override (the only reader) is off.
-        direction: 1,
-        // `Main.netMode == 1` — the port is singleplayer.
-        is_mp_client: false,
-        mp_miners: Default::default(),
+        // `Player.direction` — the live facing (`player.facing`: 1 = right,
+        // -1 = left). The gamepad override (the only reader) stays off until
+        // the port grows gamepad input.
+        direction: player.facing,
+        // A05-0162 / `Main.netMode == 1` — the live net mode, not a
+        // singleplayer constant (`SmartCursorHelper.cs:2517-2571`).
+        is_mp_client,
+        mp_miners,
         player_position: (player.x, player.y),
         // `Step_Pickaxe_MineSolids` takes the LIVE `player.width` in C#
         // (`SmartCursorHelper.cs:124`), not the 20 px default.
@@ -297,6 +313,53 @@ pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Opt
         app.smart_interact.smart_cursor_showing = true;
     }
     found
+}
+
+/// `SmartCursorHelper.cs:2517-2571` — the client-only miners scan over
+/// `Main.player[0..255)`: a lower-id active non-dead pick-holder swinging
+/// within 8 px increments `near_before`, within 80 px with |dY| ≤ 12
+/// increments `far_before`; a higher-id one within 8 px increments
+/// `near_after`. The port's `remote_players` entries are the active peers
+/// (their records exist only while connected; `PlayerNet::active` is not
+/// maintained — the `host_player_active` convention), and the local seat is
+/// `local_id`. Centers use `getRect()` size (`PlayerNet::hitbox`), matching
+/// `Entity.Center`; distances use `Vector2.Distance`'s `(float)sqrt(f32 sum)`.
+fn mp_miner_counts(app: &App, player: &crate::player::Player) -> smart_cursor::MpMinerCounts {
+    let (lx, ly) = player.center();
+    let local_id = app.local_id;
+    let mut counts = smart_cursor::MpMinerCounts::default();
+    for (&id, peer) in &app.remote_players {
+        if id == local_id || id >= 255 || peer.dead || peer.item_animation <= 0 {
+            continue;
+        }
+        let held_slot = (peer.selected as u8).min(58);
+        let held_pick = peer
+            .inventory
+            .get(&(held_slot as i16))
+            .filter(|it| it.kind > 0)
+            .and_then(|it| crate::registry::get(it.kind as u16))
+            .map_or(0i32, |d| d.pick as i32);
+        if held_pick <= 0 {
+            continue;
+        }
+        let (_, _, w, h) = peer.hitbox();
+        let cx = peer.x + w as f32 * 0.5;
+        let cy = peer.y + h as f32 * 0.5;
+        let dx = lx - cx;
+        let dy = ly - cy;
+        let dist = ((dx * dx + dy * dy) as f64).sqrt() as f32;
+        if id < local_id {
+            if dist <= 8.0 {
+                counts.near_before += 1;
+            }
+            if dist <= 80.0 && dy.abs() <= 12.0 {
+                counts.far_before += 1;
+            }
+        } else if dist <= 8.0 {
+            counts.near_after += 1;
+        }
+    }
+    counts
 }
 
 #[cfg(test)]
@@ -854,6 +917,130 @@ mod tests {
             repoint(&mut app, 35, 39, mouse),
             None,
             "the mismatched lock setting refuses the cell (:1518)"
+        );
+    }
+
+    /// A05-0160 / `Collision.cs:1370` — `Collision.EmptyTile`'s player loop is
+    /// `active && !dead && !ghost`: a ghost remote peer must not veto a clay
+    /// pot candidate, while a non-ghost peer still does.
+    #[test]
+    fn a05_0160_ghost_remote_peer_does_not_veto_empty_tile() {
+        let mut app = wiring_app();
+        app.inventory[app.selected] = ItemSlot {
+            kind: 222, // Clay Pot (createTile 78)
+            name: "Clay Pot",
+            count: 1,
+            prefix: 0,
+        };
+        // The mouse sits on the (41, 39) floor-adjacent cell, the reach rect's
+        // right edge; the peer box (656..676, 624..666) covers that cell
+        // (656..672, 624..640) but not (40, 39) (640..656).
+        let mouse = (41.0 * 16.0 + 8.0, 39.0 * 16.0 + 8.0);
+        let mut peer = crate::net::PlayerNet {
+            id: 7,
+            x: 41.0 * 16.0,
+            y: 39.0 * 16.0,
+            ..Default::default()
+        };
+        peer.control_flags_b.set(6, true); // ghost (`MessageBuffer.cs:1041`)
+        app.remote_players.insert(7, peer);
+        assert_eq!(
+            repoint(&mut app, 41, 39, mouse),
+            Some((41, 39)),
+            "a ghost peer does not veto the pot cell"
+        );
+        app.remote_players
+            .get_mut(&7)
+            .unwrap()
+            .control_flags_b
+            .set(6, false);
+        assert_eq!(
+            repoint(&mut app, 41, 39, mouse),
+            Some((40, 39)),
+            "a non-ghost peer vetoes the pot cell"
+        );
+    }
+
+    /// A05-0161 — the port has no gamepad input layer (`PlayerInput.UsingGamepad`
+    /// is always false, docs/ANALYSIS.md), so the gamepad branches stay parked;
+    /// `Player.direction` however comes from the live `player.facing`, not a
+    /// hardcoded right-facing constant.
+    #[test]
+    fn a05_0161_direction_comes_from_the_live_player_facing() {
+        let src = include_str!("smart_cursor.rs").replace("\r\n", "\n");
+        assert!(
+            src.contains("direction: player.facing,"),
+            "repoint passes the live Player.direction (player.facing)"
+        );
+    }
+
+    /// A05-0162 / `SmartCursorHelper.cs:2517-2571` — the client-only tie-break
+    /// counts: lower-id swinging pick-holders within 8 px (`near_before`) and
+    /// within 80 px with |dY| ≤ 12 (`far_before`); higher-id ones within 8 px
+    /// (`near_after`). Dead, non-swinging, non-pick and out-of-range peers do
+    /// not count.
+    #[test]
+    fn a05_0162_mp_miner_counts_scan_lower_and_higher_ids() {
+        let mut app = beam_app();
+        app.local_id = 5;
+        // Local centre: (480 + 10, 660 + 21) = (490, 681).
+        let insert = |app: &mut crate::app::App,
+                      id: u32,
+                      dx: f32,
+                      dy: f32,
+                      anim: i16,
+                      item: Option<i16>,
+                      dead: bool| {
+            let mut p = crate::net::PlayerNet {
+                id,
+                x: 480.0 + dx,
+                y: 660.0 + dy,
+                item_animation: anim,
+                selected: 0,
+                dead,
+                ..Default::default()
+            };
+            if let Some(kind) = item {
+                p.inventory.insert(
+                    0,
+                    crate::net::NetItem {
+                        kind,
+                        stack: 1,
+                        ..Default::default()
+                    },
+                );
+            }
+            app.remote_players.insert(id, p);
+        };
+        // Lower id, same spot, swinging Iron Pickaxe (kind 1, pick 40):
+        // counts in both near_before and far_before.
+        insert(&mut app, 2, 0.0, 0.0, 10, Some(1), false);
+        // Lower id, 40 px away horizontally: far_before only.
+        insert(&mut app, 3, 40.0, 0.0, 10, Some(1), false);
+        // Lower id, 40 px away with |dY| 20 > 12: far_before refuses.
+        insert(&mut app, 4, 40.0, 20.0, 10, Some(1), false);
+        // The local seat itself is skipped.
+        insert(&mut app, 5, 0.0, 0.0, 10, Some(1), false);
+        // Higher id, 3 px away, swinging pick: near_after.
+        insert(&mut app, 7, 3.0, 0.0, 10, Some(1), false);
+        // Not swinging (itemAnimation == 0): ignored.
+        insert(&mut app, 8, 0.0, 0.0, 0, Some(1), false);
+        // Swinging a torch (pick 0): ignored.
+        insert(&mut app, 9, 0.0, 0.0, 10, Some(8), false);
+        // Dead: ignored.
+        insert(&mut app, 10, 0.0, 0.0, 10, Some(1), true);
+        // Higher id, 40 px away: the high-id loop only counts <= 8 px.
+        insert(&mut app, 11, 40.0, 0.0, 10, Some(1), false);
+        let player = app.player.as_ref().unwrap();
+        let c = mp_miner_counts(&app, player);
+        assert_eq!(c.near_before, 1, "num13: lower-id miners within 8 px");
+        assert_eq!(c.far_before, 2, "num14: lower-id miners within 80 px, |dY| <= 12");
+        assert_eq!(c.near_after, 1, "num15: higher-id miners within 8 px");
+        // The lookup is wired to the live net mode, not a constant.
+        let src = include_str!("smart_cursor.rs").replace("\r\n", "\n");
+        assert!(
+            src.contains("let is_mp_client = crate::bug_net::app_net_mode(app) == 1;"),
+            "is_mp_client reads the live Main.netMode"
         );
     }
 }

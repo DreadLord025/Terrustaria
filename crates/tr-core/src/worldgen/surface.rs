@@ -12,6 +12,166 @@ use crate::tiledata::{self as td, SET_CAN_BE_CLEARED_DURING_GENERATION, TILE_SOL
 use crate::tree;
 use crate::world::World;
 
+/// A06-0118 / `WorldGen.KillTile` (`WorldGen.cs:64145-64548`, the
+/// `isGeneratingOrLoadingWorld → noItem` path): the one gen-time kill shared
+/// by `pass_smooth_world::kill_at` and `wavy::kill_tile_gen`. Runs
+/// `CheckTileBreakability` (`:64165-64173`), the goodWorld 57 thorn spread
+/// (`:64367-64417`), the 481-483 cracked-brick cascade (`:64418-64480`,
+/// `Next(6)` / halved `Next(3)`), `CheckTileBreakability2_ShouldTileSurvive`
+/// (`:64481-64484`), the 51-on-wall-62 roll (`:64485-64488`), the clear with
+/// `ClearBlockPaintAndCoating` and `frameNumber(0)` (`:64514-64519`), the
+/// `netMode != 1` liquid arms (`:64520-64536`), the 419/`TruncatesWalls`
+/// wall reframe (`:64538-64545`) and `type = 0` / `inActive(false)`
+/// (`:64546-64547`). The trailing `SquareTileFrame(i, j)` (`:64548`) stays
+/// with the caller. `flags` is the world's seed flags. Returns `true` when
+/// the cell was killed.
+pub(crate) fn kill_tile_gen(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut Rng,
+    flags: SeedFlags,
+) -> bool {
+    let Some(head) = world.tile(x, y).copied() else {
+        return false;
+    };
+    if !head.active() {
+        return false;
+    }
+    // `:64165-64173`: `2` refuses silently; `1` sets `fail`, whose branch
+    // (`:64338-64365`) converts none of the `breakability == 1` kinds (locked
+    // door / boulder) and returns before the 57/481 tails.
+    if crate::edit::check_tile_breakability(world, x, y) != 0 {
+        return false;
+    }
+    let kind = head.kind;
+    let good_world = flags.contains(SeedFlags::FOR_THE_WORTHY);
+    // `:64367-64417` — the goodWorld thorn (57) spread runs BEFORE the
+    // cracked-brick chain: 8 neighbours in C# order, `genRand.Next(2)` drawn
+    // for each ACTIVE neighbour, a qualifying unsupported thorn killed
+    // recursively (`noItem: true`).
+    if good_world && kind == 57 {
+        for (dx, dy) in [
+            (-1, 0),
+            (1, 0),
+            (0, -1),
+            (0, 1),
+            (-1, -1),
+            (1, -1),
+            (-1, 1),
+            (1, 1),
+        ] {
+            let (nx, ny) = (x + dx, y + dy);
+            let Some(neighbour) = world.tile(nx, ny).copied() else {
+                continue;
+            };
+            if !neighbour.active() {
+                continue;
+            }
+            if rng.next_max(2) == 0
+                && neighbour.kind == 57
+                && !crate::edit::solid_tile(world, nx, ny + 1)
+            {
+                kill_tile_gen(world, nx, ny, rng, flags);
+            }
+        }
+    }
+    // `:64418-64480` — the 481-483 cracked-brick chain: 8 neighbours,
+    // `genRand.Next(6)` (halved to 3 for the above arm, m == 2) drawn only for
+    // an ACTIVE neighbour, then the 481-483 range gate; a hit deactivates the
+    // outer cell (`:64460`) and kills the neighbour recursively (`noItem:
+    // true`).
+    if (481..=483).contains(&kind) {
+        for (m, (dx, dy)) in [
+            (-1, 0),
+            (1, 0),
+            (0, -1),
+            (0, 1),
+            (-1, -1),
+            (1, -1),
+            (-1, 1),
+            (1, 1),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (nx, ny) = (x + dx, y + dy);
+            if !world.tile(nx, ny).is_some_and(|t| t.active()) {
+                continue;
+            }
+            let max_value = if m == 2 { 3 } else { 6 };
+            if rng.next_max(max_value) != 0 {
+                continue;
+            }
+            let hit = world
+                .tile(nx, ny)
+                .is_some_and(|t| (481..=483).contains(&t.kind));
+            if hit {
+                let outer = world.index(x, y);
+                world.tiles[outer].flags &= !FLAG_ACTIVE;
+                kill_tile_gen(world, nx, ny, rng, flags);
+            }
+        }
+    }
+    // `:64481-64484` — `CheckTileBreakability2_ShouldTileSurvive` refuses a
+    // stocked container / display doll / hat rack before the clear.
+    if crate::edit::tile_survives_break(world, x, y) {
+        return false;
+    }
+    // `:64485-64488`: the 51-on-wall-62 noItem roll still burns one draw.
+    if kind == 51 && head.wall == 62 {
+        let _ = rng.range(0, 4);
+    }
+    let i = world.index(x, y);
+    // `:64514-64519`: active(false), halfBrick(false), frameX/Y = -1,
+    // ClearBlockPaintAndCoating(), frameNumber(0).
+    {
+        let t = &mut world.tiles[i];
+        t.flags &= !(FLAG_ACTIVE | FLAG_HALF_BRICK | crate::tile::FLAG_INACTIVE);
+        t.set_slope(0);
+        t.frame_x = -1;
+        t.frame_y = -1;
+        t.set_paint(0);
+        t.flags &= !crate::tile::FLAG_FULLBRIGHT;
+    }
+    world.set_invisible_block(x, y, false);
+    world.set_frame_number(i, 0);
+    // `:64520-64536`: the liquid arms read the original type.
+    if kind == 58 && y > world.height - 200 {
+        // `:64522-64526`: hellstone below `Main.UnderworldLayer`.
+        let t = &mut world.tiles[i];
+        t.liquid = 128;
+        t.set_liquid_kind(LiquidKind::Lava);
+    } else if kind == 230 && good_world && rng.chance(2) {
+        // `:64527-64531`: crispy honey on a good world.
+        let t = &mut world.tiles[i];
+        t.liquid = 128;
+        t.set_liquid_kind(LiquidKind::Lava);
+    } else if kind != 0
+        && (kind as usize) < td::TILE_COUNT
+        && (kind == 147 || kind == 224 || td::SET_ICES.has(kind))
+        && good_world
+        && flags.contains(SeedFlags::REMIX)
+        && !flags.contains(SeedFlags::DRUNK)
+        && rng.chance(2)
+    {
+        // `:64532-64536`: good-world remix ice melt.
+        let t = &mut world.tiles[i];
+        t.liquid = 64;
+        t.set_liquid_kind(LiquidKind::Water);
+    }
+    // `:64538-64545`: the 419 logic-lamp poke is app-side wiring; the
+    // `TruncatesWalls` wall reframe is the radius-1 wall pass. A06-0006 /
+    // `Framing.cs:390`: the reset roll rides the pass stream, not `frame_rng`.
+    if kind != 419 && td::SET_TRUNCATES_WALLS.has(kind) {
+        let _ = crate::framing::reframe_walls_area_with_rng(world, x, y, 1, true, &mut rng.0);
+    }
+    // `:64546-64547`: type = 0, inActive(false).
+    world.tiles[i].kind = 0;
+    world.tiles[i].flags &= !crate::tile::FLAG_INACTIVE;
+    true
+}
+
 /// `WorldGen.SmoothWorld` (`WorldGen.cs:16518-16710`) — the two 20..max-20
 /// full-world sweeps: the slope/pound/kill repairs of the soil edges, the
 /// sand `Tile.SmoothSlope` pass and the unsupported-slope removal. Every
@@ -38,6 +198,19 @@ use crate::world::World;
 ///   `skyblock`) is ported below and runs at the pass tail after sweep 2 on
 ///   the pass's own stream.
 pub(crate) fn pass_smooth_world(world: &mut World, rng: &mut Rng) {
+    pass_smooth_world_impl(world, rng, false)
+}
+
+/// The `TeleporterGenerator` arm of `PotsGraveyardsAndBoulderPiles`
+/// (`WorldGen.cs:18127-18133`, A06-0068): the `addTeleporters` arm outside
+/// the SmoothWorld `Skyblock.denySomeGeneration` gate. The caller
+/// (`structures::pass_pots`) applies the pass gate; this runs only the
+/// generator on the pass stream, with no sweeps.
+pub(crate) fn teleporters_pass_arm(world: &mut World, rng: &mut Rng) {
+    pass_smooth_world_impl(world, rng, true)
+}
+
+fn pass_smooth_world_impl(world: &mut World, rng: &mut Rng, teleporters_only: bool) {
     /// A live cell read (the C# reads `Main.tile[...]` fresh at every use).
     fn cell(w: &World, x: i32, y: i32) -> Tile {
         w.tiles[w.index(x, y)]
@@ -66,135 +239,16 @@ pub(crate) fn pass_smooth_world(world: &mut World, rng: &mut Rng) {
     fn pound_at(w: &mut World, rng: &mut crate::unified_random::UnifiedRandom, x: i32, y: i32) {
         let _ = crate::edit::pound_tile(w, x, y, true, |_, _| false, rng);
     }
-    /// `KillTile(x, y)`'s generation tail: the 481-483 cracked-brick cascade
-    /// (`:64418-64480`) then the clear (`:64514-64548`). The `Main.netMode != 1`
-    /// liquid arms run for the generation path (single-player / server); the
-    /// 419 logic-lamp poke (`:64538-64541`) is app-side wiring and the
-    /// trailing `SquareTileFrame` refit is the pipeline's deferred framer.
+    /// A06-0118: `KillTile(x, y)`'s generation tail delegates to the shared
+    /// [`kill_tile_gen`] helper (all four guards and RNG arms). The 419
+    /// logic-lamp poke is app-side wiring and the trailing `SquareTileFrame`
+    /// refit stays the pipeline's deferred framer.
     fn kill_at(w: &mut World, x: i32, y: i32, rng: &mut Rng) {
-        // `:64418-64480` — the 481-483 cracked-brick chain: 8 neighbours,
-        // `genRand.Next(6)` (halved to 3 for the above arm, m == 2) drawn only
-        // for an ACTIVE neighbour, then the 481-483 range gate; a hit kills the
-        // neighbour recursively (`noItem: true`). The outer cell is deactivated
-        // first (`:64460`) so the recursion skips it without a draw. (The
-        // `CanBeClearedDuringGeneration` outer gate keeps 481-483 out of this
-        // pass's kill arms; the branch is kept 1:1 with the C# tail.) The
-        // debris projectile is app-side.
-        let outer_kind = w.tile(x, y).map(|t| t.kind).unwrap_or(0);
-        let good_world = w.seeds.contains(SeedFlags::FOR_THE_WORTHY);
-        // `:64367-64417` — the goodWorld thorn (57) spread runs BEFORE the
-        // cracked-brick chain and before the hit cell's clear: 8 neighbours
-        // in C# order, `genRand.Next(2)` drawn for each ACTIVE neighbour, a
-        // qualifying unsupported thorn killed recursively (`noItem: true`).
-        if good_world && outer_kind == 57 {
-            for (dx, dy) in [
-                (-1, 0),
-                (1, 0),
-                (0, -1),
-                (0, 1),
-                (-1, -1),
-                (1, -1),
-                (-1, 1),
-                (1, 1),
-            ] {
-                let (nx, ny) = (x + dx, y + dy);
-                let Some(neighbour) = w.tile(nx, ny).copied() else {
-                    continue;
-                };
-                if !neighbour.active() {
-                    continue;
-                }
-                if rng.next_max(2) == 0 && neighbour.kind == 57 && !solid(w, nx, ny + 1) {
-                    kill_at(w, nx, ny, rng);
-                }
-            }
+        let flags = w.seeds;
+        if kill_tile_gen(w, x, y, rng, flags) {
+            w.revision = w.revision.wrapping_add(1);
+            w.mark_chunk(x, y);
         }
-        if (481..=483).contains(&outer_kind) {
-            for (m, (dx, dy)) in [
-                (-1, 0),
-                (1, 0),
-                (0, -1),
-                (0, 1),
-                (-1, -1),
-                (1, -1),
-                (-1, 1),
-                (1, 1),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let (nx, ny) = (x + dx, y + dy);
-                if !w.tile(nx, ny).is_some_and(|t| t.active()) {
-                    continue;
-                }
-                let max_value = if m == 2 { 3 } else { 6 };
-                if rng.next_max(max_value) != 0 {
-                    continue;
-                }
-                let hit = w.tile(nx, ny).is_some_and(|t| (481..=483).contains(&t.kind));
-                if hit {
-                    let outer = w.index(x, y);
-                    w.tiles[outer].flags &= !FLAG_ACTIVE;
-                    kill_at(w, nx, ny, rng);
-                }
-            }
-        }
-        let idx = w.index(x, y);
-        let kind = w.tiles[idx].kind;
-        {
-            let t = &mut w.tiles[idx];
-            t.flags &= !FLAG_ACTIVE;
-            t.flags &= !FLAG_HALF_BRICK;
-            t.flags &= !crate::tile::FLAG_INACTIVE;
-            t.set_slope(0);
-            t.frame_x = -1;
-            t.frame_y = -1;
-            // `:64518` — `ClearBlockPaintAndCoating()` (`Tile.cs:904-909`):
-            // block paint plus the Glow (fullbright) and Echo coatings. The
-            // Echo block bit lives in `World.extras` (cleared below).
-            t.set_paint(0);
-            t.flags &= !crate::tile::FLAG_FULLBRIGHT;
-        }
-        w.set_invisible_block(x, y, false);
-        // `:64519` — `tile.frameNumber(0)` (`Tile.cs:469-472`).
-        w.set_frame_number(idx, 0);
-        // `:64520-64537` — the `Main.netMode != 1` liquid arms; the C# reads
-        // `tile.type` before the `:64546` clear, so the conditions use `kind`.
-        if kind == 58 && y > w.height - 200 {
-            // `:64522-64526` — Hellstone below `Main.UnderworldLayer`
-            // (`Main.cs:3000`, `maxTilesY - 200`): full lava.
-            let t = &mut w.tiles[idx];
-            t.liquid = 128;
-            t.set_liquid_kind(LiquidKind::Lava);
-        } else if kind == 230 && good_world && rng.chance(2) {
-            // `:64527-64531` — Crispy Honey on a good world: full lava at 1/2.
-            let t = &mut w.tiles[idx];
-            t.liquid = 128;
-            t.set_liquid_kind(LiquidKind::Lava);
-        } else if kind != 0
-            && (kind as usize) < td::TILE_COUNT
-            && (kind == 147 || kind == 224 || td::SET_ICES.has(kind))
-            && good_world
-            && w.seeds.contains(SeedFlags::REMIX)
-            && !w.seeds.contains(SeedFlags::DRUNK)
-            && rng.chance(2)
-        {
-            // `:64532-64536` — good-world remix ice melt: half water.
-            let t = &mut w.tiles[idx];
-            t.liquid = 64;
-            t.set_liquid_kind(LiquidKind::Water);
-        }
-        // `:64542-64545` — `else if (TileID.Sets.TruncatesWalls[tile.type])
-        // SquareWallFrame(i, j)`: the radius-1 wall reframe (`:81707`).
-        // A06-0006 / `Framing.cs:390`: the reset roll rides the pass stream,
-        // not `world.frame_rng`.
-        if td::SET_TRUNCATES_WALLS.has(kind) {
-            let _ = crate::framing::reframe_walls_area_with_rng(w, x, y, 1, true, &mut rng.0);
-        }
-        // `:64546-64547` — `tile.type = 0; tile.inActive(false)`.
-        w.tiles[idx].kind = 0;
-        w.revision = w.revision.wrapping_add(1);
-        w.mark_chunk(x, y);
     }
     /// `PlaceTile(x, y, kind)`'s general block write (`:59939`, the inactive
     /// cell arm): the empty-cell `Clear(Tile | TilePaint | Slope)` first, then
@@ -579,12 +633,7 @@ pub(crate) fn pass_smooth_world(world: &mut World, rng: &mut Rng) {
         }
         true
     }
-    fn teleporters(w: &mut World, rng: &mut Rng) {
-        if !(w.micro_seeds.contains(MicroSeedFlags::ADD_TELEPORTERS)
-            && super::skyblock::deny_some_generation(w.seeds, w.micro_seeds))
-        {
-            return;
-        }
+    fn teleporters_ungated(w: &mut World, rng: &mut Rng) {
         let num = w.width as f32 / 4200.0f32;
         let pairs_to_place = (10.0f32 * num) as i32;
         let total_attempts = (40000.0f32 * num) as i32;
@@ -620,6 +669,11 @@ pub(crate) fn pass_smooth_world(world: &mut World, rng: &mut Rng) {
             }
             i += 1;
         }
+    }
+
+    if teleporters_only {
+        teleporters_ungated(world, rng);
+        return;
     }
 
     let (max_x, max_y) = (world.width, world.height);
@@ -840,7 +894,11 @@ pub(crate) fn pass_smooth_world(world: &mut World, rng: &mut Rng) {
         }
     }
     // `:16699-16705` — the `addTeleporters` + `skyblock` generator arm.
-    teleporters(world, rng);
+    if world.micro_seeds.contains(MicroSeedFlags::ADD_TELEPORTERS)
+        && super::skyblock::deny_some_generation(world.seeds, world.micro_seeds)
+    {
+        teleporters_ungated(world, rng);
+    }
     // `:16706-16709` — the trailing tileSolid writes: 137 is restored here
     // (the JungleShrines tail cleared it at `:16223`); 190/192 clear through
     // the live slots until Piles restores them (`:19608-19609`).
@@ -5401,8 +5459,11 @@ mod f489_tests {
                     ..Default::default()
                 };
             };
-            // Exposed dirt at x=6 (left of the x>=10 evil band): becomes grass.
-            put(&mut w, 6, 25, TILE_DIRT, 0);
+            // Exposed dirt at (25,29): becomes grass. It sits in the middle
+            // band (worldSurface 21 keeps the y band below row 24; the x
+            // bands cover only x < 14 / x >= 66) so the evil conversion does
+            // not turn the new grass into 23.
+            put(&mut w, 25, 29, TILE_DIRT, 0);
             // Buried dirt at (8,25): all 8 neighbours active → stays dirt.
             for x in 7..=9 {
                 for y in 24..=26 {
@@ -5412,7 +5473,9 @@ mod f489_tests {
                 }
             }
             put(&mut w, 8, 25, TILE_DIRT, 0);
-            // A grass row with open air above for the sunflower sweep.
+            // A grass row with open air above for the sunflower sweep (y = 25
+            // is below the worldSurface-21 conversion band, so the sunflowers
+            // survive the later Convert pass).
             for x in 20..=60 {
                 put(&mut w, x, 25, TILE_GRASS, 0);
             }
@@ -5428,8 +5491,8 @@ mod f489_tests {
         for seed in 1u64..=30 {
             let mut w = build();
             let mut rng = Rng(seed);
-            pass_spreading_grass_remix(&mut w, &crate::worldgen::pipeline::GenVars::default(), 100.0, 20, 40, 100, None, &mut rng);
-            assert_eq!(w.tile(6, 25).unwrap().kind, 2, "exposed dirt takes grass");
+            pass_spreading_grass_remix(&mut w, &crate::worldgen::pipeline::GenVars::default(), 21.0, 20, 40, 100, None, &mut rng);
+            assert_eq!(w.tile(25, 29).unwrap().kind, 2, "exposed dirt takes grass");
             assert_eq!(w.tile(8, 25).unwrap().kind, 0, "buried dirt stays dirt");
             let painted = w.tile(15, 15).unwrap();
             assert_eq!(painted.kind, 23, "corruption converts grass 2 → 23");
@@ -5445,7 +5508,7 @@ mod f489_tests {
         let mut w = build();
         w.crimson = true;
         let mut rng = Rng(1);
-        pass_spreading_grass_remix(&mut w, &crate::worldgen::pipeline::GenVars::default(), 100.0, 20, 40, 100, None, &mut rng);
+        pass_spreading_grass_remix(&mut w, &crate::worldgen::pipeline::GenVars::default(), 21.0, 20, 40, 100, None, &mut rng);
         assert_eq!(w.tile(15, 15).unwrap().kind, 199, "crimson converts to 199");
     }
 
@@ -6057,5 +6120,171 @@ mod f240_tests {
         assert_eq!(n.paint(), 0, "paint cleared (`:82850`)");
         assert!(!n.fullbright_block(), "Glow cleared");
         assert!(!w.invisible_block(101, 98), "Echo cleared");
+    }
+}
+
+/// A06-0118: the shared gen-time `WorldGen.KillTile` tail ([`kill_tile_gen`])
+/// that `pass_smooth_world::kill_at` and `wavy::kill_tile_gen` both call.
+#[cfg(test)]
+mod a06_0118_tests {
+    use super::*;
+
+    fn put(w: &mut World, x: i32, y: i32, kind: u16) {
+        let i = w.index(x, y);
+        w.tiles[i].kind = kind;
+        w.tiles[i].flags |= FLAG_ACTIVE;
+    }
+
+    /// The goodWorld 57 spread (`WorldGen.cs:64367-64417`): `Next(2)` per
+    /// active neighbour, a roll 0 kills the unsupported thorn recursively.
+    #[test]
+    fn a06_0118_kill_tile_gen_goodworld_57_spread() {
+        let mut world = World::new("a06_0118".into(), 60, 60);
+        put(&mut world, 30, 30, 57);
+        put(&mut world, 31, 30, 57);
+        // Draw 1 (parent sees the right thorn active): 0 -> kill it. Draw 2
+        // (the right thorn sees the parent on its left): 1 -> the parent is
+        // not killed early; its own loop finishes the clear.
+        let mut seed = 1u64;
+        let mut rng = loop {
+            let mut probe = Rng::from_seed(seed);
+            if probe.next_max(2) == 0 && probe.next_max(2) == 1 {
+                break Rng::from_seed(seed);
+            }
+            seed += 1;
+        };
+        assert!(kill_tile_gen(
+            &mut world,
+            30,
+            30,
+            &mut rng,
+            SeedFlags::from(SeedFlags::FOR_THE_WORTHY)
+        ));
+        assert!(!world.tile(30, 30).unwrap().active(), "the hit thorn dies");
+        let right = world.tile(31, 30).unwrap();
+        assert!(!right.active() && right.kind == 0, "the neighbour thorn died");
+
+        // Without the goodWorld flag the 57 branch is skipped: no spread, no
+        // draw.
+        let mut classic = World::new("a06_0118".into(), 60, 60);
+        put(&mut classic, 30, 30, 57);
+        put(&mut classic, 31, 30, 57);
+        let mut rng = Rng::from_seed(seed);
+        let before = rng.clone();
+        assert!(kill_tile_gen(
+            &mut classic,
+            30,
+            30,
+            &mut rng,
+            SeedFlags::default()
+        ));
+        assert!(!classic.tile(30, 30).unwrap().active());
+        assert!(
+            classic.tile(31, 30).unwrap().active(),
+            "classic: the neighbour thorn stays"
+        );
+        assert_eq!(rng, before, "classic 57 burns no draw");
+    }
+
+    /// The 481-483 cracked-brick cascade (`WorldGen.cs:64418-64480`):
+    /// `Next(6)` per active neighbour (`Next(3)` above) and a hit kills the
+    /// neighbour recursively after deactivating the outer cell.
+    #[test]
+    fn a06_0118_kill_tile_gen_481_cascade() {
+        let mut world = World::new("a06_0118".into(), 60, 60);
+        put(&mut world, 30, 30, 481);
+        put(&mut world, 29, 30, 482);
+        let mut seed = 1u64;
+        let mut rng = loop {
+            let mut probe = Rng::from_seed(seed);
+            if probe.next_max(6) == 0 {
+                break Rng::from_seed(seed);
+            }
+            seed += 1;
+        };
+        assert!(kill_tile_gen(
+            &mut world,
+            30,
+            30,
+            &mut rng,
+            SeedFlags::default()
+        ));
+        assert!(
+            !world.tile(30, 30).unwrap().active(),
+            "the outer cracked brick dies"
+        );
+        let left = world.tile(29, 30).unwrap();
+        assert!(
+            !left.active() && left.kind == 0,
+            "the cascade killed the left cracked brick"
+        );
+    }
+
+    /// The 51-on-wall-62 draw (`WorldGen.cs:64485-64488`) burns one `Next(4)`
+    /// on the pass stream even during generation.
+    #[test]
+    fn a06_0118_kill_tile_gen_51_on_wall_62_draws_next_4() {
+        let mut world = World::new("a06_0118".into(), 40, 40);
+        let i = world.index(10, 10);
+        world.tiles[i].kind = 51;
+        world.tiles[i].wall = 62;
+        world.tiles[i].flags |= FLAG_ACTIVE;
+        let mut rng = Rng::from_seed(0xA06);
+        assert!(kill_tile_gen(
+            &mut world,
+            10,
+            10,
+            &mut rng,
+            SeedFlags::default()
+        ));
+        assert!(!world.tile(10, 10).unwrap().active());
+        let mut replay = Rng::from_seed(0xA06);
+        let _ = replay.range(0, 4);
+        assert_eq!(rng.0, replay.0, "the 51-on-62 roll is one Next(4) draw");
+    }
+
+    /// `CheckTileBreakability` (`WorldGen.cs:64165-64173`): a palm trunk
+    /// (323, frameX 66) above the target refuses (2); the cell stays untouched
+    /// with no draw.
+    #[test]
+    fn a06_0118_kill_tile_gen_check_tile_breakability_refuses() {
+        let mut world = World::new("a06_0118".into(), 40, 40);
+        put(&mut world, 10, 20, 1);
+        put(&mut world, 10, 19, 323);
+        let k19 = world.index(10, 19);
+        world.tiles[k19].frame_x = 66;
+        let mut rng = Rng::from_seed(0xA06);
+        let before = rng.clone();
+        assert!(!kill_tile_gen(
+            &mut world,
+            10,
+            20,
+            &mut rng,
+            SeedFlags::default()
+        ));
+        let t = world.tile(10, 20).unwrap();
+        assert!(t.active() && t.kind == 1, "the refused cell stays intact");
+        assert_eq!(rng, before, "a refusal burns no draw");
+    }
+
+    /// `CheckTileBreakability2_ShouldTileSurvive` (`WorldGen.cs:64481-64484`):
+    /// a stocked basic chest (21) refuses before the clear.
+    #[test]
+    fn a06_0118_kill_tile_gen_should_tile_survive_refuses_stocked_chest() {
+        let mut world = World::new("a06_0118".into(), 40, 40);
+        put(&mut world, 10, 20, 21);
+        world.stocked_chests.insert((10, 20));
+        let mut rng = Rng::from_seed(0xA06);
+        let before = rng.clone();
+        assert!(!kill_tile_gen(
+            &mut world,
+            10,
+            20,
+            &mut rng,
+            SeedFlags::default()
+        ));
+        let t = world.tile(10, 20).unwrap();
+        assert!(t.active() && t.kind == 21, "the stocked chest survives");
+        assert_eq!(rng, before, "the refusal burns no draw");
     }
 }

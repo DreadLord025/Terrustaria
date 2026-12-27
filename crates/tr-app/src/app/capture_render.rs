@@ -301,6 +301,9 @@ pub(crate) struct GpuCaptureRenderer<'a> {
     pub noise_tex: Option<&'a wgpu::Texture>,
     /// `Images/NoirNoise` — the `Noir` row's image (`ScreenEffectInitializer.cs:29`).
     pub noir_noise_tex: Option<&'a wgpu::Texture>,
+    /// `Images/DSTNoise` — the `Sepia` row's image (`ScreenEffectInitializer.cs:28`,
+    /// A07-0269).
+    pub dst_noise_tex: Option<&'a wgpu::Texture>,
     /// The live `FilterDriver` — the active `Filters.Scene` chain.
     pub filter_driver: Option<&'a crate::app::filters::FilterDriver>,
 }
@@ -400,6 +403,12 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         // reads as the surface light — the CAPTURE biome's sky, not the live
         // frame's parked `cw.params.sky`.
         let sky_back = capture_sky_back(&mut self.cw, settings, area.height);
+        // A06-0090 / `Main.cs:58332`: `Lighting.Initialize()` before the four
+        // `LightTiles(area)` calls = `LightingEngine.Rebuild`
+        // (`LightingEngine.cs:240-247`): the chunk's single scan+blur runs on
+        // a freshly rebuilt engine (state 0, default water-decay slots, fresh
+        // blur RNG).
+        self.cw.light.rebuild();
         let mut light_params = *self.cw.params;
         light_params.sky = sky_back.tile_sky;
         self.cw.light.compute_into(self.cw.world, x0, y0, x1, y1, &light_params);
@@ -540,7 +549,6 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 capture_scene_width,
                 capture_scene_height,
                 capture_bg_frame,
-                capture_bg_left,
             ) = {
                 let world = self.cw.world;
                 // `Utils.Remap` (`Utils.cs:350-353`): clamped Lerp over double.
@@ -647,7 +655,6 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                             vertical_parallax_override: None,
                             sc_adj: None,
                         },
-                        tl.x,
                     )
                 } else {
                     // `:58395-58399`: Intersect((0, 0, maxTilesX, (int)worldSurface), Area),
@@ -727,7 +734,6 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                             vertical_parallax_override: Some(vpo),
                             sc_adj: Some(sc_adj),
                         },
-                        tl.x,
                     )
                 }
             };
@@ -755,8 +761,12 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             // logical `q -> fb = origin + scale * q` (`:58412-58418`), so push
             // through `push_screen` with the inverse pre-camera (`zoom = 1`,
             // logical screen) and render with `camera = 0`, `zoom = scale`.
+            // A07-0225: capture never runs during world generation, so the
+            // generation-only `remixWorldGen`/`drunkWorldGen` statics are false.
             if crate::render::sky::should_draw_surface_background(
                 self.cw.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
+                false,
+                false,
                 false,
                 false,
             ) {
@@ -792,10 +802,10 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                     self.cw.mushroom_influence,
                     self.cw.world.eclipse,
                     false,
-                    self.cw
-                        .world
-                        .seeds
-                        .contains(tr_core::seeds::SeedFlags::DRUNK),
+                    // A07-0106: `WorldGen.drunkWorldGen` is generation-only
+                    // (and `gameMenu` is false here anyway): never the
+                    // persisted world seed.
+                    false,
                 );
                 self.renderer.render_back(
                     self.gpu,
@@ -1011,6 +1021,9 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 Some(capture_bg_frame),
                 // `Main.cs:58432-58438`: cloud positions * vector7.
                 cloud_scale,
+                // A07-0225: capture never generates (`remixWorldGen`/`drunkWorldGen` false).
+                false,
+                false,
             );
             // `Main.cs:58423`/`:58447`: render the `DrawSurfaceBG` logical batch
             // through the capture transform `fb = origin + scale * local`
@@ -1030,40 +1043,65 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             // `Main.cs:58448-58473` (`DrawUnderworldBackground`): the hell
             // parallax stack right after `DrawSurfaceBG`, still inside the
             // captureBackground head (before MoonMoon / background liquid).
-            // The surface quads render first under the capture transform; the
-            // underworld stack then renders in its own batch: the
-            // `CameraSpaceEffects` arm keeps the chunk camera and hands the
-            // LIVE `GameZoomTarget` to the push-up (`Main.cs:58448-58451`),
-            // the else arm re-frames onto the underworld band with
+            // A07-0011 / Main.cs:58448-58451: the CSE arm calls
+            // `DrawUnderworldBackground(GameZoomTarget)` inside the SAME
+            // `spriteBatchBeginner` opened at `:58424` (no re-Begin), so the
+            // stack draws in the live bg LOGICAL frame (`Main.screenPosition =
+            // worldRect.TopLeft()`, `Main.screenWidth/Height = worldRect.Width/
+            // Height`) mapped by the head transform — not in a fresh 2048²
+            // chunk-camera batch. Logical triple (`screen_tl`, zoom 1,
+            // `screen_logical`) rendered through `bg_render_cam` +
+            // `capture_bg_frame.scale`, like `draw_surface_bg` right above.
+            // The else arm re-frames onto the underworld band with
             // `zoomForPushUp = 1` (pushUp 0, `:58452-58473`).
             if settings.camera_space_effects {
                 crate::render::sky::draw_underworld_background(
                     &mut self.renderer,
-                    camera,
-                    // The background head renders at zoom 1 ...
+                    // Logical view centre = `worldRect.TopLeft() + size/2`.
+                    amb_view_cam,
                     1.0,
-                    // ... but `DrawCapture` hands the LIVE `GameZoomTarget` to
-                    // the hell stack's push-up (`Main.cs:56840`).
+                    // `DrawCapture` hands the LIVE `GameZoomTarget` to the
+                    // hell stack's push-up (`Main.cs:58450`).
                     self.cw.game_zoom,
-                    screen,
+                    capture_bg_frame.screen_logical,
                     self.cw.world,
                     self.cw.sky,
                     self.cw.anim_time % 3600.0,
                     self.cw.flash_power[12],
                     true,
+                    // A07-0224: the `SkyManager` bands + the `mapFullscreen`
+                    // flush gate (`DrawCapture` forced `mapFullscreen = false`
+                    // for the head, `:58381`).
+                    false,
+                    tint,
+                    surface_px,
+                    false,
+                    self.cw.ambience,
+                    &*self.cw.lookups,
+                    &amb_ctx,
+                    self.cw.event_skies,
+                    self.cw.slime_sky.is_active().then_some(self.cw.slime_sky),
+                    self.cw
+                        .sandstorm_sky
+                        .is_active()
+                        .then_some(self.cw.sandstorm_sky),
+                    self.cw.sandstorm_severity,
+                    self.cw.lantern_sky,
                 );
                 self.renderer.render_back(
                     self.gpu,
                     &fb,
-                    camera.to_array(),
-                    1.0,
+                    bg_render_cam.to_array(),
+                    capture_bg_frame.scale,
                     self.cw.anim_time,
                     None,
                 );
             } else {
                 // `Main.cs:58454-58473`: the band intersection re-frame
                 // (`underworld_capture_camera_override`); `vector4` is the
-                // captureBackground head's worldRect top-left (`:58379`).
+                // CHUNK's saved `screenPosition` = `(area.X*16, area.Y*16)`
+                // (`:58305`/`:58379`), not the captureBackground head worldRect
+                // top-left (A07-0012).
                 let world = self.cw.world;
                 let ow = crate::render::bg_target::underworld_capture_camera_override(
                     [
@@ -1076,7 +1114,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                     world.height,
                     world.height - 200,
                     1200,
-                    [capture_bg_left, capture_bg_head_y],
+                    [screen_position.x, screen_position.y],
                 );
                 let ow_sp = Vec2::new(ow.screen_position[0], ow.screen_position[1]);
                 let ow_screen = Vec2::new(ow.screen_size[0], ow.screen_size[1]);
@@ -1103,6 +1141,24 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                     self.cw.anim_time % 3600.0,
                     self.cw.flash_power[12],
                     true,
+                    // A07-0224: the `SkyManager` bands + the `mapFullscreen`
+                    // flush gate (`DrawCapture` forced `mapFullscreen = false`
+                    // for the head, `:58381`).
+                    false,
+                    tint,
+                    surface_px,
+                    false,
+                    self.cw.ambience,
+                    &*self.cw.lookups,
+                    &amb_ctx,
+                    self.cw.event_skies,
+                    self.cw.slime_sky.is_active().then_some(self.cw.slime_sky),
+                    self.cw
+                        .sandstorm_sky
+                        .is_active()
+                        .then_some(self.cw.sandstorm_sky),
+                    self.cw.sandstorm_severity,
+                    self.cw.lantern_sky,
                 );
                 self.renderer.render_back(
                     self.gpu,
@@ -1219,6 +1275,8 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                     party,
                     filter,
                     Some(&*self.cw.lookups),
+                    // A07-0055 — the capture's shared `Main.rand` stream.
+                    &mut *self.cw.main_rand,
                 );
                 renderer.render_world_only(gpu, &fb, camera.to_array(), 1.0, self.cw.anim_time, None);
             }
@@ -1273,7 +1331,11 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                         total_w,
                         total_h,
                         0.0,
-                        (area_tl - screen_position) * num19,
+                        // A07-0013 / Main.cs:58527: `Scale(num19) *
+                        // Translate(Area.TopLeft*16 - screenPosition)` — XNA
+                        // row-vector `p * S * T` scales the point only; the
+                        // translation is NOT multiplied by `num19`.
+                        area_tl - screen_position,
                         num19,
                     )
                 };
@@ -1390,7 +1452,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         if capture_entities {
             if let Some(ents) = self.entities.as_mut() {
                 crate::app::capture_entities::draw_capture_entity_tail(
-                    gpu, renderer, &mut self.cw, ents, camera, screen, &fb,
+                    gpu, renderer, &mut self.cw, ents, camera, screen, &fb, &liquid_alpha,
                 );
             }
         }
@@ -1540,6 +1602,10 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 self.cw.foreground_sunlight && not_retro,
                 // `DrawCapture` runs in the world (`Main.gameMenu` false).
                 false,
+                // A06-0040: the restored live `LastCelestialBodyPosition`
+                // (`Main.cs:58663-58672`) was computed with `sceneArea.bgTopY`
+                // pinned to 0 under `netMode == 2` (`Main.cs:63746-63749`).
+                self.cw.net_mode == 2,
             );
             self.renderer.render_fx_only(
                 gpu,
@@ -1594,6 +1660,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                     tr_render::FilterImages {
                         noise: self.noise_tex,
                         noir_noise: self.noir_noise_tex,
+                        dst_noise: self.dst_noise_tex,
                         water_mask: None,
                     },
                 );
@@ -1610,7 +1677,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         // (`:199`, identity matrix = the full texture onto the size² target);
         // the compositor takes that source-to-destination scale as `zoom`
         // (`cam = screen / (2*zoom)` puts the quad `[0, FB]` on `[0, size]`).
-        if settings.use_scaling && scaled_framebuffer_size > 0 {
+        let out = if settings.use_scaling && scaled_framebuffer_size > 0 {
             let size = scaled_framebuffer_size as u32;
             let scaled = self.scaled_buffer(size);
             clear_view(self.gpu, &scaled);
@@ -1644,7 +1711,12 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 tex,
                 self.gpu.config.format,
             ))
-        }
+        };
+        // A06-0090 / `Main.cs:58692`: `Lighting.Initialize()` at the end of
+        // `DrawCapture` rebuilds the engine (state 0, fresh maps) for the
+        // live frame that resumes after the chunk.
+        self.cw.light.rebuild();
+        out
     }
 
     fn save_chunk(&mut self, chunk: &CaptureChunk, settings: &CaptureSettings, rgba: &[u8]) {
@@ -1729,14 +1801,21 @@ fn render_capture_layer(
             // the live predicate (env pin || echo monolith || perspective
             // player's `CanSeeInvisibleBlocks`), shared with the tile pass.
             let show_invisible = capture_show_invisible(cw);
-            crate::render::tiles::draw_wall_layer(
+            // A07-0142 / `WallDrawing.cs:62-73`: `DrawWalls` reads the live
+            // `Main.gfxQuality` (the adaptive value the shared scratch carries
+            // from the live frame, `frame/draw.rs`), not the wrapper's 1.0.
+            crate::render::tiles::draw_wall_layer_with_sight(
                 renderer, cw.world, cw.lookups, cw.atlas, cw.light,
-                cw.style, cw.anim_time, cw.time_for_visuals, x0, y0, x1, y1,
+                cw.style, cw.anim_time, cw.time_for_visuals,
+                cw.scratch.gfx_quality,
+                x0, y0, x1, y1,
                 show_invisible, cw.params.disco, &mut stats,
                 // `Main.shimmerAlpha == 1f` bails out of `DrawBlack`
                 // (`Main.cs:59569`), so the wall black is skipped too.
                 cw.shimmer_alpha == 1.0,
                 cw.scratch.wall_anim_ticks,
+                // A07-0259 / `DebugOptions.ShowUnbreakableWall`: default false.
+                false,
             );
             renderer.render_world_only(gpu, view, layer_cam.to_array(), cam.zoom, cw.anim_time, None);
         }
@@ -1842,6 +1921,10 @@ fn render_capture_layer(
                     // `Main.cs:58291-58292`: DrawCapture saves and zeroes
                     // `offScreenRange` (the 2048 chunk family's pad is 0).
                     0.0,
+                    // A07-0051: `DrawCapture` never resets `drawToScreen`
+                    // (`Main.cs:63436-63443`); it holds under Retro/Trippy, the
+                    // same predicate as `not_retro` above.
+                    !not_retro,
                 );
                 // `Main.cs:54305`/`:54312` (through `DrawBackground`, `:58537`):
                 // the pass leaves `Lighting.GlobalBrightness = 1.2 - 0.2*value`
@@ -1905,6 +1988,43 @@ fn draw_capture_tiles(
     let noir_opacity = cw
         .filter_driver
         .map_or(0.0, |d| d.board.state_opacity(tr_core::scene::FilterId::Noir));
+    // A07-0143 / `TileDrawing.cs:693-699`: `TileDrawing.Draw`'s non-solid
+    // pass emits the liquid-drip gores (`EmitLiquidDrops`) on the shared
+    // `_rand` stream before any later `_rand` gates; the live frame path does
+    // this in `frame/draw.rs` before `draw_tiles`, the capture does it before
+    // the chunk's `TileFilter::NonSolid` walk. `DrawCapture` zeroes
+    // `offScreenRange` (`Main.cs:58291-58292`), so the scan is pad 0 over the
+    // chunk rect (`camera`/`screen` are the chunk's, zoom 1).
+    if filter == TileFilter::NonSolid && !crate::env::no_wind() {
+        // `Main.waterStyle = CalculateWaterStyle()` (`Main.cs:59084`) — the
+        // live scene metrics, exactly like the frame path's drip feed.
+        let mut water_style = crate::biome::calculate_water_style_with_fountain(
+            cw.world,
+            cw.metrics,
+            cw.bg_style,
+            cw.metrics.active_fountain_color,
+        ) as i32;
+        if let Some(n) = crate::env::water_style() {
+            water_style = n.min(14) as i32;
+        }
+        crate::render::foliage::emit_liquid_drops_area(
+            cw.world,
+            // A07-0075: the capture is not the live direct-screen path; its
+            // pad 0 is the `DrawCapture` `offScreenRange` zeroing (A07-0143).
+            false,
+            camera,
+            1.0,
+            screen,
+            0,
+            water_style,
+            cw.metrics.zone_corrupt,
+            cw.metrics.zone_crimson,
+            cw.metrics.zone_hallow,
+            cw.tile_draw_rand,
+            cw.main_rand,
+            cw.gore,
+        );
+    }
     draw_tiles(
         renderer,
         cw.world,
@@ -1913,9 +2033,13 @@ fn draw_capture_tiles(
         camera,
         1.0,
         screen,
-        // Capture always recomputes the light map (the `DrawCapture` passes
-        // run their own `LightTiles` outside the 4-state draw cycle).
-        true,
+        // A07-0014 / Main.cs:58325-58337: the chunk light was already
+        // computed in `render_chunk` from the capture biome's `tile_sky`
+        // (`Lighting.LightTiles(area)` + `ApplyColorOfTheSkiesToTiles`);
+        // `TileDrawing.Draw` never re-lights, and re-running
+        // `compute_into_with_lights` here with the live `cw.params.sky` would
+        // overwrite it.
+        false,
         cw.params,
         &mut cap_ess_scale,
         &mut cap_ess_dir,
@@ -2147,11 +2271,19 @@ fn capture_sky_back(
     // as in `frame/draw.rs`).
     *cw.eclipse_light = back.eclipse_light;
     let mut sky_bytes = back.bg;
+    // A07-0015 / Main.cs:58314-58326 + :61313-61316 + :65640: `SetBackColor`
+    // (`ModifyHorizonLight`) runs BEFORE the captureBackground head forces
+    // `mapFullscreen = false` (`:58381`), so its `ShouldDrawSurfaceBackground`
+    // gate reads the LIVE `Main.mapFullscreen` (true while the capture is
+    // started from the fullscreen map).
     let background_enabled =
         crate::render::sky::should_draw_surface_background(
             cw.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
             false,
-            false,
+            cw.map_fullscreen,
+            // A07-0225: capture never generates.
+            false, // remixWorldGen
+            false, // drunkWorldGen
         );
     if background_enabled {
         crate::render::sky::modify_horizon_light(
@@ -2169,7 +2301,11 @@ fn capture_sky_back(
         );
     }
     // `Main.cs:58325`: `ApplyColorOfTheSkiesToTiles` uses the undimmed sky.
-    let tile_sky = tr_core::sky_color::apply_sky_to_tiles(sky_bytes).map(|c| c as f32 / 255.0);
+    let tile_sky = tr_core::sky_color::process_tile_color(
+        tr_core::sky_color::apply_sky_to_tiles(sky_bytes),
+        &cw.event_skies.tile_color_skies(cw.metrics),
+    )
+    .map(|c| c as f32 / 255.0);
     let tint = tr_core::sky_color::atmo_dim_sky(sky_bytes, atmo).map(|c| c as f32 / 255.0);
     // `Main.cs:58326`: `UpdateAtmosphereTransparencyToSkyColor` stores the new
     // `Main.atmo` — the next capture chunk / live `SetBackColor` sees it.
@@ -3038,5 +3174,259 @@ mod tests {
         assert!(chunk.contains("let vector5 = Vec2::splat(bg_zoom / game_view_zoom);"));
         assert!(chunk.contains("scale: vector5.x,"));
         assert!(!chunk.contains("scale: bg_zoom,"), "CSE bg must not scale by bg_zoom alone");
+    }
+
+    /// A07-0011 — `Main.cs:58448-58451`: the CSE `DrawUnderworldBackground`
+    /// runs inside the captureBackground head's `spriteBatchBeginner` (the
+    /// live bg logical `worldRect` frame mapped by `fb = origin + scale * p`),
+    /// not a fresh 2048² chunk-camera batch. The logical triple + `render_back`
+    /// (`bg_render_cam`, `capture_bg_frame.scale`) must reproduce that map.
+    #[test]
+    fn a07_0011_cse_capture_underworld_uses_the_head_logical_frame() {
+        let src = include_str!("capture_render.rs").replace("\r\n", "\n");
+        let chunk =
+            &src[src.find("fn render_chunk(").unwrap()..src.find("fn save_chunk(").unwrap()];
+        let cse_start = chunk
+            .find(
+                "if settings.camera_space_effects {\n                crate::render::sky::draw_underworld_background(",
+            )
+            .expect("CSE underworld call");
+        let cse = &chunk[cse_start..cse_start + chunk[cse_start..].find("} else {").unwrap()];
+        assert!(cse.contains("amb_view_cam,"), "logical view centre (worldRect TL + size/2)");
+        assert!(cse.contains("capture_bg_frame.screen_logical,"), "logical worldRect size");
+        assert!(cse.contains("bg_render_cam.to_array(),"), "head transform compensation");
+        assert!(cse.contains("capture_bg_frame.scale,"), "head scale");
+        assert!(
+            !cse.contains("camera.to_array(),"),
+            "the CSE underworld stack must not render with the chunk camera"
+        );
+        assert!(
+            !cse.contains("\n                    screen,\n"),
+            "the CSE underworld stack must not use the 2048² chunk screen"
+        );
+
+        // Numeric map check: push_screen(cam = tl + logical/2, zoom 1,
+        // screen = logical) gives world = tl + pos; render_back(cam =
+        // tl - (origin - FB/2)/scale, zoom = scale) gives fb = origin +
+        // scale * pos (`Main.cs:58391`/`:58418` head transform).
+        let fb = FB as f32;
+        let tl = Vec2::new(640.0, 800.0);
+        let logical = Vec2::new(1920.0, 1080.0);
+        let origin = Vec2::new(64.0, 484.0);
+        let scale = 1.3359375f32;
+        let pos = Vec2::new(317.0, 205.0);
+        let push_cam = tl + logical * 0.5;
+        let world = push_cam + (pos - logical * 0.5) / 1.0;
+        let bg_render_cam = tl - (origin - Vec2::splat(fb * 0.5)) / scale;
+        let mapped = (world - bg_render_cam) * scale + Vec2::splat(fb * 0.5);
+        let want = origin + pos * scale;
+        assert!((mapped - want).length() < 1e-3, "{mapped:?} vs {want:?}");
+        // The old chunk-camera/2048² batch mapped pos 1:1 to the framebuffer.
+        let chunk_sp = Vec2::new(2048.0, 4096.0);
+        let old_world = (chunk_sp + Vec2::splat(fb * 0.5)) + (pos - Vec2::splat(fb * 0.5));
+        let old_mapped = old_world - (chunk_sp + Vec2::splat(fb * 0.5)) + Vec2::splat(fb * 0.5);
+        assert!((old_mapped - pos).length() < 1e-3);
+        assert!((old_mapped - want).length() > 1.0, "chunk framing differs from head map");
+    }
+
+    /// A07-0012 — `Main.cs:58465`: the non-CSE underworld transform subtracts
+    /// `vector4 - rectangle2.TopLeft*16`, where `vector4` is the CHUNK's saved
+    /// `screenPosition` (`:58305`/`:58379`), not the captureBackground head's
+    /// worldRect top-left.
+    #[test]
+    fn a07_0012_non_cse_underworld_uses_chunk_screen_position_as_vector4() {
+        let src = include_str!("capture_render.rs").replace("\r\n", "\n");
+        let chunk =
+            &src[src.find("fn render_chunk(").unwrap()..src.find("fn save_chunk(").unwrap()];
+        let call_start = chunk
+            .find("underworld_capture_camera_override(")
+            .expect("override call");
+        let call = &chunk[call_start..call_start + chunk[call_start..].find(");").unwrap()];
+        assert!(
+            call.contains("[screen_position.x, screen_position.y],"),
+            "vector4 = chunk screenPosition = (area.X*16, area.Y*16)"
+        );
+        assert!(!call.contains("capture_bg_left"), "head worldRect TL must not feed vector4");
+        assert!(!call.contains("capture_bg_head_y"), "head worldRect TL must not feed vector4");
+
+        // Second chunk of a 300-tile-wide area at tile y 900: chunk TL
+        // (300*16, 900*16) = (4800, 14400); intersection with the underworld
+        // band (0,1000,4200,200) is (300,1000,300,200) -> TL (4800, 16000).
+        let c = crate::render::bg_target::underworld_capture_camera_override(
+            [300, 900, 300, 400],
+            4200,
+            1200,
+            1000,
+            1200,
+            [300.0 * 16.0, 900.0 * 16.0],
+        );
+        assert_eq!(c.translation_sub, [0.0, 14400.0 - 16000.0]);
+    }
+
+    /// A07-0013 — `Main.cs:58527`: the non-CSE artificial star pass builds
+    /// `Scale(num19) * Translate(Area.TopLeft*16 - screenPosition)`. In XNA's
+    /// row-vector order the translation is NOT multiplied by `num19`.
+    #[test]
+    fn a07_0013_artificial_star_origin_is_not_scaled_by_num19() {
+        let src = include_str!("capture_render.rs").replace("\r\n", "\n");
+        let chunk =
+            &src[src.find("fn render_chunk(").unwrap()..src.find("fn save_chunk(").unwrap()];
+        assert!(chunk.contains("area_tl - screen_position,"), "translation unscaled");
+        assert!(
+            !chunk.contains("(area_tl - screen_position) * num19"),
+            "translation must not be multiplied by num19"
+        );
+        // Witness with a 256-tile capture (num19 = 2) whose second chunk sits
+        // at x = 2048: translation = AreaTL - chunkScreenPosition = -2048,
+        // and fb = 2 * logical + (-2048, 0).
+        let num19 = 2.0f32;
+        let area_tl = Vec2::new(0.0, 0.0);
+        let screen_position = Vec2::new(2048.0, 0.0);
+        let origin = area_tl - screen_position;
+        assert_eq!(origin, Vec2::new(-2048.0, 0.0));
+        let logical = Vec2::new(100.0, 50.0);
+        let fb_pos = origin + logical * num19;
+        assert_eq!(fb_pos, Vec2::new(-2048.0 + 200.0, 100.0));
+        // The old `(area_tl - screen_position) * num19` would double-shift it.
+        let old = (area_tl - screen_position) * num19;
+        assert_ne!(old, origin);
+    }
+
+    /// A07-0014 — `Main.cs:58325-58337`: the capture computes the chunk light
+    /// once from the capture biome's `tile_sky` (`ApplyColorOfTheSkiesToTiles`
+    /// + `Lighting.LightTiles(area)`); `TileDrawing.Draw` never re-lights, so
+    /// `draw_capture_tiles` must not call `draw_tiles` with `compute_light =
+    /// true` and the live `cw.params.sky`.
+    #[test]
+    fn a07_0014_draw_capture_tiles_reuses_the_capture_biome_light() {
+        let src = include_str!("capture_render.rs").replace("\r\n", "\n");
+        let tiles_fn = &src
+            [src.find("fn draw_capture_tiles(").unwrap()..src.find("fn composite_capture(").unwrap()];
+        let head = &tiles_fn[tiles_fn.find("draw_tiles(").unwrap()..];
+        let call = &head[..head.find("cw.params,").unwrap()];
+        assert!(call.contains("\n        false,\n"), "compute_light = false");
+        assert!(!call.contains("\n        true,\n"), "no live-sky recompute");
+        let chunk =
+            &src[src.find("fn render_chunk(").unwrap()..src.find("fn save_chunk(").unwrap()];
+        assert!(
+            chunk.contains("light_params.sky = sky_back.tile_sky;"),
+            "render_chunk lights the chunk from the capture biome sky"
+        );
+        let sky_pos = chunk.find("light_params.sky = sky_back.tile_sky;").unwrap();
+        let compute_pos = chunk
+            .find("self.cw.light.compute_into(")
+            .expect("chunk light compute");
+        let tiles_pos = chunk.find("render_to_targets_tile2_first(").unwrap();
+        assert!(
+            sky_pos < compute_pos && compute_pos < tiles_pos,
+            "chunk light computed before the tile passes"
+        );
+    }
+
+    /// A07-0015 — `Main.cs:58314-58326`/`:65640`/`:61313-61316`: `SetBackColor`
+    /// (`ModifyHorizonLight`) runs BEFORE the captureBackground head forces
+    /// `mapFullscreen = false` (`:58381`), so its `ShouldDrawSurfaceBackground`
+    /// gate reads the live `Main.mapFullscreen`.
+    #[test]
+    fn a07_0015_capture_set_back_color_uses_live_map_fullscreen() {
+        let src = include_str!("capture_render.rs").replace("\r\n", "\n");
+        let sky_back_fn = &src
+            [src.find("fn capture_sky_back(").unwrap()..src.find("fn capture_downscale_zoom(").unwrap()];
+        let gate = sky_back_fn
+            .find("should_draw_surface_background(")
+            .expect("horizon gate");
+        let gate = &sky_back_fn[gate..gate + 260];
+        assert!(gate.contains("cw.map_fullscreen,"), "live mapFullscreen term");
+        assert!(
+            !gate.contains("            false,\n            false,"),
+            "must not hard-code mapFullscreen = false"
+        );
+        // Behaviour of the predicate the capture now feeds: with the
+        // fullscreen map open the horizon blend is skipped; closed it runs.
+        // (A07-0225: the trailing pair are `remixWorldGen`/`drunkWorldGen`.)
+        assert!(!crate::render::sky::should_draw_surface_background(false, false, true, false, false));
+        assert!(crate::render::sky::should_draw_surface_background(false, false, false, false, false));
+        assert!(!crate::render::sky::should_draw_surface_background(true, false, false, false, false));
+    }
+
+    /// A07-0140 — `Main.cs:58362` `WorldGen.SectionTileFrameWithCheck` only
+    /// frames sections that are loaded AND not yet framed
+    /// (`WorldGen.cs:81720-81740`). The port's resident world arms every
+    /// section loaded + framed at construction (`map_sections.rs`), so the
+    /// WithCheck condition is never true for any capture chunk: no reframe.
+    #[test]
+    fn a07_0140_section_frame_with_check_is_a_noop_for_the_resident_world() {
+        let s = crate::map_sections::MapSections::new(4200, 1200);
+        assert!(!s.any_unfinished_sections());
+        let (ax, ay, aw, ah) = (100, 40, 128, 128);
+        for sy in (ay / 150)..=((ay + ah - 1) / 150) {
+            for sx in (ax / 200)..=((ax + aw - 1) / 200) {
+                assert!(s.section_loaded(sx, sy), "section ({sx}, {sy}) loaded");
+                assert!(s.section_framed(sx, sy), "section ({sx}, {sy}) framed");
+                assert!(
+                    !(s.section_loaded(sx, sy) && !s.section_framed(sx, sy)),
+                    "WithCheck would frame ({sx}, {sy})"
+                );
+            }
+        }
+    }
+
+    /// A07-0141 — already fixed by a07-0008 (fix5 P079): the capture chunk
+    /// passes the App's persistent `TileDrawing._rand` (`cw.tile_draw_rand`)
+    /// into `draw_tiles` and seeds no per-chunk FastRandom stream.
+    #[test]
+    fn a07_0141_capture_tiles_share_the_persistent_tile_draw_rand() {
+        let src = include_str!("capture_render.rs").replace("\r\n", "\n");
+        let tiles_fn = &src[src.find("fn draw_capture_tiles(").unwrap()..src.find("fn composite_capture(").unwrap()];
+        assert!(tiles_fn.contains("        cw.tile_draw_rand,"));
+        let chunk = &src[src.find("fn render_chunk(").unwrap()..src.find("fn save_chunk(").unwrap()];
+        for slice in [tiles_fn, chunk] {
+            assert!(!slice.contains(concat!("leaf_rng", "_shared")));
+            assert!(!slice.contains(concat!("scratch.", "leaf_rng")));
+            assert!(!slice.contains(concat!("FastRandom::new(", "0x9E37")));
+        }
+    }
+
+    /// A07-0142 — `WallDrawing.cs:62-73`: the capture wall pass must call
+    /// `draw_wall_layer_with_sight` with the live `Main.gfxQuality`
+    /// (`cw.scratch.gfx_quality`), not the hardcoded-1.0 `draw_wall_layer`
+    /// wrapper.
+    #[test]
+    fn a07_0142_capture_wall_pass_reads_live_gfx_quality() {
+        let src = include_str!("capture_render.rs").replace("\r\n", "\n");
+        let layer = &src[src.find("fn render_capture_layer(").unwrap()..src.find("fn draw_capture_tiles(").unwrap()];
+        assert!(layer.contains("draw_wall_layer_with_sight("));
+        assert!(layer.contains("                cw.scratch.gfx_quality,\n"));
+        assert!(!layer.contains("tiles::draw_wall_layer("), "no fixed-1.0 wrapper");
+        let tiles = include_str!("../render/tiles.rs");
+        assert!(tiles.contains("fn draw_wall_layer_with_sight("));
+        assert!(tiles.contains("let num = (120.0 * (1.0 - gfx_quality) + 40.0 * gfx_quality) as i32;"));
+    }
+
+    /// A07-0143 — `TileDrawing.cs:693-699`: the capture's non-solid tile pass
+    /// emits the liquid-drip gores on the shared `_rand` stream before
+    /// `draw_tiles`; `DrawCapture` zeroes `offScreenRange` (`Main.cs:58291-
+    /// 58292`) so the scan is pad 0 (the live frame keeps 192).
+    #[test]
+    fn a07_0143_capture_emits_liquid_drops_in_non_solid_pass_with_pad_zero() {
+        let src = include_str!("capture_render.rs").replace("\r\n", "\n");
+        let tiles_fn = &src[src.find("fn draw_capture_tiles(").unwrap()..src.find("fn composite_capture(").unwrap()];
+        let drops = tiles_fn
+            .find("crate::render::foliage::emit_liquid_drops_area(")
+            .expect("capture drip emission");
+        let draw = drops + tiles_fn[drops..].find("draw_tiles(").expect("capture draw_tiles");
+        assert!(drops < draw, "drips roll before the tile pass's _rand gates");
+        let gate = tiles_fn[..drops]
+            .rfind("if filter == TileFilter::NonSolid")
+            .expect("the non-solid pass gate");
+        let call = &tiles_fn[gate..draw];
+        assert!(call.contains("if filter == TileFilter::NonSolid"), "non-solid pass only");
+        assert!(call.contains("            screen,\n            0,\n            water_style,"), "pad 0");
+        assert!(call.contains("cw.tile_draw_rand,") && call.contains("cw.main_rand,") && call.contains("cw.gore,"));
+        let foliage = include_str!("../render/foliage.rs").replace("\r\n", "\n");
+        assert!(foliage.contains("        off_screen_range,\n        world.width,"));
+        assert!(!foliage.contains("        192,\n        world.width,"), "pad is a parameter now");
+        let live = include_str!("frame/draw.rs").replace("\r\n", "\n");
+        assert!(live.contains("screen,\n                            192,\n                            water_style,"));
     }
 }

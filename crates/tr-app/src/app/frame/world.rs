@@ -170,6 +170,17 @@ impl App {
     } else {
         self.bestiary_ui.hover_sounds.reset();
     }
+    // A08-0186 — `UserInterface.Update` (`UserInterface.cs:209-216`): the
+    // debug commands / loadouts overlays' hover edges (Back panel
+    // `FadedMouseOver`, scrollbar handle, search magnifier/cancel) tick every
+    // open frame, not only on `CursorMoved`, so opening the overlay or
+    // scrolling under a stationary pointer still plays sound 12.
+    if self.debug_commands_open {
+        self.debug_commands_hover_tick();
+    }
+    if self.debug_loadouts_open {
+        self.debug_loadouts_hover_tick();
+    }
     // `DrawBestiaryIcon`'s `Main.DoStatefulTickSound(ref Main.bestiaryMouseOver,
     // flag)` (`Main.cs:42463`, K6-22): the inventory button's rising-edge cue.
     // The frame-ENTRY `inventory_was_open` (like the emote twin below): the
@@ -183,8 +194,11 @@ impl App {
             self.shop_npc.is_some(),
             self.crafting_open,
         );
-        let hovered =
-            ui::bestiary::button_hit(self.hud_pointer(), chest_or_shop_ui, self.chest_editing());
+        // A08-0138 — `Main.cs:43581`: the C# hover `flag` also needs
+        // `!IgnoreMouseInterface && !LocalPlayerHasPendingInventoryActions()`.
+        let hovered = !self.ignore_mouse_interface()
+            && !crate::app::clicks::local_player_has_pending_inventory_actions(self)
+            && ui::bestiary::button_hit(self.hud_pointer(), chest_or_shop_ui, self.chest_editing());
         if hovered && !self.bestiary_button_mouse_over {
             self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)`
         }
@@ -203,11 +217,15 @@ impl App {
             self.shop_npc.is_some(),
             self.crafting_open,
         );
-        let hovered = ui::bestiary::emote_button_hit(
-            self.hud_pointer(),
-            chest_or_shop_ui,
-            self.chest_editing(),
-        );
+        // A08-0138 — `Main.cs:43526`: the emote twin's hover `flag` needs
+        // `!IgnoreMouseInterface && !LocalPlayerHasPendingInventoryActions()`.
+        let hovered = !self.ignore_mouse_interface()
+            && !crate::app::clicks::local_player_has_pending_inventory_actions(self)
+            && ui::bestiary::emote_button_hit(
+                self.hud_pointer(),
+                chest_or_shop_ui,
+                self.chest_editing(),
+            );
         if hovered && !self.emotes.emote_button_mouse_over {
             self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)`
         }
@@ -438,6 +456,11 @@ impl App {
                 // reads (`Gore.cs:1292-1295`); mirror the frame's value onto
                 // the pool (J8-6) so every spawn call site keeps its shape.
                 self.gore.game_paused = paused;
+                // A05-0093 — `Main.netMode == 2` (`Gore.cs:1362-1365`): mirror
+                // the live role netMode (`bug_net::app_net_mode`) onto the pool
+                // so a host refuses `NewGore` before the slot scan and kicks.
+                let net_mode = crate::bug_net::app_net_mode(self);
+                self.gore.net_mode = net_mode;
         paused
     }
 
@@ -461,8 +484,11 @@ impl App {
     self.stepper.drawn_this_update = false;
     // `Main.tileSolid[379] = false` (`Main.cs:18033`): the bubble
     // is not solid for the entity half of the tick — the liquid
-    // pass re-arms it (`Liquid.cs:451`, S1-L-14).
+    // pass re-arms it (`Liquid.cs:451`, S1-L-14). The live slot
+    // (`World::tile_solid_379`) mirrors it for entity collision
+    // (`A06-0023`).
     self.liquids.clear_bubble_for_entities();
+    self.world.tile_solid_379 = false;
     // `CraftingUI.RecipeFilterHack`'s gate (`CraftingUI.cs:112-121`)
     // plus `NewCraftingUI.OnDeactivate`'s clear (`:912-914`): the
     // station filter only lives while the crafting page is up.
@@ -627,20 +653,25 @@ impl App {
         if n.hp <= 0 {
             continue;
         }
-        let cs_id = n.kind.cs_id() as i32;
+        // A02-0082 — the C# `npc.type` of the scan's `switch`es: `cs_id()`
+        // folds the Destroyer body/tail (135/136) onto the head 134 and the
+        // EoW segments (14/15) onto 13, so the segments would match the head's
+        // TOW slot 2 (`Main.cs:11982-11985`) and the remix/good override
+        // (`:12057-12060`, `:12623-12626`). `seed_type` keeps the real type.
+        let vanilla_id = crate::npc::Npc::seed_type(n.kind) as i32;
         // `case 438: if (npc[j].ai[1] == 1f) { num2 = 1600; num3 = 20; }` /
         // `case 379: if (npc[j].ai[3] >= 0f) { num2 = 1600; num3 = 20; }`
         // (`Main.cs:12569-12580`): slot 20 -> flag20 -> track 94 (TOW
         // num2 = 2 -> 80), box half-size 1600 instead of 5000.
-        let state_slot20 = (cs_id == 438 && n.ai[1] == 1.0)
-            || (cs_id == 379 && n.ai[3] >= 0.0);
+        let state_slot20 = (vanilla_id == 438 && n.ai[1] == 1.0)
+            || (vanilla_id == 379 && n.ai[3] >= 0.0);
         let radius = if state_slot20 { 1600.0 } else { 5000.0 };
         // `switch (NPC.GetNPCInvasionGroup(npc[j].type))` (`Main.cs:12601-12618`,
         // TOW `:12039-12056`): the group re-slot OVERWRITES the type slot —
         // 2→3→flag4→13, 1→11→flag12→39, 3→8→flag9→35, 4→9→flag10→37,
         // -3→12→flag13→41 (the -1/-2 moon events have no case and keep the
         // type slot, which is 0 for their non-boss NPCs).
-        let invasion = match crate::npc_scaling::get_npc_invasion_group(cs_id) {
+        let invasion = match crate::npc_scaling::get_npc_invasion_group(vanilla_id) {
             2 => Some(13),
             1 => Some(39),
             3 => Some(35),
@@ -655,9 +686,9 @@ impl App {
         } else if state_slot20 {
             Some(94)
         } else {
-            let mut track = audio::boss_music_track(cs_id)
+            let mut track = audio::boss_music_track(vanilla_id)
                 .or_else(|| n.boss.then_some(audio::GENERIC_BOSS_MUSIC));
-            if remix_good && matches!(cs_id, 125 | 126 | 127 | 134) {
+            if remix_good && matches!(vanilla_id, 125 | 126 | 127 | 134) {
                 track = Some(25);
             }
             track
@@ -671,7 +702,7 @@ impl App {
         let tow_track = if invasion.is_some() {
             Some(82)
         } else {
-            audio::tow_boss_slot(cs_id, n.boss, state_slot20, remix_good)
+            audio::tow_boss_slot(vanilla_id, n.boss, state_slot20, remix_good)
                 .map(audio::tow_boss_track)
         };
         let (cx, cy) = n.center();
@@ -720,6 +751,33 @@ impl App {
         self.world.moon_lord_countdown,
         self.world.max_moon_lord_countdown,
     );
+    // A07-0223 / `Main.cs:64901-64917`: the music env's `atmo` is the
+    // `Main.atmo` static — `tr_core::sky::atmosphere_transparency` plus the
+    // `if (gameMenu || netMode == 2) atmo = 1f;` override. `netMode == 2` is
+    // the dedicated server, which the port does not run (Host & Play is the
+    // C# `netMode == 1` client, A09-0068; cf. `draw.rs`'s `menu_or_server`);
+    // the in-world virtual keyboard (`Main.InGameUI`) is not `gameMenu`.
+    let in_world_keyboard = matches!(
+        self.front.as_ref(),
+        Some(crate::app::flow::FrontScreen::Keyboard(s))
+            if matches!(
+                s.tail,
+                crate::app::flow::KeyboardTail::ChestRename
+                    | crate::app::flow::KeyboardTail::SignEdit
+                    | crate::app::flow::KeyboardTail::DebugCommandSearch
+                    | crate::app::flow::KeyboardTail::DebugLoadoutSearch
+            )
+    );
+    let game_menu = self.menu.is_some() || (self.front.is_some() && !in_world_keyboard);
+    let atmo = if game_menu {
+        1.0
+    } else {
+        tr_core::sky::atmosphere_transparency(
+            self.camera.y,
+            self.world.world_surface,
+            self.world.width,
+        )
+    };
     self.music.update(audio::MusicEnv {
         music_volume: self.settings.music_volume,
         day: self.world.day_time,
@@ -765,13 +823,12 @@ impl App {
         surface_atmospherics: self.scene_metrics.surface_atmospherics,
         wind_speed: self.wind.speed_current,
         shimmer_alpha: self.scene_state.shimmer_alpha,
-        atmo: crate::render::sky::atmosphere_factor(
-            self.camera.y,
-            self.world.world_surface,
-            self.world.width,
-        ),
+        atmo,
         ambient_volume: self.settings.ambient_volume,
-        shadow_candle: self.scene_metrics.shadow_candle_count > 0,
+        // A09-0042: `SceneMetrics.ZoneShadowCandle` (`SceneMetrics.cs:715`,
+        // raised by the held Shadow Candle 5322 in `AddPlayerEffects`,
+        // `:765-768`), not the tile count alone — `flag23` `Main.cs:12482`.
+        shadow_candle: self.scene_metrics.zone_shadow_candle,
         // `Main.cs:12678-12681` / `SceneMetrics.cs:699`: the sandstorm track
         // reads `ZoneSandstorm` (`ZoneDesert && SurfaceAtmospherics &&
         // Sandstorm.Happening`), not the raw event flag.
@@ -834,7 +891,17 @@ impl App {
         snow: self.scene_metrics.zone_snow,
         hallow: self.scene_metrics.zone_hallow,
         storm: self.wind.storming,
-        ocean: self.scene_metrics.zone_beach,
+        // A09-0043: `WorldGen.oceanDepths` at the SCREEN centre
+        // (`screenPosition + screen/2` == `camera`, `Main.cs:13169`; the
+        // underground `!oceanDepths` gate `:13080` and TOW `:12343`/`:12403`
+        // read the same call), not the player-centred `ZoneBeach`.
+        ocean: tr_core::scene::ocean_depths(
+            self.world.world_surface,
+            self.world.rock_layer,
+            (self.camera.x / 16.0) as i32,
+            self.world.width,
+            (self.camera.y / 16.0) as i32,
+        ),
         center_y: scene_center_y,
         // `SceneMetrics.Center.X` and `Main.maxTilesX` — the remix
         // blood-moon centre-X band (`Main.cs:12927`/`:12230`).
@@ -944,12 +1011,14 @@ impl App {
         // zooms at 1 (`Main.cs:2784-2793`).
         let (sw, sh) = self.screen_size();
         let screen = Vec2::new(sw, sh);
-        let world_zoom =
-            super::draw::snap_view_zoom(App::forced_minimum_zoom((sw, sh)) * self.zoom);
+        // A07-0173: update-side `RenderZoom` is the last draw's snapped
+        // `GameViewMatrix.Zoom` (`Main.cs:63704`); `self.zoom` may already
+        // carry this update's zoom-key step, not yet drawn.
+        let world_zoom = self.update_render_zoom(screen);
         let draw_to_screen = matches!(
             self.light_mode,
             tr_core::lighting::LightMode::Retro | tr_core::lighting::LightMode::Trippy
-        ) && self.zoom <= 1.0
+        ) && self.last_draw_zoom <= 1.0
             && world_zoom <= 1.0;
         let (vx0, vx1, vy0, vy1) = super::draw::screen_draw_area_tiles(
             self.camera,
@@ -1406,7 +1475,7 @@ impl App {
     /// right after `AnimateTiles` (`:17425`) in the same pre-gate Animate
     /// cluster. Only the 5644 scrying orb's `DrawAnimationScryingOrb.Update`
     /// draws from `Main.rand` (`rngs.global()`).
-    fn animate_item_icons_phase(&mut self) {
+    pub(super) fn animate_item_icons_phase(&mut self) {
         self.phase("animate_item_icons");
         crate::ui::slot::update_item_animations(self.rngs.global());
     }
@@ -1437,6 +1506,8 @@ impl App {
                         &mut self.golf_state,
                         &self.inventory,
                         self.selected,
+                        self.selection.cursor_selected,
+                        self.mouse_item,
                         &self.projectiles,
                         self.local_id as i32,
                     );
@@ -1544,6 +1615,10 @@ impl App {
         // The scheduling player's `whoAmI` (`NetAmbienceModule.cs:13`): the
         // host's own slot for the scheduler's `SpawnForPlayer` relay.
         player_id: self.local_id as u8,
+        // `AnActiveSkyConflictsWithAmbience` (`AmbientSky.cs:1362-1369`,
+        // A09-0039): the `MoonLord` / `MonolithMoonLord` state the previous
+        // tick's `SceneState.Update` slot (`party_opacity_phase`) left.
+        ambience_conflict: self.event_skies.conflicts_with_ambience(),
     };
     if !is_client {
         // The scheduler only (`AmbienceServer.Update`, `Main.cs:17489-17491`):
@@ -1566,17 +1641,33 @@ impl App {
 
     /// c0110: the `Main.player[]` snapshot the `AmbienceServer` scheduler
     /// reads — the local player (`self.player`) plus the `remote_players`
-    /// snapshots, ordered by slot id like the C# array. A peer snapshot has no
-    /// `Zone*` flags (see [`crate::ambience::AmbiencePlayer`]).
+    /// snapshots, ordered by slot id like the C# array. Local `Zone*` flags
+    /// come from the scene metrics; a peer carries its `36 SyncPlayerZone`
+    /// state (`PlayerNet.zone`, a09-0037/a09-0038).
     fn collect_ambience_players(&self) -> Vec<crate::ambience::AmbiencePlayer> {
         let mut players = Vec::with_capacity(1 + self.remote_players.len());
+        // A09-0044: on the host (`netMode == 2`) `AmbienceServer` filters on
+        // `Main.player[].active` (`AmbienceServer.cs:174`), which rises only
+        // in `Player.Spawn` at the first `12 PlayerSpawn` (State 3 -> 10,
+        // `MessageBuffer.cs:972` -> `Player.cs:37966`). The peer record
+        // itself exists from `4 PlayerInfo` with x/y still 0. Clients mirror
+        // `S2c::PlayerActive` membership only.
+        let host = match &self.net {
+            crate::app::NetRole::Host(server) => Some(server),
+            _ => None,
+        };
         if let Some(p) = self.player.as_ref() {
             players.push(crate::ambience::AmbiencePlayer {
                 id: self.local_id,
                 active: true,
                 center: Vec2::new(p.x + player::WIDTH * 0.5, p.y + player::HEIGHT * 0.5),
                 y: p.y,
-                local: true,
+                zone_desert: self.scene_metrics.zone_desert,
+                zone_hallow: self.scene_metrics.zone_hallow,
+                zone_beach: self.scene_metrics.zone_beach,
+                zone_corrupt: self.scene_metrics.zone_corrupt,
+                zone_crimson: self.scene_metrics.zone_crimson,
+                zone_jungle: self.scene_metrics.zone_jungle,
             });
         }
         for (&id, p) in self.remote_players.iter() {
@@ -1585,10 +1676,19 @@ impl App {
             }
             players.push(crate::ambience::AmbiencePlayer {
                 id,
-                active: true,
+                active: host.is_none_or(|s| s.state(id) >= crate::net::slot_state::IN_WORLD),
                 center: Vec2::new(p.x + player::WIDTH * 0.5, p.y + player::HEIGHT * 0.5),
                 y: p.y,
-                local: false,
+                // `Player.Zone*` bit positions (`Player.cs:3426-3676`):
+                // ZoneCorrupt zone1[1], ZoneHallow zone1[2], ZoneJungle
+                // zone1[4], ZoneCrimson zone1[6], ZoneDesert zone2[5],
+                // ZoneBeach zone3[5] (a09-0037).
+                zone_desert: p.zone.zone2.get(5),
+                zone_hallow: p.zone.zone1.get(2),
+                zone_beach: p.zone.zone3.get(5),
+                zone_corrupt: p.zone.zone1.get(1),
+                zone_crimson: p.zone.zone1.get(6),
+                zone_jungle: p.zone.zone1.get(4),
             });
         }
         players.sort_by_key(|p| p.id);
@@ -1732,16 +1832,41 @@ impl App {
     // (`AmbientSky.Update`, `AmbientSky.cs:1371-1400`, inside the same
     // `max(1, dayRate)` loop) — pre-gate and BEFORE `UpdateWindyDayState`
     // (`Main.cs:17460`), so the entities read the previous tick's
-    // storm/happy-windy flags as in C#. `FocusHelper.PauseSkies` /
-    // `Main.gamePaused` (`AmbientSky.cs:1378`): the same fold as the party and
-    // lantern skies; runs for EVERY netMode (`netMode != 1` gates only the
-    // scheduler in `ambience_phase`).
-    if self.window_focused && !self.game_paused {
+    // storm/happy-windy flags as in C#. `AmbientSky.Update` checks ONLY
+    // `Main.gamePaused` (`AmbientSky.cs:1378`), NOT `FocusHelper.PauseSkies`
+    // (unlike PartySky/LanternSky/SandstormSky): while unfocused in MP or with
+    // `SettingPlayWhenUnfocused` the C# `gamePaused` stays false and the
+    // entity walk keeps ticking (A09-0227). The SP focus pause is already
+    // `game_paused == true` (`frame_focus_pause`); runs for EVERY netMode
+    // (`netMode != 1` gates only the scheduler in `ambience_phase`).
+    if !self.game_paused {
         let mut amb = std::mem::take(&mut self.ambience);
         let ctx = self.ambience_ctx();
         amb.update_entities(dt, &ctx);
         self.ambience = amb;
     }
+    }
+
+    /// A10-0069 / `Main.cs:17414`, `:18077` (`UpdateTime` `:18367`/`:20277`),
+    /// `:66609`: `StartSlimeRain`/`StopSlimeRain` raise/lower
+    /// `World.slime_rain` inside the world step, AFTER this frame's
+    /// `event_skies_phase` (`SkyManager.Update`) already ran, and C# calls
+    /// `SkyManager.Instance.Activate("Slime")`/`Deactivate("Slime")` right
+    /// there. Consume the `World.slime_rain` edge again after the step: the
+    /// generated field is active for THIS frame's draw (frame 0, no fall tick
+    /// yet) instead of popping in one frame late; the next frame's
+    /// `SlimeSky::update` only ticks it (the edge is already consumed).
+    fn slime_sky_edge_sync(&mut self) {
+        let (_, sh) = self.screen_size();
+        let ctx = crate::slime_sky::SlimeSkyCtx {
+            screen_position_y: self.camera.y - sh * 0.5,
+            screen_height: sh,
+            max_tiles_x: self.world.width,
+            max_tiles_y: self.world.height,
+            world_surface: self.world.world_surface,
+        };
+        let slime_rain = self.world.slime_rain;
+        self.slime_sky.sync_edge(slime_rain, &ctx);
     }
 
     /// `SceneState.cs:106` -> `MoveTowards` (`:479-491`): the party-sky
@@ -1754,13 +1879,9 @@ impl App {
     fn party_opacity_phase(&mut self) {
         // `SceneState.cs:106`: target 1 when `TownNPCCount > 0 ||
         // PartyMonolithCount > 0`. `PartyMonolithCount` is the scene scan's
-        // tile-455 count (`SceneMetrics.cs:614`).
-        let town_present = self.scene_metrics.town_npc_count > 0
-            || self
-                .scene_metrics
-                .tile_counts
-                .get(455)
-                .is_some_and(|&count| count > 0);
+        // tile-455 count (`SceneMetrics.cs:621`).
+        let town_present =
+            self.scene_metrics.town_npc_count > 0 || self.scene_metrics.party_monolith_count > 0;
         if self.scene_state.skip_transitions {
             self.event_skies.party_opacity = if town_present { 1.0 } else { 0.0 };
         } else {
@@ -1768,8 +1889,20 @@ impl App {
         }
         // `SceneState.cs:105-115`: `ManageSpecialBiomeVisuals` activates /
         // deactivates the pillar, monolith and `MoonLord` skies (their cloud
-        // alpha product is `SkyManager.ProcessCloudAlpha`).
-        self.event_skies.manage_cloud_skies(&self.scene_metrics);
+        // alpha product is `SkyManager.ProcessCloudAlpha`). The monolith
+        // zones also OR the perspective player's worn-monolith shader flags
+        // (A05-0019 / `SceneState.cs:111-115`).
+        let monolith_shader = self.player.as_ref().map_or([false; 5], |p| {
+            [
+                p.vortex_monolith_shader,
+                p.nebula_monolith_shader,
+                p.stardust_monolith_shader,
+                p.solar_monolith_shader,
+                p.moon_lord_monolith_shader,
+            ]
+        });
+        self.event_skies
+            .manage_cloud_skies(&self.scene_metrics, monolith_shader);
     }
 
     /// `Main.UpdateWorld_FloatingText` (`Main.cs:18073` -> body `:18352-18361`):
@@ -1822,8 +1955,11 @@ impl App {
         // `UpdateItemText` walks all 20 slots and refreshes `numActive` even
         // when none is active (`PopupText.cs:752-764`) — no early return.
         let ui_scale = self.settings.applied_ui_scale(screen.x, screen.y);
-        let render_zoom =
-            super::draw::snap_view_zoom(App::forced_minimum_zoom((screen.x, screen.y)) * self.zoom);
+        // A07-0173 / `PopupText.cs:88`: `TargetScale = Main.UIScale /
+        // Main.GameViewMatrix.RenderZoom.X` — the LAST draw's snapped zoom
+        // (`Main.cs:63704`), not this update's not-yet-drawn `self.zoom`
+        // (update_view_zoom_keys already ran in `frame_head`).
+        let render_zoom = self.update_render_zoom(screen);
         let mut target_scale = if render_zoom > 0.0 { ui_scale / render_zoom } else { 0.0 };
         if target_scale == 0.0 {
             target_scale = 1.0; // `Main.cs:62398-62400`'s zero guard
@@ -1841,7 +1977,8 @@ impl App {
                 *slot = [
                     crate::ui::text::ui_font_width(&self.lookups, &t.display_text, 1.0)
                         .unwrap_or(t.display_text.chars().count() as f32 * 8.0),
-                    crate::ui::text::ui_font_height(&self.lookups, 1.0).unwrap_or(8.0),
+                    crate::ui::text::ui_font_text_height(&self.lookups, &t.display_text, 1.0)
+                        .unwrap_or(8.0),
                 ];
             }
         }
@@ -1883,9 +2020,6 @@ impl App {
                     | crate::app::flow::KeyboardTail::DebugLoadoutSearch
             )
     );
-    if self.menu.is_some() || (self.front.is_some() && !in_world_keyboard) {
-        m.reset_map_time();
-    }
     if self.light_mode != tr_core::lighting::LightMode::Color {
         // S1-E-19 wave B: the legacy engine exports from its own
         // `ProcessArea` (`LegacyLighting.cs:341-358`, wired in
@@ -1904,6 +2038,12 @@ impl App {
             dt,
             Some(&self.scene_metrics),
         );
+    }
+    // `Main.cs:63522-63529`: `if (mapTime > 0) mapTime--; if (gameMenu)
+    // mapTime = mapTimeMax;` — the decrement runs first, then a front-end
+    // frame re-arms the legacy countdown every drawn frame.
+    if self.menu.is_some() || (self.front.is_some() && !in_world_keyboard) {
+        m.reset_map_time();
     }
     // c0169 (AUDITS3) — `PingMapLayer.Draw`'s expiry (`PingMapLayer.cs:35-46`):
     // the C# registers `Pings` in `MapIcons` (`Main.cs:378-381`), and
@@ -1924,15 +2064,17 @@ impl App {
             || (self.map_style == 1
                 && !self.hide_ui
                 && !self.bestiary_open
-                // c1873: layer 12 (`IngameFancyUI.Draw` returning false,
-                // `Main.cs:47386-47389`) stops the interface layer walk
+                // c1873/A07-0175: layer 12 (`IngameFancyUI.Draw` returning
+                // false, `Main.cs:47386-47389`) stops the interface layer walk
                 // before layer 16 Map/Minimap for every fancy-UI state, so
                 // the minimap — and `PingMapLayer`'s expiry inside it —
-                // does not run under the achievements/debug overlays either
+                // does not run under the achievements/debug overlays or the
+                // emote wheel (`inFancyUI`, `Main.cs:43537`) either
                 // (the `fancy_ui_open` set the draw gate reads, `draw.rs`).
                 && !self.achievements_open
                 && !self.debug_commands_open
-                && !self.debug_loadouts_open));
+                && !self.debug_loadouts_open
+                && !self.emotes.menu_open));
     if map_drawn {
         m.age_pings();
     }
@@ -2239,10 +2381,14 @@ impl App {
                     // (`Main.cs:18094-18096`), so the fades freeze with the world
                     // step. M1.4-BG-18 phase 3: the fused
                     // `Main.UpdateSceneMetrics` + `Main.SceneState.Update` — the
-                    // scan, the fades and the `ApplyVisuals` driver; the post
-                    // branch consumes `filter_driver.output`.
+                    // scan and the `ApplyVisuals` manage/params half; A07-0039:
+                    // the `Filters.Scene.Update`/`Overlays.Scene.Update` step
+                    // already ran in `frame_head`. The post branch consumes
+                    // `filter_driver.output`.
                     self.phase("scene_state");
-                    crate::world_sim::scene_scan::update_scene(self, dt, screen);
+                    crate::world_sim::scene_scan::update_scene_after_filters_head(
+                        self, dt, screen,
+                    );
     }
 
     /// `Main.chatMonitor.Update()` (`Main.cs:17557`): the chat containers'
@@ -2257,6 +2403,24 @@ impl App {
     /// `DoUpdate_AnimateItemIcons`, `:17426`), before the pause gates.
     fn chat_phase(&mut self) {
     self.phase("chat");
+    // `RemadeChatMonitor.Update`'s width check (`RemadeChatMonitor.cs:116-125`):
+    // `Main.ChatLineWidthLimit` = `(int)(screenWidth * (1f / UIScale)) - 320`
+    // (`Main.cs:3035`) read with the UNSCALED `screenWidth` at the update tail
+    // (`PlayerInput.SetZoom_Unscaled` `:17150` → `chatMonitor.Update`
+    // `:17557`). On a change the `-1` containers are invalidated and their
+    // `Refresh` re-runs `ParseMessage` on the live `Main.rand` / mouse-text
+    // pulse (`ChatMessageContainer.cs:37-43,60-77`, A08-0234); fixed-width
+    // containers are not touched.
+    let screen = self.frame_screen();
+    let ui_scale = self.settings.applied_ui_scale(screen.x, screen.y);
+    let width_limit = crate::chat::chat_line_width_limit(screen.x, ui_scale);
+    let font = self.lookups.ui_font.as_ref();
+    self.chat.refresh_width_limit(
+        width_limit,
+        self.mouse_text_color,
+        font,
+        self.rngs.global(),
+    );
     // `RemadeChatMonitor.Update` (`:115-129`): every container's
     // `ChatMessageContainer.Update` (`ChatMessageContainer.cs:45-52`) —
     // the 600-tick corner-visibility countdown.
@@ -2291,19 +2455,14 @@ impl App {
     /// orchestrator the S1-B-1 order pin walks. Every gate arm is the
     /// branch's own, unchanged.
     pub(super) fn update_world_frame(&mut self, dt: f32, screen: Vec2) {
-        // `Main.UpdateCreativeGameModeOverride()` (`Main.cs:17122` → body
-        // `:17569-17580`): EVERY DoUpdate runs it ABOVE the focus return and
-        // the pause gate, resetting `_gameModeDifficultyOverride` and reading
-        // the Journey difficulty slider only while `!gameMenu && IsJourneyMode`
-        // (`Main.cs:2833`: `GameMode == 3` — the world's game mode, not the
-        // session/player difficulty).
-        self.game_mode_difficulty_override = self
-            .creative_powers
-            .game_mode_difficulty_override(self.world.game_mode == 3);
-        // Mirror `Main._gameModeDifficultyOverride` (`Main.cs:2908-2911`) onto
-        // the World each frame so `Main.Difficulty` consumers (e.g. the moon
-        // event point scalar) see the Journey slider value.
-        self.world.difficulty_override = self.game_mode_difficulty_override;
+        // A08-0184: the fullscreen-map close claim (`Main.cs:56893`/`:57560`
+        // `mouseInterface = true`) covers the remainder of the closing frame's
+        // update and draw only — the next update starts clean, like the C#
+        // `DoDraw` head clearing `mouseInterface = false` (`Main.cs:63516`).
+        self.fullmap_close_mouse_claim = false;
+        // A07-0176: `UpdateCreativeGameModeOverride` (`Main.cs:17122`) and
+        // the `BlockInteractionWithProjectiles` decrement (`:17124-17127`)
+        // moved up to `frame_head`, ahead of the capture/focus/menu returns.
         // c27578 — the Journey `SpawnRateSliderPerPlayerPower` state the
         // tombstone 85 ghost roll reads (`WorldGen.cs:44156-44171`).
         self.world.journey_spawn_rate = (self.world.game_mode == 3).then(|| {
@@ -2313,20 +2472,6 @@ impl App {
                 self.creative_powers.spawn_rate_multiplier_for(idx),
             )
         });
-        // `Main.cs:17124-17127`: the `Player.BlockInteractionWithProjectiles`
-        // decrement (`if (Player.BlockInteractionWithProjectiles > 0 &&
-        // !mouseRight && mouseRightRelease)`) sits in `Main.DoUpdate`'s head,
-        // ahead of the capture/pause gates (c1885 — it ran after
-        // `UpdateWindyDayState` before). The port's `place_down` is
-        // `Main.mouseRight` and `ui_right_release_latch` is
-        // `Main.mouseRightRelease` (the interface-draw tail latch,
-        // `Main.cs:62458-62465`).
-        if self.block_interaction_with_projectiles > 0
-            && !self.place_down
-            && self.ui_right_release_latch
-        {
-            self.block_interaction_with_projectiles -= 1;
-        }
         // F-09a: `Main.Update()`'s `UpdateAudio()` (`Main.cs:17319`) runs in
         // the update head, BEFORE the entity phases and before
         // `AnimateBackgrounds` — the music ladder's `Main.rand` draws keep
@@ -2350,6 +2495,15 @@ impl App {
         // runs BEFORE `DoUpdate_AnimateWaterfalls` (`:17423`) and `AnimateTiles`
         // (`:17425`) — the C# order.
         self.event_skies_phase(dt);
+        // A05-0156 / `Main.cs:17415-17418`: `if (!gamePaused)
+        // EmoteBubble.UpdateAll();` is pre-gate, right after
+        // `SkyManager.Instance.Update` (`:17414`) and above CanPauseGame
+        // (`:17469`) / the world-step gate (`:17553`). `game_paused` still
+        // holds the previous frame's `Main.gamePaused` here (the pause gate
+        // writes it later), so stepper-blocked frames tick the bubbles too.
+        if !self.game_paused {
+            self.emotes.update_all();
+        }
         self.waterfalls_phase(dt);
         // `Main.AnimateTiles` (`Main.cs:17425`) — the pre-gate Animate
         // cluster, right after `DoUpdate_AnimateWalls` (`:17422`); the
@@ -2460,6 +2614,9 @@ impl App {
             // still restores it; the old restore lived only in
             // `LiquidSystem::update_world_tick`, which a client never reaches.
             self.liquids.set_bubble_solid(true);
+            // `A06-0023`: mirror the re-arm onto the live World slot so the
+            // WorldGen half and the entity collision reads agree.
+            self.world.tile_solid_379 = true;
             // `UpdateWorld_WorldGenAndInvasion` returns on a client
             // (`Main.cs:18101-18104`): the WorldGen group is local/server
             // only, so a client never runs wiring/tile-entities/lunar/liquid/
@@ -2497,6 +2654,12 @@ impl App {
             // of the tail's `update_scene` (which clears `skipTransitions`).
             self.party_opacity_phase();
         }
+        // A10-0069: `StartSlimeRain`/`StopSlimeRain` (`UpdateTime`, NPC/item
+        // passes) touch `World.slime_rain` inside the world step above, i.e.
+        // after this frame's `event_skies_phase`; sync the SlimeSky edge here
+        // so the C# `SkyManager.Activate("Slime")` lands on the same frame's
+        // draw instead of one frame late.
+        self.slime_sky_edge_sync();
         // W4-f46 salvage (research/84 §3): the reveal driver
         // (`Main.cs:63566-63604`) sits in `DoDraw`, after
         // `MapUpdateQueue.Update()` (`:63566`) - the call moved to the
@@ -2514,7 +2677,12 @@ impl App {
         // after `DoUpdate`: the ambience spawns the scheduler queued
         // (`NetAmbienceModule.QueueMainThreadAction`) construct here from the
         // post-step player/wind/time state.
+        // A09-0314 / `AmbienceServer.cs:199-202`, `NetManager.cs:99-104`: the
+        // `NetAmbienceModule` broadcast leaves immediately after the entity is
+        // constructed (same frame as `ConsumeAllMainThreadActions`), not on
+        // the 10 Hz `net_timer`.
         self.ambience_spawn_drain();
+        self.flush_ambience_spawns();
         // B2/F4 + c1472: `Main.mapTime--` (`Main.cs:63522-63529`),
         // `MapUpdateQueue.Update()` (`:63566`) and the map export live in
         // `DoDraw`, so they are not part of this update body — `frame()` calls
@@ -3074,6 +3242,47 @@ mod fix_f207_tests {
             "update_scene (step-gated tail) no longer emits the snow dust"
         );
     }
+
+    /// A05-0156 — `Main.cs:17415-17418`: `EmoteBubble.UpdateAll()` runs
+    /// pre-gate right after `SkyManager.Instance.Update` (`:17414`), above
+    /// `CanPauseGame` (`:17469`) and the world-step gate (`:17553`).
+    #[test]
+    fn a05_0156_emote_update_runs_in_the_pre_gate_cluster() {
+        let src = include_str!("world.rs");
+        let u = src
+            .find("pub(super) fn update_world_frame")
+            .expect("update_world_frame");
+        let u_end = src[u..]
+            .find("pub(super) fn draw_half_pre_snapshots")
+            .map_or(src.len(), |off| u + off);
+        let body = &src[u..u_end];
+        let call_needle = ["self.emotes.update_all", "();"].concat();
+        let skies_needle = ["self.event_skies_phase", "(dt);"].concat();
+        let pause_needle = ["let paused = self.in_world_pause_gates", "();"].concat();
+        let step_needle = ["let step_allowed = self.in_world_step_gate", "(paused);"].concat();
+        let at = |needle: &str| {
+            assert_eq!(
+                body.matches(needle).count(),
+                1,
+                "needle must occur exactly once in update_world_frame: {needle}"
+            );
+            body.find(needle).expect("needle in update_world_frame")
+        };
+        let call = at(call_needle.as_str());
+        let skies = at(skies_needle.as_str());
+        let pause = at(pause_needle.as_str());
+        let step = at(step_needle.as_str());
+        assert!(
+            skies < call && call < pause && call < step,
+            "A05-0156: EmoteBubble.UpdateAll runs pre-gate after SkyManager.Update (`Main.cs:17414-17418`), before the pause and step gates"
+        );
+        let gate_needle = ["if !self.game_paused", " {"].concat();
+        let gate = at(gate_needle.as_str());
+        assert!(
+            gate < call,
+            "the call sits under `if (!gamePaused)` (`Main.cs:17415`)"
+        );
+    }
 }
 
 /// F573 (AUDIT 3) witnesses for the `app/frame/world.rs` clusters.
@@ -3259,6 +3468,56 @@ mod fix_f573_tests {
         crate::app::frame::phase_trace::take(); // keep the thread-local trace clean
     }
 
+    /// A08-0186 — `UserInterface.Update` (`UserInterface.cs:209-216`) refreshes
+    /// the hovered element every frame, so the debug overlays' hover edges
+    /// tick per open frame with a stationary pointer (not only on
+    /// `CursorMoved`). A08-0187: the cancel entry plays sound 12 twice.
+    #[test]
+    fn a08_0186_debug_hover_ticks_run_every_frame() {
+        let mut app = in_world_app();
+        let (sw, sh) = app.hud_screen_size();
+        let screen = Vec2::new(sw, sh);
+        let scale = app.hud_ui_scale();
+        let container = crate::ui::debug_commands::container_rect(screen);
+        let panel = crate::ui::debug_commands::panel_rect(&container);
+        let search = crate::ui::debug_commands::search_rect(&panel);
+        let cancel = Vec2::new(search[0] + search[2] - 14.0, search[1] + 12.0);
+        app.mouse_pos = cancel * scale;
+        app.debug_commands_open = true;
+        let before = app.audio.played_count();
+        app.in_world_click_cluster();
+        assert_eq!(
+            app.audio.played_count() - before,
+            2,
+            "static-pointer frame inside cancel plays two 12s (A08-0187)"
+        );
+        let before = app.audio.played_count();
+        app.in_world_click_cluster();
+        assert_eq!(app.audio.played_count() - before, 0, "next static frame silent");
+        app.debug_commands_open = false;
+        app.debug_commands_cancel_hover = false;
+        let container = crate::ui::debug_loadouts::container_rect(screen);
+        let panel = crate::ui::debug_loadouts::panel_rect(&container);
+        let search = crate::ui::debug_loadouts::search_rect(&panel);
+        let cancel = Vec2::new(search[0] + search[2] - 14.0, search[1] + 12.0);
+        app.mouse_pos = cancel * scale;
+        app.debug_loadouts_open = true;
+        let before = app.audio.played_count();
+        app.in_world_click_cluster();
+        assert_eq!(
+            app.audio.played_count() - before,
+            2,
+            "loadouts overlay ticks on the frame with a stationary pointer"
+        );
+        let loop_src = include_str!("../loop.rs");
+        assert!(
+            !loop_src.contains("self.debug_commands_hover_tick();")
+                && !loop_src.contains("self.debug_loadouts_hover_tick();"),
+            "cursor-move-only calls removed; the per-frame cluster owns the ticks"
+        );
+        crate::app::frame::phase_trace::take(); // keep the thread-local trace clean
+    }
+
     /// c1853/c1854 — `Main.cs:66833`: the tax pump is `netMode != 2`, so the
     /// live `time_phase` call must hand `update_taxes_for` the host flag
     /// (`NetRole::Host(_)` = netMode 2), not the hardcoded `false` wrapper.
@@ -3404,5 +3663,652 @@ mod fix_f573_tests {
             "the ladder does not run on the dusk-crossing tick"
         );
         crate::app::frame::phase_trace::take(); // keep the thread-local trace clean
+    }
+}
+
+/// A02-0082 — the music scans key on the real `npc.type` (`Npc::seed_type`),
+/// never the bestiary-folded `cs_id()`: `cs_id()` maps the Destroyer body/tail
+/// (135/136) onto the head 134, which would make a segment match the TOW boss
+/// slot 2 (`Main.cs:11982-11985` -> 80) and the remix/FTW head override
+/// (`:12623-12626` -> 25).
+#[cfg(test)]
+mod fix2_m027_tests {
+    use crate::app::flow::front_flow_tests::{flow_app, install_frame_world};
+    use crate::npc::{Npc, NpcKind};
+    use glam::Vec2;
+    use tr_core::seeds::SeedFlags;
+
+    fn app_with(seeds: u16, kind: NpcKind) -> crate::app::App {
+        let mut app = flow_app(None, vec![], vec![]);
+        install_frame_world(&mut app);
+        app.world.seeds.insert(seeds);
+        app.npcs.push(Npc::new(kind, 0.0, 0.0, 1, 0.0));
+        app.camera = Vec2::ZERO;
+        app
+    }
+
+    /// TOW ladder (Drunk world): a Destroyer body/tail near the screen is
+    /// skipped by the TOW scan (`Main.cs:12065-12068`); only the head 134
+    /// selects the Otherworld boss track 80.
+    #[test]
+    fn a02_0082_tow_scan_skips_destroyer_body_and_tail() {
+        let screen = Vec2::new(1280.0, 720.0);
+        for seg in [NpcKind::TheDestroyerBody, NpcKind::TheDestroyerTail] {
+            let mut app = app_with(SeedFlags::DRUNK, seg);
+            app.music_phase(screen);
+            assert_ne!(
+                app.music.cur_music, 80,
+                "{seg:?} must not latch the TOW boss track 80"
+            );
+        }
+        let mut app = app_with(SeedFlags::DRUNK, NpcKind::TheDestroyer);
+        app.music_phase(screen);
+        assert_eq!(
+            app.music.cur_music, 80,
+            "the Destroyer head 134 still selects the TOW boss track"
+        );
+    }
+
+    /// Remix + For the Worthy: the slot-17 -> 25 override names only the head
+    /// 134 (`Main.cs:12623-12626`); the body/tail keep the Destroyer track 92.
+    #[test]
+    fn a02_0082_remix_good_override_only_applies_to_the_head() {
+        let screen = Vec2::new(1280.0, 720.0);
+        let seeds = SeedFlags::REMIX | SeedFlags::FOR_THE_WORTHY;
+        for seg in [NpcKind::TheDestroyerBody, NpcKind::TheDestroyerTail] {
+            let mut app = app_with(seeds, seg);
+            app.music_phase(screen);
+            assert_eq!(
+                app.music.cur_music, 92,
+                "{seg:?} keeps the normal Destroyer track 92"
+            );
+        }
+        let mut app = app_with(seeds, NpcKind::TheDestroyer);
+        app.music_phase(screen);
+        assert_eq!(app.music.cur_music, 25, "the head 134 re-slots to track 25");
+    }
+
+    /// The scan's type source: `seed_type` keeps the vanilla ids while
+    /// `cs_id()` folds the Destroyer segments onto 134.
+    #[test]
+    fn a02_0082_music_scan_type_is_the_vanilla_type() {
+        assert_eq!(Npc::seed_type(NpcKind::TheDestroyerBody), 135);
+        assert_eq!(Npc::seed_type(NpcKind::TheDestroyerTail), 136);
+        assert_eq!(Npc::seed_type(NpcKind::TheDestroyer), 134);
+        assert_eq!(Npc::seed_type(NpcKind::EaterOfWorldsBody), 14);
+        assert_eq!(Npc::seed_type(NpcKind::EaterOfWorldsTail), 15);
+        assert_eq!(Npc::seed_type(NpcKind::EaterOfWorldsHead), 13);
+    }
+}
+
+#[cfg(test)]
+mod a06_0023_tests {
+    use crate::app::flow::front_flow_tests::{flow_app, install_frame_world};
+    use crate::player::Player;
+
+    /// A06-0023 — `Main.cs:18033` clears `tileSolid[379]` at the step head
+    /// (before `UpdateWorld_Players`) and `:18079` re-arms it after
+    /// `UpdateWorld_Time`; the live `World::tile_solid_379` slot mirrors that
+    /// window for the entity collision reads.
+    #[test]
+    fn a06_0023_tile_solid_379_window_follows_the_step_seam() {
+        let mut app = flow_app(None, vec![], vec![]);
+        install_frame_world(&mut app);
+        app.player = Some(Player::spawn(&app.world));
+        assert!(app.world.tile_solid_379, "`Main.cs:9754` boots 379 solid");
+        app.world_step_head();
+        assert!(!app.world.tile_solid_379, "`Main.cs:18033` clears 379 at the step head");
+        app.frame();
+        assert!(app.world.tile_solid_379, "`Main.cs:18079` re-arms 379 after UpdateWorld_Time");
+        crate::app::frame::phase_trace::take(); // keep the thread-local trace clean
+    }
+}
+
+#[cfg(test)]
+mod a09_medlow_tests {
+    use crate::app::flow::front_flow_tests::flow_app;
+    use crate::player::Player;
+    use glam::Vec2;
+
+    /// Day-time 800x800 world: worldSurface 300, rockLayer 450 (so
+    /// `WorldGen.oceanLevel` = (300+450)/2 + 40 = 415 and `UnderworldLayer`
+    /// = 800-200 = 600), camera + scene scan at the mid-world surface.
+    fn music_app() -> crate::app::App {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = tr_core::World::new("music".into(), 800, 800);
+        app.world.day_time = true;
+        app.world.time = 27000.0;
+        app.world.world_surface = 300.0;
+        app.world.rock_layer = 450.0;
+        app.player = Some(Player::spawn(&app.world));
+        app.scene_metrics.center = [400.0 * 16.0, 300.0 * 16.0];
+        app.camera = Vec2::new(400.0 * 16.0, 300.0 * 16.0);
+        app
+    }
+
+    /// A09-0042 — `MusicEnv.shadow_candle` is `SceneMetrics.ZoneShadowCandle`
+    /// (`SceneMetrics.cs:715`, also raised by the held Shadow Candle 5322,
+    /// `:765-768`), not the raw tile count: 3 town NPCs + a held Shadow Candle
+    /// (`flag23 = TownNPCCount >= 3 && !ZoneShadowCandle`, `Main.cs:12482`)
+    /// must cut the town day track 46.
+    #[test]
+    fn a09_0042_shadow_candle_zone_cuts_town_music() {
+        let screen = {
+            let (sw, sh) = music_app().screen_size();
+            Vec2::new(sw, sh)
+        };
+        let mut app = music_app();
+        app.scene_metrics.town_npc_count = 3;
+        app.music_phase(screen);
+        assert_eq!(app.music.cur_music, 46, "3 town NPCs play Town Day 46");
+
+        let mut app = music_app();
+        app.scene_metrics.town_npc_count = 3;
+        app.scene_metrics.shadow_candle_count = 0;
+        app.scene_metrics.zone_shadow_candle = true;
+        app.music_phase(screen);
+        assert_ne!(
+            app.music.cur_music, 46,
+            "ZoneShadowCandle cuts the town track (`Main.cs:12482`)"
+        );
+        assert!(
+            matches!(app.music.cur_music, 1 | 18),
+            "falls through to the surface day tail, got {}",
+            app.music.cur_music
+        );
+    }
+
+    /// A09-0043 — the ocean gate is `WorldGen.oceanDepths` at the SCREEN
+    /// centre (`screenPosition + screen/2` == `camera`, `Main.cs:13169`;
+    /// underground `!oceanDepths` gate `:13080`), not the player-centred
+    /// `ZoneBeach`: the underground scene scan at tile (400, 450) over the
+    /// ocean-level line is not in the beach band, while the camera at tile
+    /// (100, 350) is (x < 380, y <= 415).
+    #[test]
+    fn a09_0043_ocean_music_gate_reads_the_screen_centre() {
+        let screen = {
+            let (sw, sh) = music_app().screen_size();
+            Vec2::new(sw, sh)
+        };
+        let mut app = music_app();
+        app.scene_metrics.center = [400.0 * 16.0, 450.0 * 16.0];
+        app.camera = Vec2::new(100.0 * 16.0, 350.0 * 16.0);
+        app.music_phase(screen);
+        assert_eq!(
+            app.music.cur_music, 22,
+            "the screen-centre oceanDepths arm picks Ocean Day 22 (`Main.cs:13169`)"
+        );
+
+        // Same player centre, camera below oceanLevel at x = 400: not ocean,
+        // so the underground pair 4/31 plays (`Main.cs:13080`).
+        let mut app = music_app();
+        app.scene_metrics.center = [400.0 * 16.0, 450.0 * 16.0];
+        app.camera = Vec2::new(400.0 * 16.0, 450.0 * 16.0);
+        app.music_phase(screen);
+        assert!(
+            matches!(app.music.cur_music, 4 | 31),
+            "underground pair 4/31 when neither centre is ocean, got {}",
+            app.music.cur_music
+        );
+    }
+
+    /// A09-0044 — on the host `AmbienceServer.FindPlayerThatCanSeeBackgroundAmbience`
+    /// filters `plr.active` (`AmbienceServer.cs:174`): a peer record that
+    /// only exists since `4 PlayerInfo` (State < 10, x/y = 0) is not a
+    /// candidate until the first `12 PlayerSpawn` raises State 3 -> 10 and
+    /// `Player.active` (`MessageBuffer.cs:972` -> `Player.cs:37966`).
+    #[test]
+    fn a09_0044_host_ambience_skips_peers_until_spawn() {
+        let server = crate::net::Server::start(0, String::new()).expect("server");
+        let addr = server.addr().to_string();
+        let raw_client = crate::net::Client::connect(&addr).expect("connect");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while server.client_count() < 1 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(server.client_count(), 1, "client connected");
+        let id = server.slot_ids()[0];
+        let mut app = flow_app(None, vec![], vec![]);
+        app.remote_players.insert(
+            id,
+            crate::net::PlayerNet {
+                id,
+                ..Default::default()
+            },
+        );
+        app.net = crate::app::NetRole::Host(server);
+        assert!(
+            !app.collect_ambience_players()
+                .iter()
+                .find(|p| p.id == id)
+                .expect("peer slot")
+                .active,
+            "a connected peer before 12 PlayerSpawn is not an ambience candidate"
+        );
+        let crate::app::NetRole::Host(server) = &app.net else {
+            unreachable!()
+        };
+        server.set_state(id, crate::net::slot_state::IN_WORLD);
+        assert!(
+            app.collect_ambience_players()
+                .iter()
+                .find(|p| p.id == id)
+                .expect("peer slot")
+                .active,
+            "an in-world host peer is an ambience candidate"
+        );
+
+        // Client role: `remote_players` mirrors `S2c::PlayerActive`
+        // membership, so the entries stay active.
+        let mut client = flow_app(None, vec![], vec![]);
+        client.local_id = 0;
+        client.remote_players.insert(
+            5,
+            crate::net::PlayerNet {
+                id: 5,
+                ..Default::default()
+            },
+        );
+        client.net = crate::app::NetRole::Client(raw_client);
+        assert!(
+            client
+                .collect_ambience_players()
+                .iter()
+                .find(|p| p.id == 5)
+                .expect("client peer slot")
+                .active,
+            "client-side active membership is mirrored as-is"
+        );
+    }
+
+    /// A09-0227 — `AmbientSky.Update` checks only `Main.gamePaused`
+    /// (`AmbientSky.cs:1378`), not `FocusHelper.PauseSkies`: an unfocused
+    /// frame that is not paused (MP or `SettingPlayWhenUnfocused`) still
+    /// walks the ambience entities, while `game_paused` returns early.
+    #[test]
+    fn a09_0227_ambient_entities_tick_unfocused_unless_paused() {
+        use crate::ambience::SkyEntityType;
+        let mut app = flow_app(None, vec![], vec![]);
+        app.window_focused = false;
+        app.game_paused = false;
+        let mut amb = std::mem::take(&mut app.ambience);
+        {
+            let ctx = app.ambience_ctx();
+            amb.spawn(&ctx, SkyEntityType::BirdsV, 7);
+        }
+        app.ambience = amb;
+        assert_eq!(
+            app.ambience.draw_entities()[0].spawned_at, -1,
+            "seeded entity has not been ticked yet"
+        );
+        app.event_skies_phase(1.0 / 60.0);
+        assert_ne!(
+            app.ambience.draw_entities()[0].spawned_at, -1,
+            "unfocused, not paused: AmbientSky.Update ticks the entity"
+        );
+
+        // Paused: the entity walk returns early.
+        let mut amb = std::mem::take(&mut app.ambience);
+        {
+            let ctx = app.ambience_ctx();
+            amb.spawn(&ctx, SkyEntityType::BirdsV, 8);
+        }
+        app.ambience = amb;
+        app.game_paused = true;
+        app.event_skies_phase(1.0 / 60.0);
+        assert!(
+            app.ambience.draw_entities().iter().any(|e| e.spawned_at == -1),
+            "game_paused skips AmbientSky.Update (AmbientSky.cs:1378)"
+        );
+    }
+}
+
+/// audit-07 MED/LOW fix6 — package M298.
+#[cfg(test)]
+mod a07_m298_tests {
+    use crate::app::flow::front_flow_tests::{flow_app, install_frame_world};
+    use crate::app::flow::{FrontScreen, KeyboardSession, KeyboardTail};
+    use crate::creative::{PowerId, PowerState};
+    use crate::player::Player;
+
+    fn in_world_app() -> crate::app::App {
+        let mut app = flow_app(None, vec![], vec![]);
+        install_frame_world(&mut app);
+        app.player = Some(Player::spawn(&app.world));
+        app
+    }
+
+    fn keyboard_front(tail: KeyboardTail) -> FrontScreen {
+        let request = crate::ui::keyboard::Request {
+            label: crate::ui::keyboard::enter_character_name(),
+            initial: String::new(),
+            allow_empty: true,
+            max_length: 20,
+            context: crate::ui::keyboard::Context::Text,
+        };
+        let state = crate::ui::keyboard::KeyboardState::new(&request);
+        FrontScreen::Keyboard(Box::new(KeyboardSession {
+            request,
+            state,
+            back: None,
+            tail,
+            rename_index: None,
+            text_tint: [1.0; 4],
+        }))
+    }
+
+    /// A07-0173 — `PopupText.TargetScale` (`PopupText.cs:88`) and the update-side
+    /// `RenderZoom` reads (`tiles_renderer_phase`) use the LAST draw's snapped
+    /// `GameViewMatrix.RenderZoom` (`Main.cs:63704`), not this update's
+    /// not-yet-drawn `self.zoom` (after `update_view_zoom_keys`).
+    #[test]
+    fn a07_0173_update_side_render_zoom_uses_last_draw_zoom() {
+        let src = include_str!("world.rs");
+        let popup = src.find("fn update_popup_texts").expect("update_popup_texts");
+        let popup_end = src[popup..].find("pub(super) fn map_phase").expect("map_phase") + popup;
+        let popup_body = &src[popup..popup_end];
+        assert!(
+            popup_body.contains("self.update_render_zoom(screen)"),
+            "popup target scale reads the last draw's snapped RenderZoom"
+        );
+        assert!(
+            !popup_body.contains("forced_minimum_zoom"),
+            "no current-zoom basis left in update_popup_texts"
+        );
+        let tiles = src.find("fn tiles_renderer_phase").expect("tiles_renderer_phase");
+        let tiles_body = &src[tiles..tiles + 2000];
+        assert!(
+            tiles_body.contains("self.update_render_zoom(screen)"),
+            "wind-grid world_zoom reads the last draw's RenderZoom"
+        );
+        assert!(
+            !tiles_body.contains("snap_view_zoom(App::forced_minimum_zoom"),
+            "no current-zoom snap left in tiles_renderer_phase"
+        );
+        assert!(
+            tiles_body.contains("self.last_draw_zoom <= 1.0"),
+            "draw_to_screen's zoom gate reads the last draw's zoom"
+        );
+    }
+
+    /// A07-0174 — the in-world debug-search keyboards are `Main.InGameUI`
+    /// overlays, not `Main.gameMenu` (`Main.cs:63526`): `map_phase` must not
+    /// re-arm `mapTime` under them.
+    #[test]
+    fn a07_0174_map_phase_debug_search_keyboard_counts_as_in_world() {
+        for tail in [
+            KeyboardTail::DebugCommandSearch,
+            KeyboardTail::DebugLoadoutSearch,
+        ] {
+            let mut app = in_world_app();
+            app.map = Some(crate::map::WorldMap::new(&app.world));
+            app.light_mode = tr_core::lighting::LightMode::Retro;
+            app.front = Some(keyboard_front(tail));
+            app.map.as_mut().unwrap().reset_map_time();
+            let before = app.map.as_ref().unwrap().map_time();
+            app.map_phase(1.0 / 60.0);
+            assert_eq!(
+                app.map.as_ref().unwrap().map_time(),
+                before - 1,
+                "{tail:?} is in-world (not gameMenu): mapTime decrements"
+            );
+        }
+        // A front-end keyboard is `gameMenu` and re-arms mapTime every frame.
+        let mut app = in_world_app();
+        app.map = Some(crate::map::WorldMap::new(&app.world));
+        app.light_mode = tr_core::lighting::LightMode::Retro;
+        app.front = Some(keyboard_front(KeyboardTail::Rename));
+        app.map.as_mut().unwrap().reset_map_time();
+        app.map_phase(1.0 / 60.0);
+        let m = app.map.as_ref().unwrap();
+        assert_eq!(
+            m.map_time(),
+            m.map_time_max,
+            "front-end keyboard keeps Main.gameMenu and re-arms mapTime"
+        );
+    }
+
+    /// A07-0175 — the emote wheel opens through `IngameFancyUI.OpenUIState`
+    /// (`Main.cs:43537`) -> `Main.inFancyUI`, so layer 12 (`:47386-47389`)
+    /// stops the walk before layer 16 Map/Minimap: `PingMapLayer` does not age
+    /// pings under the wheel; `draw.rs`'s `fancy_ui_open` carries the same term.
+    #[test]
+    fn a07_0175_emote_wheel_stops_minimap_ping_aging() {
+        let mut app = in_world_app();
+        app.map = Some(crate::map::WorldMap::new(&app.world));
+        app.settings.map_enabled = true;
+        app.map_style = 1;
+        let born = std::time::Instant::now() - std::time::Duration::from_secs(5);
+        {
+            let m = app.map.as_mut().unwrap();
+            m.map_ready = true;
+            m.open = false;
+            m.add_ping_at([10.0, 10.0], born);
+        }
+        let age = |app: &crate::app::App| app.map.as_ref().unwrap().pings[0].1;
+        // Draw once without the wheel: the minimap ages the ping (~5 s).
+        app.map_phase(0.25);
+        let baseline = age(&app);
+        assert!(
+            (baseline - 5.0).abs() < 0.5,
+            "style-1 minimap ages pings ({baseline})"
+        );
+        app.emotes.menu_open = true;
+        app.map_phase(0.25);
+        let under_wheel = age(&app);
+        assert_eq!(
+            under_wheel, baseline,
+            "emote wheel stops layer 12 before the minimap: pings keep their age"
+        );
+        app.emotes.menu_open = false;
+        app.map_phase(0.25);
+        let after = age(&app);
+        assert!(
+            after > under_wheel,
+            "without the wheel the minimap ages pings ({after} > {under_wheel})"
+        );
+        let draw = include_str!("draw.rs");
+        // A08-0135: the emote wheel draws through `ui::draw_hud` (which
+        // early-returns after its bars / DrawMouseOver / cursor), so the
+        // layer-12 stop predicate carries the wheel for the layers after 12.
+        assert!(
+            draw.contains("let in_fancy_ui_stop = fancy_ui_open || self.emotes.menu_open;"),
+            "draw.rs layer-12 stop must include the emote wheel"
+        );
+    }
+
+    /// A07-0176 — `UpdateCreativeGameModeOverride` and the
+    /// `BlockInteractionWithProjectiles--` (`Main.cs:17122-17127`) run in the
+    /// DoUpdate head on every accepted update, above the capture/focus/menu
+    /// returns; they moved from `update_world_frame` into `frame_head`.
+    #[test]
+    fn a07_0176_creative_override_and_block_decay_run_in_the_update_head() {
+        let mut app = in_world_app();
+        app.window_focused = false;
+        app.settings.play_when_unfocused = false;
+        app.world.game_mode = 3;
+        app.creative_powers
+            .set(PowerId::Difficulty, PowerState::Slider(0.75));
+        app.block_interaction_with_projectiles = 1;
+        app.place_down = false;
+        app.ui_right_release_latch = true;
+        app.frame_head(crate::app::frame::TARGET_FRAME_TIME);
+        assert_eq!(
+            app.game_mode_difficulty_override,
+            Some(0.75),
+            "Journey override refreshes on a focus-paused frame (!gameMenu)"
+        );
+        assert_eq!(app.world.difficulty_override, Some(0.75));
+        assert_eq!(
+            app.block_interaction_with_projectiles, 0,
+            "BlockInteractionWithProjectiles decays ahead of the focus/capture gates"
+        );
+
+        // A front-end menu frame resets the override (`!gameMenu` fails).
+        app.front = Some(FrontScreen::WorldSelect);
+        app.frame_head(crate::app::frame::TARGET_FRAME_TIME);
+        assert_eq!(
+            app.game_mode_difficulty_override, None,
+            "gameMenu resets the override"
+        );
+        assert_eq!(app.world.difficulty_override, None);
+
+        let src = include_str!("../frame.rs");
+        let head = src.find("fn frame_head(").expect("frame_head");
+        let head_end =
+            src[head..].find("fn autosave_elapsed_ms").expect("autosave_elapsed_ms") + head;
+        let head_body = &src[head..head_end];
+        assert!(head_body.contains("self.block_interaction_with_projectiles -= 1;"));
+        assert!(head_body.contains("game_mode_difficulty_override(self.world.game_mode == 3)"));
+        let world = include_str!("world.rs");
+        let frame_fn = world
+            .find("pub(super) fn update_world_frame")
+            .expect("update_world_frame");
+        let frame_end = world[frame_fn..]
+            .find("pub(super) fn draw_half_pre_snapshots")
+            .expect("draw_half_pre_snapshots")
+            + frame_fn;
+        assert!(
+            !world[frame_fn..frame_end].contains("block_interaction_with_projectiles -= 1"),
+            "the decrement left the step-gated world branch"
+        );
+    }
+
+    /// A07-0039 — `Filters.Scene.Update`/`Overlays.Scene.Update` (`Main.cs:17316-17317`)
+    /// run in the DoUpdate head (`frame_head`), above the focus-pause return
+    /// (`:17402`), the gameMenu return (`:17441`) and the stepper gate (`:17553`);
+    /// the step-gated `camera_scene_tail` only runs `SceneState.Update` -> the
+    /// non-stepping `apply_visuals_tail`.
+    #[test]
+    fn a07_0039_filters_update_runs_in_the_update_head() {
+        let src = include_str!("../frame.rs");
+        let head = src.find("fn frame_head(").expect("frame_head");
+        let head_end =
+            src[head..].find("fn autosave_elapsed_ms").expect("autosave_elapsed_ms") + head;
+        let head_body = &src[head..head_end];
+        assert!(
+            head_body.contains("self.filter_driver.update_filters_head("),
+            "frame_head runs the Filters.Scene.Update half"
+        );
+        let filters_at = src
+            .find("self.filter_driver.update_filters_head(")
+            .expect("filters head call");
+        let focus_at = src
+            .find("let focus_paused = self.frame_focus_pause();")
+            .expect("focus pause");
+        assert!(
+            filters_at < focus_at,
+            "the filter head tick sits above the focus/menu returns"
+        );
+        let world = include_str!("world.rs").replace("\r\n", "\n");
+        let world = &world[..world
+            .find("\n#[cfg(test)]\nmod ")
+            .unwrap_or(world.len())];
+        assert!(world.contains("update_scene_after_filters_head("));
+        assert!(
+            !world.contains("scene_scan::update_scene(self, dt, screen);"),
+            "the step-gated tail no longer calls the fused update_scene"
+        );
+        let scan = include_str!("../../world_sim/scene_scan.rs");
+        assert!(scan.contains("filter_driver.apply_visuals_tail(&metrics, scene_state, &inputs)"));
+        let filters = include_str!("../filters.rs");
+        let tail = filters
+            .find("pub(crate) fn apply_visuals_tail(")
+            .expect("apply_visuals_tail");
+        let next = filters[tail..]
+            .find("fn base_params(")
+            .expect("base_params")
+            + tail;
+        let tail_body = &filters[tail..next];
+        assert!(!tail_body.contains("board.update("));
+        assert!(!tail_body.contains("step_rows_and_prune("));
+        assert!(!tail_body.contains("water_fx.update("));
+        assert!(!tail_body.contains("sandstorm_fx.update_sandstorm_at("));
+    }
+}
+
+/// audit-10 MED/LOW fix6 — package M603 (A10-0069).
+#[cfg(test)]
+mod a10_m603_tests {
+    use crate::app::flow::front_flow_tests::{flow_app, install_frame_world};
+    use crate::player::Player;
+
+    fn in_world_app() -> crate::app::App {
+        let mut app = flow_app(None, vec![], vec![]);
+        install_frame_world(&mut app);
+        app.player = Some(Player::spawn(&app.world));
+        app.world.width = 4200;
+        app.world.height = 1200;
+        app.world.world_surface = 300.0;
+        app
+    }
+
+    /// A10-0069 / `Main.cs:17414`, `:18367`/`:20277`, `:66609`: on the tick
+    /// Slime Rain starts, `StartSlimeRain` runs in `UpdateTime` AFTER
+    /// `SkyManager.Update` (`:17414`) and activates the sky immediately, so the
+    /// generated field is drawn on that same frame (frame 0, no fall tick).
+    /// The post-step edge sync in `update_world_frame` makes the port active at
+    /// draw time on the start tick instead of one frame late.
+    #[test]
+    fn a10_0069_slime_sky_is_active_on_the_start_tick_after_the_world_step() {
+        let mut app = in_world_app();
+        app.window_focused = true;
+        app.game_paused = false;
+        app.world.slime_rain = false;
+        // This frame's head `event_skies_phase` (`SkyManager.Update`): no rain.
+        app.event_skies_phase(1.0 / 60.0);
+        assert!(
+            !app.slime_sky.is_active(),
+            "no rain yet: the sky is inactive"
+        );
+        // `StartSlimeRain` inside the world step (`UpdateTime`) raises the flag
+        // after `event_skies_phase` already ran; the post-step sync is the C#
+        // `SkyManager.Instance.Activate("Slime")` on the same frame.
+        app.world.slime_rain = true;
+        app.slime_sky_edge_sync();
+        assert!(
+            app.slime_sky.is_active(),
+            "A10-0069: the SlimeSky is active on the start tick's draw"
+        );
+        // The edge is consumed: the next frame's `update` ticks the sky once
+        // without regenerating (it stays active).
+        app.event_skies_phase(1.0 / 60.0);
+        assert!(
+            app.slime_sky.is_active(),
+            "the next frame ticks the already-generated field"
+        );
+        crate::app::frame::phase_trace::take(); // keep the thread-local trace clean
+
+        // Source pin: the sync sits in `update_world_frame` after the head
+        // `event_skies_phase` and after the step's `time_phase` (where
+        // `StartSlimeRain`/`StopSlimeRain` run in `UpdateTime`).
+        let src = include_str!("world.rs");
+        let u = src
+            .find("pub(super) fn update_world_frame")
+            .expect("update_world_frame");
+        let u_end = src[u..]
+            .find("pub(super) fn draw_half_pre_snapshots")
+            .expect("draw_half_pre_snapshots")
+            + u;
+        let body = &src[u..u_end];
+        let sync_needle = ["self.slime_sky_edge_sync", "();"].concat();
+        assert_eq!(
+            body.matches(sync_needle.as_str()).count(),
+            1,
+            "one post-step slime-sky edge sync in update_world_frame"
+        );
+        let sync_at = body.find(sync_needle.as_str()).expect("sync call");
+        let skies = body
+            .find("self.event_skies_phase(dt);")
+            .expect("event_skies_phase call");
+        let time = body.find("self.time_phase(dt);").expect("time_phase call");
+        assert!(
+            skies < time && time < sync_at,
+            "A10-0069: the edge sync runs after the world step's UpdateTime"
+        );
+        let draw = body
+            .find("self.camera_scene_tail(dt, screen);")
+            .expect("camera_scene_tail call");
+        assert!(sync_at < draw, "sync before the tail/draw");
     }
 }

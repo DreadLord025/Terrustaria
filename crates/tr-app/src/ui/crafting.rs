@@ -794,6 +794,11 @@ std::thread_local! {
     /// `UITextBox._frameCount` (`UITextBox.cs:99-100`): advanced only while
     /// `ShowInputTicker` is on; `% 40 <= 20` draws the caret.
     static SEARCH_CARET_FRAMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// A08-0316 — `TrimDisplayIfOverElementDimensions(0)` runs only inside
+    /// `UISearchBar.SetContents` (`UISearchBar.cs:83`), so a real contents
+    /// change arms one trim; layout-only redraws do not rewrite
+    /// `actualContents`.
+    static SEARCH_TRIM_PENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// `UISearchBar.IsWritingText` (`UISearchBar.cs:25`).
@@ -824,10 +829,23 @@ pub fn search_actual_contents() -> String {
 /// `UISearchBar.SetContents` (`UISearchBar.cs:67-89`) — the shared
 /// `OnContentsChanged`/`OnSearchContentsChanged` hook (the filter re-derives
 /// every frame, so the C# `ResetRecipes` falls out). A new contents string
-/// resets both the filter query and `actualContents`.
+/// resets both the filter query and `actualContents`. A08-0120: an equal
+/// `actualContents` is a no-op (`:69` `if (!(actualContents == contents) ||
+/// forced)`), so a no-op `GetInputText` (Ctrl+C, empty paste) keeps the
+/// untrimmed filter query.
 pub fn set_search_text(text: &str) {
+    set_search_contents(text, false);
+}
+
+/// `UISearchBar.SetContents(contents, forced)` (`UISearchBar.cs:67-89`).
+fn set_search_contents(text: &str, forced: bool) {
+    let same = SEARCH_ACTUAL.with(|s| s.borrow().as_str() == text);
+    if same && !forced {
+        return;
+    }
     SEARCH_TEXT.with(|s| *s.borrow_mut() = text.to_string());
     SEARCH_ACTUAL.with(|s| *s.borrow_mut() = text.to_string());
+    SEARCH_TRIM_PENDING.with(|c| c.set(true));
 }
 
 /// `TrimDisplayIfOverElementDimensions`'s `actualContents = _text.Text`
@@ -836,10 +854,19 @@ fn set_search_actual(trimmed: &str) {
     SEARCH_ACTUAL.with(|s| *s.borrow_mut() = trimmed.to_string());
 }
 
+/// A08-0316 — drains the one-shot trim latch armed by [`set_search_contents`]
+/// (`UISearchBar.SetContents` → `TrimDisplayIfOverElementDimensions(0)`,
+/// `UISearchBar.cs:83`). False on a layout-only redraw (longer filter title
+/// `NewCraftingUI.UpdateText` `:419-429`, window resize), where C# keeps
+/// `actualContents` untouched.
+fn take_search_trim_pending() -> bool {
+    SEARCH_TRIM_PENDING.with(|c| c.replace(false))
+}
+
 /// `UIWrappedSearchBar.searchCancelButton_OnClick` (`:153-164`): the cancel
 /// clears the contents (`SetContents(null, forced: true)`).
 pub fn clear_search() {
-    set_search_text("");
+    set_search_contents("", true);
 }
 
 /// `ItemFilters.BySearch.FitsFilter` (`ItemFilters.cs:28-48`): the search
@@ -882,7 +909,9 @@ fn recipe_matches_search_ctx(
         return false;
     };
     let kind = recipe.create.0;
-    let Some(def) = crate::itemdata::ITEMS.get(kind as usize) else {
+    // A10-0017 — `FitsFilter(recipe.createItem)` (`NewCraftingUI.cs:638`)
+    // reads the refreshed variant-layered product row (`Recipe.cs:535-547`).
+    let Some(def) = crate::registry::get(kind) else {
         return false;
     };
     // `entry.stack = 1` (`ItemFilters.cs:36-39`): the search tooltip never shows
@@ -1085,6 +1114,96 @@ pub fn guide_slot_rect(l: &Layout) -> [f32; 4] {
 pub fn guide_slot_hit(screen: Vec2, lookups: &assets::Lookups, mouse: Vec2, guide_mode: bool) -> bool {
     let l = layout_with_guide(screen, title_width(lookups, None), false, guide_mode);
     in_rect(mouse, guide_slot_rect(&l))
+}
+
+/// A08-0139 — `Main.DrawInventory`'s classic Guide slot (`Main.cs:42786-42795`):
+/// `(num65, num66) = (73, 331 + num53)` with `num53 = (screenHeight - 600) / 2`
+/// (`(screenHeight - 508) / 2` below 700 px, `Main.cs:42621-42627`) and the
+/// `inventoryScale = 0.85` cell (`Main.cs:42103`). The C# hit test compares
+/// inclusively on all four edges (`Main.cs:42789`).
+pub fn classic_guide_slot_rect(screen: Vec2, cell: f32) -> [f32; 4] {
+    let h = screen.y as i32;
+    let num53 = if h < 700 { (h - 508) / 2 } else { (h - 600) / 2 };
+    let side = cell * super::inventory::INVENTORY_SCALE;
+    [73.0, (331 + num53) as f32, side, side]
+}
+
+/// The classic Guide slot's hit test ([`classic_guide_slot_rect`]).
+pub fn classic_guide_slot_hit(screen: Vec2, lookups: &assets::Lookups, mouse: Vec2) -> bool {
+    let cell = lookups.ui_back.map_or(52.0, |b| b.width as f32);
+    let r = classic_guide_slot_rect(screen, cell);
+    mouse.x >= r[0]
+        && mouse.x <= r[0] + r[2]
+        && mouse.y >= r[1]
+        && mouse.y <= r[1] + r[3]
+}
+
+/// `Main.guideItem` context-7 hit in whichever guide layout is live: the modern
+/// panel's detail slot while `crafting_open` (`NewCraftingUI.cs:441-446`), else
+/// the classic `(73, 331 + num53)` slot (`Main.cs:42789`). A08-0139.
+pub fn guide_item_hit(
+    screen: Vec2,
+    lookups: &assets::Lookups,
+    mouse: Vec2,
+    crafting_open: bool,
+) -> bool {
+    if crafting_open {
+        guide_slot_hit(screen, lookups, mouse, true)
+    } else {
+        classic_guide_slot_hit(screen, lookups, mouse)
+    }
+}
+
+/// `Main.DrawGuideCraftText` (`Main.cs:43310-43327`) for the classic guide slot
+/// (`Main.cs:42788`): air → `Lang.inter[24]` at `(x + 50, y + 12)`; otherwise
+/// `Lang.inter[21] + " " + guideItem.Name` at `(x + 50, y - 2)` and the focused
+/// recipe's `GetRecipeRequirementsText(recipe, explicitNone: true)` 26 px below.
+/// `focus_recipe` is the raw `recipe[]` index `availableRecipe[focusRecipe]`.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_classic_guide_text(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    x: f32,
+    y: f32,
+    guide_item: &ItemSlot,
+    focus_recipe: Option<usize>,
+    world_crimson: bool,
+    pulse: super::UiPulse,
+) {
+    // `new Color(mouseTextColor, ×4)` (`Main.cs:43312`).
+    let color = [pulse.text; 4];
+    let tx = x + 50.0;
+    match guide_display_name(guide_item) {
+        None => {
+            super::text::hud_text(
+                r,
+                lookups,
+                tx,
+                y + 12.0,
+                1.0,
+                color,
+                &crate::lang::inter(24),
+            );
+        }
+        Some(name) => {
+            let label = guide_label(Some(name.as_str()));
+            // `:43323-43324`: `vector.Y -= 14f`.
+            super::text::hud_text(r, lookups, tx, y + 12.0 - 14.0, 1.0, color, &label);
+            if let Some(recipe) = focus_recipe.and_then(|idx| crate::craft::RECIPES.get(idx)) {
+                // `:43325-43326`: the requirements line at `vector + (0, 26)`.
+                let req = recipe_requirements_text(recipe, true, world_crimson);
+                super::text::hud_text(
+                    r,
+                    lookups,
+                    tx,
+                    y + 12.0 - 14.0 + 26.0,
+                    1.0,
+                    color,
+                    &req,
+                );
+            }
+        }
+    }
 }
 
 /// `NewCraftingUI`'s state rect (`NewCraftingUI.cs:300-306`) — `Draw` sets
@@ -1608,6 +1727,21 @@ pub(crate) fn material_hover(
     Some((j, req, material_display_name(recipe, req.item, req.stack)))
 }
 
+/// A08-0313 — `Main.guideItem.Name` (`Item.cs:331` `_nameOverride ??
+/// Lang.GetItemNameValue(type)`): the localized `ItemName.*` value, not the
+/// port's `ItemSlot.name` (`registry::name`, the derived English heuristic).
+/// `None` for air (the `Lang.inter[24]` arm).
+pub(crate) fn guide_display_name(guide_item: &ItemSlot) -> Option<String> {
+    (!guide_item.is_air()).then(|| {
+        let localized = crate::lang::item_name(guide_item.kind);
+        if localized.is_empty() {
+            crate::registry::name(guide_item.kind).to_string()
+        } else {
+            localized
+        }
+    })
+}
+
 /// `DrawChildren`'s guide-mode label (`NewCraftingUI.cs:447`):
 /// `Main.guideItem.IsAir ? Lang.inter[24] : Lang.inter[21] + " " +
 /// Main.guideItem.Name`. The draw pass threads the live `App.guide_item`
@@ -1724,14 +1858,10 @@ fn draw_detail_area(
         // Lang.inter[21] + " " + Main.guideItem.Name`, drawn at
         // `vector + (52, 73)` — immediately right of the guide slot — in
         // `Color.White`, scale `One`, spread `1f` (`:448`).
-        let guide_name = (!guide_item.is_air()).then(|| {
-            if guide_item.name.is_empty() {
-                crate::registry::name(guide_item.kind)
-            } else {
-                guide_item.name
-            }
-        });
-        let place_label = guide_label(guide_name);
+        // A08-0313: `Main.guideItem.Name` is `Lang.GetItemNameValue(type)`
+        // (`Item.cs:331`), not the port's derived `ItemSlot.name`.
+        let guide_name = guide_display_name(guide_item);
+        let place_label = guide_label(guide_name.as_deref());
         let (lx, ly) = guide_label_pos([dx, dy]);
         hud_text_shadowed(
             r,
@@ -2335,6 +2465,12 @@ pub(crate) fn grid_toggle_tick_cue(
     })
 }
 
+/// A08-0314 — `Main.ResetInventoryState` (`Main.cs:3438`
+/// `GridToggleMouseOverCrafting = false`), called on inventory open/close.
+pub(crate) fn reset_grid_toggle_latch() {
+    GRID_TOGGLE_MOUSE_OVER.with(|f| f.set(false));
+}
+
 /// The modern panel's state edges: `OnActivate` (`NewCraftingUI.cs:907-915`)
 /// and `OnDeactivate` (`:917-924`). `panel_state` is `NewCraftingUI.Visible` —
 /// the port's `crafting_open`, NOT `inventory_open`: the caller closes the
@@ -2490,6 +2626,14 @@ fn push_sheet_rect(
     r.push_ui_sprite([dst[0], dst[1]], [dst[2], dst[3]], uv, color);
 }
 
+/// A08-0315 — `UISearchBar.cs:97-112`: the C# builds integer `Point`/`Rectangle`
+/// right edges, so the fit test is `(int)(textWidth + 24) <= (int)boxWidth`
+/// (`max_width` is `boxWidth - 24`). Comparing the raw floats trims one extra
+/// character in the sub-pixel band at the boundary.
+fn search_text_fits(text_width: f32, max_width: f32) -> bool {
+    (text_width + 24.0) as i32 <= (max_width + 24.0) as i32
+}
+
 /// `UISearchBar.TrimDisplayIfOverElementDimensions(0)` (`UISearchBar.cs:83`,
 /// body `:91-114`): drop the last character until the measured text fits the
 /// text field's right edge. The C# compares against `_text.MinWidth`, which
@@ -2511,7 +2655,9 @@ pub(crate) fn trim_search_display(
     scale: f32,
 ) -> String {
     let mut shown = text.to_string();
-    while !shown.is_empty() && hud_text_width(r, lookups, &shown, scale) > max_width {
+    while !shown.is_empty()
+        && !search_text_fits(hud_text_width(r, lookups, &shown, scale), max_width)
+    {
         // `Utils.TrimLastCharacter` (`UISearchBar.cs:105`).
         shown.pop();
     }
@@ -2653,9 +2799,10 @@ pub fn draw_search_bar(
     //    shadow at spread 1.5 (`UITextPanel.cs:160-169`).
     let (tx, ty) = search_text_pos(layout);
     let placeholder = crate::lang::text("UI.PlayerNameSlot");
+    let trim_pending = take_search_trim_pending();
     let shown = if contents.is_empty() {
         String::new()
-    } else {
+    } else if trim_pending {
         let trimmed = trim_search_display(
             contents,
             (layout.search_box[2] - 24.0).max(0.0),
@@ -2667,6 +2814,12 @@ pub fn draw_search_bar(
         // trimmed visible prefix replaces only the edited buffer; the filter
         // query (`OnContentsChanged(contents)`, `:86`) stays untrimmed.
         commit_trimmed_search(contents, &trimmed)
+    } else {
+        // A08-0316 — `TrimDisplayIfOverElementDimensions(0)` runs only in
+        // `SetContents` (`UISearchBar.cs:83`): C# keeps `actualContents` and
+        // `_text.Text` untouched when the box narrows (filter title, resize)
+        // and draws the stored text overflowing the box.
+        contents.to_string()
     };
     if contents.is_empty() {
         hud_text_shadowed(
@@ -2685,7 +2838,8 @@ pub fn draw_search_bar(
         // `box.x + textWidth + 24 > box.right` (12 px padding on both sides), so
         // the effective width is `box.width - 24`. The trim feedback
         // (`commit_trimmed_search`) already shortened the edited buffer to
-        // `shown`; the filter query keeps the untrimmed `contents`.
+        // `shown` on a fresh `SetContents`; the filter query keeps the
+        // untrimmed `contents` (A08-0316: no re-trim on layout-only redraws).
         hud_text_shadowed(
             r,
             lookups,
@@ -3505,6 +3659,26 @@ mod tests {
         assert!(!grid_toggle_hit(screen, Vec2::new(42.0, 285.0), true));
     }
 
+    /// A10-0017 — `NewCraftingUI.cs:638` + `Recipe.cs:535-547`: the search
+    /// filter reads the product's live `SetDefaults` row (`registry::get`), so
+    /// Remix's Stronger Wand of Frosting (5147, damage 42 vs base 15) matches
+    /// the damage query `"42"`.
+    #[test]
+    fn a10_0017_crafting_search_reads_variant_product_stats() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let _variants = crate::registry::TestVariantGuard::new();
+        let idx = (0..crate::craft::RECIPES.len())
+            .find(|&i| crate::craft::RECIPES[i].create.0 == 5147)
+            .expect("a recipe for Wand of Frosting (5147)");
+        assert!(!recipe_matches_search(idx, "42", None));
+        crate::registry::install_variant_flags(crate::variants::SeedFlags {
+            remix_world: true,
+            ..crate::variants::SeedFlags::none()
+        });
+        assert!(recipe_matches_search(idx, "42", None));
+    }
+
     /// K2-12: `BySearch` scans every `MouseText_DrawItemTooltip_GetLinesInfo`
     /// line, not just the name / flavour tooltip. A row beyond the name matches.
     #[test]
@@ -3516,7 +3690,7 @@ mod tests {
         let mut found = None;
         for idx in 0..crate::craft::RECIPES.len() {
             let kind = crate::craft::RECIPES[idx].create.0;
-            let Some(def) = crate::itemdata::ITEMS.get(kind as usize) else {
+            let Some(def) = crate::registry::get(kind) else {
                 continue;
             };
             let name = crate::lang::item_name(kind).to_lowercase();
@@ -3972,5 +4146,158 @@ mod tests {
         assert_eq!(search_text(), " iron", "a fitting query is not rewritten");
         assert_eq!(search_actual_contents(), " iron");
         set_search_text("");
+    }
+
+    /// A08-0120 — `UISearchBar.SetContents` (`UISearchBar.cs:69`): an equal
+    /// `actualContents` is a no-op (no `OnContentsChanged`), so a no-op
+    /// `GetInputText` after a trim keeps the untrimmed filter query; the forced
+    /// clear (`SetContents(null, forced: true)`) always resets the query.
+    #[test]
+    fn a08_0120_set_search_text_skips_equal_actual_contents() {
+        set_search_text("a-very-long-query");
+        commit_trimmed_search("a-very-long-query", "a-very");
+        set_search_text("a-very");
+        assert_eq!(search_actual_contents(), "a-very");
+        assert_eq!(
+            search_text(),
+            "a-very-long-query",
+            "equal actualContents must not rewrite the filter query"
+        );
+        // A real edit updates both stores.
+        set_search_text("a-ver");
+        assert_eq!(search_text(), "a-ver");
+        assert_eq!(search_actual_contents(), "a-ver");
+        // Forced clear resets the query even when actualContents was trimmed to "".
+        commit_trimmed_search("a-ver", "");
+        assert_eq!(search_actual_contents(), "");
+        clear_search();
+        assert_eq!(search_text(), "");
+        assert_eq!(search_actual_contents(), "");
+    }
+
+    /// A08-0313 — `Main.guideItem.Name` is `Lang.GetItemNameValue(type)`
+    /// (`Item.cs:331`), not the port's derived `ItemSlot.name`.
+    #[test]
+    fn a08_0313_guide_display_name_uses_localized_item_name() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let slot = ItemSlot {
+            kind: 22,
+            name: "Bandof Regeneration",
+            count: 1,
+            prefix: 0,
+        };
+        assert_eq!(
+            guide_display_name(&slot),
+            Some(crate::lang::item_name(22)),
+            "the localized ItemName wins over the stored heuristic name"
+        );
+        assert_ne!(slot.name, crate::lang::item_name(22));
+        assert_eq!(guide_display_name(&EMPTY_SLOT), None, "air stays None");
+        // Out-of-range id: localization misses -> registry::name fallback.
+        let unknown = ItemSlot {
+            kind: 60000,
+            name: "stale",
+            count: 1,
+            prefix: 0,
+        };
+        assert_eq!(
+            guide_display_name(&unknown),
+            Some(crate::registry::name(60000).to_string())
+        );
+    }
+
+    /// A08-0314 — `Main.ResetInventoryState` (`Main.cs:3438`) clears the
+    /// `GridToggleMouseOverCrafting` latch, so a fresh open re-arms sound 12.
+    #[test]
+    fn a08_0314_reset_grid_toggle_latch_clears_hover_latch() {
+        let screen = Vec2::new(1600.0, 900.0);
+        let l = layout(screen, 0.0, false);
+        let mouse = Vec2::new(l.grid_toggle[0], l.grid_toggle[1]);
+        let _ = grid_toggle_tick_cue(screen, mouse, false, true, false, false);
+        assert!(
+            !grid_toggle_tick_cue(screen, mouse, false, true, false, false),
+            "still hovering: no second cue"
+        );
+        reset_grid_toggle_latch();
+        assert!(
+            grid_toggle_tick_cue(screen, mouse, false, true, false, false),
+            "the reset latch re-arms the hover edge"
+        );
+        reset_grid_toggle_latch();
+    }
+
+    /// A08-0315 — `UISearchBar.cs:97-112`: the trim compares integer-truncated
+    /// right edges `(int)(textWidth + 24) > (int)boxWidth`.
+    #[test]
+    fn a08_0315_search_trim_uses_integer_truncated_bounds() {
+        // boxWidth = 384.5 (max_width = 360.5). A 360.75 px text overflows the
+        // raw float bound but (int)384.75 == 384 == (int)384.5, so C# keeps it.
+        assert!(search_text_fits(360.75, 360.5));
+        assert!(360.75 > 360.5, "the old raw-float comparison would trim");
+        // (int)385.0 > (int)384.5 -> trimmed.
+        assert!(!search_text_fits(361.0, 360.5));
+        // Well below the bound fits.
+        assert!(search_text_fits(350.0, 360.5));
+    }
+
+    /// A08-0316 — `TrimDisplayIfOverElementDimensions(0)` is called only from
+    /// `UISearchBar.SetContents` (`UISearchBar.cs:83`): the draw pass trims and
+    /// commits the editable buffer once after a real contents change, never on
+    /// a layout-only redraw (longer filter title / window resize).
+    #[test]
+    fn a08_0316_search_trim_is_armed_only_by_set_contents() {
+        let _ = take_search_trim_pending();
+        set_search_text("a-long-query");
+        assert!(
+            take_search_trim_pending(),
+            "SetContents arms one trim for the next draw"
+        );
+        assert!(
+            !take_search_trim_pending(),
+            "a layout-only redraw must not trim/rewrite actualContents again"
+        );
+        set_search_text("a-long-query");
+        assert!(
+            !take_search_trim_pending(),
+            "an equal SetContents is a no-op (UISearchBar.cs:69)"
+        );
+        set_search_text("a-long-query2");
+        assert!(
+            take_search_trim_pending(),
+            "a real contents change arms the trim again"
+        );
+        set_search_text("");
+    }
+
+    /// A08-0139 — `Main.cs:42786-42795`: the classic Guide slot sits at
+    /// `(73, 331 + num53)` with `inventoryScale = 0.85` and compares
+    /// inclusively on all four edges; the modern panel's slot is the detail
+    /// layout (`NewCraftingUI.cs:441-446`).
+    #[test]
+    fn a08_0139_classic_guide_slot_geometry_matches_csharp() {
+        // 900 px tall: num53 = (900 - 600) / 2 = 150 → y = 481.
+        let r = classic_guide_slot_rect(Vec2::new(1600.0, 900.0), 52.0);
+        assert_eq!(r[0], 73.0);
+        assert_eq!(r[1], 481.0);
+        assert!((r[2] - 44.2).abs() < 1e-4 && (r[3] - 44.2).abs() < 1e-4);
+        // < 700 px: num53 = (600 - 508) / 2 = 46 → y = 377.
+        let small = classic_guide_slot_rect(Vec2::new(1024.0, 600.0), 52.0);
+        assert_eq!(small[1], 377.0);
+        let lookups = crate::assets::Lookups::default();
+        let screen = Vec2::new(1600.0, 900.0);
+        assert!(classic_guide_slot_hit(screen, &lookups, Vec2::new(73.0, 481.0)));
+        assert!(classic_guide_slot_hit(
+            screen,
+            &lookups,
+            Vec2::new(73.0 + 44.2, 481.0 + 44.2)
+        ));
+        assert!(!classic_guide_slot_hit(screen, &lookups, Vec2::new(72.9, 481.0)));
+        // A point inside the classic rect but outside the modern detail slot.
+        let classic_only = Vec2::new(73.0 + 40.0, 481.0);
+        assert!(guide_item_hit(screen, &lookups, classic_only, false));
+        assert!(!guide_item_hit(screen, &lookups, classic_only, true));
     }
 }

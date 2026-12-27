@@ -286,7 +286,7 @@ fn finish_flight(
     world: &World,
     npcs: &[Npc],
     immune: &[i32],
-    _rng: &mut dyn DropRng,
+    rng: &mut dyn DropRng,
 ) {
     // `:58547-58717` — the rotation tail runs first, before the clamp.
     p.rot = p.vel.y.atan2(p.vel.x) + 1.57;
@@ -312,10 +312,16 @@ fn finish_flight(
         return;
     }
     if p.tile_collide {
-        let nx = p.pos.x + p.vel.x;
-        let ny = p.pos.y + p.vel.y;
-        let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
-        let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
+        // A04-0081 / Projectile.cs:19987-19990 — the dry TileCollision probes
+        // the GetCollisionParams box (680 BallistaShot (w-12)x(h-12)), not the
+        // full w x h rect (the slice-A `finish` shape).
+        let (cw, ch, ox, oy) = p.collision_params();
+        let bx = p.pos.x + ox;
+        let by = p.pos.y + oy;
+        let nx = bx + p.vel.x;
+        let ny = by + p.vel.y;
+        let hit_x = crate::player::collides_rect(world, nx, by, cw, ch);
+        let hit_y = crate::player::collides_rect(world, bx, ny, cw, ch);
         if hit_x || hit_y {
             // S1-E-21h d75 part 2 — `HandleMovement`'s 601 arm
             // (`Projectile.cs:18100-18119`): the portal bolt's impact cue,
@@ -324,6 +330,9 @@ fn finish_flight(
             // else Item115 (orange), at the PRE-move `base.position`.
             if p.kind == CANNON_EXPLOSIVE && p.alpha > 0 {
                 let style = if p.ai[1] != 0.0 { 114 } else { 115 };
+                // A04-0080 / `:18106`/`:18110` — the id-2 case-2 pitch roll
+                // (`LegacySoundPlayer.cs:632`) draws inline at the play.
+                p.wants_sound_prepitch = Some(rng.next_range(-6, 7));
                 p.wants_sound = Some((2, style, p.pos.x, p.pos.y, 0.0, 1.0));
             }
             if p.kind == SAUCER_LASER || p.kind == SCUTLIX_LASER {
@@ -474,6 +483,10 @@ pub(crate) fn step_dust(
                 }
             }
             let style = if p.ai[0] != 0.0 { 114 } else { 115 };
+            // A04-0080 / `:55029`/`:55033` — the id-2 case-2 pitch roll
+            // (`LegacySoundPlayer.cs:632`) draws inline at the play, AFTER the
+            // 4x dust-264 loop above.
+            p.wants_sound_prepitch = Some(rng.next_range(-6, 7));
             p.wants_sound = Some((2, style, p.pos.x, p.pos.y, 0.0, 1.0));
         }
         p.alpha -= 15;
@@ -608,6 +621,10 @@ pub(crate) fn step_dust(
                 // `:56221-56228` — the ONE Next(2) cue pick: 0 → Item124,
                 // else Item125. The draw rides UpdateProjectiles.
                 let style = if rng.next_range(0, 2) == 0 { 124 } else { 125 };
+                // A04-0080 / `:56223`/`:56227` — the id-2 case-2 pitch roll
+                // (`LegacySoundPlayer.cs:632`) draws inline at the play,
+                // BEFORE the `Next(5, 10)` dust count and bodies below.
+                p.wants_sound_prepitch = Some(rng.next_range(-6, 7));
                 p.wants_sound = Some((2, style, p.pos.x, p.pos.y, 0.0, 1.0));
                 // `:56229-56238` — `vector20 = Vector2.Normalize(velocity)`,
                 // the `Next(5, 10)` dust count and the `num83` ×
@@ -632,6 +649,9 @@ pub(crate) fn step_dust(
             }
             TRAP_VENOM_DART => {
                 p.ai[1] = 1.0;
+                // A04-0080 / `:56278` — the id-2 case-2 pitch roll draws
+                // inline at the play (`LegacySoundPlayer.cs:632`).
+                p.wants_sound_prepitch = Some(rng.next_range(-6, 7));
                 p.wants_sound = Some((2, 17, p.pos.x, p.pos.y, 0.0, 1.0)); // :56278
             }
             _ => {}
@@ -699,6 +719,9 @@ pub(crate) fn step_dust(
         if p.local_ai[0] == 0.0 {
             p.local_ai[0] = 1.0;
             let (cx, cy) = (p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+            // A04-0080 / `:57277` — the id-2 case-2 pitch roll draws inline
+            // at the play, BEFORE the SelectRandom+NewDust loop below.
+            p.wants_sound_prepitch = Some(rng.next_range(-6, 7));
             p.wants_sound = Some((2, 17, cx, cy, 0.0, 1.0));
         }
         // `:57279-57288` — two iterations: `SelectRandom` rolls `Next(3)`
@@ -1430,7 +1453,7 @@ mod tests {
         // The dust body's NewDust draws ride first (`:55810`); the cue roll
         // is the seventh `next_range` call and answers `first`. Every other
         // draw returns its `min` (so the count roll `Next(5, 10)` yields 5
-        // bodies).
+        // bodies, and the A04-0080 inline pitch roll yields -6).
         struct Seq {
             first: i32,
             n: usize,
@@ -1449,23 +1472,26 @@ mod tests {
         let mut seq = Seq { first: 0, n: 0 };
         step(&mut p, &w, None, &mut seq);
         assert_eq!(p.wants_sound, Some((2, 124, 1600.0, 800.0, 0.0, 1.0)));
-        // The per-tick dust 229 NewDust (`:55810`), 1 cue, 1 count and 5
-        // bodies x 6 draws (`:56230-56238`).
+        // A04-0080: the inline case-2 pitch roll (the 8th draw, after the
+        // cue pick and before the `Next(5, 10)` count).
+        assert_eq!(p.wants_sound_prepitch, Some(-6));
+        // The per-tick dust 229 NewDust (`:55810`), 1 cue, 1 pitch, 1 count
+        // and 5 bodies x 6 draws (`:56230-56238`).
         assert_eq!(
-            seq.n, 38,
-            "the per-tick dust, the cue, the count and five bodies"
+            seq.n, 39,
+            "the per-tick dust, the cue, the pitch, the count and five bodies"
         );
         // Next(2) = 1 → Item125.
         let mut q = shot(PHANTASMAL_BOLT);
         let mut seq2 = Seq { first: 1, n: 0 };
         step(&mut q, &w, None, &mut seq2);
         assert_eq!(q.wants_sound, Some((2, 125, 1600.0, 800.0, 0.0, 1.0)));
-        assert_eq!(seq2.n, 38, "the same stream, the other cue");
+        assert_eq!(seq2.n, 39, "the same stream, the other cue");
         // The latch holds: no second cue; the per-tick dust six still rides.
         q.wants_sound = None;
         step(&mut q, &w, None, &mut seq2);
         assert_eq!(q.wants_sound, None);
-        assert_eq!(seq2.n, 44, "the latch gates the cue, not the dust");
+        assert_eq!(seq2.n, 45, "the latch gates the cue, not the dust");
     }
 
     /// 601 (`:55012-55035`): the alpha-1..15 portal window plays Item115
@@ -1555,8 +1581,9 @@ mod tests {
         };
         step_dust(&mut off, &w, None, &mut cnt, &[], &[], &mut pool, &off_ctx);
         // Off-screen: the per-tick dust 229 and the 5 latch bodies are culled;
-        // only the cue Next(2) and the Next(5, 10) count roll draw.
-        assert_eq!(cnt.n, 2, "off-screen NewDust spends zero draws (Dust.cs:105-108)");
+        // only the cue Next(2), the A04-0080 inline pitch roll and the
+        // Next(5, 10) count roll draw.
+        assert_eq!(cnt.n, 3, "off-screen NewDust spends zero draws (Dust.cs:105-108)");
         assert!(!pool.slots().iter().any(|d| d.active), "culled: no bodies");
         let mut on = shot(PHANTASMAL_BOLT);
         let mut cnt2 = Counter { n: 0 };
@@ -1569,7 +1596,7 @@ mod tests {
             max_dust_to_draw: 6000,
         };
         step_dust(&mut on, &w, None, &mut cnt2, &[], &[], &mut pool, &on_ctx);
-        assert_eq!(cnt2.n, 38, "6 per-tick dust, 1 cue, 1 count, 5x6 bodies");
+        assert_eq!(cnt2.n, 39, "6 per-tick dust, 1 cue, 1 pitch, 1 count, 5x6 bodies");
         assert_eq!(
             pool.slots()
                 .iter()
@@ -1609,5 +1636,120 @@ mod tests {
         let mut q = shot(VORTEX_DART);
         step_dust(&mut q, &w, None, &mut rng, &[], &[], &mut pool, &ctx);
         assert_eq!(q.ai[2], 0.0, "uncharmed: the tail is a no-op");
+    }
+
+    /// A04-0080 — slice-B id-2 cues draw the case-2 pitch `Next(-6, 7)`
+    /// (`LegacySoundPlayer.cs:632`) INLINE at the play site, before the arm's
+    /// dust draws, and park it in `wants_sound_prepitch` (the pass-tail drain
+    /// replays it without a second draw).
+    #[test]
+    fn a04_0080_slice_b_cues_roll_the_case2_pitch_inline() {
+        struct Rec {
+            r: tr_core::unified_random::UnifiedRandom,
+            calls: Vec<(i32, i32, i32)>,
+        }
+        impl DropRng for Rec {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                let v = self.r.next_range(min, max);
+                self.calls.push((min, max, v));
+                v
+            }
+            fn next_float(&mut self) -> f32 {
+                self.r.next_float()
+            }
+            fn next_double(&mut self) -> f64 {
+                self.r.next_double()
+            }
+        }
+        let w = air();
+        // 980 (TRAP_VENOM_DART): the latch tick's only draw is the pitch.
+        let mut p = shot(TRAP_VENOM_DART);
+        let mut rec = Rec { r: tr_core::unified_random::UnifiedRandom::new(7), calls: Vec::new() };
+        step(&mut p, &w, None, &mut rec);
+        assert_eq!(p.wants_sound, Some((2, 17, 1600.0, 800.0, 0.0, 1.0)));
+        assert_eq!(rec.calls.len(), 1, "980 latch tick draws only the pitch");
+        assert_eq!((rec.calls[0].0, rec.calls[0].1), (-6, 7), "Next(-6, 7)");
+        assert_eq!(p.wants_sound_prepitch, Some(rec.calls[0].2));
+
+        // 581 (VORTEX_DART): the pitch precedes the SelectRandom+NewDust loop.
+        let mut d = shot(VORTEX_DART);
+        let mut rec = Rec { r: tr_core::unified_random::UnifiedRandom::new(7), calls: Vec::new() };
+        step(&mut d, &w, None, &mut rec);
+        assert_eq!(
+            d.wants_sound,
+            Some((2, 17, 1600.0 + d.w * 0.5, 800.0 + d.h * 0.5, 0.0, 1.0))
+        );
+        assert_eq!((rec.calls[0].0, rec.calls[0].1), (-6, 7), "581 play rolls first");
+        assert_eq!(d.wants_sound_prepitch, Some(rec.calls[0].2));
+        assert_eq!(
+            rec.calls.iter().filter(|c| (c.0, c.1) == (-6, 7)).count(),
+            1,
+            "one pitch roll"
+        );
+
+        // 462 (PHANTASMAL_BOLT): dust[0..6], cue Next(2) (#7), pitch (-6,7)
+        // (#8), count Next(5, 10) (#9), then count bodies (seed 7 -> 9).
+        let mut b = shot(PHANTASMAL_BOLT);
+        let mut rec = Rec { r: tr_core::unified_random::UnifiedRandom::new(7), calls: Vec::new() };
+        step(&mut b, &w, None, &mut rec);
+        let count = rec.calls[8].2;
+        assert_eq!(count, 9, "seed 7's Next(5, 10) count");
+        assert_eq!(
+            rec.calls.len(),
+            9 + count as usize * 6,
+            "6+1+1+1 control draws then count x 6 NewDust draws"
+        );
+        assert_eq!((rec.calls[6].0, rec.calls[6].1), (0, 2), "the Next(2) cue pick");
+        assert_eq!(
+            (rec.calls[7].0, rec.calls[7].1),
+            (-6, 7),
+            "A04-0080: the pitch roll before the dust count"
+        );
+        assert_eq!(
+            (rec.calls[8].0, rec.calls[8].1),
+            (5, 10),
+            "the Next(5, 10) dust count follows the play"
+        );
+        assert_eq!(b.wants_sound_prepitch, Some(rec.calls[7].2));
+        assert!(matches!(b.wants_sound.as_ref().map(|s| s.1), Some(124 | 125)));
+
+        // 601 (CANNON_EXPLOSIVE): the 4x dust-264 loop draws before the play.
+        let mut c = shot(CANNON_EXPLOSIVE);
+        c.alpha = 10;
+        let mut rec = Rec { r: tr_core::unified_random::UnifiedRandom::new(7), calls: Vec::new() };
+        step(&mut c, &w, None, &mut rec);
+        let pitch = rec
+            .calls
+            .iter()
+            .position(|x| (x.0, x.1) == (-6, 7))
+            .expect("the 601 play's pitch roll");
+        assert!(pitch > 0, "the 4x dust-264 loop precedes the play");
+        assert_eq!(c.wants_sound_prepitch, Some(rec.calls[pitch].2));
+        assert_eq!(
+            rec.calls.iter().filter(|x| (x.0, x.1) == (-6, 7)).count(),
+            1
+        );
+    }
+
+    /// A04-0081 — the 680 BallistaShot movement probe uses the
+    /// GetCollisionParams box ((w-12)x(h-12) = 4x4 centred,
+    /// `Projectile.cs:19987-19990`), not the 16x16 body rect.
+    #[test]
+    fn a04_0081_ballista_probe_uses_the_get_collision_params_box() {
+        let mut w = air();
+        // Tile (101, 50) spans px 1616..1632 x 800..816. The 16x16 ballista
+        // at (1600, 800) with vel 4: the full box would probe x 1604..1620
+        // (hit), the 4x4 centred box probes x 1610..1614 (clear).
+        let i = w.index(101, 50);
+        w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut p = shot(BALLISTA_SHOT);
+        p.vel = Vec2::new(4.0, 0.0);
+        step(&mut p, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
+        assert!(p.active, "the 4x4 probe clears the tile 2 px ahead");
+        assert!((p.pos.x - 1604.0).abs() < 1e-4, "moved by vel 4: {}", p.pos.x);
+        // Sanity: the old full box would have hit.
+        assert!(crate::player::collides_rect(&w, 1604.0, 800.0, 16.0, 16.0));
+        assert!(!crate::player::collides_rect(&w, 1610.0, 806.0, 4.0, 4.0));
     }
 }

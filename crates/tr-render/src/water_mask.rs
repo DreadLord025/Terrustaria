@@ -379,4 +379,42 @@ mod tests {
             "all regrown rects drew"
         );
     }
+
+    /// A07-0138 (audit-07, MED, SKIPPED): the binary full-rect mask instead
+    /// of the rendered `Main.waterTarget` (+ its `Position` offset), the
+    /// `_distortionTarget`/`DrawRipples` input and the viscosity filter chain
+    /// (`WaterShaderData.cs:159-177,371-374`) are a documented parity delta.
+    /// Closing it needs the liquid sprite pass rendered into an offscreen
+    /// water-layer target plus the StepLiquids wave/ripple chain (ANALYSIS.md
+    /// "Screen effects" — WaterDistortion input; PORT_MAP row for
+    /// `WaterShaderData.Apply`). Source-scan pin: the module contract and the
+    /// analysis entry must keep recording the delta (behaviour is pinned by
+    /// `test_DW_4_2_water_mask_filled_over_liquid_rects` and friends).
+    #[test]
+    fn a07_0138_water_distortion_mask_binary_rect_delta_is_pinned_and_documented() {
+        let src = include_str!("water_mask.rs");
+        let header = &src[..src.find("#[cfg(test)]").expect("tests module")];
+        assert!(header.contains("Deliberate parity delta (docs/ANALYSIS.md \"Screen effects\")"));
+        assert!(header.contains("binary full-rect coverage"));
+        assert!(header.contains("`Position` offset"));
+        assert!(header.contains("`_distortionTarget`"));
+        assert!(header.contains("viscosity"));
+        let analysis = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/ANALYSIS.md"
+        ))
+        .expect("docs/ANALYSIS.md must exist in the repo");
+        let start = analysis
+            .find("- WaterDistortion input (`water_mask.rs` / `water_mask.wgsl` vs")
+            .expect("WaterDistortion input entry in docs/ANALYSIS.md");
+        let tail = &analysis[start..];
+        let end = tail.find("\n## ").unwrap_or(tail.len());
+        let entry = &tail[..end];
+        assert!(entry.contains("WaterShaderData.cs:371-374"));
+        assert!(entry.contains("binary R8Unorm coverage mask"));
+        assert!(entry.contains("Deliberate delta"));
+        assert!(entry.contains("no `DrawRipples` gate"));
+        assert!(entry.contains("Closing it needs"));
+        assert!(entry.contains("test_DW_4_2_water_mask_filled_over_liquid_rects"));
+    }
 }

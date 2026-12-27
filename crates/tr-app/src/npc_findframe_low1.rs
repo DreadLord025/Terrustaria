@@ -271,7 +271,7 @@ pub fn find_frame_low1(kind: FindFrameLow1Kind, s: &mut FrameState, i: &FrameInp
                         i.ai[1],
                         i.ai[2],
                         s.row,
-                        s.counter as f32,
+                        s.counter,
                         count,
                         0,
                         -1,
@@ -280,7 +280,7 @@ pub fn find_frame_low1(kind: FindFrameLow1Kind, s: &mut FrameState, i: &FrameInp
                     )
                 {
                     s.row = row;
-                    s.counter = counter as f64;
+                    s.counter = counter;
                     return;
                 }
                 if i.vx == 0.0 {

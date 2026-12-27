@@ -4979,4 +4979,48 @@ mod tests {
         }
         assert!(saw_pass && saw_fail, "both gate outcomes witnessed");
     }
+
+    /// A10-0021 / `NPC.cs:83724-83736` — the TargetDummy (488) HitEffect
+    /// recoil latch: every strike writes `localAI[0] = clamp((int)dmg, 20,
+    /// 120)` and `localAI[1] = hitDirection` at the strike entry
+    /// (`Npc::capture_hit_dust`), so FindFrame case 488 (`:71762-71793`)
+    /// sees a nonzero recoil clock. RNG-free: the replay draws nothing.
+    #[test]
+    fn a10_0021_target_dummy_hit_latch_writes_local_ai() {
+        let world = air();
+        let ctx = ctx();
+        let mut gore = GorePool::new();
+        let mut n = Npc::new(NpcKind::TargetDummy, 100.0, 100.0, 1, 0.0);
+        assert_eq!(n.local_ai[0], 0.0);
+        assert_eq!(n.local_ai[1], 0.0);
+        // Below the floor: 5 -> 20; hitDirection carried verbatim.
+        n.capture_hit_dust(5, -1);
+        assert_eq!(n.local_ai[0], 20.0);
+        assert_eq!(n.local_ai[1], -1.0);
+        assert_eq!(n.wants_hit_dust.len(), 1);
+        assert_eq!(n.wants_hit_dust[0].npc_type, 488);
+        // Inside the band: kept as (int)dmg.
+        n.capture_hit_dust(77, 1);
+        assert_eq!(n.local_ai[0], 77.0);
+        assert_eq!(n.local_ai[1], 1.0);
+        // Above the ceiling: 500 -> 120; a zero direction stays 0.
+        n.capture_hit_dust(500, 0);
+        assert_eq!(n.local_ai[0], 120.0);
+        assert_eq!(n.local_ai[1], 0.0);
+        // The replay of the 488 snapshot is draw-free (the arm is the
+        // latch only): RNG untouched, no dust/gore spawned.
+        let s = n.wants_hit_dust[2];
+        let mut rng = UnifiedRandom::new(41);
+        let peek = rng.clone();
+        let mut dust = DustPool::new();
+        replay_hit_dust(&s, &mut rng, &mut dust, &mut gore, &ctx, &world);
+        assert_eq!(rng, peek);
+        assert!(dust.slots().iter().all(|d| !d.active));
+        assert!(gore.slots().iter().all(|g| !g.active));
+        // Other kinds keep localAI untouched by the strike entry.
+        let mut slime = Npc::new(NpcKind::Slime, 100.0, 100.0, 1, 0.0);
+        slime.capture_hit_dust(50, 1);
+        assert_eq!(slime.local_ai[0], 0.0);
+        assert_eq!(slime.local_ai[1], 0.0);
+    }
 }

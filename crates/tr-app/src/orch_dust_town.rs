@@ -59,8 +59,9 @@ fn from_rectangle(rng: &mut UnifiedRandom, x: f32, y: f32, w: f32, h: f32) -> Ve
 /// otherwise `GorePool::new_gore` scans the 600 slots — returning the 600
 /// sentinel and NO kicks when all are active (`:1382-1394`) — and rolls
 /// the kicks `Next(10, 31)` then `Next(-20, 21)` (`:1401-1402`). The
-/// `netMode == 2` guard (`:1362-1365`) is the single-player port's
-/// documented drop. `gore` is `None` when the lane carries no pool: the
+/// `netMode == 2` guard (`:1362-1365`, A05-0093) lives on `GorePool::net_mode`
+/// and is applied inside `new_gore_direct`. `gore` is `None` when the lane
+/// carries no pool: the
 /// kicks are then still rolled in C# order (guarded like `:1366-1373`) so
 /// the caller's stream stays aligned. Returns the slot index the
 /// post-writes land on (`Some(GORE_SENTINEL)` = `Main.gore[600]`).
@@ -147,7 +148,10 @@ pub(crate) fn dead_cells_down_dash_explosion(
     let num7 = 3;
     for j in ax..=bx {
         for k in ay..=by {
-            if Vec2::distance(position, Vec2::new(j as f32 * 16.0, k as f32 * 16.0)) > num2 as f32 {
+            // A05-0116 / `:2163` — XNA Vector2.Distance: f32 deltas and sum of
+            // squares, double Math.Sqrt cast to f32 (not glam's f32 sqrt).
+            let (dx, dy) = (position.x - j as f32 * 16.0, position.y - k as f32 * 16.0);
+            if ((dx * dx + dy * dy) as f64).sqrt() as f32 > num2 as f32 {
                 continue;
             }
             let Some(t) = world.tile(j, k) else { continue };
@@ -392,6 +396,10 @@ pub(crate) fn load_out_change(
 /// spin, radius NextFloat·8, alpha 127, colour Lerp(DarkOliveGreen
 /// (85,107,47), White, NextFloat·0.25), fadeIn 0.6+NextFloat·0.6,
 /// scale 0.5, noGravity, velocity re-write.
+/// A05-0025: `:2538` plays `SoundID.Item95` at `positionInWorld` BEFORE the
+/// loops — the id-2 style façade runs the attenuation gate and then the
+/// case-2 default pitch `Next(-6, 7)` (`LegacySoundPlayer.cs:632`) on the
+/// caller's stream.
 pub(crate) fn barnacle_shot_firing(
     rng: &mut UnifiedRandom,
     dust: &mut DustPool,
@@ -399,7 +407,11 @@ pub(crate) fn barnacle_shot_firing(
     world: &World,
     position: Vec2,
     movement: Vec2,
+    mut audio: Option<&mut crate::audio::Audio>,
 ) {
+    if let Some(audio) = audio.as_deref_mut() {
+        let _ = audio.play_proj_sound((2, 95), position.x, position.y, 0.0, 1.0, rng);
+    }
     let norm = safe_normalize(movement, Vec2::ZERO);
     for i in 0..15 {
         let pos = position + Vec2::new(rng.next_range(-4, 4) as f32, rng.next_range(-4, 4) as f32);
@@ -684,7 +696,7 @@ mod tests {
         let mut probe = UnifiedRandom::new(54);
         let mut dust = DustPool::new();
         for i in 0..50 {
-            barnacle_shot_firing(&mut rng, &mut dust, &ctx, &w, pos, mv);
+            barnacle_shot_firing(&mut rng, &mut dust, &ctx, &w, pos, mv, None);
             for _ in 0..15 {
                 probe.next_range(-4, 4);
                 probe.next_range(-4, 4);
@@ -707,6 +719,44 @@ mod tests {
             assert_eq!(rng.peek(), probe.peek(), "barnacle stream @{i}");
             drain(&mut dust);
         }
+    }
+
+    /// A05-0025 — `ParticleOrchestrator.cs:2538`: the synchronous
+    /// `SoundEngine.PlaySound(SoundID.Item95, positionInWorld)` precedes the
+    /// 15×2 / 5×267 loops, so the audible play's case-2 pitch
+    /// `Next(-6, 7)` (`LegacySoundPlayer.cs:632`) draws FIRST on the stream.
+    #[test]
+    fn a05_0025_barnacle_item95_pitch_draws_before_dust_burst() {
+        let w = World::new("t".into(), 200, 200);
+        let ctx = dust_ctx(&w);
+        let pos = Vec2::new(100.0, 100.0);
+        let mv = Vec2::new(6.0, -2.0);
+        let mut audio = crate::audio::Audio::new(None);
+        let mut rng = UnifiedRandom::new(54);
+        let mut probe = UnifiedRandom::new(54);
+        let mut dust = DustPool::new();
+        barnacle_shot_firing(&mut rng, &mut dust, &ctx, &w, pos, mv, Some(&mut audio));
+        probe.next_range(-6, 7);
+        for _ in 0..15 {
+            probe.next_range(-4, 4);
+            probe.next_range(-4, 4);
+            probe.next_double();
+            probe.next_double();
+            probe.next_float();
+            block(&mut probe, 2, 0, 0);
+            probe.next_range(-5, 5);
+        }
+        for _ in 0..5 {
+            probe.next_range(-4, 4);
+            probe.next_range(-4, 4);
+            probe.next_double();
+            probe.next_double();
+            probe.next_float();
+            block(&mut probe, 267, 0, 0);
+            probe.next_float();
+            probe.next_float();
+        }
+        assert_eq!(rng.peek(), probe.peek(), "Item95 pitch then the 15x2 / 5x267 dust burst");
     }
 
     /// `:2585-2588` — sixty (circular + NextFloat velocity + NextFloat

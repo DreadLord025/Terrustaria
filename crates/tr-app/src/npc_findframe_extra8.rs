@@ -333,7 +333,7 @@ pub fn find_frame_extra8(kind: FindFrameExtra8Kind, s: &mut FrameState, i: &Fram
                         i.ai[1],
                         i.ai[2],
                         s.row,
-                        s.counter as f32,
+                        s.counter,
                         kind.frame_count(),
                         4,
                         34,
@@ -342,7 +342,7 @@ pub fn find_frame_extra8(kind: FindFrameExtra8Kind, s: &mut FrameState, i: &Fram
                     )
                 {
                     s.row = row;
-                    s.counter = counter as f64;
+                    s.counter = counter;
                 } else if i.vx == 0.0 {
                     // `:70430-70434`.
                     s.row = 0;

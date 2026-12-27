@@ -268,6 +268,14 @@ pub(crate) struct WorldLoadState {
     /// The secret-seed message overrides' inputs (`UIWorldLoad.cs:93-116`),
     /// resolved from the live job's seed at start (`WorldGen.Reset`).
     pub flags: WorldLoadFlags,
+    /// A08-0050 — `UIWorldGenDebug`'s own `UIGenProgressBar`/`UIHeader`
+    /// children (`UIWorldGenDebug.cs:878-896`) read `WorldGen.drunkWorldGen`
+    /// for the bar flicker (`UIGenProgressBar.cs:63-67`) but never the
+    /// `UIWorldLoad.DrawSelf` drunk/bees/get-good text overrides
+    /// (`UIWorldLoad.cs:93-116`). The debug overlay state sets this so only
+    /// the message overrides are skipped while `flags.drunk_world_gen` still
+    /// drives the bar.
+    pub suppress_message_overrides: bool,
     /// `WorldGen.crimson` (`UIGenProgressBar.cs:61`) — the bar's colour pick.
     pub evil_crimson: bool,
     /// `WorldGen.generatingRandomEvil` (`UIGenProgressBar.cs:62`).
@@ -299,8 +307,9 @@ pub(crate) struct WorldLoadState {
     /// mouse cursor on mouse input, matching C#'s
     /// `CurrentInputMode = InputMode.Mouse` (`PlayerInput.cs:1462`).
     pub show_gamepad_cursor: bool,
-    /// `Main.UIScale` (`Main.cs:53686-53697`: `max(1, screenHeight / 900)`),
-    /// fed from the physical screen height by [`Self::update_layout`]. The
+    /// `Main.UIScale` (`Main.cs:53686-53697`: `UIScale = max(1, screenHeight /
+    /// 900)` clamped by the setter to `UIScaleMax`, `Main.cs:2762-2782`),
+    /// fed from the physical screen size by [`Self::update_layout`]. The
     /// link point is stored physical (`SetPosition` multiplies by UIScale,
     /// `UILinkPointNavigator.cs:477-480`) and the chase runs in physical px
     /// (`:394-417`, `Main.cs:18657-18658`); `draw_cursor` converts back to
@@ -489,14 +498,15 @@ impl WorldLoadState {
     /// Main.screenHeight, clamped: true))`, message 70 px above.
     /// `screen_height` is the physical screen height (`Main.screenHeight`
     /// under `SetZoom_Unscaled` during `Update`, `Main.cs:18657`); it also
-    /// derives `Main.UIScale = max(1, screenHeight / 900)` (`Main.cs:
-    /// 53686-53697`, `uistate::menu_ui_scale`) for the physical link-point
-    /// chase (c2626).
-    pub(crate) fn update_layout(&mut self, screen_height: f32) {
+    /// derives `Main.UIScale = num` (`Main.cs:53686-53697`), written through
+    /// the setter that clamps to `Main.UIScaleMax` (`Main.cs:2762-2782`) —
+    /// [`uistate::front_grid`]'s scale — for the physical link-point chase
+    /// (c2626). A08-0411.
+    pub(crate) fn update_layout(&mut self, screen_width: f32, screen_height: f32) {
         let t = get_lerp_value(600.0, 700.0, screen_height, true);
         self.bar_top = 270.0 + (370.0 - 270.0) * t;
         self.message_top = self.bar_top - 70.0;
-        self.ui_scale = uistate::menu_ui_scale(screen_height);
+        self.ui_scale = uistate::front_grid(screen_width, screen_height).2;
     }
 
     /// `Draw`'s progress latch (`UIWorldLoad.cs:69`): `_progress =
@@ -535,28 +545,33 @@ impl WorldLoadState {
         // `:91-92` — the bar feed and the header text land before the
         // secret-seed overrides rewrite the header only.
         self.bar.set_progress(overall, current);
-        if flags.drunk_world_gen && !flags.placing_traps && !flags.get_good_world_gen {
-            // `:93-103` — the drunk-world text: one `Main.rand.Next(999999999)`
-            // digit run, then three `Next(2) == 0` gates that each append
-            // another `Next(999999999)` (rolls in source order).
-            text = rand.next_max(999999999).to_string();
-            for _ in 0..3 {
-                if rand.next_max(2) == 0 {
-                    text.push_str(&rand.next_max(999999999).to_string());
+        // A08-0050 — the `UIWorldLoad.DrawSelf` secret-seed message overrides
+        // (`:93-116`); `UIWorldGenDebug`'s own header keeps the pass `Message`
+        // (`UIWorldGenDebug.cs:896`) while its bar still reads the drunk flag.
+        if !self.suppress_message_overrides {
+            if flags.drunk_world_gen && !flags.placing_traps && !flags.get_good_world_gen {
+                // `:93-103` — the drunk-world text: one `Main.rand.Next(999999999)`
+                // digit run, then three `Next(2) == 0` gates that each append
+                // another `Next(999999999)` (rolls in source order).
+                text = rand.next_max(999999999).to_string();
+                for _ in 0..3 {
+                    if rand.next_max(2) == 0 {
+                        text.push_str(&rand.next_max(999999999).to_string());
+                    }
                 }
             }
-        }
-        if flags.not_the_bees && !flags.zenith_world {
-            // `:104-107`.
-            text = crate::lang::text("UI.WorldGenEasterEgg_GeneratingBees");
-        }
-        if flags.get_good_world_gen && (!flags.no_traps_world_gen || !flags.placing_traps) {
-            // `:108-116` — the message reversed character by character.
-            // The C# walks UTF-16 code units (`Text.Substring(num, 1)`);
-            // `chars()` walks Unicode scalars — they differ only on
-            // surrogate-pair characters (emoji etc.), which the gen
-            // messages never contain (ANALYSIS "The loading screen").
-            text = text.chars().rev().collect();
+            if flags.not_the_bees && !flags.zenith_world {
+                // `:104-107`.
+                text = crate::lang::text("UI.WorldGenEasterEgg_GeneratingBees");
+            }
+            if flags.get_good_world_gen && (!flags.no_traps_world_gen || !flags.placing_traps) {
+                // `:108-116` — the message reversed character by character.
+                // The C# walks UTF-16 code units (`Text.Substring(num, 1)`);
+                // `chars()` walks Unicode scalars — they differ only on
+                // surrogate-pair characters (emoji etc.), which the gen
+                // messages never contain (ANALYSIS "The loading screen").
+                text = text.chars().rev().collect();
+            }
         }
         text
     }
@@ -617,6 +632,10 @@ use super::uistate::{self, Style};
 /// random-digit message (`UIWorldLoad.cs:93-103`, inside `draw_self_message`)
 /// first, then the bar's evil flicker (`UIGenProgressBar.cs:63-67`, inside
 /// `draw_frame`) when the bar draws.
+///
+/// A08-0412 — `UIGenProgressBar.DrawSelf` wraps its whole body (drunk flicker
+/// included) in the four-texture `IsLoaded` gate (`UIGenProgressBar.cs:59`), so
+/// a missing `Outer_*` sheet skips both the bar fills/frame and the roll.
 pub(crate) fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -632,31 +651,36 @@ pub(crate) fn draw(
     // `draw_self_message`; re-run it here so the draw owns the header text
     // exactly as the C# `DrawSelf` does, `:91-92`).
     let text = state.draw_self_message(state.flags, rand);
-    // The bar's resolved geometry (`UIGenProgressBar.DrawSelf`, `:61-80`).
-    let frame = state.bar.draw_frame(
-        state.evil_crimson,
-        state.random_evil,
-        state.flags.drunk_world_gen,
-        rand,
-    );
+    // A08-0412 — `UIGenProgressBar.DrawSelf`'s `IsLoaded` gate
+    // (`UIGenProgressBar.cs:59`): everything inside runs only when all four
+    // Outer_* sheets are loaded; otherwise the drunk flicker makes no roll.
+    if bar_textures_loaded(lookups) {
+        // The bar's resolved geometry (`UIGenProgressBar.DrawSelf`, `:61-80`).
+        let frame = state.bar.draw_frame(
+            state.evil_crimson,
+            state.random_evil,
+            state.flags.drunk_world_gen,
+            rand,
+        );
 
-    // `UIGenProgressBar.Recalculate` (`:42-49`): 612x70, HAlign 0.5 /
-    // VAlign 0 (`UIWorldLoad.cs:27-28`), Top = bar_top. The parent is the
-    // screen rect (`UIState`'s full-screen root).
-    let bar_rect = uistate::resolve(
-        super::state_root::root_rect([0.0, 0.0, screen.x, screen.y]), // `UIState.cs:9-11`
-        Style::px(0.0),
-        Style::px(state.bar_top),
-        Style::px(612.0),
-        Style::px(70.0),
-        0.5,
-        0.0,
-        0.0,
-        0.0,
-        screen.x,
-        [0.0; 4],
-    );
-    draw_bar(r, lookups, bar_rect, frame);
+        // `UIGenProgressBar.Recalculate` (`:42-49`): 612x70, HAlign 0.5 /
+        // VAlign 0 (`UIWorldLoad.cs:27-28`), Top = bar_top. The parent is the
+        // screen rect (`UIState`'s full-screen root).
+        let bar_rect = uistate::resolve(
+            super::state_root::root_rect([0.0, 0.0, screen.x, screen.y]), // `UIState.cs:9-11`
+            Style::px(0.0),
+            Style::px(state.bar_top),
+            Style::px(612.0),
+            Style::px(70.0),
+            0.5,
+            0.0,
+            0.0,
+            0.0,
+            screen.x,
+            [0.0; 4],
+        );
+        draw_bar(r, lookups, bar_rect, frame);
+    }
 
     // `UIHeader` (`UIWorldLoad.cs:30-31`): CopyStyle the bar, Top -= 70;
     // the Text setter measures the Death font (`UIHeader.cs:25-27`) so the
@@ -704,6 +728,14 @@ fn outer_frame_index(overall_color: u32) -> usize {
     } else {
         0 // Corrupt
     }
+}
+
+/// `UIGenProgressBar.DrawSelf`'s four-texture `IsLoaded` gate
+/// (`UIGenProgressBar.cs:59`): the bar (fills, outer frame, lower strip) and
+/// its drunk-world flicker roll run only when all four `Outer_*` sheets are
+/// loaded. A08-0412.
+pub(crate) fn bar_textures_loaded(lookups: &assets::Lookups) -> bool {
+    lookups.worldgen_outer.iter().all(|s| s.is_some())
 }
 
 /// `UIGenProgressBar.DrawSelf`'s sprite half (`UIGenProgressBar.cs:57-95`):
@@ -999,12 +1031,12 @@ mod tests {
         let mut state = WorldLoadState::new();
         assert_eq!(state.bar_top, 270.0);
         assert_eq!(state.message_top, 200.0);
-        state.update_layout(500.0);
+        state.update_layout(800.0, 500.0);
         assert_eq!(state.bar_top, 270.0);
-        state.update_layout(650.0);
+        state.update_layout(800.0, 650.0);
         assert_eq!(state.bar_top, 320.0);
         assert_eq!(state.message_top, 250.0);
-        state.update_layout(800.0);
+        state.update_layout(800.0, 800.0);
         assert_eq!(state.bar_top, 370.0);
         assert_eq!(state.message_top, 300.0);
     }
@@ -1376,8 +1408,8 @@ mod tests {
     #[test]
     fn c2626_the_chase_runs_in_physical_pixels_at_ui_scale() {
         let mut state = WorldLoadState::new();
-        // 1800 px tall -> Main.UIScale = max(1, 1800 / 900) = 2.
-        state.update_layout(1800.0);
+        // 1800 px tall at 16:9 -> UIScale = min(max(1, 1800/900), UIScaleMax) = 2.
+        state.update_layout(3200.0, 1800.0);
         assert_eq!(state.ui_scale, 2.0);
         // 800x450 logical screen: t=0 squiggle is (430, 245) logical.
         close(squiggle_point(0.0, [800.0, 450.0]), [430.0, 245.0]);
@@ -1404,7 +1436,7 @@ mod tests {
         // First arming after mouse mode scales the logical mouse into physical
         // px: [640, 450] -> [1280, 900].
         let mut fresh = WorldLoadState::new();
-        fresh.update_layout(1800.0);
+        fresh.update_layout(3200.0, 1800.0);
         fresh.clear_used_movement_key();
         fresh.activate_cursor([640.0, 450.0], 1.0, [64, 64, 64, 64]);
         assert_eq!(fresh.cursor, [1280.0, 900.0]);
@@ -1482,7 +1514,7 @@ mod tests {
         assert_eq!(bar_origin([93.5, 320.0, 612.0, 70.0]), [93.0, 320.0]);
         // 801 px wide: the 612 px bar's HAlign 0.5 origin is 94.5 -> 94.
         let mut state = WorldLoadState::new();
-        state.update_layout(650.0);
+        state.update_layout(801.0, 650.0);
         let bar_rect = crate::ui::uistate::resolve(
             crate::ui::state_root::root_rect([0.0, 0.0, 801.0, 600.0]),
             crate::ui::uistate::Style::px(0.0),
@@ -1541,11 +1573,51 @@ mod tests {
     #[test]
     fn update_layout_feeds_ui_scale_and_dont_scale_forces_one() {
         let mut state = WorldLoadState::new();
-        state.update_layout(1800.0);
+        state.update_layout(3200.0, 1800.0);
         assert_eq!(state.ui_scale, 2.0);
-        state.update_layout(650.0);
+        state.update_layout(800.0, 650.0);
         assert_eq!(state.ui_scale, 1.0, "height / 900 below 1 floors at 1");
         assert_eq!(crate::ui::uistate::menu_ui_scale_with(1800.0, true), 1.0);
         assert_eq!(crate::ui::uistate::menu_ui_scale_with(1800.0, false), 2.0);
+    }
+
+    /// A08-0411 — `Main.UIScale`'s setter clamps the `PreDrawMenu` value to
+    /// `Main.UIScaleMax` (`Main.cs:2762-2782`): an 800x1200 portrait window
+    /// stays at 1.0 instead of 1200/900 = 1.333.
+    #[test]
+    fn a08_0411_ui_scale_clamps_to_ui_scale_max() {
+        let mut state = WorldLoadState::new();
+        state.update_layout(800.0, 1200.0);
+        assert_eq!(state.ui_scale, 1.0, "800x1200 portrait clamps to UIScaleMax 1");
+        state.update_layout(1920.0, 1080.0);
+        assert_eq!(state.ui_scale, 1.2);
+        state.update_layout(2560.0, 1600.0);
+        assert!((state.ui_scale - 1600.0 / 900.0).abs() < 1e-6);
+    }
+
+    /// A08-0412 — `UIGenProgressBar.DrawSelf`'s `IsLoaded` gate
+    /// (`UIGenProgressBar.cs:59`): missing any of the four Outer_* sheets
+    /// suppresses the bar draw and its drunk-world flicker roll.
+    #[test]
+    fn a08_0412_bar_gate_needs_all_four_outer_sheets() {
+        let sheet = tr_render::SheetRect {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+            plain_frame: (0, 0),
+        };
+        let mut lookups = crate::assets::Lookups::default();
+        assert!(!bar_textures_loaded(&lookups), "default lookups load none");
+        for slot in &mut lookups.worldgen_outer {
+            *slot = Some(sheet);
+        }
+        assert!(bar_textures_loaded(&lookups));
+        for i in 0..4 {
+            let saved = lookups.worldgen_outer[i];
+            lookups.worldgen_outer[i] = None;
+            assert!(!bar_textures_loaded(&lookups), "slot {i} missing");
+            lookups.worldgen_outer[i] = saved;
+        }
     }
 }

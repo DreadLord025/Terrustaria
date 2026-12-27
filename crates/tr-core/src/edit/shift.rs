@@ -85,7 +85,11 @@ fn fold_torch_kills(drops: &mut Vec<ObjectDrop>, kills: Vec<crate::torch::TorchK
 /// through the single-cell framer (inactive clear, cosmetic frame,
 /// `CheckTorch`) AND the full `TileFrameImportant` dispatch (`CheckTrapDoor`
 /// / `CheckTallGate` and the rest of `Check*`) on the caller's active
-/// `genRand` stream. The cascade's object drops fold into `drops`.
+/// `genRand` stream. The cascade's object drops fold into `drops`; the whole
+/// accumulated `TileKill` is returned (A06-0032 — the nested `Check*` →
+/// `KillTile` channels `cell_kills`, check-level `events`, `liquid_wakes`,
+/// ... that C# spawns/wakes inline, `WorldGen.cs:64489-64492`,
+/// `:82853-82856`).
 fn trailing_tile_frame(
     world: &mut World,
     x0: i32,
@@ -94,7 +98,7 @@ fn trailing_tile_frame(
     y1: i32,
     rng: &mut UnifiedRandom,
     drops: &mut Vec<ObjectDrop>,
-) {
+) -> super::TileKill {
     let mut destroy_object = false;
     let mut kill = super::TileKill::default();
     for cx in x0..=x1 {
@@ -103,7 +107,7 @@ fn trailing_tile_frame(
             super::kill::tile_frame_at(world, cx, cy, &mut destroy_object, &mut kill, rng);
         }
     }
-    drops.extend(kill.object_drops);
+    kill
 }
 
 /// `WorldGen.ShiftTrapdoor(x, y, playerAbove, onlyCloseOrOpen = -1)`
@@ -129,6 +133,38 @@ pub fn shift_trapdoor(
     can_kill: &dyn Fn(&World, i32, i32) -> bool,
     drops: &mut Vec<ObjectDrop>,
     cell_kills: &mut Vec<super::CellKillEvent>,
+    wire_skips: Option<&mut Vec<(i32, i32)>>,
+    cues: &mut Vec<(bool, i32, i32)>,
+    rng: &mut UnifiedRandom,
+) -> bool {
+    let mut out = super::TileKill::default();
+    let shifted = shift_trapdoor_kill(
+        world, x, y, player_above, only_close_or_open, cell_blocked, can_kill, &mut out,
+        wire_skips, cues, rng,
+    );
+    // A06-0032 — forward the full record's existing channels (the trailing
+    // `TileFrame` loop's nested `cell_kills` included; they used to be
+    // dropped); callers that can drain `events`/`liquid_wakes` use
+    // [`shift_trapdoor_kill`].
+    drops.extend(out.object_drops);
+    cell_kills.extend(out.cell_kills);
+    shifted
+}
+
+/// A06-0032 — the [`shift_trapdoor`] body accumulating the WHOLE `TileKill`
+/// (`object_drops`, `cell_kills`, check-level `events`, `liquid_wakes`, ...):
+/// the trailing `TileFrame` loop's nested `Check*` → `KillTile` records ride
+/// out here (`WorldGen.cs:52015-52021`, `:64489-64492`, `:82853-82856`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn shift_trapdoor_kill(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    player_above: bool,
+    only_close_or_open: i32,
+    cell_blocked: &dyn Fn(i32, i32) -> bool,
+    can_kill: &dyn Fn(&World, i32, i32) -> bool,
+    out: &mut super::TileKill,
     mut wire_skips: Option<&mut Vec<(i32, i32)>>,
     cues: &mut Vec<(bool, i32, i32)>,
     rng: &mut UnifiedRandom,
@@ -143,7 +179,7 @@ pub fn shift_trapdoor(
         let (style_x, style_y) = top_left_and_styles(world, &mut x, &mut y, 2, 2, 18, 18);
         if style_x == 0 {
             // :51982-52022 — the top-row variant opens DOWNWARD.
-            if !validate_tile_square(world, x, y, 2, 2, 386, drops, rng) {
+            if !validate_tile_square(world, x, y, 2, 2, 386, &mut out.object_drops, rng) {
                 return false;
             }
             if let Some(skips) = wire_skips.as_mut() {
@@ -175,12 +211,13 @@ pub fn shift_trapdoor(
             }
             // The trailing TileFrame loop (:52015-52021): x-1..=x+2, y..=y+2.
             ensure_frame_important(world, 387);
-            trailing_tile_frame(world, x - 1, y, x + 2, y + 2, rng, drops);
+            let tail = trailing_tile_frame(world, x - 1, y, x + 2, y + 2, rng, &mut out.object_drops);
+            super::kill::merge_cascade_record(out, tail);
             return true;
         }
         if style_x == 1 {
             // :52024-52060 — the bottom-row variant opens UPWARD.
-            if !validate_tile_square(world, x, y, 2, 2, 386, drops, rng) {
+            if !validate_tile_square(world, x, y, 2, 2, 386, &mut out.object_drops, rng) {
                 return false;
             }
             if let Some(skips) = wire_skips.as_mut() {
@@ -210,7 +247,8 @@ pub fn shift_trapdoor(
             }
             // The trailing TileFrame loop (:52054-52060): x-1..=x+2, y-1..=y+1.
             ensure_frame_important(world, 387);
-            trailing_tile_frame(world, x - 1, y - 1, x + 2, y + 1, rng, drops);
+            let tail = trailing_tile_frame(world, x - 1, y - 1, x + 2, y + 1, rng, &mut out.object_drops);
+            super::kill::merge_cascade_record(out, tail);
             return true;
         }
     }
@@ -228,7 +266,7 @@ pub fn shift_trapdoor(
         {
             return false;
         }
-        if !validate_tile_square(world, x, y, 2, 1, 387, drops, rng) {
+        if !validate_tile_square(world, x, y, 2, 1, 387, &mut out.object_drops, rng) {
             return false; // :52073-52076
         }
         // `playerAbove.ToDirectionInt()` (`Utils.cs:2010-2017`): +1 / −1.
@@ -267,7 +305,7 @@ pub fn shift_trapdoor(
                 if let Some(&t) = world.tile(x + num5, y + num3) {
                     if let Some(kill) = kill_tile(world, x + num5, y + num3, false, rng) {
                         if !kill.survived && !kill.suppress_cell_drop {
-                            cell_kills.push(super::CellKillEvent {
+                            out.cell_kills.push(super::CellKillEvent {
                                 x: x + num5,
                                 y: y + num3,
                                 kind: t.kind,
@@ -275,8 +313,8 @@ pub fn shift_trapdoor(
                                 frame_y: t.frame_y,
                             });
                         }
-                        cell_kills.extend(kill.cell_kills);
-                        drops.extend(kill.object_drops);
+                        out.cell_kills.extend(kill.cell_kills);
+                        out.object_drops.extend(kill.object_drops);
                     }
                 }
             }
@@ -314,7 +352,8 @@ pub fn shift_trapdoor(
         // y-1..=y+2 shifted by -(!playerAbove)*2.
         ensure_frame_important(world, 386);
         let adj = i32::from(!player_above) * 2;
-        trailing_tile_frame(world, x - 1, y - 1 - adj, x + 2, y + 2 - adj, rng, drops);
+        let tail = trailing_tile_frame(world, x - 1, y - 1 - adj, x + 2, y + 2 - adj, rng, &mut out.object_drops);
+        super::kill::merge_cascade_record(out, tail);
         return true;
     }
     // :52125-52126 — the fallback thud (the adjusted anchor, the C# locals).
@@ -361,6 +400,34 @@ pub fn shift_tall_gate(
     cues: &mut Vec<(bool, i32, i32)>,
     rng: &mut UnifiedRandom,
 ) -> bool {
+    let mut out = super::TileKill::default();
+    let shifted = shift_tall_gate_kill(
+        world, x, y, closing, forced, cell_blocked, &mut out, wire_skips, cues, rng,
+    );
+    // A06-0032 — keep the drops-only shape here; the full record (nested
+    // `cell_kills`, check-level `events`, `liquid_wakes`, ...) rides out via
+    // [`shift_tall_gate_kill`].
+    drops.extend(out.object_drops);
+    shifted
+}
+
+/// A06-0032 — the [`shift_tall_gate`] body accumulating the WHOLE `TileKill`
+/// (`object_drops`, `cell_kills`, check-level `events`, `liquid_wakes`, ...):
+/// the trailing `TileFrame` loop's nested `Check*` → `KillTile` records ride
+/// out here (`WorldGen.cs:52299-52305`, `:64489-64492`, `:82853-82856`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn shift_tall_gate_kill(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    closing: bool,
+    forced: bool,
+    cell_blocked: &dyn Fn(i32, i32) -> bool,
+    out: &mut super::TileKill,
+    wire_skips: Option<&mut Vec<(i32, i32)>>,
+    cues: &mut Vec<(bool, i32, i32)>,
+    rng: &mut UnifiedRandom,
+) -> bool {
     let kind: u16 = if closing { 388 } else { 389 };
     let expected: u16 = if closing { 389 } else { 388 };
     let Some(tile) = world.tile(x, y).copied() else {
@@ -392,7 +459,7 @@ pub fn shift_tall_gate(
         row += 1;
     }
     let y = y - row;
-    if !validate_tile_square(world, x, y, width, height, expected, drops, rng) {
+    if !validate_tile_square(world, x, y, width, height, expected, &mut out.object_drops, rng) {
         return false; // :52275-52278
     }
     if let Some(skips) = wire_skips {
@@ -417,7 +484,8 @@ pub fn shift_tall_gate(
     }
     // The trailing TileFrame loop (:52299-52305): x-1..=x+1, y-1..=y+height.
     ensure_frame_important(world, kind);
-    trailing_tile_frame(world, x - 1, y - 1, x + 1, y + height, rng, drops);
+    let tail = trailing_tile_frame(world, x - 1, y - 1, x + 1, y + height, rng, &mut out.object_drops);
+    super::kill::merge_cascade_record(out, tail);
     true
 }
 
@@ -692,6 +760,83 @@ mod tests {
                 frame_y: 0,
             }),
             "the cut cell's KillTile_DropItems source rides cell_kills: {cell_kills:?}"
+        );
+    }
+
+    #[test]
+    fn a06_0032_shift_tail_keeps_nested_cell_kills_and_liquid_wakes() {
+        // A06-0032 / `WorldGen.cs:52015-52021`, `:52299-52305`: the trailing
+        // `TileFrame` loop runs `TileFrameImportant` → `Check*` → `KillTile`
+        // (per-cell `KillTile_DropItems`) and the liquid wake
+        // (`:82853-82856`). The port kept only `object_drops`; the nested
+        // `cell_kills` and the remaining `TileKill` channels must ride out.
+        let mut w = test_world();
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            set_cell(&mut w, 10 + dx, 18 + dy, 386, (dx * 18) as i16, (dy * 18) as i16);
+        }
+        // `CheckTrapDoor`'s side `SolidTile` anchors for the open 387.
+        set_solid(&mut w, 9, 19);
+        set_solid(&mut w, 12, 19);
+        // A grass tuft (3) inside the open arm's tail rect (`x-1..=x+2` =
+        // 9..=12, `y..=y+2` = 18..=20) with no matching ground below:
+        // `PlantCheck` kills it → nested `KillTile` records `cell_kills`.
+        set_cell(&mut w, 12, 20, 3, 0, 0);
+        // A liquid cell inside the same rect: `TileFrame` records its wake.
+        let li = w.index(9, 20);
+        w.tiles[li].liquid = 8;
+        let free = |_: i32, _: i32| false;
+        let mut rng = UnifiedRandom::new(7);
+        let (res, _) = crate::edit::shift_trapdoor(&mut w, 10, 18, true, -1, &free, &mut rng);
+        assert!(res.shifted);
+        assert!(
+            res.cell_kills.contains(&crate::edit::CellKillEvent {
+                x: 12,
+                y: 20,
+                kind: 3,
+                frame_x: 0,
+                frame_y: 0,
+            }),
+            "the nested PlantCheck KillTile cell rides cell_kills: {:?}",
+            res.cell_kills
+        );
+        assert!(
+            res.tail.liquid_wakes.contains(&(9, 20)),
+            "the TileFrame liquid wake rides the tail: {:?}",
+            res.tail.liquid_wakes
+        );
+        assert!(
+            res.tail.object_drops.is_empty() && res.tail.cell_kills.is_empty(),
+            "the drained channels are not duplicated in tail"
+        );
+
+        // Same for `ShiftTallGate`: closed 1x5 gate, tail rect `x-1..=x+1` =
+        // 9..=11, `y-1..=y+height` = 13..=19.
+        let mut w = test_world();
+        for (row, fy) in [0i16, 20, 38, 56, 74].iter().enumerate() {
+            set_cell(&mut w, 10, 14 + row as i32, 388, 0, *fy);
+        }
+        set_solid(&mut w, 10, 13);
+        set_solid(&mut w, 10, 19);
+        set_cell(&mut w, 11, 16, 3, 0, 0);
+        let li = w.index(9, 16);
+        w.tiles[li].liquid = 8;
+        let (res, _) = crate::edit::shift_tall_gate(&mut w, 10, 14, false, false, &free, &mut rng);
+        assert!(res.shifted);
+        assert!(
+            res.cell_kills.contains(&crate::edit::CellKillEvent {
+                x: 11,
+                y: 16,
+                kind: 3,
+                frame_x: 0,
+                frame_y: 0,
+            }),
+            "the tall gate's nested KillTile cell rides cell_kills: {:?}",
+            res.cell_kills
+        );
+        assert!(
+            res.tail.liquid_wakes.contains(&(9, 16)),
+            "the tall gate's TileFrame liquid wake rides the tail: {:?}",
+            res.tail.liquid_wakes
         );
     }
 }

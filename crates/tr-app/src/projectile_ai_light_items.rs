@@ -346,6 +346,12 @@ fn glowstick_step_inner(
         p.kind == FAIRY_GLOWSTICK && p.ai[1] > 0.0 && p.local_ai[2] == 0.0;
     glowstick_head_inner(p, world, spot, rng);
     if !p.active {
+        // A04-0079 / `Projectile.cs:19869-19873, 20460-20467` — the
+        // BreaksFromToyBreaker kill in AI() still runs HandleMovement /
+        // UpdatePosition on the death tick (`if (!active) return;` sits
+        // after `:19878`); the sticky 53 (tileCollide=false) integrates the
+        // pre-AI wetVelocity capture (or the head's (0,-0.2) velocity).
+        light_movement_pre(p, world, rng, pre_ai_vel, local_owner);
         return;
     }
     if p.kind == FAIRY_GLOWSTICK && p.local_ai[2] > 0.0 && !flipped_this_tick {

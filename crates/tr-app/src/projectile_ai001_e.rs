@@ -120,6 +120,9 @@ pub(crate) fn step(
             // identical either order, the slice-A `latch_ai1` note).
             if p.ai[1] == 0.0 {
                 p.ai[1] = 1.0;
+                // A04-0080 / `:55862` — the id-2 case-2 pitch roll
+                // (`LegacySoundPlayer.cs:632`) draws inline at the play.
+                p.wants_sound_prepitch = Some(rng.next_range(-6, 7));
                 p.wants_sound = Some((2, 12, p.pos.x, p.pos.y, 0.0, 1.0));
             }
             // `:55864-55868` — `alpha -= 40`, clamp 0. The c11 row seeds
@@ -161,6 +164,10 @@ pub(crate) fn step(
             // drain — the slice-A `latch_ai1` convention).
             if p.ai[1] == 0.0 {
                 p.ai[1] = 1.0;
+                // A04-0080 / `:56313` — the id-2 case-2 pitch roll
+                // (`LegacySoundPlayer.cs:632`) draws inline at the play,
+                // BEFORE the 5-dust-242 trail (`:57262-57270`) below.
+                p.wants_sound_prepitch = Some(rng.next_range(-6, 7));
                 p.wants_sound = Some((2, 12, p.pos.x, p.pos.y, 0.0, 1.0));
             }
             // `:56584-56598` — the per-type alpha switch's case 576/577:
@@ -251,22 +258,45 @@ fn finish(p: &mut Projectile, world: &World, dir_split_rot: bool, npcs: &[Npc], 
 /// 19848`, slices A/B/C/D's `move_only`).
 fn move_only(p: &mut Projectile, world: &World) {
     if p.tile_collide {
-        let nx = p.pos.x + p.vel.x;
-        let ny = p.pos.y + p.vel.y;
-        let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
-        let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
+        // A04-0079 / `:17602-17603` + `:17865` — the dry TileCollision probes
+        // the GetCollisionParams box (slices A/B/C/D's probe shape).
+        let (cw, ch, ox, oy) = p.collision_params();
+        let bx = p.pos.x + ox;
+        let by = p.pos.y + oy;
+        let nx = bx + p.vel.x;
+        let ny = by + p.vel.y;
+        let hit_x = crate::player::collides_rect(world, nx, by, cw, ch);
+        let hit_y = crate::player::collides_rect(world, bx, ny, cw, ch);
         if hit_x || hit_y {
-            // `HandleMovement`'s default collision arm (`:19869-19873`):
-            // `position += velocity; Kill();` — the `TileCollision` velocity
-            // (blocked axis zeroed) is stored back and integrated once before
-            // the deactivate.
-            p.vel = Vec2::new(
-                if hit_x { 0.0 } else { p.vel.x },
-                if hit_y { 0.0 } else { p.vel.y },
+            // A04-0079 / `:19869-19873` + `:19878` → `:20460-20467` — the
+            // blocked move takes the chain default `position += velocity;
+            // Kill();` with the collision-clipped velocity (`:17865`
+            // `TileCollision` + `:17904-17906` `SlopeCollision`) and the
+            // trailing `UpdatePosition` adds that clipped velocity again
+            // (`if (!active) return;` at `:17037` is only after HandleMovement).
+            // Mirror slice A/B.
+            let tc = crate::collision::tile_collision(
+                world,
+                [bx, by],
+                [p.vel.x, p.vel.y],
+                cw,
+                ch,
+                true,
+                true,
             );
-            p.pos += p.vel;
+            let sc = crate::collision::slope_collision(
+                world,
+                [bx, by],
+                tc.vel,
+                cw,
+                ch,
+                true,
+            );
+            let clipped = Vec2::new(sc.vel[0], sc.vel[1]);
+            p.pos += clipped;
             p.active = false;
             p.time_left = 0;
+            p.pos += clipped;
         } else {
             // S1-P-i57 / B484-6 — the `ai_style1_flight` swap rides here
             // too, as slices A/B/C/D do: `:20441`'s `wet ? wetVelocity :
@@ -563,7 +593,8 @@ mod tests {
     /// `projectile_ai001_e_96` — the 576's 5-dust-242 trail (`:57262-57270`)
     /// consumes 5 bodies × 7 draws per tick (the six `Dust.NewDust`
     /// internals, `Dust.cs:177-198`, plus the type-242 `Next(-10, 6)` at
-    /// `:223`); the 435 arm draws nothing.
+    /// `:223`); the latch sub-step adds the inline case-2 pitch draw
+    /// (A04-0080), and the 435 arm draws only its latch pitch.
     #[test]
     fn w4_f20e_only_the_nebula_laser_consumes_the_dust_stream() {
         /// A draw counter: every `Next`/`NextFloat` sample is one step.
@@ -580,27 +611,28 @@ mod tests {
         }
         let w = world();
         let c = ctx(&w);
-        // 576 on-screen: 35 draws per sub-step (5 bodies × 7) and five real
-        // type-242 bodies spawned on the pool.
+        // 576 on-screen: 1 inline pitch (A04-0080, `:56313`) + 35 draws per
+        // sub-step (5 bodies × 7) and five real type-242 bodies.
         let mut p = laser(3.0, 0.0);
         let mut dust = tr_core::particles::DustPool::new();
         let mut count = Count(0);
         step(&mut p, &w, &[], &[], &mut count, &mut dust, &c);
-        assert_eq!(count.0, 35, "5 × (6 NewDust internals + the :223 roll)");
+        assert_eq!(count.0, 36, "1 pitch + 5 × (6 NewDust internals + the :223 roll)");
         let d0 = dust.slots()[0];
         assert_eq!(d0.dust_type, 242, "the trail body is dust 242");
         assert!(d0.active && d0.no_gravity && d0.no_light);
         assert!((d0.scale - 0.8).abs() < 1e-6, "scale = 0.8 (`:57268`)");
         assert_eq!(d0.velocity, Vec2::ZERO, "velocity = Zero (`:57265`)");
         step(&mut p, &w, &[], &[], &mut count, &mut dust, &c);
-        assert_eq!(count.0, 70, "35 per sub-step, not one-shot");
+        assert_eq!(count.0, 71, "35 per sub-step, not one-shot; pitch only on the latch");
         assert_eq!(
             dust.slots().iter().filter(|d| d.active).count(),
             10,
             "5 bodies per sub-step"
         );
         // Off-screen: `Dust.NewDust` returns 6000 before any draw
-        // (`Dust.cs:102-108`) — zero draws, zero bodies.
+        // (`Dust.cs:102-108`) — zero dust draws/bodies, but the latch play's
+        // case-2 pitch roll still draws inline.
         let mut off = laser(3.0, 0.0);
         off.pos = Vec2::new(2000.0, 2000.0);
         let mut off_dust = tr_core::particles::DustPool::new();
@@ -610,21 +642,106 @@ mod tests {
             ..c
         };
         step(&mut off, &w, &[], &[], &mut off_count, &mut off_dust, &cull_ctx);
-        assert_eq!(off_count.0, 0, "off-screen cull: no draws");
+        assert_eq!(off_count.0, 1, "off-screen: only the inline latch pitch draws");
         assert!(
             off_dust.slots().iter().all(|d| !d.active),
             "off-screen cull: no body spawned"
         );
-        // 435: no dust in its block.
+        // 435: no dust in its block — only the latch pitch.
         let mut b = bolt(2.0, 0.0);
         let mut bolt_count = Count(0);
         let mut bolt_dust = tr_core::particles::DustPool::new();
         step(&mut b, &w, &[], &[], &mut bolt_count, &mut bolt_dust, &c);
-        assert_eq!(bolt_count.0, 0, "the turret bolt draws nothing (`:55857-55881`)");
+        assert_eq!(bolt_count.0, 1, "the turret bolt draws only the latch pitch (`:55862`)");
         assert_eq!(
             bolt_dust.slots().iter().filter(|d| d.active).count(),
             0,
             "the turret bolt spawns no dust"
+        );
+    }
+
+    /// A04-0080 — the slice-E id-2 cues draw the case-2 pitch `Next(-6, 7)`
+    /// (`LegacySoundPlayer.cs:632`) INLINE at the play site: 435 at
+    /// `:55862` and 576 at `:56313`, the latter before its 5-dust-242 trail
+    /// (`:57262-57270`), parked in `wants_sound_prepitch`.
+    #[test]
+    fn a04_0080_slice_e_latches_roll_the_case2_pitch_inline() {
+        struct Rec {
+            r: tr_core::unified_random::UnifiedRandom,
+            calls: Vec<(i32, i32, i32)>,
+        }
+        impl DropRng for Rec {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                let v = self.r.next_range(min, max);
+                self.calls.push((min, max, v));
+                v
+            }
+            fn next_float(&mut self) -> f32 {
+                self.r.next_float()
+            }
+            fn next_double(&mut self) -> f64 {
+                self.r.next_double()
+            }
+        }
+        let w = world();
+        let c = ctx(&w);
+        // 435 latch tick: the only draw is the pitch.
+        let mut b = bolt(2.0, 0.0);
+        let mut rec = Rec { r: tr_core::unified_random::UnifiedRandom::new(7), calls: Vec::new() };
+        let mut dust = tr_core::particles::DustPool::new();
+        step(&mut b, &w, &[], &[], &mut rec, &mut dust, &c);
+        assert_eq!(b.wants_sound, Some((2, 12, 160.0, 160.0, 0.0, 1.0)));
+        assert_eq!(rec.calls.len(), 1, "435 latch tick draws only the pitch");
+        assert_eq!((rec.calls[0].0, rec.calls[0].1), (-6, 7), "Next(-6, 7)");
+        assert_eq!(b.wants_sound_prepitch, Some(rec.calls[0].2));
+        // 576 latch tick: the pitch precedes the 5-dust-242 trail.
+        let mut p = laser(3.0, 0.0);
+        let mut rec = Rec { r: tr_core::unified_random::UnifiedRandom::new(7), calls: Vec::new() };
+        let mut dust = tr_core::particles::DustPool::new();
+        step(&mut p, &w, &[], &[], &mut rec, &mut dust, &c);
+        assert_eq!(p.wants_sound, Some((2, 12, 160.0, 160.0, 0.0, 1.0)));
+        assert_eq!((rec.calls[0].0, rec.calls[0].1), (-6, 7), "576 play rolls first");
+        assert_eq!(p.wants_sound_prepitch, Some(rec.calls[0].2));
+        assert_eq!(rec.calls.len(), 36, "1 pitch + 35 trail draws");
+        // One-shot: the second sub-step draws only the 35 trail draws.
+        p.wants_sound = None;
+        step(&mut p, &w, &[], &[], &mut rec, &mut dust, &c);
+        assert_eq!(p.wants_sound, None, "one cue per life");
+        assert_eq!(rec.calls.len(), 71, "35 per sub-step");
+    }
+
+    /// A04-0079 / `Projectile.cs:19869-19873` + `:19878` → `:20460-20467` —
+    /// a slice-E tile-hit kill adds the collision-clipped delta twice (the
+    /// HandleMovement default arm + the trailing UpdatePosition).
+    #[test]
+    fn a04_0079_slice_e_tile_hit_death_adds_the_clipped_step_twice() {
+        let mut w = world();
+        // Tile (11, 10) spans px 176..192 x 160..176.
+        let i = w.index(11, 10);
+        w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        // 435 MartianTurretBolt: 10x10 full box at (160,160), vel 20 → the
+        // probe lands at 180..190 (hit) and TileCollision clips X to
+        // 176-170 = 6: 160 + 6 (`:19871`) + 6 (`:20466`) = 172.
+        let mut b = bolt(20.0, 0.0);
+        substep(&mut b, &w);
+        assert!(!b.active, "the blocked move kills (`:19872`)");
+        assert_eq!(b.time_left, 0);
+        assert_eq!(
+            b.pos,
+            Vec2::new(172.0, 160.0),
+            "clipped step (`:19871`) + UpdatePosition (`:20466`)"
+        );
+        // 576 NebulaLaser: 4x4 box at (160,160), vel 30 → probe 190..194
+        // (hit), TileCollision clips X to 176-164 = 12: 160 + 12 + 12 = 184.
+        let mut l = laser(30.0, 0.0);
+        substep(&mut l, &w);
+        assert!(!l.active, "the blocked move kills (`:19872`)");
+        assert_eq!(l.time_left, 0);
+        assert_eq!(
+            l.pos,
+            Vec2::new(184.0, 160.0),
+            "clipped step (`:19871`) + UpdatePosition (`:20466`)"
         );
     }
 }

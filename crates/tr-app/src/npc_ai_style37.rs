@@ -1167,6 +1167,17 @@ pub fn probe_step_with_env(
     } else {
         (0.0f32, 0.0f32, 0i32, 0i32)
     };
+    // A02-0121 / `NPC.cs:50897` — `flag2 = AI_GlobalFiringDistanceCheck(
+    // Center, player.Center)` is latched at the AI head, BEFORE the mount
+    // arm (`:51116`) rewrites `Center`; the `:51212` gate reads this
+    // snapshot. The firing-distance rect (`AI_GlobalFiringDistanceCheck`,
+    // `NPC.cs:56475-56481`): the target centre's 1920×1200 view rect
+    // deflated 50, containing the probe's tick-start centre.
+    let in_range = target_valid
+        && firing_distance_check(
+            n.center(),
+            (p.x + p.width as f32 * 0.5, p.y + p.height as f32 * 0.5),
+        );
     // `:50899-50900` — the default speed pair; `:51012-51015` — type 139 in
     // `Main.zenithWorld` drops the aim speed to 3 (`SeedFlags::ZENITH`).
     let mut num = 6.0f32;
@@ -1303,15 +1314,8 @@ pub fn probe_step_with_env(
     let num10 = if env.mech_queen_up { 360.0 } else { 120.0 };
     if env.net_mode != 1 && n.local_ai[0] >= num10 {
         n.local_ai[0] = 0.0;
-        // `:51212` — `(targetData.Type != None) & flag2` then `CanHit`.
-        // The firing-distance rect (`AI_GlobalFiringDistanceCheck`,
-        // `NPC.cs:56475-56481`): the target centre's 1920×1200 view rect
-        // deflated 50, containing the probe's `base.Center`.
-        let in_range = target_valid
-            && firing_distance_check(
-                (n.x + w * 0.5, n.y + h * 0.5),
-                (p.x + p.width as f32 * 0.5, p.y + p.height as f32 * 0.5),
-            );
+        // `:51212` — `(targetData.Type != None) & flag2` then `CanHit`;
+        // `flag2` is the pre-mount snapshot latched at `:50897` (A02-0121).
         if in_range
             && crate::projectile::can_hit(
                 world,
@@ -1436,8 +1440,9 @@ pub fn probe_step_with_env(
     // AI's velocity writes (the C# `UpdateNPC` position += velocity). No
     // off-world kill here: `UpdateNPC`/`AI_005` have no such rule for 139
     // (`NPC.cs:91733-91742`), and C# only moves position + checks water.
-    n.x += n.vx;
-    n.y += n.vy;
+    // A02-0098 / `NPC.cs:91729-91741` — the framework noTileCollide tail:
+    // dead-band + oldPosition/oldDirection latch + WetCollision buff strip.
+    n.integrate_no_tile_collide(world);
     shot
 }
 
@@ -1714,9 +1719,10 @@ pub fn destroyer_family_step_with_net_mode(
         // `NPC.justHit` (`NPC.cs:81274`, cleared at `:91624`) — the
         // one-tick strike flag, NOT the `hurt_cd` cooldown.
         ctx.just_hit = scratch[me].just_hit;
-        // `NPC.cs:91615-91617` — `soundDelay--` once per update, BEFORE
-        // the AI runs (the roar's cooldown decay).
-        scratch[me].sound_delay = (scratch[me].sound_delay - 1).max(0);
+        // A02-0122 / `NPC.cs:91615-91618` — `soundDelay--` runs exactly once
+        // per update BEFORE AI() in the per-slot preamble
+        // (`Npc::update_preamble_with`, which already ran for this slot);
+        // the old second decrement here halved the burrow-roar cooldown.
         ctx.sound_delay = scratch[me].sound_delay;
         let ev = destroyer_step(&mut scratch, me, &mut ctx, world, players, rng, ticker, dust, dust_ctx);
         scratch[me].sound_delay = ctx.sound_delay;
@@ -1727,8 +1733,9 @@ pub fn destroyer_family_step_with_net_mode(
         // (`NPC.cs:91729-91741`, the `integrate_no_tile_collide` shape).
         // The follower branch zeroed the velocity, so its snap position
         // rides unchanged; the head integrates its steer.
-        scratch[me].x += scratch[me].vx;
-        scratch[me].y += scratch[me].vy;
+        // A02-0098 / `NPC.cs:10710-10711`, `:91729-91741`: the noTileCollide
+        // framework tail (dead-band + old latch + water-perishable strip).
+        scratch[me].integrate_no_tile_collide(world);
         // Copy the machine's writes back (ai[1] holds the scratch link —
         // the driver re-stamps it every tick; the stable identity is
         // worm_id/seg_index).
@@ -2975,5 +2982,101 @@ mod tests {
         assert_eq!(npcs[1].size(), (76.0, 76.0), "FTW body 76 box");
         assert!((npcs[1].scale - 1.625).abs() < 1e-4);
         assert_eq!(npcs[101].size(), (76.0, 76.0), "FTW tail 76 box");
+    }
+
+    /// A02-0121 / `NPC.cs:50897`, `:51116`, `:51212` — `flag2` is latched from
+    /// the tick-start `Center` BEFORE the Mech Queen mount arm rewrites the
+    /// probe's position; the fire gate reads that snapshot (while `CanHit`
+    /// still reads the mounted position).
+    #[test]
+    fn a02_0121_probe_fire_gate_reads_the_pre_mount_firing_range() {
+        let w = air();
+        // Target centre (1010, 521): the deflated 1920x1200 window is
+        // x in [100, 1920), y in [-29, 1071) (`NPC.cs:56475-56481`).
+        let players = [cand(1000.0, 500.0)];
+        let env_to = |hcx: f32, hcy: f32| ProbeEnv {
+            mech_queen_up: true,
+            mech_queen_velocity: (0.0, 0.0),
+            mount_head: Some(ProbeHead {
+                rescanned: false,
+                index: 1,
+                pose: Some((hcx, hcy, 0.0)),
+            }),
+            ..ProbeEnv::default()
+        };
+        // In range at tick start (centre 515,515), mounted OUT of range at
+        // centre (2000,515): C# still fires (flag2 latched true).
+        let mut a = Npc::new(NpcKind::Probe, 500.0, 500.0, 1, 0.0);
+        a.hp = a.max_hp;
+        a.ai[2] = 1.0;
+        a.ai[3] = 1.0;
+        a.local_ai[0] = 357.0; // 357 + 1 + 2 = 360
+        let shot = probe_step_with_env(&mut a, &w, &players, &env_to(1974.0, 515.0))
+            .expect("flag2 is the pre-mount snapshot");
+        assert_eq!(shot.proj_type, 84);
+        assert_eq!(a.local_ai[0], 0.0);
+        assert!(
+            (a.x + 15.0 - 2000.0).abs() < 1e-2,
+            "mounted centre x {}",
+            a.x + 15.0
+        );
+        // Out of range at tick start (centre 2000,515), mounted IN range at
+        // centre (515,515): flag2 was latched false, so no shot.
+        let mut b = Npc::new(NpcKind::Probe, 1985.0, 500.0, 1, 0.0);
+        b.hp = b.max_hp;
+        b.ai[2] = 1.0;
+        b.ai[3] = 1.0;
+        b.local_ai[0] = 357.0;
+        let shot_b = probe_step_with_env(&mut b, &w, &players, &env_to(489.0, 515.0));
+        assert!(shot_b.is_none(), "pre-mount out-of-range blocks the shot");
+        assert_eq!(b.local_ai[0], 0.0, "the gate still resets the cadence");
+        assert!(
+            (b.x + 15.0 - 515.0).abs() < 1e-2,
+            "mounted centre x {}",
+            b.x + 15.0
+        );
+    }
+
+    /// A02-0122 / `NPC.cs:91615-91618` — the per-tick `soundDelay--` is owned
+    /// by the per-slot preamble (`Npc::update_preamble_with`); the family
+    /// driver must not decrement it a second time (the burrow-roar cooldown
+    /// was halved).
+    #[test]
+    fn a02_0122_destroyer_family_driver_leaves_sound_delay_to_the_preamble() {
+        let mut w = air();
+        // A solid tile inside the head's box makes the tile probe flag2 true
+        // (`NPC.cs:50473-50513`), the branch that hosts the burrow roar.
+        let i = w.index(32, 33);
+        w.tiles[i] = Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        let players = [cand(5000.0, 5000.0)];
+        let dctx = crate::npc::permissive_dust_ctx(&w);
+        let mut rng = UnifiedRandom::new(7);
+        let mut next_id = 1u32;
+        let mut dust = DustPool::new();
+        // sound_delay = 2 comes in already decremented by the preamble:
+        // the driver keeps 2 (no second decay) and does not roar.
+        let mut h = head(500.0, 500.0);
+        h.sound_delay = 2;
+        let mut npcs = vec![h];
+        let events = destroyer_family_step(
+            &mut npcs, &w, &players, &mut rng, &mut next_id, 0, &mut dust, &dctx,
+        );
+        assert_eq!(npcs[0].sound_delay, 2, "single decrement per tick (preamble only)");
+        assert!(!events.iter().any(|(_, ev)| ev.roar), "cooldown still armed");
+        // sound_delay = 0: the head's burrow roar fires once and re-arms
+        // clamp(distance/40, 10, 20) (`NPC.cs:50678-50688`).
+        let mut h0 = head(500.0, 500.0);
+        h0.sound_delay = 0;
+        let mut npcs0 = vec![h0];
+        let events0 = destroyer_family_step(
+            &mut npcs0, &w, &players, &mut rng, &mut next_id, 0, &mut dust, &dctx,
+        );
+        assert!(events0.iter().any(|(_, ev)| ev.roar), "the zero cooldown roars");
+        assert!(
+            (10..=20).contains(&npcs0[0].sound_delay),
+            "re-armed cooldown {}",
+            npcs0[0].sound_delay
+        );
     }
 }

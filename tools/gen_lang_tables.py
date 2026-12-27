@@ -22,7 +22,24 @@ OUT = os.path.join(ROOT, "crates", "tr-app", "src", "lang_tables.rs")
 
 NPCID_CS = os.path.join(DECOMPILED, "ID", "NPCID.cs")
 BUFFID_CS = os.path.join(DECOMPILED, "ID", "BuffID.cs")
+TILEID_CS = os.path.join(DECOMPILED, "ID", "TileID.cs")
 LANG_CS = os.path.join(DECOMPILED, "Lang.cs")
+
+# The three RHS forms `Lang.BuildMapAtlas` assigns (`Lang.cs:604-1041`):
+# a `MapObject.*` key, an `itemNameCache[N]` row (the item id) or an
+# `_npcNameCache[N]` row (the NPC id, `Lang.cs:830`).
+_LEGEND_ROW_RE = re.compile(
+    r'_mapLegendCache\[MapHelper\.TileToLookup\((\d+), (\d+)\)\] = '
+    r'(?:Language\.GetText\("([^"]+)"\)|itemNameCache\[(\d+)\]|_npcNameCache\[(\d+)\]);'
+)
+_LEGEND_POT_RE = re.compile(
+    r'_mapLegendCache\[MapHelper\.TileToLookup\((\d+), k\)\] = '
+    r'Language\.GetText\("([^"]+)"\);'
+)
+_LEGEND_TREE_RE = re.compile(
+    r'_mapLegendCache\[MapHelper\.TileToLookup\(j, 0\)\] = '
+    r'Language\.GetText\("MapObject\.Tree"\);'
+)
 
 
 def const_table(path, pattern):
@@ -34,33 +51,70 @@ def const_table(path, pattern):
     return pairs
 
 
-def map_legend():
-    """The `Lang.BuildMapAtlas` writes: `(tile, option, key)` triples.
+def tree_trunk_tiles():
+    """`TileID.Sets.IsATreeTrunk` (`TileID.cs:161`) — the tiles the tree-trunk
+    loop (`Lang.cs:596-602`) marks as `MapObject.Tree`."""
+    src = open(TILEID_CS, encoding="utf-8").read()
+    m = re.search(r"IsATreeTrunk = Factory\.CreateBoolSet\(([^)]*)\)", src)
+    if not m:
+        raise SystemExit("TileID.Sets.IsATreeTrunk not found")
+    args = [a.strip() for a in m.group(1).split(",") if a.strip()]
+    if args and args[0] in ("true", "false"):
+        args = args[1:]  # `CreateBoolSet(defaultState, params int[] types)`
+    return [int(a) for a in args]
 
-    The C# writes `MapHelper.TileToLookup(tile, option)` slots; the item-name
-    rows point at the item cache (`itemNameCache[N]`), the rest at a
-    `MapObject.*` key. The tree-trunk loop and the pot loop are expanded
-    here (the tree set lives in `tr-core::tileobject::is_a_tree_trunk`).
+
+def map_legend():
+    """The `Lang.BuildMapAtlas` writes: `(tile, option, kind, value)` rows.
+
+    The C# writes `MapHelper.TileToLookup(tile, option)` slots; `kind` is
+    `"key"` for `Language.GetText("MapObject.*")`, `"item"` for
+    `itemNameCache[N]` and `"npc"` for `_npcNameCache[N]` (`Lang.cs:830`,
+    value = NPC id). The tree-trunk loop (`Lang.cs:596-602`, first, so the
+    explicit rows overwrite it) and the pot loop are expanded here. Any other
+    `_mapLegendCache[...] = ...` assignment fails the run instead of being
+    silently dropped (A10-0086).
     """
     src = open(LANG_CS, encoding="utf-8").read()
     start = src.index("public static void BuildMapAtlas()")
     body = src[start: src.index("\n\tpublic static", start + 10)]
+    if not _LEGEND_TREE_RE.search(body):
+        raise SystemExit("Lang.BuildMapAtlas: IsATreeTrunk tree loop (Lang.cs:596-602) not found")
+    pot = list(_LEGEND_POT_RE.finditer(body))
+    if len(pot) != 2:
+        raise SystemExit(
+            "Lang.BuildMapAtlas: expected 2 pot-loop tiles (28, 653), got %d" % len(pot)
+        )
+    unmatched = []
+    for line in body.split("\n"):
+        s = line.strip()
+        if "_mapLegendCache[" not in s:
+            continue
+        if s == "_mapLegendCache[i] = LocalizedText.Empty;":
+            continue  # the buffer fill (`Lang.cs:592-595`)
+        if _LEGEND_TREE_RE.search(s) or _LEGEND_POT_RE.search(s) or _LEGEND_ROW_RE.search(s):
+            continue
+        unmatched.append(s)
+    if unmatched:
+        raise SystemExit(
+            "unhandled _mapLegendCache assignment(s) in Lang.BuildMapAtlas:\n  "
+            + "\n  ".join(unmatched)
+        )
     rows = []
-    for m in re.finditer(
-        r'_mapLegendCache\[MapHelper\.TileToLookup\((\d+), (\d+)\)\] = '
-        r'(?:Language\.GetText\("([^"]+)"\)|itemNameCache\[(\d+)\]);',
-        body,
-    ):
-        tile, option, key, item = m.groups()
+    # `Lang.cs:596-602`: the tree-trunk loop runs BEFORE the explicit rows
+    # (which overwrite it, e.g. tile 72 -> MapObject.GiantMushroom, `:696`).
+    for tile in tree_trunk_tiles():
+        rows.append((tile, 0, "key", "MapObject.Tree"))
+    for m in _LEGEND_ROW_RE.finditer(body):
+        tile, option, key, item, npc = m.groups()
         if key is not None:
             rows.append((int(tile), int(option), "key", key))
-        else:
+        elif item is not None:
             rows.append((int(tile), int(option), "item", item))
+        else:
+            rows.append((int(tile), int(option), "npc", npc))
     # The pot loop: nine options on tiles 28 and 653.
-    for m in re.finditer(
-        r'_mapLegendCache\[MapHelper\.TileToLookup\((\d+), k\)\] = Language\.GetText\("([^"]+)"\);',
-        body,
-    ):
+    for m in pot:
         tile, key = m.groups()
         for option in range(9):
             rows.append((int(tile), option, "key", key))
@@ -102,8 +156,9 @@ def emit(pairs, rows, net_map):
     out.append("/// The map legend rows — `Lang.BuildMapAtlas` (`Lang.cs:585-...`).")
     out.append("///")
     out.append("/// `(tile, option, kind, value)`: `kind` is `\"key\"` for a")
-    out.append("/// `MapObject.*` localization key and `\"item\"` for the C#'s")
-    out.append("/// `itemNameCache[N]` row (the item id).")
+    out.append("/// `MapObject.*` localization key, `\"item\"` for the C#'s")
+    out.append("/// `itemNameCache[N]` row (the item id) and `\"npc\"` for the")
+    out.append("/// `_npcNameCache[N]` row (the NPC id, `Lang.cs:830`).")
     out.append("pub const MAP_LEGEND: &[(u16, u8, &str, &str)] = &[")
     for tile, option, kind, value in rows:
         out.append('    (%d, %d, "%s", "%s"),' % (tile, option, kind, value))

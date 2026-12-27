@@ -584,8 +584,39 @@ fn finish(
         let hit_x = crate::player::collides_rect(world, nx, by, cw, ch);
         let hit_y = crate::player::collides_rect(world, bx, ny, cw, ch);
         if hit_x || hit_y {
+            // A04-0079 / `Projectile.cs:19869-19873` + `:19878` → `:20460-20467`
+            // — the blocked move takes the chain default `position += velocity;
+            // Kill();` with the collision-clipped velocity (`:17865`
+            // `TileCollision` + `:17904-17906` `SlopeCollision`, whose flat-tile
+            // placement leaves `position` where it was), then the trailing
+            // `UpdatePosition` adds that same clipped velocity again
+            // (`if (!active) return;` at `:17037` is only after HandleMovement).
+            // Mirror slice B (projectile_ai001_b.rs:379-405): the clipped delta
+            // is added twice before the slot deactivates.
+            let tc = crate::collision::tile_collision(
+                world,
+                [bx, by],
+                [p.vel.x, p.vel.y],
+                cw,
+                ch,
+                true,
+                true,
+            );
+            let sc = crate::collision::slope_collision(
+                world,
+                [bx, by],
+                tc.vel,
+                cw,
+                ch,
+                true,
+            );
+            let clipped = Vec2::new(sc.vel[0], sc.vel[1]);
+            p.pos += clipped;
             p.active = false;
             p.time_left = 0;
+            // `:19878`/`:20466` — UpdatePosition still adds velocity on the
+            // death tick.
+            p.pos += clipped;
         } else {
             // S1-P-i57 — the `ai_style1_flight` swap rides here too (the
             // replica stays byte-identical): `:20454-20463`'s `wet ? wetVelocity :
@@ -1095,5 +1126,52 @@ mod tests {
         p.wants_sound = None;
         ai001_slice_a(&mut p, &w, None, &[], &[]);
         assert_eq!(p.wants_sound, None, "one cue per life");
+    }
+
+    /// A04-0079 / `Projectile.cs:19869-19873` + `:19878` → `:20460-20467` —
+    /// a slice-A tile-hit death adds the collision-clipped velocity twice (the
+    /// HandleMovement chain default `position += velocity; Kill();` and the
+    /// trailing `UpdatePosition` add that still runs after Kill), mirroring
+    /// slice B (`projectile_ai001_b.rs:379-405`).
+    #[test]
+    fn a04_0079_tile_hit_death_adds_the_clipped_step_twice() {
+        // Row 50 sits inside the bottom-40-row SolidCollision/TileCollision
+        // clamp on a 64-row world (`Collision.cs:2314-2315`), so use 128 rows.
+        let mut w = World::new("a04_0079".into(), 512, 128);
+        // Solid tile (100, 50) spans x 1600..1616, y 800..816.
+        let i = w.index(100, 50);
+        w.tiles[i] = tr_core::tile::Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        // MusketBall 14: 4×4 full collision box at (1590, 800), +10 X: the
+        // probe lands at 1600..1604 (hit), TileCollision clips to the 6 px gap
+        // to the wall face: 1590 + 6 (`:19871`) + 6 (`:20466`) = 1602.
+        let mut p = proj(MUSKET_BALL, 10.0, 0.0);
+        p.pos = Vec2::new(1590.0, 800.0);
+        ai001_slice_a(&mut p, &w, None, &[], &[]);
+        assert!(!p.active, "the blocked move kills (`:19872`)");
+        assert_eq!(p.time_left, 0);
+        assert_eq!(
+            p.pos,
+            Vec2::new(1602.0, 800.0),
+            "clipped step (`:19871`) + UpdatePosition (`:20466`)"
+        );
+
+        // FlowerPowPetal 248: 18×18 row, but the `GetCollisionParams` box is
+        // 6×6 at offset (6, 6) (`:19987-19990`). At (1580, 800) the box sits
+        // at (1586, 806); +10 X → 1596..1602 overlaps the wall at 1600,
+        // TileCollision clips to 8: 1580 + 8 + 8 = 1596.
+        let mut q = proj(FLOWER_POW_PETAL, 10.0, 0.0);
+        q.pos = Vec2::new(1580.0, 800.0);
+        ai001_slice_a(&mut q, &w, None, &[], &[]);
+        assert!(!q.active, "the trimmed collision box hits the wall too");
+        assert_eq!(q.time_left, 0);
+        assert_eq!(
+            q.pos,
+            Vec2::new(1596.0, 800.0),
+            "the clipped delta rides the GetCollisionParams box, twice"
+        );
     }
 }

@@ -604,20 +604,25 @@ fn finish(
 /// (A04-0025 / `Projectile.cs:18924-18939`).
 fn move_only(p: &mut Projectile, world: &World) {
     if p.tile_collide {
-        let nx = p.pos.x + p.vel.x;
-        let ny = p.pos.y + p.vel.y;
-        let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
-        let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
+        // A04-0081 / Projectile.cs:19941-19945 — the dry TileCollision probes
+        // the GetCollisionParams box (323 Stake: 6x6), not the full w x h rect.
+        let (cw, ch, ox, oy) = p.collision_params();
+        let bx = p.pos.x + ox;
+        let by = p.pos.y + oy;
+        let nx = bx + p.vel.x;
+        let ny = by + p.vel.y;
+        let hit_x = crate::player::collides_rect(world, nx, by, cw, ch);
+        let hit_y = crate::player::collides_rect(world, bx, ny, cw, ch);
         if hit_x || hit_y {
             let last_vel = p.vel;
-            // `HandleMovement` overwrites `velocity` with the collision-resolved
-            // vector before the per-type chain (`:17865` `Collision.TileCollision`
-            // — a blocked axis is zeroed; the slice-C/E `move_only` shape).
-            p.vel = Vec2::new(
-                if hit_x { 0.0 } else { last_vel.x },
-                if hit_y { 0.0 } else { last_vel.y },
-            );
             if p.kind == PULSE_BOLT && p.penetrate > 0 {
+                // `HandleMovement` overwrites `velocity` with the collision-resolved
+                // vector before the per-type chain (`:17865` `Collision.TileCollision`
+                // — a blocked axis is zeroed; the slice-C/E `move_only` shape).
+                p.vel = Vec2::new(
+                    if hit_x { 0.0 } else { last_vel.x },
+                    if hit_y { 0.0 } else { last_vel.y },
+                );
                 // A04-0025 / `Projectile.cs:18924-18939` — the 357 ricochet:
                 // `damage = (int)((double)damage * 0.9)`, `penetrate--`, reflect
                 // each blocked axis from `lastVelocity`; `UpdatePosition`
@@ -632,11 +637,35 @@ fn move_only(p: &mut Projectile, world: &World) {
                 }
                 p.pos += p.vel;
             } else {
-                // `:19869-19873` — `position += velocity; Kill();` with the
-                // collision-resolved velocity.
-                p.pos += p.vel;
+                // A04-0079 / `:19869-19873` + `:19878` → `:20460-20467` — the
+                // blocked move takes the chain default `position += velocity;
+                // Kill();` with the collision-clipped velocity (`:17865`
+                // `TileCollision` + `:17904-17906` `SlopeCollision`) and the
+                // trailing `UpdatePosition` adds that clipped velocity again
+                // (mirror slice A/B; `if (!active) return;` at `:17037` is only
+                // after HandleMovement).
+                let tc = crate::collision::tile_collision(
+                    world,
+                    [bx, by],
+                    [last_vel.x, last_vel.y],
+                    cw,
+                    ch,
+                    true,
+                    true,
+                );
+                let sc = crate::collision::slope_collision(
+                    world,
+                    [bx, by],
+                    tc.vel,
+                    cw,
+                    ch,
+                    true,
+                );
+                let clipped = Vec2::new(sc.vel[0], sc.vel[1]);
+                p.pos += clipped;
                 p.active = false;
                 p.time_left = 0;
+                p.pos += clipped;
             }
         } else {
             // S1-P-i57 / B484-6 — the `ai_style1_flight` swap rides here
@@ -1268,24 +1297,71 @@ mod tests {
             assert_eq!(p.vel, Vec2::new(-20.0, 0.0));
         }
         assert_eq!(p.penetrate, 0);
-        // Spent: the next blocked move falls to the default kill arm with the
-        // collision-clipped displacement (`position += velocity; Kill();`).
+        // Spent: the next blocked move falls to the default kill arm; the
+        // collision-clipped delta (TileCollision + SlopeCollision, A04-0079)
+        // is added twice (`:19871-19872` + `:20466`): X clips to 176-164 = 12,
+        // Y is free (4) → (160,160) + 2×(12,4) = (184,168).
         p.pos = Vec2::new(160.0, 160.0);
-        p.vel = Vec2::new(20.0, 4.0); // X blocked, Y clear → clip keeps 4
+        p.vel = Vec2::new(20.0, 4.0);
         tick(&mut p, &w);
         assert!(!p.active, "penetrate 0 → default kill (`:19869-19873`)");
         assert_eq!(p.time_left, 0);
         assert_eq!(
             p.pos,
-            Vec2::new(160.0, 164.0),
-            "clipped Y step integrated (`:19871`)"
+            Vec2::new(184.0, 168.0),
+            "clipped delta (12,4) added twice (`:19871` + `:20466`)"
         );
-        assert_eq!(p.vel, Vec2::new(0.0, 4.0));
+        assert_eq!(p.vel, Vec2::new(20.0, 4.0), "velocity stays the pre-hit vector");
 
         // A non-357 slice-D kind still dies on its first tile hit.
         let mut s = proj(STAKE, 20.0, 0.0);
         tick(&mut s, &w);
         assert!(!s.active, "323 has no bounce arm");
         assert_eq!(s.time_left, 0);
+    }
+
+    /// A04-0081 — the 323 Stake movement probe uses the GetCollisionParams
+    /// 6x6 centred box (`Projectile.cs:19941-19945`), not the 11x11 body.
+    #[test]
+    fn a04_0081_stake_probe_uses_the_get_collision_params_box() {
+        let mut w = world();
+        // Tile (11, 10) spans px 176..192 x 160..176. The 11x11 Stake at
+        // (160, 160) with vel 7: the full box would probe x 167..178 (hit),
+        // the 6x6 centred box probes x 169.5..175.5 x 162.5..168.5 (clear).
+        let i = w.index(11, 10);
+        w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut p = proj(STAKE, 7.0, 0.0);
+        tick(&mut p, &w);
+        assert!(p.active, "the 6x6 probe clears the tile 0.5 px ahead");
+        assert!((p.pos.x - 167.0).abs() < 1e-4, "moved by vel 7: {}", p.pos.x);
+        // Sanity: the old full box would have hit.
+        assert!(crate::player::collides_rect(&w, 167.0, 160.0, 11.0, 11.0));
+        assert!(!crate::player::collides_rect(&w, 169.5, 162.5, 6.0, 6.0));
+    }
+
+    /// A04-0079 / `Projectile.cs:19869-19873` + `:19878` → `:20460-20467` — a
+    /// non-357 slice-D tile-hit kill adds the collision-clipped delta twice
+    /// (the default arm + the trailing UpdatePosition).
+    #[test]
+    fn a04_0079_slice_d_tile_hit_death_adds_the_clipped_step_twice() {
+        let mut w = world();
+        // Tile (11, 10) spans px 176..192 x 160..176. The 323 Stake at
+        // (160,160) has its 6x6 GetCollisionParams probe at
+        // (162.5,162.5)..(168.5,168.5); vel 20 → probe lands at 182.5..188.5
+        // (hit) and TileCollision clips X to 176-168.5 = 7.5:
+        // 160 + 7.5 (`:19871`) + 7.5 (`:20466`) = 175.
+        let i = w.index(11, 10);
+        w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut p = proj(STAKE, 20.0, 0.0);
+        tick(&mut p, &w);
+        assert!(!p.active, "the blocked move kills (`:19872`)");
+        assert_eq!(p.time_left, 0);
+        assert_eq!(
+            p.pos,
+            Vec2::new(175.0, 160.0),
+            "clipped step (`:19871`) + UpdatePosition (`:20466`)"
+        );
     }
 }

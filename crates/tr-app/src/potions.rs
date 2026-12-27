@@ -830,12 +830,15 @@ pub enum QuickSlot {
 }
 
 impl QuickSlot {
-    fn slot(self, app: &App) -> ItemSlot {
+    /// A01-0064 (`Player.cs:5553-5558`): the slot lookup is total — a missing
+    /// player (void bag) or an out-of-range index yields `None` instead of
+    /// panicking; callers bail out on `None`.
+    fn slot(self, app: &App) -> Option<ItemSlot> {
         match self {
-            QuickSlot::Inventory(i) => app.inventory[i],
-            QuickSlot::Coin(i) => app.equip.coins[i],
-            QuickSlot::Ammo(i) => app.equip.ammo[i],
-            QuickSlot::VoidBag(i) => app.player.as_ref().unwrap().banks[3][i],
+            QuickSlot::Inventory(i) => app.inventory.get(i).copied(),
+            QuickSlot::Coin(i) => app.equip.coins.get(i).copied(),
+            QuickSlot::Ammo(i) => app.equip.ammo.get(i).copied(),
+            QuickSlot::VoidBag(i) => app.player.as_ref()?.banks[3].get(i).copied(),
         }
     }
     fn consume(self, app: &mut App) {
@@ -848,12 +851,24 @@ impl QuickSlot {
             }
         };
         match self {
-            QuickSlot::Inventory(i) => dec(&mut app.inventory[i]),
-            QuickSlot::Coin(i) => dec(&mut app.equip.coins[i]),
-            QuickSlot::Ammo(i) => dec(&mut app.equip.ammo[i]),
+            QuickSlot::Inventory(i) => {
+                if let Some(s) = app.inventory.get_mut(i) {
+                    dec(s);
+                }
+            }
+            QuickSlot::Coin(i) => {
+                if let Some(s) = app.equip.coins.get_mut(i) {
+                    dec(s);
+                }
+            }
+            QuickSlot::Ammo(i) => {
+                if let Some(s) = app.equip.ammo.get_mut(i) {
+                    dec(s);
+                }
+            }
             QuickSlot::VoidBag(i) => {
-                if let Some(p) = app.player.as_mut() {
-                    dec(&mut p.banks[3][i]);
+                if let Some(s) = app.player.as_mut().and_then(|p| p.banks[3].get_mut(i)) {
+                    dec(s);
                 }
             }
         }
@@ -958,7 +973,9 @@ pub fn quick_heal(app: &mut App) -> bool {
     let Some(loc) = quick_heal_get_item_to_use(app) else {
         return false; // `:5502-5506` (item == null)
     };
-    let held = loc.slot(app);
+    let Some(held) = loc.slot(app) else {
+        return false; // A01-0064: a malformed/out-of-range slot is a no-op
+    };
     let Some(def) = registry::get(held.kind) else {
         return false;
     };
@@ -1035,7 +1052,7 @@ pub fn quick_heal(app: &mut App) -> bool {
     // `TurnToAir` zeroes `item.type`, so the last Bottled Water of a stack
     // never fires the event. Read the live slot after the consume.
     let drowning = app.player.as_ref().is_some_and(|p| p.breath == 0)
-        && loc.slot(app).kind == 126;
+        && loc.slot(app).is_some_and(|s| s.kind == 126);
     if drowning {
         // `:5538-5541` → HandleSpecialEvent(25), the row-targeted form
         // (`AchievementsHelper.cs:370-372`, W4-c36 — the quick-heal sip must
@@ -1086,7 +1103,9 @@ pub fn quick_mana_on(app: &mut App, key: crate::app::RngKey) -> bool {
     let Some(loc) = quick_mana_get_item_to_use(app) else {
         return false;
     };
-    let held = loc.slot(app);
+    let Some(held) = loc.slot(app) else {
+        return false; // A01-0064
+    };
     let Some(def) = registry::get(held.kind) else {
         return false;
     };
@@ -1225,7 +1244,7 @@ pub(crate) fn spawn_mana_text_on(app: &mut App, amount: i32, key: crate::app::Rn
     let (x, y, width, height) = (p.x as i32 as f32, p.y as i32 as f32, p.width, p.height);
     let text = amount.to_string();
     let size = match app.lookups.combat_text_font.as_ref() {
-        Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
+        Some(f) => crate::ui::text::font_text_size(f, &text),
         None => [text.chars().count() as f32 * 8.0, 10.0],
     };
     let location = crate::combat_text::Rect {
@@ -1265,7 +1284,7 @@ pub(crate) fn spawn_heal_text_with(app: &mut App, amount: i32, rng: &mut tr_core
     let (x, y, height) = (p.x as i32 as f32, p.y as i32 as f32, p.height);
     let text = amount.to_string();
     let size = match app.lookups.combat_text_font.as_ref() {
-        Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
+        Some(f) => crate::ui::text::font_text_size(f, &text),
         None => [text.chars().count() as f32 * 8.0, 10.0],
     };
     let location = crate::combat_text::Rect {
@@ -1436,7 +1455,7 @@ fn quick_buff_should_bother_using_this_buff(p: &Player, attempted: i32) -> bool 
 /// rather than guessing a refusal. Silence and the Carrot refuse EARLIER
 /// inside `TryStartUse` (`:52882`/`:52781`).
 fn quick_buff_should_use_item(app: &mut App, loc: QuickSlot) -> Option<i32> {
-    let slot = loc.slot(app);
+    let slot = loc.slot(app)?; // A01-0064: no slot → refuse
     if slot.count == 0 || slot.kind == 0 {
         return None; // `:5866` stack <= 0 || type <= 0
     }
@@ -1495,7 +1514,9 @@ fn quick_buff_should_use_item(app: &mut App, loc: QuickSlot) -> Option<i32> {
 /// 0 → 3600 fallback (`:5847-5851`), `AddBuff(btype, num)` and the
 /// consumable stack-- / TurnToAir (`:5853-5860`).
 fn quick_buff_use_item_for_buff(app: &mut App, loc: QuickSlot, btype: i32) {
-    let slot = loc.slot(app);
+    let Some(slot) = loc.slot(app) else {
+        return; // A01-0064
+    };
     let Some(def) = registry::get(slot.kind) else {
         return;
     };
@@ -1519,7 +1540,9 @@ fn quick_buff_ladder_step(
     let Some(btype) = quick_buff_should_use_item(app, loc) else {
         return false;
     };
-    let held = loc.slot(app);
+    let Some(held) = loc.slot(app) else {
+        return false; // A01-0064
+    };
     if let Some(p) = app.player.as_mut() {
         // `:5805-5808`/`:5826-5829`: `Mount.DismountsOnItemUse` →
         // `TryEarlyDismount` (the mount helper carries its own gates).
@@ -1574,8 +1597,9 @@ pub fn quick_buff(app: &mut App) -> bool {
     let mut used = false;
     let mut last_sound: Option<(u16, f32)> = None; // `LegacySoundStyle`
     // The food arm (`:5774-5796`).
-    if let Some(loc) = quick_buff_pick_best_food_item(app) {
-        let held = loc.slot(app);
+    if let Some(loc) = quick_buff_pick_best_food_item(app)
+        && let Some(held) = loc.slot(app)
+    {
         if let Some(def) = registry::get(held.kind) {
             let can_use = app.player.as_ref().is_some_and(|p| {
                 // `:5775` `ItemCheck_TryStartUse` (`potionDelay`, then the
@@ -3179,6 +3203,34 @@ mod tests {
         app5.player.as_mut().unwrap().hp = 50;
         app5.fake_cursor.add(99, 1, 0);
         assert!(!quick_heal(&mut app5));
+    }
+
+    /// A01-0064: `QuickSlot::slot` is total — a missing player (void bag) or
+    /// an out-of-range index returns `None` instead of panicking; `consume`
+    /// ignores an invalid location. The C# reads plain array elements
+    /// (`Player.cs:5553-5558`) with no null dereference.
+    #[test]
+    fn a01_0064_quickslot_slot_and_consume_are_total() {
+        let mut app = drink_app();
+        app.inventory[3] = slot(188, 2);
+        assert_eq!(QuickSlot::Inventory(3).slot(&app), Some(app.inventory[3]));
+        assert_eq!(QuickSlot::Inventory(app.inventory.len()).slot(&app), None);
+        assert_eq!(QuickSlot::Coin(app.equip.coins.len()).slot(&app), None);
+        assert_eq!(QuickSlot::Ammo(app.equip.ammo.len()).slot(&app), None);
+        let bag_len = app.player.as_ref().unwrap().banks[3].len();
+        assert_eq!(QuickSlot::VoidBag(bag_len).slot(&app), None);
+        // Missing player: the void-bag arm yields None, not an unwrap panic.
+        let mut no_player = drink_app();
+        no_player.player = None;
+        assert_eq!(QuickSlot::VoidBag(0).slot(&no_player), None);
+        QuickSlot::VoidBag(0).consume(&mut no_player);
+        // Out-of-range consume touches nothing.
+        let before = app.inventory[0];
+        QuickSlot::Inventory(app.inventory.len()).consume(&mut app);
+        QuickSlot::Coin(app.equip.coins.len()).consume(&mut app);
+        QuickSlot::Ammo(app.equip.ammo.len()).consume(&mut app);
+        QuickSlot::VoidBag(bag_len).consume(&mut app);
+        assert_eq!(app.inventory[0], before);
     }
 
     // ---- QuickMana (Player.cs:5593-5644) -----------------------------------

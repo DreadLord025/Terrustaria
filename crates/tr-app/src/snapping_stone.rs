@@ -82,6 +82,7 @@ use crate::projectile::{
     can_hit, chaseable, npc_center, ProjectilePool, SNAPPING_STONE_EFFECT,
     SNAPPING_STONE_MELEE_EFFECT, SNAPPING_STONE_SUMMON_EFFECT,
 };
+use crate::sound::Listener;
 
 /// The draw surface the strike machine needs on top of [`DropRng`]:
 /// `Next(max)` and `NextFloatDirection`. The PVE walk threads
@@ -128,6 +129,41 @@ pub(crate) struct StrikeSound {
     pub pitch_roll: Option<i32>,
 }
 
+/// Queue one strike cue at its C# `SoundEngine.PlaySound(SoundID.ItemN, ...)`
+/// site (`Projectile.cs:14383-14392`, `ParticleOrchestrator.cs:605`/`:659`/
+/// `:746`). A10-0031 / `LegacySoundPlayer.cs:369-399`, `:415-436`, `:632`:
+/// the `PlaySound` gate (`soundVolume == 0`, worldgen/loading, `netMode ==
+/// 2`, the 2500-px attenuation) runs BEFORE the case-2
+/// `Main.rand.Next(-6, 7)` pitch roll. A refused play draws nothing and
+/// queues no cue; `listener: None` (dust-free tests/seams) passes the gate
+/// (`sound::sound_pitch_gate`, the `npc_ai_style75` convention).
+#[allow(clippy::too_many_arguments)]
+fn push_strike_sound<R: StrikeRng + ?Sized>(
+    sounds: &mut Vec<StrikeSound>,
+    style: &'static str,
+    x: f32,
+    y: f32,
+    pitch_offset: f32,
+    volume_scale: f32,
+    listener: Option<Listener>,
+    rng: &mut R,
+) {
+    // All six strike cues are `LegacySoundStyle(2, style)` (`SoundID.cs:454`-
+    // `:830`), so the legacy type is 2 (`sound_pitch_gate` truncates x/y like
+    // `SoundEngine.cs:90`).
+    if !crate::sound::sound_pitch_gate(2, x, y, listener) {
+        return;
+    }
+    sounds.push(StrikeSound {
+        style,
+        x,
+        y,
+        pitch_offset,
+        volume_scale,
+        pitch_roll: Some(rng.next_range(-6, 7)),
+    });
+}
+
 /// `Projectile.TryMakingSnappingStoneStrike` (`Projectile.cs:14275-14393`).
 /// `targeter` is the hitting entity's box (the player for the melee site,
 /// the projectile slot for the PVE site — the C# `Entity targeter`),
@@ -161,10 +197,23 @@ pub(crate) fn try_making_snapping_stone_strike<R: StrikeRng + ?Sized>(
     dmg: &mut i32,
     snapping_type: u8,
     dust: Option<(&mut DustPool, &SpawnCtx)>,
+    listener: Option<Listener>,
     rng: &mut R,
 ) {
     try_making_snapping_stone_strike_with_immunity(
-        pool, world, npcs, player, owner, targeter, &[], victim, dmg, snapping_type, dust, rng,
+        pool,
+        world,
+        npcs,
+        player,
+        owner,
+        targeter,
+        &[],
+        victim,
+        dmg,
+        snapping_type,
+        dust,
+        listener,
+        rng,
     );
 }
 
@@ -186,6 +235,7 @@ pub(crate) fn try_making_snapping_stone_strike_with_immunity<R: StrikeRng + ?Siz
     dmg: &mut i32,
     snapping_type: u8,
     dust: Option<(&mut DustPool, &SpawnCtx)>,
+    listener: Option<Listener>,
     rng: &mut R,
 ) {
     // `:14280` — the cooldown gate (the myPlayer half folded, module doc).
@@ -282,7 +332,7 @@ pub(crate) fn try_making_snapping_stone_strike_with_immunity<R: StrikeRng + ?Siz
         // above are the stream cost.
         let _position = Vec2::new(px + (ncx - px) * 0.6, py + (ncy - py) * 0.6);
         let mut sounds = Vec::new();
-        spawn_particle_live(snapping_type, radius * scale, (struck + 1) as f32, rng, &mut sounds, _position, &mut dust, world);
+        spawn_particle_live(snapping_type, radius * scale, (struck + 1) as f32, rng, &mut sounds, _position, &mut dust, world, listener);
         pool.queue_striking_sounds(sounds);
         // `:14356-14357` — the struck NPC joins the skip list.
         skip.push(idx);
@@ -295,7 +345,7 @@ pub(crate) fn try_making_snapping_stone_strike_with_immunity<R: StrikeRng + ?Siz
     let (vw, vh) = npcs[victim].size();
     let victim_radius = (vw * vw + vh * vh).sqrt() / 2.0;
     let mut sounds = Vec::new();
-    spawn_particle_live(snapping_type, victim_radius, 0.0, rng, &mut sounds, Vec2::new(vcx, vcy), &mut dust, world);
+    spawn_particle_live(snapping_type, victim_radius, 0.0, rng, &mut sounds, Vec2::new(vcx, vcy), &mut dust, world, listener);
     // `:14364-14380` — the damage bonus: base + 10 per MISSED strike slot.
     let mut bonus = bonus_base + bonus_per_miss * (max_strikes - struck) as i32;
     if ranged {
@@ -323,7 +373,7 @@ pub(crate) fn try_making_snapping_stone_strike_with_immunity<R: StrikeRng + ?Siz
         None
     };
     if let Some((name, pitch, volume)) = style {
-        sounds.push(StrikeSound { style: name, x: mcx, y: mcy, pitch_offset: pitch, volume_scale: volume, pitch_roll: Some(rng.next_range(-6, 7)) });
+        push_strike_sound(&mut sounds, name, mcx, mcy, pitch, volume, listener, rng);
     }
     pool.queue_striking_sounds(sounds);
 }
@@ -436,12 +486,13 @@ fn spawn_particle_draws<R: StrikeRng + ?Sized>(
     rng: &mut R,
     sounds: &mut Vec<StrikeSound>,
     position: Vec2,
+    listener: Option<Listener>,
 ) {
     match snapping_type {
         0 => {
             // Spawn_SnappingStone (:593-647). Item72 at the position (:605) —
             // its case-2 pitch roll draws BEFORE the 20-dust loop.
-            sounds.push(StrikeSound { style: "Item72", x: position.x, y: position.y, pitch_offset: 0.0, volume_scale: 1.0, pitch_roll: Some(rng.next_range(-6, 7)) });
+            push_strike_sound(sounds, "Item72", position.x, position.y, 0.0, 1.0, listener, rng);
             let _num = (movement_x / 256.0).min(0.12); // :602/:606-609
             let _delay = movement_y as i32; // :603
             for _ in 0..20 {
@@ -457,7 +508,7 @@ fn spawn_particle_draws<R: StrikeRng + ?Sized>(
         }
         1 => {
             // Spawn_SnappingStoneMelee (:649-732). PyroclasticStone (:659).
-            sounds.push(StrikeSound { style: "PyroclasticStone", x: position.x, y: position.y, pitch_offset: 0.0, volume_scale: 0.5, pitch_roll: Some(rng.next_range(-6, 7)) });
+            push_strike_sound(sounds, "PyroclasticStone", position.x, position.y, 0.0, 0.5, listener, rng);
             rng.strike_next_float_direction(); // :662 — num4
             for _ in 0..2 {
                 // :722-730 — 2 dust per sparkle, type 6, NewDustPerfect.
@@ -474,7 +525,7 @@ fn spawn_particle_draws<R: StrikeRng + ?Sized>(
         }
         2 => {
             // Spawn_SnappingStoneSummon (:734-814). ArmletOfRuin (:746).
-            sounds.push(StrikeSound { style: "ArmletOfRuin", x: position.x, y: position.y, pitch_offset: 0.0, volume_scale: 0.5, pitch_roll: Some(rng.next_range(-6, 7)) });
+            push_strike_sound(sounds, "ArmletOfRuin", position.x, position.y, 0.0, 0.5, listener, rng);
             rng.strike_next_float_direction(); // :784 — RotationVelocity
             rng.next_float(); // :785 — Rotation
             for dust_type in [172, 211] {
@@ -513,29 +564,30 @@ fn spawn_particle_live<R: StrikeRng + ?Sized>(
     position: Vec2,
     dust: &mut Option<(&mut DustPool, &SpawnCtx)>,
     world: &World,
+    listener: Option<Listener>,
 ) {
     if let (Some((dust_pool, ctx)), Some(ur)) = (dust.as_mut(), rng.as_unified_random()) {
         match snapping_type {
             0 => {
                 // Spawn_SnappingStone (:593-647): Item72 at :605, then 20 dust.
-                sounds.push(StrikeSound { style: "Item72", x: position.x, y: position.y, pitch_offset: 0.0, volume_scale: 1.0, pitch_roll: Some(ur.next_range(-6, 7)) });
+                push_strike_sound(sounds, "Item72", position.x, position.y, 0.0, 1.0, listener, ur);
                 crate::orch_dust::snapping_stone(ur, &mut **dust_pool, &**ctx, world, position, movement_x);
             }
             1 => {
                 // Spawn_SnappingStoneMelee (:649-732): PyroclasticStone at :659.
-                sounds.push(StrikeSound { style: "PyroclasticStone", x: position.x, y: position.y, pitch_offset: 0.0, volume_scale: 0.5, pitch_roll: Some(ur.next_range(-6, 7)) });
+                push_strike_sound(sounds, "PyroclasticStone", position.x, position.y, 0.0, 0.5, listener, ur);
                 crate::orch_dust::snapping_stone_melee(ur, &mut **dust_pool, &**ctx, world, position);
             }
             2 => {
                 // Spawn_SnappingStoneSummon (:734-814): ArmletOfRuin at :746.
-                sounds.push(StrikeSound { style: "ArmletOfRuin", x: position.x, y: position.y, pitch_offset: 0.0, volume_scale: 0.5, pitch_roll: Some(ur.next_range(-6, 7)) });
+                push_strike_sound(sounds, "ArmletOfRuin", position.x, position.y, 0.0, 0.5, listener, ur);
                 crate::orch_dust::snapping_stone_summon(ur, &mut **dust_pool, &**ctx, world, position);
             }
             _ => {}
         }
         return;
     }
-    spawn_particle_draws(snapping_type, movement_x, movement_y, rng, sounds, position);
+    spawn_particle_draws(snapping_type, movement_x, movement_y, rng, sounds, position, listener);
 }
 
 /// `Player.Update_SnappingStone`'s zero-crossing recharge
@@ -612,6 +664,36 @@ pub(crate) fn snapping_stone_recharge_play(
     };
     play_striking_sound(audio, cue, rng);
     snapping_stone_recharge_body(player, rng, dust, world);
+}
+
+/// A09-0208 — the `BroadcastOrRequestParticleSpawn(<member>Recharge)` tail
+/// (`Player.cs:28612/28617/28622`, `ParticleOrchestrator.cs:79-90`): the
+/// default `ParticleOrchestraSettings` (all zero) with the invoker stamped to
+/// myPlayer (`:81`), so the server relay / peers run
+/// `Spawn_*Recharge` on `Main.player[invoker]` (`ParticleOrchestrator.cs:420/
+/// 439/456`). `net` is the bare `NetRole` so callers holding disjoint `App`
+/// field borrows (the player tick's `p`/audio/dust/world) can call it.
+pub(crate) fn net_recharge_broadcast(
+    net: &crate::app::NetRole,
+    player: &Player,
+    local_id: u32,
+) {
+    let kind = if player.acc_snapping_stone {
+        crate::orch_dispatch::d54_kind::SNAPPING_STONE_RECHARGE
+    } else if player.acc_pyroclast {
+        crate::orch_dispatch::d54_kind::PYROCLASTIC_STONE_RECHARGE
+    } else if player.acc_armlet_of_ruin {
+        crate::orch_dispatch::d54_kind::ARMLET_OF_RUIN_RECHARGE
+    } else {
+        return;
+    };
+    let settings = crate::orchestrator_dust::OrchestraSettings {
+        position: Vec2::ZERO,
+        movement: Vec2::ZERO,
+        info: 0,
+        invoker: local_id as u8,
+    };
+    crate::app::netmodules::net_send_particle_on(net, kind, &settings);
 }
 
 /// The recharge burst body: the live `orch_dust` spawners when the caller
@@ -783,7 +865,7 @@ mod tests {
         let hitbox = (p.x, p.y, p.width, p.height);
         try_making_snapping_stone_strike(
             &mut pool, &w, &mut npcs, &mut p, 0,
-            hitbox, 0, &mut dmg, 0, None, &mut rng,
+            hitbox, 0, &mut dmg, 0, None, None, &mut rng,
         );
         assert_eq!(dmg, 10, "no bonus while cooling");
         assert!(pool.drain_striking_sounds().is_empty());
@@ -806,7 +888,7 @@ mod tests {
         let hitbox = (p.x, p.y, p.width, p.height);
         try_making_snapping_stone_strike(
             &mut pool, &w, &mut npcs, &mut p, 0,
-            hitbox, 0, &mut dmg, 0, None, &mut rng,
+            hitbox, 0, &mut dmg, 0, None, None, &mut rng,
         );
         assert_eq!(p.acc_snapping_stone_cooldown, 360, "the setter (:14311-14312)");
         assert_eq!(dmg, 70, "40 + 10×2 missed slots, ×1 ranged (:14364-14369)");
@@ -844,7 +926,7 @@ mod tests {
         let hitbox = (p.x, p.y, p.width, p.height);
         try_making_snapping_stone_strike_with_immunity(
             &mut pool, &w, &mut npcs, &mut p, 0,
-            hitbox, &[0, 1, 0], 0, &mut dmg, 0, None, &mut rng,
+            hitbox, &[0, 1, 0], 0, &mut dmg, 0, None, None, &mut rng,
         );
         let spawned: Vec<_> = pool.slots().iter().filter(|s| s.active).collect();
         assert_eq!(spawned.len(), 1, "only the non-immune far extra (:46461-46464)");
@@ -861,7 +943,7 @@ mod tests {
         let mut dmg = 10;
         try_making_snapping_stone_strike_with_immunity(
             &mut pool, &w, &mut npcs, &mut p, 0,
-            hitbox, &[0, 0, 0], 0, &mut dmg, 0, None, &mut rng,
+            hitbox, &[0, 0, 0], 0, &mut dmg, 0, None, None, &mut rng,
         );
         let spawned: Vec<_> = pool.slots().iter().filter(|s| s.active).collect();
         assert_eq!(spawned.len(), 2, "both extras struck");
@@ -878,7 +960,7 @@ mod tests {
         let mut dmg = 10;
         try_making_snapping_stone_strike_with_immunity(
             &mut pool, &w, &mut npcs, &mut p, 0,
-            hitbox, &[0, 1, 1], 0, &mut dmg, 0, None, &mut rng,
+            hitbox, &[0, 1, 1], 0, &mut dmg, 0, None, None, &mut rng,
         );
         assert!(pool.slots().iter().all(|s| !s.active), "all extras immune → no spawn");
         assert_eq!(dmg, 70, "10 + (40 + 10×2) (:14364-14369)");
@@ -900,7 +982,7 @@ mod tests {
         let hitbox = (p.x, p.y, p.width, p.height);
         try_making_snapping_stone_strike(
             &mut pool, &w, &mut npcs, &mut p, 0,
-            hitbox, 0, &mut dmg, 1, None, &mut rng,
+            hitbox, 0, &mut dmg, 1, None, None, &mut rng,
         );
         let spawned: Vec<_> = pool.slots().iter().filter(|s| s.active).collect();
         assert_eq!(spawned.len(), 1, "one extra target in the 300 range");
@@ -943,7 +1025,7 @@ mod tests {
         let hitbox = (p.x, p.y, p.width, p.height);
         try_making_snapping_stone_strike(
             &mut pool, &w, &mut npcs, &mut p, 0,
-            hitbox, 0, &mut dmg, 1, None, &mut rng,
+            hitbox, 0, &mut dmg, 1, None, None, &mut rng,
         );
         let spawned: Vec<_> = pool.slots().iter().filter(|s| s.active).collect();
         assert_eq!(spawned.len(), 1, "one extra target in the 300 range");
@@ -966,7 +1048,7 @@ mod tests {
         let hitbox = (p.x, p.y, p.width, p.height);
         try_making_snapping_stone_strike(
             &mut pool, &w, &mut npcs, &mut p, 0,
-            hitbox, 0, &mut dmg, 2, None, &mut rng,
+            hitbox, 0, &mut dmg, 2, None, None, &mut rng,
         );
         // bonus = (150 + 10×2) × minionDamage 2 = 340.
         assert_eq!(dmg, 340, "(:14364-14380)");
@@ -1033,7 +1115,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(11);
         let mut witness = UnifiedRandom::new(11);
         let mut sounds = Vec::new();
-        spawn_particle_draws(0, 50.0, 1.0, &mut rng, &mut sounds, Vec2::ZERO);
+        spawn_particle_draws(0, 50.0, 1.0, &mut rng, &mut sounds, Vec2::ZERO, None);
         // The body sound's case-2 pitch roll draws BEFORE the dust loop.
         witness.next_range(-6, 7);
         for _ in 0..20 {
@@ -1049,7 +1131,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(11);
         let mut witness = UnifiedRandom::new(11);
         let mut sounds = Vec::new();
-        spawn_particle_draws(1, 50.0, 1.0, &mut rng, &mut sounds, Vec2::ZERO);
+        spawn_particle_draws(1, 50.0, 1.0, &mut rng, &mut sounds, Vec2::ZERO, None);
         witness.next_range(-6, 7);
         witness.next_float_direction();
         for _ in 0..4 {
@@ -1064,7 +1146,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(11);
         let mut witness = UnifiedRandom::new(11);
         let mut sounds = Vec::new();
-        spawn_particle_draws(2, 50.0, 1.0, &mut rng, &mut sounds, Vec2::ZERO);
+        spawn_particle_draws(2, 50.0, 1.0, &mut rng, &mut sounds, Vec2::ZERO, None);
         witness.next_range(-6, 7);
         witness.next_float_direction();
         witness.next_float();
@@ -1104,5 +1186,102 @@ mod tests {
             pve_strike_types(&p, false, true, true, true).is_empty(),
             "ownedBySomeone gate (:12548)"
         );
+    }
+
+    /// A10-0031 — `LegacySoundPlayer.PlaySound` gates on `soundVolume`, the
+    /// 2500-px attenuation and the worldgen/`netMode == 2` guards
+    /// (`LegacySoundPlayer.cs:369-399`, `:411-436`) BEFORE the case-2
+    /// `Main.rand.Next(-6, 7)` pitch roll (`:632`). A refused play draws
+    /// nothing and queues no cue; an audible one keeps the roll inline before
+    /// the dust loop (sound-before-dust) and before the owner cue.
+    #[test]
+    fn a10_0031_strike_sound_pitch_roll_is_gated_by_legacy_sound_player() {
+        let listener = |sound_volume: f32, camera_center: (f32, f32)| Listener {
+            camera_center,
+            sound_volume,
+            ambient_volume: 1.0,
+            quiet_ambient_sounds: false,
+            game_menu: false,
+            generating_or_loading: false,
+            server: false,
+        };
+        let w = air();
+        let hitbox = {
+            let p = player(&w);
+            (p.x, p.y, p.width, p.height)
+        };
+        let (vcx, vcy) = zombie(1620.0, 810.0).center();
+        // Witness: the 20-dust Spawn_SnappingStone loop WITHOUT the sound
+        // pitch roll.
+        let dust_witness = |witness: &mut UnifiedRandom| {
+            for _ in 0..20 {
+                let flag = witness.next_max(3) != 0;
+                new_dust_draws(witness, 0, 0);
+                if flag {
+                    witness.next_max(6);
+                }
+            }
+        };
+        // (label, listener): silent SFX, beyond 2500 px, exactly 2500 px.
+        for (label, l) in [
+            ("soundVolume == 0", listener(0.0, (vcx, vcy))),
+            ("distance > 2500", listener(1.0, (vcx + 2600.0, vcy))),
+            ("distance == 2500", listener(1.0, (vcx + 2500.0, vcy))),
+        ] {
+            let mut p = player(&w);
+            let mut npcs = vec![zombie(1620.0, 810.0)];
+            let mut pool = ProjectilePool::new();
+            let mut rng = UnifiedRandom::new(7);
+            let mut dmg = 10;
+            try_making_snapping_stone_strike(
+                &mut pool, &w, &mut npcs, &mut p, 0,
+                hitbox, 0, &mut dmg, 0, None, Some(l), &mut rng,
+            );
+            let mut witness = UnifiedRandom::new(7);
+            dust_witness(&mut witness);
+            assert_eq!(rng.peek(), witness.peek(), "{label}: no pitch roll drawn");
+            assert!(pool.drain_striking_sounds().is_empty(), "{label}: no cue queued");
+            assert_eq!(dmg, 70, "{label}: the bonus still lands");
+        }
+        // Muted SFX: every arm (Item72/Item30, PyroclasticStone/Item20,
+        // ArmletOfRuin/Item43) queues no cue.
+        for snapping_type in 0..=2 {
+            let mut p = player(&w);
+            let mut npcs = vec![zombie(1620.0, 810.0)];
+            let mut pool = ProjectilePool::new();
+            let mut rng = UnifiedRandom::new(7);
+            let mut dmg = 0;
+            try_making_snapping_stone_strike(
+                &mut pool, &w, &mut npcs, &mut p, 0,
+                hitbox, 0, &mut dmg, snapping_type, None,
+                Some(listener(0.0, (vcx, vcy))), &mut rng,
+            );
+            assert!(
+                pool.drain_striking_sounds().is_empty(),
+                "muted: arm {snapping_type} queues no cue"
+            );
+        }
+        // Audible (distance < 2500, soundVolume > 0): the roll is drawn
+        // BEFORE the dust loop, and the owner cue's roll after it.
+        let mut p = player(&w);
+        let mut npcs = vec![zombie(1620.0, 810.0)];
+        let mut pool = ProjectilePool::new();
+        let mut rng = UnifiedRandom::new(7);
+        let mut dmg = 10;
+        try_making_snapping_stone_strike(
+            &mut pool, &w, &mut npcs, &mut p, 0,
+            hitbox, 0, &mut dmg, 0, None,
+            Some(listener(1.0, (vcx, vcy))), &mut rng,
+        );
+        let mut witness = UnifiedRandom::new(7);
+        witness.next_range(-6, 7); // Item72 pitch roll
+        dust_witness(&mut witness);
+        witness.next_range(-6, 7); // owner Item30 pitch roll
+        assert_eq!(rng.peek(), witness.peek(), "audible: both rolls inline in order");
+        let cues = pool.drain_striking_sounds();
+        assert_eq!(cues.len(), 2, "Item72 + owner Item30");
+        assert_eq!(cues[0].style, "Item72", "victim burst cue first");
+        assert_eq!(cues[1].style, "Item30", "owner cue pushed last");
+        assert!(cues.iter().all(|s| s.pitch_roll.is_some()), "rolls carried to the drain");
     }
 }

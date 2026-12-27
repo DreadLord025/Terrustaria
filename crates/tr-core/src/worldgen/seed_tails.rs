@@ -522,6 +522,20 @@ pub(crate) fn do_additional_changes_around_spawn_if_needed(
 ) {
     let spawn_x = world.spawn_x;
     let spawn_y = world.spawn_y;
+    do_additional_changes_around_spawn_at(world, rng, flags, spawn_x, spawn_y);
+}
+
+/// `DoAdditionalChangesAroundSpawnIfNeeded(spawnX, spawnY)`
+/// (`WorldGen.cs:25210-25225`) with explicit coordinates — the variant
+/// `ExtraSpawnPointManager.PrepareExtraSpawns` calls for each team point
+/// (`ExtraSpawnPointManager.cs:425`, A06-0059).
+pub(crate) fn do_additional_changes_around_spawn_at(
+    world: &mut World,
+    rng: &mut super::Rng,
+    flags: SeedFlags,
+    spawn_x: i32,
+    spawn_y: i32,
+) {
     place_torches_around_spawn(world, rng, flags, spawn_x, spawn_y);
     if flags.contains(SeedFlags::NO_TRAPS) {
         remove_specific_tiles_under_spawn(world, spawn_x, spawn_y);
@@ -818,7 +832,10 @@ fn teleport_tile_collision(world: &World, pos: [f32; 2], vel: [f32; 2], width: f
             }
             let solid_top = TILE_SOLID_TOP.has(t.kind);
             if pos[1] + height <= ry {
-                if !solid_top && num6 > ry {
+                // A06-0058 / `Collision.cs:2388-2391`: with `fallThrough=false`
+                // the `tileSolidTop & fallThrough` clause is always ORed away,
+                // so the down branch blocks on solid-top tiles too.
+                if num6 > ry {
                     num3 = i;
                     num4 = j;
                     if rh < 16.0 {
@@ -1092,6 +1109,64 @@ fn check_for_good_teleportation_spot(
     (can_spawn, vector.0, vector.1)
 }
 
+/// A06-0049: `GenVars.CurrentDungeonGenVars` at this tail is dungeon 0
+/// (`CurrentDungeon` resets to 0 after the Dungeon pass), so
+/// `DungeonUtils.IsConsideredDungeonTile/Wall` (`WorldGen.cs:24065-24109`)
+/// read dungeon 0's augmented sets on a dual-dungeon world
+/// (`DungeonCrawler.cs:111-183`). `None` on a classic world (base statics).
+fn current_dungeon_tile_sets(
+    world: &World,
+    gv: &super::pipeline::GenVars,
+) -> Option<super::dungeon_room_content::DungeonTileSets> {
+    let setup = gv.dual_dungeons.as_ref()?;
+    let first = setup.setups.first()?;
+    let style0 = super::dungeon_room_content::current_dungeon_style(
+        first.color.brick_tile(),
+        first.color.cracked_tile(),
+        first.brick_wall,
+        first.color.window_glass_wall(),
+        first.color.window_closed_glass_wall(),
+        first.color.window_edge_wall(),
+    );
+    let evil = if world.crimson {
+        super::dungeon_room_content::CRIMSON
+    } else {
+        super::dungeon_room_content::CORRUPTION
+    };
+    let styles = [
+        super::dungeon_room_content::CAVERN,
+        evil,
+        super::dungeon_room_content::JUNGLE,
+        style0,
+    ];
+    Some(super::dungeon_room_content::DungeonTileSets::build(
+        &styles, true,
+    ))
+}
+
+fn considered_dungeon_hit(
+    t: &crate::tile::Tile,
+    sets: Option<&super::dungeon_room_content::DungeonTileSets>,
+) -> bool {
+    match sets {
+        Some(s) => {
+            let arr = std::slice::from_ref(s);
+            (t.active()
+                && super::dungeon_room_content::is_considered_dungeon_tile(
+                    arr,
+                    0,
+                    t.kind,
+                    false,
+                ))
+                || super::dungeon_room_content::is_considered_dungeon_wall(arr, 0, t.wall, false)
+        }
+        None => {
+            (t.active() && super::dungeon_features::is_dungeon_tile(t.kind))
+                || super::dungeon_features::is_dungeon_wall(t.wall)
+        }
+    }
+}
+
 /// `WorldGen.GetRightMostDungeonTile` (`WorldGen.cs:24065-24086`): the right-
 /// most dungeon tile/wall inside dungeon 0's `outerPotentialDungeonBounds`;
 /// 300 when there is no dungeon-0 genvars entry.
@@ -1100,13 +1175,12 @@ fn right_most_dungeon_tile(world: &World, gv: &super::pipeline::GenVars) -> i32 
     let Some(&(left, top, right, bottom)) = ctx.outer_bounds.first() else {
         return 300;
     };
+    let sets = current_dungeon_tile_sets(world, gv);
     let mut result = left;
     for i in left..right {
         for j in top..bottom {
             if let Some(t) = world.tile(i, j) {
-                if (t.active() && super::dungeon_features::is_dungeon_tile(t.kind))
-                    || super::dungeon_features::is_dungeon_wall(t.wall)
-                {
+                if considered_dungeon_hit(t, sets.as_ref()) {
                     result = i;
                     break;
                 }
@@ -1122,14 +1196,13 @@ fn left_most_dungeon_tile(world: &World, gv: &super::pipeline::GenVars) -> i32 {
     let Some(&(left, top, right, bottom)) = ctx.outer_bounds.first() else {
         return world.width - 300;
     };
+    let sets = current_dungeon_tile_sets(world, gv);
     let mut num = right;
     let mut num2 = right;
     while num2 > left {
         for i in top..bottom {
             if let Some(t) = world.tile(num2, i) {
-                if (t.active() && super::dungeon_features::is_dungeon_tile(t.kind))
-                    || super::dungeon_features::is_dungeon_wall(t.wall)
-                {
+                if considered_dungeon_hit(t, sets.as_ref()) {
                     num = num2;
                     break;
                 }
@@ -1841,6 +1914,29 @@ pub(crate) fn generate_team_based_extra_spawns(
     world.extra_spawn_points = extra;
 }
 
+/// `ExtraSpawnPointManager.PrepareExtraSpawns`
+/// (`ExtraSpawnPointManager.cs:417-428`, called at `WorldGen.cs:22682` right
+/// after the LiquidCheck merge sweep; A06-0059): every team point `1..`
+/// inside `[worldSurface, UnderworldLayer)` gets
+/// `DoAdditionalChangesAroundSpawnIfNeeded(point.X, point.Y)` on the
+/// FinalCleanup `genRand` stream. `GenerateExtraSpawns_Setup` only refills
+/// `_listOfLandmasses`, which no later step reads, so it is not repeated.
+pub(crate) fn prepare_extra_spawns(
+    world: &mut World,
+    rng: &mut super::Rng,
+    flags: SeedFlags,
+) {
+    let points = world.extra_spawn_points.clone();
+    let underworld_layer = world.height - 200;
+    let world_surface = world.world_surface;
+    for &(px, py) in points.iter().skip(1) {
+        let (x, y) = (px as i32, py as i32);
+        if (y as f64) >= world_surface && y < underworld_layer {
+            do_additional_changes_around_spawn_at(world, rng, flags, x, y);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1997,5 +2093,66 @@ mod tests {
         assert!(teleport_check_no_invalid_tiles(&w, 53, 53, &[60], 1));
         w.tiles[idx].flags &= !FLAG_ACTIVE;
         assert!(teleport_check_no_invalid_tiles(&w, 50, 50, &[60], 1));
+    }
+
+    /// A06-0058 / `Collision.cs:2388-2391`: `TileCollision` with
+    /// `fallThrough = false` blocks the down branch on an active solid-top
+    /// tile (`frameY == 0`), while the left branch still ignores solid-top.
+    #[test]
+    fn a06_0058_teleport_tile_collision_down_blocks_solid_top() {
+        let mut w = World::new("tp3".into(), 96, 96);
+        let idx = w.index(20, 20);
+        w.tiles[idx] = Tile::default();
+        w.tiles[idx].kind = 19; // wood platform: TILE_SOLID_TOP, frameY == 0
+        w.tiles[idx].flags |= FLAG_ACTIVE;
+        assert!(TILE_SOLID_TOP.has(19));
+        assert_eq!(w.tiles[idx].frame_y, 0);
+        // Tile box is y 320..336. Feet at 316, falling by 5 → target feet 321:
+        // the down branch hits and clamps the velocity to 320 - 316 = 4.
+        assert_eq!(
+            teleport_tile_collision(&w, [322.0, 274.0], [0.0, 5.0], 20.0, 42.0),
+            [0.0, 4.0]
+        );
+        // Moving right into the platform's left face: solid-top exempts the
+        // left branch (`Collision.cs:2406`), so the velocity is unchanged.
+        assert_eq!(
+            teleport_tile_collision(&w, [296.0, 300.0], [5.0, 0.0], 20.0, 42.0),
+            [5.0, 0.0]
+        );
+    }
+
+    /// A06-0059 / `ExtraSpawnPointManager.cs:417-428`, `WorldGen.cs:22682`:
+    /// `prepare_extra_spawns` skips point 0 and points outside
+    /// `[worldSurface, UnderworldLayer)`, and runs the torch scatter (same
+    /// FinalCleanup draws and edits as `do_additional_changes_around_spawn_at`)
+    /// at each in-band team point.
+    #[test]
+    fn a06_0059_prepare_extra_spawns_filters_band_and_runs_torch_scatter() {
+        let build = || {
+            let mut w = World::new("es".into(), 256, 300);
+            // worldSurface = 75.0, UnderworldLayer = 100.
+            assert_eq!(w.world_surface, 75.0);
+            // Solid column inside the scatter box so the horizontal walk finds
+            // a support and torches land at x = 127 / 129.
+            for y in 50..100 {
+                let idx = w.index(128, y);
+                w.tiles[idx] = Tile::default();
+                w.tiles[idx].kind = 1;
+                w.tiles[idx].flags |= FLAG_ACTIVE;
+            }
+            // [0] skipped; (128,80) in band; (128,100) == UnderworldLayer and
+            // (60,74) < worldSurface are both filtered out.
+            w.extra_spawn_points = vec![(128, 75), (128, 80), (128, 100), (60, 74)];
+            w
+        };
+        let mut a = build();
+        let mut ra = super::super::Rng::from_seed(11);
+        prepare_extra_spawns(&mut a, &mut ra, SeedFlags::none());
+        let mut b = build();
+        let mut rb = super::super::Rng::from_seed(11);
+        do_additional_changes_around_spawn_at(&mut b, &mut rb, SeedFlags::none(), 128, 80);
+        assert_eq!(ra, rb);
+        assert!(a.tiles == b.tiles);
+        assert!(a.tiles.iter().filter(|t| t.active() && t.kind == 4).count() > 0);
     }
 }

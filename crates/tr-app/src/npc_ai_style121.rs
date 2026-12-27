@@ -316,7 +316,7 @@ fn queen_fly_movement(npc: &mut Npc, env: &mut Style121Env<'_>, out: &mut Style1
                 let solid = env
                     .world
                     .tile(tx, ty)
-                    .is_some_and(|t| crate::collision::solid_or_sloped_tile(t, false));
+                    .is_some_and(|t| crate::collision::solid_or_sloped_tile(env.world, t, false));
                 if solid {
                     desired = pc + Vec2::new(0.0, -rise as f32 + 16.0) - center;
                     found = true;

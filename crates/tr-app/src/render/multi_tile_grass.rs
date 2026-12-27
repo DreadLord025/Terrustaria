@@ -1104,4 +1104,56 @@ mod tests {
         // Non-519 cell: false.
         assert!(!cattail_should_draw(&w3, 11, 21));
     }
+
+    // A07-0207 (c20103/c20104, documented deviation — ANALYSIS "The
+    // MultiTileGrass / MultiTileVines roster"): C# registers 652 at
+    // `frameX % 36 == 0` and 651 at `frameX % 54 == 0` with NO `frameY`
+    // gate (`TileDrawing.cs:629-640`), so the object's bottom-left cell is a
+    // second `MultiTileGrass` special point and C# redraws the bottom row
+    // from it as row 0 (`num3 = 0.5`, anchor one row lower). The port's
+    // inline pass reconstructs the true top-left from `(frameX, frameY)`
+    // and draws the bottom-left cell ONCE as row 1 (`num3 = 0.1`, anchor at
+    // the object's real top-left) — this pins that normalised behaviour.
+    #[test]
+    fn a07_0207_651_652_bottom_left_cell_keeps_the_true_origin() {
+        let wind = windy();
+        let cycle = wind.cycle(10, 20, 0.0);
+        assert!(cycle != 0.0, "the fixture wind must produce a live cycle");
+
+        // 652 2×2, style 1 (frameX 36/54, frameY 0/18): the bottom-left cell
+        // (frameX 36, frameY 18) passes the C# no-frameY registration tuple.
+        let w652 = family_world(10, 20, 1, 652);
+        assert!(multi_tile_grass_registered(&w652, 652, 10, 21, 36, 18));
+        let top652 = grass_sway_2x2(&wind, &w652, 10, 20, 36, 0, 2, 0.0, 0.15, false);
+        let bot652 = grass_sway_2x2(&wind, &w652, 10, 21, 36, 18, 2, 0.0, 0.15, false);
+        assert_eq!(top652.pivot, [16.0, 30.0]);
+        // True origin reconstructed: pivot [16, 14], row 1 → num3 0.1, NOT
+        // the C# quirk origin at the cell itself ([16, 30], num3 0.5).
+        assert_eq!(bot652.pivot, [16.0, 14.0]);
+        assert_eq!(bot652.rot, cycle * 0.15 * 0.1);
+        assert_eq!(bot652.dy, cycle.abs() * 2.0 * 0.1);
+        assert_eq!(top652.rot, cycle * 0.15 * 0.5);
+
+        // 651 3×2, style 1 (frameX 54/72/90, frameY 0/18): bottom-left
+        // (frameX 54, frameY 18) is admitted as registered, and the sway
+        // still reconstructs top-left (10, 20) → pivot [24, 14], num3 0.1.
+        let mut w651 = empty_world();
+        for row in 0..2 {
+            for col in 0..3 {
+                let i = w651.index(10 + col, 20 + row);
+                w651.tiles[i].kind = 651;
+                w651.tiles[i].flags = FLAG_ACTIVE;
+                w651.tiles[i].frame_x = 54 + 18 * col as i16;
+                w651.tiles[i].frame_y = 18 * row as i16;
+            }
+        }
+        w651.compute_chunks();
+        assert!(multi_tile_grass_registered(&w651, 651, 10, 21, 54, 18));
+        let top651 = grass_sway_3x2(&wind, &w651, 10, 20, 54, 0, 2, 0.0);
+        let bot651 = grass_sway_3x2(&wind, &w651, 10, 21, 54, 18, 2, 0.0);
+        assert_eq!(top651.pivot, [24.0, 30.0]);
+        assert_eq!(bot651.pivot, [24.0, 14.0]);
+        assert_eq!(bot651.rot, cycle * 0.15 * 0.1);
+        assert_eq!(top651.rot, cycle * 0.15 * 0.5);
+    }
 }

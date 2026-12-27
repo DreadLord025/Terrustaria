@@ -228,9 +228,10 @@ pub(crate) fn destroyer_light(n: &Npc, world: &World) -> Option<Light> {
         return None; // `:50516`
     }
     let (w, h) = n.size();
+    let pos = n_pos(n);
     Some((
-        tile_x_pos(n.x, w),
-        tile_y_pos(n.y, h),
+        tile_x_pos(pos.x, w),
+        tile_y_pos(pos.y, h),
         [0.3, 0.1, 0.05],
     ))
 }
@@ -239,10 +240,11 @@ pub(crate) fn destroyer_light(n: &Npc, world: &World) -> Option<Light> {
 /// `npc_ai_style37.rs::overlaps_solid_or_liquid` twin).
 fn destroyer_overlaps_solid_or_liquid(world: &World, n: &Npc) -> bool {
     let (w, h) = n.size();
-    let mut x0 = (n.x / 16.0).trunc() as i32 - 1;
-    let mut x1 = ((n.x + w) / 16.0).trunc() as i32 + 2;
-    let mut y0 = (n.y / 16.0).trunc() as i32 - 1;
-    let mut y1 = ((n.y + h) / 16.0).trunc() as i32 + 2;
+    let pos = n_pos(n);
+    let mut x0 = (pos.x / 16.0).trunc() as i32 - 1;
+    let mut x1 = ((pos.x + w) / 16.0).trunc() as i32 + 2;
+    let mut y0 = (pos.y / 16.0).trunc() as i32 - 1;
+    let mut y1 = ((pos.y + h) / 16.0).trunc() as i32 + 2;
     if x0 < 0 {
         x0 = 0;
     }
@@ -271,7 +273,7 @@ fn destroyer_overlaps_solid_or_liquid(world: &World, n: &Npc) -> bool {
             if solid || t.liquid > 64 {
                 let tx = (k * 16) as f32;
                 let ty = (l * 16) as f32;
-                if n.x + w > tx && n.x < tx + 16.0 && n.y + h > ty && n.y < ty + 16.0 {
+                if pos.x + w > tx && pos.x < tx + 16.0 && pos.y + h > ty && pos.y < ty + 16.0 {
                     return true;
                 }
             }
@@ -291,14 +293,15 @@ pub(crate) fn probe_light(n: &Npc, world: &World) -> Option<Light> {
         return None;
     }
     let (w, h) = n.size();
-    let mut num12 = n.x as i32 + w as i32 / 2;
-    let mut num13 = n.y as i32 + h as i32 / 2;
+    let pos = n_pos(n);
+    let mut num12 = pos.x as i32 + w as i32 / 2;
+    let mut num13 = pos.y as i32 + h as i32 / 2;
     num12 /= 16;
     num13 /= 16;
     if !(in_world(world, num12, num13) && !solid_tile(world, num12, num13)) {
         return None;
     }
-    Some((tile_x_pos(n.x, w), tile_y_pos(n.y, h), [0.3, 0.1, 0.05]))
+    Some((tile_x_pos(pos.x, w), tile_y_pos(pos.y, h), [0.3, 0.1, 0.05]))
 }
 
 /// `NPC.GetMagicAuraColor` (`NPC.cs:53529-53545`) + the
@@ -603,7 +606,10 @@ fn trailing_mode(t: i32) -> i32 {
 /// `new Vector2[10]`). The duplicates are verbatim — the engine
 /// max-merges, but the list count is the C#'s. All three mode-4 kinds are
 /// ported (`ChaosElemental` 120, `IlluminantBat` 137, `IlluminantSlime`
-/// 138).
+/// 138). Unlike every other arm here this one reads the RAW post-step
+/// `x`/`y`: `UpdateNPC_UpdateTrails` (`:91751`) runs AFTER the tick's
+/// `UpdateCollision`/`position += velocity` (`:91731`/`:91737`), so the
+/// post-integration position is the C# `position` (A02-0077).
 pub(crate) fn trail_light(n: &Npc) -> Vec<Light> {
     if trailing_mode(cs_type(n)) != 4 {
         return Vec::new();
@@ -790,6 +796,14 @@ pub(crate) fn cast_flicker_light(
 /// pose gates on `Npc::pre_ai_ai0` (audit 4 c12662) and the buff-VFX lights
 /// read the tick's `Npc::last_buff_flags` snapshot (audit 4 c12658/c12662),
 /// so no arm here reads a post-AI state transition.
+///
+/// A02-0077 — every arm here except [`trail_light`] is evaluated in C#
+/// BEFORE the post-AI integration (`NPC.cs:91729-91737`): `CastLights`
+/// (`:91585`), `BuffApplyVFX` (`:91612`) and `AI()` (`:91657`) read the
+/// tick's pre-integration `position`. The feed is draw-side (after the
+/// step), so it reads the AI-entry snapshot (`Npc::pre_ai_x`/`pre_ai_y`)
+/// through [`n_pos`]; only `trail_light` (`:91751`, after the move) reads
+/// the live `x`/`y`.
 pub(crate) fn npc_lights_b(n: &Npc, world: &World, p: &LightParams) -> Vec<Light> {
     let mut out = Vec::new();
     out.extend(cast_lights(n));
@@ -820,9 +834,14 @@ pub(crate) fn npc_lights_b(n: &Npc, world: &World, p: &LightParams) -> Vec<Light
     out
 }
 
-/// The raw top-left as a `Vec2` for the shared anchor helpers.
+/// The raw top-left as a `Vec2` for the shared anchor helpers: the
+/// AI-entry position snapshot (`pre_ai_x`/`pre_ai_y`, stamped right
+/// before the AI dispatch), NOT the post-step `x`/`y`. C# `AddLight` /
+/// `PlotTileLine` in `CastLights` (`NPC.cs:91585`), `BuffApplyVFX`
+/// (`:91612`) and `AI()` (`:91657`) all run before `position += velocity`
+/// (`:91737`) — A02-0077.
 fn n_pos(n: &Npc) -> glam::Vec2 {
-    glam::Vec2::new(n.x, n.y)
+    glam::Vec2::new(n.pre_ai_x, n.pre_ai_y)
 }
 
 /// The C#'s `(float)(width / 2)` — integer division before the float cast
@@ -1076,7 +1095,8 @@ mod tests {
             Some((63, 10, [1.0, 0.95, 0.8]))
         );
         // Facing right at column 0 (cx = 0 → x = -9) the neighbour is -1.
-        edge.x = -9.0;
+        // A02-0077: the arm reads the pre-AI snapshot, so move that one.
+        edge.pre_ai_x = -9.0;
         edge.sprite_dir = 1;
         assert_eq!(
             torch_zombie_light(&edge, &w),
@@ -1085,7 +1105,7 @@ mod tests {
         // Out-of-world MAIN column → None even though its neighbour is
         // dry.
         edge.sprite_dir = 1;
-        edge.x = 2000.0;
+        edge.pre_ai_x = 2000.0;
         assert!(torch_zombie_light(&edge, &w).is_none());
         // A non-590 kind never lights.
         let z = Npc::new(NpcKind::Zombie, 160.0, 160.0, 1, 0.0);
@@ -1431,5 +1451,63 @@ mod tests {
         let mut free = Npc::new(NpcKind::GolemHeadFree, 160.0, 160.0, 1, 0.0);
         free.last_buff_flags.on_fire = true;
         assert!(!buff_vfx_lights_world(&free, &ftw).is_empty(), "249 keeps true");
+    }
+
+    /// A02-0077 — C# `UpdateNPC_CastLights` (`:91585`),
+    /// `UpdateNPC_BuffApplyVFX` (`:91612`) and `AI()` (`:91657`) all run
+    /// BEFORE the post-AI integration (`:91729-91737`), so every light in
+    /// this module except `trail_light` reads the pre-AI position snapshot
+    /// (`pre_ai_x`/`pre_ai_y`), not the post-step `x`/`y`. `UpdateTrails`
+    /// (`:91751`) runs AFTER the move and keeps the live position.
+    #[test]
+    fn a02_0077_lights_read_pre_ai_position_except_trail_which_is_post_step() {
+        let w = air();
+        // CastLights arm: UndeadMiner 44 at pre-AI (160, 160), stepped to
+        // (400, 400) → still the pre-AI tile (10, 10), not (25, 25).
+        let mut miner = Npc::new(NpcKind::UndeadMiner, 160.0, 160.0, 1, 0.0);
+        miner.x = 400.0;
+        miner.y = 400.0;
+        assert_eq!(
+            cast_lights(&miner),
+            vec![(10, 10, [0.9, 0.75, 0.5])],
+            "CastLights reads the pre-AI snapshot"
+        );
+        // Cyborg 209 rocket pose (`pre_ai_ai0 == 12`): Top anchor.
+        let mut cyborg = Npc::new(NpcKind::Cyborg, 160.0, 160.0, 1, 0.0);
+        cyborg.pre_ai_ai0 = 12.0;
+        cyborg.x = 400.0;
+        cyborg.y = 400.0;
+        assert_eq!(cast_lights(&cyborg), vec![(10, 10, [0.3, 0.1, 0.1])]);
+        // BuffApplyVFX arm: OnFire! 24 → ((int)(x/16), (int)(y/16+1)).
+        let mut buffed = Npc::new(NpcKind::Zombie, 160.0, 160.0, 1, 0.0);
+        buffed.last_buff_flags.on_fire = true;
+        buffed.x = 400.0;
+        buffed.y = 400.0;
+        assert_eq!(
+            buff_vfx_lights(&buffed),
+            vec![(10, 11, [1.0, 0.3, 0.1])],
+            "BuffApplyVFX reads the pre-AI snapshot"
+        );
+        // AI arms: Destroyer head, Probe gate+light, TorchZombie.
+        let mut dh = Npc::new(NpcKind::TheDestroyer, 160.0, 160.0, 1, 0.0);
+        dh.x = 400.0;
+        dh.y = 400.0;
+        assert_eq!(destroyer_light(&dh, &w), Some((11, 11, [0.3, 0.1, 0.05])));
+        let mut probe = Npc::new(NpcKind::Probe, 160.0, 160.0, 1, 0.0);
+        probe.x = 400.0;
+        probe.y = 400.0;
+        assert_eq!(probe_light(&probe, &w), Some((10, 10, [0.3, 0.1, 0.05])));
+        let mut tz = Npc::new(NpcKind::TorchZombie, 160.0, 160.0, 1, 0.0);
+        tz.x = 400.0;
+        tz.y = 400.0;
+        assert_eq!(torch_zombie_light(&tz, &w), Some((9, 10, [1.0, 0.95, 0.8])));
+        // Trail mode 4 (UpdateTrails after integration) reads the live
+        // post-step position: (400, 400) → tile (25, 25), nine copies.
+        let mut slime = Npc::new(NpcKind::IlluminantSlime, 160.0, 160.0, 1, 0.0);
+        slime.x = 400.0;
+        slime.y = 400.0;
+        let trail = trail_light(&slime);
+        assert_eq!(trail.len(), 9);
+        assert!(trail.iter().all(|&l| l == (25, 25, [0.3, 0.0, 0.2])));
     }
 }

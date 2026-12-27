@@ -26,7 +26,9 @@ use self::json::expand_copy_commands;
 
 pub use culture::{CULTURES, GameCulture};
 use format::VariableText;
-pub use format::{Substitution, format_net, format_net_strict, format_net_values};
+pub use format::{
+    Substitution, format_net, format_net_single, format_net_strict, format_net_values,
+};
 
 /// `LanguageManager.VariationSeparatorSign`.
 pub const VARIATION_SEPARATOR_SIGN: char = '$';

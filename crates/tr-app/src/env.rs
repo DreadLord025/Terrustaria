@@ -397,12 +397,30 @@ pin_str! {
 /// `-host`; `LaunchInitializer.cs:40-57`) parsed from argv in `main`.
 #[derive(Default)]
 pub(crate) struct LaunchParams {
-    /// `-j`/`-join` (with the `-p`/`-port` listen port) as an `ip:port` target.
+    /// `-j`/`-join` (bare host/IP, resolved against the `-p`/`-port` listen
+    /// port) as an `ip:port` target; `None` when `SetRemoteIP` would reject it.
     pub(crate) join: Option<String>,
     /// `-pass`/`-password`, URL-unescaped (`Main.ConvertFromSafeArgument`).
     pub(crate) password: String,
-    /// `-host`: `Main.AutoHost` on the `-p`/`-port` listen port.
+    /// A09-0351 — `-pass`/`-password` was present on argv even with an empty
+    /// value (`TryParameter` returns `""`, not null:
+    /// `Initializers/LaunchInitializer.cs:48-52,225-238` → `Main.AutoPass`,
+    /// `Main.cs:5414-5417`).
+    pub(crate) password_present: bool,
+    /// `-host`: `Main.AutoHost` menu intent — the listen port is always 7777
+    /// (`Main.HostAndPlay`, `Main.cs:53411`; `-p` never sets it, A09-0360).
     pub(crate) host: Option<u16>,
+}
+
+impl LaunchParams {
+    /// A09-0351 — the launch `Main.autoPass` for the auto-join:
+    /// `-j`/`-join` plus a present `-pass`/`-password` (`AutoJoin` +
+    /// `AutoPass`, `LaunchInitializer.cs:43-52`). A `37 PasswordRequest` is
+    /// then answered with `38` at once (`MessageBuffer.cs:2282-2285`), even
+    /// when the password is empty.
+    pub(crate) fn auto_pass(&self) -> bool {
+        self.join.is_some() && self.password_present
+    }
 }
 
 static LAUNCH_PARAMS: OnceLock<LaunchParams> = OnceLock::new();
@@ -435,6 +453,14 @@ pub(crate) fn join_password() -> Option<String> {
     V.get_or_init(|| std::env::var("TR_JOIN_PW").ok()).clone()
 }
 
+/// A09-0351 — the launch `Main.autoPass` (`LaunchInitializer.cs:48-52` →
+/// `Main.AutoPass`, `MessageBuffer.cs:2282-2285`): `-j`/`-join` together with
+/// a present `-pass`/`-password` (even an empty one) answers `37` with `38`
+/// instead of opening the password page.
+pub(crate) fn launch_auto_pass() -> bool {
+    LAUNCH_PARAMS.get().is_some_and(LaunchParams::auto_pass)
+}
+
 pin_str! {
     /// `TR_MOTD=<text>`: the server MOTD (`Main.motd`, `Main.cs:1959`; set by
     /// the `-motd` launch argument / the server config `motd=` row,
@@ -443,11 +469,12 @@ pin_str! {
     "TR_MOTD"
 }
 
-/// `TR_HOST=<port>` / `-host` + `-p`/`-port` (`LaunchInitializer.cs:30-33`,
-/// `:53-56` → `Main.AutoHost`, `Main.cs:5429-5435`): the AutoHost menu intent
-/// (character select → world select → Host & Play on the chosen world). The
-/// listen server starts only at the password submit (`App::start_hosting`).
-/// The port keeps the `Some(port)` shape of the launch pin (A09-0012).
+/// `TR_HOST=<port>` / `-host` (`LaunchInitializer.cs:53-56` → `Main.AutoHost`,
+/// `Main.cs:5429-5435`): the AutoHost menu intent (character select → world
+/// select → Host & Play on the chosen world). The listen server starts only at
+/// the password submit (`App::start_hosting`) and is always fixed at 7777
+/// (`Main.HostAndPlay`, `Main.cs:53411`; `-p` only feeds `-j`, A09-0360). The
+/// port keeps the `Some(port)` shape of the launch pin (A09-0012).
 pub(crate) fn auto_host() -> Option<u16> {
     static V: OnceLock<Option<u16>> = OnceLock::new();
     if let Some(h) = LAUNCH_PARAMS.get().and_then(|p| p.host) {
@@ -1283,6 +1310,14 @@ pub(crate) fn hold_input() -> (bool, bool) {
     })
 }
 
+/// A09-0352 — parse `TR_HOOK=<ProjectileID>`: a hook is a projectile id
+/// (`u16`), so negative or `> u16::MAX` values are rejected instead of being
+/// silently truncated by `as u16` (`Player.cs:6328` takes `item.shoot`, always
+/// a valid projectile id).
+fn parse_hook_type(v: &str) -> Option<u16> {
+    u16::try_from(v.parse::<i32>().ok()?).ok()
+}
+
 /// `TR_HOOK=<ProjectileID>`: an explicit screenshot/test pin for the
 /// grappling-hook projectile type. `None` (the default) means no hook is
 /// granted out of thin air — `QuickGrapple` must find an equipped hook item
@@ -1293,7 +1328,8 @@ pub(crate) fn hook_type() -> Option<i32> {
     *V.get_or_init(|| {
         std::env::var("TR_HOOK")
             .ok()
-            .and_then(|v| v.parse::<i32>().ok())
+            .and_then(|v| parse_hook_type(&v))
+            .map(i32::from)
     })
 }
 
@@ -1623,5 +1659,43 @@ mod tests {
             deterministic_pointer_park(),
             shot_set() && mouse_pin().is_none()
         );
+    }
+
+    /// A09-0351 — `-j host -pass` (empty value) is still a present `-pass`
+    /// (`TryParameter` returns "", `LaunchInitializer.cs:225-238`), so
+    /// `Main.autoPass` answers `37` without the password page.
+    #[test]
+    fn a09_0351_launch_auto_pass_needs_present_pass_with_join() {
+        let armed = LaunchParams {
+            join: Some("127.0.0.1:7777".into()),
+            password: String::new(),
+            password_present: true,
+            host: None,
+        };
+        assert!(armed.auto_pass(), "`-j host -pass` auto-answers with \"\"");
+        let no_pass = LaunchParams {
+            join: Some("127.0.0.1:7777".into()),
+            password: String::new(),
+            password_present: false,
+            host: None,
+        };
+        assert!(!no_pass.auto_pass(), "`-j host` alone opens the page");
+        let no_join = LaunchParams {
+            join: None,
+            password: "pw".into(),
+            password_present: true,
+            host: None,
+        };
+        assert!(!no_join.auto_pass(), "no launch auto-join target");
+    }
+
+    /// A09-0352 — `TR_HOOK` rejects ids outside `u16` instead of truncating.
+    #[test]
+    fn a09_0352_hook_pin_rejects_ids_outside_u16() {
+        assert_eq!(parse_hook_type("250"), Some(250));
+        assert_eq!(parse_hook_type("65535"), Some(65535));
+        assert_eq!(parse_hook_type("65537"), None, "would truncate to 1");
+        assert_eq!(parse_hook_type("-1"), None, "would truncate to 65535");
+        assert_eq!(parse_hook_type("abc"), None);
     }
 }

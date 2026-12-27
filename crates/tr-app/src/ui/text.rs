@@ -181,8 +181,13 @@ pub(super) fn hud_item_text(
     }
 }
 
-/// One `MouseText` line height (`DynamicSpriteFont.MeasureString(text).Y`): the
-/// retail sheet's `line_spacing`, or the built-in bitmap fallback's 8 px.
+/// One `MouseText` row step (`line_spacing`): the `LineSpacing` that
+/// `ChatManager.LayoutSnippets` advances per `\n` (`ChatManager.cs:171`), or
+/// the built-in bitmap fallback's 8 px. It is the lower bound of
+/// `MeasureString(text).Y`, NOT the text box when a glyph's `Padding.Height`
+/// exceeds the line spacing (A08-0389): callers measuring a concrete text use
+/// [`ui_font_text_height`] (`text_wrap::measure_string`,
+/// `DynamicSpriteFont.cs:311`).
 pub(crate) fn line_height(lookups: &assets::Lookups) -> f32 {
     match &lookups.ui_font {
         Some(f) => f.line_spacing,
@@ -223,7 +228,7 @@ pub(crate) fn hud_text_width(r: &SpriteRenderer, lookups: &assets::Lookups, text
 
 /// Item-font twin of [`hud_text_width`] (`Item_Stack` sheet); the bitmap
 /// fallback is the same `SpriteRenderer::text_width`.
-pub(super) fn hud_item_text_width(
+pub(crate) fn hud_item_text_width(
     r: &SpriteRenderer,
     lookups: &assets::Lookups,
     text: &str,
@@ -417,12 +422,42 @@ pub(crate) fn ui_font_width(lookups: &assets::Lookups, text: &str, scale: f32) -
     lookups.ui_font.as_ref().map(|f| font_width(f, text, scale))
 }
 
-/// `FontAssets.MouseText.MeasureString(text).Y` at `scale` — the retail
-/// sheet's line spacing (the bitmap fallback has no metrics; the callers
-/// estimate). `ChatManager.GetStringSize`'s Y (`ChatManager.cs:189-198`),
-/// which `NPCChatPanel.DrawButtons`' label origin reads (`NPCChatPanel.cs:120`).
+/// `MouseText`'s bare `LineSpacing * scale` — the lower bound of
+/// `MeasureString(text).Y` and the row step (`ChatManager.LayoutSnippets`'s
+/// `pos.Y += font.LineSpacing * scale.Y`). For a concrete text box, which
+/// floors the line with the glyph `Padding.Height` (`DynamicSpriteFont.cs:311`,
+/// A08-0390), use [`ui_font_text_height`].
 pub(crate) fn ui_font_height(lookups: &assets::Lookups, scale: f32) -> Option<f32> {
     lookups.ui_font.as_ref().map(|f| f.line_spacing * scale)
+}
+
+/// `FontAssets.MouseText.MeasureString(text).Y` at `scale` when the retail
+/// sheet is loaded — the full multi-line box including the per-line glyph
+/// `Padding.Height` floor (`DynamicSpriteFont.cs:311`,
+/// `text_wrap::measure_string`). `None` in the bitmap-only fallback (callers
+/// keep their 8 px estimate). Text-bearing twin of [`ui_font_height`]
+/// (A08-0389 / A08-0390).
+pub(crate) fn ui_font_text_height(
+    lookups: &assets::Lookups,
+    text: &str,
+    scale: f32,
+) -> Option<f32> {
+    lookups
+        .ui_font
+        .as_ref()
+        .map(|f| super::text_wrap::measure_string(Some(f), text).1 * scale)
+}
+
+/// `font.MeasureString(text)` at scale 1 as an `[x, y]` pair through
+/// [`super::text_wrap::measure_string`]: the width is the widest line and the
+/// height carries the per-line glyph `Padding.Height` floor
+/// (`DynamicSpriteFont.cs:311`), empty text measures `[0.0, 0.0]`. Replaces
+/// the `[font_width(f, &text, 1.0), f.line_spacing]` pairs that dropped the
+/// floor and the newline rows (A09-0386). Retail sheets only — callers keep
+/// their own bitmap-only fallback for `None`.
+pub(crate) fn font_text_size(font: &assets::UiFont, text: &str) -> [f32; 2] {
+    let (w, h) = super::text_wrap::measure_string(Some(font), text);
+    [w, h]
 }
 
 /// `FontAssets.DeathText.MeasureString(text).X` (`Main.DrawSettingButton`'s
@@ -470,11 +505,22 @@ pub(crate) fn draw_death_string(
     push_border_pass(BorderFont::Death, r, lookups, x, y, 1.0, color, text);
 }
 
-/// The death font's line height (`FontAssets.DeathText.MeasureString(...).Y`)
-/// — the unscaled box the skip prompt's baseline math reads
-/// (`Main.cs::DrawInterface_35_YouDied`, 46532).
+/// The Death font's bare `LineSpacing` (the lower bound of
+/// `MeasureString(text).Y`, or the 26 px fallback) — a row step, not the
+/// measured height of a concrete text; use [`death_font_text_height`] for
+/// that (A08-0389).
 pub(crate) fn death_line_height(lookups: &assets::Lookups) -> f32 {
     lookups.death_font.as_ref().map_or(26.0, |f| f.line_spacing)
+}
+
+/// `FontAssets.DeathText.MeasureString(text).Y` with the glyph
+/// `Padding.Height` floor (`DynamicSpriteFont.cs:311`; A08-0389), or `None`
+/// in the bitmap-only fallback. Text-bearing twin of [`death_line_height`].
+pub(crate) fn death_font_text_height(lookups: &assets::Lookups, text: &str) -> Option<f32> {
+    lookups
+        .death_font
+        .as_ref()
+        .map(|f| super::text_wrap::measure_string(Some(f), text).1)
 }
 
 /// The death screen's scaled line — `ChatManager.DrawColorCodedString` at the
@@ -525,10 +571,33 @@ pub(crate) fn draw_dropped_coins(
 // measured width comes in, the wrap itself is `bestiary.rs::wrap_text`'s
 // greedy pass.
 
+/// `OnInternalTextChange` subscribers (`UIText.cs:80`, `:191-194`): the
+/// callbacks fire after every `InternalSetText` recompute. Shared behind
+/// `Rc<RefCell<_>>` so `TextElement` keeps `Clone`/`Debug`/`PartialEq`
+/// (equality compares the metric fields, and clones share the subscribers
+/// like event delegates on one element).
+#[derive(Clone, Default)]
+struct TextChangeListeners(std::rc::Rc<std::cell::RefCell<Vec<Box<dyn FnMut()>>>>);
+
+impl std::fmt::Debug for TextChangeListeners {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TextChangeListeners(..)")
+    }
+}
+
+impl PartialEq for TextChangeListeners {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 /// `UIText` (`UIText.cs:13-195`), research/18b row 53 (W4-d83): the label
 /// element every screen appends. The port keeps the fields the draw and the
 /// layout read; the parsed snippet list is the caller's (the port's screens
-/// draw plain strings).
+/// draw plain strings). A08-0391 closes the element half: `OnInternalTextChange`
+/// ([`Self::on_internal_text_change`]), `Recalculate` ([`Self::recalculate`])
+/// and `DrawSelf` ([`Self::draw_self`]) are modelled alongside the pure
+/// geometry; no screen instantiates it yet (the bestiary draws directly).
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextElement {
     /// `_text.ToString()` (`:15`, `:35`).
@@ -557,6 +626,8 @@ pub struct TextElement {
     pub text_size: [f32; 2],
     /// `MinWidth`/`MinHeight` pixels (`:189-190`).
     pub min_size: [f32; 2],
+    /// `on_internal_text_change` handlers (`:80`, `:191-194`).
+    text_change_listeners: TextChangeListeners,
 }
 
 impl TextElement {
@@ -578,6 +649,7 @@ impl TextElement {
             wrapped_text_bottom_padding: 20.0,
             text_size: [0.0, 0.0],
             min_size: [0.0, 0.0],
+            text_change_listeners: TextChangeListeners::default(),
         };
         t.internal_set_text(text, text_scale, large, measured, [0.0; 4]);
         t
@@ -616,6 +688,26 @@ impl TextElement {
             },
             size[1] + padding[2] + padding[3], // `:190`
         ];
+        // `:191-194` — `if (OnInternalTextChange != null) OnInternalTextChange();`
+        // A08-0391: the bestiary panels subscribe to sync their height with
+        // `MinHeight` (`FlavorTextBestiaryInfoElement.cs:48-53`).
+        for handler in self.text_change_listeners.0.borrow_mut().iter_mut() {
+            handler();
+        }
+    }
+
+    /// `OnInternalTextChange += handler` (`UIText.cs:80`): registers a
+    /// callback fired after every `InternalSetText` recompute (`:191-194`).
+    pub fn on_internal_text_change(&mut self, handler: impl FnMut() + 'static) {
+        self.text_change_listeners.0.borrow_mut().push(Box::new(handler));
+    }
+
+    /// `Recalculate()` (`UIText.cs:100-104`): re-runs `InternalSetText` with
+    /// the stored text/scale/large. The caller re-supplies `measured` because
+    /// the snippet layout is the caller's seam.
+    pub fn recalculate(&mut self, measured: [f32; 2], padding: [f32; 4]) {
+        let text = self.text.clone();
+        self.internal_set_text(&text, self.text_scale, self.large, measured, padding);
     }
 
     /// `SetText(text)` (`:106-109`): keeps the current scale/large; the
@@ -659,6 +751,36 @@ impl TextElement {
         pos[1] += (inner[3] - size[1]) * self.text_origin_y; // `:155`
         let shadow = super::color::mul(self.shadow_color, self.color[3] as f32 / 255.0);
         (pos, scale, shadow)
+    }
+
+    /// `DrawSelf` (`:126-160`): the geometry from [`Self::draw_geometry`],
+    /// the four `spread = 1.5` shadow passes in the faded shadow colour and
+    /// the fill in `color`, through `MouseText` or `DeathText` when `large`
+    /// (`:157-159`). A08-0391.
+    pub fn draw_self(
+        &self,
+        r: &mut SpriteRenderer,
+        lookups: &assets::Lookups,
+        inner: [f32; 4],
+    ) {
+        let (pos, scale, shadow) = self.draw_geometry(inner);
+        let font = if self.large {
+            BorderFont::Death
+        } else {
+            BorderFont::Ui
+        };
+        draw_border_string_shadow(
+            r,
+            lookups,
+            font,
+            pos[0],
+            pos[1],
+            scale,
+            &BORDER_STRING_SHADOW,
+            super::color::tint(shadow),
+            super::color::tint(self.color),
+            &self.text,
+        );
     }
 }
 
@@ -750,5 +872,107 @@ mod element_tests {
         assert_eq!(font_width(&f, "?", 1.0), 8.0);
         assert_eq!(font_width(&f, "😀", 1.0), 16.0);
         assert_eq!(font_width(&f, "a😀b", 1.0), 32.0);
+    }
+
+    /// A flat 8x12 ASCII font (line spacing 16) whose `W` carries a 20 px
+    /// `Padding.Height` (`pad[3]`), so `MeasureString("W").Y` exceeds the line.
+    fn padded_font() -> assets::UiFont {
+        let mut f = assets::UiFont {
+            line_spacing: 16.0,
+            spacing: 0.0,
+            fallback: '?',
+            glyphs: Default::default(),
+        };
+        for c in ' '..='~' {
+            let pad = if c == 'W' { [0.0, 0.0, 8.0, 20.0] } else { [0.0; 4] };
+            f.glyphs.insert(
+                c,
+                assets::FontGlyph {
+                    uv: [0.0; 4],
+                    w: 8.0,
+                    h: 12.0,
+                    pad,
+                    kerning: [0.0, 8.0, 0.0],
+                    layer: 1,
+                },
+            );
+        }
+        f
+    }
+
+    /// A08-0389 / `DynamicSpriteFont.cs:311` (`zero.Y = Math.Max(zero.Y,
+    /// Padding.Height)`): the text-aware height helper applies the glyph
+    /// `Padding.Height` floor over the `LineSpacing` baseline, while the bare
+    /// `line_height`/`ui_font_height` stay the row-step lower bound.
+    #[test]
+    fn a08_0389_text_height_floors_line_with_padding_height() {
+        let mut lookups = assets::Lookups::default();
+        lookups.ui_font = Some(padded_font());
+        assert_eq!(line_height(&lookups), 16.0);
+        assert_eq!(ui_font_height(&lookups, 1.0), Some(16.0));
+        assert_eq!(ui_font_text_height(&lookups, "a", 1.0), Some(16.0));
+        assert_eq!(ui_font_text_height(&lookups, "W", 1.0), Some(20.0));
+        assert_eq!(ui_font_text_height(&lookups, "W", 0.5), Some(10.0));
+        // `MeasureString("W\na")`: the floor is per line, plus 16 per newline.
+        assert_eq!(ui_font_text_height(&lookups, "W\na", 1.0), Some(32.0));
+        lookups.ui_font = None;
+        assert_eq!(ui_font_text_height(&lookups, "W", 1.0), None);
+    }
+
+    /// A08-0390 / `ChatManager.GetStringSize` (`ChatManager.cs:162`, `:197`)
+    /// and `MeasureString`'s `zero.Y` floor: the text-aware MouseText and
+    /// DeathText height helpers both apply the glyph `Padding.Height`, and the
+    /// death fallback stays 26 px when the retail sheet is absent.
+    #[test]
+    fn a08_0390_ui_and_death_text_heights_include_padding_floor() {
+        let mut lookups = assets::Lookups::default();
+        lookups.ui_font = Some(padded_font());
+        lookups.death_font = Some(padded_font());
+        assert_eq!(ui_font_text_height(&lookups, "W", 1.0), Some(20.0));
+        assert_eq!(ui_font_text_height(&lookups, "A", 0.5), Some(8.0));
+        assert_eq!(death_font_text_height(&lookups, "W"), Some(20.0));
+        assert_eq!(death_font_text_height(&lookups, "A"), Some(16.0));
+        assert_eq!(death_line_height(&lookups), 16.0);
+        lookups.death_font = None;
+        assert_eq!(death_font_text_height(&lookups, "W"), None);
+        assert_eq!(death_line_height(&lookups), 26.0);
+    }
+
+    /// A09-0386 / `DynamicSpriteFont.MeasureString` (`DynamicSpriteFont.cs:
+    /// 272-318`): the `[x, y]` pair replaces the old
+    /// `[font_width, line_spacing]` arithmetic — the height floors each line
+    /// with the glyph `Padding.Height`, adds `LineSpacing` per newline and is
+    /// zero for empty text.
+    #[test]
+    fn a09_0386_font_text_size_matches_measure_string() {
+        let f = padded_font();
+        assert_eq!(font_text_size(&f, "a"), [8.0, 16.0]);
+        assert_eq!(font_text_size(&f, "W"), [8.0, 20.0]);
+        assert_eq!(font_text_size(&f, "W\na"), [8.0, 32.0]);
+        assert_eq!(font_text_size(&f, ""), [0.0, 0.0]);
+    }
+
+    /// A08-0391 / `UIText.cs:191-194`: `OnInternalTextChange` fires after
+    /// every `InternalSetText` recompute (`SetText`, `IsWrapped`,
+    /// `Recalculate`) and `Recalculate` re-runs the metrics pass.
+    #[test]
+    fn a08_0391_internal_text_change_event_fires_and_recalculate_reruns() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let fired = Rc::new(Cell::new(0u32));
+        let mut t = TextElement::new("Hi", 1.0, false, [16.0, 16.0]);
+        let counter = Rc::clone(&fired);
+        t.on_internal_text_change(move || counter.set(counter.get() + 1));
+        t.set_text("Hello", [40.0, 16.0], [0.0; 4]);
+        assert_eq!(fired.get(), 1, "SetText -> InternalSetText fires (`:108`)");
+        t.set_is_wrapped(true, [40.0, 32.0], [0.0; 4]);
+        assert_eq!(fired.get(), 2, "IsWrapped setter re-runs it (`:52`)");
+        t.recalculate([40.0, 48.0], [2.0, 2.0, 1.0, 1.0]);
+        assert_eq!(fired.get(), 3, "Recalculate re-runs it (`:102`)");
+        assert_eq!(t.text_size, [40.0, 68.0]); // 48 + 20 wrapped bottom padding
+        assert_eq!(t.min_size, [0.0, 70.0]); // wrapped MinWidth 0, + T/B padding
+        // Clones keep working (callbacks are shared through the Rc).
+        let clone = t.clone();
+        assert_eq!(clone.text_size, t.text_size);
     }
 }

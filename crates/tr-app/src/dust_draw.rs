@@ -20,9 +20,12 @@
 //!   pinned to 1).
 //! * `:39899-39912` — the `dust.shader` switch (`ArmorShaderData`): `End`, then
 //!   `Begin` Deferred for null or `Begin` Immediate + `shader.Apply(null)` for a
-//!   dye. NOT ported: the port has no draw-time shader chain (`Dust.shader` is
-//!   a documented drop, `particles.rs:125-127`, `docs/ANALYSIS.md` J8-3);
-//!   every dust draws through the plain `fx` sprite path.
+//!   dye. A07-0046: every quad of a slot whose `Dust::shader` is non-zero
+//!   carries `dye::shader_id_for(d.shader)` and is pushed through the fx dye
+//!   channel (`push_fx_sprite_dye`, the per-instance `Apply` of the port);
+//!   `shader == 0` keeps the plain `fx` sprite path. Spawn sites other than
+//!   the Meowmere spark 2870 still leave `shader = 0` (`docs/ANALYSIS.md`
+//!   J8-3).
 //! * `:39913-40034` — the trail arms: 130-134, 278, 219-223 (`fadeIn == 0`),
 //!   264 (`fadeIn == 0`), 226/272 (`fadeIn == 0`) and 331 (`fadeIn == 0`).
 //!   Each draws `(abs(vx)+abs(vy))*k` copies back along the velocity, the
@@ -46,10 +49,10 @@
 //! `rain::draw_splash_slot`, `minecart::draw_slot`, `snow::draw_slot`) or
 //! [`plan_slot`] here, so the cross-family z-order is the C# slot order (the
 //! `plan`/`draw` wrappers below stay for direct callers).
-//! The `customData` colour test in the 226/272 arm (`:40007-40011`) is
-//! emulated from the spawn colour: `Dust` carries no `customData` field, but
-//! the only C# spawner that sets it (`SpawnLightningExplosionDust`) sets it to
-//! `dust.color`.
+//! The `customData is Color` test in the 226/272 arm (`:40007-40011`) reads
+//! the real marker in `Dust::custom_color`, set only where C# writes a
+//! `Color` `customData` (`ParticleOrchestrator.cs:1175/1188/1203`,
+//! `StormLightningParticle.cs:216`, `Projectile.cs:40513`).
 //!
 //! The draw is pure w.r.t. the RNG EXCEPT the two `GetAlpha` globals arms:
 //! type 157 reads `Main.mouseTextColor` and type 327 rolls three
@@ -75,6 +78,11 @@ pub(crate) struct DustQuad {
     pub uv: [f32; 4],
     pub color: [f32; 4],
     pub rotation: f32,
+    /// A07-0046 / `Main.cs:39899-39912`: the fx dye slot (`0` = plain) for
+    /// every quad the dust emits — the C# `dust.shader.Apply(null)` covers
+    /// the whole slot's draws (trail arms, halo, base + `GetColor` overlay)
+    /// until the next shader switch.
+    pub dye: u32,
 }
 
 /// The types the port's four specialised passes already render. Every other
@@ -127,6 +135,7 @@ fn quad_at(
             color.a as f32 / 255.0,
         ],
         rotation,
+        dye: 0,
     }
 }
 
@@ -332,6 +341,14 @@ pub(crate) fn plan_slot(
     else {
         return;
     };
+    let start = out.len();
+    // A07-0046 / `:39899-39912`: `dust.shader` -> the fx dye slot (`0` = null
+    // shader or a non-dye item, `GameShaders.Armor.GetShaderFromItemId`).
+    let dye = if d.shader != 0 {
+        crate::dye::shader_id_for(d.shader)
+    } else {
+        0
+    };
         let t = d.dust_type;
         // `:39913-40034` — the trail arms, before the main sprite.
         if (130..=134).contains(&t) {
@@ -391,12 +408,12 @@ pub(crate) fn plan_slot(
             }
         } else if (t == 226 || t == 272) && d.fade_in == 0.0 {
             // `:39991-40014`: `GetAlpha`, then the `customData is Color`
-            // arm's `GetColor` overlay (`:40007-40011`). The only C# 226
-            // spawner (`SpawnLightningExplosionDust`) always sets
-            // `customData` to the dust's spawn colour, so a non-zero spawn
-            // colour is the port's stand-in for that guard.
+            // arm's `GetColor` overlay (`:40007-40011`).
             let mut tint = trail_tint(&d, light, brightness, globals, rng);
-            if t == 226 && d.color != Color::default() {
+            // A05-0017 / Main.cs:40007: gate on the real `customData is Color`
+            // marker, NOT the spawn colour (e.g. StormLightningParticle's 226
+            // dust has `color` but no `Color` customData).
+            if d.custom_color.is_some() {
                 tint = tr_core::dust_table::get_color(&d, tint);
             }
             push_trail(out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
@@ -466,6 +483,13 @@ pub(crate) fn plan_slot(
         if alpha == Color::new(0, 0, 0, 255) {
             pool.slot_mut(i).active = false;
         }
+        // A07-0046: the C# `dust.shader.Apply(null)` covers every draw of the
+        // slot (trail arms, halo, base + `GetColor` overlay), so tag them all.
+        if dye != 0 {
+            for q in &mut out[start..] {
+                q.dye = dye;
+            }
+        }
 }
 
 /// The pass: plan then push. Same signature shape as the other dust draws,
@@ -498,7 +522,13 @@ pub(crate) fn draw(
         rng,
         max_dust_to_draw,
     ) {
-        r.push_fx_sprite_rot(q.pos, q.size, q.uv, q.color, q.rotation);
+        // A07-0046 / `Main.cs:39899-39912`: a shader-bearing dust goes through
+        // the fx dye channel, everything else stays on the plain rotated quad.
+        if q.dye != 0 {
+            r.push_fx_sprite_dye(q.pos, q.size, q.uv, q.color, q.rotation, q.dye);
+        } else {
+            r.push_fx_sprite_rot(q.pos, q.size, q.uv, q.color, q.rotation);
+        }
     }
 }
 
@@ -883,5 +913,111 @@ mod tests {
         assert!(!pool.slot(0).active);
         let _ = plan_at(&mut pool);
         assert!(!pool.slot(0).active);
+    }
+
+    #[test]
+    fn a05_0017_226_trail_overlay_follows_custom_color_marker() {
+        // `Main.cs:40007-40011`: the 226 trail `GetColor` overlay is gated on
+        // `customData is Color`, NOT on the spawn colour. A StormLightningParticle
+        // 226 dust has a non-zero `color` but no `Color` customData, so its
+        // trail keeps the plain `GetAlpha` tint (no extra overlay colour).
+        let mut pool = pool_with(226);
+        {
+            let d = pool.slot_mut(0);
+            d.fade_in = 0.0;
+            d.velocity = Vec2::new(1.0, 0.0);
+            d.color = Color::new(255, 0, 0, 255);
+            d.custom_color = None;
+        }
+        let plain = plan_at(&mut pool);
+        assert_eq!(plain.len(), 5, "3 trail copies + base + overlay");
+        // Type 226/272/228 `GetAlpha` returns alpha 25 (`Dust.cs:2676-2685`).
+        assert_eq!(
+            plain[0].color,
+            [1.0, 1.0, 1.0, 25.0 / 255.0],
+            "no customData marker"
+        );
+        assert_eq!(plain[2].color, plain[0].color);
+
+        // With the real `Color` customData marker the trail tint gets `GetColor`.
+        pool.slot_mut(0).custom_color = Some(Color::new(255, 0, 0, 255));
+        let marked = plan_at(&mut pool);
+        assert_eq!(marked.len(), 5);
+        assert_eq!(
+            marked[0].color,
+            [1.0, 0.0, 0.0, 25.0 / 255.0],
+            "customData is Color"
+        );
+        assert_eq!(marked[2].color, marked[0].color);
+    }
+
+    /// A07-0046 / `Main.cs:39899-39912`: a dust whose `Dust::shader` carries a
+    /// dye item id draws every quad of its slot (trail copies, base sprite and
+    /// `GetColor` overlay) through the fx dye channel; a plain dust keeps
+    /// `dye == 0`, a non-dye shader item stays plain, and both push sites
+    /// (`dust_draw::draw`, the live slot loop in `draw.rs`) emit the dye push.
+    #[test]
+    fn a07_0046_shader_dye_rides_every_quad_and_both_push_sites() {
+        let setup = |shader: u16| {
+            let mut pool = pool_with(130);
+            {
+                let d = pool.slot_mut(0);
+                d.velocity = Vec2::new(1.0, 1.0);
+                d.color = Color::new(255, 0, 0, 255);
+                d.shader = shader;
+            }
+            pool
+        };
+        // Plain dust: the trail copies, the base quad (and the overlay) are undyed.
+        let plain = plan_at(&mut setup(0));
+        assert!(plain.len() >= 7, "6 trail copies + base (+ overlay)");
+        assert!(plain.iter().all(|q| q.dye == 0));
+
+        // Red Dye (1007) resolves to a nonzero fx dye slot on every quad.
+        let expected = crate::dye::shader_id_for(1007);
+        assert_ne!(expected, 0, "1007 is a dye item");
+        let dyed = plan_at(&mut setup(1007));
+        assert_eq!(dyed.len(), plain.len());
+        assert!(
+            dyed.iter().all(|q| q.dye == expected),
+            "trail + base + overlay all dyed"
+        );
+
+        // A non-dye item id (`GetShaderFromItemId` returns null in C#) is plain.
+        assert_eq!(crate::dye::shader_id_for(89), 0);
+        let not_a_dye = plan_at(&mut setup(89));
+        assert!(not_a_dye.iter().all(|q| q.dye == 0));
+
+        // A second, dyed slot in the same pass tags only its own quads.
+        let mut mixed_pool = setup(0);
+        {
+            let d = mixed_pool.slot_mut(1);
+            d.active = true;
+            d.dust_type = 1;
+            d.position = CAMERA;
+            d.scale = 1.0;
+            d.frame_x = 10;
+            d.frame_y = 0;
+            d.frame_w = 8;
+            d.frame_h = 8;
+            d.shader = 1007;
+        }
+        let mixed = plan_at(&mut mixed_pool);
+        assert_eq!(mixed.len(), plain.len() + 1);
+        assert!(mixed[..plain.len()].iter().all(|q| q.dye == 0), "plain slot untouched");
+        assert!(
+            mixed[plain.len()..].iter().all(|q| q.dye == expected),
+            "only the dyed slot carries its dye"
+        );
+
+        // Both push sites branch on `q.dye` to `push_fx_sprite_dye`.
+        let raw = include_str!("dust_draw.rs").replace("\r\n", "\n");
+        let draw_fn = &raw[raw.find("pub(crate) fn draw(").unwrap()..];
+        let draw_fn = &draw_fn[..draw_fn.find("#[cfg(test)]").unwrap()];
+        assert!(draw_fn.contains("r.push_fx_sprite_dye("));
+        let live = include_str!("app/frame/draw.rs").replace("\r\n", "\n");
+        let push = &live[live.find("crate::dust_draw::plan_slot(").unwrap()..];
+        let push = &push[..push.find("rain.draw_sparkles(").unwrap()];
+        assert!(push.contains("renderer.push_fx_sprite_dye("));
     }
 }

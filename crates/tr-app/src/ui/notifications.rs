@@ -188,6 +188,16 @@ pub fn push_anchor_y(anchor_y: f32, time_left: i32) -> f32 {
     anchor_y - 50.0 * opacity_at(time_left)
 }
 
+/// `DynamicSpriteFont.MeasureString(text).Y` for the toast's two fonts
+/// (`InGamePopups.cs:101` ItemStack plate, `:110` / `Utils.cs:2678` MouseText
+/// title origin): `text_wrap::measure_string` floors every line with the glyph
+/// `Padding.Height` (`DynamicSpriteFont.cs:311`), so a bare `line_spacing`
+/// undersizes the plate and misplaces the title when `Padding.Height >
+/// LineSpacing` (A08-0365).
+fn title_height(font: Option<&assets::UiFont>, title: &str) -> f32 {
+    super::text_wrap::measure_string(font, title).1
+}
+
 /// `DrawInGame` + `OnMouseOver` (`InGamePopups.cs:95-143`) over the tracker
 /// walk (`InGameNotificationsTracker.DrawInGame`, `:38-55`). Returns the
 /// clicked achievement's name — the caller runs
@@ -224,9 +234,12 @@ pub fn draw(
         let opacity = popup.opacity();
         if opacity > 0.0 {
             let scale = popup.scale();
-            // `FontAssets.ItemStack.Value.MeasureString(_title)` (`:101`).
+            // `FontAssets.ItemStack.Value.MeasureString(_title)` (`:101`):
+            // width from the ItemStack sheet, height from `MeasureString().Y`
+            // (which floors each line with the glyph `Padding.Height`,
+            // `DynamicSpriteFont.cs:311`, not the bare `line_spacing`).
             let title_w = text::hud_item_text_width(r, lookups, &popup.title, 1.0);
-            let title_h = lookups.item_font.as_ref().map_or(8.0, |f| f.line_spacing);
+            let title_h = title_height(lookups.item_font.as_ref(), &popup.title);
             let rect = popup_rect(anchor, [title_w, title_h], scale);
             let hover = ui::in_rect(mouse, rect);
             // `Utils.DrawInvBG` (`:104`): `new Color(64, 109, 164)` at 0.75
@@ -289,7 +302,10 @@ pub fn draw(
             let title_color = color::mul([mtc, mtc, mtc / 5, mtc], opacity);
             let t_scale = num * 0.9;
             let w = text::hud_text_width(r, lookups, &popup.title, 1.0);
-            let h = text::line_height(lookups);
+            // `Utils.DrawBorderString`'s origin is `(anchorx, anchory) *
+            // MouseText.MeasureString(text)` (`Utils.cs:2678`) — the same
+            // `Padding.Height`-floored height, not the bare `line_spacing`.
+            let h = title_height(lookups.ui_font.as_ref(), &popup.title);
             text::draw_border_string_faded(
                 r,
                 lookups,
@@ -431,6 +447,37 @@ mod tests {
         // truncated to (713, 827).
         assert_eq!(r[0], 713.0);
         assert_eq!(r[1], 827.0);
+    }
+
+    /// A08-0365: both toast heights are `MeasureString().Y` — the glyph
+    /// `Padding.Height` floor wins over `line_spacing` when it is larger
+    /// (`DynamicSpriteFont.cs:311`; `InGamePopups.cs:101`, `Utils.cs:2678`).
+    #[test]
+    fn a08_0365_title_heights_use_the_measure_string_padding_floor() {
+        let mut f = assets::UiFont {
+            line_spacing: 16.0,
+            spacing: 0.0,
+            fallback: '?',
+            glyphs: Default::default(),
+        };
+        f.glyphs.insert(
+            'X',
+            assets::FontGlyph {
+                uv: [0.0; 4],
+                w: 8.0,
+                h: 12.0,
+                pad: [0.0, 0.0, 0.0, 20.0],
+                kerning: [0.0, 8.0, 0.0],
+                layer: 1,
+            },
+        );
+        assert_eq!(title_height(Some(&f), "X"), 20.0);
+        assert_eq!(title_height(Some(&f), "XX"), 20.0);
+        // A glyph with no padding keeps the line spacing; the bitmap fallback
+        // stays at 8 px per row.
+        f.glyphs.get_mut(&'X').unwrap().pad = [0.0; 4];
+        assert_eq!(title_height(Some(&f), "X"), 16.0);
+        assert_eq!(title_height(None, "X"), 8.0);
     }
 
     /// S1-E-26 wave A: the App seam — a completing row queues the event, the

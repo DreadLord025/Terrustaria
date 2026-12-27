@@ -133,14 +133,14 @@ pub fn shift_blue_to_cyan(rgb: [u8; 4]) -> [u8; 4] {
     shift_hue(rgb, -0.04, 0.04, 0.2)
 }
 
-/// XNA `Color * float`: every channel, alpha included, is **truncated** toward zero
-/// (`(byte)(c * m)`), not rounded.
-///
-/// C# `(byte)` of a `float`/`double` wraps modulo 256 (ECMA-335 `conv.u1`), unlike
-/// Rust's saturating `as u8`, so the emulation casts through a signed 64-bit integer
-/// first: `(byte)(-2.5f) == (byte)(-2) == 254`.
+/// XNA `Color * float` (`FNA Color.cs` `operator*(Color, float)`): every channel,
+/// alpha included, is **truncated** toward zero (`(int)(c * m)`), not rounded, and
+/// then clamped to `0..=255` by the `Color(int,int,int,int)` constructor
+/// (`MathHelper.Clamp`), so a scale > 1 saturates at 255 instead of wrapping.
+/// The repo's `xna_scale_color` (`render/special_tiles.rs:70`) is the same rule.
 pub fn mul(rgb: [u8; 4], m: f32) -> [u8; 4] {
-    let f = |c: u8| ((c as f32 * m) as i64) as u8;
+    // A08-0119 / FNA Color.cs operator*(Color,float) -> Color(int,int,int,int) clamp.
+    let f = |c: u8| ((c as f32 * m) as i32).clamp(0, 255) as u8;
     [f(rgb[0]), f(rgb[1]), f(rgb[2]), f(rgb[3])]
 }
 
@@ -190,6 +190,19 @@ mod tests {
         assert_eq!(mul([16, 36, 56, 180], 0.9), [14, 32, 50, 162]);
         // 229.5 -> 229 (truncation; ties-to-even would give 230).
         assert_eq!(mul([89, 116, 213, 255], 0.9), [80, 104, 191, 229]);
+    }
+
+    #[test]
+    fn a08_0119_mul_clamps_like_xna_color_float() {
+        // A08-0119 / FNA Color.cs `operator*(Color, float)` + `Color(int,int,int,int)`:
+        // truncate toward zero, then clamp to 0..=255 (no modulo-256 wrap).
+        // 255 * 1.2 = 306 -> 255; 169 * 1.2 = 202.8 -> 202.
+        assert_eq!(mul([255, 255, 255, 255], 1.2), [255, 255, 255, 255]);
+        assert_eq!(mul([169, 169, 169, 255], 1.2), [202, 202, 202, 255]);
+        // Negative multiplier clamps to 0 instead of wrapping (e.g. -1 -> 254).
+        assert_eq!(mul([100, 100, 100, 255], -1.0), [0, 0, 0, 0]);
+        // Sub-1 truncation is unchanged.
+        assert_eq!(mul([16, 36, 56, 180], 0.9), [14, 32, 50, 162]);
     }
 
     #[test]

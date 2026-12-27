@@ -609,7 +609,12 @@ pub fn spawn_fake_fish_in_water(
     max_x -= num2;
     // `:20510-20515` — `GetDisplayableDrops` + the empty-list early return
     // (NO draws when nothing is displayable).
-    let freqs = rules.displayable_drop_frequencies(ctx);
+    let freqs = {
+        let mut rule_rng = rule_random()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        rules.displayable_drop_frequencies(ctx, &mut *rule_rng)
+    };
     if freqs.is_empty() {
         return;
     }
@@ -2055,13 +2060,22 @@ impl FishDropRuleList {
     /// `FishDropRuleList.GetDisplayableDrops` (`FishDropRuleList.cs:23-46`):
     /// the visual-frequency list `SpawnFakeFishInWater` checks for emptiness
     /// and sums into `num6`. Only `MeetsConditions` filters (`:28` — the
-    /// rarity tier is not tested, the frequency is just read off the rule);
-    /// the per-rule item pick draws on the context-local `Random`, not
-    /// `Main.rand` (`:33`), so the item ids are not needed for stream parity.
-    pub fn displayable_drop_frequencies(&self, c: &FishingContext) -> Vec<f32> {
+    /// rarity tier is not tested, the frequency is just read off the rule).
+    /// A05-0092 / `:31-34`: every matching rule with a non-empty
+    /// `PossibleItems` draws `context.Random.NextFromList(PossibleItems)` on
+    /// the shared `Projectile._context.Random` stream (`rule_random()`), so
+    /// the draw is consumed here in rule order (stoppers included).
+    pub fn displayable_drop_frequencies(
+        &self,
+        c: &FishingContext,
+        rng: &mut dyn DropRng,
+    ) -> Vec<f32> {
         let mut out = Vec::new();
         for rule in &self.rules {
             if rule.conditions.iter().all(|cond| cond.matches(c)) {
+                if !rule.items.is_empty() {
+                    let _ = rng.next_range(0, rule.items.len() as i32);
+                }
                 out.push(rule.rarity.frequency_of_appearance_for_visuals());
                 if rule.is_stopper() {
                     break;
@@ -2897,6 +2911,92 @@ mod drop_rule_tests {
                 .any(|r| r.items == [2290u16].as_slice() && r.is_stopper()),
             "the surface 2290 Any 1/1 row is a full-rate stopper"
         );
+    }
+
+    /// A05-0092 — `FishDropRuleList.GetDisplayableDrops`
+    /// (`FishDropRuleList.cs:31-34`) draws
+    /// `context.Random.NextFromList(PossibleItems)` (one `Next(items.len())`)
+    /// for every displayable rule with a non-empty item list, in rule order
+    /// and stoppers included, before the rule walk.
+    #[test]
+    fn a05_0092_displayable_drops_consume_rule_random_draws() {
+        struct Ranges(Vec<(i32, i32)>);
+        impl DropRng for Ranges {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                self.0.push((min, max));
+                min
+            }
+            fn next_float(&mut self) -> f32 {
+                0.0
+            }
+        }
+        let rules = FishDropRuleList {
+            rules: vec![
+                FishRule {
+                    items: &[1, 2],
+                    num: 1,
+                    den: 1,
+                    rarity: FishRarity::Any,
+                    conditions: &[FishCondition::InLava],
+                },
+                FishRule {
+                    items: &[10, 11, 12],
+                    num: 1,
+                    den: 3,
+                    rarity: FishRarity::Rare,
+                    conditions: &[],
+                },
+                FishRule {
+                    items: &[20, 21],
+                    num: 1,
+                    den: 1,
+                    rarity: FishRarity::Any,
+                    conditions: &[],
+                },
+                FishRule {
+                    items: &[30],
+                    num: 1,
+                    den: 1,
+                    rarity: FishRarity::Common,
+                    conditions: &[],
+                },
+            ],
+        };
+        let mut rng = Ranges(Vec::new());
+        let freqs = rules.displayable_drop_frequencies(&base_ctx(), &mut rng);
+        assert_eq!(rng.0, vec![(0, 3), (0, 2)]);
+        assert_eq!(freqs, vec![0.4, 1.0]);
+        // An empty-items rule is a stopper (`FishDropRule.IsStopper` returns
+        // true when `PossibleItems.Length == 0`): no draw, its frequency is
+        // added, and the walk stops before the later rules.
+        let empty_stopper = FishDropRuleList {
+            rules: vec![
+                FishRule {
+                    items: &[],
+                    num: 1,
+                    den: 1,
+                    rarity: FishRarity::Any,
+                    conditions: &[],
+                },
+                FishRule {
+                    items: &[30],
+                    num: 1,
+                    den: 1,
+                    rarity: FishRarity::Common,
+                    conditions: &[],
+                },
+            ],
+        };
+        let mut rng2 = Ranges(Vec::new());
+        assert_eq!(
+            empty_stopper.displayable_drop_frequencies(&base_ctx(), &mut rng2),
+            vec![1.0]
+        );
+        assert!(rng2.0.is_empty(), "an empty-items rule draws nothing");
+        // The `SpawnFakeFishInWater` caller drives these draws on the shared
+        // `rule_random()` stream (the C# `Projectile._context.Random`).
+        assert!(include_str!("fishing.rs")
+            .contains("rules.displayable_drop_frequencies(ctx, &mut *rule_rng)"));
     }
 
     #[test]

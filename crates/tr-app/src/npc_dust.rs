@@ -382,10 +382,10 @@ pub fn dutchman_trail(
 /// Transform early-return (`NPC.cs:39820-39827`),
 /// so a transform tick draws nothing. The `ai[0] > 20f` gate
 /// (`NPC.cs:39829-39832`) returns before ANY draw: `ai[0] <= 20` rolls no
-/// `Next(2)` at all. `Vector2.Normalize` of a zero vector is NaN (XNA);
-/// the ring radius here (12 or 10) is never zero. The velocity follows
-/// the C# left-to-right f32 order
-/// (`NPC.cs:39850`: `((norm * 1.5f) * (10f - num*2f)) / 10f`).
+/// `Next(2)` at all. `Vector2.Normalize` (FNA) is the unguarded double-sqrt
+/// `1f / (float)Math.Sqrt(X*X+Y*Y)` (A02-0131); the ring radius here
+/// (12 or 10) is never zero. The velocity follows the C# left-to-right
+/// f32 order (`NPC.cs:39850`: `((norm * 1.5f) * (10f - num*2f)) / 10f`).
 pub fn stardust_cell_ring(
     cx: f32,
     cy: f32,
@@ -425,15 +425,12 @@ pub fn stardust_cell_ring(
         );
         if let Some(d) = dust.slots_mut().get_mut(idx) {
             d.position -= Vec2::new(2.0, 2.0);
-            let (mut nx, mut ny) = (cx - px, cy - py);
-            let len = (nx * nx + ny * ny).sqrt();
-            if len > 0.0 {
-                nx /= len;
-                ny /= len;
-            }
-            // `NPC.cs:39850`: left-to-right f32 evaluation —
+            // `NPC.cs:39850` — `Vector2.Normalize(center40 - vector197)` is
+            // FNA's unguarded `1f / (float)Math.Sqrt(X*X + Y*Y)` (A02-0131).
+            let n = normalize_xna(Vec2::new(cx - px, cy - py));
+            // Left-to-right f32 evaluation —
             // `Normalize(center - point) * 1.5f * (10f - num*2f) / 10f`.
-            let v = Vec2::new(nx, ny) * 1.5;
+            let v = n * 1.5;
             let v = v * (10.0 - (num1319 * 2) as f32);
             d.velocity = v / 10.0;
             d.no_gravity = true;
@@ -522,13 +519,11 @@ fn random_vector2(rng: &mut UnifiedRandom, min: f32, max: f32) -> Vec2 {
     Vec2::new(x, y)
 }
 
-/// `Vector2.Normalize` (XNA/FNA): `val = 1f / sqrt(x² + y²)` then both
-/// axes `*= val` — UNGUARDED, so a zero vector yields NaN exactly like the
-/// C# (0 * inf). The f32 sqrt of the f32 squared-sum (the port's
-/// `stardust_cell_ring` convention — NOT the double-sqrt `Distance`).
-fn normalize(v: Vec2) -> Vec2 {
-    let val = 1.0f32 / (v.x * v.x + v.y * v.y).sqrt();
-    Vec2::new(v.x * val, v.y * val)
+/// XNA `Vector2.Length()`: `(float)Math.Sqrt((double)(x*x + y*y))` — the
+/// f32 squared-sum widened to f64 for the root, cast back to f32 (the
+/// style99/100 `sqrt_f32` shape).
+fn length_xna(v: Vec2) -> f32 {
+    ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32
 }
 
 /// Sites 40397/40409 — the Solar Goop (519)'s launch burst + trail
@@ -607,7 +602,8 @@ pub fn solar_goop_trail(
                     d.no_light = true;
                 } else {
                     // DirectionFrom(dust.position) = Normalize(Center - pos).
-                    let speed = (d.velocity.x * d.velocity.x + d.velocity.y * d.velocity.y).sqrt();
+                    // `velocity.Length()` is the double-sqrt f32 cast (A02-0131).
+                    let speed = length_xna(d.velocity);
                     d.velocity = normalize_xna(Vec2::new(cx - d.position.x, cy - d.position.y)) * speed;
                 }
             }
@@ -668,7 +664,8 @@ pub fn ancient_light_trail(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let vlen = (vx * vx + vy * vy).sqrt();
+    // `:40471` — `velocity.Length()` is XNA's double-sqrt f32 cast (A02-0131).
+    let vlen = length_xna(Vec2::new(vx, vy));
     let bound = 10 - (vlen.min(7.0) as i32);
     for _ in 0..2 {
         if rng.next_max(bound) < 1 {
@@ -686,7 +683,8 @@ pub fn ancient_light_trail(
                     d.velocity *= 5.0;
                     d.no_light = true;
                 } else {
-                    let speed = (d.velocity.x * d.velocity.x + d.velocity.y * d.velocity.y).sqrt();
+                    // `:40486` — `velocity.Length()` (A02-0131).
+                    let speed = length_xna(d.velocity);
                     d.velocity = normalize_xna(Vec2::new(cx - d.position.x, cy - d.position.y)) * speed;
                 }
             }
@@ -903,8 +901,7 @@ pub fn sand_elemental_tether(
 
 /// FNA `Vector2.Normalize`: `val = 1f / (float)Math.Sqrt(X*X + Y*Y)`, then
 /// both axes `*= val` — UNGUARDED, so a zero vector yields NaN exactly like
-/// the C# (the `npc_ai_style117::normalize_xna` body). Local to this shard's
-/// window: the shared `normalize` above is left as is.
+/// the C# (the `npc_ai_style117::normalize_xna` body).
 fn normalize_xna(v: Vec2) -> Vec2 {
     let val = 1.0f32 / ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32;
     Vec2::new(v.x * val, v.y * val)
@@ -1546,7 +1543,9 @@ mod tests {
     /// c1167 — `NPC.cs:39850` evaluates the inward velocity left-to-right
     /// in f32: `Normalize(center - point) * 1.5f * (10f - num*2f) / 10f`.
     /// At `ai[0] = 200` (`num1319 = 1`) that is `((norm * 1.5) * 8) / 10`,
-    /// not the folded scalar `norm * (1.5 * 8 / 10)`.
+    /// not the folded scalar `norm * (1.5 * 8 / 10)`. `Vector2.Normalize`
+    /// (A02-0131) is FNA's unguarded `1f / (float)Math.Sqrt(X*X + Y*Y)`
+    /// reciprocal multiply, not `x / length`.
     #[test]
     fn stardust_ring_velocity_follows_csharp_f32_order() {
         let w = world();
@@ -1566,16 +1565,35 @@ mod tests {
         let radius = 12.0 - 2.0f32;
         let px = 1000.0 + ang.cos() as f32 * radius;
         let py = 1000.0 + ang.sin() as f32 * radius;
-        let (mut nx, mut ny) = (1000.0 - px, 1000.0 - py);
-        let len = (nx * nx + ny * ny).sqrt();
-        if len > 0.0 {
-            nx /= len;
-            ny /= len;
-        }
-        let v = Vec2::new(nx, ny) * 1.5;
+        let (nx, ny) = (1000.0 - px, 1000.0 - py);
+        // FNA `Vector2.Normalize`: sqrt in f64, cast to f32, reciprocal multiply.
+        let val = 1.0f32 / ((nx * nx + ny * ny) as f64).sqrt() as f32;
+        let v = Vec2::new(nx * val, ny * val) * 1.5;
         let v = v * (10.0 - 2.0);
         let expected = v / 10.0;
         assert_eq!(pool.slot(act[0]).velocity, expected);
+    }
+
+    /// A02-0131 — FNA `Vector2.Normalize` multiplies by the reciprocal
+    /// `1f / (float)Math.Sqrt(X*X + Y*Y)` (NOT `x / length`); the last bit
+    /// differs from the old division form (y here: ...109 vs ...111).
+    #[test]
+    fn a02_0131_normalize_xna_matches_fna_reciprocal() {
+        let n = normalize_xna(Vec2::new(0.0411, 0.0633));
+        assert_eq!(n, Vec2::new(0.5445691347122192, 0.8387159109115601));
+        let d = normalize_xna(Vec2::new(3.0, 4.0));
+        assert_eq!(d, Vec2::new(0.6000000238418579, 0.800000011920929));
+    }
+
+    /// A02-0131 — XNA `Vector2.Length()` (`NPC.cs:40423, 40471, 40486`):
+    /// the f32 squared-sum widened to f64 for the root, cast back to f32.
+    #[test]
+    fn a02_0131_length_xna_widens_the_sum_to_f64() {
+        for (x, y) in [(3.0f32, 4.0f32), (0.3, 0.0), (0.06, -0.12), (1.0, 1.0)] {
+            let expected = ((x * x + y * y) as f64).sqrt() as f32;
+            assert_eq!(length_xna(Vec2::new(x, y)), expected, "({x}, {y})");
+        }
+        assert_eq!(length_xna(Vec2::new(3.0, 4.0)), 5.0);
     }
 
     /// W4-e2 — sites 37139/37148: nine dusts (6 + 3), all type 229,
@@ -1676,7 +1694,8 @@ mod tests {
                     d.no_gravity = false;
                     d.no_light = true;
                 } else {
-                    let speed = d.velocity.length();
+                    let v = d.velocity;
+                    let speed = ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32;
                     let n = normalize_xna(Vec2::new(515.0 - d.position.x, 515.0 - d.position.y));
                     d.velocity = n * speed;
                 }
@@ -1726,7 +1745,8 @@ mod tests {
                         d.velocity *= 5.0;
                         d.no_light = true;
                     } else {
-                        let speed = d.velocity.length();
+                        let v = d.velocity;
+                        let speed = ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32;
                         d.velocity = normalize_xna(Vec2::new(612.0 - d.position.x, 612.0 - d.position.y)) * speed;
                     }
                 }

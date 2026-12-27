@@ -115,15 +115,21 @@ pub fn cancel(app: &mut App, quiet: bool) {
 
 /// `Main.BuyHairWindow` (`Main.cs:44832-44840`): sound 18, close the
 /// window, `SetTalkNPC(-1)` (unconditional — the buy always ends the talk),
-/// `npcChatCornerItem = 0`. The bought style/colour STAY on the player (the
-/// cancel's restore is the only revert). The `NetMessage.SendData(4)`
-/// (`:44838`) is the MP player-sync, unported; `FixItemsUsingPlayerColours`
-/// (`:44839`) is implicit as in `cancel` (live player colours, no cache).
+/// `npcChatCornerItem = 0`, then `NetMessage.SendData(4)` (`:44838`) so the
+/// bought hair style/colour sync to the server/peers (A08-0067). The bought
+/// style/colour STAY on the player (the cancel's restore is the only
+/// revert). `FixItemsUsingPlayerColours` (`:44839`) is implicit as in
+/// `cancel` (live player colours, no cache).
 pub fn buy(app: &mut App) {
     app.audio.play_single_voice("Coins", -1.0, -1.0); // `:44834` — sound 18 (d79 case-18 pool path, no draws/no Stop)
     app.hair_window = false; // `:44835`
     app.set_talk_npc(None); // `:44836` — SetTalkNPC(-1), both latches reset
     // `:44837` — npcChatCornerItem = 0 (the port carries no corner item).
+    // `:44838` — NetMessage.SendData(4, -1, -1, null, myPlayer): unconditional
+    // player-info re-push (client → server, host → broadcast, SP no-op),
+    // carrying hair/hair_dye/hair_color (A08-0067 / Main.cs:44838).
+    app.send_player_identity_push();
+    // `:44839` — FixItemsUsingPlayerColours is implicit (live player colours).
 }
 
 /// `Main.DrawHairWindow`'s force-close gate (`Main.cs:44858-44862`): the
@@ -389,7 +395,7 @@ fn in_rect_inclusive(mouse: Vec2, r: [f32; 4]) -> bool {
 fn label_size(app: &App, text: &str) -> (f32, f32) {
     let w = crate::ui::text::ui_font_width(&app.lookups, text, 1.0)
         .unwrap_or(text.chars().count() as f32 * 8.0);
-    let h = crate::ui::text::ui_font_height(&app.lookups, 1.0).unwrap_or(8.0);
+    let h = crate::ui::text::ui_font_text_height(&app.lookups, text, 1.0).unwrap_or(8.0);
     (w, h)
 }
 
@@ -660,6 +666,39 @@ mod tests {
         assert_eq!(app.player.as_ref().unwrap().hair, 9, "the bought style stays");
         assert_eq!(app.player.as_ref().unwrap().hair_color, [99, 99, 99]);
         assert_eq!(app.audio.played_count(), before + 1, "sound 18");
+    }
+
+    /// A08-0067 — `Main.BuyHairWindow` (`Main.cs:44838`):
+    /// `NetMessage.SendData(4, -1, -1, null, myPlayer)` is an unconditional
+    /// player-info re-push at the tail of `buy` (after the close + talk end),
+    /// so the bought hair/hair colour reach the server/peers. A real wire
+    /// witness needs a loopback socket (no network in unit tests), so this
+    /// scans the production text only (before `#[cfg(test)]`): the call sits
+    /// inside `buy`, after `set_talk_npc`, with no guard before it.
+    #[test]
+    fn a08_0067_buy_pushes_player_info_after_closing() {
+        let src = include_str!("hair_window.rs");
+        let production = src
+            .split_once("#[cfg(test)]")
+            .map_or(src, |(production, _)| production);
+        let body = production
+            .split_once("pub fn buy(app: &mut App) {")
+            .and_then(|(_, rest)| rest.split_once("\n}"))
+            .map_or("", |(body, _)| body);
+        let call = body
+            .find("app.send_player_identity_push();")
+            .expect("A08-0067: buy must re-push 4 PlayerInfo (NetMessage.SendData(4))");
+        let talk = body
+            .find("app.set_talk_npc(None);")
+            .expect("the talk close precedes the push");
+        assert!(
+            call > talk,
+            "SendData(4) is the unconditional tail after SetTalkNPC(-1) (Main.cs:44836-44838)"
+        );
+        assert!(
+            !body[..call].contains("if "),
+            "the SendData(4) push is not gated by net mode"
+        );
     }
 
     /// The force-close gate (`:44858-44862`): each of the six conditions

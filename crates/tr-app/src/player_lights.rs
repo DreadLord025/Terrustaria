@@ -584,6 +584,16 @@ pub(crate) fn held_item_dust_draws(app: &mut crate::app::App) {
                 d.no_gravity = roll != 0;
                 d.velocity *= 0.3;
                 d.velocity.y -= 1.5;
+                // `:50530`/`:50555` — RotatedRelativePoint on the dust position.
+                if let Some(pl) = app.player.as_ref() {
+                    d.position = pl.rotated_relative_point(d.position, 0);
+                }
+                // `:50531-50535`/`:50556-50560` — the Rainbow Torch
+                // (`TorchID.Dust == 66`): disco colour, forced noGravity.
+                if dust_ty == 66 {
+                    d.color = Color::new(app.disco[0], app.disco[1], app.disco[2], 255);
+                    d.no_gravity = true;
+                }
             }
         }
     }
@@ -614,6 +624,10 @@ pub(crate) fn held_item_dust_draws(app: &mut crate::app::App) {
                 d.no_gravity = roll != 0;
                 d.velocity *= 0.3;
                 d.velocity.y -= 1.5;
+                // `:50588`/`:50608` — RotatedRelativePoint on the dust position.
+                if let Some(pl) = app.player.as_ref() {
+                    d.position = pl.rotated_relative_point(d.position, 0);
+                }
             }
         }
     } else if kind == 148 && !pulley {
@@ -641,6 +655,10 @@ pub(crate) fn held_item_dust_draws(app: &mut crate::app::App) {
                 d.no_gravity = roll != 0;
                 d.velocity *= 0.3;
                 d.velocity.y -= 1.5;
+                // `:50636`/`:50656` — RotatedRelativePoint on the dust position.
+                if let Some(pl) = app.player.as_ref() {
+                    d.position = pl.rotated_relative_point(d.position, 0);
+                }
             }
         }
     } else if kind == 3117 && !wet && !pulley {
@@ -669,6 +687,10 @@ pub(crate) fn held_item_dust_draws(app: &mut crate::app::App) {
                 d.no_gravity = roll != 0;
                 d.velocity *= 0.3;
                 d.velocity.y -= 1.5;
+                // `:50685`/`:50704` — RotatedRelativePoint on the dust position.
+                if let Some(pl) = app.player.as_ref() {
+                    d.position = pl.rotated_relative_point(d.position, 0);
+                }
             }
         }
     }
@@ -677,8 +699,17 @@ pub(crate) fn held_item_dust_draws(app: &mut crate::app::App) {
     // gate is `(type == 3542 && handPosition.HasValue) & flag`; the port's
     // `HandPosition` folds to present.
     if kind == 3542 && flag {
+        // `:50849` — `vector3 = handPosition.Value - velocity`; `handPosition`
+        // is `HandPosition` (`:50433`), the port's `Player::hand_position`.
+        let (hand, vel) = app
+            .player
+            .as_ref()
+            .map_or((Vec2::ZERO, Vec2::ZERO), |pl| {
+                (pl.hand_position(), Vec2::new(pl.vx, pl.vy))
+            });
+        let vector3 = hand - vel;
         for _ in 0..4 {
-            let _ = crate::player_dust::nd(
+            let idx = crate::player_dust::nd(
                 app,
                 center,
                 0,
@@ -690,12 +721,34 @@ pub(crate) fn held_item_dust_draws(app: &mut crate::app::App) {
                 Color::default(),
                 1.3,
             );
+            // `:50853-50857` — NewDust's result is overwritten: position =
+            // hand - velocity, velocity zeroed then re-given the player
+            // velocity, noGravity, fadeIn 1.
+            if idx != DUST_SENTINEL {
+                let d = app.dust.slot_mut(idx);
+                d.position = vector3;
+                d.velocity = Vec2::ZERO;
+                d.no_gravity = true;
+                d.fade_in = 1.0;
+                d.velocity += vel;
+            }
             if app.rngs.stream(UpdatePlayers).next_max(2) == 0 {
                 let rng = app.rngs.stream(UpdatePlayers);
-                let _ = rng.next_float(); // Utils.RandomVector2 X
-                let _ = rng.next_float(); // Utils.RandomVector2 Y
-                let _ = rng.next_float(); // scale += Main.rand.NextFloat()
-                let _ = rng.next_max(2); // nested customData roll
+                // `:50858` — `Utils.RandomVector2(Main.rand, -4f, 4f)`: X then Y.
+                let jitter = Vec2::new(
+                    8.0 * rng.next_float() - 4.0,
+                    8.0 * rng.next_float() - 4.0,
+                );
+                let scale_inc = rng.next_float(); // `:50859` scale += NextFloat()
+                let nested = rng.next_max(2); // `:50860` nested Next(2)
+                if idx != DUST_SENTINEL {
+                    let d = app.dust.slot_mut(idx);
+                    d.position += jitter;
+                    d.scale += scale_inc;
+                    if nested == 0 {
+                        d.custom_player = true;
+                    }
+                }
             }
         }
     }
@@ -723,6 +776,60 @@ pub(crate) fn held_item_dust_draws(app: &mut crate::app::App) {
                 d.velocity = (d.position - queen_anchor).normalize_or_zero() * 0.2;
             }
         }
+    }
+}
+
+/// A07-0210 / `Player.cs:51153-51158` — `ItemCheck_ApplyHoldStyle`'s Lawn
+/// Mower (4049) stealth dust: at rest (`itemAnimation == 0`, the caller's
+/// gate), `holdStyle == 1 && !pulley`, behind `CanVisuallyHoldItem`, with
+/// `stealth >= 1f`: `Main.rand.Next(4) == 0` spawns dust 31 at
+/// `Center + (direction * 23, gravDir * 6f)` with alpha 127 and scale 0.7,
+/// then `noGravity = true` and velocity `NextVector2Circular(1, 1) + (0, -1)`.
+/// The two `NextVector2Circular` floats are drawn even if the pool refuses the
+/// slot (the C# writes `Main.dust[6000]` / evaluates the RHS unconditionally).
+pub(crate) fn lawn_mower_stealth_dust(app: &mut crate::app::App) {
+    use crate::app::RngKey::UpdatePlayers;
+    use tr_core::particles::{Color, DUST_SENTINEL};
+
+    let held = app.inventory[app.selected];
+    if held.count == 0 || held.kind != 4049 {
+        return;
+    }
+    let Some(p) = app.player.as_ref() else {
+        return;
+    };
+    if p.pulley || p.stealth < 1.0 {
+        return;
+    }
+    // `CanVisuallyHoldItem` (`Player.cs:50893-50896`): the only holdStyle-1
+    // refusal is the mount gate (`DontHoldItems`: 55/56/61).
+    if p.mount.is_active() && matches!(p.mount.kind(), 55 | 56 | 61) {
+        return;
+    }
+    let dir = p.facing as f32;
+    let grav = p.grav_dir;
+    let (cx, cy) = p.center();
+    let pos = Vec2::new(cx, cy) + Vec2::new(dir * 23.0, grav * 6.0);
+    if app.rngs.stream(UpdatePlayers).next_max(4) != 0 {
+        return;
+    }
+    let ctx = app.spawn_ctx();
+    let idx = app.dust.new_dust_perfect(
+        app.rngs.stream(UpdatePlayers),
+        &ctx,
+        &app.world,
+        pos,
+        31,
+        Some(Vec2::ZERO),
+        127,
+        Color::default(),
+        0.7,
+    );
+    let vel = next_vec_circular(app.rngs.stream(UpdatePlayers), 1.0, 1.0) + Vec2::new(0.0, -1.0);
+    if idx != DUST_SENTINEL {
+        let d = app.dust.slot_mut(idx);
+        d.no_gravity = true;
+        d.velocity = vel;
     }
 }
 
@@ -964,10 +1071,15 @@ pub(crate) fn held_item_lights(
     if kind == 4776 {
         let off = if dir < 0.0 { -16.0 } else { 6.0 };
         let rgb = [0.9, 0.35, 1.0];
-        let (px, py) = light_tile(p.rotated_relative_point(
+        let anchor = p.rotated_relative_point(
             Vec2::new(loc.x + off + p.vx, loc.y - 14.0) + pos,
             0,
-        ));
+        );
+        // `:50823` — `pos16.ToTileCoordinates()` (`Utils.cs:1893`) is
+        // `(int)vec.X >> 4`, flooring negatives, unlike the truncating
+        // `(int)(v / 16f)` of the `Lighting.AddLight(Vector2, …)` overload
+        // (`light_tile`, kept for the centre `AddLight` at `:50827`).
+        let (px, py) = ((anchor.x as i32) >> 4, (anchor.y as i32) >> 4);
         let env = crate::tile_lights::CastLightEnv {
             rgb,
             origin: Vec2::new(px as f32, py as f32),
@@ -2116,5 +2228,294 @@ mod tests {
         assert_eq!(lights[0], (10, 12, [0.65, 0.4, 0.1]));
         assert_eq!(lights[1], (10, 12, [0.3, 0.8, 1.1]));
         assert_eq!(lights[2], (10, 12, [0.1, 0.2, 0.45]));
+    }
+
+    /// Minimal App rig for the `held_item_dust_draws` tests (M019): a 64×800
+    /// world, full dust budget, camera on the player (the `NewDust` off-screen
+    /// cull passes), player at (160, 176) facing right, holding `kind` in the
+    /// selected slot, the `UpdatePlayers` stream pinned to `seed`.
+    fn dust_rig(kind: u16, seed: i32) -> crate::app::App {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = World::new("t".into(), 64, 800);
+        app.gfx_quality.max_dust_to_draw = 6000;
+        app.camera = Vec2::new(170.0, 197.0);
+        let mut p = Player::spawn(&app.world);
+        p.x = 160.0;
+        p.y = 176.0;
+        p.facing = 1;
+        p.vx = 0.0;
+        p.vy = 0.0;
+        p.stealth = 1.0;
+        p.held_item_kind = kind;
+        app.player = Some(p);
+        app.selected = 0;
+        app.inventory[app.selected] = crate::item::ItemSlot {
+            kind,
+            name: "",
+            count: 1,
+            prefix: 0,
+        };
+        *app.rngs.stream(crate::app::RngKey::UpdatePlayers) =
+            tr_core::UnifiedRandom::new(seed);
+        app
+    }
+
+    /// The first seed whose FIRST `Next(max)` on the `UpdatePlayers` stream is
+    /// 0 (every dust arm's gate draw is the stream's first draw).
+    fn dust_gate_seed(max: i32) -> i32 {
+        (0..100_000)
+            .find(|s| tr_core::UnifiedRandom::new(*s).next_max(max) == 0)
+            .expect("a seed with a zero gate roll")
+    }
+
+    fn active_dusts(app: &crate::app::App) -> Vec<tr_core::particles::Dust> {
+        app.dust
+            .slots()
+            .iter()
+            .filter(|d| d.active)
+            .copied()
+            .collect()
+    }
+
+    /// A01-0060 — `Player.cs:50531-50535` / `:50556-50560`: the Rainbow Torch
+    /// (`3045` → hold style 3045 → TorchID 14 → `TorchID.Dust == 66`) sets
+    /// `dust.color = new Color(DiscoR, DiscoG, DiscoB)` and forces
+    /// `noGravity = true` even when the `Next(3)` roll left it false.
+    #[test]
+    fn a01_0060_rainbow_torch_dust_gets_disco_colour_and_no_gravity() {
+        // Gate hit (Next(30) == 0) AND the Next(3) roll == 0 after the six
+        // default Dust.NewDust draws (type 66 has no per-type draw).
+        let seed = (0..100_000)
+            .find(|&s| {
+                let mut r = tr_core::UnifiedRandom::new(s);
+                if r.next_max(30) != 0 {
+                    return false;
+                }
+                for _ in 0..6 {
+                    let _ = r.next();
+                }
+                r.next_max(3) == 0
+            })
+            .expect("a seed with gate hit and roll == 0");
+        let mut app = dust_rig(3045, seed);
+        app.disco = [12, 200, 77];
+        held_item_dust_draws(&mut app);
+        let dust = active_dusts(&app);
+        assert_eq!(dust.len(), 1, "one torch dust on the gate hit");
+        let d = dust[0];
+        assert_eq!(d.dust_type, 66, "3045 -> TorchID 14 -> TorchID.Dust 66");
+        assert_eq!(
+            d.color,
+            tr_core::particles::Color::new(12, 200, 77, 255),
+            "the 66 branch writes the disco RGB at alpha 255"
+        );
+        assert!(d.no_gravity, "the 66 branch forces noGravity even on roll == 0");
+    }
+
+    /// A01-0061 — `Player.cs:50530`/`:50555`/`:50588`/`:50608`/`:50636`/
+    /// `:50656`/`:50685`/`:50704`: the torch, 105/713, 148 and 3117 dust
+    /// positions pass through `RotatedRelativePoint` after the velocity write.
+    /// Compare the same seed at `fullRotation = 0` (identity) and `!= 0`.
+    #[test]
+    fn a01_0061_held_dust_positions_rotate_with_full_rotation() {
+        for (kind, gate, dust_ty) in [(8u16, 30, 6), (105, 20, 6), (148, 10, 172), (3117, 10, 242)] {
+            let seed = dust_gate_seed(gate);
+            let mut flat = dust_rig(kind, seed);
+            held_item_dust_draws(&mut flat);
+            let p0 = active_dusts(&flat);
+            assert_eq!(p0.len(), 1, "kind {kind}: one dust on the gate hit");
+            assert_eq!(p0[0].dust_type, dust_ty, "kind {kind}: dust type");
+
+            let mut spun = dust_rig(kind, seed);
+            {
+                let p = spun.player.as_mut().unwrap();
+                p.full_rotation = 1.25;
+                p.sleeping = false;
+            }
+            held_item_dust_draws(&mut spun);
+            let p1 = active_dusts(&spun);
+            assert_eq!(p1.len(), 1, "kind {kind}: one dust on the gate hit");
+            let want = spun
+                .player
+                .as_ref()
+                .unwrap()
+                .rotated_relative_point(p0[0].position, 0);
+            assert!(
+                (p1[0].position - want).length() < 1e-3,
+                "kind {kind}: dust must ride RotatedRelativePoint at fullRotation != 0 \
+                 (got {:?}, want {want:?}, unrotated {:?})",
+                p1[0].position,
+                p0[0].position
+            );
+            assert!(
+                (p1[0].position - p0[0].position).length() > 1.0,
+                "kind {kind}: the rotation actually moves the dust"
+            );
+        }
+    }
+
+    /// A01-0062 — `Player.cs:50849-50861`: each of the four Shellphone 3542
+    /// beacon dusts is overwritten after `NewDust(242)`: position =
+    /// HandPosition - velocity, velocity zeroed then += player velocity,
+    /// noGravity, fadeIn 1; on `Next(2) == 0` position += RandomVector2(-4,4),
+    /// scale += NextFloat and the nested `Next(2) == 0` tags `customData = this`.
+    #[test]
+    fn a01_0062_shellphone_beacon_dust_applies_the_csharp_overrides() {
+        let seed = 0x3542;
+        let mut app = dust_rig(3542, seed);
+        {
+            let p = app.player.as_mut().unwrap();
+            p.vx = 3.5;
+            p.vy = -1.25;
+        }
+        let (hand, vel) = {
+            let p = app.player.as_ref().unwrap();
+            (p.hand_position(), Vec2::new(p.vx, p.vy))
+        };
+        held_item_dust_draws(&mut app);
+        let dust = active_dusts(&app);
+        assert_eq!(dust.len(), 4, "the 3542 loop spawns four dusts");
+
+        // Independent replay of the UpdatePlayers stream: per dust the seven
+        // NewDust(242) draws (default block + the type-242 velocity.Y tweak),
+        // then Next(2), and on a hit RandomVector2 X/Y + NextFloat + nested
+        // Next(2).
+        let mut r = tr_core::UnifiedRandom::new(seed);
+        for (i, d) in dust.iter().enumerate() {
+            let _ = r.next_max(1); // pos.x (max(0, 5) - 4)
+            let _ = r.next_max(1); // pos.y
+            let _ = r.next_range(-20, 21); // velocity.x
+            let _ = r.next_range(-20, 21); // velocity.y
+            let _ = r.next_max(3); // frame row
+            // `Dust.cs:221-225`: the type-242 tweak arm also multiplies the
+            // scale by 0.7 before the inner branch's `scale += NextFloat()`.
+            let base_scale = (1.0 + r.next_range(-20, 21) as f32 * 0.01) * 1.3 * 0.7;
+            let _ = r.next_range(-10, 6); // type-242 velocity.Y tweak
+            assert_eq!(d.dust_type, 242, "dust {i}");
+            assert!(d.no_gravity, "dust {i}: noGravity = true (:50855)");
+            assert_eq!(d.fade_in, 1.0, "dust {i}: fadeIn = 1 (:50856)");
+            assert_eq!(
+                d.velocity, vel,
+                "dust {i}: velocity zeroed then += player velocity (:50854/:50857)"
+            );
+            let mut want_pos = hand - vel;
+            let mut want_scale = base_scale;
+            let mut want_custom = false;
+            if r.next_max(2) == 0 {
+                let rx = 8.0 * r.next_float() - 4.0;
+                let ry = 8.0 * r.next_float() - 4.0;
+                let inc = r.next_float();
+                let nested = r.next_max(2) == 0;
+                want_pos += Vec2::new(rx, ry);
+                want_scale += inc;
+                want_custom = nested;
+            }
+            assert!(
+                (d.position - want_pos).length() < 1e-3,
+                "dust {i}: position {:?} vs {want_pos:?}",
+                d.position
+            );
+            assert!(
+                (d.scale - want_scale).abs() < 1e-4,
+                "dust {i}: scale {} vs {want_scale}",
+                d.scale
+            );
+            assert_eq!(d.custom_player, want_custom, "dust {i}: customData = this (:50860)");
+        }
+    }
+
+    /// A01-0063 — `Player.cs:50823` + `Utils.cs:1893`: the Fairy Glowstick
+    /// 4776 `FloodFillTile` origin is `pos16.ToTileCoordinates()` =
+    /// `((int)x >> 4, (int)y >> 4)`, not the truncating `(int)(v / 16f)` of
+    /// the `AddLight(Vector2)` overload. With the anchor at y = -10 the shift
+    /// lands on tile row -1 (out of world → FloodFillTile returns at once),
+    /// while truncation would land on row 0 and flood inside the world.
+    #[test]
+    fn a01_0063_fairy_glowstick_flood_anchor_uses_to_tile_coordinates_shift() {
+        let mut p = player();
+        p.x = 160.0;
+        p.y = -20.0; // anchor y = p.y + 24 - 14 = -10
+        p.facing = 1;
+        p.vx = 0.0;
+        p.vy = 0.0;
+        let mut w = World::new("t".into(), 64, 800);
+        for y in 0..24 {
+            for x in 0..24 {
+                let t = w.tile_mut(x, y).unwrap();
+                t.kind = 4;
+                t.flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        let lights = held_item_lights(&p, 4776, 20.0, zones(), &w, &params());
+        // Only the centre `AddLight(pos16, rgb)` line (`:50827`, truncating
+        // `light_tile`): x = 160 + 10 + 12 - 2 + 6 = 186 → 11; y = -10 → 0.
+        assert_eq!(
+            lights,
+            vec![(11, 0, [0.9, 0.35, 1.0])],
+            "the flood is refused at tile row -1; only the centre AddLight remains"
+        );
+    }
+
+    /// A07-0210 — `Player.cs:51153-51158`: Lawn Mower (4049) holdStyle-1
+    /// stealth dust at rest with `stealth >= 1`: `Main.rand.Next(4) == 0`
+    /// spawns dust 31 at `Center + (direction * 23, gravDir * 6)`, alpha 127,
+    /// scale 0.7, `noGravity = true`, velocity `NextVector2Circular(1,1) +
+    /// (0, -1)`.
+    #[test]
+    fn a07_0210_lawn_mower_stealth_dust_rolls_and_spawns_type_31() {
+        let seed = dust_gate_seed(4);
+        let mut app = dust_rig(4049, seed);
+        {
+            let p = app.player.as_mut().unwrap();
+            p.facing = -1;
+            p.grav_dir = -1.0;
+        }
+        lawn_mower_stealth_dust(&mut app);
+        let dust = active_dusts(&app);
+        assert_eq!(dust.len(), 1, "one dust on the Next(4) == 0 hit");
+        let d = dust[0];
+        assert_eq!(d.dust_type, 31);
+        assert!(d.no_gravity);
+        assert_eq!(d.alpha, 127);
+        // Center (170, 197) + (direction * 23, gravDir * 6) = (147, 191).
+        assert!((d.position.x - 147.0).abs() < 1e-4, "{:?}", d.position);
+        assert!((d.position.y - 191.0).abs() < 1e-4, "{:?}", d.position);
+        // Replay the UpdatePlayers stream: Next(4), the six NewDust(0x0)
+        // default draws (type 31 has no per-type tweak), then
+        // NextVector2Circular(1,1) + (0,-1).
+        let mut r = tr_core::UnifiedRandom::new(seed);
+        assert_eq!(r.next_max(4), 0);
+        let _ = r.next_max(1);
+        let _ = r.next_max(1);
+        let _ = r.next_range(-20, 21);
+        let _ = r.next_range(-20, 21);
+        let _ = r.next_max(3);
+        let _ = r.next_range(-20, 21); // scale draw
+        let want_vel = next_vec_circular(&mut r, 1.0, 1.0) + Vec2::new(0.0, -1.0);
+        assert!(
+            (d.velocity - want_vel).length() < 1e-5,
+            "{:?} vs {:?}",
+            d.velocity,
+            want_vel
+        );
+        assert!((d.scale - 0.7).abs() <= 0.14 + 1e-4, "scale {}", d.scale);
+
+        // Not full stealth: no roll, no dust.
+        let mut low = dust_rig(4049, seed);
+        low.player.as_mut().unwrap().stealth = 0.99;
+        lawn_mower_stealth_dust(&mut low);
+        assert!(active_dusts(&low).is_empty());
+        // A non-zero first Next(4): no dust.
+        let miss = (0..100_000)
+            .find(|s| tr_core::UnifiedRandom::new(*s).next_max(4) != 0)
+            .unwrap();
+        let mut other = dust_rig(4049, miss);
+        lawn_mower_stealth_dust(&mut other);
+        assert!(active_dusts(&other).is_empty());
+        // Pulley refuses the holdStyle-1 visual hold.
+        let mut rope = dust_rig(4049, seed);
+        rope.player.as_mut().unwrap().pulley = true;
+        lawn_mower_stealth_dust(&mut rope);
+        assert!(active_dusts(&rope).is_empty());
     }
 }

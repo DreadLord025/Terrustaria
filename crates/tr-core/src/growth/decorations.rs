@@ -88,13 +88,18 @@ fn tile_frame_single(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom)
 /// and 6-9 (c28178-c28183). `reframe_tiles_area` is cosmetic-only and skipped
 /// frame-important tiles, so the `Check*` dispatch runs here (c3046/c3048/
 /// c3049). The reset roll is drawn from the CALLER's `genRand` stream, like
-/// the C# `WorldGen.genRand` (W4-g83 contract §2).
-pub(super) fn square_tile_frame_runtime(
+/// the C# `WorldGen.genRand` (W4-g83 contract §2). The dispatch's `TileKill`
+/// record (the nested `Check*` → `KillTile` drops/events/liquid wakes, e.g.
+/// `CheckCatTail` `:59483`, `CheckUnderwaterPlant` `:59174`/`:59179`,
+/// `CheckDye` `:86753-86755`) is handed to the caller's growth-kill sink
+/// instead of being discarded (A05-0098).
+pub(crate) fn square_tile_frame_runtime(
     world: &mut World,
     cx: i32,
     cy: i32,
     reset: bool,
     rng: &mut UnifiedRandom,
+    mut kills: Option<&mut dyn crate::growth::GrowthSink>,
 ) {
     // `SquareTileFrame(i, j)` (`:81695-81705`) walks x-outer, y-inner.
     const SQUARE_FRAME_ORDER: [(i32, i32); 9] = [
@@ -163,6 +168,11 @@ pub(super) fn square_tile_frame_runtime(
             let t = &mut world.tiles[idx];
             t.frame_x = fx;
             t.frame_y = fy;
+        }
+    }
+    if !kill.is_blank() {
+        if let Some(sink) = kills.as_mut() {
+            sink.kill(world, rng, kill);
         }
     }
 }
@@ -331,7 +341,7 @@ pub fn check_cat_tail(
                 // (`TileFrameImportant` case 519, `:86480-86481`); the
                 // cosmetic-only `reframe_tiles_area` skipped frame-important
                 // tiles and made this a no-op (c3046).
-                square_tile_frame_runtime(world, x, i, true, rng);
+                square_tile_frame_runtime(world, x, i, true, rng, super::reborrow_sink(&mut kills));
             }
         }
     } else {
@@ -435,7 +445,7 @@ pub fn grow_cat_tail(
         if let Some(t) = world.tile_mut(x, num) {
             t.frame_x = 18;
         }
-        square_tile_frame_runtime(world, x, num, true, rng);
+        square_tile_frame_runtime(world, x, num, true, rng, super::reborrow_sink(&mut kills));
     } else if frame_x == 18 {
         // `:59616-59631`: the stalk grows its paired tip cell above.
         let len = 18 * rng.next_range(2, 5) as i16;
@@ -443,7 +453,7 @@ pub fn grow_cat_tail(
             t.frame_x = len;
         }
         place_above(world, 90);
-        square_tile_frame_runtime(world, x, num, true, rng);
+        square_tile_frame_runtime(world, x, num, true, rng, super::reborrow_sink(&mut kills));
     } else if frame_x == 90 {
         // `:59632-59674`: the tip arms — the submerged arm takes the 108 tip,
         // the dry arm dies at `Next(3)` or takes a 126/144/162 tip with its
@@ -459,7 +469,7 @@ pub fn grow_cat_tail(
                 }
                 place_above(world, 90);
                 // `SquareTileFrame(x, num)` (`:59646`).
-                square_tile_frame_runtime(world, x, num, true, rng);
+                square_tile_frame_runtime(world, x, num, true, rng, super::reborrow_sink(&mut kills));
             } else {
                 let pick = rng.next_max(3) as i16;
                 if let Some(t) = world.tile_mut(x, num) {
@@ -467,7 +477,7 @@ pub fn grow_cat_tail(
                 }
                 place_above(world, 180 + pick * 18);
                 // `SquareTileFrame(x, num)` (`:59659`).
-                square_tile_frame_runtime(world, x, num, true, rng);
+                square_tile_frame_runtime(world, x, num, true, rng, super::reborrow_sink(&mut kills));
             }
         } else {
             if let Some(t) = world.tile_mut(x, num) {
@@ -475,91 +485,12 @@ pub fn grow_cat_tail(
             }
             place_above(world, 90);
             // `SquareTileFrame(x, num)` (`:59672`).
-            square_tile_frame_runtime(world, x, num, true, rng);
+            square_tile_frame_runtime(world, x, num, true, rng, super::reborrow_sink(&mut kills));
         }
     }
     // `:59675`: the final reframe of the cell pair, `resetFrame: false`,
     // still dispatching the 519 `CheckCatTail` (`:86480-86481`).
-    square_tile_frame_runtime(world, x, num - 1, false, rng);
-}
-
-/// [`square_tile_frame_runtime`] with the dispatch's `TileKill` record handed
-/// to the caller's growth-kill sink — the same ordered 3×3 walk (per-cell
-/// `TileFrame` dispatch through `tile_frame_at_reset` on the caller's `genRand`,
-/// then the non-important cosmetic pass), except the C# `CheckUnderwaterPlant`
-/// kills (`WorldGen.cs:59174`/`:59179`, `:86483-86485`) are not discarded. Used
-/// by the `PlaceTile(549)` runtime path (c28195/c28196).
-fn square_tile_frame_runtime_sink(
-    world: &mut World,
-    cx: i32,
-    cy: i32,
-    reset: bool,
-    rng: &mut UnifiedRandom,
-    kills: &mut Option<&mut dyn crate::growth::GrowthSink>,
-) {
-    // `SquareTileFrame(i, j)` (`:81695-81705`) walks x-outer, y-inner.
-    const SQUARE_FRAME_ORDER: [(i32, i32); 9] = [
-        (-1, -1),
-        (-1, 0),
-        (-1, 1),
-        (0, -1),
-        (0, 0),
-        (0, 1),
-        (1, -1),
-        (1, 0),
-        (1, 1),
-    ];
-    let mut destroy_object = false;
-    let mut kill = crate::edit::TileKill::default();
-    for (dx, dy) in SQUARE_FRAME_ORDER {
-        let (x, y) = (cx + dx, cy + dy);
-        crate::edit::tile_frame_at_reset(
-            world,
-            x,
-            y,
-            reset && dx == 0 && dy == 0,
-            &mut destroy_object,
-            &mut kill,
-            rng,
-        );
-        if x <= 5 || y <= 5 || x >= world.width - 5 || y >= world.height - 5 {
-            continue;
-        }
-        if crate::framing::generating_world() {
-            // `WorldGen.cs:82889`: no `TileFrameCosmetic` while generating
-            // (A06-0007); the check dispatch above already ran.
-            continue;
-        }
-        let Some(t) = cell(world, x, y) else { continue };
-        if !t.active() {
-            continue;
-        }
-        let important = crate::tileobject::frame_important(t.kind)
-            || world
-                .frame_important
-                .get(t.kind as usize)
-                .copied()
-                .unwrap_or(false);
-        if important {
-            continue;
-        }
-        let idx = world.index(x, y);
-        let variant = if reset && dx == 0 && dy == 0 {
-            let rolled = rng.next_range(0, 3) as usize;
-            world.set_frame_number(idx, rolled as u8);
-            rolled
-        } else {
-            world.frame_number(idx) as usize
-        };
-        if let Some((fx, fy)) = crate::framing::frame_of_variant(world, x, y, variant) {
-            let t = &mut world.tiles[idx];
-            t.frame_x = fx;
-            t.frame_y = fy;
-        }
-    }
-    if let Some(sink) = kills.as_mut() {
-        sink.kill(world, rng, kill);
-    }
+    square_tile_frame_runtime(world, x, num - 1, false, rng, super::reborrow_sink(&mut kills));
 }
 
 /// `WorldGen.PlaceUnderwaterPlant` (`WorldGen.cs:59113-59131`) at its
@@ -624,8 +555,8 @@ fn place_underwater_plant_runtime_sink(
     // cosmetic-only `reframe_tiles_area` skipped the other important
     // neighbours. The `CheckUnderwaterPlant` kills (`:59174`/`:59179`) ride
     // the caller's growth-kill sink (c28163).
-    square_tile_frame_runtime_sink(world, x, y, true, rng, &mut kills);
-    square_tile_frame_runtime_sink(world, x, y, true, rng, &mut kills);
+    square_tile_frame_runtime(world, x, y, true, rng, super::reborrow_sink(&mut kills));
+    square_tile_frame_runtime(world, x, y, true, rng, super::reborrow_sink(&mut kills));
 }
 
 /// `WorldGen.GrowCheckSeaweed` (`WorldGen.cs:59512-59567`): the seaweed (549)
@@ -704,7 +635,13 @@ pub fn grow_check_seaweed(
 /// solid, or on the `notTheBees` + `forTheWorthy` + no-anniversary seed
 /// combination any non-62 dungeon wall (`:74930-74933`); an inactive cell
 /// becomes a web and reframes.
-pub(super) fn grow_web(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
+pub(super) fn grow_web(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    rng: &mut UnifiedRandom,
+    mut sink: Option<&mut dyn crate::growth::GrowthSink>,
+) {
     if rng.next_max(10) != 0 {
         return;
     }
@@ -754,7 +691,7 @@ pub(super) fn grow_web(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRando
         // `genRand.Next(0, 3)` reset roll (`:83215-83223`). The `GrowWeb`
         // tail then calls `TileFrame(i, j, resetFrame: true)` again
         // (`:74940`), consuming a SECOND roll on the same `genRand` stream.
-        square_tile_frame_runtime(world, i, j, true, rng);
+        square_tile_frame_runtime(world, i, j, true, rng, super::reborrow_sink(&mut sink));
         tile_frame_single(world, i, j, rng);
     }
 }
@@ -854,6 +791,7 @@ fn place_dye_tile(
     y: i32,
     style: i32,
     rng: &mut UnifiedRandom,
+    mut sink: Option<&mut dyn crate::growth::GrowthSink>,
 ) -> bool {
     let Some(prev) = cell(world, x, y) else {
         return false;
@@ -873,10 +811,10 @@ fn place_dye_tile(
     }
     let placed = place_dye(world, x, y, style);
     // `:60641` — the case arm frames unconditionally (even on a refusal).
-    square_tile_frame_runtime(world, x, y, true, rng);
+    square_tile_frame_runtime(world, x, y, true, rng, super::reborrow_sink(&mut sink));
     // `:60852-60858` — the common tail frames again while the cell is active.
     if world.tile(x, y).is_some_and(|t| t.active()) {
-        square_tile_frame_runtime(world, x, y, true, rng);
+        square_tile_frame_runtime(world, x, y, true, rng, super::reborrow_sink(&mut sink));
     }
     placed
 }
@@ -892,7 +830,13 @@ fn place_dye_tile(
 /// Deviation: the C# mixes `Main.rand` (the gate) with `WorldGen.genRand` (the
 /// two spot draws); the port's single `rng` stream feeds both, like every other
 /// growth arm (ANALYSIS, M5-SPREAD-1).
-pub(super) fn try_growing_abigails_flower(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) -> bool {
+pub(super) fn try_growing_abigails_flower(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    rng: &mut UnifiedRandom,
+    mut sink: Option<&mut dyn crate::growth::GrowthSink>,
+) -> bool {
     if rng.next_max(30) != 0 {
         return false;
     }
@@ -908,9 +852,12 @@ pub(super) fn try_growing_abigails_flower(world: &mut World, i: i32, j: i32, rng
         let hi_x = (i + 10).min(max_x);
         let lo_y = (j - 10).max(10);
         let hi_y = (j + 10).min(max_y);
-        // `genRand.Next(min, max)` needs `max > min`; a grave in the world's
-        // clamp corner can collapse the box, and the C# would throw there.
-        if hi_x <= lo_x || hi_y <= lo_y {
+        // A05-0175 / `UnifiedRandom.cs:121-133`: `genRand.Next(min, max)` with
+        // `min == max` still draws one `Sample()` and returns `min` (only
+        // `min > max` throws in C#, a box needing a world narrower than the
+        // 10-tile clamp). So a collapsed box still draws both rolls and tries
+        // the `min` spot.
+        if hi_x < lo_x || hi_y < lo_y {
             return false;
         }
         let nx = rng.next_range(lo_x, hi_x);
@@ -927,7 +874,7 @@ pub(super) fn try_growing_abigails_flower(world: &mut World, i: i32, j: i32, rng
             // frame-important ring neighbour's `Check*` on the caller's
             // `genRand` (`rng`). The old `place_tile` legacy stream + radius-2
             // cosmetic reframe was a 5×5 cosmetic-only pass (c28204).
-            square_tile_frame_runtime(world, nx, ny, true, rng);
+            square_tile_frame_runtime(world, nx, ny, true, rng, super::reborrow_sink(&mut sink));
             return true;
         }
     }
@@ -997,6 +944,20 @@ fn no_nearby_abigails_flower(world: &World, i: i32, j: i32) -> bool {
 /// feeds every draw of this runtime tick from the one caller stream, exactly
 /// like the Abigail gate above (ANALYSIS, M5-SPREAD-1).
 pub fn plant_dye(world: &mut World, i: i32, j: i32, exotic: bool, rng: &mut UnifiedRandom) {
+    plant_dye_sink(world, i, j, exotic, rng, None);
+}
+
+/// [`plant_dye`] with the growth-kill sink threaded: the `PlaceDye` 3×3
+/// reframes hand their `CheckDye`/`KillTile` records to the caller's sink
+/// instead of discarding them (A05-0098).
+pub(super) fn plant_dye_sink(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    exotic: bool,
+    rng: &mut UnifiedRandom,
+    mut sink: Option<&mut dyn crate::growth::GrowthSink>,
+) {
     let Some(here) = cell(world, i, j) else { return };
     if !here.active() || i < 95 || i > world.width - 95 || j < 95 || j > world.height - 95 {
         return;
@@ -1043,19 +1004,19 @@ pub fn plant_dye(world: &mut World, i: i32, j: i32, exotic: bool, rng: &mut Unif
             }
             if ok {
                 let style = rng.next_range(8, 12);
-                place_dye_tile(world, i, j - 1, style, rng);
+                place_dye_tile(world, i, j - 1, style, rng, super::reborrow_sink(&mut sink));
             }
         } else if here.kind == 2 || here.kind == 109 {
             // `:72095-72105`: the dirt/grass pair rolls 3 or 4.
             let style = if rng.next_max(4) == 0 { 4 } else { 3 };
-            place_dye_tile(world, i, j - 1, style, rng);
+            place_dye_tile(world, i, j - 1, style, rng, super::reborrow_sink(&mut sink));
         } else if here.kind == 60 {
             // `:72106-72116`: the jungle grass rolls 2 or 4.
             let style = if rng.next_max(2) == 0 { 2 } else { 4 };
-            place_dye_tile(world, i, j - 1, style, rng);
+            place_dye_tile(world, i, j - 1, style, rng, super::reborrow_sink(&mut sink));
         } else if here.kind == 53 && water_above_full {
             // `:72117-72120`: the sand arm's water style.
-            place_dye_tile(world, i, j - 1, 2, rng);
+            place_dye_tile(world, i, j - 1, 2, rng, super::reborrow_sink(&mut sink));
         } else if here.kind == 80
             && !cell(world, i - 1, j - 1).is_some_and(|t| t.active())
             && !cell(world, i + 1, j - 1).is_some_and(|t| t.active())
@@ -1070,7 +1031,7 @@ pub fn plant_dye(world: &mut World, i: i32, j: i32, exotic: bool, rng: &mut Unif
                 }
             }
             if ok {
-                place_dye_tile(world, i, j - 1, 6, rng);
+                place_dye_tile(world, i, j - 1, 6, rng, super::reborrow_sink(&mut sink));
             }
         }
     }
@@ -1092,24 +1053,24 @@ pub fn plant_dye(world: &mut World, i: i32, j: i32, exotic: bool, rng: &mut Unif
                 || here.kind == 0
             {
                 let style = rng.next_range(8, 12);
-                place_dye_tile(world, i, j - 1, style, rng);
+                place_dye_tile(world, i, j - 1, style, rng, super::reborrow_sink(&mut sink));
             }
         } else if here.kind == 60 {
             // `:72174-72188`: the jungle arm's 2 / 0 / 1 cascade.
             if rng.next_max(2) == 0 {
-                place_dye_tile(world, i, j - 1, 2, rng);
+                place_dye_tile(world, i, j - 1, 2, rng, super::reborrow_sink(&mut sink));
             } else if rng.next_max(2) == 0 {
-                place_dye_tile(world, i, j - 1, 0, rng);
+                place_dye_tile(world, i, j - 1, 0, rng, super::reborrow_sink(&mut sink));
             } else {
-                place_dye_tile(world, i, j - 1, 1, rng);
+                place_dye_tile(world, i, j - 1, 1, rng, super::reborrow_sink(&mut sink));
             }
         } else if matches!(here.kind, 0 | 1 | 59) {
             // `:72189-72199`: the dirt/stone/clay arm rolls 0 or 1.
             let style = if rng.next_max(2) == 0 { 0 } else { 1 };
-            place_dye_tile(world, i, j - 1, style, rng);
+            place_dye_tile(world, i, j - 1, style, rng, super::reborrow_sink(&mut sink));
         } else if water_above_full {
             // `:72200-72203`: the full-water style.
-            place_dye_tile(world, i, j - 1, 5, rng);
+            place_dye_tile(world, i, j - 1, 5, rng, super::reborrow_sink(&mut sink));
         }
     }
     // `:72205-72222`: the hanging pass — only below an empty cell, refused by
@@ -1125,7 +1086,7 @@ pub fn plant_dye(world: &mut World, i: i32, j: i32, exotic: bool, rng: &mut Unif
         }
     }
     if here.kind == 0 {
-        place_dye_tile(world, i, j + 1, 7, rng);
+        place_dye_tile(world, i, j + 1, 7, rng, super::reborrow_sink(&mut sink));
     }
 }
 
@@ -1806,7 +1767,7 @@ mod tests {
             put(&mut w2, x, 150, 2, 0);
         }
         let mut rng = UnifiedRandom::new(4);
-        let placed = try_growing_abigails_flower(&mut w2, 120, 149, &mut rng);
+        let placed = try_growing_abigails_flower(&mut w2, 120, 149, &mut rng, None);
         if !placed {
             // The draw-count observable: the stream left its pristine state.
             assert_ne!(rng, UnifiedRandom::new(4), "the gate always draws");
@@ -1862,7 +1823,7 @@ mod tests {
             let _ = expect.next_range(2, 4);
             let _roll1 = expect.next_range(0, 3);
             let roll2 = expect.next_range(0, 3);
-            grow_web(&mut w, 100, 205, &mut rng);
+            grow_web(&mut w, 100, 205, &mut rng, None);
             if !w.tile(100, 205).is_some_and(|t| t.active() && t.kind == 51) {
                 continue;
             }
@@ -2013,7 +1974,7 @@ mod tests {
                 crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT;
             w.set_invisible_block(100, 205, true);
             let mut rng = UnifiedRandom::new(seed as i32);
-            grow_web(&mut w, 100, 205, &mut rng);
+            grow_web(&mut w, 100, 205, &mut rng, None);
             let Some(web) = w.tile(100, 205).filter(|t| t.active() && t.kind == 51) else {
                 continue;
             };
@@ -2106,5 +2067,90 @@ mod tests {
             !w2.tile(101, 219).is_some_and(|t| t.active() && t.kind == 227),
             "CheckDye killed the unsupported 227 neighbour via the 3x3 SquareTileFrame"
         );
+    }
+
+    /// A05-0098 — `square_tile_frame_runtime` used to drop the `TileKill`
+    /// record of its 3×3 `Check*` dispatch; the sink must now receive the
+    /// `CheckDye` kill of an unsupported 227 ring neighbour (`WorldGen.cs:
+    /// 82862-82868` → `TileFrameImportant` `:86753-86755` → `KillTile`
+    /// `:54336-54359`), with the world/RNG result unchanged by the sink.
+    #[test]
+    fn a05_0098_square_tile_frame_runtime_flushes_check_kills_to_sink() {
+        let mut w = world();
+        w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        w.frame_important[227] = true;
+        // Unsupported dye plant in the ring: style 5 (frameX 170) with no
+        // solid floor below -> CheckDye kills it in the 3×3 walk.
+        put(&mut w, 101, 219, 227, 170);
+        let mut rng = UnifiedRandom::new(9);
+        let mut kills: Vec<crate::edit::TileKill> = Vec::new();
+        square_tile_frame_runtime(
+            &mut w,
+            100,
+            219,
+            true,
+            &mut rng,
+            Some(crate::growth::kill_queue_sink(&mut kills)),
+        );
+        assert!(
+            !w.tile(101, 219).is_some_and(|t| t.active() && t.kind == 227),
+            "CheckDye killed the unsupported 227 ring neighbour"
+        );
+        assert!(
+            kills.iter().any(|k| k
+                .cell_kills
+                .iter()
+                .any(|c| c.x == 101 && c.y == 219 && c.kind == 227)),
+            "the CheckDye kill record reached the growth sink: {kills:?}"
+        );
+        // The sink does not change the world or the RNG stream: the sink-less
+        // twin ends with the same tiles and the same stream state.
+        let mut w2 = world();
+        w2.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        w2.frame_important[227] = true;
+        put(&mut w2, 101, 219, 227, 170);
+        let mut rng2 = UnifiedRandom::new(9);
+        square_tile_frame_runtime(&mut w2, 100, 219, true, &mut rng2, None);
+        assert_eq!(rng, rng2, "same genRand stream with and without a sink");
+        assert_eq!(w.tiles, w2.tiles, "same tiles with and without a sink");
+    }
+
+    /// A05-0175 — `genRand.Next(min, max)` with `min == max` still draws one
+    /// sample and returns `min` (`UnifiedRandom.cs:121-133`); the collapsed
+    /// box at the world's clamp corner (`i == maxTilesX`) must still draw both
+    /// spot rolls and try the `min` spot, not return early without draws.
+    #[test]
+    fn a05_0175_collapsed_abigail_box_still_draws_and_places() {
+        let canvas = world();
+        let mut placed = false;
+        for seed in 1..4000i32 {
+            let mut gate = UnifiedRandom::new(seed);
+            if gate.next_max(30) != 0 {
+                continue;
+            }
+            // The collapsed x box still draws (A05-0175): x is 4190, the third
+            // draw rolls y in [140, 160). Build the fixture so that rolled spot
+            // is open air above grass.
+            let mut probe = UnifiedRandom::new(seed);
+            let _ = probe.next_max(30);
+            let _ = probe.next_range(4190, 4190);
+            let ny = probe.next_range(140, 160);
+            let mut w = canvas.clone();
+            put(&mut w, 4190, ny + 1, 2, 0);
+            let mut rng = UnifiedRandom::new(seed);
+            let ok = try_growing_abigails_flower(&mut w, 4200, 150, &mut rng, None);
+            assert!(ok, "seed {seed}: collapsed x box still places at min");
+            assert!(
+                rng.draws() >= 3,
+                "seed {seed}: gate + two Next(lo, lo)/Next(lo, hi) draws consumed"
+            );
+            assert!(
+                w.tile(4190, ny).is_some_and(|t| t.active() && t.kind == 624),
+                "seed {seed}: flower at (4190, {ny})"
+            );
+            placed = true;
+            break;
+        }
+        assert!(placed, "some seed hits the Next(30) gate");
     }
 }

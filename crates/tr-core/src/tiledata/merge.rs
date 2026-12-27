@@ -2356,4 +2356,3 @@ pub fn merges(a: u16, b: u16) -> bool {
     if a >= TILE_COUNT || b >= TILE_COUNT { return false; }
     (MERGE[a * 12 + (b >> 6)] >> (b & 63)) & 1 != 0
 }
-

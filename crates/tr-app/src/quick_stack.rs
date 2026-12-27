@@ -223,7 +223,10 @@ fn consolidate(source: &mut [SourceSlot], i: usize) {
     let max = crate::registry::max_stack(source[i].item.kind);
     for j in (i + 1)..source.len() {
         if can_stack(&source[i].item, &source[j].item) {
-            let num = (max - source[i].item.count).min(source[j].item.count);
+            // A10-0060 / QuickStacking.cs:551: saturating room so an over-max
+            // source stack (raw MP inventory) cannot underflow; num stays 0
+            // and the over-max slot is left untouched instead of absorbing j.
+            let num = max.saturating_sub(source[i].item.count).min(source[j].item.count);
             source[i].item.count += num;
             source[j].item.count -= num;
             if source[j].item.count == 0 {
@@ -719,5 +722,29 @@ mod tests {
         assert_eq!(vault[2].kind, 3, "the unreachable block restored to vault[2]");
         assert_eq!(vault[2].count, 99);
         assert!(grid.iter().all(is_air), "the grid was untouched");
+    }
+
+    /// A10-0060 / `QuickStacking.cs:551`: an over-max first stack (raw MP
+    /// inventory) must not underflow `max - count` in `Consolidate`; it stays
+    /// untouched and the later stack is not absorbed (release wrap bug).
+    #[test]
+    fn a10_0060_consolidate_over_max_stack_does_not_underflow() {
+        let base = slot(9, 0);
+        let max = crate::registry::max_stack(base.kind);
+        let mut source = [
+            SourceSlot { slot_id: 10, item: slot(9, max + 1), blocked: false },
+            SourceSlot { slot_id: 11, item: slot(9, 30), blocked: false },
+        ];
+        consolidate(&mut source, 0);
+        assert_eq!(source[0].item.count, max + 1, "over-max stack is left as-is");
+        assert_eq!(source[1].item.count, 30, "the later stack is not absorbed");
+        // Normal partial room still merges and clamps at max.
+        let mut source = [
+            SourceSlot { slot_id: 10, item: slot(9, max - 9), blocked: false },
+            SourceSlot { slot_id: 11, item: slot(9, 30), blocked: false },
+        ];
+        consolidate(&mut source, 0);
+        assert_eq!(source[0].item.count, max, "merged count is clamped to max");
+        assert_eq!(source[1].item.count, 21, "overflow stays in the later stack");
     }
 }

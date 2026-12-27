@@ -49,6 +49,13 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
     }
     // The §8.2 door echoes defer past the step (the send-half needs `&mut App`).
     let mut door_echoes: Vec<(u8, i32, i32, i32)> = Vec::new();
+    // A05-0082 / A05-0083 — the host TE broadcasts also defer past the step
+    // (the send-half is whole-`App`): `20 SendTileSquare` per sensor whose
+    // `ChangeState` rewrote its LED, `86 TileEntitySharing` per dummy
+    // `Activate`/`Deactivate`, `59 HitSwitch` per sensor trip.
+    let mut sensor_tile_squares: Vec<(i16, i16)> = Vec::new();
+    let mut tile_entity_sends: Vec<u32> = Vec::new();
+    let mut switch_sends: Vec<(i16, i16)> = Vec::new();
     app.te_step.tick(dt.min(0.25), |_| {
         let day = app.world.day_time;
         let boxes = player_boxes.clone();
@@ -74,7 +81,22 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
             &mut *wiring,
             &app.projectiles,
         );
-        let pending = tr_core::tile_entities::scan_logic_sensors(world, wiring, day, &boxes);
+        let mut pending = tr_core::tile_entities::scan_logic_sensors(world, wiring, day, &boxes);
+        // A05-0083 — `ChangeState` (`TELogicSensor.cs:141-144`): the host
+        // sends `SendTileSquare(-1, Position.X, Position.Y)` (1×1) for every
+        // sensor whose LED/`On` changed.
+        sensor_tile_squares.extend(pending.changed.drain(..));
+        // A05-0083 — `TELogicSensor.Kill` (`TELogicSensor.cs:364-368`) sends
+        // `59 HitSwitch` unconditionally after its `HitSwitch` (no netMode
+        // guard: `SendData` returns in SP, goes up from a client, broadcasts
+        // on the host).
+        switch_sends.extend(pending.kill_hits.drain(..));
+        // A05-0083 — `ChangeState` (`TELogicSensor.cs:145-148`): the trip is
+        // queued only when `Main.netMode != 1`; a client never runs the
+        // sensor's `HitSwitch` locally (the host's `59` replays it there).
+        if matches!(app.net, crate::app::NetRole::Client(_)) {
+            pending.trips.clear();
+        }
         // `TELogicSensor.Kill` (`:338-369`) fires its `HitSwitch` during
         // `Update`, so its switch/door cues drain here, before the dummies.
         drain_wire_sounds(&mut app.audio, wiring, &mut app.rngs);
@@ -88,6 +110,19 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
         // TE slot and re-checks it here (the compacting `app.npcs` has no
         // stable array slot), with the anchor stamped into `ai[0]`/`ai[1]`
         // below exactly like `Activate` (`:137-138`).
+        // A05-0082 — `Deactivate` (`TETrainingDummy.cs:147-157`) broadcasts
+        // `86 TileEntitySharing` with the dummy TE's `ID`; remember the tied
+        // `(TE id, npc uid)` pairs before the core clears the lost ties.
+        let dummy_ties: Vec<(u32, i32)> = world
+            .tile_entities
+            .entities()
+            .filter_map(|e| match &e.data {
+                tr_core::tile_entities::TeData::Dummy(npc) if *npc != -1 => {
+                    Some((e.id, *npc))
+                }
+                _ => None,
+            })
+            .collect();
         let (dummy_spawns, dummy_deactivated) =
             tr_core::tile_entities::update_training_dummies_full(
                 world,
@@ -103,6 +138,11 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
         // port's quiet cull (the `despawn_expired` retain, the ghost/style-27
         // convention).
         for tie in dummy_deactivated {
+            // A05-0082 — `Deactivate` (`:154-157`): the host broadcasts `86`
+            // for this dummy right after clearing its tie.
+            if let Some((te_id, _)) = dummy_ties.iter().find(|(_, npc)| *npc == tie) {
+                tile_entity_sends.push(*te_id);
+            }
             if let Some(n) = app
                 .npcs
                 .iter_mut()
@@ -156,6 +196,11 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
             n.uid = uid;
             app.npcs.push(n);
             tr_core::tile_entities::set_dummy_npc(world, ax as i16, ay as i16, uid as i32);
+            // A05-0082 — `Activate` (`:140-144`): after `npc = num`, the host
+            // broadcasts `86` for this dummy's `ID`.
+            if let Some(e) = world.tile_entities.get_at(ax as i16, ay as i16) {
+                tile_entity_sends.push(e.id);
+            }
         }
         app.next_npc_uid = next_uid;
         // `TileEntity.UpdateEnd` (`TileEntity.cs:70-76`): the entity-box
@@ -182,7 +227,11 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
         // `WorldGen.UpdateWorld` (`WorldGen.cs:72278`) under the
         // `UpdateWorldGen` swap (`Main.cs:18082`), so the pitch draws ride
         // that stream.
-        tr_core::tile_entities::flush_logic_sensor_trips(world, wiring, pending, |w| {
+        tr_core::tile_entities::flush_logic_sensor_trips(world, wiring, pending, |w, tx, ty| {
+            // A05-0083 — `UpdateEndInternal` (`TELogicSensor.cs:89-92`): after
+            // each trip's `HitSwitch` the host sends `59 HitSwitch` at the
+            // trip anchor.
+            switch_sends.push((tx, ty));
             drain_wire_sounds(&mut app.audio, w, &mut app.rngs)
         });
         // The §8.2 echoes: SP discards (the C# `SendData` netMode-0
@@ -191,8 +240,26 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
             door_echoes.push((n as u8, x, y, d));
         }
     });
+    // A05-0083 — `TELogicSensor.ChangeState` (`TELogicSensor.cs:141-144`):
+    // `SendTileSquare(-1, Position.X, Position.Y)` from the host (netMode 2;
+    // `send_tile_square_echo` is a host-only no-op in SP/client).
+    for (x, y) in sensor_tile_squares {
+        app.send_tile_square_echo(x as i32, y as i32, 1, 1);
+    }
+    // A05-0082 — `TETrainingDummy.Activate`/`Deactivate`
+    // (`TETrainingDummy.cs:141-144`/`:154-157`): the host broadcasts `86`
+    // `TileEntitySharing` for the dummy TE (host-only; SP `SendData` no-op).
+    for id in tile_entity_sends {
+        app.sync_tile_entity_net(id);
+    }
     for (n, x, y, d) in door_echoes {
         app.send_door_toggle(n, x, y, d);
+    }
+    // A05-0083 — `TELogicSensor.UpdateEndInternal` (`TELogicSensor.cs:89-92`):
+    // the host broadcasts `59 HitSwitch` per trip (SP no-op; trips were
+    // cleared on the client role above).
+    for (x, y) in switch_sends {
+        app.send_hit_switch(x as i32, y as i32);
     }
     app.te_step.cap_backlog();
 }
@@ -497,6 +564,169 @@ mod w4_c42_final_tests {
             *with_dummy.rngs.stream(crate::app::RngKey::UpdateWorldGen),
             *without.rngs.stream(crate::app::RngKey::UpdateWorldGen),
             "the activation spends one Next(3) on the UpdateWorldGen stream"
+        );
+    }
+
+    /// A05-0082 — `TETrainingDummy.Activate` / `Deactivate`
+    /// (`TETrainingDummy.cs:141-144`, `:154-157`): both send
+    /// `NetMessage.SendData(86, -1, -1, null, ID, Position.X, Position.Y)`
+    /// when `Main.netMode != 1` (host broadcast; SP `SendData` no-op). The
+    /// TE pass had no `86` at all; the dummy TE ids now ride the host-only
+    /// `sync_tile_entity_net` (`broadcast_tile_entity`, the shared `86`
+    /// writer). Source-scan for the deferred sends plus a host-role run.
+    #[test]
+    fn a05_0082_dummy_activate_and_deactivate_broadcast_86() {
+        let src = include_str!("tile_entities.rs");
+        let body = &src[..src.find("#[cfg(test)]").expect("test module")];
+        let ties = body
+            .find("let dummy_ties: Vec<(u32, i32)> = world")
+            .expect("tie snapshot");
+        let update = body
+            .find("tr_core::tile_entities::update_training_dummies_full(")
+            .expect("dummy update");
+        assert!(
+            ties < update,
+            "the tied (TE id, npc) pairs are captured before the core clears lost ties"
+        );
+        let deact = body
+            .find("for tie in dummy_deactivated {")
+            .expect("deactivate loop");
+        let deact_push = body[deact..]
+            .find("tile_entity_sends.push(*te_id);")
+            .expect("Deactivate 86 record");
+        let set = body
+            .find("tr_core::tile_entities::set_dummy_npc(world,")
+            .expect("set_dummy_npc");
+        let act_push = body[set..]
+            .find("tile_entity_sends.push(e.id);")
+            .expect("Activate 86 record");
+        let drain = body
+            .find("for id in tile_entity_sends {")
+            .expect("86 drain");
+        assert!(deact + deact_push < drain, "deactivate 86 is emitted");
+        assert!(set + act_push < drain, "activate 86 is emitted");
+        let tail = &body[drain..];
+        assert!(
+            tail.contains("app.sync_tile_entity_net(id);"),
+            "86 goes through the host TileEntitySharing broadcast"
+        );
+
+        // Host role: the activation still ties the dummy and the deferred
+        // `86` drain runs on the host path.
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        let mut w = tr_core::world::World::new("t".into(), 64, 64);
+        let i = w.index(20, 30);
+        w.tiles[i] = Tile {
+            kind: 378,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        w.tile_entities
+            .place_unchecked(TeKind::TrainingDummy, 20, 30);
+        app.world = w;
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 20.0 * 16.0;
+        p.y = 30.0 * 16.0;
+        app.player = Some(p);
+        app.net = crate::app::NetRole::Host(
+            crate::net::Server::start(0, String::new()).unwrap(),
+        );
+        update_tile_entities(&mut app, 1.0 / 60.0);
+        let uid = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == crate::npc::NpcKind::TargetDummy)
+            .expect("dummy spawned")
+            .uid;
+        assert!(
+            matches!(
+                &app.world.tile_entities.get_at(20, 30).unwrap().data,
+                tr_core::tile_entities::TeData::Dummy(npc) if *npc == uid as i32
+            ),
+            "the host activation ties the dummy TE to the spawned NPC"
+        );
+    }
+
+    /// A05-0083 — `TELogicSensor` host broadcasts: `ChangeState` rewrites
+    /// the LED/`On` and sends `SendTileSquare(-1, Position.X, Position.Y)`
+    /// on netMode 2 (`TELogicSensor.cs:141-144`); `UpdateEndInternal` sends
+    /// `59 HitSwitch` after each trip's `HitSwitch` (`:89-92`); a client
+    /// queues no trips (`:145-148`, `Main.netMode != 1`).
+    #[test]
+    fn a05_0083_host_relays_sensor_led_square_and_hit_switch() {
+        // Core: a state change reports its cell in `changed` and the flush
+        // callback carries the trip anchor; a steady scan reports neither.
+        let mut w = tr_core::world::World::new("t".into(), 64, 64);
+        let i = w.index(10, 20);
+        w.tiles[i] = Tile {
+            kind: 423,
+            frame_y: 18, // night sensor
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        w.tile_entities.place_unchecked(TeKind::LogicSensor, 10, 20);
+        let mut tes = std::mem::take(&mut w.tile_entities);
+        let initial = tr_core::tile_entities::figure_sensor_state(&mut tes, &w, 10, 20, &[], true);
+        w.tile_entities = tes;
+        assert!(!initial, "day: the night sensor starts Off");
+        let mut wiring = tr_core::wiring::Wiring::new();
+        let pending = tr_core::tile_entities::scan_logic_sensors(&mut w, &mut wiring, false, &[]);
+        assert_eq!(
+            pending.changed,
+            vec![(10, 20)],
+            "the d→night flip rewrites the LED (ChangeState)"
+        );
+        assert_eq!(pending.trips.len(), 1, "the night sensor trips on the rising edge");
+        let mut fired = Vec::new();
+        tr_core::tile_entities::flush_logic_sensor_trips(&mut w, &mut wiring, pending, |_, tx, ty| {
+            fired.push((tx, ty));
+        });
+        assert_eq!(
+            fired,
+            vec![(10, 20)],
+            "the trip callback sees the trip anchor for the 59 HitSwitch"
+        );
+        let steady = tr_core::tile_entities::scan_logic_sensors(&mut w, &mut wiring, false, &[]);
+        assert!(steady.changed.is_empty(), "no change → no tile square");
+        assert!(steady.trips.is_empty(), "no re-trip");
+
+        // App wiring: the host relays `20` per changed cell and `59` per
+        // trip, and the client role drops the queued trips.
+        let src = include_str!("tile_entities.rs");
+        let body = &src[..src.find("#[cfg(test)]").expect("test module")];
+        let changed = body
+            .find("sensor_tile_squares.extend(pending.changed.drain(..));")
+            .expect("changed drain");
+        let client_gate = body
+            .find("if matches!(app.net, crate::app::NetRole::Client(_)) {")
+            .expect("client trip gate");
+        let trips_clear = body[client_gate..]
+            .find("pending.trips.clear();")
+            .expect("trip clear");
+        let flush = body
+            .find("tr_core::tile_entities::flush_logic_sensor_trips(")
+            .expect("flush");
+        let push = body[flush..]
+            .find("switch_sends.push((tx, ty));")
+            .expect("trip 59 record");
+        let square_send = body
+            .find("app.send_tile_square_echo(x as i32, y as i32, 1, 1);")
+            .expect("20 send");
+        let switch_send = body
+            .find("app.send_hit_switch(x as i32, y as i32);")
+            .expect("59 send");
+        assert!(changed < flush, "changed cells drain before the flush");
+        assert!(
+            client_gate < flush && trips_clear < flush - client_gate,
+            "client trips are cleared before the flush"
+        );
+        assert!(
+            flush < square_send && flush < switch_send,
+            "the 20/59 sends are deferred past the step"
+        );
+        assert!(
+            flush + push < switch_send,
+            "59 is emitted from the per-trip record after the flush"
         );
     }
 }

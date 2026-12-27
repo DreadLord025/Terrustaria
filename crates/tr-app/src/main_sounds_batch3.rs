@@ -376,8 +376,9 @@ pub fn star_hit_case37(rng: &mut dyn FnMut(i32, i32) -> i32) -> (i32, f32, f32) 
 ///
 /// **W4-g23 wiring: LIVE.** The hit branch runs in
 /// `render::sky::draw_stars_in_background`'s falling arm
-/// (`Main.cs:64874-64886`): `star_game` is the port's `SeedFlags::ZENITH`
-/// (`Main.starGame`), the 70 px gate compares the logical `vector2` with
+/// (`Main.cs:64874-64886`): `star_game` is the port's `Main.starGame`
+/// (A07-0105: the generation-only Everything/ZENITH flag, never the persisted
+/// seed), the 70 px gate compares the logical `vector2` with
 /// `PlayerInput.SetZoom_Background()`'s `Main.mouseX/Y` (threaded by
 /// `frame/draw.rs`), the reflected velocity is written back to
 /// `fall_speed_x/y`, `StarField::stars_hit` is bumped, and

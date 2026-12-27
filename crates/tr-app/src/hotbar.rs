@@ -101,9 +101,14 @@ impl SelectionState {
     /// `afkCounter` resets (`:499-500`) ride the caller's
     /// `Player.afk_counter`/`afk_counter_for_kiting` fields (W4-d15 final
     /// + W4-d16 residual 8 — the selection-request sites zero both).
-    pub(crate) fn select(&mut self, selected: usize, item: usize, item_is_air: bool) -> bool {
+    /// `item` is the C# `int` parameter (`Player.cs:470`): a negative value
+    /// latches the C# hotbar (an `int`) negative, skips the `:482-485` air
+    /// gate (`item >= 10` is false) and stores the negative `buffered` (so
+    /// `HasBufferedChange` stays false, `:430`). The port's `hotbar` latch is
+    /// a `usize`, so a negative `item` clamps it to 0 (`A01-0039`).
+    pub(crate) fn select(&mut self, selected: usize, item: i32, item_is_air: bool) -> bool {
         if item < 10 {
-            self.hotbar = item;
+            self.hotbar = item.max(0) as usize;
         }
         // `:482-485`: an air slot at 10+ is refused outright.
         if item >= 10 && item_is_air {
@@ -112,9 +117,9 @@ impl SelectionState {
         // C# `selected == 58` while the cursor stack is the live slot, so
         // every explicit hotbar selection differs from it and buffers
         // (`:470-502`); it never re-selects the current slot.
-        if self.cursor_selected || selected != item {
-            let play = item as i32 != self.overridden && item as i32 != self.buffered;
-            self.buffered = item as i32;
+        if self.cursor_selected || selected as i32 != item {
+            let play = item != self.overridden && item != self.buffered;
+            self.buffered = item;
             play
         } else {
             // `:494-498`: re-selecting the live slot cancels both halves.
@@ -258,10 +263,11 @@ pub(crate) struct SmartSelectCtx<'a> {
     pub ammo: &'a [ItemSlot; AMMO],
     /// `Main.mouseX + Main.screenPosition` — the mouse WORLD point.
     pub mouse: (f32, f32),
-    /// `base.position` + the box height (`base.width` is the fixed
-    /// `player::WIDTH`).
+    /// `base.position`, the live box height and width (`Player.width`: 20
+    /// on foot, 14/8 on the Rat/Pixie mounts — `Mount.cs:6328`).
     pub player_pos: (f32, f32),
     pub player_h: f32,
+    pub player_w: f32,
     /// `Player.tileRangeX/Y` — the LIVE ranges (`Player::tile_range_x/y`:
     /// default 5/3 plus accessories / Far Placement / Toolbox).
     pub tile_range_x: i32,
@@ -279,7 +285,8 @@ impl SmartSelectCtx<'_> {
     fn in_range(&self, tx: i32, ty: i32, tile_boost: i32) -> bool {
         let (lx, ly, hx, hy) = tr_core::smart_cursor::reachable_rect(
             self.player_pos,
-            crate::player::WIDTH as i32,
+            // A08-0070 / TileReachCheckSettings.cs:59: the live `player.width`.
+            self.player_w as i32,
             self.player_h as i32,
             self.tile_range_x,
             self.tile_range_y,
@@ -543,7 +550,8 @@ pub(crate) fn smart_select_lookup(
     // when the mouse is over 200 px from the player centre (the Y leg
     // weighted ×1.3).
     if strategy == 0 || strategy == 4 {
-        let cx = ctx.player_pos.0 + (crate::player::WIDTH as i32 / 2) as f32;
+        // A08-0070 / Player.cs:17551: the live `width / 2` (int division).
+        let cx = ctx.player_pos.0 + (ctx.player_w as i32 / 2) as f32;
         let cy = ctx.player_pos.1 + (ctx.player_h as i32 / 2) as f32;
         let dx = (ctx.mouse.0 - cx).abs();
         let dy = (ctx.mouse.1 - cy).abs() * 1.3;
@@ -748,6 +756,7 @@ mod tests {
             // are inside the Simple reach (X 5 / Y 3 around the box).
             player_pos: (160.0, 160.0),
             player_h: 42.0,
+            player_w: crate::player::WIDTH,
             tile_range_x: 5,
             tile_range_y: 3,
             wet,
@@ -999,5 +1008,43 @@ mod tests {
         let mut c = ctx(&w, &inv, &coins, &ammo, (170.0, 39.2), true);
         c.player_h = 67.0;
         assert_eq!(smart_select_lookup(&c, true, 0), Some(0));
+    }
+
+    #[test]
+    fn a08_0070_smart_select_uses_the_live_player_width() {
+        // `TileReachCheckSettings.cs:59` / `Player.cs:17551`: the reach rect
+        // and the far-cursor centre read the live `player.width` (Rat mount
+        // = 14, `Mount.cs:6328`), not the fixed on-foot 20.
+        let mut w = tr_core::World::new("ss".into(), 40, 40);
+        // Stone at tile (16, 10): inside the width-20 reach (HX 16), outside
+        // the width-14 reach (HX 15).
+        let i = w.index(16, 10);
+        w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut inv = [EMPTY_SLOT; INV];
+        inv[5] = slot(1, 1); // Iron Pickaxe
+        let (coins, ammo) = empty_carry();
+        let mouse = (16.0 * 16.0 + 8.0, 10.0 * 16.0 + 8.0);
+        let c20 = ctx(&w, &inv, &coins, &ammo, mouse, false);
+        assert!(c20.in_range(16, 10, 0));
+        assert_eq!(smart_select_lookup(&c20, true, 0), Some(5));
+
+        let mut c14 = ctx(&w, &inv, &coins, &ammo, mouse, false);
+        c14.player_w = 14.0;
+        assert!(!c14.in_range(16, 10, 0), "HX 15 at width 14");
+        assert_eq!(smart_select_lookup(&c14, true, 0), Some(0));
+
+        // Far-cursor centre: width 14 centres at x+7 (not x+10); mouse at
+        // 366.95 is 199.95 px out, >200 after the Y * 1.3 leg, while
+        // width 20 (centre x+10) stays inside 200.
+        let w2 = tr_core::World::new("ss".into(), 400, 400);
+        let mut inv2 = [EMPTY_SLOT; INV];
+        inv2[1] = slot(8, 10); // torch: strategy 0
+        inv2[2] = slot(282, 5); // glowstick: strategy 5
+        let far = ctx(&w2, &inv2, &coins, &ammo, (366.95, 176.0), false);
+        assert_eq!(smart_select_lookup(&far, true, 0), Some(1));
+        let mut far14 = ctx(&w2, &inv2, &coins, &ammo, (366.95, 176.0), false);
+        far14.player_w = 14.0;
+        assert_eq!(smart_select_lookup(&far14, true, 0), Some(2));
     }
 }

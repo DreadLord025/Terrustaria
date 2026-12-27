@@ -549,6 +549,48 @@ pub(crate) fn variant_player_assets(r: &SpriteRenderer, variant: i32, hair: i32)
     }
 }
 
+/// A08-0293 — the per-variant half of [`variant_player_assets`] read straight
+/// from the pre-cached `Lookups` player/hair tables (the C#
+/// `TextureAssets.Players[skinVar, part]` / `PlayerHair[style]` arrays). The
+/// global armor/accessory/coat tables stay empty: the creation previews read
+/// those from the once-built `PlayerAssets` passed into [`draw`] instead of
+/// re-running ~860 `format!` + hash lookups for every cloth-style cell.
+fn variant_preview_parts(lookups: &assets::Lookups, variant: i32, hair: i32) -> PlayerAssets {
+    let part = |part: usize| -> Option<BgTex> {
+        lookups
+            .player_sheets
+            .get(variant.clamp(0, 11) as usize)
+            .and_then(|s| s.get(part).copied().flatten())
+    };
+    let hair_idx = usize::try_from(hair).ok();
+    PlayerAssets {
+        head: part(0),
+        eye_whites: part(1),
+        eyes: part(2),
+        eyelid: part(15),
+        torso: part(3),
+        torso_undershirt: part(4),
+        undershirt: part(5),
+        shirt: part(6),
+        arm: part(7),
+        under_arm: part(8),
+        arm_hand: part(9),
+        legs: part(10),
+        pants: part(11),
+        shoes: part(12),
+        arm_shirt: part(13),
+        hair: hair_idx.and_then(|i| lookups.player_hair_sheets.get(i).copied().flatten()),
+        hair_alt: hair_idx.and_then(|i| {
+            lookups
+                .player_hair_alt_sheets
+                .get(i)
+                .copied()
+                .flatten()
+        }),
+        ..Default::default()
+    }
+}
+
 /// `PreparePreview_Main`/`PreparePreview_ClothStyle`'s `TryAutoAssigningHair`
 /// (`UICharacterCreation.cs:615-635`): while the player has not selected a
 /// hairstyle, the current cloth style's default wins
@@ -790,10 +832,17 @@ pub fn hair_head_rect(button: [f32; 4]) -> [f32; 4] {
 /// `dataPos = pos + (10, 18)` and `origin = bodyVect = (20, 28)`
 /// (`PlayerDrawSet.cs:1757`) the top-left is
 /// `C + (dataPos - C) * s - origin * s = pos + (10 - 20s, 42 - 52s)`.
-/// At s = 1 it is `pos + (-10, -10)`; at the creation preview's s = 1.5 it is
-/// `pos + (-20, -36)`.
+/// Every layer anchor is `(int)`-floored before scaling
+/// (`PlayerDrawLayers.cs:1257`/`:1303`: `(int)(Position - screenPosition -
+/// 20 + 10) + bodyPosition + (20, 28)`), so a fractional `pos` adds
+/// `(floor(pos) - pos) * s` (A08-0285). At s = 1 it is `pos + (-10, -10)`;
+/// at the creation preview's s = 1.5 it is `pos + (-20, -36)`.
 pub fn preview_body_top_left(pos: [f32; 2], scale: f32) -> [f32; 2] {
-    [pos[0] + 10.0 - 20.0 * scale, pos[1] + 42.0 - 52.0 * scale]
+    let frac = [pos[0].floor() - pos[0], pos[1].floor() - pos[1]];
+    [
+        pos[0] + 10.0 - 20.0 * scale + frac[0] * scale,
+        pos[1] + 42.0 - 52.0 * scale + frac[1] * scale,
+    ]
 }
 
 /// The hair layer anchor in the preview: `body_pos` plus `drawinfo.hairOffset`
@@ -843,10 +892,14 @@ fn preview_eyelid_layer(
 /// `!Male`: the composite torso/shoulder cells sit two rows lower
 /// (`PlayerDrawSet.cs:2043-2048`).
 /// Kept here (rather than extending the shared helper) so
-/// `ui/char_select.rs`'s card path is untouched.
+/// `ui/char_select.rs`'s card path is untouched. A08-0293: `assets` carries
+/// only the per-variant `Players[variant, part]` / hair sheets (cached in
+/// `Lookups`); the variant-independent armor/accessory/coat tables come from
+/// `globals` (the App's once-built `PlayerAssets`).
 pub(crate) fn draw_character_preview(
     r: &mut SpriteRenderer,
     assets: &PlayerAssets,
+    globals: &PlayerAssets,
     variant: i32,
     pos: [f32; 2],
     scale: f32,
@@ -912,17 +965,17 @@ pub(crate) fn draw_character_preview(
     let (head_armor, body_armor, leg_armor) =
         preview_armor_slots(head_item, body_item, leg_item, female);
     let armor_head_tex = if head_armor >= 0 {
-        assets.armor_head.get(head_armor as usize).copied().flatten()
+        globals.armor_head.get(head_armor as usize).copied().flatten()
     } else {
         None
     };
     let armor_body_tex = if body_armor >= 0 {
-        assets.armor_body.get(body_armor as usize).copied().flatten()
+        globals.armor_body.get(body_armor as usize).copied().flatten()
     } else {
         None
     };
     let armor_legs_tex = if leg_armor >= 0 {
-        assets.armor_legs.get(leg_armor as usize).copied().flatten()
+        globals.armor_legs.get(leg_armor as usize).copied().flatten()
     } else {
         None
     };
@@ -939,7 +992,7 @@ pub(crate) fn draw_character_preview(
     // The true `Undershirt` torso piece is part 4 (`PlayerTextureID.
     // Undershirt`); `PlayerAssets::undershirt` is `Hands` (part 5), the arm
     // under-skin layer.
-    let torso_undershirt = player_part_sheet(r, variant, 4);
+    let torso_undershirt = assets.torso_undershirt;
 
     // `DrawPlayer_ScaleDrawData` (`PlayerDrawLayers.cs:4251-4264`): the
     // scaled 40x56 art box top-left ([`preview_body_top_left`]); at s = 1 it
@@ -972,6 +1025,45 @@ pub(crate) fn draw_character_preview(
     // `PlayerDrawLayers.cs:203,2125`: every hair layer rides
     // `GetHairDrawOffset(hair, hatHair)` (`Player.cs:4538-4550`).
     let hair_pos = preview_hair_pos(body_pos, hair_style, hair_set.hat_hair, flip, scale);
+    // A08-0286 / `LegacyPlayerRenderer.cs:178-185`: `08_Backpacks`
+    // (`PlayerDrawLayers.cs:479-487`) and `08_1_Tails` (`:568-588`) draw
+    // BEFORE `01_BackHair`, only `10_BackAcc` (`:590-629`) after it. A chest
+    // piece with an included cape (`ArmorIDs.Body.Sets.IncludedCapeBack`,
+    // `ID/ArmorIDs.cs:649-651`; `IncludeCapeFrontAndBack`, `:655-671`;
+    // `PlayerFrame` routes it to `back`/`backpack`/`tail`,
+    // `Player.cs:36167-36211`) draws `AccBack[slot]` on the body frame. Color
+    // `colorArmorBody` is white for the preview.
+    let cape_placement = preview_included_cape_placement(body_armor, female);
+    let cape_slot = match cape_placement {
+        PreviewCapePlacement::None => -1,
+        PreviewCapePlacement::Back(s)
+        | PreviewCapePlacement::Backpack(s)
+        | PreviewCapePlacement::Tail(s) => s,
+    };
+    let push_cape = |r: &mut SpriteRenderer, quads: &mut u32| {
+        if cape_slot > 0 {
+            if let Some(tex) = globals.acc_back.get(cape_slot as usize).copied().flatten() {
+                let uv = flip_uv(player_frame_uv(&tex, body), flip);
+                // `DrawPlayer_08_1_Tails` (`PlayerDrawLayers.cs:577-583`): a
+                // female tail shifts 2 px towards the facing (`direction` is
+                // -1 only for the mirrored female cloth-style preview); the
+                // `back`/`backpack` passes draw at the body anchor.
+                let dx = if female && matches!(cape_placement, PreviewCapePlacement::Tail(_)) {
+                    2.0 * scale * if flip { -1.0 } else { 1.0 }
+                } else {
+                    0.0
+                };
+                r.push_ui_sprite([body_pos[0] + dx, body_pos[1]], size, uv, ARMOR_WHITE);
+                *quads += 1;
+            }
+        }
+    };
+    if matches!(
+        cape_placement,
+        PreviewCapePlacement::Backpack(_) | PreviewCapePlacement::Tail(_)
+    ) {
+        push_cape(r, &mut quads);
+    }
     if hair_set.back_hair_draw && !hair_set.hide_hair {
         let back_tex = if head_armor < 0
             || hair_set.full_hair
@@ -1011,36 +1103,10 @@ pub(crate) fn draw_character_preview(
         }
     };
 
-    // `DrawPlayer_10_BackAcc` (`PlayerDrawLayers.cs:590-629`) /
-    // `DrawPlayer_08_Backpacks` (`:479-487`) / `DrawPlayer_08_1_Tails`
-    // (`:568-588`): a chest piece with an included cape
-    // (`ArmorIDs.Body.Sets.IncludedCapeBack`, `ID/ArmorIDs.cs:649-651`;
-    // `IncludeCapeFrontAndBack`, `:655-671`; `PlayerFrame` routes it to
-    // `back`/`backpack`/`tail`, `Player.cs:36167-36211`) draws `AccBack[slot]`
-    // on the body frame after `01_BackHair` and before the skin layers. Color
-    // `colorArmorBody` is white for the preview.
-    let cape_placement = preview_included_cape_placement(body_armor, female);
-    let cape_slot = match cape_placement {
-        PreviewCapePlacement::None => -1,
-        PreviewCapePlacement::Back(s)
-        | PreviewCapePlacement::Backpack(s)
-        | PreviewCapePlacement::Tail(s) => s,
-    };
-    if cape_slot > 0 {
-        if let Some(tex) = assets.acc_back.get(cape_slot as usize).copied().flatten() {
-            let uv = flip_uv(player_frame_uv(&tex, body), flip);
-            // `DrawPlayer_08_1_Tails` (`PlayerDrawLayers.cs:577-583`): a female
-            // tail shifts 2 px towards the facing (`direction` is -1 only for
-            // the mirrored female cloth-style preview); the `back`/`backpack`
-            // passes draw at the body anchor.
-            let dx = if female && matches!(cape_placement, PreviewCapePlacement::Tail(_)) {
-                2.0 * scale * if flip { -1.0 } else { 1.0 }
-            } else {
-                0.0
-            };
-            r.push_ui_sprite([body_pos[0] + dx, body_pos[1]], size, uv, ARMOR_WHITE);
-            quads += 1;
-        }
+    // `DrawPlayer_10_BackAcc` (`LegacyPlayerRenderer.cs:185`), after
+    // `01_BackHair` and before the skin layers (A08-0286).
+    if matches!(cape_placement, PreviewCapePlacement::Back(_)) {
+        push_cape(r, &mut quads);
     }
 
     // `DrawPlayer_12_Skin_Composite` (`PlayerDrawLayers.cs:1253-1300`): the
@@ -1192,7 +1258,7 @@ pub(crate) fn draw_character_preview(
     // (`body <= 0 || body >= ArmorIDs.Body.Count`), after the leggings/shoes
     // and before the torso composite (`LegacyPlayerRenderer.cs:202-208`).
     if preview_skin_long_coat_visible(variant, body_armor) {
-        if let Some(tex) = assets
+        if let Some(tex) = globals
             .long_coat
             .get(variant as usize)
             .copied()
@@ -1257,44 +1323,53 @@ pub(crate) fn draw_character_preview(
     }
     // `DrawPlayer_21_Head` (`:2036-2475`): head, eye whites, eyes, hair — the
     // torso sandwich's `torsoOffset` is 0 for the standing preview.
-    part(
-        r,
-        &mut quads,
-        assets.head.as_ref(),
-        frame_uv(assets.head.as_ref(), body),
-        skin,
-        body_pos,
-    );
-    part(
-        r,
-        &mut quads,
-        assets.eye_whites.as_ref(),
-        frame_uv(assets.eye_whites.as_ref(), body),
-        eye_white,
-        body_pos,
-    );
-    part(
-        r,
-        &mut quads,
-        assets.eyes.as_ref(),
-        frame_uv(assets.eyes.as_ref(), body),
-        eye,
-        body_pos,
-    );
-    // `DrawPlayer_21_Head_TheFace_Eyelid` (`PlayerDrawLayers.cs:2625,
-    // 2642-2671`): the eyelid strip `Players[skinVar, 15]` right after the
-    // eyes, in `colorHead`, frame row 0 (`EyeFrameToShow` for a fresh
-    // player), on the composite headgear shift (`:2649-2650`).
-    if let Some((off, uv)) = preview_eyelid_layer(assets, body, scale, flip) {
-        r.push_ui_sprite(
-            [body_pos[0] + off[0], body_pos[1] + off[1]],
-            size,
-            uv,
+    // `PlayerDrawLayers.cs:2578,2615`: a `HidesHead` helmet (38/135/269/282/288,
+    // `ArmorIDs.cs:18`) suppresses the whole face block (`!flag`); the helmet
+    // itself still draws below (A08-0288).
+    let hides_face = head_armor >= 0 && crate::id_tables::hides_head(head_armor);
+    if !hides_face {
+        part(
+            r,
+            &mut quads,
+            assets.head.as_ref(),
+            frame_uv(assets.head.as_ref(), body),
             skin,
+            body_pos,
         );
-        quads += 1;
+        part(
+            r,
+            &mut quads,
+            assets.eye_whites.as_ref(),
+            frame_uv(assets.eye_whites.as_ref(), body),
+            eye_white,
+            body_pos,
+        );
+        part(
+            r,
+            &mut quads,
+            assets.eyes.as_ref(),
+            frame_uv(assets.eyes.as_ref(), body),
+            eye,
+            body_pos,
+        );
+        // `DrawPlayer_21_Head_TheFace_Eyelid` (`PlayerDrawLayers.cs:2625,
+        // 2642-2671`): the eyelid strip `Players[skinVar, 15]` right after the
+        // eyes, in `colorHead`, frame row 0 (`EyeFrameToShow` for a fresh
+        // player), on the composite headgear shift (`:2649-2650`).
+        if let Some((off, uv)) = preview_eyelid_layer(assets, body, scale, flip) {
+            r.push_ui_sprite(
+                [body_pos[0] + off[0], body_pos[1] + off[1]],
+                size,
+                uv,
+                skin,
+            );
+            quads += 1;
+        }
     }
-    if head_armor < 0 {
+    // `PlayerDrawLayers.cs:2422-2426`: head slot 0 (Familiar Wig) has no
+    // helmet arm (`head > 0`) and falls through to the primary hair like an
+    // empty head slot (A08-0288).
+    if head_armor <= 0 {
         if let Some(tex) = assets.hair.as_ref() {
             // K4-4: a `backHairDraw` style's front fringe is 26 px; the rest of
             // the strip already drew behind the body above.
@@ -1473,6 +1548,63 @@ fn preview_wears_robe(body: i16, legs: i16) -> bool {
     )
 }
 
+/// `UpdateVisibleAccessories` (`Player.cs:37092-37144`) +
+/// `UpdateVisibleAccessory` (`:37305-37308`) + `UpdateItemDye`'s wing
+/// carve-out (`:9674-9681`, `:9790-9793`) for the card preview: functional
+/// slots `3..10` fold the visible wing id (only when not hidden) with the wing
+/// dye (even when hidden) and the visible neck; vanity slots `13..20` call
+/// `UpdateVisibleAccessory` unconditionally (`wings`/`neck` last-wins) and
+/// their dye row overrides `c_wings`/`c_neck` with `dye[j - 10]` (A08-0111).
+/// Returns `(wings, c_wings, neck, c_neck)`.
+fn preview_wing_neck_slots(
+    equipped: &[u16; 20],
+    dye_kinds: &[u16; 10],
+    hide_visible: &[bool; 10],
+) -> (i32, u32, i32, u32) {
+    let mut neck = -1i32;
+    let mut c_neck = 0u32;
+    let mut wings = 0i32;
+    let mut c_wings = 0u32;
+    for i in 3..10usize {
+        if equipped[i] == 0 {
+            continue;
+        }
+        if let Some(item) = crate::registry::get(equipped[i]) {
+            if item.wing_slot > 0 {
+                c_wings = crate::dye::shader_id_for(dye_kinds[i]);
+                if !hide_visible[i] {
+                    wings = item.wing_slot as i32;
+                }
+            }
+        }
+        if hide_visible[i] {
+            continue;
+        }
+        let slot = crate::id_tables::item_neck_slot(equipped[i]);
+        if slot > 0 {
+            neck = slot;
+            c_neck = crate::dye::shader_id_for(dye_kinds[i]);
+        }
+    }
+    for j in 13..20usize {
+        if equipped[j] == 0 {
+            continue;
+        }
+        if let Some(item) = crate::registry::get(equipped[j]) {
+            if item.wing_slot > 0 {
+                wings = item.wing_slot as i32;
+                c_wings = crate::dye::shader_id_for(dye_kinds[j - 10]);
+            }
+        }
+        let slot = crate::id_tables::item_neck_slot(equipped[j]);
+        if slot > 0 {
+            neck = slot;
+            c_neck = crate::dye::shader_id_for(dye_kinds[j - 10]);
+        }
+    }
+    (wings, c_wings, neck, c_neck)
+}
+
 /// The character-card preview's `Main.PlayerRenderer.DrawPlayer` half
 /// (`UICharacter.cs:104-119`, `UICharacterListItem.cs:66-67`) for a full
 /// `.plr` look: builds the idle `PlayerCompositeState` from the entry's
@@ -1490,6 +1622,7 @@ pub(crate) fn draw_card_character(
     appearance: &super::save_list::Appearance,
     anchor: [f32; 2],
     frame_row: u32,
+    misc_counter: u32,
     hair_style: i32,
     female: bool,
 ) -> u32 {
@@ -1532,47 +1665,23 @@ pub(crate) fn draw_card_character(
         }
     }
     let face_head = pl::alt_face_head(head_armor, face_head);
-    // `UpdateVisibleAccessories`' neck arm (`Player.cs:37092-37173`) and the
-    // visible wing slot (`:37117-37128`, functional slots only). `UpdateDyes`
-    //'s wing carve-out (`:9691-9700`) keeps the wing dye even on a hidden
-    // functional wing, while the visible pass needs `!hideVisibleAccessory`.
-    let mut neck = -1i32;
-    let mut c_neck = 0u32;
-    let mut wings = 0i32;
-    let mut c_wings = 0u32;
-    for i in 3..10usize {
-        if equipped[i] == 0 {
-            continue;
-        }
-        if let Some(item) = crate::registry::get(equipped[i]) {
-            if item.wing_slot > 0 {
-                c_wings = crate::dye::shader_id_for(dye_kinds[i]);
-                if !appearance.hide_visible_accessory[i] {
-                    wings = item.wing_slot as i32;
-                }
-            }
-        }
-        if appearance.hide_visible_accessory[i] {
-            continue;
-        }
-        let slot = crate::id_tables::item_neck_slot(equipped[i]);
-        if slot > 0 {
-            neck = slot;
-            c_neck = crate::dye::shader_id_for(dye_kinds[i]);
-        }
-    }
-    for j in 13..20usize {
-        if equipped[j] == 0 {
-            continue;
-        }
-        let slot = crate::id_tables::item_neck_slot(equipped[j]);
-        if slot > 0 {
-            neck = slot;
-            c_neck = crate::dye::shader_id_for(dye_kinds[j - 10]);
-        }
-    }
+    // `UpdateVisibleAccessories` (`Player.cs:37092-37144`): the functional
+    // wing/neck arm (`:37117-37128`) plus the vanity `13..20` pass
+    // (`UpdateVisibleAccessory` `:37305-37308`, vanity wing dye last-wins,
+    // A08-0111). `UpdateDyes`'s wing carve-out (`:9691-9700`) keeps the wing
+    // dye even on a hidden functional wing.
+    let (wings, c_wings, neck, c_neck) = preview_wing_neck_slots(
+        &equipped,
+        &dye_kinds,
+        &appearance.hide_visible_accessory,
+    );
 
     let mut s = pl::preview_base_state();
+    // `UICharacter.DrawSelf`'s `_player.UpdateMiscCounter()` (`UICharacter.cs:106`,
+    // `Player.cs:29538-29544`): the counter ticks once per drawn frame and
+    // wraps at 300, driving the `miscCounter`-based wing/accessory frames
+    // (`player_layers.rs:2238-2240`, A08-0112).
+    s.misc_counter = misc_counter % 300;
     let body_pos = preview_body_top_left(anchor, 1.0);
     s.origin = body_pos;
     s.position = [body_pos[0] + 10.0, body_pos[1] + 10.0];
@@ -1597,6 +1706,11 @@ pub(crate) fn draw_card_character(
     s.neck = neck;
     s.c_neck = c_neck;
     s.wings = wings;
+    // A08-0299 — `UICharacter.UpdateAnim`'s `_player.WingFrame(wingFlap: false)`
+    // (`UICharacter.cs:92-94`): an animated (hovered) preview poses the wing
+    // on its resting frame; the static branch returns before `WingFrame`
+    // (`:87-91`), and a fresh preview `Player` starts at `wing_frame` 0.
+    s.wing_frame = preview_wing_frame(wings, frame_row != 0);
     s.c_wings = c_wings;
     s.face = face;
     s.face_head = face_head;
@@ -1617,6 +1731,10 @@ pub(crate) fn draw_card_character(
     s.has_floating_tube = acc.has_floating_tube;
     s.has_unicorn_horn = acc.has_unicorn_horn;
     s.has_angel_halo = acc.has_angel_halo;
+    // `Player.cs:37313-37316` + `:37504-37507` (`SetArmorEffectVisuals` runs
+    // from `PlayerFrame`): the visible 3581 accessory or head 267 arms the
+    // `Extra[67]` darkness overlay (A07-0101).
+    s.yoraiz0r_darkness = acc.yoraiz0r_darkness || head_armor == 267;
     s.coat = acc.coat;
     s.c_back = acc.c_back;
     s.c_backpack = acc.c_backpack;
@@ -2135,6 +2253,11 @@ pub struct Layout {
     /// (826/895/860.5/929.5/964, 423, 32, 32) — the five preview-armor buttons
     /// (`:338-390`; the item icons themselves are not decoded — documented).
     pub armor_buttons: [[f32; 4]; 5],
+    /// (860, 450, 100, 50) — `MakeClothStylesMenu`'s empty template-row
+    /// container (`:396-405`), appended after the armor row: `GetElementAt`
+    /// (`UIElement.cs:330-347`) returns this container for its whole rect, so
+    /// its lower 5 px swallow armor buttons 1..3 (`A08-0113`).
+    pub template_row: [f32; 4],
     /// (860/894/928, 459, 32, 32) — Copy/Paste/Randomize template (`:396-430`).
     pub template_buttons: [[f32; 4]; 3],
     /// (669, 421, 52, 50) — the voice play button (`:475-505`): its 52x52
@@ -2198,17 +2321,12 @@ pub fn hair_button_scrolled(l: &Layout, scroll: f32, i: usize) -> [f32; 4] {
     hair_button(hair_scrolled_grid(l, scroll), i)
 }
 
-/// The C# `UIScrollbar` interaction (`UIScrollbar.cs:109-143`) for the
-/// hairstyle bar: drag while held, click-to-jump on a track press, hover-edge
-/// cue on the handle. Runs in the draw pass like the HSL/pitch bars (the
-/// screen's immediate-mode update). Returns whether the handle's false→true
-/// hover edge fired its `PlaySound(12)` (`:117-119`).
-pub fn hair_scroll_update(
-    state: &mut CreationState,
-    l: &Layout,
-    mouse: Vec2,
-    mouse_down: bool,
-) -> bool {
+/// The pre-draw half of the C# `UIScrollbar` interaction (`UIScrollbar.cs:
+/// 127-151`) for the hairstyle bar: `LeftMouseDown`/`LeftMouseUp` run in
+/// `UserInterface.Update` before `UIList.DrawSelf`, so a track press's jump
+/// moves the same frame's rows (A08-0292). Clamps `ViewPosition` too
+/// (`:34-38`).
+pub fn hair_scroll_press(state: &mut CreationState, l: &Layout, mouse: Vec2, mouse_down: bool) {
     let view = hair_scroll_view(l);
     let max = hair_scroll_max(l);
     // `ViewPosition`'s clamp (`UIScrollbar.cs:34-38`).
@@ -2239,6 +2357,20 @@ pub fn hair_scroll_update(
             );
         }
     }
+}
+
+/// The post-list half of the hairstyle bar (`UIScrollbar.DrawSelf`, `:103-124`,
+/// painted after `UIList.DrawSelf` in the append order): the held-drag arm and
+/// the handle hover latch. Returns whether the handle's false→true hover edge
+/// fired its `PlaySound(12)` (`:117-119`).
+pub fn hair_scroll_draw(
+    state: &mut CreationState,
+    l: &Layout,
+    mouse: Vec2,
+    mouse_down: bool,
+) -> bool {
+    let view = hair_scroll_view(l);
+    let max = hair_scroll_max(l);
     if state.hair_drag && mouse_down {
         // `DrawSelf`'s drag arm (`:109-112`).
         state.hair_scroll = panel::scrollbar_drag_value(
@@ -2262,6 +2394,19 @@ pub fn hair_scroll_update(
     );
     state.hair_hover = hovering;
     edge
+}
+
+/// The full C# `UIScrollbar` interaction (`UIScrollbar.cs:109-143`) for the
+/// hairstyle bar: pre-draw press/jump ([`hair_scroll_press`]) followed by the
+/// post-list drag/hover arm ([`hair_scroll_draw`]).
+pub fn hair_scroll_update(
+    state: &mut CreationState,
+    l: &Layout,
+    mouse: Vec2,
+    mouse_down: bool,
+) -> bool {
+    hair_scroll_press(state, l, mouse, mouse_down);
+    hair_scroll_draw(state, l, mouse, mouse_down)
 }
 
 /// `UIList.ScrollWheel` (`UIList.cs:107-114`) for the hair grid:
@@ -2314,6 +2459,31 @@ pub fn preview_anchor(preview: [f32; 4]) -> [f32; 2] {
 /// `anim_time`). A static preview (the cards) passes row 0 (`:89`).
 pub fn animated_frame_row(time: f32) -> u32 {
     ((time / 0.07) as i32 % 14 + 6) as u32
+}
+
+/// `UICharacter.UpdateAnim`'s `_player.WingFrame(wingFlap: false)`
+/// (`UICharacter.cs:94`) resting frame for a fresh preview `Player`
+/// (velocity 0, `controlJump`/`jump` 0, `wingTime` 0; `Player.cs:29711-30815`):
+/// only the jetpack wings (slot 4) take the `!controlJump || velocity.Y == 0f`
+/// arm and rest on frame 3 (`Player.cs:29780-29783`); every other style reaches
+/// a `wingFrame = 0` arm or the default `wingFrame = num38` (`:30811-30814`).
+/// `animated` is the hovered state; the static `UpdateAnim` returns before
+/// `WingFrame` (`UICharacter.cs:87-91`), and the frame starts at 0 (A08-0299).
+pub fn preview_wing_frame(wings: i32, animated: bool) -> i32 {
+    if animated && wings == 4 {
+        3
+    } else {
+        0
+    }
+}
+
+/// `UICharacter.DrawSelf`'s `_player.UpdateMiscCounter()` (`UICharacter.cs:106`,
+/// `Player.cs:29538-29544`): the preview's `miscCounter` ticks once per drawn
+/// frame and wraps at 300. The port's preview is immediate-mode with no
+/// persistent per-card `Player`, so the tick count is derived from the
+/// animation clock at 60 ticks/s (A08-0112).
+pub fn preview_misc_counter(time: f32) -> u32 {
+    ((time.max(0.0) * 60.0) as u32) % 300
 }
 
 // --- UICharacter's missing halves (W4-d81 census row 16) -------------------------
@@ -3121,6 +3291,7 @@ pub fn layout(screen: Vec2, name_w: f32) -> Layout {
         cloth_buttons,
         cloth_separator,
         armor_buttons,
+        template_row,
         template_buttons,
         voice_button,
         voice_prev,
@@ -3726,9 +3897,16 @@ const TEMPLATE_COLOR_KEYS: [(&str, usize); 7] = [
 /// `PlayerInput.PrettyPrintProfiles` (`PlayerInput.cs:2016-2035`) is a no-op for
 /// this flat object (it only rewrites nested-object/array indentation), and
 /// `Formatting.Indented` is [`serde_json::to_string_pretty`]. W4-e10: the
-/// voice pair rides the draft's live fields (`:1389-1390`).
+/// voice pair rides the draft's live fields (`:1389-1390`). A08-0289:
+/// `TypeNameHandling.All` (`:1421`) makes Newtonsoft emit the dictionary's
+/// `$type` as the first property ahead of `version`; `preserve_order` keeps
+/// the insertion order.
 pub fn player_template(draft: &NewPlayerDraft) -> String {
     let mut map = serde_json::Map::new();
+    map.insert(
+        "$type".into(),
+        json!("System.Collections.Generic.Dictionary`2[[System.String, mscorlib],[System.Object, mscorlib]], mscorlib"),
+    );
     map.insert("version".into(), json!(1));
     map.insert("hairStyle".into(), json!(draft.hair));
     map.insert("clothingStyle".into(), json!(draft.skin_variant));
@@ -3761,12 +3939,17 @@ fn template_int(v: &serde_json::Value) -> Option<i32> {
     v.as_i64().map(|n| n as i32)
 }
 
+/// Marker prefix [`normalize_newtonsoft_json`] writes for Json.NET's bare
+/// `NaN` / `Infinity` / `-Infinity` float literals (A08-0290).
+const NEWTONSOFT_FLOAT_PREFIX: &str = "$nwfloat:";
+
 /// Newtonsoft's `JsonConvert.DeserializeObject<Dictionary<string, object>>`
 /// (`UICharacterCreation.cs:1453`) runs with `JsonTextReader` defaults, which
 /// accept `//` and `/* */` comments, single-quoted strings/keys, unquoted
-/// property names and trailing commas; `serde_json` rejects all of them. This
-/// pre-normaliser rewrites those constructs (outside strings) so a hand-edited
-/// clipboard template parses like the C#.
+/// property names, trailing commas and the bare `NaN`/`Infinity`/`-Infinity`
+/// float literals; `serde_json` rejects all of them. This pre-normaliser
+/// rewrites those constructs (outside strings) so a hand-edited clipboard
+/// template parses like the C#.
 fn normalize_newtonsoft_json(src: &str) -> String {
     let chars: Vec<char> = src.chars().collect();
     let mut out = String::with_capacity(src.len());
@@ -3863,13 +4046,45 @@ fn normalize_newtonsoft_json(src: &str) -> String {
             while j < chars.len() && chars[j].is_whitespace() {
                 j += 1;
             }
-            if j < chars.len()
+            let is_key = j < chars.len()
                 && chars[j] == ':'
-                && !matches!(word.as_str(), "true" | "false" | "null")
-            {
+                && !matches!(word.as_str(), "true" | "false" | "null");
+            if is_key {
                 out.push('"');
                 out.push_str(&word);
                 out.push('"');
+            } else if matches!(word.as_str(), "NaN" | "Infinity") {
+                // A08-0290 / `UICharacterCreation.cs:1453`: Json.NET's
+                // `JsonTextReader` (`FloatParseHandling.Double`) accepts the bare
+                // literals `NaN`, `Infinity` and `-Infinity`; `serde_json`
+                // rejects them. A marker string keeps the parse alive; only the
+                // `voicePitch` `(float)(double)` read accepts it (every other
+                // field's `(long)`/`(string)` unbox throws in C# — the marker
+                // fails the same Rust type gates, the `-` sign is folded in).
+                let negative = out.ends_with('-');
+                if negative {
+                    out.pop();
+                }
+                let literal = match (negative, word.as_str()) {
+                    (true, "Infinity") => Some("-Infinity"),
+                    (false, "NaN") => Some("NaN"),
+                    (false, "Infinity") => Some("Infinity"),
+                    _ => None,
+                };
+                match literal {
+                    Some(lit) => {
+                        out.push('"');
+                        out.push_str(NEWTONSOFT_FLOAT_PREFIX);
+                        out.push_str(lit);
+                        out.push('"');
+                    }
+                    None => {
+                        if negative {
+                            out.push('-');
+                        }
+                        out.push_str(&word);
+                    }
+                }
             } else {
                 out.push_str(&word);
             }
@@ -3947,11 +4162,25 @@ pub fn apply_player_template(
     // `voicePitch` (`:1492-1497`): `(float)(double)value2` — written raw, no
     // clamp (`_pitchAmount` tracks it, `:1496`). A JSON integer is a boxed
     // `long` and the `(double)` cast throws, so only a JSON float lands.
+    // A08-0290: the bare `NaN`/`Infinity`/`-Infinity` literals Json.NET's
+    // reader accepts arrive as the normaliser's marker string.
     if let Some(v) = fields.get("voicepitch") {
-        if !v.is_f64() {
-            return false;
-        }
-        let Some(p) = v.as_f64() else { return false };
+        let special = v
+            .as_str()
+            .and_then(|s| s.strip_prefix(NEWTONSOFT_FLOAT_PREFIX));
+        let p = match special {
+            Some("NaN") => f64::NAN,
+            Some("Infinity") => f64::INFINITY,
+            Some("-Infinity") => f64::NEG_INFINITY,
+            Some(_) => return false,
+            None => {
+                if !v.is_f64() {
+                    return false;
+                }
+                let Some(p) = v.as_f64() else { return false };
+                p
+            }
+        };
         draft.voice_pitch_offset = p as f32;
     }
     for (key, id) in TEMPLATE_COLOR_KEYS {
@@ -3959,6 +4188,11 @@ pub fn apply_player_template(
             continue;
         };
         let Some(hex) = v.as_str() else { return false };
+        // A08-0290: a bare non-finite literal is a boxed `double` in C#, so
+        // the `(string)` unbox throws and aborts the paste (not a hex skip).
+        if hex.starts_with(NEWTONSOFT_FLOAT_PREFIX) {
+            return false;
+        }
         if let Some(hsl) = parse_hex_color(hex) {
             draft.set_color_of(id, hsl_to_rgb_scaled(hsl));
         }
@@ -4170,6 +4404,28 @@ pub fn hover_element(l: &Layout, category: usize, mouse: Vec2) -> Option<u32> {
     hover_element_scrolled(l, category, mouse, 0.0)
 }
 
+/// A08-0291 — silent child targets inside two `UIColoredImageButton`s: the
+/// Clothing category's centered 26x34 `UIImageFramed` layer stack
+/// (`UICharacterCreation.cs:751-761`) and the Voice play button's corner
+/// `UIText` number (`:492-503`). `UIElement.GetElementAt` (`UIElement.cs:
+/// 327-338`) returns the child first, so crossing child↔button re-fires the
+/// parent's `MouseOver` 12 (`UIColoredImageButton.cs:99-104`); the children
+/// have no `MouseOver` sound, so these ids tick 0.
+pub const HOVER_CLOTHING_CHILD: u32 = 360;
+pub const HOVER_VOICE_NUMBER_CHILD: u32 = 361;
+
+/// A08-0291 — the Clothing category's centered 26x34 `ColorCharacter` child
+/// rect (`UICharacterCreation.cs:749-761`; `UIImageFramed` sizes itself from
+/// the 26x238 / 7 frame).
+fn clothing_child_rect(button: [f32; 4]) -> [f32; 4] {
+    [
+        button[0] + (button[2] - 26.0) * 0.5,
+        button[1] + (button[3] - 34.0) * 0.5,
+        26.0,
+        34.0,
+    ]
+}
+
 /// [`hover_element`] at the live `UIScrollbar.ViewPosition` — the hair grid's
 /// rects ride `-scroll` (`UIScrollbar.cs:93`, `UIList.cs:181`), so the hover
 /// target and the painted row stay one rect once the list scrolls. The App's
@@ -4180,8 +4436,24 @@ pub fn hover_element_scrolled(
     mouse: Vec2,
     hair_scroll: f32,
 ) -> Option<u32> {
+    hover_element_scrolled_with_voice(l, category, mouse, hair_scroll, None)
+}
+
+/// [`hover_element_scrolled`] plus the Voice play button's measured corner
+/// number child rect ([`voice_number_rect`], A08-0291); `None` when no text
+/// metrics are available (fontless/test callers fall back to the button rect).
+pub fn hover_element_scrolled_with_voice(
+    l: &Layout,
+    category: usize,
+    mouse: Vec2,
+    hair_scroll: f32,
+    voice_number: Option<[f32; 4]>,
+) -> Option<u32> {
     for id in CATEGORY_IDS {
         if in_rect(mouse, l.categories[id]) {
+            if id == 1 && in_rect(mouse, clothing_child_rect(l.categories[1])) {
+                return Some(HOVER_CLOTHING_CHILD);
+            }
             return Some(id as u32); // `UIColoredImageButton.cs:95`
         }
     }
@@ -4234,10 +4506,16 @@ pub fn hover_element_scrolled(
                 }
             }
             // The five preview-armour `UIColoredImageButton`s (`:348-390`):
-            // `MouseOver` ticks 12 (`UIColoredImageButton.cs:95`).
-            for (k, _) in l.armor_buttons.iter().enumerate() {
-                if in_rect(mouse, l.armor_buttons[k]) {
-                    return Some(340 + k as u32);
+            // `MouseOver` ticks 12 (`UIColoredImageButton.cs:95`). The
+            // template row container is appended after the armor row
+            // (`:396-405`), so `GetElementAt` (`UIElement.cs:330-347`) returns
+            // it for its whole rect and shields armor buttons 1..3's lower
+            // 5 px (A08-0113).
+            if !in_rect(mouse, l.template_row) {
+                for (k, _) in l.armor_buttons.iter().enumerate() {
+                    if in_rect(mouse, l.armor_buttons[k]) {
+                        return Some(340 + k as u32);
+                    }
                 }
             }
             // The voice row: prev/next are `UIImageButton`s (`:452-473`) and
@@ -4247,6 +4525,11 @@ pub fn hover_element_scrolled(
             // (`UIElement.cs:327-338`), so the last-appended play button owns
             // the overlaps — test it first (append order: prev, next, play).
             if in_rect(mouse, l.voice_button) {
+                if let Some(child) = voice_number {
+                    if in_rect(mouse, child) {
+                        return Some(HOVER_VOICE_NUMBER_CHILD); // `:492-503`
+                    }
+                }
                 return Some(352); // `UIColoredImageButton.cs:95`
             }
             if in_rect(mouse, l.voice_next) {
@@ -4279,9 +4562,13 @@ pub fn hover_element_scrolled(
 /// so a hair button ticks TWICE on the enter frame. The App's edge latch
 /// (`front_hover_tick`, `app/loop.rs`) plays this count for `hit - 1000` (the
 /// CharCreation id base); the name plate's id 400 sits outside 20..233 so the
-/// range check never miscounts it.
+/// range check never miscounts it. A08-0291: the silent child targets
+/// ([`HOVER_CLOTHING_CHILD`]/[`HOVER_VOICE_NUMBER_CHILD`]) tick 0 — the C#
+/// child elements have no `MouseOver` sound, they only re-arm the parent.
 pub fn hover_tick_count(id: u32) -> u32 {
-    if (20..20 + HAIRSTYLES.len() as u32).contains(&id) {
+    if id == HOVER_CLOTHING_CHILD || id == HOVER_VOICE_NUMBER_CHILD {
+        0
+    } else if (20..20 + HAIRSTYLES.len() as u32).contains(&id) {
         2
     } else {
         1
@@ -4362,10 +4649,14 @@ pub fn click_at_scrolled(
                     return Click::ClothStyle(*style); // `:1313-1317`
                 }
             }
-            // The five preview-armour buttons (`:348-390`).
-            for (k, _) in l.armor_buttons.iter().enumerate() {
-                if in_rect(mouse, l.armor_buttons[k]) {
-                    return Click::Armor(k);
+            // The five preview-armour buttons (`:348-390`): the template row
+            // container's rect wins the lower 5 px (`UIElement.cs:330-347`,
+            // A08-0113).
+            if !in_rect(mouse, l.template_row) {
+                for (k, _) in l.armor_buttons.iter().enumerate() {
+                    if in_rect(mouse, l.armor_buttons[k]) {
+                        return Click::Armor(k);
+                    }
                 }
             }
             // The template row (`:396-430`): Copy/Paste/Randomize.
@@ -4600,6 +4891,20 @@ fn voice_number_x(button: [f32; 4], text_w: f32) -> f32 {
     button[0] + button[2] - 12.0 - text_w
 }
 
+/// A08-0291 — the Voice play button's `UIText("", 0.85)` corner-number child
+/// rect (`UICharacterCreation.cs:492-503`): HAlign/VAlign 1, Left -12,
+/// Top -6, MinWidth = measured text width, MinHeight = `16 * 0.85`
+/// (`UIText.cs:186-190`; `UIElement.cs:312-327`).
+pub fn voice_number_rect(button: [f32; 4], text_w: f32) -> [f32; 4] {
+    let h = 16.0 * 0.85;
+    [
+        voice_number_x(button, text_w),
+        button[1] + button[3] - 6.0 - h,
+        text_w,
+        h,
+    ]
+}
+
 /// The whole screen in the source's z-order (`UIElement.Draw` draws self,
 /// then the children in append order): the panel, the preview, the top
 /// container (categories + separator), then the one active middle menu, then
@@ -4618,7 +4923,7 @@ fn voice_number_x(button: [f32; 4], text_w: f32) -> f32 {
 pub fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
-    _player_assets: &crate::render::entities::PlayerAssets,
+    player_assets: &crate::render::entities::PlayerAssets,
     state: &mut CreationState,
     screen: Vec2,
     time: f32,
@@ -4676,7 +4981,8 @@ pub fn draw(
     // `TextureAssets.PlayerHair[hair]`).
     let anchor = preview_anchor(l.preview);
     let colors = PreviewColors::from(&state.draft);
-    let assets = variant_player_assets(r, state.draft.skin_variant, state.draft.hair);
+    // A08-0293 — cached per-variant sheets + the once-built global tables.
+    let assets = variant_preview_parts(lookups, state.draft.skin_variant, state.draft.hair);
     let preview_armor = if is_male(state.draft.skin_variant) {
         state.male_armor
     } else {
@@ -4685,6 +4991,7 @@ pub fn draw(
     draw_character_preview(
         r,
         &assets,
+        player_assets,
         state.draft.skin_variant,
         anchor,
         1.5,
@@ -4814,9 +5121,16 @@ pub fn draw(
                 // text (a later sibling, `:1016-1029`) carries the updated HSL.
                 highlight = draw_hsl_menu(r, lookups, state, &l, mouse, mouse_down);
             }
-            MiddleMenu::ClothStyles => {
-                draw_cloth_styles_menu(r, lookups, state, &l, mouse, time, pitch_knob)
-            }
+            MiddleMenu::ClothStyles => draw_cloth_styles_menu(
+                r,
+                lookups,
+                player_assets,
+                state,
+                &l,
+                mouse,
+                time,
+                pitch_knob,
+            ),
             MiddleMenu::Hairstyles => {}
         }
     }
@@ -4923,10 +5237,13 @@ fn hover_tooltip(l: &Layout, state: &CreationState, mouse: Vec2) -> Option<Strin
                     return tooltip_for(target);
                 }
             }
-            // The preview-armour row's tooltips (`:1929-1947`).
-            for (k, _) in l.armor_buttons.iter().enumerate() {
-                if in_rect(mouse, l.armor_buttons[k]) {
-                    return tooltip_for(HoverTarget::PreviewArmor(k));
+            // The preview-armour row's tooltips (`:1929-1947`); the template
+            // row container shields the lower 5 px (A08-0113).
+            if !in_rect(mouse, l.template_row) {
+                for (k, _) in l.armor_buttons.iter().enumerate() {
+                    if in_rect(mouse, l.armor_buttons[k]) {
+                        return tooltip_for(HoverTarget::PreviewArmor(k));
+                    }
                 }
             }
             // W4-e10 — the voice row's tooltips (`:1949-1964`): independent
@@ -5284,18 +5601,19 @@ fn draw_hairstyles_menu(
     mouse: Vec2,
     mouse_down: bool,
 ) -> bool {
-    // `UIList.DrawSelf` sets `_innerList.Top = -_scrollbar.GetValue()` from the
-    // bar's *current* (previous frame) `ViewPosition`; the bar's own
-    // `DrawSelf` updates it later in the append order (`UIList.cs:177-184`,
-    // `UIScrollbar.cs:103-143`). So this frame's rows ride the old scroll and
-    // the handle leads them by one frame. Paint the grid first, then run the
-    // bar update.
+    // `UIList.DrawSelf` sets `_innerList.Top = -_scrollbar.GetValue()`; the
+    // bar's own `DrawSelf` updates it later in the append order (`UIList.cs:
+    // 177-184`, `UIScrollbar.cs:103-143`). `LeftMouseDown`/`LeftMouseUp` run
+    // earlier, in `UserInterface.Update`, so a track press's jump moves THIS
+    // frame's rows; only the held-drag arm and the hover latch trail the list
+    // (A08-0292).
+    hair_scroll_press(state, l, mouse, mouse_down);
     let scroll = state.hair_scroll;
     // `GetClippingRectangle` reads the list's inner dimensions (`:254`).
     r.push_clip(uistate::inner(l.hair_list, HAIR_LIST_PADDING));
     // The head sheets are variant-dependent (`DrawPlayerHead` reads
-    // `TextureAssets.Players[skinVariant, 0..2]`); resolve them once per menu.
-    let head_assets = variant_player_assets(r, state.draft.skin_variant, state.draft.hair);
+    // `TextureAssets.Players[skinVariant, 0..2]`); read the cached table.
+    let head_assets = variant_preview_parts(lookups, state.draft.skin_variant, state.draft.hair);
     let colors = PreviewColors::from(&state.draft);
     let grid = hair_scrolled_grid(l, scroll);
     // `SkipRenderingContent(i)` (`UICharacterCreation.cs:299`) sets each
@@ -5307,7 +5625,10 @@ fn draw_hairstyles_menu(
     let content_frame = state.hair_content_frame;
     for (i, hair) in HAIRSTYLES.iter().enumerate() {
         let rect = hair_button(grid, i);
-        let hair_tex = hair_sheet_name(*hair).and_then(|name| sheet_tex(r, &name));
+        // A08-0293 — indexed from the pre-resolved hair table.
+        let hair_tex = usize::try_from(*hair)
+            .ok()
+            .and_then(|hi| lookups.player_hair_sheets.get(hi).copied().flatten());
         draw_hair_button(
             r,
             lookups,
@@ -5322,9 +5643,10 @@ fn draw_hairstyles_menu(
         );
     }
     r.pop_clip();
-    // `UIScrollbar.DrawSelf` (`UIScrollbar.cs:103-143`): the press/drag/jump
-    // and the handle-hover cue update the position after the list has painted.
-    let hover_edge = hair_scroll_update(state, l, mouse, mouse_down);
+    // `UIScrollbar.DrawSelf` (`UIScrollbar.cs:103-124`): the held-drag arm and
+    // the handle-hover cue update the position after the list has painted
+    // (A08-0292).
+    let hover_edge = hair_scroll_draw(state, l, mouse, mouse_down);
     // `_viewSize` is `UIList.UpdateScrollbar`'s inner height (`UIList.cs:129-
     // 136`), `_maxViewSize` the 48-row content height (`:284-289`). The
     // handle tint is `White * ((_isDragging || _isHoveringOverHandle) ? 1 :
@@ -5360,6 +5682,7 @@ fn draw_hairstyles_menu(
 fn draw_cloth_styles_menu(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
+    player_assets: &crate::render::entities::PlayerAssets,
     state: &CreationState,
     l: &Layout,
     mouse: Vec2,
@@ -5391,7 +5714,9 @@ fn draw_cloth_styles_menu(
         // draws at `HAlign/VAlign 0.5` (`:42-46`, `UIClothStyleButton.cs`), and
         // `MouseOver`/`MouseOut` toggle its animation (`:96-108`).
         let hair = cloth_style_preview_hair(state.draft.hair, state.hair_picked, *style);
-        let assets = variant_player_assets(r, *style, hair);
+        // A08-0293 — cached per-variant sheets + the once-built global tables
+        // (was ~860 `format!` + hash lookups per style per frame).
+        let assets = variant_preview_parts(lookups, *style, hair);
         let anchor = preview_anchor(cloth_style_preview_rect(rect));
         let row = if hovered { animated_frame_row(time) } else { 0 };
         // `PreparePreview_ClothStyle` runs after the `Draw` swap to
@@ -5405,6 +5730,7 @@ fn draw_cloth_styles_menu(
         draw_character_preview(
             r,
             &assets,
+            player_assets,
             *style,
             anchor,
             1.0,
@@ -5430,6 +5756,8 @@ fn draw_cloth_styles_menu(
     // (`UIColoredImageButton.cs:75-78`). Item 271 is tinted by
     // `SetColor(this._player.hairColor)` (`:355`); the rest stay White.
     for (k, rect) in l.armor_buttons.iter().enumerate() {
+        // The template row container owns the lower 5 px (A08-0113).
+        let armor_hover = in_rect(mouse, *rect) && !in_rect(mouse, l.template_row);
         uistate::draw_colored_image_button(
             r,
             lookups,
@@ -5439,7 +5767,7 @@ fn draw_cloth_styles_menu(
             None,
             [255; 4],
             false,
-            in_rect(mouse, *rect),
+            armor_hover,
         );
         let id = ARMOR_BUTTON_ITEM_IDS[k];
         if let Some((uv, iw, ih)) = lookups.item_icon(id) {
@@ -7366,6 +7694,79 @@ mod tests {
         assert_eq!(q.voice_pitch_offset, -0.25);
     }
 
+    #[test]
+    fn a08_0289_player_template_leads_with_the_newtonsoft_type_name() {
+        // `GetPlayerTemplateValues` (`UICharacterCreation.cs:1384-1424`):
+        // `TypeNameHandling.All` (`:1421`) serialises the `Dictionary<string,
+        // object>` root with its `$type` as the first property, ahead of
+        // `version`.
+        let json = player_template(&NewPlayerDraft::new());
+        let first = json.lines().nth(1).unwrap_or("");
+        assert_eq!(
+            first.trim().trim_end_matches(','),
+            "\"$type\": \"System.Collections.Generic.Dictionary`2[[System.String, mscorlib],[System.Object, mscorlib]], mscorlib\"",
+            "{json}"
+        );
+        assert!(json.find("\"$type\"").unwrap() < json.find("\"version\"").unwrap());
+        // The paste path ignores `$type` (unknown key) and still lands fields.
+        let mut d = NewPlayerDraft::new();
+        assert!(apply_player_template(&mut d, &mut false, &json));
+    }
+
+    #[test]
+    fn a08_0290_template_accepts_newtonsoft_nonfinite_literals() {
+        // `Click_PastePlayerTemplate` (`UICharacterCreation.cs:1453,1492-1497`):
+        // Json.NET's `JsonTextReader` accepts bare `NaN`/`Infinity`/`-Infinity`;
+        // the `(float)(double)` voicePitch read keeps them, while the other
+        // fields' `(long)`/`(string)` unboxes throw and abort the paste.
+        let mut d = NewPlayerDraft::new();
+        assert!(apply_player_template(
+            &mut d,
+            &mut false,
+            "{\"version\": 1, \"voicePitch\": NaN, \"hairStyle\": 51}",
+        ));
+        assert_eq!(d.hair, 51);
+        assert!(d.voice_pitch_offset.is_nan());
+
+        let mut i = NewPlayerDraft::new();
+        assert!(apply_player_template(
+            &mut i,
+            &mut false,
+            "{\"version\": 1, \"voicePitch\": Infinity, \"clothingStyle\": 5}",
+        ));
+        assert_eq!(i.skin_variant, 5);
+        assert_eq!(i.voice_pitch_offset, f32::INFINITY);
+
+        let mut n = NewPlayerDraft::new();
+        assert!(apply_player_template(
+            &mut n,
+            &mut false,
+            "{\"version\": 1, \"voicePitch\": -Infinity}",
+        ));
+        assert_eq!(n.voice_pitch_offset, f32::NEG_INFINITY);
+
+        // A non-finite literal in a `(string)` colour field aborts after the
+        // earlier fields (C# casts a boxed double to string and throws).
+        let mut bad = NewPlayerDraft::new();
+        assert!(!apply_player_template(
+            &mut bad,
+            &mut false,
+            "{\"version\": 1, \"hairStyle\": 51, \"voicePitch\": NaN, \"shirtColor\": NaN}",
+        ));
+        assert_eq!(bad.hair, 51);
+        assert!(bad.voice_pitch_offset.is_nan());
+        assert_eq!(bad.shirt_color, NewPlayerDraft::new().shirt_color);
+
+        // A non-finite literal in a `(long)` field aborts before it lands.
+        let mut bad_hair = NewPlayerDraft::new();
+        assert!(!apply_player_template(
+            &mut bad_hair,
+            &mut false,
+            "{\"version\": 1, \"hairStyle\": NaN}",
+        ));
+        assert_eq!(bad_hair.hair, 0);
+    }
+
     // --- S04: the character-creation preview against C# 1.4.6.2 ---------------
     // c2429/c2430/c2431/c2432/c2433/c2434/c2437/c2442. Hand-derived from
     // `PlayerDrawLayers.cs:590-629,1779-1791,3640-3740,4208-4216,4251-4264`,
@@ -7804,5 +8205,290 @@ mod tests {
         let c = voice_pitch_update(&l, &mut s, far, true);
         assert!(c.preview, "cooldown 1 fires the pending preview on the write frame");
         assert_eq!(s.pitch_changed_cooldown, 3, "the write re-arms the cooldown");
+    }
+
+    #[test]
+    fn a08_0111_vanity_wings_show_and_override_dye_on_the_card() {
+        // `Player.cs:37134-37144` -> `UpdateVisibleAccessory` (`:37305-37308`)
+        // sets `wings` for vanity slots 13..20; `UpdateDyes`/`UpdateItemDye`
+        // (`:9674-9681`, `:9790-9793`) lets the vanity row override `cWings`.
+        let mut eq = [0u16; 20];
+        let mut dyes = [0u16; 10];
+        let hide = [false; 10];
+        // Functional Demon Wings (492, wing slot 1) in slot 3 + Red Dye 1007.
+        eq[3] = 492;
+        dyes[3] = 1007;
+        let (wings, c_wings, _, _) = preview_wing_neck_slots(&eq, &dyes, &hide);
+        assert_eq!(wings, 1);
+        assert_eq!(c_wings, crate::dye::shader_id_for(1007));
+        // Vanity Angel Wings (493, wing slot 2) in slot 14 + dye 1038: the
+        // vanity wing replaces the functional wing's id and dye.
+        eq[14] = 493;
+        dyes[4] = 1038;
+        let (wings, c_wings, _, _) = preview_wing_neck_slots(&eq, &dyes, &hide);
+        assert_eq!(wings, 2);
+        assert_eq!(c_wings, crate::dye::shader_id_for(1038));
+        assert_ne!(
+            crate::dye::shader_id_for(1007),
+            crate::dye::shader_id_for(1038)
+        );
+        // A hidden functional wing keeps its dye (`UpdateItemDye` carve-out)
+        // but exposes no wing id until the vanity wing supplies one.
+        let mut eq_hidden = [0u16; 20];
+        eq_hidden[3] = 492;
+        let hide_wing = [false, false, false, true, false, false, false, false, false, false];
+        let (wings, c_wings, _, _) = preview_wing_neck_slots(&eq_hidden, &dyes, &hide_wing);
+        assert_eq!(wings, 0);
+        assert_eq!(c_wings, crate::dye::shader_id_for(1007));
+        // Vanity Cross Necklace (554, neck slot 2) folds into neck + c_neck.
+        let mut eq_neck = [0u16; 20];
+        eq_neck[17] = 554;
+        let mut dyes_neck = [0u16; 10];
+        dyes_neck[7] = 1007;
+        let (_, _, neck, c_neck) = preview_wing_neck_slots(&eq_neck, &dyes_neck, &hide);
+        assert_eq!(neck, 2);
+        assert_eq!(c_neck, crate::dye::shader_id_for(1007));
+    }
+
+    #[test]
+    fn a08_0112_preview_misc_counter_ticks_and_wraps() {
+        // `UICharacter.cs:106` -> `Player.UpdateMiscCounter`
+        // (`Player.cs:29538-29544`): one tick per drawn frame, wrap at 300.
+        assert_eq!(preview_misc_counter(0.0), 0);
+        assert_eq!(preview_misc_counter(0.5), 30);
+        assert_eq!(preview_misc_counter(1.25), 75);
+        assert_eq!(preview_misc_counter(5.0), 0); // 300 wraps to 0
+        assert_eq!(preview_misc_counter(5.5), 30);
+    }
+
+    #[test]
+    fn a08_0299_preview_hover_poses_the_jetpack_wings() {
+        // `UICharacter.cs:92-94` calls `_player.WingFrame(wingFlap: false)` on
+        // hover; `Player.cs:29780-29783` rests the jetpack (slot 4) on frame 3,
+        // while the default arm rests every other style on 0 (`:30811-30814`).
+        assert_eq!(preview_wing_frame(4, true), 3);
+        assert_eq!(preview_wing_frame(4, false), 0, "static UpdateAnim skips WingFrame");
+        for w in [0, 1, 2, 3, 5, 22, 28, 30, 47, 49, 50, 51] {
+            assert_eq!(preview_wing_frame(w, true), 0, "slot {w} rests at 0");
+        }
+    }
+
+    #[test]
+    fn a08_0113_template_row_swallows_armor_button_bottom_strip() {
+        // `UICharacterCreation.cs:338-405` + `UIElement.cs:330-347`: the empty
+        // template-row container is appended after the armor row, so its rect
+        // (860..960, 450..500) owns the lower 5 px of the armor buttons.
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let l = layout(SCREEN, 0.0);
+        assert_eq!(l.template_row, [860.0, 450.0, 100.0, 50.0]);
+        let mut state = CreationState::new();
+        state.category = 1; // ClothStyles
+        let in_strip = Vec2::new(911.0, 452.0);
+        assert!(in_rect(in_strip, l.armor_buttons[1]));
+        assert!(in_rect(in_strip, l.template_row));
+        assert_eq!(click_at(&l, 1, in_strip), Click::None);
+        assert_eq!(hover_element(&l, 1, in_strip), None);
+        assert_eq!(hover_tooltip(&l, &state, in_strip), None);
+        // Above the template row the same button still hits, hovers, tooltips.
+        let upper = Vec2::new(911.0, 440.0);
+        assert_eq!(click_at(&l, 1, upper), Click::Armor(1));
+        assert_eq!(hover_element(&l, 1, upper), Some(341));
+        assert!(hover_tooltip(&l, &state, upper).is_some());
+        // The template buttons inside the container are unaffected.
+        let copy = Vec2::new(
+            l.template_buttons[0][0] + 10.0,
+            l.template_buttons[0][1] + 10.0,
+        );
+        assert_eq!(click_at(&l, 1, copy), Click::CopyTemplate);
+        assert_eq!(hover_element(&l, 1, copy), Some(320));
+        assert!(hover_tooltip(&l, &state, copy).is_some());
+    }
+
+    #[test]
+    fn a08_0285_preview_anchor_is_floored_before_scale() {
+        // `PlayerDrawLayers.cs:1257`/`:1303` floor each layer anchor with
+        // `(int)` before `DrawPlayer_ScaleDrawData` (`:4251-4264`), so a
+        // fractional `pos` shifts the scaled art by `(floor(pos) - pos) * s`.
+        let pos = [790.5, 219.5];
+        assert_eq!(preview_body_top_left(pos, 1.0), [780.0, 209.0]);
+        assert_eq!(preview_body_top_left(pos, 1.5), [769.75, 182.75]);
+    }
+
+    #[test]
+    fn a08_0291_hover_child_zones_retick_the_parent_button() {
+        // `UICharacterCreation.cs:749-761` (7 centered 26x34 `UIImageFramed`
+        // children) and `:492-503` (the `UIText` corner number): `GetElementAt`
+        // returns the child (`UIElement.cs:327-338`), so crossing child↔button
+        // fires `UIColoredImageButton.MouseOver` 12 again
+        // (`UIColoredImageButton.cs:99-104`); the child itself is silent.
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let l = layout(SCREEN, 0.0);
+        let b = l.categories[1];
+        let centre = Vec2::new(b[0] + b[2] * 0.5, b[1] + b[3] * 0.5);
+        assert_eq!(hover_element(&l, 0, centre), Some(HOVER_CLOTHING_CHILD));
+        let ring = Vec2::new(b[0] + 2.0, b[1] + 2.0);
+        assert_eq!(hover_element(&l, 0, ring), Some(1));
+        assert_eq!(hover_tick_count(HOVER_CLOTHING_CHILD), 0);
+        assert_eq!(hover_tick_count(1), 1);
+        // Every other category button has no child: center is the button id.
+        let hair_cat = l.categories[2];
+        let hair_centre = Vec2::new(hair_cat[0] + hair_cat[2] * 0.5, hair_cat[1] + 6.0);
+        assert_eq!(hover_element(&l, 0, hair_centre), Some(2));
+
+        // Voice play corner number child (width = measured text).
+        let child = voice_number_rect(l.voice_button, 9.0);
+        let inside = Vec2::new(child[0] + child[2] * 0.5, child[1] + child[3] * 0.5);
+        assert!(in_rect(inside, l.voice_button));
+        assert_eq!(
+            hover_element_scrolled_with_voice(&l, 1, inside, 0.0, Some(child)),
+            Some(HOVER_VOICE_NUMBER_CHILD)
+        );
+        // Without metrics the button rect owns the whole area (old behaviour).
+        assert_eq!(
+            hover_element_scrolled_with_voice(&l, 1, inside, 0.0, None),
+            Some(352)
+        );
+        let body = Vec2::new(l.voice_button[0] + 5.0, l.voice_button[1] + 5.0);
+        assert_eq!(
+            hover_element_scrolled_with_voice(&l, 1, body, 0.0, Some(child)),
+            Some(352)
+        );
+        assert_eq!(hover_tick_count(HOVER_VOICE_NUMBER_CHILD), 0);
+        assert_eq!(hover_tick_count(352), 1);
+    }
+
+    #[test]
+    fn a08_0292_track_press_jumps_before_the_grid_paints() {
+        // `UIScrollbar.LeftMouseDown` (`UIScrollbar.cs:127-145`) runs in
+        // `UserInterface.Update` before `UIList.DrawSelf` reads
+        // `_scrollbar.GetValue()` (`UIList.cs:179-186`): a track jump moves the
+        // same frame's rows; the held-drag arm stays post-list
+        // (`UIScrollbar.cs:103-113`).
+        let l = layout(SCREEN, 40.0);
+        let bar = l.hair_scrollbar;
+        let mut s = CreationState::new();
+        s.category = 2;
+        let track = Vec2::new(bar[0] + 5.0, bar[1] + bar[3] - 15.0);
+        hair_scroll_press(&mut s, &l, track, true);
+        assert!(s.hair_scroll > 0.0, "the jump lands in the press half");
+        assert!(!s.hair_drag);
+        let jumped = s.hair_scroll;
+        let grid = hair_scrolled_grid(&l, s.hair_scroll);
+        assert_eq!(grid[1], l.hair_grid[1] - jumped);
+        // The painted row at the jumped scroll is the clicked row: the list
+        // gates `GetElementAt` on its own rect, so pick a row whose centre is
+        // inside the visible list window at the jumped scroll.
+        let (hair, row0) = HAIRSTYLES
+            .iter()
+            .enumerate()
+            .map(|(i, hair)| (*hair, hair_button_scrolled(&l, s.hair_scroll, i)))
+            .find(|(_, r)| {
+                in_rect(
+                    Vec2::new(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5),
+                    l.hair_list,
+                )
+            })
+            .expect("a hairstyle row inside the scrolled viewport");
+        let row0_centre = Vec2::new(row0[0] + row0[2] * 0.5, row0[1] + row0[3] * 0.5);
+        assert_eq!(
+            click_at_scrolled(&l, 2, row0_centre, s.hair_scroll),
+            Click::Hair(hair)
+        );
+        // The post-list half must not disturb a non-dragging jump (the mouse
+        // is parked off the bar so the hover-edge latch stays clear).
+        assert!(!hair_scroll_draw(&mut s, &l, Vec2::new(-10.0, -10.0), true));
+        assert_eq!(s.hair_scroll, jumped);
+
+        // A handle grab records the latch in the press half without moving;
+        // the drag arm (post-list) then computes the same value as the combined
+        // `hair_scroll_update`.
+        let view = hair_scroll_view(&l);
+        let max = hair_scroll_max(&l);
+        let handle = panel::scrollbar_handle_at(bar, view, max, 0.0);
+        let grab = Vec2::new(handle[0] + 5.0, handle[1] + 5.0);
+        let mut h = CreationState::new();
+        h.category = 2;
+        hair_scroll_press(&mut h, &l, grab, true);
+        assert!(h.hair_drag);
+        assert_eq!(h.hair_scroll, 0.0, "a grab does not jump in Update");
+        assert!(hair_scroll_draw(&mut h, &l, grab, true), "hover edge");
+        let mut u = CreationState::new();
+        u.category = 2;
+        assert!(hair_scroll_update(&mut u, &l, grab, true));
+        assert_eq!(h.hair_scroll, u.hair_scroll);
+        assert_eq!(h.hair_drag, u.hair_drag);
+    }
+
+    /// A07-0101 - `Player.cs:37313-37316` + `:37504-37507`: the character-card
+    /// preview wires `yoraiz0r_darkness` from the visible 3581 accessory fold
+    /// and the head-267 helmet into `PlayerCompositeState`.
+    #[test]
+    fn a07_0101_card_preview_wires_yoraiz0r_darkness_from_scowl_and_head_267() {
+        let src = include_str!("char_creation.rs").replace("\r\n", "\n");
+        assert!(
+            src.contains("s.yoraiz0r_darkness = acc.yoraiz0r_darkness || head_armor == 267;"),
+            "draw_card_character arms yoraiz0r_darkness for the Extra[67] overlay"
+        );
+    }
+
+    #[test]
+    fn a08_0293_preview_draw_uses_cached_player_sheet_tables() {
+        // A08-0293 — the cloth-style cells / hair grid / main preview must read
+        // the once-resolved `Lookups` tables instead of rebuilding
+        // `variant_player_assets` (860 format! + hash lookups) every frame.
+        let src = include_str!("char_creation.rs").replace("\r\n", "\n");
+        let block = |start_marker: &str, end_marker: &str| -> String {
+            let at = src.find(start_marker).expect(start_marker);
+            let rest = &src[at + 1..];
+            let end = rest.find(end_marker).map_or(rest.len(), |i| i + 1);
+            rest[..end].to_string()
+        };
+        let cloth = block("fn draw_cloth_styles_menu(", "\nfn ");
+        assert!(!cloth.contains("variant_player_assets("));
+        assert!(cloth.contains("variant_preview_parts("));
+        assert!(cloth.contains("player_assets"));
+        let hair = block("fn draw_hairstyles_menu(", "\nfn ");
+        assert!(!hair.contains("variant_player_assets("));
+        assert!(hair.contains("player_hair_sheets"));
+        assert!(hair.contains("hair_scroll_press("));
+        assert!(hair.contains("hair_scroll_draw("));
+        let draw_fn = block("pub fn draw(\n", "\nfn hover_tooltip");
+        assert!(!draw_fn.contains("variant_player_assets("));
+        assert!(draw_fn.contains("variant_preview_parts("));
+        let assets_src = include_str!("../assets.rs").replace("\r\n", "\n");
+        assert!(assets_src.contains("player_sheets: (0..12u8)"));
+        assert!(assets_src.contains("player_hair_sheets: (0..PLAYER_HAIR_SHEETS)"));
+        assert!(assets_src.contains("player_hair_alt_sheets: (0..PLAYER_HAIR_SHEETS)"));
+
+        // Behaviour: variant/hair mapping reads `[variant][part]` + hair tables.
+        let tex = |w: f32| BgTex {
+            uv: [0.0; 4],
+            w,
+            h: 1.0,
+        };
+        let mut lookups = assets::Lookups::default();
+        lookups.player_sheets = vec![[None; 16]; 12];
+        lookups.player_sheets[3][0] = Some(tex(11.0));
+        lookups.player_sheets[11][15] = Some(tex(15.0));
+        lookups.player_hair_sheets = vec![None; 228];
+        lookups.player_hair_sheets[22] = Some(tex(22.0));
+        lookups.player_hair_alt_sheets = vec![None; 228];
+        lookups.player_hair_alt_sheets[22] = Some(tex(23.0));
+        let a = variant_preview_parts(&lookups, 3, 22);
+        assert_eq!(a.head, Some(tex(11.0)));
+        assert_eq!(a.eyelid, None);
+        assert_eq!(a.hair, Some(tex(22.0)));
+        assert_eq!(a.hair_alt, Some(tex(23.0)));
+        assert!(a.armor_head.is_empty(), "globals stay on the App's PlayerAssets");
+        assert_eq!(variant_preview_parts(&lookups, 3, -1).hair, None);
+        assert_eq!(variant_preview_parts(&lookups, 3, 9999).hair, None);
+        // Variant clamp matches `variant_player_assets` (0..=11).
+        assert_eq!(
+            variant_preview_parts(&lookups, 99, 22).eyelid,
+            Some(tex(15.0))
+        );
+        // Empty/default lookups never panic (doc contract).
+        let empty = variant_preview_parts(&assets::Lookups::default(), 0, 0);
+        assert!(empty.head.is_none() && empty.hair.is_none());
     }
 }

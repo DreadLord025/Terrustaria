@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "decompiled" / "Terraria"
 
 CALL = re.compile(r"NetMessage\.(TrySendData|SendData)\s*\(")
+# NetMessage.cs calls its own dispatchers bare (SendData(...)) in 1.4.6.2
+BARE_CALL = re.compile(r"(?<![\w.])(?:NetMessage\.)?(TrySendData|SendData)\s*\(")
 # id: literal first arg, or named msgType: arg anywhere in the call
 NAMED_ID = re.compile(r"msgType\s*:\s*(?:\(int\)\s*)?(?:MessageID\.)?(\w+)")
 LIT_ID = re.compile(r"^\s*(?:\(byte\)\s*)?(?:MessageID\.)?([A-Za-z_]\w*|\d+)")
@@ -90,9 +92,12 @@ def main() -> None:
         guards = [(i, mm.group(1), mm.group(2))
                   for i, ln in enumerate(lines)
                   for mm in [NETMODE.search(strip_noise(ln))] if mm]
-        for m in CALL.finditer(text):
+        call_re = BARE_CALL if rel == "NetMessage.cs" else CALL
+        for m in call_re.finditer(text):
             line_no = text.count("\n", 0, m.start()) + 1
-            if rel == "NetMessage.cs" and line_no == 72:
+            if rel == "NetMessage.cs" and METHOD.match(lines[line_no - 1]):
+                continue  # the SendData/TrySendData declarations themselves
+            if rel == "NetMessage.cs" and method_at[line_no - 1] == "TrySendData":
                 continue  # TrySendData's internal forward, not a trigger
             args = balanced_call(text, m.end() - 1)
             nm = NAMED_ID.search(args)
@@ -122,7 +127,7 @@ def main() -> None:
                 nxt = text.find("public static", start)
                 body = text[start : nxt if nxt > 0 else start + 20000]
                 inner = set()
-                for cm in CALL.finditer(body):
+                for cm in BARE_CALL.finditer(body):
                     a = balanced_call(body, cm.end() - 1)
                     n2 = NAMED_ID.search(a)
                     r2 = n2.group(1) if n2 else (LIT_ID.match(a).group(1) if LIT_ID.match(a) else "?")
@@ -148,7 +153,7 @@ def main() -> None:
     # C# arms `netUpdate = true` per event; the throttle counters only move
     # inside UpdateNetworkCode / the Projectile tail / the priority helpers.
     inc_pat = re.compile(
-        r"(?<![\w.])(\w+(?:\[\w+\])?)\.(netUpdate2?|netSpam|netImportant|netUpdatePendingSpamCooldown|netUpdatePendingFullSpamCooldown|spawnNeedsSyncing)\s*(\+\+|--|\+=|-=|=(?!=))\s*([^;]*);")
+        r"(?<![\w.])(?:(\w+(?:\[\w+\])?)\.)?(netUpdate2?|netSpam|netImportant|netUpdatePendingSpamCooldown|netUpdatePendingFullSpamCooldown|spawnNeedsSyncing)\s*(\+\+|--|\+=|-=|=(?!=))\s*([^;]*);")
     inc_sites = []
     for path in files:
         rel = path.relative_to(SRC).as_posix()
@@ -174,11 +179,14 @@ def main() -> None:
            "increments": inc_sites}
     # the priority-helper call sites (the netSpam bypass lanes)
     helper_calls = []
-    hpat = re.compile(r"\.(NetUpdateIgnoreSpamLimit|NetUpdateLowPriority)\s*\(\s*\)")
+    hpat = re.compile(r"\b(NetUpdateIgnoreSpamLimit|NetUpdateLowPriority)\s*\(\s*\)")
     for path in files:
         rel = path.relative_to(SRC).as_posix()
         text = path.read_text(encoding="utf-8-sig", errors="replace")
         for m in hpat.finditer(text):
+            ls = text.rfind("\n", 0, m.start()) + 1
+            if "void " in text[ls:m.start()]:
+                continue  # the helper's own declaration, not a call site
             helper_calls.append({"file": rel,
                                  "line": text.count("\n", 0, m.start()) + 1,
                                  "helper": m.group(1)})

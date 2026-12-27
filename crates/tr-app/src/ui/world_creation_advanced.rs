@@ -431,6 +431,21 @@ impl HoverLatch {
         }
     }
 
+    /// `UserInterface.SetState`/`ResetState` (`UserInterface.cs:171-177`,
+    /// `:292-299`): leaving the live Advanced state (the seed keyboard takes
+    /// over through `Main.MenuUI.SetState`) fires the hovered element's
+    /// `MouseOut` (`ClearOptionDescription`, `UIWorldCreationAdvanced.cs:397-
+    /// 400`) and nulls `_lastElementHover`, so the return re-fires
+    /// `MouseOver` on whatever is under the pointer. A08-0409: the ctor's
+    /// long `UI.WorldDescriptionDefault` title must not stick after the
+    /// seed keyboard round trip.
+    pub fn on_keyboard_state_change(&mut self) {
+        self.set_current_title("UI.WorldDescriptionDefault_Title");
+        self.description_defaulted = true;
+        self.hovered = None;
+        self.element_hovered = false;
+    }
+
     /// The `_titleText` string currently shown (`:326`): the ctor's
     /// `UI.WorldDescriptionDefault` text until some title is written.
     fn current_title(&self) -> String {
@@ -1354,5 +1369,31 @@ mod tests {
         entered.add_seed_from_seedmenu("pumpkinseason");
         assert!(secret_button_shows(&entered));
         assert_eq!(click_at(&entered, screen, mouse), Click::SecretSeeds);
+    }
+
+    /// A08-0409 — the first-hovered seed plate leaves the title at the ctor's
+    /// `UI.WorldDescriptionDefault` (`UIWorldCreationAdvanced.cs:326`,
+    /// `:374-376`); opening the seed keyboard runs `Main.MenuUI.SetState`
+    /// (`UserInterface.cs:290-299`), whose `MouseOut` ->
+    /// `ClearOptionDescription` (`:397-400`) swaps it to
+    /// `UI.WorldDescriptionDefault_Title` and resets `_lastElementHover`, so
+    /// the return hovers the plate into the "Info" title.
+    #[test]
+    fn a08_0409_seed_keyboard_round_trip_clears_the_stuck_default_title() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let screen = Vec2::new(1600.0, 900.0);
+        let root = root_rect(screen);
+        let info = info_rect(&panel_rect(&root));
+        let plate = seed_plate_rect(&info);
+        let over_plate = Vec2::new(plate[0] + 30.0, plate[1] + 20.0);
+        let mut latch = HoverLatch::default();
+        let (title, body) = hover_description(false, &root, over_plate, "-", &mut latch);
+        assert_eq!(title, lang::text("UI.WorldDescriptionDefault"));
+        assert_eq!(body, lang::text("UI.WorldDescriptionSeed"));
+        latch.on_keyboard_state_change();
+        let (title, body) = hover_description(false, &root, over_plate, "-", &mut latch);
+        assert_eq!(title, lang::text("UI.WorldDescriptionDefault_Title"));
+        assert_eq!(body, lang::text("UI.WorldDescriptionSeed"));
     }
 }

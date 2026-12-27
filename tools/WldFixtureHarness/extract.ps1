@@ -1,6 +1,6 @@
 # S1-J-3 golden-fixture harness — verbatim source extractor.
 #
-# Regenerates Generated/*.cs from the decompiled Terraria 1.4.5.8 tree so the
+# Regenerates Generated/*.cs from the decompiled Terraria 1.4.6.2 tree so the
 # harness runs the REAL save-path method bodies (the S1-J-1 / S1-A-1 oracle
 # pattern: the decompile is the source, only the global lookups become shim
 # statics). Run from the repo root:
@@ -179,7 +179,8 @@ $misc = @(
     @('BannerSystem',               'Terraria/GameContent/BannerSystem.cs',                        'public static int GetKillCount(int banner)', 'Terraria.GameContent'),
     @('BannerSystem',               'Terraria/GameContent/BannerSystem.cs',                        'public static ushort[] GetClaimableBannerCounts()', 'Terraria.GameContent'),
     @('BannerSystem',               'Terraria/GameContent/BannerSystem.cs',                        'public static void Clear()', 'Terraria.GameContent'),
-    @('BannerSystem',               'Terraria/GameContent/BannerSystem.cs',                        'static BannerSystem()', 'Terraria.GameContent'),
+    # 1.4.6.2 BannerSystem has field initializers only (BannerSystem.cs:124-132), no static
+    # cctor: nothing to extract; the arrays are initialized in Shims/Trackers.cs (A10-0042).
     @('DD2Event',                   'Terraria/GameContent/Events/DD2Event.cs',                     'public static void Save(BinaryWriter writer)', 'Terraria.GameContent.Events'),
     @('ExtraSpawnPointManager',     'Terraria/GameContent/ExtraSpawnPointManager.cs',              'public static void Write(BinaryWriter writer, bool networking = false)', 'Terraria.GameContent'),
     @('TreeTopsInfo',               'Terraria/GameContent/TreeTopsInfo.cs',                        'public void Save(BinaryWriter writer)', 'Terraria.GameContent'),

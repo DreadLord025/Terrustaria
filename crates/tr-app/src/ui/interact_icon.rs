@@ -258,6 +258,12 @@ pub(crate) fn draw_with_pulse(
     icon_id: i32,
     icon_push: i32,
     icon_reversed: bool,
+    // A08-0150 — the effective `LocalPlayer.cursorItemIconEnabled` for the
+    // layer-40 `flag` (`Main.cs:46225`): the caller clears it for the
+    // resource-bar / world-hover passes (`CommonResourceBarMethods.cs:10`,
+    // `Main.cs:44031`/`:44057`/`:44228`), while the `flag2` cache linger
+    // (`:46227`) is unaffected.
+    icon_enabled: bool,
     pulse: super::UiPulse,
     mouse_display_air: bool,
 ) {
@@ -271,7 +277,7 @@ pub(crate) fn draw_with_pulse(
     // the tests call directly. A negative id (the sign arm's -1 sentinel)
     // draws nothing.
     let Some((kind, flag)) = layer40_selection(
-        p.cursor_item_icon_enabled,
+        icon_enabled,
         icon_id,
         biome_kind,
         mouse_item,
@@ -430,6 +436,7 @@ pub(crate) fn draw(
         icon_id,
         icon_push,
         icon_reversed,
+        p.cursor_item_icon_enabled,
         pulse,
         // Dead compat wrapper: no FakeCursorItem in scope, so the raw
         // mouse item decides `MouseDisplayItem.IsAir`.

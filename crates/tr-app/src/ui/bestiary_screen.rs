@@ -63,6 +63,26 @@ pub enum BestiaryClick {
     UnavailableFilter,
 }
 
+/// The latched press target (`InputPointerCache.LastDown`, `UserInterface.cs:
+/// 236-256`): the semantic click id AND the rectangle of the exact `UIElement`
+/// the press targeted. `GetElementAt` resolves to the topmost child (a `UIText`
+/// label or a `UIImageFramed` icon, not its parent button), and the release
+/// fires `OnLeftClick` only while the pointer is still inside that element
+/// (`lastDown.ContainsPoint(MousePosition)`) — never by re-resolving the
+/// element under the cursor (A08-0281/A08-0282).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BestiaryLatch {
+    pub target: BestiaryClick,
+    pub rect: [f32; 4],
+}
+
+impl BestiaryLatch {
+    /// `lastDown.ContainsPoint(MousePosition)` (`UIElement.cs:360-363`).
+    pub fn contains(&self, mouse: Vec2) -> bool {
+        super::in_rect(mouse, self.rect)
+    }
+}
+
 /// The `UIBestiaryTest` state the port keeps on `App` — the working set,
 /// the page offset, the option-grid latch and the search bar. The C#
 /// rebuilds `_workingSetEntries` on every `UpdateBestiaryContents`; the
@@ -146,6 +166,12 @@ pub struct BestiaryUi {
     /// `Main.getGoodWorld` (`SeedFlags::FOR_THE_WORTHY`): the twin-boss
     /// `ScaleStats` arms (`NPC.cs:18232-18261`/`:18561-18575`).
     pub get_good_world: bool,
+    /// A08-0107 — the rest of the `NPC.SetDefaults` seed tail flags
+    /// (`NPC.cs:17883-17890`): `Main.zenithWorld`, `Main.remixWorld`,
+    /// `Main.tenthAnniversaryWorld`.
+    pub zenith_world: bool,
+    pub remix_world: bool,
+    pub tenth_anniversary: bool,
     /// The live active NPCs' `type` ids — `NPC.AnyNPCs(type)`
     /// (`NPC.cs:91133-91143`), read by the getGoodWorld tweaks.
     pub live_npcs: Vec<i32>,
@@ -160,11 +186,11 @@ pub struct BestiaryUi {
     /// `CanShowItemDropInUI` gate reads (`ItemDropBestiaryInfoElement.cs:31-46`).
     pub drop_world: bf::DropUiWorld,
     /// `InputPointerCache.LastDown` for the left button (`UserInterface.cs:19`):
-    /// the element the press latched; the release dispatches its
-    /// `OnLeftClick` only while the pointer is still inside it (`:247-256`).
-    pub click_left: Option<BestiaryClick>,
+    /// the element the press latched and its own rect; the release dispatches
+    /// its `OnLeftClick` only while the pointer is still inside it (`:247-256`).
+    pub click_left: Option<BestiaryLatch>,
     /// `InputPointerCache.LastDown` for the right button (`:19`, `:82-89`).
-    pub click_right: Option<BestiaryClick>,
+    pub click_right: Option<BestiaryLatch>,
 }
 
 impl Default for BestiaryUi {
@@ -189,6 +215,9 @@ impl Default for BestiaryUi {
             hard_mode: false,
             downed_plant_boss: false,
             get_good_world: false,
+            zenith_world: false,
+            remix_world: false,
+            tenth_anniversary: false,
             live_npcs: Vec::new(),
             net_mode: 0,
             player_slots: Vec::new(),
@@ -209,6 +238,11 @@ impl BestiaryUi {
             downed_plant_boss: self.downed_plant_boss,
             get_good_world: self.get_good_world,
             live_npcs: &self.live_npcs,
+            net_mode: self.net_mode,
+            player_slots: &self.player_slots,
+            zenith_world: self.zenith_world,
+            remix_world: self.remix_world,
+            tenth_anniversary: self.tenth_anniversary,
             drop_world: self.drop_world,
         }
     }
@@ -243,6 +277,9 @@ impl BestiaryUi {
                 get_good_world: self.get_good_world,
                 downed_plant_boss: self.downed_plant_boss,
                 net_mode: self.net_mode,
+                zenith_world: self.zenith_world,
+                remix_world: self.remix_world,
+                tenth_anniversary: self.tenth_anniversary,
             },
             &self.live_npcs,
             &self.player_slots,
@@ -485,6 +522,22 @@ pub fn search_pieces(bar: [f32; 4]) -> (/*button*/ [f32; 4], /*box*/ [f32; 4], /
     (button, panel, cancel)
 }
 
+/// The `UIText` label child of a top-strip sort/filter `UIImageButton`
+/// (`UIBestiaryTest.cs:273-281`/`:293-301`): `Left 34`, `Top 2`, `VAlign 0.5`,
+/// `TextOrigin 0`, scale 0.8. Its width is the text's `MinWidth` clamped to
+/// the button width (`UIElement.cs:321`, `UIText.cs:189`), its height
+/// `MinHeight = 16 * 0.8` (`:190`). `GetElementAt` returns this child over
+/// the label, so the press latches its rect, not the whole button (A08-0281).
+pub fn button_label_rect(button: [f32; 4], text_w: f32) -> [f32; 4] {
+    let h = 16.0 * 0.8;
+    [
+        button[0] + 34.0,
+        button[1] + 2.0 + (button[3] - h) * 0.5,
+        text_w.min(button[2]),
+        h,
+    ]
+}
+
 // --- the option grids' geometry -------------------------------------------------
 
 /// The sorting grid's container (`UIBestiarySortingOptionsGrid.BuildGrid`,
@@ -598,6 +651,197 @@ pub fn filter_button_at(screen: Vec2, mouse: Vec2) -> Option<usize> {
     (0..bf::FILTER_COUNT).find(|&i| super::in_rect(mouse, filter_button_rect(screen, i)))
 }
 
+/// The sort step button's `UIText` title child (`GroupOptionButton.cs:136-145`
+/// via `UIBestiarySortingOptionsGrid.cs:68`): `Width (-10, 1)` = 104 in the
+/// 114-wide button, `HAlign/VAlign 0.5`, height `16 * 0.8 = 12.8`. The child
+/// is the `GetElementAt` target over the title and is not ignored (plain
+/// `UIText`), so pressing it latches this inner rect (A08-0282).
+pub fn sort_option_title_rect(button: [f32; 4]) -> [f32; 4] {
+    let w = (button[2] - 10.0).clamp(0.0, button[2]);
+    let h = 16.0 * 0.8;
+    [
+        button[0] + (button[2] - w) * 0.5,
+        button[1] + (button[3] - h) * 0.5,
+        w,
+        h,
+    ]
+}
+
+/// A filter button's `UIImageFramed` icon child (`UIBestiaryFilteringOptionsGrid.
+/// cs:110-115`, `:135-144`): `HAlign/VAlign 0.5` with `Left/Top -1` (the
+/// `num`/`num2` `-1` pair at `:86-87`, `:113-114`), exactly `tag_icon_dst`.
+pub fn filter_icon_rect(button: [f32; 4], icon: [f32; 2]) -> [f32; 4] {
+    [
+        button[0] + (button[2] - icon[0]) * 0.5 - 1.0,
+        button[1] + (button[3] - icon[1]) * 0.5 - 1.0,
+        icon[0],
+        icon[1],
+    ]
+}
+
+/// The filter icon child's size: the `Icon_Tags_Shadow` 16x5 frames
+/// (`Filters.cs:77-78`/`:141-142`, `FilterProviderInfoElement.cs:33-34`) are
+/// 30x30 on the 480x150 sheet, and the `-2` shadow frame is 30x30 too
+/// (`:135-136`); `ByRareCreature`'s whole `Icon_Rank_Light` is 14x14
+/// (`Filters.cs:107-115`).
+pub fn filter_icon_size(i: usize) -> [f32; 2] {
+    if bf::filter_icon_frame(bf::filter_at(i)).is_some() {
+        [30.0, 30.0]
+    } else {
+        [14.0, 14.0]
+    }
+}
+
+/// The left-button press target: the `GetElementAt` topmost element under the
+/// pointer paired with its own rectangle. `HandleClick` latches that element
+/// as `LastDown` and on release fires `OnLeftClick` only while
+/// `lastDown.ContainsPoint(MousePosition)` (`UserInterface.cs:236-256`);
+/// `ClickEvent` then bubbles from that element up through its parents
+/// (`UIElement.cs:330-358,444-454`). A `UIText`/`UIImageFramed` child latches
+/// its own smaller rect and bubbles to the parent button's handler; pressing
+/// the panel background latches the full-space panel, so a release over a
+/// button/container still clicks the panel (A08-0281/A08-0282).
+/// `sort_label_w`/`filter_label_w` are the measured text widths of the
+/// top-strip sort/filter labels.
+pub fn left_latch_at(
+    screen: Vec2,
+    mouse: Vec2,
+    ui: &BestiaryUi,
+    sort_label_w: f32,
+    filter_label_w: f32,
+) -> Option<BestiaryLatch> {
+    let latch = |target: BestiaryClick, rect: [f32; 4]| Some(BestiaryLatch { target, rect });
+    // Top strip (`UIBestiaryTest.cs:88-113`): the cancel button is the box
+    // panel's topmost child; the inner `UISearchBar` ignores the mouse
+    // (`UIWrappedSearchBar.cs:127-139`), so the panel itself is the target
+    // elsewhere in the box.
+    let bar = search_bar_rect(screen);
+    let (magnifier, box_rect, cancel) = search_pieces(bar);
+    if super::in_rect(mouse, cancel) {
+        return latch(BestiaryClick::SearchCancel, cancel);
+    }
+    if super::in_rect(mouse, box_rect) {
+        return latch(BestiaryClick::SearchArea, box_rect);
+    }
+    if super::in_rect(mouse, magnifier) {
+        return latch(BestiaryClick::SearchArea, magnifier);
+    }
+    // The sort/filter `UIImageButton`s' label `UIText` children (`:273-301`)
+    // sit on top of their buttons; the sort button is appended after the
+    // filter button, so it wins where an over-long label overhangs.
+    let (sort, filter) = sort_filter_buttons_rects(screen);
+    let sort_label = button_label_rect(sort, sort_label_w);
+    if super::in_rect(mouse, sort_label) {
+        return latch(BestiaryClick::SortButton, sort_label);
+    }
+    if super::in_rect(mouse, sort) {
+        return latch(BestiaryClick::SortButton, sort);
+    }
+    let filter_label = button_label_rect(filter, filter_label_w);
+    if super::in_rect(mouse, filter_label) {
+        return latch(BestiaryClick::FilterButton, filter_label);
+    }
+    if super::in_rect(mouse, filter) {
+        return latch(BestiaryClick::FilterButton, filter);
+    }
+    let (page_back, page_forward) = page_buttons_rects(screen);
+    if super::in_rect(mouse, page_back) {
+        return latch(BestiaryClick::PageBack, page_back);
+    }
+    if super::in_rect(mouse, page_forward) {
+        return latch(BestiaryClick::PageForward, page_forward);
+    }
+    // The attached option grid is appended last to the bestiary space, so it
+    // rides on top of the entry grid (`UIBestiaryTest.cs:405-419`).
+    let options = ui.options;
+    if options != OptionsGrid::None {
+        match options {
+            OptionsGrid::Sorting => {
+                let container = sort_grid_rect(screen);
+                for (n, step) in visible_sort_steps().into_iter().enumerate() {
+                    let button = layout::sort_button_rect(container, n);
+                    let title = sort_option_title_rect(button);
+                    if super::in_rect(mouse, title) {
+                        return latch(BestiaryClick::SortOption(step), title);
+                    }
+                    if super::in_rect(mouse, button) {
+                        return latch(BestiaryClick::SortOption(step), button);
+                    }
+                }
+            }
+            OptionsGrid::Filtering => {
+                for i in 0..bf::FILTER_COUNT {
+                    let button = filter_button_rect(screen, i);
+                    let icon = filter_icon_rect(button, filter_icon_size(i));
+                    let target = if ui.filter_available(i) {
+                        BestiaryClick::FilterOption(i)
+                    } else {
+                        BestiaryClick::UnavailableFilter
+                    };
+                    if super::in_rect(mouse, icon) {
+                        return latch(target, icon);
+                    }
+                    if super::in_rect(mouse, button) {
+                        return latch(target, button);
+                    }
+                }
+            }
+            OptionsGrid::None => {}
+        }
+        // Outside the container the target is the full-space grid panel
+        // (`Click_CloseSortingGrid`/`Click_CloseFilteringGrid`,
+        // `UIBestiaryTest.cs:422-456`); the panel's own rect is the whole
+        // bestiary space, so a release anywhere inside it (even over the
+        // container or an option button) still clicks the panel. The
+        // container's padding targets the container (no handler) -> None.
+        if options_panel_hit(screen, mouse, options) {
+            let space = layout::bestiary_space(&layout::panel_rect(screen));
+            return latch(BestiaryClick::CloseOptionsPanel, space);
+        }
+        return None;
+    }
+    // `UIBestiaryEntryGrid.FillBestiarySpaceWithEntries` (`:50-66`): the card
+    // under the cursor, mapped through the page start + working set. Every
+    // child of `UIBestiaryEntryButton` ignores the mouse (`:34,68,76,82,90`),
+    // so the 72x72 card button itself is the latched element.
+    if let Some(slot) = layout::grid_slot_at(screen, mouse) {
+        if let Some(entry) = ui.entry_at_slot(slot) {
+            return latch(BestiaryClick::Card(entry), grid_slot_rect(screen, slot)?);
+        }
+    }
+    None
+}
+
+/// The 72x72 card rect of grid slot `slot` (`UIBestiaryEntryGrid.
+/// FillBestiarySpaceWithEntries:61-68`).
+fn grid_slot_rect(screen: Vec2, slot: usize) -> Option<[f32; 4]> {
+    let space = layout::bestiary_space(&layout::panel_rect(screen));
+    let (cols, rows) = layout::grid_metrics(&space);
+    if cols == 0 || rows == 0 || slot >= cols * rows {
+        return None;
+    }
+    Some(layout::grid_cell_rect(&space, cols, rows, slot % cols, slot / cols))
+}
+
+/// The right-button press target (`HandleClick(RightMouse, ...)`,
+/// `UserInterface.cs:234-259`): only the search box panel carries an
+/// `OnRightClick` handler (`SearchBox_OnRightClick`, `UIWrappedSearchBar.cs:
+/// 231-238`). The cancel button is its child, so a right press on cancel
+/// latches the cancel rect and bubbles to the panel's handler, while a press
+/// on the box body latches the full box panel; a press on cancel released
+/// over the box body does not fire (A08-0281).
+pub fn right_latch_at(screen: Vec2, mouse: Vec2) -> Option<BestiaryLatch> {
+    let bar = search_bar_rect(screen);
+    let (_magnifier, box_rect, cancel) = search_pieces(bar);
+    if super::in_rect(mouse, cancel) {
+        return Some(BestiaryLatch { target: BestiaryClick::SearchBox, rect: cancel });
+    }
+    if super::in_rect(mouse, box_rect) {
+        return Some(BestiaryLatch { target: BestiaryClick::SearchBox, rect: box_rect });
+    }
+    None
+}
+
 /// The filter under the cursor, as its `AvailableFilters` index, tested
 /// against the LIVE tracker. NOTE (c2419): the C# `UpdateAvailability`
 /// (`UIBestiaryFilteringOptionsGrid.cs:80-150`, called only from
@@ -702,7 +946,7 @@ mod tests {
         ui.filterer.set_search("zombie");
         let working_before = ui.working.clone();
         ui.hover_sounds.filter_sounded = vec![true; bf::FILTER_COUNT];
-        ui.hover_sounds.info_row = Some(3);
+        ui.hover_sounds.info_row = Some((3, false));
         ui.hover_sounds.card_slot = Some(5);
         // A smaller screen has a smaller capacity, so the page start must come
         // back to the new last page.
@@ -713,7 +957,7 @@ mod tests {
         assert_eq!(ui.working, working_before, "resize keeps the working set");
         assert!(ui.filterer.is_active(1), "resize does not prune ActiveFilters");
         assert!(ui.hover_sounds.filter_sounded.iter().all(|&b| b));
-        assert_eq!(ui.hover_sounds.info_row, Some(3));
+        assert_eq!(ui.hover_sounds.info_row, Some((3, false)));
         assert_eq!(ui.hover_sounds.card_slot, None, "the card buttons rebuild");
         // The same size is a no-op (no per-frame rebuild/deselect).
         assert!(!ui.on_resize(&tracker, small));
@@ -897,5 +1141,124 @@ mod tests {
         let mid = layout::middle_rect(&panel);
         assert_eq!(info[3], mid[3]);
         assert_eq!(info[1], mid[1]);
+    }
+
+    /// A08-0281/A08-0282: `left_latch_at`/`right_latch_at` return the
+    /// `GetElementAt` topmost element's own rect (`UserInterface.cs:236-256`):
+    /// child `UIText`/`UIImageFramed` rects latch separately from their
+    /// buttons, the box panel latch contains cancel, and the option-grid
+    /// panel latch is the whole bestiary space.
+    #[test]
+    fn a08_0281_bestiary_latch_separates_children_and_panel() {
+        let _lang = lang_ready();
+        let mut ui = BestiaryUi::default();
+        let tracker = WorldBestiary::new();
+        ui.on_open(&tracker, SCREEN);
+        let mid = |r: [f32; 4]| Vec2::new(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
+        let close = |a: [f32; 4], b: [f32; 4]| {
+            for k in 0..4 {
+                assert!((a[k] - b[k]).abs() < 1e-3, "{a:?} != {b:?}");
+            }
+        };
+
+        // Search box: box panel latch contains cancel, magnifier latch does
+        // not contain the box, cancel is its own latch.
+        let bar = search_bar_rect(SCREEN);
+        let (magnifier, box_rect, cancel) = search_pieces(bar);
+        let box_latch = left_latch_at(SCREEN, mid(box_rect), &ui, 0.0, 0.0).unwrap();
+        assert_eq!(box_latch.target, BestiaryClick::SearchArea);
+        assert_eq!(box_latch.rect, box_rect);
+        assert!(box_latch.contains(mid(cancel)));
+        let mag_latch = left_latch_at(SCREEN, mid(magnifier), &ui, 0.0, 0.0).unwrap();
+        assert_eq!(mag_latch.target, BestiaryClick::SearchArea);
+        assert_eq!(mag_latch.rect, magnifier);
+        assert!(!mag_latch.contains(mid(box_rect)));
+        let cancel_latch = left_latch_at(SCREEN, mid(cancel), &ui, 0.0, 0.0).unwrap();
+        assert_eq!(cancel_latch.target, BestiaryClick::SearchCancel);
+        assert!(!cancel_latch.contains(mid(magnifier)));
+        // Right latch: cancel rect vs box body.
+        let r_cancel = right_latch_at(SCREEN, mid(cancel)).unwrap();
+        assert_eq!(r_cancel.target, BestiaryClick::SearchBox);
+        assert!(!r_cancel.contains(Vec2::new(box_rect[0] + 4.0, box_rect[1] + 12.0)));
+        let r_box =
+            right_latch_at(SCREEN, Vec2::new(box_rect[0] + 4.0, box_rect[1] + 12.0)).unwrap();
+        assert!(r_box.contains(mid(cancel)));
+
+        // Top-strip sort/filter label `UIText` child (`Left 34, Top 2,
+        // VAlign 0.5`, width = measured MinWidth, height 16*0.8 = 12.8).
+        let (sort, filter) = sort_filter_buttons_rects(SCREEN);
+        let label = button_label_rect(sort, 60.0);
+        close(label, [sort[0] + 34.0, sort[1] + 9.6, 60.0, 12.8]);
+        // A label wider than the button clamps to the button width
+        // (`MaxWidth = Fill`, `UIElement.cs:321`).
+        assert_eq!(button_label_rect(sort, 200.0)[2], 114.0);
+        let lbl_pt = Vec2::new(label[0] + 1.0, label[1] + 1.0);
+        let body_pt = Vec2::new(sort[0] + 4.0, sort[1] + 4.0);
+        let lbl_latch = left_latch_at(SCREEN, lbl_pt, &ui, 60.0, 0.0).unwrap();
+        assert_eq!(lbl_latch.target, BestiaryClick::SortButton);
+        assert_eq!(lbl_latch.rect, label);
+        assert!(!lbl_latch.contains(body_pt));
+        let body_latch = left_latch_at(SCREEN, body_pt, &ui, 60.0, 0.0).unwrap();
+        assert_eq!(body_latch.rect, sort);
+        assert!(body_latch.contains(lbl_pt));
+        assert_eq!(filter, sort_filter_buttons_rects(SCREEN).1);
+
+        // Option grid: sort title child (104x12.8 centred in the 114x26
+        // button), button body, panel = whole space, container padding = None.
+        ui.options = OptionsGrid::Sorting;
+        let container = sort_grid_rect(SCREEN);
+        let button = layout::sort_button_rect(container, 0);
+        let title = sort_option_title_rect(button);
+        close(title, [button[0] + 5.0, button[1] + 6.6, 104.0, 12.8]);
+        let title_pt = Vec2::new(title[0] + 1.0, title[1] + 1.0);
+        let btn_pt = Vec2::new(button[0] + 2.0, button[1] + 2.0);
+        let t_latch = left_latch_at(SCREEN, title_pt, &ui, 0.0, 0.0).unwrap();
+        assert_eq!(t_latch.target, BestiaryClick::SortOption(visible_sort_steps()[0]));
+        assert_eq!(t_latch.rect, title);
+        assert!(!t_latch.contains(btn_pt));
+        let b_latch = left_latch_at(SCREEN, btn_pt, &ui, 0.0, 0.0).unwrap();
+        assert_eq!(b_latch.rect, button);
+        assert!(b_latch.contains(title_pt));
+        let space = layout::bestiary_space(&layout::panel_rect(SCREEN));
+        let p_latch =
+            left_latch_at(SCREEN, Vec2::new(space[0] + 1.0, space[1] + 1.0), &ui, 0.0, 0.0)
+                .unwrap();
+        assert_eq!(p_latch.target, BestiaryClick::CloseOptionsPanel);
+        assert_eq!(p_latch.rect, space);
+        assert!(p_latch.contains(btn_pt));
+        assert!(p_latch.contains(title_pt));
+        let cp = Vec2::new(container[0] + 1.0, container[1] + 1.0);
+        assert_eq!(left_latch_at(SCREEN, cp, &ui, 0.0, 0.0), None);
+
+        // Filtering grid: RareCreature's 14x14 `Icon_Rank_Light` at
+        // [x+8, y+8], tag filters' 30x30 frame at [x, y], unavailable cells
+        // keep the child geometry with the `UnavailableFilter` target.
+        ui.options = OptionsGrid::Filtering;
+        ui.filter_available = [true; bf::FILTER_COUNT];
+        let rare = filter_button_rect(SCREEN, 2);
+        assert_eq!(filter_icon_size(2), [14.0, 14.0]);
+        let rare_icon = filter_icon_rect(rare, filter_icon_size(2));
+        assert_eq!(rare_icon, [rare[0] + 8.0, rare[1] + 8.0, 14.0, 14.0]);
+        let ri_pt = Vec2::new(rare_icon[0] + 1.0, rare_icon[1] + 1.0);
+        let rb_pt = Vec2::new(rare[0] + 1.0, rare[1] + 1.0);
+        let rl = left_latch_at(SCREEN, ri_pt, &ui, 0.0, 0.0).unwrap();
+        assert_eq!(rl.target, BestiaryClick::FilterOption(2));
+        assert_eq!(rl.rect, rare_icon);
+        assert!(!rl.contains(rb_pt));
+        let rb = left_latch_at(SCREEN, rb_pt, &ui, 0.0, 0.0).unwrap();
+        assert_eq!(rb.rect, rare);
+        assert!(rb.contains(ri_pt));
+        let tag = filter_button_rect(SCREEN, 0);
+        assert_eq!(filter_icon_size(0), [30.0, 30.0]);
+        let tag_icon = filter_icon_rect(tag, filter_icon_size(0));
+        assert_eq!(tag_icon, [tag[0], tag[1], 30.0, 30.0]);
+        let tl = left_latch_at(SCREEN, Vec2::new(tag[0] + 15.0, tag[1] + 15.0), &ui, 0.0, 0.0)
+            .unwrap();
+        assert_eq!(tl.rect, tag_icon);
+        assert!(!tl.contains(Vec2::new(tag[0] + 31.0, tag[1] + 31.0)));
+        ui.filter_available[2] = false;
+        let ul = left_latch_at(SCREEN, ri_pt, &ui, 0.0, 0.0).unwrap();
+        assert_eq!(ul.target, BestiaryClick::UnavailableFilter);
+        assert_eq!(ul.rect, rare_icon);
     }
 }

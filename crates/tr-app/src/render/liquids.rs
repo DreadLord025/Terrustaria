@@ -205,6 +205,15 @@ pub(crate) fn draw_liquids(
     // wind-independent `_waterfallAnimationFrame` — both ticked by the app
     // frame head (`LiquidAnimClock`), not derived from `anim_time`.
     let (anim_frame, waterfall_frame) = liquid_frames;
+    // A07-0206 / `LiquidRenderer.cs:626,636,679`: `DrawNormalLiquids` is its
+    // own `TileBatch` pass (`Restart()` at the head, `End()` at the tail) and
+    // arms `SetLayer(0u, 0)` before every visible cell. Layered sorting then
+    // orders the pass's quads by `SortKey = (0 << 16) | textureOrdinal`
+    // (`TileBatch.cs:49`), the sheet's first-use ordinal within this pass —
+    // not the row-major cell order. `begin_tile_batch` scopes the C# guard to
+    // this pass; `end_tile_batch` bumps the epoch so the pass stays after the
+    // preceding one in the fused range.
+    r.begin_tile_batch();
     let mut quads = 0;
     for d in draws {
         if !d.visible || d.src_w <= 0 || d.src_h <= 0 {
@@ -215,6 +224,7 @@ pub(crate) fn draw_liquids(
         if d.liquid_type == 3 || (water_only && d.liquid_type != 0) {
             continue;
         }
+        r.set_tile_layer(0, 0);
         // `DEFAULT_OPACITY`: water 0.6, lava/honey 0.95.
         let (tex, default_opacity) = match d.liquid_type {
             1 => (1, 0.95),
@@ -294,6 +304,7 @@ pub(crate) fn draw_liquids(
             }
         }
     }
+    r.end_tile_batch();
     quads
 }
 
@@ -333,11 +344,16 @@ pub(crate) fn draw_shimmer(
     // `App::time_for_visuals` instead of the drifting f32 `anim_time * 60`
     // product (`c20084`).
     let tve = (time_for_visuals % 216000.0) as f32;
+    // A07-0206 / `LiquidRenderer.cs:686,697,729`: `DrawShimmer` is its own
+    // `TileBatch` pass (`Restart()` / `SetLayer(0u, 0)` per visible cell /
+    // `End()`), same layer-0 texture-ordinal sort as [`draw_liquids`].
+    r.begin_tile_batch();
     let mut quads = 0;
     for d in draws {
         if !d.visible || d.liquid_type != 3 || d.src_w <= 0 || d.src_h <= 0 {
             continue;
         }
+        r.set_tile_layer(0, 0);
         // `Main.DrawTileInWater(drawOffset, num3, num4)` is the submerged pad
         // redraw (`LiquidRenderer.cs:715`; the cell coords are the record's,
         // `:711-712`). It is emitted by [`draw_waters`] after the whole pass,
@@ -391,6 +407,7 @@ pub(crate) fn draw_shimmer(
         // (`LiquidRenderer.cs:770` — `color.A = 0`; `a16-lq1-2`).
         quads += push_split(r, suv, d, &glitter, 0.0);
     }
+    r.end_tile_batch();
     quads
 }
 
@@ -908,8 +925,10 @@ fn advance_slope_sx(sx: &mut i32, slope: u8) -> i32 {
 /// `DrawPartialLiquid` (`TileDrawing.cs:4531-4560`) advances
 /// `liquidSize.X += 18 * (num - 1)` (`:4544`) on every slope-texture draw,
 /// and the C# passes the same `ref liquidSize` to the cross-fade (`:4165`)
-/// and main (`:4181`) draws. Same sheet-bottom crop as the non-slope liquid
-/// branch (`a19-assets-uv-3`).
+/// and main (`:4181`) draws. The rect is cropped to the 16-row sheet bottom;
+/// for `LiquidSlope_*` that crop must not be stretched over a taller rect —
+/// [`slope_clamp_bands`] replays the clamp sampler's last-row band
+/// (A07-0077). The plain `Liquid_*` strips keep the crop (`a19-assets-uv-3`).
 fn slope_uv_at(
     lookups: &assets::Lookups,
     tex: usize,
@@ -924,6 +943,40 @@ fn slope_uv_at(
     }
     let h = h.min(16u32.saturating_sub(sy.max(0) as u32)).max(1);
     Some(crate::assets::uv_rect(rect, lookups.atlas_size, sx, sy, 16, h))
+}
+
+/// A07-0077 — the clamp-sampler bands of one `LiquidSlope_*` cell.
+/// `TileDrawing.cs:4058,4092-4096,4548` hands `liquidSize = (0, 4, 16, 16)`
+/// (and the other `src_y + src_h > 16` rects) to `TileBatch.Draw`, whose
+/// destination height is `scale * sourceRectangle.Height`
+/// (`TileBatch.cs:289-290,663-664`): the first `h` destination px sample the
+/// sheet's rows `src_y..16` 1:1, the remaining `src_h - h` px hit the clamp
+/// sampler and repeat the sheet's last row. `uv` is [`slope_uv_at`]'s cropped
+/// rect (`h` rows). Splits the cell `y0..y1` into up to two `(y0, y1, v0, v1)`
+/// bands (1:1 part, then last-row band) so the diagonal mask is not stretched.
+fn slope_clamp_bands(
+    uv: [f32; 4],
+    h: u32,
+    y0: u32,
+    y1: u32,
+) -> [Option<(u32, u32, f32, f32)>; 2] {
+    let dv = (uv[3] - uv[1]) / h.max(1) as f32;
+    let mut out = [None, None];
+    let top_end = y1.min(h);
+    if top_end > y0 {
+        out[0] = Some((
+            y0,
+            top_end,
+            uv[1] + dv * y0 as f32,
+            uv[1] + dv * top_end as f32,
+        ));
+    }
+    let bot_start = y0.max(h);
+    if y1 > bot_start {
+        // The sheet's last row (row 15): [last-row top, sheet bottom].
+        out[1] = Some((bot_start, y1, uv[3] - dv, uv[3]));
+    }
+    out
 }
 
 /// `TilesRenderer.DrawLiquidBehindTiles(waterStyle)`'s cell walk
@@ -946,9 +999,13 @@ fn draw_behind_tiles_cells(
     liquid_alpha: &[f32; 15],
     lava_opacity: f32,
 ) -> u32 {
+    // A07-0206 / `TileDrawing.cs:451,461,466`: `DrawLiquidBehindTiles` is its
+    // own `TileBatch` pass (`Restart()` / `SetLayer(0u, 0)` per cell / `End()`).
+    r.begin_tile_batch();
     let mut quads = 0;
     for &(x, y) in cells {
         if let Some(tile) = world.tile(x, y) {
+            r.set_tile_layer(0, 0);
             quads += draw_tile_liquid_behind(
                 r,
                 world,
@@ -968,6 +1025,7 @@ fn draw_behind_tiles_cells(
             );
         }
     }
+    r.end_tile_batch();
     quads
 }
 
@@ -1239,9 +1297,22 @@ pub(crate) fn draw_tile_liquid_behind(
             // behindBlocks && !BlocksWaterDrawingBehindSelf` and the caller
             // passes `behindBlocks = !solidLayer`. So a slope uses LiquidSlope
             // whenever `solid_layer || blocks_behind`.
-            let uv = if slope != 0 && (solid_layer || blocks_behind) {
+            let (uv, clamp_rows) = if slope != 0 && (solid_layer || blocks_behind) {
                 let sx = advance_slope_sx(&mut liquid_size_x, slope);
-                slope_uv_at(lookups, tex, slope, sx, src_y, src_h)
+                match slope_uv_at(lookups, tex, slope, sx, src_y, src_h) {
+                    Some(u) => {
+                        // A07-0077: `LiquidSlope_*` rows 4..15 carry the
+                        // diagonal mask, so the uniform-body crop must not be
+                        // stretched over `src_h`. Keep the 1:1 rows and let
+                        // [`slope_clamp_bands`] repeat the sheet's last row for
+                        // the overflow band (the `TileBatch` clamp sampler).
+                        let h = src_h
+                            .min(16u32.saturating_sub(src_y.max(0) as u32))
+                            .max(1);
+                        (Some(u), (h < src_h).then_some(h))
+                    }
+                    None => (None, None),
+                }
             } else {
             // `DrawPartialLiquid` asks for `liquidSize = (src_x, src_y, w, h)`
             // 1:1. The `Liquid_0..13` sheets are 16 rows tall, so a full-height
@@ -1253,7 +1324,7 @@ pub(crate) fn draw_tile_liquid_behind(
             // `Liquid_14` is 72 rows and its mask band is uniform white, so the
             // same crop is also exact there.
             let h = src_h.min(16u32.saturating_sub(src_y as u32)).max(1);
-            lookups.liquid_part_uv(tex, src_x, src_y, src_w, h)
+            (lookups.liquid_part_uv(tex, src_x, src_y, src_w, h), None)
         };
         let Some(uv) = uv else {
             return 0;
@@ -1293,6 +1364,25 @@ pub(crate) fn draw_tile_liquid_behind(
                     c[3] = alpha;
                     c
                 };
+                if let Some(h) = clamp_rows {
+                    // A07-0077: rows 4..16 at 1:1 + the last-row band for the
+                    // clamped 4 px, exactly like the C# 16-row rect on a 16 px
+                    // quad.
+                    let du = (uv[2] - uv[0]) / src_w as f32;
+                    let u0 = uv[0] + du * xs[i] as f32;
+                    let u1 = uv[0] + du * xs[i + 1] as f32;
+                    for (b0, b1, v0, v1) in
+                        slope_clamp_bands(uv, h, ys[j], ys[j + 1]).into_iter().flatten()
+                    {
+                        r.push_sprite(
+                            [px + xs[i] as f32, py + b0 as f32],
+                            [cw as f32, (b1 - b0) as f32],
+                            [u0, v0, u1, v1],
+                            color,
+                        );
+                        quads += 1;
+                    }
+                } else {
                 r.push_sprite(
                     [px + xs[i] as f32, py + ys[j] as f32],
                     [cw as f32, ch as f32],
@@ -1308,6 +1398,7 @@ pub(crate) fn draw_tile_liquid_behind(
                     color,
                 );
                 quads += 1;
+                }
             }
         }
         quads
@@ -1986,5 +2077,153 @@ mod tests {
             !prod.contains("anim_time as f64 * 60.0"),
             "the f32 anim_time tick reconstruction must stay dead"
         );
+    }
+
+    /// A07-0077 — `TileDrawing.cs:4058,4092-4096,4548`: the non-partial slope
+    /// draw hands `liquidSize = (0, 4, 16, 16)` to a 16 px quad, and
+    /// `TileBatch` (`TileBatch.cs:289-290,663-664`) maps rows 4..15 1:1 while
+    /// XNA's clamp sampler repeats row 15 for the last 4 px. The 12-row crop
+    /// of the `LiquidSlope_*` sheet must not be stretched over 16 px:
+    /// `slope_clamp_bands` splits the cell at the sheet bottom (`h = 12`) into
+    /// 1:1 rows plus a last-row band; the uniform `Liquid_*` strips keep the
+    /// crop untouched.
+    #[test]
+    fn a07_0077_slope_clamp_bands_keep_full_cell_mask_1_to_1() {
+        let mut l = crate::assets::Lookups::default();
+        l.atlas_size = (360, 64);
+        l.liquid_slopes = vec![None; 15];
+        l.liquid_slopes[0] = Some(tr_render::SheetRect {
+            x: 0,
+            y: 0,
+            width: 128,
+            height: 16,
+            plain_frame: (0, 0),
+        });
+        let uv = slope_uv_at(&l, 0, 1, 0, 4, 16).expect("full-cell slope column");
+        // Cropped rect = rows 4..16 of the 16-row sheet (12 rows).
+        assert!((uv[1] * 64.0 - 4.0).abs() < 1e-4, "{uv:?}");
+        assert!((uv[3] * 64.0 - 16.0).abs() < 1e-4, "{uv:?}");
+        // The 3x3 grid ys for src_h = 16 and the 12-row 1:1 band.
+        let ys = [0u32, 5, 10, 16];
+        let h = 12u32;
+        let mut dest_rows = 0u32;
+        let mut seen = [0u32; 16];
+        for j in 0..3 {
+            for (b0, b1, v0, v1) in
+                slope_clamp_bands(uv, h, ys[j], ys[j + 1]).into_iter().flatten()
+            {
+                assert!(b1 > b0 && b1 <= 16, "band {b0}..{b1}");
+                dest_rows += b1 - b0;
+                for y in b0..b1 {
+                    seen[y as usize] += 1;
+                }
+                if b1 <= h {
+                    // 1:1: one source row per destination pixel, starting at
+                    // sheet row 4 + dest y.
+                    assert!(
+                        ((v1 - v0) * 64.0 - (b1 - b0) as f32).abs() < 1e-3,
+                        "band {b0}..{b1} must map 1:1, got v {v0}..{v1}"
+                    );
+                    assert!(((v0 * 64.0) - (4 + b0) as f32).abs() < 1e-3, "{v0} vs row {}", 4 + b0);
+                } else {
+                    // Clamped band: the sheet's last row (row 15) only.
+                    assert!(b0 >= h, "clamp band starts at the sheet bottom: {b0}");
+                    assert!((v0 * 64.0 - 15.0).abs() < 1e-3, "{v0} must be row 15");
+                    assert!((v1 * 64.0 - 16.0).abs() < 1e-3, "{v1} must be the sheet bottom");
+                }
+            }
+        }
+        assert_eq!(dest_rows, 16, "every destination row covered once");
+        assert!(seen.iter().all(|&n| n == 1), "no row gaps/overlaps: {seen:?}");
+        // Cell 0 (0..5) is a single 1:1 band: 5 px -> 5 source rows.
+        let top = slope_clamp_bands(uv, h, 0, 5);
+        let (_, _, t0, t1) = top[0].expect("1:1 top band");
+        assert!(top[1].is_none());
+        assert!(((t1 - t0) * 64.0 - 5.0).abs() < 1e-3);
+        // Cell 2 (10..16) splits at 12: rows 14..16 1:1, then row 15 x 4 px.
+        let bot = slope_clamp_bands(uv, h, 10, 16);
+        let (a0, a1, a_v0, a_v1) = bot[0].expect("1:1 part");
+        let (c0, c1, c_v0, c_v1) = bot[1].expect("clamped part");
+        assert_eq!((a0, a1, c0, c1), (10, 12, 12, 16));
+        assert!(((a_v1 - a_v0) * 64.0 - 2.0).abs() < 1e-3);
+        assert!(((c_v1 - c_v0) * 64.0 - 1.0).abs() < 1e-3);
+        // Partial-slope rects already fit the sheet (`sy + src_h <= 16`), so
+        // they keep the single-quad linear path (no clamp band).
+        let partial = slope_uv_at(&l, 0, 1, 0, 6, 10).expect("partial slope column");
+        assert!((partial[1] * 64.0 - 6.0).abs() < 1e-4);
+        assert!((partial[3] * 64.0 - 16.0).abs() < 1e-4);
+        // Production wiring: the slope pass uses the clamp bands while the
+        // non-slope strips keep the uniform-body crop.
+        let src = include_str!("liquids.rs");
+        let behind = &src[src.find("pub(crate) fn draw_tile_liquid_behind(").unwrap()..];
+        let behind = &behind[..behind.find("#[cfg(test)]").unwrap()];
+        assert!(behind.contains("slope_clamp_bands(uv, h, ys[j], ys[j + 1])"));
+        assert!(behind.contains("(h < src_h).then_some(h)"));
+        assert!(behind.contains("lookups.liquid_part_uv(tex, src_x, src_y, src_w, h)"));
+    }
+
+    /// A07-0206 — `LiquidRenderer.cs:626,636,679` (`DrawNormalLiquids`) and
+    /// `:686,697,729` (`DrawShimmer`) plus `TileDrawing.cs:451,461,466`
+    /// (`DrawLiquidBehindTiles`) are their own `TileBatch` passes and arm
+    /// `SetLayer(0u, 0)` before every visible cell. Under layer stack 0 the
+    /// `SortKey = (0 << 16) | textureOrdinal` (`TileBatch.cs:49`) groups the
+    /// pass's quads by first-use sheet ordinal instead of row-major cell order.
+    #[test]
+    fn a07_0206_liquid_passes_arm_layer_zero_per_cell() {
+        fn slice<'a>(src: &'a str, start: &str, end: &str) -> &'a str {
+            let at = src.find(start).unwrap_or_else(|| panic!("missing {start}"));
+            let rest = &src[at..];
+            let stop = rest.find(end).unwrap_or_else(|| panic!("missing {end}"));
+            &rest[..stop]
+        }
+        let src = include_str!("liquids.rs").replace("\r\n", "\n");
+        let prod = &src[..src.find("#[cfg(test)]").unwrap()];
+        // draw_liquids: pass head, per-cell SetLayer(0,0) before any push, tail.
+        let liquids = slice(prod, "pub(crate) fn draw_liquids(", "pub(crate) fn draw_shimmer(");
+        let head = liquids.find("r.begin_tile_batch();").expect("normal-liquids pass head");
+        let gate = liquids
+            .find("if d.liquid_type == 3 || (water_only && d.liquid_type != 0) {")
+            .expect("type gate");
+        let set = liquids.find("r.set_tile_layer(0, 0);").expect("SetLayer(0, 0) per cell");
+        let first_push = liquids.find("r.push_sprite(").expect("normal quad push");
+        let tail = liquids.find("r.end_tile_batch();").expect("normal-liquids pass tail");
+        assert!(head < gate && gate < set && set < first_push && first_push < tail);
+        assert_eq!(
+            liquids.matches("r.set_tile_layer(0, 0);").count(),
+            1,
+            "one arm inside the per-cell loop"
+        );
+        // draw_shimmer: same pass shape, arm after the IsVisible gate.
+        let shimmer = slice(prod, "pub(crate) fn draw_shimmer(", "fn pass_vertex_color(");
+        let sh_head = shimmer.find("r.begin_tile_batch();").expect("shimmer pass head");
+        let sh_gate = shimmer
+            .find("if !d.visible || d.liquid_type != 3 || d.src_w <= 0 || d.src_h <= 0 {")
+            .expect("shimmer visible gate");
+        let sh_set = shimmer.find("r.set_tile_layer(0, 0);").expect("shimmer SetLayer");
+        let sh_push = shimmer.find("push_split(r, uv, d, &corners, alpha_q)").expect("shimmer base quad");
+        let sh_tail = shimmer.find("r.end_tile_batch();").expect("shimmer pass tail");
+        assert!(sh_head < sh_gate && sh_gate < sh_set && sh_set < sh_push && sh_push < sh_tail);
+        // DrawLiquidBehindTiles cell walk: own pass, SetLayer(0,0) per cell.
+        let behind = slice(prod, "fn draw_behind_tiles_cells(", "pub(crate) fn draw_tile_liquid_behind(");
+        let b_head = behind.find("r.begin_tile_batch();").expect("behind pass head");
+        let b_set = behind.find("r.set_tile_layer(0, 0);").expect("behind SetLayer");
+        let b_push = behind.find("draw_tile_liquid_behind(").expect("behind cell draw");
+        let b_tail = behind.find("r.end_tile_batch();").expect("behind pass tail");
+        assert!(b_head < b_set && b_set < b_push && b_push < b_tail);
+        // The semantics the source pin reproduces (`TileBatch.cs:49,675`):
+        // with every push on layer 0, first-use sheet ordinals group the quads
+        // (texture B seen first: B=0, A=1) instead of keeping the interleaved
+        // cell order; unlayered keys (all 0) keep push order.
+        use tr_render::batch::{layer_stack, sort_key, sorted_draw_order};
+        let l0 = layer_stack(0, 0);
+        let (ord_b, ord_a) = (0u32, 1u32);
+        let cell_order = [
+            sort_key(l0, ord_b),
+            sort_key(l0, ord_a),
+            sort_key(l0, ord_b),
+            sort_key(l0, ord_a),
+        ];
+        assert_eq!(sorted_draw_order(&cell_order), vec![0, 2, 1, 3]);
+        assert_eq!(sorted_draw_order(&[0, 0, 0, 0]), vec![0, 1, 2, 3]);
     }
 }

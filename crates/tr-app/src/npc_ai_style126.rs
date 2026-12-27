@@ -213,7 +213,7 @@ fn can_any_player_see_tile(env: &Style126Env<'_>, x: i32, y: i32) -> bool {
 
 /// `NPC.IsThisAGoodPlaceForAStatueMimic` (`NPC.cs:43924-43931`): the
 /// SolidTile2 pair + the 3-row headroom over BOTH columns.
-fn is_good_place_for_statue_mimic(world: &World, x: i32, y: i32) -> bool {
+pub(crate) fn is_good_place_for_statue_mimic(world: &World, x: i32, y: i32) -> bool {
     if !solid_tile2(world, x, y) || !solid_tile2(world, x + 1, y) {
         return false;
     }

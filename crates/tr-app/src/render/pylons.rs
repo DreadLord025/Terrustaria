@@ -681,13 +681,10 @@ pub(crate) fn draw_pylons_trophies_void(
     };
     // R-35(a): `GetScreenDrawArea(!Main.drawToScreen, ...)` (`TileDrawing.cs:501`,
     // `:6672-6680`) + the Draw loop's `lastTileY + 4` padding (`:509`). The
-    // 192 px offscreen pad is off in Retro/Trippy (`Main.drawToScreen =
-    // Lighting.UpdateEveryFrame`, `Main.cs:63436-63443`), the same predicate
-    // the tile pass uses (`tiles.rs`).
-    let draw_to_screen = matches!(
-        style.mode,
-        tr_core::lighting::LightMode::Retro | tr_core::lighting::LightMode::Trippy
-    );
+    // 192 px offscreen pad is off in Retro/Trippy at zoom <= 1 (`Main.drawToScreen
+    // = Lighting.UpdateEveryFrame`, `Main.cs:63436-63443`, A07-0118: zoom > 1
+    // requires render targets), the same predicate the tile pass uses.
+    let draw_to_screen = crate::render::tiles::draw_to_screen_for(style.mode, zoom);
     let area_rect = crate::render::tile_pass::get_screen_draw_area(
         !draw_to_screen,
         // B01: the view top-left (`Main.Camera.ScaledPosition`), not the centre.

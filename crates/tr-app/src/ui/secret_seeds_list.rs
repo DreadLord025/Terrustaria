@@ -495,7 +495,19 @@ pub fn draw_screen_with_faded(
     let body_x = desc[0] + 20.0 + (desc[2] - 40.0 - body_w) * 0.5;
     let mut y = desc[1] + 2.0 + 4.0 - 2.0 * 0.7;
     for line in &lines {
-        text::hud_text(r, lookups, body_x, y, 0.7, [1.0; 4], line);
+        // A08-0166 / `UIText.cs:156-159`: the wrapped `UIText` paints the
+        // four ±1.5 px black shadow passes before the white colour pass.
+        text::draw_border_string(
+            r,
+            lookups,
+            text::BorderFont::Ui,
+            body_x,
+            y,
+            0.7,
+            &text::BORDER_STRING_SHADOW,
+            [1.0; 4],
+            line,
+        );
         y += text::line_height(lookups) * 0.7;
     }
 
@@ -598,7 +610,19 @@ fn draw_row(
     // (`UIText.cs:187,190`), so VAlign 0.5 over the 40 px row is +12 and the
     // small-font draw lifts 2 (`UIText.cs:138`) → row + 10.
     let ty = rect[1] + (rect[3] - 16.0) * 0.5 - 2.0;
-    text::hud_text(r, lookups, rect[0] + 15.0, ty, 1.0, [1.0; 4], &row.unlock_text);
+    // A08-0166 / `UIText.cs:156-159`: the row label is a `UIText`, so the
+    // four ±1.5 px black shadow passes precede the colour pass.
+    text::draw_border_string(
+        r,
+        lookups,
+        text::BorderFont::Ui,
+        rect[0] + 15.0,
+        ty,
+        1.0,
+        &text::BORDER_STRING_SHADOW,
+        [1.0; 4],
+        &row.unlock_text,
+    );
     // The glow ring (`DrawGlowRing`): centre at top-right + (-22, 22).
     if row.enabled {
         if let Some(sheet) = lookups.wc_icons[1] {
@@ -939,5 +963,44 @@ mod tests {
             uistate::TEXT_PANEL_BG_AFTER_HOVER_OUT,
             uistate::TEXT_PANEL_BG
         );
+    }
+
+    /// A08-0166 / `UIText.cs:156-159`: the row label
+    /// (`UIWorldCreationAdvancedSecretSeedsList.cs:112`) and the wrapped
+    /// description body (`:148`) are `UIText`s, so both paint the four ±1.5 px
+    /// black shadow passes before the white colour pass — not a bare `hud_text`.
+    #[test]
+    fn a08_0166_secret_seed_texts_draw_with_ui_text_shadow() {
+        let src = include_str!("secret_seeds_list.rs").replace("\r\n", "\n");
+        let prod = src
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production section before tests");
+        assert!(
+            !prod.contains("text::hud_text(r,"),
+            "UIText lines must not use the bare colour pass"
+        );
+        assert_eq!(
+            prod.matches("text::draw_border_string(").count(),
+            2,
+            "row unlock text + description body"
+        );
+        let draw_row = prod
+            .split("fn draw_row(")
+            .nth(1)
+            .expect("draw_row function");
+        assert!(draw_row.contains("text::draw_border_string("));
+        assert!(draw_row.contains("&text::BORDER_STRING_SHADOW"));
+        assert!(draw_row.contains("text::BorderFont::Ui"));
+        assert!(draw_row.contains("&row.unlock_text"));
+        let desc_loop = prod
+            .split("for line in &lines {")
+            .nth(1)
+            .expect("description line loop");
+        let desc_loop =
+            &desc_loop[..desc_loop.find("y += text::line_height").expect("row advance")];
+        assert!(desc_loop.contains("text::draw_border_string("));
+        assert!(desc_loop.contains("&text::BORDER_STRING_SHADOW"));
+        assert!(desc_loop.contains("text::BorderFont::Ui"));
     }
 }

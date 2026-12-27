@@ -255,6 +255,42 @@ impl TemporaryAnimations {
     pub fn get_temporary_frame(&self, x: i32, y: i32) -> Option<i32> {
         self.temporary.get(&(x, y)).map(|a| a.frame_data())
     }
+
+    /// A07-0251 / `TileDrawing.cs:5428-5446`: the G6 cache key for the
+    /// 349/441/468/593/594 temporary-animation frames (`GetTemporaryFrame`,
+    /// ticked every world step by `update_all`). FNV-1a over every registry
+    /// entry's `(tile_type, x, y, frame_max, frame, frame_data)` in BTreeMap
+    /// order (deterministic); `frame_counter` is excluded because the draw
+    /// only reads `frame_data`. Zero when no entry exists, so registry-free
+    /// views keep the pre-wiring cache behaviour bit-for-bit.
+    pub fn anim_key(&self) -> u64 {
+        const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+        const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+        let mut any = false;
+        let mut h = FNV_OFFSET;
+        let mut mix = |h: &mut u64, v: u64| {
+            for b in v.to_le_bytes() {
+                *h = (*h ^ b as u64).wrapping_mul(FNV_PRIME);
+            }
+        };
+        for (&(x, y), a) in &self.temporary {
+            if !matches!(a.tile_type, 349 | 441 | 468 | 593 | 594) {
+                continue;
+            }
+            any = true;
+            mix(&mut h, a.tile_type as u64);
+            mix(&mut h, x as i64 as u64);
+            mix(&mut h, y as i64 as u64);
+            mix(&mut h, a.frame_max as i64 as u64);
+            mix(&mut h, a.frame as i64 as u64);
+            mix(&mut h, a.frame_data() as i64 as u64);
+        }
+        if any {
+            h
+        } else {
+            0
+        }
+    }
 }
 
 /// The full probe environment for one frame.
@@ -1074,6 +1110,48 @@ mod tests {
         // A following tick with the entry already gone is harmless.
         reg.update_all(&w);
         assert_eq!(reg.get_temporary_frame(4, 4), None);
+    }
+
+    /// A07-0251 / `TileDrawing.cs:5428-5446`: the 349/441/468/593/594 draw
+    /// cases read `Animation.GetTemporaryFrame`, ticked every world step, so
+    /// the registry frames ride the G6 `WorldFrameKey` via `anim_key()`.
+    #[test]
+    fn a07_0251_temporary_animations_anim_key_tracks_frame_data() {
+        let mut w = world();
+        set_tile(&mut w, 4, 4, 593, 0);
+        let mut reg = TemporaryAnimations::new();
+        assert_eq!(reg.anim_key(), 0, "empty registry contributes nothing");
+        reg.new_temporary_animation(4, 593, 4, 4, &w);
+        assert_eq!(reg.anim_key(), 0, "queued addition is not in the dictionary yet");
+        // Type 4: counterMax 5, frameData [9,10,11]; 4 updates -> frame 0.
+        for _ in 0..4 {
+            reg.update_all(&w);
+        }
+        assert_eq!(reg.get_temporary_frame(4, 4), Some(9));
+        let k0 = reg.anim_key();
+        assert_ne!(k0, 0, "live entry contributes");
+        assert_eq!(k0, reg.anim_key(), "same frame keeps the key");
+        // Counters 5..8: the 5th update advances to frame 1 (data 10).
+        for _ in 0..4 {
+            reg.update_all(&w);
+        }
+        assert_eq!(reg.get_temporary_frame(4, 4), Some(10));
+        let k1 = reg.anim_key();
+        assert_ne!(k1, k0, "a frame_data change must change the key");
+        // Run the cycle out: frameMax wrap removes the entry -> back to 0.
+        for _ in 0..20 {
+            reg.update_all(&w);
+        }
+        assert_eq!(reg.get_temporary_frame(4, 4), None);
+        assert_eq!(reg.anim_key(), 0, "removed entry returns to zero");
+        // The G6 key construction mixes this hash into the `tile_anim` slot
+        // when a 349/441/468/593/594 cell is active in the view rect.
+        let draw = include_str!("app/frame/draw.rs");
+        assert!(
+            draw.contains("let temp = self.temporary_animations.anim_key();")
+                && draw.contains("matches!(t.kind, 349 | 441 | 468 | 593 | 594)"),
+            "draw.rs folds temporary_animations.anim_key() into the frame key"
+        );
     }
 
     #[test]

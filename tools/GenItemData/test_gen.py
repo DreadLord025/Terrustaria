@@ -296,9 +296,14 @@ def test_dw_1_5_committed_table_is_current():
 # ---------------------------------------------------------------------------
 def test_audit4_material_dye_hooks():
     rows = build_once()
-    for i in (2432, 2433, 2691, 2696, 2698, 2744):
-        check(rows[i]["material"] is False,
-              "id %d is only a recipe result -> IsAMaterial false (Recipe.cs:15205-15239)" % i)
+    # A10-0018: these ids are crafted walls / platforms; the reverse-recipe
+    # passes (Recipe.cs:16648-16694, called at :15148-15149) turn them into
+    # requiredItem[0] of a synthetic recipe (:16657/:16681, marked at :15224),
+    # so they ARE materials. The pre-fix pins here had missed those passes.
+    for i in (2432, 2433, 2691, 2696, 2698, 2744, 3238, 3273, 3340, 3341,
+              3342, 3343, 3344, 3345, 3346, 3348, 3472, 3584):
+        check(rows[i]["material"] is True,
+              "id %d is a reverse wall/platform recipe ingredient -> IsAMaterial true" % i)
     check(rows[2]["material"] is True, "id 2 is a requiredItem -> material true")
     check(rows[2864]["dye"] == 86 and rows[2863]["hairDye"] == 11, "dye 2864/2863")
     check(rows[3190]["dye"] == 84 and rows[3526]["dye"] == 116, "dye 3190/3526")
@@ -308,14 +313,12 @@ def test_audit4_material_dye_hooks():
         check(rows[i]["useStyle"] == 0 and rows[i]["useTime"] == 0
               and rows[i]["useAnimation"] == 0,
               "hook %d zeroed by epilogue (Item.cs:41083-41088)" % i)
-    # p01432: walls/fake chests are never requiredItem/RecipeGroup members ->
-    # IsAMaterial false (Recipe.cs:15205-15239); 3665 appears only as the
-    # createItem of the 3665..3704 TextureCopyLoad loop (Recipe.cs:6524-6532),
-    # whose ingredient is TextureCopyLoad[i] (keys 3665..3704, never 3665).
-    for i in (3238, 3273, 3340, 3341, 3342, 3343, 3344, 3345, 3346, 3348,
-              3472, 3584, 3665):
-        check(rows[i]["material"] is False,
-              "id %d is never a requiredItem -> IsAMaterial false" % i)
+    # p01432: 3665 is not a wall/platform (no reverse recipe) and appears only
+    # as the createItem of the 3665..3704 TextureCopyLoad loop
+    # (Recipe.cs:6524-6532), whose ingredient is TextureCopyLoad[i] (keys
+    # 3665..3704, never 3665) -> IsAMaterial false (Recipe.cs:15205-15239).
+    check(rows[3665]["material"] is False,
+          "id 3665 is never a requiredItem -> IsAMaterial false")
     check(rows[3347]["material"] is True, "id 3347 Desert Fossil is a requiredItem")
     # SetFoodDefaults tail (Item.cs:40602-40612): 3195 rare (int)(11/4f)=2,
     # 3532 rare (int)(18/4f)=4 (the audit compared only DefaultToFood/SetShopValues).
@@ -332,6 +335,78 @@ def test_audit4_material_dye_hooks():
     print("ok audit4 material/dye/hook pins")
 
 
+def test_a10_0018_reverse_recipe_materials():
+    """CreateReverseWallRecipes / CreateReversePlatformRecipes (Recipe.cs:16648-16694,
+    called at :15148-15149) make the crafted wall/platform the requiredItem[0] of
+    a synthetic reverse recipe (:16657/:16681), so UpdateWhichItemsAreMaterials
+    (:15224) marks it IsAMaterial (A10-0018)."""
+    rows = build_once()
+    # walls (Dirt Wall 30, Wood Wall 93, Gray Brick Wall 130, Copper Plating Wall
+    # 2432, Crystal Block Wall 3238, Lunar Brick Wall 3472, Ebonstone Echo 4486,
+    # Shimmer Fall Wall 5494) and platforms (Wood Platform 94, Blue Brick
+    # Platform 1384, Cactus Platform 2744, Stone Platform 4416)
+    for i in (30, 93, 94, 130, 1384, 2432, 2744, 3238, 3472, 4416, 4486, 5494):
+        check(rows[i]["material"] is True,
+              "id %d reverse-recipe wall/platform must be material" % i)
+    # already ingredients before the fix
+    check(rows[26]["material"] is True and rows[392]["material"] is True,
+          "26 Stone Wall / 392 Glass Wall material")
+    # explicit `material = false` overrides survive: coins 71-74
+    # (Item.cs:2098/2117/2136/2154), Mech bosses 544/556/557 (:6802/:6906/:6917)
+    for i in (71, 72, 73, 74, 544, 556, 557):
+        check(rows[i]["material"] is False, "id %d explicit material=false override" % i)
+    # 1042 recipe-ingredient ids + 308 reverse wall/platform ids = 1350
+    n_true = sum(1 for r in rows if r["material"])
+    check(n_true == 1350, "expected 1350 material ids (1042 + 308), got %d" % n_true)
+    # a crafted result that is not a wall/platform gets no reverse recipe
+    check(rows[3665]["material"] is False, "id 3665 Fake Chest stays non-material")
+    print("ok A10-0018 reverse wall/platform recipe materials (1350 ids)")
+
+
+def test_a10_0079_item_names_from_localization():
+    """`ItemDef.name` is the en-US `ItemName.*` row (A10-0079; Lang.cs:481-501,
+    Item.cs:331), with NAME_OVERRIDES/display_split only as the missing-key fallback."""
+    rows = build_once()
+    text = gen.ITEMS_LOC_JSON.read_text(encoding="utf-8-sig")
+    item_names = gen.json.loads(gen.re.sub(r",(\s*[}\]])", r"\1", text))["ItemName"]
+    consts = gen.parse_id_consts(gen.ITEMID_CS, "ItemID")
+    by_value = {}
+    for const_name, value in consts.items():
+        if 0 <= value < gen.ITEM_COUNT:
+            by_value.setdefault(value, const_name)
+    names = [by_value[i] for i in range(gen.ITEM_COUNT)]
+    itemid_text = "\n".join(gen.read_lines(gen.ITEMID_CS))
+    deprecated = gen.parse_bool_set(itemid_text, "Sets.Deprecated", "ItemID.cs")
+    redirect = {226: 227}
+    redirect.update({1803 + k: 1533 + k for k in range(5)})
+    localized = 0
+    for i in range(gen.ITEM_COUNT):
+        src = 0 if i in deprecated else redirect.get(i, i)
+        ident = names[src]
+        loc = item_names.get(ident)
+        if loc:
+            loc = gen.re.sub(r"\{\$ItemName\.(\w+)\}",
+                             lambda m: item_names.get(m.group(1), m.group(0)),
+                             loc).strip()
+        if loc:
+            want = loc
+            localized += 1
+        else:
+            want = gen.NAME_OVERRIDES.get(i, gen.display_split(ident))
+        check(rows[i]["name"] == want,
+              "id %d name %r != %r (ItemName.%s)" % (i, rows[i]["name"], want, ident))
+    check(localized == 6162, "expected 6162 localized rows, got %d" % localized)
+    # the finding's broken-connector sample
+    for i, want in [(3069, "Wand of Sparking"), (1019, "Red and Black Dye"),
+                    (1326, "Rod of Discord"), (1248, "Eye of the Golem"),
+                    (1993, "Firefly in a Bottle"), (1571, "Scourge of the Corruptor"),
+                    (4622, "Smoothie of Darkness"),
+                    (1422, "Something Evil is Watching You"),
+                    (968, "Marshmallow on a Stick"), (987, "Blizzard in a Bottle")]:
+        check(rows[i]["name"] == want, "id %d -> %r, want %r" % (i, rows[i]["name"], want))
+    print("ok A10-0079 ItemDef.name from localization (%d ids + samples)" % localized)
+
+
 def main():
     test_dw_1_1_idempotent_regen()
     test_dw_1_2_spot_sample()
@@ -340,6 +415,8 @@ def main():
     test_dye_and_legacy_size_tables()
     test_dw_1_4_form_coverage()
     test_audit4_material_dye_hooks()
+    test_a10_0018_reverse_recipe_materials()
+    test_a10_0079_item_names_from_localization()
     test_dw_1_5_committed_table_is_current()
     shutil.rmtree(TMP, ignore_errors=True)
     print("ALL GEN TESTS PASSED")

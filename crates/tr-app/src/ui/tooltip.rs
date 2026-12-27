@@ -280,6 +280,15 @@ fn line_height(lookups: &assets::Lookups) -> f32 {
     super::text::line_height(lookups)
 }
 
+/// Height of one tooltip row string: `ChatManager.LayoutSnippets`
+/// (`ChatManager.cs:157-173`) advances `pos.Y` by `font.LineSpacing` for every
+/// `'\n'` inside a row, so a row with an embedded newline (the worn armor set
+/// bonus `ItemSetBonusEquipped` = `"Set Bonus (n/m)\n<Description>"`) measures
+/// as two lines, not one (A08-0167 / `Main.cs:20767-20772`, `:20841`).
+fn row_height(text: &str, lh: f32) -> f32 {
+    lh * (text.bytes().filter(|&b| b == b'\n').count() + 1) as f32
+}
+
 /// `Main.MouseText_DrawItemTooltip_GetLinesInfo` (`Main.cs:21029-21761`) —
 /// The hovered item's context for the tooltip rows: the prefix (the affix
 /// name), the displayed stack and the local player — the player-side layers
@@ -935,7 +944,7 @@ pub fn draw_item_tooltip(
     let mut h = 0.0f32;
     for (text, _) in &lines {
         w = w.max(hud_text_width(r, lookups, text, 1.0));
-        h += lh;
+        h += row_height(text, lh); // A08-0167 / `Main.cs:20767-20772`
     }
     // `Main.cs:20196-20211`: with the box off `DrawInterface_33` calls
     // `MouseText(name, rare, 0)` (`:45423`), so `MouseTextInner` takes its
@@ -988,7 +997,7 @@ pub fn draw_item_tooltip(
                     }
                 }
             }
-            line_y += lh;
+            line_y += row_height(text, lh); // A08-0167 / `Main.cs:20841`
             continue;
         }
         let line = [
@@ -1011,7 +1020,7 @@ pub fn draw_item_tooltip(
             );
         }
         hud_text(r, lookups, tx, ty + line_y, 1.0, line, text);
-        line_y += lh;
+        line_y += row_height(text, lh); // A08-0167 / `Main.cs:20841`
     }
 }
 
@@ -1022,10 +1031,11 @@ pub fn draw_item_tooltip(
 /// `DrawMouseHover`): the title draws in the StrongRed10 rarity colour, each
 /// non-empty description line in white, parsed for `[c/HEX:...]` snippets the
 /// way `ChatManager.DrawColorCodedStringWithShadow` renders them (the
-/// `ToolTip` rows are appended at `Main.cs:21362-21374`). Unlike the
-/// front-end `worldgen_debug::draw_fake_item_tooltip` helper this takes the
-/// live `UiPulse` (the `mouseTextColor/255` line tint) and the
-/// `SettingsEnabled_OpaqueBoxBehindTooltips` gate. A08-0016.
+/// `ToolTip` rows are appended at `Main.cs:21362-21374`). The front-end
+/// `worldgen_debug::draw_fake_item_tooltip` helper shares the live `UiPulse`
+/// (the `mouseTextColor/255` line tint, A08-0421) but hard-codes the opaque box
+/// on; this variant also takes the `SettingsEnabled_OpaqueBoxBehindTooltips`
+/// gate. A08-0016.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_fake_item_tooltip_pulsed(
     r: &mut SpriteRenderer,
@@ -1160,10 +1170,13 @@ pub fn draw_mouse_text_block(
     }
     let lh = line_height(lookups);
     let mut w = 0.0f32;
+    let mut h = 0.0f32;
     for (text, _) in lines {
         w = w.max(hud_text_width(r, lookups, text, 1.0));
+        // A08-0167 / `Main.cs:20509`: `MeasureString(cursorText)` counts every
+        // embedded `'\n'` line of a row.
+        h += row_height(text, lh);
     }
-    let h = lh * lines.len() as f32;
     let (tx, ty) = mouse_text_layout(
         mouse,
         w,
@@ -1197,7 +1210,7 @@ pub fn draw_mouse_text_block(
             );
         }
         hud_text(r, lookups, tx, ty + line_y, 1.0, line, text);
-        line_y += lh;
+        line_y += row_height(text, lh); // A08-0167
     }
 }
 
@@ -1267,7 +1280,9 @@ pub fn hovered_slot(
     // C# hit test compares against (`Main.mouseX <= num + Width * scale`).
     let mut x = 20.0;
     for i in 0..HOTBAR {
-        let scale = hotbar_scales[i].clamp(0.75, 1.0);
+        // A08-0350 — unclamped like the draw pass (`Main.cs:44754-44785`): the
+        // decayed 0.74999994 gives advance 42, not the clamp's 43.
+        let scale = hotbar_scales[i];
         let (y, advance, size) = slot::closed_hotbar_metrics(scale);
         if hit(x, y, size) {
             return (inventory[i].count > 0).then_some(i);
@@ -2744,5 +2759,21 @@ mod tests {
         for id in [0u16, 1, 161, 802, 5525, 5527] {
             assert_eq!(tooltip_damage_multiplier(id), 1.0, "item {id}");
         }
+    }
+
+    /// A08-0167 — `MouseText_DrawItemTooltip` (`Main.cs:20767-20772`, `:20841`)
+    /// and `MouseTextInner` (`:20509`) measure a row with
+    /// `ChatManager.GetStringSize` / `MeasureString`, which count every
+    /// `'\n'`-separated line (`ChatManager.cs:157-173`). The worn armor
+    /// `ItemSetBonusEquipped` row is `"Set Bonus (n/m)\n<Description>"`, so it
+    /// must take two line heights in the box sum and in the next row's y.
+    #[test]
+    fn a08_0167_embedded_newline_row_measures_every_line() {
+        let lh = 16.0f32;
+        assert_eq!(row_height("Set Bonus (3/3)", lh), lh);
+        assert_eq!(row_height("Set Bonus (3/3)\nShoots an extra projectile", lh), 2.0 * lh);
+        assert_eq!(row_height("a\nb\nc", lh), 3.0 * lh);
+        // The single-line rows keep their old height.
+        assert_eq!(row_height(" ", lh), lh);
     }
 }

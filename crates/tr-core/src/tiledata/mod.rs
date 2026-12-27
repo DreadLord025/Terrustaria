@@ -152,9 +152,10 @@ mod s1_f_8_tests {
                 "team platform {id} tileLavaDeath (:10279)"
             );
         }
-        // `SetupTileMerge` derives BlockMergesWithMergeAllBlock from the now
-        // complete `tileSolid`/`tileSolidTop` (`Main.cs:3828`): gemspark
-        // and team blocks merge, the solid-top team platforms do not.
+        // `SetupTileMerge` derives BlockMergesWithMergeAllBlock from the
+        // Data1-only `tileSolid`/`tileSolidTop` (`Main.cs:10893`, `:3828`):
+        // gemspark and team blocks (Data1 loops) merge, the solid-top team
+        // platforms do not.
         assert!(MERGES_WITH_ALL.has(255), "gemspark merges with all");
         assert!(MERGES_WITH_ALL.has(727), "team block merges with all");
         assert!(!MERGES_WITH_ALL.has(435), "solid-top team platform does not");
@@ -182,7 +183,8 @@ mod s1_f_8_tests {
                 "BlockMergesWithMergeAllBlock[{id}]"
             );
         }
-        assert!(SET_BLOCK_MERGES_WITH_MERGE_ALL_BLOCK.has(1));
+        assert!(!SET_BLOCK_MERGES_WITH_MERGE_ALL_BLOCK.has(1));
+        assert!(SET_BLOCK_MERGES_WITH_MERGE_ALL_BLOCK.has(170));
         assert!(SET_BLOCK_MERGES_WITH_MERGE_ALL_BLOCK.has(255));
         assert!(SET_BLOCK_MERGES_WITH_MERGE_ALL_BLOCK.has(727));
         for id in [10u16, 387, 541, 435] {
@@ -205,5 +207,67 @@ mod s1_f_8_tests {
             assert!(!TILE_NO_SUN_LIGHT.has(id), "post-sweep clear {id}");
         }
         assert!(TILE_NO_SUN_LIGHT.has(11));
+    }
+
+    /// A05-0102 — fresh `GenTileData` emits `TILE_BLOCK_LIGHT` with tile 718
+    /// (StarCloud) set: `Main.cs:67002` `tileBlockLight[718] = true;` is the
+    /// last literal assignment (the `UpdateTime` day/night toggle at
+    /// `Main.cs:66996-67003`), word 11 = `0x00006fffdfc44010`. The runtime
+    /// day override lives in `tile_light::light_blocked` (A06-0044).
+    #[test]
+    fn a05_0102_tile_block_light_has_star_cloud_718() {
+        assert!(TILE_BLOCK_LIGHT.has(718), "StarCloud 718 in TILE_BLOCK_LIGHT");
+    }
+
+    /// A05-0103 — `Main.SetupTileMerge()` (`Main.cs:10893`) is the LAST
+    /// statement of `Initialize_TileAndNPCData1`, which runs BEFORE
+    /// `Initialize_TileAndNPCData2` (`Main.cs:6894-6895`). At that point
+    /// `tileSolid`/`tileSolidTop` carry only the Data1 writes (the Data2
+    /// `tileSolid[0..2]` at `Main.cs:8142-8147` etc. have not run yet), so
+    /// `BlockMergesWithMergeAllBlock` has 177 ids, not the post-Data2 312.
+    #[test]
+    fn a05_0103_merges_with_all_uses_data1_tile_solid() {
+        for id in [170u16, 255, 268, 357, 727, 732] {
+            assert!(MERGES_WITH_ALL.has(id), "Data1 solid {id} merges with all");
+            assert!(
+                SET_BLOCK_MERGES_WITH_MERGE_ALL_BLOCK.has(id),
+                "BlockMergesWithMergeAllBlock[{id}]"
+            );
+        }
+        for id in [0u16, 1, 2, 6, 7, 8, 9, 22, 23, 25, 30, 37, 38, 39, 40, 41] {
+            assert!(
+                !MERGES_WITH_ALL.has(id),
+                "Data2-only solid {id} must not merge with all"
+            );
+            assert!(
+                !SET_BLOCK_MERGES_WITH_MERGE_ALL_BLOCK.has(id),
+                "BlockMergesWithMergeAllBlock[{id}] must be clear"
+            );
+        }
+        for id in [10u16, 387, 541, 427, 435, 436, 437, 438, 439] {
+            assert!(!SET_BLOCK_MERGES_WITH_MERGE_ALL_BLOCK.has(id));
+        }
+        let count = (0..TILE_COUNT as u16)
+            .filter(|&id| SET_BLOCK_MERGES_WITH_MERGE_ALL_BLOCK.has(id))
+            .count();
+        assert_eq!(count, 177, "Data1 SetupTileMerge snapshot");
+    }
+
+    /// A05-0195 — `GenTileData --check` (`tools/GenTileData/Program.cs:1001`,
+    /// `if (current != fresh)`) compares the committed `merge.rs` byte-for-byte
+    /// with a fresh build; the emitter ends on `sbMerge.AppendLine("}")` (:977),
+    /// so a trailing blank line makes the check report drift (`merge.rs:2359`)
+    /// with identical table bytes.
+    #[test]
+    fn a05_0195_merge_rs_has_no_trailing_blank_line() {
+        let src = include_str!("merge.rs");
+        let body = src
+            .strip_suffix("\r\n")
+            .or_else(|| src.strip_suffix('\n'))
+            .expect("merge.rs ends with the newline AppendLine writes after `}`");
+        assert!(
+            body.ends_with('}'),
+            "merge.rs ends with a single newline after `}}` and no trailing blank line (GenTileData --check)"
+        );
     }
 }

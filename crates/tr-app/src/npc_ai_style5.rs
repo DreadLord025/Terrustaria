@@ -139,6 +139,11 @@ pub struct Style5TailEnv<'a> {
     pub target_item_animation: i32,
     /// `Main.netMode` (`:51361`) — the port is the host (0).
     pub net_mode: i32,
+    /// A03-0061 — the live audio listener the hoisted style-17 case-2 pitch
+    /// roll re-runs the `LegacySoundPlayer.cs:369-436` attenuation gate
+    /// against (`crate::sound::sound_pitch_gate`); `None` = headless caller
+    /// (unit tests, solo paths): the gate passes unconditionally.
+    pub listener: Option<crate::sound::Listener>,
 }
 
 /// The C#'s `Player.itemAnimation` tick count from the port's SECONDS seam:
@@ -229,8 +234,13 @@ pub fn style5_tail(npc: &mut Npc, env: &Style5TailEnv<'_>, rng: &mut UnifiedRand
     // and returned on `sound_pitches` for the drain's prepitched replay
     // (the style75 `sound_pitches` shape).
     if npc.ai[1] == 101.0 {
-        out.sounds.push((17, npc.x, npc.y));
-        out.sound_pitches.push(rng.next_range(-6, 7));
+        // A03-0061 / `LegacySoundPlayer.cs:369-436` + `:632`: the
+        // attenuation gate runs BEFORE the case-2 pitch draw — a refused
+        // play consumes no `Main.rand` value and queues no cue.
+        if crate::sound::sound_pitch_gate(2, npc.x, npc.y, env.listener) {
+            out.sounds.push((17, npc.x, npc.y));
+            out.sound_pitches.push(rng.next_range(-6, 7));
+        }
         npc.ai[1] = 0.0;
     }
     // `:51361` — the dedicated server never charges (the port is host).
@@ -406,7 +416,73 @@ mod tests {
             target_stealth: 0.0,
             target_item_animation: 1,
             net_mode: 0,
+            listener: None,
         }
+    }
+
+    /// A03-0061 — the Item17 latch cue's case-2 pitch roll (`Next(-6, 7)`,
+    /// `LegacySoundPlayer.cs:632`) is paid only when the `:369-436`
+    /// attenuation gate passes: a muted/far listener consumes NO draw and
+    /// queues no sound (the reset `ai[1] = 0` still runs, `NPC.cs:51359`).
+    #[test]
+    fn a03_0061_style5_item17_pitch_respects_the_attenuation_gate() {
+        let w = air();
+        let players = [cand(1600.0, 1000.0)];
+        let center = (1610.0, 1021.0);
+        let base = crate::sound::Listener {
+            camera_center: (800.0, 600.0),
+            sound_volume: 1.0,
+            ambient_volume: 1.0,
+            quiet_ambient_sounds: false,
+            game_menu: false,
+            generating_or_loading: false,
+            server: false,
+        };
+        // Far camera (>= 2500 px): the play is refused, no pitch draw.
+        let mut far = env(&w, &players, center);
+        // netMode 1 returns before the charge roll, so the whole stream is
+        // untouched by the refused cue.
+        far.net_mode = 1;
+        far.listener = Some(crate::sound::Listener {
+            camera_center: (100000.0, 100000.0),
+            ..base
+        });
+        let mut rng = UnifiedRandom::new(5);
+        let mirror = rng.clone();
+        let mut n = Npc::new(NpcKind::MossHornet, 800.0, 600.0, 1, 0.0);
+        n.ai[1] = 101.0;
+        let out = style5_tail(&mut n, &far, &mut rng);
+        assert!(out.sounds.is_empty(), "refused play queues no cue");
+        assert!(out.sound_pitches.is_empty(), "refused play queues no pitch");
+        assert_eq!(n.ai[1], 0.0, "the latch still clears (:51359)");
+        assert_eq!(rng, mirror, "refused Item17 consumes no Main.rand draw");
+        // Muted (soundVolume == 0): same refusal.
+        let mut muted = env(&w, &players, center);
+        muted.net_mode = 1;
+        muted.listener = Some(crate::sound::Listener {
+            sound_volume: 0.0,
+            ..base
+        });
+        let mut rng2 = UnifiedRandom::new(5);
+        let mirror2 = rng2.clone();
+        let mut n2 = Npc::new(NpcKind::MossHornet, 800.0, 600.0, 1, 0.0);
+        n2.ai[1] = 101.0;
+        let out2 = style5_tail(&mut n2, &muted, &mut rng2);
+        assert!(out2.sounds.is_empty() && out2.sound_pitches.is_empty());
+        assert_eq!(rng2, mirror2, "muted Item17 consumes no draw");
+        // In range + audible: the pitch roll is the first draw.
+        let mut near = env(&w, &players, center);
+        near.net_mode = 1;
+        near.listener = Some(base);
+        let mut rng3 = UnifiedRandom::new(5);
+        let mut oracle = rng3.clone();
+        let pitch = oracle.next_range(-6, 7);
+        let mut n3 = Npc::new(NpcKind::MossHornet, 800.0, 600.0, 1, 0.0);
+        n3.ai[1] = 101.0;
+        let out3 = style5_tail(&mut n3, &near, &mut rng3);
+        assert_eq!(out3.sounds, vec![(17, 800.0, 600.0)]);
+        assert_eq!(out3.sound_pitches, vec![pitch]);
+        assert_eq!(rng3, oracle);
     }
 
     /// The Moth wet arm (`NPC.cs:51328-51340`): ×0.95 on the fall, −0.5

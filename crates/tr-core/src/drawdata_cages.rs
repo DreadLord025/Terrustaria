@@ -190,6 +190,14 @@ impl CritterCageAnimator {
     /// `Main.<animal>CageFrame[row, idx]` reads of the four `case` groups
     /// `GameContent/Drawing/TileDrawing.cs:5782-5861/:5891-5938/:5941-6006/:6007-6017`).
     pub fn frame_of(&self, table: CageAnim, row: i32, idx: i32) -> i32 {
+        // A07-0128 / TileDrawing.cs:5793,5845 — the C# `Get*AnimalCageFrame`
+        // helpers (`:6651-6670`) fold `x - fx/18` and `% cageFrames` with
+        // sign, so a damaged cell frame can probe an out-of-range index; the
+        // C# would throw, the port reads 0 (same guard as
+        // critter_cage_anim.rs:258).
+        if idx < 0 || idx >= CAGE_FRAMES {
+            return 0;
+        }
         let i = idx as usize;
         let r = row as usize;
         match table {
@@ -205,7 +213,7 @@ impl CritterCageAnimator {
             CageAnim::BlueBird => self.blue_bird.frame[i],
             CageAnim::RedBird => self.red_bird.frame[i],
             CageAnim::Macaw => self.macaw.frame[i],
-            CageAnim::Scorpion => self.scorpion.frame[r][i],
+            CageAnim::Scorpion => self.scorpion.frame.get(r).map_or(0, |t| t.get(i).copied().unwrap_or(0)),
             CageAnim::Penguin => self.penguin.frame[i],
             CageAnim::Seahorse => self.seahorse.frame[i],
             CageAnim::Pufferfish => self.pufferfish.frame[i],
@@ -215,7 +223,7 @@ impl CritterCageAnimator {
             CageAnim::Grasshopper => self.grasshopper.frame[i],
             CageAnim::Mouse => self.mouse.frame[i],
             CageAnim::Worm => self.worm.frame[i],
-            CageAnim::Slug => self.slug.frame[r][i],
+            CageAnim::Slug => self.slug.frame.get(r).map_or(0, |t| t.get(i).copied().unwrap_or(0)),
             CageAnim::Maggot => self.maggot.frame[i],
             CageAnim::Rat => self.rat.frame[i],
             CageAnim::Ladybug => self.ladybug.frame[i],
@@ -223,9 +231,9 @@ impl CritterCageAnimator {
             CageAnim::FishBowl => self.fish_bowl.frame[i],
             CageAnim::LavaFishBowl => self.lava_fish_bowl.frame[i],
             CageAnim::FairyJar => self.fairy_jar.frame[i],
-            CageAnim::Butterfly => self.butterfly.frame[r][i],
-            CageAnim::Dragonfly => self.dragonfly.frame[r][i],
-            CageAnim::Jellyfish => self.jellyfish.frame[r][i],
+            CageAnim::Butterfly => self.butterfly.frame.get(r).map_or(0, |t| t.get(i).copied().unwrap_or(0)),
+            CageAnim::Dragonfly => self.dragonfly.frame.get(r).map_or(0, |t| t.get(i).copied().unwrap_or(0)),
+            CageAnim::Jellyfish => self.jellyfish.frame.get(r).map_or(0, |t| t.get(i).copied().unwrap_or(0)),
         }
     }
 
@@ -2359,6 +2367,91 @@ mod tests {
         assert_eq!(a.frame_of(CageAnim::Butterfly, 8, 24), 14);
         assert_eq!(a.frame_of(CageAnim::Dragonfly, 6, 24), 5);
         assert_eq!(a.frame_of(CageAnim::Jellyfish, 2, 16), 7);
+    }
+
+    /// A07-0128 witness: out-of-range probes read 0 instead of panicking
+    /// (TileDrawing.cs:5793,5845 — `Get*AnimalCageFrame` can yield negative
+    /// or `>= cageFrames` indices from damaged cell frames; the C# would
+    /// throw, the port mirrors critter_cage_anim.rs:258). 2-D rows guard the
+    /// same way, and valid probes are unchanged.
+    #[test]
+    fn a07_0128_frame_of_guards_index_and_row_ranges() {
+        let mut a = CritterCageAnimator::zeroed();
+        let all = [
+            CageAnim::Bunny,
+            CageAnim::Turtle,
+            CageAnim::Owl,
+            CageAnim::Squirrel,
+            CageAnim::Mallard,
+            CageAnim::Duck,
+            CageAnim::Grebe,
+            CageAnim::Seagull,
+            CageAnim::Bird,
+            CageAnim::BlueBird,
+            CageAnim::RedBird,
+            CageAnim::Macaw,
+            CageAnim::Scorpion,
+            CageAnim::Penguin,
+            CageAnim::Seahorse,
+            CageAnim::Pufferfish,
+            CageAnim::Snail,
+            CageAnim::Snail2,
+            CageAnim::Frog,
+            CageAnim::Grasshopper,
+            CageAnim::Mouse,
+            CageAnim::Worm,
+            CageAnim::Slug,
+            CageAnim::Maggot,
+            CageAnim::Rat,
+            CageAnim::Ladybug,
+            CageAnim::WaterStrider,
+            CageAnim::FishBowl,
+            CageAnim::LavaFishBowl,
+            CageAnim::FairyJar,
+            CageAnim::Butterfly,
+            CageAnim::Dragonfly,
+            CageAnim::Jellyfish,
+        ];
+        // Seed slots with non-zero values so a wrong fallback read is visible.
+        a.bunny.frame[0] = 1;
+        a.scorpion.frame[0][0] = 2;
+        a.slug.frame[0][0] = 3;
+        a.butterfly.frame[0][0] = 4;
+        a.dragonfly.frame[0][0] = 5;
+        a.jellyfish.frame[0][0] = 6;
+        for table in all {
+            for idx in [-1, i32::MIN, CAGE_FRAMES, CAGE_FRAMES + 1, i32::MAX] {
+                assert_eq!(a.frame_of(table, 0, idx), 0, "{table:?} idx {idx}");
+            }
+        }
+        // Valid probes are unchanged.
+        assert_eq!(a.frame_of(CageAnim::Bunny, 0, 0), 1);
+        assert_eq!(a.frame_of(CageAnim::Scorpion, 0, 0), 2);
+        assert_eq!(a.frame_of(CageAnim::Slug, 0, 0), 3);
+        assert_eq!(a.frame_of(CageAnim::Butterfly, 0, 0), 4);
+        assert_eq!(a.frame_of(CageAnim::Dragonfly, 0, 0), 5);
+        assert_eq!(a.frame_of(CageAnim::Jellyfish, 0, 0), 6);
+        a.butterfly.frame[8][24] = 14;
+        assert_eq!(a.frame_of(CageAnim::Butterfly, 8, 24), 14);
+        // 2-D rows outside 0..R read 0 instead of panicking.
+        let two_d = [
+            (CageAnim::Scorpion, 2),
+            (CageAnim::Slug, 3),
+            (CageAnim::Butterfly, 9),
+            (CageAnim::Dragonfly, 7),
+            (CageAnim::Jellyfish, 3),
+        ];
+        for (table, rows) in two_d {
+            for row in [-1, rows, rows + 100, i32::MIN, i32::MAX] {
+                assert_eq!(a.frame_of(table, row, 0), 0, "{table:?} row {row}");
+                assert_eq!(a.frame_of(table, row, 24), 0, "{table:?} row {row} idx 24");
+            }
+            assert_eq!(
+                a.frame_of(table, rows - 1, 0),
+                0,
+                "{table:?} last row is all-zero"
+            );
+        }
     }
 
     /// W4-f14 draw-feed witness: the animator's tables drive the census

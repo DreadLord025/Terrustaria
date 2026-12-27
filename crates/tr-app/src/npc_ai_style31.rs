@@ -643,17 +643,25 @@ fn ai_body(
         }
         // `:27681-27757` — the flamethrower behind `Collision.CanHit`
         // (`Collision.cs:383-480`, the port's box walk).
-        if crate::projectile::can_hit(
-            world,
-            npc.x,
-            npc.y,
-            w,
-            h,
-            player.x,
-            player.y,
-            player.width,
-            player.height,
-        ) {
+        // A02-0060 (`NPC.cs:27678,27681,27715-27716`): on the flip tick
+        // `ClearTarget()` leaves `target = 255`, and `Main.player[255]`
+        // (`Main.cs:1834,6986-6990`) is the inactive dummy at the origin
+        // (0,0, stock 20×42 box, centre 10,21) — not the live player.
+        // Slot 0 is the port's tracked session player; any other slot
+        // reads that dummy.
+        let (tx, ty, tw, th, tcx, tcy) = if npc.target == 0 {
+            (player.x, player.y, player.width, player.height, pcx, pcy)
+        } else {
+            (
+                0.0f32,
+                0.0f32,
+                crate::player::WIDTH,
+                crate::player::HEIGHT,
+                crate::player::WIDTH * 0.5,
+                crate::player::HEIGHT * 0.5,
+            )
+        };
+        if crate::projectile::can_hit(world, npc.x, npc.y, w, h, tx, ty, tw, th) {
             // `:27683-27688` — the 23-tick flamethrower sound loop: the
             // counter wraps past 22 and the wrap plays Item34 (S1-E-21g
             // wires the cue; the queue rides the machine's stream).
@@ -689,8 +697,10 @@ fn ai_body(
                 let dmg = if env.expert { 27 } else { 30 };
                 cx = npc.x + w * 0.5;
                 cy = npc.y + h * 0.5;
-                num462 = pcx - cx;
-                num463 = pcy - cy;
+                // `:27715-27716` — aim at the resolved target slot's centre
+                // (the inactive dummy on the flip tick, A02-0060).
+                num462 = tcx - cx;
+                num463 = tcy - cy;
                 num464 = num466 / ((num462 * num462 + num463 * num463) as f64).sqrt() as f32;
                 num462 *= num464;
                 // `:27721-27722` — the jitter: Y draw FIRST (reversed
@@ -1250,6 +1260,43 @@ mod tests {
         assert_eq!(rng.peek(), witness.peek(), "only the dust gate drew");
         assert_eq!(n.local_ai[1], 8.0, "the timer never advanced");
         assert!(n.wants_hostile_shot.is_empty());
+    }
+
+    /// A02-0060 (`NPC.cs:27678,27681,27715-27716`): on the 400-tick flip
+    /// tick `ClearTarget()` leaves `target = 255`, so the flamethrower's
+    /// `CanHit` and aim read `Main.player[255]` — the inactive dummy at
+    /// the origin (0,0, stock 20×42 box, centre 10,21) — not the live
+    /// player. In open air the dummy is in LOS, so the shot fires up-left
+    /// toward (10,21) with the same gate + Y + X draw order.
+    #[test]
+    fn a02_0060_flip_tick_flamethrower_reads_the_dummy_slot() {
+        let w = world();
+        let p = player(&w);
+        let mut n = spaz(60.0 * TILE_PX, 60.0 * TILE_PX);
+        n.ai = [3.0, 0.0, 399.0, 0.0];
+        n.local_ai = [0.0, 8.0, 0.0, 0.0];
+        let (cx, cy) = (n.x + 50.0, n.y + 55.0);
+        let mut rng = UnifiedRandom::new(42);
+        let mut witness = rng.clone();
+        let _gate = witness.next_max(5);
+        let jy = witness.next_range(-40, 41) as f32 * 0.01;
+        let jx = witness.next_range(-40, 41) as f32 * 0.01;
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
+        assert_eq!((n.ai[1], n.ai[2], n.target), (1.0, 0.0, 255), "the flip ran");
+        assert_eq!(rng.peek(), witness.peek(), "gate + Y + X, in order");
+        assert_eq!(n.wants_hostile_shot.len(), 1, "dummy at the origin is in open-air LOS");
+        let (kind, sx, sy, vx, vy, dmg) = n.wants_hostile_shot[0];
+        assert_eq!(kind, crate::projectile::EYE_FIRE);
+        assert_eq!(dmg, 30);
+        // The approach (live player, pre-flip) left (0.1, -0.1).
+        assert_eq!((n.vx, n.vy), (0.1, -0.1));
+        let (dcx, dcy) = (10.0f32, 21.0f32);
+        let k = 6.0 / ((dcx - cx) * (dcx - cx) + (dcy - cy) * (dcy - cy)).sqrt();
+        let evy = (dcy - cy) * k + jy + (-0.1) * 0.5;
+        let evx = (dcx - cx) * k + jx + 0.1 * 0.5;
+        assert!((vx - evx).abs() < 1e-4 && (vy - evy).abs() < 1e-4, "aimed at the dummy: ({vx},{vy}) vs ({evx},{evy})");
+        assert!((sx - (cx - evx)).abs() < 1e-4 && (sy - (cy - evy)).abs() < 1e-4);
+        assert!(vy < 0.0, "the dummy is up-left; the live player is down-right");
     }
 
     /// The phase-3 dash + decay (`:27759-27821`): the 14 speed (+2.5

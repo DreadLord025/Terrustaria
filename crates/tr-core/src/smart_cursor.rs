@@ -134,8 +134,8 @@ pub struct ItemPort {
 /// inputs every step shares. The C# usage info is a reference type, so two
 /// steps (`Step_Hammers` :1543-1555 and `Step_Pickaxe_MineSolids`
 /// :2359-2381) mutate `mouse` in place and every later step reads the
-/// snapped value; [`smart_cursor_lookup`] clones the lookup once to replay
-/// that leak without changing the caller's input.
+/// snapped value; [`smart_cursor_lookup`] makes a lazy copy only when a snap
+/// changes `mouse` to replay that leak without changing the caller's input.
 #[derive(Clone)]
 pub struct Lookup {
     /// The held item.
@@ -1722,7 +1722,11 @@ fn get_desired_direction_from(offset: (f32, f32), state: &ContinuityState) -> (i
     if let Some(dir) = state.locked_desired_direction {
         return dir;
     }
-    let mut num = offset.1.atan2(offset.0);
+    // A05-0188 / `SmartCursorHelper.cs:1446-1452` — `ToRotation` is
+    // `(float)Math.Atan2(Y, X)` and `ToRotationVector2` is
+    // `((float)Math.Cos(f), (float)Math.Sin(f))` (`Utils.cs:1721-1736`):
+    // the trig runs in double and casts back to f32.
+    let mut num = (offset.1 as f64).atan2(offset.0 as f64) as f32;
     if num < 0.0 {
         num += std::f32::consts::PI * 2.0;
     }
@@ -1731,7 +1735,8 @@ fn get_desired_direction_from(offset: (f32, f32), state: &ContinuityState) -> (i
     // unit vector, the ×1.5 scale and the second truncation.
     let bucket = ((num + num2 / 2.0) % (std::f32::consts::PI * 2.0) / num2) as i32;
     let angle = bucket as f32 * num2;
-    ((angle.cos() * 1.5) as i32, (angle.sin() * 1.5) as i32)
+    let (cos_a, sin_a) = ((angle as f64).cos() as f32, (angle as f64).sin() as f32);
+    ((cos_a * 1.5) as i32, (sin_a * 1.5) as i32)
 }
 
 /// `SmartCursorHelper.TileTargetDesired` (`:1400-1411`): the placement gate
@@ -1845,7 +1850,9 @@ pub fn step_platforms(
     for (k, &(x, y)) in cands.iter().enumerate() {
         let dx = l.mouse.0 - (x as f32 * 16.0 + 8.0);
         let dy = l.mouse.1 - (y as f32 * 16.0 + 8.0);
-        let dist = dx.hypot(dy);
+        // A05-0189 / `SmartCursorHelper.cs:1377-1380` — `Vector2.Length`:
+        // f32 square-sum, double sqrt, cast back (not `f32::hypot`).
+        let dist = ((dx * dx + dy * dy) as f64).sqrt() as f32;
         let dot = dx * dirs[k].0 as f32 + dy * dirs[k].1 as f32;
         if best_dist == -1.0 || dist < best_dist || (dist == best_dist && dot > best_dot) {
             best_dist = dist;
@@ -2172,11 +2179,13 @@ fn mine_solids_mouse(l: &Lookup) -> (f32, f32) {
 /// `Vector2.SafeNormalize` (`Utils.cs:1928-1935`): the unit vector, or the
 /// default for a zero/NaN input.
 fn safe_normalize(v: (f32, f32), default: (f32, f32)) -> (f32, f32) {
-    let len = v.0.hypot(v.1);
-    if len == 0.0 || !v.0.is_finite() || !v.1.is_finite() {
+    // A05-0190 / `Vector2.Normalize` — `X*X + Y*Y` in f32, `Math.Sqrt` in
+    // double, then `1f /` and the two multiplies in f32 (not `hypot` + `/`).
+    if (v.0 == 0.0 && v.1 == 0.0) || v.0.is_nan() || v.1.is_nan() {
         return default;
     }
-    (v.0 / len, v.1 / len)
+    let inv = 1.0f32 / ((v.0 * v.0 + v.1 * v.1) as f64).sqrt() as f32;
+    (v.0 * inv, v.1 * inv)
 }
 
 /// The C#'s "replaceable cell" predicate the track arms read
@@ -2891,7 +2900,9 @@ pub fn step_pickaxe_mine_solids(
     // re-hit — the C#'s two adds, the grapple targets excluded).
     // `SmartCursorHelper._grappleTargets` (`:106-116`) — the caller fills
     // the hook cells (the app reads `App.grapple`).
-    let grapple_targets = l.grapple_targets.clone();
+    // A05-0194: borrow the caller's hook cells instead of cloning the Vec
+    // on every lookup.
+    let grapple_targets: &[(i32, i32)] = &l.grapple_targets;
     let mut targets: Vec<(i32, i32)> = Vec::new();
     while !points.is_empty() && !endpoints.is_empty() {
         let (a, b) = (points[0], endpoints[0]);
@@ -2903,7 +2914,7 @@ pub fn step_pickaxe_mine_solids(
             b.1,
             num * grav_dir as i32,
             -num2 * grav_dir as i32,
-            &grapple_targets,
+            grapple_targets,
         ) {
             Ok(c) => c,
             Err(_) => {
@@ -3258,9 +3269,13 @@ pub fn step_hammers(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i
                 }
             }
         }
-        // `:1642-1665` — the wall beam walk.
+        // `:1642-1665` — the wall beam walk. A05-0193 /
+        // `SmartCursorHelper.cs:1643-1646` + `Player.cs:25623-25635`: the C#
+        // indexes `_endpoints[0]` unguarded and relies on the caller's
+        // try/catch at the world edge; the port pairs the lists (like
+        // `step_pickaxe_mine_solids`) instead of panicking.
         let mut targets: Vec<(i32, i32)> = Vec::new();
-        while !points.is_empty() {
+        while !points.is_empty() && !endpoints.is_empty() {
             let (a, b) = (points[0], endpoints[0]);
             let hit = hit_line_wall(w, a.0, a.1, b.0, b.1);
             if hit == (-1, -1) {
@@ -3419,9 +3434,12 @@ pub fn smart_cursor_lookup(
 ) -> Option<(i32, i32)> {
     // `SmartCursorUsageInfo` is a reference type in C#: `Step_Hammers` and
     // `Step_Pickaxe_MineSolids` write `mouse` in place and every later step
-    // reads the snapped value. A local clone replays that leak; the caller's
-    // lookup is never written.
-    let mut l = l.clone();
+    // reads the snapped value. A05-0194: replay that leak with a lazy copy
+    // built only when a snap actually changes the mouse, instead of cloning
+    // the whole Lookup (its hitbox and grapple Vecs) on every lookup; the
+    // caller's lookup is never written.
+    let mut owned: Option<Lookup> = None;
+    let mut l: &Lookup = l;
     // `:66-67` — the continuity-lock reset: the locks survive only while the
     // use button is held, the smart cursor is on and the held item places a
     // platform (`UsingSmartCursorWithContinuity`, :167-175). The C#'s
@@ -3475,8 +3493,13 @@ pub fn smart_cursor_lookup(
     // snapped mouse at :2691). The gate is the step's own early-return
     // condition, which runs before the mutation.
     if l.item.pick > 0 && focus == (-1, -1) {
-        let snapped = mine_solids_mouse(&l);
-        l.mouse = snapped;
+        let snapped = mine_solids_mouse(l);
+        if snapped != l.mouse {
+            let mut copy = l.clone();
+            copy.mouse = snapped;
+            owned = Some(copy);
+            l = owned.as_ref().expect("just set");
+        }
     }
     if let Some(p) = step_pickaxe_mine_solids(w, &l, focus.0, focus.1) {
         focus = p;
@@ -3500,8 +3523,13 @@ pub fn smart_cursor_lookup(
     // same way (:1552-1564); the write reaches every later step, so the
     // chain's copy takes it after the hammer's own gate.
     if l.item.hammer > 0 && focus == (-1, -1) {
-        let snapped = hammers_snap_mouse(&l);
-        l.mouse = snapped;
+        let snapped = hammers_snap_mouse(l);
+        if snapped != l.mouse {
+            let mut copy = l.clone();
+            copy.mouse = snapped;
+            owned = Some(copy);
+            l = owned.as_ref().expect("just set");
+        }
     }
     if let Some(p) = step_hammers(w, &l, focus.0, focus.1) {
         // `:1684`/`:1726` — the commit writes `player.poundRelease = false`.
@@ -4897,6 +4925,38 @@ mod tests {
         assert_eq!(get_desired_direction_from((40.0, 0.0), &locked), (0, 1));
     }
 
+    /// A05-0188 / `SmartCursorHelper.cs:1446-1452` + `Utils.cs:1721-1736`:
+    /// `GetDesiredDirectionFrom` runs `Atan2`/`Cos`/`Sin` in double and casts
+    /// back to f32 (`ToRotation`/`ToRotationVector2`).
+    #[test]
+    fn a05_0188_desired_direction_uses_the_xna_double_trig() {
+        for &(ox, oy) in &[
+            (1.0f32, 0.41421354f32),
+            (1.0, 0.41421356),
+            (-1.0, 0.41421356),
+            (1.0, -2.4142137),
+            (0.3, 0.7),
+            (7.0, -1.0),
+        ] {
+            let mut num = (oy as f64).atan2(ox as f64) as f32;
+            if num < 0.0 {
+                num += std::f32::consts::PI * 2.0;
+            }
+            let num2 = std::f32::consts::PI / 4.0;
+            let bucket =
+                ((num + num2 / 2.0) % (std::f32::consts::PI * 2.0) / num2) as i32;
+            let angle = bucket as f32 * num2;
+            let expected = (
+                (((angle as f64).cos() as f32) * 1.5) as i32,
+                (((angle as f64).sin() as f32) * 1.5) as i32,
+            );
+            assert_eq!(direction_of((ox, oy)), expected, "offset ({ox}, {oy})");
+        }
+        // The 22.5-degree bucket edge stays on the documented side.
+        assert_eq!(direction_of((1.0, 0.41421354)), (1, 0));
+        assert_eq!(direction_of((1.0, 0.41421356)), (1, 1));
+    }
+
     #[test]
     fn test_smart_1_the_platform_step_extends_the_row() {
         // `Step_Platforms` :1343-1356 — the step works from the platform
@@ -6081,6 +6141,82 @@ mod tests {
             step_acorns(&world, &l, -1, -1),
             None,
             "a top-sloped platform fails the Tile-overload SolidTile2"
+        );
+    }
+
+    /// A05-0189 / `SmartCursorHelper.cs:1377-1380`: the platform vote's
+    /// `Vector2.Length` is the f32 square-sum with a double sqrt cast back,
+    /// never `f32::hypot`.
+    #[test]
+    fn a05_0189_platform_vote_length_uses_xna_length() {
+        let src = include_str!("smart_cursor.rs").replace("\r\n", "\n");
+        let prod = &src[..src.find("mod tests {").expect("tests module")];
+        assert!(
+            prod.contains("let dist = ((dx * dx + dy * dy) as f64).sqrt() as f32;"),
+            "the platform vote's distance is XNA Vector2.Length"
+        );
+        assert!(
+            !prod.contains(".hypot("),
+            "no f32::hypot remains in the smart-cursor math"
+        );
+    }
+
+    /// A05-0190 / `Utils.cs:1928-1935` + `Vector2.Normalize`: f32 square-sum,
+    /// double sqrt, `1f /`, then the two f32 multiplies.
+    #[test]
+    fn a05_0190_safe_normalize_uses_xna_normalize() {
+        // (1, 7) is a vector where hypot + `/` rounds one ulp away from the
+        // XNA `1 / sqrt` multiply.
+        for &(x, y) in &[(1.0f32, 7.0f32), (3.0, 4.0), (0.3, 0.7), (10.0, 10.0)] {
+            let inv = 1.0f32 / ((x * x + y * y) as f64).sqrt() as f32;
+            assert_eq!(
+                safe_normalize((x, y), (0.0, 1.0)),
+                (x * inv, y * inv),
+                "vector ({x}, {y})"
+            );
+        }
+        // Zero and NaN inputs return the default (`SafeNormalize`).
+        assert_eq!(safe_normalize((0.0, 0.0), (0.0, 1.0)), (0.0, 1.0));
+        assert_eq!(safe_normalize((f32::NAN, 1.0), (0.0, 1.0)), (0.0, 1.0));
+    }
+
+    /// A05-0193 / `SmartCursorHelper.cs:1643-1646` + `Player.cs:25623-25635`:
+    /// C# lets the unguarded `_endpoints[0]` throw and the caller's try/catch
+    /// disables the cursor; the port pairs the lists (like
+    /// `step_pickaxe_mine_solids`) and returns `None` at the world edge
+    /// instead of panicking.
+    #[test]
+    fn a05_0193_hammer_beam_pairs_points_and_endpoints() {
+        let world = big(); // 200x150, no walls
+        // Player centre is (490, 681); aiming straight east puts the snapped
+        // endpoint column at (3200 + 9) / 16 = 200 == world.width, so every
+        // endpoint read is None while the three start points are in-world.
+        let l = hammer_lookup(1, (3200.0, 681.0));
+        assert_eq!(
+            step_hammers(&world, &l, -1, -1),
+            None,
+            "a non-empty points list with an empty endpoints list must not panic"
+        );
+    }
+
+    /// A05-0194 / `SmartCursorHelper.cs:43-58,106-116`: the `Lookup` copy is
+    /// lazy (only when a snap changes the mouse) and the mine-solids walk
+    /// borrows `grapple_targets` instead of cloning it every lookup.
+    #[test]
+    fn a05_0194_lookup_is_not_cloned_every_frame() {
+        let src = include_str!("smart_cursor.rs").replace("\r\n", "\n");
+        let prod = &src[..src.find("mod tests {").expect("tests module")];
+        assert!(
+            !prod.contains("let mut l = l.clone();"),
+            "smart_cursor_lookup must not clone the whole Lookup up front"
+        );
+        assert!(
+            !prod.contains("l.grapple_targets.clone()"),
+            "step_pickaxe_mine_solids borrows grapple_targets"
+        );
+        assert!(
+            prod.contains("let mut owned: Option<Lookup> = None;"),
+            "the lookup copy is built lazily on a mouse snap"
         );
     }
 }

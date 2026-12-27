@@ -10,7 +10,8 @@
 //! (`Main.cs:11107`) and the .fx bytecode is **not** part of the decompile —
 //! every entry records its C# pass name and the core the port renders it
 //! with (`sprite.wgsl`'s dye dispatch). The reconstruction is logged in
-//! `docs/ANALYSIS.md`; unimplemented passes render plain until their tasks.
+//! `docs/ANALYSIS.md` ("The dye plumbing (M3-EQUIP-4)"); every pass mode
+//! 1..=41 has its reconstructed core there (A01-0009).
 
 /// The pixel core a binding renders with (`sprite.wgsl`'s dye dispatch).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,9 +24,11 @@ pub(crate) enum DyeCore {
     /// `Armor*Gradient`: vertical lerp uColor → uSecondaryColor over the
     /// sprite, then the luminance wash.
     Gradient,
-    /// Bound verbatim (pass name + parameters recorded), rendered plain until
-    /// the pass is ported (ANALYSIS "dye pass coverage").
-    Unimplemented,
+    /// Every other explicit `LoadArmorDyes` pass (`DyeInitializer.cs:80-140`):
+    /// bound verbatim (pass name + parameters recorded), rendered by its own
+    /// reconstructed core in `sprite.wgsl` (mode 9..=41, A01-0009; ANALYSIS
+    /// "The dye plumbing (M3-EQUIP-4)").
+    Explicit,
 }
 
 /// One `GameShaders.Armor.BindShader` call
@@ -183,7 +186,7 @@ macro_rules! bind_raw {
             item: $item,
             csharp_pass: $pass,
             csharp_id: $id,
-            core: DyeCore::Unimplemented,
+            core: DyeCore::Explicit,
             color: [$r, $g, $b],
             secondary: [$r2, $g2, $b2],
             saturation: $sat,
@@ -916,8 +919,45 @@ fn build_params() -> Vec<DyeParamGpu> {
             secondary,
         });
     }
+    // A07-0274 — `TeamArmorShaderData.Apply` (`TeamArmorShaderData.cs:36-42`,
+    // `DyeInitializer.cs:92`): with a team and `Main.netMode != 0` C# runs the
+    // mode-1 ArmorColored pass with `Main.teamColor[player.team]`
+    // (`Main.cs:6942-6947`). One row per team 1..=5 sits after the 120
+    // bindings (`team_dye_slot` = 121..=125); item 1969's own row stays mode
+    // 17 (the Default pass for team 0 / singleplayer).
+    for team in 1..=5u8 {
+        let [r, g, b] = crate::chat::team_color(team);
+        out.push(DyeParamGpu {
+            mode: 1,
+            sat: 1.0,
+            _pad: [0; 2],
+            color: [
+                f32::from(r) / 255.0,
+                f32::from(g) / 255.0,
+                f32::from(b) / 255.0,
+                1.0,
+            ],
+            secondary: [1.0, 1.0, 1.0, 1.0],
+        });
+    }
     assert!(out.len() <= MAX_DYE_SLOTS, "dye param slots overflow");
     out
+}
+
+/// A07-0274 — the first team row's 0-based index in the dye table: five
+/// `Main.teamColor[1..=5]` rows are appended after the 120 C# bindings.
+pub(crate) const TEAM_DYE_SLOT_BASE: usize = 120;
+
+/// A07-0274 / `TeamArmorShaderData.Apply` (`TeamArmorShaderData.cs:36-42`):
+/// the 1-based dye slot carrying `Main.teamColor[team]` when `net_mode != 0`
+/// and `team` is 1..=5, else 0 (C# takes the "Default" pass: `player == null
+/// || player.team == 0 || Main.netMode == 0`).
+pub(crate) fn team_dye_slot(team: i32, net_mode: u8) -> u32 {
+    if net_mode != 0 && (1..=5).contains(&team) {
+        (TEAM_DYE_SLOT_BASE + team as usize) as u32
+    } else {
+        0
+    }
 }
 
 /// The entry's `UseColor` (rgb + unused w). `UseSaturation` is not folded
@@ -955,7 +995,7 @@ fn dye_mode(e: &DyeEntry) -> u32 {
             "ArmorBrightnessGradient" => 8,
             _ => 2,
         },
-        DyeCore::Unimplemented => match e.csharp_pass {
+        DyeCore::Explicit => match e.csharp_pass {
             "ArmorColoredRainbow" => 9,
             "ArmorBrightnessRainbow" => 10,
             "ArmorMidnightRainbow" => 11,
@@ -1004,7 +1044,7 @@ fn dye_unset(v: [f32; 3]) -> bool {
 /// table. Every binding keeps its own pass `mode` (`dye_mode`), so the
 /// table's rows are 1:1 with the C# `_shaderData` entries (no dedupe collapse
 /// of distinct passes; `shader_id_for` then equals the C# 1-based shader id).
-/// `DyeCore::Unimplemented` entries restore C#'s `Vector3.One` defaults for a
+/// `DyeCore::Explicit` entries restore C#'s `Vector3.One` defaults for a
 /// zero `UseColor`/`UseSecondaryColor` (`ArmorShaderData.cs:10-12`; the
 /// `bind_raw!` calls at `DyeInitializer.cs:80-140` record `[1,1,1]` there).
 fn entry_row(e: &DyeEntry) -> (u32, [f32; 4], [f32; 4]) {
@@ -1012,7 +1052,7 @@ fn entry_row(e: &DyeEntry) -> (u32, [f32; 4], [f32; 4]) {
     match e.core {
         DyeCore::Colored => (mode, dye_color(e), dye_secondary(e)),
         DyeCore::Gradient => (mode, dye_color(e), dye_secondary(e)),
-        DyeCore::Unimplemented => {
+        DyeCore::Explicit => {
             let color = if dye_unset(e.color) {
                 [1.0, 1.0, 1.0]
             } else {
@@ -1089,7 +1129,7 @@ mod tests {
         assert_eq!(red(2871).csharp_pass, "ArmorBrightnessColored");
         assert_eq!(red(2871).color, [0.05, 0.05, 0.05]);
         assert_eq!(red(3530).csharp_pass, "ArmorVoid");
-        assert_eq!(red(3530).core, DyeCore::Unimplemented);
+        assert_eq!(red(3530).core, DyeCore::Explicit);
     }
 
     /// DW-1.2: `shader_id_for` is 1:1 with the C# 1-based `BindShader` ids
@@ -1178,14 +1218,19 @@ mod tests {
     }
 
     /// The uniform table stays inside the buffer cap and keeps its contract:
-    /// one row per binding (120), every pass mode 1..=41 present (no pass
-    /// collapses onto the plain mode 0), `shader_id_for` round-trips through it.
+    /// one row per binding (120) plus the 5 A07-0274 team-color rows, every
+    /// pass mode 1..=41 present (no pass collapses onto the plain mode 0),
+    /// `shader_id_for` round-trips through it.
     #[test]
     fn param_table_fits_and_round_trips() {
         let params = dye_params();
         assert!(!params.is_empty());
         assert!(params.len() <= MAX_DYE_SLOTS);
-        assert_eq!(params.len(), 120, "one uniform row per C# binding");
+        assert_eq!(
+            params.len(),
+            TEAM_DYE_SLOT_BASE + 5,
+            "one uniform row per C# binding (120) + the five team rows"
+        );
         for p in params {
             // 0 = plain (unused: every dye binding carries a pass mode);
             // 1..=8 = Colored/Gradient families, 9..=41 = explicit passes.
@@ -1213,5 +1258,153 @@ mod tests {
         assert_eq!(sat_of(3526), 1.0);
         // No binding collapses onto the plain mode-0 row any more.
         assert!(params.iter().all(|p| p.mode != 0));
+    }
+
+    /// A01-0009: every explicit `dye_mode` (1..=41) has its own core in
+    /// `sprite.wgsl`'s `dye_recolor` before the unknown-mode wash fallback,
+    /// the shader receives the sprite-local `grad_u` for the time/noise
+    /// cores, and representative bindings carry their C# pass mode and
+    /// colors (source-scan — no GPU needed; the formula bodies themselves are
+    /// reconstructions pinned by `sprite_wgsl_compiles_headless`).
+    #[test]
+    fn a01_0009_every_dye_mode_has_a_shader_core() {
+        let src = include_str!("../../tr-render/src/sprite.wgsl");
+        let fallback = src
+            .find("// Fallback for an unknown mode only")
+            .expect("the unknown-mode wash fallback must stay documented");
+        let mut emitted: Vec<u32> = registry().iter().map(dye_mode).collect();
+        emitted.sort_unstable();
+        emitted.dedup();
+        assert_eq!(emitted, (1..=41).collect::<Vec<u32>>(), "dye_mode 1..=41");
+        for mode in &emitted {
+            let needle = format!("p.mode == {mode}u");
+            let pos = src
+                .find(&needle)
+                .unwrap_or_else(|| panic!("sprite.wgsl has no core for dye mode {mode}"));
+            assert!(
+                pos < fallback,
+                "dye mode {mode} only reaches the wash fallback"
+            );
+        }
+        // The pass cores read `in.grad_u` (sprite-local x) alongside grad_v.
+        assert!(src.contains("fn dye_recolor(tex: vec4<f32>, dye: u32, grad_v: f32, grad_u: f32)"));
+        assert!(src.contains("in.grad_v, in.grad_u)"));
+        // Representative explicit bindings: C# pass mode + recorded colors
+        // (`DyeInitializer.cs:83,95,106,130,140`).
+        let row = |item: u16| {
+            let id = shader_id_for(item);
+            assert_ne!(id, 0);
+            dye_params()[(id - 1) as usize]
+        };
+        let living_flame = row(2869);
+        assert_eq!(living_flame.mode, 12);
+        assert_eq!(living_flame.color, [1.0, 0.9, 0.0, 1.0]);
+        assert_eq!(living_flame.secondary, [1.0, 0.2, 0.0, 1.0]);
+        let wisp = row(2878);
+        assert_eq!(wisp.mode, 20);
+        assert_eq!(wisp.color, [0.7, 1.0, 0.9, 1.0]);
+        assert_eq!(wisp.secondary, [0.35, 0.85, 0.8, 1.0]);
+        let gel = row(3561);
+        assert_eq!(gel.mode, 27);
+        assert_eq!(gel.color, [0.4, 0.7, 1.4, 1.0]);
+        assert_eq!(gel.secondary, [0.0, 0.0, 0.1, 1.0]);
+        let solar = row(3526);
+        assert_eq!(solar.mode, 37);
+        assert_eq!(solar.color, [1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(solar.secondary, [1.0, 1.0, 0.0, 1.0]);
+        assert_eq!(row(3530).mode, 41);
+        // The wash fallback is still the closing branch of `dye_recolor`.
+        assert!(src[fallback..].contains("return vec4<f32>(srgb_decode_rgb(c) * lum, tex.a);"));
+    }
+
+    /// A07-0136 — the registry keeps `DyeInitializer`'s out-of-unit uColors
+    /// verbatim (`DyeInitializer.cs:50,93,106-113,121`): no CPU clamp to
+    /// [0,1], so the brightness/gel/phase/hades multipliers reach the shader.
+    #[test]
+    fn a07_0136_dye_rows_keep_out_of_unit_colors() {
+        let row = |item: u16| dye_params()[(shader_id_for(item) - 1) as usize];
+        let bright = row(3558);
+        assert_eq!(bright.mode, 7);
+        assert_eq!(bright.color, [1.5, 1.5, 1.5, 1.0]);
+        let martian = row(2864);
+        assert_eq!(martian.mode, 18);
+        assert_eq!(martian.color, [0.0, 2.0, 3.0, 1.0]);
+        let gel = row(3024);
+        assert_eq!(gel.mode, 27);
+        assert_eq!(gel.color, [-0.5, -1.0, 0.0, 1.0]);
+        assert_eq!(gel.secondary, [1.5, 1.0, 2.2, 1.0]);
+        let phase = row(3042);
+        assert_eq!(phase.mode, 26);
+        assert_eq!(phase.color, [0.4, 0.2, 1.5, 1.0]);
+        let hades = row(3038);
+        assert_eq!(hades.mode, 33);
+        assert_eq!(hades.color, [0.5, 0.7, 1.3, 1.0]);
+
+        // The shader's `dye_saturate` no longer clamps; the only clamp left on
+        // the dye path is the final store in `fs_main`.
+        let src = include_str!("../../tr-render/src/sprite.wgsl").replace("\r\n", "\n");
+        let src = src.as_str();
+        let start = src.find("fn dye_saturate(").expect("dye_saturate");
+        let body = &src[start..start + src[start..].find("\n}\n").unwrap() + 3];
+        assert!(!body.contains("clamp"), "dye_saturate must not clamp:\n{body}");
+        assert!(src.contains("return vec4<f32>(clamp(tint, vec3<f32>(0.0), vec3<f32>(1.0)), alpha);"));
+    }
+
+    /// A07-0273 — ColorOnly (3978, pass mode 32) keeps the default One uColor;
+    /// the gamma-domain byte product is formed in `sprite.wgsl` mode 32.
+    #[test]
+    fn a07_0273_color_only_row_is_default_white() {
+        let row = dye_params()[(shader_id_for(3978) - 1) as usize];
+        assert_eq!(row.mode, 32);
+        assert_eq!(row.color, [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(row.secondary, [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(row.sat, 1.0);
+    }
+
+    /// A07-0274 — Team Dye (1969) keeps its mode-17 plain row for team 0 /
+    /// singleplayer, and five mode-1 ArmorColored rows carry
+    /// `Main.teamColor[1..=5]` (`Main.cs:6942-6947`) as slots 121..=125.
+    #[test]
+    fn a07_0274_team_dye_selects_the_team_color_row_in_multiplayer() {
+        let team_id = shader_id_for(1969);
+        assert_eq!(team_id, 85);
+        let own = dye_params()[(team_id - 1) as usize];
+        assert_eq!(own.mode, 17, "team 0 / singleplayer is the Default pass");
+        let params = dye_params();
+        assert!(params.len() <= MAX_DYE_SLOTS);
+        assert_eq!(params.len(), TEAM_DYE_SLOT_BASE + 5);
+        for team in 1..=5u8 {
+            let slot = team_dye_slot(team as i32, 2);
+            assert_eq!(slot, (TEAM_DYE_SLOT_BASE + team as usize) as u32);
+            let p = params[(slot - 1) as usize];
+            let [r, g, b] = crate::chat::team_color(team);
+            assert_eq!(p.mode, 1, "team {team} runs the ArmorColored wash");
+            assert_eq!(
+                p.color,
+                [
+                    f32::from(r) / 255.0,
+                    f32::from(g) / 255.0,
+                    f32::from(b) / 255.0,
+                    1.0
+                ],
+                "team {team} color"
+            );
+            assert_eq!(p.sat, 1.0);
+            assert_eq!(team_dye_slot(team as i32, 1), slot, "client netMode 1");
+            assert_eq!(team_dye_slot(team as i32, 0), 0, "singleplayer Default");
+        }
+        assert_eq!(team_dye_slot(0, 2), 0, "team 0 takes Default");
+        assert_eq!(team_dye_slot(6, 2), 0, "out of Main.teamColor range");
+        assert_eq!(team_dye_slot(-1, 2), 0);
+
+        // The player draw remaps Team Dye on the body and the dodge-ghost
+        // copies; the shader's mode 17 row stays the plain Default texel.
+        let entities = include_str!("render/entities.rs").replace("\r\n", "\n");
+        assert!(entities.contains("remap_team_dye(&mut layers, player.team, net_mode);"));
+        assert!(entities.contains("remap_team_dye(&mut layers, copy.team, net_mode);"));
+        let wgsl = include_str!("../../tr-render/src/sprite.wgsl").replace("\r\n", "\n");
+        let at = wgsl.find("if (p.mode == 17u) {").expect("mode 17 core");
+        let block = &wgsl[at..at + wgsl[at..].find("\n    }\n").unwrap()];
+        assert!(block.contains("return tex;"), "team 0 / SP keeps the plain texel");
     }
 }

@@ -144,8 +144,9 @@ pub const QUEEN_BEE_STINGER: u16 = 719;
 /// The state-1 bee spawn request (`NPC.cs:30860-30867`): the type draw,
 /// the `(int)vector77` truncation, the normalized ×5 velocity toward
 /// the player and the `localAI[0] = 60` payload. The sim drain (S1-D-3
-/// W-3) spawns the NPC at `NewNPC`'s `Bottom` and sets `netUpdate`
-/// (`CanBeReplacedByOtherNPCs` has no port field — dropped).
+/// W-3) spawns the NPC at `NewNPC`'s `Bottom`, sets
+/// `CanBeReplacedByOtherNPCs = true` (`NPC.cs:30866`, A03-0084) and sets
+/// `netUpdate`.
 #[derive(Clone, Copy, Debug)]
 pub struct BeeSpawn {
     /// `Main.rand.Next(210, 212)` — [`BEE`] or [`BEE_SMALL`].

@@ -161,25 +161,36 @@ impl SlimeSky {
         self.was_up = true;
     }
 
-    /// The per-frame entry: the `Main.slimeRain` activation edges, then
-    /// the fixed-step 60 Hz update ×`max(1, dayRate)` per step
-    /// (`SkyManager.Update`, `SkyManager.cs:24-46`).
-    pub(crate) fn update(&mut self, dt: f32, slime_rain: bool, day_rate: i32, ctx: &SlimeSkyCtx) {
-        // `StartSlimeRain`'s `Activate("Slime")` (`Main.cs:66609`):
-        // `GenerateSlimes` + `_isActive = true` + `_isLeaving = false`
-        // (`SlimeSky.cs:230-235`). A re-activate while active regenerates
-        // wholesale (unlike LanternSky's fill-missing arm).
+    /// The `World.slime_rain` activation edges (`Main.cs:66609`/`:66649`),
+    /// split from the per-frame walk so the world tick can consume them at
+    /// the C# `Activate`/`Deactivate` point (A10-0069): `StartSlimeRain` /
+    /// `StopSlimeRain` run in `UpdateTime` (`Main.cs:18367`/`:20277`, called
+    /// at `:18077`) AFTER `SkyManager.Update` (`:17414`) of the same
+    /// `DoUpdate`, so the generated slime field is drawn on THAT frame
+    /// (frame 0, no fall tick yet) and its first update is the next frame's.
+    /// `StartSlimeRain`'s `Activate("Slime")` (`Main.cs:66609`):
+    /// `GenerateSlimes` + `_isActive = true` + `_isLeaving = false`
+    /// (`SlimeSky.cs:230-235`); a re-activate while active regenerates
+    /// wholesale (unlike LanternSky's fill-missing arm). `StopSlimeRain`'s
+    /// `Deactivate("Slime")` (`Main.cs:66649`): `_isLeaving = true`
+    /// (`SlimeSky.cs:237-240`) — the slimes drain past the surface line
+    /// instead of resetting.
+    pub(crate) fn sync_edge(&mut self, slime_rain: bool, ctx: &SlimeSkyCtx) {
         if slime_rain && !self.was_up {
             self.generate(ctx);
             self.active = true;
             self.leaving = false;
         } else if !slime_rain && self.was_up {
-            // `StopSlimeRain`'s `Deactivate("Slime")` (`Main.cs:66649`):
-            // `_isLeaving = true` (`SlimeSky.cs:237-240`) — the slimes
-            // drain past the surface line instead of resetting.
             self.leaving = true;
         }
         self.was_up = slime_rain;
+    }
+
+    /// The per-frame entry: the `Main.slimeRain` activation edges, then
+    /// the fixed-step 60 Hz update ×`max(1, dayRate)` per step
+    /// (`SkyManager.Update`, `SkyManager.cs:24-46`).
+    pub(crate) fn update(&mut self, dt: f32, slime_rain: bool, day_rate: i32, ctx: &SlimeSkyCtx) {
+        self.sync_edge(slime_rain, ctx);
         if !self.active {
             return;
         }

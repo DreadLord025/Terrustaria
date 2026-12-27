@@ -578,17 +578,26 @@ impl PlayerInputProfile {
 
     /// `PlayerInputProfile.Load` (`PlayerInputProfile.cs:81-208`): the inverse
     /// of [`Self::save_value`], including the four `Last Launched Version`
-    /// re-seeds (`:114-142`). Always returns true, like the C# (`:207`).
+    /// re-seeds (`:114-142`). Returns true like the C# (`:207`), or false for
+    /// a non-object / non-integer `Last Launched Version` (A08-0241).
     pub fn load_value(&mut self, dict: &serde_json::Value) -> bool {
         let Some(dict) = dict.as_object() else {
             return false;
         };
-        // `:93-97` — a missing version reads as 0, which runs every
-        // `num < xxx` migration below (the pre-190 upgrade path).
-        let version = dict
-            .get("Last Launched Version")
-            .and_then(serde_json::Value::as_i64)
-            .unwrap_or(0) as i32;
+        // A08-0241 — `:93-97`: `int num = 0; if (dict.TryGetValue("Last
+        // Launched Version", out var value)) num = (int)(long)value;`. A
+        // missing version reads as 0 (the pre-190 upgrade path); a present
+        // non-integer makes the C# `(long)` cast throw before any read or
+        // migration, so reject the profile instead of running the migrations
+        // with version 0 (which would overwrite six re-seeded keys and add
+        // Mouse1 to KeyboardUI MouseLeft).
+        let version = match dict.get("Last Launched Version") {
+            None => 0,
+            Some(value) => match value.as_i64() {
+                Some(v) => v as i32,
+                None => return false,
+            },
+        };
         for (key, mode) in [
             ("Mouse And Keyboard", InputMode::Keyboard),
             ("Gamepad", InputMode::XBoxGamepad),
@@ -1229,6 +1238,40 @@ impl ProfileRegistry {
         self.load_value(&value);
         Ok(())
     }
+
+    /// A08-0073 — `Main.LoadSettings`'s pre-1.3 block (`Main.cs:4840-4879`):
+    /// the 20 `config.json` `Key*` values replace the Keyboard KeyStatus rows
+    /// of the boot `CurrentProfile` ("Custom") BEFORE `PlayerInput.Load`
+    /// (`:4881`) can swap the registry for `input profiles.json`.
+    pub fn apply_pre_1_3_keyboard_binds(&mut self, binds: &[(&str, &str)]) {
+        let current = self.current_mut();
+        for (trigger, key) in binds {
+            if let Some(list) = current.input_modes[0].get_mut(*trigger) {
+                list.clear();
+                list.push((*key).to_string());
+            }
+        }
+    }
+
+    /// A08-0073 — `PlayerInput.ManageVersion_1_3` (`PlayerInput.cs:820-856`):
+    /// for each `Key*` row present in `config.json` (`Some`), write its value
+    /// into `Profiles["Custom"]`'s Keyboard AND KeyboardUI KeyStatus. An
+    /// absent "Custom" profile is skipped (the C# KeyNotFoundException is
+    /// swallowed by `Main.LoadSettings` `:4884-4890`).
+    pub fn manage_version_1_3(&mut self, rows: &[(&str, Option<&str>)]) {
+        let Some(custom) = self.profiles.iter_mut().find(|p| p.name == "Custom") else {
+            return;
+        };
+        for (trigger, value) in rows {
+            let Some(value) = value else { continue };
+            for slot in [0usize, 1] {
+                if let Some(list) = custom.input_modes[slot].get_mut(*trigger) {
+                    list.clear();
+                    list.push(value.to_string());
+                }
+            }
+        }
+    }
 }
 
 /// `UILinksInitializer.HandleSliderHorizontalInput`
@@ -1600,5 +1643,88 @@ mod tests {
         r.save_to(&path).expect("read-only file is reset to Normal before writing");
         assert!(!std::fs::metadata(&path).unwrap().permissions().readonly());
         crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A08-0241 — `PlayerInputProfile.Load` reads `Last Launched Version`
+    /// with `(int)(long)value` (`PlayerInputProfile.cs:93-97`): a missing key
+    /// is 0 (pre-190 path), a present non-integer throws in C# before any
+    /// read/migration, so it must not run the legacy re-seeds with version 0.
+    #[test]
+    fn a08_0241_non_integer_version_does_not_run_load_migrations() {
+        let mut p = PlayerInputProfile::new("Broken");
+        p.initialize(PresetProfiles::None);
+        let saved = serde_json::json!({
+            "Last Launched Version": 329.0,
+            "Mouse And Keyboard": {"ViewZoomIn": ["F9"], "Loadout1": ["F5"]},
+            "Mouse And Keyboard UI": {"MouseLeft": ["Mouse2"]}
+        });
+        assert!(!p.load_value(&saved), "a float version is rejected like the C# cast throw");
+        assert!(p.keys(InputMode::Keyboard, "ViewZoomIn").is_empty(), "no preferences read / re-seed");
+        assert!(p.keys(InputMode::Keyboard, "Loadout1").is_empty());
+        assert!(p.keys(InputMode::KeyboardUi, "MouseLeft").is_empty());
+        // A string version is rejected the same way.
+        let string_version = serde_json::json!({
+            "Last Launched Version": "329",
+            "Mouse And Keyboard": {"ViewZoomIn": ["F9"]}
+        });
+        assert!(!p.load_value(&string_version));
+        assert!(p.keys(InputMode::Keyboard, "ViewZoomIn").is_empty());
+        // Registry-level load skips the malformed profile and keeps the boot seed.
+        let mut registry = ProfileRegistry::new();
+        let file = serde_json::json!({
+            "Selected Profile": "Custom",
+            "Custom": {
+                "Last Launched Version": 329.0,
+                "Mouse And Keyboard": {"Jump": ["Z"]}
+            }
+        });
+        assert!(!registry.load_value(&file));
+        assert_eq!(registry.current().keys(InputMode::Keyboard, "Jump"), ["Space"]);
+        assert!(registry.current().keys(InputMode::Keyboard, "Throw").is_empty());
+    }
+
+    /// A08-0073 — `Main.LoadSettings`'s pre-1.3 block (`Main.cs:4838-4880`)
+    /// seeds all 20 Keyboard rows of the boot `CurrentProfile` ("Custom") from
+    /// the config `Key*` values (a fresh config binds Throw = T), then
+    /// `ManageVersion_1_3` (`PlayerInput.cs:820-856`, `< 165`) copies the
+    /// present rows into Custom's Keyboard AND KeyboardUI.
+    #[test]
+    fn a08_0073_pre_1_3_key_binds_seed_the_custom_profile() {
+        let settings = crate::settings::Settings::default();
+        let rows = settings.legacy_pre_1_3_profile_binds();
+        assert_eq!(rows.len(), 20);
+        assert_eq!(rows[5], ("Throw", "T".to_string(), false), "fresh config default: Throw = T");
+        assert_eq!(rows[10], ("Grapple", "E".to_string(), false));
+        assert_eq!(rows[19], ("MapAlphaDown", "PageDown".to_string(), false));
+        let mut registry = ProfileRegistry::new();
+        assert!(registry.current().keys(InputMode::Keyboard, "Throw").is_empty());
+        if settings.last_launched_version <= 162 {
+            let keyboard: Vec<(&str, &str)> = rows.iter().map(|(t, k, _)| (*t, k.as_str())).collect();
+            registry.apply_pre_1_3_keyboard_binds(&keyboard);
+        }
+        assert_eq!(registry.current().keys(InputMode::Keyboard, "Throw"), ["T"]);
+        assert_eq!(registry.current().keys(InputMode::Keyboard, "Grapple"), ["E"]);
+        // Fresh install has no config Key* rows present: ManageVersion_1_3
+        // leaves Custom's KeyboardUI preset alone.
+        let none: Vec<(&str, Option<&str>)> =
+            rows.iter().map(|(t, _, present)| (*t, (*present).then_some("X"))).collect();
+        registry.manage_version_1_3(&none);
+        assert_eq!(registry.current().keys(InputMode::KeyboardUi, "Up"), ["W", "Up"]);
+        assert!(registry.current().keys(InputMode::KeyboardUi, "Throw").is_empty());
+        // A pre-1.3 config carrying KeyUp/KeyThrowItem: ManageVersion_1_3
+        // writes both modes of Custom; missing rows stay untouched.
+        let present: Vec<(&str, Option<&str>)> = vec![("Up", Some("I")), ("Throw", Some("G"))];
+        registry.manage_version_1_3(&present);
+        assert_eq!(registry.current().keys(InputMode::Keyboard, "Up"), ["I"]);
+        assert_eq!(registry.current().keys(InputMode::KeyboardUi, "Up"), ["I"]);
+        assert_eq!(registry.current().keys(InputMode::Keyboard, "Throw"), ["G"]);
+        assert_eq!(registry.current().keys(InputMode::KeyboardUi, "Throw"), ["G"]);
+        assert_eq!(registry.current().keys(InputMode::KeyboardUi, "Down"), ["S", "Down"]);
+        // A registry whose loaded profiles have no "Custom" skips the pass.
+        let mut no_custom = ProfileRegistry::new();
+        no_custom.profiles.retain(|p| p.name != "Custom");
+        no_custom.selected = "Redigit's Pick".to_string();
+        no_custom.manage_version_1_3(&present);
+        assert_eq!(no_custom.current().keys(InputMode::Keyboard, "Up"), ["W"]);
     }
 }

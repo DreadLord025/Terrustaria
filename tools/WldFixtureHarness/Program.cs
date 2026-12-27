@@ -7,7 +7,7 @@
 // exact MemoryStream+BinaryWriter shape of InternalSaveWorld:926-934, after
 // the real `SetTempToOngoing` snapshot) and `Player.Serialize`
 // (Player.cs:54750+, the exact prologue of InternalSavePlayerFile:54738:
-// version 326 + FileMetadata.Write + Serialize), then the real AES-CBC
+// version 329 + FileMetadata.Write + Serialize), then the real AES-CBC
 // envelope (`h3y_gUyZ` key=IV, zero pad to 16).
 //
 // The ONE substitution extract.ps1 makes is DateTime.UtcNow -> FixtureClock.
@@ -62,7 +62,7 @@ internal class Program
         Terraria.Main.ActiveWorldFileData = new WorldFileData
         {
             Name = "S1J3Golden",
-            WorldGeneratorVersion = 1400159338497UL, // the 1.4.5-era generator version
+            WorldGeneratorVersion = 1413044240385UL, // A10-0041 / WorldFile.cs:607 (1.4.6.2 CreateMetadata)
             UniqueId = new Guid("01234567-89ab-cdef-0123-456789abcdef"),
             WorldId = 123456789,
             CreationTime = new DateTime(2026, 11, 18, 0, 0, 0, DateTimeKind.Utc),
@@ -295,7 +295,7 @@ internal class Program
         }
         using (var ms = new MemoryStream(treeTopBytes))
         using (var r = new BinaryReader(ms))
-            WorldGen.TreeTops.Load(r, 326);
+            WorldGen.TreeTops.Load(r, 329); // A10-0041: same version WorldFile.cs:2357 passes
         if (WorldGen.TreeTops.GetTreeStyle(0) != 2)
             throw new Exception("the tree-top Save/Load round-trip lost variation 2");
         using (var r = new BinaryReader(new MemoryStream()))
@@ -306,7 +306,7 @@ internal class Program
             throw new Exception("the pre-211 tree-top load did not copy the existing world info");
         using (var ms = new MemoryStream(treeTopBytes))
         using (var r = new BinaryReader(ms))
-            WorldGen.TreeTops.Load(r, 326); // restore the fixture state
+            WorldGen.TreeTops.Load(r, 329); // restore the fixture state
         WorldGen.SavedOreTiers.Copper = 7; // the real cctor default, restated
         WorldGen.Manifest = new WorldManifest(); // empty -> the null-field JSON
         // The manifest JSON is the REAL WorldManifest.Serialize (Newtonsoft,
@@ -355,8 +355,8 @@ internal class Program
         {
             using (var w = new BinaryWriter(ms))
             {
-                // Player.InternalSavePlayerFile's prologue (Player.cs:54738+).
-                w.Write(326);
+                // Player.InternalSavePlayerFile's prologue (Player.cs:55440-55463).
+                w.Write(329); // A10-0041 / Player.cs:55461
                 pfd.Metadata.Write(w);
                 Player.SerializeForFixture(pfd, player, w);
             }

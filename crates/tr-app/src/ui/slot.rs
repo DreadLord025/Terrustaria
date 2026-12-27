@@ -616,7 +616,13 @@ fn item_source_rect(
 ) -> Option<([f32; 4], f32, f32)> {
     let (uv, w, h) = match lookups.item_icon(kind) {
         Some(v) => v,
-        None => lookups.plain_tex(kind).map(|t| (t.uv, 16.0, 16.0))?,
+        None => {
+            // A08-0312 / `ItemSlot.cs:2860`: `TextureAssets.Item[type]`; the
+            // port's tile fallback must index the TILE list by the item's
+            // `createTile` (`registry::get(kind).tile`), not by the item id.
+            let tile = crate::registry::get(kind).and_then(|d| d.tile)?;
+            lookups.plain_tex(tile).map(|t| (t.uv, 16.0, 16.0))?
+        }
     };
     let Some((_, frames, _, _)) = item_animation(kind) else {
         return Some((uv, w, h));
@@ -1092,7 +1098,9 @@ const PHASE_COLORS: [[u8; 4]; 9] = [
 ];
 
 /// `Utils.MultiLerp` (`Utils.cs:292-303`) over [`PHASE_COLORS`]: the segment
-/// walk stops at index 7, so a `percent > 1` extrapolates past the last pair.
+/// walk stops at index 7, and `Color.Lerp` clamps `amount` to `[0, 1]` (FNA
+/// `Color.Lerp`), so a `percent > 1` saturates at the last colour and a
+/// negative one at the first (`A08-0384`).
 /// The caller passes [`Item.GetPhaseColor`]'s wrapped
 /// `miscCounterNormalized = miscCounter / 300f` (`Player.cs:3376`, the
 /// `miscCounter` resets at 300 — `Player.cs:29538-29544`), so `percent` stays in
@@ -1105,7 +1113,8 @@ fn phase_multi_lerp(percent: f32) -> [u8; 4] {
         num2 += num;
         num3 += 1;
     }
-    let amount = (percent - num * num3 as f32) / num;
+    // FNA `Color.Lerp` clamps `amount` to 0..1 (`A08-0384 / Utils.cs:302`).
+    let amount = ((percent - num * num3 as f32) / num).clamp(0.0, 1.0);
     let (a, b) = (PHASE_COLORS[num3], PHASE_COLORS[num3 + 1]);
     let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * amount) as i32 as u8;
     [l(a[0], b[0]), l(a[1], b[1]), l(a[2], b[2]), l(a[3], b[3])]
@@ -2008,6 +2017,25 @@ fn mul_tint(c: [f32; 4], f: f32) -> [f32; 4] {
     ]
 }
 
+/// `item.GetAlpha(color)` as a normalised tint for the Cd rings
+/// (`ItemSlot.cs:2713/2719/2725`, A08-0387): the live `Main.gFade` /
+/// `Main.DiscoR/G/B` come from `UiPulse` (`Item.cs:41443/41494`).
+fn cd_ring_base_tint(kind: u16, item_alpha: i32, pulse: super::UiPulse, new_color: [u8; 4]) -> [f32; 4] {
+    let ga = crate::render::te_furniture::item_get_alpha(
+        kind,
+        item_alpha,
+        pulse.g_fade,
+        pulse.disco,
+        new_color,
+    );
+    [
+        ga[0] as f32 / 255.0,
+        ga[1] as f32 / 255.0,
+        ga[2] as f32 / 255.0,
+        ga[3] as f32 / 255.0,
+    ]
+}
+
 /// `spriteBatch.Draw(TextureAssets.Cd, position + value.Size()*inventoryScale/2
 /// - Cd.Size()*inventoryScale/2, ..., color, ..., scale)` (`ItemSlot.cs:2719-2731`):
 /// the cooldown ring centred on the slot cell (`inventoryScale`) but drawn at
@@ -2116,6 +2144,8 @@ pub(crate) fn should_highlight_slot_for_mouse_item_with_doll(
 /// for a slot `ShouldHighlightSlotForMouseItem` matched. `color4` starts as
 /// `color2` (`bg_tint`, already `*= itemFade` at `:2336`) and is swapped for:
 /// * `Inventory_Back3` (16-20): `(50, 106, 46, color2.A)` (`:2363-2366`);
+/// * `Inventory_Back8` (23/24/26/38/39): `(46, 106, 98, color2.A)`
+///   (`:2367-2370`, A08-0385);
 /// * `Inventory_Back12` (33): `(45, 85, 105, color2.A)` (`:2371-2374`);
 /// * `Inventory_Back13` (8-12): `TryGetSlotColor(CurrentLoadoutIndex,
 ///   context, out color4)` — the RAW `LoadoutSlotColors[loadout][col]` RGB
@@ -2124,7 +2154,6 @@ pub(crate) fn should_highlight_slot_for_mouse_item_with_doll(
 ///   `ui::inventory::loadout_highlight_rgb`); when `TryGetSlotColor` fails
 ///   (`None`) `color4` stays C#'s `default` `(0,0,0)` RGB with `color4.A =
 ///   color2.A` — never `color2`/`bg_tint` (K1-5 / c23256, c23307).
-/// (`Inventory_Back8` at `:2367-2370` has no ported context.)
 /// Then `color4 *= 2f` (`:2380`) per channel, clamped to the 0..1 render tint.
 fn highlight_frame_tint(
     back: Option<SheetRect>,
@@ -2143,6 +2172,8 @@ fn highlight_frame_tint(
     let a = bg_tint[3];
     let (r0, g0, b0) = if same_sheet(back, lookups.ui_back3) {
         (50.0, 106.0, 46.0) // `ItemSlot.cs:2363-2366` (contexts 16-20)
+    } else if same_sheet(back, lookups.ui_back8) {
+        (46.0, 106.0, 98.0) // `:2367-2370` (contexts 23/24/26/38/39, A08-0385)
     } else if same_sheet(back, lookups.ui_back12) {
         (45.0, 85.0, 105.0) // `:2371-2374` (context 33)
     } else if same_sheet(back, lookups.ui_inv_bg13) {
@@ -2166,14 +2197,18 @@ fn highlight_frame_tint(
 
 /// `ItemSlot.cs:2141-2143` (1.4.6.2): the new-and-shiny `Inventory_Back15`
 /// tint — `color2 = Main.inventoryBack.MultiplyRGBA(new Color(n, n, n))` with
-/// `n = mouseTextColor / 255 * 0.2 + 0.8`. XNA's 3-arg `Color(n,n,n)` truncates
-/// RGB to bytes and keeps A = 255, so `Utils.MultiplyRGBA` (`Utils.cs:2108-2111`)
-/// scales ONLY RGB (`(byte)((ib * s) / 255f)`, `s = (byte)(n * 255)`) and
-/// leaves the alpha at `inventory_back[3]` (no alpha reduction by `n`).
+/// `n = mouseTextColor / 255 * 0.2 + 0.8`. FNA's 3-arg `Color(float)` is
+/// `Math.Round(MathHelper.Clamp(v, 0, 1) * 255f)` — **banker's rounding**
+/// (same rule as `PHASE_COLORS` above) — and keeps A = 255, so
+/// `Utils.MultiplyRGBA` (`Utils.cs:2108-2111`) scales ONLY RGB
+/// (`(byte)((ib * s) / 255f)`, `s = (byte)Math.Round(n * 255f)`) and leaves the
+/// alpha at `inventory_back[3]` (no alpha reduction by `n`).
 fn new_and_shiny_scale(ib: [f32; 4], mouse_text_color: u8) -> [f32; 4] {
     let n = mouse_text_color as f32 / 255.0 * 0.2 + 0.8;
     let to_byte = |c: f32| (c * 255.0).round() as u8;
-    let s = (n * 255.0) as u8;
+    // A08-0386: FNA `Color(float, float, float)` rounds ties-to-even after
+    // clamping, e.g. m = 193 -> n * 255 = 242.6 -> 243 (not trunc 242).
+    let s = (n.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8;
     let scaled = super::color::multiply_rgba(
         [to_byte(ib[0]), to_byte(ib[1]), to_byte(ib[2]), to_byte(ib[3])],
         [s, s, s, 255],
@@ -2197,6 +2232,72 @@ fn blocked_pulse_tint(color: [f32; 4], t: f32) -> [f32; 4] {
         f,
     );
     super::color::tint(super::color::mul(c1, 1.0 - t * t * t * t))
+}
+
+/// `ItemSlot.cs:2568-2602`: the `Extra[308]` row for the four Ammo Cycler
+/// items — 6168 → 0, 6169 → 1, 6193 → 2, 6194 → 3; `None` for every other kind.
+fn extra_308_marker_row(kind: u16) -> Option<u32> {
+    match kind {
+        6168 => Some(0),
+        6169 => Some(1),
+        6193 => Some(2),
+        6194 => Some(3),
+        _ => None,
+    }
+}
+
+/// Geometry of the `Extra[308]` marker (`ItemSlot.cs:2566-2602`): the draw
+/// position is `position + (39,40)*inventoryScale`, the origin stays the
+/// FULL-row centre while the source rect is `Height - 1` tall (`Height--`).
+fn extra_308_marker_geometry(
+    x: f32,
+    y: f32,
+    scale: f32,
+    fw: f32,
+    fh: f32,
+) -> ([f32; 2], [f32; 2]) {
+    let cx = x + 39.0 * scale;
+    let cy = y + 40.0 * scale;
+    let tl = [
+        cx - fw * 0.5 * scale,
+        cy - fh * 0.5 * scale,
+    ];
+    let size = [fw * scale, (fh - 1.0).max(0.0) * scale];
+    (tl, size)
+}
+
+/// Draws the `Extra[308]` shared-loadout marker for 6168/6169/6193/6194
+/// (`ItemSlot.cs:2564-2603`): tint `color * itemFade`. Shared by the normal
+/// `flag4` tail (`draw_slot_flagged`) and the shared-loadout ghost
+/// (`draw_shared_item`, A08-0388).
+fn draw_extra_308_marker(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    kind: u16,
+    x: f32,
+    y: f32,
+    scale: f32,
+    color: [f32; 4],
+    item_fade: f32,
+) {
+    let Some(row) = extra_308_marker_row(kind) else {
+        return;
+    };
+    let Some((uv, fw, fh)) = lookups.extra_308_frame(row) else {
+        return;
+    };
+    let (tl, size) = extra_308_marker_geometry(x, y, scale, fw, fh);
+    r.push_ui_sprite(
+        tl,
+        size,
+        uv,
+        [
+            color[0] * item_fade,
+            color[1] * item_fade,
+            color[2] * item_fade,
+            color[3] * item_fade,
+        ],
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2518,34 +2619,7 @@ fn draw_slot_flagged(
         // `position + (39,40)*inventoryScale`, origin the FULL row centre,
         // `Height--` on the source rect, scale `inventoryScale`,
         // `color * itemFade`.
-        let marker_row = match item.kind {
-            6168 => Some(0u32),
-            6169 => Some(1),
-            6193 => Some(2),
-            6194 => Some(3),
-            _ => None,
-        };
-        if let Some(row) = marker_row {
-            if let Some((uv, fw, fh)) = lookups.extra_308_frame(row) {
-                let cx = x + 39.0 * scale;
-                let cy = y + 40.0 * scale;
-                // Origin stays the PRE-decrement row centre, the drawn source
-                // is `Height - 1` tall (`:2570-2571`).
-                let ox = fw * 0.5 * scale;
-                let oy = fh * 0.5 * scale;
-                r.push_ui_sprite(
-                    [cx - ox, cy - oy],
-                    [fw * scale, (fh - 1.0).max(0.0) * scale],
-                    uv,
-                    [
-                        light_color[0] * item_fade,
-                        light_color[1] * item_fade,
-                        light_color[2] * item_fade,
-                        light_color[3] * item_fade,
-                    ],
-                );
-            }
-        }
+        draw_extra_308_marker(r, lookups, item.kind, x, y, scale, light_color, item_fade);
         // `ItemSlot.cs:2685-2688`: the context-13 remaining-ammo/placeable
         // count at `position + (8,30)*scale`, scale `inventoryScale*0.8`,
         // spread `inventoryScale` (K1-12).
@@ -2651,21 +2725,9 @@ fn draw_slot_flagged(
                     (light_color[2] * 255.0) as u8,
                     (light_color[3] * 255.0) as u8,
                 ];
-                // `item.GetAlpha(color)`; `Main.gFade` unported (the other
-                // slot-icon paths also pass 0).
-                let ga = crate::render::te_furniture::item_get_alpha(
-                    item.kind,
-                    d.alpha,
-                    0,
-                    [0; 3],
-                    cb,
-                );
-                let base = [
-                    ga[0] as f32 / 255.0,
-                    ga[1] as f32 / 255.0,
-                    ga[2] as f32 / 255.0,
-                    ga[3] as f32 / 255.0,
-                ];
+                // `item.GetAlpha(color)` with the live `Main.gFade` /
+                // `Main.DiscoR/G/B` from `UiPulse` (`A08-0387 / :2713`).
+                let base = cd_ring_base_tint(item.kind, d.alpha, pulse, cb);
                 if d.potion {
                     // `(float)potionDelay / (float)potionDelayTime`.
                     let f = if p.time > 0 {
@@ -2683,21 +2745,15 @@ fn draw_slot_flagged(
             }
         } else if context == 34 {
             // `:2722-2727`: `item.GetAlpha(color) * 0.5f` — no `itemFade` and
-            // no White override; `color` is the caller's `lightColor`.
+            // no White override; `color` is the caller's `lightColor`, with
+            // the live `Main.gFade` / `Main.DiscoR/G/B` (`A08-0387`).
             let d = &crate::itemdata::ITEMS[item.kind as usize];
-            let ga = crate::render::te_furniture::item_get_alpha(
+            let base = cd_ring_base_tint(
                 item.kind,
                 d.alpha,
-                0,
-                [0; 3],
+                pulse,
                 color_bytes(light_color),
             );
-            let base = [
-                ga[0] as f32 / 255.0,
-                ga[1] as f32 / 255.0,
-                ga[2] as f32 / 255.0,
-                ga[3] as f32 / 255.0,
-            ];
             draw_cd_ring(r, lookups, center, icon_scale, scale, mul_tint(base, 0.5));
         }
     }
@@ -2802,6 +2858,10 @@ pub(crate) fn draw_shared_item(
     // `draw_item_icon_pulse`, `:2898-2940`).
     let icon_scale =
         draw_item_icon_pulse(r, lookups, shared, center, scale, [1.0; 4], 32.0, 0.6 * fade, pulse);
+    // `ItemSlot.cs:2564-2603`: the substituted shared item re-enters the
+    // `flag4` tail, so the `Extra[308]` marker for 6168/6169/6193/6194 also
+    // draws over the ghost icon at the post-0.6 `itemFade` (`A08-0388`).
+    draw_extra_308_marker(r, lookups, shared.kind, x, y, scale, [1.0; 4], 0.6 * fade);
     // `ItemSlot.cs:2689-2700`: because the C# substitutes the shared item at
     // `:2463` and then re-enters the normal `flag4` tail, a ghost with
     // `stack > 1` also draws its stack count. The ghost contexts are 8-12, so
@@ -3464,11 +3524,19 @@ mod tests {
         // `MultiLerp(0)` = the first colour; `MultiLerp(1)` = the last.
         assert_eq!(phase_multi_lerp(0.0), PHASE_COLORS[0]);
         assert_eq!(phase_multi_lerp(1.0), PHASE_COLORS[8]);
-        // The segment walk stops at index 7 — a percent > 1 extrapolates
-        // (`Utils.cs:297`'s `num3 < colors.Length - 2` guard): 1.25 lands
-        // amount 3 on the 1075→1059 pair, the byte cast wrapping negative.
-        let over = phase_multi_lerp(1.25);
-        assert_eq!(over, [80, 76, 49, 255], "amount 3 past the 1075→1059 pair");
+        // FNA `Color.Lerp` clamps `amount` to 0..1 (A08-0384 / `Utils.cs:302`):
+        // the segment walk stops at index 7 and 1.25 / negative saturate at the
+        // last / first colour instead of extrapolating and wrapping.
+        assert_eq!(
+            phase_multi_lerp(1.25),
+            PHASE_COLORS[8],
+            "past the last pair saturates at the end colour"
+        );
+        assert_eq!(
+            phase_multi_lerp(-0.5),
+            PHASE_COLORS[0],
+            "negative percent clamps to the first colour"
+        );
         // `GetPhaseColor`: the fixed-colour arms return `_phaseColors[0..7]`
         // (`Item.cs:41262-41285`), the 1101/1102 pair reads the ramp and
         // `drawColor: true` forces A = 127 (`:41290-41294`).
@@ -3478,6 +3546,16 @@ mod tests {
         assert_eq!(phase_color(1101, 0, false), PHASE_COLORS[0]);
         assert_eq!(phase_color(1102, 0, true)[3], 127);
         assert_eq!(phase_color(1, 0, false), [255, 255, 255, 255]);
+    }
+
+    /// A08-0384 — FNA `Color.Lerp` clamps `amount` to `[0, 1]` (`Utils.cs:302`),
+    /// so `Utils.MultiLerp` saturates outside `[0, 1]` instead of extrapolating.
+    #[test]
+    fn a08_0384_phase_multi_lerp_clamps_amount_like_color_lerp() {
+        assert_eq!(phase_multi_lerp(1.25), PHASE_COLORS[8]);
+        assert_eq!(phase_multi_lerp(2.0), PHASE_COLORS[8]);
+        assert_eq!(phase_multi_lerp(-0.25), PHASE_COLORS[0]);
+        assert_eq!(phase_multi_lerp(0.5), PHASE_COLORS[4]);
     }
 
     #[test]
@@ -3642,6 +3720,74 @@ mod tests {
         );
         // mouseTextColor 255: n = 1.0, s = 255 -> unchanged (alpha 220).
         assert_eq!(new_and_shiny_scale(ib, 255), ib);
+    }
+
+    /// A08-0386 — `ItemSlot.cs:2143`: FNA `new Color(float, float, float)`
+    /// rounds ties-to-even (`Math.Round`), so `s = Round(n * 255)` not trunc.
+    #[test]
+    fn a08_0386_new_and_shiny_color_scale_rounds_like_fna() {
+        let ib = [220.0 / 255.0; 4];
+        // mouseTextColor 193: n = 193/255*0.2+0.8 = 0.95137256, *255 = 242.6
+        // -> s = 243 (truncation gave 242); (220*243)/255 = 209.647 -> 209.
+        assert_eq!(
+            new_and_shiny_scale(ib, 193),
+            crate::ui::color::tint([209, 209, 209, 220])
+        );
+        // 194: *255 = 242.8 -> 243; 191: *255 = 242.2 -> 242.
+        assert_eq!(
+            new_and_shiny_scale(ib, 194),
+            crate::ui::color::tint([209, 209, 209, 220])
+        );
+        assert_eq!(
+            new_and_shiny_scale(ib, 191),
+            crate::ui::color::tint([208, 208, 208, 220])
+        );
+    }
+
+    /// A08-0387 — `ItemSlot.cs:2710-2726`: the Cd rings call
+    /// `item.GetAlpha(color)` with the live `Main.gFade` / `Main.DiscoR/G/B`
+    /// from `UiPulse`, not the 0 / `[0; 3]` placeholders.
+    #[test]
+    fn a08_0387_cd_ring_base_reads_pulse_g_fade_and_disco() {
+        let pulse = crate::ui::UiPulse {
+            g_fade: 120,
+            disco: [10, 20, 30],
+            ..Default::default()
+        };
+        // 1446 (ghost tool arm): RGB = new colour, A = Main.gFade.
+        assert_eq!(
+            cd_ring_base_tint(1446, 0, pulse, [255, 255, 255, 255]),
+            [1.0, 1.0, 1.0, 120.0 / 255.0]
+        );
+        // 5128 (shimmer bait): per-channel max with Disco RGB, A floor 200.
+        assert_eq!(
+            cd_ring_base_tint(5128, 0, pulse, [5, 255, 5, 100]),
+            [
+                10.0 / 255.0,
+                255.0 / 255.0,
+                30.0 / 255.0,
+                200.0 / 255.0,
+            ]
+        );
+    }
+
+    /// A08-0388 — `ItemSlot.cs:2564-2603`: the `Extra[308]` shared-loadout
+    /// marker rows (6168/6169/6193/6194) and geometry (`position +
+    /// (39,40)*scale`, FULL-row origin, drawn height `fh - 1`).
+    #[test]
+    fn a08_0388_extra_308_marker_rows_and_geometry() {
+        assert_eq!(extra_308_marker_row(6168), Some(0));
+        assert_eq!(extra_308_marker_row(6169), Some(1));
+        assert_eq!(extra_308_marker_row(6193), Some(2));
+        assert_eq!(extra_308_marker_row(6194), Some(3));
+        assert_eq!(extra_308_marker_row(1), None);
+        assert_eq!(extra_308_marker_row(6167), None);
+        // 32x32 row at scale 0.5, slot origin (100, 50):
+        // anchor = (100 + 19.5, 50 + 20) = (119.5, 70); origin = full-row
+        // centre (8, 8); size = (32 * 0.5, (32 - 1) * 0.5) = (16, 15.5).
+        let (tl, size) = extra_308_marker_geometry(100.0, 50.0, 0.5, 32.0, 32.0);
+        approx((tl[0], tl[1]), (111.5, 62.0));
+        approx((size[0], size[1]), (16.0, 15.5));
     }
 
     /// `ItemSlot.DrawItemIcon`'s second pass (`ItemSlot.cs:2889`): the
@@ -3844,6 +3990,7 @@ mod tests {
     fn c2597_the_back13_highlight_uses_the_raw_loadout_palette() {
         let mut lk = assets::Lookups::default();
         lk.ui_back3 = Some(rect(15));
+        lk.ui_back8 = Some(rect(17));
         lk.ui_back12 = Some(rect(16));
         lk.ui_inv_bg13 = Some(rect(14));
         lk.ui_back = Some(rect(10));
@@ -3855,6 +4002,12 @@ mod tests {
         assert!(close(
             highlight_frame_tint(lk.ui_back3, &lk, bg, None),
             [100.0 / 255.0, 212.0 / 255.0, 92.0 / 255.0, 1.0]
+        ));
+        // Back8 (contexts 23/24/26/38/39, A08-0385): (46,106,98) doubled =
+        // (92,212,196), not the bg_tint fallback.
+        assert!(close(
+            highlight_frame_tint(lk.ui_back8, &lk, bg, None),
+            [92.0 / 255.0, 212.0 / 255.0, 196.0 / 255.0, 1.0]
         ));
         // Back12 (context 33): (45,85,105) doubled = (90,170,210).
         assert!(close(
@@ -3895,5 +4048,33 @@ mod tests {
         let (r_uv, _, h) = frame_rect(uv, 16.0, 16.0, 4, 2, 2);
         assert_eq!(h, 2.0);
         approx((r_uv[1], r_uv[3]), (8.0 / 16.0, 10.0 / 16.0));
+    }
+
+    /// A08-0312 — `ItemSlot.DrawItemIcon` (`ItemSlot.cs:2860`): the port's
+    /// `Item_<id>` fallback indexes the TILE list by the item's `createTile`
+    /// (`registry::get(kind).tile`), not by the item id.
+    #[test]
+    fn a08_0312_item_source_rect_falls_back_to_the_items_tile() {
+        let mut lk = assets::Lookups::default();
+        lk.tiles = vec![None; 64];
+        let kind = 9u16; // Wood
+        let tile = crate::registry::get(kind)
+            .and_then(|d| d.tile)
+            .expect("Wood places tile 30");
+        assert_ne!(tile, kind, "the regression case: item id != tile id");
+        let uv = [0.25, 0.5, 0.25 + 16.0 / 1024.0, 0.5 + 16.0 / 1024.0];
+        lk.tiles[tile as usize] = Some(assets::TypeTex {
+            sheet: "Tiles_30".into(),
+            plain_uv: uv,
+            plain_opaque: true,
+            cols: 1,
+            rows: 1,
+            frames: Vec::new(),
+        });
+        let (got, w, h) = item_source_rect(&lk, kind, 0, -1).expect("tile fallback");
+        assert_eq!(got, uv);
+        assert_eq!((w, h), (16.0, 16.0));
+        // The old `plain_tex(kind)` lookup read tiles[9] (None) and drew nothing.
+        assert!(lk.tiles[kind as usize].is_none());
     }
 }

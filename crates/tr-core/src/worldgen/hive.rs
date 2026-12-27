@@ -608,10 +608,13 @@ fn place_larva_3x3(world: &mut World, x: i32, y: i32) -> bool {
     // BEFORE the `Place3x3` body/floor gates (`:59970` → `:54081-54107`),
     // so a refused placement still clears the anchor. Mirrors `Tile.Clear`
     // (`Tile.cs:744-777`): `Tile` resets type/active/frames, `TilePaint`
-    // is `ClearBlockPaintAndCoating` (paint + Glow `fullbrightBlock(false)`,
-    // `:904-909`; `invisibleBlock` is not modelled here), `Slope` clears
-    // the slope and half-brick. The wall/liquid/wire/actuator survive.
+    // is `ClearBlockPaintAndCoating` (paint + Glow `fullbrightBlock(false)`
+    // + Echo `invisibleBlock(false)`, `Tile.cs:904-909`; Echo rides the
+    // world's sparse `extras` bit 0x20, `World::set_invisible_block`),
+    // `Slope` clears the slope and half-brick. The wall/liquid/wire/actuator
+    // survive. (A06-0108)
     if world.tile(x, y).is_some_and(|t| !t.active()) {
+        world.set_invisible_block(x, y, false);
         let idx = world.index(x, y);
         let t = &mut world.tiles[idx];
         t.kind = 0;
@@ -929,6 +932,36 @@ mod tests {
         assert!(!t.active() && !t.half_brick() && !t.fullbright_block());
         assert_eq!((t.frame_x, t.frame_y), (0, 0), "the frames reset");
         assert_eq!((t.slope(), t.paint()), (0, 0), "slope and paint clear");
+    }
+
+    #[test]
+    fn a06_0108_larva_anchor_clear_drops_echo_coating() {
+        // `Tile.ClearBlockPaintAndCoating` (`Tile.cs:904-909`) calls
+        // `invisibleBlock(false)` too: the pre-clear on the inactive larva
+        // anchor must drop the Echo bit (`World.extras` 0x20) while keeping
+        // the wall paint/coatings in the same byte (`Clear(TilePaint)` does
+        // not touch `WallPaint`).
+        let mut w = mud_world(80, 80);
+        let ai = w.index(40, 40);
+        w.tiles[ai].flags &= !FLAG_ACTIVE;
+        w.tiles[ai].set_paint(7);
+        w.set_invisible_block(40, 40, true);
+        w.set_wall_paint(40, 40, 5);
+        assert!(w.invisible_block(40, 40));
+        // The body above is still active mud: the placement is refused, but
+        // the pre-clear runs before the gates (`:60070-60073`).
+        assert!(!place_larva_3x3(&mut w, 40, 40));
+        assert!(!w.invisible_block(40, 40), "Echo coating cleared");
+        assert_eq!(w.wall_paint(40, 40), 5, "wall paint survives TilePaint clear");
+        assert_eq!(w.extras_at(ai), 0x05, "only the Echo bit leaves extras");
+
+        // Echo as the sole extras bit: the sparse entry goes away entirely.
+        let ai2 = w.index(20, 20);
+        w.tiles[ai2].flags &= !FLAG_ACTIVE;
+        w.set_invisible_block(20, 20, true);
+        assert!(!place_larva_3x3(&mut w, 20, 20));
+        assert!(!w.invisible_block(20, 20));
+        assert_eq!(w.extras_at(ai2), 0, "empty extras entry removed");
     }
 
     #[test]

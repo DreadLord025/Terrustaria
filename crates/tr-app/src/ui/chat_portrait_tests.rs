@@ -2,9 +2,12 @@
 //! provider resolution + the shimmer gate + the hop-lift anchor (the
 //! draw needs the atlas — the retail-content tests' lane).
 
-use super::chat_portrait::{portrait_anchor, portrait_arms};
+use super::chat_portrait::{
+    diva_body_tint, portrait_anchor, portrait_arms, portrait_party_hat_color, PortraitEnv,
+};
 use super::chat_portrait_data::{is_shimmer_variant, packed_sheet_names, portrait_sheet_name};
 use crate::npc::{Npc, NpcKind};
+use crate::party_hat::party_hat_color;
 use glam::Vec2;
 
 /// The provider table resolves every ported talkable kind, the shimmer
@@ -197,4 +200,100 @@ fn the_mode_arms_keep_the_window_for_closeup_and_fullbody() {
     assert_eq!(portrait_arms(0), (true, true)); // Detailed
     assert_eq!(portrait_arms(1), (true, false)); // CloseUp: window only
     assert_eq!(portrait_arms(2), (true, false)); // FullBodyRetro
+}
+
+/// A08-0118 — `DrawNPCDirect` calls `DrawNPCExtras` for `aiStyle == 7`
+/// (`Main.cs:26897-26900`) and `UsesPartyHat` admits a portrait dummy
+/// (`!IsAPortraitDummy && IsABestiaryIconDummy` only rejects plain bestiary
+/// dummies, `NPC.cs:67488-67494`): a town NPC/pet/slime wears its
+/// birthday-party hat on the CloseUp/FullBodyRetro dummy, hashed from
+/// `whoAmI` + `GivenOrTypeName` + `moonPhase`/`dayTime`.
+#[test]
+fn a08_0118_portrait_dummy_wears_the_party_hat() {
+    let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+    crate::lang::init(tr_core::localization::GameCulture::English);
+    let party = PortraitEnv {
+        party_is_up: true,
+        moon_phase: 2,
+        day_time: true,
+        global_time: 0.0,
+    };
+    let off = PortraitEnv {
+        party_is_up: false,
+        ..party
+    };
+    let mut merchant = Npc::new(NpcKind::Merchant, 0.0, 0.0, 0, 0.0);
+    merchant.slot = 5;
+    assert_eq!(
+        portrait_party_hat_color(&merchant, party),
+        Some(party_hat_color("Merchant", 5, 2, true))
+    );
+    assert_eq!(portrait_party_hat_color(&merchant, off), None, "no party, no hat");
+    // `GivenOrTypeName`: a given name replaces the type name (`NPC.cs:67501-67505`).
+    merchant.given_name = "Bob".into();
+    assert_eq!(
+        portrait_party_hat_color(&merchant, party),
+        Some(party_hat_color("Bob", 5, 2, true))
+    );
+    // Tax Collector (441) / Zoologist (633) never hat; the Dryad's shimmer
+    // variation 1 skips it (`NPC.cs:67476-67483`); a town pet wears one.
+    for kind in [NpcKind::TaxCollector, NpcKind::Zoologist] {
+        let n = Npc::new(kind, 0.0, 0.0, 0, 0.0);
+        assert_eq!(portrait_party_hat_color(&n, party), None, "{kind:?}");
+    }
+    let mut dryad = Npc::new(NpcKind::Dryad, 0.0, 0.0, 0, 0.0);
+    dryad.variation_index = 1;
+    assert_eq!(portrait_party_hat_color(&dryad, party), None);
+    dryad.variation_index = 0;
+    assert!(portrait_party_hat_color(&dryad, party).is_some());
+    let pet = Npc::new(NpcKind::TownCat, 0.0, 0.0, 0, 0.0);
+    assert!(portrait_party_hat_color(&pet, party).is_some());
+    // The draw pass threads whoAmI and calls the hat pass after the body.
+    let src = include_str!("chat_portrait.rs");
+    assert!(src.contains("dummy.slot = npc.slot;"));
+    assert!(src.contains("draw_party_hat(r, lookups, &dummy, env, fh);"));
+}
+
+/// A08-0306 — Diva Slime (681) on the portrait dummy: the Extra[250] overlay
+/// is packed and drawn at the body rect (`Main.cs:27878-27880`), and the
+/// RainbowTownSlime shader's documented HSL stand-in (0.4 white lift from
+/// `NPC.GetAlpha`, `NPC.cs:94756-94759`) tints the body (`docs/ANALYSIS.md`,
+/// audit 4 c19939-c19941).
+#[test]
+fn a08_0306_diva_slime_overlay_and_hue_tint() {
+    assert!(crate::assets::STATIC_SHEET_NAMES.contains(&"Extra_250"));
+    let src = include_str!("chat_portrait.rs");
+    assert!(src.contains("lookups.extra_250.as_ref()"));
+    assert!(src.contains("if net_id == 681 {"));
+    // h = 0 is pure red, lifted 40 % toward white.
+    let red = diva_body_tint(681, 0.0);
+    assert!((red[0] - 1.0).abs() < 1e-6, "{red:?}");
+    assert!((red[1] - 0.4).abs() < 1e-6, "{red:?}");
+    assert!((red[2] - 0.4).abs() < 1e-6, "{red:?}");
+    assert_eq!(red[3], 1.0);
+    // Every other portrait kind stays plain White (683 included: its
+    // GetAlpha blue clamp returns White for the bestiary/portrait dummy).
+    assert_eq!(diva_body_tint(124, 0.0), [1.0; 4]);
+    assert_eq!(diva_body_tint(683, 0.0), [1.0; 4]);
+}
+
+/// A08-0307 — the shimmer Mechanic (`townNpcVariationIndex == 1`,
+/// `Main.cs:23586-23589`) swaps the Projectile[582] headgear sheet for
+/// `TextureAssets.Extra[263]`; the sheet is packed and the portrait picks it
+/// on `variation_index == 1`.
+#[test]
+fn a08_0307_shimmer_mechanic_headgear_uses_extra_263() {
+    assert!(crate::assets::STATIC_SHEET_NAMES.contains(&"Extra_263"));
+    let src = include_str!("chat_portrait.rs");
+    let pick = src
+        .find("let headgear_sheet = if dummy.variation_index == 1 {")
+        .expect("the variation-1 headgear pick");
+    let tail = &src[pick..];
+    let extra = tail
+        .find("lookups.extra_263.as_ref()")
+        .expect("the Extra[263] arm");
+    let proj = tail
+        .find("lookups.proj_sheets.get(&582u16)")
+        .expect("the Projectile[582] arm");
+    assert!(extra < proj, "variation 1 selects Extra[263] over Projectile[582]");
 }

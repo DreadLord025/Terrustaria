@@ -216,6 +216,11 @@ fn body_line_cast(world: &World, x: f32, y: f32, w: f32, h: f32, rgb: [f32; 3], 
 /// the DAMAGE/velocity tail, not the cast), the mage casts every tick of
 /// the per-kind block (before the cast-cycle state machine). RAW
 /// position (module docs). No arm draws RNG.
+///
+/// A02-0077 — both casts sit inside `AI()` (`NPC.cs:91657`), BEFORE the
+/// tick's `UpdateCollision`/`position += velocity` (`:91729-91737`), so
+/// the draw-side feed reads the AI-entry snapshot
+/// (`Npc::pre_ai_x`/`pre_ai_y`), not the post-step `x`/`y`.
 pub(crate) fn dd2_body_cast_light(n: &Npc, world: &World) -> Vec<Light> {
     match n.kind {
         NpcKind::DD2SkeletonT1 | NpcKind::DD2SkeletonT3 | NpcKind::DD2DarkMage | NpcKind::DD2DarkMageT3 => {}
@@ -223,7 +228,7 @@ pub(crate) fn dd2_body_cast_light(n: &Npc, world: &World) -> Vec<Light> {
     }
     let (w, h) = n.size();
     let mut out = Vec::new();
-    body_line_cast(world, n.x, n.y, w, h, DD2_CAST_RGB, &mut out);
+    body_line_cast(world, n.pre_ai_x, n.pre_ai_y, w, h, DD2_CAST_RGB, &mut out);
     out
 }
 
@@ -342,6 +347,34 @@ mod tests {
         for kind in [NpcKind::Slime, NpcKind::Zombie, NpcKind::Guide, NpcKind::DD2KoboldFlyerT3] {
             assert!(dd2_body_cast_light(&npc(kind, 160.0, 176.0), &w).is_empty());
         }
+    }
+
+    /// A02-0077 — the casts run inside `AI()` (`NPC.cs:64349`/`:66686`),
+    /// before the post-AI integration (`:91729-91737`), so the feed reads
+    /// the AI-entry snapshot (`pre_ai_x`/`pre_ai_y`), not the post-step
+    /// `x`/`y`. A skeleton stepped to (2000, 2000) still casts at its
+    /// pre-AI (160, 176) body; moving the snapshot aborts out of world.
+    #[test]
+    fn a02_0077_dd2_body_cast_reads_pre_ai_position() {
+        let w = World::new("t".into(), 64, 800);
+        let mut n = npc(NpcKind::DD2SkeletonT1, 160.0, 176.0);
+        assert_eq!((n.pre_ai_x, n.pre_ai_y), (160.0, 176.0));
+        n.x = 2000.0;
+        n.y = 2000.0;
+        assert_eq!(
+            dd2_body_cast_light(&n, &w),
+            vec![(11, 11, DD2_CAST_RGB), (11, 12, DD2_CAST_RGB)],
+            "the cast uses the pre-AI snapshot, not the post-step position"
+        );
+        let mut m = npc(NpcKind::DD2DarkMage, 160.0, 176.0);
+        m.x = 2000.0;
+        m.y = 2000.0;
+        assert_eq!(dd2_body_cast_light(&m, &w).len(), 6);
+        m.pre_ai_x = 2000.0;
+        assert!(
+            dd2_body_cast_light(&m, &w).is_empty(),
+            "moving the snapshot out of world aborts the cast"
+        );
     }
 
     /// The third batch's claim census: NPC.cs carries EXACTLY 80 direct

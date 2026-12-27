@@ -3,7 +3,8 @@
 //! `npc.rs::update_golem_rng` (the kind-gated seam); this module carries the
 //! numeric cores the v1 arm folded or invented:
 //!
-//! * the enrage balance gate (`GetMyBalance` solo 1 + the outside-temple x2),
+//! * the enrage balance gate (`GetMyBalance` over the spawn-time player
+//!   count + the outside-temple x2),
 //! * the body's charge-rate ladder / slam launch / flight caps,
 //! * the attached head's snap tether (the v1 ran an invented accel model),
 //! * the fists' anchor (the C# folds the body's FULL velocity, not just X),
@@ -21,10 +22,18 @@ use tr_core::UnifiedRandom;
 use tr_core::World;
 
 /// `NPC.GetMyBalance` (`NPC.cs:18530-18538`): solo (<= 1 scaled player)
-/// returns 1f. The port is single-player, so the base is always 1.
+/// returns 1f. The base when `stats_scaled_for_players <= 1`.
 pub const SOLO_BALANCE: f32 = 1.0;
 
-/// The enrage gate, shared by all four arms: the body adds +2 on
+/// A02-0056 — `NPC.GetMyBalance` (`NPC.cs:18530-18538`) over the live
+/// spawn-time carrier `Npc.stats_scaled_for_players` (`:18200-18202`):
+/// solo 1f, else the player-count balance ladder (`npc_scaling`).
+pub fn my_balance(stats_scaled_for_players: u8) -> f32 {
+    crate::npc_scaling::get_my_balance_for(stats_scaled_for_players as i32)
+}
+
+/// The enrage gate, shared by all four arms: starts from `my_balance`
+/// (`GetMyBalance`, `:18530-18538`), the body adds +2 on
 /// `getGoodWorld` (`NPC.cs:19560-19563`), the head/fists/free head +3
 /// (`:31392-31395`, `:19283-19286`, `:31620-31623`); then ALL FOUR double
 /// the balance when the target stands outside BOTH the Lihzahrd temple
@@ -34,6 +43,7 @@ pub const SOLO_BALANCE: f32 = 1.0;
 /// `get_good_world` is the real seed read (`world.seeds` FOR_THE_WORTHY in
 /// `npc.rs::update_golem_rng`), not a pinned false.
 pub fn enrage_balance(
+    my_balance: f32,
     get_good_world: bool,
     good_world_bonus: f32,
     in_temple: bool,
@@ -41,7 +51,7 @@ pub fn enrage_balance(
     player_center_y: f32,
     world_surface_px: f32,
 ) -> f32 {
-    let mut num = SOLO_BALANCE;
+    let mut num = my_balance;
     if get_good_world {
         num += good_world_bonus;
     }
@@ -800,13 +810,65 @@ mod tests {
         // `NPC.cs:19564-19567`: outside BOTH zones -> x2 even below the
         // surface; inside the temple (or the jungle) below the surface
         // -> the solo 1; above the surface -> x2 even in the temple.
-        assert_eq!(enrage_balance(false, 2.0, false, false, 1600.0, 800.0), 2.0);
-        assert_eq!(enrage_balance(false, 2.0, true, false, 1600.0, 800.0), 1.0);
-        assert_eq!(enrage_balance(false, 2.0, false, true, 1600.0, 800.0), 1.0);
-        assert_eq!(enrage_balance(false, 2.0, true, true, 700.0, 800.0), 2.0);
+        assert_eq!(
+            enrage_balance(SOLO_BALANCE, false, 2.0, false, false, 1600.0, 800.0),
+            2.0
+        );
+        assert_eq!(
+            enrage_balance(SOLO_BALANCE, false, 2.0, true, false, 1600.0, 800.0),
+            1.0
+        );
+        assert_eq!(
+            enrage_balance(SOLO_BALANCE, false, 2.0, false, true, 1600.0, 800.0),
+            1.0
+        );
+        assert_eq!(
+            enrage_balance(SOLO_BALANCE, false, 2.0, true, true, 700.0, 800.0),
+            2.0
+        );
         // The getGood bonuses: +2 body (`:19562`), +3 parts (`:31394`).
-        assert_eq!(enrage_balance(true, 2.0, true, false, 1600.0, 800.0), 3.0);
-        assert_eq!(enrage_balance(true, 3.0, true, false, 1600.0, 800.0), 4.0);
+        assert_eq!(
+            enrage_balance(SOLO_BALANCE, true, 2.0, true, false, 1600.0, 800.0),
+            3.0
+        );
+        assert_eq!(
+            enrage_balance(SOLO_BALANCE, true, 3.0, true, false, 1600.0, 800.0),
+            4.0
+        );
+    }
+
+    /// A02-0056 (`NPC.cs:19282` / `:19559` / `:31391` / `:31619`,
+    /// `GetMyBalance` `:18530-18538`): the enrage base is the spawn-time
+    /// player-count balance, NOT a pinned solo 1. Two players -> 1.35,
+    /// three -> 1.9166667; the outside-temple x2 and the FTW bonuses
+    /// stack on top of that base.
+    #[test]
+    fn a02_0056_golem_enrage_balance_uses_my_balance() {
+        assert_eq!(my_balance(0), 1.0);
+        assert_eq!(my_balance(1), 1.0);
+        let two = my_balance(2);
+        assert_eq!(two, 1.350000023841858f32);
+        let three = my_balance(3);
+        assert_eq!(three, 1.9166667461395264f32);
+        // Matches the shared ladder (`npc_scaling::get_my_balance_for`).
+        assert_eq!(two, crate::npc_scaling::get_my_balance_for(2));
+        // In the temple below the surface: the raw balance.
+        assert_eq!(enrage_balance(two, false, 2.0, true, false, 1600.0, 800.0), two);
+        // Out of both zones: the balance doubles.
+        assert_eq!(
+            enrage_balance(two, false, 2.0, false, false, 1600.0, 800.0),
+            two * 2.0
+        );
+        // FTW part bonus lands before the x2: (two + 3) * 2.
+        assert_eq!(
+            enrage_balance(two, true, 3.0, false, false, 1600.0, 800.0),
+            (two + 3.0) * 2.0
+        );
+        // Solo stays the old 1 base.
+        assert_eq!(
+            enrage_balance(my_balance(1), true, 3.0, true, false, 1600.0, 800.0),
+            4.0
+        );
     }
 
     #[test]

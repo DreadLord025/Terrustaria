@@ -170,8 +170,14 @@
 //!   the S1-D-3p helper when wired; here the calls are counted on
 //!   `CultistOut::target_closest_calls` in C# order and the caller's
 //!   target/env ride unchanged (the fishron precedent);
-//! * `Main.netMode != 1` is the port's single-player constant true;
-//!   the `NetMessage.SendData` calls are skipped (no MP);
+//! * `Main.netMode` rides [`CultistEnv::net_mode`] (0/1/2): every C#
+//!   `Main.netMode != 1` gate is honoured — the first-tick latch's
+//!   `ai[0] = -1` / `netUpdate` (`:65403`), the state-2 ice-mist spawns
+//!   (`:65679`/`:65698`/`:65715`), state-3 clone fan + 467 (`:65760`/
+//!   `:65771`/`:65794`), state-4 burst (`:65830`/`:65849`), state-5 ring
+//!   summon (`:65896`), state-7 clone fan + 522 spokes (`:66078`/`:66100`)
+//!   and state-8 523 scan (`:66154`) are skipped on a client; the loud
+//!   `NetMessage.SendData` calls stay skipped (no MP send seam) (A02-0052);
 //! * `HitEffect()` + `active = false` ride the despawn/kill flags
 //!   (the port's death convention `life = 0`); the dust/gore inside
 //!   HitEffect is the cosmetic skip;
@@ -370,6 +376,10 @@ pub struct CultistEnv {
     /// base (`NPC.cs:7086-7089`; Classic 1, Expert 2,
     /// `GameDifficultyLevel.cs`).
     pub difficulty: f32,
+    /// `Main.netMode` (`:65403`, `:65679` ...): 0 single-player, 1 client,
+    /// 2 server. A client skips the first-tick `ai[0] = -1` / `netUpdate`
+    /// latch and every projectile / clone / 523 spawn block with its RNG.
+    pub net_mode: i32,
     /// `this.target` (`:65366`).
     pub target: i32,
     /// `Main.player[this.target]` (`:65364-65372`).
@@ -974,8 +984,12 @@ pub fn cultist_ai_step_with_extra(
         s.local_ai0 = 1.0;
         s.alpha = 255;
         s.rotation = 0.0;
-        s.ai0 = -1.0;
-        out.net_update = true;
+        // `:65403-65407` — only a non-client (`Main.netMode != 1`) latches
+        // the spawn-in (`ai[0] = -1`) and flags the sync (A02-0052).
+        if env.net_mode != 1 {
+            s.ai0 = -1.0;
+            out.net_update = true;
+        }
     }
 
     // `:65409-65447` — the -1 spawn-in. NOTE: this is a SEPARATE if
@@ -1219,7 +1233,10 @@ pub fn cultist_ai_step_with_extra(
         // `:65672-65675` — the HasNaNs dead store (the C# builds a
         // Vector2 and drops it) — pure, no RNG, annotated, skipped.
         // `:65676` — (ai[1] >= 4) & flag2, then the INT (ai[1]-4) % num.
-        if s.ai1 >= 4.0 && flag2 && (s.ai1 - 4.0) as i32 % num == 0 {
+        // `:65679`/`:65715` — the whole spawn block (the clones' facing +
+        // 468 fan and the boss's 464) sits behind `Main.netMode != 1`
+        // (A02-0052: a client pays no draws and spawns nothing).
+        if env.net_mode != 1 && s.ai1 >= 4.0 && flag2 && (s.ai1 - 4.0) as i32 % num == 0 {
             // `:65680-65711` — the clones' 468s FIRST (slot order,
             // 3 RNG draws each; the `:65684` scan keeps only active 440s).
             for clone in clones.iter_mut().filter(|c| c.active) {
@@ -1256,34 +1273,39 @@ pub fn cultist_ai_step_with_extra(
         // `:65741-65744` — the HasNaNs dead store, annotated, skipped.
         if s.ai1 >= 4.0 && flag2 && (s.ai1 - 4.0) as i32 % num2 == 0 {
             // `:65747-65784` — shot #2 (INTEGER division): the clones
-            // join with one 468 each.
-            if (s.ai1 - 4.0) as i32 / num2 == 2 {
+            // join with one 468 each. The clone loop (facing + 468) sits
+            // behind `Main.netMode != 1` (`:65760`/`:65771`, A02-0052).
+            if (s.ai1 - 4.0) as i32 / num2 == 2 && env.net_mode != 1 {
                 for clone in clones.iter_mut().filter(|c| c.active) {
                     clone_fireball(clone, env, s.direction, fx, rng);
                 }
             }
-            // `:65785-65789` — the boss faces the player per shot.
+            // `:65785-65789` — the boss faces the player per shot (outside
+            // the `Main.netMode != 1` gate: a client still turns).
             let num21 = sign(env.player_cx - cx);
             if num21 != 0 {
                 s.direction = num21;
                 s.sprite_direction = num21;
             }
-            // `:65792-65802` — the boss's 467 (3 RNG draws).
-            let (nx, ny) = boss_aim(s, env, cx, cy);
-            let sx = cx + (s.direction * 30) as f32;
-            let sy = cy + 12.0;
-            let speed = 6.0f32 + rng.next_double() as f32 * 4.0f32;
-            let (vx, vy) = rotated_by_random(nx * speed, ny * speed, 0.5235987901687622, rng);
-            fx.projectiles.push(CultistProjectile {
-                proj_type: 467,
-                x: sx,
-                y: sy,
-                vx,
-                vy,
-                damage: attack_damage_for_projectiles2,
-                ai0: 0.0,
-                ai1: 0.0,
-            });
+            // `:65794-65808` — the boss's 467 (3 RNG draws) is behind
+            // `Main.netMode != 1`: a client draws nothing and spawns nothing.
+            if env.net_mode != 1 {
+                let (nx, ny) = boss_aim(s, env, cx, cy);
+                let sx = cx + (s.direction * 30) as f32;
+                let sy = cy + 12.0;
+                let speed = 6.0f32 + rng.next_double() as f32 * 4.0f32;
+                let (vx, vy) = rotated_by_random(nx * speed, ny * speed, 0.5235987901687622, rng);
+                fx.projectiles.push(CultistProjectile {
+                    proj_type: 467,
+                    x: sx,
+                    y: sy,
+                    vx,
+                    vy,
+                    damage: attack_damage_for_projectiles2,
+                    ai0: 0.0,
+                    ai1: 0.0,
+                });
+            }
         }
         s.ai1 += 1.0;
         // `:65806` — the (float)(4 + num2 * num3) end.
@@ -1307,8 +1329,9 @@ pub fn cultist_ai_step_with_extra(
             s.alpha = ((s.ai1 - 0.0) / 30.0 * 255.0) as i32;
         } else if s.ai1 >= 30.0 && s.ai1 < 90.0 {
             // `:65896-65954` — the clone-ring summon at tick 30
-            // (boss only; netMode != 1 is the port's true).
-            if s.ai1 == 30.0 && flag2 {
+            // (boss only, non-client only: `Main.netMode != 1`, A02-0052 —
+            // a client skips the ring, the 490 spawn and the teleport).
+            if s.ai1 == 30.0 && flag2 && env.net_mode != 1 {
                 s.local_ai1 += 1.0;
                 // `:65900-65913` — `list6` = the ACTIVE 440 clones in slot
                 // order (`:65903`), num27 = 6 - count capped at 2
@@ -1457,9 +1480,9 @@ pub fn cultist_ai_step_with_extra(
             s.local_ai2 = 11.0;
         }
         // `:65830` — the whole burst runs ONLY on the boss at ai[1] == 20
-        // (the outer `(ai[1] == 20f) & flag2` gate), so this is the arm's
-        // single 465 and one 468 per clone.
-        if s.ai1 == 20.0 && flag2 {
+        // behind `Main.netMode != 1` (A02-0052): clone facings, the clone
+        // 468s and the 465 are all inside the gate.
+        if s.ai1 == 20.0 && flag2 && env.net_mode != 1 {
             // `:65832-65863` — the clones' one 468 each (slot order;
             // the `:65835` scan keeps only active 440s).
             for clone in clones.iter_mut().filter(|c| c.active) {
@@ -1496,55 +1519,72 @@ pub fn cultist_ai_step_with_extra(
         // `:66052-66056` — the HasNaNs dead store, annotated, skipped.
         if s.ai1 >= 4.0 && flag2 && (s.ai1 - 4.0) as i32 % num5 == 0 {
             // `:66057-66094` — shot #2 (INTEGER division): the clones'
-            // 5-468 fan each (`RotatedByRandom(PI*2/5)`).
+            // 5-468 fan each (`RotatedByRandom(PI*2/5)`). The clone facing
+            // (`:66073-66077`) is OUTSIDE the `Main.netMode != 1` gate; the
+            // fan itself (`:66078-66092`) is inside it (A02-0052).
             if (s.ai1 - 4.0) as i32 / num5 == 2 {
                 for clone in clones.iter_mut().filter(|c| c.active) {
-                    clone_fireball_fan(clone, env, s.direction, 5, 1.2566370964050293, fx, rng);
+                    if env.net_mode != 1 {
+                        clone_fireball_fan(clone, env, s.direction, 5, 1.2566370964050293, fx, rng);
+                    } else {
+                        let (c7x, _) = clone.center();
+                        let num42 = sign(env.player_cx - c7x);
+                        if num42 != 0 {
+                            clone.direction = num42;
+                            clone.sprite_direction = num42;
+                        }
+                    }
                 }
             }
-            // `:66095-66099` — the boss faces the player per shot.
+            // `:66095-66099` — the boss faces the player per shot (outside
+            // the `Main.netMode != 1` gate: a client still turns).
             let num42 = sign(env.player_cx - cx);
             if num42 != 0 {
                 s.direction = num42;
                 s.sprite_direction = num42;
             }
-            // `:66102-66107` — the boss's aim (no draws).
-            let (nx, ny) = boss_aim(s, env, cx, cy);
-            let sx = cx + (s.direction * 30) as f32;
-            let sy = cy + 12.0;
-            // `:66108-66109` — C# num45 = 8f, num46 = (float)PI * 2f / 25f
-            // (locals num43/num44).
-            let num43 = 8.0f32;
-            let num44 = (std::f64::consts::PI as f32 * 2.0f32) / 25.0f32;
-            // `:66110-66118` — the 5 spokes, one NextFloat per spawn
-            // (the `ai1` phase); the spoke vector itself draws nothing.
-            for num45 in 0..5 {
-                let angle = num44 * num45 as f32
-                    - ((std::f64::consts::PI as f32 * 2.0f32 / 5.0f32) - num44) / 2.0f32;
-                let (vx, vy) = rotated_by(nx * num43, ny * num43, angle as f64, 0.0, 0.0);
-                let phase =
-                    (rng.next_float() - 0.5f32) * 0.3f32 * (std::f64::consts::PI as f32 * 2.0f32)
-                        / 60.0f32;
-                // `:66115` + `NPC.cs:81731` — `NewNPC` consumes its
-                // getGoodWorld `Next(3)` synchronously right here, between
-                // this spoke's `NextFloat` and the next spoke's; the
-                // `wants_npc_spawn` drain must not roll 522/523 again
-                // (Audit-4 c9870/c9871).
-                if env.get_good_world {
-                    let _ = rng.next_max(3);
+            // `:66100-66119` — the boss's aim + 5 spokes + 522 `NewNPC`s
+            // are behind `Main.netMode != 1`: a client draws nothing (no
+            // NextFloat, no getGoodWorld Next(3)) and spawns nothing.
+            if env.net_mode != 1 {
+                // `:66102-66107` — the boss's aim (no draws).
+                let (nx, ny) = boss_aim(s, env, cx, cy);
+                let sx = cx + (s.direction * 30) as f32;
+                let sy = cy + 12.0;
+                // `:66108-66109` — C# num45 = 8f, num46 = (float)PI * 2f / 25f
+                // (locals num43/num44).
+                let num43 = 8.0f32;
+                let num44 = (std::f64::consts::PI as f32 * 2.0f32) / 25.0f32;
+                // `:66110-66118` — the 5 spokes, one NextFloat per spawn
+                // (the `ai1` phase); the spoke vector itself draws nothing.
+                for num45 in 0..5 {
+                    let angle = num44 * num45 as f32
+                        - ((std::f64::consts::PI as f32 * 2.0f32 / 5.0f32) - num44) / 2.0f32;
+                    let (vx, vy) = rotated_by(nx * num43, ny * num43, angle as f64, 0.0, 0.0);
+                    let phase =
+                        (rng.next_float() - 0.5f32) * 0.3f32 * (std::f64::consts::PI as f32 * 2.0f32)
+                            / 60.0f32;
+                    // `:66115` + `NPC.cs:81731` — `NewNPC` consumes its
+                    // getGoodWorld `Next(3)` synchronously right here, between
+                    // this spoke's `NextFloat` and the next spoke's; the
+                    // `wants_npc_spawn` drain must not roll 522/523 again
+                    // (Audit-4 c9870/c9871).
+                    if env.get_good_world {
+                        let _ = rng.next_max(3);
+                    }
+                    fx.npc_spawns.push(CultistNpcSpawn {
+                        npc_type: 522,
+                        x: sx as i32,
+                        y: sy as i32 + 7,
+                        vx,
+                        vy,
+                        ai0: 0.0,
+                        ai1: phase,
+                        ai2: vx,
+                        ai3: vy,
+                        net_update: true,
+                    });
                 }
-                fx.npc_spawns.push(CultistNpcSpawn {
-                    npc_type: 522,
-                    x: sx as i32,
-                    y: sy as i32 + 7,
-                    vx,
-                    vy,
-                    ai0: 0.0,
-                    ai1: phase,
-                    ai2: vx,
-                    ai3: vy,
-                    net_update: true,
-                });
             }
         }
         s.ai1 += 1.0;
@@ -1573,7 +1613,14 @@ pub fn cultist_ai_step_with_extra(
             // `Next(py-20, py+21)` tile attempts. The pure step carries no
             // `&World`, so the scan runs only when the caller supplies the
             // tile view; without it the timer still advances (no draws).
-            if let Some(probe) = extra.tile_probe {
+            // A02-0052 — the scan is behind `Main.netMode != 1`: on a client
+            // no draws and no 523 (the facing above is outside the gate).
+            let scan_probe = if env.net_mode != 1 {
+                extra.tile_probe
+            } else {
+                None
+            };
+            if let Some(probe) = scan_probe {
                 let live = clones.iter().filter(|c| c.active).count() as i32;
                 let num50 = (live + 1).min(3);
                 let (b8x, b8y) = s.center();
@@ -1643,10 +1690,12 @@ pub fn cultist_ai_step_with_extra(
             out.net_update = true;
         }
         // The 523 scan is the only arm that can skip; with a probe it ran.
-        out.deferred_state = if extra.tile_probe.is_some() {
-            None
-        } else {
+        // A client never runs the scan (`Main.netMode == 1`, A02-0052) — that
+        // is the C# gate, not a deferral.
+        out.deferred_state = if env.net_mode != 1 && extra.tile_probe.is_none() {
             Some(8.0)
+        } else {
+            None
         };
     }
 
@@ -1681,6 +1730,7 @@ mod tests {
             expert: false,
             get_good_world: false,
             difficulty: 1.0,
+            net_mode: 0,
             target: 0,
             player_active: true,
             player_dead: false,
@@ -2953,5 +3003,193 @@ mod tests {
         assert_eq!(fx.clone_spawns.len(), 2, "num27 = 6 - 0 capped at 2");
         assert_eq!(clones[0].x, 500.0, "the inactive clone is not repositioned");
         assert_eq!(clones[0].y, 0.0);
+    }
+
+    /// A02-0052 — `Main.netMode == 1` (a client) skips the state 2/3/4
+    /// spawn blocks and their RNG: `:65679`/`:65715` (state 2, clones'
+    /// facing + 468 fan + boss 464), `:65760`/`:65794` (state 3, clone
+    /// fan + boss 467; the boss facing `:65789` is ungated) and `:65830`
+    /// (state 4, the whole burst incl. the 465).
+    #[test]
+    fn a02_0052_client_skips_state2_3_4_spawns_and_draws() {
+        let clone_at = |direction: i32| CultistClone {
+            who_am_i: 1,
+            x: 500.0,
+            y: 0.0,
+            vx: 0.0,
+            vy: 0.0,
+            ai0: 0.0,
+            ai1: 0.0,
+            local_ai1: 1.0,
+            direction,
+            sprite_direction: direction,
+            life: CLONE_LIFE_MAX,
+            net_update: false,
+            active: true,
+        };
+        let mut env = env_at(1000.0, 25.0);
+        env.net_mode = 1;
+
+        // State 2, fire tick ai[1] == 4: the clone's facing is inside the
+        // `:65679` gate, so it stays -1; no 468, no 464, no draws.
+        let mut s = boss();
+        s.local_ai0 = 1.0;
+        s.ai0 = 2.0;
+        s.ai1 = 4.0;
+        let mut clone = clone_at(-1);
+        let mut fx = CultistEffects::default();
+        let mut rng = UnifiedRandom::new(17);
+        let mut mirror = UnifiedRandom::new(17);
+        cultist_ai_step(&mut s, &env, std::slice::from_mut(&mut clone), &mut fx, &mut rng);
+        mirror_head_gate(&mut mirror);
+        assert_eq!(rng, mirror, "state 2 client: the head gate only");
+        assert!(fx.projectiles.is_empty(), "client spawns no 468/464");
+        assert_eq!((clone.direction, clone.sprite_direction), (-1, -1));
+        assert_eq!(s.ai1, 5.0, "the timer still advances");
+
+        // State 3, shot #2 tick ((ai[1]-4)/num2 == 2 -> ai[1] == 40,
+        // (40-4) % 18 == 0): the clone loop is inside `:65760`, the boss
+        // facing (`:65789`) is outside it, the 467 (`:65794`) is gated.
+        let mut s = boss();
+        s.local_ai0 = 1.0;
+        s.ai0 = 3.0;
+        s.ai1 = 40.0;
+        s.direction = -1;
+        s.sprite_direction = -1;
+        let mut clone = clone_at(-1);
+        let mut fx = CultistEffects::default();
+        let mut rng = UnifiedRandom::new(13);
+        let mut mirror = UnifiedRandom::new(13);
+        cultist_ai_step(&mut s, &env, std::slice::from_mut(&mut clone), &mut fx, &mut rng);
+        mirror_head_gate(&mut mirror);
+        assert_eq!(rng, mirror, "state 3 client: no 467 draws, no clone 468 draws");
+        assert!(fx.projectiles.is_empty());
+        assert_eq!((clone.direction, clone.sprite_direction), (-1, -1), "clone fan gated");
+        assert_eq!((s.direction, s.sprite_direction), (1, 1), "the boss still faces");
+
+        // State 4, ai[1] == 20: the whole burst is gated (`:65830`) — no
+        // clone facing, no 468, no 465, no draws.
+        let mut s = boss();
+        s.local_ai0 = 1.0;
+        s.ai0 = 4.0;
+        s.ai1 = 20.0;
+        let mut clone = clone_at(-1);
+        let mut fx = CultistEffects::default();
+        let mut rng = UnifiedRandom::new(23);
+        let mut mirror = UnifiedRandom::new(23);
+        cultist_ai_step(&mut s, &env, std::slice::from_mut(&mut clone), &mut fx, &mut rng);
+        mirror_head_gate(&mut mirror);
+        assert_eq!(rng, mirror, "state 4 client: head gate only");
+        assert!(fx.projectiles.is_empty());
+        assert_eq!((clone.direction, clone.sprite_direction), (-1, -1));
+    }
+
+    /// A02-0052 — `Main.netMode == 1` (a client): state 5 ring summon
+    /// (`:65896`), state 7 clone 5-fan (`:66078`) + 522 spokes (`:66100`),
+    /// state 8 523 scan (`:66154`) are skipped; the state-7 clone facing
+    /// (`:66073`) and the state-7/8 boss facing stay ungated; the
+    /// first-tick latch (`:65403-65407`) leaves `ai[0]` and `netUpdate`
+    /// alone.
+    #[test]
+    fn a02_0052_client_skips_state5_ring_state7_spokes_and_state8_scan() {
+        let clone_at = || CultistClone {
+            who_am_i: 1,
+            x: 500.0,
+            y: 0.0,
+            vx: 0.0,
+            vy: 0.0,
+            ai0: 0.0,
+            ai1: 0.0,
+            local_ai1: 1.0,
+            direction: -1,
+            sprite_direction: -1,
+            life: CLONE_LIFE_MAX,
+            net_update: false,
+            active: true,
+        };
+        let mut env = env_at(1000.0, 25.0);
+        env.net_mode = 1;
+
+        // State 5, ai[1] == 30: no 440 spawns, no 490, no teleport, no
+        // netUpdate; the invisible hold (`:65955-65957`) still pins alpha.
+        let mut s = boss();
+        s.local_ai0 = 1.0;
+        s.ai0 = 5.0;
+        s.ai1 = 30.0;
+        let mut clone = clone_at();
+        let before = (clone.x, clone.y);
+        let mut fx = CultistEffects::default();
+        let mut rng = UnifiedRandom::new(19);
+        let mut mirror = UnifiedRandom::new(19);
+        let out = cultist_ai_step(&mut s, &env, std::slice::from_mut(&mut clone), &mut fx, &mut rng);
+        mirror_head_gate(&mut mirror);
+        assert_eq!(rng, mirror, "state 5 client: head gate only");
+        assert!(fx.clone_spawns.is_empty() && fx.ritual_spawn.is_none());
+        assert_eq!(s.local_ai1, 0.0, "generation not bumped");
+        assert_eq!(s.ai0, 5.0, "no ring work: state stays 5");
+        assert_eq!(s.ai1, 31.0);
+        assert_eq!(s.alpha, 255);
+        assert!(!out.net_update);
+        assert_eq!((clone.x, clone.y), before, "clone not repositioned");
+
+        // State 7, shot #2 at ai[1] == 44 ((44-4)/20 == 2): the clone
+        // facing still runs on a client, the 5-fan and the 522 spokes are
+        // skipped with their NextFloat / getGoodWorld draws.
+        let mut s = boss();
+        s.local_ai0 = 1.0;
+        s.ai0 = 7.0;
+        s.ai1 = 44.0;
+        s.direction = -1;
+        let mut clone = clone_at();
+        let mut fx = CultistEffects::default();
+        let mut rng = UnifiedRandom::new(29);
+        let mut mirror = UnifiedRandom::new(29);
+        cultist_ai_step(&mut s, &env, std::slice::from_mut(&mut clone), &mut fx, &mut rng);
+        mirror_head_gate(&mut mirror);
+        assert_eq!(rng, mirror, "state 7 client: no clone fan, no NextFloat spokes");
+        assert!(fx.projectiles.is_empty() && fx.npc_spawns.is_empty());
+        assert_eq!((clone.direction, clone.sprite_direction), (1, 1), "clone facing still updates");
+        assert_eq!((s.direction, s.sprite_direction), (1, 1), "boss facing still updates");
+
+        // State 8, scan tick ai[1] == 4 with the ClearTiles probe: no 523
+        // and no tile draws; the boss facing still updates.
+        let mut s = boss();
+        s.local_ai0 = 1.0;
+        s.ai0 = 8.0;
+        s.ai1 = 4.0;
+        s.direction = -1;
+        let probe = ClearTiles;
+        let extra = CultistExtra {
+            sound_plays: true,
+            zombie_busy: 0,
+            tile_probe: Some(&probe),
+        };
+        let mut fx = CultistEffects::default();
+        let mut rng = UnifiedRandom::new(47);
+        let mut mirror = UnifiedRandom::new(47);
+        let out = cultist_ai_step_with_extra(&mut s, &env, &mut [], &mut fx, &mut rng, extra);
+        mirror_head_gate(&mut mirror);
+        assert_eq!(rng, mirror, "state 8 client: no tile draws");
+        assert!(fx.npc_spawns.is_empty(), "no 523 on a client");
+        assert_eq!((s.direction, s.sprite_direction), (1, 1), "boss facing still updates");
+        assert_eq!(out.deferred_state, None, "the client gate is not a deferral");
+
+        // First-tick latch: the client still sets localAI[0]/alpha/
+        // rotation but not ai[0] = -1 and not netUpdate; it falls into the
+        // idle state the same tick.
+        let mut s = boss();
+        let mut fx = CultistEffects::default();
+        let mut rng = UnifiedRandom::new(42);
+        let mut mirror = UnifiedRandom::new(42);
+        let out = cultist_ai_step(&mut s, &env, &mut [], &mut fx, &mut rng);
+        mirror_head_gate(&mut mirror);
+        let _ = mirror.next_range(-10, 11); // `:65399` latch sound pitch
+        assert_eq!(s.local_ai0, 1.0);
+        assert_eq!(s.alpha, 255);
+        assert_eq!(s.rotation, 0.0);
+        assert_eq!(s.ai0, 0.0, "a client never latches ai[0] = -1");
+        assert_eq!(s.ai1, 1.0, "the idle block runs the same tick");
+        assert!(!out.net_update, "no netUpdate from the latch");
+        assert_eq!(rng, mirror, "head gate + latch pitch only");
     }
 }

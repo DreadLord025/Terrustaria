@@ -6,8 +6,9 @@
 //! "Reports Page" header, the highlighted log area with the wrapped
 //! report rows + dividers (ListPadding 40), the scrollbar that attaches
 //! only when the content overflows (`Recalculate`, `:190-208`) and
-//! `GoToBottom` (`:125`) runs before layout after `SetScrollbar` (`:124`),
-//! leaving the view at the top, and the fat Back panel.
+//! `GoToBottom` (`:125`) runs after `SetScrollbar` (`:124`) on the laid-out
+//! detached list (`Append`, `:117`), opening the page at the bottom — and the
+//! fat Back panel.
 //!
 //! The reporters (`IProvideReports.GetReports`) are `Main.IssueReporter`
 //! (the [`GeneralIssueReporter`] below — the only non-Steam producer is
@@ -261,8 +262,9 @@ pub fn content_height(row_heights: &[f32]) -> f32 {
 
 /// `UIScrollbar.GoToBottom` (`UIScrollbar.cs:51-54`): `ViewPosition =
 /// _maxViewSize - _viewSize` (the setter clamps to `[0, max - view]`,
-/// `:45`). At the open it runs before layout (view = max = 0), so the page
-/// opens at the top; use this only after `SetView` has real sizes.
+/// `:45`). At the open `BuildPage` has already laid the list out
+/// (`Append`, `UIReportsPage.cs:117`) before `SetScrollbar` (`:124`), so
+/// `SetView` has real sizes and the page opens at the bottom (A08-0053).
 pub fn go_to_bottom(view_h: f32, content_h: f32) -> f32 {
     (content_h - view_h).max(0.0)
 }
@@ -291,9 +293,11 @@ pub(crate) fn log_content(log: &[f32; 4], rows: &[&Report], lookups: &Lookups) -
 
 /// [`log_content`] with the sticky attach latch (c1191) and the first
 /// (detached-width) pass returned alongside: `(attached, settled_content,
-/// detached_content)`. The C# `GoToBottom` (`UIReportsPage.cs:125`) runs
-/// from `BuildPage` before layout (`SetScrollbar` -> `SetView(0, 0)`), so it
-/// leaves `ViewPosition` at 0 and `open_reports` opens at the top (c23004).
+/// detached_content)`. The C# `GoToBottom` (`UIReportsPage.cs:125`) runs on
+/// the `SetScrollbar` view/max of that detached layout (`:117`/`:124`), so
+/// `open_reports` sets the initial `ReportsState::scroll` from
+/// `detached_content` (`go_to_bottom(log[3], detached_content)`, A08-0053);
+/// the attached pass (`Recalculate`, `:190-208`) only re-clamps it.
 pub(crate) fn log_content_latched(
     log: &[f32; 4],
     rows: &[&Report],
@@ -862,8 +866,8 @@ mod tests {
     }
 
     /// `GoToBottom`'s post-layout formula (`UIScrollbar.cs:51-54`) and the
-    /// attach rule (`Recalculate`, `:190-208`). At the open it is a
-    /// pre-layout no-op: `open_reports` starts the view at 0 (c23004).
+    /// attach rule (`Recalculate`, `:190-208`). `open_reports` starts the view
+    /// at the detached content's bottom (A08-0053); a short log stays at 0.
     #[test]
     fn the_go_to_bottom_formula_and_attach_rule() {
         assert_eq!(go_to_bottom(496.0, 1000.0), 504.0);

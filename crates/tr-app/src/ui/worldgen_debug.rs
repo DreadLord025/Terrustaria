@@ -202,11 +202,14 @@ pub(crate) fn click_at(screen: Vec2, mouse: Vec2) -> SearchClick {
     SearchClick::None
 }
 
-/// `SearchBox_OnRightClick` (`UIWrappedSearchBar.cs:231-238`): only the box
-/// panel subscribes `OnRightClick`.
+/// `SearchBox_OnRightClick` (`UIWrappedSearchBar.cs:231-238`): the box panel
+/// subscribes `OnRightClick`; the cancel cross is a `UIImageButton` with only
+/// `OnLeftClick`, so a right click there bubbles to the panel
+/// (`UIElement.RightClick`, `UIElement.cs:492-502`) — the whole box rect
+/// hits (A08-0418).
 pub(crate) fn search_box_hit(screen: Vec2, mouse: Vec2) -> bool {
     let box_rect = search_box_rect(layout(screen).search_bar);
-    in_rect(mouse, box_rect) && !in_rect(mouse, search_cancel_rect(box_rect))
+    in_rect(mouse, box_rect)
 }
 
 /// The `GenPassList` row count after `UpdateFilter` (`UIWorldGenDebug.cs:
@@ -410,6 +413,62 @@ pub(crate) fn pass_state_with(
     }
 }
 
+/// `OnUpdate`'s pass-list auto-scroll (`UIWorldGenDebug.cs:901-905`,
+/// `EnsurePassVisible` `:1079-1094`): when the completed-pass count changes,
+/// the row at that index (the next pass, `allPasses[GenPassResults.Count]`) is
+/// scrolled into view if it is about to fall off the bottom of the scroll
+/// panel and is visible under the search filter. `*last_pass_index` is the
+/// `LassPassIndex` latch; returns the new `UIScrollbar.ViewPosition` clamped
+/// by `SetView` (`UIScrollbar.cs:72-78`). `A08-0419`.
+pub(crate) fn ensure_pass_visible(
+    screen: Vec2,
+    feed: &DebugFeed,
+    search: &str,
+    scroll: f32,
+    last_pass_index: &mut usize,
+) -> f32 {
+    let rows = pass_rows(feed);
+    // `GenPassResults.Count` — one result per completed pass row (disabled
+    // rows append Skipped once the runner reaches them, `WorldGenerator.cs:
+    // 451-454`, exactly `pass_state`'s `completed`).
+    let count = rows
+        .iter()
+        .filter(|r| pass_state(*r, feed, "").completed)
+        .count();
+    if count == *last_pass_index {
+        return scroll;
+    }
+    *last_pass_index = count;
+    if count >= rows.len() {
+        return scroll;
+    }
+    let row = &rows[count];
+    // `searchVisible` is always true (`:767`); empty/whitespace matches all.
+    if !search.is_empty() && !elements::matches_search(row.name, search) {
+        return scroll;
+    }
+    let l = layout(screen);
+    let height = l.panel[3]; // `scrollPanel.GetDimensions().Height` (`:1088`)
+    // The row's `Top.Pixels`: its slot in the filtered `GenPassList`.
+    let top = rows[..count]
+        .iter()
+        .filter(|r| elements::matches_search(r.name, search))
+        .count() as f32
+        * ROW_HEIGHT;
+    if ROW_HEIGHT * 2.0 + top > scroll + height - 8.0 && top <= scroll + height - 8.0 {
+        let visible = rows
+            .iter()
+            .filter(|r| elements::matches_search(r.name, search))
+            .count();
+        return super::char_select::clamp_scroll(
+            top - (height - 8.0) + ROW_HEIGHT * 2.0,
+            l.list[3],
+            content_height(visible),
+        );
+    }
+    scroll
+}
+
 /// `Dev-worldgen.json` — `UIWorldGenDebug.Config` (`UIWorldGenDebug.cs:59-85`):
 /// `Path.Combine(Main.SavePath, "dev-worldgen.json")` (`:61`); `Main.SavePath` is
 /// `Main.WorldPath`'s parent (`Main.cs:1993`, `tr_core::save::default_world_dir`).
@@ -488,6 +547,10 @@ pub(crate) struct OverlayState {
     /// right click is swallowed after its snapshot icon deleted a snapshot
     /// (`:506-514`, `:541-544`).
     pub suppress_right_click: Option<usize>,
+    /// `UIWorldGenDebug.LassPassIndex` (`:769`, `:901-905`): the completed
+    /// pass count seen on the previous update — the `GenPassResults.Count !=
+    /// LassPassIndex` trigger of `EnsurePassVisible` (A08-0419).
+    pub last_pass_index: usize,
 }
 
 impl OverlayState {
@@ -962,7 +1025,9 @@ pub(crate) fn default_panel_colors() -> ([f32; 4], [f32; 4]) {
 /// RNG-order rule). `overlay` carries the live `Config.HighlightedPassNames`
 /// set (`PassState.highlighted`, `:271`) plus the click latches; `snapshots`
 /// is the controller's snapshot slice (`:472-514`) — `None` in the read-only
-/// driver (no snapshot store/pause controller, d86 scope).
+/// driver (no snapshot store/pause controller, d86 scope). `pulse` is the
+/// frame's live `UiPulse` (`Main.mouseTextColor`/`ThickMouse`, A08-0421) for
+/// the hovered row's fake-item tooltip.
 pub(crate) fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -976,6 +1041,7 @@ pub(crate) fn draw(
     shift_held: bool,
     scroll_drag: bool,
     handle_hover: &mut bool,
+    pulse: super::UiPulse,
 ) -> u32 {
     let l = layout(screen);
     let rows = pass_rows(feed);
@@ -1044,13 +1110,28 @@ pub(crate) fn draw(
         // Small `UIText.DrawSelf` (`UIText.cs:131-139`) draws at `Top -
         // 2 * _textScale`: the 0.5-scale index at +2 - 1 = +1, the 1.0-scale
         // name at +4 - 2 = +2.
-        hud_text(r, lookups, ix + 2.0, iy + 2.0 - 2.0 * 0.5, 0.5, text_col, &i.to_string());
-        hud_text(
+        // `UIText.DrawSelf` (`UIText.cs:126-159`) draws the four ±1.5 px
+        // shadow passes (`ChatManager.DrawColorCodedStringShadow`, spread
+        // 1.5, shadow alpha = text alpha) before the colour pass (A08-0420).
+        text::draw_border_string_faded(
             r,
             lookups,
+            BorderFont::Ui,
+            ix + 2.0,
+            iy + 2.0 - 2.0 * 0.5,
+            0.5,
+            &text::BORDER_STRING_SHADOW,
+            text_col,
+            &i.to_string(),
+        );
+        text::draw_border_string_faded(
+            r,
+            lookups,
+            BorderFont::Ui,
             ix + 32.0,
             iy + 4.0 - 2.0 * 1.0,
             1.0,
+            &text::BORDER_STRING_SHADOW,
             text_col,
             pass_row.name,
         );
@@ -1118,7 +1199,7 @@ pub(crate) fn draw(
     // that same item-tooltip box with the name in the rarity colour and the
     // description line(s) in white.
     if let Some((title, desc)) = hovered {
-        draw_fake_item_tooltip(r, lookups, mouse, &title, &desc, screen);
+        draw_fake_item_tooltip(r, lookups, mouse, &title, &desc, screen, pulse);
     }
     if hover_tick { 1 } else { 0 }
 }
@@ -1195,16 +1276,29 @@ fn draw_search_bar(
 /// raw fractional product is not what the sprite batch sees.
 const FAKE_TOOLTIP_BG: [f32; 4] = [21.0 / 255.0, 23.0 / 255.0, 74.0 / 255.0, 235.0 / 255.0];
 
+/// The final draw colour of one fake-tooltip snippet (A08-0421): the base line
+/// colour (title rarity or plain white) is scaled by `mouseTextColor/255` with
+/// the raw pulse as alpha (`Main.cs:20802`), while a `[c/HEX:...]` snippet keeps
+/// its own opaque colour (A = 255) untouched (`ColorTagHandler.cs:16`).
+fn fake_tooltip_span_color(color: [f32; 4], opaque: bool, tint: f32) -> [f32; 4] {
+    if opaque {
+        [color[0], color[1], color[2], 1.0]
+    } else {
+        [color[0] * tint, color[1] * tint, color[2] * tint, tint]
+    }
+}
+
 /// `TooltipElement.DrawSelf`'s fake item (`UIWorldGenDebug.cs:41-56`) drawn the
 /// way the C# renders it: `Main.DisplayAndGetFakeItem(StrongRed10)`
 /// (`Main.cs:20423-20434`) with a name override and an
 /// `ItemTooltip.FromHardcodedText` description, painted by
 /// `Main.MouseText_DrawItemTooltip` (`Main.cs:20718-20843`). The name line uses
 /// the StrongRed10 rarity colour (`item_name_color(TOOLTIP_ITEM_RARITY)`); each
-/// description line is the vanilla hardcoded white. The live
-/// `Main.ThickMouse`/`mouseTextColor` pulse is the front-end `UiPulse::default()`
-/// stand-in (this driver is handed no live pulse — same as the sibling
-/// front-end tooltips).
+/// description line is the vanilla hardcoded white. `pulse` is the frame's live
+/// `Main.mouseTextColor`/`ThickMouse` (`UiPulse`): the base line colour is
+/// scaled by `mouseTextColor/255` with the raw pulse as alpha (`Main.cs:20802`),
+/// while a `[c/HEX:...]` snippet keeps its own opaque colour
+/// (`ColorTagHandler.cs:16`) — A08-0421.
 pub(crate) fn draw_fake_item_tooltip(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -1212,6 +1306,7 @@ pub(crate) fn draw_fake_item_tooltip(
     title: &str,
     desc: &str,
     screen: Vec2,
+    pulse: super::UiPulse,
 ) {
     // `ItemTooltip.FromHardcodedText`: the name override plus the description's
     // newline-split lines. An empty description adds no blank row. Each line is
@@ -1224,16 +1319,18 @@ pub(crate) fn draw_fake_item_tooltip(
         0,
         &super::tooltip_lines2::TooltipWorld::STOCK,
     );
-    let mut lines: Vec<Vec<(String, [f32; 4])>> = vec![vec![(title.to_string(), name_color)]];
+    let mut lines: Vec<Vec<(String, [f32; 4], bool)>> =
+        vec![vec![(title.to_string(), name_color, false)]];
     for line in desc.split('\n') {
         if line.is_empty() {
             continue;
         }
-        let mut spans: Vec<(String, [f32; 4])> = Vec::new();
+        let mut spans: Vec<(String, [f32; 4], bool)> = Vec::new();
         for span in crate::chat::parse_message(line, [255, 255, 255]) {
             if span.text.is_empty() {
                 continue;
             }
+            let opaque = span.has_opaque_color();
             spans.push((
                 span.text,
                 [
@@ -1242,6 +1339,7 @@ pub(crate) fn draw_fake_item_tooltip(
                     span.color[2] as f32 / 255.0,
                     1.0,
                 ],
+                opaque,
             ));
         }
         lines.push(spans);
@@ -1253,7 +1351,7 @@ pub(crate) fn draw_fake_item_tooltip(
         // (`ChatManager.cs:118-128`).
         let line_w: f32 = spans
             .iter()
-            .map(|(text, _)| super::text::hud_text_width(r, lookups, text, 1.0))
+            .map(|(text, _, _)| super::text::hud_text_width(r, lookups, text, 1.0))
             .sum();
         w = w.max(line_w);
     }
@@ -1262,7 +1360,6 @@ pub(crate) fn draw_fake_item_tooltip(
     // (`Main.cs:20482-20493`); `MouseText_DrawItemTooltip` adds the box/text
     // layout (`:20774-20798`). The box is on (the setting defaults true,
     // `Main.cs:272`).
-    let pulse = super::UiPulse::default();
     let thick = if pulse.thick_mouse { 6.0 } else { 0.0 };
     let (rect, tx, ty) =
         super::tooltip::item_tooltip_layout(mouse + Vec2::splat(thick), w, h, screen, true);
@@ -1273,10 +1370,12 @@ pub(crate) fn draw_fake_item_tooltip(
     let mut line_y = 0.0;
     for spans in &lines {
         let mut pen = tx;
-        for (text, color) in spans {
-            let line = [color[0] * tint, color[1] * tint, color[2] * tint, tint];
+        for (text, color, opaque) in spans {
+            let line = fake_tooltip_span_color(*color, *opaque, tint);
             // `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:333-344`)
-            // at the interface `spread = 2`.
+            // at the interface `spread = 2`; the shadow colour is the line
+            // base colour times black (`ChatManager.cs:337`), so every snippet
+            // shadows at the raw pulse alpha.
             for dir in [(-2.0f32, 0.0f32), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
                 hud_text(
                     r,
@@ -1694,7 +1793,11 @@ mod tests {
         );
         assert_eq!(click_at(screen, Vec2::new(800.0, 500.0)), SearchClick::None);
         assert!(search_box_hit(screen, Vec2::new(sb[0] + 20.0, sb[1] + 14.0)));
-        assert!(!search_box_hit(screen, Vec2::new(cancel[0] + 12.0, cancel[1] + 12.0)));
+        // A08-0418: the cancel cross bubbles its right click to the box panel
+        // (`UIElement.RightClick`, `UIElement.cs:492-502`), so it is part of
+        // the right-click hit rect.
+        assert!(search_box_hit(screen, Vec2::new(cancel[0] + 12.0, cancel[1] + 12.0)));
+        assert!(!search_box_hit(screen, Vec2::new(800.0, 500.0)));
     }
 
     /// A08-0020 — `GenPassElement.OnLeftClick` / `OnRightClick`
@@ -2170,5 +2273,97 @@ mod tests {
         let dunes = *rows.iter().find(|r| r.name == "Dunes").unwrap();
         assert!(!dunes.enabled);
         assert!(!step_applies(&dual.steps[dunes.first_step], &dual));
+    }
+
+    /// A08-0419 — `OnUpdate`'s pass-list auto-scroll (`UIWorldGenDebug.cs:901-905`,
+    /// `EnsurePassVisible` `:1079-1094`): a completed-count change scrolls the
+    /// next row into view only when it is about to fall off the panel's bottom
+    /// edge, clamps by `SetView`, and skips rows the search filter hides.
+    #[test]
+    fn a08_0419_ensure_pass_visible_scrolls_on_completed_count_change() {
+        let screen = Vec2::new(1600.0, 900.0);
+        let mut f = feed();
+        let rows = pass_rows(&f);
+        let mut last = 0usize;
+        // No completed pass yet: the count has not changed, the scroll stays.
+        assert_eq!(ensure_pass_visible(screen, &f, "", 120.0, &mut last), 120.0);
+        assert_eq!(last, 0);
+        // Complete rows 0..=23: the row at index 24 (`Top = 24 * 32 = 768`) is
+        // within 8 px of the panel bottom (`height = 788` → `780`):
+        // `32*2 + 768 > 0 + 780 && 768 <= 0 + 780` → `768 - 780 + 64 = 52`.
+        f.completed_steps = applied_through(&f, rows[23].last_step);
+        assert_eq!(ensure_pass_visible(screen, &f, "", 0.0, &mut last), 52.0);
+        assert_eq!(last, 24);
+        // Same completed count: nothing moves even if the user scrolled away.
+        assert_eq!(ensure_pass_visible(screen, &f, "", 300.0, &mut last), 300.0);
+        // A query that filters the row out leaves the scroll alone; the latch
+        // still advances.
+        let mut last_filtered = 0usize;
+        assert_eq!(
+            ensure_pass_visible(screen, &f, "zzz-no-such-pass", 0.0, &mut last_filtered),
+            0.0
+        );
+        assert_eq!(last_filtered, 24);
+        // All rows completed (`count == rows.len()`): the early return.
+        f.completed_steps = usize::MAX;
+        let mut last_done = 24usize;
+        assert_eq!(ensure_pass_visible(screen, &f, "", 77.0, &mut last_done), 77.0);
+        assert_eq!(last_done, rows.len());
+    }
+
+    /// A08-0421 — `Main.cs:20751,20802` + `ColorTagHandler.cs:16`: the
+    /// fake-item tooltip reads the frame's live `UiPulse` (`mouseTextColor/255`)
+    /// for the title and plain description runs, while `[c/HEX:...]` spans keep
+    /// their own opaque colour unscaled; the draw no longer pins
+    /// `UiPulse::default()` and the driver feeds `d.pulse`.
+    #[test]
+    fn a08_0421_fake_tooltip_pulses_base_spans_and_not_color_tags() {
+        // mouseTextColor = 190, the pulse floor (`Main.cs:18496-18503`).
+        let tint = 190.0 / 255.0;
+        // Title (StrongRed10 rarity colour) and plain runs scale by the pulse.
+        let name = [1.0, 0.2, 0.4, 1.0];
+        assert_eq!(
+            fake_tooltip_span_color(name, false, tint),
+            [1.0 * tint, 0.2 * tint, 0.4 * tint, tint]
+        );
+        // The orange must-be-paused line (`UIWorldGenDebug.cs:643`).
+        let spans =
+            crate::chat::parse_message("[c/FFA500:Must be paused] plain", [255, 255, 255]);
+        assert_eq!(spans.len(), 2);
+        let tag = &spans[0];
+        assert!(tag.has_opaque_color());
+        let tag_color = [
+            tag.color[0] as f32 / 255.0,
+            tag.color[1] as f32 / 255.0,
+            tag.color[2] as f32 / 255.0,
+            1.0,
+        ];
+        assert_eq!(
+            fake_tooltip_span_color(tag_color, tag.has_opaque_color(), tint),
+            tag_color
+        );
+        let plain = [1.0, 1.0, 1.0, 1.0];
+        assert_eq!(
+            fake_tooltip_span_color(plain, spans[1].has_opaque_color(), tint),
+            [tint, tint, tint, tint]
+        );
+        let src = include_str!("worldgen_debug.rs");
+        let start = src
+            .find("pub(crate) fn draw_fake_item_tooltip(")
+            .expect("tooltip");
+        let end = src[start..]
+            .find("/// The per-row snapshot button")
+            .expect("end")
+            + start;
+        let body = &src[start..end];
+        assert!(body.contains("pulse: super::UiPulse,"));
+        assert!(!body.contains("UiPulse::default()"));
+        assert!(body.contains("span.has_opaque_color()"));
+        let flow = include_str!("../app/flow.rs");
+        let call = flow
+            .find("ui::worldgen_debug::draw(")
+            .expect("draw call");
+        let call_end = flow[call..].find(");").expect("call end") + call;
+        assert!(flow[call..call_end].contains("d.pulse,"));
     }
 }

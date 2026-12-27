@@ -48,7 +48,15 @@ pub fn database() -> &'static ItemDropDatabase {
 /// filters the rows through `CanShowItemDropInUI` (`ShouldShowItem`) and
 /// fills the hover `BestiaryNotes` from `GetConditionDescription`.
 pub fn drop_rows(net_id: i32) -> Vec<tr_core::loot::DropRateInfo> {
-    database().report_droprates(net_id)
+    let mut rows = database().report_droprates(net_id);
+    // A08-0108 — `BestiaryDatabaseNPCsPopulator.AddDropOverrides`
+    // (`:1987-1990`, called from `Main.cs:6856` after `Merge`): the Slimer
+    // (121) appends every `ItemDropBestiaryInfoElement` of the Corrupt Slime
+    // (81). The generated table has no registrations for 121 itself.
+    if net_id == 121 {
+        rows.extend(database().report_droprates(81));
+    }
+    rows
 }
 
 #[cfg(test)]
@@ -1023,5 +1031,17 @@ mod s1_e_14a_tests {
         }
         near(rate(&r, 5109), 1.0 / 7.0);
         near(rate(&r, 5385), 1.0 / 14.0);
+    }
+
+    /// A08-0108 — `BestiaryDatabaseNPCsPopulator.AddDropOverrides`
+    /// (`:1987-1990`) / `Main.cs:6855-6856`: the Slimer (121) copies every
+    /// drop row of the Corrupt Slime (81) in order.
+    #[test]
+    fn a08_0108_slimer_copies_corrupt_slime_drop_rows() {
+        assert!(database().rules_for_npc(121).is_empty(), "121 has no own rows");
+        let corrupt = drop_rows(81);
+        assert!(!corrupt.is_empty(), "Corrupt Slime rows exist");
+        assert!(corrupt.iter().any(|r| r.item_id == 23), "Gel row: {corrupt:?}");
+        assert_eq!(drop_rows(121), corrupt, "Slimer mirrors Corrupt Slime");
     }
 }

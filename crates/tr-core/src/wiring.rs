@@ -165,15 +165,11 @@ impl WireState {
             || self.yellow.contains(&(x, y))
     }
 
+    /// A05-0197: scans only the rect's cells through [`Self::get`] (O(width *
+    /// height), the same walk `TripWire`'s `_wireList` build does,
+    /// `Wiring.cs:542-553`) instead of filtering the whole colour set.
     fn any_in_rect(&self, left: i32, top: i32, width: i32, height: i32, color: WireColor) -> bool {
-        let set = match color {
-            WireColor::Red => &self.red,
-            WireColor::Blue => &self.blue,
-            WireColor::Green => &self.green,
-            WireColor::Yellow => &self.yellow,
-        };
-        set.iter()
-            .any(|&(x, y)| x >= left && x < left + width && y >= top && y < top + height)
+        (left..left + width).any(|x| (top..top + height).any(|y| self.get(x, y, color)))
     }
 
     /// The canonical colour order — [`WireColor`]'s declaration order
@@ -1158,11 +1154,16 @@ impl Wiring {
         if t.flags & crate::tile::FLAG_ACTUATOR == 0 {
             return None;
         }
-        Some(if t.inactive() {
+        let (drops, changed) = if t.inactive() {
             re_active_body(world, i, j, rng)
         } else {
             de_active_body(world, i, j, rng)
-        })
+        };
+        // `Wiring.cs:3303`/`:3314`: `NetMessage.SendTileSquare(-1, i, j)`.
+        if changed && self.net_mode != 0 {
+            self.tile_square_echoes.push((i, j, 1, 1));
+        }
+        Some(drops)
     }
 
     /// `PressurePlateHelper.MoveInto` (`PressurePlateHelper.cs:118-133`):
@@ -2252,9 +2253,18 @@ impl Wiring {
                     cap_x: anchor_x,
                     cap_y: anchor_y,
                 });
+                // A05-0198: `NPC.NewNPC` (`Wiring.cs:2429`) spawns the bird inline, so a
+                // later style-28 hit in the same update sees it in `NPC.MechSpawn`'s live
+                // `Main.npc` scan. Add the pending bird (14x14, placed at `x-7, y-14` by
+                // the app's `statue_npc`) to the snapshot so the next cap check matches.
+                self.npc_snapshot.push((
+                    anchor_x as f32 - 7.0,
+                    (anchor_y - 12) as f32 - 14.0,
+                    npc_id as u16,
+                ));
             }
                 34 => {
-                    // `:2359-2369`: the body becomes the flipped mushroom statue — tile
+                    // `:2432-2449`: the body becomes the flipped mushroom statue — tile
                     // 349, `frameX = col * 18 + 216`, `frameY = row * 18` — written
                     // whether or not the body tiles are active, exactly as the C# does.
                     for col in 0..2 {
@@ -2265,6 +2275,19 @@ impl Wiring {
                                 t.frame_y = (row * 18) as i16;
                             }
                         }
+                    }
+                    // A05-0104: `:2444` `Animation.NewTemporaryAnimation(0, 349,
+                    // num139, num138)` (no explicit relay at this site) and, on the
+                    // host, `:2445-2448` `SendTileSquare(-1, num139, num138, 2, 3)`.
+                    self.temporary_animation_requests.push(TemporaryAnimationRequest {
+                        animation_type: 0,
+                        tile_type: 349,
+                        x: num137,
+                        y: num136,
+                        relay: false,
+                    });
+                    if self.net_mode != 0 {
+                        self.tile_square_echoes.push((num137, num136, 2, 3));
                     }
                 }
             42 => {
@@ -2477,9 +2500,13 @@ impl Wiring {
                 world.set_tile_frame_x(x, y, world.tile_frame_x(x, y) + flip);
             }
         }
-        // `Wiring.cs:2583`: `Animation.NewTemporaryAnimation((num116 <= 0) ? 1 : 0,
-        // 349, num115, num114)` — the exact C# send (`Animation.cs:113-116` only,
-        // no explicit relay at this site).
+        // `Wiring.cs:2579-2583`: on the host `NetMessage.SendTileSquare(-1,
+        // num115, num114, 2, 3)` runs BEFORE `Animation.NewTemporaryAnimation`
+        // ((num116 <= 0) ? 1 : 0, 349, num115, num114) — the exact C# send
+        // (`Animation.cs:113-116` only, no explicit relay at this site).
+        if self.net_mode != 0 {
+            self.tile_square_echoes.push((num113, num112, 2, 3));
+        }
         self.temporary_animation_requests.push(TemporaryAnimationRequest {
             animation_type: if flip <= 0 { 1 } else { 0 },
             tile_type: 349,
@@ -2527,6 +2554,7 @@ impl Wiring {
         // `:1247-1257`: the aim animation — the edge columns swing the aim by
         // ±54, clamped at the top/bottom bands.
         let mut num38 = 0;
+        let mut frame_changed = false;
         if num31 == 3 {
             num38 = -54;
         }
@@ -2546,6 +2574,7 @@ impl Wiring {
                     world.set_tile_frame_y(k, l, world.tile_frame_y(k, l) + num38);
                 }
             }
+            frame_changed = true; // `:1278`
         }
         // `:1266-1277`: the ammo carousel swings the horizontal frames on the
         // firing columns of styles 3/4.
@@ -2557,6 +2586,12 @@ impl Wiring {
                     world.set_tile_frame_x(k, l, world.tile_frame_x(k, l) + carousel);
                 }
             }
+            frame_changed = true; // `:1291`
+        }
+        // `Wiring.cs:1293-1296`: `if (flag) NetMessage.SendTileSquare(-1, num33,
+        // num34, 4, 3)`.
+        if frame_changed && self.net_mode != 0 {
+            self.tile_square_echoes.push((num33, num34, 4, 3));
         }
         if num37 == -1 {
             return; // `:1279-1282`
@@ -2695,6 +2730,11 @@ impl Wiring {
                     world.set_tile_frame_x(k, l, world.tile_frame_x(k, l) + num57);
                 }
             }
+            // `Wiring.cs:1387-1390`: `if (flag3) NetMessage.SendTileSquare(-1,
+            // num53, num54, 3, 3)`.
+            if self.net_mode != 0 {
+                self.tile_square_echoes.push((num53, num54, 3, 3));
+            }
         }
         // `:1392-1415`: the gate — the static cooldown, then the per-tile one.
         if num56 == -1 || self.snowball_cannon_cooldown > 0 || !self.check_mech(num53, num54, 60)
@@ -2770,6 +2810,10 @@ impl Wiring {
             if let Some(t) = world.tile_mut(tx, ty) {
                 t.flags &= !crate::tile::FLAG_ACTIVE;
             }
+        }
+        // `WorldGen.cs:62778`: `NetMessage.SendTileSquare(-1, x, y, 1, 2)`.
+        if self.net_mode != 0 {
+            self.tile_square_echoes.push((i, y, 1, 2));
         }
         // `Wiring.SkipWire(i, j)` (`Wiring.cs:1492`) — AFTER the launch, and
         // only the hit cell (the C# does not skip `j + 1`).
@@ -2865,6 +2909,10 @@ impl Wiring {
     fn explosives(&mut self, world: &mut World, i: i32, j: i32) {
         // W4-g83: the cascade rides the wiring stream (the active genRand).
         crate::edit::kill_tile(world, i, j, true, self.rand_mut()); // `:2110` — no item drop
+        // `Wiring.cs:2111`: `NetMessage.SendTileSquare(-1, i, j)`.
+        if self.net_mode != 0 {
+            self.tile_square_echoes.push((i, j, 1, 1));
+        }
         self.push_device_shot(DeviceShot {
             kind: 108,
             x: i as f32 * 16.0 + 8.0,
@@ -2890,6 +2938,10 @@ impl Wiring {
         }
         // W4-g83: the cascade rides the wiring stream (the active genRand).
         crate::edit::kill_tile(world, i, j, true, self.rand_mut()); // `:3161`
+        // `Wiring.cs:3162`: `NetMessage.SendTileSquare(-1, i, j)`.
+        if self.net_mode != 0 {
+            self.tile_square_echoes.push((i, j, 1, 1));
+        }
         self.push_device_shot(DeviceShot {
             kind: 164,
             x: i as f32 * 16.0 + 8.0,
@@ -2976,6 +3028,10 @@ impl Wiring {
             self.skip.insert((i, j)); // `Wiring.SkipWire` (`:1696`)
             let flip: i32 = if world.tile_frame_x(i, j) != 0 { -18 } else { 18 };
             world.set_tile_frame_x(i, j, world.tile_frame_x(i, j) + flip);
+            // `:1702-1705`: on the host `SendTileSquare(-1, i, j, 1, 1)`.
+            if self.net_mode != 0 {
+                self.tile_square_echoes.push((i, j, 1, 1));
+            }
             // `:1706-1708`: `Animation.NewTemporaryAnimation(num94, 593, i, j)`
             // (num94 = 4 when the flip went +18, else 3) plus the site's
             // explicit `NetMessage.SendTemporaryAnimation`.
@@ -3021,6 +3077,10 @@ impl Wiring {
                 let (x, y) = (num131 + col, num130 + row);
                 world.set_tile_frame_x(x, y, world.tile_frame_x(x, y) + flip);
             }
+        }
+        // `:1736-1739`: on the host `SendTileSquare(-1, num133, num132, 2, 2)`.
+        if self.net_mode != 0 {
+            self.tile_square_echoes.push((num131, num130, 2, 2));
         }
         // `:1738-1742`: `Animation.NewTemporaryAnimation(num137, 594, num133,
         // num132)` (num137 = 4 when the flip went +36, else 3) plus the site's
@@ -3276,6 +3336,10 @@ impl Wiring {
                     let drops =
                         crate::edit::square_tile_frame_default(world, lamp_x, i, self.rand_mut());
                     self.push_actuation_drops(drops);
+                    // `Wiring.cs:803`: `NetMessage.SendTileSquare(-1, lampX, i)`.
+                    if self.net_mode != 0 {
+                        self.tile_square_echoes.push((lamp_x, i, 1, 1));
+                    }
                     let mut flag7 = !flag3 || flag6;
                     if flag6 {
                         // The faulty lamp: a random share of the on-lamps
@@ -3531,6 +3595,10 @@ impl Wiring {
                 self.hit_switch_hook(world, i, j, hook);
                 let drops = crate::edit::square_tile_frame_default(world, i, j, self.rand_mut());
                 self.push_actuation_drops(drops);
+                // `Wiring.cs:1015`: `NetMessage.SendTileSquare(-1, i, j)`.
+                if self.net_mode != 0 {
+                    self.tile_square_echoes.push((i, j, 1, 1));
+                }
             }
             // The wire lamp: the lit/unlit tile pair swaps types (`:1017-
             // 1032`) — only when NOT actuated (`if (!tile.actuator())`),
@@ -3539,6 +3607,10 @@ impl Wiring {
                 world.swap_tile_kind(i, j, if kind == 421 { 422 } else { 421 });
                 let drops = crate::edit::square_tile_frame_default(world, i, j, self.rand_mut());
                 self.push_actuation_drops(drops);
+                // `Wiring.cs:1022`/`:1030`: `NetMessage.SendTileSquare(-1, i, j)`.
+                if self.net_mode != 0 {
+                    self.tile_square_echoes.push((i, j, 1, 1));
+                }
             }
             // The logic lamp (419): `case 419` verbatim (`Wiring.cs:1053-1070`)
             // — `num50 = 18; if (frameX >= 18) num50 = -18; if (frameX == 36)
@@ -3558,6 +3630,10 @@ impl Wiring {
                 // stack (E5-4; the 144/421/422 arms above do the same).
                 let drops = crate::edit::square_tile_frame_default(world, i, j, self.rand_mut());
                 self.push_actuation_drops(drops);
+                // `Wiring.cs:1067`: `NetMessage.SendTileSquare(-1, i, j)`.
+                if self.net_mode != 0 {
+                    self.tile_square_echoes.push((i, j, 1, 1));
+                }
                 self.lamps_to_check.push_back((i, j));
             }
             // The statue (105): the style parse + the CheckMech cooldown + the
@@ -3707,6 +3783,10 @@ impl Wiring {
                     let drops =
                         crate::edit::square_tile_frame_default(world, i, j, self.rand_mut());
                     self.push_actuation_drops(drops);
+                    // `Wiring.cs:1047`: `NetMessage.SendTileSquare(-1, i, j)`.
+                    if self.net_mode != 0 {
+                        self.tile_square_echoes.push((i, j, 1, 1));
+                    }
                 }
                 // `return;` — outside the `!actuator` guard (`:1047`).
             }
@@ -3731,6 +3811,11 @@ impl Wiring {
                         world.set_tile_frame_y(x, y, f + num22);
                     }
                 }
+                // `Wiring.cs:1090`: `NetMessage.SendTileSquare(-1, num20 + 1,
+                // num21 + 1, 3)` — centered size 3 resolves to (num20, num21, 3, 3).
+                if self.net_mode != 0 {
+                    self.tile_square_echoes.push((num20, num21, 3, 3));
+                }
             }
             // The crystal block / glass platform family shift (452,
             // `:1095-1117`): the 3×3 anchor, the frameX ±54 by the anchor's
@@ -3751,6 +3836,11 @@ impl Wiring {
                         world.set_tile_frame_x(x, y, f + num15);
                     }
                 }
+                // `Wiring.cs:1112`: `NetMessage.SendTileSquare(-1, num13 + 1,
+                // num14 + 1, 3)` — centered size 3 resolves to (num13, num14, 3, 3).
+                if self.net_mode != 0 {
+                    self.tile_square_echoes.push((num13, num14, 3, 3));
+                }
             }
             // The detonator block shift (411, `:1119-1136`): the 2×2 anchor,
             // the frameX ±36 by the anchor's frameX, SkipWire 2×2.
@@ -3769,6 +3859,10 @@ impl Wiring {
                         let f = world.tile_frame_x(x, y);
                         world.set_tile_frame_x(x, y, f + num47);
                     }
+                }
+                // `Wiring.cs:1134`: `NetMessage.SendTileSquare(-1, num45, num46, 2, 2)`.
+                if self.net_mode != 0 {
+                    self.tile_square_echoes.push((num45, num46, 2, 2));
                 }
             }
             // ---- W4-c42 batch 1: the missing tile-mechanical arms, in C#
@@ -3800,6 +3894,10 @@ impl Wiring {
                     world.swap_tile_kind(i, j, 131);
                     let drops = crate::edit::square_tile_frame_default(world, i, j, self.rand_mut());
                     self.push_actuation_drops(drops);
+                    // `Wiring.cs:1432`: `NetMessage.SendTileSquare(-1, i, j)`.
+                    if self.net_mode != 0 {
+                        self.tile_square_echoes.push((i, j, 1, 1));
+                    }
                 }
             }
             // The inactive stone block (131 → 130, `Wiring.cs:1433-1439`):
@@ -3808,6 +3906,10 @@ impl Wiring {
                 world.swap_tile_kind(i, j, 130);
                 let drops = crate::edit::square_tile_frame_default(world, i, j, self.rand_mut());
                 self.push_actuation_drops(drops);
+                // `Wiring.cs:1440`: `NetMessage.SendTileSquare(-1, i, j)`.
+                if self.net_mode != 0 {
+                    self.tile_square_echoes.push((i, j, 1, 1));
+                }
             }
             // The trapdoor pair (386 closed / 387 open, `Wiring.cs:1440-
             // 1453`): `ShiftTrapdoor(playerAbove: true)` first, then
@@ -4061,7 +4163,11 @@ impl Wiring {
             // frameX ±66 (the lit/unlit sheet halves). The C# evaluates the
             // set test after case 235's switch and before case 429's.
             k if crate::tiledata::SET_TORCHES.has(k) => {
-                toggle_torch(world, i, j, None);
+                if let Some(rect) = toggle_torch(world, i, j, None) {
+                    if self.net_mode != 0 {
+                        self.tile_square_echoes.push(rect); // `:2999`
+                    }
+                }
             }
             // The wire bulb (429, `:1586-1624`): `frameX` steps by the
             // colour's bit — red +18/−18, green +36, blue +72, yellow +144 —
@@ -4098,6 +4204,10 @@ impl Wiring {
                 } else {
                     world.set_tile_frame_x(i, j, i32::from(tile_frame_x) - i32::from(num155));
                 }
+                // `Wiring.cs:1622`: `NetMessage.SendTileSquare(-1, i, j)`.
+                if self.net_mode != 0 {
+                    self.tile_square_echoes.push((i, j, 1, 1));
+                }
             }
             // The fireplace (405, `:3127-3155`).
             405 => self.toggle_fire_place(world, i, j),
@@ -4127,6 +4237,10 @@ impl Wiring {
                         world.set_tile_frame_x(x, y, f + num84);
                     }
                 }
+                // `Wiring.cs:1653`: `NetMessage.SendTileSquare(-1, num83, num84, 3, 2)`.
+                if self.net_mode != 0 {
+                    self.tile_square_echoes.push((num82, num83, 3, 2));
+                }
             }
             // The campfire (565, `:1656-1683`): the 2×2 anchor, frameX ±36,
             // SkipWire 2×2.
@@ -4151,6 +4265,10 @@ impl Wiring {
                         let f = world.tile_frame_x(x, y);
                         world.set_tile_frame_x(x, y, f + num127);
                     }
+                }
+                // `Wiring.cs:1681`: `NetMessage.SendTileSquare(-1, num127, num128, 2, 2)`.
+                if self.net_mode != 0 {
+                    self.tile_square_echoes.push((num125, num126, 2, 2));
                 }
             }
             // The hanging lantern (42 → `ToggleHangingLantern`, `:2900-2924`).
@@ -4195,11 +4313,19 @@ impl Wiring {
                 world.swap_tile_kind(i, j, 557);
                 let drops = crate::edit::square_tile_frame_default(world, i, j, self.rand_mut());
                 self.push_actuation_drops(drops);
+                // `Wiring.cs:2623`: `NetMessage.SendTileSquare(-1, i, j)`.
+                if self.net_mode != 0 {
+                    self.tile_square_echoes.push((i, j, 1, 1));
+                }
             }
             557 => {
                 world.swap_tile_kind(i, j, 546);
                 let drops = crate::edit::square_tile_frame_default(world, i, j, self.rand_mut());
                 self.push_actuation_drops(drops);
+                // `Wiring.cs:2628`: `NetMessage.SendTileSquare(-1, i, j)`.
+                if self.net_mode != 0 {
+                    self.tile_square_echoes.push((i, j, 1, 1));
+                }
             }
             // The weighted pressure-plate's big frame shift (506, `:2586-
             // 2619`): the 2×3 anchor from `frameY / 18 % 3`, the active+same-
@@ -4238,6 +4364,10 @@ impl Wiring {
                         world.set_tile_frame_x(x, y, f + num77);
                     }
                 }
+                // `Wiring.cs:2616`: `NetMessage.SendTileSquare(-1, num77, num76, 2, 3)`.
+                if self.net_mode != 0 {
+                    self.tile_square_echoes.push((num76, num75, 2, 3));
+                }
             }
             _ => {}
         }
@@ -4251,46 +4381,74 @@ impl Wiring {
 
     /// `Wiring.ToggleHolidayLight` (`Wiring.cs:2883-2898`): no SkipWire.
     fn toggle_holiday_light(&mut self, world: &mut World, i: i32, j: i32) {
-        toggle_holiday_light(world, i, j, None);
+        if let Some(rect) = toggle_holiday_light(world, i, j, None) {
+            if self.net_mode != 0 {
+                self.tile_square_echoes.push(rect); // `:2896`
+            }
+        }
     }
 
     /// `Wiring.ToggleHangingLantern` (`Wiring.cs:2900-2924`).
     fn toggle_hanging_lantern(&mut self, world: &mut World, i: i32, j: i32) {
         let mut skips = Vec::new();
-        toggle_hanging_lantern(world, i, j, None, Some(&mut skips));
+        if let Some(rect) = toggle_hanging_lantern(world, i, j, None, Some(&mut skips)) {
+            if self.net_mode != 0 {
+                self.tile_square_echoes.push(rect); // `:2922`
+            }
+        }
         self.skip.extend(skips);
     }
 
     /// `Wiring.Toggle2x2Light` (`Wiring.cs:2926-2960`).
     fn toggle_2x2_light(&mut self, world: &mut World, i: i32, j: i32) {
         let mut skips = Vec::new();
-        toggle_2x2_light(world, i, j, None, Some(&mut skips));
+        if let Some(rect) = toggle_2x2_light(world, i, j, None, Some(&mut skips)) {
+            if self.net_mode != 0 {
+                self.tile_square_echoes.push(rect); // `:2958`
+            }
+        }
         self.skip.extend(skips);
     }
 
     /// `Wiring.ToggleLampPost` (`Wiring.cs:2962-2984`).
     fn toggle_lamp_post(&mut self, world: &mut World, i: i32, j: i32) {
         let mut skips = Vec::new();
-        toggle_lamp_post(world, i, j, None, Some(&mut skips));
+        if let Some(rect) = toggle_lamp_post(world, i, j, None, Some(&mut skips)) {
+            if self.net_mode != 0 {
+                self.tile_square_echoes.push(rect); // `:2983`
+            }
+        }
         self.skip.extend(skips);
     }
 
     /// `Wiring.ToggleCandle` (`Wiring.cs:3003-3016`): no SkipWire.
     fn toggle_candle(&mut self, world: &mut World, i: i32, j: i32) {
-        toggle_candle(world, i, j, None);
+        if let Some(rect) = toggle_candle(world, i, j, None) {
+            if self.net_mode != 0 {
+                self.tile_square_echoes.push(rect); // `:3014`
+            }
+        }
     }
 
     /// `Wiring.ToggleLamp` (`Wiring.cs:3018-3044`).
     fn toggle_lamp(&mut self, world: &mut World, i: i32, j: i32) {
         let mut skips = Vec::new();
-        toggle_lamp(world, i, j, None, Some(&mut skips));
+        if let Some(rect) = toggle_lamp(world, i, j, None, Some(&mut skips)) {
+            if self.net_mode != 0 {
+                self.tile_square_echoes.push(rect); // `:3042`
+            }
+        }
         self.skip.extend(skips);
     }
 
     /// `Wiring.ToggleChandelier` (`Wiring.cs:3046-3081`).
     fn toggle_chandelier(&mut self, world: &mut World, i: i32, j: i32) {
         let mut skips = Vec::new();
-        toggle_chandelier(world, i, j, None, Some(&mut skips));
+        if let Some(rect) = toggle_chandelier(world, i, j, None, Some(&mut skips)) {
+            if self.net_mode != 0 {
+                self.tile_square_echoes.push(rect); // `:3080`
+            }
+        }
         self.skip.extend(skips);
     }
 
@@ -4300,7 +4458,12 @@ impl Wiring {
     fn toggle_camp_fire(&mut self, world: &mut World, i: i32, j: i32) {
         let mut skips = Vec::new();
         let mut drops = Vec::new();
-        toggle_campfire(world, i, j, None, Some(&mut skips), &mut drops, self.rand_mut());
+        let echo = toggle_campfire(world, i, j, None, Some(&mut skips), &mut drops, self.rand_mut());
+        if let Some(rect) = echo {
+            if self.net_mode != 0 {
+                self.tile_square_echoes.push(rect); // `:3124`
+            }
+        }
         self.skip.extend(skips);
         self.push_actuation_drops(drops);
     }
@@ -4308,7 +4471,11 @@ impl Wiring {
     /// `Wiring.ToggleFirePlace` (`Wiring.cs:3127-3155`).
     fn toggle_fire_place(&mut self, world: &mut World, i: i32, j: i32) {
         let mut skips = Vec::new();
-        toggle_fireplace(world, i, j, None, Some(&mut skips));
+        if let Some(rect) = toggle_fireplace(world, i, j, None, Some(&mut skips)) {
+            if self.net_mode != 0 {
+                self.tile_square_echoes.push(rect); // `:3154`
+            }
+        }
         self.skip.extend(skips);
     }
 
@@ -4349,6 +4516,10 @@ impl Wiring {
                 }
             }
         }
+        // `WorldGen.cs:51527`: `NetMessage.SendTileSquare(-1, num, num2, 2, 2)`.
+        if self.net_mode != 0 {
+            self.tile_square_echoes.push((num, num2, 2, 2));
+        }
     }
 
     /// `WorldGen.SwitchFountain` (`WorldGen.cs:51678-51726`): the fountain's
@@ -4383,6 +4554,10 @@ impl Wiring {
                     self.skip.insert((x, y));
                 }
             }
+        }
+        // `WorldGen.cs:51725`: `NetMessage.SendTileSquare(-1, num, num2, 2, 4)`.
+        if self.net_mode != 0 {
+            self.tile_square_echoes.push((num, num2, 2, 4));
         }
     }
 
@@ -4451,6 +4626,10 @@ impl Wiring {
                 }
             }
         }
+        // `WorldGen.cs:51675`: `NetMessage.SendTileSquare(-1, num3, num4, num, num2)`.
+        if self.net_mode != 0 {
+            self.tile_square_echoes.push((num3, num4, num, num2));
+        }
     }
 
     /// `WorldGen.SwitchMonolith` on the RIGHT-CLICK use path
@@ -4475,8 +4654,8 @@ impl Wiring {
     /// dial's anchor decodes from `frameX % 36 / 18` / `frameY % 54 / 18`,
     /// the whole 2×3 sprite is `SkipWire`'d, then the use path's compound
     /// gate (`:1150-1152`/:1170-1172) runs before
-    /// `Main.Sundialing()`/`Moondialing()`. `SendTileSquare` is net-only,
-    /// not ported.
+    /// `Main.Sundialing()`/`Moondialing()`; the `SendTileSquare(-1, num3,
+    /// num4, 2, 2)` echo queues on the host (`:1154`/`:1174`).
     fn wire_dial(
         &mut self,
         world: &mut World,
@@ -4506,13 +4685,18 @@ impl Wiring {
                 world.moondial_cooldown != 0, // `Main.moondialCooldown == 0`, `:1170`
             )
         };
-        if already_ff || cooling {
-            return; // `:1150-1152`/:1170-1172 false — no dial.
+        let slow = already_ff || cooling;
+        if !slow {
+            if sundial {
+                world.sundialing(); // Main.Sundialing, Main.cs:6169-6181
+            } else {
+                world.moondialing(); // Main.Moondialing, Main.cs:6184-6196
+            }
         }
-        if sundial {
-            world.sundialing(); // Main.Sundialing, Main.cs:6169-6181
-        } else {
-            world.moondialing(); // Main.Moondialing, Main.cs:6184-6196
+        // `Wiring.cs:1154`/`:1174`: `NetMessage.SendTileSquare(-1, num3,
+        // num4, 2, 2)` runs unconditionally (also when the dial refused).
+        if self.net_mode != 0 {
+            self.tile_square_echoes.push((x0, y0, 2, 2));
         }
     }
 
@@ -4540,14 +4724,22 @@ impl Wiring {
     /// the inactive bit sets and `SquareTileFrame(resetFrame: false)` runs —
     /// here the port's object-cascade slice, whose drops queue as events.
     fn de_active(&mut self, world: &mut World, i: i32, j: i32) {
-        let drops = de_active_body(world, i, j, &mut self.rand);
+        let (drops, changed) = de_active_body(world, i, j, &mut self.rand);
+        // `Wiring.cs:3301-3304`: `if (Main.netMode != 1) SendTileSquare(-1, i, j)`.
+        if changed && self.net_mode != 0 {
+            self.tile_square_echoes.push((i, j, 1, 1));
+        }
         self.push_actuation_drops(drops);
     }
 
     /// `Wiring.ReActive` (`Wiring.cs:3308-3316`): the unconditional
     /// re-activation plus the same `SquareTileFrame(resetFrame: false)`.
     fn re_active(&mut self, world: &mut World, i: i32, j: i32) {
-        let drops = re_active_body(world, i, j, &mut self.rand);
+        let (drops, changed) = re_active_body(world, i, j, &mut self.rand);
+        // `Wiring.cs:3312-3315`: `if (Main.netMode != 1) SendTileSquare(-1, i, j)`.
+        if changed && self.net_mode != 0 {
+            self.tile_square_echoes.push((i, j, 1, 1));
+        }
         self.push_actuation_drops(drops);
     }
 
@@ -4577,19 +4769,19 @@ fn de_active_body(
     i: i32,
     j: i32,
     rng: &mut UnifiedRandom,
-) -> Vec<crate::edit::ObjectDrop> {
+) -> (Vec<crate::edit::ObjectDrop>, bool) {
     let Some(t) = world.tile(i, j) else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
     if !t.active() {
-        return Vec::new();
+        return (Vec::new(), false);
     }
     // `Main.tile[i, j].type == 226 && j > worldSurface &&
     // !NPC.downedPlantBoss` (`:3280`): the tile-226 (LihzahrdBrick,
     // `TileID.cs:889`) pre-Plantera guard — the flag lives on `World`
     // (save.rs:461/:533).
     if t.kind == 226 && j as f64 > world.world_surface && !world.downed_plant_boss {
-        return Vec::new();
+        return (Vec::new(), false);
     }
     let mut flag = crate::tiledata::TILE_SOLID.has(t.kind) && !NOT_REALLY_SOLID.contains(&t.kind);
     if DEACTIVE_SOLID_EXCEPTIONS.contains(&t.kind) {
@@ -4606,7 +4798,7 @@ fn de_active_body(
         _ => true,
     };
     if !flag || !above_free {
-        return Vec::new();
+        return (Vec::new(), false);
     }
     if let Some(t) = world.tile_mut(i, j) {
         t.flags |= FLAG_INACTIVE;
@@ -4614,7 +4806,7 @@ fn de_active_body(
     // W4-g83: the actuation wake's framing dispatch (the seaweed tip
     // re-rolls) rides the caller's active genRand (`Wiring.cs:3300` runs
     // under the caller's `Main.rand`).
-    crate::edit::actuation_square_frame(world, i, j, rng)
+    (crate::edit::actuation_square_frame(world, i, j, rng), true)
 }
 
 /// `Wiring.ReActive`'s body (`Wiring.cs:3308-3316`) on the CALLER's RNG
@@ -4625,11 +4817,12 @@ fn re_active_body(
     i: i32,
     j: i32,
     rng: &mut UnifiedRandom,
-) -> Vec<crate::edit::ObjectDrop> {
+) -> (Vec<crate::edit::ObjectDrop>, bool) {
+    let existed = world.tile(i, j).is_some();
     if let Some(t) = world.tile_mut(i, j) {
         t.flags &= !FLAG_INACTIVE;
     }
-    crate::edit::actuation_square_frame(world, i, j, rng)
+    (crate::edit::actuation_square_frame(world, i, j, rng), existed)
 }
 
 /// `HitSwitch`'s negative-frame corner arithmetic (`Wiring.cs:314-325`):
@@ -4866,48 +5059,74 @@ fn dx_y_to_dir(dx: i32, dy: i32) -> u8 {
 // → the `Wiring.Toggle*` statics `Wiring.cs:2883-3155`) — W4-d6: the aiStyle-60
 // gun streams' tile walk calls it with a forced state (water off / slime on).
 // `forced` is the C# `bool? forcedStateWhereTrueIsOn`; the lit-state flag is
-// per-family (the OFF frame offset). The `NetMessage.SendTileSquare` tails are
-// MP-only. `skips` is the `doSkipWires` out-collector of the unified family
+// per-family (the OFF frame offset). The `NetMessage.SendTileSquare` tail is
+// returned as the echo rect (A05-0105); the `Wiring` wrappers queue it in
+// `tile_square_echoes` on the host, `try_toggle_light` callers discard it.
+// `skips` is the `doSkipWires` out-collector of the unified family
 // below: `Some` inserts every `Wiring.SkipWire` cell in C# order, `None` is
 // the gun streams' `skipWires: false`; the [`Wiring`] wrappers feed `self.skip`.
 
 /// `Wiring.ToggleTorch` (`Wiring.cs:2986-3001`): the ±66 frameX flip; the
 /// OFF state is `frameX >= 66`. The gate `!forced.HasValue || !forced.Value
 /// != flag` runs the flip only when the forced state differs from the
-/// current OFF flag.
-fn toggle_torch(world: &mut World, x: i32, y: i32, forced: Option<bool>) {
-    let Some(t) = world.tile(x, y) else { return };
+/// current OFF flag. Returns the `SendTileSquare(-1, ...)` rect when flipped
+/// (`Wiring.cs:2999`), for the caller's net echo.
+fn toggle_torch(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    forced: Option<bool>,
+) -> Option<(i32, i32, i32, i32)> {
+    let Some(t) = world.tile(x, y) else { return None };
     let off = t.frame_x >= 66;
     if forced.is_none() || forced == Some(off) {
         if let Some(t) = world.tile_mut(x, y) {
             t.frame_x += if t.frame_x < 66 { 66 } else { -66 };
         }
+        return Some((x, y, 1, 1));
     }
+    None
 }
 
 /// `Wiring.ToggleCandle` (`Wiring.cs:3003-3016`): the ±18 frameX flip on
 /// ONE cell (the C# writes only the clicked cell); OFF is `frameX > 0`.
-fn toggle_candle(world: &mut World, x: i32, y: i32, forced: Option<bool>) {
-    let Some(t) = world.tile(x, y) else { return };
+/// Returns the echo rect on flip: the C# `SendTileSquare(-1, i, j, 3)` is the
+/// centered-size overload -> `((i - 1, j - 1), 3×3)` (`NetMessage.cs:2781-2785`).
+fn toggle_candle(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    forced: Option<bool>,
+) -> Option<(i32, i32, i32, i32)> {
+    let Some(t) = world.tile(x, y) else { return None };
     let off = t.frame_x > 0;
     let delta: i16 = if off { -18 } else { 18 };
     if forced.is_none() || forced == Some(off) {
         if let Some(t) = world.tile_mut(x, y) {
             t.frame_x += delta;
         }
+        return Some((x - 1, y - 1, 3, 3));
     }
+    None
 }
 
 /// `Wiring.ToggleHolidayLight` (`Wiring.cs:2883-2898`): the ±54 frameX
-/// flip; OFF is `frameX >= 54`.
-fn toggle_holiday_light(world: &mut World, x: i32, y: i32, forced: Option<bool>) {
-    let Some(t) = world.tile(x, y) else { return };
+/// flip; OFF is `frameX >= 54`. Returns the echo rect on flip (`:2896`).
+fn toggle_holiday_light(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    forced: Option<bool>,
+) -> Option<(i32, i32, i32, i32)> {
+    let Some(t) = world.tile(x, y) else { return None };
     let off = t.frame_x >= 54;
     if forced.is_none() || forced == Some(off) {
         if let Some(t) = world.tile_mut(x, y) {
             t.frame_x += if t.frame_x < 54 { 54 } else { -54 };
         }
+        return Some((x, y, 1, 1));
     }
+    None
 }
 
 /// `WorldGen.TryToggleLight` (`WorldGen.cs:73790-73844`): the light-source
@@ -4937,15 +5156,15 @@ pub fn try_toggle_light(
     }
     let kind = t.kind;
     if crate::tiledata::SET_TORCHES.has(kind) {
-        toggle_torch(world, x, y, forced);
+        let _ = toggle_torch(world, x, y, forced);
         return true;
     }
     if crate::tiledata::SET_CAMPFIRES.has(kind) {
-        toggle_campfire(world, x, y, forced, skips, drops, rng);
+        let _ = toggle_campfire(world, x, y, forced, skips, drops, rng);
         return true;
     }
     // Each arm moves `skips` — the arms are exclusive (one family runs).
-    match kind {
+    let _ = match kind {
         33 | 49 | 174 | 372 | 646 => toggle_candle(world, x, y, forced),
         405 => toggle_fireplace(world, x, y, forced, skips),
         95 | 100 | 126 | 173 | 564 => toggle_2x2_light(world, x, y, forced, skips),
@@ -4955,7 +5174,7 @@ pub fn try_toggle_light(
         42 => toggle_hanging_lantern(world, x, y, forced, skips),
         149 => toggle_holiday_light(world, x, y, forced),
         _ => return false,
-    }
+    };
     true
 }
 // The mass wire operation (`Wiring.MassWireOperation` family) — W4-g50's 109
@@ -5367,19 +5586,22 @@ mod light_toggle_tests {
 // out-collector — the `Wiring` method wrappers pass `Some` and insert into
 // `self.skip` (the wire path's `doSkipWires = true`, `Wiring.cs:999`),
 // `try_toggle_light` passes the caller's sink (`None` = `skipWires: false`).
-// The `NetMessage.SendTileSquare` tails are MP-only, unported.
+// Each fn returns its `NetMessage.SendTileSquare` tail as an echo rect when the
+// flip ran (`Wiring.cs:2896`...`:3154`, A05-0105); the `Wiring` wrappers queue
+// it on the host.
 
 /// `Wiring.ToggleLamp` (`Wiring.cs:3018-3044`): the 1×3 floor lamp — the
 /// `frameY / 18` mod-3 anchor decode, the ±18 flip on all three cells;
 /// OFF is the clicked cell's `frameX > 0`. SkipWire ×3 (`:3038-3041`).
+/// Returns the echo rect on flip (`:3042`).
 fn toggle_lamp(
     world: &mut World,
     x: i32,
     y: i32,
     forced: Option<bool>,
     skips: Option<&mut Vec<(i32, i32)>>,
-) {
-    let Some(t) = world.tile(x, y) else { return };
+) -> Option<(i32, i32, i32, i32)> {
+    let Some(t) = world.tile(x, y) else { return None };
     let top = y - (t.frame_y as i32 / 18) % 3;
     let off = t.frame_x > 0;
     let delta: i16 = if off { -18 } else { 18 };
@@ -5394,31 +5616,34 @@ fn toggle_lamp(
                 skips.push((x, k));
             }
         }
+        return Some((x, top, 1, 3));
     }
+    None
 }
 
 /// `Wiring.ToggleChandelier` (`Wiring.cs:3046-3081`): the 3×3 chandelier —
 /// the mod-3 row/column anchor, the ±54 flip keyed on the ANCHOR's
 /// `frameX % 108 > 0`; the early-return gate form. SkipWire 3×3
-/// (`:3074-3077`, per cell after its write).
+/// (`:3074-3077`, per cell after its write). Returns the echo rect on flip:
+/// `SendTileSquare(-1, left + 1, top + 1, 3)` centered → `(left, top, 3, 3)`.
 fn toggle_chandelier(
     world: &mut World,
     x: i32,
     y: i32,
     forced: Option<bool>,
     skips: Option<&mut Vec<(i32, i32)>>,
-) {
-    let Some(t) = world.tile(x, y) else { return };
+) -> Option<(i32, i32, i32, i32)> {
+    let Some(t) = world.tile(x, y) else { return None };
     let top = y - (t.frame_y as i32 / 18) % 3;
     let mut col = t.frame_x as i32 % 108 / 18;
     if col > 2 {
         col -= 3;
     }
     let left = x - col;
-    let Some(a) = world.tile(left, top) else { return };
+    let Some(a) = world.tile(left, top) else { return None };
     let off = a.frame_x % 108 > 0;
     if forced.is_some() && forced != Some(off) {
-        return;
+        return None;
     }
     let delta: i16 = if off { -54 } else { 54 };
     let mut skips = skips;
@@ -5432,6 +5657,7 @@ fn toggle_chandelier(
             }
         }
     }
+    Some((left, top, 3, 3))
 }
 
 /// `Wiring.ToggleCampFire` (`Wiring.cs:3083-3125`): the 3×2 campfire — the
@@ -5451,20 +5677,20 @@ fn toggle_campfire(
     skips: Option<&mut Vec<(i32, i32)>>,
     drops: &mut Vec<crate::edit::ObjectDrop>,
     rng: &mut crate::UnifiedRandom,
-) {
-    let Some(t) = world.tile(x, y) else { return };
+) -> Option<(i32, i32, i32, i32)> {
+    let Some(t) = world.tile(x, y) else { return None };
     let kind = t.kind;
     if !crate::tiledata::SET_CAMPFIRES.has(kind) {
-        return; // `:3085-3088`
+        return None; // `:3085-3088`
     }
     let left = x - (t.frame_x as i32 % 54 / 18);
     let top = y - (t.frame_y as i32 % 36 / 18);
-    if !crate::edit::validate_tile_square(world, left, top, 3, 2, kind, drops, rng) {        return; // `:3095-3098`
+    if !crate::edit::validate_tile_square(world, left, top, 3, 2, kind, drops, rng) {        return None; // `:3095-3098`
     }
-    let Some(a) = world.tile(left, top) else { return };
+    let Some(a) = world.tile(left, top) else { return None };
     let off = a.frame_y >= 36;
     if forced.is_some() && forced != Some(off) {
-        return;
+        return None;
     }
     let delta: i16 = if off { -36 } else { 36 };
     let mut skips = skips;
@@ -5480,6 +5706,7 @@ fn toggle_campfire(
             }
         }
     }
+    Some((left, top, 3, 2)) // `:3124` SendTileSquare(-1, num5, num6, 3, 2)
 }
 
 /// `Wiring.ToggleFirePlace` (`Wiring.cs:3127-3155`): the 3×2 fireplace —
@@ -5492,14 +5719,14 @@ fn toggle_fireplace(
     y: i32,
     forced: Option<bool>,
     skips: Option<&mut Vec<(i32, i32)>>,
-) {
-    let Some(t) = world.tile(x, y) else { return };
+) -> Option<(i32, i32, i32, i32)> {
+    let Some(t) = world.tile(x, y) else { return None };
     let left = x - t.frame_x as i32 % 54 / 18;
     let top = y - t.frame_y as i32 % 36 / 18;
-    let Some(a) = world.tile(left, top) else { return };
+    let Some(a) = world.tile(left, top) else { return None };
     let off = a.frame_x >= 54;
     if forced.is_some() && forced != Some(off) {
-        return;
+        return None;
     }
     let delta: i16 = if off { -54 } else { 54 };
     let mut skips = skips;
@@ -5513,6 +5740,7 @@ fn toggle_fireplace(
             }
         }
     }
+    Some((left, top, 3, 2)) // `:3154` SendTileSquare(-1, num3, num4, 3, 2)
 }
 
 /// `Wiring.Toggle2x2Light` (`Wiring.cs:2926-2960`): the 2×2 lights
@@ -5525,15 +5753,15 @@ fn toggle_2x2_light(
     y: i32,
     forced: Option<bool>,
     skips: Option<&mut Vec<(i32, i32)>>,
-) {
-    let Some(t) = world.tile(x, y) else { return };
+) -> Option<(i32, i32, i32, i32)> {
+    let Some(t) = world.tile(x, y) else { return None };
     let top = y - (t.frame_y as i32 / 18) % 2;
     let mut col = t.frame_x as i32 / 18;
     if col > 1 {
         col -= 2;
     }
     let left = x - col;
-    let Some(a) = world.tile(left, top) else { return };
+    let Some(a) = world.tile(left, top) else { return None };
     let off = a.frame_x > 0;
     let delta: i16 = if off { -36 } else { 36 };
     if forced.is_none() || forced == Some(off) {
@@ -5547,7 +5775,9 @@ fn toggle_2x2_light(
                 skips.push(cell);
             }
         }
+        return Some((left, top, 2, 2)); // `:2958`
     }
+    None
 }
 
 /// `Wiring.ToggleLampPost` (`Wiring.cs:2962-2984`): the 1×6 lamp post —
@@ -5559,13 +5789,13 @@ fn toggle_lamp_post(
     y: i32,
     forced: Option<bool>,
     skips: Option<&mut Vec<(i32, i32)>>,
-) {
-    let Some(t) = world.tile(x, y) else { return };
+) -> Option<(i32, i32, i32, i32)> {
+    let Some(t) = world.tile(x, y) else { return None };
     let top = y - t.frame_y as i32 / 18;
     let off = t.frame_x > 0;
     let delta: i16 = if off { -18 } else { 18 };
     if forced.is_some() && forced != Some(off) {
-        return;
+        return None;
     }
     let mut skips = skips;
     for k in top..top + 6 {
@@ -5576,6 +5806,7 @@ fn toggle_lamp_post(
             skips.push((x, k));
         }
     }
+    Some((x, top, 1, 6)) // `:2983` SendTileSquare(-1, i, num, 1, 6)
 }
 
 /// `Wiring.ToggleHangingLantern` (`Wiring.cs:2900-2924`): the 1×2 lantern
@@ -5587,8 +5818,8 @@ fn toggle_hanging_lantern(
     y: i32,
     forced: Option<bool>,
     skips: Option<&mut Vec<(i32, i32)>>,
-) {
-    let Some(t) = world.tile(x, y) else { return };
+) -> Option<(i32, i32, i32, i32)> {
+    let Some(t) = world.tile(x, y) else { return None };
     let top = y - (t.frame_y as i32 / 18) % 2;
     let off = t.frame_x > 0;
     let delta: i16 = if off { -18 } else { 18 };
@@ -5602,7 +5833,9 @@ fn toggle_hanging_lantern(
             skips.push((x, top));
             skips.push((x, top + 1));
         }
+        return Some((x, top, 1, 2)); // `:2922`
     }
+    None
 }
 
 /// `ItemID.Sets.ItemsThatShouldNotBeInInventory` (`ID/ItemID.cs:70`): the
@@ -6397,6 +6630,21 @@ mod tests {
                 "a {cut}-byte prefix must not parse"
             );
         }
+    }
+
+    #[test]
+    fn a05_0197_any_in_rect_scans_only_the_rect_cells() {
+        // A05-0197: `any_in_rect` walks the rect through `get` (the same
+        // cells `TripWire`'s `_wireList` build scans, `Wiring.cs:542-553`),
+        // so wires elsewhere in the colour set neither match nor cost a scan.
+        let mut ws = WireState::default();
+        ws.set(100, 100, WireColor::Red, true);
+        ws.set(5, 5, WireColor::Blue, true);
+        assert!(!ws.any_in_rect(0, 0, 10, 10, WireColor::Red));
+        assert!(ws.any_in_rect(0, 0, 10, 10, WireColor::Blue));
+        assert!(ws.any_in_rect(95, 95, 10, 10, WireColor::Red));
+        assert!(!ws.any_in_rect(100, 100, 0, 5, WireColor::Red), "empty width");
+        assert!(!ws.any_in_rect(100, 100, 5, 5, WireColor::Green));
     }
 }
 
@@ -7700,6 +7948,89 @@ mod statue_tests {
             1,
             "the actuated block does not count"
         );
+    }
+
+    #[test]
+    fn a05_0104_style_34_mushroom_statue_queues_animation_and_tile_square() {
+        // `Wiring.cs:2444-2448`: after the 2×3 rewrite to tile 349,
+        // `Animation.NewTemporaryAnimation(0, 349, num139, num138)` always
+        // runs; the host also sends `SendTileSquare(-1, num139, num138, 2, 3)`.
+        let mut w = world_with_statue(34, 0);
+        let mut host = Wiring::new();
+        host.set_net_mode(2);
+        host.seed_rand(1);
+        host.trip_wire(&mut w, 9, 20, 1, 1);
+        assert_eq!(
+            host.take_temporary_animations(),
+            vec![TemporaryAnimationRequest {
+                animation_type: 0,
+                tile_type: 349,
+                x: 10,
+                y: 20,
+                relay: false,
+            }]
+        );
+        assert_eq!(host.take_tile_square_echoes(), vec![(10, 20, 2, 3)]);
+
+        // Single-player: `Main.netMode != 2`, so the animation still queues
+        // and no net echo is emitted.
+        let mut w_sp = world_with_statue(34, 0);
+        let mut sp = Wiring::new();
+        sp.seed_rand(1);
+        sp.trip_wire(&mut w_sp, 9, 20, 1, 1);
+        assert_eq!(sp.take_temporary_animations().len(), 1);
+        assert!(sp.take_tile_square_echoes().is_empty());
+    }
+
+    #[test]
+    fn a05_0198_style_28_cap_sees_pending_birds_in_the_same_flood() {
+        // `Wiring.cs:2426-2431`: the style-28 `NPC.MechSpawn(74)` reads the
+        // live `Main.npc` list, and `NPC.NewNPC` spawns the rolled bird inline.
+        // Nine birds far away pass the global cap once; the first statue's
+        // bird becomes the 10th and blocks a second style-28 statue later in
+        // the SAME flood — before any `SelectRandom` draw.
+        let mut w = world_with_statue_xy(28, 0, 10, 20);
+        let i = w.index(14, 20);
+        w.tiles[i] = Tile {
+            kind: 105,
+            frame_x: (28 * 36) as i16,
+            frame_y: 0,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        for x in 11..=13 {
+            w.wires.set(x, 20, WireColor::Red, true);
+        }
+        w.wires.set(14, 20, WireColor::Red, true);
+        let seed = 0x28_B1_2D;
+        let mut wiring = Wiring::new();
+        wiring.seed_rand(seed);
+        let far: Vec<(f32, f32, u16)> =
+            (0..9).map(|k| (1500.0 + k as f32 * 4.0, 1500.0, 74u16)).collect();
+        wiring.set_npc_mech_snapshot(far);
+        wiring.trip_wire(&mut w, 9, 20, 1, 1);
+        let spawns = wiring.take_statue_spawns();
+        assert_eq!(
+            spawns,
+            vec![StatueSpawn::Npc {
+                x: ANCHOR_X,
+                y: ANCHOR_Y - 12,
+                npc_id: {
+                    let mut manual = Wiring::new();
+                    manual.seed_rand(seed);
+                    manual.select_random(&[74, 297, 298])
+                },
+                cap_ids: &[74],
+                cap_x: ANCHOR_X,
+                cap_y: ANCHOR_Y,
+            }],
+            "the first bird spawns; the second statue is blocked by the live cap"
+        );
+        let mut manual = Wiring::new();
+        manual.seed_rand(seed);
+        let _ = manual.select_random(&[74, 297, 298]);
+        assert_eq!(wiring.rand, manual.rand, "the blocked second statue draws nothing");
+        assert_eq!(wiring.npc_snapshot.len(), 10, "the pending bird joined the snapshot");
     }
 }
 
@@ -9846,27 +10177,27 @@ mod w4_c42_batch1_tests {
         // Lit campfire (anchor frameY 0 < 36 → off=false): forced ON
         // (Some(true)) refuses — no flip, no skips.
         let mut skips = Vec::new();
-        toggle_campfire(&mut w, 10, 20, Some(true), Some(&mut skips), &mut drops, &mut rng);
+        let _ = toggle_campfire(&mut w, 10, 20, Some(true), Some(&mut skips), &mut drops, &mut rng);
         assert_eq!(w.tile_frame_y(10, 20), 0, "forced ON on a lit body refuses");
         assert!(skips.is_empty(), "no SkipWire on refusal");
         // Forced OFF (Some(false)) flips the whole body + collects the skips.
-        toggle_campfire(&mut w, 10, 20, Some(false), Some(&mut skips), &mut drops, &mut rng);
+        let _ = toggle_campfire(&mut w, 10, 20, Some(false), Some(&mut skips), &mut drops, &mut rng);
         assert_eq!(w.tile_frame_y(10, 20), 36, "forced OFF unlit the body");
         assert_eq!(skips.len(), 6, "the 3×2 skip set");
         // None (the wire path) flips back.
-        toggle_campfire(&mut w, 10, 20, None, None, &mut drops, &mut rng);
+        let _ = toggle_campfire(&mut w, 10, 20, None, None, &mut drops, &mut rng);
         assert_eq!(w.tile_frame_y(10, 20), 0, "null forced flips");
         // The single-cell families carry the same gate: the holiday light
         // (149, OFF = frameX >= 54) and the candle (33, OFF = frameX > 0).
         put(&mut w, 20, 20, 149, 0, 0);
-        toggle_holiday_light(&mut w, 20, 20, Some(true));
+        let _ = toggle_holiday_light(&mut w, 20, 20, Some(true));
         assert_eq!(w.tile_frame_x(20, 20), 0, "forced ON on a lit light refuses");
-        toggle_holiday_light(&mut w, 20, 20, Some(false));
+        let _ = toggle_holiday_light(&mut w, 20, 20, Some(false));
         assert_eq!(w.tile_frame_x(20, 20), 54, "forced OFF flips +54");
         put(&mut w, 21, 20, 33, 18, 0);
-        toggle_candle(&mut w, 21, 20, Some(false));
+        let _ = toggle_candle(&mut w, 21, 20, Some(false));
         assert_eq!(w.tile_frame_x(21, 20), 18, "forced OFF on an OFF candle refuses");
-        toggle_candle(&mut w, 21, 20, Some(true));
+        let _ = toggle_candle(&mut w, 21, 20, Some(true));
         assert_eq!(w.tile_frame_x(21, 20), 0, "forced ON re-lights (−18)");
         // The anchor-keyed families: the chandelier (34) reads the anchor's
         // `% 108` flag, not the clicked cell's.
@@ -9876,9 +10207,9 @@ mod w4_c42_batch1_tests {
             }
         }
         // Click the middle cell (frameX 18): anchor (30, 20), frameX 0 → lit.
-        toggle_chandelier(&mut w, 31, 21, Some(true), None);
+        let _ = toggle_chandelier(&mut w, 31, 21, Some(true), None);
         assert_eq!(w.tile_frame_x(30, 20), 0, "the anchor gate refused");
-        toggle_chandelier(&mut w, 31, 21, Some(false), None);
+        let _ = toggle_chandelier(&mut w, 31, 21, Some(false), None);
         assert_eq!(w.tile_frame_x(30, 20), 54, "forced OFF flipped the 3×3");
         assert_eq!(w.tile_frame_x(32, 22), 54 + 36, "every cell rode the ±54");
     }
@@ -11179,5 +11510,219 @@ mod c29477_net_mode_guard_tests {
         assert!(w.take_hopper_requests().is_empty());
         assert!(w.take_extractinator_requests().is_empty());
         assert!(w.take_switch_track_flips().is_empty());
+    }
+
+    #[test]
+    fn a05_0105_hit_wire_single_queues_tile_square_echoes_on_host() {
+        // A05-0105: every C# `NetMessage.SendTileSquare(-1, ...)` of
+        // HitWireSingle / Toggle* / DeActive / ReActive / CheckLogicGate /
+        // the WorldGen switches now queues a `tile_square_echoes` entry on a
+        // non-SP mirror, with the C# rect (centered-size overloads resolved,
+        // `NetMessage.cs:2781-2785`).
+        let mut w = world();
+        let mut wiring = Wiring::new();
+        wiring.set_net_mode(2);
+        wiring.seed_rand(1);
+        // 144 timer (`Wiring.cs:1015`), 421/422 wire lamps (`:1022`/`:1030`).
+        put(&mut w, 10, 10, 144, 0, 0);
+        wiring.hit_wire_single(&mut w, 10, 10);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(10, 10, 1, 1)], "144");
+        put(&mut w, 10, 10, 421, 0, 0);
+        wiring.hit_wire_single(&mut w, 10, 10);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(10, 10, 1, 1)], "421");
+        put(&mut w, 10, 10, 422, 0, 0);
+        wiring.hit_wire_single(&mut w, 10, 10);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(10, 10, 1, 1)], "422");
+        // 419 logic lamp (`:1067`), 255..268 type pair (`:1047`).
+        put(&mut w, 10, 10, 419, 0, 0);
+        wiring.hit_wire_single(&mut w, 10, 10);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(10, 10, 1, 1)], "419");
+        put(&mut w, 10, 10, 255, 0, 0);
+        wiring.hit_wire_single(&mut w, 10, 10);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(10, 10, 1, 1)], "255");
+        // 130/131 stone blocks (`:1432`/`:1440`).
+        put(&mut w, 10, 10, 130, 0, 0);
+        wiring.hit_wire_single(&mut w, 10, 10);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(10, 10, 1, 1)], "130");
+        put(&mut w, 10, 10, 131, 0, 0);
+        wiring.hit_wire_single(&mut w, 10, 10);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(10, 10, 1, 1)], "131");
+        // 406/452 3x3 frame shifts (`:1090`/`:1112`, centered size 3),
+        // 411 2x2 (`:1134`), 244 3x2 (`:1653`), 565 2x2 (`:1681`).
+        put(&mut w, 20, 20, 406, 0, 0);
+        wiring.hit_wire_single(&mut w, 20, 20);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(20, 20, 3, 3)], "406");
+        put(&mut w, 20, 20, 452, 0, 0);
+        wiring.hit_wire_single(&mut w, 20, 20);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(20, 20, 3, 3)], "452");
+        put(&mut w, 20, 20, 411, 0, 0);
+        wiring.hit_wire_single(&mut w, 20, 20);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(20, 20, 2, 2)], "411");
+        put(&mut w, 20, 20, 244, 0, 0);
+        wiring.hit_wire_single(&mut w, 20, 20);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(20, 20, 3, 2)], "244");
+        put(&mut w, 20, 20, 565, 0, 0);
+        wiring.hit_wire_single(&mut w, 20, 20);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(20, 20, 2, 2)], "565");
+        // 429 wire bulb (`:1622`), 546/557 grates (`:2623`/`:2628`).
+        put(&mut w, 20, 20, 429, 0, 0);
+        wiring.current_color = 1;
+        wiring.hit_wire_single(&mut w, 20, 20);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(20, 20, 1, 1)], "429");
+        put(&mut w, 20, 20, 546, 0, 0);
+        wiring.hit_wire_single(&mut w, 20, 20);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(20, 20, 1, 1)], "546");
+        put(&mut w, 20, 20, 557, 0, 0);
+        wiring.hit_wire_single(&mut w, 20, 20);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(20, 20, 1, 1)], "557");
+        // 593 1x1 / 594 2x2 volcano traps (`:1704`/`:1738`).
+        put(&mut w, 20, 20, 593, 0, 0);
+        wiring.hit_wire_single(&mut w, 20, 20);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(20, 20, 1, 1)], "593");
+        for dx in 0..2 {
+            for dy in 0..2 {
+                put(&mut w, 20 + dx, 20 + dy, 594, (dx * 18) as i16, (dy * 18) as i16);
+            }
+        }
+        wiring.hit_wire_single(&mut w, 20, 20);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(20, 20, 2, 2)], "594");
+        // 349 mushroom statue flip (`:2581`).
+        put(&mut w, 20, 20, 349, 0, 0);
+        wiring.hit_wire_single(&mut w, 20, 20);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(20, 20, 2, 3)], "349");
+        // 506 weighted pressure plate (`:2616`) — 2x3 active same-kind body.
+        for dx in 0..2 {
+            for dy in 0..3 {
+                put(&mut w, 30 + dx, 20 + dy, 506, (dx * 18) as i16, (dy * 18) as i16);
+            }
+        }
+        wiring.hit_wire_single(&mut w, 30, 20);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(30, 20, 2, 3)], "506");
+        // 209 cannon / 212 snowball cannon frame shifts (`:1295`/`:1389`).
+        put(&mut w, 10, 30, 209, 0, 0);
+        wiring.hit_wire_single(&mut w, 10, 30);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(10, 30, 4, 3)], "209");
+        put(&mut w, 10, 30, 212, 36, 0);
+        wiring.hit_wire_single(&mut w, 10, 30);
+        // frameX 36 -> num51 = 36 % 54 / 18 = 2, so num53 = 10 - 2 = 8
+        // (`Wiring.cs:1347-1354`, `:1389`).
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(8, 30, 3, 3)], "212");
+        // 356 dial (`:1154`): the echo runs even when the dial is refused.
+        put(&mut w, 10, 30, 356, 0, 0);
+        w.fast_forward_to_dawn = true;
+        wiring.hit_wire_single(&mut w, 10, 30);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(10, 30, 2, 2)], "356");
+        // 141/210 explosives (`:2111`/`:3162`), 216 rocket (`WorldGen.cs:62778`).
+        put(&mut w, 10, 30, 141, 0, 0);
+        wiring.hit_wire_single(&mut w, 10, 30);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(10, 30, 1, 1)], "141");
+        put(&mut w, 10, 30, 210, 0, 0);
+        wiring.hit_wire_single(&mut w, 10, 30);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(10, 30, 1, 1)], "210");
+        put(&mut w, 10, 30, 216, 0, 0);
+        wiring.hit_wire_single(&mut w, 10, 30);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(10, 30, 1, 2)], "216");
+        // Toggle* family (`:2896`-`:3154`): 33 candle is the centered-size-3
+        // overload -> (x - 1, y - 1, 3, 3).
+        put(&mut w, 10, 40, 33, 0, 0);
+        wiring.hit_wire_single(&mut w, 10, 40);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(9, 39, 3, 3)], "33");
+        for dx in 0..3 {
+            for dy in 0..3 {
+                put(&mut w, 20 + dx, 40 + dy, 34, (dx * 18) as i16, (dy * 18) as i16);
+            }
+        }
+        wiring.hit_wire_single(&mut w, 20, 40);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(20, 40, 3, 3)], "34");
+        for k in 0..3 {
+            put(&mut w, 30, 40 + k, 93, 0, (k * 18) as i16);
+        }
+        wiring.hit_wire_single(&mut w, 30, 40);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(30, 40, 1, 3)], "93");
+        for k in 0..6 {
+            put(&mut w, 40, 40 + k, 92, 0, (k * 18) as i16);
+        }
+        wiring.hit_wire_single(&mut w, 40, 40);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(40, 40, 1, 6)], "92");
+        for k in 0..2 {
+            put(&mut w, 50, 40 + k, 42, 0, (k * 18) as i16);
+        }
+        wiring.hit_wire_single(&mut w, 50, 40);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(50, 40, 1, 2)], "42");
+        for dx in 0..2 {
+            for dy in 0..2 {
+                put(&mut w, 10 + dx, 50 + dy, 95, (dx * 18) as i16, (dy * 18) as i16);
+            }
+        }
+        wiring.hit_wire_single(&mut w, 10, 50);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(10, 50, 2, 2)], "95");
+        put(&mut w, 20, 50, 149, 0, 0);
+        wiring.hit_wire_single(&mut w, 20, 50);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(20, 50, 1, 1)], "149");
+        for dx in 0..3 {
+            for dy in 0..2 {
+                put(&mut w, 30 + dx, 50 + dy, 405, (dx * 18) as i16, (dy * 18) as i16);
+            }
+        }
+        wiring.hit_wire_single(&mut w, 30, 50);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(30, 50, 3, 2)], "405");
+        for dx in 0..3 {
+            for dy in 0..2 {
+                put(&mut w, 40 + dx, 50 + dy, 215, (dx * 18) as i16, (dy * 18) as i16);
+            }
+        }
+        wiring.hit_wire_single(&mut w, 40, 50);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(40, 50, 3, 2)], "215");
+        // SwitchMB (`WorldGen.cs:51527`), SwitchMonolith (`:51675`),
+        // SwitchFountain (`:51725`).
+        for dx in 0..2 {
+            for dy in 0..2 {
+                put(&mut w, 10 + dx, 20 + dy, 35, 0, 0);
+            }
+        }
+        wiring.hit_wire_single(&mut w, 10, 20);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(10, 20, 2, 2)], "35");
+        for dx in 0..2 {
+            for dy in 0..3 {
+                put(&mut w, 20 + dx, 20 + dy, 480, 0, 0);
+            }
+        }
+        wiring.hit_wire_single(&mut w, 20, 20);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(20, 20, 2, 3)], "480");
+        for dx in 0..2 {
+            for dy in 0..4 {
+                put(&mut w, 40 + dx, 20 + dy, 207, 0, 0);
+            }
+        }
+        wiring.hit_wire_single(&mut w, 40, 20);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(40, 20, 2, 4)], "207");
+        // DeActive / ReActive (`:3303`/`:3314`).
+        put(&mut w, 10, 10, 1, 0, 0);
+        wiring.de_active(&mut w, 10, 10);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(10, 10, 1, 1)], "DeActive");
+        wiring.re_active(&mut w, 10, 10);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(10, 10, 1, 1)], "ReActive");
+        // CheckLogicGate (`:803`): the lamp stack above the AND gate is on,
+        // the gate is off -> it flips and queues the 1x1 echo.
+        put(&mut w, 10, 12, 419, 18, 0);
+        put(&mut w, 10, 13, 420, 0, 0);
+        wiring.check_logic_gate(&mut w, 10, 12);
+        assert_eq!(wiring.take_tile_square_echoes(), vec![(10, 13, 1, 1)], "logic gate");
+    }
+
+    #[test]
+    fn a05_0105_single_player_queues_no_tile_square_echoes() {
+        // `Main.netMode == 0`: `SendTileSquare` is a no-op, so the core queues
+        // no echoes even for the newly wired branches.
+        let mut w = world();
+        let mut sp = Wiring::new();
+        sp.seed_rand(1);
+        put(&mut w, 10, 10, 419, 0, 0);
+        sp.hit_wire_single(&mut w, 10, 10);
+        put(&mut w, 10, 12, 33, 0, 0);
+        sp.hit_wire_single(&mut w, 10, 12);
+        put(&mut w, 20, 20, 593, 0, 0);
+        sp.hit_wire_single(&mut w, 20, 20);
+        assert!(sp.take_tile_square_echoes().is_empty());
     }
 }

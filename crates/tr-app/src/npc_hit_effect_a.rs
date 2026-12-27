@@ -129,16 +129,24 @@ pub struct HitEffectInputs {
     pub is_shimmer_variant: bool,
     /// `GivenOrTypeName` (`NPC.cs:6774-6783`) — the hat-colour hash.
     pub given_or_type_name: String,
-    /// `NPC.whoAmI` — the hat-colour hash term. This is the NPC's SLOT
-    /// index (`Npc::slot`), NOT `Npc::uid` (the monotonic spawn counter):
-    /// C# `num += whoAmI` (`NPC.cs:67511`) reads the slot `i` of
-    /// `UpdateNPC(int i)` (`:91538`).
+    /// `NPC.whoAmI` — the hat-colour hash term. C# `num += whoAmI`
+    /// (`NPC.cs:67511`) reads the fixed `Main.npc` slot index (`whoAmI = i`
+    /// in `UpdateNPC(int i)`, `:91540`; assigned once at spawn, `:81723`).
+    /// Documented deviation (A02-0073): the port's `App::npcs` is a compacted
+    /// `Vec`, so `Npc::slot` (its dense index) is restamped every tick
+    /// (`n.slot = i`) and shifts on every roster compaction — it cannot serve
+    /// as `whoAmI`. The caller passes the stable spawn id `Npc::uid`, the
+    /// port's stand-in for the stable slot id (`npc.rs:4895-4899`,
+    /// `world_sim/npcs.rs` `hit_effect_inputs`); C# slot reuse is not
+    /// emulated, so this hash term is a monotonic id rather than the slot.
     pub who_am_i: i32,
     /// `Main.moonPhase` — the hat-colour hash term.
     pub moon_phase: i32,
     /// `Main.dayTime` — the hat-colour hash's −1.
     pub day_time: bool,
-    /// `NPC.daybreak` (`NPC.cs:6275`) — the debuff-189 death arm.
+    /// `NPC.daybreak` (`NPC.cs:6275`, `:93359-93362`) — the debuff-189 death
+    /// arm. Callers pass the per-tick latch (`Npc::last_buff_flags.daybreak`),
+    /// not the live buff array (`A02-0074`).
     pub daybreak: bool,
 }
 

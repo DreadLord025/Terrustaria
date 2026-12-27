@@ -196,28 +196,50 @@ fn use_artisan_loaf(app: &mut App) -> bool {
 
 /// `Player.ItemCheck_UseCombatBook` (`Player.cs:45794-45822`): the 4382
 /// arm gates `!NPC.combatBookWasUsed`, the 5336 arm
-/// `!NPC.combatBookVolumeTwoWasUsed` — each grants `ApplyItemTime`,
-/// raises its flag and prints the `Misc.*Used` line in the World colour
-/// (`Main.NewText`, `:45802`/`:45815`). The statics are World fields (the
-/// S1-P-i35 standing-in); the MP `SendData(61, -11/-17)` legs fold out.
-/// The town stat ladder (`NPC.cs:53631-53644`) reads both flags through
-/// `TownEnv.combat_book`/`combat_book_two`.
+/// `!NPC.combatBookVolumeTwoWasUsed` — each grants `ApplyItemTime`; the
+/// netMode==0 arm raises the flag and prints the `Misc.*Used` line in the
+/// World colour (`Main.NewText`, `:45802`/`:45815`), the netMode!=0 arm
+/// sends `61` with the -11/-17 selector (A05-0038: a client sends
+/// `C2s::SpawnBossEvent`; a host applies the flag, broadcasts the line and
+/// re-pushes `7 WorldInfo`). The statics are World fields (the S1-P-i35
+/// standing-in). The town stat ladder (`NPC.cs:53631-53644`) reads both
+/// flags through `TownEnv.combat_book`/`combat_book_two`.
 fn use_combat_book(app: &mut App, kind: u16) -> bool {
-    let key = if kind == 4382 {
-        if app.world.combat_book_was_used {
-            return false;
-        }
-        app.world.combat_book_was_used = true; // `:45801`
-        "Misc.CombatBookUsed"
+    let vol_two = kind != 4382;
+    let already = if vol_two {
+        app.world.combat_book_volume_two_was_used
     } else {
-        if app.world.combat_book_volume_two_was_used {
-            return false;
-        }
-        app.world.combat_book_volume_two_was_used = true; // `:45814`
-        "Misc.CombatBookVolumeTwoUsed"
+        app.world.combat_book_was_used
     };
-    app.chat
-        .new_text(crate::lang::text(key), crate::chat::COLOR_WORLD);
+    if already {
+        return false;
+    }
+    let key = if vol_two {
+        "Misc.CombatBookVolumeTwoUsed"
+    } else {
+        "Misc.CombatBookUsed"
+    };
+    if matches!(app.net, crate::app::NetRole::Client(_)) {
+        if let crate::app::NetRole::Client(client) = &app.net {
+            client.send(&crate::net::C2s::SpawnBossEvent(crate::net::SpawnBossEvent {
+                player: app.local_id as i16,
+                event: if vol_two { -17 } else { -11 },
+            }));
+        }
+        return true;
+    }
+    if vol_two {
+        app.world.combat_book_volume_two_was_used = true; // `:45814`
+    } else {
+        app.world.combat_book_was_used = true; // `:45801`
+    }
+    let text = crate::lang::text(key);
+    let host = match &app.net {
+        crate::app::NetRole::Host(server) => Some(server),
+        _ => None,
+    };
+    crate::chat::broadcast_world_text(&mut app.chat, host, false, &text, crate::chat::COLOR_WORLD);
+    app.net_world_repush();
     true
 }
 
@@ -328,7 +350,8 @@ fn use_pet_license_with(
 /// (`usedGalaxyPearl`, +0.03 luck, `luck.rs`'s `RecalculateLuck` row),
 /// 5341 Gummy Worm (`usedGummyWorm`, +3 fishing, `:12940-12943`),
 /// 5342 Ambrosia (`usedAmbrosia`, the +0.05 speed triple, `:12944-
-/// 12949`). The `SendData(4)` syncs are MP-only.
+/// 12949`). The `SendData(4)` syncs ride `App::send_player_identity_push`
+/// (A05-0038).
 fn use_shimmer_permanent(app: &mut App, kind: u16) -> bool {
     let Some(p) = app.player.as_mut() else {
         return false;
@@ -374,6 +397,8 @@ fn use_shimmer_permanent(app: &mut App, kind: u16) -> bool {
         }
         _ => return false,
     }
+    // `Player.cs:45863..45893` — `NetMessage.SendData(4, -1, -1, null, whoAmI)`.
+    app.send_player_identity_push();
     true
 }
 
@@ -395,7 +420,7 @@ fn use_shimmer_permanent(app: &mut App, kind: u16) -> bool {
 /// ported 1:1 against the pool state for when the drone AI lands. The
 /// `mouseInterface` leg reads `App::mouse_interface_now()` (the `clicks.rs`
 /// hover fold — the closed hotbar cells included, `TriggersSet.cs:839-842`).
-pub(crate) fn drone_destroy_check(app: &mut App) {
+pub(crate) fn drone_destroy_check(app: &mut App, control_use_item: bool) {
     let held = app.inventory[app.selected];
     let proj = match held.kind {
         5451 => 1020u16,
@@ -423,7 +448,10 @@ pub(crate) fn drone_destroy_check(app: &mut App) {
         .player
         .as_ref()
         .is_some_and(|p| p.owned_projectile_counts[usize::from(proj)] > 0);
-    if !owned || !app.mine_down || ticks_of(app.item_time) != 0 || app.mouse_interface_now() {
+    // A01-0065 / `Player.cs:45719` — the gate reads `controlUseItem`, the
+    // UI-suppressed effective state (`:24977-24978` zeroes it under the open
+    // map, `MinimapFrame.cs:164` under the minimap hover), not raw `mine_down`.
+    if !owned || !control_use_item || ticks_of(app.item_time) != 0 || app.mouse_interface_now() {
         return;
     }
     // `:45721-45728`/`:45735-45742` — the 1000-slot scan: every ACTIVE
@@ -482,7 +510,16 @@ pub(crate) fn powerup_item_check(app: &mut App, press_edge: bool) -> bool {
         run_powerup_arm(app, held);
         return false;
     }
-    if app.mine_down && !app.mouse_interface_now() && press_edge {
+    // A01-0026 / `Player.cs:43143` + `:52704-52707`: the use START also needs
+    // `!selectedItemState.HasBufferedChange` and no pending inventory actions
+    // (`Main.LocalPlayerHasPendingInventoryActions` — an armed fake cursor
+    // only, not a held `mouseItem`; A01-0002).
+    if app.mine_down
+        && !app.mouse_interface_now()
+        && press_edge
+        && !crate::app::clicks::local_player_has_pending_inventory_actions(app)
+        && !app.selection.has_buffered_change()
+    {
         // `ItemCheck_StartActualUse` → `ApplyItemAnimation` (`:52404`) arms
         // `itemAnimation = itemAnimationMax`, then the SAME ItemCheck's
         // `itemAnimation--` (`:43224`) leaves `max - 1` on the press tick;
@@ -1599,6 +1636,98 @@ mod tests {
         // the use START never armed a swing — the refusal ran first.
         assert_eq!(app.swing, 0.0, "no swing on the refused start");
         assert_eq!(app.inventory[app.selected].count, 1, "no consume");
+    }
+
+    /// A01-0026 / `Player.cs:43143` + `:52704-52707`: the power-up use START
+    /// is refused while a hotbar switch is buffered (`!HasBufferedChange`) or
+    /// a fake cursor is armed (`LocalPlayerHasPendingInventoryActions`); a
+    /// held mouseItem is not a veto (A01-0002). Once the veto clears the very
+    /// next press tick grants.
+    #[test]
+    fn a01_0026_powerup_start_refuses_buffered_change_and_pending_inventory() {
+        // Buffered hotbar switch.
+        let mut app = rig(5326, 2); // Artisan Loaf
+        tick(&mut app); // idle: the press edge arms
+        assert!(app.selection.select(app.selected, 5, false), "buffers slot 5");
+        assert!(app.selection.has_buffered_change());
+        app.mine_down = true;
+        tick(&mut app);
+        assert_eq!(
+            app.inventory[app.selected].count, 2,
+            "no use while the selection switch is buffered (:43143)"
+        );
+        assert_eq!(app.swing, 0.0, "no swing starts");
+        assert!(!app.player.as_ref().unwrap().ate_artisan_bread, "no grant");
+        app.selection.buffered = -1;
+        app.mine_prev_down = false;
+        tick(&mut app);
+        assert_eq!(
+            app.inventory[app.selected].count, 1,
+            "the clear veto lets the power-up start"
+        );
+        assert!(app.player.as_ref().unwrap().ate_artisan_bread);
+        // Armed fake cursor (pending inventory actions).
+        let mut app = rig(5326, 2);
+        tick(&mut app);
+        app.fake_cursor.add(99, 1, 0);
+        app.mine_down = true;
+        tick(&mut app);
+        assert_eq!(
+            app.inventory[app.selected].count, 2,
+            "no use while a fake cursor is armed (:52704-52707)"
+        );
+        assert_eq!(app.swing, 0.0);
+        assert!(!app.player.as_ref().unwrap().ate_artisan_bread);
+        app.fake_cursor.reset();
+        app.mine_prev_down = false;
+        tick(&mut app);
+        assert_eq!(
+            app.inventory[app.selected].count, 1,
+            "an empty cursor lets the power-up through"
+        );
+        // Held mouseItem is NOT a pending action (A01-0002).
+        let mut app = rig(5326, 2);
+        tick(&mut app);
+        app.mouse_item = ItemSlot {
+            kind: 2,
+            name: "Stone Block",
+            count: 1,
+            prefix: 0,
+        };
+        app.mine_down = true;
+        tick(&mut app);
+        assert_eq!(
+            app.inventory[app.selected].count, 1,
+            "a held mouseItem does not gate the power-up (A01-0002)"
+        );
+    }
+
+    /// A01-0065 / `Player.cs:45719`: the drone kill reads the effective
+    /// `controlUseItem` (zeroed while the fullscreen map is open,
+    /// `Player.cs:24977-24978`), not the raw physical `mine_down`.
+    #[test]
+    fn a01_0065_drone_kill_uses_ui_suppressed_control_use_item() {
+        let mut app = rig(5451, 1);
+        plant_drone(&mut app, 1020);
+        let mut map = crate::map::WorldMap::new(&app.world);
+        map.open = true;
+        app.map = Some(map);
+        app.mine_down = true; // raw button held under the open map
+        app.item_time = 0.0;
+        tick(&mut app);
+        assert!(
+            app.projectiles.slots().iter().any(|p| p.active && p.kind == 1020),
+            "map open zeroes controlUseItem: no kill on raw mine_down"
+        );
+        assert!(app.mine_released, "releaseUseItem latch untouched");
+        app.map.as_mut().unwrap().open = false;
+        app.mine_prev_down = false;
+        tick(&mut app);
+        assert!(
+            !app.projectiles.slots().iter().any(|p| p.active && p.kind == 1020),
+            "with the map closed the kill fires"
+        );
+        assert!(!app.mine_released, "releaseUseItem = false");
     }
 }
 

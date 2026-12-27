@@ -502,6 +502,18 @@ pub struct Settings {
     /// `Main.cMapStyle`..`Main.cMapAlphaDown` (`Main.cs:2233-2243`): the 6
     /// map binds of the menuMode 272727 list (`:4596-4600`).
     pub map_binds: [String; crate::input_map::MAP_BIND_COUNT],
+    /// A08-0073 — the raw `LastLaunchedVersion` `Main.LoadSettings` read
+    /// (`Main.cs:4539`, before `load_from` rewrites the file to 329): gates
+    /// the pre-1.3 `Key*` profile seed (`:4838-4880`) and
+    /// `PlayerInput.ManageVersion_1_3` (`:4882-4891`). 0 for a missing,
+    /// unreadable or line-walk config (`currentValue = 0`), like the C#.
+    pub(crate) last_launched_version: i32,
+    /// A08-0073 — which of the 20 `config.json` `Key*` rows (`Main.cs:4840-4859`,
+    /// `Action::CONFIG_KEYS` then `MapAction::CONFIG_KEYS` order) were present
+    /// with a string-convertible scalar value: `ManageVersion_1_3`
+    /// (`PlayerInput.cs:850`) only writes rows `configuration.Get(key, ref
+    /// null)` returned non-null (`Preferences.Get<string>`, `IO/Preferences.cs:193-229`).
+    pub(crate) legacy_key_rows_present: [bool; 20],
     /// `Main._needsLanguageSelect` (`Main.cs:2453`, initialised **true**):
     /// `LoadSettings` sets it to `!configuration.Contains("Language")`
     /// (`:4592`) — a config without the key has to show the first-run language
@@ -664,6 +676,10 @@ impl Default for Settings {
             show_loadout_share_hint: true,
             keybinds: crate::input_map::default_binds(),
             map_binds: crate::input_map::default_map_binds(),
+            // A08-0073 — a fresh/missing config reads as `currentValue = 0`
+            // (`Main.cs:4538-4539`) with no `Key*` rows present.
+            last_launched_version: 0,
+            legacy_key_rows_present: [false; 20],
             // `Main._needsLanguageSelect` starts `true` (`Main.cs:2453`); a
             // loaded file clears it when it carries a `"Language"` key (`:4592`).
             needs_language_select: true,
@@ -838,10 +854,13 @@ impl Settings {
     /// defaults are saved over it (`Preferences.Load`'s `catch` leaves the
     /// empty data, `IO/Preferences.cs:105-108`, and `currentValue` stays 0).
     fn load_from(path: &std::path::Path) -> Self {
-        match std::fs::read_to_string(path) {
-            Ok(text) => {
-                // `File.ReadAllText` (`IO/Preferences.cs:78`) strips a UTF-8 BOM;
-                // `read_to_string` keeps U+FEFF, which `serde_json` rejects.
+        // A09-0190 / `File.ReadAllText` (`IO/Preferences.cs:78`): the bytes are
+        // decoded by their BOM (UTF-8 / UTF-16 LE/BE / UTF-32 LE/BE), no-BOM
+        // bytes fall back to UTF-8 with .NET's U+FFFD replacement; a kept
+        // UTF-8 U+FEFF would make `serde_json` reject the whole document.
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                let text = decode_config_text(&bytes);
                 let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
                 let parsed = serde_json::from_str::<serde_json::Value>(text);
                 let me = match &parsed {
@@ -917,6 +936,11 @@ impl Settings {
         // `_needsLanguageSelect = !configuration.Contains("Language")`
         // (`Main.cs:4592`): key presence, not a usable value, decides it.
         me.needs_language_select = v.get("Language").is_none();
+        // A08-0073 — the version `LoadSettings` read (`Main.cs:4539`) and the
+        // `Key*` row presence behind the pre-1.3 input-profile migration
+        // (`:4838-4891`, `PlayerInput.cs:820-856`).
+        me.last_launched_version = last_launched_version_from_value(v);
+        me.legacy_key_rows_present = legacy_key_rows_presence_from_value(v);
         me
     }
 
@@ -1099,10 +1123,14 @@ impl Settings {
                         pref_num::<i32>(value, me.team_nameplate_distance);
                 }
                 // `Main.cs:4376` (`Put`) / `:4690` (`Get`):
-                // `Main.multiplayerNPCSmoothingRange`.
+                // `Main.multiplayerNPCSmoothingRange`, read only inside
+                // `if (currentValue < 230)` (`:4688-4691`): a modern config
+                // keeps the static 300 (`Main.cs:1764`). A09-0191.
                 "MultiplayerNPCSmoothingRange" => {
-                    me.multiplayer_npc_smoothing_range =
-                        pref_num::<i32>(value, me.multiplayer_npc_smoothing_range);
+                    if last_launched_version < 230 {
+                        me.multiplayer_npc_smoothing_range =
+                            pref_num::<i32>(value, me.multiplayer_npc_smoothing_range);
+                    }
                 }
                 // `Main.cs:4383-4385` (`SaveSettings`) / `:4545-4551`
                 // (`LoadSettings`): the display block is three bools + two ints.
@@ -1189,9 +1217,13 @@ impl Settings {
                     me.play_when_unfocused = pref_bool(value, me.play_when_unfocused)
                 }
                 // `configuration.Put("ThrottleWhenInactive", ThrottleWhenInactive)`
-                // (`Main.cs:4457`), read back with default true (`:4784`).
+                // (`Main.cs:4457`), read back with default true (`:4784`) inside
+                // `if (!flag)` (`:4780`): a pre-219 file ignores the key and
+                // keeps the static true (`:2275`). A09-0192.
                 "ThrottleWhenInactive" => {
-                    me.throttle_when_inactive = pref_bool(value, me.throttle_when_inactive)
+                    if !legacy_pre_219 {
+                        me.throttle_when_inactive = pref_bool(value, me.throttle_when_inactive)
+                    }
                 }
                 // `configuration.Put("ShowItemText", Main.showItemText)`
                 // (`Main.cs:4407`), read back at `:4666`; the port's old key
@@ -1683,7 +1715,9 @@ impl Settings {
             if let Some(cave_parallax) = legacy_parallax {
                 // `Main.bgScroll = (int)((1f - caveParallax) * 500f)`; the C#
                 // field is an int and stores the derived value unclamped.
-                me.parallax_scroll = ((1.0 - cave_parallax) * 500.0) as i32;
+                // A09-0381 / `Main.cs:4663`: the whole expression is f32
+                // (`1f`/`500f`), so 0.4 → 300 (f64 math would truncate to 299).
+                me.parallax_scroll = ((1.0f32 - cave_parallax) * 500.0f32) as i32;
             }
         }
         if last_launched_version <= 162 && legacy_thick_mouse {
@@ -1751,19 +1785,47 @@ impl Settings {
         }
     }
 
+    /// A09-0379 — `TryPickingDefaultUIScale`'s
+    /// `Configuration.Put("UIScale", newDefaultUIScale); Configuration.Save();`
+    /// (`Main.cs:4515-4516`): `Preferences.Save` serialises the loaded `_data`
+    /// dictionary, NOT `SaveSettings`'s `Clear()` + `Put` set. Only `"UIScale"`
+    /// changes, so a v329 file that asked for the pick keeps its stored
+    /// `"ResetDefaultUIScale": true` (or its absence, which leaves the static
+    /// `true`, `:2323`) and picks again on the next boot, as in C#.
+    pub fn save_ui_scale_pick(&self) -> std::io::Result<()> {
+        match Self::path() {
+            Some(path) => self.save_ui_scale_pick_to(&path),
+            None => Ok(()),
+        }
+    }
+
+    fn save_ui_scale_pick_to(&self, path: &std::path::Path) -> std::io::Result<()> {
+        let existing = std::fs::read(path)
+            .ok()
+            .map(|bytes| decode_config_text(&bytes));
+        let data = existing.as_deref().and_then(|text| {
+            let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+            match serde_json::from_str::<serde_json::Value>(text) {
+                Ok(serde_json::Value::Object(map)) => Some(map),
+                _ => None,
+            }
+        });
+        let Some(mut data) = data else {
+            // No loaded `_data` to patch: the full save still persists the pick.
+            return self.save_to(path);
+        };
+        let value = serde_json::from_str::<serde_json::Value>(&json_f32(self.ui_scale))
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        data.insert("UIScale".to_string(), value);
+        let mut text = serde_json::to_string_pretty(&serde_json::Value::Object(data))
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        text.push('\n');
+        write_config_text(path, &text)
+    }
+
     /// [`Self::save`] for an explicit file (the test seam): creates the parent
     /// directory then writes the config document.
     fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        // `Preferences.cs:129-132` — `File.SetAttributes(_path, FileAttributes.Normal)`
-        // before writing, so a read-only `config.json` is still overwritten.
-        if let Ok(metadata) = std::fs::metadata(path) {
-            let mut permissions = metadata.permissions();
-            permissions.set_readonly(false);
-            std::fs::set_permissions(path, permissions)?;
-        }
         // `Main.SaveSettings` (`Main.cs:4360-4472`) writes the whole vanilla key
         // set; the port models only a subset, so re-emit the unmodelled vanilla
         // keys of the file being replaced instead of dropping them.
@@ -1789,7 +1851,7 @@ impl Settings {
             "WaterfallDrawLimit",
         ];
         let mut text = self.to_json();
-        if let Ok(existing) = std::fs::read_to_string(path) {
+        if let Ok(existing) = std::fs::read(path).map(|bytes| decode_config_text(&bytes)) {
             let existing = existing.strip_prefix('\u{feff}').unwrap_or(&existing);
             if let (Ok(serde_json::Value::Object(old)), Ok(serde_json::Value::Object(emitted))) = (
                 serde_json::from_str::<serde_json::Value>(existing),
@@ -1817,11 +1879,19 @@ impl Settings {
                 }
             }
         }
-        std::fs::write(path, text)?;
-        // `Preferences.cs:141` — `File.SetAttributes(_path, FileAttributes.Normal)`.
-        let mut permissions = std::fs::metadata(path)?.permissions();
-        permissions.set_readonly(false);
-        std::fs::set_permissions(path, permissions)
+        write_config_text(path, &text)
+    }
+
+    /// A08-0331 — `Main.Support4K` (`Main.cs:1923`, saved at `:4435`, read at
+    /// `:4793`): default true. The key rides [`Self::extra_config`] (preserved
+    /// verbatim and merged back by [`Self::to_json`]), so a vanilla
+    /// `"Support4K": false` is honoured by the graphics-profile cap without
+    /// adding a modelled writer row.
+    pub fn support_4k(&self) -> bool {
+        match self.extra_config.get("Support4K") {
+            Some(v) => pref_bool(&v.to_string(), true),
+            None => true,
+        }
     }
 
     /// `Main.SaveSettings` (`Main.cs:4360-4478`): the C# `Clear()` + `Put` set
@@ -2099,6 +2169,31 @@ impl Settings {
             }
         }
     }
+
+    /// A08-0073 — the 20 `config.json` `Key*` values `Main.LoadSettings`'s
+    /// pre-1.3 block reads (`Main.cs:4840-4859`) paired with the `KeyStatus`
+    /// trigger names it and `PlayerInput.ManageVersion_1_3`
+    /// (`PlayerInput.cs:825-844`) write (`:4860-4879`), in source order.
+    /// The string is the port bind value (the C# `ref` defaults when the row
+    /// was absent); the flag is whether the loaded config carried the row
+    /// (`legacy_key_rows_present`).
+    pub fn legacy_pre_1_3_profile_binds(&self) -> Vec<(&'static str, String, bool)> {
+        const TRIGGERS: [&str; 20] = [
+            "Up", "Down", "Left", "Right", "Jump", "Throw", "Inventory", "QuickHeal",
+            "QuickMana", "QuickBuff", "Grapple", "SmartSelect", "SmartCursor", "QuickMount",
+            "MapStyle", "MapFull", "MapZoomIn", "MapZoomOut", "MapAlphaUp", "MapAlphaDown",
+        ];
+        let mut out: Vec<(&'static str, String, bool)> = Vec::with_capacity(20);
+        for (slot, trigger) in TRIGGERS.iter().enumerate() {
+            let value = if slot < crate::input_map::BIND_COUNT {
+                self.keybinds[slot].as_str()
+            } else {
+                self.map_binds[slot - crate::input_map::BIND_COUNT].as_str()
+            };
+            out.push((*trigger, value.to_string(), self.legacy_key_rows_present[slot]));
+        }
+        out
+    }
 }
 
 /// `Main.UIScaleMax` (`Main.cs:2774-2782`): `Math.Max(1f, Math.Min(h / 600f,
@@ -2177,7 +2272,24 @@ impl PrefNum for f32 {
         Some(value as f32)
     }
     fn from_str(text: &str) -> Option<Self> {
-        text.trim().parse::<f32>().ok()
+        // A09-0383 / `IO/Preferences.cs:213,219-222`: .NET Framework
+        // `Single.Parse` throws `OverflowException` on a numeric literal that
+        // overflows (`"1e999"` → false → the `ref` default), but still accepts
+        // the non-finite symbol spellings `json_f32` writes back (`"NaN"`,
+        // `"Infinity"`, `"-Infinity"`). Rust's `f32::from_str` returns `inf`
+        // for both, so only those literal symbols may stay non-finite.
+        let t = text.trim();
+        let v: f32 = t.parse().ok()?;
+        if v.is_finite()
+            || t.eq_ignore_ascii_case("nan")
+            || t.eq_ignore_ascii_case("infinity")
+            || t.eq_ignore_ascii_case("+infinity")
+            || t.eq_ignore_ascii_case("-infinity")
+        {
+            Some(v)
+        } else {
+            None
+        }
     }
 }
 
@@ -2645,7 +2757,19 @@ fn secret_seeds_from_value(v: &serde_json::Value) -> Vec<String> {
         .map(|seeds| {
             seeds
                 .iter()
-                .filter_map(|s| s.as_str().map(str::to_string))
+                // A09-0384 / `Main.cs:4816`: Json.NET `JArray.ToObject<List<string>>()`
+                // converts each scalar element with `Convert.ToString` (number →
+                // its text, bool → "True"/"False"), so a numeric/boolean entry
+                // survives the round trip instead of being dropped. Null stays
+                // out: `SecretSeed.TryGet(null)` resolves to no seed
+                // (`WorldGen.cs:475-477`) and `Vec<String>` cannot hold it.
+                .filter_map(|s| match s {
+                    serde_json::Value::String(text) => Some(text.clone()),
+                    serde_json::Value::Number(n) => Some(n.to_string()),
+                    serde_json::Value::Bool(true) => Some("True".to_string()),
+                    serde_json::Value::Bool(false) => Some("False".to_string()),
+                    _ => None,
+                })
                 .collect()
         })
         .unwrap_or_default()
@@ -2883,6 +3007,94 @@ fn last_launched_version_from_value(v: &serde_json::Value) -> i32 {
         Some(serde_json::Value::Bool(b)) => i32::from(*b),
         _ => 0,
     }
+}
+
+/// `Preferences.cs:129-141` — clear the read-only attribute, write the file,
+/// then set it back to `Normal` (the C# `File.SetAttributes` calls).
+fn write_config_text(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    if let Ok(metadata) = std::fs::metadata(path) {
+        let mut permissions = metadata.permissions();
+        permissions.set_readonly(false);
+        std::fs::set_permissions(path, permissions)?;
+    }
+    std::fs::write(path, text)?;
+    let mut permissions = std::fs::metadata(path)?.permissions();
+    permissions.set_readonly(false);
+    std::fs::set_permissions(path, permissions)
+}
+
+/// A09-0190 — `File.ReadAllText` (`IO/Preferences.cs:78`) / `StreamReader`
+/// BOM detection: a UTF-32/UTF-16 BOM selects that encoding (the 4-byte
+/// UTF-32 forms are checked before the 2-byte UTF-16 form they start with); a
+/// UTF-8 BOM is left in as U+FEFF for the caller's `strip_prefix`; with no BOM
+/// the bytes are UTF-8 decoded with .NET's replacement fallback, so an invalid
+/// byte becomes U+FFFD instead of making the whole config unreadable.
+fn decode_config_text(bytes: &[u8]) -> String {
+    if let Some(rest) = bytes.strip_prefix(&[0xFFu8, 0xFE, 0x00, 0x00][..]) {
+        return decode_utf32(rest, true);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0x00u8, 0x00, 0xFE, 0xFF][..]) {
+        return decode_utf32(rest, false);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFFu8, 0xFE][..]) {
+        return decode_utf16(rest, true);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFEu8, 0xFF][..]) {
+        return decode_utf16(rest, false);
+    }
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn decode_utf16(bytes: &[u8], little_endian: bool) -> String {
+    char::decode_utf16(bytes.chunks_exact(2).map(|c| {
+        if little_endian {
+            u16::from_le_bytes([c[0], c[1]])
+        } else {
+            u16::from_be_bytes([c[0], c[1]])
+        }
+    }))
+    .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+    .collect()
+}
+
+fn decode_utf32(bytes: &[u8], little_endian: bool) -> String {
+    bytes
+        .chunks_exact(4)
+        .map(|c| {
+            let n = if little_endian {
+                u32::from_le_bytes([c[0], c[1], c[2], c[3]])
+            } else {
+                u32::from_be_bytes([c[0], c[1], c[2], c[3]])
+            };
+            char::from_u32(n).unwrap_or(char::REPLACEMENT_CHARACTER)
+        })
+        .collect()
+}
+
+/// A08-0073 — the presence of the 20 legacy `Key*` rows in a parsed config:
+/// `Preferences.Get<string>(key, null)` returns non-null only for a present
+/// scalar (`Convert.ChangeType` to `string`), leaving `null` for an absent
+/// key, JSON `null`, an object or an array (`IO/Preferences.cs:193-229`).
+fn legacy_key_rows_presence_from_value(v: &serde_json::Value) -> [bool; 20] {
+    let present = |key: &str| {
+        matches!(
+            v.get(key),
+            Some(serde_json::Value::String(_))
+                | Some(serde_json::Value::Number(_))
+                | Some(serde_json::Value::Bool(_))
+        )
+    };
+    let mut out = [false; 20];
+    for (slot, key) in crate::input_map::Action::CONFIG_KEYS.iter().enumerate() {
+        out[slot] = present(key);
+    }
+    for (slot, key) in crate::input_map::MapAction::CONFIG_KEYS.iter().enumerate() {
+        out[crate::input_map::BIND_COUNT + slot] = present(key);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -3224,6 +3436,27 @@ mod tests {
         assert!(secret_seeds_from_value(&v).is_empty());
     }
 
+    /// A09-0384 / `Main.cs:4811-4817`: `JArray.ToObject<List<string>>()`
+    /// converts scalar elements with `Convert.ToString`, so a numeric or
+    /// boolean entry survives the load/save round trip instead of being
+    /// dropped; nulls resolve to no seed anyway (`WorldGen.cs:475-477`).
+    #[test]
+    fn a09_0384_secret_seeds_keep_scalar_elements_as_strings() {
+        let v: serde_json::Value = serde_json::from_str(
+            "{\"SecretSeeds\":[123, \"not the bees\", true, false, null, 1.5]}",
+        )
+        .unwrap();
+        assert_eq!(
+            secret_seeds_from_value(&v),
+            ["123", "not the bees", "True", "False", "1.5"]
+        );
+        let s = Settings::from_config_text("{\"SecretSeeds\":[123, true]}");
+        assert_eq!(s.secret_seeds, ["123", "True"]);
+        serde_json::from_str::<serde_json::Value>(&s.to_json())
+            .expect("the rewritten config stays valid JSON");
+        assert!(s.to_json().contains("\"SecretSeeds\": [\"123\",\"True\"]"));
+    }
+
     /// c2291: `SecretSeedsTracker.PrepareInterface`
     /// (`SecretSeedsTracker.cs:21-40`) resolves every stored text through
     /// `CheckInputForSecretSeed` (`WorldGen.cs:505-506` sets
@@ -3389,7 +3622,9 @@ mod tests {
         // + `Configuration.Save()` and rewrites `config.json` even though
         // `SaveSettings` is skipped. The port's `load_from` has no display
         // height, so `main.rs` runs that pick + save right after `load`; the
-        // end state asserted here (UIScale persisted, hint cleared) matches C#.
+        // pick save is `Preferences.Save` (the loaded `_data` only, A09-0379),
+        // so UIScale is persisted and the absent hint key stays absent (static
+        // `true` again on the next boot), not `"ResetDefaultUIScale": false`.
         let no_key = "{\n  \"LastLaunchedVersion\": 329,\n  \"AutoSave\": false\n}\n";
         std::fs::write(&path, no_key).expect("v329 no-key write");
         let mut deferred = Settings::load_from(&path);
@@ -3400,13 +3635,22 @@ mod tests {
             "load_from defers the pick and its save to main.rs"
         );
         deferred.try_picking_default_ui_scale(1080.0);
-        deferred.save_to(&path).expect("pick save");
+        deferred
+            .save_ui_scale_pick_to(&path)
+            .expect("pick save");
         let picked = std::fs::read_to_string(&path).expect("picked read");
         assert!(
             picked.contains("\"UIScale\": 1.1"),
             "the pick persisted UIScale: {picked}"
         );
-        assert!(picked.contains("\"ResetDefaultUIScale\": false"));
+        assert!(
+            !picked.contains("ResetDefaultUIScale"),
+            "Preferences.Save does not run SaveSettings' Clear+Put(false): {picked}"
+        );
+        assert!(
+            picked.contains("\"AutoSave\": false"),
+            "the loaded keys survive the pick save: {picked}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3682,6 +3926,32 @@ mod tests {
         // `Main.bgScroll = (int)((1f - caveParallax) * 500f)` (`:4663`).
         let s = Settings::parse("{\n \"Parallax\": 0.5\n}");
         assert_eq!(s.parallax_scroll, 250, "legacy float seeds bgScroll");
+    }
+
+    /// A09-0381 / `Main.cs:4662-4665`: the pre-1.3 `Parallax` migration is
+    /// f32 arithmetic like the C# `(int)((1f - caveParallax) * 500f)`; in f64
+    /// most decimals truncate one step lower (0.4 → 299, not 300).
+    #[test]
+    fn a09_0381_legacy_parallax_seeds_bgscroll_in_f32() {
+        for (parallax, expected) in [
+            ("0.4", 300),
+            ("0.2", 400),
+            ("0.1", 450),
+            ("0.3", 350),
+            ("0.05", 475),
+            ("0.5", 250),
+        ] {
+            let s = Settings::parse(&format!(
+                "{{\n \"LastLaunchedVersion\": 162,\n \"Parallax\": {parallax}\n}}"
+            ));
+            assert_eq!(s.parallax_scroll, expected, "Parallax {parallax}");
+        }
+        // A `BackgroundParallax` key still wins (`Main.cs:4664`).
+        let s = Settings::parse(
+            "{\n \"LastLaunchedVersion\": 162,\n \"Parallax\": 0.4,\n \
+             \"BackgroundParallax\": 10\n}",
+        );
+        assert_eq!(s.parallax_scroll, 10);
     }
 
     #[test]
@@ -4535,6 +4805,24 @@ mod tests {
         );
     }
 
+    /// A08-0331 — `Main.Support4K` (`Main.cs:1923`, `:4435` Put, `:4793` Get):
+    /// a vanilla `"Support4K": false` loaded from `config.json` is honoured (and
+    /// kept verbatim in `extra_config` so a save writes it back); absent or
+    /// malformed keeps the true default.
+    #[test]
+    fn a08_0331_support_4k_reads_the_persisted_flag_defaulting_true() {
+        assert!(Settings::default().support_4k());
+        assert!(!Settings::from_config_text("{\"Support4K\": false}").support_4k());
+        let s = Settings::from_config_text("{\n \"Support4K\": false\n}");
+        assert!(!s.support_4k());
+        assert!(
+            s.to_json().contains("\"Support4K\": false"),
+            "the loaded key survives the save verbatim"
+        );
+        assert!(Settings::from_config_text("{\"Support4K\": \"maybe\"}").support_4k());
+        assert!(!Settings::from_config_text("{\"Support4K\": 0}").support_4k());
+    }
+
     #[test]
     fn test_DW_2_3_to_json_writes_the_vanilla_key_names() {
         let json = Settings::default().to_json();
@@ -4901,6 +5189,30 @@ mod tests {
         assert_eq!(s.frame_skip, 2, "a quoted FrameSkipMode converts (Subtle)");
     }
 
+    /// A09-0383 / `IO/Preferences.cs:213,219-222`: .NET Framework
+    /// `Single.Parse` throws `OverflowException` for a quoted numeric literal
+    /// outside f32 range (`"1e999"`, `"1e39"`), so `Preferences.Get` keeps the
+    /// default; the literal `"NaN"`/`"Infinity"`/`"-Infinity"` symbols still
+    /// parse (and are what `json_f32` writes back).
+    #[test]
+    fn a09_0383_quoted_float_overflow_keeps_the_default() {
+        assert_eq!(pref_num::<f32>("\"1e999\"", 1.0), 1.0);
+        assert_eq!(pref_num::<f32>("\"-1e999\"", 1.0), 1.0);
+        assert_eq!(pref_num::<f32>("\"1e39\"", 1.0), 1.0, "f32 overflow");
+        assert_eq!(pref_num::<f32>("\"Inf\"", 1.0), 1.0, "not a .NET symbol");
+        assert!(pref_num::<f32>("\"Infinity\"", 1.0).is_infinite());
+        assert_eq!(pref_num::<f32>("\" -Infinity \"", 1.0), f32::NEG_INFINITY);
+        assert!(pref_num::<f32>("\"nan\"", 1.0).is_nan());
+        let d = Settings::default();
+        let s = Settings::parse(
+            "{\n \"LastLaunchedVersion\": 329,\n \"Zoom\": \"1e999\",\n \
+             \"VolumeMusic\": \"1e999\",\n \"UIScale\": \"-1e39\"\n}",
+        );
+        assert_eq!(s.zoom, d.zoom, "overflow keeps the default zoom");
+        assert_eq!(s.music_volume, d.music_volume);
+        assert_eq!(s.ui_scale, d.ui_scale);
+    }
+
     /// `Main.LoadSettings`'s `bool flag = currentValue < 219`
     /// (`Main.cs:4540-4544`): a pre-1.4 config skips the window/audio/quality/
     /// lighting/trash/zoom/UIScale reads (`:4545-4551`, `:4610-4630`,
@@ -5196,5 +5508,191 @@ mod tests {
         );
         // An unquoted token stays raw (the line parser's legacy form).
         assert_eq!(json_bare_string("174"), "174");
+    }
+
+    /// A09-0190 — `File.ReadAllText` (`IO/Preferences.cs:78`) decodes a BOM'd
+    /// UTF-16/UTF-32 config, and a no-BOM non-UTF-8 byte goes through .NET's
+    /// replacement fallback; the port used to treat all of them as unreadable
+    /// and overwrite the file with defaults.
+    #[test]
+    fn a09_0190_loads_utf16_utf32_and_non_utf8_configs_like_read_all_text() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "terrustaria-settings-a09-0190-{}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let path = dir.join("config.json");
+        let body = "{\n  \"LastLaunchedVersion\": 329,\n  \"AutoSave\": false,\n  \"ResetDefaultUIScale\": false,\n  \"KeyFavoriteModifier\": \"XéY\"\n}\n";
+
+        // UTF-16 LE with BOM (old Notepad "Unicode" / PowerShell Out-File).
+        let mut utf16le = vec![0xFFu8, 0xFE];
+        for u in body.encode_utf16() {
+            utf16le.extend_from_slice(&u.to_le_bytes());
+        }
+        std::fs::write(&path, &utf16le).expect("utf16le write");
+        let loaded = Settings::load_from(&path);
+        assert!(!loaded.auto_save, "UTF-16LE config is decoded, not reset");
+        assert_eq!(loaded.favorite_key, "XéY");
+        assert_eq!(
+            std::fs::read(&path).expect("utf16 read"),
+            utf16le,
+            "a v329 config is not rewritten"
+        );
+
+        // UTF-16 BE with BOM.
+        let mut utf16be = vec![0xFEu8, 0xFF];
+        for u in body.encode_utf16() {
+            utf16be.extend_from_slice(&u.to_be_bytes());
+        }
+        std::fs::write(&path, &utf16be).expect("utf16be write");
+        assert_eq!(Settings::load_from(&path).favorite_key, "XéY");
+
+        // UTF-32 LE with BOM.
+        let mut utf32le = vec![0xFFu8, 0xFE, 0x00, 0x00];
+        for c in body.chars() {
+            utf32le.extend_from_slice(&(c as u32).to_le_bytes());
+        }
+        std::fs::write(&path, &utf32le).expect("utf32le write");
+        assert!(
+            !Settings::load_from(&path).auto_save,
+            "UTF-32LE config is decoded"
+        );
+
+        // A non-UTF-8 byte without a BOM: .NET's UTF-8 decoder replaces it
+        // with U+FFFD, so the document still loads instead of being reset.
+        let mut raw = body.replace("XéY", "X?Y").into_bytes();
+        let q = raw.iter().position(|&b| b == b'?').expect("placeholder");
+        raw[q] = 0xFF;
+        std::fs::write(&path, &raw).expect("raw write");
+        let loaded = Settings::load_from(&path);
+        assert!(!loaded.auto_save, "invalid UTF-8 without BOM still parses");
+        assert_eq!(
+            loaded.favorite_key, "X\u{fffd}Y",
+            "the invalid byte decodes to U+FFFD like .NET"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A09-0191 — `Main.cs:4688-4691`: `MultiplayerNPCSmoothingRange` is read
+    /// only when `currentValue < 230`; a modern config keeps the static 300.
+    #[test]
+    fn a09_0191_multiplayer_npc_smoothing_range_reads_only_pre_230() {
+        let s = Settings::parse(
+            "{\n  \"LastLaunchedVersion\": 329,\n  \"MultiplayerNPCSmoothingRange\": 120\n}\n",
+        );
+        assert_eq!(
+            s.multiplayer_npc_smoothing_range, 300,
+            "v329 keeps the static 300"
+        );
+        let s = Settings::parse(
+            "{\n  \"LastLaunchedVersion\": 230,\n  \"MultiplayerNPCSmoothingRange\": 120\n}\n",
+        );
+        assert_eq!(
+            s.multiplayer_npc_smoothing_range, 300,
+            "the gate is strict < 230"
+        );
+        let s = Settings::parse(
+            "{\n  \"LastLaunchedVersion\": 229,\n  \"MultiplayerNPCSmoothingRange\": 120\n}\n",
+        );
+        assert_eq!(
+            s.multiplayer_npc_smoothing_range, 120,
+            "a pre-230 config reads the stored value"
+        );
+        let s = Settings::parse("{\n  \"MultiplayerNPCSmoothingRange\": 120\n}\n");
+        assert_eq!(
+            s.multiplayer_npc_smoothing_range, 120,
+            "a missing version is 0 < 230"
+        );
+    }
+
+    /// A09-0192 — `Main.cs:4540-4544`, `:4780-4784`: `ThrottleWhenInactive`
+    /// sits inside `if (!flag)` (`currentValue >= 219`), so a pre-219 config
+    /// ignores it and keeps the default true.
+    #[test]
+    fn a09_0192_throttle_when_inactive_ignores_pre_219_configs() {
+        let s = Settings::parse(
+            "{\n  \"LastLaunchedVersion\": 200,\n  \"ThrottleWhenInactive\": false\n}\n",
+        );
+        assert!(s.throttle_when_inactive, "pre-219 ignores the key");
+        let s = Settings::parse(
+            "{\n  \"LastLaunchedVersion\": 219,\n  \"ThrottleWhenInactive\": false\n}\n",
+        );
+        assert!(!s.throttle_when_inactive, "219 is current");
+        let s = Settings::parse(
+            "{\n  \"LastLaunchedVersion\": 329,\n  \"ThrottleWhenInactive\": false\n}\n",
+        );
+        assert!(!s.throttle_when_inactive);
+    }
+
+    /// A09-0379 — `TryPickingDefaultUIScale` saves via `Configuration.Save()`
+    /// (`Main.cs:4515-4516`, `Preferences.Save` serialises the loaded `_data`),
+    /// not `SaveSettings`: a v329 file that asked for the pick keeps
+    /// `"ResetDefaultUIScale": true` (or its absence, which leaves the static
+    /// `true`, `:2323`) and picks again on the next boot.
+    #[test]
+    fn a09_0379_ui_scale_pick_save_preserves_reset_hint() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "terrustaria-settings-a09-0379-{}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let path = dir.join("config.json");
+
+        // Stored true: the pick-save updates UIScale only, the hint stays true.
+        let text = "{\n  \"LastLaunchedVersion\": 329,\n  \"ResetDefaultUIScale\": true,\n  \"AutoSave\": false\n}\n";
+        std::fs::write(&path, text).expect("hint write");
+        let mut s = Settings::load_from(&path);
+        assert!(s.reset_default_ui_scale);
+        s.try_picking_default_ui_scale(1080.0);
+        s.save_ui_scale_pick_to(&path).expect("pick save");
+        let after = std::fs::read_to_string(&path).expect("hint read");
+        assert!(
+            after.contains("\"ResetDefaultUIScale\": true"),
+            "the stored true survives the pick save: {after}"
+        );
+        assert!(after.contains("\"UIScale\": 1.1"), "{after}");
+        assert!(
+            after.contains("\"AutoSave\": false"),
+            "the other loaded keys survive: {after}"
+        );
+        assert!(
+            Settings::load_from(&path).reset_default_ui_scale,
+            "the next boot picks again like C#"
+        );
+
+        // No hint key: `Preferences.Save` does not add one (static true stays).
+        let no_key = "{\n  \"LastLaunchedVersion\": 329,\n  \"AutoSave\": false\n}\n";
+        std::fs::write(&path, no_key).expect("no-key write");
+        let mut s = Settings::load_from(&path);
+        assert!(s.reset_default_ui_scale);
+        s.try_picking_default_ui_scale(1440.0);
+        s.save_ui_scale_pick_to(&path).expect("pick save 2");
+        let after = std::fs::read_to_string(&path).expect("no-key read");
+        assert!(
+            !after.contains("ResetDefaultUIScale"),
+            "the pick save invents no hint key: {after}"
+        );
+        assert!(after.contains("\"UIScale\": 1.4666667"), "{after}");
+        assert!(
+            Settings::load_from(&path).reset_default_ui_scale,
+            "still the static true on the next boot"
+        );
+
+        // A regular `SaveSettings` still writes the literal false.
+        s.save_to(&path).expect("full save");
+        let full = std::fs::read_to_string(&path).expect("full read");
+        assert!(
+            full.contains("\"ResetDefaultUIScale\": false"),
+            "SaveSettings clears the hint: {full}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

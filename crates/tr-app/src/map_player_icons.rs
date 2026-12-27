@@ -42,6 +42,10 @@ pub(crate) const TEAM_COLORS: [[f32; 4]; 6] = [
     [224.0 / 255.0, 100.0 / 255.0, 242.0 / 255.0, 1.0],
 ];
 
+/// `Main.OurFavoriteColor` (`Main.cs:892`) — the unity-potion team-hover head
+/// border on the fullscreen map (`Main.cs:57499-57500`, A07-0036).
+pub(crate) const OUR_FAVORITE_COLOR: [f32; 4] = [1.0, 231.0 / 255.0, 69.0 / 255.0, 1.0];
+
 /// `Main.GetPlayerHeadBordersColor` (`Main.cs:58215-58234`). `net_mode` is
 /// 0 singleplayer / 1 client / 2 host; `dead`, `team` and `hostile` are the
 /// peer's own synced values (`PlayerNet.dead`/`team`/`hostile`, net.rs). The
@@ -76,19 +80,30 @@ pub(crate) fn player_head_borders_color(
 
 /// `Main.DrawPlayerMapIcon_CanBeSeen` (`Main.cs:57608-57629`): the local
 /// player always; a peer needs `active && !ShouldNotDraw` (the port's
-/// snapshots are active by construction and carry no `ShouldNotDraw`),
-/// then the hostile/team gates. Callers pass the peer's synced
-/// `PlayerNet.hostile`/`team` and skip `rp.dead` before drawing
-/// (`Main.cs:57247` minimap, `:57177` overlay, `:57463-57466` fullscreen).
+/// snapshots are active by construction; `ShouldNotDraw` is
+/// `invis && itemAnimation == 0`, `Player.cs:3989-4002`, with `invis` set by
+/// the Invisibility buff 10, `Player.cs:10064-10067` — A07-0047), then the
+/// hostile/team gates. Callers pass the peer's synced
+/// `PlayerNet.hostile`/`team` and `has_live_buff(10)`/`item_animation` and
+/// skip `rp.dead` before drawing (`Main.cs:57247` minimap, `:57177` overlay,
+/// `:57463-57466` fullscreen).
 pub(crate) fn player_map_icon_can_be_seen(
     is_local: bool,
     hostile: bool,
     team: i32,
     local_hostile: bool,
     local_team: i32,
+    invis: bool,
+    item_animation: i16,
 ) -> bool {
     if is_local {
         return true;
+    }
+    // `Main.cs:57616-57619`: `!player2.active || player2.ShouldNotDraw`
+    // (`Player.cs:3989-4002`; remote peers are never dolls, so the
+    // `!isDisplayDollOrInanimate` / `!isHatRackDoll` arm always holds).
+    if invis && item_animation == 0 {
+        return false;
     }
     if !local_hostile && !hostile {
         return true;
@@ -325,8 +340,69 @@ pub(crate) fn death_hover_text(name: &str, last_death: std::time::SystemTime) ->
 /// (fullscreen), `:57238-57239` (minimap), `:57179-57180` (overlay) —
 /// `netOffset` is the client-side smoothing lag and is added for the
 /// world draw, not the map (`c1770`).
+///
+/// A07-0048: the head draw reads the peer's full synced `Main.player[k]`,
+/// so the `4 PlayerInfo` look and `5 PlayerInventory` armour/dye rows are
+/// copied exactly like `render/tiles.rs::remote_draw_player`, and the synced
+/// mount (`13 PlayerState` bitsByte27 bit 7, `MessageBuffer.cs:1073-1080`)
+/// is applied for its resized hitbox / `HeightMapOffset`.
 pub(crate) fn remote_pin_player(world: &tr_core::World, rp: &PlayerNet) -> Player {
     let mut p = Player::spawn(world);
+    // `4 PlayerInfo` appearance (`MessageBuffer.cs:322-347`), same block as
+    // `render/tiles.rs` (`remote_draw_player`).
+    p.skin_variant = rp.skin_variant;
+    p.hair = rp.hair as i32;
+    p.hair_dye = rp.hair_dye;
+    p.hair_color = [rp.hair_color.0, rp.hair_color.1, rp.hair_color.2];
+    p.skin_color = [rp.skin_color.0, rp.skin_color.1, rp.skin_color.2];
+    p.eye_color = [rp.eye_color.0, rp.eye_color.1, rp.eye_color.2, 255];
+    p.shirt_color = [rp.shirt_color.0, rp.shirt_color.1, rp.shirt_color.2];
+    p.under_shirt_color = [
+        rp.under_shirt_color.0,
+        rp.under_shirt_color.1,
+        rp.under_shirt_color.2,
+        255,
+    ];
+    p.pants_color = [rp.pants_color.0, rp.pants_color.1, rp.pants_color.2];
+    p.shoe_color = [rp.shoe_color.0, rp.shoe_color.1, rp.shoe_color.2];
+    for (i, hide) in p.hide_visible_accessory.iter_mut().enumerate() {
+        *hide = (rp.hide_visible_accessory >> i) & 1 != 0;
+    }
+    p.hide_misc = std::array::from_fn(|i| (rp.hide_misc >> i) & 1 != 0);
+    // `5 PlayerInventory` armour (59..78) / dye (79..88) rows
+    // (`PlayerItemSlotID.Armor0`/`Dye0`).
+    let slot_kind = |slot: i16| -> u16 {
+        rp.inventory
+            .get(&slot)
+            .filter(|it| it.kind != 0 && it.stack != 0)
+            .map_or(0, |it| it.kind as u16)
+    };
+    for i in 0..20usize {
+        p.equipped[i] = slot_kind(59 + i as i16);
+        p.equipped_prefix[i] = rp
+            .inventory
+            .get(&(59 + i as i16))
+            .map_or(0, |it| it.prefix as u16);
+    }
+    for i in 0..10usize {
+        p.dye_slots[i] = slot_kind(79 + i as i16);
+    }
+    // `Player.UpdateVisibleAccessories` face split (`Player.cs:37271-37289`):
+    // the map head reads `player.face`/`face_head` for the face accessories.
+    let acc = crate::render::player_layers::visible_accessory_slots(&p);
+    p.face = acc.face;
+    p.face_head = acc.face_head;
+    p.face_mask = acc.face_mask;
+    p.coat = acc.coat;
+    // Buff 10 sets `invis` (`Player.cs:10064-10067`), read by the map head's
+    // `hatHair` !invis gate.
+    p.invis = rp.has_live_buff(10);
+    // `MessageBuffer.cs:1073-1080`: `SetMount(type)` while flags_b bit 7 is
+    // set; `set_mount` re-anchors the resized box, so `x`/`y` are re-seated on
+    // the synced position below (the C# synced position is already post-resize).
+    if rp.control_flags_b.get(7) && rp.mount_type != 0 {
+        p.set_mount(rp.mount_type as i32, false);
+    }
     let rx = rp.x;
     let ry = rp.y;
     p.x = rx;
@@ -748,15 +824,144 @@ mod tests {
     /// `Main.cs:57608-57629`: the visibility gates.
     #[test]
     fn w4_e17_can_be_seen_gates() {
-        assert!(player_map_icon_can_be_seen(true, true, 0, true, 0));
-        assert!(player_map_icon_can_be_seen(false, false, 0, false, 0));
+        assert!(player_map_icon_can_be_seen(true, true, 0, true, 0, false, 0));
+        assert!(player_map_icon_can_be_seen(false, false, 0, false, 0, false, 0));
         // One side hostile, no team → hidden.
-        assert!(!player_map_icon_can_be_seen(false, true, 0, false, 0));
-        assert!(!player_map_icon_can_be_seen(false, false, 0, true, 0));
+        assert!(!player_map_icon_can_be_seen(false, true, 0, false, 0, false, 0));
+        assert!(!player_map_icon_can_be_seen(false, false, 0, true, 0, false, 0));
         // Same non-zero team → visible despite hostility.
-        assert!(player_map_icon_can_be_seen(false, true, 3, true, 3));
+        assert!(player_map_icon_can_be_seen(false, true, 3, true, 3, false, 0));
         // Team 0 never qualifies.
-        assert!(!player_map_icon_can_be_seen(false, true, 0, true, 0));
+        assert!(!player_map_icon_can_be_seen(false, true, 0, true, 0, false, 0));
+    }
+
+    /// A07-0047 — `Main.cs:57616-57619` + `Player.cs:3989-4002` +
+    /// `Player.cs:10064-10067`: a remote peer with the Invisibility buff (10)
+    /// and no active item swing (`itemAnimation == 0`) is `ShouldNotDraw` and
+    /// hidden before the hostile/team gates; a swing or the local player keeps
+    /// the icon. Callers feed `rp.has_live_buff(10)` and `rp.item_animation`.
+    #[test]
+    fn a07_0047_invisible_peer_without_swing_is_hidden() {
+        // Invisible + itemAnimation == 0 → ShouldNotDraw, even when friendly.
+        assert!(!player_map_icon_can_be_seen(false, false, 0, false, 0, true, 0));
+        // Only the exact `itemAnimation == 0` (`Player.cs:3993`, A07-0047) is
+        // `ShouldNotDraw`; a non-zero value (even -1) is not.
+        assert!(player_map_icon_can_be_seen(false, false, 0, false, 0, true, -1));
+        // The ShouldNotDraw gate precedes the same-team allow arm.
+        assert!(!player_map_icon_can_be_seen(false, true, 3, true, 3, true, 0));
+        // An active swing (`itemAnimation != 0`) clears ShouldNotDraw.
+        assert!(player_map_icon_can_be_seen(false, false, 0, false, 0, true, 15));
+        assert!(player_map_icon_can_be_seen(false, true, 3, true, 3, true, 1));
+        // The local player always returns true before the peer checks.
+        assert!(player_map_icon_can_be_seen(true, true, 0, true, 0, true, 0));
+        // Non-invisible peer unaffected.
+        assert!(player_map_icon_can_be_seen(false, false, 0, false, 0, false, 0));
+        // PlayerNet visibility: buff 10 is live only while its time > 0.
+        let mut rp = PlayerNet::default();
+        rp.buffs = vec![10];
+        assert!(rp.has_live_buff(10));
+        rp.item_animation = 0;
+        assert!(!player_map_icon_can_be_seen(
+            false,
+            rp.hostile,
+            rp.team,
+            false,
+            0,
+            rp.has_live_buff(10),
+            rp.item_animation,
+        ));
+        // Every draw.rs call site passes the peer's buff-10/itemAnimation state.
+        let src = include_str!("app/frame/draw.rs").replace("\r\n", "\n");
+        assert_eq!(
+            src.matches("rp.has_live_buff(10), rp.item_animation,").count(),
+            4,
+            "minimap, overlay, fullscreen head and fullscreen death-marker calls"
+        );
+    }
+
+    /// A07-0048 — `Main.cs:57485`/`:57250`/`:57189` draw the synced
+    /// `Main.player[k]`, so `remote_pin_player` carries the same `4 PlayerInfo`
+    /// look + `5 PlayerInventory` armour/dye rows as `remote_draw_player`, plus
+    /// the synced mount (`MessageBuffer.cs:1073-1080`) for the resized hitbox
+    /// (`Main.cs:57467-57468`) and `HeightMapOffset` (`Player.cs:3284-3298`).
+    #[test]
+    fn a07_0048_remote_pin_copies_synced_appearance_and_mount() {
+        let world = tr_core::World::new("a07_0048".into(), 64, 64);
+        let mut rp = PlayerNet::default();
+        rp.x = 320.0;
+        rp.y = 640.0;
+        rp.vx = 1.5;
+        rp.vy = -0.5;
+        rp.facing = -1;
+        rp.on_ground = true;
+        rp.leg_frame = 5;
+        rp.body_frame = 3;
+        rp.skin_variant = 2;
+        rp.hair = 7;
+        rp.hair_dye = 4;
+        rp.hair_color = crate::net::Rgb(1, 2, 3);
+        rp.skin_color = crate::net::Rgb(4, 5, 6);
+        rp.eye_color = crate::net::Rgb(7, 8, 9);
+        rp.shirt_color = crate::net::Rgb(10, 11, 12);
+        rp.under_shirt_color = crate::net::Rgb(13, 14, 15);
+        rp.pants_color = crate::net::Rgb(16, 17, 18);
+        rp.shoe_color = crate::net::Rgb(19, 20, 21);
+        rp.hide_visible_accessory = (1 << 3) | (1 << 7);
+        rp.hide_misc = 0b101;
+        // Armor0 = 59: armour rows 59..78, dye rows 79..88 (functional
+        // accessories 3..10 = 62..69, vanity 13..20 = 72..79).
+        // Slot 59: Silver Helmet (91, head_slot 3). Slot 62: Obsidian Skull
+        // (193, face_slot 12 -> faceHead) hidden by hide bit 3. Slot 72:
+        // vanity Obsidian Skull -> visible faceHead 12. Slot 79: Red Dye (1007).
+        let item = |kind: i16| crate::net::NetItem {
+            kind,
+            stack: 1,
+            ..Default::default()
+        };
+        rp.inventory.insert(59, item(91));
+        rp.inventory.insert(62, item(193));
+        rp.inventory.insert(72, item(193));
+        rp.inventory.insert(79, item(1007));
+        let pin = remote_pin_player(&world, &rp);
+        let (draw, _, _) = crate::render::tiles::remote_draw_player(&rp, &world);
+        // Same look + inventory copy as the world-draw twin.
+        assert_eq!(pin.skin_variant, 2);
+        assert_eq!(pin.hair, 7);
+        assert_eq!(pin.hair_dye, 4);
+        assert_eq!(pin.hair_color, [1, 2, 3]);
+        assert_eq!(pin.skin_color, [4, 5, 6]);
+        assert_eq!(pin.eye_color, [7, 8, 9, 255]);
+        assert_eq!(pin.under_shirt_color, [13, 14, 15, 255]);
+        assert_eq!(pin.shoe_color, [19, 20, 21]);
+        assert_eq!(pin.equipped, draw.equipped);
+        assert_eq!(pin.equipped[0], 91);
+        assert_eq!(pin.equipped[3], 193);
+        assert_eq!(pin.equipped[13], 193);
+        assert_eq!(pin.equipped_prefix, draw.equipped_prefix);
+        assert_eq!(pin.dye_slots, draw.dye_slots);
+        assert_eq!(pin.dye_slots[0], 1007);
+        assert_eq!(
+            pin.hide_visible_accessory,
+            [false, false, false, true, false, false, false, true, false, false]
+        );
+        assert_eq!(pin.hide_misc, [true, false, true, false, false, false, false, false]);
+        // Face accessory derived from the synced armour rows: the hidden
+        // functional Obsidian Skull (slot 3) is skipped, the vanity copy wins.
+        assert_eq!(pin.face_head, 12);
+        assert_eq!(pin.face, -1);
+        // Unmounted: defaults stay 20x42 and no head lift.
+        assert_eq!((pin.width, pin.height), (20.0, 42.0));
+        assert_eq!(pin.height_map_offset(), 0);
+        // Synced mount (Bat = 56, size override 20x18, head offset -24).
+        // Position stays the synced post-resize position (no re-anchor shift).
+        rp.mount_type = 56;
+        rp.control_flags_b.set(7, true);
+        let mounted = remote_pin_player(&world, &rp);
+        assert_eq!((mounted.width, mounted.height), (20.0, 18.0));
+        assert_eq!((mounted.x, mounted.y), (320.0, 640.0));
+        assert_eq!(mounted.height_map_offset(), -24);
+        let hb = rp.hitbox();
+        assert_eq!((mounted.width as i32, mounted.height as i32), (hb.2, hb.3));
     }
 
     /// `Main.cs:55937-55944` at scale 4, origin (100, 50), centre

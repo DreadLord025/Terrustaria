@@ -66,7 +66,31 @@ pub(crate) fn void_vault_take(
     favorites: Option<&mut Vec<usize>>,
 ) -> u32 {
     void_vault_take_checked(
-        vault, kind, prefix, count, max_stack, is_coin, carry, audio, rng, favorites,
+        vault, kind, prefix, count, max_stack, is_coin, carry, audio, rng, favorites, None,
+    )
+    .1
+}
+
+/// [`void_vault_take`] that reports each accepted slot's portion through
+/// `on_fill(moved)` — one `ItemPickupToVoidContainer` popup per vault slot
+/// (`GetItem_FillIntoOccupiedSlot_VoidBag` `Player.cs:39842`/`:39854`,
+/// `GetItem_FillEmptyInventorySlot_VoidBag` `:39930`; A08-0243).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn void_vault_take_each(
+    vault: &mut BankStore,
+    kind: u16,
+    prefix: u16,
+    count: u32,
+    max_stack: u32,
+    is_coin: bool,
+    carry: Option<&mut [&mut ItemSlot]>,
+    audio: &mut crate::audio::Audio,
+    rng: &mut tr_core::UnifiedRandom,
+    favorites: Option<&mut Vec<usize>>,
+    on_fill: &mut dyn FnMut(u32),
+) -> u32 {
+    void_vault_take_checked(
+        vault, kind, prefix, count, max_stack, is_coin, carry, audio, rng, favorites, Some(on_fill),
     )
     .1
 }
@@ -89,6 +113,7 @@ fn void_vault_take_checked(
     audio: &mut crate::audio::Audio,
     rng: &mut tr_core::UnifiedRandom,
     mut favorites: Option<&mut Vec<usize>>,
+    mut on_fill: Option<&mut dyn FnMut(u32)>,
 ) -> (bool, u32) {
     let mut left = count;
     // The occupied stackable slots first (`GetItem_FillIntoOccupiedSlot_VoidBag`,
@@ -106,6 +131,11 @@ fn void_vault_take_checked(
             let add = left.min(max_stack - slot.count);
             slot.count += add;
             left -= add;
+            // Each accepted occupied slot gets its own popup with the moved
+            // portion (`:39842` whole fit, `:39854` partial; A08-0243).
+            if let Some(cb) = on_fill.as_deref_mut() {
+                cb(add);
+            }
             if left == 0 {
                 // Whole fit (`:39836-39846` returns true); the empty pass
                 // never runs.
@@ -129,6 +159,11 @@ fn void_vault_take_checked(
                 count: left,
                 prefix,
             };
+            // The empty slot's popup is sized `newItem.stack` = the remaining
+            // stack (`:39930`; A08-0243).
+            if let Some(cb) = on_fill.as_deref_mut() {
+                cb(left);
+            }
             // `GetItem_FillEmptyInventorySlot_VoidBag` (`Player.cs:39932-39935`):
             // `if (!settings.NoCoinMerge) DoCoins(i);` — `DoCoins` reads
             // `this.inventory[i]`, the PLAYER's slot at the vault index
@@ -448,6 +483,7 @@ pub(crate) fn loot_all_with_favorites(
                         audio,
                         rng,
                         Some(&mut *favorites),
+                        None,
                     );
                     if accepted {
                         item = EMPTY_SLOT; // the whole stack went into the vault

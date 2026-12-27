@@ -208,9 +208,10 @@ pub struct LiquidSystem {
     panic_y: i32,
     /// The `WorldGen.PlayLiquidChangeSound` events (`Liquid.cs:1368`,
     /// S1-E-25): one row per live-game merge tile — `(kind, x, y)` in tile
-    /// coordinates, drained by the audio caller after the pass. The C# plays
-    /// the cue inline (`!Main.gameMenu && !isGeneratingOrLoadingWorld`);
-    /// the port's engine is pure, so the caller's seam carries it.
+    /// coordinates. A [`LiquidSink`] receives the cue inline through
+    /// [`LiquidSink::liquid_change`] (A05-0154: the shimmer case-19 pitch
+    /// draw rides the pass stream at the merge cell); the default sink
+    /// records the event here for the audio caller's after-pass drain.
     merge_events: Vec<(TileChangeType, i32, i32)>,
     /// The `CheckAlch`/`CheckLilyPad` kills `DelWater`'s retirement tail
     /// performs (`Liquid.cs:1591-1609`): the C# spawns the drops inline
@@ -309,6 +310,23 @@ pub trait LiquidSink {
     ) {
         let _ = (world, rng, x, y, old);
     }
+    /// `WorldGen.PlayLiquidChangeSound(liquidChangeType, x, y)`
+    /// (`Liquid.cs:1366-1369`): the live merge cue, fired inline at the merge
+    /// cell on the pass stream (`rng`). The app sink plays it at that point so
+    /// the shimmer case-19 `Main.rand.Next(-20, 1)` pitch draw interleaves
+    /// with the pass's own draws (A05-0154); the default records the event on
+    /// [`LiquidSystem::merge_events`] for the caller's after-pass drain.
+    fn liquid_change(
+        &mut self,
+        liquids: &mut LiquidSystem,
+        rng: &mut crate::UnifiedRandom,
+        kind: TileChangeType,
+        x: i32,
+        y: i32,
+    ) {
+        let _ = rng;
+        liquids.merge_events.push((kind, x, y));
+    }
 }
 
 impl LiquidSink for Vec<crate::edit::TileKill> {
@@ -347,6 +365,22 @@ impl LiquidSystem {
 
     pub fn set_cur_max_liquid(&mut self, cur_max_liquid: usize) {
         self.cur_max_liquid = cur_max_liquid.max(1);
+    }
+
+    /// `A06-0109` — the `Liquid.wetCounter` (`Liquid.cs:37`),
+    /// `Liquid.stuckCount` (`:21`) and `Liquid.stuckAmount` (`:23`) statics:
+    /// C# shares them across both generation settle passes (`Settle Liquids`
+    /// `WorldGen.cs:16226` and `Settle Liquids Again` `:21423`) and zeroes
+    /// them only in `Liquid.ReInit` (`Liquid.cs:83-102`, called once at
+    /// `WorldGen.cs:11253`). Read/written back by the two settle drivers.
+    pub fn gen_settle_carry(&self) -> (usize, i32, i32) {
+        (self.wet_counter, self.stuck_count, self.stuck_amount)
+    }
+
+    pub fn set_gen_settle_carry(&mut self, wet_counter: usize, stuck_count: i32, stuck_amount: i32) {
+        self.wet_counter = wet_counter;
+        self.stuck_count = stuck_count;
+        self.stuck_amount = stuck_amount;
     }
 
     /// Feed `Main.netMode` (0 SP / 1 client / 2 host) and the count of
@@ -646,10 +680,13 @@ impl LiquidSystem {
         self.active.len()
     }
 
-    /// `Main.cs:17753` — `Main.tileSolid[379] = false` at the world-tick
+    /// `Main.cs:18033` — `Main.tileSolid[379] = false` at the world-tick
     /// head (after `UpdateParticleSystems_World`, before the players): the
-    /// bubble is not solid for the entity half of the tick. The runtime
-    /// `UpdateLiquid` re-arms it ([`Self::update`], `Liquid.cs:451`).
+    /// bubble is not solid for the entity half of the tick. The app mirrors
+    /// the window onto `World::tile_solid_379` beside this call
+    /// (`app/frame/world.rs` `world_step_head`) and re-arms both after
+    /// `UpdateWorld_Time` (`:18079`); the runtime `UpdateLiquid` re-arms it
+    /// too ([`Self::update`], `Liquid.cs:451`, `A06-0023`).
     pub fn clear_bubble_for_entities(&mut self) {
         self.bubble_solid = false;
     }
@@ -907,13 +944,15 @@ impl LiquidSystem {
         // `Main.cs:18079`: every 60 Hz tick re-arms `Main.tileSolid[379] =
         // true` after `UpdateWorld_Time` and before
         // `UpdateWorld_WorldGenAndInvasion`, so vanilla's whole entity half
-        // runs with the bubble non-solid (`:17753` cleared it) and the
+        // runs with the bubble non-solid (`:18033` cleared it) and the
         // WorldGen half runs with it solid. The app re-arms at that seam
         // (`app/frame/world.rs`, after `time_phase` and before `wiring_phase`;
         // F207 landed the move), so wiring/tile-entities/liquids all observe
         // the solid state. This head keeps direct `update_world_tick`
-        // callers/tests on the same post-time state.
+        // callers/tests on the same post-time state and mirrors the live slot
+        // onto the world (`A06-0023`).
         self.bubble_solid = true;
+        world.tile_solid_379 = true;
         self.skip_count += 1;
         if self.skip_count > 1 {
             self.update_sink(world, rng, sink);
@@ -947,10 +986,11 @@ impl LiquidSystem {
         // boulder state. The bubble gains it (`Liquid.Update`'s
         // `Main.tileSolid[379] = true`, `:451` — the C# re-arms it per cell;
         // nothing clears it inside the pass, so one arm here is the same
-        // state).
-        self.ignore_solids = true;
+        // state). `A06-0023`: mirror the re-arm onto `World::tile_solid_379`
+        // so the entity collision reads see what `Liquid.Update` set.
+        self.tiles_ignore_water(world, true);
         self.bubble_solid = true;
-        world.ignore_solids = true;
+        world.tile_solid_379 = true;
         self.kill_passes = KILL_PASSES;
         // `Liquid.cs:996-1013` — the host arm: scale `cycles`, `curMaxLiquid`
         // and the retirement threshold `num` by the active-player count.
@@ -999,8 +1039,9 @@ impl LiquidSystem {
                 // `:1166`, but the `QuickWater` rows it ran restored
                 // `tilesIgnoreWater(ignoreSolids: false)` themselves
                 // (`Liquid.cs:135`); mirror the final pass-scoped state onto
-                // the world-visible override.
-                world.ignore_solids = self.ignore_solids;
+                // the world-visible override (incl. the 484 slot).
+                let ignore = self.ignore_solids;
+                self.tiles_ignore_water(world, ignore);
                 return;
             }
         }
@@ -1060,10 +1101,10 @@ impl LiquidSystem {
         }
         // `Liquid.tilesIgnoreWater(ignoreSolids: false)` at the pass tail
         // (`Liquid.cs:1166`) — the grate/boulder solidity is the stock one
-        // again until the next pass. The bubble stays solid until the app's
+        // again until the next pass (SetBoulderSolidity(true): 484 restored,
+        // `A06-0036`). The bubble stays solid until the app's
         // `Main.cs:17753` seam (the tick head, before the players).
-        self.ignore_solids = false;
-        world.ignore_solids = false;
+        self.tiles_ignore_water(world, false);
     }
 
     /// `wetCounter >= cycles` bookkeeping (`Liquid.cs:1115-1159`): the
@@ -1955,14 +1996,20 @@ impl LiquidSystem {
         sink: &mut Option<&mut dyn LiquidSink>,
     ) {
         // `WorldGen.GetLiquidChangeType` (`WorldGen.cs:4560-4587`) — the
-        // change kind the merge reports. The live-game arm queues
+        // change kind the merge reports. The live-game arm plays
         // `PlayLiquidChangeSound` (`Liquid.cs:1366-1369`'s
         // `!Main.gameMenu && !isGeneratingOrLoadingWorld` gate — the port's
         // settlement pass only runs in-game, so `!generating` is the gate);
-        // the generation arm stays silent.
+        // the generation arm stays silent. A05-0154: the cue rides the sink
+        // INLINE at the merge cell (before the ReplaceTile tails), so the
+        // shimmer pitch draw interleaves with the pass's own `Main.rand`
+        // draws; the no-sink default queues it on `merge_events`.
         let liquid_change_type = get_liquid_change_type(this_liquid_type, liquid_merge_type);
         if !self.generating {
-            self.merge_events.push((liquid_change_type, x, y));
+            match sink.as_deref_mut() {
+                Some(s) => s.liquid_change(self, rng, liquid_change_type, x, y),
+                None => self.merge_events.push((liquid_change_type, x, y)),
+            }
         }
         if self.generating && !create_merge_tiles_during_gen {
             let mut liquid_type: i32 = match liquid_merge_tile_type {
@@ -2541,11 +2588,30 @@ impl LiquidSystem {
     // above (which also arms the STRICT generatingWorld flag + the re-type
     // lines — the fuller C# context).
 
+    /// `Liquid.tilesIgnoreWater` (`Liquid.cs:69-73`): `WorldGen.SetBoulderSolidity(!ignore)`
+    /// (`WorldGen.cs:11035-11046`) + `Main.tileSolid[546] = !ignore`. The
+    /// pass-local flag drives `kind_solid`; the live slots world-side solid
+    /// readers consult are mirrored too (`World::ignore_solids` for the grate
+    /// and boulders, `World::tile_solid_484` for the RollingCactus 484) —
+    /// `A06-0036`/`A06-0038`.
+    fn tiles_ignore_water(&mut self, world: &mut World, ignore: bool) {
+        self.ignore_solids = ignore;
+        world.ignore_solids = ignore;
+        self.boulder_484_solid = !ignore;
+        world.tile_solid_484 = !ignore;
+    }
+
     /// `Liquid.worldGenTilesIgnoreWater` (`Liquid.cs:75-81`): the doors
     /// 10/192 and the living-wood/leaf pair 191/190 lose solidity for the
-    /// whole gen settle pass (`WorldGen.cs:16156`/`:16207`).
-    pub fn world_gen_tiles_ignore_water(&mut self, ignore: bool) {
+    /// whole gen settle pass (`WorldGen.cs:16156`/`:16207`) and are restored
+    /// by the `:16302`/`:21483` tail. Mirrors the four live `Main.tileSolid`
+    /// slots on the world (`A06-0037`).
+    pub fn world_gen_tiles_ignore_water(&mut self, world: &mut World, ignore: bool) {
         self.gen_ignore_water = ignore;
+        world.tile_solid_10 = !ignore;
+        world.tile_solid_191 = !ignore;
+        world.tile_solid_190 = !ignore;
+        world.tile_solid_192 = !ignore;
     }
 
     /// `Liquid.numLiquid + LiquidBuffer.numLiquidBuffer` — the gen settle
@@ -2686,7 +2752,11 @@ impl LiquidSystem {
         // `:106-113` — the pre-sweep generation arm.
         self.shimmer_remove_water(world);
         self.bubble_solid = true;
-        self.ignore_solids = true;
+        // `Liquid.cs:114` — `Main.tileSolid[379] = true` (`A06-0023`).
+        world.tile_solid_379 = true;
+        // `Liquid.cs:115` — `tilesIgnoreWater(ignoreSolids: true)`: mirrored
+        // onto the world so nested solid reads see the window (`A06-0038`).
+        self.tiles_ignore_water(world, true);
         let min_y = if min_y == -1 { 3 } else { min_y };
         let max_y = if max_y == -1 { self.height - 3 } else { max_y };
         for y in (min_y..=max_y).rev() {
@@ -2696,7 +2766,8 @@ impl LiquidSystem {
                 }
             }
         }
-        self.ignore_solids = false;
+        // `Liquid.cs:135` — `tilesIgnoreWater(ignoreSolids: false)`.
+        self.tiles_ignore_water(world, false);
         // `:136-143` — the post-sweep generation arm.
         self.shimmer_remove_water(world);
     }
@@ -2723,13 +2794,15 @@ impl LiquidSystem {
         origin_y: i32,
         sink: &mut Option<&mut dyn LiquidSink>,
     ) {
-        self.ignore_solids = true;
+        // `Liquid.cs:153` / `:288` — `tilesIgnoreWater(true)` at entry,
+        // `tilesIgnoreWater(false)` at the tail.
+        self.tiles_ignore_water(world, true);
         let Some(origin) = world.tile(origin_x, origin_y).copied() else {
-            self.ignore_solids = false;
+            self.tiles_ignore_water(world, false);
             return;
         };
         if origin.liquid == 0 || (origin.active() && origin.kind == 379) {
-            self.ignore_solids = false;
+            self.tiles_ignore_water(world, false);
             return;
         }
         let mut x = origin_x;
@@ -2897,7 +2970,7 @@ impl LiquidSystem {
             self.attempt_to_move_honey(world, rng, x, y, had_honey, sink);
             self.attempt_to_move_shimmer(world, rng, x, y, had_shimmer, sink);
         }
-        self.ignore_solids = false;
+        self.tiles_ignore_water(world, false);
     }
 
     /// `Liquid.AttemptToMoveLava` (`Liquid.cs:339-385`) — the landing
@@ -3029,7 +3102,10 @@ impl LiquidSystem {
         rng: &mut crate::UnifiedRandom,
         sink: &mut Option<&mut dyn LiquidSink>,
     ) {
-        self.ignore_solids = true;
+        // `WorldGen.cs:81926` / `:82002` — `tilesIgnoreWater(true/false)`;
+        // mirrored onto the world so nested KillTile solid reads see the
+        // window (`A06-0038`).
+        self.tiles_ignore_water(world, true);
         self.active.clear();
         self.buffer.clear();
         for x in 1..self.width - 1 {
@@ -3096,7 +3172,7 @@ impl LiquidSystem {
                 }
             }
         }
-        self.ignore_solids = false;
+        self.tiles_ignore_water(world, false);
     }
 }
 
@@ -3655,6 +3731,87 @@ mod tests {
         assert_eq!(w_gen.tile(10, 10).unwrap().liquid, 0, "the chest drained");
         assert_eq!(w_gen.tile(10, 11).unwrap().liquid, 0, "the below cell drained");
         assert_eq!(w_gen.tile(10, 11).unwrap().kind, 1, "the gen arm strips, no 56");
+    }
+
+    #[test]
+    fn a05_0154_merge_sound_rides_the_inline_sink() {
+        // `Liquid.cs:1366-1369`: `PlayLiquidChangeSound` runs inline in
+        // `CreateLiquidMergeTile`, BEFORE the ReplaceTile tails (`:1370-1378`).
+        // A05-0154: a sink receives the cue at that point (the app plays the
+        // shimmer case-19 pitch draw on the pass stream there); the event is
+        // not queued for the after-pass drain.
+        #[derive(Default)]
+        struct InlineSink {
+            calls: Vec<(&'static str, Option<(TileChangeType, i32, i32)>)>,
+        }
+        impl LiquidSink for InlineSink {
+            fn kill(
+                &mut self,
+                _liquids: &mut LiquidSystem,
+                _world: &mut World,
+                _rng: &mut crate::UnifiedRandom,
+                _kill: crate::edit::TileKill,
+            ) {
+                self.calls.push(("kill", None));
+            }
+            fn tile_dust(
+                &mut self,
+                _world: &mut World,
+                _rng: &mut crate::UnifiedRandom,
+                _x: i32,
+                _y: i32,
+                _old: Tile,
+            ) {
+                self.calls.push(("tile_dust", None));
+            }
+            fn liquid_change(
+                &mut self,
+                _liquids: &mut LiquidSystem,
+                _rng: &mut crate::UnifiedRandom,
+                kind: TileChangeType,
+                x: i32,
+                y: i32,
+            ) {
+                self.calls
+                    .push(("liquid_change", Some((kind, x, y))));
+            }
+        }
+
+        let mut w = basin(9, 8);
+        let chest = w.index(10, 10);
+        w.tiles[chest] = Tile {
+            kind: 21,
+            ..Default::default()
+        };
+        w.tiles[chest].flags |= FLAG_ACTIVE;
+        w.tiles[chest].liquid = 30;
+        set_kind(&mut w.tiles[chest], 1); // lava in the chest
+        let stone = w.index(10, 11);
+        w.tiles[stone] = Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        w.tiles[stone].flags |= FLAG_ACTIVE;
+        w.tiles[stone].liquid = 30; // water below
+        let mut sys = LiquidSystem::new_flow_fixture(&w);
+        let mut sink = InlineSink::default();
+        {
+            let mut sink_opt: Option<&mut dyn LiquidSink> = Some(&mut sink);
+            sys.liquid_check_sink(&mut w, 10, 10, 1, false, &mut rng(), &mut sink_opt);
+        }
+        assert_eq!(
+            sink.calls.first(),
+            Some(&("liquid_change", Some((TileChangeType::LavaWater, 10, 11)))),
+            "the cue fires inline at the merge cell before the ReplaceTile tails"
+        );
+        assert!(
+            sink.calls.iter().any(|(name, _)| *name == "kill"),
+            "the sink also resolved the merge's KillTile inline"
+        );
+        assert!(
+            sys.drain_merge_events().is_empty(),
+            "a sink-handled cue is not also queued for the after-pass drain"
+        );
     }
 
     #[test]
@@ -6709,6 +6866,98 @@ mod liquid_addwater_guards {
             "the isolated death's reframe has no active centre to re-roll"
         );
     }
+
+    #[derive(Default)]
+    struct FlagSink {
+        seen: Vec<bool>,
+    }
+
+    impl LiquidSink for FlagSink {
+        fn kill(
+            &mut self,
+            _liquids: &mut LiquidSystem,
+            world: &mut World,
+            _rng: &mut crate::UnifiedRandom,
+            _kill: crate::edit::TileKill,
+        ) {
+            self.seen.push(world.ignore_solids);
+        }
+
+        fn tile_dust(
+            &mut self,
+            world: &mut World,
+            _rng: &mut crate::UnifiedRandom,
+            _x: i32,
+            _y: i32,
+            _old: crate::tile::Tile,
+        ) {
+            self.seen.push(world.ignore_solids);
+        }
+    }
+
+    #[test]
+    fn a06_0038_quick_water_and_water_check_publish_ignore_solids_on_world() {
+        // `Liquid.cs:115`/`:135` and `WorldGen.cs:81926`/`:82002`:
+        // `tilesIgnoreWater(true)` is the global `Main.tileSolid` window, so
+        // nested kills inside the QuickWater / WaterCheck sweeps see
+        // `world.ignore_solids = true`; the tails clear it (`A06-0038`).
+        // QuickWater: active plant 3 (in `TILE_OBSIDIAN_KILL`) on a stone
+        // floor with walls either side, lava 30 at (10,10) and water 30 at
+        // (11,9): the fan lands the lava at (11,10) under the water so
+        // SettleWaterAt's merge check reaches the sink inside the window.
+        // (A bare stone seat would let the fan walk off to an empty column
+        // with no water neighbour — the C# SettleWaterAt does the same.)
+        let mut w = guarded_world();
+        for x in 8..=12 {
+            let idx = w.index(x, 11);
+            w.tiles[idx] = Tile { kind: 1, flags: FLAG_ACTIVE, ..Default::default() };
+        }
+        for x in [8, 12] {
+            let idx = w.index(x, 10);
+            w.tiles[idx] = Tile { kind: 1, flags: FLAG_ACTIVE, ..Default::default() };
+        }
+        let here = w.index(10, 10);
+        w.tiles[here] = Tile { kind: 3, flags: FLAG_ACTIVE, ..Default::default() };
+        w.tiles[here].liquid = 30;
+        w.tiles[here].set_liquid_kind(crate::tile::LiquidKind::Lava);
+        // The landing cell (11,10) is itself an active plant 3 (in
+        // `TILE_OBSIDIAN_KILL`): the merge there takes the `ReplaceTile`
+        // branch (`Liquid.cs:1372-1373`) and fires the sink's dust record
+        // with the ignore-solids window up.
+        let landing = w.index(11, 10);
+        w.tiles[landing] = Tile { kind: 3, flags: FLAG_ACTIVE, ..Default::default() };
+        wet(&mut w, 11, 9, 30, 0);
+        let mut sys = LiquidSystem::new_flow_fixture(&w);
+        let mut sink = FlagSink::default();
+        {
+            let mut opt: Option<&mut dyn LiquidSink> = Some(&mut sink);
+            sys.quick_water_with_sink(&mut w, &mut rng(), 10, 10, &mut opt);
+        }
+        assert!(!sink.seen.is_empty(), "the merge reached the sink inside QuickWater");
+        assert!(
+            sink.seen.iter().all(|&seen| seen),
+            "nested QuickWater edits see world.ignore_solids = true"
+        );
+        assert!(!w.ignore_solids, "QuickWater tail clears world.ignore_solids");
+
+        // WaterCheck: the submerged torch 4 water-death kill reaches the sink
+        // while the window is up.
+        let mut w = guarded_world();
+        object(&mut w, 10, 10, 4);
+        wet(&mut w, 10, 10, 100, 0);
+        let mut sys = LiquidSystem::new_flow_fixture(&w);
+        let mut sink = FlagSink::default();
+        {
+            let mut opt: Option<&mut dyn LiquidSink> = Some(&mut sink);
+            sys.water_check_with_sink(&mut w, &mut rng(), &mut opt);
+        }
+        assert!(!sink.seen.is_empty(), "the water-death kill reached the sink");
+        assert!(
+            sink.seen.iter().all(|&seen| seen),
+            "the WaterCheck kill sees world.ignore_solids = true"
+        );
+        assert!(!w.ignore_solids, "WaterCheck tail clears world.ignore_solids");
+    }
 }
 
 /// R-12-5 driver 3 witnesses: the f25 gen-module export surface carried onto
@@ -6769,14 +7018,85 @@ mod liquid_gen_driver {
             let t = Tile { kind, flags: FLAG_ACTIVE, ..Default::default() };
             assert!(sys.tile_is_solid(&t), "kind {kind} solid stock");
         }
-        sys.world_gen_tiles_ignore_water(true);
+        sys.world_gen_tiles_ignore_water(&mut w, true);
         for kind in [10u16, 192, 191, 190] {
             let t = Tile { kind, flags: FLAG_ACTIVE, ..Default::default() };
             assert!(!sys.tile_is_solid(&t), "kind {kind} lifted for the pass");
         }
-        sys.world_gen_tiles_ignore_water(false);
+        sys.world_gen_tiles_ignore_water(&mut w, false);
         let t = Tile { kind: 10, flags: FLAG_ACTIVE, ..Default::default() };
         assert!(sys.tile_is_solid(&t), ":16302 restores the family");
+    }
+
+    #[test]
+    fn a06_0036_tiles_ignore_water_tail_restores_boulder_484() {
+        // `Liquid.tilesIgnoreWater(false)` (`Liquid.cs:69-73`) calls
+        // `WorldGen.SetBoulderSolidity(true)` (`WorldGen.cs:11035-11046`):
+        // `Main.tileSolid[484] = true` at the UpdateLiquid / QuickWater /
+        // WaterCheck tails (`:1166`/`:135`/`:82002`), even when the gen
+        // tail's `:16303` poke left the live slot false.
+        let mut w = shaft(9, 60, 50, 4);
+        w.tile_solid_484 = false;
+        let mut sys = LiquidSystem::new(&w);
+        assert!(!sys.boulder_484_solid, "seeded from the cleared live slot");
+        sys.quick_water(&mut w, &mut rng(), 9, -1);
+        assert!(
+            sys.boulder_484_solid && w.tile_solid_484,
+            "QuickWater tail :135 restores 484"
+        );
+        w.tile_solid_484 = false;
+        sys.boulder_484_solid = false;
+        sys.water_check(&mut w, &mut rng());
+        assert!(
+            sys.boulder_484_solid && w.tile_solid_484,
+            "WaterCheck tail :82002 restores 484"
+        );
+        w.tile_solid_484 = false;
+        sys.boulder_484_solid = false;
+        sys.update(&mut w, &mut rng());
+        assert!(
+            sys.boulder_484_solid && w.tile_solid_484,
+            "UpdateLiquid tail :1166 restores 484"
+        );
+    }
+
+    #[test]
+    fn a06_0037_world_gen_tiles_ignore_water_mirrors_live_slots() {
+        // `Liquid.worldGenTilesIgnoreWater` (`Liquid.cs:75-81`) pokes the four
+        // live `Main.tileSolid[10/191/190/192]` slots; the `:16302`/`:21483`
+        // restore brings all four back true (`A06-0037`).
+        let mut w = World::new("a06_0037".into(), 40, 40);
+        w.frame_important = vec![false; td::TILE_COUNT];
+        let kinds = [10u16, 191, 190, 192];
+        for (n, kind) in kinds.iter().enumerate() {
+            let i = w.index(10 + n as i32, 10);
+            w.tiles[i] = Tile { kind: *kind, flags: FLAG_ACTIVE, ..Default::default() };
+        }
+        let mut sys = LiquidSystem::new_flow_fixture(&w);
+        sys.world_gen_tiles_ignore_water(&mut w, true);
+        for kind in kinds {
+            assert!(!w.tile_solid_live(kind), "live slot {kind} lifted");
+        }
+        for n in 0..4 {
+            assert!(
+                !crate::edit::solid_tile(&w, 10 + n, 10),
+                "edit::solid_tile sees the gen settle lift"
+            );
+        }
+        // 190/192 were already false from SmoothWorld/Living Trees; the
+        // `:16302` restore sets all four true regardless.
+        w.tile_solid_190 = false;
+        w.tile_solid_192 = false;
+        sys.world_gen_tiles_ignore_water(&mut w, false);
+        for kind in kinds {
+            assert!(w.tile_solid_live(kind), ":16302 restores {kind}");
+        }
+        for n in 0..4 {
+            assert!(
+                crate::edit::solid_tile(&w, 10 + n, 10),
+                "edit::solid_tile sees the restored family"
+            );
+        }
     }
 
     #[test]
@@ -6815,7 +7135,7 @@ mod liquid_gen_driver {
         let mut sys = LiquidSystem::new_flow_fixture(&w);
         sys.set_gen_settle_context(w.height, 0, false);
         sys.set_gen_shimmer_position(Some((w.width + 400, 0)));
-        sys.world_gen_tiles_ignore_water(true);
+        sys.world_gen_tiles_ignore_water(&mut w, true);
         sys.quick_water(&mut w, &mut rng(), 9, -1);
         sys.gen_settle_loop(&mut w, &mut rng());
         assert!(!sys.quick_settle(), ":16301");
@@ -6875,7 +7195,7 @@ mod liquid_gen_driver {
         let mut sys = LiquidSystem::new_flow_fixture(&w);
         sys.set_gen_settle_context(w.height, 0, false);
         sys.set_gen_shimmer_position(Some((w.width + 400, 0)));
-        sys.world_gen_tiles_ignore_water(true);
+        sys.world_gen_tiles_ignore_water(&mut w, true);
         sys.quick_water(&mut w, &mut rng(), 9, -1);
         sys.gen_settle_loop_part2(&mut w, &mut rng());
         assert!(!sys.quick_settle(), ":21482 tail clears quickSettle");

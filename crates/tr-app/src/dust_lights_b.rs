@@ -42,7 +42,12 @@
 //! scale for 35/gravity (`:2069`), and the arm-entry scale after the fade tail
 //! (`:2209`/`:2252`/`:2282`/`:2324`/`:2359`/`:2382`) for the second-ladder arms
 //! 130-133/278/219-222/226/331/272 before their own post-AddLight writes.
-//! [`light_position`] is the stored position: the 27/45 player push is d50's.
+//! [`light_position`] is the stored position for the post-push arms (27/45
+//! `:1754-1767`) and the AddLight-time `Dust::arm_light_pos` stamp for the
+//! follower-tagged arms whose light precedes the follower
+//! (43/219-222/226/272, `:1518-1522`, `:2316-2320`, `:2342-2346`,
+//! `:2400-2409`, A05-0018; the 226 `:2352` second light stays on the
+//! post-follower stored position).
 //! The feed ([`feed_dust_chain_lights`]) runs in `app/frame/draw.rs`
 //! immediately after `feed_dust_lights`, in `Main.dust` slot order
 //! (`Dust.cs:431`), reading positions AFTER the move (d50 owns the move). It
@@ -215,12 +220,19 @@ fn light_scale(d: &Dust, env: &ChainLightEnv<'_>) -> f32 {
     }
 }
 
-/// The position the C# arm anchors its `AddLight` at. The 27/45 noLight
-/// player-push (`:1754-1761`) already ran in `dust_physics::type_chain`
-/// before the feed reads the record, so the anchor is the stored position.
+/// The position the C# arm anchors its `AddLight` at. The 27/45 player push
+/// (`:1754-1761`) and the 267 follower (`:1675-1679`) run BEFORE their
+/// `AddLight`, so those read the stored position; the 43/219-222/226/272 arms
+/// light first and only then apply their Player/NPC follower
+/// (`:1518-1522`, `:2316-2320`, `:2342-2346`, `:2400-2409`, A05-0018), so
+/// they anchor on the AddLight-time stamp `Dust::arm_light_pos` (a bare test
+/// record falls back to the stored position).
 #[inline]
 fn light_position(d: &Dust, _env: &ChainLightEnv<'_>) -> Vec2 {
-    d.position
+    match d.dust_type {
+        43 | 219..=222 | 226 | 272 => d.arm_light_pos.unwrap_or(d.position),
+        _ => d.position,
+    }
 }
 
 /// The `Dust.UpdateDust` SECOND-chain light contribution of one dust record
@@ -230,8 +242,9 @@ fn light_position(d: &Dust, _env: &ChainLightEnv<'_>) -> Vec2 {
 /// probe. [`light_scale`] reads the AddLight-time snapshot stamped by
 /// `type_chain` (the grows the C# applies before its `AddLight` are included,
 /// the post-AddLight writes and the fade tail are not), and
-/// [`light_position`] is the stored position (the 27/45 player push already ran
-/// in `type_chain`).
+/// [`light_position`] is the stored position (the 27/45 player push and the
+/// 267 follower already ran in `type_chain`; the 43/219-222/226/272 arms
+/// read the AddLight-time `Dust::arm_light_pos` stamp, A05-0018).
 pub(crate) fn dust_chain_light(
     d: &Dust,
     p: &LightParams,
@@ -293,9 +306,12 @@ pub(crate) fn dust_chain_light(
         // The full-dark kill (`:1510`) runs BEFORE the light's else; a dark 43
         // emits nothing (the active=false write is d50's). Gate `!noLightEmittance`.
         43 => {
+            // `:1480-1483` — the ambient sample also reads the PRE-follower
+            // position (it lies before `:1518-1522`, A05-0018).
+            let pos = d.arm_light_pos.unwrap_or(d.position);
             let (r, g, b) = (env.light_color)(
-                (d.position.x / 16.0) as i32,
-                (d.position.y / 16.0) as i32,
+                (pos.x / 16.0) as i32,
+                (pos.y / 16.0) as i32,
             );
             // `Dust.cs:1487-1489` groups as `num78 *= dust.scale * 1.07f * num81`
             // = `(light/270) * ((scale*1.07) * color/255)`.
@@ -594,7 +610,10 @@ pub(crate) fn dust_chain_extra_light(
         return None; // `:2350`
     }
     let n = cap(light_scale(d, env), 1.0); // `:2324-2327`
-    let pos = light_position(d, env);
+    // `:2347-2352` — this Color-customData second light runs AFTER the arm's
+    // Player follower (`:2342-2346`), so unlike the `:2331` primary it
+    // anchors on the post-follower stored position (A05-0018).
+    let pos = d.position;
     Some((
         tile_x(pos, 0.0, XAnchor::Center),
         tile_y(pos, 0.0, XAnchor::Center),
@@ -1646,5 +1665,91 @@ mod tests {
         with_env(|env| feed_dust_chain_lights(&pool, &params(), env, &mut lights));
         lights.end_frame();
         assert_eq!(lights.visible().len(), 1, "primary only");
+    }
+
+    /// A05-0018 / `Dust.cs:1516-1522`, `:2291-2320`, `:2331-2352`,
+    /// `:2389-2409`: the primary lights of 43/219-222/226/272 precede their
+    /// Player/NPC follower, so they anchor on the AddLight-time
+    /// `arm_light_pos` stamp; the 226 `:2352` second light and the post-push
+    /// 27/267 arms use the stored (post-follower) position.
+    #[test]
+    fn a05_0018_follower_arms_anchor_light_on_addlight_position() {
+        let post = Vec2::new(176.0, 176.0); // tile (11, 11)
+        let stamp = Some(Vec2::new(160.0, 176.0)); // tile (10, 11)
+        for ty in [43, 219, 220, 221, 222, 226, 272] {
+            let mut d = dust(ty, 1.0, post);
+            d.color = Color::WHITE; // 43's dark-kill gate (`:1510`) needs a lit colour
+            d.arm_light_pos = stamp;
+            let (x, y, _) = light(&d).unwrap();
+            assert_eq!((x, y), (10, 11), "type {ty} primary uses the pre-follower anchor");
+            d.arm_light_pos = None;
+            let (x, y, _) = light(&d).unwrap();
+            assert_eq!((x, y), (11, 11), "type {ty} bare record falls back to position");
+        }
+        // 27 player push (`:1754-1767`) runs BEFORE the light: stored position.
+        let mut d = dust(27, 1.0, post);
+        d.arm_light_pos = stamp;
+        let (x, y, _) = light(&d).unwrap();
+        assert_eq!((x, y), (11, 11), "27 lights after the push");
+        // 267 follower (`:1675-1679`) runs BEFORE the light (`:1694`).
+        let mut d = dust(267, 1.0, post);
+        d.color = Color::WHITE;
+        d.arm_light_pos = stamp;
+        let (x, y, _) = light(&d).unwrap();
+        assert_eq!((x, y), (11, 11), "267 lights after the follower");
+        // 226 `:2352` second light sits AFTER the `:2342-2346` follower.
+        let mut d = dust(226, 1.0, post);
+        d.custom_color = Some(Color::WHITE);
+        d.arm_light_pos = stamp;
+        let (x, y, _) = extra_light(&d).unwrap();
+        assert_eq!((x, y), (11, 11), "226 second light uses the stored position");
+    }
+
+    /// A05-0018 live wiring: `type_chain` stamps `arm_light_pos` at arm entry,
+    /// then the Player follower moves `position` by `player_delta`; the
+    /// light anchor (and 43's ambient sample) stay on the pre-follower tile.
+    #[test]
+    fn a05_0018_type_chain_stamps_the_pre_follower_position() {
+        use tr_core::dust_physics::{type_chain, DustPhysicsEnv};
+        use tr_core::world::World;
+
+        let w = World::new("dust_lights_b".into(), 16, 16);
+        let solid = |_: Vec2, _: f32, _: f32| false;
+        let wet = |_: Vec2, _: f32, _: f32| true;
+        let lc = |_: i32, _: i32| Color::WHITE;
+        let mut rng = UnifiedRandom::new(42);
+        for ty in [325, 86, 263, 182, 261, 43, 219, 226, 272] {
+            let mut spawns = Vec::new();
+            let mut sand = 0;
+            let mut snow = 0;
+            let mut env = DustPhysicsEnv {
+                world: &w,
+                show_sandstorm_visuals: true,
+                player_vx: 0.0,
+                player_vy: 0.0,
+                player_wet: false,
+                player_centers: &[],
+                player_delta: Vec2::new(16.0, 0.0),
+                projectile_delta: &|_: usize| None::<Vec2>,
+                solid_collision: &solid,
+                wet_collision: &wet,
+                light_color: &lc,
+                spawns: &mut spawns,
+                sand_storm_count: &mut sand,
+                snow_dust: &mut snow,
+            };
+            let mut d = Dust {
+                dust_type: ty,
+                active: true,
+                scale: 1.0,
+                position: Vec2::new(160.0, 176.0),
+                custom_player: true,
+                color: Color::WHITE,
+                ..Default::default()
+            };
+            type_chain(&mut d, &mut rng, &mut env);
+            assert_eq!(d.position, Vec2::new(176.0, 176.0), "type {ty} follower moved the record");
+            assert_eq!(d.arm_light_pos, Some(Vec2::new(160.0, 176.0)), "type {ty} pre-follower stamp");
+        }
     }
 }

@@ -111,14 +111,15 @@
 //!    269)` IN-STEP (the same default block plus the type-269 tweak's
 //!    `Next(-10, 6)`), then a `RandomVector2(-2, 2)` (TWO `NextDouble`).
 //!
-//! ORDERING DEVIATION (c1070, a09-031): the C# `list2` is rebuilt from the
+//! ORDERING (a02-0116 / c1070, a09-031): the C# `list2` is rebuilt from the
 //! live `Main.projectile[0..1000]` in SLOT order after the volley
 //! (`Projectile.NewProjectile` fills the first free slot, `:40699`, then
-//! `:40711-40719` scans) — a pre-existing 658 in a lower free slot precedes
-//! the fresh marks. This module only receives centre pairs and appends the
-//! fresh volley after the caller's snapshot (see the `:40711-40718` note in
-//! [`sand_elemental_step`]); the live `npc_ai_style102::style102_step`
-//! carries the same documented deviation (a09-040).
+//! `:40712-40719` scans) — a pre-existing 658 in a lower free slot precedes
+//! the fresh marks. The step takes the pre-existing centres with their slot
+//! indices (`sandnado_slots`) and the first FREE slots the volley's fresh
+//! marks take (`free_slots`) and merges pre-existing + fresh by ascending
+//! slot (the live `npc_ai_style102::style102_step` shape; see the
+//! `:40711-40718` note in [`sand_elemental_step`]).
 //!
 //! `TargetClosest` draws nothing. The 658 projectile's own AI is the
 //! projectile family's obligation (out of scope — the spawn request
@@ -302,7 +303,12 @@ fn sandnado_column_ok(world: &World, col: i32, point_y: i32) -> Option<i32> {
 /// (`NPC.cs:40588-40984`, the 541 arm). Called from the wiring step
 /// with the caller's `UpdateNPCs` stream; `sandnado_centers` carries
 /// the live type-658 projectile centres (the C#'s `Main.projectile`
-/// scan, `:40711-40718` — the pool read the wiring caller supplies).
+/// scan, `:40711-40718` — the pool read the wiring caller supplies)
+/// with their `Main.projectile` slot indices in `sandnado_slots`
+/// (parallel; missing data falls back to `u32::MAX`), and `free_slots`
+/// carries the first FREE `Main.projectile` slots the volley's fresh
+/// marks take (`:40699` `Projectile.GetNextSlot`), so the trail merge is
+/// the C# post-spawn slot order (a02-0116).
 /// `dust`/`dust_ctx` are the live `Main.dust` + its statics: both
 /// `Dust.NewDust` sites spawn in-step (a04-s042-3).
 ///
@@ -318,6 +324,8 @@ pub(crate) fn sand_elemental_step(
     dust: &mut DustPool,
     dust_ctx: &SpawnCtx,
     sandnado_centers: &[(f32, f32)],
+    sandnado_slots: &[u32],
+    free_slots: &[u32],
     ticker: u64,
 ) -> SandElementalOutcome {
     let mut out = SandElementalOutcome::default();
@@ -489,24 +497,38 @@ pub(crate) fn sand_elemental_step(
                 let down = Vec2::new(0.0, 1500.0);
                 // `:40711-40718`: the C# rebuilds `list2` from the LIVE
                 // projectile pool AFTER the volley, so the 658s spawned
-                // this very tick are already in the trail list. ORDERING
-                // DEVIATION (c1070, a09-031): C# spawns via
-                // `Projectile.NewProjectile` into the first FREE
+                // this very tick are already in the trail list. C# spawns
+                // via `Projectile.NewProjectile` into the first FREE
                 // `Main.projectile` slots (`:40699`) and then scans slots
                 // 0..999 in slot order (`:40712-40718`), so a pre-existing
-                // 658 in a lower free slot precedes the fresh marks. This
-                // pure module only sees centre pairs with no slot indices
-                // and appends the volley after the caller's snapshot. The
-                // per-tornado count `num1479` (2/3/4, `:40733-40741`) is
-                // geometry-dependent, so the order decides which arc takes
-                // which jitter draws (the draw COUNT is unchanged). The
-                // live arm `npc_ai_style102::style102_step` carries the
-                // same documented deviation (a09-040); fixing the interleave
-                // needs the caller to carry slot indices — this module is
-                // the dead duplicate pending retirement (a04-s049-4).
-                let new_centers: Vec<(f32, f32)> =
-                    out.sandnados.iter().map(|s| (s.x, s.y)).collect();
-                for &(tx, ty) in sandnado_centers.iter().chain(new_centers.iter()) {
+                // 658 in a lower free slot precedes the fresh marks.
+                // a02-0116: the caller passes each pre-existing centre's
+                // slot (`sandnado_slots`, parallel) and the first FREE
+                // slots the volley's fresh marks take (`free_slots`); the
+                // merge sorts pre-existing + fresh marks by ascending slot
+                // — the C# post-spawn slot order (the live
+                // `npc_ai_style102::style102_step` shape). Missing slot
+                // data falls back to `u32::MAX`, keeping the pre-existing
+                // marks first and the volley after (the tests / solo path).
+                // The per-tornado count `num1479` (2/3/4, `:40733-40741`)
+                // is geometry-dependent, so the order decides which arc
+                // takes which jitter draws (the draw COUNT is unchanged).
+                let mut merged: Vec<(u32, (f32, f32))> =
+                    Vec::with_capacity(sandnado_centers.len() + out.sandnados.len());
+                for (j, &center) in sandnado_centers.iter().enumerate() {
+                    merged.push((
+                        sandnado_slots.get(j).copied().unwrap_or(u32::MAX),
+                        center,
+                    ));
+                }
+                for (i, s) in out.sandnados.iter().enumerate() {
+                    merged.push((
+                        free_slots.get(i).copied().unwrap_or(u32::MAX),
+                        (s.x, s.y),
+                    ));
+                }
+                merged.sort_by_key(|&(slot, _)| slot);
+                for &(_, (tx, ty)) in &merged {
                     let tornado = Vec2::new(tx, ty);
                     let p0 = vector217 + down;
                     let p1 = vector217;
@@ -814,7 +836,7 @@ mod tests {
     /// stream/behaviour witnesses do not inspect).
     fn step(n: &mut Npc, w: &World, p: &Player, rng: &mut UnifiedRandom) -> SandElementalOutcome {
         let mut pool = DustPool::new();
-        sand_elemental_step(n, w, p, rng, &mut pool, &spawn_ctx(), &[], 7)
+        sand_elemental_step(n, w, p, rng, &mut pool, &spawn_ctx(), &[], &[], &[], 7)
     }
 
     /// A 300x200 world with a flat sand floor at row 120 (the stray
@@ -1115,7 +1137,7 @@ mod tests {
             ..spawn_ctx()
         };
         let mut pool = DustPool::new();
-        let _ = sand_elemental_step(&mut n, &w, &p, &mut rng, &mut pool, &ctx, &[], 7);
+        let _ = sand_elemental_step(&mut n, &w, &p, &mut rng, &mut pool, &ctx, &[], &[], &[], 7);
         // Both gate hits spawned a type-268 body in-step.
         let spawned: Vec<usize> = (0..pool.slots().len())
             .filter(|&i| pool.slots()[i].active && pool.slots()[i].dust_type == 268)
@@ -1140,5 +1162,81 @@ mod tests {
         let _ = r#ref.next_double();
         let _ = r#ref.next_double();
         assert_eq!(rng.peek(), r#ref.peek(), "the C# draw order");
+    }
+
+    /// a02-0116 / `NPC.cs:40711-40719`: the trail list is rebuilt from the
+    /// live `Main.projectile[0..1000]` scan AFTER the volley, so pre-existing
+    /// 658s and the fresh marks interleave by ascending slot. The step used
+    /// to append the volley after the caller's snapshot; it now takes the
+    /// pre-existing slot indices (`sandnado_slots`) and the fresh marks'
+    /// first-free slots (`free_slots`) and sorts by slot, like the live
+    /// `npc_ai_style102::style102_step` (a09-040).
+    #[test]
+    fn a02_0116_sand_elemental_trail_merges_by_slot() {
+        let w = desert();
+        let p = player_at(150.0 * 16.0, 100.0 * 16.0);
+        // The camera covers the mouth at (2255±50, 1632) so the trail
+        // `Dust.NewDust` calls pass the off-screen cull and write positions.
+        let ctx = SpawnCtx {
+            screen_position: Vec2::new(1000.0, 1200.0),
+            ..spawn_ctx()
+        };
+        fn trail_positions(
+            w: &World,
+            p: &Player,
+            ctx: &SpawnCtx,
+            ai0: f32,
+            centers: &[(f32, f32)],
+            slots: &[u32],
+            free_slots: &[u32],
+        ) -> Vec<(f32, f32)> {
+            let mut n = elemental(w);
+            n.x = 140.0 * 16.0;
+            n.y = 100.0 * 16.0;
+            n.facing = 1;
+            n.vx = 0.0;
+            n.vy = 0.0;
+            n.ai[0] = ai0;
+            let mut rng = UnifiedRandom::new(42);
+            let mut pool = DustPool::new();
+            let _ = sand_elemental_step(
+                &mut n, w, p, &mut rng, &mut pool, ctx, centers, slots, free_slots, 7,
+            );
+            (0..pool.slots().len())
+                .filter(|&i| pool.slots()[i].active && pool.slots()[i].dust_type == 269)
+                .map(|i| {
+                    let d = &pool.slots()[i];
+                    (d.position.x, d.position.y)
+                })
+                .collect()
+        }
+        // Pre-existing marks only (ai[0] = 54 → 55, no volley this tick):
+        // the slot order, not the caller's input order, picks the arcs.
+        let c1 = (2280.0f32, 1690.0f32);
+        let c2 = (2350.0f32, 1700.0f32);
+        let sorted = trail_positions(&w, &p, &ctx, 54.0, &[c1, c2], &[10, 2], &[]);
+        let swapped = trail_positions(&w, &p, &ctx, 54.0, &[c2, c1], &[2, 10], &[]);
+        let ascending = trail_positions(&w, &p, &ctx, 54.0, &[c1, c2], &[2, 10], &[]);
+        assert!(!sorted.is_empty(), "the trail dusts spawned");
+        assert_eq!(sorted, swapped, "slot 2 precedes slot 10 regardless of input order");
+        assert_ne!(sorted, ascending, "the input order is not the slot order");
+        // Volley tick (ai[0] = 53 → 54, t = 0): the fresh marks take the
+        // first FREE slots and precede a pre-existing mark in a higher
+        // slot (0,1,2 before 50); with the pre-existing mark in slot 0 and
+        // the fresh marks in 1,2,3 (or 50,51,52) the pre-existing mark is
+        // first. Missing slot data falls back to `u32::MAX` → the
+        // pre-existing mark first, then the volley (snapshot-then-new).
+        let pre = (2100.0f32, 1650.0f32);
+        let fresh_first = trail_positions(&w, &p, &ctx, 53.0, &[pre], &[50], &[0, 1, 2]);
+        let pre_first = trail_positions(&w, &p, &ctx, 53.0, &[pre], &[0], &[1, 2, 3]);
+        let pre_high = trail_positions(&w, &p, &ctx, 53.0, &[pre], &[0], &[50, 51, 52]);
+        let fallback = trail_positions(&w, &p, &ctx, 53.0, &[pre], &[], &[]);
+        assert!(!fresh_first.is_empty(), "the volley trail dusts spawned");
+        assert_eq!(pre_first, pre_high, "the fresh marks after slot 0");
+        assert_ne!(
+            fresh_first, pre_first,
+            "the fresh marks in slots 0,1,2 precede the pre-existing slot 50"
+        );
+        assert_eq!(fallback, pre_first, "missing slot data keeps the volley last");
     }
 }

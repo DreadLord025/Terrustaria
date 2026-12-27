@@ -606,6 +606,12 @@ pub(crate) struct CaptureInterface {
     pub selected_mode: i32,
     /// `HoveredMode` (`:903`).
     pub hovered_mode: i32,
+    /// A09-0172 — the latest `Main.graphics.IsFullScreen` / `Main.mapEnabled`
+    /// (`CaptureInterface.cs:1079`, `:1113`, `:1253`, `:1259`), cached from
+    /// `CaptureInput` by [`Self::update`] for the `DrawButtons` `Cd` ring and
+    /// hover tooltip.
+    pub is_fullscreen: bool,
+    pub map_enabled: bool,
     /// `EdgeAPinned`/`EdgeBPinned` (`:905-907`).
     pub edge_a_pinned: bool,
     pub edge_b_pinned: bool,
@@ -638,6 +644,8 @@ impl Default for CaptureInterface {
             key_toggle_active_held: false,
             selected_mode: 0,
             hovered_mode: -1,
+            is_fullscreen: false,
+            map_enabled: false,
             edge_a_pinned: false,
             edge_b_pinned: false,
             edge_a: (0, 0),
@@ -658,6 +666,140 @@ impl Default for CaptureInterface {
 /// (`CaptureInterface.cs:919-921`).
 pub(crate) const CAMERA_MAX_FRAME: f32 = 5.0;
 pub(crate) const CAMERA_MAX_WAIT: f32 = 60.0;
+
+/// A07-0032 — one `Utils.DrawCursorSingle(sb, White, rot, scale, anchor,
+/// cursorSlot 4/5, specialMode)` call from `CaptureInterface.DrawCursors`
+/// (`CaptureInterface.cs:177-333`). `slot` 0 = `Cursors[4]` (edge A),
+/// 1 = `Cursors[5]` (edge B); `anchor` is the XNA `position` in `UIScale`-logical
+/// pixels; `rot` is the final rotation after `DrawCursorSingle`'s
+/// `rot -= 3π/4` + 90° snap (`Utils.cs:2910-2964`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CaptureEdgeCursor {
+    pub slot: usize,
+    pub anchor: [f32; 2],
+    pub rot: f32,
+    pub scale: f32,
+}
+
+/// `MathHelper.Clamp` (two comparisons: safe when `min > max` or NaN).
+fn xna_clamp(v: f32, min: f32, max: f32) -> f32 {
+    if v < min {
+        min
+    } else if v > max {
+        max
+    } else {
+        v
+    }
+}
+
+/// XNA `Vector2.ToRotation` (`Math.Atan2(Y, X)` in double, cast to float).
+fn xna_to_rotation(v: Vec2) -> f32 {
+    (v.y as f64).atan2(v.x as f64) as f32
+}
+
+/// `Utils.DrawCursorSingle`'s rotation tail for `cursorSlot` 4/5
+/// (`Utils.cs:2921-2949`): the caller's `rot` minus 3π/4, snapped to the
+/// nearest 90° multiple when `specialMode == 0`.
+pub(crate) fn cursor_single_rotation(rot: f32, special_mode: i32) -> f32 {
+    let pi = std::f32::consts::PI;
+    let mut rot = rot - pi * 3.0 / 4.0;
+    if special_mode == 0 {
+        let mut num = rot;
+        if num < 0.0 {
+            num += pi * 2.0;
+        }
+        for k in 0..4 {
+            let target = pi / 2.0 * k as f32;
+            if (num - target).abs() <= pi / 4.0 {
+                rot = target;
+                break;
+            }
+        }
+    }
+    rot
+}
+
+/// A09-0170 — the 2-px marked-area bound tint (`DrawMarkedArea` /
+/// `DrawBound`, `CaptureInterface.cs:152-155`, `:610-652`): mode 0
+/// (EdgeSelection) draws all four bounds `Color.White`; DragBounds
+/// (`selected_mode == 1`) draws `Color.Silver` except the aimed bound (white,
+/// `Color.Gold` while dragging); ChangeSettings (`selected_mode == 2` forces
+/// `ModeDragBounds.currentAim = -1`, `:851`) draws all silver.
+fn marked_bound_tint(selected_mode: i32, aim: i32, dragging: bool, index: i32) -> [f32; 4] {
+    if selected_mode == 0 {
+        [1.0; 4]
+    } else if aim == index {
+        if dragging {
+            [1.0, 215.0 / 255.0, 0.0, 1.0]
+        } else {
+            [1.0; 4]
+        }
+    } else {
+        [0.75, 0.75, 0.75, 1.0] // Color.Silver
+    }
+}
+
+/// A09-0172 — the `DrawButtons` `Cd` disable gate
+/// (`CaptureInterface.cs:1243-1268`): button 1 (area capture) needs both
+/// edges pinned, button 7 (open folder) is off in fullscreen, button 5
+/// (map toggle) needs `Main.mapEnabled`.
+fn toolbar_button_disabled(
+    i: usize,
+    edge_a_pinned: bool,
+    edge_b_pinned: bool,
+    is_fullscreen: bool,
+    map_enabled: bool,
+) -> bool {
+    match i {
+        1 => !edge_a_pinned || !edge_b_pinned,
+        5 => !map_enabled,
+        7 => is_fullscreen,
+        _ => false,
+    }
+}
+
+/// A09-0172 — `DrawButtons`' `HoveredMode` tooltip string
+/// (`CaptureInterface.cs:1270-1330`): the `Lang.inter[...]` row per button,
+/// the disabled-button second line (`Lang.inter[112..114]`) and the `"???"`
+/// default; `-1` (no hover) yields the empty string.
+fn toolbar_hover_text(
+    hovered_mode: i32,
+    map_fullscreen: bool,
+    edge_a_pinned: bool,
+    edge_b_pinned: bool,
+    is_fullscreen: bool,
+    map_enabled: bool,
+) -> String {
+    let mut text = match hovered_mode {
+        0 => crate::lang::inter(111),
+        1 => crate::lang::inter(67),
+        2 => crate::lang::inter(69),
+        3 => crate::lang::inter(70),
+        4 => crate::lang::inter(78),
+        5 => crate::lang::inter(if map_fullscreen { 109 } else { 108 }),
+        6 => crate::lang::inter(68),
+        7 => crate::lang::inter(110),
+        8 => crate::lang::inter(71),
+        -1 => String::new(),
+        _ => "???".to_string(),
+    };
+    match hovered_mode {
+        1 if !edge_a_pinned || !edge_b_pinned => {
+            text.push('\n');
+            text.push_str(&crate::lang::inter(112));
+        }
+        5 if !map_enabled => {
+            text.push('\n');
+            text.push_str(&crate::lang::inter(114));
+        }
+        7 if is_fullscreen => {
+            text.push('\n');
+            text.push_str(&crate::lang::inter(113));
+        }
+        _ => {}
+    }
+    text
+}
 
 impl CaptureInterface {
     /// `GetArea` (`CaptureInterface.cs:970-973`): the min corner + the
@@ -1185,6 +1327,9 @@ impl CaptureInterface {
     ) -> CaptureUpdateEffects {
         let mut effects = CaptureUpdateEffects::default();
         self.selection_context = context;
+        // A09-0172 — `DrawButtons` reads the live `IsFullScreen`/`mapEnabled`.
+        self.is_fullscreen = input.is_fullscreen;
+        self.map_enabled = input.map_enabled;
         if self.camera_lock {
             return effects;
         }
@@ -1431,19 +1576,328 @@ impl CaptureInterface {
         Some(result)
     }
 
+    /// A07-0032 — `ModeEdgeSelection.DrawCursors` (`CaptureInterface.cs:177-333`):
+    /// the edge cursors `Cursors[4]` (edge A) and `Cursors[5]` (edge B), both
+    /// `Color.White` (`:188-191`). With no edge pinned they are the plain
+    /// rotated mode cursors at the pointer; with one pinned the other is aimed
+    /// at the pointer; with both pinned each cursor sits on its corner of the
+    /// marked area (clamped to `[screenPosition + 30, + screen - 30]` in the
+    /// world, `[30, screen - 30]` on the fullscreen map) and points at the
+    /// opposite corner. Rotation/scale follow `Utils.DrawCursorSingle`
+    /// (`Utils.cs:2910-2964`): `cursorScale * (1/cursorScale) * (0.8*cursorScale)`
+    /// = `0.8 * cursorScale` for the unpinned cursors, `cursorScale * (1/cursorScale)`
+    /// = `1.0` for the pinned ones; `origin = (8, 8)`; no shadow.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn edge_cursor_draws(
+        &self,
+        info: &CaptureWorldInfo,
+        mouse: Vec2,
+        map_fullscreen: bool,
+        gravity_reversed: bool,
+        cursor_scale: f32,
+    ) -> Vec<CaptureEdgeCursor> {
+        if !self.active || self.selected_mode != 0 {
+            return Vec::new();
+        }
+        let pi = std::f32::consts::PI;
+        let cs = if cursor_scale > 0.0 { cursor_scale } else { 1.0 };
+        let num = 1.0 / cs; // `1f / Main.cursorScale`
+        let num2 = 0.8 / num; // `0.8f / num`
+        let sp = Vec2::new(info.screen_position_x, info.screen_position_y);
+        let sw = info.screen_width as f32;
+        let sh = info.screen_height as f32;
+        let mut lo = sp + Vec2::splat(30.0);
+        let mut hi = lo + Vec2::new(sw, sh) - Vec2::splat(60.0);
+        if map_fullscreen {
+            lo -= sp;
+            hi -= sp;
+        }
+        let clamp = |v: Vec2| -> Vec2 {
+            Vec2::new(xna_clamp(v.x, lo.x, hi.x), xna_clamp(v.y, lo.y, hi.y))
+        };
+        let reverse_gravity = |v: Vec2| -> Vec2 {
+            if gravity_reversed {
+                Vec2::new(v.x, sh - v.y)
+            } else {
+                v
+            }
+        };
+        let map_coords = |x: i32, y: i32| -> (i32, i32) {
+            let input = CaptureInput { map_fullscreen, ..Default::default() };
+            Self::get_map_coords(&input, info, x, y, 1).unwrap_or((x, y))
+        };
+        let mut out = Vec::new();
+        let emit = |out: &mut Vec<CaptureEdgeCursor>,
+                    slot: usize,
+                    rot: f32,
+                    scale: f32,
+                    anchor: Vec2,
+                    special_mode: i32| {
+            out.push(CaptureEdgeCursor {
+                slot,
+                anchor: [anchor.x, anchor.y],
+                rot: cursor_single_rotation(rot, special_mode),
+                scale,
+            });
+        };
+
+        // --- Cursors[4], `CaptureInterface.cs:193-263` ---
+        if !self.edge_a_pinned {
+            emit(
+                &mut out,
+                0,
+                3.926991,
+                cs * num * num2,
+                mouse + Vec2::new(-5.0 + 12.0, 2.5 + 12.0),
+                0,
+            );
+        } else {
+            let mut special = 0;
+            let mut num3 = 0.0f32;
+            let mut zero = Vec2::ZERO;
+            if !map_fullscreen {
+                let mut v3 = Vec2::new(self.edge_a.0 as f32 * 16.0, self.edge_a.1 as f32 * 16.0);
+                if !self.edge_b_pinned {
+                    special = 1;
+                    v3 += Vec2::splat(8.0);
+                    zero = v3;
+                    num3 = xna_to_rotation(-v3 + reverse_gravity(mouse) + sp);
+                    if gravity_reversed {
+                        num3 = -num3;
+                    }
+                    zero = clamp(v3);
+                    if zero != v3 {
+                        num3 = xna_to_rotation(v3 - zero);
+                    }
+                } else {
+                    let v4 = Vec2::new(
+                        (self.edge_a.0 > self.edge_b.0) as i32 as f32 * 16.0,
+                        (self.edge_a.1 > self.edge_b.1) as i32 as f32 * 16.0,
+                    );
+                    v3 += v4;
+                    zero = clamp(v3);
+                    let eb = Vec2::new(
+                        self.edge_b.0 as f32 * 16.0,
+                        self.edge_b.1 as f32 * 16.0,
+                    );
+                    num3 = xna_to_rotation(eb + Vec2::splat(16.0) - v4 - zero);
+                    if zero != v3 {
+                        num3 = xna_to_rotation(v3 - zero);
+                        special = 1;
+                    }
+                    if gravity_reversed {
+                        num3 *= -1.0;
+                    }
+                }
+                emit(
+                    &mut out,
+                    0,
+                    num3 - pi / 2.0,
+                    cs * num,
+                    reverse_gravity(zero - sp),
+                    special,
+                );
+            } else {
+                let mut result = self.edge_a;
+                if self.edge_b_pinned {
+                    let num4 = (self.edge_a.0 > self.edge_b.0) as i32;
+                    let num5 = (self.edge_a.1 > self.edge_b.1) as i32;
+                    result.0 += num4;
+                    result.1 += num5;
+                    result = map_coords(result.0, result.1);
+                    let mut result2 = self.edge_b;
+                    result2.0 += 1 - num4;
+                    result2.1 += 1 - num5;
+                    result2 = map_coords(result2.0, result2.1);
+                    zero = Vec2::new(result.0 as f32, result.1 as f32);
+                    zero = clamp(zero);
+                    num3 = xna_to_rotation(
+                        Vec2::new(result2.0 as f32, result2.1 as f32) - zero,
+                    );
+                } else {
+                    result = map_coords(result.0, result.1);
+                }
+                emit(
+                    &mut out,
+                    0,
+                    num3 - pi / 2.0,
+                    cs * num,
+                    Vec2::new(result.0 as f32, result.1 as f32),
+                    0,
+                );
+            }
+        }
+
+        // --- Cursors[5], `CaptureInterface.cs:264-332` ---
+        if !self.edge_b_pinned {
+            emit(
+                &mut out,
+                1,
+                0.7853981,
+                cs * num * num2,
+                mouse + Vec2::new(2.5 + 12.0, -5.0 + 12.0),
+                0,
+            );
+        } else {
+            let mut special2 = 0;
+            let mut num6 = 0.0f32;
+            let mut zero2 = Vec2::ZERO;
+            if !map_fullscreen {
+                let mut v5 = Vec2::new(self.edge_b.0 as f32 * 16.0, self.edge_b.1 as f32 * 16.0);
+                if !self.edge_a_pinned {
+                    special2 = 1;
+                    v5 += Vec2::splat(8.0);
+                    zero2 = v5;
+                    num6 = xna_to_rotation(-v5 + reverse_gravity(mouse) + sp);
+                    if gravity_reversed {
+                        num6 = -num6;
+                    }
+                    zero2 = clamp(v5);
+                    if zero2 != v5 {
+                        num6 = xna_to_rotation(v5 - zero2);
+                    }
+                } else {
+                    let v6 = Vec2::new(
+                        (self.edge_b.0 >= self.edge_a.0) as i32 as f32 * 16.0,
+                        (self.edge_b.1 >= self.edge_a.1) as i32 as f32 * 16.0,
+                    );
+                    v5 += v6;
+                    zero2 = clamp(v5);
+                    let ea = Vec2::new(
+                        self.edge_a.0 as f32 * 16.0,
+                        self.edge_a.1 as f32 * 16.0,
+                    );
+                    num6 = xna_to_rotation(ea + Vec2::splat(16.0) - v6 - zero2);
+                    if zero2 != v5 {
+                        num6 = xna_to_rotation(v5 - zero2);
+                        special2 = 1;
+                    }
+                    if gravity_reversed {
+                        num6 *= -1.0;
+                    }
+                }
+                emit(
+                    &mut out,
+                    1,
+                    num6 - pi / 2.0,
+                    cs * num,
+                    reverse_gravity(zero2 - sp),
+                    special2,
+                );
+            } else {
+                let mut r3 = self.edge_b;
+                if self.edge_a_pinned {
+                    let num7 = (self.edge_b.0 >= self.edge_a.0) as i32;
+                    let num8 = (self.edge_b.1 >= self.edge_a.1) as i32;
+                    r3.0 += num7;
+                    r3.1 += num8;
+                    r3 = map_coords(r3.0, r3.1);
+                    let mut r4 = self.edge_a;
+                    r4.0 += 1 - num7;
+                    r4.1 += 1 - num8;
+                    r4 = map_coords(r4.0, r4.1);
+                    zero2 = Vec2::new(r3.0 as f32, r3.1 as f32);
+                    zero2 = clamp(zero2);
+                    num6 = xna_to_rotation(Vec2::new(r4.0 as f32, r4.1 as f32) - zero2);
+                } else {
+                    r3 = map_coords(r3.0, r3.1);
+                }
+                emit(
+                    &mut out,
+                    1,
+                    num6 - pi / 2.0,
+                    cs * num,
+                    Vec2::new(r3.0 as f32, r3.1 as f32),
+                    0,
+                );
+            }
+        }
+        out
+    }
+
+    /// Draws [`Self::edge_cursor_draws`] through `push_ui_sprite_rot` with the
+    /// `Utils.DrawCursorSingle` cursorSlot-4/5 geometry (`Utils.cs:2930-2963`):
+    /// origin `(8, 8)` texture pixels, `scale`, `Color.White`, no shadow.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_edge_cursors(
+        &self,
+        r: &mut tr_render::SpriteRenderer,
+        lookups: &crate::assets::Lookups,
+        info: &CaptureWorldInfo,
+        mouse: Vec2,
+        map_fullscreen: bool,
+        gravity_reversed: bool,
+        cursor_scale: f32,
+        s: f32,
+    ) {
+        let draws = self.edge_cursor_draws(
+            info,
+            mouse,
+            map_fullscreen,
+            gravity_reversed,
+            cursor_scale,
+        );
+        if draws.is_empty() {
+            return;
+        }
+        let (aw, ah) = (lookups.atlas_size.0 as f32, lookups.atlas_size.1 as f32);
+        for c in draws {
+            let Some(sheet) = lookups.cursor_capture.get(c.slot).and_then(|x| x.as_ref())
+            else {
+                continue;
+            };
+            // `manualPosition == Vector2.Zero` falls back to the pointer
+            // (`Utils.cs:2916-2920`).
+            let anchor = if c.anchor == [0.0, 0.0] {
+                [mouse.x, mouse.y]
+            } else {
+                c.anchor
+            };
+            let anchor = [anchor[0] * s, anchor[1] * s];
+            let scale = c.scale * s;
+            let uv = [
+                sheet.x as f32 / aw,
+                sheet.y as f32 / ah,
+                (sheet.x + sheet.width) as f32 / aw,
+                (sheet.y + sheet.height) as f32 / ah,
+            ];
+            let (rs, rc) = c.rot.sin_cos();
+            let ox = 8.0 * scale;
+            let oy = 8.0 * scale;
+            let tl = [
+                anchor[0] - (ox * rc - oy * rs),
+                anchor[1] - (ox * rs + oy * rc),
+            ];
+            r.push_ui_sprite_rot(
+                tl,
+                [sheet.width as f32 * scale, sheet.height as f32 * scale],
+                uv,
+                [1.0; 4],
+                c.rot,
+            );
+        }
+    }
+
     /// `CaptureInterface.Draw` (`CaptureInterface.cs:1025-1052`): the active
     /// capture overlay — the marked area + its bounds (`ModeEdgeSelection.
     /// DrawMarkedArea`, `:133-175` / `ModeDragBounds.DrawMarkedArea`,
-    /// `:574-634`), the mode-2 settings panel (`ModeChangeSettings.Draw`,
+    /// `:574-634`), the mode-0 edge cursors (`ModeEdgeSelection.DrawCursors`,
+    /// `:177-333`; A07-0032), the mode-2 settings panel (`ModeChangeSettings.Draw`,
     /// `:844-885`, with the 2x7 water-style grid), the nine toolbar cells
-    /// (`DrawButtons`, `:1189-1331`), the title (`Lang.inter[81]`, centered
-    /// at `(screenWidth * 0.5, 100)`) and the camera-lock fade/progress
-    /// (`DrawCameraLock`, `:1587-1616`). `mouse` is `Main.mouseX/Y` in
+    /// (`DrawButtons`, `:1189-1331`) and the title (`Lang.inter[81]`, centered
+    /// at `(screenWidth * 0.5, 100)`). The camera-lock fade/progress
+    /// (`DrawCameraLock`, `:1587-1616`) is a separate pass,
+    /// [`Self::draw_camera_lock`], because the cursor (`:1048`) is drawn
+    /// between the two (a09-0226). `mouse` is `Main.mouseX/Y` in
     /// `SetZoom_UI` space, `info.screen_width/height` the logical screen.
     /// `scale` pre-multiplies every coordinate: 1.0 in the UIScaled world
     /// pass, the applied ui scale on the fullscreen-map path (whose renderer
-    /// ui scale is pinned to 1.0). The cursor passes (`DrawCursors`, `:177-330`
-    /// and `DrawCursorSingle`, `:1048`) ride the caller's cursor pass.
+    /// ui scale is pinned to 1.0). `cursor_scale` is `Main.cursorScale`
+    /// (`ui::cursor::CursorState::scale`) and `gravity_reversed` the local
+    /// player's `gravDir == -1f`; the regular cursor (`DrawCursorSingle`,
+    /// `:1048`) rides the caller's cursor pass. `pulse` carries the live
+    /// `Main.mouseTextColor` / `ThickMouse` / held-item state the hover
+    /// tooltips (`:757`, `:1327-1330`) tint and offset by.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw(
         &self,
@@ -1452,8 +1906,10 @@ impl CaptureInterface {
         info: &CaptureWorldInfo,
         mouse: Vec2,
         map_fullscreen: bool,
-        progress: f32,
         scale: f32,
+        cursor_scale: f32,
+        gravity_reversed: bool,
+        pulse: crate::ui::UiPulse,
     ) {
         if !self.active {
             return;
@@ -1485,7 +1941,7 @@ impl CaptureInterface {
         // area (mode 2 draws the DragBounds one) and its four 2-px bounds —
         // silver, the aimed edge white, the dragged edge gold (`DrawBound`,
         // `:636-654`).
-        if let Some(rect) = self.marked_area_screen_rect(info, false, map_fullscreen) {
+        if let Some(rect) = self.marked_area_screen_rect(info, gravity_reversed, map_fullscreen) {
             r.push_ui_rect(
                 [rect.x as f32 * s, rect.y as f32 * s],
                 [rect.width as f32 * s, rect.height as f32 * s],
@@ -1499,19 +1955,44 @@ impl CaptureInterface {
                 CaptureRect::new(rect.x - 2, rect.y, 2, rect.height),
                 CaptureRect::new(rect.x + rect.width, rect.y, 2, rect.height),
             ];
+            let mut aimed: Option<(CaptureRect, [f32; 4])> = None;
             for (i, b) in bounds.iter().enumerate() {
-                let tint = if aim == i as i32 {
-                    if dragging { gold } else { white }
-                } else {
-                    [0.75, 0.75, 0.75, 1.0] // Color.Silver
-                };
+                // A09-0170 (mode-0 white bounds) / A09-0340 (live gravity).
+                let tint = marked_bound_tint(self.selected_mode, aim, dragging, i as i32);
+                if aim == i as i32 {
+                    // A09-0342 / `CaptureInterface.cs:610-652`: the aimed
+                    // DragBounds edge is drawn after the other bounds as
+                    // `DrawBound` mode 1 (white) / mode 2 (gold), widened by
+                    // 2 px on both sides across its thin axis.
+                    aimed = Some((*b, tint));
+                    continue;
+                }
                 r.push_ui_rect(
                     [b.x as f32 * s, b.y as f32 * s],
                     [b.width as f32 * s, b.height as f32 * s],
                     tint,
                 );
             }
+            if let Some((b, tint)) = aimed {
+                let (x, y, w, h) = (b.x as f32, b.y as f32, b.width as f32, b.height as f32);
+                r.push_ui_rect([(x - 2.0) * s, y * s], [(w + 4.0) * s, h * s], tint);
+                r.push_ui_rect([x * s, (y - 2.0) * s], [w * s, (h + 4.0) * s], tint);
+                r.push_ui_rect([x * s, y * s], [w * s, h * s], tint);
+            }
         }
+        // A07-0032: `ModeEdgeSelection.Draw` draws `DrawMarkedArea(sb)` then
+        // `DrawCursors(sb)` (`CaptureInterface.cs:82-83`), before the buttons
+        // and title. Only mode 0 (`selected_mode == 0`) runs it.
+        self.draw_edge_cursors(
+            r,
+            lookups,
+            info,
+            mouse,
+            map_fullscreen,
+            gravity_reversed,
+            cursor_scale,
+            s,
+        );
         // `ModeChangeSettings.Draw` (`:844-885`): `Utils.DrawInvBG` at
         // `(63, 65, 151, 255) * 0.485` (truncated bytes 30/31/73/123), the
         // seven button rows and the 2x7 water-style grid (`:734-783`).
@@ -1555,20 +2036,47 @@ impl CaptureInterface {
                     white
                 };
                 let y = rect.y as f32 + 20.0 + 20.0 * i as f32;
-                let kx = rect.x as f32 + 20.0;
-                crate::ui::text::draw_border_string_faded(
-                    r,
-                    lookups,
-                    crate::ui::text::BorderFont::Item,
-                    kx * s,
-                    y * s,
-                    s,
-                    &crate::ui::text::BORDER_STRING_SHADOW,
-                    color,
-                    &key,
-                );
-                if !value.is_empty() {
-                    let w = crate::ui::text::ui_font_width(lookups, &value, 1.0).unwrap_or(0.0);
+                if value.is_empty() {
+                    // A09-0343 / `CaptureInterface.cs:866-877`: a key with no
+                    // value (`Lang.menu[86]` Reset) is centred in the panel and
+                    // shrunk to `rect.Width - 10` when wider than that.
+                    let mut kw =
+                        crate::ui::text::hud_item_text_width(r, lookups, &key, 1.0);
+                    let max_w = rect.width as f32 - 10.0;
+                    let mut kscale = 1.0f32;
+                    if kw > max_w {
+                        kscale = max_w / kw;
+                        kw = max_w;
+                    }
+                    let kx = (rect.x as f32 + rect.width as f32 * 0.5) - kw * 0.5;
+                    crate::ui::text::draw_border_string_faded(
+                        r,
+                        lookups,
+                        crate::ui::text::BorderFont::Item,
+                        kx * s,
+                        y * s,
+                        kscale * s,
+                        &crate::ui::text::BORDER_STRING_SHADOW,
+                        color,
+                        &key,
+                    );
+                } else {
+                    let kx = rect.x as f32 + 20.0;
+                    crate::ui::text::draw_border_string_faded(
+                        r,
+                        lookups,
+                        crate::ui::text::BorderFont::Item,
+                        kx * s,
+                        y * s,
+                        s,
+                        &crate::ui::text::BORDER_STRING_SHADOW,
+                        color,
+                        &key,
+                    );
+                    // A09-0344 / `CaptureInterface.cs:881`: the value is
+                    // measured and drawn with `FontAssets.ItemStack`
+                    // (`Item_Stack`), not the `Mouse_Text` ui font.
+                    let w = crate::ui::text::hud_item_text_width(r, lookups, &value, 1.0);
                     let vx = rect.x as f32 + rect.width as f32 - 20.0 - w;
                     crate::ui::text::draw_border_string_faded(
                         r,
@@ -1586,10 +2094,12 @@ impl CaptureInterface {
             // `DrawWaterChoices` (`:734-783`): cells 20x20 at
             // `start = rect.TopLeft() + (rect.Width / 2 - 84, 90)`,
             // `x = start.X + 24*j + 12*i`, `y = start.Y + 24*i`, skip
-            // `i == 1 && j == 6`, index `j + i*7`. The Extra[130] biome
-            // sprite is not in `Lookups` yet; the backing square + gold hover
-            // / selection tint is drawn.
+            // `i == 1 && j == 6`, index `j + i*7`. Each cell draws the
+            // `Extra[130]` frame `(index*18, 0, 16, 16)` at TopLeft + (2, 2)
+            // (`:764-780`) and the hovered cell raises the `CaptureBiomeChoice`
+            // tooltip (`:757`).
             let start = (rect.x + rect.width / 2 - 84, rect.y + 90);
+            let mut biome_hover: Option<i32> = None;
             for i in 0..2 {
                 for j in 0..7 {
                     if i == 1 && j == 6 {
@@ -1599,6 +2109,9 @@ impl CaptureInterface {
                     let cell =
                         CaptureRect::new(start.0 + 24 * j + 12 * i, start.1 + 24 * i, 20, 20);
                     let hovered = cell.contains(mouse.x as i32, mouse.y as i32);
+                    if hovered {
+                        biome_hover = Some(index);
+                    }
                     let selected = self.settings.biome_choice_index == index;
                     let tint = if hovered {
                         gold
@@ -1610,15 +2123,54 @@ impl CaptureInterface {
                         [cell.width as f32 * s, cell.height as f32 * s],
                         tint,
                     );
+                    if let Some(sheet) = lookups.extra_130.as_ref() {
+                        let uv = crate::assets::uv_rect(
+                            sheet,
+                            lookups.atlas_size,
+                            index * 18,
+                            0,
+                            16,
+                            16,
+                        );
+                        // `num3 = hovered + 2*selected`; `num4 = 0.5` while
+                        // `num3 < 2` (`:748-771`), i.e. the selected icon is
+                        // fully opaque and every other one half.
+                        let icon_tint =
+                            [1.0, 1.0, 1.0, if selected { 1.0 } else { 0.5 }];
+                        r.push_ui_sprite(
+                            [(cell.x + 2) as f32 * s, (cell.y + 2) as f32 * s],
+                            [16.0 * s, 16.0 * s],
+                            uv,
+                            icon_tint,
+                        );
+                    }
                 }
+            }
+            if let Some(index) = biome_hover {
+                let name = crate::lang::text(&format!("CaptureBiomeChoice.{index}"));
+                crate::ui::tooltip::draw_mouse_text_scaled(
+                    r,
+                    lookups,
+                    mouse,
+                    &name,
+                    Vec2::new(info.screen_width as f32, info.screen_height as f32),
+                    pulse,
+                    s,
+                );
             }
         }
         // `DrawButtons` (`:1189-1269`): nine cells at `(24 + 46*i, 24)`,
         // InventoryBack at scale 0.8 (`Main.inventoryBack * 0.8`); the
         // selected mode's cell is InventoryBack14 (`ui_back_sel`), the two
-        // mode cells InventoryBack2 (`ui_back2`). The `Camera`/`MapIcon` glyphs
-        // and the `Cd` disable ring are not packed in `Lookups` yet.
-        let inv_back_tint = [1.0, 1.0, 1.0, 0.8];
+        // mode cells InventoryBack2 (`ui_back2`). Each cell then draws its
+        // `Camera`/`MapIcon` glyph at `vector + (26, 26)*0.8`, centred on its
+        // own size (`:1216-1242`), and the `Cd` ring at `Color.White * 0.65`
+        // when gated (`:1243-1268`).
+        // A09-0345 / `CaptureInterface.cs:1198`: `Color color = Main.inventoryBack * 0.8f`
+        // — XNA's byte-truncating multiply of the live invAlpha grey
+        // (`Main.cs:46934`), not a constant white.
+        let ib = (pulse.inventory_back[0] * 255.0).round().clamp(0.0, 255.0) as u8;
+        let inv_back_tint = crate::ui::color::tint(crate::ui::color::mul([ib; 4], 0.8));
         for i in 0..9usize {
             let sheet = if (self.selected_mode == 0 && i == 2)
                 || (self.selected_mode == 1 && i == 3)
@@ -1641,26 +2193,109 @@ impl CaptureInterface {
                     inv_back_tint,
                 );
             }
+            // A09-0172 — `DrawButtons` glyph (`:1216-1242`) and `Cd` ring
+            // (`:1243-1268`), both `origin = texture.Size() / 2` at scale 1.
+            let cx = (24.0 + 46.0 * i as f32 + 26.0 * 0.8) * s;
+            let cy = (24.0 + 26.0 * 0.8) * s;
+            let glyph = match i {
+                0 => lookups.capture_camera[7].as_ref(),
+                1 => lookups.capture_camera[0].as_ref(),
+                2 | 3 | 4 => lookups.capture_camera[i].as_ref(),
+                5 => lookups.map_icons[if map_fullscreen { 0 } else { 4 }].as_ref(),
+                6 => lookups.capture_camera[1].as_ref(),
+                7 => lookups.capture_camera[6].as_ref(),
+                8 => lookups.capture_camera[5].as_ref(),
+                _ => None,
+            };
+            if let Some(glyph) = glyph {
+                let w = glyph.width as f32;
+                let h = glyph.height as f32;
+                crate::ui::push_whole(
+                    r,
+                    lookups,
+                    glyph,
+                    [cx - w * 0.5 * s, cy - h * 0.5 * s, w * s, h * s],
+                    white,
+                );
+            }
+            if toolbar_button_disabled(
+                i,
+                self.edge_a_pinned,
+                self.edge_b_pinned,
+                self.is_fullscreen,
+                self.map_enabled,
+            ) {
+                if let Some(cd) = lookups.ui_cd.as_ref() {
+                    let w = cd.width as f32;
+                    let h = cd.height as f32;
+                    crate::ui::push_whole(
+                        r,
+                        lookups,
+                        cd,
+                        [cx - w * 0.5 * s, cy - h * 0.5 * s, w * s, h * s],
+                        [1.0, 1.0, 1.0, 0.65],
+                    );
+                }
+            }
+        }
+        // `:1270-1330`: the hovered button's tooltip (`Main.instance.MouseText`).
+        let hover_text = toolbar_hover_text(
+            self.hovered_mode,
+            map_fullscreen,
+            self.edge_a_pinned,
+            self.edge_b_pinned,
+            self.is_fullscreen,
+            self.map_enabled,
+        );
+        if !hover_text.is_empty() {
+            crate::ui::tooltip::draw_mouse_text_scaled(
+                r,
+                lookups,
+                mouse,
+                &hover_text,
+                Vec2::new(info.screen_width as f32, info.screen_height as f32),
+                pulse,
+                s,
+            );
         }
         // `Utils.DrawBorderStringBig(sb, Lang.inter[81].Value, new
         // Vector2((float)Main.screenWidth * 0.5f, 100f), Color.White, 1f,
         // 0.5f, 0.5f)` (`:1047`): the title centered on the logical screen.
+        // A09-0346 / `Utils.cs:2682-2696`: the `(0.5, 0.5)` anchor subtracts
+        // half the measured DeathText size, so the baseline anchor is
+        // `(screenWidth * 0.5, 100)` vertically centred, not top-left at 100.
         let title = crate::lang::inter(81);
         let title_w = crate::ui::text::large_text_width(r, lookups, &title);
+        let title_h = crate::ui::text::death_font_text_height(lookups, &title)
+            .unwrap_or_else(|| crate::ui::text::death_line_height(lookups));
         let title_x = info.screen_width as f32 * 0.5 - title_w * 0.5;
+        let title_y = 100.0 - title_h * 0.5;
         crate::ui::text::draw_border_string(
             r,
             lookups,
             crate::ui::text::BorderFont::Death,
             title_x * s,
-            100.0 * s,
+            title_y * s,
             s,
             &BIG_RING,
             white,
             &title,
         );
-        // `DrawCameraLock` (`:1587-1616`): the black fade at
-        // `CameraFrame / 5`, then the progress readout at frame 5.
+    }
+
+    /// `DrawCameraLock` (`CaptureInterface.cs:1049`, `:1587-1616`): the
+    /// black fade at `CameraFrame / 5`, then the progress readout at frame 5.
+    /// Kept out of [`Self::draw`] (a09-0226) so the caller draws the cursor
+    /// between title (`:1047`) and this pass (`:1049`), as C# `Draw` does.
+    pub(crate) fn draw_camera_lock(
+        &self,
+        r: &mut tr_render::SpriteRenderer,
+        lookups: &crate::assets::Lookups,
+        info: &CaptureWorldInfo,
+        progress: f32,
+        scale: f32,
+    ) {
+        let s = if scale > 0.0 { scale } else { 1.0 };
         let (fade, overlay_text) = self.camera_lock_overlay(progress);
         if fade > 0.0 {
             r.push_ui_rect(
@@ -1673,12 +2308,20 @@ impl CaptureInterface {
             let cx = info.screen_width as f32 * 0.5;
             let cy = info.screen_height as f32 * 0.5;
             let pct_w = crate::ui::text::death_font_width(lookups, &pct).unwrap_or(0.0);
+            // A09-0348 / `CaptureInterface.cs:1609-1614`: both halves sit at
+            // `screen / 2 + (0, -MeasureString(text).Y / 2)`, and the second
+            // half is the literal `"/ 100%"` with no leading space.
+            let pct_h = crate::ui::text::death_font_text_height(lookups, &pct)
+                .unwrap_or_else(|| crate::ui::text::death_line_height(lookups));
+            let rest = "/ 100%";
+            let rest_h = crate::ui::text::death_font_text_height(lookups, rest)
+                .unwrap_or_else(|| crate::ui::text::death_line_height(lookups));
             crate::ui::text::draw_border_string_faded(
                 r,
                 lookups,
                 crate::ui::text::BorderFont::Death,
                 (cx - pct_w) * s,
-                cy * s,
+                (cy - pct_h * 0.5) * s,
                 s,
                 &crate::ui::text::BORDER_STRING_SHADOW,
                 [1.0, 1.0, 1.0, alpha],
@@ -1689,11 +2332,11 @@ impl CaptureInterface {
                 lookups,
                 crate::ui::text::BorderFont::Death,
                 cx * s,
-                cy * s,
+                (cy - rest_h * 0.5) * s,
                 s,
                 &crate::ui::text::BORDER_STRING_SHADOW,
                 [1.0, 1.0, 1.0, alpha],
-                " / 100%",
+                rest,
             );
         }
     }
@@ -3247,5 +3890,473 @@ mod tests {
         assert!(s.include_entities);
         assert_eq!(s.biome_choice_index, -1);
         assert_eq!(s.screen_anchor, 0);
+    }
+
+    /// A07-0032 — `CaptureInterface.DrawCursors` (`CaptureInterface.cs:177-333`)
+    /// + `Utils.DrawCursorSingle` (`Utils.cs:2910-2964`): the two 90°-snapped
+    /// cursor rotations (slots 4/5 constants 3.926991f and 0.7853981f).
+    #[test]
+    fn a07_0032_cursor_single_rotation_snaps_and_respects_special_mode() {
+        let pi = std::f32::consts::PI;
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-5;
+        // `3.926991f - 3PI/4 = PI/2` -> snapped to PI/2.
+        assert!(close(cursor_single_rotation(3.926991, 0), pi / 2.0));
+        // `0.7853981f - 3PI/4 = -PI/2` -> +2PI = 3PI/2 -> snapped to 3PI/2.
+        assert!(close(cursor_single_rotation(0.7853981, 0), pi * 3.0 / 2.0));
+        // `-PI/2 - 3PI/4 = -5PI/4` -> +2PI = 3PI/4 -> first within PI/4 is
+        // k=1 (PI/2), so it snaps to PI/2.
+        assert!(close(cursor_single_rotation(-pi / 2.0, 0), pi / 2.0));
+        // specialMode 1 skips the snap: raw `rot - 3PI/4`.
+        assert!(close(
+            cursor_single_rotation(0.5, 1),
+            0.5 - pi * 3.0 / 4.0
+        ));
+    }
+
+    /// A07-0032 — Mode 0 with no pinned edge draws both cursors at the pointer
+    /// (`mouse + (-5+12, 2.5+12)` / `(2.5+12, -5+12)`), scale
+    /// `cursorScale * (1/cursorScale) * (0.8*cursorScale) = 0.8*cursorScale`,
+    /// and returns nothing for the other selection modes / inactive capture.
+    #[test]
+    fn a07_0032_unpinned_edge_mode_draws_both_pointer_cursors() {
+        let inf = info();
+        let mut i = CaptureInterface::default();
+        let mouse = Vec2::new(400.0, 300.0);
+        // Inactive or another mode: no edge cursors (`ModeEdgeSelection.Selected`).
+        assert!(i.edge_cursor_draws(&inf, mouse, false, false, 1.25).is_empty());
+        i.active = true;
+        i.selected_mode = 1;
+        assert!(i.edge_cursor_draws(&inf, mouse, false, false, 1.25).is_empty());
+        i.selected_mode = 0;
+        let d = i.edge_cursor_draws(&inf, mouse, false, false, 1.25);
+        assert_eq!(d.len(), 2);
+        assert_eq!(d[0].slot, 0);
+        assert_eq!(d[1].slot, 1);
+        assert_eq!(d[0].anchor, [407.0, 314.5]);
+        assert_eq!(d[1].anchor, [414.5, 307.0]);
+        assert!((d[0].scale - 0.8 * 1.25).abs() < 1e-5, "slot 4 scale");
+        assert!((d[1].scale - 0.8 * 1.25).abs() < 1e-5, "slot 5 scale");
+        let pi = std::f32::consts::PI;
+        assert!((d[0].rot - pi / 2.0).abs() < 1e-5, "slot 4 rot {}", d[0].rot);
+        assert!((d[1].rot - pi * 3.0 / 2.0).abs() < 1e-5, "slot 5 rot {}", d[1].rot);
+        // Map mode takes the same unpinned branch (no MapCoords involved).
+        let dm = i.edge_cursor_draws(&inf, mouse, true, false, 1.25);
+        assert_eq!(dm, d);
+    }
+
+    /// A07-0032 — world branch with both edges pinned: cursor 4 sits on the
+    /// marked area's own corner (`EdgeA*16 + (A>B ? 16 : 0)`) and points at B's
+    /// corner (`EdgeB*16 + (16,16) - vector4 - zero`), cursor 5 mirrors it;
+    /// scale is `cursorScale * (1/cursorScale) = 1.0`, anchor is
+    /// `zero - screenPosition` (`CaptureInterface.cs:222-237, 292-307`).
+    #[test]
+    fn a07_0032_world_both_edges_pinned_cursors_point_at_the_corners() {
+        let mut inf = info();
+        inf.screen_position_x = 0.0;
+        inf.screen_position_y = 0.0;
+        inf.screen_width = 1600;
+        inf.screen_height = 900;
+        let mut i = CaptureInterface::default();
+        i.active = true;
+        i.selected_mode = 0;
+        i.edge_a_pinned = true;
+        i.edge_b_pinned = true;
+        i.edge_a = (10, 10);
+        i.edge_b = (20, 20);
+        let d = i.edge_cursor_draws(&inf, Vec2::new(100.0, 100.0), false, false, 1.3);
+        assert_eq!(d.len(), 2);
+        let pi = std::f32::consts::PI;
+        // A (upper-left of B): zero = (160,160); aim = (176,176) -> PI/4;
+        // rot arg = -PI/4 -> snapped to PI (180°).
+        assert_eq!(d[0].anchor, [160.0, 160.0]);
+        assert!((d[0].rot - pi).abs() < 1e-5, "A rot {}", d[0].rot);
+        assert!((d[0].scale - 1.0).abs() < 1e-5, "A scale {}", d[0].scale);
+        // B (lower-right): zero = (336,336); aim = (-176,-176) -> -3PI/4;
+        // rot arg = -5PI/4 -> snapped to 0.
+        assert_eq!(d[1].anchor, [336.0, 336.0]);
+        assert!(d[1].rot.abs() < 1e-5, "B rot {}", d[1].rot);
+        assert!((d[1].scale - 1.0).abs() < 1e-5, "B scale {}", d[1].scale);
+        // Reversed gravity flips both anchors about the logical screen height.
+        let dg = i.edge_cursor_draws(&inf, Vec2::new(100.0, 100.0), false, true, 1.3);
+        assert_eq!(dg[0].anchor, [160.0, 900.0 - 160.0]);
+        assert_eq!(dg[1].anchor, [336.0, 900.0 - 336.0]);
+    }
+
+    /// A07-0032 — world branch with only edge A pinned: cursor 4 sits on A's
+    /// tile centre `(EdgeA*16 + (8,8))` (inside the clamp box meanwhile),
+    /// points at the pointer, and keeps its raw rotation (`specialMode = 1`,
+    /// no 90° snap); cursor 5 is the plain pointer cursor.
+    #[test]
+    fn a07_0032_world_only_edge_a_pinned_aims_the_other_cursor() {
+        let mut inf = info();
+        inf.screen_position_x = 0.0;
+        inf.screen_position_y = 0.0;
+        inf.screen_width = 1600;
+        inf.screen_height = 900;
+        let mut i = CaptureInterface::default();
+        i.active = true;
+        i.selected_mode = 0;
+        i.edge_a_pinned = true;
+        i.edge_a = (10, 10);
+        let mouse = Vec2::new(500.0, 300.0);
+        let d = i.edge_cursor_draws(&inf, mouse, false, false, 1.0);
+        assert_eq!(d.len(), 2);
+        // A centre = (168,168), within the [30, 1570]x[30, 870] clamp box.
+        assert_eq!(d[0].anchor, [168.0, 168.0]);
+        let aim = (500.0f32 - 168.0, 300.0f32 - 168.0);
+        let expected = (aim.1 as f64).atan2(aim.0 as f64) as f32
+            - std::f32::consts::FRAC_PI_2
+            - std::f32::consts::PI * 3.0 / 4.0;
+        assert!(
+            (d[0].rot - expected).abs() < 1e-4,
+            "rot {} vs {expected}",
+            d[0].rot
+        );
+        // B unpinned: pointer cursor at mouse + (14.5, 7), scale 0.8*1.0.
+        assert_eq!(d[1].anchor, [514.5, 307.0]);
+        assert!((d[1].scale - 0.8).abs() < 1e-5);
+    }
+
+    /// A07-0032 — fullscreen-map branch: cursor 4/5 anchors come from
+    /// `GetMapCoords(..., 1)` and are clamped to `[30, screen - 30]`
+    /// (`CaptureInterface.cs:239-262, 309-332`).
+    #[test]
+    fn a07_0032_map_branch_uses_map_coords_and_clamps() {
+        let inf = info();
+        let mut i = CaptureInterface::default();
+        i.active = true;
+        i.selected_mode = 0;
+        i.edge_a_pinned = true;
+        i.edge_a = (100, 100);
+        let d = i.edge_cursor_draws(&inf, Vec2::new(800.0, 450.0), true, false, 1.0);
+        assert_eq!(d.len(), 2);
+        let input = CaptureInput { map_fullscreen: true, ..Default::default() };
+        let expect_a = CaptureInterface::get_map_coords(&input, &inf, 100, 100, 1).unwrap();
+        assert_eq!(d[0].anchor, [expect_a.0 as f32, expect_a.1 as f32]);
+        // specialMode 0 on the map branch: raw -PI/2 -> snapped to PI/2.
+        assert!((d[0].rot - std::f32::consts::PI / 2.0).abs() < 1e-5);
+        // B is unpinned -> pointer cursor.
+        assert_eq!(d[1].anchor, [814.5, 457.0]);
+
+        // Both pinned: corners go through GetMapCoords, clamped to 30..-30.
+        i.edge_b_pinned = true;
+        i.edge_b = (110, 110);
+        let e1 = CaptureInterface::get_map_coords(&input, &inf, 100, 100, 1).unwrap();
+        let d2 = i.edge_cursor_draws(&inf, Vec2::new(800.0, 450.0), true, false, 1.0);
+        assert_eq!(d2[0].anchor, [e1.0 as f32, e1.1 as f32]);
+        // A < B -> num4 = num5 = 0; cursor B corner is B + (1,1) via MapCoords.
+        let b_corner = CaptureInterface::get_map_coords(&input, &inf, 111, 111, 1).unwrap();
+        assert_eq!(d2[1].anchor, [b_corner.0 as f32, b_corner.1 as f32]);
+
+        // A far corner B maps off-screen: `GetMapCoords(.., 1)` and the
+        // cursor-5 anchor are unclamped (only the rotation reference `zero2`
+        // is clamped, `CaptureInterface.cs:309-332`, verbatim); corner A's
+        // own GetMapCoords point (600,250) stays unclamped too.
+        i.edge_a = (0, 0);
+        i.edge_b = (4199, 1199);
+        let d3 = i.edge_cursor_draws(&inf, Vec2::new(800.0, 450.0), true, false, 1.0);
+        let a_far = CaptureInterface::get_map_coords(&input, &inf, 0, 0, 1).unwrap();
+        assert_eq!(d3[0].anchor, [a_far.0 as f32, a_far.1 as f32]);
+        let b_far = CaptureInterface::get_map_coords(&input, &inf, 4200, 1200, 1).unwrap();
+        assert_eq!(d3[1].anchor, [b_far.0 as f32, b_far.1 as f32]);
+        assert!(b_far.0 > 1570 && b_far.1 > 870, "map coords exceed the 30px border box");
+    }
+
+    /// A07-0032 — the wiring: both capture draw sites pass `cursor_scale` +
+    /// gravity, the `draw` calls `draw_edge_cursors`, and `Cursors[4/5]` are
+    /// packed into `cursor_capture`.
+    #[test]
+    fn a07_0032_capture_cursors_are_wired_and_packed() {
+        let draw_src = include_str!("app/frame/draw.rs");
+        assert!(
+            draw_src.matches("self.cursor.scale(),").count() >= 2,
+            "both capture draw sites pass Main.cursorScale"
+        );
+        let cap_src = include_str!("capture.rs").replace("\r\n", "\n");
+        let draw_fn = cap_src
+            .find("pub(crate) fn draw(\n        &self,\n        r: &mut tr_render::SpriteRenderer,")
+            .expect("CaptureInterface::draw");
+        let body = &cap_src[draw_fn..];
+        assert!(
+            body[..body.find("ModeChangeSettings").expect("settings pass")]
+                .contains("self.draw_edge_cursors("),
+            "mode-0 edge cursors draw after the marked area, before the settings/buttons"
+        );
+        let assets_src = include_str!("assets.rs");
+        for name in ["UI/Cursor_4", "UI/Cursor_5"] {
+            assert!(assets_src.contains(&format!("\"{name}\"")), "{name} packed");
+        }
+        assert!(assets_src.contains("cursor_capture:"));
+    }
+
+    /// A09-0348 — `DrawCameraLock`'s readout (`CaptureInterface.cs:1607-1614`):
+    /// the second half is the literal `"/ 100%"` (the leading space came from
+    /// the first half's `num2.ToString("##") + " "`), and both halves are
+    /// vertically centered with `-MeasureString(text).Y / 2`.
+    #[test]
+    fn a09_0348_camera_lock_readout_has_no_leading_space_and_is_centered() {
+        let src = include_str!("capture.rs").replace("\r\n", "\n");
+        let start = src
+            .find("pub(crate) fn draw_camera_lock(")
+            .expect("draw_camera_lock");
+        let body = &src[start..];
+        let end = body.find("\n    }\n").expect("end of draw_camera_lock");
+        let body = &body[..end];
+        assert!(
+            !body.contains("\" / 100%\""),
+            "the leading space duplicates the trailing space of the percent text"
+        );
+        assert!(body.contains("\"/ 100%\""), "literal '/ 100%'");
+        assert!(
+            body.contains("(cy - pct_h * 0.5) * s") && body.contains("(cy - rest_h * 0.5) * s"),
+            "both halves subtract half of their DeathText MeasureString height"
+        );
+        assert!(
+            body.contains("death_font_text_height(lookups, &pct)")
+                && body.contains("death_font_text_height(lookups, rest)"),
+            "heights are measured from the DeathText sheet"
+        );
+    }
+
+    /// A09-0170 — `ModeEdgeSelection.DrawMarkedArea` (`CaptureInterface.cs:152-155`)
+    /// draws all four 2-px bounds `Color.White`; `ModeDragBounds.DrawMarkedArea`
+    /// (`:610-652`) draws silver except the aimed bound (white / gold while
+    /// dragging); `ModeChangeSettings` (`:851`, `currentAim = -1`) draws all
+    /// silver.
+    #[test]
+    fn a09_0170_edge_selection_bounds_are_white() {
+        let white = [1.0f32; 4];
+        let silver = [0.75, 0.75, 0.75, 1.0];
+        let gold = [1.0, 215.0 / 255.0, 0.0, 1.0];
+        for i in 0..4 {
+            assert_eq!(marked_bound_tint(0, -1, false, i), white, "mode 0 index {i}");
+            assert_eq!(marked_bound_tint(0, 2, true, i), white, "mode 0 ignores aim/drag");
+            assert_eq!(marked_bound_tint(2, -1, false, i), silver, "mode 2 index {i}");
+            assert_eq!(marked_bound_tint(1, -1, false, i), silver, "mode 1 no aim");
+            let aimed = if i == 2 { white } else { silver };
+            assert_eq!(marked_bound_tint(1, 2, false, i), aimed, "mode 1 aimed index {i}");
+            let dragged = if i == 2 { gold } else { silver };
+            assert_eq!(marked_bound_tint(1, 2, true, i), dragged, "mode 1 dragged index {i}");
+        }
+    }
+
+    /// A09-0340 — the marked-area world rect goes through
+    /// `Main.ReverseGravitySupport` (`Main.cs:3378-3386`) with the live
+    /// `gravDir == -1f`, not a hardcoded `false`.
+    #[test]
+    fn a09_0340_marked_area_honours_gravity_reversed() {
+        let inf = info();
+        let mut i = CaptureInterface::default();
+        i.edge_a_pinned = true;
+        i.edge_b_pinned = true;
+        i.edge_a = (1001, 251);
+        i.edge_b = (1010, 260);
+        let normal = i.marked_area_screen_rect(&inf, false, false).expect("normal");
+        assert_eq!((normal.x, normal.y, normal.width, normal.height), (16, 16, 160, 160));
+        let flipped = i.marked_area_screen_rect(&inf, true, false).expect("flipped");
+        assert_eq!((flipped.x, flipped.y, flipped.width, flipped.height), (16, 725, 160, 160));
+        let src = include_str!("capture.rs").replace("\r\n", "\n");
+        let at = src.find("pub(crate) fn draw(\n").expect("draw");
+        let body = &src[at..];
+        let draw = &body[..body.find("pub(crate) fn draw_camera_lock(").expect("lock")];
+        let live = ["marked_area_screen_rect(info, ", "gravity_reversed, map_fullscreen)"].concat();
+        assert!(draw.contains(&live), "draw passes gravity_reversed to the marker rect");
+        let stale = ["marked_area_screen_rect(info, ", "false, map_fullscreen)"].concat();
+        assert!(!draw.contains(&stale), "no hardcoded false gravity in draw");
+    }
+
+    /// A09-0171 — the `Extra[130]` biome strip is packed and drawn in
+    /// `DrawWaterChoices` (`CaptureInterface.cs:734-783`), with the
+    /// `CaptureBiomeChoice.<index>` hover tooltip.
+    #[test]
+    fn a09_0171_biome_icons_and_tooltip_are_wired() {
+        let assets = include_str!("assets.rs");
+        assert!(assets.contains("\"Extra_130\""), "Extra_130 packed");
+        assert!(assets.contains("extra_130: atlas.sheet(\"Extra_130\")"), "lookup populated");
+        let src = include_str!("capture.rs").replace("\r\n", "\n");
+        let at = src.find("pub(crate) fn draw(\n").expect("draw");
+        let body = &src[at..];
+        let settings = &body[body.find("if self.selected_mode == 2 {").expect("settings")..];
+        let settings = &settings[..settings.find("DrawButtons").expect("buttons")];
+        assert!(settings.contains("lookups.extra_130.as_ref()"), "Extra[130] icon drawn");
+        assert!(settings.contains("index * 18,"), "frame x = num * 18");
+        assert!(settings.contains("CaptureBiomeChoice.{index}"), "hover tooltip key");
+        assert!(settings.contains("draw_mouse_text_scaled("), "tooltip drawn");
+    }
+
+    /// A09-0172 — `DrawButtons` (`CaptureInterface.cs:1189-1331`): the
+    /// `Camera[0..8]` / `MapIcon[0/4]` glyphs, the `Cd` disable gate
+    /// (`:1243-1268`) and the `HoveredMode` tooltip (`:1270-1330`).
+    #[test]
+    fn a09_0172_toolbar_disable_gate_and_hover_text() {
+        for i in 0..9 {
+            assert!(
+                !toolbar_button_disabled(i, true, true, false, true),
+                "all-enabled state leaves button {i} active"
+            );
+        }
+        assert!(toolbar_button_disabled(1, true, false, false, true));
+        assert!(toolbar_button_disabled(1, false, true, false, true));
+        assert!(toolbar_button_disabled(5, true, true, false, false));
+        assert!(toolbar_button_disabled(7, true, true, true, true));
+        assert!(!toolbar_button_disabled(7, true, true, false, true));
+        for i in [0, 2, 3, 4, 6, 8] {
+            assert!(!toolbar_button_disabled(i, false, false, true, false));
+        }
+        assert_eq!(toolbar_hover_text(-1, false, true, true, false, true), "");
+        assert_eq!(toolbar_hover_text(99, false, true, true, false, true), "???");
+        let hint = toolbar_hover_text(1, false, true, false, false, true);
+        assert_eq!(hint.matches('\n').count(), 1, "button 1 unpinned adds Lang.inter[112]");
+        let no_hint = toolbar_hover_text(1, false, true, true, false, true);
+        assert_eq!(no_hint.matches('\n').count(), 0, "button 1 pinned has no extra line");
+        let map_hint = toolbar_hover_text(5, false, true, true, false, false);
+        assert_eq!(map_hint.matches('\n').count(), 1, "button 5 without map adds [114]");
+        assert_eq!(
+            toolbar_hover_text(5, false, true, true, false, true).matches('\n').count(),
+            0
+        );
+        let fs_hint = toolbar_hover_text(7, false, true, true, true, true);
+        assert_eq!(fs_hint.matches('\n').count(), 1, "button 7 fullscreen adds [113]");
+    }
+
+    /// A09-0172 — wiring: all eight `UI/Camera_*` sheets are packed into the
+    /// `capture_camera` lookup, and `draw` uses them plus `map_icons` and
+    /// `ui_cd` and the hover tooltip.
+    #[test]
+    fn a09_0172_toolbar_glyphs_cd_and_tooltip_are_wired() {
+        let assets = include_str!("assets.rs");
+        for i in 0..8 {
+            let name = format!("\"UI/Camera_{i}\"");
+            assert!(assets.contains(&name), "{name} packed");
+        }
+        assert!(assets.contains("capture_camera: std::array::from_fn(|i| {"));
+        let src = include_str!("capture.rs").replace("\r\n", "\n");
+        let at = src.find("pub(crate) fn draw(\n").expect("draw");
+        let body = &src[at..];
+        let draw = &body[..body.find("pub(crate) fn draw_camera_lock(").expect("lock")];
+        assert!(draw.contains("lookups.capture_camera[7].as_ref()"));
+        assert!(draw.contains("lookups.map_icons[if map_fullscreen { 0 } else { 4 }].as_ref()"));
+        assert!(draw.contains("lookups.ui_cd.as_ref()"));
+        assert!(draw.contains("toolbar_button_disabled("));
+        assert!(draw.contains("toolbar_hover_text("));
+        let draw_rs = include_str!("app/frame/draw.rs");
+        assert!(
+            draw_rs.matches("A09-0172").count() >= 2,
+            "both capture draw sites pass the UiPulse tooltip state"
+        );
+    }
+
+    fn draw_body_from(src: &str) -> &str {
+        let at = src.find("pub(crate) fn draw(\n").expect("draw");
+        let body = &src[at..];
+        &body[..body.find("pub(crate) fn draw_camera_lock(").expect("lock")]
+    }
+
+    /// A09-0342 — `DrawBound` mode 1/2 (`CaptureInterface.cs:610-653`): the
+    /// aimed DragBounds edge is drawn last as three rects widened by 2 px
+    /// (white / gold when dragging), not just the bare 2-px strip.
+    #[test]
+    fn a09_0342_draw_bound_widens_aimed_edge() {
+        let src = include_str!("capture.rs").replace("\r\n", "\n");
+        let draw = draw_body_from(&src);
+        for needle in [
+            "r.push_ui_rect([(x - 2.0) * s, y * s], [(w + 4.0) * s, h * s], tint);",
+            "r.push_ui_rect([x * s, (y - 2.0) * s], [w * s, (h + 4.0) * s], tint);",
+            "r.push_ui_rect([x * s, y * s], [w * s, h * s], tint);",
+        ] {
+            assert!(draw.contains(needle), "DrawBound mode 1/2 rect: {needle}");
+        }
+        assert!(draw.contains("if let Some((b, tint)) = aimed {"));
+    }
+
+    /// A09-0343 — `ModeChangeSettings.Draw` (`CaptureInterface.cs:866-877`):
+    /// a key with an empty value (`Lang.menu[86]` Reset) is centred in the
+    /// panel and shrunk to `rect.Width - 10` when wider.
+    #[test]
+    fn a09_0343_reset_button_is_centred_and_fitted() {
+        let src = include_str!("capture.rs").replace("\r\n", "\n");
+        let draw = draw_body_from(&src);
+        for needle in [
+            "if value.is_empty() {",
+            "let max_w = rect.width as f32 - 10.0;",
+            "kscale = max_w / kw;",
+            "kw = max_w;",
+            "let kx = (rect.x as f32 + rect.width as f32 * 0.5) - kw * 0.5;",
+            "kscale * s,",
+        ] {
+            assert!(draw.contains(needle), "Reset button fit/centre: {needle}");
+        }
+    }
+
+    /// A09-0344 — the settings value is measured with the same
+    /// `FontAssets.ItemStack` (`Item_Stack`) font it is drawn with
+    /// (`CaptureInterface.cs:881`), not the `Mouse_Text` ui font.
+    #[test]
+    fn a09_0344_value_width_uses_item_font() {
+        let src = include_str!("capture.rs").replace("\r\n", "\n");
+        let draw = draw_body_from(&src);
+        assert!(
+            draw.contains(
+                "let w = crate::ui::text::hud_item_text_width(r, lookups, &value, 1.0);"
+            ),
+            "value width measured with ItemStack"
+        );
+        assert!(
+            !draw.contains("ui_font_width(lookups, &value"),
+            "no Mouse_Text measurement for the value"
+        );
+    }
+
+    /// A09-0345 — the toolbar background is `Main.inventoryBack * 0.8f`
+    /// (`CaptureInterface.cs:1198`, `Main.cs:46934`), not white, and the
+    /// invAlpha pulse freezes while an active capture stops the layer walk
+    /// before layer 24 (`Main.cs:47418-47427`).
+    #[test]
+    fn a09_0345_toolbar_tint_uses_live_inventory_back() {
+        let src = include_str!("capture.rs").replace("\r\n", "\n");
+        let draw = draw_body_from(&src);
+        assert!(draw.contains("pulse.inventory_back[0]"));
+        assert!(draw.contains("crate::ui::color::mul([ib; 4], 0.8)"));
+        assert!(
+            !draw.contains("let inv_back_tint = [1.0, 1.0, 1.0, 0.8];"),
+            "no constant white toolbar tint"
+        );
+        let draw_rs = include_str!("app/frame/draw.rs").replace("\r\n", "\n");
+        let call = ["self.capture.interface.", "draw("].concat();
+        let mut rest = draw_rs.as_str();
+        let mut sites = 0;
+        while let Some(at) = rest.find(call.as_str()) {
+            let tail = &rest[at..];
+            let end = tail.find(");").expect("draw call end");
+            assert!(
+                tail[..end].contains("inventory_back: self.inv_pulse.inventory_back(),"),
+                "capture draw site passes Main.inventoryBack"
+            );
+            sites += 1;
+            rest = &tail[end..];
+        }
+        assert!(sites >= 2, "both capture draw sites wired");
+        assert!(draw_rs.contains("capture_stops_interface_walk"));
+        assert!(draw_rs.contains("&& self.capture.interface.active;"));
+    }
+
+    /// A09-0346 — `Utils.DrawBorderStringBig(..., new Vector2(screenWidth * 0.5f,
+    /// 100f), ..., 0.5f, 0.5f)` (`CaptureInterface.cs:1047`, `Utils.cs:2696`):
+    /// the title is vertically centred on y = 100, so its top is `100 - H/2`.
+    #[test]
+    fn a09_0346_title_is_vertically_centred() {
+        let src = include_str!("capture.rs").replace("\r\n", "\n");
+        let draw = draw_body_from(&src);
+        for needle in [
+            "let title_h = crate::ui::text::death_font_text_height(lookups, &title)",
+            "let title_y = 100.0 - title_h * 0.5;",
+            "title_y * s,",
+        ] {
+            assert!(draw.contains(needle), "title anchor 0.5: {needle}");
+        }
+        assert!(
+            !draw.contains("100.0 * s,"),
+            "title top is no longer pinned at y=100"
+        );
     }
 }

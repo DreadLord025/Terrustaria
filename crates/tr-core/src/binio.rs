@@ -308,6 +308,23 @@ pub fn read_trwld_header(data: &[u8], version_ceiling: u32) -> TrwldHeader {
             }
         }
     }
+    // A08-0380: continue through the rest of the fixed header that
+    // `save::parse` requires (`save.rs:2081-2095`): spawn_x/spawn_y (8),
+    // world_surface/rock_layer/time (24), day_time (1), [v2+] moon_type +
+    // moon_phase (2), the u32 importance length (capped at 1<<16, `:2092`)
+    // and that many bitmap bytes. Truncation here fails `save::parse`, so it
+    // must not list as valid/Ok (the C# `GetAllMetadata` also reads on through
+    // its fixed metadata to `DefeatedMoonlord`, `WorldFile.cs:533-590`, and
+    // its catch answers `UnknownError`).
+    let rest_ok = r.take(4 + 4 + 8 + 8 + 8 + 1).is_some()
+        && (version < 2 || r.take(2).is_some())
+        && match r.u32() {
+            Some(imp_len) if imp_len <= 1 << 16 => r.take(imp_len as usize).is_some(),
+            _ => false,
+        };
+    if !rest_ok {
+        return TrwldHeader { name, width: 1, game_mode: 0, valid: false, ..Default::default() };
+    }
     TrwldHeader {
         version,
         name,
@@ -683,6 +700,21 @@ mod tests {
             buf.extend_from_slice(&0u64.to_le_bytes());
             buf.extend_from_slice(&0u64.to_le_bytes());
         }
+        // A08-0380: the fixed metadata `save::parse` reads next
+        // (`save.rs:2081-2095`): spawn_x/spawn_y, world_surface, rock_layer,
+        // time, day_time, [v2+] moon pair, u32 importance length + bitmap.
+        if version >= 1 {
+            buf.extend_from_slice(&0i32.to_le_bytes()); // spawn_x
+            buf.extend_from_slice(&0i32.to_le_bytes()); // spawn_y
+            buf.extend_from_slice(&0f64.to_le_bytes()); // world_surface
+            buf.extend_from_slice(&0f64.to_le_bytes()); // rock_layer
+            buf.extend_from_slice(&0f64.to_le_bytes()); // time
+            buf.push(0); // day_time
+            if version >= 2 {
+                buf.extend_from_slice(&[0, 0]); // moon_type, moon_phase
+            }
+            buf.extend_from_slice(&0u32.to_le_bytes()); // imp_len
+        }
         buf
     }
 
@@ -702,14 +734,15 @@ mod tests {
         // v19 appends `Main.GameMode` after the size block (K5-1). The listing
         // reads it without the tile body, so a 3/Journey world lists as 3.
         let mut data = trwld_header_bytes(19, "Journey", 6400, 1800);
-        let n = data.len();
-        data[n - 4..].copy_from_slice(&3u32.to_le_bytes());
+        // magic(8)+version(4)+seed(8)+nameLen(4)+name+width(4)+height(4).
+        let game_mode_at = 24 + "Journey".len() + 8;
+        data[game_mode_at..game_mode_at + 4].copy_from_slice(&3u32.to_le_bytes());
         let h = read_trwld_header(&data, 19);
         assert_eq!(h.name.as_deref(), Some("Journey"));
         assert_eq!(h.game_mode, 3);
         assert!(h.valid);
-        // A v19 header truncated before the GameMode is not valid.
-        data.truncate(n - 2);
+        // A v19 header truncated inside the GameMode is not valid.
+        data.truncate(game_mode_at + 2);
         assert!(!read_trwld_header(&data, 19).valid);
     }
 
@@ -720,12 +753,12 @@ mod tests {
         // apply the FTW difficulty bump and draw the completion overlay without
         // the tile body. FTW = bit 4, Crimson evil, hardmode + Moon Lord set.
         let mut data = trwld_header_bytes(22, "Worthy", 6400, 1800);
-        let n = data.len();
-        // GameMode i32 sits just before the 5-byte v22 block.
-        data[n - 9..n - 5].copy_from_slice(&1u32.to_le_bytes()); // Expert
+        // GameMode i32 sits right before the 5-byte v22 block.
+        let gm = 24 + "Worthy".len() + 8;
+        data[gm..gm + 4].copy_from_slice(&1u32.to_le_bytes()); // Expert
         // The v22 block: seeds u16 + hardmode, crimson, moonlord.
-        data[n - 5..n - 3].copy_from_slice(&4u16.to_le_bytes()); // FOR_THE_WORTHY
-        data[n - 3..n].copy_from_slice(&[1, 1, 1]);
+        data[gm + 4..gm + 6].copy_from_slice(&4u16.to_le_bytes()); // FOR_THE_WORTHY
+        data[gm + 6..gm + 9].copy_from_slice(&[1, 1, 1]);
         let h = read_trwld_header(&data, 22);
         assert_eq!(h.name.as_deref(), Some("Worthy"));
         assert_eq!(h.seeds, 4);
@@ -746,9 +779,9 @@ mod tests {
         let created = 0x48DF_4506_E391_C000u64 as i64; // 2026-11-18T00:00:00Z
         let played = created + 10_000_000; // +1 s of ticks
         let mut data = trwld_header_bytes(23, "Dated", 6400, 1800);
-        let n = data.len();
-        data[n - 16..n - 8].copy_from_slice(&(created as u64).to_le_bytes());
-        data[n - 8..].copy_from_slice(&(played as u64).to_le_bytes());
+        let dates_end = 24 + "Dated".len() + 8 + 4 + 5 + 16;
+        data[dates_end - 16..dates_end - 8].copy_from_slice(&(created as u64).to_le_bytes());
+        data[dates_end - 8..dates_end].copy_from_slice(&(played as u64).to_le_bytes());
         let h = read_trwld_header(&data, 23);
         assert_eq!(h.name.as_deref(), Some("Dated"));
         assert_eq!(h.version, 23, "v23 carries the dates in the fixed prefix");
@@ -766,7 +799,8 @@ mod tests {
         assert!(h.valid);
         // A v23 header truncated inside the date block is invalid.
         let mut short = trwld_header_bytes(23, "Short", 6400, 1800);
-        short.truncate(short.len() - 4);
+        let short_dates_end = 24 + "Short".len() + 8 + 4 + 5 + 16;
+        short.truncate(short_dates_end - 4);
         assert!(!read_trwld_header(&short, 23).valid);
     }
 
@@ -833,7 +867,7 @@ mod tests {
         // Truncated before the size block: the name is known, the width falls
         // back to `FromInvalidWorld`'s 1x1 (`WorldFileData.cs:360`).
         let mut short = trwld_header_bytes(2, "Alpha", 4200, 1200);
-        short.truncate(short.len() - 4);
+        short.truncate(24 + "Alpha".len() + 4 + 2); // inside height, after width
         let h = read_trwld_header(&short, 4);
         assert_eq!(h.name.as_deref(), Some("Alpha"));
         assert_eq!(h.width, 1);
@@ -847,5 +881,41 @@ mod tests {
         assert!(!h.valid);
         // An empty buffer (an unreadable file in the listing).
         assert!(!read_trwld_header(&[], 4).valid);
+    }
+
+    /// A08-0380: `read_trwld_header` validates the fixed metadata through the
+    /// importance table (`save.rs:2081-2095`): a file cut after the v23 dates
+    /// but before the spawn/surface/importance block is not valid, mirroring
+    /// the C# `GetAllMetadata`, which reads on through its fixed metadata to
+    /// `DefeatedMoonlord` (`WorldFile.cs:533-590`).
+    #[test]
+    fn a08_0380_trwld_header_validates_the_fixed_metadata_through_the_importance_table() {
+        let full = trwld_header_bytes(23, "Cut", 6400, 1800);
+        assert!(read_trwld_header(&full, 23).valid);
+        // magic(8)+version(4)+seed(8)+nameLen(4)+name+size(8)+gm(4)+v22(5)+dates(16)
+        let dates_end = 24 + "Cut".len() + 8 + 4 + 5 + 16;
+        assert!(
+            !read_trwld_header(&full[..dates_end], 23).valid,
+            "cut right after the dates: spawn_x..imp_len are gone"
+        );
+        assert!(
+            !read_trwld_header(&full[..dates_end + 2], 23).valid,
+            "cut inside spawn_x"
+        );
+        // spawn_x(4)+spawn_y(4)+surface(8)+rock(8)+time(8)+day(1)+moon(2)
+        let imp_len_at = dates_end + 35;
+        assert!(!read_trwld_header(&full[..imp_len_at + 2], 23).valid);
+        // Over-long importance table (past save.rs's 1<<16 cap) is invalid.
+        let mut bad = full.clone();
+        bad[imp_len_at..imp_len_at + 4].copy_from_slice(&((1u32 << 16) + 1).to_le_bytes());
+        assert!(!read_trwld_header(&bad, 23).valid);
+        // A table promised within the cap is valid when whole, invalid when cut.
+        let mut with_table = trwld_header_bytes(23, "Tab", 6400, 1800);
+        let at = 24 + "Tab".len() + 8 + 4 + 5 + 16 + 35;
+        with_table[at..at + 4].copy_from_slice(&4u32.to_le_bytes());
+        with_table.extend_from_slice(&[1, 0, 1, 0]);
+        assert!(read_trwld_header(&with_table, 23).valid);
+        with_table.truncate(with_table.len() - 1);
+        assert!(!read_trwld_header(&with_table, 23).valid);
     }
 }

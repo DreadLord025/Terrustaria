@@ -2366,15 +2366,18 @@ fn solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
         && !t.half_brick()
 }
 
-/// `WorldGen.SolidTile2(Tile)` (`WorldGen.cs:70895-70912`): active, solid,
-/// no slope, no half brick (no solidTop arm).
+/// `WorldGen.SolidTile2(int i, int j)` (`WorldGen.cs:71253-71270`, condition
+/// `:71261`; `A06-0114`): active, live `tileSolid`, slopeless — or a platform
+/// with a half-brick/top-slope refinement (the `!halfBrick` tail still
+/// excludes half bricks), not wired-inactive.
 #[inline]
 fn solid_tile_2(world: &World, t: &Tile) -> bool {
     t.active()
         && !t.inactive()
         && (t.kind as usize) < td::TILE_COUNT
         && world.tile_solid_live(t.kind)
-        && t.slope() == 0
+        && ((td::SET_PLATFORMS.has(t.kind) && (t.half_brick() || t.top_slope()))
+            || t.slope() == 0)
         && !t.half_brick()
 }
 
@@ -2477,15 +2480,19 @@ fn place_coral(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool {
 }
 
 /// `WorldGen.PlaceTile(324, …, style)`'s Place1x1 slice
-/// (`WorldGen.cs:45642-45650` via `:60732-60736`): the ground must be solid
-/// (or a table — none exist in the port's gen), then frameX re-rolls the
-/// shell style and frameY takes the passed style.
+/// (`WorldGen.cs:45642-45650` via `:60732-60736`; `A06-0114`): the ground
+/// must pass indexed `SolidTile2(x, y + 1)` or be an `nactive` `tileTable`
+/// tile (`:45644`), then frameX re-rolls the shell style and frameY takes the
+/// passed style.
 fn place_beach_piles(world: &mut World, x: i32, y: i32, style: i32, rng: &mut Rng) {
     if x < 0 || y < 0 || x >= world.width || y + 1 >= world.height {
         return;
     }
     let below = world.index(x, y + 1);
-    if !solid_tile_2(world, &world.tiles[below]) {
+    let floor = &world.tiles[below];
+    if !solid_tile_2(world, floor)
+        && !(crate::tileobject::nactive(floor) && crate::tileobject::is_tile_table(floor.kind))
+    {
         return;
     }
     let idx = world.index(x, y);
@@ -4596,6 +4603,43 @@ mod tests {
         assert_eq!(t.paint(), 0, "the cleared paint");
         assert!(!t.fullbright_block(), "the cleared Glow coating");
         assert!(!world.invisible_block(x, y), "the cleared Echo coating");
+    }
+
+    /// A06-0114: `Place1x1` type 324 (`WorldGen.cs:45644`) accepts the indexed
+    /// `SolidTile2(x, y + 1)` (`:71261`: top-slope platform passes, a
+    /// half-brick solid still fails) or an `nactive` `Main.tileTable` floor
+    /// (table 14), but not a wired-inactive table.
+    #[test]
+    fn a06_0114_beach_piles_accept_top_slope_platform_and_table() {
+        let world = World::new("shell-floor".into(), 200, 300);
+        let mut plat = Tile::default();
+        plat.kind = 19;
+        plat.flags |= FLAG_ACTIVE;
+        plat.set_slope(1);
+        assert!(solid_tile_2(&world, &plat), "top-slope platform :71261");
+        let mut brick = Tile::default();
+        brick.kind = TILE_SAND;
+        brick.flags |= FLAG_ACTIVE | FLAG_HALF_BRICK;
+        assert!(!solid_tile_2(&world, &brick), "half brick fails :71261");
+
+        let (x, y) = (100, 100);
+        let lands = |kind: u16, flags: u8| {
+            let mut world = World::new("shell-floor".into(), 200, 300);
+            let below = world.index(x, y + 1);
+            world.tiles[below].kind = kind;
+            world.tiles[below].flags |= FLAG_ACTIVE | flags;
+            place_beach_piles(&mut world, x, y, 1, &mut Rng(7));
+            world.tile(x, y).unwrap().kind == TILE_BEACH_PILES
+        };
+        assert!(lands(14, 0), "nactive table floor is the tileTable arm");
+        assert!(
+            !lands(14, crate::tile::FLAG_INACTIVE),
+            "wired-inactive table is not nactive"
+        );
+        assert!(
+            !lands(TILE_SAND, FLAG_HALF_BRICK),
+            "half-brick sand is not SolidTile2 ground"
+        );
     }
 
     /// c3330: `GrowCactus`'s sand-arm census uses `InWorld(m, n, 5)`

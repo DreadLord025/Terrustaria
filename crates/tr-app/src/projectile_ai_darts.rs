@@ -308,9 +308,10 @@ fn cursed_dart(p: &mut Projectile, rng: &mut dyn DropRng) {
 /// velocity came out equal to lastVelocity — picking a random chaseable
 /// NPC 20-700 px out with a clear line and steering at the current speed.
 /// The bounce tick does NOT return early: the `HandleMovement` tail still
-/// calls `UpdatePosition` (`:19878`) with the reflected (possibly
-/// retargeted) velocity (`:20460-20467`), so the dart advances on the
-/// bounce tick too (c1920).
+/// calls `UpdatePosition` (`:19878`) — dry with the reflected (possibly
+/// retargeted) velocity (`:20466`), wet with the pre-reflection wetVelocity
+/// captured by the wet arm (`:20462`, A04-0152) — so the dart advances on
+/// the bounce tick too (c1920).
 fn crystal_bounce(
     p: &mut Projectile,
     world: &World,
@@ -330,6 +331,20 @@ fn crystal_bounce(
         // block on `velocity != lastVelocity`; reflecting a zero component
         // leaves the velocity equal to lastVelocity.
         let changed = (hit_x && last.x != 0.0) || (hit_y && last.y != 0.0);
+        // A04-0152 / `Projectile.cs:17626-17669,18661-18715,20460-20462`:
+        // the wet arm runs BEFORE the 477 arm. It clips `velocity` via
+        // `Collision.TileCollision` and records `wetVelocity` from that
+        // PRE-reflection velocity (`:17659-17660`); the 477 arm then
+        // reflects/retargets `velocity` (`:18670-18711`), and
+        // `UpdatePosition(wetVelocity)` (`:20460-20462`) integrates the
+        // already-computed wet displacement. Capture it first so the
+        // reflection neither feeds the wet pass nor gets overwritten by
+        // its TileCollision write-back.
+        let wet_disp = if p.wet {
+            Some(crate::projectile_wet::wet_velocity_mut(p, world))
+        } else {
+            None
+        };
         if changed {
             // `:18665-18669` — the penetrate spend + kill. C# `Kill()` does
             // not return: the reflection/rotation/damage tail still runs.
@@ -356,11 +371,10 @@ fn crystal_bounce(
         }
         // c1920 — `:19878` (1.4.6.2): `HandleMovement` always calls
         // `UpdatePosition(wetVelocity)` after the tile-collision switch and
-        // the 477 arm does not return, so the bounce tick integrates the
-        // REFLECTED (and possibly retargeted) velocity: `position +=
-        // wetVelocity` when wet else `position += velocity` (`:20460-20467`).
-        let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
-        p.pos += wet_disp;
+        // the 477 arm does not return. Dry: `position += velocity` with the
+        // reflected/retargeted velocity (`:20466`); wet: the stale
+        // pre-reflection `wetVelocity` (`:20462`, A04-0152).
+        p.pos += wet_disp.unwrap_or(p.vel);
     } else {
         // S1-P-i57 — the unblocked move rides `:20441`'s wet swap
         // (`wet_velocity`: the `:17612-17655` drag while wet).
@@ -430,13 +444,50 @@ fn move_kill_on_tile(p: &mut Projectile, world: &World) {
             // c18028 — `HandleMovement`'s default arm (`Projectile.cs:
             // 19871-19872`) integrates the velocity BEFORE `Kill()`, and the
             // trailing `UpdatePosition(wetVelocity)` (`:19878`/`:20466`)
-            // integrates it again (dry: the resolved velocity; wet: the
-            // `wetVelocity` displacement).
-            p.pos += p.vel;
-            p.active = false;
-            p.time_left = 0;
-            let dead_disp = crate::projectile_wet::wet_velocity_mut(p, world);
-            p.pos += dead_disp;
+            // integrates it again.
+            // A04-0152 / `:17626-17669,19871-19872,20460-20462`: the wet arm
+            // runs BEFORE the default arm and writes the TileCollision
+            // result into `velocity`, so the `position += velocity` add is
+            // the CLIPPED residual, not the raw pre-collision velocity;
+            // `wet_velocity_mut` performs that wet pass first (writing the
+            // clipped velocity back into `p.vel`) and returns the matching
+            // `wetVelocity` — keep the M138 wet order intact.
+            // A04-0079 / `:17865` `TileCollision` + `:17904-17906`
+            // `SlopeCollision` + `:20460-20467`: DRY the same default arm
+            // adds the collision-clipped delta and `UpdatePosition` adds it
+            // again (mirror slices A/B/C/E); `p.vel` stays the pre-hit vector.
+            if p.wet {
+                let dead_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+                p.pos += p.vel;
+                p.active = false;
+                p.time_left = 0;
+                p.pos += dead_disp;
+            } else {
+                let bx = p.pos.x + off.x;
+                let by = p.pos.y + off.y;
+                let tc = crate::collision::tile_collision(
+                    world,
+                    [bx, by],
+                    [p.vel.x, p.vel.y],
+                    cw,
+                    ch,
+                    true,
+                    true,
+                );
+                let sc = crate::collision::slope_collision(
+                    world,
+                    [bx, by],
+                    tc.vel,
+                    cw,
+                    ch,
+                    true,
+                );
+                let clipped = Vec2::new(sc.vel[0], sc.vel[1]);
+                p.pos += clipped;
+                p.active = false;
+                p.time_left = 0;
+                p.pos += clipped;
+            }
         } else {
             // S1-P-i57 — the `ai_style1_flight` swap (`:20441`'s wet arm via
             // `wet_velocity`; dry byte-identical).
@@ -517,7 +568,14 @@ pub(crate) fn sphere_pulse(
         }
         if p.alpha >= 255 {
             p.alpha = 255;
+            // A04-0079 / `:31161-31166` + `:17025`/`:19878`: `Kill(); return;`
+            // only exits AI(); Update still runs HandleMovement/UpdatePosition
+            // (`if (!active) return;` is at `:17037`), so the death tick
+            // integrates (443's `tileCollide = false` free move: `wetVelocity`
+            // while wet / `velocity` dry — the same `wet_velocity_mut` tail).
             kill(p);
+            let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+            p.pos += wet_disp;
             return;
         }
     } else {
@@ -1090,15 +1148,20 @@ mod tests {
         }
     }
 
-    /// c18028 — the dart tile kill takes the `HandleMovement` default arm's
-    /// `position += velocity; Kill();` (`:19871-19872`) plus the trailing
-    /// `UpdatePosition` integrate (`:19878` / `:20466`): two dry adds.
+    /// c18028 / A04-0079 — the dart tile kill takes the `HandleMovement`
+    /// default arm's `position += velocity; Kill();` (`:19871-19872`) plus the
+    /// trailing `UpdatePosition` integrate (`:19878` / `:20466`): two dry adds
+    /// of the TileCollision-clipped delta (`:17865` + `:17904-17906`).
     #[test]
     fn s1_p_i16_the_dart_tile_kill_steps_twice_before_death() {
         let mut w = World::new("t".into(), 64, 64);
         let i = w.index(12, 10);
         w.tiles[i] = tr_core::Tile { kind: 1, ..Default::default() };
         w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        // 267: 14x14 row, 6x6 GetCollisionParams probe at offset 4. At
+        // (178,160) the probe box is (182,164)..(188,170); vel 6 → probe
+        // 188..194 hits the tile at 192, TileCollision clips X to 4:
+        // 178 + 4 + 4 = 186.
         let mut p = proj(267, 6.0, 0.0);
         p.pos = Vec2::new(11.0 * TILE_PX + 2.0, 10.0 * TILE_PX);
         let start = p.pos;
@@ -1106,8 +1169,91 @@ mod tests {
         assert!(!p.active, ":19872 — the blocked move kills");
         assert_eq!(
             p.pos,
-            start + Vec2::new(12.0, 0.0),
-            ":19871 + :20466 — the velocity is added before AND after Kill"
+            start + Vec2::new(8.0, 0.0),
+            ":19871 + :20466 — the clipped velocity is added before AND after Kill"
+        );
+    }
+
+    /// A04-0152 / `Projectile.cs:17626-17669,18661-18715,20460-20462`: the
+    /// wet arm records `wetVelocity` from the PRE-reflection TileCollision
+    /// result (`:17659-17660`) and `UpdatePosition` integrates it
+    /// (`:20462`); the 477 arm still reflects `velocity` (`:18672`) and the
+    /// wet pass must neither re-collide nor overwrite it.
+    #[test]
+    fn a04_0152_the_wet_crystal_bounce_uses_prereflection_wet_velocity() {
+        let mut w = World::new("t".into(), 64, 64);
+        let i = w.index(12, 10);
+        w.tiles[i] = tr_core::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut p = proj(477, 6.0, 2.0);
+        p.pos = Vec2::new(11.0 * TILE_PX + 2.0, 10.0 * TILE_PX);
+        p.wet = true;
+        let start = p.pos;
+        let mut rng = Recorder::new(0);
+        step(&mut p, &w, &[], &mut rng, 0, &[]);
+        assert_eq!(p.penetrate, 4, ":18665 — one bounce spends one");
+        assert_eq!(p.vel, Vec2::new(-6.0, 2.0), ":18672 — reflected x, free y kept");
+        assert_eq!(p.damage, 34, "(int)(40 * 0.85) = 34 (:18679)");
+        // x is blocked on the pre-reflection pass -> wetVelocity.x = 0
+        // (the changed-axis restore keeps the clipped post value 0); y is
+        // free -> wetVelocity.y = 2 * 0.5 = 1.
+        assert_eq!(
+            p.pos,
+            start + Vec2::new(0.0, 1.0),
+            ":17660 + :20462 — the stale wetVelocity, not the reflected velocity"
+        );
+    }
+
+    /// A04-0152 / `Projectile.cs:17626-17669,19871-19872,20460-20462`: a
+    /// wet dart killed on a tile adds the TileCollision-clipped velocity
+    /// (`:17659` written before the default arm's `position += velocity`),
+    /// then the matching wetVelocity — no raw pre-collision velocity add.
+    #[test]
+    fn a04_0152_the_wet_dart_tile_kill_adds_the_clipped_velocity() {
+        let mut w = World::new("t".into(), 64, 64);
+        let i = w.index(12, 10);
+        w.tiles[i] = tr_core::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut p = proj(478, 6.0, 2.0);
+        p.pos = Vec2::new(11.0 * TILE_PX + 2.0, 10.0 * TILE_PX);
+        p.wet = true;
+        let start = p.pos;
+        move_kill_on_tile(&mut p, &w);
+        assert!(!p.active, ":19872 — the blocked move kills");
+        assert_eq!(p.vel, Vec2::new(0.0, 2.0), ":17659 — post-TileCollision velocity");
+        assert_eq!(
+            p.pos,
+            start + Vec2::new(0.0, 3.0),
+            ":19871 clipped (0, 2) + :20462 wetVelocity (0, 1)"
+        );
+    }
+
+    /// A04-0079 / `Projectile.cs:31161-31166` + `:17025`/`:19878` — the 443
+    /// Electrosphere's alpha-255 `Kill(); return;` exits AI() only; Update
+    /// still runs HandleMovement/UpdatePosition (`if (!active) return;` is at
+    /// `:17037`), so the death tick integrates by its velocity once.
+    #[test]
+    fn a04_0079_sphere_pulse_kill_tick_integrates_velocity() {
+        let mut p = proj(443, 6.0, 0.0);
+        p.ai[1] = 1.0;
+        p.alpha = 204; // +51 → 255 on this tick
+        let w = world();
+        let mut dust = DustPool::new();
+        let ctx = SpawnCtx {
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(1024.0, 1024.0),
+            max_dust_to_draw: 6000,
+            ..Default::default()
+        };
+        let mut rng = Recorder::new(1);
+        let start = p.pos;
+        sphere_pulse(&mut p, &mut rng, &w, &mut dust, &ctx);
+        assert!(!p.active, "the 255 fade kills (`:31161-31166`)");
+        assert_eq!(p.alpha, 255);
+        assert_eq!(
+            p.pos,
+            start + Vec2::new(6.0, 0.0),
+            "the death tick still integrates (`:20466`)"
         );
     }
 }

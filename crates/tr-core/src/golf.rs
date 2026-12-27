@@ -436,11 +436,11 @@ pub fn calculate_shot_strength_from_helper(
 
 /// `GolfHelper.IsGolfBallResting` (`:400-407`): a never-hit ball
 /// (`localAI[1] == 0`) rests by definition; a hit one rests when its position
-/// is within 1 px of the OLDEST `oldPos` ring entry. The port's history ring
-/// is fixed 10 (the recorded trail-density deviation, projectile.rs
-/// `shift_trailing_history`), so `oldest_old_pos` is `oldPos[9]` where the C#
-/// reads `oldPos[Length - 1]` of the ball's 20-entry cache
-/// (`ProjectileID.cs:387` `TrailCacheLength`, 721=>20; `Projectile.cs:733-743`).
+/// is within 1 px of the OLDEST `oldPos` ring entry (`oldPos[Length - 1]`).
+/// The ring depth is per-kind (`trail_len` = `TrailCacheLength`,
+/// `ProjectileID.cs:387`: 721 and 739-752 => 20; `Projectile.cs:733-743`); the
+/// caller passes `old_pos[trail_len - 1]` (tr-app `golf_ui.rs`,
+/// `DrawInterface_GolfBallIndicator`; A05-0171).
 pub fn is_golf_ball_resting(local_ai1: f32, position: Vec2, oldest_old_pos: Vec2) -> bool {
     if local_ai1 as i32 == 0 {
         return true;

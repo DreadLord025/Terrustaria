@@ -154,7 +154,10 @@ pub fn panel_inner(panel: &[f32; 4]) -> [f32; 4] {
 /// `VAlign 0`, padding 0, inside the panel's inner rect.
 pub fn top_strip(panel: &[f32; 4]) -> [f32; 4] {
     let inner = panel_inner(panel);
-    [inner[0], inner[1], inner[2], 24.0]
+    // A08-0269 — `UIElement.cs:319-326`: Height 24 rides the clamp
+    // `[MinHeight 0, MaxHeight fill = inner[3]]` before VAlign.
+    let h = clamp_child_height(24.0, inner[3]);
+    [inner[0], inner[1], inner[2], h]
 }
 
 /// The middle container — `uIElement3` (`:113-122`):
@@ -472,7 +475,7 @@ fn portrait_decorations(
         // same function at `false`).
         portrait_backdrop(net_id)
     };
-    (backdrop, portrait_overlays(net_id))
+    (backdrop, portrait_overlays(net_id, crimson))
 }
 
 /// `UIBestiaryEntryIcon`'s hover gate (`UIBestiaryEntryIcon.cs:38`, `:52`):
@@ -514,7 +517,9 @@ pub const INFO_PAGE_LIST_PADDING: [f32; 5] = [2.0, 4.0, 2.0, 4.0, 4.0];
 /// `HAlign 1`, `VAlign 0.5`, `Left (-6, 0)` inside the 230 px page — 20 px
 /// shorter than the page, centred vertically, 6 px in from the right edge.
 pub fn info_page_scrollbar_rect(page: [f32; 4], scrollbar_w: f32) -> [f32; 4] {
-    let h = page[3] - 20.0;
+    // A08-0269 — `UIElement.cs:319-326`: `Height (-20, 1)` = `page[3] - 20`
+    // clamped to `[0, page[3]]` before the VAlign 0.5 centred placement.
+    let h = clamp_child_height(page[3] - 20.0, page[3]);
     [
         page[0] + page[2] - scrollbar_w - 6.0,
         page[1] + (page[3] - h) * 0.5,
@@ -909,7 +914,7 @@ pub fn npc_portrait_overlay_color(
 /// Events.Sandstorm); the Visuals rows all carry priority 1, Sandstorm 0.
 /// Returns `(sheet_name, overlay_color)` pairs in draw order; the color's
 /// `None` rides [`npc_portrait_overlay_color`]'s Lerp fallback at the draw.
-pub fn portrait_overlays(net_id: i32) -> Vec<(&'static str, Option<[u8; 4]>)> {
+pub fn portrait_overlays(net_id: i32, crimson: bool) -> Vec<(&'static str, Option<[u8; 4]>)> {
     let tags = crate::bestiary_tags::entry_tags(net_id);
     // `flag2` — a preference-matched provider with an image won (`:43-57`),
     // the same pass-1 pick `portrait_backdrop` runs.
@@ -917,10 +922,12 @@ pub fn portrait_overlays(net_id: i32) -> Vec<(&'static str, Option<[u8; 4]>)> {
         .iter()
         .find(|&&(id, _, _)| id == net_id);
     let matched_won = tags.iter().any(|t| {
-        // The generated world-evil wrap matches by tag id (it is a separate
-        // Info object, not a `preferred` row), like `portrait_backdrop`'s pass 1.
-        let matched = if let Some(&(_, corrupt, _)) = evil {
-            t.tag == corrupt
+        // A08-0270 — the generated world-evil wrap matches by tag id (it is a
+        // separate Info object, not a `preferred` row), and `Matches`
+        // (`BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreferenceInfoElement.cs:22-29`)
+        // picks the crimson arm when `WorldGen.crimson` is set.
+        let matched = if let Some(&(_, corrupt, crimson_tag)) = evil {
+            t.tag == if crimson { crimson_tag } else { corrupt }
         } else {
             t.preferred
         };
@@ -999,6 +1006,23 @@ pub fn sort_grid_entries_to_show(visible_count: usize) -> (usize, usize, usize) 
 pub fn progress_bar_rect(panel: &[f32; 4]) -> [f32; 4] {
     let inner = panel_inner(panel);
     [inner[0], inner[1] + inner[3] - 15.0, inner[2], 15.0]
+}
+
+/// A08-0271 — `UIColoredSliderSimple.DrawValueBarDynamicWidth`
+/// (`UIColoredSliderSimple.cs:23-36`): `GetDimensions().ToRectangle()`
+/// truncates the slider box to an int `Rectangle` BEFORE the `(5, 4, 4, 4)`
+/// inset (`rectangle3.X += Left`, `Width -= Right` = 9, `Height -= Bottom` = 8)
+/// and the `(int)(width * FillPercent)` fill cut. Returns `(inset, fill)`.
+fn completion_bar_quads(bar: [f32; 4], pct: f32) -> ([f32; 4], [f32; 4]) {
+    let rect = [
+        bar[0].trunc(),
+        bar[1].trunc(),
+        bar[2].trunc(),
+        bar[3].trunc(),
+    ];
+    let inset = [rect[0] + 5.0, rect[1] + 4.0, rect[2] - 9.0, rect[3] - 8.0];
+    let fill_w = (inset[2] * pct.clamp(0.0, 1.0)).trunc();
+    (inset, [inset[0], inset[1], fill_w, inset[3]])
 }
 
 /// `GetCompletionPercentText` (`UIBestiaryTest.cs:192-199`):
@@ -1287,23 +1311,31 @@ pub fn button_hit(mouse: Vec2, chest_or_shop: bool, edit_chest: bool) -> bool {
 
 /// `DrawBestiaryIcon` (`Main.cs:43556-43610`): the 2-frame `Images/UI/Bestiary`
 /// sheet drawn frame-hover, inset 2 px per side, centred in the 30x30 rect.
+/// A08-0138 — the C# hover `flag` is gated on `!PlayerInput.IgnoreMouseInterface
+/// && !LocalPlayerHasPendingInventoryActions()` (`Main.cs:43581`), so the
+/// hover frame stays off while that gate fails.
 pub fn draw_inventory_button(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
     mouse: Vec2,
     chest_or_shop: bool,
     edit_chest: bool,
+    ignore_mouse_interface: bool,
+    pending_inventory_actions: bool,
 ) {
     let Some(sheet) = lookups.ui_bestiary_button else {
         return;
     };
+    let hover = !ignore_mouse_interface
+        && !pending_inventory_actions
+        && button_hit(mouse, chest_or_shop, edit_chest);
     // `value.Frame(2, 1, flag ? 1 : 0)`, `rectangle2.Width -= 2` (`:43599-43601`).
     draw_two_frame_button(
         r,
         lookups,
         &sheet,
         bestiary_button_rect(chest_or_shop, edit_chest),
-        button_hit(mouse, chest_or_shop, edit_chest),
+        hover,
     );
 }
 
@@ -1313,22 +1345,28 @@ pub fn draw_inventory_button(
 /// pointer is inside `rectangle` (`:43526`), inset 2 px per side
 /// (`:43543-43545`). The draw call was missing entirely before §14: the
 /// button had a hitbox and a click handler but no sprite.
+/// A08-0138 — same hover gate as the bestiary twin (`Main.cs:43526`).
 pub fn draw_emote_button(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
     mouse: Vec2,
     chest_or_shop: bool,
     edit_chest: bool,
+    ignore_mouse_interface: bool,
+    pending_inventory_actions: bool,
 ) {
     let Some(sheet) = lookups.ui_emote_button else {
         return;
     };
+    let hover = !ignore_mouse_interface
+        && !pending_inventory_actions
+        && emote_button_hit(mouse, chest_or_shop, edit_chest);
     draw_two_frame_button(
         r,
         lookups,
         &sheet,
         emote_button_rect(chest_or_shop, edit_chest),
-        emote_button_hit(mouse, chest_or_shop, edit_chest),
+        hover,
     );
 }
 
@@ -1443,7 +1481,8 @@ pub fn draw_screen(
 /// origin shift / 18 px clamp margin (`:20777-20782`) and the `DrawInvBG` box
 /// (`:20794-20799`) are skipped. The HUD's `draw_hud` holds both values
 /// (`ui/mod.rs:1216`, `:1422`); the info-page drop tooltip (c2411), the
-/// filter-grid hover (F539 c2423) and the 32 px row icon (F353 c2594) read
+/// filter-grid hover (F539 c2423, queued by `draw_option_grid_pulsed` and
+/// replayed at the tail, A08-0283) and the 32 px row icon (F353 c2594) read
 /// them here. [`draw_screen`] keeps the old 7-argument shape with
 /// `UiPulse::default()` and the C# static `true` default (`Main.cs:272`)
 /// until `ui/mod.rs:1422` forwards the two values (cross-file residual).
@@ -1464,6 +1503,9 @@ pub fn draw_screen_pulsed(
     // NO backdrop (K6-17).
     // c21956/c21957 — the icon halo rides `Main.GlobalTimeWrappedHourly`.
     ICON_GLOBAL_TIME.with(|c| c.set(pulse.global_time));
+    // A08-0100 — the Faeling's colour/wing pulse rides `Main.timeForVisualEffects`
+    // (the 60 Hz update-tick counter); `item_anim_ticks` is the port's tick clock.
+    ICON_TIME_FOR_VISUALS.with(|c| c.set(pulse.item_anim_ticks as f32));
     draw_panel_chrome(r, lookups, screen);
 
     // The grid and the info page draw SIDE BY SIDE (`BuildPage:132-146`):
@@ -1499,15 +1541,17 @@ pub fn draw_screen_pulsed(
         pulse,
     );
     super::bestiary_screen_draw::draw_top_strip(r, lookups, screen, ui, mouse);
-    // The option grid overlays the bestiary space (`:401-415`).
-    super::bestiary_screen_draw::draw_option_grid_pulsed(
+    // The option grid overlays the bestiary space (`:401-415`). A hovered
+    // filter button only queues its label (`ShowButtonName` -> `MouseText`,
+    // `UIBestiaryFilteringOptionsGrid.cs:218-225`), replayed in the deferred
+    // `DrawPendingMouseText` tail below (A08-0283).
+    let option_hover = super::bestiary_screen_draw::draw_option_grid_pulsed(
         r,
         lookups,
         screen,
         tracker,
         ui,
         mouse,
-        pulse,
     );
 
     // The completion bar — `FillProgressBottomBar` (`UIBestiaryTest.cs:159-181`)
@@ -1537,23 +1581,20 @@ pub fn draw_screen_pulsed(
         4.0,
         [1.0; 4],
     );
-    // `rectangle3.Width -= rectangle2.Right` (`:28`) / `Height -= .Bottom`
-    // (`:30`): XNA `Right = X + Width = 9`, `Bottom = Y + Height = 8` — the
-    // 9-slice centre cell, not the 4/4 border ends.
-    let inset = [bar[0] + 5.0, bar[1] + 4.0, bar[2] - 9.0, bar[3] - 8.0];
+    // A08-0271 — `rectangle3` (`UIColoredSliderSimple.cs:26-36`) derives from
+    // the int-truncated `GetDimensions().ToRectangle()`: inset `(x+5, y+4,
+    // w-9, h-8)` and `(int)(width * FillPercent)` fill. `rectangle2.Right = 9`
+    // / `.Bottom = 8` (the 9-slice centre cell, not the 4/4 border ends).
+    let (inset, fill) = completion_bar_quads(bar, pct);
     r.push_ui_sprite(
         [inset[0], inset[1]],
         [inset[2], inset[3]],
         r.white_uv(),
         super::color::tint([35, 43, 81, 255]),
     );
-    // `destinationRectangle.Width = (int)((float)destinationRectangle.Width *
-    // FillPercent)` (`UIColoredSliderSimple.cs:34-36`): the filled width is
-    // cut to whole pixels, not a fractional quad.
-    let fill_w = (inset[2] * pct.clamp(0.0, 1.0)).trunc();
     r.push_ui_sprite(
-        [inset[0], inset[1]],
-        [fill_w, inset[3]],
+        [fill[0], fill[1]],
+        [fill[2], fill[3]],
         r.white_uv(),
         super::color::tint([51, 137, 255, 255]),
     );
@@ -1590,10 +1631,14 @@ pub fn draw_screen_pulsed(
     );
     // The deferred `DrawPendingMouseText` pass (`Main.cs:46185-46198`): the
     // hovered card (`UIBestiaryEntryButton.DrawSelf`, `UIBestiaryEntryButton.cs:143-149`),
-    // the completion bar (`ShowStats_Completion`, `UIBestiaryTest.cs:183-190`)
+    // the completion bar (`ShowStats_Completion`, `UIBestiaryTest.cs:183-190`),
+    // the hovered filter option (`ShowButtonName`, `UIBestiaryFilteringOptionsGrid.cs:218-225`)
     // and the queued info-page hovers all only fill `Main._mouseTextCache`
     // (`Main.cs:20447-20466`, last `MouseText` wins) and replay unclipped
     // after the state, over the page border and the rest of the UI.
+    if let Some(label) = option_hover {
+        draw_info_hover(r, lookups, mouse, screen, InfoHover::Text(label), pulse, opaque_tooltip_box);
+    }
     if let Some(label) = bar_hover {
         draw_info_hover(r, lookups, mouse, screen, InfoHover::Text(label), pulse, opaque_tooltip_box);
     }
@@ -1746,8 +1791,9 @@ fn draw_card(
     // (`:77-84`) and `_borders` (`:85-92`) — vanilla draws the 60%-white
     // overlay over the semi-transparent number. `TryGettingDisplayIndex` ->
     // `NPCNetIdBestiaryInfoElement.BestiaryDisplayIndex`; `UIText.DrawSelf`
-    // lifts by `2*textScale` (`UIText.cs:126-139`, K6-16).
-    text::hud_text(
+    // lifts by `2*textScale` (`UIText.cs:126-139`, K6-16) and paints the
+    // 1.5-spread black shadow first (`:156-159`, A08-0272).
+    shadowed_ui_text(
         r,
         lookups,
         cell[0] + 10.0,
@@ -1844,6 +1890,34 @@ fn portrait_rows(net_id: i32) -> u32 {
     crate::render::entities::npc_rows(base).max(1)
 }
 
+/// A08-0273 — the icon cache's `SetDefaults` anchor box
+/// (`UnlockableNPCEntryIcon.cs:24-28`): `NPC.cs:17854-17855` bakes the scale
+/// into `width`/`height`, so a slime variant uses its own `hitbox()`
+/// (`crate::npc::SlimeVariant::hitbox`: the `SetDefaults_ForNetId` scale, 16/32 +1 fix-up)
+/// rather than the base `NpcKind::Slime` 24x18 box.
+fn portrait_hitbox(entry: &crate::bestiary::BestiaryEntryDef) -> (f32, f32) {
+    match (entry.kind, entry.variant) {
+        (NpcKind::Slime, Some(v)) => {
+            let (bw, bh) = v.hitbox();
+            (bw as f32, bh as f32)
+        }
+        _ => entry.kind.size(),
+    }
+}
+
+/// A08-0274 — `Main.cs:25807-25811`: `frame6.Height -= 2` for Floaty Gross
+/// (182) and Giant Cursed Skull (289); A08-0275 — `Main.cs:25857-25860`:
+/// `frame6.Height--` for Butterfly (356). The default draw (`:26089`) uses
+/// that trimmed frame (source height and natural destination height shrink by
+/// `trim * scale`, the top-left anchor stays the full-frame one).
+fn portrait_frame_trim(net_id: i32) -> f32 {
+    match net_id {
+        182 | 289 => 2.0,
+        356 => 1.0,
+        _ => 0.0,
+    }
+}
+
 /// c21960 — `UnlockableNPCEntryIcon.Update` (`UnlockableNPCEntryIcon.cs:52-59`):
 /// the cache is `new NPC(); SetDefaults(netId)` (`:26-28`), so without an
 /// `NPCBestiaryDrawOffset` row its `scale` keeps the `SetDefaults` value
@@ -1895,7 +1969,9 @@ fn portrait_layout(
     let mut offset = [0.0f32; 2];
     let mut frame_override: Option<i32> = None;
     let mut is_wet = false;
-    if let Some(m) = super::bestiary_draw_offsets::get(net_id) {
+    // A08-0091 — the same draw-offset row feeds SimulateFirstHover's FindFrame.
+    let mods = super::bestiary_draw_offsets::get(net_id);
+    if let Some(m) = mods {
         // `:54-64`: rotation/scale first, then the portrait-scale override.
         scale = m.scale;
         if is_portrait {
@@ -1938,28 +2014,25 @@ fn portrait_layout(
             iconbox[1] + iconbox[3] - hit_h - 8.0 + offset[1],
         )
     };
-    // `:100-109`: without a `Frame` override the icon rests on the
-    // `FindFrame` result (frame 0 at rest, velocity 0); with one,
-    // `frame.Y = frame.Height * num`. `AdjustSpecialSpawnRulesForVisuals`
-    // (`:149-163`) then bumps a handful of portraits from row 0 to row 1
-    // (K6-23).
+    // `:100-109`/`:125-192`: `AdjustSpecialSpawnRulesForVisuals` (`:149-163`)
+    // runs first (the portrait bump below), then `SimulateFirstHover` runs one
+    // `FindFrame` with `velocity.X = direction * Velocity` (`:180-190`), and an
+    // explicit `Frame` override pins `frame.Y = frame.Height * num` (`:105-109`).
     //
     // `a11-best-03-4` — the remaining `AdjustSpecialSpawnRulesForVisuals`
     // arms are per-tick cache state and stay unported here: the 244 rainbow
     // colour (`AI_001_SetRainbowSlimeColor`), the 636 `Opacity`/`localAI[0]`
     // counter, the 656/670 `townNpcVariationIndex` sheet pick, the
     // `SpecialSpawningRules == 0` ai seed (`:126-131`) and the
-    // `IsPortrait || IsHovered` velocity + `FindFrame` walk (`:100-104`,
-    // `SimulateFirstHover` `:180-190`) all need a persistent per-card clock
-    // the pure `portrait_layout` does not own. The alpha = 0 set
+    // `IsPortrait || IsHovered` velocity + per-tick `FindFrame` walk
+    // (`:100-104`) all need a persistent per-card clock the pure
+    // `portrait_layout` does not own. The alpha = 0 set
     // (330/372/586/587/619/620) is a no-op for the port: `GetAlpha` forces
     // White for the bestiary dummy (`NPC.cs:94691-94694`).
     //
     // Follow-up precision: the 356 `ai[2] = 1` arm and the
     // `SpecialSpawningRules == 0` ai seed (`:126-131`) only feed
-    // `FindFrame`, and this icon never runs it, so they have no visible
-    // effect until a FindFrame port lands (the same follow-up as the walk
-    // cycle). 244's `AI_001_SetRainbowSlimeColor` reads `Main.DiscoR/G/B`
+    // `FindFrame`; 244's `AI_001_SetRainbowSlimeColor` reads `Main.DiscoR/G/B`
     // plus a clock, and 636's `localAI[0]` counter is `++` per Update, so
     // both need the per-card clock as well.
     let mut frame = frame_override.filter(|f| *f >= 0).unwrap_or(0) as usize;
@@ -1973,17 +2046,35 @@ fn portrait_layout(
     // Lunatic Cultist 439 on row 4 (`NPC.cs:72963-72978`, dummy). An explicit
     // `Frame` override wins over these (`:105-109`).
     if frame_override.filter(|f| *f >= 0).is_none() {
+        // K6-23 — `AdjustSpecialSpawnRulesForVisuals` (`:149-163`) sets the
+        // portrait row BEFORE SimulateFirstHover's FindFrame (`:159-162`).
+        if is_portrait
+            && matches!(net_id, 299 | 538 | 539 | 639 | 640 | 641 | 642 | 643 | 644 | 645)
+        {
+            frame = 1;
+        }
         frame = match net_id {
             85 => 6,
             155 => 3,
             390 => 2,
             416 => 2,
             439 => 4,
-            _ => frame,
+            // A08-0091 — Psycho 466: the C# FindFrame dummy skips the
+            // `ai[2] <= 0` stealth arm (`!IsABestiaryIconDummy`, `NPC.cs:76419`)
+            // and settles on the grounded walk row 4 (`:76458-76461`).
+            466 => 4,
+            // A08-0091/A08-0092/A08-0093 — the port's `Npc::find_frame` is the
+            // same FindFrame machine, so the icon's rest row is what a
+            // SetDefaults-only dummy lands on after one call at
+            // `direction * Velocity` (humanoids row 2, town pets row 1 / dog
+            // row 9, Sharkron 372/373 row 1, Deerclops 668 cell 2, ...).
+            _ => match mods {
+                Some(m) if m.velocity > 0.0 => {
+                    first_hover_rest_frame(net_id, frame, m, scale)
+                }
+                _ => frame,
+            },
         };
-    }
-    if is_portrait && frame == 0 && matches!(net_id, 299 | 538 | 539 | 639 | 640 | 641 | 642 | 643 | 644 | 645) {
-        frame = 1;
     }
     // `FindFrame`'s `case 694` (the Water Bolt Mimic, `NPC.cs:78155-78239`):
     // with `ai[3] == 0` the rest row clamps into `17..=23` and starts at 17.
@@ -1993,6 +2084,36 @@ fn portrait_layout(
     // K6-23 — `DrawNPCDirect`'s wet-dependent anchor arm (`Main.cs:23512-23514`).
     let wet_y = bestiary_wet_y_shift(net_id, is_wet);
     ([x.floor(), y.floor() + wet_y], scale, frame)
+}
+
+/// A08-0091/A08-0092/A08-0093 — `UnlockableNPCEntryIcon.SimulateFirstHover`
+/// (`UnlockableNPCEntryIcon.cs:180-192`): the icon cache is a
+/// `SetDefaults`-only dummy, so after `SetFrameSize` the icon rests on ONE
+/// `FindFrame` call with `velocity.X = direction * Velocity` (`:186-190`).
+/// The port's `Npc::find_frame` is the same machine; run it on a fresh dummy
+/// (seeded with the row `AdjustSpecialSpawnRulesForVisuals` left) and return
+/// the resulting frame row.
+fn first_hover_rest_frame(
+    net_id: i32,
+    row: usize,
+    m: &super::bestiary_draw_offsets::BestiaryDrawModifiers,
+    scale: f32,
+) -> usize {
+    let Some((kind, _)) = crate::npc::kind_from_net_id(net_id) else {
+        return row;
+    };
+    let direction = m.direction.unwrap_or(-1);
+    let mut dummy = crate::npc::Npc::new(kind, 0.0, 0.0, direction, 0.0);
+    dummy.frame = row as u32;
+    dummy.frame_counter = 0.0;
+    dummy.vx = direction as f32 * m.velocity;
+    dummy.vy = 0.0;
+    dummy.wet = m.is_wet;
+    dummy.rotation = m.rotation;
+    dummy.scale = scale;
+    dummy.sprite_dir = m.sprite_direction.or(m.direction).unwrap_or(-1);
+    dummy.find_frame();
+    dummy.frame as usize
 }
 
 /// K6-23 — the only `Main.DrawNPCDirect` arm that reads `npc.wet` AND can
@@ -2041,6 +2162,9 @@ fn portrait_anchor_nudge(kind: NpcKind, icon_scale: Option<f32>) -> f32 {
 /// fixed-arity `draw_card`/`draw_info_row` seams.
 thread_local! {
     static ICON_GLOBAL_TIME: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+    /// A08-0100 — `Main.timeForVisualEffects` (ticks): the Faeling arm's
+    /// hue/wing clock, fed the frame's `UiPulse::item_anim_ticks`.
+    static ICON_TIME_FOR_VISUALS: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
 }
 
 fn draw_portrait(
@@ -2076,10 +2200,10 @@ fn draw_portrait(
     // `_npcCache.SetDefaults(entry.netID)` gives the icon cache its anchor
     // box (`UnlockableNPCEntryIcon.cs:24-28`); `SetFrameSize` never touches
     // `width`/`height`, so humanoids anchor on their 18x40 hitbox while
-    // drawing the sheet's own ~40x56 frame (F3). The slime variants are the
-    // port's one approximation (the variant scales the base 24x18 box), but
-    // the base box is still closer than the old frame-box anchor.
-    let (hit_w, hit_h) = entry.kind.size();
+    // drawing the sheet's own ~40x56 frame (F3). A08-0273 — the slime
+    // variants' `SetDefaults_ForNetId` box is the variant's scale-baked
+    // hitbox (`NPC.cs:17854-17855`), not the 24x18 base box.
+    let (hit_w, hit_h) = portrait_hitbox(entry);
     let ([x, y], scale, frame) =
         portrait_layout(entry.net_id, floats, hit_w, hit_h, iconbox, is_portrait);
     // The custom single-frame portrait (`:74-81` load, `:197-201` draw):
@@ -2097,6 +2221,81 @@ fn draw_portrait(
     let Some(sheet) = entry_sheet(lookups, entry) else {
         return;
     };
+    let sprite_dir = mods
+        .and_then(|m| m.sprite_direction.or(m.direction))
+        .unwrap_or(-1);
+    let rotation = mods.map(|m| m.rotation).unwrap_or(0.0);
+    let icon_time = ICON_GLOBAL_TIME.with(|c| c.get());
+    let icon_tve = ICON_TIME_FOR_VISUALS.with(|c| c.get());
+    // A08-0096 — `Main.cs:24003-24070`: Betsy (551) dedicated arm.
+    if entry.net_id == 551 {
+        draw_betsy_portrait(
+            r,
+            lookups,
+            sheet,
+            [x, y],
+            hit_w,
+            hit_h,
+            frame,
+            sprite_dir,
+            rotation,
+        );
+        return;
+    }
+    // A08-0097 — `Main.cs:24101-24266`: Queen Slime (657) dedicated arm.
+    if entry.net_id == 657 {
+        draw_queen_slime_portrait(
+            r,
+            lookups,
+            sheet,
+            [x, y],
+            hit_w,
+            hit_h,
+            scale,
+            frame,
+            sprite_dir,
+            rotation,
+            tint,
+        );
+        return;
+    }
+    // A08-0098 — `Main.cs:24267-24312`: the DD2 Ogres (576/577) dedicated arm.
+    if matches!(entry.net_id, 576 | 577) {
+        let (uv, size, origin) = ogre_portrait_cell(sheet, lookups.atlas_size, frame, sprite_dir);
+        let uv = crate::render::entities::flip_uv(uv, sprite_dir != 1);
+        let bottom = [x + hit_w, y + hit_h];
+        // The `localAI[3] < 60` materialise copies (`:24289-24310`) draw
+        // through `GetAlpha` on `color21 = Lerp(Transparent, White, 0)` and
+        // `* (1 - num108)` with `num108 = 1` (dummy `localAI[3] = 0`): alpha 0.
+        push_xna_draw(
+            r,
+            bottom,
+            [size[0] * scale, size[1] * scale],
+            [origin[0] * scale, origin[1] * scale],
+            uv,
+            tint,
+            rotation,
+        );
+        return;
+    }
+    // A08-0099 — `Main.cs:27083-27269` (`case 636` at `:24668-24670`):
+    // DrawNPCDirect_HallowBoss for the bestiary dummy.
+    if entry.net_id == 636 {
+        draw_empress_portrait(
+            r,
+            lookups,
+            sheet,
+            [x, y],
+            hit_w,
+            hit_h,
+            scale,
+            frame,
+            sprite_dir,
+            rotation,
+            tint,
+        );
+        return;
+    }
     // `DrawNPCDirect_Deerclops` (`Main.cs:26930-27015`): the 1090x1200
     // sheet is a 5x5 grid of 218x240 cells drawn through
     // `value.Frame(5, 5, frame.Y / 5, frame.Y % 5, 2, 2)` (the 220x242
@@ -2252,8 +2451,9 @@ fn draw_portrait(
     // `origin = halfSize` (so `Center - frame*scale/2 + nudge`, no `+4`), and
     // `:23772` shifts the Goblin Shark's origin X by `-4 * spriteDirection`
     // (the top-left moves `+4 * spriteDirection * scale`). The 568-571 XOR
-    // flip is applied below. The trail/glow rings `:23836-23965` ride
-    // `GlobalTimeWrappedHourly`, which this pure portrait draw does not own.
+    // flip is applied below. A08-0095: the trail/glow rings `:23836-24001`
+    // are drawn below through `afterglow_dummy_params` with `icon_time`
+    // (`ICON_GLOBAL_TIME` = GlobalTimeWrappedHourly).
     let afterglow = matches!(
         entry.net_id,
         426..=428
@@ -2269,19 +2469,23 @@ fn draw_portrait(
             | 620
             | 661
     );
-    let sprite_dir = mods
-        .and_then(|m| m.sprite_direction.or(m.direction))
-        .unwrap_or(-1);
     let shark_x = if entry.net_id == 620 {
         4.0 * sprite_dir as f32 * scale
     } else {
         0.0
     };
+    // A08-0101/A08-0102 — the dedicated `DrawNPCDirect` cases for Duke
+    // Fishron/Sharkron (370/372/373, `Main.cs:25007-25010`) and the four
+    // Lunar pillars (422/493/507/517, `Main.cs:24683-24687`) also draw at
+    // `rCurrentNPC.Center` with `origin = halfSize` (`Center - frame*scale/2
+    // + nudge`, no `+4`), so they take the same centre-anchored branch.
+    let center_anchor =
+        afterglow || matches!(entry.net_id, 370 | 372 | 373 | 422 | 493 | 507 | 517);
     // `NPC.position` (the floored cache position) for the 124 headgear
     // overlay below (`NPC.Bottom`); `x`/`y` are overwritten with the draw
     // top-left right here.
     let (npc_x, npc_y) = (x, y);
-    let (x, y) = if afterglow {
+    let (x, y) = if center_anchor {
         (
             x + hit_w * 0.5 - dw * 0.5 + shark_x,
             y + hit_h * 0.5 - dh * 0.5 + nudge,
@@ -2310,6 +2514,12 @@ fn draw_portrait(
     // comes from the `SetFrameSize` row height above.
     let frames_y = portrait_frames_y(sheet.height, frame_h);
     let mut uv = sheet_frame_uv(&sheet, lookups.atlas_size, 1, frames_y, frame);
+    // A08-0274 — `Main.cs:25808-25811`: `frame6.Height -= 2` trims the bottom
+    // 2 source rows (the v-max of the frame's atlas rect).
+    let trim = portrait_frame_trim(entry.net_id);
+    if trim > 0.0 {
+        uv[3] -= trim / lookups.atlas_size.1 as f32;
+    }
     // `UnlockableNPCEntryIcon.Update` sets `spriteDirection = SpriteDirection ??
     // Direction ?? -1` (`:92-96`); `DrawNPCDirect` flips the sprite when it is
     // 1 (`Main.cs:23124-23128`, K6-23).
@@ -2318,7 +2528,82 @@ fn draw_portrait(
     if portrait_flip(entry.net_id) ^ (afterglow && matches!(entry.net_id, 568..=571)) {
         uv = crate::render::entities::flip_uv(uv, true);
     }
-    let rotation = mods.map(|m| m.rotation).unwrap_or(0.0);
+    // A08-0100 — `Main.cs:27025-27081` (`case 677` at `:24671-24673`):
+    // `DrawNPCDirect_Faeling`, the 4x5 22x22-cell arm at `NPC.Center`.
+    if entry.net_id == 677 {
+        draw_faeling_portrait(
+            r,
+            lookups,
+            sheet,
+            [x, y],
+            hit_w,
+            hit_h,
+            scale,
+            frame,
+            sprite_dir,
+            rotation,
+            icon_tve,
+        );
+        return;
+    }
+    // A08-0101 — `Main.cs:24883-25065` (`case 370/372/373` at `:24883-24886`):
+    // Duke Fishron / Sharkron centre-anchored body + oldPos trail copies.
+    if matches!(entry.net_id, 370 | 372 | 373) {
+        draw_fishron_portrait(r, entry.net_id, [x, y], dw, dh, uv, rotation);
+        return;
+    }
+    // A08-0102 — `Main.cs:24677-24793` (`case 422/493/507/517` at
+    // `:24677-24681`): the four Lunar pillars + their 4 GlowMask copies.
+    if matches!(entry.net_id, 422 | 493 | 507 | 517) {
+        draw_tower_portrait(r, lookups, entry.net_id, [x, y], dw, dh, frame, uv, rotation);
+        return;
+    }
+    // A08-0103 — `Main.cs:25646-25679` (`if (type == 399)` in the default
+    // arm): Martian Probe's Extra[27] bars, GlowMask[100], Extra[20] face
+    // and GlowMask[101] twin.
+    if entry.net_id == 399 {
+        draw_martian_probe_portrait(
+            r,
+            lookups,
+            [npc_x, npc_y],
+            hit_w,
+            hit_h,
+            scale,
+            frame,
+            [x, y],
+            dw,
+            dh,
+            tint,
+            uv,
+            rotation,
+            icon_time,
+            portrait_flip(entry.net_id),
+        );
+        return;
+    }
+    // A08-0095 — `Main.cs:23609-23869`: the afterglow block evaluated for the
+    // bestiary icon dummy (ai/localAI zero, npcColor/GetAlpha White).
+    let afterglow_dummy = if afterglow {
+        afterglow_dummy_params(entry.net_id, icon_time, scale)
+    } else {
+        None
+    };
+    if let Some(ag) = afterglow_dummy.as_ref() {
+        draw_afterglow_pre(
+            r,
+            entry.net_id,
+            [npc_x, npc_y],
+            hit_w,
+            hit_h,
+            scale,
+            fw,
+            fh,
+            [x, y],
+            uv,
+            nudge,
+            ag,
+        );
+    }
     // c21963 — `Main.cs:23571-23607`: the Mechanic cache is
     // `SetDefaults(124)` (`localAI[0] == 0`, `townNpcVariationIndex == 0`), so
     // `DrawNPCDirect` draws the Projectile[582] headgear before the body at
@@ -2370,8 +2655,36 @@ fn draw_portrait(
             }
         }
     }
+    // A08-0104 — `Main.cs:22977-23084` (`if (type == 101)` / `else if
+    // (rCurrentNPC.aiStyle == 13)`): the stalk-chain pre-pass drawn ahead of
+    // the body for the Clinger and the man-eater family.
+    draw_stalk_chains(
+        r,
+        lookups,
+        entry.net_id,
+        entry.kind.ai_style(),
+        [npc_x, npc_y],
+        hit_w,
+        hit_h,
+        rotation,
+    );
+    // A08-0106 — `Main.cs:23085-23092`: the Pumpking (327) cloak pre-pass
+    // ahead of the body.
+    if entry.net_id == 327 {
+        draw_pumpking_cloak_pre(r, lookups, [npc_x, npc_y], hit_w, hit_h);
+    }
+    // A08-0095 — `GetAlpha`'s 521 arm (`NPC.cs:94780-94786`) returns White with
+    // A = 150 for the body too (the dummy `GetAlpha` resets to White first).
+    let body_tint = if entry.net_id == 521 {
+        [tint[0], tint[1], tint[2], tint[3] * 150.0 / 255.0]
+    } else {
+        tint
+    };
+    // A08-0274 — the trimmed source frame draws at its natural height
+    // `(frame_h - trim) * scale` (full height unless 182/289).
+    let draw_dh = dh - trim * scale;
     if rotation == 0.0 {
-        r.push_ui_sprite([x, y], [dw, dh], uv, tint);
+        r.push_ui_sprite([x, y], [dw, draw_dh], uv, body_tint);
     } else {
         // `DrawNPCDirect` draws at the NPC centre with origin = frame/2
         // (`Main.cs:22513+`, the `npc.rotation` arm): rotate about the
@@ -2397,7 +2710,44 @@ fn draw_portrait(
             x + origin[0] - (origin[0] * c - origin[1] * s),
             y + origin[1] - (origin[0] * s + origin[1] * c),
         ];
-        r.push_ui_sprite_rot(tl, [dw, dh], uv, tint, rotation);
+        r.push_ui_sprite_rot(tl, [dw, draw_dh], uv, body_tint, rotation);
+    }
+    // A08-0105/A08-0106 — `Main.cs:26143-26543` / `:26664-26894`: the default
+    // arm's post-body overlays (GlowMask switch + named-sheet rows).
+    draw_portrait_overlays(
+        r,
+        lookups,
+        entry,
+        mods,
+        [npc_x, npc_y],
+        [hit_w, hit_h],
+        [x, y],
+        [dw, dh],
+        fw,
+        fh,
+        frame,
+        scale,
+        rotation,
+        portrait_flip(entry.net_id) ^ (afterglow && matches!(entry.net_id, 568..=571)),
+    );
+    if let Some(ag) = afterglow_dummy.as_ref() {
+        draw_afterglow_post(
+            r,
+            lookups,
+            entry.net_id,
+            [npc_x, npc_y],
+            hit_w,
+            hit_h,
+            scale,
+            fw,
+            fh,
+            frame,
+            [x, y],
+            uv,
+            nudge,
+            sprite_dir,
+            ag,
+        );
     }
 }
 
@@ -2408,6 +2758,404 @@ fn draw_portrait(
 fn portrait_flip(net_id: i32) -> bool {
     super::bestiary_draw_offsets::get(net_id)
         .is_some_and(|m| m.sprite_direction.or(m.direction) == Some(1))
+}
+
+/// The default-mask `BodyGlowPlan` tint under the bestiary dummy (`alpha ==
+/// 0`, `GetAlpha(White) == White`): the `Main.cs:25511-26894` bytes.
+fn portrait_glow_tint(tint: crate::npc_glow::NpcGlowTint) -> [f32; 4] {
+    use crate::npc_glow::NpcGlowTint as T;
+    match tint {
+        T::Grey255A0 | T::Crawltipede => [1.0, 1.0, 1.0, 0.0],
+        T::Grey255A255 => [1.0, 1.0, 1.0, 1.0],
+        T::Grey128A0 | T::Grey128A0Shimmer => {
+            [128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 0.0]
+        }
+        T::Grey127A0 => [127.0 / 255.0, 127.0 / 255.0, 127.0 / 255.0, 0.0],
+        T::WhiteA0 => [1.0, 1.0, 1.0, 0.0],
+        T::WhiteA100 => [1.0, 1.0, 1.0, 100.0 / 255.0],
+        T::Grey200A100 => [
+            200.0 / 255.0,
+            200.0 / 255.0,
+            200.0 / 255.0,
+            100.0 / 255.0,
+        ],
+        T::Grey200A200 => [
+            200.0 / 255.0,
+            200.0 / 255.0,
+            200.0 / 255.0,
+            200.0 / 255.0,
+        ],
+        T::Grey200A0 => [200.0 / 255.0, 200.0 / 255.0, 200.0 / 255.0, 0.0],
+        T::White200 => [1.0, 1.0, 1.0, 200.0 / 255.0],
+        T::Grey200A100Half => [
+            100.0 / 255.0,
+            100.0 / 255.0,
+            100.0 / 255.0,
+            50.0 / 255.0,
+        ],
+        T::Turret387 => [0.75, 0.75, 0.75, 0.75],
+    }
+}
+
+/// A08-0105/A08-0106 — the `rCurrentNPC.frame` pixel rect `(0, frame*fh, fw,
+/// fh)` sampled from a keyed sheet (`Images/<name>`), flipped when the body
+/// is (`spriteEffects`).
+fn portrait_overlay_uv(
+    lookups: &Lookups,
+    name: &str,
+    frame: usize,
+    fw: f32,
+    fh: f32,
+    flip: bool,
+) -> Option<[f32; 4]> {
+    let sy = (frame as f32 * fh).round() as i32;
+    let uv = lookups.glow_uv(name, 0, sy, fw.max(0.0) as u32, fh.max(0.0) as u32)?;
+    Some(if flip {
+        crate::render::entities::flip_uv(uv, true)
+    } else {
+        uv
+    })
+}
+
+/// UV, width and height of a whole keyed sheet (`sourceRectangle: null`).
+fn portrait_full_uv(lookups: &Lookups, name: &str, flip: bool) -> Option<([f32; 4], f32, f32)> {
+    let (uv, w, h) = lookups.glow_frame_uv(name)?;
+    Some((
+        if flip {
+            crate::render::entities::flip_uv(uv, true)
+        } else {
+            uv
+        },
+        w,
+        h,
+    ))
+}
+
+/// Deterministic stand-in for the `Main.rand.Next(-10, 11) * 0.2` jitter of
+/// the Pumpking / TreeFace ghost copies (`Main.cs:26260`/`:26270`): the UI
+/// draw owns no `Main.rand` stream, so a hash of the icon clock + copy index
+/// drives the ±2 px offset instead.
+fn portrait_jitter(seed: u32) -> [f32; 2] {
+    let mut h = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+    h ^= h >> 13;
+    let x = (h % 21) as i32 - 10;
+    h = h.wrapping_mul(1664525).wrapping_add(1013904223);
+    h ^= h >> 13;
+    let y = (h % 21) as i32 - 10;
+    [x as f32 * 0.2, y as f32 * 0.2]
+}
+
+/// A08-0106 — `Main.cs:23085-23092`: the Pumpking (327) cloak pre-pass
+/// (`localAI[1] == 0` row of the 5-row strip, `Center + (0, 80)`, origin =
+/// half the row, `GetBestiaryEntryColor()` = White).
+fn draw_pumpking_cloak_pre(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    npc: [f32; 2],
+    hit_w: f32,
+    hit_h: f32,
+) {
+    let Some(rect) = lookups.glow_sheets.get("PumpkingCloak") else {
+        return;
+    };
+    let row_h = (rect.height / 5).max(1);
+    let Some(uv) = lookups.glow_uv("PumpkingCloak", 0, 0, rect.width, row_h) else {
+        return;
+    };
+    let (w, h) = (rect.width as f32, row_h as f32);
+    let cx = npc[0] + hit_w * 0.5;
+    let cy = npc[1] + hit_h * 0.5 + 80.0;
+    r.push_ui_sprite([cx - w * 0.5, cy - h * 0.5], [w, h], uv, [1.0; 4]);
+}
+
+/// A08-0105/A08-0106 — the `DrawNPCDirect` default arm's post-body overlays
+/// for the bestiary icon dummy (`Main.cs:26143-26543` and the
+/// `:26664-26894` switch):
+/// * the GlowMask switch through [`crate::npc_glow::body_glow_plan`] plus the
+///   416 rider arm (`:25638-25642`) which the entity renderer draws via 415;
+/// * the Fire Imp / gem critter / Firefly / Lavafly / Martian / Knight
+///   named-sheet rows;
+/// * Retinazer's EyeLaser (125), the Probe (139), Pumpking (327 face),
+///   Mourning Wood (325 TreeFace), Ice Queen (345), Brain Scrambler (381
+///   Extra[0] + GlowMask[24]), Ray Gunner (382 Extra[1]), Martian Walker
+///   (520 GlowMask[164] + Extra[56] + GlowMask[165]) and King Slime (50
+///   Extra[39]).
+/// Skipped: the Reaper/Wraith/Chaos oldPos trails (their dummy oldPos is the
+/// standing position and the C# byte-wrap colours come from `Main.rand`-style
+/// draws the UI does not own). The 327/325 ghost jitter uses [`portrait_jitter`].
+#[allow(clippy::too_many_arguments)]
+fn draw_portrait_overlays(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    entry: &crate::bestiary::BestiaryEntryDef,
+    mods: Option<&super::bestiary_draw_offsets::BestiaryDrawModifiers>,
+    npc: [f32; 2],
+    hit: [f32; 2],
+    body_tl: [f32; 2],
+    body_size: [f32; 2],
+    fw: f32,
+    fh: f32,
+    frame: usize,
+    scale: f32,
+    rotation: f32,
+    flip: bool,
+) {
+    use crate::npc_glow::{NpcGlowGhosts, body_glow_plan};
+    let net_id = entry.net_id;
+    let [x, y] = body_tl;
+    let [dw, dh] = body_size;
+    if rotation != 0.0 {
+        // Only Retinazer (125, rotation -0.75) carries a draw-offset
+        // rotation: its EyeLaser (`Main.cs:26159-26161`) draws at the same
+        // rotated anchor/origin (55, 107) as the body.
+        if net_id == 125 {
+            if let Some(euv) = portrait_overlay_uv(lookups, "Eye_Laser", frame, fw, fh, flip) {
+                let origin = [55.0 * scale, 107.0 * scale];
+                let (s, c) = rotation.sin_cos();
+                let tl = [
+                    x + origin[0] - (origin[0] * c - origin[1] * s),
+                    y + origin[1] - (origin[0] * s + origin[1] * c),
+                ];
+                r.push_ui_sprite_rot(tl, [dw, dh], euv, [1.0, 1.0, 1.0, 0.0], rotation);
+            }
+        }
+        return;
+    }
+    let ghost_tint = [64.0 / 255.0, 64.0 / 255.0, 64.0 / 255.0, 0.0];
+    // The dummy velocity `(-Velocity, 0)` (`direction = Direction ?? -1`,
+    // `UnlockableNPCEntryIcon.cs:92-96,180-190`).
+    let vx = mods
+        .map(|m| m.velocity * m.direction.unwrap_or(-1) as f32)
+        .unwrap_or(0.0);
+    // `Main.cs:26664-26894`: the type switch. 392/394/395 use the
+    // centre-floored arm (not this anchor) and are skipped.
+    if net_id == 416 {
+        // `Main.cs:25638-25642`: the rider's GlowMask[156] + 4 ghosts; the
+        // dummy has no mount (`ai[0] == 0`), so the ghosts stay put.
+        if let Some(gname) = crate::render::entities::npc_glow_sheet_name(156) {
+            if let Some(guv) = portrait_overlay_uv(lookups, gname, frame, fw, fh, flip) {
+                r.push_ui_sprite([x, y], [dw, dh], guv, [1.0; 4]);
+                for _ in 0..4 {
+                    r.push_ui_sprite([x, y], [dw, dh], guv, ghost_tint);
+                }
+            }
+        }
+    } else if let Some(plan) = body_glow_plan(net_id as u16, 0, 0).filter(|p| !p.centre_anchor) {
+        if let Some(gname) = crate::render::entities::npc_glow_sheet_name(plan.mask) {
+            if let Some(guv) = portrait_overlay_uv(lookups, gname, frame, fw, fh, flip) {
+                let gtint = portrait_glow_tint(plan.tint);
+                let tl = [x - plan.origin_x * scale, y + (plan.y_plus - 4.0)];
+                let size = [dw, dh];
+                // `GetAlpha(White) - 0.5` length = sqrt(3 * 0.25).
+                let len = (3.0f32 * 0.25).sqrt();
+                let radius = plan.ghost_base + len * plan.ghost_base;
+                let ghost_at = |idx: u32| -> [f32; 2] {
+                    let a = idx as f32 * std::f32::consts::FRAC_PI_2;
+                    let (s, c) = a.sin_cos();
+                    if plan.ghosts == NpcGlowGhosts::UnitXBefore {
+                        [tl[0] + c * plan.ghost_base, tl[1] + s * plan.ghost_base]
+                    } else if plan.ghosts == NpcGlowGhosts::UnitXAfter {
+                        [tl[0] + c * 4.0, tl[1] + s * 4.0]
+                    } else {
+                        [tl[0] + vx * c * radius, tl[1] + vx * s * radius]
+                    }
+                };
+                if plan.ghosts == NpcGlowGhosts::UnitXBefore {
+                    for i in 0..4u32 {
+                        r.push_ui_sprite(ghost_at(i), size, guv, ghost_tint);
+                    }
+                }
+                r.push_ui_sprite(tl, size, guv, gtint);
+                if matches!(plan.ghosts, NpcGlowGhosts::Velocity | NpcGlowGhosts::UnitXAfter) {
+                    for i in 0..4u32 {
+                        r.push_ui_sprite(ghost_at(i), size, guv, ghost_tint);
+                    }
+                }
+                // `Main.cs:26585-26586`: CultistTablet 437 then draws
+                // GlowMask[108] on the FULL sheet at the same anchor.
+                if net_id == 437 {
+                    if let Some((full_uv, gw, gh)) = portrait_full_uv(lookups, "Glow_108", flip) {
+                        r.push_ui_sprite(
+                            tl,
+                            [gw * scale, gh * scale],
+                            full_uv,
+                            [1.0, 1.0, 1.0, 200.0 / 255.0],
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // `Main.cs:26163-26166`: the Probe (139) named sheet.
+    if net_id == 139 {
+        if let Some(uvp) = portrait_overlay_uv(lookups, "Probe", frame, fw, fh, flip) {
+            r.push_ui_sprite([x, y], [dw, dh], uvp, [1.0, 1.0, 1.0, 0.0]);
+        }
+    }
+    // `Main.cs:26666-26694` (`case 50`): King Slime's Extra[39] after the
+    // body (`Center - (70 - num307) * scale`, drawn at scale 1, centred).
+    if net_id == 50 {
+        if let Some((euv, ew, eh)) = portrait_full_uv(lookups, "Extra_39", false) {
+            let num307 = match frame {
+                0 => 2.0,
+                1 => -6.0,
+                2 => 2.0,
+                3 => 10.0,
+                4 => 2.0,
+                5 => 0.0,
+                _ => 0.0,
+            };
+            let c = [
+                npc[0] + hit[0] * 0.5,
+                npc[1] + hit[1] * 0.5 - (70.0 - num307) * scale,
+            ];
+            r.push_ui_sprite([c[0] - ew * 0.5, c[1] - eh * 0.5], [ew, eh], euv, [1.0; 4]);
+        }
+    }
+    // `Main.cs:26254-26262` / `:26264-26272`: Pumpking face and Mourning
+    // Wood's TreeFace, both White plus 9 ghost copies `(110 - i*10)` with the
+    // ±2 px jitter (portrait_jitter stand-in for `rand.Next(-10, 11) * 0.2`).
+    if net_id == 327 || net_id == 325 {
+        let name = if net_id == 327 { "PumpkingFace" } else { "TreeFace" };
+        if let Some(uvf) = portrait_overlay_uv(lookups, name, frame, fw, fh, flip) {
+            r.push_ui_sprite([x, y], [dw, dh], uvf, [1.0; 4]);
+            let clock = (ICON_GLOBAL_TIME.with(|c| c.get()) * 60.0) as u32;
+            for i in 1..10u32 {
+                let v = (110 - i as i32 * 10) as f32 / 255.0;
+                let j = portrait_jitter(
+                    clock ^ (net_id as u32).rotate_left(16) ^ i,
+                );
+                r.push_ui_sprite([x + j[0], y + j[1]], [dw, dh], uvf, [v, v, v, v]);
+            }
+        }
+    }
+    // `Main.cs:26274-26280`: Ice Queen's white sprite + four trail copies
+    // `- velocity * i * 0.2` at `(100 - i*10)` all-channel grey.
+    if net_id == 345 {
+        if let Some(uvi) = portrait_overlay_uv(lookups, "IceQueen", frame, fw, fh, flip) {
+            r.push_ui_sprite([x, y], [dw, dh], uvi, [1.0; 4]);
+            for i in 1..5u32 {
+                let c = (100 - i as i32 * 10) as f32 / 255.0;
+                r.push_ui_sprite(
+                    [x - vx * i as f32 * 0.2, y],
+                    [dw, dh],
+                    uvi,
+                    [c, c, c, c],
+                );
+            }
+        }
+    }
+    // `Main.cs:26282-26289`: Firefly (355) / Lightning Bug (358).
+    if matches!(net_id, 355 | 358) {
+        let name = if net_id == 355 { "Firefly" } else { "LightningBug" };
+        if let Some(uvf) = portrait_overlay_uv(lookups, name, frame, fw, fh, flip) {
+            r.push_ui_sprite([x, y], [dw, dh], uvf, [1.0, 1.0, 1.0, 0.0]);
+        }
+    }
+    // `Main.cs:26366-26520`: Brain Scrambler (381 Extra[0] + GlowMask[24])
+    // and Ray Gunner (382 Extra[1]) rider frames: per-row offsets, fixed
+    // 32x42 / 30x42 source cells, `num273 = 2` (ai[2] == 0, velocity.Y == 0)
+    // → rect y = 88, origin (8, 20), centred on the hitbox.
+    if matches!(net_id, 381 | 382) {
+        let (name, glows, rect_w, rect_h, offsets): (&str, bool, f32, f32, &[(f32, f32)]) =
+            if net_id == 381 {
+                (
+                    "Extra_0",
+                    true,
+                    32.0,
+                    42.0,
+                    &[
+                        (8.0, 32.0),
+                        (6.0, 72.0),
+                        (8.0, 126.0),
+                        (6.0, 174.0),
+                        (6.0, 224.0),
+                        (8.0, 272.0),
+                        (10.0, 318.0),
+                        (14.0, 366.0),
+                        (10.0, 414.0),
+                    ],
+                )
+            } else {
+                (
+                    "Extra_1",
+                    false,
+                    30.0,
+                    42.0,
+                    &[
+                        (8.0, 30.0),
+                        (6.0, 68.0),
+                        (8.0, 120.0),
+                        (6.0, 166.0),
+                        (6.0, 214.0),
+                        (8.0, 260.0),
+                        (14.0, 304.0),
+                        (14.0, 350.0),
+                        (10.0, 396.0),
+                    ],
+                )
+            };
+        if let Some(euv) = lookups.glow_uv(name, 0, 88, rect_w as u32, rect_h as u32) {
+            let (off_x, off_y) = offsets.get(frame).copied().unwrap_or((0.0, 0.0));
+            let half_w = (fw as i32 / 2) as f32;
+            let half_h = (fh as i32 / 2) as f32;
+            let mut px = off_x - half_w;
+            if flip {
+                px *= -1.0;
+            }
+            let py = off_y - (fh as i32) as f32 * frame as f32 - half_h;
+            let draw_pos = [npc[0] + hit[0] * 0.5 + px, npc[1] + hit[1] * 0.5 + py];
+            let ox = if flip { rect_w - 8.0 } else { 8.0 };
+            let tl = [draw_pos[0] - ox * scale, draw_pos[1] - 20.0 * scale];
+            let size = [rect_w * scale, rect_h * scale];
+            let euv = if flip {
+                crate::render::entities::flip_uv(euv, true)
+            } else {
+                euv
+            };
+            r.push_ui_sprite(tl, size, euv, [1.0; 4]);
+            if glows {
+                if let Some(gname) = crate::render::entities::npc_glow_sheet_name(24) {
+                    if let Some(guv) = lookups.glow_uv(gname, 0, 88, rect_w as u32, rect_h as u32)
+                    {
+                        let guv = if flip {
+                            crate::render::entities::flip_uv(guv, true)
+                        } else {
+                            guv
+                        };
+                        r.push_ui_sprite(tl, size, guv, [1.0, 1.0, 1.0, 0.0]);
+                    }
+                }
+            }
+        }
+    }
+    // `Main.cs:26521-26542`: Martian Walker's GlowMask[164] plus the
+    // Extra[56] antenna and its GlowMask[165] at `Top + (0, 20)`, origin
+    // (4, 4), whole-sheet draws (`localAI[3] == 0`).
+    if net_id == 520 {
+        if let Some(gname) = crate::render::entities::npc_glow_sheet_name(164) {
+            if let Some(uvi) = portrait_overlay_uv(lookups, gname, frame, fw, fh, flip) {
+                r.push_ui_sprite([x, y], [dw, dh], uvi, [1.0, 1.0, 1.0, 0.0]);
+            }
+        }
+        if !flip {
+            if let Some((euv, ew, eh)) = portrait_full_uv(lookups, "Extra_56", false) {
+                let tl = [
+                    npc[0] + hit[0] * 0.5 - 4.0 * scale,
+                    npc[1] + 20.0 - 4.0 * scale,
+                ];
+                r.push_ui_sprite(tl, [ew * scale, eh * scale], euv, [1.0; 4]);
+                if let Some((guv, gw, gh)) = portrait_full_uv(lookups, "Glow_165", false) {
+                    r.push_ui_sprite(
+                        tl,
+                        [gw * scale, gh * scale],
+                        guv,
+                        [1.0, 1.0, 1.0, 0.0],
+                    );
+                }
+            }
+        }
+    }
 }
 
 /// The sheet's vertical frame count for a portrait: `sheet.height /
@@ -2487,6 +3235,1295 @@ fn dark_mage_portrait_cell(
     (uv, [cw as f32, ch as f32], [origin_x, ch as f32 - 10.0])
 }
 
+/// `Utils.Frame(cols, rows, col, row)` over a packed sheet: the source rect
+/// divides the sheet by INTEGER cell size (`width / cols`, `height / rows`),
+/// returned as atlas UV + the unscaled cell size in pixels.
+fn sheet_cell_uv(
+    sheet: &tr_render::SheetRect,
+    atlas: (u32, u32),
+    cols: u32,
+    rows: u32,
+    col: u32,
+    row: u32,
+) -> ([f32; 4], [f32; 2]) {
+    let cols = cols.max(1);
+    let rows = rows.max(1);
+    let cw = sheet.width / cols;
+    let ch = sheet.height / rows;
+    let x0 = sheet.x + cw * col.min(cols - 1);
+    let y0 = sheet.y + ch * row.min(rows - 1);
+    (
+        [
+            x0 as f32 / atlas.0 as f32,
+            y0 as f32 / atlas.1 as f32,
+            (x0 + cw) as f32 / atlas.0 as f32,
+            (y0 + ch) as f32 / atlas.1 as f32,
+        ],
+        [cw as f32, ch as f32],
+    )
+}
+
+/// XNA `SpriteBatch.Draw(tex, position, frame, color, rotation, origin,
+/// scale, effects)`: `pivot` is the XNA `position` the scaled `origin` lands
+/// on; `size`/`origin` are already scaled. Rotation 0 takes the top-left path.
+fn push_xna_draw(
+    r: &mut SpriteRenderer,
+    pivot: [f32; 2],
+    size: [f32; 2],
+    origin: [f32; 2],
+    uv: [f32; 4],
+    tint: [f32; 4],
+    rotation: f32,
+) {
+    if rotation == 0.0 {
+        r.push_ui_sprite(
+            [pivot[0] - origin[0], pivot[1] - origin[1]],
+            size,
+            uv,
+            tint,
+        );
+    } else {
+        let (s, c) = rotation.sin_cos();
+        let tl = [
+            pivot[0] - (origin[0] * c - origin[1] * s),
+            pivot[1] - (origin[0] * s + origin[1] * c),
+        ];
+        r.push_ui_sprite_rot(tl, size, uv, tint, rotation);
+    }
+}
+
+fn byte_tint(c: [u8; 4]) -> [f32; 4] {
+    [
+        c[0] as f32 / 255.0,
+        c[1] as f32 / 255.0,
+        c[2] as f32 / 255.0,
+        c[3] as f32 / 255.0,
+    ]
+}
+
+fn rotate_vec(v: [f32; 2], rotation: f32) -> [f32; 2] {
+    let (s, c) = rotation.sin_cos();
+    [v[0] * c - v[1] * s, v[0] * s + v[1] * c]
+}
+
+fn rotate_about(p: [f32; 2], origin: [f32; 2], rotation: f32) -> [f32; 2] {
+    let d = rotate_vec([p[0] - origin[0], p[1] - origin[1]], rotation);
+    [origin[0] + d[0], origin[1] + d[1]]
+}
+
+/// XNA `Color.Lerp` over byte colours (truncating channel cast).
+fn lerp_byte_color(a: [u8; 4], b: [u8; 4], t: f32) -> [u8; 4] {
+    let ch = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t) as u8;
+    [
+        ch(a[0], b[0]),
+        ch(a[1], b[1]),
+        ch(a[2], b[2]),
+        ch(a[3], b[3]),
+    ]
+}
+
+/// A08-0096 — `Main.cs:24014-24045`: the Betsy arm's fixed origins/offsets,
+/// with the `spriteEffects2` (`spriteEffects ^ FlipHorizontally`) horizontal
+/// mirror applied (`:24021-24045`). Returns `(body_origin, back_origin,
+/// front_origin, back_offset, front_offset)` (back = Extra[82], front =
+/// Extra[81], offsets = `spinningpoint2` / `spinningpoint`).
+fn betsy_portrait_origins(
+    frame_w: f32,
+    back_w: f32,
+    front_w: f32,
+    flip: bool,
+) -> ([f32; 2], [f32; 2], [f32; 2], [f32; 2], [f32; 2]) {
+    // vector15 = Lerp((171, 44), (230, 52), 0.5) + (-50, 30).
+    let base = [150.5f32, 78.0];
+    let back_off = [79.5f32, -26.0]; // vector14 - vector15
+    let front_off = [20.5f32, -34.0]; // vector13 - vector15
+    if flip {
+        (
+            [frame_w - base[0], base[1]],
+            [back_w - 16.0, 176.0],
+            [front_w - 215.0, 170.0],
+            [-back_off[0], back_off[1]],
+            [-front_off[0], front_off[1]],
+        )
+    } else {
+        (base, [16.0, 176.0], [215.0, 170.0], back_off, front_off)
+    }
+}
+
+/// A08-0096 — `Main.cs:24003-24070`: Betsy (551) dedicated `DrawNPCDirect`
+/// arm for the bestiary icon dummy (`localAI = 0` -> wing frame 0,
+/// `oldPos[i] = position` because `TrailingMode[551] = 7`; the arm's draw
+/// scale is the literal `1f`, not `npc.scale`).
+#[allow(clippy::too_many_arguments)]
+fn draw_betsy_portrait(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    sheet: &tr_render::SheetRect,
+    pos: [f32; 2],
+    hit_w: f32,
+    hit_h: f32,
+    frame: usize,
+    sprite_dir: i32,
+    rotation: f32,
+) {
+    let center = [pos[0] + hit_w * 0.5, pos[1] + hit_h * 0.5];
+    let flip = sprite_dir != 1;
+    let rows = portrait_rows(551) as usize;
+    let body_uv = crate::render::entities::flip_uv(
+        sheet_frame_uv(sheet, lookups.atlas_size, 1, rows, frame),
+        flip,
+    );
+    let body_w = sheet.width as f32;
+    let body_h = (sheet.height / rows.max(1) as u32) as f32;
+    let back = lookups.glow_sheets.get("Extra_82").copied();
+    let front = lookups.glow_sheets.get("Extra_81").copied();
+    let (back_uv, back_size) = match back {
+        Some(s) => {
+            let (uv, size) = sheet_cell_uv(&s, lookups.atlas_size, 2, 5, 0, 0);
+            (Some(crate::render::entities::flip_uv(uv, flip)), size)
+        }
+        None => (None, [0.0, 0.0]),
+    };
+    let (front_uv, front_size) = match front {
+        Some(s) => {
+            let (uv, size) = sheet_cell_uv(&s, lookups.atlas_size, 2, 5, 0, 0);
+            (Some(crate::render::entities::flip_uv(uv, flip)), size)
+        }
+        None => (None, [0.0, 0.0]),
+    };
+    let (body_origin, back_origin, front_origin, back_off, front_off) =
+        betsy_portrait_origins(body_w, back_size[0], front_size[0], flip);
+    let white = [1.0, 1.0, 1.0, 1.0];
+    let back_pivot = [
+        center[0] + rotate_vec(back_off, rotation)[0],
+        center[1] + rotate_vec(back_off, rotation)[1],
+    ];
+    let front_pivot = [
+        center[0] + rotate_vec(front_off, rotation)[0],
+        center[1] + rotate_vec(front_off, rotation)[1],
+    ];
+    // Trail copies (`:24056-24065`): num90 = 9, 6, 3, oldPos[i] = position.
+    for step in [9i32, 6, 3] {
+        let c = crate::render::special_tiles::xna_scale_color(
+            [255, 255, 255, 255],
+            1.0 - step as f32 / 10.0,
+        );
+        let mut c = crate::render::special_tiles::xna_scale_color(c, 0.35);
+        c[3] /= 2;
+        let col = byte_tint(c);
+        if let Some(uv) = back_uv {
+            push_xna_draw(r, back_pivot, back_size, back_origin, uv, col, rotation);
+        }
+        push_xna_draw(
+            r,
+            center,
+            [body_w, body_h],
+            body_origin,
+            body_uv,
+            col,
+            rotation,
+        );
+        if let Some(uv) = front_uv {
+            push_xna_draw(r, front_pivot, front_size, front_origin, uv, col, rotation);
+        }
+    }
+    // `:24066-24069`: Extra[82], body, GlowMask[226], Extra[81].
+    if let Some(uv) = back_uv {
+        push_xna_draw(r, back_pivot, back_size, back_origin, uv, white, rotation);
+    }
+    push_xna_draw(
+        r,
+        center,
+        [body_w, body_h],
+        body_origin,
+        body_uv,
+        white,
+        rotation,
+    );
+    if let Some(glow) = lookups.glow_sheets.get("Glow_226") {
+        let guv = crate::render::entities::flip_uv(
+            sheet_frame_uv(glow, lookups.atlas_size, 1, rows, frame),
+            flip,
+        );
+        // color17 = Lerp(White, White, 0.6) with A = 66; `lerpValue2` is
+        // forced to `2f` (`:24051`), so the glow scales by 1.3.
+        let gcol = byte_tint(crate::render::special_tiles::xna_scale_color(
+            [255, 255, 255, 66],
+            1.3,
+        ));
+        push_xna_draw(
+            r,
+            center,
+            [body_w, body_h],
+            body_origin,
+            guv,
+            gcol,
+            rotation,
+        );
+    }
+    if let Some(uv) = front_uv {
+        push_xna_draw(r, front_pivot, front_size, front_origin, uv, white, rotation);
+    }
+}
+
+/// A08-0097 — `Main.cs:24108-24110`: the Queen Slime's 2x16 cell
+/// (`value17.Frame(2, 16, cell / 16, cell % 16)`) with `Inflate(0, -2)`
+/// (top +2, height -4) and `origin = rect.Size() * (0.5, 1)`.
+fn queen_slime_portrait_cell(
+    sheet: &tr_render::SheetRect,
+    atlas: (u32, u32),
+    cell: usize,
+) -> ([f32; 4], [f32; 2], [f32; 2]) {
+    let cols = 2u32;
+    let rows = 16u32;
+    let cw = sheet.width / cols;
+    let ch = sheet.height / rows;
+    let col = ((cell / rows as usize) as u32).min(cols - 1);
+    let row = ((cell % rows as usize) as u32).min(rows - 1);
+    let x0 = sheet.x + cw * col;
+    let y0 = sheet.y + ch * row + 2;
+    let w = cw;
+    let h = ch.saturating_sub(4);
+    (
+        [
+            x0 as f32 / atlas.0 as f32,
+            y0 as f32 / atlas.1 as f32,
+            (x0 + w) as f32 / atlas.0 as f32,
+            (y0 + h) as f32 / atlas.1 as f32,
+        ],
+        [w as f32, h as f32],
+        [w as f32 * 0.5, h as f32],
+    )
+}
+
+/// `Main.cs:24120-24162`: the Extra[186] slime-blob Y offset per frame row.
+fn queen_slime_blob_offset(cell: usize) -> f32 {
+    match cell {
+        1 | 6 => -10.0,
+        3 | 5 => 10.0,
+        4 | 12 | 13 | 14 | 15 => 18.0,
+        7 | 8 => -14.0,
+        9 => -16.0,
+        10 => -18.0,
+        11 => 20.0,
+        20 => -14.0,
+        21 | 23 => -18.0,
+        22 => -22.0,
+        _ => 0.0,
+    }
+}
+
+/// `Main.cs:24217-24259`: the Extra[177] crown Y offset per frame row.
+fn queen_slime_crown_offset(cell: usize) -> f32 {
+    match cell {
+        1 => -10.0,
+        3 | 5 | 6 => 10.0,
+        4 | 12 | 13 | 14 | 15 => 18.0,
+        7 | 8 => -14.0,
+        9 => -16.0,
+        10 => -18.0,
+        11 => 20.0,
+        20 => -14.0,
+        21 | 23 => -18.0,
+        22 => -22.0,
+        _ => 0.0,
+    }
+}
+
+/// A08-0097 — `Main.cs:24101-24266`: Queen Slime (657) dedicated
+/// `DrawNPCDirect` arm for the bestiary dummy (`life == lifeMax`, so the
+/// `life <= lifeMax / 2` wings arm never fires; `ai = localAI = 0`,
+/// `color19 = Lerp(White, npcColor, 0.5) = White`).
+#[allow(clippy::too_many_arguments)]
+fn draw_queen_slime_portrait(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    sheet: &tr_render::SheetRect,
+    pos: [f32; 2],
+    hit_w: f32,
+    hit_h: f32,
+    scale: f32,
+    cell: usize,
+    sprite_dir: i32,
+    rotation: f32,
+    tint: [f32; 4],
+) {
+    let flip = sprite_dir != 1;
+    let center = [pos[0] + hit_w * 0.5, pos[1] + hit_h * 0.5];
+    let bottom = [pos[0] + hit_w, pos[1] + hit_h];
+    let (uv, size, origin) = queen_slime_portrait_cell(sheet, lookups.atlas_size, cell);
+    let uv = crate::render::entities::flip_uv(uv, flip);
+    // `:24116-24197`: the Extra[186] slime blob at Center.Y + num101(cell).
+    if let Some(blob) = lookups.glow_sheets.get("Extra_186") {
+        let (buv, bsize) = sheet_cell_uv(blob, lookups.atlas_size, 1, 1, 0, 0);
+        let buv = crate::render::entities::flip_uv(buv, flip);
+        let mut pivot = [center[0], center[1] + queen_slime_blob_offset(cell)];
+        if rotation != 0.0 {
+            pivot = rotate_about(pivot, bottom, rotation);
+        }
+        push_xna_draw(
+            r,
+            pivot,
+            bsize,
+            [bsize[0] * 0.5, bsize[1] * 0.5],
+            buv,
+            tint,
+            rotation,
+        );
+    }
+    // `:24204-24206`: the body at Bottom + (0, 2), origin rect.Size() * (0.5, 1).
+    push_xna_draw(
+        r,
+        [bottom[0], bottom[1] + 2.0],
+        [size[0] * scale, size[1] * scale],
+        [origin[0] * scale, origin[1] * scale],
+        uv,
+        tint,
+        rotation,
+    );
+    // `:24213-24265`: the Extra[177] crown at
+    // (Center.X, Top.Y - rect.Bottom + 44 + num105(cell)).
+    if let Some(crown) = lookups.glow_sheets.get("Extra_177") {
+        let (cuv, csize) = sheet_cell_uv(crown, lookups.atlas_size, 1, 1, 0, 0);
+        let cuv = crate::render::entities::flip_uv(cuv, flip);
+        let mut pivot = [
+            center[0],
+            pos[1] - csize[1] + 44.0 + queen_slime_crown_offset(cell),
+        ];
+        if rotation != 0.0 {
+            pivot = rotate_about(pivot, bottom, rotation);
+        }
+        push_xna_draw(
+            r,
+            pivot,
+            csize,
+            [csize[0] * 0.5, csize[1] * 0.5],
+            cuv,
+            tint,
+            rotation,
+        );
+    }
+}
+
+/// A08-0098 — `Main.cs:24271-24282`: the Ogre's 5x10 grid cell
+/// (`value21.Frame(5, 10, frame.Y / 10, frame.Y % 10)`; `frame.Y` is the raw
+/// FindFrame cell for 576/577) with `origin = rect.Size() * (0.5, 1)`,
+/// `origin.Y -= 4`, `origin.X = spriteDirection == 1 ? 94 : rect.Width - 94`.
+fn ogre_portrait_cell(
+    sheet: &tr_render::SheetRect,
+    atlas: (u32, u32),
+    cell: usize,
+    sprite_direction: i32,
+) -> ([f32; 4], [f32; 2], [f32; 2]) {
+    let (uv, size) = sheet_cell_uv(sheet, atlas, 5, 10, (cell / 10) as u32, (cell % 10) as u32);
+    let ox = if sprite_direction == 1 {
+        94.0
+    } else {
+        size[0] - 94.0
+    };
+    (uv, size, [ox, size[1] - 4.0])
+}
+
+/// A08-0099 — `Main.cs:27083-27269`: `DrawNPCDirect_HallowBoss` for the
+/// bestiary dummy. `ai[0] = 0` -> no ghost ring (`num5 = num6 = 0`),
+/// `AI_120_HallowBoss_IsInPhase2()` is `ai[3] == 1/3` (`NPC.cs:46375-46382`)
+/// so `flag = false`, `Opacity = 1` (`UnlockableNPCEntryIcon.cs:165`),
+/// `localAI[0] = 0` (the per-card counter is an accepted deviation,
+/// `a11-best-03-4`) -> wing frame `(0 / 4) % 11 = 0`; arms via
+/// `hallow_boss_arm_frame(0, 0, 0, false)` -> frames 1/1; every colour is
+/// `GetAlpha(White) = White`.
+#[allow(clippy::too_many_arguments)]
+fn draw_empress_portrait(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    sheet: &tr_render::SheetRect,
+    pos: [f32; 2],
+    hit_w: f32,
+    hit_h: f32,
+    scale: f32,
+    frame: usize,
+    sprite_dir: i32,
+    rotation: f32,
+    tint: [f32; 4],
+) {
+    use crate::render::empress_draw::{
+        empress_half_size, hallow_boss_arm_draws, hallow_boss_arm_frame, hallow_boss_wing_frame,
+    };
+    let center = [pos[0] + hit_w * 0.5, pos[1] + hit_h * 0.5];
+    let flip = sprite_dir == 1; // `npcSpriteEffect = spriteEffects` (no XOR)
+    let (arm_count, _left, _right) = hallow_boss_arm_frame(0.0, 0.0, 0.0, false);
+    let wing_row = hallow_boss_wing_frame(0.0, 11).max(0) as u32;
+    // `:27211` Extra[159] (wings) then `:27217` Extra[157] (shader-pass copy),
+    // both Frame(1, 11, 0, (int)(localAI[0] / 4) % 11), origin = rect.Size()/2,
+    // scale = npc.scale * 2.
+    for name in ["Extra_159", "Extra_157"] {
+        if let Some(ws) = lookups.glow_sheets.get(name) {
+            let (wuv, wsize) = sheet_cell_uv(ws, lookups.atlas_size, 1, 11, 0, wing_row);
+            let wuv = crate::render::entities::flip_uv(wuv, flip);
+            let s2 = scale * 2.0;
+            push_xna_draw(
+                r,
+                center,
+                [wsize[0] * s2, wsize[1] * s2],
+                [wsize[0] * 0.5 * s2, wsize[1] * 0.5 * s2],
+                wuv,
+                tint,
+                rotation,
+            );
+        }
+    }
+    // `:27248`: the body at Center, origin halfSize, scale.
+    let rows = portrait_rows(636) as usize;
+    let body_uv = crate::render::entities::flip_uv(
+        sheet_frame_uv(sheet, lookups.atlas_size, 1, rows, frame),
+        flip,
+    );
+    let body_w = sheet.width as f32;
+    let body_h = (sheet.height / rows.max(1) as u32) as f32;
+    let half = empress_half_size(body_w, body_h, scale);
+    push_xna_draw(
+        r,
+        center,
+        [body_w * scale, body_h * scale],
+        half,
+        body_uv,
+        tint,
+        rotation,
+    );
+    // `:27258-27268`: the arm pair, Frame(1, armFrame_Count, 0, armFrame).
+    for (is_left, row) in hallow_boss_arm_draws(0.0, 0.0, 0.0, false) {
+        let name = if is_left { "Extra_158" } else { "Extra_160" };
+        if let Some(asheet) = lookups.glow_sheets.get(name) {
+            let (auv, asize) = sheet_cell_uv(
+                asheet,
+                lookups.atlas_size,
+                1,
+                arm_count.max(1) as u32,
+                0,
+                row.max(0) as u32,
+            );
+            let auv = crate::render::entities::flip_uv(auv, flip);
+            push_xna_draw(
+                r,
+                center,
+                [asize[0] * scale, asize[1] * scale],
+                [asize[0] * 0.5 * scale, asize[1] * 0.5 * scale],
+                auv,
+                tint,
+                rotation,
+            );
+        }
+    }
+}
+
+/// A08-0095 — `Main.cs:23609-23835`'s afterglow switch evaluated for the
+/// bestiary icon dummy: `ai`/`localAI` are zero and `npcColor`/`GetAlpha`
+/// are White (`NPC.cs:94691-94694`). `localAI[3] = 0` also arms the
+/// `localAI[3] < 60` materialise override of the 552-557/561-563/568-573
+/// cases (transparent `color11`, `num58 = 1` -> alpha-0 ring copies).
+struct AfterglowDummy {
+    num52: i32,
+    num53: i32,
+    num54: i32,
+    num55: i32,
+    value4: f32,
+    num57: i32,
+    num58: f32,
+    num59: f32,
+    color10: [u8; 4],
+    amount2: f32,
+    materialised: bool,
+}
+
+fn afterglow_dummy_params(net_id: i32, global_time: f32, scale: f32) -> Option<AfterglowDummy> {
+    let global = global_time % 3600.0;
+    let cos_pulse = |period: f32| {
+        ((global % period) / period * std::f32::consts::TAU).cos() / 2.0 + 0.5
+    };
+    let hotpink = |a: u8| [255u8, 105, 180, a];
+    let gold = [255u8, 215, 0, 255];
+    let turquoise = [64u8, 224, 208, 255];
+    let mut p = AfterglowDummy {
+        num52: 0,
+        num53: 0,
+        num54: 1,
+        num55: 15,
+        value4: scale,
+        num57: 0,
+        num58: 0.0,
+        num59: 0.0,
+        color10: [255, 255, 255, 255],
+        amount2: 0.0,
+        materialised: false,
+    };
+    match net_id {
+        // `case 426` (`:23720-23729`).
+        426 => {
+            p.num57 = 4;
+            p.num59 = 4.0;
+            p.num58 = cos_pulse(1.2);
+            p.color10 = turquoise;
+            p.num52 = 6;
+            p.num53 = 2;
+            p.num55 = 6;
+        }
+        // `case 427` (`:23730-23734`).
+        427 => {
+            p.num52 = 8;
+            p.num53 = 2;
+            p.num55 = 24;
+        }
+        // `case 521` (`:23753-23759`).
+        521 => {
+            p.num52 = 10;
+            p.num53 = 2;
+            p.num55 = 10;
+            p.value4 = 0.3;
+        }
+        // `case 523` (`:23760-23769`); num60 = localAI[0] = 0, num58 = localAI[1] = 0.
+        523 => {
+            p.num57 = 3;
+            p.num59 = 10.0 * scale;
+            p.color10 = hotpink(128);
+            p.amount2 = 0.8;
+        }
+        // `case 541` (`:23706-23712`).
+        541 => {
+            p.num57 = 4;
+            p.num59 = 6.0;
+            p.num58 = cos_pulse(2.4);
+            p.color10 = gold;
+        }
+        // `case 542..545` (`:23740-23747`).
+        542..=545 => {
+            p.num52 = 6;
+            p.num53 = 3;
+            p.num55 = 12;
+        }
+        // `case 546` (`:23735-23739`).
+        546 => {
+            p.num52 = 8;
+            p.num53 = 2;
+            p.num55 = 24;
+        }
+        // 552-557/561-563/568-573: the `localAI[3] < 60` materialise override
+        // (`:23695-23704`) — num72 = 0 -> num57 = 3, num58 = 1, num59 = 8,
+        // color10 = (127, 0, 255, 0), amount2 = 1; color11 = Transparent.
+        552..=557 | 561..=563 | 568..=573 => {
+            p.num57 = 3;
+            p.num58 = 1.0;
+            p.num59 = 8.0;
+            p.color10 = [127, 0, 255, 0];
+            p.amount2 = 1.0;
+            p.materialised = true;
+        }
+        // 558-560/574-575 (`ai[0] != 2` -> num52 = 0), 566/567/578, 583-585,
+        // 618 (`ai[0] == 0`), 428: the default zero ring/trail.
+        558..=560 | 566 | 567 | 574 | 575 | 578 | 583..=585 | 618 | 428 => {}
+        // `case 581` (`:23748-23752`).
+        581 => {
+            p.num52 = 6;
+            p.num53 = 2;
+            p.num55 = 18;
+        }
+        // `case 620` (`:23770-23782`).
+        620 => {
+            p.num57 = 4;
+            p.num59 = 6.0;
+            p.num58 = cos_pulse(2.4);
+            p.color10 = gold;
+            p.num52 = 6;
+            p.num53 = 2;
+            p.num55 = 18;
+        }
+        // `case 661` (`:23713-23719`); ai[2] = 0 -> max(cos_pulse, 0).
+        661 => {
+            p.num57 = 6;
+            p.num59 = 6.0;
+            p.num58 = cos_pulse(2.4).max(0.0);
+        }
+        _ => return None,
+    }
+    Some(p)
+}
+
+/// A08-0095 — the afterglow block's pre-body copies (`Main.cs:23836-23865`)
+/// for the bestiary dummy: the oldPos trail copies (`num52/num53/num54/
+/// num55`, all at `oldPos[i] = position`) and the `num57` ring copies.
+/// `body_tl` is the drawn body top-left; `pos` the floored hitbox top-left;
+/// `fw`/`fh` the unscaled frame.
+#[allow(clippy::too_many_arguments)]
+fn draw_afterglow_pre(
+    r: &mut SpriteRenderer,
+    net_id: i32,
+    pos: [f32; 2],
+    hit_w: f32,
+    hit_h: f32,
+    scale: f32,
+    fw: f32,
+    fh: f32,
+    body_tl: [f32; 2],
+    uv: [f32; 4],
+    nudge: f32,
+    ag: &AfterglowDummy,
+) {
+    // `GetAlpha` on the dummy: White, except 521 (`NPC.cs:94780-94786`,
+    // A = 150); every afterglow kind's other arms resolve to White too.
+    let base = if net_id == 521 {
+        [255u8, 255, 255, 150]
+    } else {
+        [255u8, 255, 255, 255]
+    };
+    if ag.num52 > ag.num54 && ag.num53 > 0 {
+        let mut i = ag.num54;
+        while i < ag.num52 {
+            let k = (ag.num52 - i) as f32 / ag.num55 as f32;
+            let col = byte_tint(crate::render::special_tiles::xna_scale_color(base, k));
+            let scale3 = scale + (ag.value4 - scale) * (1.0 - k);
+            let tl = [
+                pos[0] + hit_w * 0.5 - fw * scale3 * 0.5,
+                pos[1] + hit_h * 0.5 - fh * scale3 * 0.5 + nudge,
+            ];
+            r.push_ui_sprite(tl, [fw * scale3, fh * scale3], uv, col);
+            i += ag.num53;
+        }
+    }
+    if ag.num57 > 0 && !ag.materialised {
+        // GetAlpha(Lerp(npcColor, color10, amount)) = White; then
+        // Lerp(White, color10, amount2) * (1 - num58) (`:23856-23860`).
+        let lerped = lerp_byte_color([255, 255, 255, 255], ag.color10, ag.amount2);
+        let scaled =
+            crate::render::special_tiles::xna_scale_color(lerped, (1.0 - ag.num58).max(0.0));
+        let col = byte_tint(scaled);
+        let size = [fw * scale, fh * scale];
+        for k in 0..ag.num57 {
+            let ang = k as f32 / ag.num57 as f32 * std::f32::consts::TAU;
+            let (s, c) = ang.sin_cos();
+            let off = [c * ag.num59 * ag.num58, s * ag.num59 * ag.num58];
+            let tl = [body_tl[0] + off[0], body_tl[1] + off[1]];
+            r.push_ui_sprite(tl, size, uv, col);
+        }
+    }
+}
+
+/// A08-0095 — the afterglow block's post-body overlays (`Main.cs:23870-
+/// 24001`) for the bestiary dummy: 427/426 GlowMask[152]/[153], 541
+/// GlowMask[216] ring + centre, 661 afterimage ring + `White * 0.1`, 546
+/// Extra[76], 618 Extra[129]. The `localAI[3]` gated bits (`568/569`
+/// GlowMask[224] + Extra[89] at >= 60, `566/567` Extra[80] at >= 115) and
+/// the `ai[0]`-gated 618 ring / 661 num60 are zero for the dummy.
+#[allow(clippy::too_many_arguments)]
+fn draw_afterglow_post(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    net_id: i32,
+    pos: [f32; 2],
+    hit_w: f32,
+    hit_h: f32,
+    scale: f32,
+    fw: f32,
+    fh: f32,
+    frame: usize,
+    body_tl: [f32; 2],
+    uv: [f32; 4],
+    nudge: f32,
+    sprite_dir: i32,
+    ag: &AfterglowDummy,
+) {
+    let size = [fw * scale, fh * scale];
+    if matches!(net_id, 426 | 427) {
+        let name = if net_id == 427 {
+            "Glow_152"
+        } else {
+            "Glow_153"
+        };
+        if let Some(g) = lookups.glow_sheets.get(name) {
+            let rows = portrait_rows(net_id) as usize;
+            let guv = crate::render::entities::flip_uv(
+                sheet_frame_uv(g, lookups.atlas_size, 1, rows, frame),
+                sprite_dir == 1,
+            );
+            let c = if net_id == 427 {
+                [255u8, 255, 255, 0]
+            } else {
+                [128u8, 128, 128, 0]
+            };
+            // `:23873/:23876`: Bottom + (-W*scale/2, -rowH*scale + 4 + num47).
+            let tl = [
+                pos[0] + hit_w - fw * scale * 0.5,
+                pos[1] + hit_h - fh * scale + 4.0 + nudge,
+            ];
+            r.push_ui_sprite(tl, size, guv, byte_tint(c));
+        }
+    }
+    if net_id == 541 {
+        if let Some(g) = lookups.glow_sheets.get("Glow_216") {
+            let rows = portrait_rows(541) as usize;
+            let guv = crate::render::entities::flip_uv(
+                sheet_frame_uv(g, lookups.atlas_size, 1, rows, frame),
+                sprite_dir == 1,
+            );
+            // Ring copies: GetAlpha -> White, then `* (1 - num58)`.
+            let ring = byte_tint(crate::render::special_tiles::xna_scale_color(
+                [255, 255, 255, 255],
+                (1.0 - ag.num58).max(0.0),
+            ));
+            let radius = 4.0 * ag.num58 + 2.0;
+            for k in 0..ag.num57 {
+                let ang = k as f32 / ag.num57 as f32 * std::f32::consts::TAU;
+                let (s, c) = ang.sin_cos();
+                let tl = [body_tl[0] + c * radius, body_tl[1] + s * radius];
+                r.push_ui_sprite(tl, size, guv, ring);
+            }
+            // The centre copy uses color12 itself:
+            // `Color(127,127,127,0).MultiplyRGBA(Gold)` = (127, 107, 0, 0).
+            r.push_ui_sprite(body_tl, size, guv, byte_tint([127, 107, 0, 0]));
+        }
+    }
+    if net_id == 661 {
+        // `GetAlpha` resets the hsl colour to White; then `*= 1 - num58*0.5`
+        // and `A = 0` (`:23899-23902`); radius `(2 + ai[2]) * num58 + 2`.
+        let dim =
+            crate::render::special_tiles::xna_scale_color([255, 255, 255, 255], 1.0 - ag.num58 * 0.5);
+        let ring = byte_tint([dim[0], dim[1], dim[2], 0]);
+        let radius = 2.0 * ag.num58 + 2.0;
+        for k in 0..ag.num57 {
+            let ang = k as f32 / ag.num57 as f32 * std::f32::consts::TAU;
+            let (s, c) = ang.sin_cos();
+            let tl = [body_tl[0] + c * radius, body_tl[1] + s * radius];
+            r.push_ui_sprite(tl, size, uv, ring);
+        }
+        // `new Color(255, 255, 255, 0) * 0.1f` = (25, 25, 25, 0).
+        let center =
+            byte_tint(crate::render::special_tiles::xna_scale_color([255, 255, 255, 0], 0.1));
+        r.push_ui_sprite(body_tl, size, uv, center);
+    }
+    if net_id == 546 {
+        if let Some(extra) = lookups.glow_sheets.get("Extra_76") {
+            let rows = portrait_rows(546) as usize;
+            let euv = crate::render::entities::flip_uv(
+                sheet_frame_uv(extra, lookups.atlas_size, 1, rows, frame),
+                sprite_dir == 1,
+            );
+            r.push_ui_sprite(body_tl, size, euv, byte_tint([255, 255, 255, 200]));
+        }
+    }
+    if net_id == 618 {
+        if let Some(extra) = lookups.glow_sheets.get("Extra_129") {
+            let rows = portrait_rows(618) as usize;
+            let euv = crate::render::entities::flip_uv(
+                sheet_frame_uv(extra, lookups.atlas_size, 1, rows, frame),
+                sprite_dir == 1,
+            );
+            r.push_ui_sprite(body_tl, size, euv, [1.0, 1.0, 1.0, 1.0]);
+        }
+    }
+}
+
+/// A08-0100 — `Main.cs:27031`: `num2 = (whoAmI * 0.11f + timeForVisualEffects
+/// / 360f) % 1f` with `whoAmI = 0` for the bestiary cache.
+fn faeling_hue(tve: f32) -> f32 {
+    (tve / 360.0) % 1.0
+}
+
+/// A08-0100 — `Main.cs:27025-27081`: `DrawNPCDirect_Faeling` for the
+/// bestiary dummy. The 88x110 sheet is a 4x5 grid of 22x22 cells drawn at
+/// `NPC.Center` with `origin = cell/2`. `oldPos.Length` is 10 (`NPC.cs:6133`)
+/// so the `num13 = 4; num13 >= 5` step-3 trail loop never runs; the drawn
+/// layers are `Frame(4,5,2)` additive white (`Color(255,255,255,0)`),
+/// `Frame(4,5,1,frame)` White A=127, `Frame(4,5,0,frame)` hsl(tve/360, 1,
+/// 0.65) A=127, and the two unflipped `Frame(4,5,3,0)` / `Frame(4,5,3,1)`
+/// wings pulsing with `scale * num17` (`SpriteEffects.None`).
+#[allow(clippy::too_many_arguments)]
+fn draw_faeling_portrait(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    sheet: &tr_render::SheetRect,
+    pos: [f32; 2],
+    hit_w: f32,
+    hit_h: f32,
+    scale: f32,
+    frame: usize,
+    sprite_dir: i32,
+    rotation: f32,
+    tve: f32,
+) {
+    let center = [pos[0] + hit_w * 0.5, pos[1] + hit_h * 0.5];
+    let flip = sprite_dir == 1;
+    let row = (frame as u32).min(4);
+    let cell = |col: u32, r: u32| sheet_cell_uv(sheet, lookups.atlas_size, 4, 5, col, r);
+    let (uv2, cell_size) = cell(2, 0);
+    let (uv3, _) = cell(1, row);
+    let (uv0, _) = cell(0, row);
+    let (uv4, _) = cell(3, 0);
+    let (uv5, _) = cell(3, 1);
+    let (cw, ch) = (cell_size[0], cell_size[1]);
+    let size = [cw * scale, ch * scale];
+    let origin = [cw * 0.5 * scale, ch * 0.5 * scale];
+    let flip_uv = |uv: [f32; 4]| crate::render::entities::flip_uv(uv, flip);
+    // `:27032-27033`: hslToRgb(num2, 1f, 0.65f); color.A /= 2.
+    let body = crate::ui::color::hsl_to_rgb(faeling_hue(tve) as f64, 1.0, 0.65, 255);
+    let body = [body[0], body[1], body[2], body[3] / 2];
+    // `:27038-27039, 27067`: Frame(4,5,2) with `Color(255,255,255,0)` (XNA
+    // premultiplied additive white).
+    push_xna_draw(
+        r,
+        center,
+        size,
+        origin,
+        flip_uv(uv2),
+        [1.0, 1.0, 1.0, 0.0],
+        rotation,
+    );
+    // `:27068-27071`: Frame(4,5,1,frame), White with A /= 2.
+    push_xna_draw(
+        r,
+        center,
+        size,
+        origin,
+        flip_uv(uv3),
+        [1.0, 1.0, 1.0, 127.0 / 255.0],
+        rotation,
+    );
+    // `:27072`: Frame(4,5,0,frame) in the hsl colour (A = 127).
+    push_xna_draw(
+        r,
+        center,
+        size,
+        origin,
+        flip_uv(uv0),
+        crate::ui::color::tint(body),
+        rotation,
+    );
+    // `:27073-27080`: num16 = Clamp(Sin(tve / 60) * 0.3 + 0.3, 0, 1),
+    // num17 = 0.8 + Sin(tve / 15 * 2*PI) * 0.3; `Lerp(color,
+    // Color(255,255,255,0), 0.5) * num16`; both wings `SpriteEffects.None`.
+    let num16 = (((tve as f64) / 60.0).sin() as f32 * 0.3 + 0.3).clamp(0.0, 1.0);
+    let num17 = 0.8 + ((tve as f64) / 15.0 * 6.2831854820251465).sin() as f32 * 0.3;
+    let wing = crate::ui::color::mul(
+        crate::ui::color::lerp(body, [255, 255, 255, 0], 0.5),
+        num16,
+    );
+    let wing_tint = crate::ui::color::tint(wing);
+    let wsz = [cw * scale * num17, ch * scale * num17];
+    let worigin = [cw * 0.5 * scale * num17, ch * 0.5 * scale * num17];
+    push_xna_draw(r, center, wsz, worigin, uv4, wing_tint, rotation);
+    push_xna_draw(r, center, wsz, worigin, uv5, wing_tint, rotation);
+}
+
+/// A08-0101 — `Main.cs:24883-25065`: the Duke Fishron / Sharkron
+/// (370/372/373) oldPos trail fade factors. The bestiary dummy has
+/// `ai[0..3] = 0`, so 370 takes `num335 = 7` (`ai[0] == 0`) and 372/373
+/// `num335 = 10`; `num337` walks `1, 3, ... < num335` and each copy is
+/// `White * (num335 - num337) / 15f`.
+fn fishron_trail_fades(net_id: i32) -> Vec<f32> {
+    let num335: i32 = if net_id == 370 { 7 } else { 10 };
+    (1..num335)
+        .step_by(2)
+        .map(|num337| (num335 - num337) as f32 / 15.0)
+        .collect()
+}
+
+/// A08-0101 — `Main.cs:25007-25051`: the centre-anchored body plus its
+/// oldPos copies at the same top-left (`oldPos[i] = position` for the
+/// dummy: `TrailingMode` 1, `UnlockableNPCEntryIcon.cs:85-91`). `num338`
+/// is 0 and the `ai[0] >= 4` DukeFishron aura/glow pass never fires.
+fn draw_fishron_portrait(
+    r: &mut SpriteRenderer,
+    net_id: i32,
+    body_tl: [f32; 2],
+    dw: f32,
+    dh: f32,
+    uv: [f32; 4],
+    rotation: f32,
+) {
+    let size = [dw, dh];
+    let origin = [dw * 0.5, dh * 0.5];
+    let pivot = [body_tl[0] + origin[0], body_tl[1] + origin[1]];
+    for fade in fishron_trail_fades(net_id) {
+        let col = crate::ui::color::tint(crate::render::special_tiles::xna_scale_color(
+            [255, 255, 255, 255],
+            fade,
+        ));
+        push_xna_draw(r, pivot, size, origin, uv, col, rotation);
+    }
+    push_xna_draw(r, pivot, size, origin, uv, [1.0, 1.0, 1.0, 1.0], rotation);
+}
+
+/// A08-0102 — `Main.cs:24688-24730`: the Lunar pillar's GlowMask sheet
+/// (493 Stardust GlowMask[132], 507 Nebula [143], 422 Vortex [149],
+/// 517 Solar [162]).
+fn tower_glow_sheet_name(net_id: i32) -> &'static str {
+    match net_id {
+        493 => "Glow_132",
+        507 => "Glow_143",
+        422 => "Glow_149",
+        517 => "Glow_162",
+        _ => "",
+    }
+}
+
+/// A08-0102 — `Main.cs:24693/24703/24713/24723`: `num = base + |GetAlpha
+/// (White).ToVector3() - (0.5,0.5,0.5)| * k` (`base, k` = 4, 4 for the
+/// first three pillars, 2, 9 for Solar; |(0.5,0.5,0.5)| = sqrt(0.75)).
+fn tower_glow_radius(net_id: i32) -> f32 {
+    let len = (3.0f32 * 0.5 * 0.5).sqrt();
+    if net_id == 517 {
+        2.0 + len * 9.0
+    } else {
+        4.0 + len * 4.0
+    }
+}
+
+/// A08-0102 — `Main.cs:24677-24793`: the four Lunar pillars draw the body
+/// centre-anchored (`Center - frame*scale/2 + nudge`) and four additive
+/// `Color(64,64,64,0) * Opacity` copies of their own glow mask at
+/// `velocity.RotatedBy(i * PI/2) * num` (Solar adds `UnitX * 2`). The
+/// dummy's draw modifiers carry no `Velocity`, so the four copies coincide
+/// on the body (Solar shifted 2 px right); `IsABestiaryIconDummy` breaks
+/// before the shield/forcefield pass (`:24753-24756`).
+fn draw_tower_portrait(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    net_id: i32,
+    body_tl: [f32; 2],
+    dw: f32,
+    dh: f32,
+    frame: usize,
+    uv: [f32; 4],
+    rotation: f32,
+) {
+    let size = [dw, dh];
+    let origin = [dw * 0.5, dh * 0.5];
+    let center = [body_tl[0] + origin[0], body_tl[1] + origin[1]];
+    push_xna_draw(r, center, size, origin, uv, [1.0, 1.0, 1.0, 1.0], rotation);
+    let Some(g) = lookups.glow_sheets.get(tower_glow_sheet_name(net_id)) else {
+        return;
+    };
+    let rows = portrait_rows(net_id) as usize;
+    let guv = crate::render::entities::flip_uv(
+        sheet_frame_uv(g, lookups.atlas_size, 1, rows, frame),
+        portrait_flip(net_id),
+    );
+    let radius = tower_glow_radius(net_id);
+    let vel = [0.0f32, 0.0f32]; // the pillars' draw modifiers set no Velocity
+    let tint = byte_tint([64, 64, 64, 0]);
+    for i in 0..4 {
+        let off = rotate_vec(vel, i as f32 * std::f32::consts::FRAC_PI_2);
+        let gtl = [
+            body_tl[0] + off[0] * radius + if net_id == 517 { 2.0 } else { 0.0 },
+            body_tl[1] + off[1] * radius,
+        ];
+        push_xna_draw(
+            r,
+            [gtl[0] + origin[0], gtl[1] + origin[1]],
+            size,
+            origin,
+            guv,
+            tint,
+            rotation,
+        );
+    }
+}
+
+/// A08-0103 — `Main.cs:25650-25668`: `num201 = 5`; for each bar
+/// `num203 = 1 - ((GlobalTimeWrappedHourly + i) % 5) / 5`, the tint is
+/// `LimeGreen * (1 - num203)` with `A = 0` (premultiplied additive: RGB
+/// only) and the draw scale is `num203 * 4`. The dummy's `ai[0]` is 0, so
+/// the `ai[0] == 1/2` Lerp-to-Red arms never fire. Returns `(num203, tint)`.
+fn probe_bar_phase(i: usize, global_time: f32) -> (f32, [f32; 4]) {
+    let num203 = 1.0 - ((global_time + i as f32) % 5.0) / 5.0;
+    let c = crate::render::special_tiles::xna_scale_color([50, 205, 50, 255], 1.0 - num203);
+    (
+        num203,
+        [
+            c[0] as f32 / 255.0,
+            c[1] as f32 / 255.0,
+            c[2] as f32 / 255.0,
+            0.0,
+        ],
+    )
+}
+
+/// A08-0103 — `Main.cs:25646-25679`: Martian Probe (399) in the default
+/// arm. Five iterations × two identical Extra[27] energy bars at
+/// `Center + (0, 2)`, rotation PI/2, origin (10, 48), scale `num203 * 4`;
+/// the generic bottom-anchored body; `GlowMask[100]` over the body frame
+/// with `(127,127,127,0)`; then `Extra[20]` `Frame(1, 4, 0, ai[0]+1)`
+/// (dummy row 1) at the body top-left Y + 24 and its `GlowMask[101]` twin.
+#[allow(clippy::too_many_arguments)]
+fn draw_martian_probe_portrait(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    pos: [f32; 2],
+    hit_w: f32,
+    hit_h: f32,
+    scale: f32,
+    frame: usize,
+    body_tl: [f32; 2],
+    dw: f32,
+    dh: f32,
+    tint: [f32; 4],
+    uv: [f32; 4],
+    rotation: f32,
+    global_time: f32,
+    flip: bool,
+) {
+    let center = [pos[0] + hit_w * 0.5, pos[1] + hit_h * 0.5];
+    if let Some(bar) = lookups.glow_sheets.get("Extra_27") {
+        let buv = crate::assets::uv_rect(bar, lookups.atlas_size, 0, 0, bar.width, bar.height);
+        let pivot = [center[0], center[1] + 2.0];
+        for i in 0..5usize {
+            let (num203, col) = probe_bar_phase(i, global_time);
+            let s = num203 * 4.0;
+            let size = [bar.width as f32 * s, bar.height as f32 * s];
+            let origin = [10.0 * s, 48.0 * s];
+            for _ in 0..2 {
+                push_xna_draw(
+                    r,
+                    pivot,
+                    size,
+                    origin,
+                    buv,
+                    col,
+                    std::f32::consts::FRAC_PI_2,
+                );
+            }
+        }
+    }
+    // `:25670`: the probe body at the generic bottom anchor.
+    let body_size = [dw, dh];
+    let body_origin = [dw * 0.5, dh * 0.5];
+    let body_pivot = [body_tl[0] + body_origin[0], body_tl[1] + body_origin[1]];
+    push_xna_draw(r, body_pivot, body_size, body_origin, uv, tint, rotation);
+    // `:25671-25672`: GlowMask[100], `(127 - alpha/2, ..., 0)`.
+    let rows = portrait_rows(399) as usize;
+    if let Some(g) = lookups.glow_sheets.get("Glow_100") {
+        let guv = crate::render::entities::flip_uv(
+            sheet_frame_uv(g, lookups.atlas_size, 1, rows, frame),
+            flip,
+        );
+        push_xna_draw(
+            r,
+            body_pivot,
+            body_size,
+            body_origin,
+            guv,
+            byte_tint([127, 127, 127, 0]),
+            rotation,
+        );
+    }
+    // `:25673-25678`: Extra[20] `Frame(1, 4, 0, (int)ai[0] + 1)` + GlowMask[101].
+    if let Some(extra) = lookups.glow_sheets.get("Extra_20") {
+        let row = 1u32; // dummy ai[0] = 0 -> Frame(1, 4, 0, 1)
+        let (euv, esize) = sheet_cell_uv(extra, lookups.atlas_size, 1, 4, 0, row);
+        let top = [
+            pos[0] + (hit_w as i32 / 2) as f32 - extra.width as f32 * scale * 0.5,
+            body_tl[1] + 24.0,
+        ];
+        let sz = [esize[0] * scale, esize[1] * scale];
+        let epivot = [top[0] + sz[0] * 0.5, top[1] + sz[1] * 0.5];
+        push_xna_draw(
+            r,
+            epivot,
+            sz,
+            [sz[0] * 0.5, sz[1] * 0.5],
+            crate::render::entities::flip_uv(euv, flip),
+            tint,
+            rotation,
+        );
+        if let Some(g) = lookups.glow_sheets.get("Glow_101") {
+            let (guv, gsize) = sheet_cell_uv(g, lookups.atlas_size, 1, 4, 0, row);
+            push_xna_draw(
+                r,
+                epivot,
+                [gsize[0] * scale, gsize[1] * scale],
+                [sz[0] * 0.5, sz[1] * 0.5],
+                crate::render::entities::flip_uv(guv, flip),
+                byte_tint([127, 127, 127, 0]),
+                rotation,
+            );
+        }
+    }
+}
+
+/// A08-0104 — `UnlockableNPCEntryIcon.AdjustSpecialSpawnRulesForVisuals`
+/// (`UnlockableNPCEntryIcon.cs:126-132`): the six `SpecialSpawningRules == 0`
+/// ids (43/56/101/175/259/260, `NPCID.cs:206-214`) seed `ai[0]/ai[1]` with
+/// `(position - rotation.ToRotationVector2() * -1600f).ToTileCoordinates()`,
+/// i.e. `(int)(position.X + cos(rotation)*1600) >> 4` and the same for Y
+/// (`Utils.cs:1891-1894`). Other ids keep the ctor zeros.
+fn stalk_chain_seed(pos: [f32; 2], rotation: f32, net_id: i32) -> (f32, f32) {
+    if !matches!(net_id, 43 | 56 | 101 | 175 | 259 | 260) {
+        return (0.0, 0.0);
+    }
+    let rv = rotate_vec([1.0, 0.0], rotation);
+    let px = pos[0] + rv[0] * 1600.0;
+    let py = pos[1] + rv[1] * 1600.0;
+    (((px as i32) >> 4) as f32, ((py as i32) >> 4) as f32)
+}
+
+/// A08-0104 — `Main.cs:22977-23084`: the stalk-chain pre-pass ahead of the
+/// body. `type == 101` (Clinger) alternates `Chain10`/`Chain11` (starting
+/// with `Chain11`), step `20 * 0.75`, rect `(0, 0, Chain10.Width(), height)`,
+/// origin `Chain10.Size()/2`, scale 0.75. `aiStyle == 13` (43/56/175/259/260)
+/// steps `num7` px (`28`; 259/260 `12`) toward the seed tile drawing `Chain5`
+/// (56, with `Chain4`'s rect/origin), `Chain14` (175), `Chain24` (259),
+/// `Chain25` (260) or `Chain4` (43). The dummy uses `GetBestiaryEntryColor`
+/// = White for every link (the lighting lookup is skipped).
+fn draw_stalk_chains(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    net_id: i32,
+    ai_style: u8,
+    pos: [f32; 2],
+    hit_w: f32,
+    hit_h: f32,
+    rotation: f32,
+) {
+    if net_id != 101 && ai_style != 13 {
+        return;
+    }
+    let (ai0, ai1) = stalk_chain_seed(pos, rotation, net_id);
+    let target = [ai0 * 16.0 + 8.0, ai1 * 16.0 + 8.0];
+    let mut vx = pos[0] + (hit_w as i32 / 2) as f32;
+    let mut vy = pos[1] + (hit_h as i32 / 2) as f32;
+    let mut dx = target[0] - vx;
+    let mut dy = target[1] - vy;
+    let rot = dy.atan2(dx) - 1.57;
+    let white = [1.0, 1.0, 1.0, 1.0];
+    if net_id == 101 {
+        let Some(c10) = lookups.glow_sheets.get("Chain10").copied() else {
+            return;
+        };
+        let c11 = lookups.glow_sheets.get("Chain11").copied();
+        let (rw, rh) = (c10.width as f32, c10.height as f32);
+        let mut flag3 = true;
+        let mut flag4 = true;
+        let mut guard = 0u32;
+        while flag4 && guard < 4096 {
+            guard += 1;
+            let scale3 = 0.75f32;
+            let mut height = 28i32;
+            let mut dist = (dx * dx + dy * dy).sqrt();
+            if dist < 28.0 * scale3 {
+                height = (dist as i32) - 40 + 28;
+                flag4 = false;
+            }
+            if dist <= 0.0 {
+                break;
+            }
+            dist = 20.0 * scale3 / dist;
+            dx *= dist;
+            dy *= dist;
+            vx += dx;
+            vy += dy;
+            dx = target[0] - vx;
+            dy = target[1] - vy;
+            let tex = if !flag3 {
+                flag3 = true;
+                Some(c10)
+            } else {
+                flag3 = false;
+                c11
+            };
+            let Some(tex) = tex else { continue };
+            if height <= 0 {
+                continue;
+            }
+            let uv = crate::assets::uv_rect(
+                &tex,
+                lookups.atlas_size,
+                0,
+                0,
+                rw as u32,
+                height as u32,
+            );
+            push_xna_draw(
+                r,
+                [vx, vy],
+                [rw * scale3, height as f32 * scale3],
+                [rw * 0.5 * scale3, rh * 0.5 * scale3],
+                uv,
+                white,
+                rot,
+            );
+        }
+    } else {
+        let chain = match net_id {
+            56 => lookups.glow_sheets.get("Chain5").copied().map(|t| {
+                let c4 = lookups.glow_sheets.get("Chain4").copied().unwrap_or(t);
+                (t, c4.width as f32, c4.height as f32)
+            }),
+            175 => lookups
+                .glow_sheets
+                .get("Chain14")
+                .copied()
+                .map(|t| (t, t.width as f32, t.height as f32)),
+            259 => lookups
+                .glow_sheets
+                .get("Chain24")
+                .copied()
+                .map(|t| (t, t.width as f32, t.height as f32)),
+            260 => lookups
+                .glow_sheets
+                .get("Chain25")
+                .copied()
+                .map(|t| (t, t.width as f32, t.height as f32)),
+            _ => lookups
+                .glow_sheets
+                .get("Chain4")
+                .copied()
+                .map(|t| (t, t.width as f32, t.height as f32)),
+        };
+        let Some((tex, rw, rh)) = chain else {
+            return;
+        };
+        let thin = matches!(net_id, 259 | 260);
+        let mut flag5 = true;
+        let mut guard = 0u32;
+        while flag5 && guard < 4096 {
+            guard += 1;
+            let (mut num7, num8): (i32, i32) = if thin { (12, 20) } else { (28, 40) };
+            let mut dist = (dx * dx + dy * dy).sqrt();
+            if dist < num8 as f32 {
+                num7 = (dist as i32) - num8 + num7;
+                flag5 = false;
+            }
+            if dist <= 0.0 {
+                break;
+            }
+            let k = num7 as f32 / dist;
+            dx *= k;
+            dy *= k;
+            vx += dx;
+            vy += dy;
+            dx = target[0] - vx;
+            dy = target[1] - vy;
+            if num7 <= 0 {
+                continue;
+            }
+            let uv = crate::assets::uv_rect(
+                &tex,
+                lookups.atlas_size,
+                0,
+                0,
+                rw as u32,
+                num7 as u32,
+            );
+            push_xna_draw(
+                r,
+                [vx, vy],
+                [rw, num7 as f32],
+                [rw * 0.5, rh * 0.5],
+                uv,
+                white,
+                rot,
+            );
+        }
+    }
+}
+
 /// The portrait parameters — the `NpcAssets` table's sizes
 /// (`render/entities.rs::draw_npcs`) restated per entry; the humanoid arm
 /// takes the sheet's own frame (`humanoid_frame`, the C# `SetFrameSize`)
@@ -2510,7 +4547,7 @@ fn portrait_data(
         .bestiary_sheet_index(entry.net_id as u16)
         .unwrap_or(0);
     let white = [1.0, 1.0, 1.0, 1.0];
-    match (entry.kind, entry.variant) {
+    let data = match (entry.kind, entry.variant) {
         // `NPC.SetFrameSize` (`NPC.cs:67530`, run at the top of
         // `DrawNPCDirect`, `Main.cs:22939`): the frame is the sheet's own
         // width x its integer `height / npcFrameCount` row. The old
@@ -4490,7 +6527,27 @@ fn portrait_data(
             let (w, h) = npc_frame_size(lookups, entry, (32.0, 32.0));
             (sheet_i, h, w, h, white)
         }
+    };
+    // A08-0276 — every sheet-backed entry's frame is `NPC.SetFrameSize`'s
+    // `(tex.Width(), tex.Height() / Main.npcFrameCount[type])`
+    // (`NPC.cs:67525-67533`, `:17828-17831`; the counts are `Main.cs:2047-2119`
+    // via `portrait_rows`), not the stale `SetDefaults` box many arms above
+    // still carry as a deferred-sheet fallback. Only the CustomTexturePath
+    // rows (which C# draws from a separate single-frame texture) and the
+    // scaled slime variants (whose box already rides the variant scale) keep
+    // their arm's values.
+    let keep_arm = matches!(entry.kind, NpcKind::Slime)
+        || super::bestiary_draw_offsets::get(entry.net_id)
+            .and_then(|m| m.custom_texture_path)
+            .is_some();
+    if !keep_arm {
+        if let Some(s) = entry_sheet(lookups, entry) {
+            let rows = portrait_rows(entry.net_id);
+            let (fw, fh) = (s.width as f32, (s.height / rows) as f32);
+            return (data.0, fh, fw, fh, data.4);
+        }
     }
+    data
 }
 
 /// One info-page row (`AddInfoToList`'s `_list` items,
@@ -4550,9 +6607,12 @@ fn info_separator_height(lookups: &Lookups) -> f32 {
 /// provider returns null at tier 0 (`NPCStatsReportInfoElement.cs:57-62`).
 /// The `Main` stat-card scaling inputs (`NPC.ScaleStats`, `NPC.cs:18190-18213`):
 /// `Main.Difficulty`, `Main.hardMode`, `NPC.downedPlantBoss`, `Main.getGoodWorld`
-/// and the live `NPC.AnyNPCs(type)` id list (`NPC.cs:91133-91143`). `From<f32>`
+/// and the live `NPC.AnyNPCs(type)` id list (`NPC.cs:91133-91143`).
+/// A10-0009: `net_mode` (`Main.netMode`) and `player_slots` (the `(active,
+/// ghost)` rows of `Main.player`) feed `NPC.GetActivePlayerCount`
+/// (`NPC.cs:18540-18555`) → `ScaleStats_ByPlayerCount`. `From<f32>`
 /// keeps the bare-difficulty callers (`hard_mode`/`downed_plant_boss`/
-/// `get_good_world` false, no live NPCs).
+/// `get_good_world` false, no live NPCs, single-player `net_mode` 0).
 #[derive(Clone, Copy, Debug)]
 pub struct StatsScaling<'a> {
     pub difficulty: f32,
@@ -4560,6 +6620,13 @@ pub struct StatsScaling<'a> {
     pub downed_plant_boss: bool,
     pub get_good_world: bool,
     pub live_npcs: &'a [i32],
+    pub net_mode: i32,
+    pub player_slots: &'a [(bool, bool)],
+    /// A08-0107 — the `NPC.SetDefaults` seed tail flags (`NPC.cs:17883-17890`):
+    /// `Main.zenithWorld` / `Main.remixWorld` / `Main.tenthAnniversaryWorld`.
+    pub zenith_world: bool,
+    pub remix_world: bool,
+    pub tenth_anniversary: bool,
     /// The live world snapshot the drop-row `ShouldShowItem` (`CanShowItemDropInUI`)
     /// gate and the `BestiaryNotes` master check read.
     pub drop_world: crate::bestiary_filter::DropUiWorld,
@@ -4573,6 +6640,11 @@ impl<'a> Default for StatsScaling<'a> {
             downed_plant_boss: false,
             get_good_world: false,
             live_npcs: &[],
+            net_mode: 0,
+            player_slots: &[],
+            zenith_world: false,
+            remix_world: false,
+            tenth_anniversary: false,
             drop_world: crate::bestiary_filter::DropUiWorld::default(),
         }
     }
@@ -4586,20 +6658,30 @@ impl<'a> From<f32> for StatsScaling<'a> {
 
 /// The `NPCStatsReportInfoElement.RefreshStats` sample under the live world
 /// flags (`bestiary_stats_env`: `SetDefaults` → `ScaleStats` with
-/// `Main.hardMode`, `NPC.downedPlantBoss`, `Main.getGoodWorld` and
-/// `NPC.AnyNPCs`).
+/// `Main.hardMode`, `NPC.downedPlantBoss`, `Main.getGoodWorld`,
+/// `NPC.AnyNPCs`, `Main.netMode` and the player slots for
+/// `NPC.GetActivePlayerCount`, A10-0009).
 fn stats_with_scaling(
     entry: &crate::bestiary::BestiaryEntryDef,
     env: StatsScaling<'_>,
 ) -> crate::npc::EntryStats {
     let any_npcs = |t: i32| env.live_npcs.contains(&t);
-    crate::bestiary::bestiary_stats_env(
+    // A08-0107 — `SetDefaults`' seed tail runs before `ScaleStats`.
+    let seed_adjust = crate::npc::SeedAdjust {
+        zenith: env.zenith_world,
+        get_good: env.get_good_world,
+        tenth: env.tenth_anniversary,
+        remix: env.remix_world,
+    };
+    crate::bestiary::bestiary_stats_env_seeded(
         entry,
         env.difficulty,
         env.hard_mode,
         env.downed_plant_boss,
-        env.get_good_world,
+        seed_adjust,
         &any_npcs,
+        env.net_mode,
+        env.player_slots,
     )
 }
 
@@ -4848,7 +6930,7 @@ pub fn info_page_content_height<'a>(
     info_page_row_layout(&heights, INFO_PAGE_LIST_PADDING[4]).1
 }
 
-/// The info-page drop row under `mouse` — the `UIBestiaryInfoItemLine`
+/// The info-page drop row target under `mouse` — the `UIBestiaryInfoItemLine`
 /// `MouseOver` hit-test (`:32` wires `OnMouseOver += MouseOver`
 /// unconditionally; the handler at `:160-163` opens with
 /// `SoundEngine.PlaySound(12)`). Only the drop lines are
@@ -4862,6 +6944,16 @@ pub fn info_page_content_height<'a>(
 /// scissor (`UIList.cs:61`) clips drawing only (`UIInnerList.ContainsPoint`
 /// always returns true, `:16-19`). `None` when nothing is selected or the
 /// rows cannot be measured.
+///
+/// A08-0280: returns `(row index, lock_icon)`. Below tier 3 the row appends
+/// a full-size container holding a `UIImage` lock icon
+/// (`UIBestiaryInfoItemLine.cs:36-55`), neither setting
+/// `IgnoresMouseInteraction` (unlike the unlocked arm's `UIItemIcon`/
+/// `UITextPanel`, `:59-77`), so `GetElementAt` returns the image when the
+/// pointer is on it and the container elsewhere in the row; crossing between
+/// them re-raises the row's `MouseOver`. The `UIImage` element is the
+/// unscaled texture size (`UIImage.cs:52-56`, `ImageScale` is draw-only)
+/// centred in the container, i.e. centred on the line.
 pub fn info_page_hovered_row<'a>(
     r: &SpriteRenderer,
     lookups: &Lookups,
@@ -4871,7 +6963,7 @@ pub fn info_page_hovered_row<'a>(
     env: impl Into<StatsScaling<'a>>,
     mouse: Vec2,
     scroll: f32,
-) -> Option<usize> {
+) -> Option<(usize, bool)> {
     let idx = selected?;
     let page = info_page_rect(&panel_rect(screen));
     let content = [
@@ -4895,13 +6987,26 @@ pub fn info_page_hovered_row<'a>(
     let (tops, total_h) = info_page_row_layout(&heights, INFO_PAGE_LIST_PADDING[4]);
     let (_, pos) = info_page_set_view(info_page_view_height(page), total_h, scroll);
     for (n, ((row, _), &top)) in rows.iter().zip(tops.iter()).enumerate() {
-        if !matches!(row, InfoRow::Drop { .. }) {
+        let InfoRow::Drop { locked, .. } = row else {
             continue;
-        }
+        };
         let ty = content[1] + top - pos;
         let line = info_item_line_rect([content[0], ty, content[2], 32.0]);
         if super::in_rect(mouse, line) {
-            return Some(n);
+            let lock_icon = *locked
+                && lookups.ui_bestiary_locked.is_some_and(|sheet| {
+                    let (w, h) = (sheet.width as f32, sheet.height as f32);
+                    super::in_rect(
+                        mouse,
+                        [
+                            line[0] + (line[2] - w) * 0.5,
+                            line[1] + (line[3] - h) * 0.5,
+                            w,
+                            h,
+                        ],
+                    )
+                });
+            return Some((n, lock_icon));
         }
     }
     None
@@ -5575,9 +7680,21 @@ fn wrap_text(
         max_w / scale,
         crate::lang::active_culture(),
     );
+    split_wrapped_lines(&wrapped)
+}
+
+/// The `LayoutSnippets` newline split (`ChatManager.cs:157-171`): one row per
+/// non-empty `\n`-run, trailing empty rows dropped. A08-0278 — the C# emits
+/// nothing for an empty tail AND nothing at all when every run is empty
+/// (`""` / `"\n"`-only), so `GetStringSize.Y` is 0 and the wrapped panel is
+/// just the 16 px bottom padding (`WrappedTextBottomPadding 20 * 0.8`).
+fn split_wrapped_lines(wrapped: &str) -> Vec<String> {
     let mut lines: Vec<String> = wrapped.split('\n').map(str::to_string).collect();
     while lines.len() > 1 && lines.last().is_some_and(|line| line.is_empty()) {
         lines.pop();
+    }
+    if lines.iter().all(|line| line.is_empty()) {
+        lines.clear();
     }
     lines
 }
@@ -5771,6 +7888,13 @@ fn draw_sheet_frame(
 mod tests {
     use super::*;
 
+    fn slice<'a>(src: &'a str, from: &str, to: &str) -> &'a str {
+        let start = src.find(from).unwrap_or_else(|| panic!("missing {from}"));
+        let rest = &src[start..];
+        let end = rest.find(to).unwrap_or_else(|| panic!("missing {to}"));
+        &rest[..end]
+    }
+
     #[test]
     fn the_stat_panel_rides_the_ui_panel_12_7_nine_slice() {
         // `new UIPanel(Images/UI/Bestiary/Stat_Panel, null, 12, 7)`
@@ -5909,6 +8033,34 @@ mod tests {
             info_page_colors(),
             ([89, 116, 213, 255], [73, 94, 171, 255])
         );
+    }
+
+    /// A08-0269 — `UIElement.cs:319-326` / `UIBestiaryEntryInfoPage.cs:49-52`:
+    /// the scrollbar height `page[3] - 20` and the top strip's `24` ride the
+    /// UIElement clamp `[0, parentH]` — a page shorter than 20 px collapses
+    /// the scrollbar to height 0 at `page.y + page.h * 0.5`, not a negative
+    /// height above the page.
+    #[test]
+    fn a08_0269_scrollbar_and_top_strip_clamp_height() {
+        // Height 15 → Height (-20, 1) = -5 clamped to 0, VAlign 0.5 → +7.5.
+        assert_eq!(
+            info_page_scrollbar_rect([100.0, 50.0, 230.0, 15.0], 20.0),
+            [304.0, 57.5, 20.0, 0.0]
+        );
+        assert_eq!(
+            info_page_scrollbar_rect([100.0, 50.0, 230.0, 10.0], 20.0),
+            [304.0, 55.0, 20.0, 0.0]
+        );
+        // Height 30 → 10 sits inside [0, 30], centred.
+        assert_eq!(
+            info_page_scrollbar_rect([100.0, 50.0, 230.0, 30.0], 20.0),
+            [304.0, 60.0, 20.0, 10.0]
+        );
+        // Top strip: normal panel keeps 24; a panel whose inner height is
+        // below 24 (`panel[3]=100` → inner panel 10 → padded inner -6)
+        // collapses to 0 instead of overflowing to 24.
+        assert_eq!(top_strip(&[0.0, 0.0, 800.0, 600.0])[3], 24.0);
+        assert_eq!(top_strip(&[0.0, 0.0, 800.0, 100.0])[3], 0.0);
     }
 
     /// c2389 — `MakeExitButton` (`UIBestiaryTest.cs:378-379`) wires
@@ -6498,6 +8650,347 @@ mod tests {
         );
     }
 
+    /// A08-0095 — `Main.cs:23609-23835`'s afterglow switch for the dummy.
+    #[test]
+    fn a08_0095_afterglow_dummy_params_match_the_csharp_switch() {
+        let t = 0.3f32;
+        let p = afterglow_dummy_params(541, t, 1.0).expect("541 afterglow");
+        assert_eq!((p.num57, p.num59, p.num52), (4, 6.0, 0));
+        let expect = ((t % 2.4) / 2.4 * std::f32::consts::TAU).cos() / 2.0 + 0.5;
+        assert!((p.num58 - expect).abs() < 1e-6);
+        let p521 = afterglow_dummy_params(521, t, 1.0).expect("521 afterglow");
+        assert_eq!(
+            (p521.num52, p521.num53, p521.num55, p521.value4),
+            (10, 2, 10, 0.3)
+        );
+        assert_eq!((p521.num57, p521.materialised), (0, false));
+        let p426 = afterglow_dummy_params(426, t, 1.0).expect("426 afterglow");
+        assert_eq!(
+            (p426.num52, p426.num53, p426.num55, p426.num57),
+            (6, 2, 6, 4)
+        );
+        assert_eq!(p426.color10, [64, 224, 208, 255]);
+        // 552-573 materialise override: num57 = 3, num58 = 1 (alpha-0 rings).
+        for id in [552, 555, 561, 568, 570, 572] {
+            let m = afterglow_dummy_params(id, t, 1.0).expect("materialise kind");
+            assert_eq!(
+                (m.num57, m.num58, m.num59, m.materialised),
+                (3, 1.0, 8.0, true),
+                "id {id}"
+            );
+        }
+        assert!(afterglow_dummy_params(999, t, 1.0).is_none());
+    }
+
+    /// A08-0096 — `Main.cs:24014-24045`: Betsy's flipped origins/offsets.
+    #[test]
+    fn a08_0096_betsy_portrait_origins_flip_with_the_xor_effect() {
+        let (b, back, front, off_b, off_f) = betsy_portrait_origins(190.0, 120.0, 300.0, true);
+        assert_eq!(b, [39.5, 78.0]);
+        assert_eq!(back, [104.0, 176.0]);
+        assert_eq!(front, [85.0, 170.0]);
+        assert_eq!(off_b, [-79.5, -26.0]);
+        assert_eq!(off_f, [-20.5, -34.0]);
+        let (b, back, front, off_b, off_f) = betsy_portrait_origins(190.0, 120.0, 300.0, false);
+        assert_eq!(b, [150.5, 78.0]);
+        assert_eq!((back, front), ([16.0, 176.0], [215.0, 170.0]));
+        assert_eq!((off_b, off_f), ([79.5, -26.0], [20.5, -34.0]));
+    }
+
+    /// A08-0097 — `Main.cs:24108-24110`: Queen Slime's 2x16 cell with
+    /// `Inflate(0, -2)` and the blob/crown per-row Y offsets.
+    #[test]
+    fn a08_0097_queen_slime_cell_inflate_and_layer_offsets() {
+        let sheet = tr_render::SheetRect {
+            x: 0,
+            y: 0,
+            width: 360,
+            height: 1952,
+            plain_frame: (0, 0),
+        };
+        let (uv, size, origin) = queen_slime_portrait_cell(&sheet, (8192, 8192), 0);
+        assert_eq!(size, [180.0, 118.0]);
+        assert_eq!(origin, [90.0, 118.0]);
+        assert_eq!(uv[1], 2.0 / 8192.0);
+        assert_eq!(uv[3], 120.0 / 8192.0);
+        let (uv3, _, _) = queen_slime_portrait_cell(&sheet, (8192, 8192), 3);
+        assert_eq!(uv3[1], 368.0 / 8192.0);
+        // Cell 20 opens the 2x16 grid's second column: x = 180, y = 4*122+2.
+        let (uv20, _, _) = queen_slime_portrait_cell(&sheet, (8192, 8192), 20);
+        assert_eq!(uv20[0], 180.0 / 8192.0);
+        assert_eq!(uv20[1], 490.0 / 8192.0);
+        assert_eq!(queen_slime_blob_offset(6), -10.0);
+        assert_eq!(queen_slime_crown_offset(6), 10.0);
+        assert_eq!(queen_slime_blob_offset(5), 10.0);
+        assert_eq!(queen_slime_crown_offset(5), 10.0);
+        assert_eq!(queen_slime_blob_offset(22), -22.0);
+        assert_eq!(queen_slime_crown_offset(22), -22.0);
+        assert_eq!(queen_slime_blob_offset(0), 0.0);
+        assert_eq!(queen_slime_crown_offset(0), 0.0);
+    }
+
+    /// A08-0098 — `Main.cs:24271-24282`: Ogre 5x10 grid cell and dir origin.
+    #[test]
+    fn a08_0098_ogre_cell_is_the_5x10_grid_with_dir_origin() {
+        let sheet = tr_render::SheetRect {
+            x: 0,
+            y: 0,
+            width: 1162,
+            height: 1740,
+            plain_frame: (0, 0),
+        };
+        let (uv, size, origin) = ogre_portrait_cell(&sheet, (8192, 8192), 1, -1);
+        assert_eq!(size, [232.0, 174.0]);
+        assert_eq!(origin, [138.0, 170.0]);
+        assert_eq!(uv[1], 174.0 / 8192.0);
+        assert_eq!(uv[3], 348.0 / 8192.0);
+        let (uv11, _, origin_r) = ogre_portrait_cell(&sheet, (8192, 8192), 11, 1);
+        assert_eq!(origin_r, [94.0, 170.0]);
+        assert_eq!(uv11[0], 232.0 / 8192.0);
+        assert_eq!(uv11[1], 174.0 / 8192.0);
+    }
+
+    /// A08-0099 — `Main.cs:27083-27269`: the Empress dummy's layers.
+    #[test]
+    fn a08_0099_empress_hallow_boss_dummy_layers() {
+        use crate::render::empress_draw::{
+            empress_half_size, hallow_boss_arm_draws, hallow_boss_arm_frame,
+            hallow_boss_wing_frame,
+        };
+        assert_eq!(hallow_boss_arm_frame(0.0, 0.0, 0.0, false), (7, 1, 1));
+        assert_eq!(
+            hallow_boss_arm_draws(0.0, 0.0, 0.0, false),
+            vec![(true, 1), (false, 1)]
+        );
+        assert_eq!(hallow_boss_wing_frame(0.0, 11), 0);
+        assert_eq!(empress_half_size(166.0, 176.0, 1.0), [83.0, 88.0]);
+        let arms = tr_render::SheetRect {
+            x: 0,
+            y: 0,
+            width: 174,
+            height: 1204,
+            plain_frame: (0, 0),
+        };
+        assert_eq!(
+            sheet_cell_uv(&arms, (8192, 8192), 1, 7, 0, 1).1,
+            [174.0, 172.0]
+        );
+        let wings = tr_render::SheetRect {
+            x: 0,
+            y: 0,
+            width: 195,
+            height: 1221,
+            plain_frame: (0, 0),
+        };
+        assert_eq!(
+            sheet_cell_uv(&wings, (8192, 8192), 1, 11, 0, 0).1,
+            [195.0, 111.0]
+        );
+    }
+
+    /// A08-0100 — `Main.cs:27025-27081`: Faeling (677) 4x5 cell geometry,
+    /// hue clock and the draw_portrait wiring.
+    #[test]
+    fn a08_0100_faeling_cells_hue_and_wiring() {
+        let sheet = tr_render::SheetRect {
+            x: 0,
+            y: 0,
+            width: 88,
+            height: 110,
+            plain_frame: (0, 0),
+        };
+        // `value.Frame(4, 5, col, row)` — integer 22x22 cells.
+        let (uv, sz) = sheet_cell_uv(&sheet, (8192, 8192), 4, 5, 3, 1);
+        assert_eq!(sz, [22.0, 22.0]);
+        assert_eq!(
+            uv,
+            [
+                66.0 / 8192.0,
+                22.0 / 8192.0,
+                88.0 / 8192.0,
+                44.0 / 8192.0
+            ]
+        );
+        // `num2 = (whoAmI * 0.11f + tve / 360f) % 1f` with whoAmI = 0.
+        assert_eq!(faeling_hue(0.0), 0.0);
+        assert!((faeling_hue(180.0) - 0.5).abs() < 1e-6);
+        assert!(faeling_hue(360.0).abs() < 1e-6);
+        // hslToRgb(num2, 1f, 0.65f) then `color.A /= 2` -> 127.
+        let body = crate::ui::color::hsl_to_rgb(faeling_hue(0.0) as f64, 1.0, 0.65, 255);
+        assert_eq!(body[0], 255);
+        assert_eq!(body[3] / 2, 127);
+        fn slice<'a>(src: &'a str, from: &str, to: &str) -> &'a str {
+            let start = src.find(from).unwrap_or_else(|| panic!("missing {from}"));
+            let rest = &src[start..];
+            let end = rest.find(to).unwrap_or_else(|| panic!("missing {to}"));
+            &rest[..end]
+        }
+        let src = include_str!("bestiary.rs");
+        let arm = slice(src, "fn draw_faeling_portrait(", "/// A08-0101");
+        assert!(arm.contains("sheet_cell_uv(sheet, lookups.atlas_size, 4, 5"));
+        assert!(arm.contains("[1.0, 1.0, 1.0, 0.0]"));
+        assert!(arm.contains("[1.0, 1.0, 1.0, 127.0 / 255.0]"));
+        assert!(arm.contains("crate::ui::color::hsl_to_rgb(faeling_hue(tve)"));
+        let draw = slice(src, "fn draw_portrait(", "/// The icon's horizontal flip");
+        assert!(draw.contains("if entry.net_id == 677 {"));
+        assert!(draw.contains("draw_faeling_portrait("));
+    }
+
+    /// A08-0101 — `Main.cs:24883-25065`: Duke Fishron / Sharkron trail fades
+    /// and the centre-anchored draw-portrait routing.
+    #[test]
+    fn a08_0101_fishron_trail_fades_and_center_anchor() {
+        let f370 = fishron_trail_fades(370);
+        assert_eq!(f370.len(), 3);
+        for (got, want) in f370.iter().zip([6.0f32 / 15.0, 4.0 / 15.0, 2.0 / 15.0]) {
+            assert!((*got - want).abs() < 1e-6);
+        }
+        for id in [372, 373] {
+            let f = fishron_trail_fades(id);
+            assert_eq!(f.len(), 5);
+            for (i, got) in f.iter().enumerate() {
+                let want = (10 - (1 + 2 * i)) as f32 / 15.0;
+                assert!((*got - want).abs() < 1e-6, "id {id} step {i}");
+            }
+        }
+        let src = include_str!("bestiary.rs");
+        assert!(src.contains(
+            "afterglow || matches!(entry.net_id, 370 | 372 | 373 | 422 | 493 | 507 | 517)"
+        ));
+        assert!(src.contains(
+            "draw_fishron_portrait(r, entry.net_id, [x, y], dw, dh, uv, rotation)"
+        ));
+    }
+
+    /// A08-0102 — `Main.cs:24677-24793`: Lunar pillar glow-mask mapping and
+    /// the additive copy radius.
+    #[test]
+    fn a08_0102_tower_glow_sheets_and_radius() {
+        assert_eq!(tower_glow_sheet_name(493), "Glow_132");
+        assert_eq!(tower_glow_sheet_name(507), "Glow_143");
+        assert_eq!(tower_glow_sheet_name(422), "Glow_149");
+        assert_eq!(tower_glow_sheet_name(517), "Glow_162");
+        let len = (0.75f32).sqrt();
+        for id in [422, 493, 507] {
+            assert!((tower_glow_radius(id) - (4.0 + len * 4.0)).abs() < 1e-5);
+        }
+        assert!((tower_glow_radius(517) - (2.0 + len * 9.0)).abs() < 1e-5);
+        let src = include_str!("bestiary.rs");
+        assert!(src.contains(
+            "draw_tower_portrait(r, lookups, entry.net_id, [x, y], dw, dh, frame, uv, rotation)"
+        ));
+    }
+
+    /// A08-0103 — `Main.cs:25646-25679`: Martian Probe bar phase and overlays.
+    #[test]
+    fn a08_0103_probe_bar_phase_and_overlay_sheets() {
+        let (n0, c0) = probe_bar_phase(0, 0.0);
+        assert_eq!(n0, 1.0);
+        assert_eq!(c0, [0.0, 0.0, 0.0, 0.0]);
+        let (n1, c1) = probe_bar_phase(1, 0.0);
+        assert!((n1 - 0.8).abs() < 1e-5);
+        assert_eq!(c1[3], 0.0);
+        assert!(c1[0] > 0.0 && c1[1] > c1[0] && c1[2] == c1[0]);
+        let (n2, _) = probe_bar_phase(0, 2.0);
+        assert!((n2 - 0.6).abs() < 1e-5);
+        let src = include_str!("bestiary.rs");
+        assert!(src.contains("lookups.glow_sheets.get(\"Extra_27\")"));
+        assert!(src.contains("lookups.glow_sheets.get(\"Glow_100\")"));
+        assert!(src.contains("lookups.glow_sheets.get(\"Extra_20\")"));
+        assert!(src.contains("lookups.glow_sheets.get(\"Glow_101\")"));
+        assert!(src.contains("if entry.net_id == 399 {"));
+    }
+
+    /// A08-0104 — `Main.cs:22977-23084`: the stalk-chain seed and chain sheets.
+    #[test]
+    fn a08_0104_stalk_chain_seed_and_wiring() {
+        assert_eq!(stalk_chain_seed([100.0, 200.0], 0.0, 43), (106.0, 12.0));
+        for id in [43, 56, 101, 175, 259, 260] {
+            let seed = stalk_chain_seed([100.0, 200.0], 0.0, id);
+            assert_eq!(seed, (106.0, 12.0), "id {id}");
+        }
+        assert_eq!(stalk_chain_seed([100.0, 200.0], 0.0, 370), (0.0, 0.0));
+        let rot = std::f32::consts::PI * 3.0 / 4.0;
+        assert_eq!(stalk_chain_seed([100.0, 200.0], rot, 101), (-65.0, 83.0));
+        let src = include_str!("bestiary.rs");
+        assert!(src.contains("draw_stalk_chains("));
+        for name in [
+            "Chain10", "Chain11", "Chain5", "Chain14", "Chain24", "Chain25", "Chain4",
+        ] {
+            assert!(src.contains(&format!("\"{name}\"")), "missing {name}");
+        }
+    }
+
+    /// A08-0105 — `Main.cs:26664-26894`: the default-path GlowMask switch
+    /// (via `npc_glow::body_glow_plan` + the 416 rider arm) is drawn after
+    /// the body for the bestiary icon.
+    #[test]
+    fn a08_0105_portrait_glow_switch_uses_the_census_plan() {
+        use crate::npc_glow::{NpcGlowGhosts, NpcGlowTint, body_glow_plan};
+        let p = body_glow_plan(411, 0, 0).unwrap();
+        assert_eq!((p.mask, p.tint), (136, NpcGlowTint::Grey128A0));
+        assert_eq!(body_glow_plan(405, 0, 0).unwrap().mask, 141);
+        assert_eq!(body_glow_plan(407, 0, 0).unwrap().tint, NpcGlowTint::Grey255A255);
+        let p = body_glow_plan(418, 0, 0).unwrap();
+        assert_eq!((p.ghosts, p.ghost_base), (NpcGlowGhosts::Velocity, 0.25));
+        assert_eq!(body_glow_plan(344, 0, 0).unwrap().tint, NpcGlowTint::Grey200A100Half);
+        assert_eq!(body_glow_plan(346, 0, 0).unwrap().ghosts, NpcGlowGhosts::UnitXBefore);
+        assert_eq!(body_glow_plan(315, 0, 0).unwrap().tint, NpcGlowTint::Grey200A200);
+        assert_eq!(body_glow_plan(518, 0, 0).unwrap().origin_x, -10.0);
+        assert_eq!(body_glow_plan(533, 0, 0).unwrap().tint, NpcGlowTint::WhiteA100);
+        assert_eq!(body_glow_plan(160, 0, 0).unwrap().mask, 166);
+        assert_eq!(body_glow_plan(209, 0, 0).unwrap().mask, 167);
+        // Dummy tints: alpha 0 -> the literal byte values.
+        assert_eq!(portrait_glow_tint(NpcGlowTint::Grey128A0), [128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 0.0]);
+        assert_eq!(portrait_glow_tint(NpcGlowTint::Grey200A100Half), [100.0 / 255.0, 100.0 / 255.0, 100.0 / 255.0, 50.0 / 255.0]);
+        assert_eq!(portrait_glow_tint(NpcGlowTint::Turret387), [0.75; 4]);
+        let src = include_str!("bestiary.rs");
+        let draw = slice(src, "fn draw_portrait(", "/// The icon's horizontal flip");
+        assert!(draw.contains("draw_portrait_overlays("));
+        assert!(src.contains("body_glow_plan(net_id as u16, 0, 0)"));
+        assert!(src.contains("npc_glow_sheet_name(156)"));
+        assert!(src.contains("\"Glow_108\""));
+    }
+
+    /// A08-0106 — `Main.cs:23085-23092` / `:26143-26543`: the named-sheet
+    /// overlays (Pumpking cloak/face, TreeFace, IceQueen, fireflies, EyeLaser,
+    /// Probe, Brain Scrambler / Ray Gunner riders, Martian Walker, Extra[39]).
+    #[test]
+    fn a08_0106_portrait_named_overlays_are_wired() {
+        let src = include_str!("bestiary.rs");
+        let draw = slice(src, "fn draw_portrait(", "/// The icon's horizontal flip");
+        assert!(draw.contains("if entry.net_id == 327 {"));
+        assert!(draw.contains("draw_pumpking_cloak_pre("));
+        for name in [
+            "PumpkingCloak",
+            "PumpkingFace",
+            "TreeFace",
+            "IceQueen",
+            "Firefly",
+            "LightningBug",
+            "Eye_Laser",
+            "Probe",
+            "Extra_0",
+            "Extra_1",
+            "Extra_56",
+            "Extra_39",
+            "Glow_165",
+        ] {
+            assert!(src.contains(&format!("\"{name}\"")), "missing {name}");
+        }
+        for arm in [
+            "if net_id == 139 {",
+            "if net_id == 50 {",
+            "if net_id == 327 || net_id == 325 {",
+            "if net_id == 345 {",
+            "if matches!(net_id, 355 | 358) {",
+            "if matches!(net_id, 381 | 382) {",
+            "if net_id == 520 {",
+        ] {
+            assert!(src.contains(arm), "missing arm {arm}");
+        }
+    }
+
     /// W4-d125 sheets phase: the Empress + Lacewing portraits ride the
     /// sheets' REAL dims (NPC_636 166x352 → 2 rows of 176; NPC_661 24x72 →
     /// 3 rows of 24 — `Main.npcFrameCount` `Main.cs:2047-2119`), frame width = sheet width
@@ -6758,6 +9251,78 @@ mod tests {
         assert_eq!(f, 0);
     }
 
+    /// A08-0091 — `SimulateFirstHover` (`UnlockableNPCEntryIcon.cs:180-192`)
+    /// runs one `FindFrame` at `velocity.X = direction * Velocity`, so the
+    /// grid icon's rest row is the FindFrame result, not always row 0: the
+    /// shared town/walker humanoids rest on row 2, the town pets row 1 (dog
+    /// 638 row 9), Sharkron 372 row 1, Orca 692 wet row 8, Psycho 466 row 4.
+    #[test]
+    fn a08_0091_first_hover_rest_rows_follow_find_frame() {
+        let iconbox = [0.0, 0.0, 68.0, 68.0];
+        let frame = |net: i32| portrait_layout(net, false, 18.0, 40.0, iconbox, false).2;
+        // Shared humanoid-group walkers (`NPC.cs:70474-70490`: num112 = num*2).
+        for net in [17, 22, 78, 124, 441, 663] {
+            assert_eq!(frame(net), 2, "net {net} humanoid rest row");
+        }
+        // Town pets / town slimes (`NPC.cs:70479-70486`: num112 = num).
+        for net in [656, 670, 678, 684] {
+            assert_eq!(frame(net), 1, "net {net} town-pet rest row");
+        }
+        assert_eq!(frame(638), 9, "Town Dog walk start row 9");
+        assert_eq!(frame(372), 1, "Sharkron `frame.Y = num` (`NPC.cs:73087`)");
+        // Orca 692: wet `case 692` flag3 adds npcFrameCount/2 = 8.
+        assert_eq!(frame(692), 8, "Orca wet rest row");
+        // Psycho 466: the C# dummy skips the stealth arm and walks row 4.
+        assert_eq!(frame(466), 4, "Psycho dummy rest row");
+        // Ids without a Velocity row keep the frame-0 rest; the explicit
+        // Frame override (EoC 4) still wins.
+        assert_eq!(frame(1), 0);
+        assert_eq!(frame(4), 4);
+        // The pre-existing explicit dummy rows are unchanged.
+        assert_eq!(frame(85), 6);
+        assert_eq!(frame(155), 3);
+        assert_eq!(frame(439), 4);
+    }
+
+    /// A08-0092 — the residual SimulateFirstHover frame for humanoids and
+    /// Deerclops is row 2 (`NPC.cs:70487-70490`, `:67713-67720`), in both
+    /// the grid and the info-page portrait (`Velocity` = 1 / 2.5).
+    #[test]
+    fn a08_0092_humanoid_and_deerclops_rest_on_row_two() {
+        let iconbox = [0.0, 0.0, 68.0, 68.0];
+        for is_portrait in [false, true] {
+            let (_, _, guide) = portrait_layout(22, false, 18.0, 40.0, iconbox, is_portrait);
+            let (_, _, merchant) = portrait_layout(17, false, 18.0, 40.0, iconbox, is_portrait);
+            let (_, _, deerclops) = portrait_layout(668, false, 80.0, 110.0, iconbox, is_portrait);
+            assert_eq!(guide, 2, "Guide is_portrait={is_portrait}");
+            assert_eq!(merchant, 2, "Merchant is_portrait={is_portrait}");
+            assert_eq!(deerclops, 2, "Deerclops is_portrait={is_portrait}");
+        }
+    }
+
+    /// A08-0093 — Deerclops 668 rests on FindFrame cell 2 (`NPC.cs:67713`),
+    /// which `value.Frame(5, 5, frame.Y / 5, frame.Y % 5, 2, 2)`
+    /// (`Main.cs:26936`) draws as grid column 0 / row 2 (source y 480).
+    #[test]
+    fn a08_0093_deerclops_rest_cell_is_column_0_row_2() {
+        let iconbox = [0.0, 0.0, 68.0, 68.0];
+        let (_, _, frame) = portrait_layout(668, false, 80.0, 110.0, iconbox, false);
+        assert_eq!(frame, 2);
+        let sheet = tr_render::SheetRect {
+            x: 0,
+            y: 0,
+            width: 1090,
+            height: 1200,
+            plain_frame: (0, 0),
+        };
+        let (uv, size, _) = deerclops_portrait_cell(&sheet, (8192, 8192), frame, -1);
+        assert_eq!(size, [220.0, 242.0]);
+        assert_eq!(
+            uv,
+            [0.0, 480.0 / 8192.0, 220.0 / 8192.0, 722.0 / 8192.0]
+        );
+    }
+
     #[test]
     fn the_portrait_flip_follows_the_direction_chain() {
         // `SpriteDirection ?? Direction ?? -1 == 1` (`UnlockableNPCEntryIcon.cs:
@@ -6988,6 +9553,19 @@ mod tests {
         assert_eq!(bar[0], panel[0] + 12.0);
         assert_eq!(bar[2], panel[2] - 24.0);
         assert_eq!(bar[1] + bar[3], panel[1] + panel[3] - 90.0 - 8.0);
+    }
+
+    /// A08-0271 — `UIColoredSliderSimple.cs:23-36`: `ToRectangle()` truncates
+    /// the slider box to ints before the (5, 4, 4, 4) inset and the
+    /// `(int)(width * FillPercent)` fill cut.
+    #[test]
+    fn a08_0271_completion_bar_quads_use_the_truncated_slider_rect() {
+        let (inset, fill) = completion_bar_quads([62.5625, 100.875, 851.875, 15.0], 0.5);
+        assert_eq!(inset, [67.0, 104.0, 842.0, 7.0]);
+        assert_eq!(fill, [67.0, 104.0, 421.0, 7.0]);
+        // 842 * 0.31 = 261.02 -> (int) 261.
+        let (_, fill) = completion_bar_quads([62.5625, 100.875, 851.875, 15.0], 0.31);
+        assert_eq!(fill[2], 261.0);
     }
 
     #[test]
@@ -7418,6 +9996,19 @@ mod tests {
         assert_eq!(kill.matches("shadowed_ui_text(").count(), 1, "kill count");
     }
 
+    /// A08-0272 — `UIBestiaryEntryButton.cs:64` builds the display index as a
+    /// `UIText` (default shadow), so the card's corner number must use the
+    /// shadowed helper, never the bare `text::hud_text` pass.
+    #[test]
+    fn a08_0272_display_index_draws_with_the_uittext_shadow() {
+        let src = include_str!("bestiary.rs");
+        let start = src.find("fn draw_card(").unwrap();
+        let end = start + src[start..].find("/// The entry's own bestiary NPC sheet").unwrap();
+        let card = &src[start..end];
+        assert!(card.contains("shadowed_ui_text("), "display index uses UIText shadow");
+        assert!(!card.contains("text::hud_text("), "no bare glyph pass in draw_card");
+    }
+
     #[test]
     fn kill_counter_needs_a_first_kill() {
         // `NPCKillCounterInfoElement.ProvideUIElement` (`:26-30`): null
@@ -7815,10 +10406,10 @@ mod tests {
     fn the_portrait_overlays_ride_the_fallback_arm() {
         // The Demon Eye: NightTime's MapBG1 wins un-preferred, so the moon
         // overlay draws (MapBGOverlay4, White).
-        assert_eq!(portrait_overlays(2), vec![("MapBGOverlay4", Some([255, 255, 255, 255]))]);
+        assert_eq!(portrait_overlays(2, false), vec![("MapBGOverlay4", Some([255, 255, 255, 255]))]);
         // The Meteor Head: moon then meteor (stable DisplayPriority 1 ties).
         assert_eq!(
-            portrait_overlays(23),
+            portrait_overlays(23, false),
             vec![
                 ("MapBGOverlay4", Some([255, 255, 255, 255])),
                 ("MapBGOverlay7", Some([255, 255, 255, 255])),
@@ -7826,10 +10417,173 @@ mod tests {
         );
         // The Eater of Souls (6) carries a PREFERENCE-matched Corruption
         // provider with an image → flag2 true → NO overlays (`:77`).
-        assert!(portrait_overlays(6).is_empty());
+        assert!(portrait_overlays(6, false).is_empty());
         // The Rain visual's tint is (200, 200, 200), not White
         // (`BestiaryDatabaseNPCsPopulator.cs:227`).
-        assert_eq!(portrait_overlays(357), vec![("MapBGOverlay2", Some([200, 200, 200, 255]))]);
+        assert_eq!(portrait_overlays(357, false), vec![("MapBGOverlay2", Some([200, 200, 200, 255]))]);
+    }
+
+    /// A08-0270 — `BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreferenceInfoElement.
+    /// Matches` (`:22-29`): the world-evil arm rides `WorldGen.crimson` (tag 35
+    /// crimson / tag 30 corrupt), so the overlay fallback gate must use the
+    /// same arm as `portrait_backdrop_for_evil`.
+    #[test]
+    fn a08_0270_portrait_overlays_follow_the_world_evil_arm() {
+        for net in [529, 533] {
+            assert!(portrait_overlays(net, false).is_empty());
+            assert!(portrait_overlays(net, true).is_empty());
+        }
+        let src = include_str!("bestiary.rs").replace("\r\n", "\n");
+        let start = src.find("pub fn portrait_overlays(").unwrap();
+        let end = start + src[start..].find("\n}\n").unwrap();
+        let body = &src[start..end];
+        assert!(
+            body.contains("t.tag == if crimson { crimson_tag } else { corrupt }"),
+            "portrait_overlays must match the WorldGen.crimson arm"
+        );
+        assert!(
+            src.contains("portrait_overlays(net_id, crimson)"),
+            "portrait_decorations must pass crimson"
+        );
+    }
+
+    /// A08-0273 — the icon anchor box is the `_npcCache.SetDefaults` width/height
+    /// (`NPC.cs:17854-17855` scale bake): slime variants use their
+    /// `SetDefaults_ForNetId` boxes, and the seven scaled kinds of A02-0007 use
+    /// the baked `NpcKind::size` boxes.
+    #[test]
+    fn a08_0273_portrait_hitbox_uses_the_variant_and_baked_sizes() {
+        let hit = |net_id: i32| {
+            let e = crate::bestiary::ENTRIES
+                .iter()
+                .find(|e| e.net_id == net_id)
+                .unwrap_or_else(|| panic!("missing entry {net_id}"));
+            portrait_hitbox(e)
+        };
+        for (net_id, want) in [
+            (1, (24.0, 18.0)),
+            (-1, (24.0, 18.0)),
+            (-3, (21.0, 17.0)),
+            (-4, (14.0, 10.0)),
+            (-5, (21.0, 17.0)),
+            (-6, (25.0, 18.0)),
+            (-7, (28.0, 21.0)),
+            (-8, (24.0, 18.0)),
+            (-9, (28.0, 21.0)),
+            (-10, (26.0, 19.0)),
+        ] {
+            assert_eq!(hit(net_id), want, "slime net {net_id}");
+        }
+        for (net_id, want) in [
+            (304, (37.0, 30.0)),
+            (324, (18.0, 42.0)),
+            (334, (21.0, 16.0)),
+            (335, (25.0, 18.0)),
+            (336, (20.0, 15.0)),
+            (339, (18.0, 42.0)),
+            (340, (16.0, 36.0)),
+        ] {
+            assert_eq!(hit(net_id), want, "baked kind net {net_id}");
+        }
+    }
+
+    /// A08-0274 — `Main.cs:25807-25811`: only Floaty Gross (182) and Giant
+    /// Cursed Skull (289) get `frame6.Height -= 2`; draw_portrait trims both the
+    /// uv v-max and the drawn height.
+    #[test]
+    fn a08_0274_frame_trim_only_for_182_and_289() {
+        assert_eq!(portrait_frame_trim(182), 2.0);
+        assert_eq!(portrait_frame_trim(289), 2.0);
+        assert_eq!(portrait_frame_trim(181), 0.0);
+        assert_eq!(portrait_frame_trim(290), 0.0);
+        let src = include_str!("bestiary.rs");
+        let start = src.find("fn draw_portrait(").unwrap();
+        let end = start + src[start..].find("\nfn ").unwrap();
+        let body = &src[start..end];
+        assert!(body.contains("uv[3] -= trim"), "source frame trimmed");
+        assert!(body.contains("let draw_dh = dh - trim * scale"), "drawn height trimmed");
+    }
+
+    /// A08-0275 — `Main.cs:25857-25860`: the Butterfly (356) arm is
+    /// `frame6.Height--`; draw_portrait applies the trim to both the uv
+    /// v-max and the drawn height through `portrait_frame_trim`.
+    #[test]
+    fn a08_0275_butterfly_frame_trim_is_one_px() {
+        assert_eq!(portrait_frame_trim(356), 1.0);
+        assert_eq!(portrait_frame_trim(182), 2.0);
+        assert_eq!(portrait_frame_trim(289), 2.0);
+        assert_eq!(portrait_frame_trim(444), 0.0);
+    }
+
+    /// A08-0276 — `NPC.SetFrameSize` (`NPC.cs:67525-67533`, `:17828-17831`):
+    /// portrait_data reports the loaded sheet's own frame
+    /// `(width, height / npcFrameCount)` for the arms that used to return stale
+    /// `SetDefaults` boxes (ServantOfCthulhu 20x20, EaterOfSouls 30x30,
+    /// Harpy 34-wide, Shark 100x24).
+    #[test]
+    fn a08_0276_portrait_data_follows_set_frame_size() {
+        let mut lk = full_bestiary_lookups();
+        let strips: &[(i32, u32, u32)] = &[
+            (5, 20, 64),
+            (6, 42, 80),
+            (48, 100, 516),
+            (65, 120, 492),
+        ];
+        for &(net, w, h) in strips {
+            let slot = lk.bestiary_sheet_index(net as u16).expect("sheet slot");
+            lk.bestiary_npc_sheets[slot] = Some(tr_render::SheetRect {
+                x: 0,
+                y: 0,
+                width: w,
+                height: h,
+                plain_frame: (0, 0),
+            });
+        }
+        for &(net, w, h) in strips {
+            let entry = crate::bestiary::ENTRIES
+                .iter()
+                .find(|e| e.net_id == net)
+                .expect("bestiary entry");
+            let rows = portrait_rows(net);
+            let want_h = (h / rows) as f32;
+            let (_sheet_i, frame_h, pw, ph, _tint) = portrait_data(entry, &lk);
+            assert_eq!(
+                (frame_h, pw, ph),
+                (want_h, w as f32, want_h),
+                "net {net} SetFrameSize frame"
+            );
+        }
+        // The retail examples called out by the finding: NPC_5 20x64 / 2,
+        // NPC_48 100x516 / 6.
+        let e5 = crate::bestiary::ENTRIES
+            .iter()
+            .find(|e| e.net_id == 5)
+            .unwrap();
+        assert_eq!(portrait_rows(5), 2);
+        assert_eq!(portrait_data(e5, &lk).1, 32.0);
+        let e48 = crate::bestiary::ENTRIES
+            .iter()
+            .find(|e| e.net_id == 48)
+            .unwrap();
+        assert_eq!(portrait_rows(48), 6);
+        let (_i, fh, pw, ph, _t) = portrait_data(e48, &lk);
+        assert_eq!((pw, fh, ph), (100.0, 86.0, 86.0));
+    }
+
+    /// A08-0278 — `ChatManager.cs:157-171`: an empty or newline-only flavor
+    /// string yields no snippets (`GetStringSize.Y == 0` -> panel height 16 px
+    /// = `WrappedTextBottomPadding 20 * 0.8`), not one empty 24 px row.
+    #[test]
+    fn a08_0278_empty_flavor_wrap_has_no_lines() {
+        assert!(split_wrapped_lines("").is_empty());
+        assert!(split_wrapped_lines("\n").is_empty());
+        assert!(split_wrapped_lines("\n\n").is_empty());
+        assert_eq!(split_wrapped_lines("a"), vec!["a".to_string()]);
+        assert_eq!(split_wrapped_lines("a\n"), vec!["a".to_string()]);
+        assert_eq!(
+            split_wrapped_lines("a\nb"),
+            vec!["a".to_string(), "b".to_string()]
+        );
     }
 
     /// `UIBestiaryNPCEntryPortrait.cs:53`: an overlay without its own color

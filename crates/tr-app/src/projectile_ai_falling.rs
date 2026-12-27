@@ -111,10 +111,12 @@
 //! ai026_c precedent), the `GetCollisionParams` resize (no served kind
 //! overrides it), the `SlopeCollision` pass (the port's collision helper
 //! carries the slope triangles; the extra `correctSlopeCollision` pass is
-//! the recorded deferred layer), the `SlopeTile` `effectOnly` fail-dust
-//! (`WorldGen.cs:82289`) of the tile walk (the dust bodies skip; the
-//! `CanPoundTile` gate, the `SquareTileFrame` reframe and the slope == 0
-//! player lift are ported).
+//! the recorded deferred layer), the dust BODIES of the `SlopeTile`
+//! `effectOnly` fail-dust (`WorldGen.cs:82289`) and of the breakable
+//! `KillTile` (`:59030`) of the tile walk (their `LegacySoundPlayer`
+//! pitch/variation and `Dust.NewDust` rng draws stay on the stream inline,
+//! A04-0083; the `CanPoundTile` gate, the `SquareTileFrame` reframe, the
+//! breakable drop records and the slope == 0 player lift are ported).
 //!
 //! CODE-ONLY MODE (W4-d1): the witness tests in `projectile.rs`
 //! (`w4_d1_falling_block_*`) are WRITTEN NOT RUN; every expected value is
@@ -140,12 +142,74 @@ fn kill(p: &mut Projectile) {
     p.time_left = 0;
 }
 
+/// One `WorldGen.KillTile(i, j)`'s audio + dust census on the caller's live
+/// stream (A04-0083): `KillTile_PlaySounds` (`WorldGen.cs:64184-64187`,
+/// `:67064-67212`) with each cue's `LegacySoundPlayer` variation/pitch draws
+/// consumed inline (case 0 Dig `Next(3)` + `Next(-10,11)`,
+/// `LegacySoundPlayer.cs:440-450`; case 2 ItemN `Next(-6,7)`, `:632`) and
+/// the prepitched cue parked on `wants_sounds_prepitched`, then the
+/// `KillTile_MakeTileDust` loop (`:64328-64332`): the `genRand` type picks
+/// plus `Dust.NewDust`'s six draws per body (`Dust.cs:177-197`; the dust
+/// bodies themselves skip — module doc).
+fn ai010_kill_audio_and_dust(
+    p: &mut Projectile,
+    kind: u16,
+    frame_x: i16,
+    fail: bool,
+    x: i32,
+    y: i32,
+    rng: &mut dyn DropRng,
+) {
+    let px = x as f32 * 16.0;
+    let py = y as f32 * 16.0;
+    // The sound table's only `genRand` arm is 147/224's `Next(2)` roll
+    // (`WorldGen.cs:67075-67085`); no walk kind is on it, so the table reads
+    // a scratch generator and the caller stream stays untouched here.
+    let sounds = {
+        let mut scratch = tr_core::UnifiedRandom::new(0);
+        tr_core::edit::kill_tile_sound_with_rng(kind, frame_x, fail, &mut scratch)
+    };
+    for cue in [sounds.primary, sounds.extra, sounds.shatter]
+        .into_iter()
+        .flatten()
+    {
+        match cue.0 {
+            0 => {
+                let variation = rng.next_range(0, 3);
+                let pitch = rng.next_range(-10, 11);
+                p.wants_sounds_prepitched
+                    .push((0, 0, px, py, 0.0, 1.0, variation, pitch));
+            }
+            2 => {
+                let pitch = rng.next_range(-6, 7);
+                p.wants_sounds_prepitched
+                    .push((2, i32::from(cue.1), px, py, 0.0, 1.0, pitch, 0));
+            }
+            _ => {}
+        }
+    }
+    let bodies = crate::collision::tile_dust_amount(kind, fail, frame_x);
+    for _ in 0..bodies {
+        crate::projectile_ai_misc::kill_tile_make_tile_dust_draws(kind, rng);
+        new_dust_draws(rng, 16, 16);
+    }
+}
+
 /// `AI_010`'s owner tile walk (`Projectile.cs:59013-59047`), shared with
 /// `ai_dungeon_debris` (the S1-D-5 body, extracted verbatim — the
 /// second-copy helper rule): the box's overlapping cells, the breakable
 /// set dies (`WorldGen.KillTile`), a non-platform top slope flattens
-/// (`WorldGen.SlopeTile`) and lifts the block one tile.
-pub(crate) fn ai010_owner_tile_walk(p: &mut Projectile, world: &mut World, local_owner: u8) {
+/// (`WorldGen.SlopeTile`) and lifts the block one tile. Both C# calls run
+/// on the live `Main.rand` stream (`rng`, A04-0083): the break's
+/// `KillTile_PlaySounds` + dust draws and drop record (`:59030`), the
+/// flatten's `KillTile(fail, effectOnly)` dust + Dig cue + `SquareTileFrame`
+/// (`:59038`).
+pub(crate) fn ai010_owner_tile_walk(
+    p: &mut Projectile,
+    world: &mut World,
+    local_owner: u8,
+    rng: &mut dyn DropRng,
+) {
     // `:59013` — the owner + tileCollide gate.
     if p.owner != local_owner || !p.tile_collide {
         return;
@@ -164,7 +228,7 @@ pub(crate) fn ai010_owner_tile_walk(p: &mut Projectile, world: &mut World, local
                 ty += 1;
                 continue;
             }
-            let Some(tile) = world.tile(tx, ty) else {
+            let Some(tile) = world.tile(tx, ty).copied() else {
                 ty += 1;
                 continue;
             };
@@ -185,7 +249,31 @@ pub(crate) fn ai010_owner_tile_walk(p: &mut Projectile, world: &mut World, local
                 || kind == 105
                 || kind == 178
             {
-                let _ = tr_core::edit::kill_tile_legacy(world, tx, ty, false);
+                // `:59030` — `WorldGen.KillTile(i, j)` on the live stream:
+                // the breakability gate (`:64165-64173`), the PlaySounds +
+                // dust census (`:64184-64187`, `:64328-64332`, A04-0083) and
+                // the kill + drop record (parked on `wants_cut_kill_drops`,
+                // the `cut_tiles_in_flight_box_inner` seam).
+                let breakability = tr_core::edit::check_tile_breakability(world, tx, ty);
+                if breakability != 2 {
+                    ai010_kill_audio_and_dust(
+                        p,
+                        kind,
+                        tile.frame_x,
+                        breakability == 1,
+                        tx,
+                        ty,
+                        rng,
+                    );
+                    let kill = if let Some(ur) = rng.as_unified_random() {
+                        tr_core::edit::kill_tile(world, tx, ty, false, ur)
+                    } else {
+                        tr_core::edit::kill_tile_legacy(world, tx, ty, false)
+                    };
+                    if let Some(kill) = kill {
+                        p.wants_cut_kill_drops.push(kill);
+                    }
+                }
             } else if tile.top_slope() && !tr_core::tiledata::SET_PLATFORMS.has(kind) {
                 // `:59036-59043` — `WorldGen.SlopeTile(i, j)` (and the
                 // death-place flatten `:79290`): the `CanPoundTile` gate is
@@ -198,26 +286,53 @@ pub(crate) fn ai010_owner_tile_walk(p: &mut Projectile, world: &mut World, local
                 // `(i*16, j*16)` (`:82291`) and lifts every live player out of
                 // the cell (`WorldGen.cs:82294-82305`). The 16 px lift below runs
                 // regardless of the gate (the C# `position.Y -= 16f` is
-                // outside the return value, `:82279` vs `:59043`). The
-                // `effectOnly` fail-dust (`:82289`) stays the documented
-                // dust-skip (no per-tick dust path here); the `SquareTileFrame`
-                // tail (`:82292`) runs the deterministic legacy genRand
-                // stand-in below (the `death_place` flatten precedent).
+                // outside the return value, `:82279` vs `:59043`).
                 if tr_core::edit::can_pound_tile(world, tx, ty, false, |_, _| false) {
                     if let Some(t) = world.tile_mut(tx, ty) {
                         t.flags &= !tr_core::tile::FLAG_HALF_BRICK;
                         t.set_slope(0);
                     }
+                    // `WorldGen.cs:82289` — `KillTile(i, j, fail: true,
+                    // effectOnly: true)`: the `!effectOnly` gate (`:64178`)
+                    // skips PlaySounds, then the amount-gated dust loop
+                    // (`:64328-64332`) runs on the fail amount and
+                    // `:64333-64336` returns. A04-0083: the `Dust.NewDust`
+                    // draws stay on the stream (bodies skip).
+                    if tr_core::edit::check_tile_breakability(world, tx, ty) != 2 {
+                        let bodies = crate::collision::tile_dust_amount(kind, true, tile.frame_x);
+                        for _ in 0..bodies {
+                            crate::projectile_ai_misc::kill_tile_make_tile_dust_draws(kind, rng);
+                            new_dust_draws(rng, 16, 16);
+                        }
+                    }
                     // `:82291` — `SoundEngine.PlaySound(0, i * 16, j * 16)`
                     // per flattened cell (the C# `SlopeTile` call is per
-                    // cell): the multi-cue `wants_sounds` queue keeps every
-                    // cue of a multi-cell box, drained in order before the
-                    // single `wants_sound` slot (`forward_wants_sound`).
-                    p.wants_sounds.push((0, 0, tx as f32 * 16.0, ty as f32 * 16.0, 0.0, 1.0));
+                    // cell): the Dig case-0 variation `Next(3)` + pitch
+                    // `Next(-10, 11)` draws run inline (A04-0083) and the
+                    // prepitched cue rides `wants_sounds_prepitched`, drained
+                    // in order before the single `wants_sound` slot
+                    // (`forward_wants_sound`).
+                    let variation = rng.next_range(0, 3);
+                    let pitch = rng.next_range(-10, 11);
+                    p.wants_sounds_prepitched.push((
+                        0,
+                        0,
+                        tx as f32 * 16.0,
+                        ty as f32 * 16.0,
+                        0.0,
+                        1.0,
+                        variation,
+                        pitch,
+                    ));
                     // `WorldGen.cs:82292` — `SquareTileFrame(i, j)` (the 3×3
-                    // reframe, the deterministic legacy genRand stand-in as in
-                    // `death_place`).
-                    let _ = tr_core::edit::square_tile_frame_default_legacy(world, tx, ty);
+                    // reframe) on the caller's live stream (A04-0083; the
+                    // legacy stand-in only when the seam has no
+                    // `UnifiedRandom`, the scripted test streams).
+                    if let Some(ur) = rng.as_unified_random() {
+                        let _ = tr_core::edit::square_tile_frame_default(world, tx, ty, ur);
+                    } else {
+                        let _ = tr_core::edit::square_tile_frame_default_legacy(world, tx, ty);
+                    }
                     // `WorldGen.cs:82294-82305` — resulting slope 0: the
                     // intersecting player is lifted to the cell top
                     // (`gfxOffY += pos.Y + height - rect.Y; position.Y =
@@ -381,8 +496,9 @@ pub(crate) fn step(
             p.vel.x = 0.0;
         }
     }
-    // `:58038-58072` — the owner's tile walk (the shared helper).
-    ai010_owner_tile_walk(p, world, local_owner);
+    // `:58038-58072` — the owner's tile walk (the shared helper) on the live
+    // pass stream (A04-0083: its KillTile/SlopeTile draws stay on the stream).
+    ai010_owner_tile_walk(p, world, local_owner, rng);
     // `:58092-58099` — the spin and the 10 px/tick fall cap (the non-debris
     // arm; the trio's frame-based spin stays in `ai_dungeon_debris`).
     p.rot += 0.1;
@@ -640,8 +756,30 @@ fn cut_tiles_in_flight_box_inner(
                 // c18761/c18762 — the C# `WorldGen.KillTile(i, j)` spawns the
                 // cut tile's drops inline on the live `Main.rand`; thread the
                 // caller's stream and park the record on the slot's queue.
+                // A04-0155 — the 481-483 cascade (`WorldGen.cs:64418-64466`):
+                // every triggered neighbour's `KillTile(nx, ny)` runs its own
+                // `KillTile_PlaySounds` + 3× `KillTile_MakeTileDust` at the
+                // child's entry, interleaved with the chain's `genRand.Next`
+                // rolls; the core cascade hook emits them inline on the same
+                // stream (the `projectile_ai_boulder` `cut_tile_kill` shape).
+                // The non-falling `cut_tiles_in_flight_box` callers keep the
+                // plain kill (their audio is the cut layer's recorded skip).
                 let kill = if let Some(ur) = rng.as_unified_random() {
-                    tr_core::edit::kill_tile(world, tx, ty, false, ur)
+                    if port_audio && cracked {
+                        let mut hook = |_: &World,
+                                        ur: &mut tr_core::UnifiedRandom,
+                                        nx: i32,
+                                        ny: i32,
+                                        nt: &tr_core::tile::Tile| {
+                            let dr: &mut dyn DropRng = ur;
+                            cut_tile_kill_audio(p, nt, nx, ny, dr);
+                        };
+                        tr_core::edit::kill_tile_with_cascade_hook(
+                            world, tx, ty, false, ur, &mut hook,
+                        )
+                    } else {
+                        tr_core::edit::kill_tile(world, tx, ty, false, ur)
+                    }
                 } else {
                     tr_core::edit::kill_tile_legacy(world, tx, ty, false)
                 };
@@ -959,5 +1097,195 @@ pub(crate) fn death_place(
         (Some((item, center.x, center.y)), Vec::new())
     } else {
         (None, Vec::new())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tr_core::loot::DropRng;
+    use tr_core::tile::{Tile, FLAG_ACTIVE};
+
+    /// Scripted `DropRng` (the `projectile.rs` `Script` shape): records every
+    /// `(min, max)` draw, replays the roll list, exhausted reads `max - 1`.
+    struct Script {
+        rolls: Vec<i32>,
+        draws: Vec<(i32, i32)>,
+    }
+
+    impl Script {
+        fn with_rolls(rolls: &[i32]) -> Self {
+            Self { rolls: rolls.to_vec(), draws: Vec::new() }
+        }
+    }
+
+    impl DropRng for Script {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            self.draws.push((min, max));
+            if self.rolls.is_empty() { max - 1 } else { self.rolls.remove(0) }
+        }
+        fn next_float(&mut self) -> f32 { 0.5 }
+    }
+
+    fn put(w: &mut World, x: i32, y: i32, kind: u16) {
+        let i = w.index(x, y);
+        w.tiles[i] = Tile { kind, ..Default::default() };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+    }
+
+    fn walker(x: f32, y: f32) -> Projectile {
+        Projectile {
+            owner: 0,
+            tile_collide: true,
+            pos: Vec2::new(x, y),
+            w: 10.0,
+            h: 10.0,
+            ..Default::default()
+        }
+    }
+
+    /// `Dust.NewDust(new Vector2(i*16, j*16), 16, 16, dust)`
+    /// (`Dust.cs:177-197`): the six default draws.
+    const DUST: [(i32, i32); 6] =
+        [(0, 12), (0, 12), (-20, 21), (-20, 21), (0, 3), (-20, 21)];
+
+    /// A04-0083 — the breakable `WorldGen.KillTile` arm of the AI_010 owner
+    /// tile walk (`Projectile.cs:59030`): `KillTile_PlaySounds(fail=false)`
+    /// draws the Dig variation `Next(3)` + pitch `Next(-10, 11)`
+    /// (`WorldGen.cs:67182-67185`, `LegacySoundPlayer.cs:440-450`), the dust
+    /// loop spends 10 `Dust.NewDust` bodies' six draws each
+    /// (`WorldGen.cs:67235-67243`, `Dust.cs:177-197`) on the caller's stream,
+    /// the tile dies, the prepitched cue is queued and the `TileKill` drop
+    /// record is parked on `wants_cut_kill_drops`.
+    #[test]
+    fn a04_0083_owner_tile_walk_kill_spends_sound_and_dust_draws() {
+        let mut w = World::new("a04_0083_kill".into(), 128, 128);
+        put(&mut w, 10, 10, 185);
+        let mut p = walker(160.0, 160.0);
+        let mut rng = Script::with_rolls(&[]);
+        ai010_owner_tile_walk(&mut p, &mut w, 0, &mut rng);
+        assert!(!w.tile(10, 10).unwrap().active(), "the pile is killed (`:59030`)");
+        assert_eq!(p.wants_cut_kill_drops.len(), 1, "the KillTile record is kept");
+        assert_eq!(p.wants_cut_kill_drops[0].kind, 185);
+        assert_eq!(
+            p.wants_sounds_prepitched,
+            vec![(0, 0, 160.0, 160.0, 0.0, 1.0, 2, 10)],
+            "the Dig cue: variation Next(3)=2, pitch Next(-10,11)=10"
+        );
+        let mut want = vec![(0, 3), (-10, 11)];
+        for _ in 0..10 {
+            want.extend(DUST);
+        }
+        assert_eq!(rng.draws, want, "Dig draws then 10 dust bodies");
+    }
+
+    /// A04-0083 — the `WorldGen.SlopeTile` arm (`Projectile.cs:59036-59043`,
+    /// `WorldGen.cs:82277-82292`): a flattenable top slope (stone 1) clears
+    /// the slope, runs `KillTile(fail: true, effectOnly: true)`'s 3-body dust
+    /// loop (`:67235-67243`, default fail amount 3), then `PlaySound(0)`
+    /// (`Next(3)` + `Next(-10, 11)`) and the `SquareTileFrame` tail; the
+    /// slope==0 lift cell is queued.
+    #[test]
+    fn a04_0083_owner_tile_walk_slope_flatten_spends_dust_and_dig_draws() {
+        let mut w = World::new("a04_0083_slope".into(), 128, 128);
+        put(&mut w, 10, 10, 1);
+        let i1010 = w.index(10, 10);
+        w.tiles[i1010].set_slope(1);
+        let mut p = walker(160.0, 160.0);
+        let mut rng = Script::with_rolls(&[]);
+        ai010_owner_tile_walk(&mut p, &mut w, 0, &mut rng);
+        let t = *w.tile(10, 10).unwrap();
+        assert!(t.active() && t.slope() == 0, "the top slope flattens");
+        assert_eq!(
+            p.wants_flatten_lift_cells,
+            vec![(10, 10)],
+            "the slope==0 lift cell"
+        );
+        assert_eq!(
+            p.wants_sounds_prepitched,
+            vec![(0, 0, 160.0, 160.0, 0.0, 1.0, 2, 10)],
+            "the SlopeTile Dig 0 cue"
+        );
+        let mut want: Vec<(i32, i32)> = Vec::new();
+        for _ in 0..3 {
+            want.extend(DUST);
+        }
+        want.extend([(0, 3), (-10, 11)]);
+        assert_eq!(rng.draws, want, "3 fail dust bodies then the Dig draws");
+    }
+
+    /// A04-0155 — the cracked dungeon brick (481-483) cut cascade
+    /// (`WorldGen.cs:64418-64466`): each triggered neighbour's `KillTile(nx,
+    /// ny)` runs its own `KillTile_PlaySounds` (Item127 pitch `Next(-6, 7)`)
+    /// and 3× `KillTile_MakeTileDust` (three six-draw bodies) at the child's
+    /// entry — the core cascade hook emits the nested cell's prepitched cue on
+    /// the caller's `UnifiedRandom` stream (`kill_tile_with_cascade_hook`).
+    #[test]
+    fn a04_0155_cracked_brick_cascade_spends_nested_cell_audio_and_dust() {
+        // A live `UnifiedRandom`-backed `DropRng` (the production shape: the
+        // live `UpdateProjectiles` stream returns `Some(self)`).
+        struct UrRng {
+            ur: tr_core::UnifiedRandom,
+            draws: Vec<(i32, i32)>,
+        }
+        impl DropRng for UrRng {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                self.draws.push((min, max));
+                self.ur.next_range(min, max)
+            }
+            fn next_float(&mut self) -> f32 {
+                self.ur.next_float()
+            }
+            fn as_unified_random(&mut self) -> Option<&mut tr_core::UnifiedRandom> {
+                Some(&mut self.ur)
+            }
+        }
+        // The parent's inline census is 19 draws (pitch + 3 dust bodies);
+        // pick the first seed whose first cascade roll `Next(6)` is 0 so the
+        // neighbour at (11, 10) triggers.
+        let mut seed = 0i32;
+        loop {
+            let mut u = tr_core::UnifiedRandom::new(seed);
+            let _ = u.next_range(-6, 7);
+            for _ in 0..3 {
+                for &(lo, hi) in &DUST {
+                    let _ = u.next_range(lo, hi);
+                }
+            }
+            if u.next_range(0, 6) == 0 {
+                break;
+            }
+            seed += 1;
+        }
+        let mut w = World::new("a04_0155".into(), 128, 128);
+        put(&mut w, 10, 10, 481);
+        put(&mut w, 11, 10, 482);
+        let mut p = Projectile {
+            owner: 0,
+            friendly: true,
+            damage: 10,
+            pos: Vec2::new(160.0, 160.0),
+            w: 16.0,
+            h: 10.0,
+            ..Default::default()
+        };
+        let mut rng = UrRng { ur: tr_core::UnifiedRandom::new(seed), draws: Vec::new() };
+        cut_tiles_in_flight_box_falling(&mut p, &mut w, 0, &mut rng, true);
+        assert!(!w.tile(10, 10).unwrap().active(), "the parent 481 is cut");
+        assert!(!w.tile(11, 10).unwrap().active(), "the cascaded 482 is cut");
+        let mut parent_want = vec![(-6, 7)];
+        for _ in 0..3 {
+            parent_want.extend(DUST);
+        }
+        assert_eq!(
+            rng.draws, parent_want,
+            "the parent cell's inline census: pitch then 3 dust bodies"
+        );
+        let cues = &p.wants_sounds_prepitched;
+        assert_eq!(cues.len(), 2, "parent + cascaded neighbour queue the Item127 cue");
+        for (cue, &(px, py)) in cues.iter().zip(&[(160.0f32, 160.0f32), (176.0, 160.0)]) {
+            assert_eq!((cue.0, cue.1), (2, 127), "SoundID.Item127 (`WorldGen.cs:67132-67135`)");
+            assert_eq!((cue.2, cue.3), (px, py), "the cell origin");
+        }
     }
 }

@@ -152,6 +152,20 @@ def parse_credits(consts):
     """ContentSamples.ModifyNPCIds: credit id per net id."""
     credit = dict(consts)
     s = CS.read_text(encoding="utf-8")
+    # A10-0084 / ContentSamples.cs:1007-1011: `short key = 499; for (int i = 498;
+    # i <= 506; i++) arr[i] = arr[key];` folds a whole range onto one credit id.
+    # Expand it to the literal assignments the loop below already understands.
+    s = re.sub(
+        r"short\s+key\s*=\s*(-?\d+);\s*"
+        r"for\s*\(\s*int\s+i\s*=\s*(-?\d+);\s*i\s*<=\s*(-?\d+);\s*i\+\+\s*\)\s*\{\s*"
+        r"npcBestiaryCreditIdsByNpcNetIds\[i\]\s*=\s*"
+        r"npcBestiaryCreditIdsByNpcNetIds\[key\];\s*\}",
+        lambda m: "".join(
+            f"npcBestiaryCreditIdsByNpcNetIds[{i}] = npcBestiaryCreditIdsByNpcNetIds[{m.group(1)}]; "
+            for i in range(int(m.group(2)), int(m.group(3)) + 1)
+        ),
+        s,
+    )
     for m in re.finditer(
         r"npcBestiaryCreditIdsByNpcNetIds\[(-?\d+)\]\s*=\s*"
         r"npcBestiaryCreditIdsByNpcNetIds\[(-?\d+)\];",
@@ -160,6 +174,13 @@ def parse_credits(consts):
         dst, src = int(m.group(1)), int(m.group(2))
         if src in credit:
             credit[dst] = credit[src]
+    # Never silently drop an assignment shape the parser does not know.
+    for m in re.finditer(r"npcBestiaryCreditIdsByNpcNetIds\[[^\]]+\]\s*=(?!=)[^;]+;", s):
+        assert re.fullmatch(
+            r"npcBestiaryCreditIdsByNpcNetIds\[-?\d+\]\s*=\s*"
+            r"npcBestiaryCreditIdsByNpcNetIds\[-?\d+\];",
+            m.group(0),
+        ), f"unparsed ModifyNPCIds assignment: {m.group(0)}"
     return credit
 
 

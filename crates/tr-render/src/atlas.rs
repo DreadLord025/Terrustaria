@@ -17,11 +17,13 @@ const PLAIN_ALPHA: u8 = 250;
 /// The page bound the atlas actually packs at. Resolution order:
 ///
 /// 1. `TR_ATLAS_MAX_WIDTH` (harness pin; also the fix13 A/B knob), clamped to
-///    `64..=16384` — it overrides everything below and may also lower the
-///    bound. It sets the page WIDTH only: B05 still caps every packed layer
-///    at 8192 px tall, so `16384` can split a tall set (e.g. the
-///    16384x12092 pre-paging set) into several pages — it is not a
-///    single-page layout;
+///    `64..=16384` — it overrides the caller's bound and may also lower it.
+///    When the device limit is known it is itself capped by that limit
+///    (A07-0129), so a pin can lower the page but never ask for one above
+///    what the wgpu device can create. It sets the page WIDTH only: B05 still
+///    caps every packed layer at 8192 px tall, so `16384` can split a tall
+///    set (e.g. the 16384x12092 pre-paging set) into several pages — it is
+///    not a single-page layout;
 /// 2. the adapter's `max_texture_dimension_2d` (capped at the port's 16384),
 ///    probed once in **release** builds — the boot atlas is built before the
 ///    wgpu device exists (`main.rs` builds it, `Gpu::new` runs inside the
@@ -29,23 +31,46 @@ const PLAIN_ALPHA: u8 = 250;
 ///    the boot path is to ask the adapter directly;
 /// 3. the caller's `max_width` (the safe 8192 fallback).
 ///
-/// The device limit is only ever *raised* above the caller's bound, never
-/// lowered: `max_width` is already the strict-GPU floor, and a device below it
-/// cannot draw the retail sheets at all.
+/// A07-0129: the device limit is an UPPER bound, never a floor that raises the
+/// page above it. A device reporting 4096/2048 gets 4096/2048-wide pages (more
+/// array layers) instead of an 8192 page wgpu refuses to create; C# keeps
+/// every `Tiles_*`/`Wall_*` sheet in its own small `Texture2D`
+/// (`Main.cs:60762-60768`), so more, smaller pages are the faithful fallback.
+/// On a device wider than the caller's 8192 bound the page still widens to the
+/// device's limit (up to 16384), as before.
 fn effective_max_width(max_width: u32) -> u32 {
+    effective_max_width_with(max_width, env_page_pin(), page_limit())
+}
+
+/// Pure resolution core of [`effective_max_width`] (split out so the page
+/// bound rules are unit-tested without touching the process-global env/limit).
+fn effective_max_width_with(max_width: u32, pin: Option<u32>, limit: Option<u32>) -> u32 {
+    // The device limit, capped at the port's own 16384 page bound.
+    let device_cap = limit.map(|l| l.min(16384));
     // Rule 1: the env pin is an override, not a floor — it is honoured even
-    // when it lowers the caller's bound or the caller asks for < 8192.
-    if let Some(pin) = env_page_pin() {
-        return pin;
+    // when it lowers the caller's bound or the caller asks for < 8192, but a
+    // known device limit still caps it (A07-0129).
+    if let Some(pin) = pin {
+        return match device_cap {
+            Some(cap) => pin.min(cap),
+            None => pin,
+        };
     }
     // Only the production 8192 floor is device-sized; a smaller `max_width` is
-    // an explicit test/debug page bound and stays exactly as asked (the atlas
-    // unit witnesses pack 100..1024 px pages regardless of the host GPU).
+    // an explicit test/debug page bound and stays as asked (the atlas unit
+    // witnesses pack 100..1024 px pages regardless of the host GPU), capped
+    // only by a known device limit.
     if max_width < 8192 {
-        return max_width;
+        return match device_cap {
+            Some(cap) => max_width.min(cap),
+            None => max_width,
+        };
     }
-    match page_limit() {
-        Some(limit) => limit.max(max_width).min(16384),
+    match device_cap {
+        // A07-0129: cap the page BY the device limit instead of raising the
+        // limit to `max_width` (`limit.max(max_width)` packed 8192 pages on a
+        // 4096-limited adapter, which wgpu then rejects at texture creation).
+        Some(cap) => cap,
         None => max_width,
     }
 }
@@ -1354,5 +1379,95 @@ mod tests {
                 "the right PAD columns of copied page row {row_px} stay clear"
             );
         }
+    }
+
+    /// A07-0129: the device limit is an UPPER bound on the page width, never a
+    /// floor to raise it (`limit.max(max_width)` packed 8192-wide pages on a
+    /// 4096/2048-limited adapter, which wgpu then rejects when the atlas
+    /// texture is created). C# keeps every sheet in its own small `Texture2D`
+    /// (`Main.cs:60762-60768`), so splitting into more, smaller pages is the
+    /// faithful fallback.
+    #[test]
+    fn a07_0129_page_width_is_capped_by_device_limit() {
+        // Production caller bound is 8192.
+        assert_eq!(
+            effective_max_width_with(8192, None, Some(4096)),
+            4096,
+            "a 4096-limited adapter packs 4096 pages, not 8192"
+        );
+        assert_eq!(effective_max_width_with(8192, None, Some(2048)), 2048);
+        assert_eq!(
+            effective_max_width_with(8192, None, Some(16384)),
+            16384,
+            "a 16k adapter still gets the wider page"
+        );
+        assert_eq!(
+            effective_max_width_with(8192, None, Some(65536)),
+            16384,
+            "the port's own 16384 cap still applies"
+        );
+        assert_eq!(
+            effective_max_width_with(8192, None, None),
+            8192,
+            "no probe: the safe 8192 fallback"
+        );
+        // Smaller caller bounds (tests/debug witnesses) stay as asked and are
+        // only capped by a known device limit.
+        assert_eq!(effective_max_width_with(1024, None, Some(4096)), 1024);
+        assert_eq!(effective_max_width_with(1024, None, Some(512)), 512);
+        // The harness pin may lower the bound, but with a known device limit it
+        // never asks for a page the device cannot create; with no probe (debug
+        // tests, limit None) the pin stays the exact override as before.
+        assert_eq!(
+            effective_max_width_with(8192, Some(16384), Some(4096)),
+            4096
+        );
+        assert_eq!(
+            effective_max_width_with(8192, Some(4096), Some(8192)),
+            4096
+        );
+        assert_eq!(
+            effective_max_width_with(8192, Some(16384), None),
+            16384
+        );
+        assert_eq!(
+            effective_max_width_with(8192, Some(2048), Some(8192)),
+            2048
+        );
+    }
+
+    /// A07-0129: a smaller device limit really packs smaller pages and opens
+    /// more of them (the pixel copy stays bounded by the page the GPU creates).
+    #[test]
+    fn a07_0129_smaller_device_limit_splits_into_more_pages() {
+        // Dimensions only: `layout_plan` never reads the RGBA of the sheets.
+        let images: Vec<AtlasImage> = (0..30u32)
+            .map(|i| AtlasImage {
+                name: format!("D_{i}"),
+                width: 1000,
+                height: 800,
+                rgba: Vec::new(),
+                layout: SheetLayout::Raw,
+            })
+            .collect();
+        let white = AtlasImage {
+            name: "__white".into(),
+            width: 4,
+            height: 4,
+            rgba: Vec::new(),
+            layout: SheetLayout::Tile,
+        };
+        let mut counts = Vec::new();
+        for limit in [8192u32, 4096, 2048] {
+            let width = effective_max_width_with(8192, None, Some(limit));
+            let (_, plan) = layout_plan(&images, &white, width);
+            assert_eq!(plan.page_width, limit, "page packs at the device width");
+            assert!(plan.page_width <= limit, "page fits the device limit");
+            counts.push(plan.count);
+        }
+        assert!(
+            counts[0] < counts[1] && counts[1] < counts[2],
+            "a smaller device limit must open more pages: 8192/4096/2048 -> {counts:?}"
+        );
     }
 }

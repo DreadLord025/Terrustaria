@@ -979,6 +979,32 @@ pub fn try_growing_tree_by_type<R: WorldGenRand>(
     try_growing_tree_by_type_phase(world, tree_tile_type, x, y, 0, false, rng, true)
 }
 
+/// `WorldGen.TryGrowingTreeByType(type, x, y, treeHeightAddon, ignoreWalls)`
+/// (`WorldGen.cs:30645-30688`) with an explicit `ignore_walls` — the
+/// `DomeDungeonEntrance.DomeEntrance_TreeOnPillar` call (`ignoreWalls: true`,
+/// `DomeDungeonEntrance.cs:558-562`). Worldgen phase (`generating = true`),
+/// same as [`try_growing_tree_by_type`].
+pub fn try_growing_tree_by_type_ext<R: WorldGenRand>(
+    world: &mut World,
+    tree_tile_type: u16,
+    x: i32,
+    y: i32,
+    tree_height_addon: i32,
+    ignore_walls: bool,
+    rng: &mut R,
+) -> bool {
+    try_growing_tree_by_type_phase(
+        world,
+        tree_tile_type,
+        x,
+        y,
+        tree_height_addon,
+        ignore_walls,
+        rng,
+        true,
+    )
+}
+
 /// The runtime-phase [`try_growing_tree_by_type`] entry (`generating = false`):
 /// the C# runtime tree rolls `genRand.Next(300) == 0 && TryGrowingTreeByType(5,
 /// i, j)` (`WorldGen.cs:75334`, `:75555`) run with `isGeneratingOrLoadingWorld`

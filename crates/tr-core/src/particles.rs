@@ -17,9 +17,12 @@
 //!
 //! Documented drops (each at its site below): the `Main.rand == null`
 //! re-seed, the `Main.netMode == 2` server guard, the dead `Main.NoPooling`
-//! realloc arm (`Main.cs:2279` sets it `false`), and the `shader` /
-//! `customData` record fields (the port has no draw-shader chain; the
-//! `customData` followers live in `UpdateDust`, task S1-E-3).
+//! realloc arm (`Main.cs:2279` sets it `false`), and the `customData` record
+//! field (the `customData` followers live in `UpdateDust`, task S1-E-3).
+//! `shader` (`Dust.cs:49`) is carried as the armor-shader item id in
+//! [`Dust::shader`] (`0` = null; A10-0056: the Meowmere cart spark 2870
+//! draws through `dye::shader_id_for` + the fx dye channel, the other spawn
+//! sites stay dropped until wired).
 //!
 //! The pool draws from the **caller-passed** [`UnifiedRandom`] — the C#'s
 //! global `Main.rand` interleaving across call sites is the S1-A-11 residual,
@@ -73,7 +76,7 @@ pub const DUST_ID_COUNT: i32 = 332;
 /// `cvttss2si` the vanilla runs — NOT Rust's saturating `as i32`. Used by
 /// the `NewDust` cull rectangle (`Dust.cs:102-103`), whose position can drift
 /// to a degenerate value (velocity is never clamped before it moves).
-fn csharp_int_cast(x: f32) -> i32 {
+pub fn csharp_int_cast(x: f32) -> i32 {
     // The in-range window: [-2^31, 2^31). NaN fails `contains`.
     if (-2147483648.0..2147483648.0).contains(&x) {
         x as i32
@@ -122,8 +125,9 @@ impl Color {
 }
 
 /// One dust record — `Dust.cs:11-53` with the three statics moved to
-/// [`DustPool`]. `shader` (`ArmorShaderData`, `Dust.cs:49`) is dropped: the
-/// port has no draw-time shader chain. `customData` (`Dust.cs:51`) is carried
+/// [`DustPool`]. `shader` (`ArmorShaderData`, `Dust.cs:49`) is carried as the
+/// armor-shader item id in [`Dust::shader`] (`0` = null). `customData`
+/// (`Dust.cs:51`) is carried
 /// only for the tag kinds the follower arms read: a `Color`
 /// ([`Dust::custom_color`]), an NPC slot ([`Dust::custom_npc`]), a follower
 /// point ([`Dust::custom_vec`]), an int tag ([`Dust::custom_int`]) and a
@@ -147,6 +151,12 @@ pub struct Dust {
     /// C# `Dust.type` (`Dust.cs:41`).
     pub dust_type: i32,
     pub color: Color,
+    /// C# `Dust.shader` (`Dust.cs:49`) as the armor shader's item id
+    /// (`GameShaders.Armor.GetShaderFromItemId`, A10-0056): `0` = null, else
+    /// a `dye::shader_id_for(kind)` item (2870 = the Meowmere cart's Living
+    /// Rainbow). Cleared on spawn (`Dust.cs:183`) and copied by `CloneDust`
+    /// (`:290`).
+    pub shader: u16,
     /// C# `Dust.customData` when it holds a `Color` (`Dust.cs:51`, `:2347`) —
     /// set ONLY where C# writes `customData = dust.color`
     /// (`ParticleOrchestrator.cs:1175/1188/1203`, `StormLightningParticle.cs:216`,
@@ -214,6 +224,16 @@ pub struct Dust {
     /// ramp-crossing tick exactly (C# branches on the PRE-update `fadeIn`,
     /// `Dust.cs:2158`).
     pub arm_light_scale: Option<f32>,
+    /// Transient per-tick snapshot (NOT a C# `Dust` field): `dust.position`
+    /// at the entry of `dust_physics::type_chain`, BEFORE the arm's
+    /// `customData` Player/Projectile/NPC follower shifts it. The first- and
+    /// second-ladder arms whose `Lighting.AddLight` precedes the follower
+    /// (`Dust.cs:514`/`:574`/`:635`/`:706`/`:724`/`:1516`/`:2291-2303`/
+    /// `:2331`/`:2389`) anchor on this stamp; the post-follower arms
+    /// (27/45, 267, 228/229/279, the 226 `:2352` second light) read the
+    /// stored `position`. `None` = not stamped (direct test records) — the
+    /// light feeds fall back to `position`.
+    pub arm_light_pos: Option<Vec2>,
     /// Transient per-tick flag (NOT a C# `Dust` field): this slot ran the
     /// `Dust.UpdateDust` body this tick (`particles.rs::update_dust_impl`).
     /// The second-chain light feed emits for `lit` slots even when the body
@@ -327,6 +347,11 @@ pub struct DustPool {
     /// `type_chain` 76 arm feeds it through the env delta (W4-d50 wiring,
     /// the d54 ONE-EDIT hunk `84eb739b` — the d130 field union).
     pub snow_dust: i32,
+    /// A05-0115 — `Lighting.AddLight` intents queued by emitters that hold
+    /// no `EntityLights` sink (`ParticleOrchestrator.cs:3635`
+    /// `Spawn_LightningSmall`): `(tile x, tile y, rgb)`. The frame pass
+    /// drains this into the per-frame light list; never read by `Dust` logic.
+    pub pending_lights: Vec<(i32, i32, [f32; 3])>,
     /// The blood gate; `disabled` defaults `true` (`ChildSafety.cs:15`).
     pub child_safety: ChildSafety,
     wet_probe: Option<WetProbe>,
@@ -366,6 +391,7 @@ impl DustPool {
             lava_bubbles: 0,
             sand_storm_count: 0,
             snow_dust: 0,
+            pending_lights: Vec::new(),
             child_safety: ChildSafety::default(),
             wet_probe: None,
         }
@@ -792,6 +818,7 @@ impl DustPool {
                 d.lit = false;
                 d.light_scale_sample = 0.0;
                 d.arm_light_scale = None;
+                d.arm_light_pos = None;
                 d.dust_type = dust_type;
                 d.no_gravity = false;
                 d.color = color;
@@ -803,7 +830,8 @@ impl DustPool {
                 d.frame_x = 10 * dust_type;
                 d.frame_y = 10 * rng.next_max(3);
                 // `dust.shader = null; dust.customData = null;` (`:183-184`) —
-                // `shader` dropped; `customData` clears the tag fields.
+                // `shader` clears to 0 (= null); `customData` clears the tag fields.
+                d.shader = 0;
                 d.custom_color = None;
                 d.custom_npc = None;
                 d.custom_vec = None;
@@ -1050,8 +1078,9 @@ impl DustPool {
                 obj.custom_float = rf.custom_float;
                 obj.custom_player = rf.custom_player;
                 obj.custom_projectile = rf.custom_projectile;
-                // `obj.shader = rf.shader;` (`:290`) — dropped field. `noLightEmittance`, `fullBright`
-                // and `firstFrame` are not in the C# copy list either.
+                obj.shader = rf.shader; // `:290` `obj.shader = rf.shader`
+                // `noLightEmittance`, `fullBright` and `firstFrame` are not in
+                // the C# copy list either.
             }
         }
         num

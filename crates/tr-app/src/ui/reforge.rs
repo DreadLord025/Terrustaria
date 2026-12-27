@@ -82,22 +82,40 @@ pub(crate) fn button_hover_name(slot: &ItemSlot, mouse: Vec2) -> Option<String> 
 }
 
 /// The `[c/hex:text]` snippet split (`ParseMessage`'s colour tags): the
-/// visible chunks in order with their colour — the tag's `RRGGBB` with the
-/// base alpha, or `base` for an untagged gap.
+/// visible chunks in order with their colour — the tag's parsed color, or
+/// `base` for an untagged gap.
+///
+/// A08-0371 / `ColorTagHandler.cs:9-18`: `int.TryParse(options,
+/// AllowHexSpecifier)` accepts 1..8 ASCII hex digits (the low 24 bits are the
+/// RGB; the `new Color(r, g, b)` alpha is 255 other than base). A failed parse
+/// still consumes the tag and yields the default `TextSnippet` colour
+/// (`Color.White`), never swallowing the rest of the string into `base`.
+/// A08-0372: no byte-slicing of `hex`, so non-ASCII options cannot panic.
 fn coded_chunks<'a>(s: &'a str, base: [f32; 4]) -> Vec<(&'a str, [f32; 4])> {
     let mut out = Vec::new();
     let mut rest = s;
     while !rest.is_empty() {
         let (chunk, color, next) = if let Some(tail) = rest.strip_prefix("[c/") {
             match tail.split_once(':') {
-                Some((hex, after)) if hex.len() == 6 => {
+                Some((hex, after)) if !hex.is_empty() => {
                     let end = after.find(']').unwrap_or(after.len());
-                    let rgb = |i: usize| {
-                        u8::from_str_radix(&hex[i..i + 2], 16).unwrap_or(255) as f32 / 255.0
+                    let color = if hex.len() <= 8
+                        && hex.bytes().all(|b| b.is_ascii_hexdigit())
+                    {
+                        let v = u32::from_str_radix(hex, 16).unwrap_or(0);
+                        [
+                            ((v >> 16) & 0xFF) as f32 / 255.0,
+                            ((v >> 8) & 0xFF) as f32 / 255.0,
+                            (v & 0xFF) as f32 / 255.0,
+                            1.0,
+                        ]
+                    } else {
+                        // `new TextSnippet(text)` -> `Color.White`.
+                        [1.0; 4]
                     };
                     (
                         &after[..end],
-                        [rgb(0), rgb(2), rgb(4), base[3]],
+                        color,
                         &after[(end + 1).min(after.len())..],
                     )
                 }
@@ -212,6 +230,10 @@ pub(crate) fn draw(
     mouse_reforge: bool,
     mouse_text_color: u8,
     inv_back: [f32; 4],
+    // A08-0157 — `Main.reforgeItem.favorited` (`ItemSlot.cs:2130-2137`):
+    // context 5 is in `retainFavoriteOnMoveAt`, so a favorited item draws the
+    // gold `Inventory_Back10` frame instead of `Inventory_Back4`.
+    favorited: bool,
     // a10-s04-2: the live HUD pulse. The context-5 slot's icon animates through
     // `ItemSlot.Draw` → `DrawItemIcon` in the C#, so it cannot ride a default
     // pulse (that pinned every animated icon to frame 0).
@@ -240,16 +262,24 @@ pub(crate) fn draw(
     // `:42766` — the label at (100, 270) in `Color(mouseTextColor ×4)`.
     let t = mouse_text_color as f32 / 255.0;
     draw_coded(r, lookups, SLOT_X + 50.0, SLOT_Y, [t, t, t, t], &label);
-    // `:42773` — the context-5 slot (`Inventory_Back4`, `ItemSlot.cs:2222`).
-    slot::draw_slot(
-        r, lookups, slot_item, SLOT_X, SLOT_Y, 5, 0, false, SCALE, inv_back,
-        super::UiPulse {
-            text: mouse_text_color as f32 / 255.0,
-            inventory_back: inv_back,
-            ..pulse
-        },
-        None, -1, true, false,
-    );
+    // `:42773` — the context-5 slot (`Inventory_Back4`, `ItemSlot.cs:2222`;
+    // the favorited arm swaps in `Inventory_Back10`, `:2130-2137`).
+    let slot_pulse = super::UiPulse {
+        text: mouse_text_color as f32 / 255.0,
+        inventory_back: inv_back,
+        ..pulse
+    };
+    if favorited {
+        slot::draw_slot_favorited(
+            r, lookups, slot_item, SLOT_X, SLOT_Y, 5, 0, false, SCALE, inv_back,
+            slot_pulse, None, -1, true, false, None,
+        );
+    } else {
+        slot::draw_slot(
+            r, lookups, slot_item, SLOT_X, SLOT_Y, 5, 0, false, SCALE, inv_back,
+            slot_pulse, None, -1, true, false,
+        );
+    }
 }
 
 // --- witnesses (W4-g57) — WRITTEN NOT RUN (code-only swarm, no compiler) ---
@@ -370,5 +400,82 @@ mod tests {
         assert!((quad[3] - 30.0 * 0.85).abs() < 1e-5);
         assert_eq!(hover_sheet_index(false), 0);
         assert_eq!(hover_sheet_index(true), 1);
+    }
+
+    /// A08-0157 — `ItemSlot.cs:2130-2137`: context 5 retains the favorite flag
+    /// (`retainFavoriteOnMoveAt[5] = true`), so `reforge::draw` must forward
+    /// `reforgeItem.favorited` and use `draw_slot_favorited` when set.
+    #[test]
+    fn a08_0157_reforge_slot_draws_the_favorite_frame() {
+        let src = include_str!("reforge.rs").replace("\r\n", "\n");
+        let start = src.find("pub(crate) fn draw(").expect("reforge::draw");
+        let end = src[start..].find("#[cfg(test)]").expect("tests marker") + start;
+        let draw = &src[start..end];
+        assert!(draw.contains("favorited: bool"));
+        assert!(draw.contains("if favorited {"));
+        assert!(draw.contains("slot::draw_slot_favorited("));
+        assert!(draw.contains("slot::draw_slot("));
+        let mod_src = include_str!("mod.rs").replace("\r\n", "\n");
+        assert!(mod_src.contains(
+            "if let Some((slot_item, cost, scale, hovered, favorited)) = reforge"
+        ));
+        assert!(mod_src.contains("favorited,\n                // a10-s04-2"));
+        let draw_src = include_str!("../app/frame/draw.rs").replace("\r\n", "\n");
+        assert!(draw_src.contains("self.reforge_favorite,"));
+    }
+
+    /// A08-0371 — `ColorTagHandler.cs:9-18`: `int.TryParse(options,
+    /// AllowHexSpecifier)` accepts 1..8 ASCII hex digits and takes the low 24
+    /// bits; a failed parse still yields a White snippet and parsing continues.
+    #[test]
+    fn a08_0371_coded_chunks_matches_colortaghandler_hex_parsing() {
+        let base = [0.5, 0.5, 0.5, 1.0];
+        // 3 hex digits: 0x0ABC -> r=0x00, g=0x0A, b=0xBC, alpha 255.
+        let c = coded_chunks("[c/abc:short]", base);
+        assert_eq!(
+            c,
+            vec![(
+                "short",
+                [0.0, 0x0au8 as f32 / 255.0, 0xbcu8 as f32 / 255.0, 1.0]
+            )]
+        );
+        // 8 hex digits: 0x12345678 -> the low 24 bits 0x345678.
+        let c = coded_chunks("[c/12345678:long]", base);
+        assert_eq!(
+            c,
+            vec![(
+                "long",
+                [
+                    0x34u8 as f32 / 255.0,
+                    0x56u8 as f32 / 255.0,
+                    0x78u8 as f32 / 255.0,
+                    1.0
+                ]
+            )]
+        );
+        // 9 hex digits fails `int.TryParse`: White snippet, later tags parse.
+        let c = coded_chunks("[c/123456789:nine] gap [c/ff0000:red]", base);
+        assert_eq!(
+            c,
+            vec![
+                ("nine", [1.0; 4]),
+                (" gap ", base),
+                ("red", [1.0, 0.0, 0.0, 1.0]),
+            ]
+        );
+        // Non-hex options also fail to White instead of swallowing the rest.
+        let c = coded_chunks("[c/xyz:bad] tail", base);
+        assert_eq!(c, vec![("bad", [1.0; 4]), (" tail", base)]);
+    }
+
+    /// A08-0372 — a `[c/` tag whose options are non-ASCII used to slice `hex`
+    /// by bytes (`&hex[0..2]`) and panic. 6 bytes, byte 2 mid-'é'.
+    #[test]
+    fn a08_0372_coded_chunks_non_ascii_hex_does_not_panic() {
+        let base = [1.0; 4];
+        let c = coded_chunks("[c/a\u{e9}bcd:text]", base);
+        assert_eq!(c, vec![("text", [1.0; 4])]);
+        let c = coded_chunks("[c/\u{e9}\u{e9}\u{e9}:ok]", base);
+        assert_eq!(c, vec![("ok", [1.0; 4])]);
     }
 }

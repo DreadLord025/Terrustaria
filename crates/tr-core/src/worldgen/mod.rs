@@ -36,6 +36,9 @@ mod desert_entrances;
 // (the f64 Vector2D/Utils math + the clamped DungeonBounds rectangle).
 mod dungeon_bounds;
 mod dungeon_control_line;
+// A06-0009: Dome/Tower dungeon entrances (`DomeDungeonEntrance.cs:40-564`,
+// `TowerDungeonEntrance.cs:40-632`) + their pillar/window/wedge/stair helpers.
+mod dungeon_entrances;
 mod dungeon_genvars;
 // W4-f24 room-content slice — the unclaimed dual-dungeon furniture family
 // (cracked-brick patterns, the set clones, the Bookshelves pass). UNWIRED.
@@ -291,9 +294,17 @@ pub(crate) fn hell_chest_shuffle(
 /// `:11287` `Main.slimeRainTime = -genRand.Next(86400*2, 86400*3)` and
 /// `:11292` `Main.cloudBGActive = -genRand.Next(8640, 86400)` — two Reset
 /// draws that sit between the hell-chest shuffle and the ore tiers.
-pub(crate) fn slime_rain_and_cloud_bg(rng: &mut impl ResetDraws) {
-    let _ = rng.reset_range(172_800, 259_200);
-    let _ = rng.reset_range(8_640, 86_400);
+/// A06-0054: returns the rolled statics the C# keeps on `Main`; a
+/// `skyblockWorldGen` world overwrites the slime-rain cooldown with 0 after
+/// the draw (`:11288-11291`), both draws always run in this order.
+pub(crate) fn slime_rain_and_cloud_bg(
+    rng: &mut impl ResetDraws,
+    skyblock: bool,
+) -> (f64, i32) {
+    let slime = -(rng.reset_range(172_800, 259_200) as f64);
+    let slime_rain_time = if skyblock { 0.0 } else { slime };
+    let cloud_bg_active = -rng.reset_range(8_640, 86_400);
+    (slime_rain_time, cloud_bg_active)
 }
 
 /// The ore-tier coin-flips (`WorldGen.cs:11301-11324`), in C# order copper →
@@ -377,7 +388,7 @@ pub fn roll_crimson(
     // `:11272-11285` the hell-chest pick-and-remove.
     let _ = hell_chest_shuffle(&mut rand, flags.contains(SeedFlags::REMIX));
     // `:11287` slime rain, `:11292` cloud background.
-    slime_rain_and_cloud_bg(&mut rand);
+    let _ = slime_rain_and_cloud_bg(&mut rand, flags.contains(SeedFlags::SKYBLOCK));
     // `:11301-11324` the four ore tiers.
     let _ = ore_tier_draws(&mut rand, flags);
     // `:11332` `WorldGen.crimson = genRand.Next(2) == 0`.
@@ -457,6 +468,11 @@ pub fn generate_with_progress_and_sweep<'a>(
     world.seed = opts.seed;
     world.seeds = opts.flags;
     world.micro_seeds = opts.micro_flags;
+    // A09-0130 / `WorldGen.InitializeSecretSeeds` (`WorldGen.cs:570-573`):
+    // `Main.noSpidersSeed = true` when `Variations.noSpiders`
+    // (`noSpiderCaves && !manySpiderCaves`, `:305-315`) — the derived flag the
+    // save byte and the WorldInfo `f[10]` bit 5 mirror.
+    world.no_spiders_seed = world.micro_seeds.no_spiders();
     // `WorldGen.crimson` — the world evil type the passes generate with
     // (W4-g69: the cloud RollRareCloud gate reads it at runtime). W4-f45: the
     // same field is the evil flavour the `.wld` flags block carries
@@ -517,6 +533,9 @@ pub fn generate_with_chest_sweep<'a>(
     // special-world identity the passes generated with.
     world.seeds = opts.flags;
     world.micro_seeds = opts.micro_flags;
+    // A09-0130 / `WorldGen.InitializeSecretSeeds` (`WorldGen.cs:570-573`):
+    // the derived no-spiders flag.
+    world.no_spiders_seed = world.micro_seeds.no_spiders();
     // `WorldGen.crimson` — the world evil type (W4-g69, the cloud lane's
     // RollRareCloud gate reads it; the shop/lang folds keep their rows).
     // W4-f45: the same field is the evil flavour the `.wld` flags block
@@ -805,11 +824,20 @@ mod tests {
                     let t = w.tile(x, y).unwrap();
                     if t.active() && t.kind == 80 {
                         cacti += 1;
-                        assert!(t.frame_y >= 0, "cactus must have a manual frame");
                         // C# `Main.tileFrameImportant[80]` is never set
                         // (`Main.cs:7969-7971` skips 80 between 79 and 81):
                         // cactus 80 is framed by `CactusFrame`, not as
-                        // frame-important.
+                        // frame-important. `TileFrameCosmetic` (hence
+                        // `CactusFrame`) is skipped while generating
+                        // (`WorldGen.cs:82889-82891`, A06-0076), so a cactus
+                        // planted on a fresh air cell keeps frame 0 while one
+                        // re-planted on a killed cell keeps the `KillTile`
+                        // `-1` sentinel; it is framed at runtime.
+                        assert!(
+                            t.frame_y == -1 || (0..=36).contains(&t.frame_y),
+                            "cactus frame_y {} is a valid CactusFrame row or the -1 sentinel",
+                            t.frame_y
+                        );
                         assert!(!w.frame_important[80]);
                     }
                 }
@@ -2206,6 +2234,29 @@ mod tests {
         }
         assert!(seen.0, "the vector covers crimson");
         assert!(seen.1, "the vector covers corruption");
+    }
+
+    /// A06-0054: `slime_rain_and_cloud_bg` returns the C# Reset statics
+    /// (`WorldGen.cs:11287-11292`): negative cooldowns from the two `Next`
+    /// draws in order; skyblock zeroes the slime-rain cooldown after its draw
+    /// while still spending both draws (the cloud value is unchanged).
+    #[test]
+    fn a06_0054_slime_rain_and_cloud_bg_returns_rolled_cooldowns() {
+        let mut oracle = crate::UnifiedRandom::new(12345);
+        let slime_draw = oracle.next_range(172_800, 259_200);
+        let cloud_draw = oracle.next_range(8_640, 86_400);
+
+        let (slime, cloud) =
+            slime_rain_and_cloud_bg(&mut crate::UnifiedRandom::new(12345), false);
+        assert_eq!(slime, -(slime_draw as f64));
+        assert_eq!(cloud, -cloud_draw);
+        assert!((-259_200.0..=-172_800.0).contains(&slime));
+        assert!((-86_400..=-8_640).contains(&cloud));
+
+        let (sky_slime, sky_cloud) =
+            slime_rain_and_cloud_bg(&mut crate::UnifiedRandom::new(12345), true);
+        assert_eq!(sky_slime, 0.0, "skyblock overrides slimeRainTime to 0");
+        assert_eq!(sky_cloud, cloud, "the cloudBGActive draw still happens");
     }
 
     /// c30990: `SecretSeed.DoRainsForAYear` returns the C# weather state

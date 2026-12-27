@@ -18,8 +18,9 @@
 //!
 //! Event sites ported as helpers: `Hurt`'s `13`(knockback)+`16` pair
 //! (`Player.cs:38724-38731`), `HealEffect`'s `35` (`:4511-4518`), the
-//! stealth-edge `84`s (`:25744-25876`, `:44134-44141`, `:44469-44476`) and
-//! `TrySwitchingLoadout`'s `147` (`:5661-5674`).
+//! stealth-edge `84`s (`:25932-25936`, `:25979-25983`, `:26023-26026`,
+//! `:26049-26052`) plus the 3106 hit resets (`:44569-44577`, `:44922-44929`,
+//! A09-0088) and `TrySwitchingLoadout`'s `147` (`:5661-5674`).
 //!
 //! The `36 SyncPlayerZone` / `18 SetTime` BODIES are W4-c27's lane
 //! (`net.rs`'s `PlayerZone`/`SetTime` + apply arms); this module carries the
@@ -458,10 +459,11 @@ pub(crate) fn mana_effect(amount: i32, net_mode: u8, out: &mut Vec<PlayerSend>) 
 }
 
 /// The stealth-edge `84` sites: the C# sends only on the 0/1 REACH edges
-/// (`stealth == 0 && num != stealth`, `Player.cs:25841-25844`'s vortex pair;
-/// the shroomite/psychoscope fade-outs `:25750-25755`/`:25797-25802` send at
-/// the `<= 0` clamp), plus the 3106 stealth-reset `1f` writes
-/// (`:44134-44141`, `:44469-44476`). Returns whether an edge fired.
+/// (`stealth == 0 && num != stealth`, `Player.cs:26023-26026`'s vortex pair;
+/// the shroomite/psychoscope fade-outs `:25932-25936`/`:25979-25983` send at
+/// the `<= 0` clamp). The 3106 hit resets (`:44569-44577`, `:44922-44929`)
+/// are the separate [`stealth_hit_reset`] (no edge test). Returns whether an
+/// edge fired.
 pub(crate) fn stealth_edge(
     before: f32,
     after: f32,
@@ -475,9 +477,12 @@ pub(crate) fn stealth_edge(
     edge
 }
 
-/// The 3106 stealth-reset `84` (`Player.cs:44134-44141`/`:44469-44476`): a
-/// hit while holding item 3106 sets `stealth = 1f` and sends the `84`
-/// UNCONDITIONALLY — no 0/1 edge test (unlike [`stealth_edge`]). L6-13.
+/// The 3106 stealth-reset `84` (`Player.cs:44569-44577`
+/// `ItemCheck_MeleeHitPVP` / `:44922-44929` `ApplyNPCOnHitEffects`): a hit
+/// while holding item 3106 sets `stealth = 1f` and sends the `84`
+/// UNCONDITIONALLY — no 0/1 edge test (unlike [`stealth_edge`]). Wired at
+/// the PvE hit site (`world_sim/editing.rs::resolve_melee_strike`, A09-0088);
+/// the PvP melee path is not ported. L6-13.
 pub(crate) fn stealth_hit_reset(net_mode: u8, out: &mut Vec<PlayerSend>) -> bool {
     if net_mode == 1 {
         out.push(PlayerSend::Stealth { stealth: 1.0 });

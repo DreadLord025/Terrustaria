@@ -88,9 +88,12 @@
 //! `NewDust`; `CloneDust` (`Dust.cs:265-293`) forwards w/h = 0 → 6 more.
 //!
 //! Documented deviations (also `docs/ANALYSIS.md`, S1-D-3 empress):
-//! * the dust VISUALS, sounds (`SoundID.Item160-165`), the
-//!   `Lighting.AddLight` tail (`:47516`) and `GetSpawnSource_ForProjectile`
-//!   are skipped — the dust RNG is still consumed (above);
+//! * A02-0109/A02-0110: the `SoundID.Item160-165` plays ride
+//!   `EmpressOut::sounds` (the adapter drains them to `wants_sound`) and the
+//!   type-267/86..91 dust particles spawn on the live pool through
+//!   `empress_ai_step_with_dust` (the adapter's entry); the pure
+//!   `empress_ai_step` keeps the draw-only path above. `GetSpawnSource_ForProjectile`
+//!   stays folded into the adapter's projectile requests;
 //! * `TargetClosest` is a request marker for the four C# mid-tick call
 //!   sites; the adapter resolves it SYNCHRONOUSLY before the step on
 //!   those ticks (the fishron pre-gate pattern, `npc.rs::ai_120_empress`),
@@ -112,7 +115,8 @@
 #![allow(dead_code)] // the request-only variants stay inert until the 8xx projectile AIs land
 
 use std::f32::consts::PI;
-use tr_core::UnifiedRandom;
+use tr_core::particles::{Color, DustPool, SpawnCtx, DUST_SENTINEL};
+use tr_core::{UnifiedRandom, World};
 
 /// `NPC.SetDefaults` type 636 (`NPC.cs:17232-17250`): 100x100, aiStyle
 /// 120, damage 80, defense 50, lifeMax 70000, knockBackResist 0,
@@ -300,10 +304,33 @@ pub enum EmpressRequest {
     TargetClosest,
 }
 
+/// One `SoundEngine.PlaySound(SoundID.ItemN, Center)` play (`A02-0109`):
+/// `style` is the `LegacySoundStyle(2, style)` number (160..=165), `x`/`y`
+/// the `Center` at the C# call site. The adapter drains each onto
+/// `Npc::wants_sound` as `NpcSoundCue::ItemCue(style)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EmpressSound {
+    pub style: i32,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// A02-0110 — the live-dust sink of `empress_ai_step_with_dust`: the real
+/// `Main.dust` pool, the frame's `SpawnCtx` and the `World` (the
+/// `npc_dust::skeletron_trail` convention). `None` in the impl is the pure
+/// witness mode (the same draws, no pool).
+pub struct EmpressDustEnv<'a> {
+    pub dust: &'a mut DustPool,
+    pub ctx: &'a SpawnCtx,
+    pub world: &'a World,
+}
+
 /// The per-tick output beside the state mutations.
 #[derive(Clone, Debug)]
 pub struct EmpressOut {
     pub requests: Vec<EmpressRequest>,
+    /// A02-0109 — this tick's `SoundID.Item160..165` plays, in C# order.
+    pub sounds: Vec<EmpressSound>,
     /// `this.netUpdate = true` was written this tick.
     pub net_update: bool,
     /// `this.dontTakeDamage = !flag6` (`:47494`).
@@ -506,15 +533,137 @@ fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> V
     (unit.0 * half_w * r, unit.1 * half_h * r)
 }
 
-/// `NPC.AI_120_HallowBoss_DoMagicEffect` (`NPC.cs:46393-46484`) — the
-/// dust RNG consumption ONLY (the visuals are the documented skip).
-/// Per-dust argument order: CircularEdge (1) → scale NextFloat (1) →
+/// `Main.hslToRgb(h, 1f, 0.5f)` as an XNA `Color` (alpha 255): the
+/// byte-quantised `tr_core::tile_light::hsl_to_rgb` floats recovered to
+/// bytes with `round` FIRST (the `npc_ai_style65::hsl_color_scaled`
+/// precedent — a plain cast can truncate a hair-below integer down a byte).
+fn hsl_color(hue: f32) -> Color {
+    let [r, g, b] = tr_core::tile_light::hsl_to_rgb(hue, 1.0, 0.5);
+    Color::new(
+        (r * 255.0).round() as u8,
+        (g * 255.0).round() as u8,
+        (b * 255.0).round() as u8,
+        255,
+    )
+}
+
+/// A02-0109 — queue one `SoundEngine.PlaySound(SoundID.Item{style}, Center)`.
+fn push_sound(out: &mut EmpressOut, s: &EmpressState, style: i32) {
+    let (x, y) = s.center();
+    out.sounds.push(EmpressSound { style, x, y });
+}
+
+/// A02-0110 — `:46601-46620`: the materialize trail (2 × `Dust.NewDust`
+/// type 267, w/h = 100, the post-writes and `Dust.CloneDust`). With
+/// `dust_env` the particles land in the live pool; `None` consumes the
+/// identical 16 draws per dust (the pure witness path, the documented pool
+/// assumption).
+fn materialize_dust_trail(
+    s: &EmpressState,
+    rng: &mut UnifiedRandom,
+    dust_env: Option<&mut EmpressDustEnv<'_>>,
+) {
+    // `float num68 = MathHelper.Lerp(1.3f, 0.7f, Opacity) * Utils.GetLerpValue(0f, 120f, ai[1], clamped: true);`
+    let num68 = lerp(1.3, 0.7, s.opacity()) * get_lerp_value(0.0, 120.0, s.ai1, true);
+    // `Color newColor2 = Main.hslToRgb(this.ai[1] / 180f, 1f, 0.5f);`
+    let new_color = hsl_color(s.ai1 / 180.0);
+    let w = EMPRESS_WIDTH as i32;
+    let h = EMPRESS_HEIGHT as i32;
+    let (cx, cy) = s.center();
+    let Some(de) = dust_env else {
+        for _ in 0..2 {
+            new_dust_draws(rng, w, h);
+            next_vector2_circular(rng, EMPRESS_WIDTH * 3.0, EMPRESS_HEIGHT * 3.0);
+            rng.next_float(); // velocity *= NextFloat() * 0.8f
+            rng.next_float(); // fadeIn 0.6 + NextFloat() * 0.7 * num68
+            new_dust_draws(rng, 0, 0); // CloneDust, Dust.cs:265-293
+        }
+        return;
+    };
+    for _ in 0..2 {
+        let idx = de.dust.new_dust(
+            rng,
+            de.ctx,
+            de.world,
+            glam::Vec2::new(s.x, s.y),
+            w,
+            h,
+            267,
+            0.0,
+            0.0,
+            0,
+            new_color,
+            1.0,
+        );
+        // `position = Center + NextVector2Circular(width * 3f, height * 3f) + (0, -150)`
+        let off = next_vector2_circular(rng, EMPRESS_WIDTH * 3.0, EMPRESS_HEIGHT * 3.0);
+        let vel_mul = rng.next_float() * 0.8;
+        let fade_in = 0.6 + rng.next_float() * 0.7 * num68;
+        if let Some(d) = de.dust.slots_mut().get_mut(idx) {
+            d.position = glam::Vec2::new(cx + off.0, cy + off.1 - 150.0);
+            d.velocity.x *= vel_mul;
+            d.velocity.y *= vel_mul;
+            d.no_gravity = true;
+            d.fade_in = fade_in;
+            d.velocity.y += 3.0;
+            d.scale = 0.35;
+        }
+        if idx != DUST_SENTINEL {
+            // `Dust dust2 = Dust.CloneDust(num69);` then scale /= 2,
+            // fadeIn *= 0.85, color = white.
+            let child = de.dust.clone_dust(rng, de.ctx, de.world, idx);
+            if let Some(d) = de.dust.slots_mut().get_mut(child) {
+                d.scale /= 2.0;
+                d.fade_in *= 0.85;
+                d.color = Color::WHITE;
+            }
+        }
+    }
+}
+
+/// `NPC.AI_120_HallowBoss_DoMagicEffect` (`NPC.cs:46393-46484`). A02-0110:
+/// with `dust_env` the `Dust.NewDustPerfect` particles (type 267, or the
+/// drawn 86..91 gem type for effect 5) spawn on the live pool and take the
+/// per-effect post-writes; `None` keeps the draw-only path.
+/// Per-dust argument order: CircularEdge (1) → velocity NextFloat (1) →
 /// colour NextFloat (1) → scale NextFloat (1) → NewDust's own 6
 /// (`NewDustPerfect` forwards w/h = 0 → clamped 5, `Dust.cs:55-64`).
-fn do_magic_effect_draws(rng: &mut UnifiedRandom, effect_type: i32, progress: f32) {
+fn do_magic_effect(
+    s: &EmpressState,
+    spot: V2,
+    effect_type: i32,
+    progress: f32,
+    rng: &mut UnifiedRandom,
+    dust_env: Option<&mut EmpressDustEnv<'_>>,
+) {
+    let mut num = 4.0f32; // the CircularEdge radius
+    let mut num2 = 1.0f32;
+    let mut fade_in = 0.0f32;
+    let mut num3 = 0.5f32;
     let mut count = 2; // num4, `:46399`
+    let mut dust_type = 267; // num5, `:46400`
     match effect_type {
-        2 | 4 => count = 4, // `:46414`
+        1 => {
+            // `:46403-46407`
+            num2 = 0.5;
+            fade_in = 2.0;
+            num3 = 0.0;
+        }
+        2 | 4 => {
+            // `:46408-46415`
+            num = 50.0;
+            num2 = 0.5;
+            fade_in = 0.0;
+            num3 = 0.0;
+            count = 4;
+        }
+        3 => {
+            // `:46416-46421`
+            num = 30.0;
+            num2 = 0.1;
+            fade_in = 2.5;
+            num3 = 0.0;
+        }
         5 => {
             // `:46422-46436` — progress == 0: count 0, NO draws at all
             // (the customData branch `:46462-46481` is dead code).
@@ -522,7 +671,9 @@ fn do_magic_effect_draws(rng: &mut UnifiedRandom, effect_type: i32, progress: f3
                 count = 0;
             } else {
                 count = 5;
-                rng.next_range(86, 92); // :46430 — drawn even if >= 1 zeroes the count
+                // :46430 — drawn even if >= 1 zeroes the count; it IS the
+                // dust type of the gem bursts (`num5`).
+                dust_type = rng.next_range(86, 92);
             }
             if progress >= 1.0 {
                 count = 0; // :46432-46435
@@ -530,13 +681,145 @@ fn do_magic_effect_draws(rng: &mut UnifiedRandom, effect_type: i32, progress: f3
         }
         _ => {}
     }
-    for _ in 0..count {
-        // `:46440` — the NewDustPerfect ARGUMENTS evaluate first:
-        next_vector2_unit(rng); // NextVector2CircularEdge, Utils.cs:1298-1301
-        rng.next_float(); // the velocity's NextFloat() * (1-num3) + num3
-        rng.next_float(); // hslToRgb(Main.rand.NextFloat(), ...)
-        rng.next_float(); // (NextFloat() * 2 + 2) * num2
-        new_dust_draws(rng, 0, 0); // Dust.cs:55-64 → NewDust(Position, 0, 0, ...)
+    let Some(de) = dust_env else {
+        for _ in 0..count {
+            // `:46440` — the NewDustPerfect ARGUMENTS evaluate first:
+            next_vector2_unit(rng); // NextVector2CircularEdge, Utils.cs:1298-1301
+            rng.next_float(); // the velocity's NextFloat() * (1-num3) + num3
+            rng.next_float(); // hslToRgb(Main.rand.NextFloat(), ...)
+            rng.next_float(); // (NextFloat() * 2 + 2) * num2
+            new_dust_draws(rng, 0, 0); // Dust.cs:55-64 → NewDust(Position, 0, 0, ...)
+        }
+        return;
+    };
+    for i in 0..count {
+        // `:46440` — the ARGUMENTS evaluate before the NewDustPerfect call:
+        let edge = next_vector2_unit(rng); // NextVector2CircularEdge(num, num)
+        let vel_mul = rng.next_float() * (1.0 - num3) + num3;
+        let vel = (edge.0 * num * vel_mul, edge.1 * num * vel_mul);
+        let color = hsl_color(rng.next_float()); // hslToRgb(NextFloat(), 1f, 0.5f)
+        let scale = (rng.next_float() * 2.0 + 2.0) * num2;
+        let idx = de.dust.new_dust_perfect(
+            rng,
+            de.ctx,
+            de.world,
+            glam::Vec2::new(spot.0, spot.1),
+            dust_type,
+            Some(glam::Vec2::new(vel.0, vel.1)),
+            0,
+            color,
+            scale,
+        );
+        // `dust.fadeIn = fadeIn; dust.noGravity = true;`
+        if let Some(d) = de.dust.slots_mut().get_mut(idx) {
+            d.fade_in = fade_in;
+            d.no_gravity = true;
+        }
+        match effect_type {
+            2 | 4 => {
+                // `:46445-46460` — the ring velocity + the palette colour
+                // (alpha halved, alpha byte 127).
+                let rot = PI * 2.0 * (i as f32 / 4.0) + PI / 4.0;
+                let rv = ((rot as f64).cos() as f32, (rot as f64).sin() as f32);
+                let lv = get_lerp_value(1.0, 0.0, progress, true);
+                let num6 = if effect_type == 4 { 0.5f32 } else { 0.0f32 };
+                let c = hsl_color((i as f32 / 5.0 + num6 + progress * 0.5) % 1.0);
+                if let Some(d) = de.dust.slots_mut().get_mut(idx) {
+                    d.scale = 3.0
+                        * get_lerp_value(0.7, 0.0, progress, true)
+                        * get_lerp_value(0.0, 0.3, progress, true);
+                    // `dust.velocity = ToRotationVector2() * 8f * lerp; dust.velocity += velocity * 0.3f;`
+                    d.velocity = glam::Vec2::new(
+                        rv.0 * 8.0 * lv + s.vx * 0.3,
+                        rv.1 * 8.0 * lv + s.vy * 0.3,
+                    );
+                    d.color = Color::new(c.r, c.g, c.b, c.a / 2);
+                    d.alpha = 127;
+                }
+            }
+            5 => {
+                // `:46471-46480` (the progress == 0 arm is unreachable: count 0)
+                let c = hsl_color(progress * 2.0 % 1.0);
+                if let Some(d) = de.dust.slots_mut().get_mut(idx) {
+                    d.color = c;
+                    d.alpha = 0;
+                    d.scale = 1.0;
+                    d.fade_in = 1.3;
+                    // `velocity *= 3f; velocity.X *= 0.1f; velocity += velocity_npc * 1f;`
+                    d.velocity.x = d.velocity.x * 3.0 * 0.1 + s.vx;
+                    d.velocity.y = d.velocity.y * 3.0 + s.vy;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A02-0110 — `NPC.cs:47453-47473`: the despawn fade's 5-dust trail (colour
+/// draw, `Dust.NewDust(position - Size * 0.5f, width * 2, height * 2, 267,
+/// ...)`, then the post-writes + `CloneDust`). With `dust_env` the real
+/// particles spawn on the live pool; `None` consumes the identical 18 draws
+/// per dust (the pure witness path).
+fn despawn_dust_trail(
+    s: &EmpressState,
+    rng: &mut UnifiedRandom,
+    dust_env: Option<&mut EmpressDustEnv<'_>>,
+) {
+    let w = EMPRESS_WIDTH as i32;
+    let h = EMPRESS_HEIGHT as i32;
+    let (cx, cy) = s.center();
+    let Some(de) = dust_env else {
+        for _ in 0..5 {
+            rng.next_float(); // hslToRgb(Main.rand.NextFloat(), ...)
+            new_dust_draws(rng, w * 2, h * 2);
+            next_vector2_circular(rng, EMPRESS_WIDTH, EMPRESS_HEIGHT);
+            rng.next_float(); // velocity *= NextFloat() * 0.8f
+            rng.next_float(); // scale 0.9 + NextFloat() * 1.2
+            rng.next_float(); // fadeIn 0.4 + NextFloat() * 1.2 * num19
+            new_dust_draws(rng, 0, 0); // CloneDust
+        }
+        return;
+    };
+    for _ in 0..5 {
+        // `float num19 = MathHelper.Lerp(1.3f, 0.7f, Opacity);`
+        let num19 = lerp(1.3, 0.7, s.opacity());
+        let new_color = hsl_color(rng.next_float());
+        let idx = de.dust.new_dust(
+            rng,
+            de.ctx,
+            de.world,
+            glam::Vec2::new(s.x - EMPRESS_WIDTH * 0.5, s.y - EMPRESS_HEIGHT * 0.5),
+            w * 2,
+            h * 2,
+            267,
+            0.0,
+            0.0,
+            0,
+            new_color,
+            1.0,
+        );
+        let off = next_vector2_circular(rng, EMPRESS_WIDTH, EMPRESS_HEIGHT);
+        let vel_mul = rng.next_float() * 0.8;
+        let scale = 0.9 + rng.next_float() * 1.2;
+        let fade_in = 0.4 + rng.next_float() * 1.2 * num19;
+        if let Some(d) = de.dust.slots_mut().get_mut(idx) {
+            d.position = glam::Vec2::new(cx + off.0, cy + off.1);
+            d.velocity.x *= vel_mul;
+            d.velocity.y *= vel_mul;
+            d.no_gravity = true;
+            d.scale = scale;
+            d.fade_in = fade_in;
+            d.velocity.y += -2.0;
+            d.scale = 0.35;
+        }
+        if idx != DUST_SENTINEL {
+            let child = de.dust.clone_dust(rng, de.ctx, de.world, idx);
+            if let Some(d) = de.dust.slots_mut().get_mut(child) {
+                d.scale /= 2.0;
+                d.fade_in *= 0.85;
+                d.color = Color::WHITE;
+            }
+        }
     }
 }
 
@@ -589,18 +872,50 @@ fn boss_can_shoot_extra_at(
     true
 }
 
-/// One fixed step of `AI_120_HallowBoss` (`NPC.cs:46514-47517`).
-/// `players` is the ascending-slot slice for the extra-shot scans.
-/// Returns false only via `out.active = false` (the case-13 despawn
-/// early-return, `:47479-47486`, which SKIPS the tail writes).
+/// One fixed step of `AI_120_HallowBoss` (`NPC.cs:46514-47517`) — the PURE
+/// draw-only entry (no pool: the dust RNG rides `new_dust_draws`, the
+/// documented pool assumption). The live adapter runs
+/// [`empress_ai_step_with_dust`]. `players` is the ascending-slot slice for
+/// the extra-shot scans. Returns false only via `out.active = false` (the
+/// case-13 despawn early-return, `:47479-47486`, which SKIPS the tail
+/// writes).
 pub fn empress_ai_step(
     s: &mut EmpressState,
     env: &EmpressEnv,
     rng: &mut UnifiedRandom,
     players: &[EmpressExtraPlayer],
 ) -> EmpressOut {
+    empress_ai_step_impl(s, env, rng, players, None)
+}
+
+/// A02-0110 — the live-dust entry: identical to [`empress_ai_step`] except
+/// the type-267/86..91 `Dust.NewDust`/`NewDustPerfect`/`CloneDust` calls
+/// spawn real particles on `dust` (and pay the C# cull/pressure-band draws)
+/// in `NPC.cs` order.
+#[allow(clippy::too_many_arguments)]
+pub fn empress_ai_step_with_dust(
+    s: &mut EmpressState,
+    env: &EmpressEnv,
+    rng: &mut UnifiedRandom,
+    players: &[EmpressExtraPlayer],
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+) -> EmpressOut {
+    let mut de = EmpressDustEnv { dust, ctx, world };
+    empress_ai_step_impl(s, env, rng, players, Some(&mut de))
+}
+
+fn empress_ai_step_impl(
+    s: &mut EmpressState,
+    env: &EmpressEnv,
+    rng: &mut UnifiedRandom,
+    players: &[EmpressExtraPlayer],
+    mut dust_env: Option<&mut EmpressDustEnv<'_>>,
+) -> EmpressOut {
     let mut out = EmpressOut {
         requests: Vec::new(),
+        sounds: Vec::new(),
         net_update: false,
         dont_take_damage: false,
         active: true,
@@ -716,20 +1031,18 @@ pub fn empress_ai_step(
                     ai1: 0.0,
                 });
             }
-            // :46594-46597 — SoundID.Item161 at tick 10 (skipped).
+            // A02-0109 — `:46594-46597`: `if (this.ai[1] == 10f)
+            // SoundEngine.PlaySound(SoundID.Item161, Center);`
+            if s.ai1 == 10.0 {
+                push_sound(&mut out, s, 161);
+            }
             s.vx *= 0.95;
             s.vy *= 0.95;
             if s.ai1 > 10.0 && s.ai1 < 150.0 {
                 // `:46601-46619` — the 2-dust trail: per dust, NewDust
                 // (6 draws, w/h = 100), Circular (2), velocity (1),
                 // fadeIn (1), CloneDust → NewDust (6) = 16.
-                for _ in 0..2 {
-                    new_dust_draws(rng, EMPRESS_WIDTH as i32, EMPRESS_HEIGHT as i32);
-                    next_vector2_circular(rng, EMPRESS_WIDTH * 3.0, EMPRESS_HEIGHT * 3.0);
-                    rng.next_float(); // velocity *= NextFloat() * 0.8f
-                    rng.next_float(); // fadeIn 0.6 + NextFloat() * 0.7 * num66
-                    new_dust_draws(rng, 0, 0); // CloneDust, Dust.cs:265-293
-                }
+                materialize_dust_trail(s, rng, dust_env.as_deref_mut());
             }
             s.ai1 += 1.0;
             flag5 = false;
@@ -874,16 +1187,28 @@ pub fn empress_ai_step(
         }
         2 => {
             // `:46828-46883` — the prismatic bolts.
-            // :46830-46833 — SoundID.Item164 at tick 0 (skipped).
+            // A02-0109 — `:46830-46833`: Item164 at tick 0.
+            if s.ai1 == 0.0 {
+                push_sound(&mut out, s, 164);
+            }
             let num88 = 90.0 - num17 as f32;
-            let muzzle = (-55.0f32, -30.0f32); // vector36
+            let muzzle = (-55.0f32, -30.0f32); // vector35
             let aim = v_add(target_center, anchor_left);
             if v_dist(s.center(), aim) > num3 {
                 let desired = v_scale(safe_normalize(v_sub(aim, s.center()), (0.0, 0.0)), num2);
                 simple_fly_movement(&mut s.vx, &mut s.vy, desired.0, desired.1, num);
             }
             if s.ai1 < 60.0 {
-                do_magic_effect_draws(rng, 1, get_lerp_value(0.0, 60.0, s.ai1, true));
+                // `:46844` — DoMagicEffect(Center + vector35, 1, ...)
+                let c = s.center();
+                do_magic_effect(
+                    s,
+                    (c.0 + muzzle.0, c.1 + muzzle.1),
+                    1,
+                    get_lerp_value(0.0, 60.0, s.ai1, true),
+                    rng,
+                    dust_env.as_deref_mut(),
+                );
             }
             let num89 = if flag2 { 2 } else { 3 };
             if (s.ai1 as i32) % num89 == 0 && s.ai1 < 60.0 {
@@ -964,12 +1289,30 @@ pub fn empress_ai_step(
         4 => {
             // `:46906-47014` — the ethereal lances.
             let num79 = 20 - num17;
-            // :46910-46913 — SoundID.Item162 at tick 0 (skipped).
+            // A02-0109 — `:46910-46913`: Item162 at tick 0.
+            if s.ai1 == 0.0 {
+                push_sound(&mut out, s, 162);
+            }
             if s.ai1 >= 6.0 && s.ai1 < 54.0 {
                 // `:46914-46918` — the two wing effects, 2 then 4.
                 let p = get_lerp_value(0.0, 100.0, s.ai1, true);
-                do_magic_effect_draws(rng, 2, p);
-                do_magic_effect_draws(rng, 4, p);
+                let c = s.center();
+                do_magic_effect(
+                    s,
+                    (c.0 - 55.0, c.1 - 20.0),
+                    2,
+                    p,
+                    rng,
+                    dust_env.as_deref_mut(),
+                );
+                do_magic_effect(
+                    s,
+                    (c.0 + 55.0, c.1 - 20.0),
+                    4,
+                    p,
+                    rng,
+                    dust_env.as_deref_mut(),
+                );
             }
             let aim = v_add(target_center, anchor_up);
             if v_dist(s.center(), aim) > num3 {
@@ -1069,12 +1412,24 @@ pub fn empress_ai_step(
         }
         5 => {
             // `:47016-47056` — the lasting rainbows.
-            // :47018-47021 — SoundID.Item163 at tick 0 (skipped).
+            // A02-0109 — `:47018-47021`: Item163 at tick 0.
+            if s.ai1 == 0.0 {
+                push_sound(&mut out, s, 163);
+            }
             let num61 = 30.0 - num17 as f32;
-            let wing = (55.0f32, -30.0f32); // vector19
-            let muzzle = v_add(s.center(), wing); // vector20, BEFORE the fly
+            let wing = (55.0f32, -30.0f32); // vector18
+            let muzzle = v_add(s.center(), wing); // vector19, BEFORE the fly
             if s.ai1 < 42.0 {
-                do_magic_effect_draws(rng, 3, get_lerp_value(0.0, 42.0, s.ai1, true));
+                // `:47028` — DoMagicEffect(Center + vector18, 3, ...)
+                let c = s.center();
+                do_magic_effect(
+                    s,
+                    (c.0 + wing.0, c.1 + wing.1),
+                    3,
+                    get_lerp_value(0.0, 42.0, s.ai1, true),
+                    rng,
+                    dust_env.as_deref_mut(),
+                );
             }
             let aim = v_add(target_center, anchor_up);
             if v_dist(s.center(), aim) > num3 {
@@ -1157,7 +1512,8 @@ pub fn empress_ai_step(
                         vy: 0.0,
                         damage: num10,
                         ai0: ai,
-                        ai1: s.who_am_i as f32,
+                        // A02-0039 — stable host uid + 1 (who_am_i is the uid).
+                        ai1: s.who_am_i as f32 + 1.0,
                     });
                     num30 += num29;
                 }
@@ -1190,8 +1546,10 @@ pub fn empress_ai_step(
                 simple_fly_movement(&mut s.vx, &mut s.vy, desired.0, desired.1, num);
             }
             if (s.ai1 as i32) as f32 % num69 == 0.0 && s.ai1 < num70 {
-                // `:47116-47188` — SoundID.Item162 (skipped), then the
-                // DISCARDED NextFloat — it STILL advances the stream.
+                // A02-0109 — `:47118`: SoundID.Item162 at every wall
+                // volley, BEFORE the discarded NextFloat (`:47119`) that
+                // STILL advances the stream.
+                push_sound(&mut out, s, 162);
                 rng.next_float(); // :47119
                 let num71 = (s.ai1 as i32) / (num69 as i32);
                 let mut num72 = 13.0f32;
@@ -1318,9 +1676,19 @@ pub fn empress_ai_step(
             flag6 = !(s.ai1 >= 6.0) || !(s.ai1 <= 40.0);
             let num32 = if s.ai0 != 8.0 { 1 } else { -1 };
             // `:47207` — effect 5 runs EVERY tick (progress 0 → no dust).
-            do_magic_effect_draws(rng, 5, get_lerp_value(40.0, 90.0, s.ai1, true));
+            do_magic_effect(
+                s,
+                s.center(),
+                5,
+                get_lerp_value(40.0, 90.0, s.ai1, true),
+                rng,
+                dust_env.as_deref_mut(),
+            );
             if s.ai1 <= 40.0 {
-                // :47210-47213 — SoundID.Item160 at tick 20 (skipped).
+                // A02-0109 — `:47210-47213`: Item160 at tick 20.
+                if s.ai1 == 20.0 {
+                    push_sound(&mut out, s, 160);
+                }
                 let aim = v_add(target_center, (num32 as f32 * -550.0, 0.0));
                 let desired =
                     v_scale(safe_normalize(v_sub(aim, s.center()), (0.0, 0.0)), num2);
@@ -1353,7 +1721,10 @@ pub fn empress_ai_step(
         10 => {
             // `:47244-47275` — the phase transform.
             let num92 = 20 - num17;
-            // :47247-47250 — SoundID.Item161 at tick 0 (skipped).
+            // A02-0109 — `:47247-47250`: Item161 at tick 0.
+            if s.ai1 == 0.0 {
+                push_sound(&mut out, s, 161);
+            }
             flag6 = !(s.ai1 >= 30.0) || !(s.ai1 <= 170.0);
             s.vx *= 0.95;
             s.vy *= 0.95;
@@ -1383,12 +1754,30 @@ pub fn empress_ai_step(
         }
         11 => {
             // `:47276-47365` — the expert-phase-2 spiral bolts.
-            // :47278-47281 — SoundID.Item162 at tick 0 (skipped).
+            // A02-0109 — `:47278-47281`: Item162 at tick 0.
+            if s.ai1 == 0.0 {
+                push_sound(&mut out, s, 162);
+            }
             let num57 = 20 - num17;
             if s.ai1 >= 6.0 && s.ai1 < 54.0 {
                 let p = get_lerp_value(0.0, 100.0, s.ai1, true);
-                do_magic_effect_draws(rng, 2, p);
-                do_magic_effect_draws(rng, 4, p);
+                let c = s.center();
+                do_magic_effect(
+                    s,
+                    (c.0 - 55.0, c.1 - 20.0),
+                    2,
+                    p,
+                    rng,
+                    dust_env.as_deref_mut(),
+                );
+                do_magic_effect(
+                    s,
+                    (c.0 + 55.0, c.1 - 20.0),
+                    4,
+                    p,
+                    rng,
+                    dust_env.as_deref_mut(),
+                );
             }
             let aim = v_add(target_center, anchor_up);
             if v_dist(s.center(), aim) > num3 {
@@ -1462,7 +1851,8 @@ pub fn empress_ai_step(
             let num21 = 90.0 - num17 as f32;
             let wing = (-55.0f32, -30.0f32); // vector6
             if s.ai1 == 0.0 {
-                // :47371-47375 — SoundID.Item165 (skipped), the rise.
+                // A02-0109 — `:47371-47375`: Item165, then the rise.
+                push_sound(&mut out, s, 165);
                 s.vx = 0.0;
                 s.vy = -12.0;
             }
@@ -1470,7 +1860,16 @@ pub fn empress_ai_step(
             s.vy *= 0.95;
             let flag10 = s.ai1 < 60.0 && s.ai1 >= 10.0;
             if flag10 {
-                do_magic_effect_draws(rng, 1, get_lerp_value(0.0, 60.0, s.ai1, true));
+                // `:47380` — DoMagicEffect(Center + vector6, 1, ...)
+                let c = s.center();
+                do_magic_effect(
+                    s,
+                    (c.0 + wing.0, c.1 + wing.1),
+                    1,
+                    get_lerp_value(0.0, 60.0, s.ai1, true),
+                    rng,
+                    dust_env.as_deref_mut(),
+                );
             }
             let num22 = if flag2 { 4 } else { 6 };
             let num23 = (s.ai1 - 10.0) / 50.0;
@@ -1521,7 +1920,8 @@ pub fn empress_ai_step(
         13 => {
             // `:47417-47491` — the despawn fade.
             if s.ai1 == 0.0 {
-                // :47420-47424 — SoundID.Item165 (skipped), the rise.
+                // A02-0109 — `:47420-47424`: Item165, then the rise.
+                push_sound(&mut out, s, 165);
                 s.vx = 0.0;
                 s.vy = -7.0;
             }
@@ -1545,18 +1945,10 @@ pub fn empress_ai_step(
             }
             s.alpha = (s.alpha + to_direction_int(flag7) * 5).clamp(0, 255); // :47451
             let flag9 = s.alpha == 0 || s.alpha == 255;
-            // `:47453-47471` — the 5-dust trail: colour (1), NewDust
-            // (6, w/h = 200), Circular (2), velocity (1), scale (1),
+            // A02-0110 — `:47453-47473` — the 5-dust trail: colour (1),
+            // NewDust (6, w/h = 200), Circular (2), velocity (1), scale (1),
             // fadeIn (1), CloneDust (6) = 18 per dust.
-            for _ in 0..5 {
-                rng.next_float(); // hslToRgb(Main.rand.NextFloat(), ...)
-                new_dust_draws(rng, EMPRESS_WIDTH as i32 * 2, EMPRESS_HEIGHT as i32 * 2);
-                next_vector2_circular(rng, EMPRESS_WIDTH, EMPRESS_HEIGHT);
-                rng.next_float(); // velocity *= NextFloat() * 0.8f
-                rng.next_float(); // scale 0.9 + NextFloat() * 1.2
-                rng.next_float(); // fadeIn 0.4 + NextFloat() * 1.2 * num19
-                new_dust_draws(rng, 0, 0); // CloneDust
-            }
+            despawn_dust_trail(s, rng, dust_env.as_deref_mut());
             s.ai1 += 1.0;
             if s.ai1 >= 20.0 && flag9 {
                 if s.alpha == 255 {
@@ -2320,7 +2712,7 @@ mod tests {
         match dances[0] {
             EmpressRequest::Projectile { ai0, ai1, x, y, damage, .. } => {
                 assert_eq!(ai0, want);
-                assert_eq!(ai1, 42.0f32); // whoAmI rides ai[1]
+                assert_eq!(ai1, 43.0f32); // A02-0039: whoAmI (uid) + 1 rides ai[1]
                 assert_eq!(x, 0.0f32); // muzzle = centre + (0,-100)
                 assert_eq!(y, -100.0f32);
                 assert_eq!(damage, 50); // classic sun-dance remap
@@ -2810,5 +3202,263 @@ mod tests {
         assert_eq!(rng, witness, "4448 draws over the materialize");
         assert_eq!(s.ai0, 1.0);
         assert_eq!(s.ai1, 0.0);
+    }
+
+    /// A02-0109 — `NPC.cs:46594-46597`, `:46830-46833`, `:46910-46913`,
+    /// `:47018-47021`, `:47118`, `:47210-47213`, `:47247-47250`,
+    /// `:47278-47281`, `:47371-47375`, `:47420-47424`: every
+    /// `SoundEngine.PlaySound(SoundID.Item16x, Center)` site queues its
+    /// LegacySoundStyle style (160..165) on `EmpressOut::sounds` on the exact
+    /// C# tick, at the boss Centre.
+    #[test]
+    fn a02_0109_empress_sound_cues_match_the_csharp_sites() {
+        let styles =
+            |out: &EmpressOut| -> Vec<i32> { out.sounds.iter().map(|s| s.style).collect() };
+        let env = env_night();
+        // case 0 — Item161 only at ai[1] == 10 (`:46594`).
+        for (ai1, want) in [(9.0, vec![]), (10.0, vec![161]), (11.0, vec![])] {
+            let mut s = state_at_center(100.0, 200.0);
+            s.ai1 = ai1;
+            let out = empress_ai_step(&mut s, &env, &mut UnifiedRandom::new(1), &[]);
+            assert_eq!(styles(&out), want, "case 0 ai1 {ai1}");
+            if ai1 == 10.0 {
+                assert_eq!((out.sounds[0].x, out.sounds[0].y), (100.0, 200.0), "Center");
+            }
+        }
+        // case 2 — Item164 at tick 0 (`:46830`).
+        for (ai1, want) in [(0.0, vec![164]), (1.0, vec![])] {
+            let mut s = state_at_center(0.0, 0.0);
+            s.ai0 = 2.0;
+            s.ai1 = ai1;
+            let out = empress_ai_step(&mut s, &env, &mut UnifiedRandom::new(1), &[]);
+            assert_eq!(styles(&out), want, "case 2 ai1 {ai1}");
+        }
+        // case 4 — Item162 at tick 0 (`:46910`).
+        for (ai1, want) in [(0.0, vec![162]), (1.0, vec![])] {
+            let mut s = state_at_center(0.0, 0.0);
+            s.ai0 = 4.0;
+            s.ai1 = ai1;
+            let out = empress_ai_step(&mut s, &env, &mut UnifiedRandom::new(1), &[]);
+            assert_eq!(styles(&out), want, "case 4 ai1 {ai1}");
+        }
+        // case 5 — Item163 at tick 0 (`:47018`).
+        for (ai1, want) in [(0.0, vec![163]), (1.0, vec![])] {
+            let mut s = state_at_center(0.0, 0.0);
+            s.ai0 = 5.0;
+            s.ai1 = ai1;
+            let out = empress_ai_step(&mut s, &env, &mut UnifiedRandom::new(1), &[]);
+            assert_eq!(styles(&out), want, "case 5 ai1 {ai1}");
+        }
+        // case 7 — Item162 on every wall volley (`:47118`), classic cadence
+        // 60 (`num69`), volleys at 0/60/120/180 (`< 240`); the sound sits
+        // BEFORE the 3200-px spawn gate, so a far target still hears it.
+        for (ai1, want) in [(0.0, vec![162]), (60.0, vec![162]), (59.0, vec![])] {
+            let mut s = state_at_center(0.0, 0.0);
+            s.ai0 = 7.0;
+            s.ai1 = ai1;
+            let mut far = env;
+            far.target_cx = 9000.0;
+            let out = empress_ai_step(&mut s, &far, &mut UnifiedRandom::new(1), &[]);
+            assert_eq!(styles(&out), want, "case 7 ai1 {ai1}");
+        }
+        // case 8/9 — Item160 only at ai[1] == 20 (`:47210`).
+        for (ai0, ai1, want) in [
+            (8.0, 20.0, vec![160]),
+            (9.0, 20.0, vec![160]),
+            (8.0, 19.0, vec![]),
+            (8.0, 41.0, vec![]),
+        ] {
+            let mut s = state_at_center(0.0, 0.0);
+            s.ai0 = ai0;
+            s.ai1 = ai1;
+            let out = empress_ai_step(&mut s, &env, &mut UnifiedRandom::new(1), &[]);
+            assert_eq!(styles(&out), want, "case {ai0} ai1 {ai1}");
+        }
+        // case 10 — Item161 at tick 0 (`:47247`).
+        for (ai1, want) in [(0.0, vec![161]), (1.0, vec![])] {
+            let mut s = state_at_center(0.0, 0.0);
+            s.ai0 = 10.0;
+            s.ai1 = ai1;
+            let out = empress_ai_step(&mut s, &env, &mut UnifiedRandom::new(1), &[]);
+            assert_eq!(styles(&out), want, "case 10 ai1 {ai1}");
+        }
+        // case 11 — Item162 at tick 0 (`:47278`).
+        for (ai1, want) in [(0.0, vec![162]), (1.0, vec![])] {
+            let mut s = state_at_center(0.0, 0.0);
+            s.ai0 = 11.0;
+            s.ai1 = ai1;
+            let out = empress_ai_step(&mut s, &env, &mut UnifiedRandom::new(1), &[]);
+            assert_eq!(styles(&out), want, "case 11 ai1 {ai1}");
+        }
+        // case 12 — Item165 at tick 0 (`:47371`).
+        for (ai1, want) in [(0.0, vec![165]), (1.0, vec![])] {
+            let mut s = state_at_center(0.0, 0.0);
+            s.ai0 = 12.0;
+            s.ai1 = ai1;
+            let out = empress_ai_step(&mut s, &env, &mut UnifiedRandom::new(1), &[]);
+            assert_eq!(styles(&out), want, "case 12 ai1 {ai1}");
+        }
+        // case 13 — Item165 at tick 0 (`:47420`), before the early return.
+        for (ai1, want) in [(0.0, vec![165]), (1.0, vec![])] {
+            let mut s = state_at_center(0.0, 0.0);
+            s.ai0 = 13.0;
+            s.ai1 = ai1;
+            let out = empress_ai_step(&mut s, &env, &mut UnifiedRandom::new(1), &[]);
+            assert_eq!(styles(&out), want, "case 13 ai1 {ai1}");
+        }
+    }
+
+    /// A02-0110 — `NPC.cs:46601-46619`, `:46393-46484`, `:47453-47472`: the
+    /// live-dust entry spawns the real type-267/86..91 particles in C# order
+    /// and pays the exact same stream as the pure witness (fresh pool below
+    /// the pressure bands, permissive ctx).
+    #[test]
+    fn a02_0110_empress_dust_spawns_on_the_live_pool_in_csharp_order() {
+        fn active_dusts(pool: &DustPool) -> Vec<tr_core::particles::Dust> {
+            pool.slots().iter().filter(|d| d.active).copied().collect()
+        }
+        let w = tr_core::World::new("a02_0110".into(), 200, 120);
+        let ctx = crate::npc::permissive_dust_ctx(&w);
+        let env = env_night();
+
+        // (1) The materialize trail (case 0, ai1 = 50): 2 dusts + 2 clones.
+        let mut s_pure = state_at_center(800.0, 600.0);
+        s_pure.ai0 = 0.0;
+        s_pure.ai1 = 50.0;
+        s_pure.alpha = 80;
+        let mut s_live = s_pure;
+        let mut rng_pure = UnifiedRandom::new(7);
+        let mut rng_live = rng_pure.clone();
+        let out_pure = empress_ai_step(&mut s_pure, &env, &mut rng_pure, &[]);
+        let mut pool = DustPool::new();
+        let out_live = empress_ai_step_with_dust(
+            &mut s_live,
+            &env,
+            &mut rng_live,
+            &[],
+            &mut pool,
+            &ctx,
+            &w,
+        );
+        assert_eq!(rng_live, rng_pure, "the live dust pays the identical draws");
+        assert_eq!(s_live.ai1, s_pure.ai1);
+        assert_eq!(s_live.alpha, s_pure.alpha);
+        assert_eq!(out_live.sounds.len(), out_pure.sounds.len());
+        let dusts = active_dusts(&pool);
+        assert_eq!(dusts.len(), 4, "2 NewDust + 2 CloneDust");
+        for d in &dusts {
+            assert_eq!(d.dust_type, 267);
+            assert!(d.no_gravity);
+            // Center + NextVector2Circular(300, 300) + (0, -150).
+            assert!((d.position.x - 800.0).abs() <= 300.0);
+            assert!((d.position.y - 450.0).abs() <= 300.0);
+        }
+        for i in 0..2 {
+            let src = &dusts[i * 2];
+            let child = &dusts[i * 2 + 1];
+            assert_eq!(src.scale, 0.35);
+            assert!((0.6..1.3).contains(&src.fade_in), "fadeIn {}", src.fade_in);
+            assert_eq!(child.scale, 0.35 / 2.0);
+            assert!((child.fade_in - src.fade_in * 0.85).abs() < 1e-6);
+            assert_eq!(child.color, Color::WHITE);
+        }
+
+        // (2) DoMagicEffect effect 2 (`:46445-46460`): 4 type-267 ring
+        // dusts, alpha 127, colour alpha halved, fadeIn 0, same draws.
+        let s = EmpressState {
+            vx: 1.5,
+            vy: -2.0,
+            ..state_at_center(800.0, 600.0)
+        };
+        let mut pool2 = DustPool::new();
+        let mut rng_p = UnifiedRandom::new(11);
+        let mut rng_l = rng_p.clone();
+        do_magic_effect(&s, (745.0, 580.0), 2, 0.25, &mut rng_p, None);
+        {
+            let mut de = EmpressDustEnv {
+                dust: &mut pool2,
+                ctx: &ctx,
+                world: &w,
+            };
+            do_magic_effect(&s, (745.0, 580.0), 2, 0.25, &mut rng_l, Some(&mut de));
+        }
+        assert_eq!(rng_l, rng_p, "effect 2 draws");
+        let dusts2 = active_dusts(&pool2);
+        assert_eq!(dusts2.len(), 4);
+        for d in &dusts2 {
+            assert_eq!(d.dust_type, 267);
+            assert_eq!(d.alpha, 127);
+            assert_eq!(d.color.a, 127, "dust.color.A /= 2");
+            assert!(d.no_gravity);
+            assert_eq!(d.fade_in, 0.0);
+            assert_eq!(d.position, glam::Vec2::new(745.0, 580.0));
+            assert!(d.scale > 1.0, "scale {}", d.scale);
+        }
+
+        // (3) DoMagicEffect effect 5 (`:46422-46436`, `:46471-46480`): the
+        // progress == 0 tick draws nothing; progress 0.5 draws the gem type
+        // Next(86, 92) + 5 gem dusts (alpha 0, scale 1, fadeIn 1.3).
+        let mut pool3 = DustPool::new();
+        let mut rng_p0 = UnifiedRandom::new(3);
+        let before = rng_p0.clone();
+        do_magic_effect(&s, (800.0, 600.0), 5, 0.0, &mut rng_p0, None);
+        assert_eq!(rng_p0, before, "progress == 0 draws nothing");
+        let mut rng_p = UnifiedRandom::new(13);
+        let mut rng_l = rng_p.clone();
+        let mut probe = rng_p.clone();
+        let gem = probe.next_range(86, 92); // the type draw that precedes the loop (do_magic_effect draws it itself)
+        do_magic_effect(&s, (800.0, 600.0), 5, 0.5, &mut rng_p, None);
+        {
+            let mut de = EmpressDustEnv {
+                dust: &mut pool3,
+                ctx: &ctx,
+                world: &w,
+            };
+            do_magic_effect(&s, (800.0, 600.0), 5, 0.5, &mut rng_l, Some(&mut de));
+        }
+        assert_eq!(rng_l, rng_p, "effect 5 draws");
+        let dusts3 = active_dusts(&pool3);
+        assert_eq!(dusts3.len(), 5);
+        for d in &dusts3 {
+            assert_eq!(d.dust_type, gem, "num5 = Main.rand.Next(86, 92)");
+            assert_eq!(d.alpha, 0);
+            assert_eq!(d.scale, 1.0);
+            assert_eq!(d.fade_in, 1.3);
+            assert_eq!(d.position, glam::Vec2::new(800.0, 600.0));
+        }
+
+        // (4) Despawn trail (case 13, ai1 = 5, alpha 100): 5 dusts + 5 clones.
+        let mut s_pure = state_at_center(800.0, 600.0);
+        s_pure.ai0 = 13.0;
+        s_pure.ai1 = 5.0;
+        s_pure.alpha = 100;
+        let mut s_live = s_pure;
+        let mut rng_pure = UnifiedRandom::new(17);
+        let mut rng_live = rng_pure.clone();
+        let _ = empress_ai_step(&mut s_pure, &env, &mut rng_pure, &[]);
+        let mut pool4 = DustPool::new();
+        let _ = empress_ai_step_with_dust(
+            &mut s_live,
+            &env,
+            &mut rng_live,
+            &[],
+            &mut pool4,
+            &ctx,
+            &w,
+        );
+        assert_eq!(rng_live, rng_pure, "the despawn trail pays 90 draws");
+        assert_eq!(s_live.alpha, s_pure.alpha);
+        assert_eq!(s_live.ai1, s_pure.ai1);
+        let dusts4 = active_dusts(&pool4);
+        assert_eq!(dusts4.len(), 10, "5 NewDust + 5 CloneDust");
+        for i in 0..5 {
+            let src = &dusts4[i * 2];
+            let child = &dusts4[i * 2 + 1];
+            assert_eq!(src.dust_type, 267);
+            assert!(src.no_gravity);
+            assert_eq!(src.scale, 0.35);
+            assert_eq!(child.scale, 0.35 / 2.0);
+            assert_eq!(child.color, Color::WHITE);
+        }
     }
 }

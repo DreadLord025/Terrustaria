@@ -31,8 +31,9 @@
 //! (`:36617-36621`) DO draw here — they change the placed tile, not the
 //! loot. The `dualDungeons` desert-loot alternation
 //! (`:36450-36454`) is ported (world state `desert_chest_loot_state`);
-//! `SkipOnDualDungeons` (`:36475-36478`) needs the dungeon pass's
-//! `DualDungeonSetup`/sets and stays unported. The `notTheBees` beach band
+//! `SkipOnDualDungeons` (`:36475-36478`) clears `flag21` via the world-derived
+//! `tile_runner::DualDungeonVeto` (same bounds + allDungeons sets as the
+//! Dunes setup, no RNG). The `notTheBees` beach band
 //! (`:36465-36479`) draws here; the `Main.starGame` /
 //! `vampireSeed` / `rainbowStuff` loot arms ride the hook's deferrals.
 //! `PlaceChest`'s `TileObject.CanPlace` is the port's `edit::place_chest`
@@ -231,6 +232,18 @@ pub(crate) fn add_buried_chest(
     if flags.anniversary {
         num *= 3;
     }
+    // `:36475-36478` — `SkipOnDualDungeons(i, num7)` runs inside the
+    // notTheBees beach band; build the dual-dungeon veto once per attempt
+    // when that seed combo is live (the probe draws no RNG).
+    let dual_skip = if flags.dual_dungeons
+        && flags.not_the_bees
+        && !flags.remix
+        && !flags.dont_starve
+    {
+        super::tile_runner::DualDungeonVeto::for_world(world)
+    } else {
+        None
+    };
     for k in j..world.height - 10 {
         // `mainItemInChest` is the parameter; each scan row re-reads it
         // (`int num10 = 0; … if (mainItemInChest >= 0) num10 = mainItemInChest;`).
@@ -402,9 +415,16 @@ pub(crate) fn add_buried_chest(
             {
                 flag21 = true;
             }
-            // `:36475-36478` — `SkipOnDualDungeons(i, num7)` clears the flag;
-            // the probe needs the dungeon pass's `DualDungeonSetup` + tile
-            // sets (not carried here) and draws no RNG.
+            // `:36475-36478` — `SkipOnDualDungeons(i, num7)` clears the flag
+            // when the cell lies inside any potential dungeon outer bounds and
+            // is a considered dungeon/cracked tile or dungeon wall/edge/glass
+            // wall (`allDungeons: true`); draws no RNG.
+            if dual_skip
+                .as_ref()
+                .is_some_and(|dual| dual.skip_on_dual_dungeons(world, i, num7))
+            {
+                flag21 = false;
+            }
         }
         // `:36480-36504` — the ice arm (flag2).
         let mut flag2 = false;
@@ -564,8 +584,18 @@ pub(crate) fn add_buried_chest(
         let boulder_under = [ax, ax + 1].iter().any(|&xx| {
             world.tile(xx, ay + 2).is_some_and(|t| SET_BOULDERS.has(t.kind))
         });
+        // A06-0065 / `TileObject.CanPlace` (`TileObject.cs:388`): the
+        // AnchorBottom test reads the LIVE `Main.tileSolid[type]` table. The
+        // static `TILE_SOLID` behind `place_chest` ignores the pass windows
+        // (162/232 non-solid in the temple/water-chest slots), so a floor
+        // cell lifted by a live slot refuses the placement here.
+        let floor_window_refused = [ax, ax + 1].iter().any(|&xx| {
+            world
+                .tile(xx, ay + 2)
+                .is_some_and(|t| t.active() && !world.tile_solid_live(t.kind))
+        });
         let mut placed = false;
-        if !boulder_under {
+        if !boulder_under && !floor_window_refused {
             let near = not_near_other_chests && near_other_chests(world, ax - 1, ay);
             if !near {
                 placed = place_chest(world, ax, ay + 1, chest_tile_type, num9).is_some();
@@ -1171,5 +1201,64 @@ mod tests {
         }
         assert_eq!(p.main_item, item, "the ice arm drew SelectRandom + the 1/20 override");
         assert_eq!(rng.0, rep.0, "the ice arm draws Next(7) then Next(20)");
+    }
+
+    /// A06-0103 / `WorldGen.cs:36475-36478,25363-25379`: `SkipOnDualDungeons`
+    /// clears the notTheBees beach-band `flag21` when the floor cell lies in
+    /// any potential dungeon outer bounds and is a considered dungeon tile or
+    /// carries a dungeon wall/edge/glass wall (`allDungeons: true`), drawing
+    /// no RNG. Left bounds on 800×500 (surface 125): x 40..359, y 135..290;
+    /// right bounds x 440..760.
+    #[test]
+    fn a06_0103_skip_on_dual_dungeons_clears_flag21() {
+        use crate::seeds::MicroSeedFlags;
+        let place_at = |x: i32, floor_kind: u16, floor_wall: u16, dual: bool| {
+            let mut world = pocket_world();
+            for y in 196..200 {
+                for xx in (x - 3)..=(x + 3) {
+                    let idx = world.index(xx, y);
+                    world.tiles[idx].flags &= !FLAG_ACTIVE;
+                }
+            }
+            let f = world.index(x, 200);
+            world.tiles[f].kind = floor_kind;
+            world.tiles[f].wall = floor_wall;
+            if dual {
+                world.micro_seeds = MicroSeedFlags::from(MicroSeedFlags::DUAL_DUNGEONS);
+            }
+            let f = ChestSeedFlags { not_the_bees: true, dual_dungeons: dual, ..flags() };
+            let mut hell = 0usize;
+            add_buried_chest(
+                &mut world, x, 196, 0, false, -1, false, 0,
+                100.0, 200.0, f, 500, 0, &mut hell, &[], &mut Rng(42),
+            )
+        };
+        // Dungeon wall 7 in the left outer bounds clears flag21: the stone
+        // floor skips the ice arm (default style 1 instead of style 11).
+        let p = place_at(50, 1, 7, true).expect("chest places");
+        assert!(!p.flag2, "dungeon wall in bounds clears flag21");
+        assert_eq!((p.kind, p.style), (21, 1));
+        // Active considered dungeon tile (41, MAIN_TILE_DUNGEON) in bounds.
+        let p = place_at(50, 41, 0, true).expect("chest places");
+        assert!(!p.flag2, "dungeon brick in bounds clears flag21");
+        assert_eq!((p.kind, p.style), (21, 1));
+        // Glass wall 21 and Snow window edge wall 31 (style-set arm).
+        for wall_id in [21u16, 31] {
+            let p = place_at(50, 1, wall_id, true).expect("chest places");
+            assert!(!p.flag2, "wall {wall_id} in bounds clears flag21");
+            assert_eq!((p.kind, p.style), (21, 1));
+        }
+        // Control: same cell without a dungeon tile/wall takes the ice arm.
+        let p = place_at(50, 1, 0, true).expect("chest places");
+        assert!(p.flag2, "plain floor keeps the beach-band ice arm");
+        assert_eq!((p.kind, p.style), (21, 11));
+        // Control: dungeon wall in the centre gap (outside both outer rects).
+        let p = place_at(400, 1, 7, true).expect("chest places");
+        assert!(p.flag2, "outside potential dungeon bounds no skip");
+        assert_eq!((p.kind, p.style), (21, 11));
+        // Control: classic world (dual off) with the same wall.
+        let p = place_at(50, 1, 7, false).expect("chest places");
+        assert!(p.flag2, "classic world has no dual skip");
+        assert_eq!((p.kind, p.style), (21, 11));
     }
 }

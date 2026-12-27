@@ -227,8 +227,10 @@
 //!   (AI_199). PORTED — rowed by W4-d20.
 //! * `:40721` — site 39, the 567/568 SporeTrap's
 //!   `AddLight(Center, 0.2·n, 0.275·n, 0.075·n)` (AI_105 head). PORTED
-//!   round 3 — rowed by W4-d11; the head reads `(1-alpha/255)·scale`, dark
-//!   at the alpha-255 spawn until the AI arm's fade runs.
+//!   round 3 — rowed by W4-d11; the head reads `(1-alpha/255)·scale`
+//!   BEFORE the tick's fade/breathing writes, so the feed reads the
+//!   pre-step `prev_alpha`/`prev_scale` (audit 4 A04-0098); dark at the
+//!   alpha-255 spawn tick.
 //! * `:41183` — site 40, the AI_196_Petal early-return
 //!   `AddLight(Center, vector)` (`ai[0] < 20 && ai[0] >= 10`). The reaching
 //!   kinds are 1038/1116 (aiStyle 196); the rowed 248 FlowerPowPetal is
@@ -846,11 +848,13 @@ pub(crate) fn proj_lights_a_ctx(
         out.push((cx, cy, [1.0, 0.0, 0.0]));
     } else if p.kind == 567 || p.kind == 568 {
         // `:40719-40721` — AI_105_SporeSac's HEAD: `num = (1 - alpha/255) *
-        // scale`, then `(0.2·n, 0.275·n, 0.075·n)` at the centre — before
-        // every state write, so the post-step slot reads it directly. Rowed
-        // by W4-d11 (aiStyle 105, alpha 255 → dark at the spawn state until
-        // the AI arm's fade runs — the e6 ported-but-dark precedent).
-        let n = (1.0 - p.alpha as f32 / 255.0) * p.scale;
+        // scale`, then `(0.2·n, 0.275·n, 0.075·n)` at the centre — BEFORE the
+        // same tick's breathing scale write (`:40730`/`:40734`) and the
+        // alpha fade (`:40831`/`:40782`), so the feed reads the sub-step's
+        // PRE values (`prev_alpha`/`prev_scale`, audit 4 A04-0098). Rowed
+        // by W4-d11 (aiStyle 105, alpha 255 → dark at the spawn tick until
+        // the AI arm's fade runs).
+        let n = (1.0 - p.prev_alpha as f32 / 255.0) * p.prev_scale;
         out.push((cx, cy, [0.2 * n, 0.275 * n, 0.075 * n]));
     } else if p.kind == 1038 || p.kind == 1116 {
         // `:41141-41189` — AI_196_Petal. `vector` = (0.5, 0, 0.2) for the
@@ -1064,11 +1068,11 @@ pub(crate) fn proj_lights_a_ctx(
         }
         out.push((cx, cy, rgb));
     } else if (715..=718).contains(&p.kind) {
-        // `:53802` — AI_147_Celeb2Rocket's head:
+        // A07-0186 / `:53802` — AI_147_Celeb2Rocket's head:
         // `AddLight(Center, GetCeleb2Color().ToVector3() * 0.5f)`. The
-        // palette is the `(int)ai[0]` switch (`:53451-53464`); the
-        // `Color.Transparent` default is (255,255,255,0), and ToVector3()
-        // ignores alpha → (1,1,1)·0.5 = (0.5,0.5,0.5) (still appended).
+        // palette is the `(int)ai[0]` switch (`:53451-53464`); the FNA
+        // `Color.Transparent` default is `new Color(0)` = (0,0,0,0), so
+        // ToVector3() is (0,0,0) → zero light (still appended).
         let c = celeb2_color(p.ai[0] as i32);
         out.push((
             cx,
@@ -1185,10 +1189,10 @@ fn phase_multi_lerp(percent: f32, palette: &[[u8; 3]]) -> [u8; 3] {
     [l(a[0], b[0]), l(a[1], b[1]), l(a[2], b[2])]
 }
 
-/// `Projectile.GetCeleb2Color` (`Projectile.cs:53451-53464`): the
-/// `(int)ai[0]` palette — XNA's named colours as bytes. The default is
-/// `Color.Transparent` (255,255,255,0); `Color.ToVector3()` ignores alpha,
-/// so the default light is (1,1,1)·0.5 = (0.5,0.5,0.5), not black.
+/// A07-0186 / `Projectile.GetCeleb2Color` (`Projectile.cs:53451-53464`): the
+/// `(int)ai[0]` palette — FNA's named colours as bytes. The default is
+/// `Color.Transparent` = `new Color(0)` = (0,0,0,0) (FNA `Color.cs`), so
+/// `Color.ToVector3()` is (0,0,0) and the default light is black, not white.
 fn celeb2_color(state: i32) -> [u8; 3] {
     match state {
         0 => [255, 0, 0],       // Color.Red
@@ -1198,7 +1202,7 @@ fn celeb2_color(state: i32) -> [u8; 3] {
         4 => [65, 105, 225],    // Color.RoyalBlue
         5 => [80, 20, 180],     // `new Color(80, 20, 180)`
         6 => [255, 105, 180],   // Color.HotPink
-        _ => [255, 255, 255],   // Color.Transparent = (255,255,255,0)
+        _ => [0, 0, 0],         // Color.Transparent = FNA `new Color(0)` (0,0,0,0)
     }
 }
 
@@ -1493,10 +1497,11 @@ mod tests {
     }
 
     #[test]
-    fn the_celeb2_rockets_take_the_ai0_palette() {
-        // `:53802` — GetCeleb2Color()/255 · 0.5. State 0 Red → (0.5, 0, 0);
-        // state 6 HotPink; the default Transparent (255,255,255,0) →
-        // ToVector3() ignores alpha → (1,1,1)·0.5 = (0.5,0.5,0.5).
+    fn a07_0186_the_celeb2_rockets_take_the_ai0_palette() {
+        // A07-0186 / `:53802` — GetCeleb2Color()/255 · 0.5. State 0 Red →
+        // (0.5, 0, 0); state 6 HotPink; out-of-range ai[0] takes FNA's
+        // Color.Transparent = new Color(0) = (0,0,0,0) → ToVector3() =
+        // (0,0,0) → zero light, not white.
         let mut p = slot(715);
         p.ai[0] = 0.0;
         assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.5, 0.0, 0.0]);
@@ -1506,7 +1511,7 @@ mod tests {
             [255.0 / 255.0 * 0.5, 105.0 / 255.0 * 0.5, 180.0 / 255.0 * 0.5]
         );
         p.ai[0] = 9.0;
-        assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.5, 0.5, 0.5]);
+        assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.0, 0.0, 0.0]);
     }
 
     #[test]
@@ -1932,18 +1937,66 @@ mod tests {
         );
         // Site 50 (`:45408`) — the 535 medusa head.
         assert_eq!(proj_lights_a(&slot(535), None, DISCO), vec![(10, 11, [0.9, 0.75, 0.1])]);
-        // Site 39 (`:40721`) — the 567/568 spore traps: (1-alpha/255)·scale
-        // scales (0.2, 0.275, 0.075); the alpha-255 spawn is dark-but-armed.
+        // Site 39 (`:40721`) — the 567/568 spore traps: (1-prev_alpha/255)·
+        // prev_scale scales (0.2, 0.275, 0.075); the light sits at the AI
+        // head, so the alpha-255 spawn tick stays dark even after the
+        // post-step fade (audit 4 A04-0098).
         for kind in [567u16, 568] {
             let mut p = slot(kind);
-            p.alpha = 255;
+            p.prev_alpha = 255;
+            p.prev_scale = 1.0;
+            p.alpha = 245;
+            p.scale = 1.003;
             assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.0, 0.0, 0.0]);
+            p.prev_alpha = 0;
             p.alpha = 0;
             p.scale = 1.0;
             assert_eq!(proj_lights_a(&p, None, DISCO), vec![(10, 11, [0.2, 0.275, 0.075])]);
         }
         // Site 21 (`:34142`) — the 575 nebula sphere.
         assert_eq!(proj_lights_a(&slot(575), None, DISCO), vec![(10, 11, [0.5, 0.1, 0.3])]);
+    }
+
+    #[test]
+    fn a04_0098_spore_sac_light_reads_pre_step_alpha_and_scale() {
+        // `Projectile.cs:40719-40721` — AI_105_SporeSac computes
+        // `num = (1 - alpha/255) * scale` at the AI head, BEFORE the same
+        // tick's breathing write (`scale ±= 0.003`, `:40730`/`:40734`) and
+        // the fade (`alpha -= 10`, `:40831`; `alpha += 5`, `:40782`). The
+        // draw-side feed must read the sub-step's PRE values
+        // (`prev_alpha`/`prev_scale`), not the post-step slot state.
+        for kind in [567u16, 568] {
+            let mut p = slot(kind);
+            // Tick 1 (spawn): pre alpha 255 -> dark; the post-step slot is
+            // already alpha 245 / scale 1.003, which the old post read lit.
+            p.prev_alpha = 255;
+            p.prev_scale = 1.0;
+            p.alpha = 245;
+            p.scale = 1.003;
+            assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.0, 0.0, 0.0], "kind {kind}");
+            // Tick 2: pre alpha 245, pre scale 1.003 -> tiny glow from the
+            // PRE values, not from the post-step alpha 235 / scale 1.006.
+            p.prev_alpha = 245;
+            p.prev_scale = 1.003;
+            p.alpha = 235;
+            p.scale = 1.006;
+            let n = (1.0 - 245.0f32 / 255.0) * 1.003;
+            let want = [0.2 * n, 0.275 * n, 0.075 * n];
+            let got = proj_lights_a(&p, None, DISCO);
+            assert_eq!(got.len(), 1, "kind {kind}");
+            assert_eq!((got[0].0, got[0].1), (10, 11), "kind {kind}");
+            for ch in 0..3 {
+                assert!(
+                    (got[0].2[ch] - want[ch]).abs() < 1e-6,
+                    "kind {kind} ch {ch}: {:?} vs {:?}",
+                    got[0].2,
+                    want
+                );
+            }
+            // The old post-step read would have been (1 - 235/255) * 1.006.
+            let post_n = (1.0 - 235.0f32 / 255.0) * 1.006;
+            assert!((got[0].2[0] - 0.2 * post_n).abs() > 1e-3, "kind {kind}: not the post-step read");
+        }
     }
 
     #[test]

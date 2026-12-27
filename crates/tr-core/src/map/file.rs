@@ -1096,7 +1096,6 @@ pub fn decode_tiles_compressed(
     height: usize,
 ) -> std::io::Result<Vec<MapTile>> {
     const CHUNK: usize = 64;
-    const TILE_BYTES: usize = 4; // `sizeof(MapTile)`: u16 type + light + extra
     let remap = build_map_remap(header, tile_options, wall_options)?;
     let chunks_x = width.div_ceil(CHUNK);
     let chunks_y = height.div_ceil(CHUNK);
@@ -1106,45 +1105,95 @@ pub fn decode_tiles_compressed(
     }
     let mut map = vec![MapTile::default(); width * height];
     for l in 0..total {
-        let chunk = &chunks[l];
-        if chunk.is_empty() {
-            continue; // a zero-size chunk is all-default (`DecompressChunk` clears)
-        }
-        let cx = l % chunks_x;
-        let cy = l / chunks_x;
-        for n in 0..CHUNK * CHUNK {
-            let o = n * TILE_BYTES;
-            let ty = if o + 1 < chunk.len() {
-                u16::from_le_bytes([chunk[o], chunk[o + 1]])
-            } else {
-                0
-            };
-            let light = chunk.get(o + 2).copied().unwrap_or(0);
-            let extra = chunk.get(o + 3).copied().unwrap_or(0);
-            // `3582-3594`: when `flag` is set the remap runs for ALL 4096 chunk
-            // cells BEFORE the in-bounds check (`3588`:
-            // `ptr2[n].Type = array7[ptr2[n].Type]`), and the C# index is
-            // unguarded — an out-of-range `Type` throws `IndexOutOfRange` (the
-            // app's `.bad` + `Clear`). `3596-3604`: without `flag` the raw
-            // `Type` is stored with no remap and no bounds check.
-            let mapped = if remap.differs {
-                *remap.array.get(ty as usize).ok_or_else(eof)?
-            } else {
-                ty
-            };
-            let x = n % CHUNK + cx * CHUNK;
-            let y = n / CHUNK + cy * CHUNK;
-            if x < width && y < height {
-                // The remaining bytes are the raw MapTile (light + extra).
-                map[y * width + x] = MapTile {
-                    ty: mapped,
-                    light,
-                    extra,
-                };
-            }
-        }
+        decode_compressed_chunk(&mut map, &chunks[l], l, chunks_x, width, height, &remap)?;
     }
     Ok(map)
+}
+
+/// Streaming form of [`decode_tiles_compressed`] (A07-0183): instead of
+/// holding every inflated 64×64 chunk in a `Vec<Vec<u8>>` (~82 MB for a
+/// 8400x2400 world's 5016 chunks), `fill` is called once per chunk in
+/// row-major order with ONE reusable 16384-byte scratch buffer and returns the
+/// number of valid bytes written (`0` = all-default chunk). Mirrors
+/// `LoadMapVersionCompressed`'s single decoded chunk buffer
+/// (`MapHelper.cs:3406`, `:3561-3618`).
+pub fn decode_tiles_compressed_streaming<F>(
+    mut fill: F,
+    header: &MapHeader,
+    tile_options: &[u8],
+    wall_options: &[u8],
+    width: usize,
+    height: usize,
+) -> std::io::Result<Vec<MapTile>>
+where
+    F: FnMut(usize, &mut [u8]) -> std::io::Result<usize>,
+{
+    const CHUNK: usize = 64;
+    const TILE_BYTES: usize = 4; // `sizeof(MapTile)`: u16 type + light + extra
+    let remap = build_map_remap(header, tile_options, wall_options)?;
+    let chunks_x = width.div_ceil(CHUNK);
+    let chunks_y = height.div_ceil(CHUNK);
+    let total = chunks_x * chunks_y;
+    let mut map = vec![MapTile::default(); width * height];
+    // `MapHelper.cs:3406`: ONE `byte[] array2 = new byte[sizeof(MapTile) * 64 * 64]`.
+    let mut scratch = vec![0u8; CHUNK * CHUNK * TILE_BYTES];
+    for l in 0..total {
+        let valid = fill(l, &mut scratch)?;
+        let chunk = &scratch[..valid.min(scratch.len())];
+        if chunk.is_empty() {
+            continue; // a zero-size/failed chunk is all-default (`DecompressChunk` clears)
+        }
+        decode_compressed_chunk(&mut map, chunk, l, chunks_x, width, height, &remap)?;
+    }
+    Ok(map)
+}
+
+/// Decodes one already-inflated 64×64 chunk into `map` (`:3582-3604`).
+fn decode_compressed_chunk(
+    map: &mut [MapTile],
+    chunk: &[u8],
+    l: usize,
+    chunks_x: usize,
+    width: usize,
+    height: usize,
+    remap: &MapRemap,
+) -> std::io::Result<()> {
+    const CHUNK: usize = 64;
+    const TILE_BYTES: usize = 4; // `sizeof(MapTile)`: u16 type + light + extra
+    let cx = l % chunks_x;
+    let cy = l / chunks_x;
+    for n in 0..CHUNK * CHUNK {
+        let o = n * TILE_BYTES;
+        let ty = if o + 1 < chunk.len() {
+            u16::from_le_bytes([chunk[o], chunk[o + 1]])
+        } else {
+            0
+        };
+        let light = chunk.get(o + 2).copied().unwrap_or(0);
+        let extra = chunk.get(o + 3).copied().unwrap_or(0);
+        // `3582-3594`: when `flag` is set the remap runs for ALL 4096 chunk
+        // cells BEFORE the in-bounds check (`3588`:
+        // `ptr2[n].Type = array7[ptr2[n].Type]`), and the C# index is
+        // unguarded — an out-of-range `Type` throws `IndexOutOfRange` (the
+        // app's `.bad` + `Clear`). `3596-3604`: without `flag` the raw
+        // `Type` is stored with no remap and no bounds check.
+        let mapped = if remap.differs {
+            *remap.array.get(ty as usize).ok_or_else(eof)?
+        } else {
+            ty
+        };
+        let x = n % CHUNK + cx * CHUNK;
+        let y = n / CHUNK + cy * CHUNK;
+        if x < width && y < height {
+            // The remaining bytes are the raw MapTile (light + extra).
+            map[y * width + x] = MapTile {
+                ty: mapped,
+                light,
+                extra,
+            };
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

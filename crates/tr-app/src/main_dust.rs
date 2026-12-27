@@ -214,9 +214,11 @@ pub(crate) fn tentacle_tip_position(core_center: Vec2, hand_center: Vec2, side_x
     let vector32 = core_center + Vec2::new(220.0, -60.0) * vector31;
     // `:25299` — the half-length link towards the hand's `(0, 76)` offset.
     let vector33 = (hand_center + Vec2::new(0.0, 76.0) - vector32) * 0.5;
-    // `:25304` — the acos bend, sign-flipped per side. `Math.Acos` runs in
-    // double and casts to float before the multiply (the C#'s `(float)`).
-    let num139 = ((vector33.length() / 340.0) as f64).acos() as f32 * (0.0 - vector31.x);
+    // `:25304` — the acos bend, sign-flipped per side. XNA `Vector2.Length`
+    // is `(float)Math.Sqrt((double)(x*x + y*y))` (sum in f32, sqrt in f64);
+    // `Math.Acos` runs in double and casts to float before the multiply.
+    let vlen = ((vector33.x * vector33.x + vector33.y * vector33.y) as f64).sqrt() as f32;
+    let num139 = ((vlen / 340.0) as f64).acos() as f32 * (0.0 - vector31.x); // A05-0109 / Main.cs:25304
     // `:25322` — the tip: 340 px down the link's draw rotation.
     let angle = to_rotation(vector33) - num139 - std::f32::consts::PI / 2.0;
     vector32 + rotated_by(Vec2::new(0.0, 340.0), angle as f64)
@@ -653,13 +655,145 @@ pub(crate) fn item_sparkle_feed(
     }
 }
 
+/// A05-0110 — the `PlayerDrawSet` colour pipeline that produces `colorHead`
+/// before `DrawPlayer_07_LeinforsHairShampoo` reads `rgbToHsl(colorHead).Z`
+/// (`PlayerDrawSet.cs:1446-1688`): the base `GetColorClamped(tx, tyHead,
+/// skinColor)` packed to bytes, the `num13..16` debuff multipliers
+/// (`:980-1445`), the burning skin branch (`:1448-1453`), `socialGhost`
+/// (`:1489-1494`) and the held-item/shroomite/vortex stealth multiplies
+/// (`:1563-1688`). `shadow == 0` is the caller's hair gate, so
+/// `GetImmuneAlpha(c, 0)` is the identity. The port has no
+/// `socialIgnoreLight`/`opacityForAnimation` fields; those arms stay
+/// unmodelled. Returns the effective RGB bytes.
+fn leinfors_color_head_rgb(
+    player: &crate::player::Player,
+    social_ghost: bool,
+    base_light: [f32; 3],
+    held_kind: i32,
+) -> [u8; 3] {
+    let mut color = [0u8; 3];
+    for i in 0..3 {
+        let lit = base_light[i].clamp(0.0, 1.0);
+        color[i] = (lit * player.skin_color[i] as f32).clamp(0.0, 255.0) as u8;
+    }
+    let (mut r, mut g, mut b) = (1.0f32, 1.0f32, 1.0f32);
+    if player.poisoned {
+        r *= 0.65;
+        b *= 0.75;
+    }
+    if player.venom {
+        g *= 0.45;
+        r *= 0.75;
+    }
+    if player.chlorophyte_spore {
+        r *= 0.65;
+        b *= 0.75;
+    }
+    if player.on_fire {
+        b *= 0.6;
+        g *= 0.7;
+    }
+    if player.on_fire3 {
+        b *= 0.6;
+        g *= 0.7;
+    }
+    if player.dripping_slime {
+        r *= 0.8;
+        g *= 0.8;
+    }
+    if player.dripping_sparkle_slime {
+        r *= 0.94;
+        g *= 0.82;
+    }
+    if player.ichor {
+        b = 0.0;
+    }
+    if player.burned {
+        r = 1.0;
+        b *= 0.6;
+        g *= 0.7;
+    }
+    if player.on_frost_burn {
+        r *= 0.5;
+        g *= 0.7;
+    }
+    if player.on_frost_burn2 {
+        r *= 0.5;
+        g *= 0.7;
+    }
+    if player.on_fire2 {
+        b *= 0.6;
+        g *= 0.7;
+    }
+    if player.no_items {
+        g *= 0.8;
+        r *= 0.65;
+    }
+    if player.blind {
+        g *= 0.65;
+        r *= 0.7;
+    }
+    if player.bleed {
+        g *= 0.9;
+        b *= 0.9;
+    }
+    if player.luck_state.stinky {
+        r *= 0.7;
+        b *= 0.55;
+    }
+    if player.slow_ogre_spit {
+        r *= 0.6;
+        b *= 0.45;
+    }
+    if player.withered_armor {
+        g *= 0.5;
+        r *= 0.75;
+    }
+    if r != 1.0 || g != 1.0 || b != 1.0 {
+        if player.on_fire
+            || player.on_fire2
+            || player.on_frost_burn
+            || player.on_fire3
+            || player.on_frost_burn2
+        {
+            // `:1448-1453` — the burning arm drops the lighting entirely.
+            color = [
+                player.skin_color[0],
+                player.skin_color[1],
+                player.skin_color[2],
+            ];
+        } else {
+            // `:1473` — `Main.buffColor(colorHead, num13..16)`.
+            color = [
+                (color[0] as f32 * r) as u8,
+                (color[1] as f32 * g) as u8,
+                (color[2] as f32 * b) as u8,
+            ];
+        }
+    }
+    if social_ghost {
+        color = [0, 0, 0]; // `:1489-1494` — `colorHead = Color.Transparent`.
+    }
+    // `:1563-1688` — heldItem 3106, shroomiteStealth and setVortex each
+    // `Color.Multiply(colorHead, max(stealth, 0.03)^2)`; `shadow == 0`.
+    if held_kind == 3106 || player.shroomite_stealth || player.set_vortex {
+        let scale = player.stealth.max(0.03);
+        let scale = scale * scale;
+        for c in color.iter_mut() {
+            *c = (*c as f32 * scale).clamp(0.0, 255.0) as u8;
+        }
+    }
+    color
+}
+
 /// `PlayerDrawLayers.cs:398-433` — `DrawPlayer_07_LeinforsHairShampoo`, called
 /// from `LegacyPlayerRenderer.cs:176` between `06_WebbedDebuffBack` and
 /// `08_Backpacks`. The Leinfors Accessory (item 3929 → `Player.leinforsHair`,
 /// `Player.cs:37317-37320`) dusts type 204 on `Main.rand`. Ported as a
-/// draw-call feed in the `main_dust` style: the local player's feed runs right
-/// after `draw_post_projectile_players_and_npcs` in `app/frame/draw.rs` on
-/// the bare `Main.rand` slot (`rngs.global()`).
+/// draw-call feed in the `main_dust` style: the drawn players' feeds (remote
+/// slots ascending, then `LocalPlayer`) run right after
+/// `draw_post_projectile_players_and_npcs` in `app/frame/draw.rs` on the bare
+/// `Main.rand` slot (`rngs.global()`).
 ///
 /// Gate (`:400`): `leinforsHair && (fullHair || hatHair ||
 /// drawsBackHairWithoutHeadgear || head == -1 || head == 0) && hair != 12 &&
@@ -695,7 +829,7 @@ pub(crate) fn leinfors_hair_feed(
     // (`render/entities.rs` `player_draw_layers_with_shadow`).
     let [head_kind, body_kind, legs_kind] =
         crate::render::player_layers::visible_armor_kinds(player, armor);
-    let [head_armor, _body_armor, _leg_armor] = crate::render::player_layers::transformed_armor_slots(
+    let [head_armor, body_armor, leg_armor] = crate::render::player_layers::transformed_armor_slots(
         player,
         [
             crate::registry::get(head_kind).map_or(-1, |d| d.head_slot),
@@ -703,6 +837,11 @@ pub(crate) fn leinfors_hair_feed(
             crate::registry::get(legs_kind).map_or(-1, |d| d.leg_slot),
         ],
     );
+    // `Player.cs:37381-37384` (`SetArmorEffectVisuals`): the Spectre social
+    // ghost trio arms `socialGhost` (`render/entities.rs` derives it the same
+    // way for the draw layers).
+    let social_ghost =
+        (head_armor == 101 || head_armor == 156) && body_armor == 66 && leg_armor == 55;
     let mut head_armor = head_armor;
     let mut face = player.face;
     let mut face_head = player.face_head;
@@ -751,10 +890,11 @@ pub(crate) fn leinfors_hair_feed(
     // `PlayerDrawSet.cs:444`: `colorHead = GetImmuneAlpha(
     // Lighting.GetColorClamped(tx, tyHead, drawPlayer.skinColor), shadow)` —
     // `GetColorClamped` is the head light sample × `skinColor`, and
-    // `GetImmuneAlpha` is the identity at `shadow == 0`. `rgbToHsl(colorHead).Z`
-    // (`Main.cs:49293`) is `(max + min) / 2`. The later draw-set overrides
-    // (stealth/doll/buff colours) are not mirrored — the base sample decides
-    // the `> 0.2` gate.
+    // `GetImmuneAlpha` is the identity at `shadow == 0`. The draw-set
+    // override chain (`:1446-1688`: buff multipliers, burning skin branch,
+    // `socialGhost`, stealth/vortex) is applied by `leinfors_color_head_rgb`;
+    // `rgbToHsl(colorHead).Z` (`Main.cs:49293`) is `(max + min) / 2` on the
+    // packed bytes (`A05-0110`).
     let player_height = player.height;
     let tx = ((position_x + player.width * 0.5) / tr_core::TILE_PX as f32) as i32;
     let (ty_head, _ty_body, _ty_legs) = crate::render::player_layers::player_light_tiles(
@@ -763,18 +903,10 @@ pub(crate) fn leinfors_hair_feed(
         tr_core::TILE_PX as f32,
     );
     let light_head = style.shade_plain(light.get(tx, ty_head), tx, ty_head, anim_time);
-    let skin = [
-        player.skin_color[0] as f32 / 255.0,
-        player.skin_color[1] as f32 / 255.0,
-        player.skin_color[2] as f32 / 255.0,
-    ];
-    let mut lo = f32::INFINITY;
-    let mut hi = f32::NEG_INFINITY;
-    for i in 0..3 {
-        let c = (light_head[i] * skin[i]).clamp(0.0, 1.0);
-        lo = lo.min(c);
-        hi = hi.max(c);
-    }
+    let held_kind = held.map_or(0, |(kind, _, _)| kind as i32);
+    let color_head = leinfors_color_head_rgb(player, social_ghost, light_head, held_kind);
+    let lo = color_head[0].min(color_head[1]).min(color_head[2]) as f32 / 255.0;
+    let hi = color_head[0].max(color_head[1]).max(color_head[2]) as f32 / 255.0;
     if (lo + hi) * 0.5 <= 0.2 {
         return;
     }
@@ -878,8 +1010,11 @@ pub(crate) fn moon_lord_tentacle_feed(
         if core.kind != NpcKind::MoonLordCore || core.hp <= 0 {
             continue;
         }
+        // `Main.cs:22754` shifts the CURRENT npc by its `netOffset` for the
+        // duration of its DrawNPC call; the hand (another slot) reads raw
+        // `position` (`:25299`, no hand netOffset).
         let (ccx, ccy) = core.center();
-        let core_center = Vec2::new(ccx, ccy);
+        let core_center = Vec2::new(ccx + core.net_offset.x, ccy + core.net_offset.y);
         // `:25283-25286` — the two-side loop. `flag9 = num140 == 0`; the side
         // vector's X is -1 for side 0, +1 for side 1 (`:25283-25286`).
         for side in 0..2 {
@@ -908,12 +1043,18 @@ pub(crate) fn moon_lord_tentacle_feed(
 /// `NewDust` cull reads; at zoom != 1 it inherits the documented spawn-ctx
 /// seam). `localAI[3]` is the edge latch the emitter reads and writes — it
 /// lives on the NPC (`npc.local_ai[3]`), so the feed takes `&mut [Npc]`. The
-/// talked-to player is `Main.player[(int)ai[2]]` (`:27365-27368`); the port
-/// has one session player (slot 0), so a non-zero index finds no player and
-/// the emitter leaves the latch untouched.
+/// talked-to player is `Main.player[(int)ai[2]]` (`:27365-27368`): the local
+/// slot (`local_slot`, `App::local_id`) reads `player`, other slots read the
+/// synced `remote_players` snapshot keyed by slot id; a missing slot behaves
+/// like an inactive `Main.player` entry. `DrawNPCs` adds `npc.netOffset` to
+/// `npc.position` before the cull/`DrawNPC` and subtracts it after the loop
+/// (`Main.cs:22754,22872`), so both the cull rect and `n.Center` use the
+/// offset position (`A05-0021`).
 pub(crate) fn tavernkeep_ale_feed(
     npcs: &mut [Npc],
     player: Option<&crate::player::Player>,
+    local_slot: i32,
+    remote_players: &std::collections::HashMap<u32, crate::net::PlayerNet>,
     rng: &mut UnifiedRandom,
     pool: &mut DustPool,
     ctx: &SpawnCtx,
@@ -936,10 +1077,12 @@ pub(crate) fn tavernkeep_ale_feed(
         if n.kind != NpcKind::DD2Bartender || n.hp <= 0 || n.hide || n.ai[0] != 18.0 {
             continue;
         }
-        // XNA `Rectangle.Intersects` is strict on all four edges; `npc.position`
-        // is the rect's top-left (the port's `x`/`y`).
+        // XNA `Rectangle.Intersects` is strict on all four edges;
+        // `npc.position += npc.netOffset` (`:22754`) is the rect's top-left.
         let (nw, nh) = n.size();
-        let (nx, ny) = (n.x as i32, n.y as i32);
+        let px = n.x + n.net_offset.x;
+        let py = n.y + n.net_offset.y;
+        let (nx, ny) = (px as i32, py as i32);
         if !(nx + nw as i32 > cull_x
             && nx < cull_right
             && ny + nh as i32 > cull_y
@@ -947,19 +1090,42 @@ pub(crate) fn tavernkeep_ale_feed(
         {
             continue;
         }
-        let (ncx, ncy) = n.center();
-        let npc_center = Vec2::new(ncx, ncy);
-        let player_idx = n.ai[2] as i32;
-        // `:27368` — `Main.player[num18]`. The port's single player is slot 0.
-        let view = player.filter(|_| player_idx == 0).map(|p| {
-            let (pcx, pcy) = p.center();
-            AlePlayerView {
-                held_item: p.held_item_kind as i32,
-                direction: p.facing,
-                hitbox: (p.x as i32, p.y as i32, p.width as i32, p.height as i32),
-                center: Vec2::new(pcx, pcy),
-            }
-        });
+        let npc_center = Vec2::new(px + nw * 0.5, py + nh * 0.5);
+        // A05-0111 / `Main.cs:28053-28054` — the unchecked `(int)n.ai[2]`
+        // cast: NaN/±inf/overflow give `int.MinValue`, which the 0..255 gate
+        // in `tavernkeep_ale_sparkle` rejects (saturating `as i32` mapped NaN
+        // to slot 0).
+        let player_idx = tr_core::particles::csharp_int_cast(n.ai[2]);
+        // `:28056` — `Main.player[num18]`: the local slot or a synced peer.
+        let view = if player_idx == local_slot {
+            player.map(|p| {
+                let (pcx, pcy) = p.center();
+                AlePlayerView {
+                    held_item: p.held_item_kind as i32,
+                    direction: p.facing,
+                    hitbox: (p.x as i32, p.y as i32, p.width as i32, p.height as i32),
+                    center: Vec2::new(pcx, pcy),
+                }
+            })
+        } else if (0..255).contains(&player_idx) {
+            remote_players.get(&(player_idx as u32)).map(|rp| {
+                let (hx, hy, hw, hh) = rp.hitbox();
+                // `Player.HeldItem` = `inventory[selectedItem]` (`Player.cs:3840`).
+                let held_item = rp
+                    .inventory
+                    .get(&(rp.selected.min(58) as i16))
+                    .filter(|it| it.kind != 0 && it.stack != 0)
+                    .map_or(0, |it| it.kind as i32);
+                AlePlayerView {
+                    held_item,
+                    direction: rp.facing,
+                    hitbox: (hx, hy, hw, hh),
+                    center: Vec2::new(rp.x + hw as f32 * 0.5, rp.y + hh as f32 * 0.5),
+                }
+            })
+        } else {
+            None
+        };
         let new_latch = tavernkeep_ale_sparkle(
             npc_center,
             n.sprite_dir,
@@ -1137,13 +1303,15 @@ fn retro_liquid_dust_pass(
         )
         .offscreen_range as f32
     };
-    // `Main.cs:59183-59186` divides `screenPosition` by 16f. The caller's
-    // `camera` is `draw_cam_for(...)` = screenPosition + translation +
-    // half/zoom = screenPosition + (round(a) - a) with `a = half - half/zoom`
-    // (`draw.rs:514-522`), so rounding `camera - half` back onto the integer
-    // lattice recovers the truncated `screenPosition` exactly instead of
-    // carrying the sub-pixel zoom offset (up to 0.5 px) into the tile bounds.
-    let top_left = (camera - screen * 0.5).round();
+    // `Main.cs:59183-59186` reads the `(int)`-truncated `Main.screenPosition`
+    // (`:64357-64358`). The caller passes the view centre (`App.camera`,
+    // `camera - screen*0.5` = the pre-truncation focus position,
+    // `:64278-64281`), truncating exactly like `draw_cam_for`'s
+    // `screen_position` (`draw.rs`) — A05-0112. Deriving it from
+    // `draw_cam` via `.round()` broke on the ±0.5 tie of
+    // `round(a) - a` (`a = half - half/zoom`, e.g. 1366 px wide at zoom 2),
+    // shifting the tile window by one tile and changing the `Main.rand` spend.
+    let top_left = (camera - screen * 0.5).trunc();
     let mut num7 = ((top_left.x - off_screen_range) / 16.0 - 1.0) as i32;
     let mut num8 = ((top_left.x + win_w + off_screen_range) / 16.0) as i32 + 2;
     let mut num9 = ((top_left.y - off_screen_range) / 16.0 - 1.0) as i32;
@@ -2207,13 +2375,31 @@ mod tests {
         p.facing = 1; // faces the NPC to the right
         let mut npcs = vec![n];
         let mut rng = UnifiedRandom::new(0x5EED);
-        tavernkeep_ale_feed(&mut npcs, Some(&p), &mut rng, &mut pool, &ctx, &world);
+        tavernkeep_ale_feed(
+            &mut npcs,
+            Some(&p),
+            0,
+            &std::collections::HashMap::new(),
+            &mut rng,
+            &mut pool,
+            &ctx,
+            &world,
+        );
         assert_eq!(npcs[0].local_ai[3], 1.0, "the latch edges to 1");
         assert_eq!(live(&pool).len(), 60, "the 30x2 burst");
         // Re-entry: latch already 1, no burst, no draws.
         let before = rng.clone();
         let count = live(&pool).len();
-        tavernkeep_ale_feed(&mut npcs, Some(&p), &mut rng, &mut pool, &ctx, &world);
+        tavernkeep_ale_feed(
+            &mut npcs,
+            Some(&p),
+            0,
+            &std::collections::HashMap::new(),
+            &mut rng,
+            &mut pool,
+            &ctx,
+            &world,
+        );
         assert_eq!(npcs[0].local_ai[3], 1.0);
         assert_eq!(live(&pool).len(), count, "no second burst on the held latch");
         assert_eq!(rng, before, "the held-latch re-entry draws nothing");
@@ -2241,7 +2427,16 @@ mod tests {
         p.held_item_kind = 353; // Ale
         p.facing = 1; // both NPC centres are to the right of the player
         let mut rng = UnifiedRandom::new(0x5EED);
-        tavernkeep_ale_feed(&mut npcs, Some(&p), &mut rng, &mut pool, &ctx, &world);
+        tavernkeep_ale_feed(
+            &mut npcs,
+            Some(&p),
+            0,
+            &std::collections::HashMap::new(),
+            &mut rng,
+            &mut pool,
+            &ctx,
+            &world,
+        );
         assert_eq!(npcs[0].local_ai[3], 1.0, "slot 0 latch edges");
         assert_eq!(npcs[1].local_ai[3], 1.0, "slot 1 latch edges");
         let spawned = live(&pool);
@@ -2256,6 +2451,269 @@ mod tests {
             spawned[60..].iter().all(|d| d.position.x < 350.0),
             "the lower slot's burst must follow"
         );
+    }
+
+    /// A05-0021 — `DrawNPCs` adds `npc.netOffset` to `position` before the
+    /// cull rect and `DrawNPC` and subtracts it after (`Main.cs:22754,22872`):
+    /// the ale feed's cull rect and `n.Center` both use the offset position.
+    #[test]
+    fn a05_0021_ale_feed_uses_npc_net_offset() {
+        let (mut pool, world, ctx) = rig();
+        let mut n = Npc::new(NpcKind::DD2Bartender, 300.0, 300.0, 1, 0.0);
+        n.hp = n.max_hp;
+        n.ai[0] = 18.0;
+        n.ai[2] = 0.0;
+        n.sprite_dir = 1;
+        n.net_offset = Vec2::new(37.0, -11.0);
+        let mut p = crate::player::Player::spawn(&world);
+        p.x = 300.0;
+        p.y = 300.0;
+        p.held_item_kind = 353;
+        p.facing = 1;
+        let mut npcs = vec![n];
+        let mut rng = UnifiedRandom::new(0x5EED);
+        tavernkeep_ale_feed(
+            &mut npcs,
+            Some(&p),
+            0,
+            &std::collections::HashMap::new(),
+            &mut rng,
+            &mut pool,
+            &ctx,
+            &world,
+        );
+        assert_eq!(npcs[0].local_ai[3], 1.0, "offset NPC centre is in range");
+        let spawned = live(&pool);
+        assert_eq!(spawned.len(), 60);
+        // Raw burst centre would be 300 + 9 + 30 = 339 (box 334..344);
+        // with the +37 offset it is 376 (box 371..381).
+        assert!(
+            spawned.iter().all(|d| d.position.x > 350.0),
+            "the burst must be centred on the netOffset-shifted position"
+        );
+
+        // Cull: cull_x = -800. Raw x = -900 with width 18 ends at -882 <= -800
+        // (culled); a +200 offset moves it to -700 (intersects).
+        let (mut pool2, _, ctx2) = rig();
+        let mut culled = Npc::new(NpcKind::DD2Bartender, -900.0, 300.0, 1, 0.0);
+        culled.hp = culled.max_hp;
+        culled.ai[0] = 18.0;
+        culled.ai[2] = 0.0;
+        culled.sprite_dir = 1;
+        let mut npcs2 = vec![culled];
+        let mut rng2 = UnifiedRandom::new(0x5EED);
+        tavernkeep_ale_feed(
+            &mut npcs2,
+            Some(&p),
+            0,
+            &std::collections::HashMap::new(),
+            &mut rng2,
+            &mut pool2,
+            &ctx2,
+            &world,
+        );
+        assert_eq!(npcs2[0].local_ai[3], 0.0, "raw off-screen NPC never reaches DrawNPCExtras");
+        assert!(live(&pool2).is_empty());
+        npcs2[0].local_ai[3] = 0.0;
+        // +600 keeps the offset NPC inside both the DrawNPC cull box (-800)
+        // and the Dust.NewDust margin (-400): spawn x ≈ -266.
+        npcs2[0].net_offset = Vec2::new(600.0, 0.0);
+        let mut p2 = p.clone();
+        p2.x = -340.0;
+        p2.y = 300.0;
+        tavernkeep_ale_feed(
+            &mut npcs2,
+            Some(&p2),
+            0,
+            &std::collections::HashMap::new(),
+            &mut rng2,
+            &mut pool2,
+            &ctx2,
+            &world,
+        );
+        assert_eq!(npcs2[0].local_ai[3], 1.0, "offset NPC intersects the cull rect");
+        assert_eq!(live(&pool2).len(), 60);
+    }
+
+    /// A05-0022 — `Main.player[num18]` (`Main.cs:28053-28060`) is looked up by
+    /// slot: the local slot and every synced remote slot resolve their
+    /// `HeldItem`/direction/hitbox, missing slots decay the latch.
+    #[test]
+    fn a05_0022_ale_feed_looks_up_local_and_remote_player_slots() {
+        let (mut pool, world, ctx) = rig();
+        let bartender = |slot: f32| {
+            let mut n = Npc::new(NpcKind::DD2Bartender, 300.0, 300.0, 1, 0.0);
+            n.hp = n.max_hp;
+            n.ai[0] = 18.0;
+            n.ai[2] = slot;
+            n.sprite_dir = 1;
+            n
+        };
+        // Remote slot 5 holds Ale and faces the NPC (player centre 280 <
+        // NPC centre 309 → direction +1).
+        let mut rp = crate::net::PlayerNet::default();
+        rp.id = 5;
+        rp.x = 270.0;
+        rp.y = 300.0;
+        rp.facing = 1;
+        rp.selected = 0;
+        rp.inventory.insert(
+            0,
+            crate::net::NetItem {
+                kind: 353,
+                stack: 1,
+                ..Default::default()
+            },
+        );
+        let mut remote = std::collections::HashMap::new();
+        remote.insert(5u32, rp);
+        let mut npcs = vec![bartender(5.0)];
+        let mut rng = UnifiedRandom::new(0x5EED);
+        tavernkeep_ale_feed(&mut npcs, None, 0, &remote, &mut rng, &mut pool, &ctx, &world);
+        assert_eq!(npcs[0].local_ai[3], 1.0, "remote slot 5 latches and bursts");
+        assert_eq!(live(&pool).len(), 60, "the 30x2 burst for the remote player");
+
+        // A remote slot without the Ale fails the gate and decays 1 → 2.
+        let mut missing = vec![bartender(9.0)];
+        missing[0].local_ai[3] = 1.0;
+        tavernkeep_ale_feed(
+            &mut missing,
+            None,
+            0,
+            &remote,
+            &mut rng,
+            &mut pool,
+            &ctx,
+            &world,
+        );
+        assert_eq!(missing[0].local_ai[3], 2.0, "missing slot behaves like an empty Main.player");
+
+        // Non-zero local slot: local_slot 3 + ai[2] == 3 resolves `player`.
+        let mut local = crate::player::Player::spawn(&world);
+        local.x = 270.0;
+        local.y = 300.0;
+        local.held_item_kind = 353;
+        local.facing = 1;
+        let mut npcs_local = vec![bartender(3.0)];
+        tavernkeep_ale_feed(
+            &mut npcs_local,
+            Some(&local),
+            3,
+            &remote,
+            &mut rng,
+            &mut pool,
+            &ctx,
+            &world,
+        );
+        assert_eq!(npcs_local[0].local_ai[3], 1.0, "local slot 3 resolves the local player");
+    }
+
+    /// A05-0020 — the Leinfors feed runs for a remote `PlayerNet` snapshot
+    /// built by the draw pass helper (`remote_draw_player`): a visible 3929 in
+    /// the peer's synced inventory arms `leinforsHair`, the bright head light
+    /// passes the `rgbToHsl(colorHead).Z > 0.2` gate (after the A05-0110
+    /// override chain) and the two unconditional `Next(20)`/`Next(40)` draws
+    /// are spent on the shared stream.
+    #[test]
+    fn a05_0020_remote_peer_leinfors_feed_spends_the_gate_draws() {
+        let (mut pool, world, ctx) = rig();
+        let light = tr_core::lighting::LightMap::compute(
+            &world,
+            0,
+            0,
+            63,
+            63,
+            &tr_core::lighting::LightParams::default(),
+        );
+        let style =
+            tr_core::lighting::LightStyle::for_mode(tr_core::lighting::LightMode::Color);
+        let mut rp = crate::net::PlayerNet::default();
+        rp.id = 5;
+        rp.x = 300.0;
+        rp.y = 300.0;
+        rp.facing = 1;
+        rp.hair = 1;
+        rp.skin_color = crate::net::Rgb(255, 255, 255);
+        // Armor0 = 59; equipped[3] = accessory slot 3 (visible).
+        rp.inventory.insert(
+            59 + 3,
+            crate::net::NetItem {
+                kind: 3929,
+                stack: 1,
+                ..Default::default()
+            },
+        );
+        let (pl, held, armor) = crate::render::tiles::remote_draw_player(&rp, &world);
+        assert!(
+            crate::render::player_layers::visible_accessory_slots(&pl).leinfors_hair,
+            "the remote snapshot exposes the synced Leinfors accessory"
+        );
+        let mut rng = UnifiedRandom::new(0x5EED);
+        let before = rng.clone();
+        leinfors_hair_feed(
+            &pl,
+            held,
+            armor,
+            &light,
+            &style,
+            0.0,
+            &world,
+            &mut rng,
+            &mut pool,
+            &ctx,
+        );
+        assert_ne!(rng, before, "the remote gate passes and spends Next(20)/Next(40)");
+    }
+
+    /// A05-0110 — the Leinfors colour pipeline (`PlayerDrawSet.cs:1446-1688`):
+    /// burning drops the lighting (skinColor), buff multipliers truncate the
+    /// lit bytes, `socialGhost` zeroes colorHead, shroomite/vortex stealth
+    /// multiplies by `max(stealth, 0.03)^2`.
+    #[test]
+    fn a05_0110_leinfors_color_head_applies_the_drawset_overrides() {
+        let (_, world, _) = rig();
+        let mut p = crate::player::Player::spawn(&world);
+        p.skin_color = [255, 255, 255];
+        // Base: 0.1 * 255 = 25 (Z 0.098 <= 0.2); 0.3 * 255 = 76 (Z 0.298).
+        let dark = [0.1f32, 0.1, 0.1];
+        let lit = [0.3f32, 0.3, 0.3];
+        assert_eq!(leinfors_color_head_rgb(&p, false, dark, 0), [25, 25, 25]);
+        assert_eq!(leinfors_color_head_rgb(&p, false, lit, 0), [76, 76, 76]);
+        // On Fire!: skinColor without lighting, even in the dark.
+        p.on_fire = true;
+        assert_eq!(
+            leinfors_color_head_rgb(&p, false, dark, 0),
+            [255, 255, 255],
+            "onFire arm uses skinColor"
+        );
+        p.on_fire = false;
+        // buffColor multipliers: blind (r*0.7, g*0.65), noItems (r*0.65,
+        // g*0.8) and ichor (b = 0): 76 -> r 34, g 39, b 0.
+        p.blind = true;
+        p.no_items = true;
+        p.ichor = true;
+        assert_eq!(leinfors_color_head_rgb(&p, false, lit, 0), [34, 39, 0]);
+        p.blind = false;
+        p.no_items = false;
+        p.ichor = false;
+        // socialGhost -> Color.Transparent (Z 0).
+        assert_eq!(leinfors_color_head_rgb(&p, true, lit, 0), [0, 0, 0]);
+        // Shroomite stealth: 0.03^2 * 255 = 0.2295 -> 0 bytes; stealth 1.0
+        // keeps the bytes.
+        p.shroomite_stealth = true;
+        p.stealth = 0.03;
+        assert_eq!(leinfors_color_head_rgb(&p, false, lit, 0), [0, 0, 0]);
+        p.stealth = 1.0;
+        assert_eq!(leinfors_color_head_rgb(&p, false, lit, 0), [76, 76, 76]);
+        p.shroomite_stealth = false;
+        p.set_vortex = true;
+        p.stealth = 0.03;
+        assert_eq!(leinfors_color_head_rgb(&p, false, lit, 0), [0, 0, 0]);
+        p.set_vortex = false;
+        // Held item 3106 (Psycho Knife) takes the heldItem stealth arm.
+        p.stealth = 0.03;
+        assert_eq!(leinfors_color_head_rgb(&p, false, lit, 3106), [0, 0, 0]);
+        assert_eq!(leinfors_color_head_rgb(&p, false, lit, 0), [76, 76, 76]);
     }
 
     /// The retro feed's rect machinery: a full liquid cell with a full cell
@@ -2712,6 +3170,105 @@ mod tests {
         let n = capture_snow_cull((500, 500, 10, 10), Vec2::ZERO, Vec2::new(1920.0, 1080.0), &mut pool);
         assert_eq!(n, 4, "the walk reaches the sentinel slot (6001)");
         assert!(!pool.slot(DUST_SENTINEL).active);
+    }
+
+    /// A05-0111 / `Main.cs:28053-28054` — `(int)n.ai[2]` is the unchecked C#
+    /// cast: NaN becomes `int.MinValue`, so the `0..255` slot gate skips the
+    /// whole arm (no latch write, no latch decay, no RNG draw). Rust's
+    /// saturating `as i32` mapped NaN to slot 0 (the local player).
+    #[test]
+    fn a05_0111_ale_feed_rejects_nan_player_slot() {
+        assert_eq!(tr_core::particles::csharp_int_cast(f32::NAN), i32::MIN);
+        let (mut pool, world, ctx) = rig();
+        let mut n = Npc::new(NpcKind::DD2Bartender, 300.0, 300.0, 1, 0.0);
+        n.hp = n.max_hp;
+        n.ai[0] = 18.0;
+        n.ai[2] = f32::NAN;
+        n.sprite_dir = 1;
+        let mut p = crate::player::Player::spawn(&world);
+        p.x = 270.0;
+        p.y = 300.0;
+        p.held_item_kind = 353; // Ale
+        p.facing = 1;
+        let mut npcs = vec![n];
+        let mut rng = UnifiedRandom::new(0x5EED);
+        tavernkeep_ale_feed(
+            &mut npcs,
+            Some(&p),
+            0,
+            &std::collections::HashMap::new(),
+            &mut rng,
+            &mut pool,
+            &ctx,
+            &world,
+        );
+        assert_eq!(npcs[0].local_ai[3], 0.0, "NaN slot is out of range: arm skipped");
+        assert!(live(&pool).is_empty(), "no 30x2 burst for a NaN slot");
+        assert_eq!(rng, UnifiedRandom::new(0x5EED), "no RNG draws");
+    }
+
+    /// A05-0112 / `Main.cs:59183-59186` — the retro `oldDrawWater` tile window
+    /// starts at the `(int)`-truncated `Main.screenPosition`
+    /// (`(camera - screen*0.5).trunc()`), not a rounded reconstruction.
+    /// Screen 1366x768 at zoom 2 (`world_zoom = 2.0`): the view centre
+    /// `(1066.6, 484)` gives `screenPosition` x `trunc(383.6) = 383`, so the
+    /// window `j` starts at 20 and the liquid cell is walked (seed 7749's
+    /// first gate roll hits and spawns one sparkle). Rounding to 384 would
+    /// start the window at 21 and skip the cell (no draw).
+    #[test]
+    fn a05_0112_retro_liquid_window_truncates_screen_position() {
+        let mut world = World::new("a05_0112".into(), 64, 64);
+        for k in 6..12 {
+            world.tile_mut(20, k).unwrap().liquid = 255;
+        }
+        let light = tr_core::lighting::LightMap::compute(
+            &world,
+            0,
+            0,
+            63,
+            63,
+            &tr_core::lighting::LightParams::default(),
+        );
+        let brightness = tr_core::lighting::GLOBAL_BRIGHTNESS;
+        let (mut pool, _, ctx) = rig();
+        let mut rng = UnifiedRandom::new(7749);
+        let mut drew_lava = false;
+        retro_liquid_dust_feed_styled(
+            &world,
+            &light,
+            brightness,
+            Vec2::new(1066.6, 484.0),
+            Vec2::new(1366.0, 768.0),
+            true,
+            false,
+            0,
+            &[0.0f32; 15],
+            &mut drew_lava,
+            &mut rng,
+            &mut pool,
+            &ctx,
+            true,
+        );
+        assert_ne!(
+            rng,
+            UnifiedRandom::new(7749),
+            "the trunc-based window walks cell j=20 and spends its gate draw"
+        );
+        let spawned = live(&pool);
+        assert_eq!(spawned.len(), 1, "seed 7749's first gate roll hits");
+        assert_eq!(spawned[0].dust_type, 43);
+        assert!(
+            spawned[0].position.x >= 324.0 && spawned[0].position.x < 336.0,
+            "column j=20 (320) plus the NewDust +4..15 offset, got {}",
+            spawned[0].position.x
+        );
+        // Both live call sites pass the view centre, not the zoomed `draw_cam`.
+        let draw_src = include_str!("app/frame/draw.rs");
+        assert_eq!(
+            draw_src.matches("style.brightness, *camera, screen").count(),
+            2,
+            "both retro feed call sites pass the view centre (A05-0112)"
+        );
     }
 }
 use crate::app::{App, RngKey};

@@ -191,14 +191,35 @@ def apply_stmt(stmt, st):
         st[f] = f32(cur * val) if isinstance(val, float) or isinstance(cur, float) else cur * val
 
 
+# A10-0043 / NPC.cs:9958, 17143: in the fresh Classic sample every world flag
+# is false, so `!Main.hardMode` is TRUE (types 85/629 take the Classic stats)
+# while `Main.hardMode` / `Main.expertMode` / `Main.masterMode` /
+# `Main.remixWorld` / `Main.getGoodWorld` / `Main.dedServ` are false — and so
+# are `IsABestiaryIconDummy` (its negation is true), `spawnparams.*` and the
+# `downed*` progression gates.
+CLASSIC_FALSE = {
+    "Main.hardMode", "Main.expertMode", "Main.masterMode", "Main.remixWorld",
+    "Main.getGoodWorld", "Main.dedServ", "IsABestiaryIconDummy",
+}
+
+
 def eval_guard(cond, tid):
     cond = cond.strip()
-    # Every world flag / progression gate is false in the fresh Classic sample.
-    if "Main." in cond or "NPC.downed" in cond or "spawnparams" in cond or "IsABestiaryIconDummy" in cond:
-        return False
+    # Split on `&&` / `||` / unary `!` / parens only, keeping `!=` inside atoms.
+    toks = [t.strip() for t in re.split(r"(&&|\|\||(?<![!<>])!(?!=)|[()])", cond) if t.strip()]
+    pos = 0
+
+    def peek():
+        return toks[pos] if pos < len(toks) else None
+
+    def take():
+        nonlocal pos
+        pos += 1
+        return toks[pos - 1]
 
     def atom(a):
-        a = a.strip()
+        if a in CLASSIC_FALSE or a.startswith(("spawnparams", "NPC.downed", "downed", "Main.")):
+            return False
         for op, fn in [
             ("==", lambda x, y: x == y), ("!=", lambda x, y: x != y),
             (">=", lambda x, y: x >= y), ("<=", lambda x, y: x <= y),
@@ -209,10 +230,36 @@ def eval_guard(cond, tid):
                 return fn(tid, int(m.group(1)))
         raise ValueError("guard atom: " + a)
 
-    for or_part in cond.split("||"):
-        if all(atom(a) for a in or_part.split("&&")):
-            return True
-    return False
+    def unary():
+        if peek() == "!":
+            take()
+            return not unary()
+        if peek() == "(":
+            take()
+            v = expr()
+            assert take() == ")", cond
+            return v
+        return atom(take())
+
+    def and_expr():
+        v = unary()
+        while peek() == "&&":
+            take()
+            rhs = unary()
+            v = v and rhs
+        return v
+
+    def expr():
+        v = and_expr()
+        while peek() == "||":
+            take()
+            rhs = and_expr()
+            v = v or rhs
+        return v
+
+    v = expr()
+    assert pos == len(toks), cond
+    return v
 
 
 def walk_block(blk, st, tid):
@@ -446,8 +493,9 @@ def stars_formula(st):
     return int(num)
 
 
-def stars(net, st):
-    return overrides.get(net, stars_formula(st))
+def stars(npc_type, st):
+    # A10-0085 / ContentSamples.cs:813-816: NpcBestiaryRarityStars[npc.type].
+    return overrides.get(npc_type, stars_formula(st))
 
 
 # --- the nine-key sort + numbering ---------------------------------------------
@@ -463,8 +511,9 @@ def boss_prio(net):
     return BOSS.index(net) if net in BOSS else -1
 
 
-def is_critter(st, net):
-    return st["lifeMax"] <= 5 and st["damage"] == 0 and net != 594 and net != 686
+def is_critter(st, npc_type):
+    # NPC.CountsAsACritter (NPC.cs:6918-6926) checks `type`, not `netID`.
+    return st["lifeMax"] <= 5 and st["damage"] == 0 and npc_type != 594 and npc_type != 686
 
 
 rows = []
@@ -472,16 +521,21 @@ for net in range(-65, NPC_COUNT):
     st = set_defaults_negative(net) if net < 0 else set_defaults_positive(net)
     if net in hide:
         continue  # RemoveAll(ShouldHideBestiaryEntry) (:757)
+    # A10-0085 / ContentSamples.cs:813, 1090, 1231: the stars priority and the
+    # critter test read `npc.type` — for net < 0 that is the positive base type
+    # (NPCID.NetIdMap), whose stars come from that type's own Classic sample.
+    npc_type = NETIDMAP[-net - 1] if net < 0 else net
+    st_type = st if net >= 0 else set_defaults_positive(npc_type)
     key = (
         town_prio(net),
         not st["townNPC"],
         gold_prio(net),
-        not is_critter(st, net),
+        not is_critter(st, npc_type),
         boss_prio(net),
         lowest_biome(net),
         st["aiStyle"],
         st["damage"] + st["defense"] + st["lifeMax"] // 4,
-        stars(net, st),
+        stars(npc_type, st_type),
     )
     rows.append((key, net))
 # LINQ orderby is a stable sort; the net-id ascending iteration breaks ties.

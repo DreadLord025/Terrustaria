@@ -149,7 +149,10 @@ fn safe_normalize(v: Vec2, default: Vec2) -> Vec2 {
     if v == Vec2::ZERO || v.x.is_nan() || v.y.is_nan() {
         default
     } else {
-        v.normalize()
+        // A05-0187 / `Utils.cs:1928-1935`: `Vector2.Normalize` is `X*X + Y*Y`
+        // in f32, `Math.Sqrt` in double, then `1f /` and the two multiplies.
+        let inv = 1.0 / ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32;
+        Vec2::new(v.x * inv, v.y * inv)
     }
 }
 

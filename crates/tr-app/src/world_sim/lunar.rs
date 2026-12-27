@@ -48,6 +48,7 @@ pub fn trigger_lunar_apocalypse(
     rng: &mut UnifiedRandom,
     chat: &mut crate::chat::ChatMonitor,
     server: Option<&crate::net::Server>,
+    is_client: bool,
 ) {
     let width = world.width;
     let span = width / 5;
@@ -56,8 +57,9 @@ pub fn trigger_lunar_apocalypse(
     let num2 = world.world_surface as i32;
     // `NPC.NewNPC`'s 200-slot cap (`NPC.cs:81742-81807`): when
     // `GetAvailableNPCSlot` finds no free/replaceable slot it returns `-1`
-    // and `NewNPC` returns `Main.maxNPCs` without creating the NPC.
-    let npc_cap = crate::npc_ai_style59::MAX_NPCS as usize;
+    // and `NewNPC` returns `Main.maxNPCs` without creating the NPC
+    // (`npc::place_new_npc` carries the `CanBeReplacedByOtherNPCs`
+    // fallback, `:81799-81805`).
     let shield_max = npcs::tower_shield_max(world);
     // `NPC.NewNPC`'s For-the-Worthy roll (`NPC.cs:81731-81741`):
     // `if (Main.getGoodWorld && Main.rand.Next(3) != 0)` draws once per
@@ -132,11 +134,12 @@ pub fn trigger_lunar_apocalypse(
         // at negative Y in the C#).
         let (tx, ty) = spot.unwrap_or((center, num2 - 40));
         let (w, h) = kind.size();
-        if npcs.len() < npc_cap {
-            let mut n = Npc::new(*kind, tx as f32 * TILE_PX - w * 0.5, ty as f32 * TILE_PX - h, 1, 0.0);
-            n.hp = n.max_hp;
-            npcs.push(n);
-        }
+        let mut n = Npc::new(*kind, tx as f32 * TILE_PX - w * 0.5, ty as f32 * TILE_PX - h, 1, 0.0);
+        n.hp = n.max_hp;
+        // A05-0073 — `GetAvailableNPCSlot` (`NPC.cs:81776-81807`): a free
+        // slot appends, otherwise the first `CanBeReplacedByOtherNPCs` row is
+        // overwritten in place; no slot at all skips the tower (`:81773`).
+        crate::npc::place_new_npc(npcs, n);
         // `NPC.cs:81731-81741` — the `NewNPC` For-the-Worthy variant roll, in
         // the C# order right after this tower's placement draws (`Npc::new`
         // and the push are draw-free). The non-zero substitution arm
@@ -169,15 +172,22 @@ pub fn trigger_lunar_apocalypse(
     // `WorldGen.cs:88286` — `MessageLunarApocalypse()` right after the flag
     // writes (I9-8): the "Celestial creatures are invading!" line must not
     // wait for the first tower death.
-    message_lunar_apocalypse(world, chat);
+    message_lunar_apocalypse(world, chat, server, is_client);
 }
 
 /// `WorldGen.MessageLunarApocalypse` (`WorldGen.cs:88374-88397`): the
 /// inactive-tower count picks the `Lang.misc[43 + num]` line in
 /// `ChatColors.BossOrEvent` (175, 75, 255) — 43 "Celestial creatures are
 /// invading!", 44 mind-numbing, 45 pain, 46 voices, 47 "The Moon Lord has
-/// awoken!".
-pub fn message_lunar_apocalypse(world: &World, chat: &mut crate::chat::ChatMonitor) {
+/// awoken!". `BroadcastText` is `ChatHelper.BroadcastChatMessage`
+/// (`ChatHelper.cs:46-65`): local row + host `NetModule{TEXT}` fan-out
+/// (`WorldGen.cs:88419-88422`). A05-0029.
+pub fn message_lunar_apocalypse(
+    world: &World,
+    chat: &mut crate::chat::ChatMonitor,
+    server: Option<&crate::net::Server>,
+    is_client: bool,
+) {
     if !world.lunar_apocalypse_is_up {
         return;
     }
@@ -192,11 +202,24 @@ pub fn message_lunar_apocalypse(world: &World, chat: &mut crate::chat::ChatMonit
             down += 1;
         }
     }
-    crate::chat::broadcast_death_text(
+    crate::chat::broadcast_world_text(
         chat,
+        server,
+        is_client,
         &crate::lang::misc(43 + down),
         crate::chat::COLOR_BOSS_OR_EVENT,
     );
+}
+
+/// App-side [`message_lunar_apocalypse`] carrying the host server / client
+/// role for the `NetModule{TEXT}` fan-out (`npcs.rs`'s pillar death arms).
+pub fn message_lunar_apocalypse_app(app: &mut App) {
+    let is_client = app.is_client();
+    let server = match &app.net {
+        crate::app::NetRole::Host(server) => Some(server),
+        _ => None,
+    };
+    message_lunar_apocalypse(&app.world, &mut app.chat, server, is_client);
 }
 
 /// `WorldGen.UpdateLunarApocalypse` (`WorldGen.cs:88289-88344`): clear the
@@ -273,14 +296,24 @@ pub fn start_impending_doom(app: &mut App, countdown: i32) {
     // `WorldGen.cs:88351` — `NetMessage.SendData(103)` right after the two
     // countdown statics and before the chat line; the host fans the pair to
     // every connected client (the join bundle covers joiners).
-    if let crate::app::NetRole::Host(server) = &app.net {
+    let is_client = app.is_client();
+    let host_server = match &app.net {
+        crate::app::NetRole::Host(server) => Some(server),
+        _ => None,
+    };
+    if let Some(server) = host_server {
         server.broadcast(&crate::net::S2c::MoonlordCountdown(crate::net::MoonlordCountdown {
             max: app.world.max_moon_lord_countdown,
             countdown: app.world.moon_lord_countdown,
         }));
     }
-    crate::chat::broadcast_death_text(
+    // `WorldGen.cs:88352` — `BroadcastText(NetworkText.FromKey(Lang.misc[52].Key),
+    // ChatColors.World)` (`ChatHelper.cs:46-65`): local row + host fan-out.
+    // A05-0029.
+    crate::chat::broadcast_world_text(
         &mut app.chat,
+        host_server,
+        is_client,
         &crate::lang::misc(52),
         crate::chat::COLOR_WORLD,
     );
@@ -393,10 +426,10 @@ pub fn update_moon_lord_countdown(app: &mut App) {
     // `NPC.NewNPC`'s 200-slot cap (`NPC.cs:81742-81807`): `SpawnOnPlayer`
     // still spends the countdown and announces `Announcement.HasAwoken`
     // (`NPC.cs:81538`, outside the NewNPC call), but no core is created
-    // when the slot search fails.
-    if app.npcs.len() < crate::npc_ai_style59::MAX_NPCS as usize {
-        app.npcs.push(core);
-    }
+    // when the slot search fails. A05-0073: `GetAvailableNPCSlot`'s
+    // `CanBeReplacedByOtherNPCs` fallback (`:81799-81805`) overwrites a
+    // replaceable row at the cap instead of skipping the core.
+    crate::npc::place_new_npc(&mut app.npcs, core);
     // `NPC.cs:81731-81741` — `NewNPC`'s For-the-Worthy variant roll. The
     // countdown spawn runs inside `Main.UpdateTime` under
     // `Main.SwapRandom("UpdateTime")` (`Main.cs:18075-18078`, `:66825-66832`),
@@ -412,14 +445,13 @@ pub fn update_moon_lord_countdown(app: &mut App) {
     // `NPC.cs:81538` — `SpawnOnPlayer`'s case-398 arm broadcasts
     // `Announcement.HasAwoken` over `Enemies.MoonLord` in
     // `ChatColors.BossOrEvent` (this is separate from `SpawnBoss`'s switch,
-    // where 398 is silent). The boss must not appear silently.
-    let awoken = crate::lang::text_args(
-        "Announcement.HasAwoken",
-        &[crate::lang::text("Enemies.MoonLord")],
-    );
-    crate::chat::broadcast_death_text(
-        &mut app.chat,
-        &awoken,
+    // where 398 is silent). A09-0204: keyed host fan-out.
+    crate::world_sim::npcs::announce_world_net(
+        app,
+        crate::chat::WireText::key(
+            "Announcement.HasAwoken",
+            vec![crate::chat::WireText::key("Enemies.MoonLord", Vec::new())],
+        ),
         crate::chat::COLOR_BOSS_OR_EVENT,
     );
 }
@@ -682,7 +714,7 @@ mod tests {
         let mut npcs = Vec::new();
         let mut rng = UnifiedRandom::new(7);
         let mut chat = crate::chat::ChatMonitor::default();
-        trigger_lunar_apocalypse(&mut world, &mut npcs, &[], &mut rng, &mut chat, None);
+        trigger_lunar_apocalypse(&mut world, &mut npcs, &[], &mut rng, &mut chat, None, false);
         assert!(world.lunar_apocalypse_is_up);
         assert_eq!(
             chat.messages.last().map(|m| (m.text.clone(), m.color)),
@@ -700,7 +732,7 @@ mod tests {
         app.world.tower_active_vortex = true;
         app.world.tower_active_nebula = true;
         app.world.tower_active_stardust = false;
-        message_lunar_apocalypse(&app.world, &mut app.chat);
+        message_lunar_apocalypse(&app.world, &mut app.chat, None, false);
         let last = app.chat.messages.last().expect("a broadcast");
         assert_eq!(last.text, crate::lang::misc(44));
         assert_eq!(last.color, crate::chat::COLOR_BOSS_OR_EVENT);
@@ -768,7 +800,7 @@ mod tests {
         let mut npcs = Vec::new();
         let mut rng = UnifiedRandom::new(7);
         let mut chat = crate::chat::ChatMonitor::default();
-        trigger_lunar_apocalypse(&mut world, &mut npcs, &[], &mut rng, &mut chat, None);
+        trigger_lunar_apocalypse(&mut world, &mut npcs, &[], &mut rng, &mut chat, None, false);
         assert_eq!(npcs.len(), 4, "four towers");
         // Replay the C# draw order for this 200x200 world: the no-surface arm
         // (worldSurface 50) draws jitter + both y ranges, no players lets the
@@ -790,7 +822,7 @@ mod tests {
         let mut npcs = Vec::new();
         let mut rng = UnifiedRandom::new(7);
         let mut chat = crate::chat::ChatMonitor::default();
-        trigger_lunar_apocalypse(&mut world, &mut npcs, &[], &mut rng, &mut chat, None);
+        trigger_lunar_apocalypse(&mut world, &mut npcs, &[], &mut rng, &mut chat, None, false);
         assert_eq!(npcs.len(), 4, "four towers");
         let mut expected = UnifiedRandom::new(7);
         for pool_len in [4, 3, 2, 1] {
@@ -858,7 +890,7 @@ mod tests {
         let mut npcs: Vec<Npc> = (0..200).map(|_| tower(NpcKind::SolarTower)).collect();
         let mut rng = UnifiedRandom::new(7);
         let mut chat = crate::chat::ChatMonitor::default();
-        trigger_lunar_apocalypse(&mut world, &mut npcs, &[], &mut rng, &mut chat, None);
+        trigger_lunar_apocalypse(&mut world, &mut npcs, &[], &mut rng, &mut chat, None, false);
         assert_eq!(npcs.len(), 200, "the tower spawns observe the 200 cap");
         assert!(world.lunar_apocalypse_is_up);
         assert_eq!(
@@ -893,6 +925,69 @@ mod tests {
             before + 1,
             "the announcement still fires outside NewNPC (NPC.cs:81538)"
         );
+    }
+
+    /// A05-0073 — `NPC.NewNPC` -> `GetAvailableNPCSlot` (`NPC.cs:81776-81807`):
+    /// a free slot appends first; at the 200-NPC cap the first
+    /// `CanBeReplacedByOtherNPCs` row is overwritten in place, and only when
+    /// no row is replaceable is the spawn skipped (`:81773`). Covers the four
+    /// towers and the 398 core spawn.
+    #[test]
+    fn a05_0073_full_npc_cap_replaces_a_replaceable_row() {
+        // 198 zombies + 1 replaceable bunny = 199 live rows: the first tower
+        // appends at the free slot, the second overwrites the bunny, the last
+        // two find no slot.
+        let mut world = World::new("t".into(), 200, 200);
+        let mut npcs: Vec<Npc> = (0..198).map(|_| tower(NpcKind::Zombie)).collect();
+        let mut bunny = Npc::new(NpcKind::Bunny, 50.0, 50.0, 1, 0.0);
+        bunny.can_be_replaced_by_other_npcs = true;
+        npcs.push(bunny);
+        let mut rng = UnifiedRandom::new(7);
+        let mut chat = crate::chat::ChatMonitor::default();
+        trigger_lunar_apocalypse(&mut world, &mut npcs, &[], &mut rng, &mut chat, None, false);
+        assert_eq!(npcs.len(), 200, "one append + one in-place overwrite");
+        assert!(
+            !npcs.iter().any(|n| n.kind == NpcKind::Bunny),
+            "the replaceable row is evicted"
+        );
+        assert_eq!(
+            npcs.iter().filter(|n| TOWER_ORDER.contains(&n.kind)).count(),
+            2,
+            "free slot first, then the replaceable slot"
+        );
+
+        // 199 zombies + 1 replaceable bunny = the full 200 rows: the first
+        // tower overwrites the bunny, the rest are skipped. Without a
+        // replaceable row the cap still skips every tower
+        // (`c25297_full_npc_cap_skips_the_lunar_spawns`).
+        let mut world = World::new("t".into(), 200, 200);
+        let mut npcs: Vec<Npc> = (0..199).map(|_| tower(NpcKind::Zombie)).collect();
+        let mut bunny = Npc::new(NpcKind::Bunny, 50.0, 50.0, 1, 0.0);
+        bunny.can_be_replaced_by_other_npcs = true;
+        npcs.push(bunny);
+        let mut rng = UnifiedRandom::new(7);
+        let mut chat = crate::chat::ChatMonitor::default();
+        trigger_lunar_apocalypse(&mut world, &mut npcs, &[], &mut rng, &mut chat, None, false);
+        assert_eq!(npcs.len(), 200);
+        assert!(!npcs.iter().any(|n| n.kind == NpcKind::Bunny));
+        assert_eq!(
+            npcs.iter().filter(|n| TOWER_ORDER.contains(&n.kind)).count(),
+            1,
+            "the replaceable row is overwritten in place"
+        );
+
+        // The 398 core spawn (`update_moon_lord_countdown`): same fallback.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.npcs = (0..199).map(|_| tower(NpcKind::Zombie)).collect();
+        let mut bunny = Npc::new(NpcKind::Bunny, 50.0, 50.0, 1, 0.0);
+        bunny.can_be_replaced_by_other_npcs = true;
+        app.npcs.push(bunny);
+        app.world.moon_lord_countdown = 1;
+        app.world.max_moon_lord_countdown = NATURAL_COUNTDOWN;
+        update_moon_lord_countdown(&mut app);
+        assert_eq!(app.npcs.len(), 200, "the core overwrites the replaceable row");
+        assert!(app.npcs.iter().any(|n| n.kind == NpcKind::MoonLordCore));
+        assert!(!app.npcs.iter().any(|n| n.kind == NpcKind::Bunny));
     }
 
     fn with_player(x: f32, y: f32) -> App {

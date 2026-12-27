@@ -208,6 +208,48 @@ pub fn ninja_dodge_gores(
     }
 }
 
+/// A09-0103 — the server (`netMode == 2`) half of `DoMysticSashDodge`
+/// (`Player.cs:38409-38465`): `Dust.NewDustDirect`/`Dust.CloneDust`/
+/// `Gore.NewGore` return 6000/600 before any internal draw (`Dust.cs:94-97`,
+/// `:270-274`, `Gore.cs:1362-1365`), so only the argument and post-write rolls
+/// run: 50 × (`Next(10,26)` + 3 `NextFloat`) + 5 × (`Next(11,14)` + 2
+/// `Next(-50,51)`) = 215 `Main.rand` words, nothing spawned.
+pub fn mystic_sash_dodge_gores_server(rng: &mut UnifiedRandom) {
+    for _ in 0..50 {
+        let _ = rng.next_range(10, 26); // NewDustDirect scale argument `:38414`
+        let _ = rng.next_float(); // fadeIn `:38420`
+        let _ = rng.next_float(); // scale `:38421`
+        let _ = rng.next_float(); // colour lerp `:38422`
+    }
+    for _ in FAN {
+        let _ = rng.next_range(11, 14); // gore type argument `:38435`
+        let _ = rng.next_range(-50, 51); // velocity.X `:38437`
+        let _ = rng.next_range(-50, 51); // velocity.Y `:38438`
+    }
+}
+
+/// A09-0103 — the server (`netMode == 2`) half of `NinjaDodge`
+/// (`Player.cs:38471-38516`): `Dust.NewDust`/`Gore.NewGore` return 6000/600
+/// before any internal draw (`Dust.cs:94-97`, `Gore.cs:1362-1365`); the two
+/// position jitters, the scale roll, the `Next(2)` gate (+ its `Next(40)` on a
+/// hit) and the gore argument/velocity rolls still run — 415..515 `Main.rand`
+/// words, nothing spawned.
+pub fn ninja_dodge_gores_server(rng: &mut UnifiedRandom) {
+    for _ in 0..100 {
+        let _ = rng.next_range(-20, 21); // position.X jitter `:38477`
+        let _ = rng.next_range(-20, 21); // position.Y jitter `:38478`
+        let _ = rng.next_max(40); // scale `:38480`
+        if rng.next_max(2) == 0 {
+            let _ = rng.next_max(40); // noGravity arm's extra scale `:38484`
+        }
+    }
+    for _ in FAN {
+        let _ = rng.next_range(61, 64); // gore type argument `:38488`
+        let _ = rng.next_range(-50, 51); // velocity.X `:38490`
+        let _ = rng.next_range(-50, 51); // velocity.Y `:38491`
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

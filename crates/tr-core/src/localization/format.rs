@@ -401,11 +401,21 @@ fn format_net_args(format: &str, args: &[FormatArg<'_>]) -> (String, bool) {
                             break;
                         }
                     }
-                    if !width.is_empty() {
-                        if let Ok(w) = width.parse::<isize>() {
+                    // A05-0179 / LocalizedText.cs:166-169: `string.Format`
+                    // throws FormatException on `{0,}` / `{0,+5}` / `{0,D}`
+                    // (alignment needs an ASCII-digit width); keep the token
+                    // and mark it malformed like a missing index.
+                    match width.parse::<isize>() {
+                        Ok(w) => {
                             alignment = Some(if negative { -w } else { w });
+                            j = k;
                         }
-                        j = k;
+                        Err(_) => {
+                            malformed = true;
+                            out.push('{');
+                            i += 1;
+                            continue;
+                        }
                     }
                 }
                 skip_ws(&mut j);
@@ -481,6 +491,31 @@ pub(super) fn format_net_double(value: f64) -> String {
 /// `Convert.ChangeType(..., CultureInfo.InvariantCulture)` (`json.rs:31`).
 pub(super) fn format_net_double_invariant(value: f64) -> String {
     format_net_general_shortest(value, FmtCulture::DEFAULT)
+}
+
+/// .NET Core `float.ToString()` (`NetworkText.cs:37` boxes the `float` and
+/// calls `ToString()`): the shortest round-trippable single (`FormatFloat` ->
+/// `Dragon4` with precision -1), printed by the general rule with
+/// `nMaxDigits = Math.Max(number.DigitsCount, MaxRoundTripDigits)` where
+/// `Single.MaxRoundTripDigits` is 9, under the active thread culture (A05-0126
+/// / `Main.cs:11252`: the Pumpkin/Frost Moon score substitution).
+pub fn format_net_single(value: f32) -> String {
+    let culture = active_culture();
+    if let Some(special) = format_net_special(value as f64, culture) {
+        return special;
+    }
+    let negative = value.is_sign_negative();
+    if value == 0.0 {
+        return if negative { "-0".to_string() } else { "0".to_string() };
+    }
+    let sci = format!("{:e}", value.abs());
+    let (mantissa, exponent) = sci.split_once('e').unwrap_or((sci.as_str(), "0"));
+    let digits: String = mantissa.chars().filter(|c| c.is_ascii_digit()).collect();
+    let digits = digits.trim_end_matches('0');
+    let digits = if digits.is_empty() { "0" } else { digits };
+    let exponent: i32 = exponent.parse().unwrap_or(0);
+    let max_digits = digits.len().max(9);
+    format_net_general_parts(negative, digits, exponent, max_digits, culture)
 }
 
 /// The `NumberFormatInfo` special-double symbols (`NaN`, `∞`, `-∞`) of
@@ -707,12 +742,9 @@ fn format_net_number(
 
 /// [`format_net_number`] for a boxed `double` argument.
 fn format_net_number_f64(value: f64, precision: usize, group: bool, culture: FmtCulture) -> String {
+    // A05-0180: `format_net_special` already carries the sign (`-∞`).
     if let Some(special) = format_net_special(value, culture) {
-        return if value.is_sign_negative() && !value.is_nan() {
-            format!("-{special}")
-        } else {
-            special
-        };
+        return special;
     }
     let negative = value.is_sign_negative();
     let magnitude = format_fixed_magnitude(value.abs(), precision, group, culture);
@@ -835,12 +867,9 @@ fn format_net_percent(arg: &str, precision: usize, culture: FmtCulture) -> Optio
 
 /// [`format_net_percent`] for a boxed `double` argument.
 fn format_net_percent_f64(value: f64, precision: usize, culture: FmtCulture) -> String {
+    // A05-0180: `format_net_special` already carries the sign (`-∞`).
     if let Some(special) = format_net_special(value, culture) {
-        return if value.is_sign_negative() && !value.is_nan() {
-            format!("-{special}")
-        } else {
-            special
-        };
+        return special;
     }
     let negative = value.is_sign_negative();
     let magnitude = format_percent_magnitude(value.abs(), precision, culture);
@@ -1031,6 +1060,37 @@ fn tokenize_custom_section(section: &str) -> Vec<CustomToken> {
     tokens
 }
 
+/// Split a custom format spec into its `;`-separated sections the way .NET
+/// `NumberToStringFormat` scans sections: a `\c` escape or a `'...'`/`"..."`
+/// quoted literal hides its `;` from the split (`(5).ToString("0\;0")` =
+/// "0;5", `(5).ToString("0"a;b"")` = "5a;b").
+/// A05-0181 / LocalizedText.cs:166-169 (`string.Format`).
+fn split_custom_sections(spec: &str) -> Vec<&str> {
+    let raw: Vec<(usize, char)> = spec.char_indices().collect();
+    let mut sections = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < raw.len() {
+        match raw[i].1 {
+            '\\' => i += 1,
+            quote @ ('\'' | '"') => {
+                i += 1;
+                while i < raw.len() && raw[i].1 != quote {
+                    i += 1;
+                }
+            }
+            ';' => {
+                sections.push(&spec[start..raw[i].0]);
+                start = raw[i].0 + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    sections.push(&spec[start..]);
+    sections
+}
+
 /// Render a one/multi-section `;`-separated custom format spec for a boxed
 /// value (`positive;negative;zero`), porting .NET `Number.ToStringFormat`
 /// (`Number.Formatting.cs` `NumberToStringFormat`): each section is parsed
@@ -1074,7 +1134,7 @@ fn render_custom_format(
             }
         }
     }
-    let sections: Vec<&str> = spec.split(';').collect();
+    let sections = split_custom_sections(spec);
     let find_section = |wanted: usize| -> usize {
         // .NET `FindSection`: an empty section behaves as if absent and falls
         // back to the positive section (`(0).ToString("a;b;;")` = "a").
@@ -1787,6 +1847,97 @@ mod w4_f28_tests {
         );
         set_active_culture(super::FmtCulture::English);
     }
+
+    /// A05-0126 — `Main.cs:11252` builds
+    /// `NetworkText.FromKey(key, NPC.totalInvasionPoints)`; `FromKey` boxes the
+    /// `float` and `ToString()` (`NetworkText.cs:37`) formats a Single on .NET
+    /// Core as the shortest round-trippable string with the general rule and
+    /// `nMaxDigits = max(DigitsCount, 9)` under the active culture.
+    #[test]
+    fn a05_0126_single_to_string_matches_dotnet_core_culture_and_general_rule() {
+        use super::{format_net_single, set_active_culture};
+        set_active_culture(super::FmtCulture::English);
+        assert_eq!(format_net_single(687.5), "687.5");
+        assert_eq!(format_net_single(0.1), "0.1");
+        assert_eq!(format_net_single(1e8), "100000000");
+        assert_eq!(format_net_single(1e9), "1E+09");
+        assert_eq!(format_net_single(-60.0), "-60");
+        set_active_culture(super::FmtCulture::Russian);
+        assert_eq!(format_net_single(687.5), "687,5");
+        assert_eq!(format_net_single(0.5), "0,5");
+        assert_eq!(format_net_single(f32::NAN), "не\u{00A0}число");
+        set_active_culture(super::FmtCulture::German);
+        assert_eq!(format_net_single(123456.5), "123456,5");
+        set_active_culture(super::FmtCulture::English);
+    }
+
+    /// A05-0179 / LocalizedText.cs:166-169: `string.Format` throws
+    /// FormatException on a comma alignment with a missing/non-numeric width
+    /// (`{0,}`, `{0,+5}`, `{0,D}`); the strict twin reports `None` and the
+    /// non-strict path keeps the token.
+    #[test]
+    fn a05_0179_invalid_alignment_is_malformed() {
+        use super::format_net_strict;
+        assert_eq!(
+            format_net_strict("{0,5}", &["42".into()]).as_deref(),
+            Some("   42")
+        );
+        assert!(format_net_strict("{0,}", &["42".into()]).is_none());
+        assert!(format_net_strict("{0,+5}", &["42".into()]).is_none());
+        assert!(format_net_strict("{0,D}", &["42".into()]).is_none());
+        assert_eq!(super::format_net("{0,+5}", &["42".into()]), "{0,+5}");
+        assert_eq!(format_net_values("{0,}", &[Substitution::Int(42)]), "{0,}");
+    }
+
+    /// A05-0180: a boxed `-Infinity` formats as `-∞` for the standard
+    /// `F`/`N`/`P` specifiers (the special symbol already carries the sign).
+    #[test]
+    fn a05_0180_negative_infinity_standard_specs_have_one_minus() {
+        use super::set_active_culture;
+        set_active_culture(super::FmtCulture::English);
+        let neg = Substitution::Float(f64::NEG_INFINITY);
+        for spec in ["{0:F2}", "{0:N2}", "{0:P2}", "{0:E2}", "{0:G}", "{0}"] {
+            assert_eq!(
+                format_net_values(spec, &[neg.clone()]),
+                "-\u{221E}",
+                "{spec}"
+            );
+        }
+        assert_eq!(
+            format_net_values("{0:F2}", &[Substitution::Float(f64::INFINITY)]),
+            "\u{221E}"
+        );
+        assert_eq!(
+            format_net_values("{0:F2}", &[Substitution::Float(f64::NAN)]),
+            "NaN"
+        );
+        set_active_culture(super::FmtCulture::English);
+    }
+
+    /// A05-0181 / LocalizedText.cs:166-169: .NET scans `;` section
+    /// separators outside `\c` escapes and `'...'`/`"..."` literals, so an
+    /// escaped/quoted `;` is a literal, not a section break.
+    #[test]
+    fn a05_0181_custom_sections_ignore_escaped_and_quoted_semicolons() {
+        let i = |v: i64| Substitution::Int(v);
+        assert_eq!(format_net_values("{0:0\\;0}", &[i(5)]), "0;5");
+        assert_eq!(format_net_values("{0:0';'0}", &[i(5)]), "0;5");
+        assert_eq!(format_net_values("{0:0\"a;b\"}", &[i(5)]), "5a;b");
+        // Unescaped `;` still separates the positive/negative sections.
+        assert_eq!(format_net_values("{0:+0;-#}", &[i(-3)]), "-3");
+    }
+
+    /// A05-0182: the .NET `\w` BMP range table has no duplicate entries and
+    /// stays strictly sorted (487 unique ranges).
+    #[test]
+    fn a05_0182_net_word_ranges_are_unique_and_sorted() {
+        use super::{is_net_word_char, NET_WORD_RANGES};
+        assert_eq!(NET_WORD_RANGES.len(), 487);
+        assert!(NET_WORD_RANGES.windows(2).all(|w| w[0].1 < w[1].0));
+        assert!(is_net_word_char('\u{1B42}'));
+        assert!(is_net_word_char('\u{AA35}'));
+        assert!(is_net_word_char('\u{AA36}'));
+    }
 }
 
 /// True for a .NET regex `\w` character: the default (non-ECMAScript) class
@@ -1884,7 +2035,7 @@ const NET_WORD_RANGES: &[(u32, u32)] = &[
     (0x1A65, 0x1A6C), (0x1A73, 0x1A7C), (0x1A7F, 0x1A89), (0x1A90, 0x1A99),
     (0x1AA7, 0x1AA7), (0x1AB0, 0x1ABD), (0x1ABF, 0x1ACE), (0x1B00, 0x1B03),
     (0x1B05, 0x1B34), (0x1B36, 0x1B3A), (0x1B3C, 0x1B3C), (0x1B42, 0x1B42),
-    (0x1B42, 0x1B42), (0x1B45, 0x1B4C), (0x1B50, 0x1B59), (0x1B6B, 0x1B73),
+    (0x1B45, 0x1B4C), (0x1B50, 0x1B59), (0x1B6B, 0x1B73),
     (0x1B80, 0x1B81), (0x1B83, 0x1BA0), (0x1BA2, 0x1BA5), (0x1BA8, 0x1BA9),
     (0x1BAB, 0x1BE6), (0x1BE8, 0x1BE9), (0x1BED, 0x1BED), (0x1BEF, 0x1BF1),
     (0x1C00, 0x1C23), (0x1C2C, 0x1C33), (0x1C36, 0x1C37), (0x1C40, 0x1C49),
@@ -1917,7 +2068,7 @@ const NET_WORD_RANGES: &[(u32, u32)] = &[
     (0xA8FD, 0xA92D), (0xA930, 0xA951), (0xA960, 0xA97C), (0xA980, 0xA982),
     (0xA984, 0xA9B3), (0xA9B6, 0xA9B9), (0xA9BC, 0xA9BD), (0xA9CF, 0xA9D9),
     (0xA9E0, 0xA9FE), (0xAA00, 0xAA2E), (0xAA31, 0xAA32), (0xAA35, 0xAA36),
-    (0xAA35, 0xAA36), (0xAA40, 0xAA4C), (0xAA50, 0xAA59), (0xAA60, 0xAA76),
+    (0xAA40, 0xAA4C), (0xAA50, 0xAA59), (0xAA60, 0xAA76),
     (0xAA7A, 0xAA7A), (0xAA7C, 0xAA7C), (0xAA7E, 0xAAC2), (0xAADB, 0xAADD),
     (0xAAE0, 0xAAEA), (0xAAEC, 0xAAED), (0xAAF2, 0xAAF4), (0xAAF6, 0xAAF6),
     (0xAB01, 0xAB06), (0xAB09, 0xAB0E), (0xAB11, 0xAB16), (0xAB20, 0xAB26),

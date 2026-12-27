@@ -249,16 +249,41 @@ pub(crate) fn check_morning_lanterns(ev: &mut WorldEvents) {
 /// 10-frame tail: 630 + 7535 + 6930 + 11985 + 10 = 27090. `CreditsRollSky` is always
 /// registered (`ScreenEffectInitializer.cs:64`), so `TryStartingCreditsRoll`
 /// writes this, not the 28800 fallback (`CreditsRollEvent.cs:16-20`, `:28`).
+/// A05-0118: the composer's per-category row counts come from the active
+/// culture's localization tables (`Language.FindAll(Lang.CreateDialogFilter(
+/// sourceCategory + "."))`, `CreditsRollComposer.cs:328-340`); the port has no
+/// line-count tables, so this en-US value is a deliberate deviation (other
+/// cultures' `_endTime` differs). Upgrade: sum the localized
+/// `CreditsRollCategory_*` rows once those tables are ported.
 pub(crate) const CREDITS_ROLL_FULL_PLAY_TIME: i32 = 27090;
 
+/// What [`on_game_event_cleared`] changed, so the App wrapper can emit the C#
+/// net follow-ups.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct GameEventCleared {
+    /// `CreditsRollEvent.TryStartingCreditsRoll` ran
+    /// (`CreditsRollEvent.cs:14-25`): a host broadcasts `140 MiscEventValue`
+    /// kind 0 (`:21-24`).
+    pub credits_roll_started: bool,
+    /// `ClearUnbreakableWallsWithPaintUpTo` transformed walls
+    /// (`WorldGen.cs:32054-32081`): a host calls `Netplay.ResetSections()`
+    /// (`:32076-32079`).
+    pub dual_walls_cleared: bool,
+}
+
+/// `is_client` is the C# `Main.netMode == 1`: the dual-dungeons wall transform
+/// returns early on a client (`ClearUnbreakableWallsWithPaintUpTo`,
+/// `WorldGen.cs:32056-32059`).
 pub(crate) fn on_game_event_cleared(
     world: &mut tr_core::World,
     ev: &mut WorldEvents,
     game_event_id: i32,
     first: bool,
-) {
+    is_client: bool,
+) -> GameEventCleared {
+    let mut effects = GameEventCleared::default();
     if !first {
-        return;
+        return effects;
     }
     // `NPC.cs:79743-79746`: the three skip ids never arm the night — 4
     // Mourning Wood / 21 Everscream / 22 SantaNK1 (NOT Pumpking, which is
@@ -276,13 +301,16 @@ pub(crate) fn on_game_event_cleared(
     // `_endTime` = [`CREDITS_ROLL_FULL_PLAY_TIME`]). I9-29.
     if game_event_id == 10 {
         world.set_credits_roll_remaining_time(CREDITS_ROLL_FULL_PLAY_TIME);
+        effects.credits_roll_started = true;
     }
     // `NPC.cs:79748-79781`: under `Main.dualDungeonsSeed`, the first clear
     // of an event repaints the corresponding tier's unbreakable dungeon
-    // walls. I9-28.
-    if world
-        .micro_seeds
-        .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS)
+    // walls. I9-28. `ClearUnbreakableWallsWithPaintUpTo` returns on a client
+    // (`WorldGen.cs:32056-32059`).
+    if !is_client
+        && world
+            .micro_seeds
+            .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS)
     {
         // `DualDungeonUnbreakableWallTiers`: EarlyGame 0, EvilBoss 1,
         // JungleBoss 2, Dungeon 3, Hallow 4.
@@ -297,6 +325,39 @@ pub(crate) fn on_game_event_cleared(
         };
         if let Some(tier) = tier {
             clear_unbreakable_walls_with_paint_up_to(world, tier);
+            effects.dual_walls_cleared = true;
+        }
+    }
+    effects
+}
+
+/// App-layer wrapper for [`on_game_event_cleared`] adding the C# host net
+/// follow-ups: `CreditsRollEvent.cs:21-24` (`netMode == 2`:
+/// `NetMessage.SendData(140, -1, -1, null, 0, _creditsRollRemainingTime)`)
+/// and `WorldGen.cs:32074-32080` (`netMode == 2`: `Netplay.ResetSections()`
+/// after the dual-dungeons transform). A05-0027 / A05-0028.
+pub(crate) fn on_game_event_cleared_app(
+    app: &mut crate::app::App,
+    game_event_id: i32,
+    first: bool,
+) {
+    let is_client = app.is_client();
+    let effects = on_game_event_cleared(
+        &mut app.world,
+        &mut app.world_events,
+        game_event_id,
+        first,
+        is_client,
+    );
+    if let crate::app::NetRole::Host(server) = &app.net {
+        if effects.credits_roll_started {
+            server.broadcast(&crate::net::S2c::MiscEventValue(crate::net::MiscEventValue {
+                kind: 0,
+                value: app.world.credits_roll_remaining_time,
+            }));
+        }
+        if effects.dual_walls_cleared {
+            server.reset_sections();
         }
     }
 }
@@ -304,8 +365,9 @@ pub(crate) fn on_game_event_cleared(
 /// `WorldGen.ClearUnbreakableWallsWithPaintUpTo` (`WorldGen.cs:32054-32081`):
 /// every wall 350 whose paint (low nibble) is at or below `tier` becomes its
 /// tile's `TileID.Sets.MatchingUnsafeWall` row, with the wall paint cleared
-/// (`tile.wallColor(0)`). The C# background-thread transform and the
-/// net-mode reset are unmodelled (single-player, synchronous).
+/// (`tile.wallColor(0)`). The C# background-thread transform is unmodelled
+/// (synchronous); the net-mode gate and the host reset live in
+/// [`on_game_event_cleared`] / [`on_game_event_cleared_app`].
 fn clear_unbreakable_walls_with_paint_up_to(world: &mut tr_core::World, tier: u8) {
     for i in 0..world.tiles.len() {
         if world.tiles[i].wall != 350 {
@@ -329,7 +391,15 @@ fn clear_unbreakable_walls_with_paint_up_to(world: &mut tr_core::World, tier: u8
 /// "Party time's over!" (`Legacy.json`'s `"99"` row; the stale base
 /// literal "Everyone has gone home!" was a bug — research/70 §1i,
 /// research/114 §0.4), `new Color(255, 0, 160)`.
-pub(crate) fn check_night_party(ev: &mut WorldEvents, chat: &mut ChatMonitor) {
+/// `server` is the host's server (`NetRole::Host`) — `None` in SP/client;
+/// `is_client` is `Main.netMode == 1` (C# `BroadcastChatMessageAs` is a no-op
+/// on a client, `ChatHelper.cs:53`). A05-0029.
+pub(crate) fn check_night_party(
+    ev: &mut WorldEvents,
+    chat: &mut ChatMonitor,
+    server: Option<&crate::net::Server>,
+    is_client: bool,
+) {
     let mut cleared = false;
     if ev.genuine_party {
         cleared = true;
@@ -345,7 +415,13 @@ pub(crate) fn check_night_party(ev: &mut WorldEvents, chat: &mut ChatMonitor) {
         // `:56`: `NetworkText.FromKey(Lang.misc[99].Key)` — the keyed row,
         // not a literal (the pre-1.4.5 "Everyone has gone home!" text was
         // replaced by "Party time's over!").
-        chat::broadcast_death_text(chat, &crate::lang::misc(99), [255, 0, 160]);
+        chat::broadcast_world_text(
+            chat,
+            server,
+            is_client,
+            &crate::lang::misc(99),
+            [255, 0, 160],
+        );
     }
 }
 
@@ -490,6 +566,8 @@ pub(crate) fn update_time_party(
     ev: &mut WorldEvents,
     partyable: &[usize],
     chat: &mut ChatMonitor,
+    server: Option<&crate::net::Server>,
+    is_client: bool,
 ) -> Option<bool> {
     let mut edge = None;
     if ev.was_celebrating != party_is_up(ev) {
@@ -510,7 +588,13 @@ pub(crate) fn update_time_party(
                 ev.genuine_party = false;
                 if !ev.manual_party {
                     // `:212` — `Lang.misc[99]`, `new Color(255, 0, 160)`.
-                    chat::broadcast_death_text(chat, &crate::lang::misc(99), [255, 0, 160]);
+                    chat::broadcast_world_text(
+                        chat,
+                        server,
+                        is_client,
+                        &crate::lang::misc(99),
+                        [255, 0, 160],
+                    );
                 }
             }
         }
@@ -627,12 +711,15 @@ fn cultist_check_ritual(
 /// the `PlayerLOS(x ± 6, y)` refusal, `CheckRitual`, then the type-437
 /// Cultist Tablet spawn at `(x * 16 + 8, (y - 4) * 16 - 8)` (NewNPC's
 /// bottom-centre anchor). `players` is the `PlayerLOS` roster snapshot
-/// `(active, x, y, width, height)` ([`tr_core::tree::player_los`]).
+/// `(active, x, y, width, height)` ([`tr_core::tree::player_los`]). `rng` is
+/// the `UpdateTime` stream; A05-0047 — `NPC.NewNPC`'s For-the-Worthy `Next(3)`
+/// draw rides it before the tablet is built.
 pub(crate) fn try_spawning_cultist(
     world: &tr_core::World,
     npcs: &[Npc],
     players: &[(bool, f32, f32, f32, f32)],
     gates: CultistGates,
+    rng: &mut tr_core::UnifiedRandom,
 ) -> Option<Npc> {
     let x = world.dungeon_x;
     let y = world.dungeon_y;
@@ -646,6 +733,13 @@ pub(crate) fn try_spawning_cultist(
     }
     if !cultist_check_ritual(world, npcs, gates, x, y) {
         return None;
+    }
+    // A05-0047 / `NPC.cs:81731` — `if (Main.getGoodWorld && Main.rand.Next(3))`.
+    if world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+    {
+        let _ = rng.next_max(3);
     }
     let (w, h) = NpcKind::CultistTablet.size();
     let anchor_x = x as f32 * 16.0 + 8.0;
@@ -777,16 +871,18 @@ pub(crate) fn fallen_log_destroyed(world: &tr_core::World, ev: &mut WorldEvents)
     mystic_scan_overworld(world, ev);
 }
 
-/// `MysticLogFairiesEvent.IsAGoodTime` (`:57-75`).
-fn mystic_is_a_good_time(world: &tr_core::World) -> bool {
+/// `MysticLogFairiesEvent.IsAGoodTime` (`:57-75`). `time` is the post-add
+/// clock: C# runs `time += dayRate` (`Main.cs:66799`) before
+/// `mysticLogsEvent.UpdateTime()` (`:66806`) — A05-0119.
+fn mystic_is_a_good_time(world: &tr_core::World, time: f64) -> bool {
     if world.day_time {
         return false;
     }
     if !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
-        if world.time < 6480.0000965595245 {
+        if time < 6480.0000965595245 {
             return false;
         }
-        if world.time > 25920.000386238098 {
+        if time > 25920.000386238098 {
             return false;
         }
     }
@@ -800,8 +896,11 @@ fn mystic_is_a_good_time(world: &tr_core::World) -> bool {
 /// initial `SelectRandom`, then per-fairy `SelectRandom` + the
 /// tenth-anniversary `Next(4)`) and returns the spawned 583/584/585 fairies.
 /// One successful attempt disarms the night (`_canSpawnFairies = false`).
+/// `time` is the post-add clock (`Main.cs:66799` adds `dayRate` before the
+/// `:66806` event call) — A05-0119.
 pub(crate) fn update_time_mystic_log(
     world: &tr_core::World,
+    time: f64,
     ev: &mut WorldEvents,
     gates: &MysticFairiesGates,
     players: &[(bool, f32, f32, f32, f32)],
@@ -809,7 +908,7 @@ pub(crate) fn update_time_mystic_log(
     rng: &mut tr_core::UnifiedRandom,
 ) -> Vec<Npc> {
     let mut spawned = Vec::new();
-    if !ev.mystic_can_spawn_fairies || !mystic_is_a_good_time(world) {
+    if !ev.mystic_can_spawn_fairies || !mystic_is_a_good_time(world, time) {
         return spawned;
     }
     ev.mystic_delay_until_next_attempt = (ev.mystic_delay_until_next_attempt - day_rate).max(0);
@@ -845,9 +944,10 @@ pub(crate) fn update_time_mystic_log(
     }
     let index = rng.next_max(ev.mystic_stump_coords.len() as i32);
     let (px, py) = ev.mystic_stump_coords[index as usize];
-    // `p.ToWorldCoordinates(24f)` then `vector.Y -= 50f` (`:99-100`).
+    // `p.ToWorldCoordinates(24f)` (`autoAddX = 24`, `autoAddY = 8` default —
+    // `Utils.cs:1844-1847`) then `vector.Y -= 50f` (`:99-100`). A05-0030.
     let vector_x = px as f32 * 16.0 + 24.0;
-    let vector_y = py as f32 * 16.0 + 24.0 - 50.0;
+    let vector_y = py as f32 * 16.0 + 8.0 - 50.0;
     if tr_core::tree::player_los(px, py, players) {
         return spawned;
     }
@@ -881,6 +981,15 @@ pub(crate) fn update_time_mystic_log(
         let (w, h) = kind.size();
         let x = (vector_x as i32) as f32 - w * 0.5;
         let y = (vector_y as i32) as f32 - h;
+        // A05-0047 / `NPC.cs:81731` — each `NPC.NewNPC(..., net_id)`
+        // (`MysticLogFairiesEvent.cs:118`) draws the For-the-Worthy `Next(3)`
+        // before the fairy is built (583/584/585 are not 46/62 — no remap).
+        if world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+        {
+            let _ = rng.next_max(3);
+        }
         spawned.push(Npc::new(kind, x, y, 0, 0.0));
     }
     ev.mystic_can_spawn_fairies = false;
@@ -944,7 +1053,7 @@ mod tests {
     /// `World`-less wrapper for the lantern/dual/credits dispatcher.
     fn clear_event(ev: &mut WorldEvents, id: i32, first: bool) {
         let mut w = tr_core::World::new("t".into(), 8, 8);
-        on_game_event_cleared(&mut w, ev, id, first);
+        let _ = on_game_event_cleared(&mut w, ev, id, first, false);
     }
 
     /// Scripted [`PartyRng`]: `range` records each `(min, max)` roll and
@@ -1066,7 +1175,8 @@ mod tests {
     fn i9_29_the_first_moon_lord_clear_starts_the_credits_roll() {
         let mut w = tr_core::World::new("t".into(), 8, 8);
         let mut ev = WorldEvents::default();
-        on_game_event_cleared(&mut w, &mut ev, 10, true);
+        let effects = on_game_event_cleared(&mut w, &mut ev, 10, true, false);
+        assert!(effects.credits_roll_started, "A05-0027: host follows up with 140 kind 0");
         assert_eq!(
             w.credits_roll_remaining_time, 27090,
             "TryStartingCreditsRoll writes CreditsRollSky._endTime (27090), not the 28800 fallback"
@@ -1078,7 +1188,8 @@ mod tests {
         assert_eq!(clamp.credits_roll_remaining_time, 28800, "the 28800 clamp stays");
         // A repeat clear is inert (the C# `SetEventFlagCleared` edge).
         let mut w2 = tr_core::World::new("t".into(), 8, 8);
-        on_game_event_cleared(&mut w2, &mut ev, 10, false);
+        let repeat = on_game_event_cleared(&mut w2, &mut ev, 10, false, false);
+        assert!(!repeat.credits_roll_started, "no repeat broadcast");
         assert_eq!(w2.credits_roll_remaining_time, 0);
     }
 
@@ -1118,7 +1229,8 @@ mod tests {
         w.set_wall_paint(5, 1, 31);
         // Id 14 = EvilBoss (tier 1).
         let mut ev = WorldEvents::default();
-        on_game_event_cleared(&mut w, &mut ev, 14, true);
+        let effects = on_game_event_cleared(&mut w, &mut ev, 14, true, false);
+        assert!(effects.dual_walls_cleared, "A05-0028: the host follows up with ResetSections");
         assert_eq!(w.tiles[at].wall, 3, "paint 1 <= tier 1 converts");
         assert_eq!(w.wall_paint(1, 1), 0, "wallColor(0)");
         assert_eq!(w.tiles[keep].wall, 350, "paint 3 > tier 1 stays");
@@ -1140,7 +1252,7 @@ mod tests {
             w0.set_wall_paint(x, 1, paint);
         }
         let mut ev0 = WorldEvents::default();
-        on_game_event_cleared(&mut w0, &mut ev0, 13, true);
+        on_game_event_cleared(&mut w0, &mut ev0, 13, true, false);
         assert_eq!(w0.tiles[w0.index(1, 1)].wall, 3, "tier 0: paint 16 converts");
         assert_eq!(w0.wall_paint(1, 1), 0);
         assert_eq!(w0.tiles[w0.index(2, 1)].wall, 350, "tier 0: paint 24 stays");
@@ -1154,7 +1266,8 @@ mod tests {
         plain.tiles[i].wall = 350;
         plain.set_wall_paint(1, 1, 0);
         let mut ev2 = WorldEvents::default();
-        on_game_event_cleared(&mut plain, &mut ev2, 14, true);
+        let plain_fx = on_game_event_cleared(&mut plain, &mut ev2, 14, true, false);
+        assert!(!plain_fx.dual_walls_cleared);
         assert_eq!(plain.tiles[i].wall, 350, "no dual seed: no clear");
     }
 
@@ -1233,7 +1346,7 @@ mod tests {
         assert!(ev.free_cake, "`:106` — NPC.freeCake = true on a fresh party");
         assert_eq!(ev.party_days_on_cooldown, 6);
         assert_eq!(ev.celebrating_npcs.len(), 1);
-        check_night_party(&mut ev, &mut chat);
+        check_night_party(&mut ev, &mut chat, None, false);
         assert!(!ev.genuine_party);
         assert!(ev.celebrating_npcs.is_empty());
         // W4-f38: `:56` — `Lang.misc[99]` = "Party time's over!"
@@ -1306,22 +1419,42 @@ mod tests {
             cultist_check_floor(&w, 12.0 * 16.0 + 8.0, 18.0 * 16.0 - 64.0 - 8.0 - 27.0),
             "the 4-column floor scan"
         );
-        let tablet = try_spawning_cultist(&w, &[], &[], gates)
+        let mut rng = tr_core::UnifiedRandom::new(0x0437);
+        let tablet = try_spawning_cultist(&w, &[], &[], gates, &mut rng)
             .expect("the clear floor spawns the tablet");
         assert_eq!(tablet.kind, NpcKind::CultistTablet);
+        // A05-0047 — a classic world draws nothing on the cultist stream.
+        assert_eq!(rng, tr_core::UnifiedRandom::new(0x0437));
+        // A05-0047 — a FOR_THE_WORTHY world consumes one `NPC.NewNPC` `Next(3)`
+        // (`NPC.cs:81731`, `CultistRitual.cs:75`) on the caller's stream.
+        let mut w_ftw = tr_core::World::new("t".into(), 40, 120);
+        w_ftw.dungeon_x = 12;
+        w_ftw.dungeon_y = 18;
+        w_ftw.hard_mode = true;
+        w_ftw.seeds |= tr_core::seeds::SeedFlags::FOR_THE_WORTHY;
+        for x in 0..40 {
+            let t = w_ftw.tile_mut(x, 10).unwrap();
+            t.kind = 1;
+            t.flags |= FLAG_ACTIVE;
+        }
+        let mut rng_ftw = tr_core::UnifiedRandom::new(0x0437);
+        let mut expect = rng_ftw.clone();
+        let _ = expect.next_max(3);
+        assert!(try_spawning_cultist(&w_ftw, &[], &[], gates, &mut rng_ftw).is_some());
+        assert_eq!(rng_ftw, expect, "FTW NewNPC Next(3) rides the UpdateTime stream");
         // The delay gate: a live delay refuses (`CheckRitual`).
         let delayed = CultistGates {
             delay: 86400,
             ..gates
         };
-        assert!(try_spawning_cultist(&w, &[], &[], delayed).is_none());
+        assert!(try_spawning_cultist(&w, &[], &[], delayed, &mut rng).is_none());
         // The PlayerLOS(x ± 6, y) refusal (`CultistRitual.cs:67-70`).
         let players = [(true, 5.0 * 16.0, 18.0 * 16.0, 20.0, 42.0)];
-        assert!(try_spawning_cultist(&w, &[], &players, gates).is_none());
+        assert!(try_spawning_cultist(&w, &[], &players, gates, &mut rng).is_none());
         // The existing-tablet (`AnyNPCs(437)`) refusal.
         let mut live = Npc::new(NpcKind::CultistTablet, 120.0, 120.0, 1, 0.0);
         live.hp = live.max_hp;
-        assert!(try_spawning_cultist(&w, &[live], &[], gates).is_none());
+        assert!(try_spawning_cultist(&w, &[live], &[], gates, &mut rng).is_none());
     }
 
     #[test]
@@ -1401,7 +1534,7 @@ mod tests {
         // The edge: was_celebrating false -> PartyIsUp true.
         // The celebrant is gone (no partyable NPC id matches): the roster empties.
         let partyable = [];
-        let edge = update_time_party(&mut ev, &partyable, &mut chat);
+        let edge = update_time_party(&mut ev, &partyable, &mut chat, None, false);
         assert_eq!(edge, Some(true), "the up-edge fires");
         assert!(ev.celebrating_npcs.is_empty());
         assert!(!ev.genuine_party, "an emptied roster drops the genuine party");
@@ -1423,7 +1556,7 @@ mod tests {
         ev2.genuine_party = true;
         ev2.manual_party = true;
         ev2.celebrating_npcs = vec![0];
-        let _ = update_time_party(&mut ev2, &[], &mut chat2);
+        let _ = update_time_party(&mut ev2, &[], &mut chat2, None, false);
         assert!(!ev2.genuine_party);
         assert!(
             !chat2.messages.iter().any(|m| m.text == crate::lang::misc(99)),
@@ -1441,7 +1574,7 @@ mod tests {
         let mut chat = ChatMonitor::default();
         ev.genuine_party = true;
         ev.celebrating_npcs = vec![0, 1, 2];
-        let _ = update_time_party(&mut ev, &[], &mut chat);
+        let _ = update_time_party(&mut ev, &[], &mut chat, None, false);
         // i=0: remove slot 0 -> [1,2]; i=1: remove index 1 (slot 2) -> [1];
         // i=2: past len, stop. Slot 1 survives.
         assert_eq!(ev.celebrating_npcs, vec![1], "the C# RemoveAt stride skips slot 1");
@@ -1565,7 +1698,7 @@ mod tests {
         // Daytime: no timer decay / no draws.
         w.day_time = true;
         let mut rng = tr_core::UnifiedRandom::new(1);
-        let spawned = update_time_mystic_log(&w, &mut ev, &gates, &[], 60, &mut rng);
+        let spawned = update_time_mystic_log(&w, w.time, &mut ev, &gates, &[], 60, &mut rng);
         assert!(spawned.is_empty());
         assert_eq!(ev.mystic_delay_until_next_attempt, 0, "day: no decay");
         // Night in the good window: the attempt delay decays from 60 and a
@@ -1577,7 +1710,7 @@ mod tests {
             .find(|&s| tr_core::UnifiedRandom::new(s).next_max(60) == 0)
             .expect("a seed with Next(60) == 0");
         let mut rng = tr_core::UnifiedRandom::new(seed);
-        let spawned = update_time_mystic_log(&w, &mut ev, &gates, &[], 60, &mut rng);
+        let spawned = update_time_mystic_log(&w, w.time, &mut ev, &gates, &[], 60, &mut rng);
         assert!(!spawned.is_empty(), "a hit spawns fairies");
         assert!(
             spawned.iter().all(|n| matches!(
@@ -1589,5 +1722,273 @@ mod tests {
             "only 583/584/585 fairies"
         );
         assert!(!ev.mystic_can_spawn_fairies, "one attempt disarms the night");
+    }
+
+    /// A05-0027 — `CreditsRollEvent.cs:14-25`: the first Moon Lord clear
+    /// reports `credits_roll_started` so the App wrapper fans `140
+    /// MiscEventValue` kind 0 to clients on `netMode == 2` (`:21-24`); every
+    /// boss-death arm goes through `on_game_event_cleared_app`.
+    #[test]
+    fn a05_0027_credits_roll_host_broadcast_wiring() {
+        let src = include_str!("world_events.rs").replace("\r\n", "\n");
+        let prod = src
+            .split_once("#[cfg(test)]")
+            .map_or(src.as_str(), |(production, _)| production);
+        let app_fn = prod
+            .split("pub(crate) fn on_game_event_cleared_app(")
+            .nth(1)
+            .expect("on_game_event_cleared_app present");
+        let body = &app_fn[..app_fn.find("\n}\n").expect("fn body end")];
+        assert!(body.contains("S2c::MiscEventValue"), "140 packet on host");
+        assert!(body.contains("kind: 0"), "kind 0 = credits roll remaining time");
+        assert!(body.contains("credits_roll_remaining_time"), "the written remaining time");
+        assert!(body.contains("if let crate::app::NetRole::Host(server)"), "netMode == 2 gate");
+        let npcs = include_str!("world_sim/npcs.rs").replace("\r\n", "\n");
+        assert!(
+            npcs.contains("on_game_event_cleared_app(app, 10, !was_down)"),
+            "case 398 (Moon Lord core) uses the App wrapper"
+        );
+        assert!(
+            !npcs.contains("on_game_event_cleared("),
+            "no death arm bypasses the App wrapper"
+        );
+    }
+
+    /// A05-0028 — `WorldGen.cs:32056-32059`: `ClearUnbreakableWallsWithPaintUpTo`
+    /// returns on `netMode == 1`, so a client leaves the wall 350 untouched
+    /// and reports no reset; the host arm transforms and reports the
+    /// `Netplay.ResetSections()` follow-up (`:32074-32080`).
+    #[test]
+    fn a05_0028_dual_dungeons_wall_transform_skips_the_client() {
+        let mut w = tr_core::World::new("t".into(), 8, 8);
+        w.micro_seeds
+            .insert(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS);
+        let at = w.index(1, 1);
+        w.tiles[at].kind = 25;
+        w.tiles[at].wall = 350;
+        w.set_wall_paint(1, 1, 1);
+        let mut ev = WorldEvents::default();
+        let client = on_game_event_cleared(&mut w, &mut ev, 14, true, true);
+        assert!(!client.dual_walls_cleared, "client skips the transform");
+        assert_eq!(w.tiles[at].wall, 350, "netMode == 1 early return keeps wall 350");
+        assert!(ev.next_night_is_lantern_night, "the lantern flag still sets locally");
+        let host = on_game_event_cleared(&mut w, &mut ev, 14, true, false);
+        assert!(host.dual_walls_cleared, "host signals Netplay.ResetSections");
+        assert_eq!(w.tiles[at].wall, 3, "host transforms the wall");
+        let src = include_str!("world_events.rs").replace("\r\n", "\n");
+        let prod = src
+            .split_once("#[cfg(test)]")
+            .map_or(src.as_str(), |(production, _)| production);
+        let app_fn = prod
+            .split("pub(crate) fn on_game_event_cleared_app(")
+            .nth(1)
+            .expect("on_game_event_cleared_app present");
+        let body = &app_fn[..app_fn.find("\n}\n").expect("fn body end")];
+        assert!(body.contains("server.reset_sections()"), "host reset_sections call");
+    }
+
+    /// A05-0029 — `ChatHelper.cs:46-65` / `WorldGen.cs:88419-88422`: the
+    /// party/lunar system lines display locally off a client, no-op on a
+    /// `netMode == 1` client, and fan `NetModule{TEXT}` out on a host.
+    #[test]
+    fn a05_0029_system_lines_broadcast_to_clients_from_host() {
+        let mut sp = ChatMonitor::default();
+        crate::chat::broadcast_world_text(&mut sp, None, false, "party", [255, 0, 160]);
+        assert_eq!(sp.messages.len(), 1, "SP keeps the local row");
+        assert_eq!(sp.messages[0].color, [255, 0, 160]);
+        let mut client = ChatMonitor::default();
+        crate::chat::broadcast_world_text(&mut client, None, true, "party", [255, 0, 160]);
+        assert!(
+            client.messages.is_empty(),
+            "a netMode == 1 client displays nothing (`ChatHelper.cs:53`)"
+        );
+        let chat_src = include_str!("chat.rs").replace("\r\n", "\n");
+        let chat_prod = chat_src
+            .split_once("#[cfg(test)]")
+            .map_or(chat_src.as_str(), |(production, _)| production);
+        let helper = chat_prod
+            .split("pub fn broadcast_world_text(")
+            .nth(1)
+            .expect("broadcast_world_text present");
+        let helper_body = &helper[..helper.find("\n}\n").expect("fn body end")];
+        assert!(helper_body.contains("NetModule"), "host NetModule+TEXT fan-out");
+        assert!(helper_body.contains("module_id::TEXT"));
+        assert!(helper_body.contains("author: 255"));
+        assert!(helper_body.contains("server.broadcast("));
+        let ev_src = include_str!("world_events.rs").replace("\r\n", "\n");
+        let ev_prod = ev_src
+            .split_once("#[cfg(test)]")
+            .map_or(ev_src.as_str(), |(production, _)| production);
+        assert_eq!(
+            ev_prod.matches("chat::broadcast_world_text(").count(),
+            2,
+            "both party farewells (CheckNight :56 + UpdateTime :212) ride the helper"
+        );
+        let lunar_src = include_str!("world_sim/lunar.rs").replace("\r\n", "\n");
+        let lunar_prod = lunar_src
+            .split_once("#[cfg(test)]")
+            .map_or(lunar_src.as_str(), |(production, _)| production);
+        assert_eq!(
+            lunar_prod.matches("crate::chat::broadcast_world_text(").count(),
+            2,
+            "MessageLunarApocalypse (:88395) and StartImpendingDoom (:88352) ride the helper"
+        );
+    }
+
+    /// A05-0030 — `MysticLogFairiesEvent.cs:99-101`: `p.ToWorldCoordinates(24f)`
+    /// is `p.ToVector2()*16 + (24, 8)` (`Utils.cs:1844-1847`: autoAddX = 24,
+    /// autoAddY = 8 default), then `vector.Y -= 50f` → the spawn anchor Y is
+    /// `py*16 + 8 - 50`, not `py*16 + 24 - 50`.
+    #[test]
+    fn a05_0030_mystic_fairy_y_uses_the_default_auto_add_y() {
+        use tr_core::tile::FLAG_ACTIVE;
+        let mut w = tr_core::World::new("t".into(), 400, 300);
+        w.world_surface = 200.0;
+        w.rock_layer = 250.0;
+        let t = w.tile_mut(103, 180).unwrap();
+        t.kind = 488;
+        t.flags |= FLAG_ACTIVE;
+        t.frame_y = 18; // second row -> stump top-left is y - 1 = 179
+        let mut ev = WorldEvents::default();
+        start_night_mystic_log(&w, &mut ev);
+        assert_eq!(ev.mystic_stump_coords, vec![(103, 179)]);
+        let gates = MysticFairiesGates {
+            max_raining: 0.0,
+            blood_moon: false,
+            moon_lord_countdown: 0,
+            snow_moon: false,
+            pumpkin_moon: false,
+            invasion_type: 0,
+        };
+        w.day_time = false;
+        w.time = 10000.0;
+        let seed = (1..2000)
+            .find(|&s| tr_core::UnifiedRandom::new(s).next_max(60) == 0)
+            .expect("a seed with Next(60) == 0");
+        let mut rng = tr_core::UnifiedRandom::new(seed);
+        let spawned = update_time_mystic_log(&w, w.time, &mut ev, &gates, &[], 60, &mut rng);
+        assert!(!spawned.is_empty(), "a hit spawns fairies");
+        let anchor_y = 179.0f32 * 16.0 + 8.0 - 50.0;
+        assert_eq!(anchor_y, 2822.0);
+        for n in &spawned {
+            let (_, h) = n.kind.size();
+            assert!(
+                (n.y + h - anchor_y).abs() < 0.001,
+                "NPC.NewNPC bottom anchor Y = (int)(py*16 + 8 - 50) (`:99-100`), got {}",
+                n.y + h
+            );
+        }
+    }
+
+    /// A05-0119 — `MysticLogFairiesEvent.IsAGoodTime` (`:57-75`) reads the
+    /// post-add `Main.time`: C# runs `time += dayRate` (`Main.cs:66799`)
+    /// before `mysticLogsEvent.UpdateTime()` (`:66806`). The 6480..25920
+    /// gate must use the passed post-add clock, not the pre-add world clock.
+    #[test]
+    fn a05_0119_mystic_window_uses_post_add_time() {
+        let mut w = tr_core::World::new("t".into(), 8, 8);
+        w.day_time = false;
+        let gates = MysticFairiesGates {
+            max_raining: 0.0,
+            blood_moon: false,
+            moon_lord_countdown: 0,
+            snow_moon: false,
+            pumpkin_moon: false,
+            invasion_type: 0,
+        };
+        let mut ev = WorldEvents::default();
+        ev.mystic_can_spawn_fairies = true;
+        // Opening edge: pre-add time is still below 6480.0000965595245,
+        // post-add has entered the window → decay runs and the delay
+        // re-arms to 60 (the empty stump list returns before any RNG draw).
+        w.time = 6479.9;
+        ev.mystic_delay_until_next_attempt = 10;
+        let mut rng = tr_core::UnifiedRandom::new(1);
+        let spawned = update_time_mystic_log(&w, 6480.9, &mut ev, &gates, &[], 60, &mut rng);
+        assert!(spawned.is_empty());
+        assert_eq!(
+            ev.mystic_delay_until_next_attempt, 60,
+            "post-add time opens the window"
+        );
+        // Closing edge: pre-add time is still inside the window, post-add
+        // has passed 25920.000386238098 → no decay, delay untouched.
+        w.time = 25919.9;
+        ev.mystic_delay_until_next_attempt = 10;
+        let mut rng = tr_core::UnifiedRandom::new(1);
+        let spawned = update_time_mystic_log(&w, 25921.0, &mut ev, &gates, &[], 60, &mut rng);
+        assert!(spawned.is_empty());
+        assert_eq!(
+            ev.mystic_delay_until_next_attempt, 10,
+            "post-add time closes the window"
+        );
+    }
+
+    /// A05-0047 / `NPC.cs:81731`: `MysticLogFairiesEvent`'s per-fairy
+    /// `NPC.NewNPC(..., 583/584/585)` (`MysticLogFairiesEvent.cs:118`) draws
+    /// one For-the-Worthy `Next(3)` per spawned fairy on the caller's stream.
+    #[test]
+    fn a05_0047_mystic_fairies_pay_the_ftw_new_npc_draw_per_fairy() {
+        let gates = MysticFairiesGates {
+            max_raining: 0.0,
+            blood_moon: false,
+            moon_lord_countdown: 0,
+            snow_moon: false,
+            pumpkin_moon: false,
+            invasion_type: 0,
+        };
+        let seed = (1..2000)
+            .find(|&s| tr_core::UnifiedRandom::new(s).next_max(60) == 0)
+            .expect("a seed with Next(60) == 0");
+        let mut classic_world = tr_core::World::new("mystic-classic".into(), 200, 200);
+        classic_world.day_time = false;
+        classic_world.time = 10000.0;
+        classic_world.moon_phase = 0;
+        let mut ftw_world = classic_world.clone();
+        ftw_world.seeds |= tr_core::seeds::SeedFlags::FOR_THE_WORTHY;
+        let fresh_ev = || {
+            let mut ev = WorldEvents::default();
+            ev.mystic_can_spawn_fairies = true;
+            ev.mystic_delay_until_next_attempt = 60;
+            ev.mystic_stump_coords = vec![(10, 20)];
+            ev
+        };
+        let mut ev_classic = fresh_ev();
+        let mut rng_classic = tr_core::UnifiedRandom::new(seed);
+        let spawned_classic = update_time_mystic_log(
+            &classic_world,
+            10000.0,
+            &mut ev_classic,
+            &gates,
+            &[],
+            60,
+            &mut rng_classic,
+        );
+        let n = spawned_classic.len();
+        assert!(n >= 1, "the seed hits the spawn chance");
+        let mut ev_ftw = fresh_ev();
+        let mut rng_ftw = tr_core::UnifiedRandom::new(seed);
+        let spawned_ftw = update_time_mystic_log(
+            &ftw_world,
+            10000.0,
+            &mut ev_ftw,
+            &gates,
+            &[],
+            60,
+            &mut rng_ftw,
+        );
+        assert_eq!(spawned_ftw.len(), n, "the same fairies spawn");
+        // Replay the FTW stream: Next(60) hit, stump index, count, Next(7),
+        // the pre-loop select, then per fairy select + the NewNPC Next(3).
+        let mut expect = tr_core::UnifiedRandom::new(seed);
+        let _ = expect.next_max(60);
+        let _ = expect.next_max(1);
+        let _ = expect.next_range(1, 4);
+        let _ = expect.next_max(7);
+        let _ = expect.next_max(3);
+        for _ in 0..n {
+            let _ = expect.next_max(3); // select
+            let _ = expect.next_max(3); // NPC.NewNPC getGoodWorld draw
+        }
+        assert_eq!(rng_ftw, expect, "one FTW Next(3) per fairy, in the loop");
     }
 }

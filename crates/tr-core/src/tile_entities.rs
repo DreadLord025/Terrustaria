@@ -722,6 +722,12 @@ impl TileEntity {
 #[derive(Clone, Debug, Default)]
 pub struct TileEntities {
     by_id: Vec<TileEntity>,
+    /// `ByID` entries whose id is at or above [`TILE_ENTITY_DENSE_LIMIT`]:
+    /// the C# `ByID` is a `Dictionary<int, TileEntity>` storing any `int` id in
+    /// O(1) (`TileEntity.cs:21,82`), so one `86` with a huge id lands as a
+    /// single map entry instead of padding the dense vector with tombstones
+    /// (A09-0395).
+    by_id_high: HashMap<u32, TileEntity>,
     by_position: HashMap<(i16, i16), u32>,
     next_id: u32,
     /// The C# `Dictionary<int, TileEntity> ByID` entry-array slots: slot
@@ -731,9 +737,30 @@ pub struct TileEntities {
     free_slots: Vec<usize>,
     /// Live id -> its entry slot in `slots`.
     slot_of: HashMap<u32, usize>,
+    /// `TileEntity.UpdateEntities` insertion order (`TileEntity.cs:19,84-87`,
+    /// `:122-125`): ids in `Add` order, removed on `Remove`. A06-0099.
+    update_order: Vec<u32>,
 }
 
 impl TileEntities {
+    /// The `ByID` slot for any id: the dense vector under
+    /// [`TILE_ENTITY_DENSE_LIMIT`], the sparse map at or above it (A09-0395).
+    fn slot(&self, id: u32) -> Option<&TileEntity> {
+        if (id as usize) < TILE_ENTITY_DENSE_LIMIT {
+            self.by_id.get(id as usize)
+        } else {
+            self.by_id_high.get(&id)
+        }
+    }
+
+    fn slot_mut(&mut self, id: u32) -> Option<&mut TileEntity> {
+        if (id as usize) < TILE_ENTITY_DENSE_LIMIT {
+            self.by_id.get_mut(id as usize)
+        } else {
+            self.by_id_high.get_mut(&id)
+        }
+    }
+
     /// `TileEntity.Add`'s `ByID[ent.ID] = ent` slot allocation
     /// (`TileEntity.cs:82`): a new id reuses the head of the dictionary's
     /// free list (the most recently removed slot) or appends a new entry.
@@ -749,6 +776,9 @@ impl TileEntities {
             }
         };
         self.slot_of.insert(id, slot);
+        // `UpdateEntities.Add(ent)` (`TileEntity.cs:84-87`): an append, so a
+        // slot reused after a `Remove` sits last in the update walk (A06-0099).
+        self.update_order.push(id);
     }
 
     /// `ByID.Remove(entity.ID)`'s slot release (`TileEntity.cs:126`): the
@@ -757,16 +787,25 @@ impl TileEntities {
         if let Some(slot) = self.slot_of.remove(&id) {
             self.slots[slot] = None;
             self.free_slots.push(slot);
+            // `UpdateEntities.Remove(entity)` (`TileEntity.cs:122-125`).
+            self.update_order.retain(|&live| live != id);
         }
     }
 
-    /// The placed entities in `ByID` slot order (the update walks). Tombstoned
-    /// slots are skipped, matching the C# books: `TileEntity.Remove` deletes
-    /// the entry from `ByID` (`TileEntity.cs:126`) and the pylon list walks
-    /// `ByPosition.Values` (`TeleportPylonsSystem.cs:64-75`), so no reader
-    /// ever sees a removed entity.
+    /// The placed entities in C# `UpdateEntities` insertion order
+    /// (`TileEntity.cs:19,55-58`: `Add` appends, `Remove` drops) — the order
+    /// the `RequiresUpdates` update walks run (`scan_logic_sensors`,
+    /// `update_training_dummies_full`). Save serialization keeps the `ByID`
+    /// dictionary-slot order ([`Self::live_entities`]). Tombstoned slots are
+    /// skipped: `TileEntity.Remove` deletes the entry from `ByID`
+    /// (`TileEntity.cs:126`) and the pylon list walks `ByPosition.Values`
+    /// (`TeleportPylonsSystem.cs:64-75`), so no reader ever sees a removed
+    /// entity.
     pub fn entities(&self) -> impl Iterator<Item = &TileEntity> {
-        self.live_entities()
+        self.update_order.iter().filter_map(move |&id| {
+            let e = self.slot(id)?;
+            (self.by_position.get(&(e.x, e.y)) == Some(&id)).then_some(e)
+        })
     }
 
     /// The mutable entity by its id (the state pokes). A tombstoned slot
@@ -774,15 +813,15 @@ impl TileEntities {
     /// absent, matching the C# `ByID.Remove` + `TryGet` (`TileEntity.cs:126`,
     /// `:159-167`).
     pub fn by_id_mut(&mut self, id: u32) -> Option<&mut TileEntity> {
-        let e = self.by_id.get(id as usize)?;
+        let e = self.slot(id)?;
         if self.by_position.get(&(e.x, e.y)) != Some(&id) {
             return None;
         }
-        self.by_id.get_mut(id as usize)
+        self.slot_mut(id)
     }
 
     pub fn get_by_id(&self, id: u32) -> Option<&TileEntity> {
-        let e = self.by_id.get(id as usize)?;
+        let e = self.slot(id)?;
         if self.by_position.get(&(e.x, e.y)) != Some(&id) {
             return None;
         }
@@ -792,38 +831,44 @@ impl TileEntities {
     pub fn get_at(&self, x: i16, y: i16) -> Option<&TileEntity> {
         self.by_position
             .get(&(x, y))
-            .map(|&id| &self.by_id[id as usize])
+            .and_then(|&id| self.slot(id))
     }
 
     /// The mutable entity at a position (the dummy's npc poke).
     pub fn get_at_mut(&mut self, x: i16, y: i16) -> Option<&mut TileEntity> {
         let &id = self.by_position.get(&(x, y))?;
-        self.by_id.get_mut(id as usize)
+        self.slot_mut(id)
     }
 
     /// `TileEntity.Add`'s books insert (`TileEntity.cs:78-89`):
     /// `ByID[id] = entity` + `ByPosition[pos] = entity`. The id is forced by
     /// the caller and `next_id` is independent (`TileEntitiesNextID` is only
     /// written by `AssignNewID` / `LoadTileEntities`), so the dense `by_id`
-    /// vector is padded/overwritten at `id` rather than appended.
+    /// vector is padded/overwritten at `id` rather than appended; ids at or
+    /// above [`TILE_ENTITY_DENSE_LIMIT`] go to the sparse `by_id_high` map
+    /// (A09-0395).
     fn put_entity(&mut self, entity: TileEntity) {
         let id = entity.id;
-        while self.by_id.len() <= id as usize {
-            let n = self.by_id.len() as u32;
-            self.by_id.push(cleared_slot(n));
-        }
         let (new_x, new_y) = (entity.x, entity.y);
         let was_live = self.slot_of.contains_key(&id);
         // `ByPosition[ent.Position] = ent` overwrite: an overwritten slot
         // whose old record sat at a different cell drops that stale cell.
-        if let Some((old_x, old_y)) = self.by_id.get(id as usize).map(|e| (e.x, e.y)) {
+        if let Some((old_x, old_y)) = self.slot(id).map(|e| (e.x, e.y)) {
             if (old_x, old_y) != (new_x, new_y)
                 && self.by_position.get(&(old_x, old_y)) == Some(&id)
             {
                 self.by_position.remove(&(old_x, old_y));
             }
         }
-        self.by_id[id as usize] = entity;
+        if (id as usize) < TILE_ENTITY_DENSE_LIMIT {
+            while self.by_id.len() <= id as usize {
+                let n = self.by_id.len() as u32;
+                self.by_id.push(cleared_slot(n));
+            }
+            self.by_id[id as usize] = entity;
+        } else {
+            self.by_id_high.insert(id, entity);
+        }
         self.by_position.insert((new_x, new_y), id);
         if !was_live {
             self.alloc_slot(id);
@@ -882,7 +927,7 @@ impl TileEntities {
     /// count and record set never claim an entity that is not placed.
     pub fn live_entities(&self) -> impl Iterator<Item = &TileEntity> {
         self.slots.iter().flatten().filter_map(move |&id| {
-            let e = &self.by_id[id as usize];
+            let e = self.slot(id)?;
             (self.by_position.get(&(e.x, e.y)) == Some(&id)).then_some(e)
         })
     }
@@ -939,6 +984,9 @@ impl TileEntities {
         // `TEDeadCellsDisplayJar.cs:172-175`, `TEHatRack.cs:441-453`,
         // `TEDisplayDoll.cs:966-983`).
         for e in world.tile_entities.by_id.iter_mut() {
+            fix_loaded_data(&mut e.data);
+        }
+        for e in world.tile_entities.by_id_high.values_mut() {
             fix_loaded_data(&mut e.data);
         }
     }
@@ -1010,9 +1058,15 @@ impl TileEntities {
     /// its payload returned for the item drop (`TEItemFrame.DropItem` etc.).
     pub fn remove_at(&mut self, x: i16, y: i16) -> Option<(TeKind, TeData)> {
         let id = self.by_position.remove(&(x, y))?;
-        let entity = &self.by_id[id as usize];
+        let entity = self.slot(id)?;
         let out = (entity.kind, entity.data.clone());
-        self.by_id[id as usize].data = TeData::None;
+        if (id as usize) < TILE_ENTITY_DENSE_LIMIT {
+            self.by_id[id as usize].data = TeData::None;
+        } else {
+            // The sparse map is not indexed by slot, so the entry can go
+            // outright like the C# `ByID.Remove` (`TileEntity.cs:126`).
+            self.by_id_high.remove(&id);
+        }
         self.free_slot(id);
         Some(out)
     }
@@ -1023,7 +1077,7 @@ impl TileEntities {
     /// like [`Self::remove_at`] and the position book drops the cell only
     /// when it still maps to this id.
     pub fn remove_by_id(&mut self, id: u32) -> Option<(TeKind, TeData)> {
-        let entity = self.by_id.get(id as usize)?;
+        let entity = self.slot(id)?;
         // A tombstoned slot is not a live entity (the C# `TryGet` fails on
         // the removed `ByID` entry).
         if self.by_position.get(&(entity.x, entity.y)) != Some(&id) {
@@ -1032,34 +1086,27 @@ impl TileEntities {
         let (x, y) = (entity.x, entity.y);
         let out = (entity.kind, entity.data.clone());
         self.by_position.remove(&(x, y));
-        self.by_id[id as usize].data = TeData::None;
+        if (id as usize) < TILE_ENTITY_DENSE_LIMIT {
+            self.by_id[id as usize].data = TeData::None;
+        } else {
+            self.by_id_high.remove(&id);
+        }
         self.free_slot(id);
         Some(out)
     }
 
     /// `TileEntity.Add(ent)` (`TileEntity.cs:78-89`) with the `86` reader's
     /// forced id (`MessageBuffer.cs:3382-3384`: `tileEntity.ID = num113`):
-    /// the record lands at exactly that id slot and `next_id` is left
-    /// untouched (the C# `Add` never writes `TileEntitiesNextID` — only
-    /// `AssignNewID` / `LoadTileEntities` do). The position book maps the
-    /// cell to the id. Returns false when the id is past the port's DoS
-    /// bound ([`MAX_NET_TILE_ENTITY_ID`]; the C# `Dictionary` stores any
-    /// `int` id — the cap is a documented port-only deviation, not C#
-    /// behaviour). W4-g50 seam, lifted for the W4-g51 TE apply arms.
+    /// the record lands at exactly that id and `next_id` is left untouched
+    /// (the C# `Add` never writes `TileEntitiesNextID` — only `AssignNewID` /
+    /// `LoadTileEntities` do). The position book maps the cell to the id.
+    /// Any `int` id is accepted like the C# `Dictionary<int, TileEntity>`
+    /// (`TileEntity.cs:21,82`): ids under [`TILE_ENTITY_DENSE_LIMIT`] take a
+    /// dense slot, larger ids land in the sparse `by_id_high` map as one
+    /// entry, so a remote `86` with a huge id neither gets dropped nor pads
+    /// the dense vector with tombstones (A09-0395). W4-g50 seam, lifted for
+    /// the W4-g51 TE apply arms.
     pub fn add_net(&mut self, entity: TileEntity) -> bool {
-        let id = entity.id;
-        // The C# keys `ByID` on the id in a dictionary (`TileEntity.cs:21`)
-        // and stores any id in O(1); the port's `by_id` is a vector indexed
-        // by id, so a forced id pads the book up to its slot. The save
-        // ceiling [`MAX_TILE_ENTITIES`] is far too generous for a remote
-        // id: one `86` packet with id 1_048_575 would synthesize ~1M
-        // tombstones (≈170 MB). Network ids stay under the tighter
-        // [`MAX_NET_TILE_ENTITY_ID`], which also keeps `add_net` inside the
-        // save loader's ceiling (`read_all` keeps the wider bound for the
-        // port's own saves).
-        if id as usize >= MAX_NET_TILE_ENTITY_ID {
-            return false;
-        }
         self.put_entity(entity);
         true
     }
@@ -1125,63 +1172,118 @@ impl TileEntities {
     ///   stack/prefix arms still need the app's item tables.
     pub fn read_all(r: &mut Reader<'_>, world: &World) -> Option<Self> {
         let count = r.u32()?;
-        let mut records: Vec<TileEntity> = Vec::new();
-        for _ in 0..count {
-            // A short read anywhere in the section is a corrupt file.
-            records.push(TileEntity::read(r)?);
+        // A09-0221 / `LoadTileEntities` (`WorldFile.cs:3380-3391`): a corrupt
+        // count past the slot ceiling fails before any record is read (the
+        // old staging `records` Vec let a huge count build up to ~1M
+        // `TileEntity`s before the first short read); the conversion is folded
+        // into the read loop below, so only `out`'s books hold the records.
+        if count as usize > MAX_TILE_ENTITIES {
+            return None;
         }
         let mut out = TileEntities::default();
-        for (seq, mut rec) in records.into_iter().enumerate() {
-            let id = seq as u32;
+        // `TileEntity.ByPosition`'s entry-slot order: the .NET dictionary
+        // enumerates its entries array in slot order and a `Remove` frees a
+        // slot the next `Add` reuses, and `LoadTileEntities` walks ByPosition
+        // in the validation pass (`WorldFile.cs:3394-3404`). `by_position` is
+        // a `HashMap` with no defined order, so this local mirror keeps the
+        // C# walk order for the post-loop removals (A06-0101).
+        let mut pos_slots: Vec<Option<(i16, i16)>> = Vec::new();
+        let mut pos_free: Vec<usize> = Vec::new();
+        let mut pos_slot_of: HashMap<(i16, i16), usize> = HashMap::new();
+        for seq in 0..count {
+            // A short read anywhere in the section is a corrupt file.
+            let mut rec = TileEntity::read(r)?;
+            let id = seq;
             // `LoadTileEntities` (`WorldFile.cs:3385`): the stored id is
             // discarded; the record takes the next sequential id.
             rec.id = id;
+            let cell = (rec.x, rec.y);
             // `TryGetAt` -> `TileEntity.Remove` (`WorldFile.cs:3386-3389`):
             // the earlier entity at the cell is dropped from both books
             // before the add, so only the last record in file order owns the
             // cell. The port's id book cannot shrink, so the earlier slot is
             // tombstoned in `remove_at`'s shape (payload cleared, cell taken
             // by the new id).
-            let dup = out.by_position.get(&(rec.x, rec.y)).copied();
+            let dup = out.by_position.get(&cell).copied();
             if let Some(prev) = dup {
-                if let Some(p) = out.by_id.get_mut(prev as usize) {
+                if let Some(p) = out.slot_mut(prev) {
                     p.data = TeData::None;
                 }
                 // `TileEntity.Remove` drops the earlier entity from both
                 // books (`TileEntity.cs:126`), freeing its `ByID` slot for
                 // the new record's `Add` below (`WorldFile.cs:3386-3390`).
-                out.by_position.remove(&(rec.x, rec.y));
+                out.by_position.remove(&cell);
                 out.free_slot(prev);
+                if let Some(slot) = pos_slot_of.remove(&cell) {
+                    pos_slots[slot] = None;
+                    pos_free.push(slot);
+                }
             }
-            // The re-validation pass (`WorldFile.cs:3393-3414`).
-            let cell = (rec.x, rec.y);
-            let (x, y) = (rec.x as i32, rec.y as i32);
-            // `WorldGen.InWorld(x, y, 1)` (`WorldFile.cs:3396` →
-            // `WorldGen.cs:9640-9647`): the one-tile border ring is outside
-            // the loadable world, unlike `World::in_bounds`'s fluff 0.
-            let in_world = x >= 1 && y >= 1 && x < world.width - 1 && y < world.height - 1;
-            let keep = in_world && rec.kind.is_tile_valid(world, x, y);
-            if keep {
-                // The `.trwld` section is a character-file trust boundary like
-                // the `.wld` load, so the item holders get the same
-                // `FixAgainstExploit` pass `on_world_loaded` runs
-                // (`WorldFile.cs:1890-1902`).
-                fix_loaded_data(&mut rec.data);
+            // `TileEntity.Add` (`WorldFile.cs:3390`): every record enters both
+            // books; the invalid ones are removed only by the post-loop pass
+            // below, so their slots stay occupied while the records are read.
+            if (id as usize) < TILE_ENTITY_DENSE_LIMIT {
+                out.by_id.push(rec);
             } else {
-                // Dropped: the id keeps its slot with the payload emptied —
-                // `remove_at`'s shape.
-                rec = cleared_slot(id);
+                out.by_id_high.insert(id, rec);
             }
-            out.by_id.push(rec);
-            // `TileEntity.Add` allocates an entry slot for every record; a
-            // dropped one is removed by the validation pass, so its slot
-            // joins the free list (reused by the next add).
             out.alloc_slot(id);
-            if keep {
-                out.by_position.insert(cell, id);
-            } else {
-                out.free_slot(id);
+            out.by_position.insert(cell, id);
+            let slot = match pos_free.pop() {
+                Some(slot) => {
+                    pos_slots[slot] = Some(cell);
+                    slot
+                }
+                None => {
+                    pos_slots.push(Some(cell));
+                    pos_slots.len() - 1
+                }
+            };
+            pos_slot_of.insert(cell, slot);
+        }
+        // The re-validation pass (`WorldFile.cs:3393-3414`): walk `ByPosition`
+        // in its entry-slot order, collect the cells outside the world
+        // (`WorldGen.InWorld(x, y, 1)`, `:3396` → `WorldGen.cs:9640-9647`:
+        // the one-tile border ring is outside the loadable world, unlike
+        // `World::in_bounds`'s fluff 0) or failing `CheckValidTile` (`:3400`,
+        // [`TeKind::is_tile_valid`]) first, then remove them all.
+        let mut doomed: Vec<(i16, i16)> = Vec::new();
+        for slot in &pos_slots {
+            let Some(cell) = *slot else { continue };
+            let Some(&id) = out.by_position.get(&cell) else {
+                continue;
+            };
+            let rec = out.slot(id)?;
+            let (x, y) = (rec.x as i32, rec.y as i32);
+            let in_world = x >= 1 && y >= 1 && x < world.width - 1 && y < world.height - 1;
+            if !(in_world && rec.kind.is_tile_valid(world, x, y)) {
+                doomed.push(cell);
             }
+        }
+        for cell in doomed {
+            let Some(id) = out.by_position.remove(&cell) else {
+                continue;
+            };
+            // Dropped: the id keeps its slot with the payload emptied —
+            // `remove_at`'s shape — and its `ByID` entry joins the free list
+            // (`TileEntity.Remove`, `:126`).
+            if (id as usize) < TILE_ENTITY_DENSE_LIMIT {
+                out.by_id[id as usize] = cleared_slot(id);
+            } else {
+                out.by_id_high.remove(&id);
+            }
+            out.free_slot(id);
+        }
+        // `LoadWorld_LastMinuteFixes` → `FixAgainstExploits` (`WorldFile.cs:
+        // 1890-1902`, `:3415-3418` `OnWorldLoaded`): the `.trwld` section is
+        // a character-file trust boundary like the `.wld` load, so the
+        // surviving item holders get the `FixAgainstExploit` pass (a banned
+        // kind turns to air, as `on_world_loaded` does for the `.wld` path).
+        for e in out.by_id.iter_mut() {
+            fix_loaded_data(&mut e.data);
+        }
+        for e in out.by_id_high.values_mut() {
+            fix_loaded_data(&mut e.data);
         }
         // `TileEntitiesNextID = num` (`WorldFile.cs:3392`).
         out.next_id = count;
@@ -1189,29 +1291,26 @@ impl TileEntities {
     }
 }
 
-/// The ceiling on the books' slots — a guard so a corrupt id band cannot make
-/// [`TileEntities::read_all`] synthesize slots without end (the C# keys
-/// `ByID` by id in a dictionary and needs no such bound; the port's `by_id`
-/// is a vector indexed by id).
+/// The ceiling on the `.trwld` tile-entity record count — a guard so a corrupt
+/// count cannot make [`TileEntities::read_all`] synthesize slots without end
+/// (the C# `LoadTileEntities` streams each record straight into `ByID` and
+/// stops at EOF, and keys `ByID` by id in a dictionary; the port's dense
+/// `by_id` band is indexed by sequential id, so the count is bounded, A09-0221).
 /// `MaxEntitiesPerChunk = 1000`
 /// (`TileEntity.cs:14`) is the vanilla per-chunk hint — the largest vanilla
 /// world (8400x2400 = 525 chunks) tops out near 525k ids, so this sits above
 /// any real world's entity count.
 const MAX_TILE_ENTITIES: usize = 1 << 20;
 
-/// The `86` sharing / `10` trailer forced-id ceiling for
-/// [`TileEntities::add_net`] — a **port-only DoS bound**, not C# behaviour
-/// (`TileEntity.Add` stores any `int` id in its `Dictionary`,
-/// `TileEntity.cs:82`). The wire is remote input and the port's `by_id` is a
-/// dense vector indexed by id, so one packet with an id near
-/// [`MAX_TILE_ENTITIES`] would pad ~1M tombstones (≈170 MB). A server's
-/// `AssignNewID` counter (`TileEntity.cs:39-42`) starts from the loaded
-/// book's count (a `.wld` load reassigns ids sequentially,
-/// `WorldFile.cs:3384-3385`) and grows only with placements; 65 536 slots
-/// (≈11 MB worst case) sits far above any real world's book while bounding
-/// a single packet's padding. `read_all` keeps the wider
-/// [`MAX_TILE_ENTITIES`] bound for the port's own `.trwld` saves.
-const MAX_NET_TILE_ENTITY_ID: usize = 1 << 16;
+/// The dense-band ceiling for the `ByID` book: ids below it live in the
+/// `by_id` vector (indexed by id), ids at or above it live in the sparse
+/// `by_id_high` map (A09-0395). The C# `ByID` is a `Dictionary<int, TileEntity>`
+/// storing any `int` id in O(1) (`TileEntity.cs:21,82`); the wire is remote
+/// input, so keeping the dense band at 65 536 slots (≈11 MB worst case)
+/// bounds one `86` packet's padding while still accepting any id a host sends
+/// after more than 65 536 placements (the old cap rejected them, which broke
+/// sync once a server's `AssignNewID` counter crossed the threshold).
+const TILE_ENTITY_DENSE_LIMIT: usize = 1 << 16;
 
 /// The cleared `ByID` slot an id with no live entity leaves behind — the shape
 /// [`TileEntities::remove_at`] leaves: the id stays reserved, the payload is
@@ -1437,6 +1536,14 @@ pub struct LogicSensorPending {
     /// `markedIDsForRemoval` (`TELogicSensor.cs:27`): the `Kill`ed sensors
     /// the `UpdateEnd` pass removes (`:96-103`).
     pub doomed: Vec<u32>,
+    /// A05-0083 — `(anchor)` per sensor whose `ChangeState` (`:135-149`)
+    /// rewrote the LED/`On`; the host relays `SendTileSquare(-1, x, y)`
+    /// (`:141-144`) for each.
+    pub changed: Vec<(i16, i16)>,
+    /// A05-0083 — `(anchor)` per `Kill`ed sensor that pulsed its switch
+    /// (`:364-368`): the C# sends `59 HitSwitch` there too (unconditional
+    /// `SendData`, so the app emits it on every role).
+    pub kill_hits: Vec<(i16, i16)>,
 }
 
 /// `TELogicSensor.Update` (`TELogicSensor.cs:103-152`): the per-sensor state
@@ -1456,6 +1563,8 @@ pub fn scan_logic_sensors(
 ) -> LogicSensorPending {
     let mut trips: Vec<((i16, i16), bool)> = Vec::new();
     let mut doomed: Vec<u32> = Vec::new();
+    let mut changed: Vec<(i16, i16)> = Vec::new();
+    let mut kill_hits: Vec<(i16, i16)> = Vec::new();
     let entities: Vec<(i16, i16, u8, bool, i32, u32)> = {
         let mut out = Vec::new();
         for e in world.tile_entities.entities() {
@@ -1498,7 +1607,8 @@ pub fn scan_logic_sensors(
             // PlayerAbove kind (`:342`), `Wiring.HitSwitch` when the check is
             // PlayerAbove/Water/Lava/Honey/Liquid AND the stored `On` is set
             // (`:343-368`), then the flag reset (`:369`). The
-            // `NetMessage.SendData(59)` half is the net layer's. The removal
+            // `NetMessage.SendData(59)` half (`:367`) is collected in
+            // `kill_hits` for the app's net layer. The removal
             // itself still rides `markedIDsForRemoval` (`:370-373`), i.e. the
             // post-scan `doomed` pass below.
             if on
@@ -1513,6 +1623,7 @@ pub fn scan_logic_sensors(
             {
                 wiring.set_block_player_teleportation(check == SENSOR_PLAYER_ABOVE);
                 wiring.hit_switch(world, x as i32, y as i32);
+                kill_hits.push((x, y)); // `:364-368` SendData(59)
             }
             wiring.set_block_player_teleportation(false);
             doomed.push(id);
@@ -1523,6 +1634,10 @@ pub fn scan_logic_sensors(
             if let Some(t) = world.tile_mut(x as i32, y as i32) {
                 t.frame_x = if state { 18 } else { 0 };
             }
+            // A05-0083 — `ChangeState` sends `SendTileSquare(-1, Position.X,
+            // Position.Y)` when `Main.netMode == 2` (`:141-144`); the app
+            // relays one per changed cell.
+            changed.push((x, y));
         }
         // The grace counter rides every scan (`CountedData` lives on the
         // instance, not on the change); the state change rewrites `On`.
@@ -1541,7 +1656,12 @@ pub fn scan_logic_sensors(
             trips.push(((x, y), check == SENSOR_PLAYER_ABOVE));
         }
     }
-    LogicSensorPending { trips, doomed }
+    LogicSensorPending {
+        trips,
+        doomed,
+        changed,
+        kill_hits,
+    }
 }
 
 /// `TELogicSensor.UpdateEndInternal` (`TELogicSensor.cs:82-104`): the trips
@@ -1551,12 +1671,14 @@ pub fn scan_logic_sensors(
 /// `after_trip` runs once per trip right after its `HitSwitch` returned —
 /// the sound cues that call filled (the Mech-28 click, then the wired
 /// flood's door cues) belong per trip, as every C# `HitSwitch` plays them
-/// before the next `tripPoint` (`:85-93`).
+/// before the next `tripPoint` (`:85-93`). A05-0083: the callback also gets
+/// the trip anchor so the app can emit the host's `59 HitSwitch` (`:89-92`)
+/// for that trip.
 pub fn flush_logic_sensor_trips(
     world: &mut World,
     wiring: &mut crate::wiring::Wiring,
     pending: LogicSensorPending,
-    mut after_trip: impl FnMut(&mut crate::wiring::Wiring),
+    mut after_trip: impl FnMut(&mut crate::wiring::Wiring, i16, i16),
 ) {
     for ((tx, ty), player_above) in pending.trips {
         if player_above {
@@ -1564,7 +1686,7 @@ pub fn flush_logic_sensor_trips(
         }
         wiring.hit_switch(world, tx as i32, ty as i32);
         wiring.set_block_player_teleportation(false);
-        after_trip(wiring);
+        after_trip(wiring, tx, ty);
     }
     for id in pending.doomed {
         world.tile_entities.remove_by_id(id);
@@ -1583,7 +1705,7 @@ pub fn update_logic_sensors(
     player_boxes: &[(i32, i32, i32, i32)],
 ) {
     let pending = scan_logic_sensors(world, wiring, day_time_in, player_boxes);
-    flush_logic_sensor_trips(world, wiring, pending, |_| {});
+    flush_logic_sensor_trips(world, wiring, pending, |_, _, _| {});
 }
 
 /// `FigureCheckState` (`TELogicSensor.cs:277-281`): the check type rides the
@@ -2002,39 +2124,134 @@ mod tests {
         assert_eq!(book.live_entities().count(), 0);
     }
 
-    /// Port-only hardening (not C# parity): one `86` packet must not pad the
-    /// dense book up to the save ceiling, so `add_net` refuses an id at or
-    /// past [`MAX_NET_TILE_ENTITY_ID`] without touching either book. C#
-    /// `TileEntity.Add` stores any `int` id in its `Dictionary`
-    /// (`TileEntity.cs:82`); the dense-Vec cap is a documented deviation.
+    /// A09-0395 / `TileEntity.Add` (`TileEntity.cs:78-89`): `ByID[ent.ID] = ent`
+    /// stores any `int` id in its `Dictionary`, so an `86` whose id is past the
+    /// dense band (a host's `AssignNewID` counter after 65 536 placements)
+    /// must land instead of being dropped. The sparse `by_id_high` map keeps
+    /// the dense `by_id` vector from padding up to the forced id.
     #[test]
-    fn add_net_refuses_an_id_past_the_network_ceiling() {
+    fn a09_0395_add_net_accepts_high_ids_without_dense_padding() {
         let mut book = TileEntities::default();
+        let huge_id = TILE_ENTITY_DENSE_LIMIT as u32;
         let huge = TileEntity {
-            id: MAX_NET_TILE_ENTITY_ID as u32,
+            id: huge_id,
             x: 10,
             y: 10,
             kind: TeKind::ItemFrame,
             data: TeData::Item(None),
         };
-        assert!(!book.add_net(huge));
+        assert!(book.add_net(huge));
         assert_eq!(book.next_id(), 0);
+        assert_eq!(book.live_entities().count(), 1);
+        assert_eq!(book.get_by_id(huge_id).map(|e| (e.x, e.y)), Some((10, 10)));
+        assert_eq!(book.get_at(10, 10).map(|e| e.id), Some(huge_id));
+        assert!(book.by_id_mut(huge_id).is_some());
+        assert_eq!(book.entities().count(), 1);
+        // The sparse insert does not pad the dense vector.
+        assert!(book.by_id.is_empty());
+        assert_eq!(book.by_id_high.len(), 1);
+        // The save writer walks `ByID` and sees the high-id entity
+        // (`SaveTileEntities`, `WorldFile.cs:3368-3372`).
+        let mut save = Writer::new();
+        book.write_all(&mut save);
+        let saved = save.into_inner();
+        assert_eq!(u32::from_le_bytes(saved[..4].try_into().unwrap()), 1);
+        // `LoadTileEntities` discards the stored id and renumbers sequentially
+        // (`WorldFile.cs:3385`), so the record round-trips as id 0.
+        let world = world_with_frame();
+        let mut r = Reader::new(&saved);
+        let loaded = TileEntities::read_all(&mut r, &world).expect("the record parses");
+        assert_eq!(loaded.get_by_id(0).map(|e| (e.x, e.y)), Some((10, 10)));
+        assert_eq!(loaded.next_id(), 1);
+        // Re-adding the same id at another cell drops the stale cell
+        // (`ByPosition[ent.Position] = ent`).
+        let moved = TileEntity {
+            id: huge_id,
+            x: 12,
+            y: 12,
+            kind: TeKind::ItemFrame,
+            data: TeData::Item(None),
+        };
+        assert!(book.add_net(moved));
+        assert!(book.get_at(10, 10).is_none());
+        assert_eq!(book.get_at(12, 12).map(|e| e.id), Some(huge_id));
+        assert_eq!(book.live_entities().count(), 1);
+        // `Remove` drops it from both books and frees its `ByID` slot; the
+        // next local placement still takes `next_id` 0 in the dense band.
+        let out = book.remove_by_id(huge_id).expect("removed");
+        assert_eq!(out.0, TeKind::ItemFrame);
+        assert!(book.get_by_id(huge_id).is_none());
+        assert!(book.get_at(12, 12).is_none());
+        assert!(book.by_id_high.is_empty());
         assert_eq!(book.live_entities().count(), 0);
-        assert!(book.get_by_id(MAX_NET_TILE_ENTITY_ID as u32).is_none());
+        let next = book.place_unchecked(TeKind::ItemFrame, 4, 4);
+        assert_eq!(next, 0);
+        assert_eq!(book.next_id(), 1);
         // A normal forced id still lands and pads only its small gap; like
         // the C# `TileEntity.Add`, it does not advance `next_id`.
         let ok = TileEntity {
             id: 3,
-            x: 10,
-            y: 10,
+            x: 20,
+            y: 20,
             kind: TeKind::ItemFrame,
             data: TeData::Item(None),
         };
         assert!(book.add_net(ok));
-        assert_eq!(book.get_at(10, 10).map(|e| e.id), Some(3));
-        assert_eq!(book.next_id(), 0);
-        // The save loader keeps its own wider ceiling.
-        assert!(MAX_NET_TILE_ENTITY_ID < MAX_TILE_ENTITIES);
+        assert_eq!(book.get_at(20, 20).map(|e| e.id), Some(3));
+        assert_eq!(book.next_id(), 1);
+        assert_eq!(book.by_id.len(), 4);
+        // The save loader keeps its own wider record ceiling.
+        assert!(TILE_ENTITY_DENSE_LIMIT < MAX_TILE_ENTITIES);
+    }
+
+    /// A09-0221 / `LoadTileEntities` (`WorldFile.cs:3380-3391`): a corrupt
+    /// count past [`MAX_TILE_ENTITIES`] bails before reading any record (the
+    /// old staging `Vec<TileEntity>` let a huge count allocate records up to
+    /// the first short read), while a count at the ceiling still resolves
+    /// through the read loop.
+    #[test]
+    fn a09_0221_read_all_rejects_count_past_ceiling() {
+        let w = World::new("t".into(), 32, 32);
+        let record = |buf: &mut Writer| {
+            TileEntity {
+                id: 0,
+                x: 5,
+                y: 5,
+                kind: TeKind::TrainingDummy,
+                data: TeData::Dummy(-1),
+            }
+            .write(buf);
+        };
+        // One valid record behind the count: with the guard only the u32
+        // count is consumed (pos == 4); an unbounded loader would consume the
+        // record bytes before failing on the missing second record.
+        let mut buf = Writer::new();
+        buf.u32((MAX_TILE_ENTITIES + 1) as u32);
+        record(&mut buf);
+        let bytes = buf.into_inner();
+        let mut r = Reader::new(&bytes);
+        assert!(TileEntities::read_all(&mut r, &w).is_none());
+        assert_eq!(r.pos(), 4, "the count guard bails before any record");
+        // `u32::MAX` (a negative C# `int`) is rejected the same way.
+        let bytes = u32::MAX.to_le_bytes();
+        let mut r = Reader::new(&bytes);
+        assert!(TileEntities::read_all(&mut r, &w).is_none());
+        assert_eq!(r.pos(), 4);
+        // At the ceiling the loader still parses; the single record here is
+        // followed by EOF, so the short read is the only failure.
+        let mut buf = Writer::new();
+        buf.u32(MAX_TILE_ENTITIES as u32);
+        record(&mut buf);
+        let bytes = buf.into_inner();
+        let mut r = Reader::new(&bytes);
+        assert!(TileEntities::read_all(&mut r, &w).is_none());
+        assert!(r.pos() > 4, "a count within the ceiling enters the read loop");
+        // The staging `records` Vec is gone: records convert as they are read.
+        let src = include_str!("tile_entities.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or(src);
+        assert!(prod.contains("if count as usize > MAX_TILE_ENTITIES"));
+        let staging = ["let mut records: Vec<", "TileEntity> = Vec::new();"].concat();
+        assert!(!prod.contains(&staging));
     }
 
     #[test]
@@ -2760,6 +2977,94 @@ mod tests {
         assert_eq!(loaded.by_id[0].data, TeData::None);
         assert_eq!(loaded.next_id, 2);
     }
+
+    /// A06-0101: `LoadTileEntities` adds every record first and removes the
+    /// invalid ones only after the read loop (`WorldFile.cs:3382-3414`), so an
+    /// invalid record keeps its `ByID`/`ByPosition` slots while the later
+    /// records are read: no slot is reused during the loop and the post-loop
+    /// removals fill the free list in `ByPosition` order.
+    #[test]
+    fn a06_0101_load_frees_invalid_records_after_all_adds() {
+        let mut w = World::new("t".into(), 32, 32);
+        for (x, y) in [(4i32, 4i32), (12, 12), (6, 6)] {
+            let i = w.index(x, y);
+            w.tiles[i] = Tile { kind: 395, ..Default::default() };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let frame = |x: i16, y: i16, data: TeData| TileEntity {
+            id: 0,
+            x,
+            y,
+            kind: TeKind::ItemFrame,
+            data,
+        };
+        // Valid, invalid (bare cell at 8,8), valid.
+        let mut buf = Writer::new();
+        buf.u32(3);
+        frame(4, 4, TeData::Item(Some(TeItem { kind: 50, prefix: 1, stack: 3 }))).write(&mut buf);
+        frame(8, 8, TeData::Item(None)).write(&mut buf);
+        frame(12, 12, TeData::Item(None)).write(&mut buf);
+        let bytes = buf.into_inner();
+
+        let mut loaded =
+            TileEntities::read_all(&mut Reader::new(&bytes), &w).expect("the records parse");
+        assert_eq!(loaded.by_id.len(), 3, "all three records were added");
+        assert_eq!(loaded.get_at(4, 4).map(|e| e.id), Some(0));
+        assert_eq!(loaded.get_at(12, 12).map(|e| e.id), Some(2));
+        assert!(loaded.get_at(8, 8).is_none());
+        assert_eq!(loaded.by_id[1].data, TeData::None);
+        assert!(loaded.get_by_id(1).is_none());
+        // The invalid record's slot stayed occupied during the loop, so the
+        // third record took slot 2 (not 1); the post-loop removal frees slot 1.
+        assert_eq!(loaded.slots, vec![Some(0), None, Some(2)]);
+        assert_eq!(loaded.free_slots, vec![1]);
+        assert_eq!(
+            loaded.live_entities().map(|e| e.id).collect::<Vec<_>>(),
+            vec![0, 2]
+        );
+        // The next Add reuses the freed slot 1 (LIFO) and lands between the
+        // survivors in `ByID` slot order, while the update walk appends it.
+        let id = loaded.place(&w, TeKind::ItemFrame, 6, 6).expect("anchor");
+        assert_eq!(id, 3);
+        assert_eq!(loaded.slots, vec![Some(0), Some(3), Some(2)]);
+        assert_eq!(
+            loaded.live_entities().map(|e| e.id).collect::<Vec<_>>(),
+            vec![0, 3, 2]
+        );
+        assert_eq!(
+            loaded.entities().map(|e| e.id).collect::<Vec<_>>(),
+            vec![0, 2, 3]
+        );
+
+        // A duplicate cell resolves against an invalid earlier record too:
+        // the invalid record is still in `ByPosition` at the cell (C#
+        // `TryGetAt` finds and removes it; `TileEntity.Remove` frees its slot
+        // for the new record's `Add`).
+        let mut w = World::new("t".into(), 32, 32);
+        let i = w.index(7, 7);
+        w.tiles[i] = Tile { kind: 378, ..Default::default() };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        let mut buf = Writer::new();
+        buf.u32(2);
+        // ItemFrame at a dummy anchor is invalid; behind it a valid dummy.
+        frame(7, 7, TeData::Item(None)).write(&mut buf);
+        TileEntity {
+            id: 0,
+            x: 7,
+            y: 7,
+            kind: TeKind::TrainingDummy,
+            data: TeData::Dummy(-1),
+        }
+        .write(&mut buf);
+        let bytes = buf.into_inner();
+        let loaded =
+            TileEntities::read_all(&mut Reader::new(&bytes), &w).expect("the records parse");
+        assert_eq!(loaded.get_at(7, 7).map(|e| e.id), Some(1));
+        assert_eq!(loaded.by_id[0].data, TeData::None);
+        assert_eq!(loaded.slots, vec![Some(1)], "the freed slot 0 was reused");
+        assert_eq!(loaded.free_slots, Vec::<usize>::new());
+        assert_eq!(loaded.live_entities().count(), 1);
+    }
 }
 
 #[cfg(test)]
@@ -3275,6 +3580,38 @@ mod save_load_tests {
             books.live_entities().map(|e| e.id).collect::<Vec<_>>(),
             "entities() and live_entities() walk the same membership"
         );
+    }
+
+    /// A06-0099: the update walk follows the C# `UpdateEntities` insertion
+    /// order (`TileEntity.cs:19,55-58,84-87,122-125`), not the `ByID`
+    /// dictionary-slot order (`live_entities` keeps the latter for the save
+    /// writer).
+    #[test]
+    fn a06_0099_update_walk_uses_add_insertion_order_not_byid_slots() {
+        let mut books = TileEntities::default();
+        let a = books.place_unchecked(TeKind::LogicSensor, 1, 1);
+        let b = books.place_unchecked(TeKind::LogicSensor, 2, 2);
+        let c = books.place_unchecked(TeKind::TrainingDummy, 3, 3);
+        assert_eq!(books.entities().map(|e| e.id).collect::<Vec<_>>(), vec![a, b, c]);
+        // Remove the middle entity, then add a new one: C# `UpdateEntities`
+        // drops b and appends d (`[a, c, d]`), while `ByID` reuses b's freed
+        // slot (`[a, d, c]`).
+        assert!(books.remove_at(2, 2).is_some());
+        let d = books.place_unchecked(TeKind::LogicSensor, 4, 4);
+        assert_eq!(d, 3);
+        assert_eq!(
+            books.entities().map(|e| e.id).collect::<Vec<_>>(),
+            vec![a, c, d],
+            "Add appends to UpdateEntities; Remove drops"
+        );
+        assert_eq!(
+            books.live_entities().map(|e| e.id).collect::<Vec<_>>(),
+            vec![a, d, c],
+            "save walk stays in ByID slot order"
+        );
+        // A remove_by_id (86 tombstone) drops from the update walk too.
+        assert!(books.remove_by_id(c).is_some());
+        assert_eq!(books.entities().map(|e| e.id).collect::<Vec<_>>(), vec![a, d]);
     }
 
     #[test]

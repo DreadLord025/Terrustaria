@@ -406,6 +406,7 @@ fn spear_dust(
     speed_x: f32,
     speed_y: f32,
     alpha: i32,
+    color: Color,
     scale: f32,
 ) {
     match seam.as_mut() {
@@ -421,7 +422,7 @@ fn spear_dust(
                 speed_x,
                 speed_y,
                 alpha,
-                Color::default(),
+                color,
                 scale,
             );
         }
@@ -486,6 +487,7 @@ fn spear_trailing_dust(
                     0.0,
                     0.0,
                     150,
+                    Color::default(),
                     1.4,
                 );
             }
@@ -504,6 +506,7 @@ fn spear_trailing_dust(
                     p.vel.x * 0.2 + (p.direction * 3) as f32,
                     p.vel.y * 0.2,
                     100,
+                    Color::default(),
                     1.2,
                 );
                 spear_dust(
@@ -517,6 +520,7 @@ fn spear_trailing_dust(
                     0.0,
                     0.0,
                     150,
+                    Color::default(),
                     1.4,
                 );
             }
@@ -527,7 +531,7 @@ fn spear_trailing_dust(
         // unconditional dust 27 (at position, then at position - velocity*2f).
         46 => {
             if rng.next_range(0, 5) == 0 {
-                spear_dust(&mut dust_seam, world, rng, p.pos, wi, hi, 14, 0.0, 0.0, 150, 1.4);
+                spear_dust(&mut dust_seam, world, rng, p.pos, wi, hi, 14, 0.0, 0.0, 150, Color::default(), 1.4);
             }
             spear_dust(
                 &mut dust_seam,
@@ -540,6 +544,7 @@ fn spear_trailing_dust(
                 p.vel.x * 0.2 + (p.direction * 3) as f32,
                 p.vel.y * 0.2,
                 100,
+                Color::default(),
                 1.2,
             );
             spear_dust(
@@ -553,6 +558,7 @@ fn spear_trailing_dust(
                 0.0,
                 0.0,
                 150,
+                Color::default(),
                 1.4,
             );
         }
@@ -560,10 +566,10 @@ fn spear_trailing_dust(
         // each spending a `NewDustDirect` dust 226 (scales 0.7 and 0.5).
         730 => {
             if rng.next_range(0, 5) == 0 {
-                spear_dust(&mut dust_seam, world, rng, p.pos, wi, hi, 226, 0.0, 0.0, 150, 0.7);
+                spear_dust(&mut dust_seam, world, rng, p.pos, wi, hi, 226, 0.0, 0.0, 150, Color::default(), 0.7);
             }
             if rng.next_range(0, 5) == 0 {
-                spear_dust(&mut dust_seam, world, rng, p.pos, wi, hi, 226, 0.0, 0.0, 150, 0.5);
+                spear_dust(&mut dust_seam, world, rng, p.pos, wi, hi, 226, 0.0, 0.0, 150, Color::default(), 0.5);
             }
         }
         // `:46836-46850` — 105 Gungnir: `Next(3) == 0` → dust 57;
@@ -581,11 +587,12 @@ fn spear_trailing_dust(
                     p.vel.x * 0.2,
                     p.vel.y * 0.2,
                     200,
+                    Color::default(),
                     1.2,
                 );
             }
             if rng.next_range(0, 4) == 0 {
-                spear_dust(&mut dust_seam, world, rng, p.pos, wi, hi, 43, 0.0, 0.0, 254, 0.3);
+                spear_dust(&mut dust_seam, world, rng, p.pos, wi, hi, 43, 0.0, 0.0, 254, Color::default(), 0.3);
             }
         }
         // `:46851-46857` — 153 RottedFork: unconditional dust 115 at
@@ -602,6 +609,7 @@ fn spear_trailing_dust(
                 p.vel.x * 0.4,
                 p.vel.y * 0.4,
                 140,
+                Color::default(),
                 1.0,
             );
         }
@@ -622,12 +630,14 @@ fn spear_trailing_dust(
                     p.vel.x * 0.4,
                     p.vel.y * 0.4,
                     50,
+                    Color::default(),
                     1.2,
                 );
             }
         }
         // `:46869-46885` — 1103 SlimeSpear: `Next(3) == 0` gate → dust 4 at
-        // position - velocity*8f, alpha 84, then `scale = 1 + NextFloat() * 0.3f`,
+        // position - velocity*8f, alpha 84, `new Color(78, 136, 255, 127)`
+        // (`:46871`), then `scale = 1 + NextFloat() * 0.3f`,
         // then `Next(4)` branch (its scale is a post-write, not a draw).
         1103 => {
             if rng.next_range(0, 3) == 0 {
@@ -642,6 +652,7 @@ fn spear_trailing_dust(
                     p.vel.x,
                     p.vel.y,
                     84,
+                    Color::new(78, 136, 255, 127),
                     1.0,
                 );
                 let _ = rng.next_float(); // `:46872` scale
@@ -738,6 +749,7 @@ fn ai_spears_inner(
                     0.0,
                     0.0,
                     100,
+                    Color::default(),
                     0.8,
                 );
             }
@@ -1888,5 +1900,39 @@ mod tests {
         ai_spears_dust(&mut p, &w, &o, &mut rng, &mut dust2, &off);
         assert_eq!(rng.draws, vec!["range(0,5)".to_string()], "off-screen: gate only");
         assert!(!dust2.slot(0).active, "off-screen dust body culled");
+    }
+
+    /// A04-0158 — `Projectile.cs:46871`: the 1103 Slime Spear's trailing dust 4
+    /// carries `new Color(78, 136, 255, 127)` (with alpha 84); the other spear
+    /// dust sites keep the default `Color`.
+    #[test]
+    fn a04_0158_slime_spear_dust_carries_the_blue_colour() {
+        let w = tr_core::World::new("t".into(), 64, 64);
+        let o = owner_at(Vec2::new(200.0, 200.0), 20, 20);
+        let (mut dust, ctx) = crate::projectile::scratch_dust(&w);
+        let mut p = spear(1103, Vec2::new(4.0, 0.0));
+        let mut rng = ScriptedRng::new(&[0]);
+        ai_spears_dust(&mut p, &w, &o, &mut rng, &mut dust, &ctx);
+        assert_eq!(
+            rng.draws.len(),
+            9,
+            "1103: Next(3) gate + six default draws + NextFloat + Next(4)"
+        );
+        let d = dust.slot(0);
+        assert!(d.active, "the Slime Spear dust 4 reached the pool");
+        assert_eq!(d.dust_type, 4);
+        assert_eq!(d.alpha, 84);
+        assert_eq!(d.color, Color::new(78, 136, 255, 127));
+        // 46 DarkLance keeps the default `Color` (`default(Color)` in C#).
+        let (mut dust2, ctx2) = crate::projectile::scratch_dust(&w);
+        let mut p2 = spear(46, Vec2::new(4.0, 0.0));
+        let mut rng2 = ScriptedRng::new(&[]);
+        ai_spears_dust(&mut p2, &w, &o, &mut rng2, &mut dust2, &ctx2);
+        assert!(dust2.slot(0).active, "46 dust reached the pool");
+        assert_eq!(
+            dust2.slot(0).color,
+            Color::default(),
+            "46 dust keeps default Color"
+        );
     }
 }

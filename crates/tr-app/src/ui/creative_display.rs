@@ -10,10 +10,12 @@
 //! tracker-edit rebuild gate. The grid geometry rides `ui::item_collection`,
 //! the filter board `craft_filter::FilterBoard`.
 //!
-//! RNG deviation (docs/ANALYSIS.md): the `:375-392` particle burst rolls
-//! `Main.rand.NextVector2Circular` 15 times at `timeLeft == 56`; the port keeps
-//! the *schedule* (when the burst fires) but not the rolls, so wiring it cannot
-//! perturb the shared stream before the particle seam exists.
+//! RNG note (docs/ANALYSIS.md, A08-0318): the `:375-392` particle burst rolls
+//! `Main.rand.NextVector2Circular` 15 times at `timeLeft == 56`. The pure
+//! schedule helper (`sacrifice_sound_events`) only returns the spawn flag and
+//! does not roll; the live Journey path (`ui::journey::tick_animation`, which
+//! calls these helpers) already rolls `rng.next_range(1, 4)` + the 15 spark
+//! pairs in the C# order.
 
 use tr_core::scene::get_lerp_value;
 
@@ -97,15 +99,23 @@ pub fn offset_pair(rotations: &mut [f32; 2], delta: f32) {
 /// `timeLeft == 56` play 63 + spawn the 15-particle burst; at `timeLeft == 40`
 /// with `_researchComplete` play 64 and clear the flag. Returns
 /// `(play_63, spawn_burst, play_64)` for this frame.
-pub fn sacrifice_sound_events(time_left: i32, research_complete: bool) -> (bool, bool, bool) {
+/// A08-0317 / UICreativeInfiniteItemsDisplay.cs:394-398: the latch is cleared
+/// when the chime fires.
+pub fn sacrifice_sound_events(
+    time_left: i32,
+    research_complete: &mut bool,
+) -> (bool, bool, bool) {
     let play_63 = time_left == 56;
-    let play_64 = time_left == 40 && research_complete;
+    let play_64 = time_left == 40 && *research_complete;
+    if play_64 {
+        *research_complete = false; // `:394-398`
+    }
     (play_63, play_63, play_64)
 }
 
 /// The particle burst's constants (`:378-390`): 15 particles, acceleration
-/// `(0, 0.16350001)`, scale offset `-1/60` per frame. The velocity rolls are
-/// the RNG deviation above; the count + physics are ported.
+/// `(0, 0.16350001)`, scale offset `-1/60` per frame. The velocity rolls ride
+/// the live journey path (RNG note above); the count + physics are ported.
 pub const BURST_COUNT: usize = 15;
 pub const BURST_ACCELERATION: [f32; 2] = [0.0, 0.16350001];
 pub const BURST_SCALE_OFFSET: f32 = -1.0 / 60.0;
@@ -260,10 +270,49 @@ mod tests {
         let mut pair = [0.0, 0.0];
         offset_pair(&mut pair, 0.1);
         assert_eq!(pair, [0.1, -0.1]);
-        assert_eq!(sacrifice_sound_events(56, false), (true, true, false));
-        assert_eq!(sacrifice_sound_events(40, true), (false, false, true));
-        assert_eq!(sacrifice_sound_events(40, false), (false, false, false));
+        let mut rc = false;
+        assert_eq!(
+            sacrifice_sound_events(56, &mut rc),
+            (true, true, false)
+        );
+        rc = true;
+        assert_eq!(
+            sacrifice_sound_events(40, &mut rc),
+            (false, false, true)
+        );
+        assert_eq!(
+            sacrifice_sound_events(40, &mut rc),
+            (false, false, false)
+        );
         assert_eq!(BURST_COUNT, 15);
+    }
+
+    /// A08-0317 / `UICreativeInfiniteItemsDisplay.cs:394-398`: the chime at
+    /// `timeLeft == 40` clears `_researchComplete`, so it fires only once.
+    #[test]
+    fn a08_0317_sacrifice_sound_events_clears_research_complete() {
+        let mut rc = true;
+        assert_eq!(
+            sacrifice_sound_events(40, &mut rc),
+            (false, false, true)
+        );
+        assert!(!rc, "the completion latch is cleared with the chime");
+        assert_eq!(
+            sacrifice_sound_events(40, &mut rc),
+            (false, false, false)
+        );
+        assert!(!rc);
+        let mut rc = true;
+        assert_eq!(
+            sacrifice_sound_events(56, &mut rc),
+            (true, true, false)
+        );
+        assert!(rc, "the burst tick leaves the latch alone");
+        assert_eq!(
+            sacrifice_sound_events(41, &mut rc),
+            (false, false, false)
+        );
+        assert!(rc);
     }
 
     /// The description latch (`:432-462`): empty slot + incomplete memory shows
@@ -327,5 +376,27 @@ mod tests {
         );
         assert_eq!(show_sacrifices(Page::InfiniteItemsResearch), true);
         assert_eq!(show_sacrifices(Page::InfiniteItemsPickup), false);
+    }
+
+    /// A08-0318: the live Journey screen delegates its animation/sacrifice
+    /// state to these helpers instead of keeping a second copy.
+    #[test]
+    fn a08_0318_journey_reuses_the_creative_display_helpers() {
+        let src = include_str!("journey.rs");
+        for needle in [
+            "creative_display::sacrifice_progress",
+            "creative_display::piston_frame_y",
+            "creative_display::cog_rotation_offsets",
+            "creative_display::tick_sacrifice_animation",
+            "creative_display::sacrifice_sound_events",
+            "creative_display::BURST_COUNT",
+            "creative_display::BURST_ACCELERATION",
+            "creative_display::BURST_SCALE_OFFSET",
+            "creative_display::description_text",
+            "creative_display::sacrifice_outcome",
+            "creative_display::SACRIFICE_ANIMATION_FRAMES",
+        ] {
+            assert!(src.contains(needle), "journey.rs must call {needle}");
+        }
     }
 }

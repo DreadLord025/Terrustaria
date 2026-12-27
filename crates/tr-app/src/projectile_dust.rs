@@ -194,7 +194,8 @@ pub(crate) fn style2_burst_968(
 /// The trailing `Gore.NewGore` (`Next(61,64)`, `:23476`/`:23530`/`:23584`)
 /// spawns through `projectile_gore_a::tombstone_landing_gore` on the live
 /// path (scale 1.5 for 162/281, 1.25 for 240); the pure replay (`gore =
-/// None`) keeps the type draw only.
+/// None`) keeps the type draw + the two `Gore.NewGore` kicks (`Gore.cs:1401-
+/// 1402`, A04-0163).
 pub(crate) fn style2_burst_31_6(
     p: &Projectile,
     world: &World,
@@ -257,11 +258,14 @@ pub(crate) fn style2_burst_31_6(
     // `:23476`/`:23530`/`:23584` — the trailing gore (`:23474-23484`,
     // `:23528-23538`, `:23582-23592`): live path spawns through
     // `tombstone_landing_gore` (Next(61,64) + kicks + post-writes); the
-    // pure replay keeps the Next(61,64) draw only.
+    // pure replay keeps the Next(61,64) draw and the two `Gore.NewGore`
+    // kicks (`Gore.cs:1401-1402`, A04-0163).
     match gore {
         Some(g) => crate::projectile_gore_a::tombstone_landing_gore(p, scale, g, d.rng, world),
         None => {
             let _ = d.rng.next_range(61, 64);
+            let _ = d.rng.next_range(10, 31); // Gore.NewGore Y kick
+            let _ = d.rng.next_range(-20, 21); // Gore.NewGore X kick
         }
     }
 }
@@ -673,8 +677,9 @@ pub(crate) fn style5_star_dust(
     gore: Option<&mut tr_core::gore::GorePool>,
 ) {
     // `:24165-24172` — the gore gate: the on-screen test short-circuits the
-    // Next(6); the taken branch's SelectRandom draws Next(4). Both go with
-    // the gore (the gore lane's skip), but the GATE draws stay on the stream.
+    // Next(6); the taken branch's SelectRandom draws Next(4), then the
+    // `Gore.NewGore` body (or, on the replay `gore = None` arm, its two kick
+    // draws `Gore.cs:1401-1402` — A04-0163). All stay on the stream.
     if on_screen_wide(p, d.ctx) && d.rng.next_range(0, 6) == 0 {
         let mut ty = [16u16, 17, 17, 17][d.rng.next_range(0, 4) as usize];
         // `:24168-24170` — the anniversary RE-PICK: SelectRandom(16,16,16,17)
@@ -683,15 +688,21 @@ pub(crate) fn style5_star_dust(
         if anniversary {
             ty = [16u16, 16, 16, 17][d.rng.next_range(0, 4) as usize];
         }
-        if let Some(g) = gore {
-            g.new_gore(
-                &mut crate::projectile::DynGoreRng(d.rng),
-                world,
-                p.pos,
-                p.vel * 0.2,
-                ty as i32,
-                1.0,
-            );
+        match gore {
+            Some(g) => {
+                g.new_gore(
+                    &mut crate::projectile::DynGoreRng(d.rng),
+                    world,
+                    p.pos,
+                    p.vel * 0.2,
+                    ty as i32,
+                    1.0,
+                );
+            }
+            None => {
+                let _ = d.rng.next_range(10, 31); // Gore.NewGore Y kick
+                let _ = d.rng.next_range(-20, 21); // Gore.NewGore X kick
+            }
         }
     }
     p.light = 0.9; // `:24174`
@@ -2970,6 +2981,15 @@ pub(crate) struct EnchantOwnerFlags {
     pub melee_enchant: u8,
     pub whip_range_multiplier: f32,
     pub center: Option<(f32, f32)>,
+    /// A04-0065 — `Main.player[owner].setApprenticeT3` (Apprentice Tier 3
+    /// armor set 3874/3875/3876, `ArmorSetBonuses.cs:99-104`). The owner's
+    /// flag, read by the 664/666/668/706 Kill arms (`Projectile.cs:73085`).
+    pub set_apprentice_t3: bool,
+    /// A04-0127 — `Main.player[owner].setSquireT2` (`ArmorSetBonuses.cs:68-72`
+    /// Squire T2 3800/3801/3802; its T3 upgrade 3871/3872/3873 also sets it,
+    /// `:92-97`), read by the 680 Brand of the Inferno's
+    /// `SetDefaultsFromSpawnValues` arm (`Projectile.cs:22157-22162`).
+    pub squire_t2: bool,
 }
 
 impl Default for EnchantOwnerFlags {
@@ -2982,6 +3002,8 @@ impl Default for EnchantOwnerFlags {
             melee_enchant: 0,
             whip_range_multiplier: 1.0,
             center: None,
+            set_apprentice_t3: false,
+            squire_t2: false,
         }
     }
 }
@@ -2997,6 +3019,8 @@ impl EnchantOwnerFlags {
             melee_enchant: pl.melee_enchant,
             whip_range_multiplier: pl.whip_range_multiplier,
             center: Some((cx, cy)),
+            set_apprentice_t3: pl.set_apprentice_t3,
+            squire_t2: pl.set_squire_t2,
         }
     }
 
@@ -3026,6 +3050,13 @@ impl EnchantOwnerFlags {
         };
         let (head, body, legs) = (equipped(0), equipped(1), equipped(2));
         let frost_burn = head == 684 && body == 685 && legs == 686;
+        // A04-0065 — `Benefits.ApprenticeTier3` (`ArmorSetBonuses.cs:99-104`,
+        // 3874/3875/3876) sets `setApprenticeT3` + `setApprenticeT2`.
+        let set_apprentice_t3 = head == 3874 && body == 3875 && legs == 3876;
+        // A04-0127 — `Benefits.SquireTier2` (3800/3801/3802) and its T3
+        // upgrade (3871/3872/3873, also sets `setSquireT2`,
+        // `ArmorSetBonuses.cs:68-72`/`:92-97`).
+        let squire_t2 = matches!((head, body, legs), (3800, 3801, 3802) | (3871, 3872, 3873));
         let magma_stone = (3i16..10).any(|s| matches!(equipped(s), 1322 | 1343 | 6178));
         let mut melee_enchant = 0u8;
         for b in &peer.buffs {
@@ -3044,7 +3075,8 @@ impl EnchantOwnerFlags {
                 _ => continue,
             };
             melee_enchant = e;
-            break;
+            // A04-0164 / `Player.cs:12088-12119` — the C# loop walks every
+            // buff slot in ascending order and the LAST assignment wins.
         }
         let (x, y, w, h) = peer.hitbox();
         Self {
@@ -3055,8 +3087,29 @@ impl EnchantOwnerFlags {
             melee_enchant,
             whip_range_multiplier: 1.0,
             center: Some((x as f32 + w as f32 * 0.5, y as f32 + h as f32 * 0.5)),
+            set_apprentice_t3,
+            squire_t2,
         }
     }
+}
+
+/// A04-0165 / `Projectile.cs:49164` — the whip-curve anchor for
+/// `UpdateEnchantmentVisuals`'s `FillWhipControlPoints` (`:17320-17322`):
+/// the live owner's `GetArmPosition()`, falling back to the supplied centre
+/// tuple when no live player resolves (pool-only callers / remote snapshots).
+pub(crate) fn enchant_owner_arm(
+    player: Option<&crate::player::Player>,
+    fallback_center: Option<(f32, f32)>,
+) -> Option<(f32, f32)> {
+    player
+        .map(|pl| {
+            let arm = crate::projectile_ai_kites::get_arm_position(
+                pl,
+                pl.item_animation_active as i32,
+            );
+            (arm.x, arm.y)
+        })
+        .or(fallback_center)
 }
 
 /// `UpdateEnchantmentVisuals` (`:17301-17329`) + the owner reads: build the
@@ -3066,13 +3119,14 @@ impl EnchantOwnerFlags {
 /// `Utils.CenteredRectangle(Center + (rotation+num).ToRotationVector2() *
 /// 70·scale, (60·scale, 60·scale))` whose TopLeft/Width/Height feed
 /// `EmitEnchantmentVisualsAt`. The whip arm fills the control-point curve
-/// and centres the box on its TIP (`:17320-17323`); every other kind the
-/// plain box. Called at the sub-step head, ahead of the minion block + AI,
-/// exactly as the C# orders it. Returns one burst per emit call.
+/// anchored on `owner.GetArmPosition()` (`:49164`, A04-0165) and centres the
+/// box on its TIP (`:17320-17323`); every other kind the plain box. Called at
+/// the sub-step head, ahead of the minion block + AI, exactly as the C# orders
+/// it. Returns one burst per emit call.
 pub(crate) fn enchantment_burst(
     p: &Projectile,
     flags: &EnchantOwnerFlags,
-    owner_center: Option<(f32, f32)>,
+    owner_arm: Option<(f32, f32)>,
 ) -> Vec<DustBurst> {
     let (w, h) = (p.w as i32, p.h as i32);
     let ai_style = crate::projectile::proj_data(p.kind).map_or(255, |d| d.ai_style);
@@ -3103,7 +3157,8 @@ pub(crate) fn enchantment_burst(
                 // `FillWhipControlPoints(this, list)` (`:17321-17322`) — the
                 // DEFAULT args: getActualCollisionPoints false, frameOffset
                 // 0 (the damage walk's `true` sweep is a different call).
-                let arm = owner_center
+                // A04-0165 — the owner arm (`enchant_owner_arm`), not centre.
+                let arm = owner_arm
                     .map(|(x, y)| Vec2::new(x, y))
                     .unwrap_or(p.pos + Vec2::new(p.w * 0.5, p.h * 0.5));
                 let inputs = tr_core::whip::WhipCurveInputs {
@@ -4879,6 +4934,118 @@ mod d53_tests {
         }
     }
 
+    /// A04-0065 — `Main.player[owner].setApprenticeT3`: the local owner reads
+    /// the live `Player`, a remote owner derives it from the synced armor
+    /// (Apprentice Tier 3 set 3874/3875/3876, `ArmorSetBonuses.cs:99-104`).
+    #[test]
+    fn a04_0065_enchant_owner_flags_carry_set_apprentice_t3() {
+        let w = ground_air();
+        let mut pl = crate::player::Player::spawn(&w);
+        assert!(!EnchantOwnerFlags::of_player(&pl).set_apprentice_t3);
+        pl.set_apprentice_t3 = true;
+        assert!(EnchantOwnerFlags::of_player(&pl).set_apprentice_t3);
+
+        let mut peer = crate::net::PlayerNet::default();
+        fn wear(peer: &mut crate::net::PlayerNet, slot: i16, kind: i16) {
+            peer.inventory.insert(
+                slot,
+                crate::net::NetItem { kind, stack: 1, ..Default::default() },
+            );
+        }
+        // ARMOR_0 = 59: head/body/legs.
+        wear(&mut peer, 59, 3874);
+        wear(&mut peer, 60, 3875);
+        wear(&mut peer, 61, 3876);
+        assert!(
+            EnchantOwnerFlags::of_net(&peer).set_apprentice_t3,
+            "3874/3875/3876 = setApprenticeT3"
+        );
+        // A mixed set (Frost armor 684/685/686) is not Apprentice T3.
+        wear(&mut peer, 59, 684);
+        wear(&mut peer, 60, 685);
+        wear(&mut peer, 61, 686);
+        assert!(!EnchantOwnerFlags::of_net(&peer).set_apprentice_t3);
+    }
+
+    /// A04-0127 — `EnchantOwnerFlags::squire_t2`: the local owner reads
+    /// `Player.set_squire_t2`; a remote owner derives the Squire T2 triple
+    /// (3800/3801/3802) or its T3 upgrade (3871/3872/3873), which also sets
+    /// `setSquireT2` (`ArmorSetBonuses.cs:68-72`/`:92-97`), from the synced
+    /// armour block.
+    #[test]
+    fn a04_0127_enchant_owner_flags_carry_squire_t2() {
+        let w = ground_air();
+        let mut pl = crate::player::Player::spawn(&w);
+        assert!(!EnchantOwnerFlags::of_player(&pl).squire_t2);
+        pl.set_squire_t2 = true;
+        assert!(EnchantOwnerFlags::of_player(&pl).squire_t2);
+
+        let mut peer = crate::net::PlayerNet::default();
+        fn wear(peer: &mut crate::net::PlayerNet, slot: i16, kind: i16) {
+            peer.inventory.insert(
+                slot,
+                crate::net::NetItem { kind, stack: 1, ..Default::default() },
+            );
+        }
+        // ARMOR_0 = 59: head/body/legs.
+        wear(&mut peer, 59, 3800);
+        wear(&mut peer, 60, 3801);
+        wear(&mut peer, 61, 3802);
+        assert!(EnchantOwnerFlags::of_net(&peer).squire_t2, "3800/3801/3802 = setSquireT2");
+        wear(&mut peer, 59, 3871);
+        wear(&mut peer, 60, 3872);
+        wear(&mut peer, 61, 3873);
+        assert!(
+            EnchantOwnerFlags::of_net(&peer).squire_t2,
+            "3871/3872/3873 = Squire T3 also sets setSquireT2"
+        );
+        // Apprentice T3 (3874/3875/3876) is not Squire T2.
+        wear(&mut peer, 59, 3874);
+        wear(&mut peer, 60, 3875);
+        wear(&mut peer, 61, 3876);
+        assert!(!EnchantOwnerFlags::of_net(&peer).squire_t2);
+    }
+
+    /// A04-0164 — `Player.cs:12088-12119`: the buff loop overwrites
+    /// `meleeEnchant` slot by slot, so the LAST occupied imbue slot wins
+    /// (the port used to stop at the first).
+    #[test]
+    fn a04_0164_remote_melee_enchant_last_buff_slot_wins() {
+        let mut peer = crate::net::PlayerNet::default();
+        peer.buffs = vec![71, 79];
+        assert_eq!(
+            EnchantOwnerFlags::of_net(&peer).melee_enchant,
+            8,
+            "buff 79 in a later slot overrides buff 71"
+        );
+        peer.buffs = vec![79, 71];
+        assert_eq!(EnchantOwnerFlags::of_net(&peer).melee_enchant, 1);
+        peer.buffs = vec![71, 73, 74, 75, 76, 77, 78, 79];
+        assert_eq!(EnchantOwnerFlags::of_net(&peer).melee_enchant, 8);
+    }
+
+    /// A04-0165 — the whip enchantment anchor resolves to the live player's
+    /// `GetArmPosition()` (`Projectile.cs:49164`), not the centre; without a
+    /// live player it falls back to the supplied centre tuple.
+    #[test]
+    fn a04_0165_enchant_owner_arm_uses_get_arm_position() {
+        let w = ground_air();
+        let mut pl = crate::player::Player::spawn(&w);
+        pl.body_frame = 5;
+        pl.facing = 1;
+        let center = pl.center();
+        let arm = enchant_owner_arm(Some(&pl), Some(center)).expect("arm");
+        let expected = crate::projectile_ai_kites::get_arm_position(&pl, 0);
+        assert_eq!(arm, (expected.x, expected.y));
+        let (cx, cy) = center;
+        assert!(
+            (arm.0 - cx).abs() > 0.5 || (arm.1 - cy).abs() > 0.5,
+            "the arm anchor differs from the player centre"
+        );
+        assert_eq!(enchant_owner_arm(None, Some(center)), Some(center));
+        assert_eq!(enchant_owner_arm(None, None), None);
+    }
+
     /// W4-d53 batch 3 — `Projectile.cs:22280-22291`: the STAGED SuperStar
     /// 728 emitter's census — per iteration the `Next(8)` gate, then (on a
     /// pass) the type-228 Direct block (the six default rolls + the 228
@@ -5587,6 +5754,9 @@ mod tests {
             md.velocity += p.vel * 0.3;
         }
         let _ = mirror.next_range(61, 64);
+        // A04-0163 — `Gore.NewGore`'s two kicks (`Gore.cs:1401-1402`).
+        let _ = mirror.next_range(10, 31);
+        let _ = mirror.next_range(-20, 21);
         assert_eq!(active(&pool).len(), 20);
         for i in 0..20 {
             assert_eq!(pool.slot(i).velocity, mpool.slot(i).velocity);
@@ -5904,6 +6074,9 @@ mod tests {
                     if anniversary {
                         let _ = mirror.next_range(0, 4); // the :24170 re-pick
                     }
+                    // A04-0163 — `Gore.NewGore`'s two kicks (`Gore.cs:1401-1402`).
+                    let _ = mirror.next_range(10, 31);
+                    let _ = mirror.next_range(-20, 21);
                 }
                 if mirror.next_range(0, 20) == 0
                     || (anniversary && mirror.next_range(0, 15) == 0)
@@ -5918,6 +6091,42 @@ mod tests {
             assert_eq!(active(&pool).len(), active(&mpool).len());
             assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
         }
+    }
+
+    /// A04-0163 — `Gore.NewGore` spends two velocity kicks
+    /// (`Gore.cs:1401-1402`: Next(10,31) then Next(-20,21)); both `gore =
+    /// None` replay arms keep them on the stream (the live arms draw them
+    /// inside the pool).
+    #[test]
+    fn a04_0163_none_gore_replay_arms_spend_the_two_kicks() {
+        let w = world();
+        let c = ctx();
+        let mut hits = 0;
+        for seed in 0i32..200 {
+            let mut p = proj(12);
+            let mut pool = DustPool::new();
+            let mut rng = UnifiedRandom::new(seed);
+            let mut d = ProjDust { pool: &mut pool, ctx: &c, rng: &mut rng };
+            style5_star_dust(&mut p, &w, &mut d, false, None);
+            let mut probe = UnifiedRandom::new(seed);
+            if on_screen_wide(&p, &c) && probe.next_range(0, 6) == 0 {
+                hits += 1;
+                let _ = probe.next_range(0, 4); // SelectRandom(16,17,17,17)
+                let _ = probe.next_range(10, 31); // Gore.NewGore Y kick
+                let _ = probe.next_range(-20, 21); // Gore.NewGore X kick
+            }
+            if probe.next_range(0, 20) != 0 {
+                assert_eq!(rng.peek(), probe.peek(), "star dust stream @seed {seed}");
+            }
+        }
+        assert!(hits > 10, "the 1-in-6 gore gate opened {hits}/200 times");
+        // style2_burst_31_6: the None arm is type + both kicks (the w4_e3
+        // burst mirror pins the full stream; here the dust count is checked).
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(31);
+        let mut d = ProjDust { pool: &mut pool, ctx: &c, rng: &mut rng };
+        style2_burst_31_6(&proj(240), &w, &mut d, 7, 3, 1.25, None);
+        assert_eq!(active(&pool).len(), 13);
     }
 
     /// W4-e3 batch 3 - `:24213-24222`: the 723's three-ring dust-267 pair -

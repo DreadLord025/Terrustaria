@@ -195,9 +195,17 @@ pub(crate) fn emit_liquid_drops(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_liquid_drops_area(
     world: &World,
+    // A07-0075 / `TileDrawing.cs:501`: `GetScreenDrawArea(!Main.drawToScreen, ...)`.
+    // `Main.drawToScreen = Lighting.UpdateEveryFrame` (`Main.cs:63436-63443`,
+    // `Lighting.cs:77-87`) — true in Retro/Trippy at zoom<=1, where the 192 px
+    // offscreen pad is OFF; Color/White keep the pad.
+    draw_to_screen: bool,
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
+    // `Main.offScreenRange` (`TileDrawing.cs:6676`): 192 for the live frame,
+    // 0 for `DrawCapture` (`Main.cs:58291-58292`, A07-0143).
+    off_screen_range: i32,
     water_style: i32,
     zone_corrupt: bool,
     zone_crimson: bool,
@@ -211,7 +219,7 @@ pub(crate) fn emit_liquid_drops_area(
     // `first..last+4`, exclusive — the same `draw_loop_bounds` the tile pass
     // walks (`render/tiles.rs:717`).
     let area = crate::render::tile_pass::get_screen_draw_area(
-        true,
+        !draw_to_screen,
         // B01: the view top-left (`Main.Camera.ScaledPosition`), not the centre.
         crate::render::tile_pass::screen_draw_origin(
             [camera.x, camera.y],
@@ -219,7 +227,7 @@ pub(crate) fn emit_liquid_drops_area(
             [screen.x, screen.y],
         ),
         [screen.x / zoom, screen.y / zoom],
-        192,
+        off_screen_range,
         world.width,
         world.height,
         false,
@@ -369,6 +377,10 @@ pub(crate) fn draw_tree_foliage(
     // J7-1: the `DrawTrees` `Lighting.AddLight` sources, consumed by the next
     // frame's light compute (the engine's swap, `LightingEngine.cs:233`).
     tree_lights: &mut Vec<tr_core::lighting::DynamicLight>,
+    // A07-0076: `TileDrawing._shouldShowInvisibleBlocks` = the live
+    // `Main.ShouldShowInvisibleBlocksAndWalls()` (`TileDrawing.cs:384`), read
+    // by `IsVisible` (`:1447-1451`) for echo-coated tree/palm markers.
+    show_invisible_blocks: bool,
     x0: i32,
     y0: i32,
     x1: i32,
@@ -390,9 +402,9 @@ pub(crate) fn draw_tree_foliage(
     // 979-1001`, `:4288-4291`) per marker cell: the visible light test runs
     // on `Lighting.GetColor` bytes (`Lighting.cs:222-250`) after
     // `DrawTiles_GetLightOverride` (`TileDrawing.cs:6747-6812`). The echo
-    // sight flag rides `env::show_invisible()` (the caller's live spectre /
-    // echo-monolith value is computed in `frame/draw.rs` and not threaded
-    // here; tree markers cannot be echo-coated in normal play).
+    // sight flag is `_shouldShowInvisibleBlocks` (`TileDrawing.cs:384`,
+    // `IsVisible` `:1447-1451`) — the live per-frame value threaded from
+    // `frame/draw.rs` through `draw_tiles::show_invisible_blocks` (A07-0076).
     let marker_draws = |t: &tr_core::tile::Tile, tx: i32, ty: i32| {
         marker_draw_gate(
             t.kind,
@@ -402,7 +414,7 @@ pub(crate) fn draw_tree_foliage(
             tr_core::glowmask::tile_glow_mask(t.kind),
             world.fullbright_wall(tx, ty),
             world.invisible_block(tx, ty),
-            crate::env::show_invisible(),
+            show_invisible_blocks,
         )
     };
     let mut quads = 0;
@@ -1516,7 +1528,7 @@ mod tests {
         let cam = Vec2::new(11.0 * 16.0, 11.0 * 16.0);
         let screen = Vec2::new(640.0, 480.0);
         emit_liquid_drops_area(
-            &w, cam, 1.0, screen, 0, false, false, false,
+            &w, false, cam, 1.0, screen, 192, 0, false, false, false,
             &mut rand, &mut main_rand, &mut pool,
         );
         let live = live_leaves(&pool);
@@ -1534,10 +1546,126 @@ mod tests {
         // A second call = a second draw: fresh gates on the SAME streams.
         let before = rand.clone();
         emit_liquid_drops_area(
-            &w, cam, 1.0, screen, 0, false, false, false,
+            &w, false, cam, 1.0, screen, 192, 0, false, false, false,
             &mut rand, &mut main_rand, &mut pool,
         );
         assert_ne!(rand, before, "the per-draw cadence re-rolls every call");
+    }
+
+    /// A07-0143 — `DrawCapture` zeroes `Main.offScreenRange` (`Main.cs:58291-
+    /// 58292`), so its drip scan uses pad 0: a drip emitter outside the
+    /// chunk's padded-0 rect is not rolled, while the live 192 px pad rolls it.
+    #[test]
+    fn a07_0143_off_screen_range_zero_scans_only_the_capture_rect() {
+        let mut w = leaf_world();
+        // No pad: screen 640x480 at top-left (0,0) scans x 2..<44; the 192 px
+        // pad extends lastTileX to 54 -> x 2..<56.
+        place(&mut w, 46, 10, 373);
+        let cam = Vec2::new(320.0, 240.0);
+        let screen = Vec2::new(640.0, 480.0);
+        let seed = gate_hit_seed(120);
+        let mut rand0 = UnifiedRandom::new(seed);
+        let before0 = rand0.clone();
+        let mut main_rand = UnifiedRandom::new(7);
+        let mut pool0 = GorePool::new();
+        emit_liquid_drops_area(
+            &w, false, cam, 1.0, screen, 0, 0, false, false, false,
+            &mut rand0, &mut main_rand, &mut pool0,
+        );
+        assert_eq!(rand0, before0, "pad 0 does not scan x=46");
+        assert_eq!(live_leaves(&pool0).len(), 0);
+        let mut rand192 = UnifiedRandom::new(seed);
+        let mut pool192 = GorePool::new();
+        emit_liquid_drops_area(
+            &w, false, cam, 1.0, screen, 192, 0, false, false, false,
+            &mut rand192, &mut main_rand, &mut pool192,
+        );
+        assert_ne!(rand192, UnifiedRandom::new(seed), "pad 192 rolls the drip gate");
+        assert_eq!(live_leaves(&pool192).len(), 1);
+    }
+
+    /// A07-0075 — `TileDrawing.Draw` calls `GetScreenDrawArea(!Main.drawToScreen,
+    /// ...)` (`TileDrawing.cs:501`); `Main.drawToScreen = Lighting.UpdateEveryFrame`
+    /// (`Main.cs:63436-63443`, `Lighting.cs:77-87`) is true in Retro/Trippy at
+    /// zoom<=1, so the drip scan drops the 192 px offscreen pad there while
+    /// Color/White keep it.
+    #[test]
+    fn a07_0075_draw_to_screen_drops_the_offscreen_pad() {
+        let mut w = leaf_world();
+        // With the 192 px pad, screen 640x480 at top-left (0,0) scans x 2..<56:
+        // x=46 is in the offscreen ring, invisible without the pad (x 2..<44).
+        place(&mut w, 46, 10, 373);
+        let cam = Vec2::new(320.0, 240.0);
+        let screen = Vec2::new(640.0, 480.0);
+        let seed = gate_hit_seed(120);
+        let mut rand = UnifiedRandom::new(seed);
+        let before = rand.clone();
+        let mut main_rand = UnifiedRandom::new(7);
+        let mut pool = GorePool::new();
+        emit_liquid_drops_area(
+            &w, true, cam, 1.0, screen, 192, 0, false, false, false,
+            &mut rand, &mut main_rand, &mut pool,
+        );
+        assert_eq!(rand, before, "drawToScreen: no 192 px pad, x=46 is not scanned");
+        assert_eq!(live_leaves(&pool).len(), 0);
+        let mut rand = UnifiedRandom::new(seed);
+        let mut pool = GorePool::new();
+        emit_liquid_drops_area(
+            &w, false, cam, 1.0, screen, 192, 0, false, false, false,
+            &mut rand, &mut main_rand, &mut pool,
+        );
+        assert_ne!(rand, UnifiedRandom::new(seed), "!drawToScreen keeps the 192 px pad");
+        assert_eq!(live_leaves(&pool).len(), 1);
+        // Wiring: the live frame passes its `draw_to_screen` flag (the same
+        // predicate as `renderer.set_draw_to_screen`), not a constant pad.
+        let live = include_str!("../app/frame/draw.rs").replace("\r\n", "\n");
+        let call = live
+            .find("crate::render::foliage::emit_liquid_drops_area(")
+            .expect("live drip call");
+        let call = &live[call..call + live[call..].find("water_style,").unwrap()];
+        assert!(call.contains("world,\n") && call.contains("draw_to_screen,\n"), "live passes draw_to_screen");
+        assert!(call.contains("                    192,\n"), "Main.offScreenRange stays 192");
+    }
+
+    /// A07-0076 — `CacheSpecialDraws_Part1`'s `IsVisible` (`TileDrawing.cs:992-1001`,
+    /// `:1431-1452`) returns `_shouldShowInvisibleBlocks`
+    /// (`Main.ShouldShowInvisibleBlocksAndWalls()`, `TileDrawing.cs:384`), so the
+    /// tree/palm marker gate takes the caller's live sight flag threaded from
+    /// `draw_tiles::show_invisible_blocks`, never the `TR_SHOW_INVISIBLE` env pin.
+    #[test]
+    fn a07_0076_tree_marker_gate_takes_live_show_invisible_blocks() {
+        let src = include_str!("foliage.rs").replace("\r\n", "\n");
+        let body = &src[src.find("pub(crate) fn draw_tree_foliage(").unwrap()..];
+        let body = &body[..body.find("#[cfg(test)]").unwrap()];
+        assert!(
+            body.contains("    show_invisible_blocks: bool,\n"),
+            "draw_tree_foliage takes the live sight flag"
+        );
+        assert!(
+            body.contains(
+                "            world.invisible_block(tx, ty),\n            show_invisible_blocks,\n        )"
+            ),
+            "marker_draw_gate reads the threaded live sight value"
+        );
+        assert!(
+            !body.contains("crate::env::show_invisible()"),
+            "not the TR_SHOW_INVISIBLE env pin"
+        );
+        let tiles = include_str!("tiles.rs").replace("\r\n", "\n");
+        let draw = &tiles[tiles.find("pub(crate) fn draw_tiles(").unwrap()..];
+        let draw = &draw[..draw.find("#[cfg(test)]").unwrap()];
+        let needle = "&mut scratch.tree_lights,\n";
+        assert_eq!(draw.matches(needle).count(), 2, "fused + ScreenExtras call sites");
+        let mut rest = draw;
+        while let Some(at) = rest.find(needle) {
+            let after = &rest[at + needle.len()..];
+            assert!(
+                after.starts_with("                show_invisible_blocks,\n")
+                    || after.starts_with("            show_invisible_blocks,\n"),
+                "both draw_tree_foliage call sites thread show_invisible_blocks"
+            );
+            rest = after;
+        }
     }
 
     /// c20048: `WorldGen.SolidTile(int i, int j)` (`WorldGen.cs:70872-70893`):

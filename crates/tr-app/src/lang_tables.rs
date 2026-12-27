@@ -1180,9 +1180,22 @@ pub const BUFF_ID: &[(i32, &str)] = &[
 /// The map legend rows — `Lang.BuildMapAtlas` (`Lang.cs:585-...`).
 ///
 /// `(tile, option, kind, value)`: `kind` is `"key"` for a
-/// `MapObject.*` localization key and `"item"` for the C#'s
-/// `itemNameCache[N]` row (the item id).
+/// `MapObject.*` localization key, `"item"` for the C#'s
+/// `itemNameCache[N]` row (the item id) and `"npc"` for the
+/// `_npcNameCache[N]` row (the NPC id, `Lang.cs:830`).
 pub const MAP_LEGEND: &[(u16, u8, &str, &str)] = &[
+    (5, 0, "key", "MapObject.Tree"),
+    (72, 0, "key", "MapObject.Tree"),
+    (583, 0, "key", "MapObject.Tree"),
+    (584, 0, "key", "MapObject.Tree"),
+    (585, 0, "key", "MapObject.Tree"),
+    (586, 0, "key", "MapObject.Tree"),
+    (587, 0, "key", "MapObject.Tree"),
+    (588, 0, "key", "MapObject.Tree"),
+    (589, 0, "key", "MapObject.Tree"),
+    (596, 0, "key", "MapObject.Tree"),
+    (616, 0, "key", "MapObject.Tree"),
+    (634, 0, "key", "MapObject.Tree"),
     (4, 0, "item", "8"),
     (4, 1, "item", "8"),
     (6, 0, "key", "MapObject.Iron"),
@@ -1404,6 +1417,7 @@ pub const MAP_LEGEND: &[(u16, u8, &str, &str)] = &[
     (239, 0, "key", "MapObject.MetalBar"),
     (240, 0, "key", "MapObject.Trophy"),
     (240, 1, "key", "MapObject.Painting"),
+    (240, 2, "npc", "21"),
     (240, 3, "key", "MapObject.ItemRack"),
     (240, 4, "item", "2442"),
     (241, 0, "item", "1417"),

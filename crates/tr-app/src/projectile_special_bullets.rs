@@ -56,10 +56,10 @@
 //!
 //! ## RNG (S1-A-10, the `UpdateProjectiles` stream `Main.cs:18055-18057`)
 //!
-//! The AI arms take NO rng parameter: every `Main.rand` draw in these
-//! kinds' `AI_001` blocks feeds dust alone (the 207's trail dust 75
-//! `:57745-57755`, the 36/285 bounce `HitTiles`/sound) — the dust-skip
-//! convention (ai001_a/b/c), so the flight is RNG-free BY CONSTRUCTION.
+//! The flight's own draws feed dust alone (the 207's trail dust 75
+//! `:57745-57755`, the 36 bounce `HitTiles` `:19301`, the 285 bounce
+//! sound) and ride the live pool + pass stream (W4-g63 / A04-0090), so
+//! the flight is RNG-free for every other kind.
 //! The state-bearing draws live at their C# sites on the pool's pass
 //! stream (`rng` = the update loop's `Main.rand`):
 //! - the 285 on-hit Confused roll: `Next(3) == 0` → 180 else 60
@@ -78,7 +78,9 @@
 //! (`:77530-77560`), the 284 confetti's 10 dust + 5 gore
 //! (`:77598-77623`, purely visual — no state, no spawn, no damage), the
 //! 286's 7 dust-31 + 6 dust-6 + 1 gore (`:77628-77646`) and the common
-//! bullet arm's `HitTiles` + Item10 (`:77662-77666`). The 286 burst's
+//! bullet arm's Item10 cue (`:77665`; its `HitTiles` dust `:77664` is
+//! emitted on the pass stream by A04-0090 in `special_bullet_kill_dust`).
+//! The 286 burst's
 //! DAMAGE half draws only the per-NPC `DamageVar` the pool's boxed walk
 //! already spends. This is the ai001 convention (NOT the
 //! projectile_ai_misc draw-census convention, which keeps explicit
@@ -87,8 +89,11 @@
 //!
 //! ## Deliberate skips / stand-ins (ANALYSIS "S1-P-i18 special bullets")
 //!
-//! - Dust, gore, `Lighting`/`PlotTileLine`, `netUpdate` — no such layers
-//!   in the pool (the ai001 convention). The `Kill()` sound cues are
+//! - Dust, gore, `Lighting`/`PlotTileLine` — no such layers in the pool
+//!   (the ai001 convention; the 36 bounce and Kill-arm `HitTiles` dust
+//!   rides the live pool since A04-0090). The 285 retarget's
+//!   `netUpdate = true` (`:18606`) is written on the slot (A04-0166).
+//!   The `Kill()` sound cues are
 //!   skipped with the pool's death-hook sound convention
 //!   (`moonlord_arrow_kill`); the 36 bounce's `SoundID.Item10` rides
 //!   `wants_sound` (the legacy-Item facade carries it).
@@ -105,10 +110,12 @@
 //!   blaze acquisition precedent, ai001_c); the 285 re-target uses the
 //!   shared [`find_target_with_line_of_sight`] (`:46443-46476`) with the
 //!   slot's local-immunity row.
-//! - The movement probe kills without the C#'s final `position +=
-//!   velocity` step on the blocked tick (the port-wide `ai_style1_flight`
-//!   stand-in, byte-identical to slices A/B/C); the bounce arms integrate
-//!   the reflected velocity on the bounce tick (the typhoon precedent).
+//! - The movement probe's blocked default arm (`:19869-19873`) adds the
+//!   collision-clipped velocity (`:17865` TileCollision + `:17904-17906`
+//!   SlopeCollision, the GetCollisionParams box) and the trailing
+//!   `UpdatePosition` add (`:19878`/`:20466`) — A04-0079; the bounce arms
+//!   integrate the reflected velocity on the bounce tick (the typhoon
+//!   precedent).
 //! - The 283 burst's `oldVelocity.ToRotation()` reads `p.vel` (the port
 //!   has no `oldVelocity` field); the bullet RESTS its counter and flies
 //!   straight, so `oldVelocity == velocity` at death — faithful for every
@@ -281,7 +288,7 @@ pub(crate) fn step_dust(
     }
 
     // ---- 5. The movement (the HandleMovement stand-in) --------------------
-    move_bullet(p, world, npcs, local_immunity);
+    move_bullet(p, world, npcs, local_immunity, rng, dust, dust_ctx);
 }
 
 /// `Projectile.cs:57791-57794` / `:57815-57821`: the 207 homing block's
@@ -446,8 +453,17 @@ fn chlorophyte_homing(
 /// (`:20464-20466`). So on a wet blocked tick the wet step runs first
 /// (write-back + displacement), the bounce only rewrites `p.vel` for the
 /// following ticks, and the killing bounce returns before `UpdatePosition`
-/// (`:18589-18590`).
-fn move_bullet(p: &mut Projectile, world: &World, npcs: &[Npc], local_immunity: &[i32]) {
+/// (`:18589-18590`). A04-0090 — the 36 bounce's `Collision.HitTiles` dust
+/// (`:19301`) rides `rng`/`dust`/`dust_ctx` (the caller's live pass stream).
+fn move_bullet(
+    p: &mut Projectile,
+    world: &World,
+    npcs: &[Npc],
+    local_immunity: &[i32],
+    rng: &mut dyn tr_core::loot::DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+) {
     if !p.tile_collide {
         let free_disp = crate::projectile_wet::free_move_velocity(p);
         p.pos += free_disp;
@@ -479,10 +495,28 @@ fn move_bullet(p: &mut Projectile, world: &World, npcs: &[Npc], local_immunity: 
         // `:19297-19317` — the MeteorShot bounce: while `penetrate > 1`
         // the shot reflects the blocked axis at FULL strength
         // (`0f - lastVelocity`), spends one penetrate and lives; at
-        // `penetrate <= 1` it dies. The `HitTiles` + `SoundID.Item10`
-        // (`:19301-19302`) ride the cue queue (the dust is SKIPPED).
+        // `penetrate <= 1` it dies. `Collision.HitTiles` (`:19301`) runs
+        // BEFORE the `SoundID.Item10` (`:19302`) cue (A04-0090).
         METEOR_SHOT => {
             if p.penetrate > 1 {
+                // A04-0090 / `Projectile.cs:19301` — `Collision.HitTiles(
+                // position, velocity, width, height)`: the effect-only
+                // `KillTile(fail: true)` dust loop draws on the pass stream
+                // BEFORE the sound. `p.vel` is the collision-probe velocity
+                // (dry: `last`, whose destination box collided; wet: the
+                // written-back resolved velocity).
+                let mut gen_rng = tr_core::UnifiedRandom::new(0);
+                crate::projectile_ai_boulder::hit_tiles_dust(
+                    world,
+                    p.pos,
+                    p.vel,
+                    p.w as i32,
+                    p.h as i32,
+                    rng,
+                    &mut gen_rng,
+                    dust,
+                    dust_ctx,
+                );
                 p.wants_sound = Some((2, 10, p.pos.x, p.pos.y, 0.0, 1.0));
                 p.penetrate -= 1;
                 if hit_x {
@@ -499,7 +533,40 @@ fn move_bullet(p: &mut Projectile, world: &World, npcs: &[Npc], local_immunity: 
                     None => p.pos += p.vel,
                 }
             } else {
-                kill(p);
+                // `:19313-19316` — penetrate <= 1: `Kill()` only (no
+                // `position += velocity` in this arm); the trailing
+                // `UpdatePosition` (`:19878` → `:20460-20467`) still adds the
+                // collision-clipped velocity once (dry) or the wet arm's
+                // `wetVelocity` (A04-0079).
+                match wet_disp {
+                    Some(d) => {
+                        kill(p);
+                        p.pos += d;
+                    }
+                    None => {
+                        let (cw, ch, ox, oy) = p.collision_params();
+                        let tc = crate::collision::tile_collision(
+                            world,
+                            [p.pos.x + ox, p.pos.y + oy],
+                            [last.x, last.y],
+                            cw,
+                            ch,
+                            true,
+                            true,
+                        );
+                        let sc = crate::collision::slope_collision(
+                            world,
+                            [p.pos.x + ox, p.pos.y + oy],
+                            tc.vel,
+                            cw,
+                            ch,
+                            true,
+                        );
+                        let clipped = Vec2::new(sc.vel[0], sc.vel[1]);
+                        kill(p);
+                        p.pos += clipped;
+                    }
+                }
             }
         }
         // `:18580-18608` — the NanoBullet bounce: `ai[1]++`; the FIRST
@@ -549,6 +616,9 @@ fn move_bullet(p: &mut Projectile, world: &World, npcs: &[Npc], local_immunity: 
                     dir.normalize()
                 };
                 p.vel = dir * speed;
+                // A04-0166 / `Projectile.cs:18606` — `netUpdate = true`:
+                // the re-aimed bounce velocity is flagged for sync.
+                p.net_update = true;
             }
             // S1-P-i57 — the bounce-tick integrate: the pre-bounce wet
             // displacement while wet, else the post-bounce velocity
@@ -558,11 +628,43 @@ fn move_bullet(p: &mut Projectile, world: &World, npcs: &[Npc], local_immunity: 
                 None => p.pos += p.vel,
             }
         }
-        // Every other special bullet keeps the generic kill-on-tile
-        // default arm (`:19869-19873`'s `position += velocity; Kill()`
-        // — the port's probe stand-in kills without the final step, the
-        // ai_style1_flight convention, byte-identical to slices A/B/C).
-        _ => kill(p),
+        // Every other special bullet takes the generic kill-on-tile default
+        // arm (`:19869-19873`). A04-0079 — the default arm adds the
+        // collision-clipped velocity (`:17865` TileCollision + `:17904-17906`
+        // SlopeCollision, the GetCollisionParams box) and the trailing
+        // `UpdatePosition` (`:19878` → `:20460-20467`) adds it again; wet
+        // folds the wet arm's write-back `p.vel` (the clipped residual) with
+        // the stored `wetVelocity`.
+        _ => {
+            if let Some(d) = wet_disp {
+                p.pos += p.vel;
+                kill(p);
+                p.pos += d;
+            } else {
+                let (cw, ch, ox, oy) = p.collision_params();
+                let tc = crate::collision::tile_collision(
+                    world,
+                    [p.pos.x + ox, p.pos.y + oy],
+                    [last.x, last.y],
+                    cw,
+                    ch,
+                    true,
+                    true,
+                );
+                let sc = crate::collision::slope_collision(
+                    world,
+                    [p.pos.x + ox, p.pos.y + oy],
+                    tc.vel,
+                    cw,
+                    ch,
+                    true,
+                );
+                let clipped = Vec2::new(sc.vel[0], sc.vel[1]);
+                p.pos += clipped;
+                kill(p);
+                p.pos += clipped;
+            }
+        }
     }
 }
 
@@ -1139,5 +1241,126 @@ mod tests {
         super::step(&mut p, &w, &[], &[0; 256], &mut rng);
         assert!(!p.active, "the blocked-move kill");
         assert_eq!(p.time_left, 0);
+    }
+
+    /// A04-0079 / `Projectile.cs:19869-19873` + `:19878` → `:20460-20467` —
+    /// a blocked special bullet takes the default arm's collision-clipped
+    /// velocity (TileCollision + SlopeCollision) plus the trailing
+    /// UpdatePosition add: two adds.
+    #[test]
+    fn a04_0079_special_bullet_tile_hit_death_adds_the_clipped_step_twice() {
+        let mut w = world();
+        // Tile (12, 10) spans px 192..208 x 160..176. The 4x4 CrystalBullet
+        // at (180,160), vel 10 → probe lands at 190..194 (hit) and
+        // TileCollision clips X to 192-184 = 8: 180 + 8 (`:19871`) + 8
+        // (`:20466`) = 196.
+        let i = w.index(12, 10);
+        w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut p = proj(CRYSTAL_BULLET, 10.0, 0.0);
+        p.pos = Vec2::new(180.0, 160.0);
+        step(&mut p, &w, &[], &[0; 256]);
+        assert!(!p.active, "the blocked move kills (`:19872`)");
+        assert_eq!(p.time_left, 0);
+        assert_eq!(
+            p.pos,
+            Vec2::new(196.0, 160.0),
+            "clipped step (`:19871`) + UpdatePosition (`:20466`)"
+        );
+
+        // 36 MeteorShot at penetrate 1: the 36 arm only calls Kill()
+        // (`:19313-19316`); the trailing UpdatePosition (`:20466`) adds the
+        // clipped velocity once. 5x5 box at (180,160), vel 10 → probe
+        // 190..195 hits the tile at 192, clip = 192-185 = 7 → 180 + 7 = 187.
+        let mut m = proj(METEOR_SHOT, 10.0, 0.0);
+        m.penetrate = 1;
+        m.pos = Vec2::new(180.0, 160.0);
+        step(&mut m, &w, &[], &[0; 256]);
+        assert!(!m.active, "penetrate 1 → the 36 arm kills (`:19315`)");
+        assert_eq!(m.time_left, 0);
+        assert_eq!(
+            m.pos,
+            Vec2::new(187.0, 160.0),
+            "UpdatePosition's single clipped add (`:20466`)"
+        );
+    }
+
+    /// A04-0090 / `Projectile.cs:19301` — the 36 MeteorShot bounce runs
+    /// `Collision.HitTiles(position, velocity, width, height)` BEFORE the
+    /// `SoundID.Item10` cue: the effect-only `KillTile(fail: true)` dust loop
+    /// spawns the hit cell's fail-amount dust on the pass stream. The
+    /// empty-world control draws nothing.
+    #[test]
+    fn a04_0090_the_meteor_bounce_emits_hit_tiles_dust() {
+        let mut w = world();
+        // A stone wall at tile x = 12 (px 192..208): the 5x5 shot at
+        // (186, 161) flying +4 probes [190, 195) x [161, 166) into tile
+        // (12, 10) only (the y = 161 offset keeps the row 9 edge at 160 out
+        // of the inclusive box test).
+        for y in 8..14 {
+            let i = w.index(12, y);
+            w.tiles[i].kind = 1;
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        let mut p = proj(METEOR_SHOT, 4.0, 0.0);
+        p.pos = Vec2::new(186.0, 161.0);
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        let mut dust = tr_core::particles::DustPool::new();
+        super::step_dust(&mut p, &w, &[], &[0; 256], &mut rng, &mut dust, &ctx);
+        assert!(p.active, "the first bounce lives");
+        assert_eq!(p.penetrate, 1, "one penetrate spent");
+        assert_eq!(p.vel.x, -4.0, "the full-strength reflect");
+        let active = (0..6000).filter(|&i| dust.slot(i).active).count();
+        assert_eq!(active, 3, "the hit cell's 3 fail-amount dust (`:19301`)");
+        assert_ne!(rng, tr_core::UnifiedRandom::new(7), "the dust draws advanced the stream");
+
+        // The empty-world control: no hit cell → no dust, no draw.
+        let empty = world();
+        let mut p2 = proj(METEOR_SHOT, 4.0, 0.0);
+        p2.pos = Vec2::new(186.0, 161.0);
+        let mut rng2 = tr_core::UnifiedRandom::new(7);
+        let mut dust2 = tr_core::particles::DustPool::new();
+        super::step_dust(&mut p2, &empty, &[], &[0; 256], &mut rng2, &mut dust2, &ctx);
+        assert!(p2.active);
+        assert_eq!((0..6000).filter(|&i| dust2.slot(i).active).count(), 0);
+        assert_eq!(rng2, tr_core::UnifiedRandom::new(7), "no draw in open air");
+    }
+
+    /// A04-0166 / `Projectile.cs:18606` — the 285 bounce-retarget writes
+    /// `netUpdate = true` when a target is found; the no-target reflect
+    /// leaves it clear (`:18601`).
+    #[test]
+    fn a04_0166_the_nano_bounce_retarget_sets_net_update() {
+        let mut w = world();
+        for y in 8..14 {
+            let i = w.index(12, y);
+            w.tiles[i].kind = 1;
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        // No NPC in range: the bounce reflects, no re-target, flag clear.
+        let mut p = proj(NANO_BULLET, 4.0, 0.0);
+        p.pos = Vec2::new(186.0, 160.0);
+        step(&mut p, &w, &[], &[0; 256]);
+        assert!(p.active);
+        assert_eq!(p.vel.x, -4.0);
+        assert!(!p.net_update, "no retarget -> no netUpdate");
+        // A clear-line slime below the bounce point: the re-target sets it.
+        let mut n = slime(188.0, 260.0);
+        let (nw, nh) = n.size();
+        n.x = 188.0 - nw * 0.5;
+        n.y = 260.0 - nh * 0.5;
+        let mut p = proj(NANO_BULLET, 4.0, 0.0);
+        p.pos = Vec2::new(186.0, 160.0);
+        step(&mut p, &w, std::slice::from_ref(&n), &[0; 256]);
+        assert!(p.active);
+        assert!(p.net_update, "the re-aimed velocity flags sync (`:18606`)");
     }
 }

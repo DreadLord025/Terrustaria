@@ -48,11 +48,12 @@
 //!   the vanilla per-pass re-seed `WorldGenerator.cs:497`), the same
 //!   `UnifiedRandom` algorithm vanilla draws; the draw ORDER and the algorithm
 //!   both match.
-//! - `Spread.Spider`'s `AddBuriedChest` arm is the port's `place_chest`
-//!   (`structures.rs:39`) behind the `AddBuriedChest` ±2 boulder/altar
-//!   exclusion and the `notNearOtherChests` window (`WorldGen.cs:36365-36375`,
-//!   `:58411`), with the `chestStyle 15` style resolved inline; the chest's
-//!   stocked loot rides `stock_placed_chest` (S1-A-4).
+//! - `Spread.Spider`'s `AddBuriedChest` arm (`:3664`) rides the shared
+//!   `buried_chest::add_buried_chest` core (`WorldGen.cs:36293-37984`) with
+//!   `chestStyle 15`, `mainItemInChest 939` and `notNearOtherChests: true`
+//!   (`:58411`); the early vetoes abort before any draw and the stocking seam
+//!   receives the argument style 15 and the resolved style separately
+//!   (`stock_placed_chest_resolved`).
 //! - `PlaceTile`-shaped writes use the port's single-tile idiom
 //!   (`structures.rs:344`): `frame_x = style * 18`, `frame_y = 0`, instead of
 //!   the C#'s 2x2/3x2 `TileObjectData` frames (the port's framer recomputes
@@ -124,7 +125,6 @@
 
 use std::collections::HashSet;
 
-use super::structures::place_chest;
 use super::{
     Rng, TILE_DIRT, TILE_SAND, TILE_SNOW, TILE_STONE, WALL_DIRT, WALL_SANDSTONE, WALL_STONE,
 };
@@ -1495,61 +1495,80 @@ fn place_exposed_gem(world: &mut World, rng: &mut Rng, x: i32, y: i32, style: i3
     true
 }
 
-/// `Chest.NearOtherChests` (`Chest.cs:539-553`): a basic chest
-/// (`TileID.Sets.BasicChest` = the 21/467 pair) inside the 50×16 window
-/// `x-25..x+25`, `y-8..y+8`. The `PlaceChest` `notNearOtherChests` gate
-/// (`WorldGen.cs:58411`). Kept local to this file (the `buried_chest.rs` /
-/// `temple.rs` twins are private to their modules; F403/c3373).
-fn near_other_chests(world: &World, x: i32, y: i32) -> bool {
-    for i in (x - 25)..(x + 25) {
-        for j in (y - 8)..(y + 8) {
-            if world
-                .tile(i, j)
-                .is_some_and(|t| t.active() && td::SET_BASIC_CHEST.has(t.kind))
-            {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// `WorldGen.AddBuriedChest`'s early vetoes at the scanned row `(i, k)`
-/// (`WorldGen.cs:36322-36375`): the `anyShimmer` (:36322) and active larva
-/// 231 (:36326) returns, the remix centre band `0.37w < i < 0.63w && k >
-/// maxTilesY - 250` (:36361-36364), and the ±2 exclusion — an active boulder
-/// (`TileID.Sets.Boulders`), demon altar 26 (`TileID.DemonAltar`) or
-/// Lihzahrd altar 237 (`TileID.LihzahrdAltar`) inside `InWorld(n, m, 100)`.
-/// `Spread.Spider`'s `AddBuriedChest(item.X, item.Y, 939, ...)` call
-/// (`WorldGen.cs:3664`) starts the scan at `j = item.Y` and walks down to the
-/// first solid row (`:36305`, `:36376-36379`), so the open seat row and the
-/// floor row below it are both checked.
-fn buried_chest_blocked(world: &World, i: i32, k: i32) -> bool {
-    if world
-        .tile(i, k)
-        .is_some_and(|t| t.any_shimmer() || (t.active() && t.kind == 231))
-    {
-        return true;
-    }
-    if world.seeds.contains(crate::seeds::SeedFlags::REMIX)
-        && (i as f64) > world.width as f64 * 0.37
-        && (i as f64) < world.width as f64 * 0.63
-        && k > world.height - 250
-    {
-        return true;
-    }
-    for n in (i - 2)..=(i + 2) {
-        for m in (k - 2)..=(k + 2) {
-            if in_world(world, n, m, 100)
-                && world.tile(n, m).is_some_and(|t| {
-                    t.active() && (SET_BOULDERS.has(t.kind) || t.kind == 26 || t.kind == 237)
-                })
-            {
-                return true;
-            }
-        }
-    }
-    false
+/// `Spread.Spider`'s `AddBuriedChest(item.X, item.Y, 939,
+/// notNearOtherChests: true, 15, trySlope: false, 0)` call
+/// (`WorldGen.cs:3664`) through the shared `AddBuriedChest` core
+/// (`buried_chest::add_buried_chest`, `WorldGen.cs:36293-37984`; A06-0061 /
+/// A06-0062 / A06-0063). The core owns the down-scan to the first solid floor,
+/// the anyShimmer / larva-231 / remix-band / ±2 boulder-altar early returns
+/// (they abort before the errorWorld shuffle draws any RNG), the shuffle and
+/// its post-shuffle style arms (style 12 living-wood reset `:36550-36566`,
+/// the getGood overrides, the 939 override, the noTraps gold→mahogany 467
+/// swap `:36617-36621`) and `PlaceChest(i - 1, num7 - 1, type, true, num9)`
+/// (`:36622`) with the `Chest.NearOtherChests` gate (`:58411`). The stock
+/// event carries the argument `chestStyle 15` separately from the resolved
+/// `num9` (`p.style`) and the core-resolved main/flags.
+fn place_spider_chest(
+    world: &mut World,
+    rng: &mut Rng,
+    x: i32,
+    y: i32,
+    stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
+) {
+    use crate::seeds::{MicroSeedFlags, SeedFlags};
+    let flags = super::buried_chest::ChestSeedFlags {
+        remix: world.seeds.contains(SeedFlags::REMIX),
+        get_good: world.seeds.contains(SeedFlags::FOR_THE_WORTHY),
+        drunk: world.seeds.contains(SeedFlags::DRUNK),
+        anniversary: world.seeds.contains(SeedFlags::TENTH_ANNIVERSARY),
+        not_the_bees: world.seeds.contains(SeedFlags::NOT_THE_BEES),
+        dont_starve: world.seeds.contains(SeedFlags::DONT_STARVE),
+        no_traps: world.seeds.contains(SeedFlags::NO_TRAPS),
+        error_world: world.micro_seeds.contains(MicroSeedFlags::ERROR_WORLD),
+        crimson: world.crimson,
+        crimson_left: world.crimson_left,
+        dual_dungeons: world.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS),
+    };
+    // The hell arm (`:36531`: `chestStyle == 4 || (num7 > maxTilesY - 205 &&
+    // num10 == 0)`) is unreachable for this call (`chestStyle 15`,
+    // `num10 = 939 > 0`), so `GenVars.hellChest` never advances; the desert
+    // arm's hive bounds are likewise unreachable (`num10 = 939 != 0`).
+    let mut hell_chest = 0usize;
+    let Some(p) = super::buried_chest::add_buried_chest(
+        world,
+        x,
+        y,
+        939,
+        true,
+        15,
+        false,
+        0,
+        world.world_surface,
+        world.rock_layer,
+        flags,
+        world.height,
+        0,
+        &mut hell_chest,
+        &super::HELL_CHEST_ITEMS_CLASSIC,
+        rng,
+    ) else {
+        return;
+    };
+    super::chest_stock::stock_placed_chest_resolved(
+        world,
+        stock,
+        rng,
+        p.x,
+        p.y,
+        15,
+        p.style,
+        p.kind,
+        p.main_item,
+        true,
+        Some(p.plain_wood),
+        p.flag12,
+        p.flag2,
+    );
 }
 
 /// `Spread.Spider` (`WorldGen.cs:3609-3716`) — the BFS paints wall 62 over the
@@ -1627,72 +1646,8 @@ fn spread_spider(
                     if rng.range(0, 15) == 0 {
                         // `AddBuriedChest(item.X, item.Y, 939,
                         // notNearOtherChests: true, 15, trySlope: false, 0)`
-                        // (`WorldGen.cs:3664`): main item 939, style 15. The
-                        // core scans down from `j = item.Y` (`:36305`) and
-                        // runs the ±2 boulder / altar 26 / Lihzahrd altar 237
-                        // veto (`:36365-36375`) on the open seat row and the
-                        // floor row `item.1 + 1`; the floor gate then lands
-                        // `num7 = item.1 + 1`. `PlaceChest(i - 1, num7 - 1,
-                        // type, true, 15)` (`:36622`) applies the
-                        // `notNearOtherChests` veto
-                        // `Chest.NearOtherChests(x - 1, y - 1)` (`:58411`,
-                        // `Chest.cs:539-553`), i.e.
-                        // `near_other_chests(item.0 - 2, item.1 - 1)`. The
-                        // port's TOP-LEFT anchor is `(item.0 - 1,
-                        // item.1 - 1)` (the old `(item.0, item.1)` wrote into
-                        // the solid floor and `place_chest` returned false
-                        // every time). S1-A-4: the stock rides inline.
-                        let vetoed = buried_chest_blocked(world, item.0, item.1)
-                            || buried_chest_blocked(world, item.0, item.1 + 1)
-                            || near_other_chests(world, item.0 - 2, item.1 - 1);
-                        let mut style = super::structures::resolved_chest_style(
-                            15,
-                            939,
-                            item.1,
-                            world.world_surface,
-                            world.seeds.contains(crate::seeds::SeedFlags::REMIX),
-                            world.height,
-                        );
-                        // `:36402-36430` — the errorWorld style shuffle:
-                        // `if (SecretSeed.errorWorld.Enabled && chestTileType ==
-                        // 21 && genRand.Next(2) == 0)` maps style 15 (and
-                        // 1/11/12/13) to 6, then 1/3 rolls `Next(52)` rejecting
-                        // 18..=27. The draws run BEFORE `PlaceChest`'s
-                        // near-other-chests veto (`:36622`), so they happen even
-                        // when the chest is later refused.
-                        if world
-                            .micro_seeds
-                            .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD)
-                            && rng.range(0, 2) == 0
-                        {
-                            let mut num11: i32 = match style {
-                                1 | 11 | 12 | 13 | 15 => 6,
-                                0 => 5,
-                                _ => -1,
-                            };
-                            if num11 > -1 {
-                                if rng.range(0, 3) == 0 {
-                                    num11 = rng.range(0, 52);
-                                    while (18..=27).contains(&num11) {
-                                        num11 = rng.range(0, 52);
-                                    }
-                                }
-                                style = num11;
-                            }
-                        }
-                        if !vetoed && place_chest(world, item.0 - 1, item.1 - 1, style) {
-                            super::chest_stock::stock_placed_chest(
-                                world,
-                                stock.as_deref_mut(),
-                                rng,
-                                item.0 - 1,
-                                item.1 - 1,
-                                style,
-                                21,
-                                939,
-                                true,
-                            );
-                        }
+                        // (`WorldGen.cs:3664`) through the shared core.
+                        place_spider_chest(world, rng, item.0, item.1, stock.as_deref_mut());
                     } else {
                         let style = rng.range(19, 21);
                         place_pot_bubble(world, rng, item.0, item.1, style, false);
@@ -4079,6 +4034,153 @@ mod tests {
         assert!(
             !neon_anchor_rejected(&w2, 300, 150),
             "mushroom grass is not a remix reject"
+        );
+    }
+
+    /// First seed whose errorWorld style shuffle (`WorldGen.cs:36402-36430`)
+    /// for `chestStyle 15` draws `Next(2) == 0`, `Next(3) == 0`,
+    /// `Next(52) == style` — the shuffle's exact draw prefix.
+    fn error_world_shuffle_seed(style: i32) -> u64 {
+        for seed in 1u64..=200_000 {
+            let mut r = Rng(seed);
+            if r.range(0, 2) == 0 && r.range(0, 3) == 0 && r.range(0, 52) == style {
+                return seed;
+            }
+        }
+        panic!("no seed reaches shuffle style {style}");
+    }
+
+    /// A06-0061 / `WorldGen.cs:36322-36379,36402`: `AddBuriedChest`'s early
+    /// vetoes (anyShimmer, larva 231, remix centre band, ±2 boulder/altar) are
+    /// `return false` BEFORE the errorWorld style shuffle, so a vetoed spider
+    /// chest attempt consumes no RNG at all. The old inline copy drew
+    /// `Next(2)`/`Next(3)`/`Next(52)` first and desynced the pass stream.
+    #[test]
+    fn a06_0061_spider_chest_early_veto_skips_shuffle_draws() {
+        use crate::seeds::MicroSeedFlags;
+        let (px, py, pw, ph) = (300, 120, 54, 36);
+        // Last open row of the 54×36 pocket: seat y = 155, floor row y = 156.
+        let (sx, sy) = (330, 155);
+
+        // 1) anyShimmer on the open seat row (`:36322-36325`): aborts, no draw.
+        let mut w = flat_world(600, 300, 40);
+        carve_pocket(&mut w, px, py, pw, ph);
+        w.micro_seeds |= MicroSeedFlags::ERROR_WORLD;
+        {
+            let t = w.tile_mut(sx, sy).unwrap();
+            t.liquid = 255;
+            t.set_liquid_kind(crate::tile::LiquidKind::Shimmer);
+        }
+        let mut rng = Rng(0xE770);
+        let before = rng.peek();
+        place_spider_chest(&mut w, &mut rng, sx, sy, None);
+        assert_eq!(rng.peek(), before, "the shimmer veto must not draw");
+        assert!(
+            !w.tile(sx - 1, sy - 1).unwrap().active(),
+            "no chest placed on a shimmer seat"
+        );
+
+        // 2) ±2 boulder/altar exclusion on the floor row (`:36365-36375`): a
+        // demon altar 26 beside the floor is caught before the shuffle.
+        let mut w2 = flat_world(600, 300, 40);
+        carve_pocket(&mut w2, px, py, pw, ph);
+        w2.micro_seeds |= MicroSeedFlags::ERROR_WORLD;
+        let a = w2.index(sx + 2, sy + 3);
+        w2.tiles[a].kind = 26;
+        w2.tiles[a].flags |= FLAG_ACTIVE;
+        let mut rng2 = Rng(0xE771);
+        let before2 = rng2.peek();
+        place_spider_chest(&mut w2, &mut rng2, sx, sy, None);
+        assert_eq!(rng2.peek(), before2, "the altar veto must not draw");
+        assert!(!w2.tile(sx - 1, sy - 1).unwrap().active());
+    }
+
+    /// A06-0062 / `WorldGen.cs:36550-36566`: an errorWorld-shuffled spider
+    /// chest whose resolved style is 12 resets to plain style 0 (`num9 = 0`,
+    /// `num10 = 0`, `flag = true`) when the wall at `(i-1, num7-1)` is not
+    /// living-wood 244; the stock event carries the argument `chestStyle 15`
+    /// separately from the resolved style 0 and the plain-wood loot gate.
+    #[test]
+    fn a06_0062_spider_chest_style12_resets_to_plain_wood() {
+        use super::super::chest_stock::{ChestSiteEvent, ChestStockHook, WorldGenRand};
+        use crate::seeds::MicroSeedFlags;
+        let (sx, sy) = (330, 155);
+        let seed = error_world_shuffle_seed(12);
+        let mut w = flat_world(600, 300, 40);
+        carve_pocket(&mut w, 300, 120, 54, 36);
+        w.micro_seeds |= MicroSeedFlags::ERROR_WORLD;
+        assert_ne!(w.tile(sx - 1, sy).unwrap().wall, 244, "probe must miss 244");
+        let mut seen: Option<(i32, i32, u16, u16, Option<bool>)> = None;
+        {
+            let mut hook = |ev: &ChestSiteEvent,
+                            _rng: &mut dyn WorldGenRand|
+             -> Vec<crate::save::ChestItem> {
+                seen = Some((
+                    ev.chest_style,
+                    ev.resolved_style,
+                    ev.chest_tile_type,
+                    ev.main_item,
+                    ev.plain_wood,
+                ));
+                Vec::new()
+            };
+            let hook_ref: &mut ChestStockHook<'_> = &mut hook;
+            place_spider_chest(&mut w, &mut Rng(seed), sx, sy, Some(hook_ref));
+        }
+        let t = w.tile(sx - 1, sy - 1).unwrap();
+        assert!(t.active() && t.kind == 21, "style-0 wooden chest placed");
+        assert_eq!((t.frame_x, t.frame_y), (0, 0), "plain style-0 frame");
+        assert_eq!(
+            seen,
+            Some((15, 0, 21, 0, Some(true))),
+            "argument 15 / resolved 0 / main 0 / plain-wood loot gate"
+        );
+        assert_eq!(w.chests.len(), 1, "stock hook recorded one chest");
+    }
+
+    /// A06-0063 / `WorldGen.cs:36617-36621`: `noTrapsWorldGen` turns a shuffled
+    /// style-1 spider chest into the mahogany 467 / style-4 chest; the stock
+    /// event still carries the argument `chestStyle 15`, resolved style 4 and
+    /// the preset main 939.
+    #[test]
+    fn a06_0063_spider_chest_no_traps_style1_swaps_to_467_style4() {
+        use super::super::chest_stock::{ChestSiteEvent, ChestStockHook, WorldGenRand};
+        use crate::seeds::{MicroSeedFlags, SeedFlags};
+        let (sx, sy) = (330, 155);
+        let seed = error_world_shuffle_seed(1);
+        let mut w = flat_world(600, 300, 40);
+        carve_pocket(&mut w, 300, 120, 54, 36);
+        w.micro_seeds |= MicroSeedFlags::ERROR_WORLD;
+        w.seeds |= SeedFlags::NO_TRAPS;
+        let mut seen: Option<(i32, i32, u16, u16, Option<bool>)> = None;
+        {
+            let mut hook = |ev: &ChestSiteEvent,
+                            _rng: &mut dyn WorldGenRand|
+             -> Vec<crate::save::ChestItem> {
+                seen = Some((
+                    ev.chest_style,
+                    ev.resolved_style,
+                    ev.chest_tile_type,
+                    ev.main_item,
+                    ev.plain_wood,
+                ));
+                Vec::new()
+            };
+            let hook_ref: &mut ChestStockHook<'_> = &mut hook;
+            place_spider_chest(&mut w, &mut Rng(seed), sx, sy, Some(hook_ref));
+        }
+        let t = w.tile(sx - 1, sy - 1).unwrap();
+        assert!(t.active(), "the mahogany chest is active");
+        assert_eq!(t.kind, 467, "noTraps retypes the chest to mahogany 467");
+        assert_eq!(
+            (t.frame_x, t.frame_y),
+            (36 * 4, 0),
+            "style-4 mahogany frame at the top-left"
+        );
+        assert_eq!(
+            seen,
+            Some((15, 4, 467, 939, Some(false))),
+            "argument 15 kept; resolved style 4; preset main 939"
         );
     }
 }

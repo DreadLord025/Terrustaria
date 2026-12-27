@@ -123,8 +123,10 @@
 //!   (`CenterTruncated` anchor — `(int)Center.X / 16`, the centre read
 //!   AFTER the resize equals the OLD centre exactly).
 //! * `life = 0` + `active = false` (`:35872-35874`) — the port sets
-//!   `hp = 0` and returns `died`; the caller owes the `HitEffect()` +
-//!   deactivation pair. There is NO blast projectile in the C# arm —
+//!   `hp = 0`, `moon_despawn_kill = true` (the `active = false` bypass:
+//!   no checkDead DeathSound/loot/noSpawnCycle, A02-0063) and returns
+//!   `died`; the caller owes the `HitEffect()` + deactivation pair.
+//!   There is NO blast projectile in the C# arm —
 //!   the retired corite stand-in's `wants_blast` was an invention
 //!   (ANALYSIS); W4-c12's death feed (`world_sim/npcs.rs`) draws the
 //!   388/418 death dust/gore arms on the `UpdateNPCs` stream.
@@ -189,8 +191,9 @@ pub struct Style74Outcome {
     /// The state-3 `Lighting.AddLight` (`:35834`):
     /// `(tileX, tileY, [0.2, 0.7, 1.1])` at the truncated centre tile.
     pub light: Option<(i32, i32, [f32; 3])>,
-    /// The fuse expiry (`:35872-35874`): `hp` is already 0; the caller
-    /// owes the `HitEffect()` + deactivation pair.
+    /// The fuse expiry (`:35872-35874`): `hp` is already 0 and
+    /// `moon_despawn_kill` is set (`active = false` bypasses checkDead,
+    /// A02-0063); the caller owes the `HitEffect()` pair.
     pub died: bool,
     /// The `PlaySound(SoundID.Item14, position)` request (`:35871`) —
     /// the audio pass owns its draws (module header).
@@ -831,6 +834,13 @@ pub fn style74_step(npc: &mut Npc, env: &mut Style74Env<'_>) -> Style74Outcome {
     if npc.ai[1] >= 3.0 {
         out.sound_item14 = true;
         npc.hp = 0;
+        // A02-0063 / `NPC.cs:35872-35874` — `life = 0; HitEffect(); active =
+        // false;`: `active = false` bypasses checkDead entirely, so the
+        // death pass must not play NewNPCDeath44, latch noSpawnCycle, roll
+        // loot or report a Martian invasion kill. The `moon_despawn_kill`
+        // bypass keeps the HitEffect lane (`style74_death_feed`) and skips
+        // the checkDead suite (the style92 spelling).
+        npc.moon_despawn_kill = true;
         out.died = true;
     }
     out
@@ -1542,6 +1552,42 @@ mod tests {
                 assert!(out.sound_item14);
                 assert_eq!(n.hp, 0);
             }
+        }
+    }
+
+    /// A02-0063 — `NPC.cs:35872-35874` (`life = 0; HitEffect(); active =
+    /// false;`): the fuse expiry is the C# `active = false` bypass, so both
+    /// 388 and 418 set `moon_despawn_kill` (the death pass skips the
+    /// checkDead suite: DeathSound/loot/noSpawnCycle/invasion point) while
+    /// the HitEffect lane stays live.
+    #[test]
+    fn a02_0063_fuse_death_sets_moon_despawn_kill_bypass() {
+        let w = air();
+        let players = [cand(2000.0, 2000.0)];
+        let c = menu_ctx();
+        for mut n in [drone(100.0, 100.0), corite(100.0, 100.0)] {
+            n.ai[0] = 3.0;
+            n.ai[1] = 2.0;
+            assert!(!n.moon_despawn_kill, "not flagged before the fuse expires");
+            let mut pool = DustPool::new();
+            let mut rng = UnifiedRandom::new(1);
+            let mut env = Style74Env {
+                world: &w,
+                players: &players,
+                ticker: 0,
+                dust: &mut pool,
+                dust_ctx: &c,
+                rng: &mut rng,
+                difficulty: 1.0,
+            };
+            let out = style74_step(&mut n, &mut env);
+            assert!(out.died);
+            assert_eq!(n.hp, 0);
+            assert!(
+                n.moon_despawn_kill,
+                "{:?}: active = false bypasses checkDead",
+                n.kind
+            );
         }
     }
 

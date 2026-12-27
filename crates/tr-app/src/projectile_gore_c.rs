@@ -45,6 +45,7 @@
 use crate::projectile::Projectile;
 use glam::Vec2;
 use tr_core::gore::GorePool;
+use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::World;
 use tr_core::loot::DropRng;
 #[cfg(test)]
@@ -85,16 +86,44 @@ fn dust_new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
 }
 
 /// Sites 21/22 — the `AI_067` jump small-gore pair (`Projectile.cs:51049-
-/// 51054` else-branch / `:51084-51089` flag8 branch): 2 gores, each
-/// `Next(11, 14)` at `Center + UnitX * -direction * 8`, post `velocity /=
-/// 3`, `velocity.X = -abs * direction`. The 10-dust burst before each pair
-/// is the dust lane's.
+/// 51054` else-branch / `:51084-51089` flag8 branch): the 10-dust burst
+/// (`:51043-51048` / `:51078-51083`, `NewDust(..., 6, -13, 16, -direction,
+/// 1f)`) then 2 gores, each `Next(11, 14)` at `Center + UnitX * -direction *
+/// 8`, post `velocity /= 3`, `velocity.X = -abs * direction`.
+/// A04-0053 — dust bodies go through `DustPool::new_dust` when the pool +
+/// ctx are handed in; `None` keeps the six-draw fallback per dust.
 pub fn pirate_jump_small_gores(
     p: &Projectile,
     gore: &mut GorePool,
     rng: &mut dyn DropRng,
     world: &World,
+    mut dust: Option<&mut DustPool>,
+    dust_ctx: Option<&SpawnCtx>,
 ) {
+    let burst_pos = center(p) + Vec2::new(-p.direction as f32 * 8.0 - 5.0, 3.0);
+    for _ in 0..10 {
+        if let (Some(d), Some(ctx)) = (dust.as_deref_mut(), dust_ctx) {
+            let idx = d.new_dust(
+                &mut crate::projectile_trail_dust::DustDraw(rng),
+                ctx,
+                world,
+                burst_pos,
+                6,
+                -13,
+                16,
+                -p.direction as f32,
+                1.0,
+                0,
+                Color::default(),
+                1.0,
+            );
+            let ds = d.slot_mut(idx);
+            ds.velocity.y *= -0.5;
+            ds.scale = 1.2;
+        } else {
+            dust_new_dust_draws(rng, 6, -13);
+        }
+    }
     let pos = center(p) + Vec2::new(-p.direction as f32 * 8.0, 0.0);
     for _ in 0..2 {
         let ty = rng.next_range(11, 14);
@@ -107,25 +136,50 @@ pub fn pirate_jump_small_gores(
 
 /// Site 23 — the `AI_067` idle gore (`Projectile.cs:52039-52060`): the
 /// `Next(900, 1200)` gate ALWAYS draws; when `local_ai0 >= roll` the 6-dust
-/// burst (the dust lane's, but its 6×6 draws stay on the stream here) then
-/// ONE `Next(580, 583)` gore at `Center + UnitX * -direction * 8`, post
-/// `velocity /= 2`, `velocity.Y = abs`, `velocity.X = -abs * direction`.
-/// Returns true when the arm ran (the caller resets `localAI[0] = 0`,
-/// `:52048`).
+/// burst (`:52049-52054`, type 216, 3x6 box) then ONE `Next(580, 583)` gore
+/// at `Center + UnitX * -direction * 8`, post `velocity /= 2`, `velocity.Y
+/// = abs`, `velocity.X = -abs * direction`. A04-0053 — dust bodies go
+/// through `DustPool::new_dust` when the pool + ctx are handed in; `None`
+/// keeps the six-draw fallback per dust. Returns true when the arm ran (the
+/// caller resets `localAI[0] = 0`, `:52048`).
 pub fn pirate_idle_gore(
     p: &Projectile,
     local_ai0: f32,
     gore: &mut GorePool,
     rng: &mut dyn DropRng,
     world: &World,
+    mut dust: Option<&mut DustPool>,
+    dust_ctx: Option<&SpawnCtx>,
 ) -> bool {
     let roll = rng.next_range(900, 1200);
     if local_ai0 < roll as f32 {
         return false;
     }
-    // `:52049-52054` — 6 × Dust.NewDust(..., 3, 6, 216, ...) before the roll.
+    // `:52049-52054` — 6 × Dust.NewDust(..., 3, 6, 216, -direction, 1f):
+    // `velocity /= 2`, `scale = 0.8`.
+    let burst_pos = center(p) + Vec2::new(-p.direction as f32 * 8.0 - 5.0, 3.0);
     for _ in 0..6 {
-        dust_new_dust_draws(rng, 3, 6);
+        if let (Some(d), Some(ctx)) = (dust.as_deref_mut(), dust_ctx) {
+            let idx = d.new_dust(
+                &mut crate::projectile_trail_dust::DustDraw(rng),
+                ctx,
+                world,
+                burst_pos,
+                3,
+                6,
+                216,
+                -p.direction as f32,
+                1.0,
+                0,
+                Color::default(),
+                1.0,
+            );
+            let ds = d.slot_mut(idx);
+            ds.velocity /= 2.0;
+            ds.scale = 0.8;
+        } else {
+            dust_new_dust_draws(rng, 3, 6);
+        }
     }
     let ty = rng.next_range(580, 583);
     let pos = center(p) + Vec2::new(-p.direction as f32 * 8.0, 0.0);
@@ -238,8 +292,12 @@ mod tests {
         let p = proj();
         let mut gore = GorePool::new();
         let mut rng = UnifiedRandom::new(2);
-        pirate_jump_small_gores(&p, &mut gore, &mut rng, &w);
+        pirate_jump_small_gores(&p, &mut gore, &mut rng, &w, None, None);
         let mut twin = UnifiedRandom::new(2);
+        // The pool-less fallback keeps the 10-dust burst draws first.
+        for _ in 0..10 {
+            dust_new_dust_draws(&mut twin, 6, -13);
+        }
         for _ in 0..2 {
             let _ = twin.next_range(11, 14);
             let _ = twin.next_range(10, 31);
@@ -263,7 +321,7 @@ mod tests {
         let mut gore = GorePool::new();
         let mut rng = UnifiedRandom::new(8);
         // localAI[0] = 0 < any roll (900..1199): gate only.
-        assert!(!pirate_idle_gore(&p, 0.0, &mut gore, &mut rng, &w));
+        assert!(!pirate_idle_gore(&p, 0.0, &mut gore, &mut rng, &w, None, None));
         let mut twin = UnifiedRandom::new(8);
         let _ = twin.next_range(900, 1200);
         assert_eq!(rng.peek(), twin.peek());
@@ -271,7 +329,7 @@ mod tests {
         // draws (`:52049-52054`) land between the gate and Next(580,583).
         let mut gore = GorePool::new();
         let mut rng = UnifiedRandom::new(8);
-        assert!(pirate_idle_gore(&p, 1200.0, &mut gore, &mut rng, &w));
+        assert!(pirate_idle_gore(&p, 1200.0, &mut gore, &mut rng, &w, None, None));
         let mut twin = UnifiedRandom::new(8);
         let _ = twin.next_range(900, 1200);
         for _ in 0..6 {

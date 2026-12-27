@@ -60,11 +60,13 @@ use crate::world::World;
 /// (the anniversary arms), empty = the kind's rolled name; `variation` the
 /// `townNpcVariationIndex` write (−1 = untouched).
 ///
-/// Every record is homeless (`NPC.homeless = true` on each write,
-/// `WorldGen.cs:19874/19898/19909/…/20057`); `home_x`/`home_y` are the
-/// independent `homeTileX/Y` fallback, NOT a housed anchor. The App
-/// materialises these with `home = None` (W5-NPC-ACTIVE) so the port's
-/// `home == None` homeless model matches.
+/// Starter spawns are homeless (`NPC.homeless = true` on each write,
+/// `WorldGen.cs:19874/19898/19909/…/20057`; the frozen-finish and error-world
+/// rewrites keep it true, `:2204`/`:1541`); `home_x`/`home_y` are the
+/// independent `homeTileX/Y` fallback, NOT a housed anchor. Only the default
+/// dungeon's Old Man (`DungeonUtils.cs:1677`) carries `homeless = false`. The
+/// App materialises a homeless record with `home = None` (W5-NPC-ACTIVE) so
+/// the port's `home == None` homeless model matches.
 #[derive(Clone, Debug)]
 pub struct StarterNpc {
     pub kind: u16,
@@ -72,6 +74,10 @@ pub struct StarterNpc {
     pub y: f32,
     pub home_x: i32,
     pub home_y: i32,
+    /// `NPC.homeless`: `true` for every `SpawnStarterNPCs`/frozen-finish/error-world
+    /// spawn (`WorldGen.cs:19874/19898/…/20057`, `:1541`, `:2204`), `false` only for
+    /// the default dungeon's Old Man (`DungeonUtils.cs:1677`, A08-0171).
+    pub homeless: bool,
     pub direction: i32,
     pub given_name_key: &'static str,
     pub variation: i32,
@@ -218,6 +224,7 @@ pub(crate) fn pass_starter_npcs(
                 // spawn point itself, not its adjusted position.
                 home_x: spawn_x,
                 home_y: spawn_y,
+                homeless: true,
                 direction: 1,
                 given_name_key: name_key,
                 variation,
@@ -243,6 +250,7 @@ pub(crate) fn pass_starter_npcs(
                     y: (ay * 16) as f32,
                     home_x: ax,
                     home_y: ay,
+                    homeless: true,
                     direction: -1,
                     given_name_key: name_key,
                     variation: -1,
@@ -274,6 +282,7 @@ pub(crate) fn pass_starter_npcs(
                     y: (ay * 16) as f32,
                     home_x: ax,
                     home_y: ay,
+                    homeless: true,
                     direction: 1,
                     given_name_key: name_key,
                     variation: -1,
@@ -301,6 +310,7 @@ pub(crate) fn pass_starter_npcs(
                     y: (ay * 16) as f32,
                     home_x: ax,
                     home_y: ay,
+                    homeless: true,
                     direction: -1,
                     given_name_key: name_key,
                     variation: -1,
@@ -351,6 +361,7 @@ pub(crate) fn pass_starter_npcs(
                     y: (ay * 16) as f32,
                     home_x: ax,
                     home_y: ay,
+                    homeless: true,
                     direction: 1,
                     given_name_key: name_key,
                     variation,
@@ -373,6 +384,7 @@ pub(crate) fn pass_starter_npcs(
                 y: (spawn_y * 16) as f32,
                 home_x: spawn_x,
                 home_y: spawn_y,
+                homeless: true,
                 direction: 1,
                 given_name_key: "",
                 variation: 1,
@@ -391,6 +403,7 @@ pub(crate) fn pass_starter_npcs(
                 y: (spawn_y * 16) as f32,
                 home_x: spawn_x,
                 home_y: spawn_y,
+                homeless: true,
                 direction: 1,
                 given_name_key: "",
                 variation: -1,
@@ -410,6 +423,7 @@ pub(crate) fn pass_starter_npcs(
                 y: (spawn_y * 16) as f32,
                 home_x: spawn_x,
                 home_y: spawn_y,
+                homeless: true,
                 direction: 1,
                 given_name_key: "",
                 variation: -1,
@@ -429,6 +443,7 @@ pub(crate) fn pass_starter_npcs(
                 y: (spawn_y * 16) as f32,
                 home_x: spawn_x,
                 home_y: spawn_y,
+                homeless: true,
                 direction: 1,
                 given_name_key: "",
                 variation: -1,
@@ -449,6 +464,7 @@ pub(crate) fn pass_starter_npcs(
                 y: (spawn_y * 16) as f32,
                 home_x: spawn_x,
                 home_y: spawn_y,
+                homeless: true,
                 direction: 1,
                 given_name_key: "",
                 variation: -1,
@@ -469,6 +485,7 @@ pub(crate) fn pass_starter_npcs(
                 y: (spawn_y * 16) as f32,
                 home_x: spawn_x,
                 home_y: spawn_y,
+                homeless: true,
                 direction: 1,
                 given_name_key: "",
                 variation: -1,
@@ -488,6 +505,7 @@ pub(crate) fn pass_starter_npcs(
                 y: (spawn_y * 16) as f32,
                 home_x: spawn_x,
                 home_y: spawn_y,
+                homeless: true,
                 direction: 1,
                 given_name_key: "",
                 variation: -1,
@@ -506,6 +524,7 @@ pub(crate) fn pass_starter_npcs(
                 y: (spawn_y * 16) as f32,
                 home_x: spawn_x,
                 home_y: spawn_y,
+                homeless: true,
                 direction: 1,
                 given_name_key: "",
                 variation: -1,
@@ -554,6 +573,7 @@ mod tests {
         assert_eq!(n.kind, 22);
         assert_eq!((n.x, n.y), (1600.0, 1504.0));
         assert_eq!((n.home_x, n.home_y), (100, 94));
+        assert!(n.homeless, "starter spawns are homeless (A08-0171)");
         assert_eq!(n.direction, 1);
         // Exactly two name draws per NPC (the profile round-trip,
         // `NPC.cs:81823-81828`).

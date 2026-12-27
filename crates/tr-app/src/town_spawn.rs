@@ -52,15 +52,20 @@
 //!   (`town_arrival_pets::spawn_town_tail_unique_data`); the f38
 //!   `npc_names::give_town_unique_data` stays for the starter-Guide /
 //!   rescue / travelling-merchant seams.
-//!   `NewNPC`'s `getGoodWorld` `Next(3)` gate (`NPC.cs:81731`) is
-//!   constants-off (no zenith-seed `NewNPC` path ported).
+//!   `NewNPC`'s `getGoodWorld` `Next(3)` roll (`NPC.cs:81731`, A03-0049)
+//!   draws on the active stage stream BEFORE the naming draws, on both
+//!   `NewNPC` sites when the world carries `FOR_THE_WORTHY`.
 //! * `TrySpawningTownNPC`: ONE `Next(4)` draw, and only when the picked
 //!   tile's wall is 34 (blue dungeon wall) AND the delay gate passed
 //!   (`WorldGen.cs:75706`), on the `UpdateWorldGen` stream.
 //! * `IsThereASpawnablePrioritizedTownNPC`: ZERO draws.
-//! * The `Main.tileSolid[379]` windows (`:4969-4982`, `:5643`, `:75708`)
-//!   need no toggle: the generated `TILE_SOLID` base table already carries
-//!   379 (the d118 candelabra witness pins it).
+//! * The `Main.tileSolid[379]` windows (`:4969-4982`, `:5643`, `:75708-75711`)
+//!   need no toggle where 379 is solid: the generated `TILE_SOLID` base table
+//!   already carries 379 (the d118 candelabra witness pins it). Across
+//!   `UpdateTime` 379 is forced FALSE (`Main.cs:18033`) and restored true at
+//!   `Main.cs:18079` (before `UpdateWorldGen`), so the `SpawnHomelessNPC`
+//!   roofline/surface scans and `Collision.SolidTiles` exclude 379
+//!   (`tile_solid_for(.., false)`, A03-0048); `SpawnTownNPC` keeps it solid.
 
 use tr_core::housing::{check_room, room_needs, score_room_report, RoomScan};
 use tr_core::tiledata::{TILE_SOLID, TILE_SOLID_TOP};
@@ -125,18 +130,30 @@ pub(crate) enum TownNpcSpawnResult {
     FoundHouseNoSpawn,
 }
 
+/// `Main.tileSolid[kind]` for the town-spawn scans: `bubble_solid: false` is
+/// the `UpdateTime` window (`Main.cs:18033` forces `tileSolid[379] = false`,
+/// restored true at `Main.cs:18079`), where `SpawnHomelessNPC`
+/// (`WorldGen.cs:5010-5068`) and `SpawnTravelNPC` run; `true` is the
+/// `tileSolid[379] = true` windows (`WorldGen.cs:4969-4982`, `:5643`,
+/// `:75708-75711`) and `UpdateWorldGen`, where `SpawnTownNPC` runs (A03-0048).
+fn tile_solid_for(kind: u16, bubble_solid: bool) -> bool {
+    TILE_SOLID.has(kind) && (bubble_solid || kind != 379)
+}
+
 /// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70872-70893`, `noDoors =
 /// false`): a null tile is SOLID; the cell is solid when
 /// `active && tileSolid && !tileSolidTop && !halfBrick && slope == 0 &&
 /// !inActive`. The C# out-of-bounds indexer throws into the catch (false);
 /// the port's dense grid returns `None` only out of bounds, so `None` maps
-/// to the throw arm (the null arm is unreachable in the port).
+/// to the throw arm (the null arm is unreachable in the port). Only the
+/// `UpdateTime` callers (the roofline walks, `WorldGen.cs:5010`/`:5215`) read
+/// it, so Bubble 379 is non-solid there (A03-0048 / `Main.cs:18033`).
 fn worldgen_solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
     t.active()
-        && TILE_SOLID.has(t.kind)
+        && tile_solid_for(t.kind, false)
         && !TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
         && t.slope() == 0
@@ -149,8 +166,17 @@ fn worldgen_solid_tile(world: &World, x: i32, y: i32) -> bool {
 /// (the d118 verbatim shape, `housing::solid_tiles_in_box`'s twin — d118
 /// rewrote that fn at its tip, so the merge keeps d118's housing.rs copy and
 /// NEVER takes g44's housing.rs wholesale; research/87 RETIRE §5 blob census,
-/// consumed receipt in research/333 §3).
-fn collision_solid_tiles(world: &World, x0: i32, x1: i32, y0: i32, y1: i32) -> bool {
+/// consumed receipt in research/333 §3). `bubble_solid` selects the
+/// `Main.tileSolid[379]` state of the caller (A03-0048: false in the
+/// `UpdateTime` homeless surface scan, true in the `SpawnTownNPC` spiral).
+fn collision_solid_tiles(
+    world: &World,
+    x0: i32,
+    x1: i32,
+    y0: i32,
+    y1: i32,
+    bubble_solid: bool,
+) -> bool {
     if x0 < 0 || x1 >= world.width || y0 < 0 || y1 >= world.height - 40 {
         return true;
     }
@@ -159,7 +185,10 @@ fn collision_solid_tiles(world: &World, x0: i32, x1: i32, y0: i32, y1: i32) -> b
             let Some(t) = world.tile(x, y) else {
                 return false;
             };
-            if t.active() && !t.inactive() && TILE_SOLID.has(t.kind) && !TILE_SOLID_TOP.has(t.kind)
+            if t.active()
+                && !t.inactive()
+                && tile_solid_for(t.kind, bubble_solid)
+                && !TILE_SOLID_TOP.has(t.kind)
             {
                 return true;
             }
@@ -186,15 +215,35 @@ fn safe_range_rect(tx: i32, ty: i32) -> (f32, f32, f32, f32) {
     )
 }
 
-/// `Rectangle.Intersects` against the one active player's hitbox
-/// (`(int)position.X, (int)position.Y, width, height` — the C# truncates).
-fn player_in_rect(player: Option<(f32, f32, f32, f32)>, r: (f32, f32, f32, f32)) -> bool {
-    let Some((px, py, pw, ph)) = player else {
-        return false;
-    };
-    let (px, py) = (px as i32 as f32, py as i32 as f32);
+/// `Rectangle.Intersects` against every active player's hitbox
+/// (`(int)position.X, (int)position.Y, width, height` — the C# truncates):
+/// the `for (int i = 0; i < 255; i++)` scans (`WorldGen.cs:5404-5411`,
+/// `:5071-5078`, `:5142-5149`) veto on ANY active player (A03-0046).
+fn player_in_rect(players: &[(f32, f32, f32, f32)], r: (f32, f32, f32, f32)) -> bool {
     let (rx, ry, rw, rh) = r;
-    px < rx + rw && px + pw > rx && py < ry + rh && py + ph > ry
+    players.iter().any(|&(px, py, pw, ph)| {
+        let (px, py) = (px as i32 as f32, py as i32 as f32);
+        px < rx + rw && px + pw > rx && py < ry + rh && py + ph > ry
+    })
+}
+
+/// The `Main.player[0..255]` active hitboxes for the safe-range scans
+/// (A03-0046 / `WorldGen.cs:5404`, `:5071`, `:5142`): the local player plus
+/// every `remote_players` peer (`PlayerNet::hitbox` is the peer's `getRect()`,
+/// mount-sized; map membership is `Main.player[i].active`).
+fn player_hitboxes(
+    player: Option<&crate::player::Player>,
+    peers: &std::collections::HashMap<u32, crate::net::PlayerNet>,
+) -> Vec<(f32, f32, f32, f32)> {
+    let mut rects = Vec::with_capacity(1 + peers.len());
+    if let Some(p) = player {
+        rects.push((p.x, p.y, p.width, p.height));
+    }
+    for peer in peers.values() {
+        let (x, y, w, h) = peer.hitbox();
+        rects.push((x as f32, y as f32, w as f32, h as f32));
+    }
+    rects
 }
 
 /// `NPC.AnyNPCs(type)` — the port's liveness is `hp > 0` on the live list.
@@ -328,7 +377,7 @@ pub(crate) fn drain_town_spawn_requests(
     rooms: &mut TownRooms,
     state: &mut ArrivalState,
     statics: &mut TownSpawnStatics,
-    player: Option<(f32, f32, f32, f32)>,
+    players: &[(f32, f32, f32, f32)],
     _unlocked_truffle_spawn: bool,
     chat: &mut crate::chat::ChatMonitor,
     mut naming: Option<&mut TownSpawnNaming<'_>>,
@@ -365,7 +414,7 @@ pub(crate) fn drain_town_spawn_requests(
             x,
             y,
             true,
-            player,
+            players,
             unlocked_truffle_spawn,
             chat,
             seam.as_mut(),
@@ -394,10 +443,9 @@ pub(crate) fn drain_town_spawn_requests(
 pub(crate) fn spawn_town_npc_inline(app: &mut crate::app::App, x: i32, y: i32) {
     // `:5490`: the live `NPC.unlockedTruffleSpawn` flag is read per call.
     let unlocked_truffle_spawn = app.world.unlocked_truffle_spawn;
-    let player = app
-        .player
-        .as_ref()
-        .map(|p| (p.x, p.y, crate::player::WIDTH, crate::player::HEIGHT));
+    // A03-0046 / `WorldGen.cs:5404-5411`: the safe-range scans see the local
+    // player plus every live remote peer (`Main.player[0..255].active`).
+    let players = player_hitboxes(app.player.as_ref(), &app.remote_players);
     let before = app.npcs.len();
     let mut seam = TownSpawnNameDraw {
         rng: app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
@@ -412,7 +460,7 @@ pub(crate) fn spawn_town_npc_inline(app: &mut crate::app::App, x: i32, y: i32) {
         x,
         y,
         true,
-        player,
+        &players,
         unlocked_truffle_spawn,
         &mut app.chat,
         Some(&mut seam),
@@ -422,9 +470,12 @@ pub(crate) fn spawn_town_npc_inline(app: &mut crate::app::App, x: i32, y: i32) {
             let kind = app.npcs.get(before).map(|n| n.kind);
             // `:5576`: one NO_HOBO (8) per arrival.
             let _ = app.notify_progression_net(8);
-            // `:5580`: the Truffle's arrival fires IT_CAN_TALK (18).
+            // `:5580`: the Truffle's arrival fires IT_CAN_TALK (18), latches
+            // `unlockedTruffleSpawn` and re-pushes the world info
+            // (`NetMessage.SendData(7)`, `WorldGen.cs:5488-5492`, A03-0047).
             if kind == Some(NpcKind::Truffle) {
                 let _ = app.notify_progression_net(18);
+                app.net_world_repush();
             }
             // `:5609`: every Successful arrival re-runs the roster achievement.
             crate::app::achievement_hooks::check_real_estate_and_town_slimes(app);
@@ -440,8 +491,10 @@ pub(crate) fn spawn_town_npc_inline(app: &mut crate::app::App, x: i32, y: i32) {
 /// `SpawnHomelessNPC` walks; `SpawnTravelNPC:5217-5226` is the same shape):
 /// walk left while the floor cell is `SolidTile || tileSolidTop` and the
 /// three cells above are each `!active || !tileSolid || tileSolidTop`; the
-/// right walk is the `for` twin. Returns `(minValue, num4)` — the inclusive
-/// pick band. ZERO draws.
+/// right walk is the `for` twin. Both callers run in `UpdateTime`, where
+/// `Main.tileSolid[379] = false` (`Main.cs:18033`), so Bubble 379 is
+/// non-solid (A03-0048). Returns `(minValue, num4)` — the inclusive pick
+/// band. ZERO draws.
 pub(crate) fn roofline_span(world: &World, best_x: i32, best_y: i32) -> (i32, i32) {
     let standable = |x: i32| -> bool {
         let floor_ok = worldgen_solid_tile(world, x, best_y)
@@ -452,9 +505,9 @@ pub(crate) fn roofline_span(world: &World, best_x: i32, best_y: i32) -> (i32, i3
             return false;
         }
         (1..=3).all(|k| {
-            world
-                .tile(x, best_y - k)
-                .is_none_or(|t| !t.active() || !TILE_SOLID.has(t.kind) || TILE_SOLID_TOP.has(t.kind))
+            world.tile(x, best_y - k).is_none_or(|t| {
+                !t.active() || !tile_solid_for(t.kind, false) || TILE_SOLID_TOP.has(t.kind)
+            })
         })
     };
     let mut min_x = best_x;
@@ -504,13 +557,14 @@ fn roofline_pick(
 /// the column band `[max(bestY-n, 10), min(bestY+n, worldSurface))`; the
 /// first active+solid cell whose three overhead cells are dry and whose
 /// 3×3 overhead box is clear wins, unless a player stands in the safe-range
-/// box. Returns `(num8, num9)` — the C# keeps the LAST scanned cell even
-/// when nothing was found (the `NewNPC` quirk, `:5093`). ZERO draws.
+/// box. Bubble 379 is non-solid (`Main.cs:18033`, A03-0048). Returns
+/// `(num8, num9)` — the C# keeps the LAST scanned cell even when nothing was
+/// found (the `NewNPC` quirk, `:5093`). ZERO draws.
 fn homeless_surface_scan(
     world: &World,
     best_x: i32,
     best_y: i32,
-    player: Option<(f32, f32, f32, f32)>,
+    players: &[(f32, f32, f32, f32)],
 ) -> (i32, i32) {
     let mut num8 = best_x;
     let mut num9 = best_y;
@@ -533,9 +587,9 @@ fn homeless_surface_scan(
             let mut num13 = top;
             while (num13 as f64) < bottom {
                 num9 = num13;
-                let floor_solid = world
-                    .tile(num8, num9)
-                    .is_some_and(|t| t.active() && !t.inactive() && TILE_SOLID.has(t.kind));
+                let floor_solid = world.tile(num8, num9).is_some_and(|t| {
+                    t.active() && !t.inactive() && tile_solid_for(t.kind, false)
+                });
                 if !floor_solid {
                     num13 += 1;
                     continue;
@@ -546,12 +600,14 @@ fn homeless_surface_scan(
                         .tile(num8, num9 - k)
                         .is_some_and(|t| t.liquid != 0)
                 });
-                if wet || collision_solid_tiles(world, num8 - 1, num8 + 1, num9 - 3, num9 - 1) {
+                if wet
+                    || collision_solid_tiles(world, num8 - 1, num8 + 1, num9 - 3, num9 - 1, false)
+                {
                     break;
                 }
                 found = true;
                 // `:5070-5078`: the player safe-range veto.
-                if player_in_rect(player, safe_range_rect(num8, num9)) {
+                if player_in_rect(players, safe_range_rect(num8, num9)) {
                     found = false;
                 }
                 break;
@@ -614,15 +670,17 @@ pub(crate) struct TownSpawnNameDraw<'a> {
 }
 
 /// The full `WorldGen.SpawnTownNPC(x, y, canSpawnNewTownNPC = true)`
-/// (`WorldGen.cs:5317-5524`). `player` is the one active player's hitbox
-/// `(x, y, w, h)`; the NO_HOBO progression events (`:5368`, `:5485`) are the
+/// (`WorldGen.cs:5317-5524`). `players` are the active player hitboxes
+/// `(x, y, w, h)` scanned by the safe-range veto (`:5404`/`:5445`, A03-0046);
+/// the NO_HOBO progression events (`:5368`, `:5485`) are the
 /// CALLER's seam (`notify_progression_net` needs `&mut App`) — fire one per
 /// `Successful`/`RelocatedHomeless` result. The unlock switch
 /// (`:5486-5517`) latches all nine modelled flags (`160` Truffle, `17`
 /// Merchant, `207` Dye Trader, `18` Nurse, `19` Arms Dealer, `38`
 /// Demolitionist, `208` Party Girl, `663` Princess, `678` Green Slime);
-/// `CheckAchievement_RealEstateAndTownSlimes` (`:5518`) and the Truffle's
-/// `NotifyProgressionEvent(18)` (`:5489`) are the caller's (`&mut App`) seam.
+/// `CheckAchievement_RealEstateAndTownSlimes` (`:5518`), the Truffle's
+/// `NotifyProgressionEvent(18)` (`:5489`) and its `SendData(7)` world-info
+/// re-push (`:5491`, A03-0047) are the caller's (`&mut App`) seam.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_town_npc(
     world: &mut World,
@@ -633,7 +691,7 @@ pub(crate) fn spawn_town_npc(
     x: i32,
     y: i32,
     mut can_spawn_new: bool,
-    player: Option<(f32, f32, f32, f32)>,
+    players: &[(f32, f32, f32, f32)],
     unlocked_truffle_spawn: bool,
     chat: &mut crate::chat::ChatMonitor,
     mut naming: Option<&mut TownSpawnNameDraw<'_>>,
@@ -753,7 +811,7 @@ pub(crate) fn spawn_town_npc(
                     rx,
                     ry - 2,
                     true,
-                    player,
+                    players,
                     unlocked_truffle_spawn,
                     chat,
                     naming.as_mut().map(|n| &mut **n),
@@ -773,7 +831,7 @@ pub(crate) fn spawn_town_npc(
             return TownNpcSpawnResult::BlockedInfiHousing;
         }
         // `:5399-5412`: the player safe-range scan at the scored spot.
-        let mut flag2 = !player_in_rect(player, safe_range_rect(best_x, best_y));
+        let mut flag2 = !player_in_rect(players, safe_range_rect(best_x, best_y));
         // `:5392-5393` + `:5413-5466`: the spiral writes the LOCAL num5/num6
         // (seeded from bestX/bestY); bestX/bestY stay the scored spot — the
         // home tiles (`:5473-5474`) and the facing compare (`:5475-5482`)
@@ -791,18 +849,22 @@ pub(crate) fn spawn_town_npc(
                     let mut l = top;
                     while (l as f64) < bottom {
                         num6 = l;
-                        let solid = world
-                            .tile(num5, num6)
-                            .is_some_and(|t| t.active() && !t.inactive() && TILE_SOLID.has(t.kind));
+                        // SpawnTownNPC runs inside the `tileSolid[379] = true`
+                        // windows (`:4969-4982`, `:75708-75711`) or
+                        // UpdateWorldGen (`Main.cs:18079`), so Bubble is solid.
+                        let solid = world.tile(num5, num6).is_some_and(|t| {
+                            t.active() && !t.inactive() && tile_solid_for(t.kind, true)
+                        });
                         if !solid {
                             l += 1;
                             continue;
                         }
-                        if collision_solid_tiles(world, num5 - 1, num5 + 1, num6 - 3, num6 - 1) {
+                        if collision_solid_tiles(world, num5 - 1, num5 + 1, num6 - 3, num6 - 1, true)
+                        {
                             break;
                         }
                         flag2 = true;
-                        if player_in_rect(player, safe_range_rect(num5, num6)) {
+                        if player_in_rect(players, safe_range_rect(num5, num6)) {
                             flag2 = false;
                         }
                         break;
@@ -829,6 +891,13 @@ pub(crate) fn spawn_town_npc(
         // the active stage stream the seam carries (`UpdateWorldGen` for the
         // walker drain, `UpdateTime` for the `SpawnHomelessNPC` retry).
         if let Some(naming) = naming {
+            // A03-0049 / `NPC.cs:81731`: `NewNPC`'s For-the-Worthy `Next(3)`
+            // roll runs for every spawn (not only the 46/62 swaps) and
+            // precedes `GiveTownUniqueDataToNPCsThatNeedIt` (`:81748`).
+            crate::world_sim::npcs::ftw_new_npc_draw(
+                &mut *naming.rng,
+                world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+            );
             let shimmered = naming
                 .shimmered
                 .is_some_and(|table| table.is_shimmered(kind.net_id()));
@@ -875,13 +944,15 @@ pub(crate) fn spawn_town_npc(
 
 /// `WorldGen.UnspawnHomelessNPC` (`WorldGen.cs:5114-5157`): the FIRST live
 /// `homelessDespawn` NPC; a housed / non-town one only clears the flag.
-/// With no player in the safe-range box around its centre tile it departs:
+/// With no active player (local + `remote_players` peers, `Main.player[0..255]`,
+/// A03-0046) in the safe-range box around its centre tile it departs:
 /// the `Lang.misc[35]` broadcast, `active = false`, `life = 0`,
 /// `SendData(23)` (the port's removal rides the cadence despawn path, the
 /// `unspawn_travel_npc` precedent). ZERO draws.
 pub(crate) fn unspawn_homeless_npc(
     npcs: &mut Vec<Npc>,
     player: Option<&crate::player::Player>,
+    peers: &std::collections::HashMap<u32, crate::net::PlayerNet>,
     chat: &mut crate::chat::ChatMonitor,
 ) {
     // `:5116-5124`: the first ACTIVE (`hp > 0`) homelessDespawn NPC.
@@ -901,11 +972,9 @@ pub(crate) fn unspawn_homeless_npc(
     let (cx, cy) = npcs[num].center();
     let tx = (cx / 16.0) as i32;
     let ty = (cy / 16.0) as i32;
-    let hitbox = player.map(|p| {
-        (p.x, p.y, crate::player::WIDTH, crate::player::HEIGHT)
-    });
-    // `:5141-5149`: the safe-range veto.
-    if player_in_rect(hitbox, safe_range_rect(tx, ty)) {
+    // `:5141-5149`: the safe-range veto scans every active player slot.
+    let hitboxes = player_hitboxes(player, peers);
+    if player_in_rect(&hitboxes, safe_range_rect(tx, ty)) {
         return;
     }
     // `:5152`: `NetworkText.FromKey(Lang.misc[35].Key, Main.npc[num].GetFullNetName())`
@@ -981,6 +1050,7 @@ pub(crate) fn spawn_homeless_npc(
     arrival: &mut ArrivalState,
     statics: &mut TownSpawnStatics,
     player: Option<&crate::player::Player>,
+    peers: &std::collections::HashMap<u32, crate::net::PlayerNet>,
     rng: &mut UnifiedRandom,
     shimmered: &crate::town::ShimmeredTownNpcs,
     chat: &mut crate::chat::ChatMonitor,
@@ -1016,7 +1086,9 @@ pub(crate) fn spawn_homeless_npc(
     if any_npcs(npcs, prioritized0.net_id()) {
         return nohobo;
     }
-    let hitbox = player.map(|p| (p.x, p.y, crate::player::WIDTH, crate::player::HEIGHT));
+    // A03-0046 / `WorldGen.cs:5071-5078`, `:5404-5411`, `:5445-5452`: the
+    // safe-range veto scans every active player slot (local + remote peers).
+    let players = player_hitboxes(player, peers);
     // `:4969-4982`: the LastFoundHouse retry (the tileSolid[379] window is
     // the base table state — no toggle). A Successful result arms the
     // timeout and returns; every other result falls through. The retry runs
@@ -1037,7 +1109,7 @@ pub(crate) fn spawn_homeless_npc(
             lx,
             ly,
             true,
-            hitbox,
+            &players,
             world.unlocked_truffle_spawn,
             chat,
             Some(&mut naming),
@@ -1079,7 +1151,7 @@ pub(crate) fn spawn_homeless_npc(
     let (min_x, max_x) = roofline_span(world, best_x, best_y);
     best_x = roofline_pick(best_x, min_x, max_x, rng);
     // `:5039-5091`: the surface spiral.
-    let (num8, num9) = homeless_surface_scan(world, best_x, best_y, hitbox);
+    let (num8, num9) = homeless_surface_scan(world, best_x, best_y, &players);
     // `:5093`: `NPC.NewNPC(..., prioritizedTownNPCType, 1)` — after a
     // relocation the C# passes type 0 (`SetDefaults(0)` is a nameless
     // `townNPC=false` NPC with no `NpcKind` in the port,
@@ -1097,6 +1169,7 @@ pub(crate) fn spawn_homeless_npc(
             None,
             0,
             unlocked_truffle_spawn,
+            &mut statics.wg_can_spawn,
         )
         .is_some();
         if housed {
@@ -1111,6 +1184,13 @@ pub(crate) fn spawn_homeless_npc(
     // `:5094-5095`: `homeTileX = bestX; homeTileY = bestY;` — the anchor
     // survives a failed `QuickFindHome` (c21856).
     n.home_anchor = Some((best_x, best_y));
+    // A03-0049 / `NPC.cs:81731`: `NewNPC`'s For-the-Worthy `Next(3)` roll
+    // precedes `GiveTownUniqueDataToNPCsThatNeedIt` (`:81748`) and runs for
+    // every spawn, not only the 46/62 swaps.
+    crate::world_sim::npcs::ftw_new_npc_draw(
+        rng,
+        world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+    );
     // `NPC.NewNPC` → `GiveTownUniqueDataToNPCsThatNeedIt` (`NPC.cs:81748`/
     // `:81818-81835`): the name + variation draws ride the active
     // `UpdateTime` stream (`Main.cs:18075`; `WorldGen.genRand` aliases
@@ -1141,6 +1221,7 @@ pub(crate) fn spawn_homeless_npc(
         Some(idx),
         prioritized.net_id(),
         unlocked_truffle_spawn,
+        &mut statics.wg_can_spawn,
     ) {
         npcs[idx].home = Some((hx, hy));
         npcs[idx].home_anchor = Some((hx, hy));
@@ -1214,6 +1295,7 @@ mod tests {
                 &mut self.arrival,
                 &mut self.statics,
                 None,
+                &std::collections::HashMap::new(),
                 &mut self.rng,
                 &self.shimmered,
                 &mut self.chat,
@@ -1406,7 +1488,7 @@ mod tests {
             &mut rooms,
             &mut state,
             &mut statics,
-            None,
+            &[],
             false,
             &mut chat,
             Some(&mut naming),
@@ -1593,7 +1675,7 @@ mod tests {
         npcs[0].homeless_despawn = true;
         let mut chat = crate::chat::ChatMonitor::default();
         // No player: the departure runs.
-        unspawn_homeless_npc(&mut npcs, None, &mut chat);
+        unspawn_homeless_npc(&mut npcs, None, &std::collections::HashMap::new(), &mut chat);
         assert!(npcs.is_empty(), "the homeless NPC departed");
         assert_eq!(chat.messages.len(), 1, "the Lang.misc[35] broadcast");
         // `:5152`: `Main.npc[num].GetFullNetName()` — a named Guide departs
@@ -1605,7 +1687,7 @@ mod tests {
         assert!(expected.contains(" the Guide"), "full name: {expected}");
         let mut npcs = vec![named];
         let mut chat = crate::chat::ChatMonitor::default();
-        unspawn_homeless_npc(&mut npcs, None, &mut chat);
+        unspawn_homeless_npc(&mut npcs, None, &std::collections::HashMap::new(), &mut chat);
         assert_eq!(chat.messages.len(), 1);
         assert!(
             chat.messages[0].text.contains(&expected),
@@ -1617,7 +1699,7 @@ mod tests {
         let mut housed = guide(Some((65, 106)));
         housed.homeless_despawn = true;
         let mut npcs = vec![housed];
-        unspawn_homeless_npc(&mut npcs, None, &mut chat);
+        unspawn_homeless_npc(&mut npcs, None, &std::collections::HashMap::new(), &mut chat);
         assert_eq!(npcs.len(), 1);
         assert!(!npcs[0].homeless_despawn, "the flag cleared, no departure");
         // A player inside the box vetoes (`:5141-5149`).
@@ -1628,7 +1710,7 @@ mod tests {
         let (cx, cy) = npcs[0].center();
         player.x = cx;
         player.y = cy;
-        unspawn_homeless_npc(&mut npcs, Some(&player), &mut chat);
+        unspawn_homeless_npc(&mut npcs, Some(&player), &std::collections::HashMap::new(), &mut chat);
         assert_eq!(npcs.len(), 1, "the player's presence keeps the NPC");
     }
 
@@ -1760,7 +1842,7 @@ mod tests {
                 65,
                 108,
                 true,
-                None,
+                &[],
                 false,
                 &mut chat,
                 None,
@@ -1789,7 +1871,7 @@ mod tests {
         let mut chat = crate::chat::ChatMonitor::default();
         let out = spawn_town_npc(
             &mut w, &mut npcs, &mut rooms, &mut state, &mut statics,
-            65, 105, true, None, false, &mut chat, None,
+            65, 105, true, &[], false, &mut chat, None,
         );
         assert_eq!(out, TownNpcSpawnResult::Successful);
         assert_eq!(npcs.len(), 1);
@@ -1815,7 +1897,7 @@ mod tests {
         let mut chat = crate::chat::ChatMonitor::default();
         let out = spawn_town_npc(
             &mut w, &mut npcs, &mut rooms, &mut state, &mut statics,
-            65, 105, true, None, false, &mut chat, None,
+            65, 105, true, &[], false, &mut chat, None,
         );
         assert_eq!(out, TownNpcSpawnResult::FoundHouseNoSpawn);
         assert_eq!(statics.last_found_house, (65, 105));
@@ -1841,7 +1923,7 @@ mod tests {
         let drained = drain_town_spawn_requests(
             &[(65, 105)],
             &mut w, &mut npcs, &mut rooms, &mut state, &mut statics,
-            None, false, &mut chat, None,
+            &[], false, &mut chat, None,
         );
         assert_eq!(drained.nohobo, 1);
         assert_eq!(drained.arrivals, vec![NpcKind::Guide]);
@@ -1855,7 +1937,7 @@ mod tests {
         let drained = drain_town_spawn_requests(
             &[(95, 105)],
             &mut w, &mut npcs, &mut rooms, &mut state, &mut statics,
-            None, false, &mut chat, None,
+            &[], false, &mut chat, None,
         );
         assert_eq!(drained.nohobo, 0);
         assert!(drained.arrivals.is_empty());
@@ -1910,7 +1992,7 @@ mod tests {
         let mut chat = crate::chat::ChatMonitor::default();
         let out = spawn_town_npc(
             &mut w, &mut npcs, &mut rooms, &mut state, &mut statics,
-            65, 105, false, None, false, &mut chat, None,
+            65, 105, false, &[], false, &mut chat, None,
         );
         assert_eq!(out, TownNpcSpawnResult::RelocatedHomeless);
         assert_eq!(npcs.len(), 1, "no new NPC spawned");
@@ -1919,5 +2001,235 @@ mod tests {
         assert!(!npcs[0].homeless_despawn, "homelessDespawn clears (`:5367`)");
         assert!(!state.can_spawn(NpcKind::Guide), "the entry closed");
         assert_eq!(state.prioritized, None, "the prioritized slot zeroed");
+    }
+
+    /// A03-0046 / `WorldGen.cs:5071-5078`, `:5142-5149`, `:5404-5411`: the
+    /// safe-range scans are `for (int i = 0; i < 255; i++)` loops over EVERY
+    /// active player — a remote peer in the box vetoes the spawn/departure
+    /// even when the local player is far away.
+    #[test]
+    fn a03_0046_remote_player_vetoes_town_safe_range_scan() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut player = crate::player::Player::spawn(&ground());
+        player.x = 0.0;
+        player.y = 0.0;
+        let mut npc = guide(None);
+        npc.homeless_despawn = true;
+        let (cx, cy) = npc.center();
+        let mut peers = std::collections::HashMap::new();
+        peers.insert(
+            9u32,
+            crate::net::PlayerNet {
+                id: 9,
+                x: cx,
+                y: cy,
+                hp: 100,
+                max_hp: 100,
+                ..Default::default()
+            },
+        );
+        let rects = player_hitboxes(Some(&player), &peers);
+        assert_eq!(rects.len(), 2, "local player + one active peer");
+        assert_eq!(rects[0], (player.x, player.y, player.width, player.height));
+        assert_eq!(
+            rects[1],
+            (cx as i32 as f32, cy as i32 as f32, crate::player::WIDTH, crate::player::HEIGHT),
+            "peer hitbox = PlayerNet::hitbox (getRect, int-truncated)"
+        );
+        // The local player at (0,0) is outside the box around tile (65,106);
+        // the remote peer inside it still vetoes the rect.
+        assert!(player_in_rect(&rects, safe_range_rect(65, 106)));
+        let local_only = player_hitboxes(Some(&player), &std::collections::HashMap::new());
+        assert!(!player_in_rect(&local_only, safe_range_rect(65, 106)));
+        // UnspawnHomelessNPC: the remote peer keeps the homeless NPC.
+        let mut npcs = vec![npc];
+        let mut chat = crate::chat::ChatMonitor::default();
+        unspawn_homeless_npc(&mut npcs, None, &peers, &mut chat);
+        assert_eq!(npcs.len(), 1, "remote player in the safe-range box vetoes");
+        assert!(chat.messages.is_empty());
+        unspawn_homeless_npc(&mut npcs, None, &std::collections::HashMap::new(), &mut chat);
+        assert!(npcs.is_empty(), "no player in the box: the NPC departs");
+    }
+
+    /// A03-0047 / `WorldGen.cs:5488-5492`: the Truffle arrival switch fires
+    /// IT_CAN_TALK (18), latches `unlockedTruffleSpawn` and sends
+    /// `NetMessage.SendData(7)` — the inline walker path must call
+    /// `app.net_world_repush()` right after `notify_progression_net(18)`.
+    /// Source-scan: the Host broadcast itself needs a live `Server` socket.
+    #[test]
+    fn a03_0047_truffle_arrival_repushes_world_info() {
+        let src = include_str!("town_spawn.rs").replace("\r\n", "\n");
+        let start = src
+            .find("pub(crate) fn spawn_town_npc_inline(app: &mut crate::app::App, x: i32, y: i32)")
+            .expect("spawn_town_npc_inline present");
+        let end = src[start..]
+            .find("\n}\n")
+            .map(|i| start + i)
+            .expect("spawn_town_npc_inline body closes");
+        let body = &src[start..end];
+        let truffle_at = body
+            .find("if kind == Some(NpcKind::Truffle)")
+            .expect("Truffle arm present");
+        let arm = &body[truffle_at..];
+        let notify_at = arm
+            .find("app.notify_progression_net(18)")
+            .expect("progression 18 in the Truffle arm");
+        let repush_at = arm
+            .find("app.net_world_repush()")
+            .expect("SendData(7) re-push in the Truffle arm");
+        assert!(
+            notify_at < repush_at,
+            "the world-info re-push follows NotifyProgressionEvent(18) (`WorldGen.cs:5489-5491`)"
+        );
+    }
+
+    /// A03-0048 / `Main.cs:18033`/`:18079`, `WorldGen.cs:5010-5068`: across
+    /// `UpdateTime` the Bubble tile 379 is non-solid, so the SpawnHomelessNPC
+    /// roofline/surface scans must not use it as floor or overhead blocker,
+    /// while the base table keeps 379 solid for the SpawnTownNPC paths.
+    #[test]
+    fn a03_0048_homeless_scans_treat_bubble_379_non_solid() {
+        assert!(TILE_SOLID.has(379), "the base TILE_SOLID table carries 379");
+        assert!(!TILE_SOLID_TOP.has(379), "379 is not tileSolidTop");
+        assert!(!tile_solid_for(379, false), "UpdateTime: tileSolid[379] = false");
+        assert!(tile_solid_for(379, true), "the 379=true windows/SpawnTownNPC");
+        assert!(tile_solid_for(1, false), "stone stays solid");
+        let bubble = |w: &mut World, x: i32, y: i32| {
+            let i = w.index(x, y);
+            w.tiles[i] = tr_core::Tile {
+                kind: 379,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        };
+        // Roofline (`:5010`): the C# `while (num6 > bestX - 10 && standable)`
+        // stops at bestX - 9 on a clean floor -> (56, 74); a Bubble at the
+        // home floor cell is not a floor.
+        let mut w = ground();
+        assert_eq!(roofline_span(&w, 65, 120), (56, 74));
+        bubble(&mut w, 65, 120);
+        assert_eq!(
+            roofline_span(&w, 65, 120),
+            (65, 65),
+            "Bubble 379 floor is non-solid in the UpdateTime roofline walk"
+        );
+        // Roofline overhead (`:5010`): a Bubble above the floor does not stop
+        // the walk (it is `!tileSolid[379]`).
+        let mut w = ground();
+        bubble(&mut w, 66, 117);
+        assert_eq!(roofline_span(&w, 65, 120), (56, 74));
+        // Surface scan (`:5061`, `:5065`) on a clean column: the bubble cell
+        // is skipped as floor, the stone below is picked and the bubble in
+        // the 3x3 Collision.SolidTiles box is ignored.
+        let mut w = World::new("t".into(), 200, 200);
+        w.world_surface = 160.0;
+        bubble(&mut w, 105, 120);
+        let i = w.index(105, 121);
+        w.tiles[i] = tr_core::Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        assert!(!collision_solid_tiles(&w, 105, 105, 120, 120, false));
+        assert!(collision_solid_tiles(&w, 105, 105, 120, 120, true));
+        assert_eq!(
+            homeless_surface_scan(&w, 65, 120, &[]),
+            (105, 121),
+            "the bubble floor is skipped; the scan lands on the stone below"
+        );
+    }
+
+    /// A03-0049 / `NPC.cs:81731-81741`: `NewNPC` draws `Main.rand.Next(3)`
+    /// on For-the-Worthy worlds BEFORE the naming draws (`:81748`) on both
+    /// town arrival sites (the edge `NewNPC` `:5093` and `SpawnTownNPC`'s
+    /// `:5467`, here through the walker drain's naming seam).
+    #[test]
+    fn a03_0049_ftw_new_npc_draw_precedes_town_naming() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        // Edge arrival (`SpawnHomelessNPC`, UpdateTime stream).
+        let mut h = Harness::new();
+        h.world.day_time = true;
+        h.world
+            .seeds
+            .insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        h.statics.homeless_spawn_timeout = 0;
+        h.arrival.prioritized = Some(NpcKind::Merchant);
+        h.npcs.push(guide(Some((65, 106))));
+        h.spawn();
+        assert_eq!(h.npcs.len(), 2, "the Merchant arrived on the FTW world");
+        let mut twin = UnifiedRandom::new(42);
+        let _ = twin.next_max(1); // house pick
+        let (min_x, max_x) = roofline_span(&h.world, 65, 106);
+        let mut best_x = 65;
+        for m in 0..30 {
+            let roll = twin.next_range(min_x, max_x + 1);
+            if m < 20 {
+                if roll < best_x - 1 || roll > best_x + 1 {
+                    best_x = roll;
+                    break;
+                }
+            } else if roll != best_x {
+                best_x = roll;
+                break;
+            }
+        }
+        let _ = twin.next_max(3); // `NPC.cs:81731` getGoodWorld roll
+        let names = crate::lang::category_size("MerchantNames") as i32;
+        let _ = twin.next_max(names);
+        let _ = twin.next_max(names);
+        let _ = twin.next_max(6); // chat variant
+        assert_eq!(
+            h.rng, twin,
+            "edge arrival on FTW: pick + roofline + Next(3) + naming + Next(6)"
+        );
+        // Walker drain (`SpawnTownNPC` on the UpdateWorldGen stream).
+        let mut w = ground();
+        w.seeds.insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        build_furnished_room(&mut w, 60, 100, 12, 9);
+        let mut npcs: Vec<Npc> = Vec::new();
+        let mut rooms = TownRooms::new();
+        let mut state = ArrivalState::new();
+        state.prioritized = Some(NpcKind::Guide);
+        state.set_can_spawn(NpcKind::Guide);
+        let mut statics = TownSpawnStatics::default();
+        let mut chat = crate::chat::ChatMonitor::default();
+        let seed = 42;
+        let mut rngs = crate::app::NamedRngs::new(seed);
+        let shimmered = crate::town::ShimmeredTownNpcs::new();
+        let mut naming = TownSpawnNaming {
+            rngs: &mut rngs,
+            shimmered: &shimmered,
+        };
+        let drained = drain_town_spawn_requests(
+            &[(65, 105)],
+            &mut w,
+            &mut npcs,
+            &mut rooms,
+            &mut state,
+            &mut statics,
+            &[],
+            false,
+            &mut chat,
+            Some(&mut naming),
+        );
+        assert_eq!(drained.nohobo, 1);
+        assert_eq!(drained.arrivals, vec![NpcKind::Guide]);
+        let mut twin = UnifiedRandom::new(seed);
+        let _ = twin.next_max(3); // `NPC.cs:81731`
+        let names = crate::lang::category_size("GuideNames") as i32;
+        let _ = twin.next_max(names);
+        let _ = twin.next_max(names);
+        assert_eq!(
+            *rngs.stream(crate::app::RngKey::UpdateWorldGen),
+            twin,
+            "SpawnTownNPC naming on FTW: Next(3) before the two GuideNames draws"
+        );
+        assert!(!rngs.is_created(crate::app::RngKey::UpdateTime));
     }
 }

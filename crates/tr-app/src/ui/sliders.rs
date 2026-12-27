@@ -569,6 +569,12 @@ fn draw_blip_bar(
 /// bars (`CurrentLockedSlider` at `:172`, the `!Main.mouseLeft` release at
 /// `:1183`); this is the element-level form the vertical sliders (row 57)
 /// and any future slider share.
+///
+/// A08-0383: standalone census/test port, NOT called by production code — the
+/// live Journey slider (`app/journey_clicks.rs::journey_tick`, the one mounted
+/// bar + a boolean `slider_lock`) and the char-creation HSL bars
+/// (`ui/char_creation.rs`, `hsl_grab` 1..=3) run the same GetUsageLevel /
+/// lock machine inline.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SliderLocks {
     /// `CurrentLockedSlider` (`UISliderBase.cs:13`).
@@ -609,6 +615,13 @@ impl SliderLocks {
 /// that fills bottom-up, with a white knob line at the fill's top edge.
 /// The lock/aim machine rides [`SliderLocks`] (row 52); the two hover sound
 /// latches (`_soundedUsage`, `_alreadyHovered`) are independent one-shots.
+///
+/// A08-0383: standalone census/test port, NOT wired — `app/journey_clicks.rs`
+/// inlines this state machine for the single mounted bar. The returned
+/// `really_mouse_overed` is the C#'s `_slideGamepadAction` trigger (`:75-78`),
+/// which is a no-op in the port: that action reads only
+/// `PlayerInput.GamepadThumbstickLeft` (`UILinksInitializer.HandleSliderVerticalInput`,
+/// `CreativePowers.cs:291-299`) and the port has no gamepad input layer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VerticalSlider {
     /// `FillPercent` (`:11`) — refreshed from the getter every draw (`:47`).
@@ -797,6 +810,14 @@ impl VerticalSlider {
 // port the element's own drawPosition offset, the usage-level gates and the
 // two sound latches. The `IngameOptions.DrawValueBar` chrome above is the
 // settings-screen twin, not this element.
+//
+// A08-0383: standalone census/test helpers, NOT wired — the production HSL
+// bars and pitch bar live in `ui/char_creation.rs` (`draw_hsl_menu`,
+// `hsl_slider_row_update`, `voice_pitch_update`), which already model
+// GetUsageLevel 0/1/2 and the lock-1 hover override inline. The C#
+// `_slideGamepadAction` (`UIColoredSlider.cs:108-111`) reads only
+// `PlayerInput.GamepadThumbstickLeft` (`HandleSliderHorizontalInput`) and is
+// a no-op without the gamepad input layer the port does not have.
 
 /// `DrawSelf`'s drawPosition (`UIColoredSlider.cs:54`, `:85`): the bar's
 /// right edge sits at `dimensions.X + dimensions.Width - 10`, its centre at

@@ -694,6 +694,25 @@ fn announce_world(app: &mut App, text: &str, color: [u8; 3]) {
     }
 }
 
+/// [`announce_world`] for a keyed `NetworkText`
+/// (`ChatHelper.BroadcastChatMessage(NetworkText, ...)`, `ChatHelper.cs:46-65`):
+/// the local row shows the wire text resolved in this culture and the fan-out
+/// keeps its `LocalizationKey` mode so each client resolves it in its own
+/// culture (A08-0074).
+fn announce_world_net(app: &mut App, text: &crate::chat::WireText, color: [u8; 3]) {
+    app.chat.new_text_net(text.clone(), color);
+    if let crate::app::NetRole::Host(server) = &app.net {
+        server.broadcast(&crate::net::S2c::NetModule {
+            module: crate::app::netmodules::module_id::TEXT,
+            body: crate::app::netmodules::ServerMessage::net_text_body(
+                255,
+                text,
+                crate::net::Rgb(color[0], color[1], color[2]),
+            ),
+        });
+    }
+}
+
 /// The app-level `UpdateTime_StartNight` tail: the achievement fan-out and
 /// the eclipse clear (`Main.cs:67083-67087`/`:67189-67194`). Split out so
 /// `Main.SkipToTime` (`Main.cs:67019-67040`) — the Journey set-night buttons
@@ -776,7 +795,16 @@ fn start_night_prelude(app: &mut App, is_client: bool) {
     // the lantern half's `NaturalAttempt` is `if (Main.netMode != 1 &&
     // LanternsCanStart())` (`LanternNight.cs:80-104`), so a client draws
     // nothing and leaves the cooldown/flag writes to the server (c2657).
-    crate::world_events::check_night_party(&mut app.world_events, &mut app.chat);
+    let party_server = match &app.net {
+        crate::app::NetRole::Host(server) => Some(server),
+        _ => None,
+    };
+    crate::world_events::check_night_party(
+        &mut app.world_events,
+        &mut app.chat,
+        party_server,
+        is_client,
+    );
     if !is_client {
         let gates = crate::world_events::LanternGates::from_world(&app.world, &app.npcs);
         let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
@@ -1259,7 +1287,11 @@ pub(crate) fn begin_pumpkin_moon(app: &mut App) {
         }
         return;
     }
-    announce_world(app, &crate::lang::misc(31), crate::chat::COLOR_WORLD);
+    // `Player.cs:44409`: the medallion's `Main.NewText(Lang.misc[31],
+    // ChatColors.World)` is a LOCAL row only (never a `BroadcastChatMessage`);
+    // the single client-request fan-out lives in the `61` arm
+    // (`MessageBuffer.cs:2841`, netglue -4 handler). A05-0125.
+    app.chat.new_text(crate::lang::misc(31), crate::chat::COLOR_WORLD);
     let is_client = app.is_client();
     start_moon(app, true, &[305], is_client);
 }
@@ -1278,7 +1310,9 @@ pub(crate) fn begin_snow_moon(app: &mut App) {
         }
         return;
     }
-    announce_world(app, &crate::lang::misc(34), crate::chat::COLOR_WORLD);
+    // `Player.cs:44476`: the twin `Main.NewText(Lang.misc[34], ChatColors.World)`
+    // is local only (`MessageBuffer.cs:2851` owns the `61` broadcast). A05-0125.
+    app.chat.new_text(crate::lang::misc(34), crate::chat::COLOR_WORLD);
     let is_client = app.is_client();
     start_moon(app, false, &[338, 342], is_client);
 }
@@ -1306,9 +1340,9 @@ fn start_moon(app: &mut App, pumpkin: bool, wave_ids: &[u16], is_client: bool) {
     } else {
         app.world.start_snow_moon();
     }
-    announce_world(
+    announce_world_net(
         app,
-        &crate::lang::invasion_wave_text(1, wave_ids),
+        &crate::lang::invasion_wave_text_net(1, wave_ids),
         crate::chat::COLOR_BOSS_OR_EVENT,
     );
     // `Main.cs:11297`/`:11316` — `NPCDamageTracker.Start(new
@@ -1329,7 +1363,13 @@ fn moon_event_score(app: &mut App, pumpkin_moon: bool, snow_moon: bool, points: 
     } else {
         return;
     };
-    let text = crate::lang::text_args(key, &[format!("{points}")]);
+    // `Main.cs:11252` -> `NetworkText.FromKey(key, NPC.totalInvasionPoints)`:
+    // `NetworkText.cs:37` boxes the `float` and calls `float.ToString()` on the
+    // active culture (A05-0126).
+    let text = crate::lang::text_args(
+        key,
+        &[tr_core::localization::format_net_single(points)],
+    );
     announce_world(app, &text, crate::chat::COLOR_BOSS_OR_EVENT);
 }
 
@@ -3734,6 +3774,84 @@ mod tests {
                 m.text == crate::lang::misc(34) && m.color == crate::chat::COLOR_WORLD
             }),
             "single-player prints misc[34]"
+        );
+    }
+
+    /// A05-0125 — `Player.cs:44409`/`:44476` use `Main.NewText` (local only)
+    /// for the medallion/present path, while the `61` handler
+    /// (`MessageBuffer.cs:2841`/`:2851`) does ONE
+    /// `BroadcastChatMessage(misc[31]/misc[34])` plus `start*Moon`'s single
+    /// wave-1 broadcast. The entry points add the misc row locally
+    /// (`new_text`), and netglue's `-4`/`-5` arms fan misc out before
+    /// `begin_*` without repeating the wave-1 line.
+    #[test]
+    fn a05_0125_moon_start_lines_are_not_fanned_out_twice() {
+        let clock = include_str!("clock.rs").replace("\r\n", "\n");
+        // Scan the production half only: the needles below must not match
+        // their own string literals inside this test.
+        let clock = &clock[..clock.find("#[cfg(test)]").expect("#[cfg(test)]")];
+        assert!(clock.contains(
+            "    app.chat.new_text(crate::lang::misc(31), crate::chat::COLOR_WORLD);"
+        ));
+        assert!(clock.contains(
+            "    app.chat.new_text(crate::lang::misc(34), crate::chat::COLOR_WORLD);"
+        ));
+        assert!(!clock.contains("announce_world(app, &crate::lang::misc(31)"));
+        assert!(!clock.contains("announce_world(app, &crate::lang::misc(34)"));
+        let netglue = include_str!("../app/netglue.rs").replace("\r\n", "\n");
+        for (event, next, misc, begin) in [
+            (
+                "                    -4 => {",
+                "                    -5 => {",
+                "LegacyMisc.31",
+                "begin_pumpkin_moon(self)",
+            ),
+            (
+                "                    -5 => {",
+                "                    -6 => {",
+                "LegacyMisc.34",
+                "begin_snow_moon(self)",
+            ),
+        ] {
+            let start = netglue.find(event).expect(event);
+            let end = netglue[start..].find(next).map(|i| start + i).expect(next);
+            let arm = &netglue[start..end];
+            let fan = arm.find(misc).expect("misc fan-out");
+            let call = arm.find(begin).expect("clock begin call");
+            assert!(fan < call, "{event}: the misc broadcast precedes the clock helper");
+            assert_eq!(
+                arm.matches("broadcast_moon_wave_one(").count(),
+                1,
+                "{event}: the keyed wave-1 line is broadcast once by the helper"
+            );
+            assert!(
+                !arm.contains("invasion_wave_text"),
+                "{event}: the wave-1 line is broadcast once, by start_moon"
+            );
+        }
+    }
+
+    /// A05-0126 — `Main.cs:11252`: the score substitution is the
+    /// `NetworkText.cs:37` `float.ToString()` of `NPC.totalInvasionPoints`
+    /// (not Rust's `Display`). Under the default en-US culture `687.5` prints
+    /// `687.5`, and `1e9` switches to `1E+09` like .NET Core `Single`.
+    #[test]
+    fn a05_0126_moon_score_uses_net_single_to_string() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        moon_event_score(&mut app, true, false, 687.5);
+        moon_event_score(&mut app, false, true, 1e9);
+        let texts: Vec<&str> = app.chat.messages.iter().map(|m| m.text.as_str()).collect();
+        assert!(
+            texts.iter().any(|t| t.contains("687.5")),
+            "the Pumpkin Moon score formats 687.5: {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t.contains("1E+09")),
+            "a large Frost Moon score uses the .NET Core scientific form: {texts:?}"
         );
     }
 }

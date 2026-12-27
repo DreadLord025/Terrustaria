@@ -41,8 +41,10 @@
 
 // The cadence engine is wired through netglue; the event-site helpers
 // (sync_now / recheck_sections) run from the live cadence (`sync_now` drains
-// the pool's `net_sync_now` flags). `despawn_mark_applies` stays test-only
-// until the right-click `TryDespawningProjectile` site is ported (c2649).
+// the pool's `net_sync_now` flags). `despawn_mark_applies` is called by the
+// right-click `TryDespawningProjectile` site (`world_sim/editing.rs`,
+// `try_despawning_projectile` — A04-0038), which writes `ai[0] = 1000` and
+// arms `net_sync_now` before the kill.
 #![allow(dead_code)]
 
 use crate::net;
@@ -127,24 +129,22 @@ impl Default for ProjSync {
 /// `bannerIdToRespondTo` rides as `(ushort)` when non-zero (`:797-800`,
 /// `:830-833`) — the spawn site fills the pool field.
 pub(crate) fn state_of(pool: &ProjectilePool, slot: usize) -> net::ProjectileState {
+    pool.slots()[slot].wire_state(pool.key_of(slot))
+}
+
+/// A09-0262 — the sub-step `substep`'s `case 27` body as captured at that
+/// sub-step's budget point (`Projectile.cs:16710-16785,17233-17240`: the
+/// `SendData(27)` runs INSIDE the sub-step `while`, so the writer serialises
+/// that sub-step's position/velocity/ai, not the tick's final state). Falls
+/// back to the live `state_of` when no snapshot exists (a pool that never ran
+/// `update` this tick, or a send driven only by `mark_dirty`/direct callers).
+fn state_of_substep(pool: &ProjectilePool, slot: usize, substep: u32) -> net::ProjectileState {
     let p = &pool.slots()[slot];
-    net::ProjectileState {
-        key: pool.key_of(slot),
-        x: p.pos.x,
-        y: p.pos.y,
-        vx: p.vel.x,
-        vy: p.vel.y,
-        kind: p.kind as i16,
-        ai0: if p.ai[0] != 0.0 { Some(p.ai[0]) } else { None },
-        ai1: if p.ai[1] != 0.0 { Some(p.ai[1]) } else { None },
-        banner_id: p.banner_id_to_respond_to as u16,
-        damage: p.damage as i16,
-        knock_back: p.knock_back,
-        original_damage: p.original_damage as i16,
-        ai2: if p.ai[2] != 0.0 { Some(p.ai[2]) } else { None },
-        update_active_only: false,
-        force_new: false,
-    }
+    p.net_substep_states
+        .iter()
+        .rev()
+        .find(|(j, _)| u32::from(*j) == substep)
+        .map_or_else(|| state_of(pool, slot), |(_, st)| *st)
 }
 
 /// `flag3` (`NetMessage.cs:1882`): the section-culling exemption —
@@ -329,7 +329,7 @@ impl ProjSync {
                     if j < 32 && (mask >> j) & 1 == 1 {
                         self.slots[slot].net_update = true;
                     }
-                    self.cadence_slot(pool, slot, local_id, net_mode, &mut sends);
+                    self.cadence_slot(pool, slot, j, local_id, net_mode, &mut sends);
                     // `:16782` — the next sub-step starts clean; only its own
                     // AI arm or a carried `netUpdate2` can send.
                     self.slots[slot].net_update = false;
@@ -341,10 +341,12 @@ impl ProjSync {
         sends
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn cadence_slot(
         &mut self,
         pool: &ProjectilePool,
         slot: usize,
+        substep: u32,
         local_id: u8,
         net_mode: u8,
         sends: &mut Vec<ProjSend>,
@@ -369,7 +371,14 @@ impl ProjSync {
             if sn.net_spam < 60 {
                 sn.net_spam += 5;
                 if online {
-                    sends.push(ProjSend::Sync(state_of(pool, slot)));
+                    // A09-0262 — the snapshot of THIS sub-step's budget point
+                    // (`net_substeps == 0` is the direct-caller live fallback).
+                    let st = if pool.slots()[slot].net_substeps == 0 {
+                        state_of(pool, slot)
+                    } else {
+                        state_of_substep(pool, slot, substep)
+                    };
+                    sends.push(ProjSend::Sync(st));
                 }
                 sn.net_update2 = false;
             } else {
@@ -464,11 +473,13 @@ impl ProjSync {
         self.note_broadcast_clients(pool, slot, |_| true, section_active);
     }
 
-    /// The despawn-mark site (`Main.cs:37899-37906`): a non-hostile
-    /// aiStyle-16 (yoyo) projectile gets `ai[0] = 1000` and one `27` before
-    /// `Kill`. Returns whether the mark applies; the caller writes
-    /// `ai[0] = 1000` through the pool and then emits the `Sync` (the send
-    /// is unguarded at the site — only `SendData`'s netMode gate applies).
+    /// The despawn-mark site (`Main.cs:38931-38938`, A04-0038): a non-hostile
+    /// aiStyle-16 (the bomb/dynamite family) projectile gets `ai[0] = 1000`
+    /// and one `27` before `Kill`. Returns whether the mark applies; the
+    /// caller (`world_sim::editing::try_despawning_projectile`) writes
+    /// `ai[0] = 1000` through the pool, arms `net_sync_now` (the send is
+    /// unguarded at the site — only `SendData`'s netMode gate applies, the
+    /// cadence's `sync_now` drain) and then kills.
     pub(crate) fn despawn_mark_applies(ai_style: u8, hostile: bool) -> bool {
         ai_style == 16 && !hostile
     }
@@ -836,6 +847,49 @@ mod tests {
         pool.slots_mut()[0].net_dirty_mask = 0b10;
         assert_eq!(sync.update_cadence(&pool, 0, 2).len(), 1);
         assert_eq!(sync.slots[0].net_spam, 6 - 1 + 5 - 1);
+    }
+
+    /// A09-0262 — each sub-step's `27` carries the snapshot captured at that
+    /// sub-step's budget point (`Projectile.cs:17233-17240` sends INSIDE the
+    /// sub-step loop), not the live end-of-tick state; a slot with no
+    /// snapshots (direct caller / `mark_dirty`) keeps the live fallback.
+    #[test]
+    fn a09_0262_substep_sync_uses_per_substep_snapshot() {
+        let mut pool = pool_with_arrow(0);
+        pool.slots_mut()[0].pos.x = 130.0; // the tick's final state
+        let mut mid = state_of(&pool, 0);
+        mid.x = 110.0;
+        let mut fin = state_of(&pool, 0);
+        fin.x = 130.0;
+        let p = &mut pool.slots_mut()[0];
+        p.net_substep_states = vec![(0, mid), (1, fin)];
+        p.net_substeps = 2;
+        p.net_dirty_mask = 0b11;
+        let mut sync = ProjSync::default();
+        let xs: Vec<f32> = sync
+            .update_cadence(&pool, 0, 2)
+            .into_iter()
+            .map(|s| match s {
+                ProjSend::Sync(st) => st.x,
+                other => panic!("expected Sync, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(xs, vec![110.0, 130.0], "sub-step 0 sends the mid-tick snapshot");
+        // Carried `netUpdate2` (no AI arm this sub-step) still reads the
+        // sub-step's own snapshot.
+        let mut sync = ProjSync::default();
+        sync.slots[0].net_update2 = true;
+        pool.slots_mut()[0].net_dirty_mask = 0;
+        let sends = sync.update_cadence(&pool, 0, 2);
+        assert_eq!(sends.len(), 1);
+        assert!(matches!(sends[0], ProjSend::Sync(st) if st.x == 110.0));
+        // No snapshots (direct cadence caller / `mark_dirty`): live fallback.
+        pool.slots_mut()[0].net_substep_states.clear();
+        pool.slots_mut()[0].net_substeps = 0;
+        let mut sync = ProjSync::default();
+        sync.mark_dirty(0);
+        let sends = sync.update_cadence(&pool, 0, 2);
+        assert!(matches!(sends.as_slice(), [ProjSend::Sync(st)] if st.x == 130.0));
     }
 
     /// The `case 27` field snapshot (`NetMessage.cs:776-841`): the non-zero

@@ -891,6 +891,10 @@ pub fn save(path: &Path, manager: &AchievementManager) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
+    // A09-0158 / `AchievementManager.cs:87` -> `FileUtilities.WriteAllBytes` ->
+    // `RemoveReadOnlyAttribute` (`FileUtilities.cs:145`): clear the target's
+    // ReadOnly bit before overwriting it.
+    tr_core::save::remove_read_only(path);
     std::fs::write(path, s)
 }
 
@@ -1807,6 +1811,26 @@ mod tests {
             .find(|a| a.name == "MARATHON_MEDALIST")
             .unwrap();
         assert_eq!((row.conditions[0].value, row.conditions[0].frac), (3, 0.0));
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A09-0158 / `AchievementManager.cs:87` -> `FileUtilities.WriteAllBytes`
+    /// -> `RemoveReadOnlyAttribute` (`FileUtilities.cs:145`): saving the
+    /// achievements over a read-only target clears the attribute and succeeds.
+    #[test]
+    fn a09_0158_achievements_save_clears_read_only_on_the_target() {
+        let dir = crate::test_world_helpers::test_scratch("ach-readonly-save");
+        let path = dir.join("achievements.trdat");
+        std::fs::write(&path, "stale").unwrap();
+        let mut perms = std::fs::metadata(&path).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&path, perms).unwrap();
+        let m = AchievementManager::registry();
+        save(&path, &m).expect("achievements save replaces a read-only target");
+        assert!(
+            !std::fs::metadata(&path).unwrap().permissions().readonly(),
+            "the replaced achievements file is writable again"
+        );
         crate::test_world_helpers::remove_scratch(&dir);
     }
 }

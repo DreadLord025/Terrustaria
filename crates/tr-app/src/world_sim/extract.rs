@@ -37,14 +37,16 @@ pub(crate) fn use_extractinator(app: &mut App, tx: i32, ty: i32, world_pos: Vec2
     }
     // The rest of the `Player.cs:42068` gate: `ItemTimeIsZero &&
     // itemAnimation > 0 && controlUseItem`. `controlUseItem` is the LEFT
-    // button (`mine_down`), so the RMB `place_down` path never extracts;
-    // `ItemTimeIsZero` is the action timer at zero — an autoReuse item's
+    // button (`mine_down`), so the RMB `place_down` state never gates the
+    // extraction (A05-0147: holding LMB+RMB still extracts in C#); a bare
+    // RMB press has `mine_down == false` and is refused by `!app.mine_down`
+    // alone. `ItemTimeIsZero` is the action timer at zero — an autoReuse item's
     // end-of-swing tick zeroes only the animation (`ItemCheck_AutoReuseLogic`,
     // `:53549-53563`) while `item_time` is still running, and C# refuses the
     // extraction until the timer expires. `itemAnimation > 0` is the caller's
     // `starting || inside_swing` gate (the use-start tick re-arms the swing
     // via `start_use_timers`).
-    if app.item_time > 0.0 || !app.mine_down || app.place_down {
+    if app.item_time > 0.0 || !app.mine_down {
         return None;
     }
     // The tile gate: `Main.tile[myX, myY].active()` + the kind test
@@ -122,7 +124,10 @@ pub(crate) fn use_extractinator(app: &mut App, tx: i32, ty: i32, world_pos: Vec2
             // under the `UpdatePlayers` swap (`Player.cs:44027`, `:43000`,
             // `Main.cs:18034`).
             let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-            items::spawn_item_drop_centre(&mut app.items, rng, giving, 1, drop_center);
+            // A05-0065: `DropItemFromExtractinator` spawns with
+            // `ReserveForLocalPlayer` (`Player.cs:42488`), which arms
+            // `enemyGrabDelayTime = DefaultGrabDelay` (`Item.cs:41949-41952`).
+            items::spawn_item_drop_centre_reserved(&mut app.items, rng, giving, 1, drop_center);
             let _ = &mut secs;
             return Some(secs);
         }
@@ -207,11 +212,13 @@ pub(crate) fn use_extractinator(app: &mut App, tx: i32, ty: i32, world_pos: Vec2
     // CENTRED on `drop_center` — the cursor world point, or `Player.Center`
     // while smart cursor is in use (`:42484-42487`, the branch above). The
     // velocity/prefix draws come after the roll, like `Item.NewItem`, all on
-    // the same `UpdatePlayers` stream (`spawn_item_drop_centre` draws them in
-    // the same order as the old `spawn_item_drop_px`; only the position
-    // differs: `centre − SIZE/2`, no `+1 px`).
+    // the same `UpdatePlayers` stream (`spawn_item_drop_centre_reserved` draws
+    // them in the same order as the old `spawn_item_drop_px`; only the position
+    // differs: `centre − SIZE/2`, no `+1 px`). A05-0065:
+    // `ReserveForLocalPlayer` (`:42488`) arms `enemyGrabDelayTime = 100`
+    // (`Item.cs:41949-41952`).
     let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-    items::spawn_item_drop_centre(
+    items::spawn_item_drop_centre_reserved(
         &mut app.items,
         rng,
         item_type as u16,
@@ -294,7 +301,11 @@ mod tests {
             None,
         )
         .unwrap();
-        assert!(tileobject::place(&mut w, &inst));
+        assert!(tileobject::place(
+            &mut w,
+            &inst,
+            &mut tr_core::unified_random::UnifiedRandom::new(0)
+        ));
         let mut app = flow_app(None, vec![], vec![]);
         app.world = w;
         let mut player = Player::spawn(&app.world);
@@ -618,5 +629,58 @@ mod tests {
         assert_eq!(app.inventory[app.selected], crate::item::EMPTY_SLOT);
         assert_eq!(app.inventory[app.selected].name, "");
         assert_eq!(app.inventory[app.selected].prefix, 0);
+    }
+
+    /// A05-0065 — `Player.DropItemFromExtractinator` spawns with
+    /// `NewItemOwnership.ReserveForLocalPlayer` (`Player.cs:42488`), which arms
+    /// `enemyGrabDelayTime = WorldItem.DefaultGrabDelay` (100) in
+    /// `Item.cs:41949-41952` for both the trader and the roll arm.
+    #[test]
+    fn a05_0065_extract_drop_arms_enemy_grab_delay() {
+        let pos = Vec2::new(9.0 * TILE_PX, 17.0 * TILE_PX);
+        let (mut app, tx, ty) = extract_world(219);
+        assert!(use_extractinator(&mut app, tx, ty, pos).is_some());
+        let drop = app.items.last().expect("roll drop");
+        assert_eq!(
+            drop.enemy_grab_delay_time,
+            crate::item::DEFAULT_GRAB_DELAY,
+            "roll arm arms enemyGrabDelayTime = 100"
+        );
+        let (mut app, tx, ty) = extract_world(642);
+        app.inventory[app.selected] = crate::item::ItemSlot {
+            kind: 12,
+            name: "Copper Ore",
+            count: 3,
+            prefix: 0,
+        };
+        assert!(use_extractinator(&mut app, tx, ty, pos).is_some());
+        let drop = app.items.last().expect("trader drop");
+        assert_eq!(
+            drop.enemy_grab_delay_time,
+            crate::item::DEFAULT_GRAB_DELAY,
+            "trader arm arms enemyGrabDelayTime = 100"
+        );
+    }
+
+    /// A05-0147 — `Player.cs:42068` gates only `controlUseItem` (LMB,
+    /// `mine_down`); the RMB `place_down` flag is not part of it, so holding
+    /// both buttons still extracts while a bare RMB press stays refused.
+    #[test]
+    fn a05_0147_extract_still_fires_with_both_mouse_buttons() {
+        let (mut app, tx, ty) = extract_world(219);
+        let pos = Vec2::new(tx as f32 * TILE_PX, ty as f32 * TILE_PX);
+        app.mine_down = true;
+        app.place_down = true;
+        assert!(
+            use_extractinator(&mut app, tx, ty, pos).is_some(),
+            "LMB+RMB held: controlUseItem is true, C# extracts"
+        );
+        assert_eq!(app.inventory[app.selected].count, 4);
+        app.mine_down = false;
+        assert!(
+            use_extractinator(&mut app, tx, ty, pos).is_none(),
+            "bare RMB (place_down) is not controlUseItem"
+        );
+        assert_eq!(app.inventory[app.selected].count, 4);
     }
 }

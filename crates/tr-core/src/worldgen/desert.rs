@@ -962,14 +962,11 @@ fn add_tile_variance(
                 // dispatches to `PlaceTight` (`WorldGen.cs:60525-60529`): the
                 // two `genRand` draws (`Next(2)`/`Next(3)`, `:38754`) and the
                 // 1-or-2-cell frame pair (`:38762-38882`) belong to the pass
-                // stream (a01-s38-2).
-                super::spider_gem_moss::place_tight(
-                    world,
-                    rng,
-                    x,
-                    y + if flag { -1 } else { 1 },
-                    false,
-                );
+                // stream (a01-s38-2). Routed through `place_tile` so the
+                // `:60070-60073` head Clear, the 165 arm's `SquareTileFrame`
+                // (`:60528`) and the `:60852-60859` common tail all run
+                // (A06-0105).
+                place_tile(world, rng, x, y + if flag { -1 } else { 1 }, 165, 0);
             } else if flag && rng.chance(5) {
                 let style = 29 + rng.range(0, 6);
                 place_tile(world, rng, x, y - 1, TILE_PILE, style);
@@ -979,18 +976,45 @@ fn add_tile_variance(
 }
 
 /// `WorldGen.PlaceTile`'s per-type dispatch for `AddTileVariance`'s props
-/// (`DesertHive.cs:474-496`): 485 → `PlaceObject` (the `Style2x2`
-/// antlion-larva object, `WorldGen.cs:60319-60322`), 484/751 → `Place2x2`
-/// (`:60335-60338`, `:60792-60794`), 187 → `Place3x2` (`:60592-60600`).
-/// The existing 2x2/3x2 helpers carry the C# emptiness/floor gates, the
-/// 5-tile edge clamp and the multi-cell frames (a01-s39-1/-2); the 165
-/// stalactite arm is `PlaceTight` and rides
-/// [`super::spider_gem_moss::place_tight`] at the call site (a01-s38-2).
+/// (`DesertHive.cs:474-496`), wrapped in the `:60070-60073` head Clear on the
+/// inactive target and the `:60852-60859` common tail (A06-0105):
+/// 485 → `PlaceObject` (the `Style2x2` antlion-larva object,
+/// `WorldGen.cs:60319-60322`), 484/751 → `Place2x2` (`:60335-60338`,
+/// `:60792-60794`), 187 → `Place3x2` (`:60592-60600`), 165 → `PlaceTight`
+/// (`:60525-60529`). The existing 2x2/3x2 helpers carry the C# emptiness/floor
+/// gates, the 5-tile edge clamp and the multi-cell frames (a01-s39-1/-2); the
+/// 165 stalactite arm rides [`super::spider_gem_moss::place_tight`]
+/// (a01-s38-2).
 pub(crate) fn place_tile(world: &mut World, rng: &mut Rng, x: i32, y: i32, kind: u16, style: i32) {
+    // `WorldGen.cs:60070-60073` — `if (!tile.active()) tile.Clear(Tile |
+    // TilePaint | Slope)` (`Tile.cs:744-790`, `ClearBlockPaintAndCoating`
+    // `:904-909`). Every AddTileVariance caller is `forced: true` and its
+    // flag/flag2 gate guarantees the target cell is inactive.
+    if world.tile(x, y).is_some_and(|t| !t.active()) {
+        if let Some(t) = world.tile_mut(x, y) {
+            t.kind = 0;
+            t.flags &= !(FLAG_ACTIVE | FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
+            t.frame_x = 0;
+            t.frame_y = 0;
+            t.set_paint(0);
+            t.set_slope(0);
+        }
+        world.set_invisible_block(x, y, false);
+    }
     match kind {
         484 => super::place_helpers::place_2x2(world, x, y, 484, 0),
         751 => super::place_helpers::place_2x2(world, x, y, 751, 0),
-        187 => super::place_helpers::place_3x2(world, x, y, 187, style),
+        187 => {
+            super::place_helpers::place_3x2(world, x, y, 187, style);
+            // `:60598-60599` — the 187 `Place3x2` arm's own `SquareTileFrame`
+            // (unconditional, even when `Place3x2` refuses).
+            crate::edit::square_tile_frame_gen_worldgen(world, x, y, &mut rng.0);
+        }
+        165 => {
+            super::spider_gem_moss::place_tight(world, rng, x, y, false);
+            // `:60527-60528` — `PlaceTight(i, j); SquareTileFrame(i, j);`.
+            crate::edit::square_tile_frame_gen_worldgen(world, x, y, &mut rng.0);
+        }
         485 => {
             // `PlaceObject` -> `CanPlace` spends `Main.rand.Next(4)`
             // (`RandomStyleRange = 4`, `TileObject.cs:791-792`); in worldgen
@@ -1000,6 +1024,13 @@ pub(crate) fn place_tile(world: &mut World, rng: &mut Rng, x: i32, y: i32, kind:
             );
         }
         _ => {}
+    }
+    // `:60852-60859` — the common tail: an active anchor takes the 3×3
+    // `SquareTileFrame(i, j)` (none of these kinds `TruncatesWalls`,
+    // `TileID.cs:365`); a refused placement leaves the cell inactive and the
+    // tail does not run.
+    if world.tile(x, y).is_some_and(|t| t.active()) {
+        crate::edit::square_tile_frame_gen_worldgen(world, x, y, &mut rng.0);
     }
 }
 
@@ -1150,6 +1181,17 @@ pub(crate) fn full_desert(
             // `AddTileVariance` (`:44` via `DesertHive.Place`).
             add_tile_variance(world, &desc, rng, rock_layer);
             cleanup_area(world, desc.hive, rng);
+            // `DesertBiome.cs:43-44` — `Rectangle area = new Rectangle(
+            // CombinedArea.X, 50, CombinedArea.Width, CombinedArea.Bottom - 20);
+            // structures.AddStructure(area, 10);`. `StructureMap.AddStructure`
+            // (`StructureMap.cs:72-79`) inflates by 10 and appends to the
+            // NON-protected `_structures` list (`gv.structures`; `CanPlace`
+            // reads only `_protectedStructures`, `:33-39`) (A06-0106).
+            let combined = desc.combined;
+            let mut structure = Rect::new(combined.x, 50, combined.w, combined.bottom() - 20);
+            structure.inflate(10, 10);
+            gv.structures
+                .push((structure.x, structure.y, structure.w, structure.h));
             // `WorldGen.cs:12574-12589`: on a remix world (unless
             // `surfaceIsDesertSwapDesertAndSnowBiomes` — surfaceIsDesert &&
             // noSurface, `WorldGen.cs:293-303`), re-sand exposed 396/397/53
@@ -1618,5 +1660,115 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A06-0105 (`WorldGen.cs:60070-60073`, `:60525-60529`, `:60598-60599`,
+    /// `:60852-60859`): `place_tile` runs PlaceTile's head Clear on the
+    /// inactive target before the type arm (stale kind/paint/coating/frames/
+    /// slope wiped even when the arm refuses), the 187/165 arms run their
+    /// unconditional `SquareTileFrame` (visible as the ring's inactive-cell
+    /// cleanup, `:82847-82852`) and the common tail `SquareTileFrame` runs
+    /// only after a successful place.
+    #[test]
+    fn a06_0105_place_tile_head_clear_and_tail_square_frame() {
+        // Refused 3x2 pile: stale inactive metadata on the target and a
+        // stale inactive ring neighbour one cell to the right.
+        let mut world = World::new("a06_0105_refuse".into(), 32, 32);
+        let (x, y) = (16, 16);
+        let idx = world.index(x, y);
+        world.tiles[idx].kind = 17;
+        world.tiles[idx].flags |= FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT;
+        world.tiles[idx].frame_x = 54;
+        world.tiles[idx].frame_y = 72;
+        world.tiles[idx].set_paint(5);
+        world.tiles[idx].set_slope(1);
+        world.set_invisible_block(x, y, true);
+        let nidx = world.index(x + 1, y);
+        world.tiles[nidx].kind = 17;
+        world.tiles[nidx].set_paint(6);
+        let mut rng = Rng(0xA06_0105);
+        place_tile(&mut world, &mut rng, x, y, TILE_PILE, 29);
+        let t = world.tiles[idx];
+        assert!(!t.active(), "the refused Place3x2 leaves the cell inactive");
+        assert_eq!(t.kind, 0, "head Clear wiped the stale type");
+        assert_eq!((t.frame_x, t.frame_y), (0, 0), "head Clear wiped the frames");
+        assert_eq!(t.paint(), 0, "head Clear wiped the paint");
+        assert_eq!(t.slope(), 0, "head Clear wiped the slope");
+        assert!(!t.half_brick(), "head Clear wiped the half brick");
+        assert_eq!(t.flags & crate::tile::FLAG_FULLBRIGHT, 0, "Glow coating cleared");
+        assert!(!world.invisible_block(x, y), "Echo coating cleared");
+        assert_eq!(
+            world.tiles[nidx].paint(),
+            0,
+            "the 187 arm's unconditional SquareTileFrame cleaned the ring cell"
+        );
+
+        // Successful 2x2 rolling cactus: target metadata cleared by the head
+        // Clear, the 2x2 written, and the common tail SquareTileFrame cleans
+        // the inactive ring neighbour at (px+1, py).
+        let mut world = World::new("a06_0105_place".into(), 32, 32);
+        for xx in 0..32 {
+            for yy in 20..32 {
+                let i = world.index(xx, yy);
+                world.tiles[i].kind = TILE_STONE;
+                world.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        let (px, py) = (10, 19);
+        let pidx = world.index(px, py);
+        world.tiles[pidx].kind = 17;
+        world.tiles[pidx].set_paint(7);
+        world.tiles[pidx].set_slope(2);
+        world.set_invisible_block(px, py, true);
+        let ridx = world.index(px + 1, py);
+        world.tiles[ridx].kind = 17;
+        world.tiles[ridx].set_paint(6);
+        let before = rng.0.clone();
+        place_tile(&mut world, &mut rng, px, py, TILE_ROLLING_CACTUS, 0);
+        let t = world.tiles[pidx];
+        assert!(
+            t.active() && t.kind == TILE_ROLLING_CACTUS,
+            "the 2x2 placed"
+        );
+        assert_eq!((t.frame_x, t.frame_y), (18, 18), "bottom-right 2x2 frames");
+        assert_eq!(t.paint(), 0, "target paint cleared before the 2x2 write");
+        assert_eq!(t.slope(), 0);
+        assert!(!world.invisible_block(px, py), "target Echo coating cleared");
+        assert_eq!(
+            world.tiles[ridx].paint(),
+            0,
+            "the common tail SquareTileFrame ran after the successful place"
+        );
+        assert_eq!(rng.0, before, "generic ring cells draw no pass rng while generating");
+    }
+
+    /// A06-0106 (`DesertBiome.cs:43-44`, `StructureMap.cs:72-79`):
+    /// `DesertBiome.Place` registers `CombinedArea` via `AddStructure(area, 10)`
+    /// in the NON-protected `gv.structures` list, never in `protected_structures`
+    /// (`CanPlace` reads only the protected list, `StructureMap.cs:33-39`).
+    #[test]
+    fn a06_0106_full_desert_registers_non_protected_structure() {
+        let mut world = flat(4200, 1200);
+        world.world_surface = 400.0;
+        let mut gv = super::super::pipeline::GenVars::default();
+        let mut rng = Rng(0x5EED);
+        assert!(full_desert(&mut world, &mut gv, -1, 400.0, 0.5, &mut rng));
+        let underground = gv.underground_desert.expect("combined area recorded");
+        // CombinedArea = underground deflated by 10; area = (X, 50, Width,
+        // Bottom - 20) inflated by 10 -> (X - 10, 40, Width + 20, Bottom).
+        assert_eq!(
+            gv.structures,
+            vec![(
+                underground.x,
+                40,
+                underground.w,
+                underground.bottom() - 10
+            )],
+            "AddStructure(area, 10) lands its inflated rect in gv.structures"
+        );
+        assert!(
+            gv.protected_structures.is_empty(),
+            "AddStructure is not protected: CanPlace must not see the desert"
+        );
     }
 }

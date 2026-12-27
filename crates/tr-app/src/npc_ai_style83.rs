@@ -77,7 +77,8 @@
 //!   `world_events::tablet_destroyed`).
 //! * the dissolve (`:37246-37286`): `ai[3]` counts up; at >300 the
 //!   tablet dies (`HitEffect(0, 9999.0)`, whose 437/9999 gore lane
-//!   burns 12 `NextDouble`s FIRST — see RNG order) and fires the death
+//!   emits six 728-733 gores and burns 12 `NextDouble`s + 12 kick
+//!   draws FIRST — see RNG order) and fires the death
 //!   volley — SIX 526 particles on the full random ring (3 draws each:
 //!   speed `NextFloat`, then `RotatedByRandom(TAU)`'s two
 //!   `NextDouble`s), then TWENTY gated rolls (`Next(2) != 0` → 3 more
@@ -111,8 +112,9 @@
 //!    `UnitY.RotatedByRandom(TAU)` gore velocities + the two per-gore
 //!    `Gore.NewGore` velocity kicks (`NPC.cs:83715-83718`, `Gore.cs:1401-1402`):
 //!    each gore is TWO `NextDouble`s (`Utils.cs:1777-1780`) followed by
-//!    `Next(10, 31)` and `Next(-20, 21)` = 4 draws × 6 = 24 draws — burned
-//!    in place ahead of the volley; then the volley (`:37256-37275`):
+//!    `Next(10, 31)` and `Next(-20, 21)` = 4 draws × 6 = 24 draws — and the
+//!    six gores 728-733 are emitted in place (`gore.new_gore`, a02_0124)
+//!    ahead of the volley; then the volley (`:37256-37275`):
 //!    per ring particle `NextFloat()` (speed) THEN
 //!    `RotatedByRandom(6.2831854820251465)`'s TWO `NextDouble()`s
 //!    (`Utils.cs:1777-1780`, left operand first) — 3 draws × 6; then
@@ -131,16 +133,13 @@
 //! `Lighting.AddLight` draw nothing — except `NewNPC`'s getGoodWorld
 //! roll (`Main.rand.Next(3)` under `Main.getGoodWorld`,
 //! `NPC.cs:81731-81741`), burned in-step at each spawn request when the
-//! world carries `FOR_THE_WORTHY` (item 4 above). `HitEffect()`'s
-//! dust/gore is the
-//! cosmetic skip (the style73 precedent): the 437/9999 lane's 24
-//! ARGUMENT draws are burned in `style83_step` at the C# position (item
-//! 2 above) and the six 728-733 gores themselves are not emitted; the
-//! tick-tail death pass' identical lane is suppressed by the dedicated
-//! `hit_effect_inline_done` latch the burn sets
-//! (`death_hit_effect_dispatch`). The 438 orphan's own
-//! `HitEffect()` burst (30 × dust-5 + gores 900/901/901) rides the death
-//! pass unchanged.
+//! world carries `FOR_THE_WORTHY` (item 4 above). `HitEffect()` runs
+//! inline at the C# position: the 437/9999 lane's six 728-733 gores ride
+//! `gore.new_gore` in `style83_step` (item 2 above) and the 438 orphan's
+//! own `HitEffect()` burst (30 × dust-5 + gores 900/901/901) is emitted
+//! inline on the orphan branch; the tick-tail death pass' identical lanes
+//! are suppressed by the dedicated `hit_effect_inline_done` latch the
+//! inline run sets (`death_hit_effect_dispatch`). (a02_0124)
 //!
 //! The tablet dies with `ai[3] == 301` as in C#: `:37248` increments
 //! BEFORE the `:37249` `> 300f` test and the field is never reset (the
@@ -193,11 +192,10 @@
 //!   (`ProjectileID.CultistBossParticle`, `ID/ProjectileID.cs`).
 //! * `HitEffect` + `active = false` ride the `died` flag (the port's
 //!   `hp = 0` death convention); the caller owes the deactivation. The
-//!   tablet's 437/9999 gore-ARGUMENT draws are burned in-step (RNG
-//!   order, see above) and its 728-733 gore sprites are the cosmetic
-//!   skip; the failed-floor tablet burst (no matching lane for 437 at
-//!   `dmg != 9999`) and the devotee-orphan burst (30 × dust-5 +
-//!   900/901/901) still ride the death pass.
+//!   tablet's 437/9999 burst (six 728-733 gores, `gore.new_gore`, same
+//!   4 draws per gore as C#) and the devotee-orphan burst (30 × dust-5 +
+//!   900/901/901) run inline; the failed-floor tablet burst (no matching
+//!   lane for 437 at `dmg != 9999`) still rides the death pass.
 //! * `CultistRitual.TabletDestroyed()` rides
 //!   [`Style83Out::tablet_destroyed`] — the caller runs
 //!   `world_events::tablet_destroyed` (the delay machine is already
@@ -723,6 +721,11 @@ pub fn style83_step(
             // uid is dead/culled, while the C# keeps reading the dead
             // slot's stale Center. Latch the last live boss centre on the
             // tablet and reuse it when the link is dead/out-of-range.
+            // a02_0123: while the boss lives this is a LIVE read every tick
+            // (the pre-pass re-derives slot+1 from the boss uid). C#'s slot
+            // recycling by an unrelated NPC during the dissolve is not
+            // modelled: the port's pool compacts and its uid link model has
+            // no fixed 200-slot array to re-occupy (documented deviation).
             let boss_center = if npcs[me].ai[2] > 0.0 {
                 let raw = (npcs[me].ai[2] as usize).saturating_sub(1);
                 match npcs.get(raw).map(|n| n.center()) {
@@ -744,23 +747,26 @@ pub fn style83_step(
                 npcs[me].hp = 0;
                 out.died = true;
                 // `:37252` — `HitEffect(0, 9999.0)` runs BEFORE the volley.
-                // Its 437/9999 lane (`NPC.cs:83715-83718`) draws SIX
-                // `UnitY.RotatedByRandom(TAU)` gore velocities (TWO
-                // `NextDouble`s each) and each `Gore.NewGore` call then
-                // consumes `Next(10, 31)` + `Next(-20, 21)` (`Gore.cs:1401-1402`)
-                // — 4 draws × 6 = 24 draws — on this stream. Burn them
-                // here so the volley below starts where the C# stream does
-                // (the port's death pass replays the lane at the tick tail,
-                // long after the volley). The six 728-733 gore SPRITES are
-                // the documented cosmetic HitEffect skip (the style73
-                // precedent). c11400/c11401: the C# value `ai[3] == 301` is
-                // kept verbatim; the tick-tail replay is suppressed through
-                // the dedicated latch `hit_effect_inline_done` instead of the
-                // old `ai[3] = 300.0` counter hack (`death_hit_effect_dispatch`).
-                for _ in 0..6 {
-                    let _ = rotated_by_random(0.0, 1.0, 6.2831854820251465, rng);
-                    let _ = rng.next_range(10, 31);
-                    let _ = rng.next_range(-20, 21);
+                // Its 437/9999 lane (`NPC.cs:83715-83718`) emits SIX 728-733
+                // gores at `Center - (10, 10)` with `UnitY.RotatedByRandom(TAU)`
+                // velocities (TWO `NextDouble`s each); each `Gore.NewGore` call
+                // then consumes `Next(10, 31)` + `Next(-20, 21)`
+                // (`Gore.cs:1401-1402`) — 4 draws × 6 = 24 draws — on this
+                // stream, on both netMode 0 and 1 (the `HitEffect` call is
+                // outside the `:37254` `netMode != 1` gate). a02_0124:
+                // `gore.new_gore` emits the six gores AND consumes the same
+                // 4 draws, so the volley below starts where the C# stream
+                // does (the port's death pass would replay the lane at the
+                // tick tail, long after the volley). c11400/c11401: the C#
+                // value `ai[3] == 301` is kept verbatim; the tick-tail
+                // replay is suppressed through the dedicated latch
+                // `hit_effect_inline_done` instead of the old
+                // `ai[3] = 300.0` counter hack (`death_hit_effect_dispatch`).
+                let anchor = Vec2::new(cx - 10.0, cy - 10.0);
+                for i in 0..6 {
+                    let (rx, ry) = rotated_by_random(0.0, 1.0, 6.2831854820251465, rng);
+                    let vel = Vec2::new(rx * 5.0, ry * 5.0);
+                    gore.new_gore(rng, world, anchor, vel, 728 + i as i32, 1.0);
                 }
                 npcs[me].hit_effect_inline_done = true;
                 // `:37254` — `if (Main.netMode != 1)`: the volley is
@@ -1273,6 +1279,63 @@ mod tests {
             assert_eq!(s.vy, -20.0);
         }
         assert!(out.light.is_some(), "the tail light runs on the death tick");
+    }
+
+    /// a02_0124 (`NPC.cs:83713-83718`) — the tablet's 437/9999 death
+    /// `HitEffect(0, 9999.0)` emits the six 728-733 gores (not just the
+    /// RNG draw burn): anchored at `Center - (10, 10)`, velocity
+    /// `UnitY.RotatedByRandom(TAU) * 5` plus `Gore.NewGore`'s kicks,
+    /// consuming the same 4 draws per gore as C#.
+    #[test]
+    fn a02_0124_tablet_death_emits_six_728_733_gores() {
+        let w = arena();
+        let (mut dust, dust_ctx, mut gore) = fx();
+        let mut pool = [tablet(1600.0, 480.0), devotee(1600.0, 200.0)];
+        pool[0].local_ai[3] = 1.0;
+        pool[0].ai[0] = -1.0;
+        pool[0].ai[2] = 2.0;
+        pool[0].ai[3] = 300.0; // ++ → 301 > 300: the death tick
+        let mut rng = UnifiedRandom::new(83);
+        let out = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, 0, &mut rng, &mut dust, &dust_ctx, &mut gore);
+        assert!(out.died);
+        // The tablet is 54×54 at (1600, 480): Center = (1627, 507),
+        // the anchor = Center - (10, 10) = (1617, 497).
+        let mut mirror = UnifiedRandom::new(83);
+        for i in 0..6 {
+            let angle = mirror.next_double() * 6.2831854820251465
+                - mirror.next_double() * 6.2831854820251465;
+            let (sx, sy) = rotated_by(0.0, 1.0, angle, 0.0, 0.0);
+            let ky = mirror.next_range(10, 31) as f32 * 0.1;
+            let kx = mirror.next_range(-20, 21) as f32 * 0.1;
+            let g = gore.slot(i);
+            assert!(g.active, "gore slot {i} active");
+            assert_eq!(g.gore_type, 728 + i as i32, "gore type 728 + {i}");
+            assert_eq!(g.position, Vec2::new(1617.0, 497.0), "Center - (10,10)");
+            assert_eq!(g.velocity.x, sx * 5.0 + kx, "gore {i} velocity X");
+            assert_eq!(g.velocity.y, sy * 5.0 - ky, "gore {i} velocity Y");
+        }
+        assert_eq!(
+            gore.slots().iter().filter(|g| g.active).count(),
+            6,
+            "exactly the six 728-733 gores"
+        );
+        // The gores are followed by the same-tick death volley: 6 ring
+        // particles (NextFloat + 2 NextDouble) and 20 gates (Next(2) +
+        // gated NextFloat + 2 NextDouble + NextFloat).
+        for _ in 0..6 {
+            let _ = mirror.next_float();
+            let _ = mirror.next_double();
+            let _ = mirror.next_double();
+        }
+        for _ in 0..20 {
+            if mirror.next_max(2) != 0 {
+                let _ = mirror.next_float();
+                let _ = mirror.next_double();
+                let _ = mirror.next_double();
+                let _ = mirror.next_float();
+            }
+        }
+        assert_eq!(rng.peek(), mirror.peek(), "the six gores consume 4 draws each, then the volley census");
     }
 
     /// `:37288-37319` — the devotee: the ×0.93 decay + snap, the

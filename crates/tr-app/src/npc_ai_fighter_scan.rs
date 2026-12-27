@@ -577,16 +577,19 @@ pub(crate) fn fighter_obstacle_scan_g(
                 // plays on EVERY bash; the open request rides the drain
                 // (`world_sim/npcs.rs`), which plays the thud + the
                 // `Door_Opened` cue on the UpdateNPCs stream.
-                npc.wants_door_bash = Some((num198, num199 - 1, npc.facing, flag28));
-                // `:60741-60780` — the open itself: the port is the host
-                // (netMode 0), so the `(netMode != 1 || !flag28) && flag28
-                // && netMode != 1` gate folds to `flag28`. The type-26
+                // `:60741-60780` — the open itself is host-only:
+                // `(netMode != 1 || !flag28) && flag28 && netMode != 1`
+                // reduces to `flag28 && netMode != 1` (A02-0027). The thud
+                // above still fires on a client, the open does not.
+                // The type-26
                 // KillTile arm names no zombie kind. The door (10) open
                 // rides `edit::open_door` in the drain; a refusal sets
                 // `ai[3] = num57` (`:60758`) there. The tall gate (388)
                 // `ShiftTallGate` rides `edit::shift_tall_gate` in the
                 // drain (W4-g4 P4); a refusal sets `ai[3] = num57`
                 // (`:60771`).
+                let open = flag28 && npc.buffs.net_mode != 1;
+                npc.wants_door_bash = Some((num198, num199 - 1, npc.facing, open));
                 // `ShiftTallGate` is PORTED (W4-g24) — the drain shifts it
                 // and plays the pitched 8; the bash counted +2 above.
                 // `ShiftTallGate` rides `edit::shift_tall_gate` in the drain
@@ -929,6 +932,34 @@ mod tests {
         fighter_obstacle_scan(&mut n, &w, &mut UnifiedRandom::new(0));
         assert_eq!(n.ai[1], 10.0, "ai[1] caps at 10");
         assert!(n.wants_door_bash.expect("the second request").3, "the open armed");
+    }
+
+    /// A02-0027 — `NPC.cs:60741-60780`: the door/gate open is host-only
+    /// (`(netMode != 1 || !flag28) && flag28 && netMode != 1`). A client
+    /// (`netMode == 1`) still queues the thud request but with `open = false`
+    /// even when `ai[1]` reached the threshold.
+    #[test]
+    fn a02_0027_client_door_bash_never_opens() {
+        let mut w = ground();
+        let i = w.index(21, 28);
+        w.tiles[i] = Tile { kind: 10, frame_x: 0, frame_y: 0, ..Default::default() };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        w.blood_moon = true; // flag27 false: ai[1] accumulates to 10
+        let mut n = zombie_at(&w, 20);
+        n.buffs.net_mode = 1;
+        n.ai[1] = 8.0;
+        n.ai[2] = 59.0;
+        fighter_obstacle_scan(&mut n, &w, &mut UnifiedRandom::new(0));
+        assert_eq!(n.ai[1], 10.0, "the bash counter still reaches the open threshold");
+        let (tx, ty, _dir, open) = n.wants_door_bash.expect("the thud request");
+        assert_eq!((tx, ty), (21, 28));
+        assert!(!open, "a client never opens the door itself");
+        // Host control: netMode 0 opens on the same fixture.
+        let mut h = zombie_at(&w, 20);
+        h.ai[1] = 8.0;
+        h.ai[2] = 59.0;
+        fighter_obstacle_scan(&mut h, &w, &mut UnifiedRandom::new(0));
+        assert!(h.wants_door_bash.expect("the host request").3, "the host opens");
     }
 
     /// The blood-moon gate (`NPC.cs:60701`): on a NORMAL night the zombie

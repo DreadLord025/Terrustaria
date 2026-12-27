@@ -539,7 +539,7 @@ impl LightningGenerator {
         let Some(t) = world.tile(x, y) else {
             return false;
         };
-        if crate::collision::solid_or_sloped_tile(t, false) {
+        if crate::collision::solid_or_sloped_tile(world, t, false) {
             return true;
         }
         let liquid = t.liquid as i32;

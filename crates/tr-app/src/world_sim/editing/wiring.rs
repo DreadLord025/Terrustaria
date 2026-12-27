@@ -241,9 +241,15 @@ pub(crate) fn use_wiring_tool(app: &mut App, tx: i32, ty: i32) -> bool {
                         glam::Vec2::new(tx as f32 * TILE_PX + 8.0, ty as f32 * TILE_PX + 8.0),
                     );
                 }
-                let ctx = app.spawn_ctx();
-                let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                tr_core::worldgen_dust::kill_actuator_dust(tx, ty, rng, &mut app.dust, &ctx, &app.world);
+                // A06-0073 / `Dust.cs:94-97`: the host (`netMode == 2`)
+                // refuses every `Dust.NewDust` before any draw, and these
+                // calls' arguments (`new Vector2(i*16, j*16), 16, 16, 50`)
+                // draw nothing — skip the puffs and the stream entirely.
+                if !matches!(app.net, crate::app::NetRole::Host(_)) {
+                    let ctx = app.spawn_ctx();
+                    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                    tr_core::worldgen_dust::kill_actuator_dust(tx, ty, rng, &mut app.dust, &ctx, &app.world);
+                }
                 // `Player.cs:47353`: SendData(17, 9) (`KillActuator`).
                 send_wire_edit(app, tx, ty, 9);
                 return true;
@@ -279,9 +285,12 @@ pub(crate) fn use_wiring_tool(app: &mut App, tx: i32, ty: i32) -> bool {
                             glam::Vec2::new(tx as f32 * TILE_PX + 8.0, ty as f32 * TILE_PX + 8.0),
                         );
                     }
-                    let ctx = app.spawn_ctx();
-                    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                    tr_core::worldgen_dust::kill_wire_dust(tx, ty, rng, &mut app.dust, &ctx, &app.world);
+                    // A06-0073 / `Dust.cs:94-97`: host refuses before any draw.
+                    if !matches!(app.net, crate::app::NetRole::Host(_)) {
+                        let ctx = app.spawn_ctx();
+                        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                        tr_core::worldgen_dust::kill_wire_dust(tx, ty, rng, &mut app.dust, &ctx, &app.world);
+                    }
                     // `Player.cs:47358-47373`: SendData(17, 17/13/11/6).
                     send_wire_edit(app, tx, ty, kill_wire_edit_kind(color));
                     return true;
@@ -842,8 +851,8 @@ mod tests {
             twin.rngs.stream(crate::app::RngKey::UpdatePlayers).peek(),
             "the cue's draws precede the drop's"
         );
-        // A refused cut draws nothing.
         let peek = app.rngs.stream(crate::app::RngKey::UpdatePlayers).peek();
+        // A refused cut draws nothing.
         assert!(!use_wiring_tool(&mut app, 10, 19), "the wire is gone");
         assert_eq!(
             app.rngs.stream(crate::app::RngKey::UpdatePlayers).peek(),
@@ -1025,5 +1034,79 @@ mod tests {
         let branch_tail = &after_send[..local_apply];
         assert!(branch_tail.contains("tool_mode: mode"), "masked mode rides 109");
         assert!(branch_tail.contains("return true;"), "the client skips the local apply");
+    }
+
+    /// A06-0073 / `Dust.cs:94-97`: `KillActuator`/`KillWire` dust is refused
+    /// on the host (`Main.netMode == 2`) before any `Dust.NewDust` draw, while
+    /// the world edit and the host-side drop (`Item.NewItem`, `netMode != 1`)
+    /// still run. The host listener (`listener.server = true`, frame.rs host)
+    /// mutes the positioned cue, so the cutter spends nothing on the stream.
+    #[test]
+    fn a06_0073_cutter_host_refuses_dust_before_any_draw() {
+        use tr_core::wiring::WireColor;
+        let host_listener = || crate::sound::Listener {
+            camera_center: (10.0 * TILE_PX, 19.0 * TILE_PX),
+            sound_volume: 1.0,
+            ambient_volume: 1.0,
+            quiet_ambient_sounds: false,
+            game_menu: false,
+            generating_or_loading: false,
+            server: true,
+        };
+        // Actuator arm.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = object_world();
+        app.gfx_quality.max_dust_to_draw = 6000;
+        app.audio.set_listener(host_listener());
+        let i = app.world.index(10, 19);
+        app.world.tiles[i].kind = 1;
+        app.world.tiles[i].flags |= FLAG_ACTIVE | tr_core::tile::FLAG_ACTUATOR;
+        app.inventory[app.selected] = slot(510, 1);
+        app.net = crate::app::NetRole::Host(crate::net::Server::start(0, String::new()).unwrap());
+        let dust_before = app.dust.slots().iter().filter(|d| d.active).count();
+        assert!(use_wiring_tool(&mut app, 10, 19), "the host cuts the actuator");
+        assert!(
+            app.world.tile(10, 19).unwrap().flags & tr_core::tile::FLAG_ACTUATOR == 0,
+            "the actuator came off"
+        );
+        assert!(
+            app.items.iter().any(|d| d.kind == ACTUATOR_ITEM),
+            "netMode != 1: the host still spawns the 849 drop"
+        );
+        assert_eq!(
+            app.dust.slots().iter().filter(|d| d.active).count(),
+            dust_before,
+            "netMode == 2: no dust puffs on the host"
+        );
+        // Wire arm.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = object_world();
+        app.gfx_quality.max_dust_to_draw = 6000;
+        app.audio.set_listener(host_listener());
+        app.world.wires.set(10, 19, WireColor::Red, true);
+        app.inventory[app.selected] = slot(510, 1);
+        app.net = crate::app::NetRole::Host(crate::net::Server::start(0, String::new()).unwrap());
+        let dust_before = app.dust.slots().iter().filter(|d| d.active).count();
+        assert!(use_wiring_tool(&mut app, 10, 19), "the host cuts the wire");
+        assert!(!app.world.wires.get(10, 19, WireColor::Red), "the wire came off");
+        assert!(
+            app.items.iter().any(|d| d.kind == WIRE_ITEM),
+            "netMode != 1: the host still spawns the 530 drop"
+        );
+        assert_eq!(
+            app.dust.slots().iter().filter(|d| d.active).count(),
+            dust_before,
+            "netMode == 2: no dust puffs on the host"
+        );
+        // The two cutter dust arms carry the host pre-draw gate; the item
+        // drop's own RNG draws are legitimate host work.
+        let src = include_str!("wiring.rs").replace("\r\n", "\n");
+        let prod = &src[..src.find("mod tests {").expect("tests module")];
+        let host_gate = "if !matches!(app.net, crate::app::NetRole::Host(_)) {";
+        assert_eq!(
+            prod.matches(host_gate).count(),
+            2,
+            "actuator + wire cutter dust arms refuse the host before any draw"
+        );
     }
 }

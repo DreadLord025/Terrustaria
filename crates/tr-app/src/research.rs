@@ -115,9 +115,14 @@ pub struct ResearchTracker {
     /// item id → teammate name credit the tooltip's context-29 arm prints
     /// (`TryGetTeammateUnlockCredit` `:111-114`, `Main.cs:21745-21749`).
     /// Written by `RegisterItemSacrifice` (`:138-142`) when a teammate's
-    /// sacrifice completes the item; `AnyNewUnlocksFromTeammates` stays
-    /// single-player inert.
+    /// sacrifice completes the item (`any_new_unlocks_from_teammates` arms
+    /// alongside it); the net report caller is unported, single-player inert.
     unlocked_by_teammate: Vec<(u16, String)>,
+    /// `AnyNewUnlocksFromTeammates` (`ItemsSacrificedUnlocksTracker.cs:21`):
+    /// armed when a teammate's sacrifice completes an item (`:140`), cleared
+    /// by `DismissNewlyUnlockedFromTeamMatesIcon` (`:25-28`) and `Reset`
+    /// (`:212`). Not persisted (`Save` writes a literal `false`, `:159`).
+    any_new_unlocks_from_teammates: bool,
     /// `LastEditId` (`ItemsSacrificedUnlocksTracker.cs:23`,
     /// `MarkContentsDirty` `:222-225`): bumps on every successful
     /// registration / reset — the `CheckResearchAchievement` version gate
@@ -159,6 +164,21 @@ impl ResearchTracker {
     /// and reaching the cap marks the kind newly-unlocked (`:135-137`). The
     /// alias remap (`:118-121`) runs before the catalog/persistent lookups.
     pub fn register_sacrifice(&mut self, item_id: u16, stack: u32) {
+        self.register_sacrifice_inner(item_id, stack, None);
+    }
+
+    /// `RegisterItemSacrifice(itemId, amount, player.name)` — the
+    /// `NetCreativeUnlocksPlayerReportModule.cs:31` caller's seam (A10-0064):
+    /// a teammate's reported sacrifice rides the same cap gate as a local
+    /// one; the credit and `AnyNewUnlocksFromTeammates` are written ONLY
+    /// when THIS call completes the item (`ItemsSacrificedUnlocksTracker.cs:
+    /// 135-143`), never on partial progress or an already-full row (`:127-130`).
+    /// Called by the client/host module-7 arm (`app/netmodules.rs`, A09-0151).
+    pub fn register_teammate_unlock(&mut self, item_id: u16, stack: u32, teammate_name: &str) {
+        self.register_sacrifice_inner(item_id, stack, Some(teammate_name));
+    }
+
+    fn register_sacrifice_inner(&mut self, item_id: u16, stack: u32, teammate_name: Option<&str>) {
         let item_id = remap_research_id(item_id); // `:118-121`
         let Some(cap) = sacrifice_cap(item_id) else {
             return; // `:122-125` — no catalog row, no registration
@@ -188,8 +208,25 @@ impl ResearchTracker {
             self.write_row(name, total); // `:132`
         }
         self.last_edit_id = self.last_edit_id.wrapping_add(1); // `MarkContentsDirty` (`:134`)
-        if total >= cap && !self.newly.contains(&item_id) {
-            self.newly.push(item_id); // `:135-137`
+        if total >= cap {
+            if !self.newly.contains(&item_id) {
+                self.newly.push(item_id); // `:135-137`
+            }
+            if let Some(teammate_name) = teammate_name {
+                // `:138-142` — A10-0064: the teammate credit + flag live
+                // inside the completion arm, not on every call.
+                self.any_new_unlocks_from_teammates = true;
+                if let Some((_, name)) = self
+                    .unlocked_by_teammate
+                    .iter_mut()
+                    .find(|(id, _)| *id == item_id)
+                {
+                    *name = teammate_name.to_string();
+                } else {
+                    self.unlocked_by_teammate
+                        .push((item_id, teammate_name.to_string()));
+                }
+            }
         }
     }
 
@@ -203,10 +240,8 @@ impl ResearchTracker {
     /// `MarkContentsDirty` (`:151-154`). Unlike `Load` (`:184-187`) and
     /// `RegisterItemSacrifice` (`:118-121`) there is NO alias remap here: the
     /// C# keys `_sacrificeCountByItemPersistentId` with the wire's persistent
-    /// id verbatim.
-    // The NetCreativeUnlocksModule wire body (netglue module 5) consumes it;
-    // the wire itself is still unmapped (`app/netmodules.rs:32`).
-    #[allow(dead_code)]
+    /// id verbatim. Called by the module-5 client arm (`app/netmodules.rs`,
+    /// A09-0151; `NetCreativeUnlocksModule.cs:23-26`).
     pub fn set_sacrifice_count_directly(&mut self, name: &str, count: i32) {
         let value = count.clamp(0, 9999); // `Utils.Clamp(sacrificeCount, 0, 9999)` (`:148`)
         self.write_row(name, value); // `:149` — last-wins dictionary write
@@ -254,23 +289,18 @@ impl ResearchTracker {
             .map(|(_, name)| name.as_str())
     }
 
-    /// `_unlockedByTeammate[itemId] = teammateName` (`RegisterItemSacrifice`
-    /// `:118-121`, `:138-142`): the teammate-credit write — the
-    /// `NetCreativeUnlocksPlayerReportModule.cs:31` caller's seam. Remaps
-    /// the id first (`:118-121`).
-    #[allow(dead_code)] // the net report module caller is still unported
-    pub fn register_teammate_unlock(&mut self, item_id: u16, teammate_name: &str) {
-        let item_id = remap_research_id(item_id); // `:118-121`
-        if let Some((_, name)) = self
-            .unlocked_by_teammate
-            .iter_mut()
-            .find(|(id, _)| *id == item_id)
-        {
-            *name = teammate_name.to_string();
-        } else {
-            self.unlocked_by_teammate
-                .push((item_id, teammate_name.to_string()));
-        }
+    /// `AnyNewUnlocksFromTeammates` (`ItemsSacrificedUnlocksTracker.cs:21`):
+    /// armed by a teammate's completing sacrifice (`:140`).
+    #[allow(dead_code)] // the notification-icon callers (CreativeUI.cs:172, UICreativePowersMenu.cs:486) are unported
+    pub fn any_new_unlocks_from_teammates(&self) -> bool {
+        self.any_new_unlocks_from_teammates
+    }
+
+    /// `DismissNewlyUnlockedFromTeamMatesIcon` (`ItemsSacrificedUnlocksTracker.cs:25-28`):
+    /// clears the flag only — `_unlockedByTeammate` stays.
+    #[allow(dead_code)] // the powers-menu dismiss caller (UICreativePowersMenu.cs:445) is unported
+    pub fn dismiss_newly_unlocked_from_teammates_icon(&mut self) {
+        self.any_new_unlocks_from_teammates = false;
     }
 
     /// `_sacrificesCountByItemIdCache`'s raw read, keyed by the credited net
@@ -312,6 +342,7 @@ impl ResearchTracker {
         self.rows.clear(); // `_sacrificeCountByItemPersistentId.Clear()` (`:211`)
         self.newly.clear(); // `Reset` (`:208-216`)
         self.unlocked_by_teammate.clear(); // `_unlockedByTeammate.Clear()` (`:213`)
+        self.any_new_unlocks_from_teammates = false; // `AnyNewUnlocksFromTeammates = false` (`:212`)
         self.last_edit_id = self.last_edit_id.wrapping_add(1); // `MarkContentsDirty` (`:215`)
     }
 
@@ -401,6 +432,7 @@ impl ResearchTracker {
         self.rows.clear(); // `_sacrificeCountByItemPersistentId` starts empty
         self.newly.clear(); // `_newlyUnlocked` starts empty
         self.unlocked_by_teammate.clear(); // fresh tracker ctor (`:30-37`)
+        self.any_new_unlocks_from_teammates = false; // fresh tracker ctor (`:30-37`)
         self.last_edit_id = 0; // fresh tracker ctor (`ItemsSacrificedUnlocksTracker.cs:36`)
         for (name, count) in pairs {
             // The net-id reverse lookup: the NAMES row whose string matches.
@@ -516,10 +548,14 @@ pub fn research_tooltip_rows(
     // per channel (XNA `Color.Lerp`), G = 105 + 15 = 120, B = 180 + 7 = 187.
     let journey = [1.0, 120.0 / 255.0, 187.0 / 255.0, 1.0];
     if have < needed {
+        // A10-0065 / `Main.cs:21741`: C#'s unchecked `needed - have` wraps for
+        // an extreme negative loaded row; saturate so a debug build does not
+        // panic on i32 overflow (the same guard as `register_sacrifice`'s `:131`).
+        let remaining = needed.saturating_sub(have);
         lines.push((
             crate::lang::text_args(
                 "CommonItemTooltip.CreativeSacrificeNeeded",
-                &[(needed - have).to_string()],
+                &[remaining.to_string()],
             ),
             journey,
         ));
@@ -855,18 +891,24 @@ mod tests {
         research_tooltip_rows(29, 3, &t, 8, None, &mut lines);
         assert!(lines.is_empty());
         // Tracker credit: `RegisterItemSacrifice`'s teammate arm stores the
-        // name under the remapped id and the context-29 tooltip arm reads it
-        // through `teammate_unlock_credit` (`Main.cs:21745-21749`).
-        t.register_teammate_unlock(8, "Bob");
+        // name under the remapped id only when THIS sacrifice completes the
+        // item (`:135-143`), and the context-29 tooltip arm reads it through
+        // `teammate_unlock_credit` (`Main.cs:21745-21749`). A10-0064: the
+        // old unconditional call on the already-full `t` is now a no-op, so
+        // the completing sacrifice runs on a fresh tracker.
+        let mut mate = ResearchTracker::default();
+        mate.register_teammate_unlock(8, 100, "Bob");
         let mut lines = Vec::new();
-        let credit = t.teammate_unlock_credit(8);
+        let credit = mate.teammate_unlock_credit(8);
         assert_eq!(credit, Some("Bob"));
-        research_tooltip_rows(29, 3, &t, 8, credit, &mut lines);
+        research_tooltip_rows(29, 3, &mate, 8, credit, &mut lines);
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].0, "Research completed by Bob");
-        // Reset clears the credit (`_unlockedByTeammate.Clear()`, `:213`).
-        t.reset();
-        assert_eq!(t.teammate_unlock_credit(8), None);
+        // Reset clears the credit (`_unlockedByTeammate.Clear()`, `:213`) and
+        // the teammate flag (`:212`).
+        mate.reset();
+        assert_eq!(mate.teammate_unlock_credit(8), None);
+        assert!(!mate.any_new_unlocks_from_teammates());
     }
 
     // ---- W4-f30: the research family (progression 45) ---------------------
@@ -961,5 +1003,91 @@ mod tests {
         app.enter_loaded_world();
         let row = app.achievements.list.iter().find(|a| a.name == "TRASH_COMPACTOR").unwrap();
         assert!(row.completed, "the past-half catalogue fires 45 on entry");
+    }
+
+    // ---- fix6 (M599): A10-0064 / A10-0065 ---------------------------------
+
+    /// A10-0064 / `RegisterItemSacrifice` (`ItemsSacrificedUnlocksTracker.cs:
+    /// 116-144`): a teammate's reported sacrifice rides the cap gate — the
+    /// credit and `AnyNewUnlocksFromTeammates` arm ONLY when this call
+    /// completes the item; partial progress writes neither, an already-full
+    /// row is refused (`:127-130`), and the alias remap runs first.
+    #[test]
+    fn a10_0064_teammate_credit_only_on_completing_sacrifice() {
+        let mut t = ResearchTracker::default();
+        // Partial progress: count registers, no credit, no flag.
+        t.register_teammate_unlock(8, 40, "Bob");
+        assert_eq!(t.sacrificed(8), 40);
+        assert!(!t.is_newly_researched(8), "partial never arms newly (:135-137)");
+        assert_eq!(t.teammate_unlock_credit(8), None);
+        assert!(!t.any_new_unlocks_from_teammates());
+        // The completing report: credit + flag + newly.
+        t.register_teammate_unlock(8, 60, "Bob");
+        assert_eq!(t.sacrificed(8), 100, "clamped at the cap (:131)");
+        assert!(t.is_newly_researched(8));
+        assert_eq!(t.teammate_unlock_credit(8), Some("Bob"));
+        assert!(t.any_new_unlocks_from_teammates());
+        // An already-full row is refused before the teammate write (:127-130).
+        t.register_teammate_unlock(8, 5, "Eve");
+        assert_eq!(t.teammate_unlock_credit(8), Some("Bob"), "the old credit stands");
+        // A local sacrifice never sets the teammate credit/flag.
+        let mut local = ResearchTracker::default();
+        local.register_sacrifice(8, 100);
+        assert_eq!(local.teammate_unlock_credit(8), None);
+        assert!(!local.any_new_unlocks_from_teammates());
+        // A capless kind registers nothing (:122-125).
+        let mut capless = ResearchTracker::default();
+        capless.register_teammate_unlock(6196, 999, "Bob");
+        assert_eq!(capless.teammate_unlock_credit(6196), None);
+        assert!(!capless.any_new_unlocks_from_teammates());
+        // Alias remap (:118-121): ClosedVoidBag (5325) credits VoidLens (4131).
+        let mut alias = ResearchTracker::default();
+        let cap = sacrifice_cap(4131).expect("VoidLens has a cap row");
+        alias.register_teammate_unlock(5325, cap, "Alice");
+        assert_eq!(alias.teammate_unlock_credit(4131), Some("Alice"));
+        assert_eq!(alias.teammate_unlock_credit(5325), None, "raw key (:111-114)");
+        assert!(alias.any_new_unlocks_from_teammates());
+        // Dismiss clears only the flag (`:25-28`), the credit stays.
+        alias.dismiss_newly_unlocked_from_teammates_icon();
+        assert!(!alias.any_new_unlocks_from_teammates());
+        assert_eq!(alias.teammate_unlock_credit(4131), Some("Alice"));
+        // Reset clears both (`:212-213`).
+        let mut armed = ResearchTracker::default();
+        armed.register_teammate_unlock(8, 100, "Bob");
+        assert!(armed.any_new_unlocks_from_teammates());
+        armed.reset();
+        assert!(!armed.any_new_unlocks_from_teammates());
+        assert_eq!(armed.teammate_unlock_credit(8), None);
+        // Load fills a fresh tracker: the flag and credit clear.
+        let mut reloaded = ResearchTracker::default();
+        reloaded.register_teammate_unlock(8, 100, "Bob");
+        assert!(reloaded.any_new_unlocks_from_teammates());
+        reloaded.load_pairs(&[("Torch".to_string(), 100)]);
+        assert!(!reloaded.any_new_unlocks_from_teammates());
+        assert_eq!(reloaded.teammate_unlock_credit(8), None);
+    }
+
+    /// A10-0065 / `Main.cs:21741`: `amountNeededTotal - amountWeHave` with a
+    /// loaded `creativeTracker` row near `i32::MIN` overflows i32. The C#
+    /// wraps unchecked (release); the port saturates so a debug build does
+    /// not panic while drawing the tooltip.
+    #[test]
+    fn a10_0065_tooltip_needed_subtraction_saturates_on_i32_min_row() {
+        let _g = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::test_register_source(
+            "Terraria.Localization.Content.en-US.Items.json",
+            r#"{ "CommonItemTooltip": {
+                    "CreativeSacrificeNeeded": "Research {0} more to unlock duplication" } }"#,
+        );
+        let mut t = ResearchTracker::default();
+        t.load_pairs(&[("Torch".to_string(), i32::MIN)]);
+        assert_eq!(t.sacrificed(8), i32::MIN, "the raw loaded row (:188)");
+        let mut lines = Vec::new();
+        research_tooltip_rows(0, 3, &t, 8, None, &mut lines);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(
+            lines[0].0,
+            format!("Research {} more to unlock duplication", i32::MAX),
+        );
     }
 }

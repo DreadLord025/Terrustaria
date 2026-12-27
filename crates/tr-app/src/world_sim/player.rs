@@ -287,6 +287,9 @@ pub(crate) fn grant_mechanical_accs(
                 continue;
             }
             refresh_mechanical_acc_from_item_type(p, slot.kind);
+            // A01-0014 — `Player.cs:13021`: the same bank4 walk also runs
+            // `RefreshInfoAccsFromItemType(type2)` for the allowed kinds.
+            p.refresh_info_accs_from_item_type(slot.kind);
         }
     }
     // `GrantArmorBenefits` over the ten functional armor slots
@@ -506,8 +509,14 @@ pub(crate) fn player_input(
     // The `useTurn` direction lock's inputs (`Player.cs:19950`): the swing
     // state and the held item's `useTurn` flag, both read fresh each tick.
     let item_in_use = app.swing > 0.0;
-    let held_use_turn = crate::registry::get(app.inventory[app.selected].kind)
-        .is_some_and(|d| d.use_turn);
+    // A05-0157: the cursor stack is the held item while `selected == 58`
+    // (`Player.HeldItem` = `inventory[selectedItem]`, `Player.cs:3840`/`:5125`).
+    let held_kind = if app.selection.cursor_selected {
+        app.mouse_item.kind
+    } else {
+        app.inventory[app.selected].kind
+    };
+    let held_use_turn = crate::registry::get(held_kind).is_some_and(|d| d.use_turn);
     if map_open || text_input {
         // `PlayerInput.cs:1516-1519`: while `WritingText` the C# clears the
         // pressed-key list, so every movement/mana/buff trigger is inert. The
@@ -610,11 +619,21 @@ pub(crate) fn update_golf_state(
     golf_state: &mut tr_core::golf_state::GolfState,
     inventory: &[crate::item::ItemSlot],
     selected: usize,
+    cursor_selected: bool,
+    mouse_item: crate::item::ItemSlot,
     projectiles: &crate::projectile::ProjectilePool,
     local_id: i32,
 ) {
-    let held = inventory
-        .get(selected)
+    // A05-0157 / `GolfState.cs:125-133`: `Main.LocalPlayer.HeldItem` is
+    // `inventory[selectedItem]`, and `Player.ItemCheck` writes
+    // `inventory[58] = Main.mouseItem` (`Player.cs:3840`, `:5125`) — the port's
+    // `selection.cursor_selected` / `mouse_item` override.
+    let slot = if cursor_selected {
+        Some(mouse_item)
+    } else {
+        inventory.get(selected).copied()
+    };
+    let held = slot
         .filter(|s| s.count > 0)
         .map(|s| s.kind)
         .unwrap_or(0);
@@ -837,7 +856,7 @@ macro_rules! drain_hurt_tail {
                     while let Some(amount) = $p.take_mana_effect() {
                         let text = amount.to_string();
                         let size = match $app.lookups.combat_text_font.as_ref() {
-                            Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
+                            Some(f) => crate::ui::text::font_text_size(f, &text),
                             None => [text.chars().count() as f32 * 8.0, 10.0],
                         };
                         // C# `new Rectangle((int)position.X, (int)position.Y,
@@ -903,7 +922,7 @@ macro_rules! drain_hurt_tail {
                             $app.lookups.combat_text_font.as_ref()
                         };
                         let size = match font {
-                            Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
+                            Some(f) => crate::ui::text::font_text_size(f, &text),
                             None => [text.chars().count() as f32 * 8.0, 10.0],
                         };
                         // C# `new Rectangle((int)position.X, (int)position.Y,
@@ -1051,13 +1070,16 @@ fn drain_forbidden_storm(app: &mut App) {
     let center = Vec2::new(cx, cy);
     let magic_damage = p.magic_damage;
     let minion_damage = p.minion_damage;
+    // A05-0076 / `Player.cs:57560` + `:57645`: C# uses `whoAmI` for the scan
+    // and `Main.myPlayer` as the spawn owner — the local net slot, not 0.
+    let owner = app.local_id as u8;
     // `:57556-57564` — every active 656 Sandnado owned by the local player.
     let list: Vec<usize> = app
         .projectiles
         .slots()
         .iter()
         .enumerate()
-        .filter(|(_, q)| q.active && q.kind == 656 && q.owner == 0)
+        .filter(|(_, q)| q.active && q.kind == 656 && q.owner == owner)
         .map(|(i, _)| i)
         .collect();
     // `:57565-57566` — the friendly sandstorm gate + the zero-rest fallback.
@@ -1187,7 +1209,7 @@ fn drain_forbidden_storm(app: &mut App) {
     // `:57634-57642` — reload the existing Sandnado(s).
     for &i in &list {
         if let Some(q) = app.projectiles.slots_mut().get_mut(i) {
-            if q.active && q.kind == 656 && q.owner == 0 && !(q.ai[0] >= 780.0) {
+            if q.active && q.kind == 656 && q.owner == owner && !(q.ai[0] >= 780.0) {
                 q.ai[0] = 780.0 + q.ai[0] % 60.0;
                 q.net_update = true;
             }
@@ -1202,7 +1224,7 @@ fn drain_forbidden_storm(app: &mut App) {
         .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
     app.projectiles.spawn_with_data_ai_owned(
         656,
-        0,
+        owner,
         rest.x - hw,
         rest.y - hh,
         0.0,
@@ -1279,6 +1301,14 @@ pub(crate) fn update_player_frames(app: &mut App) {
     }
     if let (Some(p), world) = (app.player.as_mut(), &app.world) {
         p.update_frames(world);
+        // A05-0159 / `Player.cs:28516`: `UpdateAdvancedShadows` runs at the
+        // Player.Update tail AFTER `ItemCheckWrapped` (`:28498`) and
+        // `PlayerFrame` (`:28499`) — the live path reaches here after the
+        // ItemCheck port (`update_editing`). Dead players run `UpdateDead`
+        // instead of the `Player.Update` tail.
+        if !p.dead {
+            p.update_advanced_shadows();
+        }
     }
 }
 
@@ -1330,6 +1360,109 @@ fn apply_damage_to_npc_fold(
     tr_core::damage::strike_npc_damage(damage + pen, n_def, crit)
 }
 
+/// `CanNPCBeHitByPlayerOrPlayerProjectile(nPC)`'s critter shield
+/// (`Player.cs:20658-20674`): `dontHurtCritters` skips a `CountsAsCritter` NPC
+/// except one that has turned hostile — `IsCritterThatIsHostileToPlayers`
+/// (`NPC.cs:19861-19869`: `CritterThatCanTurnOnPlayers[type]` && `aiStyle == 3`).
+/// A05-0080: the Dead Cells ground-pound lane shares this with the sibling
+/// collision lanes.
+fn critter_shield_blocks(n: &crate::npc::Npc, critter_shield: bool) -> bool {
+    if !critter_shield {
+        return false;
+    }
+    let hostile_critter = n.ai_style_override.unwrap_or_else(|| n.kind.ai_style()) == 3
+        && crate::npc_ai3_speeds::TURN_CRITTERS.contains(&n.kind.cs_id());
+    crate::projectile::COUNTS_AS_CRITTER.contains(&n.kind.cs_id()) && !hostile_critter
+}
+
+/// A05-0077 — `Player.OnHit` (`Player.cs:6909-7016`) for a victim NPC: the
+/// first half of `Player.ApplyDamageToNPC` (`:20588`) before the armour-pen
+/// add. Ported families in C# order: TryTracking, Titanium Storm 908,
+/// Hallowed dodge 59 + Palladium regen 58, Stardust Cell 613→614, the
+/// Orichalcum petal 221 and the Crystal Leaf 227 (the same set the Inferno
+/// aura and melee lanes run). All RNG draws ride `UpdatePlayers`.
+fn on_hit_npc(app: &mut App, p: &mut Player, idx: usize) {
+    let me = app.local_id as u8;
+    crate::ui::bars::request_tracking(app.npcs[idx].uid);
+    let (ncx, ncy) = app.npcs[idx].center();
+    let victim_chaseable = crate::projectile::chaseable(&app.npcs[idx]);
+    let victim_vel = Vec2::new(app.npcs[idx].vx, app.npcs[idx].vy);
+    let victim_blocked =
+        app.npcs[idx].spawned_from_statue || app.npcs[idx].kind.net_id() == 488;
+    let cooldown_blocked = p.titanium_storm_cooldown > 0;
+    if p.titanium_storm_on_hit(victim_blocked || cooldown_blocked) {
+        let (cx, cy) = p.center();
+        let (hw, hh) =
+            crate::projectile::proj_data(crate::projectile::TITANIUM_STORM_SHARD)
+                .map_or((7.0, 7.0), |d| (d.w * 0.5, d.h * 0.5));
+        app.projectiles.spawn_with_data_ai_owned(
+            908,
+            me,
+            cx - hw,
+            cy - hh,
+            0.0,
+            0.0,
+            50,
+            15.0,
+            0.0,
+            0.0,
+        );
+    }
+    p.on_hit_dodge_grant();
+    if p.stardust_minion {
+        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        for i in 0..app.projectiles.slots().len() {
+            let fire = {
+                let pr = &app.projectiles.slots()[i];
+                pr.active
+                    && pr.owner == me
+                    && pr.kind == crate::projectile::STARDUST_CELL
+                    && !(pr.local_ai[1] > 0.0)
+                    && rng.next_range(0, 2) == 0
+            };
+            if !fire {
+                continue;
+            }
+            let (px, py, owner, shot_damage) = {
+                let pr = &app.projectiles.slots()[i];
+                (
+                    pr.pos.x + pr.w * 0.5,
+                    pr.pos.y + pr.h * 0.5,
+                    pr.owner,
+                    pr.damage / 3,
+                )
+            };
+            let mut vector = Vec2::new(ncx - px, ncy - py);
+            if vector.length() > 0.0 {
+                vector = vector.normalize();
+            }
+            vector *= 20.0;
+            let (hw, hh) = crate::projectile::proj_data(
+                crate::projectile::STARDUST_CELL_MINION_SHOT,
+            )
+            .map_or((8.0, 8.0), |d| (d.w * 0.5, d.h * 0.5));
+            app.projectiles.spawn_with_data_ai_owned(
+                crate::projectile::STARDUST_CELL_MINION_SHOT,
+                owner,
+                px - hw,
+                py - hh,
+                vector.x,
+                vector.y,
+                shot_damage,
+                0.0,
+                0.0,
+                idx as f32,
+            );
+            app.projectiles
+                .set_local_ai1(i, 30.0 + rng.next_range(0, 4) as f32 * 10.0);
+        }
+    }
+    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+    app.projectiles.petal_on_hit(p, ncx, ncy, rng);
+    app.projectiles
+        .crystal_leaf_on_hit(p, ncx, ncy, victim_chaseable, victim_vel);
+}
+
 /// c13409 — `Player.CollideWithNPCs` (`Player.cs:20521-20554`): the FIRST
 /// eligible NPC in `app.npcs` struck by the box `(rx, ry, rw, rh)` takes
 /// `ApplyDamageToNPC(nPC, damage, knockback, num2, crit: false, null,
@@ -1368,16 +1501,8 @@ fn collide_with_npcs(
                 false
             } else {
                 // `CanNPCBeHitByPlayerOrPlayerProjectile(nPC)` (no projectile):
-                // the dontHurtCritters shield.
-                let hostile_critter =
-                    n.ai_style_override.unwrap_or_else(|| n.kind.ai_style()) == 3
-                        && crate::npc_ai3_speeds::TURN_CRITTERS
-                            .contains(&n.kind.cs_id());
-                let critter_block = crate::projectile::COUNTS_AS_CRITTER
-                    .contains(&n.kind.cs_id())
-                    && critter_shield
-                    && !hostile_critter;
-                if critter_block {
+                // the dontHurtCritters shield (A05-0080 shared helper).
+                if critter_shield_blocks(n, critter_shield) {
                     false
                 } else {
                     let (nw, nh) = n.size();
@@ -1417,6 +1542,10 @@ fn collide_with_npcs(
             let (dealt, _) = tr_core::bestiary::banner_effect(banner, expert);
             amount = (amount as f32 * dealt) as i32;
         }
+        // A05-0077 / `Player.cs:20588`: `OnHit(npc.Center.X, npc.Center.Y,
+        // npc)` between the banner scale and the armour-pen add (Titanium
+        // Storm, dodge/regen, Stardust Cell, petal, Crystal Leaf).
+        on_hit_npc(app, p, idx);
         // A02-0020 / `Player.cs:20588-20592` + `NPC.cs:82222`: armor
         // penetration then the defence fold (`crit: false` from
         // `CollideWithNPCs`, `Player.cs:20545`).
@@ -1436,8 +1565,246 @@ fn collide_with_npcs(
         if landed {
             app.npcs[idx].hurt_cd = prev_hurt_cd;
         }
+        // A05-0077 / `Player.cs:20597-20605`: `lastCreatureHit` =
+        // `BannerSystem.NPCtoBanner(npc.BannerID())` when `>= 0`.
+        // `accDreamCatcher`'s `addDPS(dmg)` has no DPS-meter state in the
+        // port, and `OnKillNPC(ref attempt, null)` is a no-op for a null
+        // external source (`:20608-20621` acts only on item 5096 / gravestone
+        // projectiles).
+        if banner >= 0 {
+            p.last_creature_hit = banner;
+        }
         app.npcs[idx].immune[owner_idx] = npc_immune;
         p.give_immune_time_for_collision_attack(player_immune);
+    }
+}
+
+// ---- A01-0022: `MinecartDiggerHelper.TryDigging` (`MinecartDiggerHelper.cs:10-56`) ----
+
+/// `MinecartDiggerHelper.GetExpectedDirections` (`MinecartDiggerHelper.cs:123-141`):
+/// `(expectedStartLeft, expectedStartRight, expectedEndLeft, expectedEndRight)`
+/// from the X delta (−1 / +1) and the Y delta (`num`). A zero X delta leaves
+/// every expectation unconstrained.
+fn digger_expected_directions(
+    start: (i32, i32),
+    end: (i32, i32),
+) -> (Option<i32>, Option<i32>, Option<i32>, Option<i32>) {
+    let num = end.1 - start.1;
+    let num2 = end.0 - start.0;
+    let (mut start_left, mut start_right, mut end_left, mut end_right) = (None, None, None, None);
+    if num2 == -1 {
+        start_left = Some(num);
+        end_right = Some(-num);
+    }
+    if num2 == 1 {
+        start_right = Some(num);
+        end_left = Some(-num);
+    }
+    (start_left, start_right, end_left, end_right)
+}
+
+/// `MinecartDiggerHelper.AlreadyLeadsIntoWantedTrack`
+/// (`MinecartDiggerHelper.cs:99-121`) + `DoTheTracksConnectProperly` (`:143-146`):
+/// both cells are active tracks (314) and each meets the expected side
+/// offsets derived from the pair.
+fn digger_already_leads_into_wanted_track(
+    world: &tr_core::World,
+    from: (i32, i32),
+    to: (i32, i32),
+) -> bool {
+    let is_active_track = |p: (i32, i32)| {
+        world
+            .tile(p.0, p.1)
+            .is_some_and(|t| t.active() && t.kind == 314)
+    };
+    if !is_active_track(from) || !is_active_track(to) {
+        return false;
+    }
+    let (start_left, start_right, end_left, end_right) = digger_expected_directions(from, to);
+    crate::minecart::get_are_expectations_for_sides_met(world, from, start_left, start_right)
+        && crate::minecart::get_are_expectations_for_sides_met(world, to, end_left, end_right)
+}
+
+/// `MinecartDiggerHelper.CorrectTrackConnections` (`MinecartDiggerHelper.cs:148-161`):
+/// re-fit both endpoint tracks (when still active tracks) through
+/// `Minecart.TryFittingTileOrientation`.
+fn digger_correct_track_connections(
+    world: &mut tr_core::World,
+    start: (i32, i32),
+    end: (i32, i32),
+) {
+    let (start_left, start_right, end_left, end_right) = digger_expected_directions(start, end);
+    let is_active_track = |w: &tr_core::World, p: (i32, i32)| {
+        w.tile(p.0, p.1)
+            .is_some_and(|t| t.active() && t.kind == 314)
+    };
+    if is_active_track(world, start) {
+        crate::minecart::try_fitting_tile_orientation(world, start, start_left, start_right);
+    }
+    if is_active_track(world, end) {
+        crate::minecart::try_fitting_tile_orientation(world, end, end_left, end_right);
+    }
+}
+
+/// `MinecartDiggerHelper.CanGetPastTile` (`MinecartDiggerHelper.cs:172-188`):
+/// `CheckTileBreakability == 0`, not a surviving 470/475 (and not a stocked
+/// chest/dresser through `can_kill_tile`), and for an active cell not a
+/// pre-hardmode altar (26) nor a `CanKillTile` refusal.
+fn digger_can_get_past_tile(world: &tr_core::World, x: i32, y: i32) -> bool {
+    if tr_core::edit::check_tile_breakability(world, x, y) != 0 {
+        return false;
+    }
+    if tr_core::edit::tile_470_475_survives(world, x, y) {
+        return false;
+    }
+    let Some(tile) = world.tile(x, y) else {
+        return false;
+    };
+    if tile.active()
+        && ((tile.kind == 26 && !world.hard_mode)
+            || !tr_core::edit::can_kill_tile(world, x, y, |_, _| false))
+    {
+        return false;
+    }
+    true
+}
+
+/// `Player.HasEnoughPickPowerToHurtTile` (`Player.cs:54554-54569`):
+/// `GetBestPickaxe` (`:40492-40503`, inventory 0..50, `stack > 0`, `pick > 0`,
+/// first wins ties) then `GetPickaxeDamage(...) != 0`.
+fn digger_has_pick_power(app: &App, x: i32, y: i32) -> bool {
+    let mut best: Option<i32> = None;
+    for slot in app.inventory.iter().take(50) {
+        if slot.count == 0 {
+            continue;
+        }
+        let Some(def) = crate::registry::get(slot.kind) else {
+            continue;
+        };
+        let pick = i32::from(def.pick);
+        if pick > 0 && best.is_none_or(|b| pick > b) {
+            best = Some(pick);
+        }
+    }
+    let Some(pick_power) = best else {
+        return false;
+    };
+    let Some(tile) = app.world.tile(x, y) else {
+        return false;
+    };
+    let w = super::editing::pick_world(app);
+    tr_core::tool::pickaxe_damage(
+        x,
+        y,
+        pick_power,
+        tile.kind,
+        i32::from(tile.frame_x),
+        i32::from(tile.frame_y),
+        &w,
+        |tx, ty| app.world.tile(tx, ty).copied(),
+    ) != 0
+}
+
+/// `MinecartDiggerHelper.FindMinecartTrackItem` (`MinecartDiggerHelper.cs:73-89`):
+/// the first slot in 0..58 holding item 2340 with `stack > 0`, skipping the
+/// selected slot while the use timers are live (`itemAnimation > 0 ||
+/// reuseDelay > 0 || itemTime > 0`).
+fn digger_find_track_slot(app: &App, p: &Player) -> Option<usize> {
+    let busy = p.item_animation_active || app.reuse_delay > 0.0 || app.item_time > 0.0;
+    for (i, slot) in app.inventory.iter().enumerate().take(58) {
+        if app.selected == i && busy {
+            continue;
+        }
+        if slot.kind == 2340 && slot.count > 0 {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// `MinecartDiggerHelper.TryDigging` (`GameContent/MinecartDiggerHelper.cs:10-56`),
+/// drained from `TryUsingDiggerCart` (`Player.cs:20306`, `:20313-20334`).
+/// `(point_x, point_y)` is `trackWorldPosition.ToTileCoordinates()`;
+/// `digDirectionY` is zeroed unconditionally (`:12`), so the search column is
+/// `point2.Y - 4 ..= point2.Y` one tile ahead in `dig_direction_x`. The tick
+/// only passes `&World`, so the world/inventory writes run here on the
+/// `UpdatePlayers` stream (the port's drain seam).
+fn digger_cart_try_digging(
+    app: &mut App,
+    p: &mut Player,
+    point_x: i32,
+    point_y: i32,
+    dig_direction_x: i32,
+) {
+    // `:14` — `Framing.GetTileSafely(point).type != 314 || (double)point.Y < Main.worldSurface`.
+    if !app
+        .world
+        .tile(point_x, point_y)
+        .is_some_and(|t| t.kind == 314)
+        || (point_y as f64) < app.world.world_surface
+    {
+        return;
+    }
+    let point2 = (point_x + dig_direction_x, point_y);
+    // `:21` — the straight target and (digDirectionY == 0) the ±1 Y probes.
+    if digger_already_leads_into_wanted_track(&app.world, (point_x, point_y), point2)
+        || digger_already_leads_into_wanted_track(&app.world, (point_x, point_y), (point2.0, point2.1 - 1))
+        || digger_already_leads_into_wanted_track(&app.world, (point_x, point_y), (point2.0, point2.1 + 1))
+    {
+        return;
+    }
+    // `:25-40` — `num = 5`; `point4.Y = point3.Y - 4`; every row must be
+    // passable and within the best pickaxe's power.
+    let top_y = point2.1 - 4;
+    for y in top_y..=point2.1 {
+        if !digger_can_get_past_tile(&app.world, point2.0, y)
+            || !digger_has_pick_power(app, point2.0, y)
+        {
+            return;
+        }
+    }
+    // `:41` — `if (CanConsumeATrackItem(player))`.
+    let Some(slot) = digger_find_track_slot(app, p) else {
+        return;
+    };
+    // `:44-47` — `MineTheTileIfNecessary` on each row: an active cell is
+    // `WorldGen.KillTile`d (+ the SP-discarded 17 send).
+    for y in top_y..=point2.1 {
+        if app.world.tile(point2.0, y).is_some_and(|t| t.active()) {
+            let _ = tr_core::edit::kill_tile(
+                &mut app.world,
+                point2.0,
+                y,
+                false,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            );
+        }
+    }
+    // `:48` — `ConsumeATrackItem`: `stack--`; zero → `TurnToAir`.
+    {
+        let item = &mut app.inventory[slot];
+        item.count = item.count.saturating_sub(1);
+        if item.count == 0 {
+            *item = crate::item::EMPTY_SLOT;
+        }
+    }
+    // `:49` — `PlaceATrack`: `WorldGen.PlaceTile(x, y, 314, mute: false,
+    // forced: false, Main.myPlayer, 0)` (+ the SP-discarded 17 send). The
+    // placed front −1 takes its neighbourhood frame through the
+    // `SquareTileFrame` 314 wake (`refit_tracks_around`).
+    if tr_core::edit::place_tile(&mut app.world, point2.0, point2.1, 314) {
+        crate::minecart::refit_tracks_around(
+            &mut app.world,
+            point2.0,
+            point2.1,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        );
+    }
+    // `:50` — `player.velocity.X = MathHelper.Clamp(player.velocity.X, -1f, 1f);`.
+    p.vx = p.vx.clamp(-1.0, 1.0);
+    // `:51-54` — `if (!DoTheTracksConnectProperly(point, point2)) CorrectTrackConnections(point, point2);`.
+    if !digger_already_leads_into_wanted_track(&app.world, (point_x, point_y), point2) {
+        digger_correct_track_connections(&mut app.world, (point_x, point_y), point2);
     }
 }
 
@@ -1492,6 +1859,12 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         // dodge animation counter decays one per tick.
         if rp.brain_of_confusion_dodge_animation_counter > 0 {
             rp.brain_of_confusion_dodge_animation_counter -= 1;
+        }
+        // A09-0287 / `Player.cs:17023-17025` (`UpdateDead`): a dead peer's
+        // `deadTime` ticks once per update, driving `CanSpectate`'s
+        // `SpectatingLingerAfterDeath` (180) window; `158 Spawn` resets it.
+        if rp.dead {
+            rp.dead_time = rp.dead_time.saturating_add(1);
         }
     }
     // a08-r01-4 — `Player.ZoneDesert`/`ZoneSnow` are `SceneMetrics` copies
@@ -1555,6 +1928,15 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
     // live under the open map. A text field, by contrast, clears the whole
     // pressed list (`PlayerInput.cs:1516-1519`), so these edges are gated.
     let live_player = app.player.as_ref().is_some_and(|p| !p.dead && !p.ghost);
+    // A09-0207 — `Player.cs:24922-24933` (ghost/dead early returns) precede
+    // the `Main.myPlayer` map-input block (`:24943-25165`, incl. the wheel
+    // zoom `:25369-25377`): the dead/ghost branches below return before
+    // `flush_map_wheel_zoom`. Drop the queued wheel detents on those ticks
+    // like `PlayerInput.ScrollWheelDelta`'s per-update reset, so a scroll on
+    // the death screen cannot leak into the first respawn tick.
+    if !live_player {
+        app.map_wheel_pending = 0.0;
+    }
     let (sw, sh) = app.screen_size();
     let mouse_world = app.mouse_world(Vec2::new(sw, sh));
     // `Main.MouseOversClear` (`Main.cs:17310` -> `:47742-47752`) + the sign
@@ -1963,6 +2345,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     mouse,
                     player_pos: (p.x, p.y),
                     player_h: p.height,
+                    player_w: p.width,
                     tile_range_x: p.tile_range_x() as i32,
                     tile_range_y: p.tile_range_y() as i32,
                     wet: p.wet,
@@ -2100,11 +2483,15 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         // (`Main.cs:59650-59657`) the sun-scorch scan reads; stamped beside
         // the zone snapshot (same one-tick scan latency).
         p.scene_echo_monolith = app.scene_metrics.echo_monolith;
-        // `Player.HasGardenGnomeNearby` (`Player.cs:16828-16831`,
+        // `Player.HasGardenGnomeNearby` (`Player.cs:16828-16832`,
         // `UpdateBiomes`): the SceneMetrics tile-567 marker copies into
-        // the player's +0.2 luck input (`RecalculateLuck` `:29393-29396`).
-        // The `luckNeedsSync` diff half is net-only. W4-e26.
-        p.luck_state.has_garden_gnome_nearby = app.scene_metrics.has_garden_gnome;
+        // the player's +0.2 luck input (`RecalculateLuck` `:29393-29396`),
+        // and a flip raises `luckNeedsSync` (A09-0206; the 134 packet).
+        let gnome_nearby = app.scene_metrics.has_garden_gnome;
+        if p.luck_state.has_garden_gnome_nearby != gnome_nearby {
+            p.luck_needs_sync = true;
+            p.luck_state.has_garden_gnome_nearby = gnome_nearby;
+        }
         // `LanternNight.LanternsUp` (`LanternNight.cs:17-27`) — the
         // +0.3 lantern-night luck input (`RecalculateLuck` `:29389-29392`):
         // the S1-F-14 scheduler state reads through the same property the
@@ -2249,6 +2636,10 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                         Some((&mut app.dust, &spawn_ctx)),
                         &app.world,
                     );
+                    // A09-0208 — `BroadcastOrRequestParticleSpawn(<member>Recharge)`
+                    // (`Player.cs:28612/28617/28622`): local burst above, then
+                    // the `NetParticlesModule` send/broadcast.
+                    crate::snapping_stone::net_recharge_broadcast(&app.net, p, app.local_id);
                 }
                 crate::projectile_harpy_charm::update_harpy_charm_mut(
                     p,
@@ -2277,14 +2668,27 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     &spawn_ctx,
                     using_or_reusing,
                 );
+                // A05-0078 — `Player.cs:24808-24840`: the manaHeat ambient
+                // dust block sits BEFORE the ghost early return (`:24922-24926`);
+                // run it here before `Ghost()` resets `manaHeat = 1f` (`:18694`).
+                p.mana_heat_ambient();
+                if let Some(b) = p.take_mana_heat_dust() {
+                    crate::player_dust2::mana_heat_ambient(
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                        &mut app.dust,
+                        &spawn_ctx,
+                        &app.world,
+                        &b,
+                    );
+                }
                 p.update_minion_target(&app.npcs);
                 p.ghost_tick(&app.world, raw_input);
                 // `Player.Ghost`'s `ResetEffects()` (`Player.cs:6710`) calls
                 // `ResetProjectileCaches()` (`:18911`); the ghost branch
-                // returns before the live tick's cache refresh, so mirror it
-                // here.
+                // returns with the caches zeroed — `UpdateProjectileCaches`
+                // runs only in the dead branch (`:24930-24931`), never on a
+                // ghost tick (A01-0068 / Player.cs:24922-24926).
                 p.reset_projectile_caches();
-                p.update_projectile_caches(&app.projectiles);
             });
             app.player_step = player_step;
             return;
@@ -2293,6 +2697,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         // runs the respawn-timer tick instead of the normal simulation. The
         // boss check reads the live NPC list; the danger-NPC gate reads the
         // `DangerThatPreventsOtherDangers` set + the invasion group.
+        let mut torch_identity_push = false;
         if p.dead {
             // `Player.KillMe` -> `PlayDeathSound()` (`Player.cs:39247`): the
             // cue was resolved in `start_death_mp` while `voiceOverride` and
@@ -2368,6 +2773,10 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                         Some((&mut app.dust, &spawn_ctx)),
                         &app.world,
                     );
+                    // A09-0208 — `BroadcastOrRequestParticleSpawn(<member>Recharge)`
+                    // (`Player.cs:28612/28617/28622`): local burst above, then
+                    // the `NetParticlesModule` send/broadcast.
+                    crate::snapping_stone::net_recharge_broadcast(&app.net, p, app.local_id);
                 }
                 // `Player.cs:24743` — Update_HarpyCharm right after
                 // Update_SnappingStone (`:24742`), before Update_AmmoCycler
@@ -2409,6 +2818,19 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                 // run in the `Main.myPlayer` block BEFORE the `dead` early
                 // return, so a dead local player still drops a stale minion
                 // rest/attack target.
+                // A05-0078 — `Player.cs:24808-24840`: the manaHeat ambient
+                // dust block sits BEFORE the dead early return (`:24927-24933`);
+                // run it here before `UpdateDead()` resets `manaHeat = 1f` (`:17096`).
+                p.mana_heat_ambient();
+                if let Some(b) = p.take_mana_heat_dust() {
+                    crate::player_dust2::mana_heat_ambient(
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                        &mut app.dust,
+                        &spawn_ctx,
+                        &app.world,
+                        &b,
+                    );
+                }
                 // `Player.cs:16875-16878`: `UpdateBiomes`' dead arm re-arms
                 // the funkytown cooldown on every dead tick.
                 p.funkytown_achievement_check_cooldown = 100;
@@ -2438,8 +2860,14 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                         })
                         .collect();
                 }
+                // A01-0046 — `Player.cs:17169-17179`: the dead tick's live
+                // input copy + releaseLeft/releaseRight refresh is gated on
+                // `!drawingPlayerChat && !editSign && !editChest && !blockInput`
+                // — the port's `text_input` fold.
+                let live_dead_input = (!text_input).then_some(raw_input);
                 respawn_now = p.update_dead_seeded(
                     raw_input.jump,
+                    live_dead_input,
                     boss_near,
                     danger_near,
                     moon_event_live,
@@ -2472,8 +2900,10 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // `EndOngoingTorchGodEvent`, `Player.cs:38855-38858`): the
             // `start_death` call queued it; the tile loop lands here
             // (zero RNG). The dead player's `update_dead` never reaches
-            // `update_luck`, so this is the abort's only drain.
-            crate::torch_god::drain_pending(
+            // `update_luck`, so this is the abort's only drain; the
+            // `EndOngoingTorchGodEvent` identity push (`:17825-17828`) is
+            // forwarded below, after the player borrow ends (A01-0029).
+            torch_identity_push = crate::torch_god::drain_pending(
                 p,
                 &mut app.world,
                 &mut app.projectiles,
@@ -2587,8 +3017,80 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // the draw-time snap owns every frame's camera.
             // W4-d80 — `Player.cs:17079`: the dead path's sizzle play/follow
             // (the counter ticked in `update_dead`'s tail).
+            // A01-0029 — `EndOngoingTorchGodEvent`'s `netMode == 1`
+            // SendData(4) tail (`Player.cs:17825-17828`) from the death abort.
+            if torch_identity_push {
+                app.send_player_identity_push();
+            }
             update_sizzle_audio(app);
             return;
+        }
+        // A05-0079 — `Player.cs:24934` + `:16881-16888` (`TrySpawningFaelings`)
+        // at the live-path head AFTER the ghost/dead early returns: the
+        // `ZoneShimmer` rising edge (`_wasInShimmerZone` mirror, `Main.netMode
+        // != 1`) spawns the Shimmerfly 677 burst; the latch is stamped every
+        // live tick.
+        {
+            let zone_shimmer = app.scene_metrics.zone_shimmer;
+            if !p.was_in_shimmer_zone
+                && zone_shimmer
+                && crate::bug_net::role_net_mode(&app.net) != 1
+            {
+                // `NPC.Spawner.SpawnFaelings` (`NPC.cs:5978-6016`): the local
+                // player is the zone sender; `GetSpawnArea` reads the held
+                // item / scope + the dual-dungeon seed bands (`NPC.cs:938-967`)
+                // and `CheckNotSpawningOnScreen` walks every active player slot.
+                let player_pos = (p.x, p.y);
+                let player_center = p.center();
+                let dual = app
+                    .world
+                    .micro_seeds
+                    .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS);
+                let area = crate::spawner::SpawnAreaInputs {
+                    selected_item: p.held_item_kind,
+                    scope: p.scope,
+                    dual_dungeons_seed: dual,
+                    zone_overworld_height: app.scene_metrics.zone_overworld_height,
+                    zone_sky_height: app.scene_metrics.zone_sky_height,
+                };
+                let mut screen_players: Vec<crate::spawner::ScreenPlayer> =
+                    Vec::with_capacity(1 + app.remote_players.len());
+                screen_players.push(crate::spawner::ScreenPlayer {
+                    center: player_center,
+                    inside_unbreakable_walls: dual && app.scene_metrics.inside_unbreakable_walls,
+                });
+                let mut ids: Vec<u32> = app.remote_players.keys().copied().collect();
+                ids.sort_unstable();
+                for pid in ids {
+                    let peer = &app.remote_players[&pid];
+                    let c = (
+                        peer.x + crate::player::WIDTH * 0.5,
+                        peer.y + crate::player::HEIGHT * 0.5,
+                    );
+                    screen_players.push(crate::spawner::ScreenPlayer {
+                        center: c,
+                        inside_unbreakable_walls: dual
+                            && tr_core::scene::inside_unbreakable_walls(
+                                &app.world,
+                                (c.0 / tr_core::TILE_PX) as i32,
+                                (c.1 / tr_core::TILE_PX) as i32,
+                            ),
+                    });
+                }
+                let spawned = crate::spawner::spawn_faelings(
+                    &app.world,
+                    &mut app.npcs,
+                    player_pos,
+                    area,
+                    player_center,
+                    &screen_players,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                );
+                if spawned > 0 {
+                    app.world_key = None;
+                }
+            }
+            p.was_in_shimmer_zone = zone_shimmer;
         }
         // `AllowsRespawnTimerSkip` is a death-screen gate: alive again, the
         // flag and the prompt's counter clear (`Main.cs:45374-45376`'s else).
@@ -2740,11 +3242,14 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // a rope ticks no held sprite at all, and holdStyle 8 refuses while
             // `spectating < 0` (the normal single-player state; the port's
             // `ghost` is the closest stand-in, not used here).
+            // A05-0158 — `CanVisuallyHoldItem` (`Player.cs:50907-50910`): the
+            // holdStyle-4 arm also refuses with reversed gravity.
             let can_visually_hold = !p.pulley
                 && !mounted_blocks_hold
                 && !petting_blocks_hold
                 && hold_style != 8
-                && (hold_style != 4 || (p.vy == 0.0 && !p.mount.is_active()));
+                && (hold_style != 4
+                    || (p.vy == 0.0 && !p.mount.is_active() && p.grav_dir != -1.0));
             // The hooks' centroid relative to the body centre
             // (`Player.cs:36497-36503`): the C# averages ONLY the registered
             // attached hooks (`grappling[0..grapCount]`), not every aiStyle-7
@@ -2836,6 +3341,11 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         let pre_move_center = app.player.as_ref().map(|pl| pl.center());
         let mut player_owned = app.player.take().expect("the player borrow");
         let p = &mut player_owned;
+        // A01-0029 — the Torch God event's `netMode == 1` SendData(4) identity
+        // re-push raised by `torch_god::drain_pending` inside this tick; sent
+        // once `app.player` is restored below (`own_player_info` reads the
+        // live `happyFunTorchTime`, `NetMessage.cs:185`).
+        let mut live_torch_identity_push = false;
         player_step.tick(dt, |_step| {
             // c26681 — this is a full player tick: arm the ItemCheck Revolver
             // block consumed by `update_editing` after the movement closure.
@@ -2967,6 +3477,10 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     Some((&mut app.dust, &spawn_ctx)),
                     &app.world,
                 );
+                // A09-0208 — `BroadcastOrRequestParticleSpawn(<member>Recharge)`
+                // (`Player.cs:28612/28617/28622`): local burst above, then the
+                // `NetParticlesModule` send/broadcast.
+                crate::snapping_stone::net_recharge_broadcast(&app.net, p, app.local_id);
             }
             // W4-f20 F7 — `Player.Update_HarpyCharm` (`Player.cs:28651-28662`,
             // called at `:24743` right after Update_SnappingStone): the charm
@@ -3061,8 +3575,9 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                 app.rain.is_raining(),
                 Some(&app.wind),
                 app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                // W4-g10 FINAL — `UpdatePettingAnimal`'s roster + talk latch.
-                &app.npcs,
+                // W4-g10 FINAL — `UpdatePettingAnimal`'s roster + talk latch;
+                // A01-0004 — also mutable for the in-tick Inferno aura scan.
+                &mut app.npcs,
                 app.talk_npc,
                 // `FocusHelper.AllowRain && !Main.mapFullscreen` (the Eyebrella drip).
                 app.window_focused && !app.game_paused && !map_open,
@@ -3090,6 +3605,19 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                         .chain(app.equip.ammo.iter())
                         .any(|s| s.kind == 4743),
                 }),
+                // A01-0004 — the Inferno aura scan's App-side seam: the
+                // `UpdateBuffs` buff-116 arm (`Player.cs:10287-10311`) runs
+                // the ring INSIDE the tick at its C# slot (right after
+                // `update_buff_frame`, before the accessory pass /
+                // `UpdateEquips` / regen / movement), on this same
+                // `UpdatePlayers` stream. The sink's `Audio` rides
+                // `QuickGrappleInputs.audio`.
+                Some(crate::player::InfernoAuraInputs {
+                    metrics: &app.scene_metrics,
+                    texts: &mut app.combat_texts,
+                    font: app.lookups.combat_text_font.as_ref(),
+                    net_mode: crate::bug_net::role_net_mode(&app.net),
+                }),
                 // `PlayerFrame` (`Player.cs:28499`) is deferred to
                 // `update_player_frames` after the ItemCheck port.
                 false,
@@ -3106,6 +3634,23 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             if let Some((style, x, y, pitch_roll)) = p.take_music_box_cue() {
                 app.audio.play_npc_item_cue_prepitched(
                     style,
+                    x,
+                    y,
+                    pitch_roll,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                );
+            }
+            // A01-0049 — `Player.ApplyWilsonBeard` (`Player.cs:16081-16095`):
+            // write the grown beard (5104 -> 5105 -> 5106, `SetDefaults`) back
+            // into the live armor slot and play the Item60 cue at Center (the
+            // in-tick `Next(-6, 7)` pitch roll already rode the UpdatePlayers
+            // stream; the audio-side prepitched play runs here).
+            if let Some((slot, item)) = p.take_beard_armor() {
+                app.equip.armor[slot] = item;
+            }
+            if let Some((x, y, pitch_roll)) = p.take_beard_cue() {
+                app.audio.play_npc_item_cue_prepitched(
+                    60,
                     x,
                     y,
                     pitch_roll,
@@ -3204,14 +3749,21 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // + RNG ran inside `update_luck` (the C# call position), the
             // writes land here in the same fixed step (the `pending_*`
             // convention). Zero draws — the field-wise split keeps the
-            // closure's `p` borrow apart from the app fields.
-            crate::torch_god::drain_pending(
+            // closure's `p` borrow apart from the app fields. A01-0029 — the
+            // Torch God `netMode == 1` SendData(4) tails (`Player.cs:18182-18185`
+            // trigger, `:17967-17970` event end, `:17825-17828`
+            // `EndOngoingTorchGodEvent`): the identity re-push itself runs
+            // after `app.player` is restored (the player is a local here, so
+            // `own_player_info` could not read the live flags mid-tick).
+            if crate::torch_god::drain_pending(
                 p,
                 &mut app.world,
                 &mut app.projectiles,
                 &mut app.items,
                 app.local_id as u8,
-            );
+            ) {
+                live_torch_identity_push = true;
+            }
             if run_eligible && p.vy == 0.0 {
                 run_pixels += (p.x - run_x0).abs();
             }
@@ -3273,10 +3825,10 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     }
                 }
                 p.pending_hungry_sounds = 0;
-                // W4-f12 gap 2 / A05-0011 — the Inferno aura's NPC damage ring
-                // (`Player.cs:10287-10339`, `UpdateBuffs` `:25747`) now drains
-                // at its C# slot below: after `Yoraiz0rEye` (`:25670`) and
-                // before the `UpdateEquips` (`:25814`) drains.
+                // A01-0004 — the Inferno aura's NPC damage ring
+                // (`Player.cs:10287-10311`) no longer drains after the tick: the
+                // scan runs inside `update_with_grapple_pooled` right after the
+                // `update_buff_frame` 116 arm (the C# `UpdateBuffs` slot).
             }
             // F5-4 - the regen tick (`update_survival`, `Player.cs:26161`/
             // `:26179`) and the accessory/imbue buff arms (`:25747`) now
@@ -3637,6 +4189,13 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                         Some(&mut app.audio),
                     );
                 }
+                // A09-0208 — `RequestParticleSpawn(clientOnly: false,
+                // DeadCellsDownDashExplosion, ...)` (`Player.cs:29032-29036`)
+                // ships `NetParticlesModule` after the local spawn.
+                app.net_send_particle(
+                    crate::orch_dispatch::d54_kind::DEAD_CELLS_DOWN_DASH_EXPLOSION,
+                    &settings,
+                );
                 let owner = app.local_id as u8;
                 for idx in 0..app.npcs.len() {
                     let (dir, dmg) = {
@@ -3645,10 +4204,9 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                             continue;
                         }
                         // `CanNPCBeHitByPlayerOrPlayerProjectile(nPC)` (no
-                        // projectile): the critter shield (`:20669`).
-                        if gp.critter_shield
-                            && crate::projectile::COUNTS_AS_CRITTER.contains(&n.kind.cs_id())
-                        {
+                        // projectile): the critter shield (`:20665-20670`), with
+                        // the hostile-critter exemption — A05-0080.
+                        if critter_shield_blocks(n, gp.critter_shield) {
                             continue;
                         }
                         // `Vector2 vector = nPC.Center - Center;
@@ -3706,71 +4264,12 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     &b,
                 );
             }
-            // W4-f12 gap 2 / A05-0011 — the Inferno aura's NPC damage ring
-            // (`Player.cs:10287-10339`): the roster scan `UpdateBuffs`
-            // (`:25747`) runs AFTER `Yoraiz0rEye` (`:25670`) and BEFORE the
-            // `UpdateEquips` (`:25814`) lanes. The strike requests drain onto
-            // the HitEffect/probe + hit-sound seams inside the scan (the C#
-            // order: combat text inside the scan, then `HitEffect`'s probe
-            // roll, then the sound).
-            {
-                let damage_tick = p.inferno_counter % 60 == 0;
-                // C# `ApplyDamageToNPC` runs per NPC inside the Inferno
-                // roster loop (`Player.cs:10308-10311`), so each struck
-                // NPC's combat text, `HitEffect` probe roll and hit-sound
-                // pitch must draw before the next NPC's `OnHit` / text. The
-                // sink runs those seam draws right after each landed strike,
-                // inside the scan (`NPC.cs:82480`, `:82543-82546`).
-                // `NPC.cs:90487` — the probe block is host-only (`Main.netMode != 1`).
-                let probe_net_mode = crate::bug_net::role_net_mode(&app.net) as i32;
-                let audio = &mut app.audio;
-                let mut drain = move |npcs: &mut [crate::npc::Npc],
-                                       idx: usize,
-                                       rng: &mut tr_core::UnifiedRandom| {
-                    // `StrikeNPC_Inner`'s `HitEffect` tail (`NPC.cs:82474-82480`)
-                    // runs BEFORE the hit sound: the Destroyer body's probe
-                    // gate rides the strike's stream (the melee/proj
-                    // precedent).
-                    let mech_queen_up =
-                        crate::world_sim::npcs::mech_queen_anchor(npcs).is_some();
-                    if let Some(anchor) =
-                        crate::npc_ai_style37::probe_launch_on_hit(&mut npcs[idx], rng, mech_queen_up, probe_net_mode)
-                    {
-                        npcs[idx].wants_probe = Some(anchor);
-                    }
-                    // `NPC.StrikeNPC`'s hit-sound arm (`NPC.cs:82482-82545`,
-                    // S1-E-21 wave C + W4-c13 / a08-bia01-3): the type-1
-                    // voice-override switch (its chicken `Next(5)` draws on
-                    // this stream), else the kind's own `HitSound` at
-                    // `base.position` — the same dispatch the melee lane uses
-                    // (`editing.rs:14869-14883`), AFTER the HitEffect probe
-                    // roll. The pitch draws ride the stream only after each
-                    // attenuation gate passed.
-                    let (nx, ny) = (npcs[idx].x, npcs[idx].y);
-                    let cue = npcs[idx].strike_hit_cue(rng);
-                    match cue {
-                        Some(crate::npc::NpcHitCue::Kind(c)) => {
-                            audio.play_npc_hit_sound(c, nx, ny, rng);
-                        }
-                        Some(crate::npc::NpcHitCue::Voice(v)) => {
-                            audio.play_npc_voice_hit(v, nx, ny, rng);
-                        }
-                        None => {}
-                    }
-                };
-                crate::buff_inferno_aura::inferno_aura_scan_with_sink(
-                    p,
-                    &mut app.projectiles,
-                    &mut app.npcs,
-                    damage_tick,
-                    &app.scene_metrics,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    &mut app.combat_texts,
-                    app.lookups.combat_text_font.as_ref(),
-                    crate::bug_net::role_net_mode(&app.net),
-                    &mut drain,
-                );
-            }
+            // A01-0004 — the Inferno aura's NPC damage ring
+            // (`Player.cs:10287-10339`) no longer drains here: the scan runs
+            // INSIDE the player tick at its C# `UpdateBuffs` slot (the buff
+            // 116 arm, right after `update_buff_frame` and before the
+            // accessory pass / `UpdateEquips` / regen / movement) in
+            // `player.rs::update_with_grapple_pooled`.
             // c26660 — `Player.DoEyebrellaRainEffect` runs inside `UpdateEquips`
             // (`Player.cs:13171`, BEFORE `ApplyEquipFunctional`'s glass-slipper
             // dust `:14481`, the Solar burst `:16488` and `UpdateLifeRegen`
@@ -3837,6 +4336,36 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     &spawn_ctx,
                     &app.world,
                     &b,
+                );
+            }
+            // A01-0053 — `ShimmerUnstuckHelper.Update` (`ShimmerUnstuckHelper.cs:
+            // 37-43`): the zero-time `ShimmerTownNPC` broadcast at `player.Bottom`
+            // (`BroadcastOrRequestParticleSpawn`): `Spawn_ShimmerTownNPC`
+            // (`ParticleOrchestrator.cs:2263-2324`) = 20 sparkle draws + 20
+            // type-308 dust + the Item29 play, on the `UpdatePlayers` stream.
+            // C# slot `Player.cs:25827` (after `UpdateLuck`, before
+            // `mount.UpdateEffects` `:25837` → the ability cues below).
+            if let Some(pos) = p.pending_shimmer_unstuck.take() {
+                crate::orch_dust_town::shimmer_town_npc(
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    &mut app.dust,
+                    &spawn_ctx,
+                    &app.world,
+                    pos,
+                    Some(&mut app.audio),
+                );
+                // A09-0208 — `BroadcastOrRequestParticleSpawn(ShimmerTownNPC)`
+                // (`ShimmerUnstuckHelper.cs:39`, `Player.cs:29111-29127`): the
+                // local burst just ran; send/broadcast the `NetParticlesModule`.
+                let settings = crate::orchestrator_dust::OrchestraSettings {
+                    position: pos,
+                    movement: Vec2::ZERO,
+                    info: 0,
+                    invoker: app.local_id as u8,
+                };
+                app.net_send_particle(
+                    crate::orch_dispatch::d54_kind::SHIMMER_TOWN_NPC,
+                    &settings,
                 );
             }
             // c26652 — the Santank ability cues (`Mount.cs:3313` Item89 gift /
@@ -3923,6 +4452,16 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                         Some(&mut app.audio),
                         Some(&mut app.gore),
                     );
+                    // A09-0208 — `RequestParticleSpawn(clientOnly: false,
+                    // Digestion, ...)` (`Player.cs:19034-19038`) sends
+                    // `NetParticlesModule` (invoker = Main.myPlayer = local slot).
+                    let settings = crate::orchestrator_dust::OrchestraSettings {
+                        position: Vec2::new(mcx, mcy),
+                        movement: Vec2::new(movement.x, 0.0),
+                        info: 0,
+                        invoker: app.local_id as u8,
+                    };
+                    app.net_send_particle(crate::orch_dispatch::d54_kind::DIGESTION, &settings);
                 }
                 let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
                 let vx = rng.next_range(-30, 31) as f32 * 0.1;
@@ -3975,7 +4514,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             while let Some(amount) = p.take_heal_effect() {
                 let text = amount.to_string();
                 let size = match app.lookups.combat_text_font.as_ref() {
-                    Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
+                    Some(f) => crate::ui::text::font_text_size(f, &text),
                     None => [text.chars().count() as f32 * 8.0, 10.0],
                 };
                 // c26664/c26665 — `Player.cs:4513` builds an INT `Rectangle`
@@ -4171,6 +4710,14 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     c.player_immune,
                 );
             }
+            // A01-0022 — `Player.cs:20306` + `MinecartDiggerHelper.TryDigging`
+            // (`GameContent/MinecartDiggerHelper.cs:10-56`): the Digger Cart
+            // (mount 39) dig requests queued by `TryUsingDiggerCart` at the
+            // `HorizontalMovement` tail, drained BEFORE `MowTheLawn`
+            // (`:20307-20310`) as in C#.
+            for d in p.take_digger_cart_dig() {
+                digger_cart_try_digging(app, p, d.tx, d.ty, d.direction);
+            }
             // W4-e1 — the Lawn Mower puff (20320). MowTheLawn is the TAIL of
             // HorizontalMovement (`:20307-20311`, inside `:19884`, called
             // at `:26873`) — it runs AFTER the fast-run particles
@@ -4221,16 +4768,9 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                                 false
                             } else {
                                 // `CanNPCBeHitByPlayerOrPlayerProjectile(nPC)`
-                                // (no projectile): the dontHurtCritters shield.
-                                let hostile_critter =
-                                    n.ai_style_override.unwrap_or_else(|| n.kind.ai_style()) == 3
-                                        && crate::npc_ai3_speeds::TURN_CRITTERS
-                                            .contains(&n.kind.cs_id());
-                                let critter_block = crate::projectile::COUNTS_AS_CRITTER
-                                    .contains(&n.kind.cs_id())
-                                    && critter_shield
-                                    && !hostile_critter;
-                                if critter_block {
+                                // (no projectile): the dontHurtCritters shield
+                                // (A05-0080 shared helper).
+                                if critter_shield_blocks(n, critter_shield) {
                                     false
                                 } else {
                                     let (nw, nh) = n.size();
@@ -4298,13 +4838,16 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     }
                 }
                 // c13361/c13362 — `:20475-20485`: `rectangle.X -= direction *
-                // 10`, then `ItemCheck_CutTiles(HeldItem, rect, ignore,
-                // cutExtraTiles: true)` (tileCut + the bonus 233,
-                // `WorldGen.CanCutTile`, `WorldGen.KillTile` via break_tile;
-                // 4049 is not 1786/213/5295, and the ignore list folds None —
-                // dont_hurt_nature has no granter), then `MowGrassTile(vector)`
+                // 10`, then `ItemCheck_GetTileCutIgnoreList` +
+                // `ItemCheck_CutTiles(HeldItem, rect, ignore, cutExtraTiles:
+                // true)` (tileCut + the bonus 233, `WorldGen.CanCutTile`,
+                // `WorldGen.KillTile` via break_tile; 4049 is not
+                // 1786/213/5295, and the ignore list is the player's
+                // `dontHurtNature` → `IgnoreDontHurtNature` or None,
+                // A09-0169), then `MowGrassTile(vector)`
                 // and, when that cell is not `WorldGen.SolidTile`, the
                 // `MowGrassTile(vector + (0, 16))` probe (`:20488-20519`).
+                let dont_hurt_nature = p.dont_hurt_nature;
                 let cut_x = rx - b.facing * 10;
                 let min_x = (cut_x / 16).clamp(0, app.world.width);
                 let max_x = ((cut_x + rw) / 16 + 1).clamp(0, app.world.width);
@@ -4318,6 +4861,11 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                             continue;
                         }
                         if !(tr_core::tileobject::tile_cut(t.kind) || t.kind == 233) {
+                            continue;
+                        }
+                        if dont_hurt_nature
+                            && tr_core::tiledata::SET_IGNORE_DONT_HURT_NATURE.has(t.kind)
+                        {
                             continue;
                         }
                         if !tr_core::tileobject::can_cut_tile(&app.world, i, j) {
@@ -4695,16 +5243,9 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                             false
                         } else {
                             // `CanNPCBeHitByPlayerOrPlayerProjectile(nPC)`
-                            // (no projectile): the dontHurtCritters shield.
-                            let hostile_critter =
-                                n.ai_style_override.unwrap_or_else(|| n.kind.ai_style()) == 3
-                                    && crate::npc_ai3_speeds::TURN_CRITTERS
-                                        .contains(&n.kind.cs_id());
-                            let critter_block = crate::projectile::COUNTS_AS_CRITTER
-                                .contains(&n.kind.cs_id())
-                                && critter_shield
-                                && !hostile_critter;
-                            if critter_block {
+                            // (no projectile): the dontHurtCritters shield
+                            // (A05-0080 shared helper).
+                            if critter_shield_blocks(n, critter_shield) {
                                 false
                             } else {
                                 let (nw, nh) = n.size();
@@ -4829,6 +5370,11 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                             contact_good_world,
                         );
                     }
+                    // A02-0026 — `NPC.ApplyInteraction` (`NPC.cs:82250-82257`,
+                    // `:80920-81005`): the thorns/cactus reflect's owner
+                    // interaction fans out to the carrier and the boss-family
+                    // siblings, exactly like the pooled `strike_projectile`.
+                    crate::npc::Npc::drain_pending_interaction(&mut app.npcs, idx);
                     drain_hurt_tail!(app, p, spawn_ctx, npc_buff_drain);
                 }
             }
@@ -4888,6 +5434,56 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                         );
                     }
                 }
+            }
+            // A05-0081 — `Player.TryToShimmerUnstuck()` (`Player.cs:27810`,
+            // right after the `ApplyTouchDamage` block): the `timeShimmering`
+            // accumulation and the `ShimmerUnstuck` rescue. Its `ShimmerTownNPC`
+            // particle and `Teleport` effect pair drain here (the one-shot
+            // particle queue is cleared at the pooled tick head, so it must not
+            // wait for the next tick).
+            p.try_to_shimmer_unstuck(&app.world);
+            if let Some(pos) = p.pending_shimmer_unstuck.take() {
+                crate::orch_dust_town::shimmer_town_npc(
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    &mut app.dust,
+                    &spawn_ctx,
+                    &app.world,
+                    pos,
+                    Some(&mut app.audio),
+                );
+                // A09-0208 — `BroadcastOrRequestParticleSpawn(ShimmerTownNPC)`
+                // (`ShimmerUnstuckHelper.cs:39`, `Player.cs:29111-29127`): the
+                // local burst just ran; send/broadcast the `NetParticlesModule`.
+                let settings = crate::orchestrator_dust::OrchestraSettings {
+                    position: pos,
+                    movement: Vec2::ZERO,
+                    info: 0,
+                    invoker: app.local_id as u8,
+                };
+                app.net_send_particle(
+                    crate::orch_dispatch::d54_kind::SHIMMER_TOWN_NPC,
+                    &settings,
+                );
+            }
+            if let Some((ox, oy, nx, ny, style, e2, ei, mult)) = p.take_teleport_effect() {
+                let req = crate::main_dust::PlayerTeleportReq {
+                    old_x: ox,
+                    old_y: oy,
+                    new_x: nx,
+                    new_y: ny,
+                    style,
+                    extra_info2: e2,
+                    extra_info: ei,
+                    mult,
+                    key: crate::app::RngKey::UpdatePlayers,
+                };
+                crate::main_dust::player_teleport_effects(
+                    app,
+                    &req,
+                    p.width as i32,
+                    p.height as i32,
+                );
+                teleport_effect_req = Some(req);
             }
             // The touch/lava hurt lane (`Player.cs:27807` / `:27902`) follows
             // the movement drains; the fall/petrify lane already drained at the
@@ -5453,6 +6049,14 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         player_step.cap_backlog();
         app.player_step = player_step;
         app.player = Some(player_owned);
+        // A01-0029 — the Torch God event's `netMode == 1` SendData(4) tails
+        // (`Player.cs:18182-18185` trigger, `:17967-17970` event end,
+        // `:17825-17828` `EndOngoingTorchGodEvent`): re-push the `4 PlayerInfo`
+        // now that the live player is back in `app` (it carries the fresh
+        // `happyFunTorchTime`, `NetMessage.cs:185`).
+        if live_torch_identity_push {
+            app.send_player_identity_push();
+        }
         // `Player.UpdateMinionTarget`'s Stardust Guardian rest-spot dust ring
         // (`Player.cs:57767-57781`): the tick queued the rest point +
         // miscCounter; replay the three type-135 dusts on the UpdatePlayers
@@ -5688,12 +6292,18 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
     // implementation (the duplicate `tick_sign_range_close` call is gone).
     crate::signs::sign_tick(app);
     if map_open {
-        // The C# wraps the whole fullscreen-map input block in
-        // `!drawingPlayerChat && !editSign && !editChest && !blockInput`
-        // (`Player.cs:24946`); `text_input` already folds the chat/search
-        // editors and the sign/chest rename keyboards.
         if !text_input {
+            // The C# wraps the whole fullscreen-map input block in
+            // `!drawingPlayerChat && !editSign && !editChest && !blockInput`
+            // (`Player.cs:24946`); `text_input` already folds the chat/search
+            // editors and the sign/chest rename keyboards.
             app.update_map_input();
+        } else {
+            // A09-0389 — `Main.cs:56847-56866,56894-56920`: the fullscreen-map
+            // left-button drag and the scale/pos clamp are the `DrawMap` half,
+            // outside the `!drawingPlayerChat` input gate, so they keep
+            // running while chat/text input is open over the map.
+            app.update_map_drag();
         }
     } else {
         // `Player.cs:25087-25126`: the same input block's not-fullscreen arm
@@ -5705,6 +6315,9 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
     // `PlayerInput.ScrollWheelDelta`. Consume the queued wheel deltas once
     // here (and clear them when the map is closed).
     app.flush_map_wheel_zoom();
+    // A09-0229 — `Player.cs:32085-32090`: the hotbar wheel `Select` runs once
+    // per update from the summed `ScrollWheelDelta`; flush the frame queue.
+    app.flush_hotbar_wheel();
     // W4-d80 — `Player.cs:25815`: the live path's sizzle play/follow (the
     // counter ticked in `update_with_grapple`'s `UpdateSunScorch` position).
     update_sizzle_audio(app);
@@ -5843,6 +6456,57 @@ mod tests {
             p.vx.abs() > vx_typing.abs(),
             "the player accelerates again after the chat closes"
         );
+    }
+
+    /// A01-0047 — `Player.Ghost` (`Player.cs:6712-6725`): the five flight
+    /// controls are copied from the live triggers ONLY while no text input
+    /// owns the keyboard (`!drawingPlayerChat && !editSign && !editChest &&
+    /// !blockInput`); otherwise they are zeroed. The world-sim folds that gate
+    /// into `raw_input` (`!text_input`, `player_input` -> all-false under the
+    /// chat/sign/chest/search editors), so a hardcore ghost with the chat open
+    /// holds still instead of flying.
+    #[test]
+    fn a01_0047_ghost_input_is_gated_by_text_modal_state() {
+        let mut app = flow_app(None, vec![], vec![]);
+        // The 640 px `Player.Ghost` world-margin clamps (`Player.cs:6811`)
+        // need a world taller than 2x640 px (the 8x8 flow stub would pin the
+        // ghost to the bottom margin and zero its vy).
+        app.world = World::new("ghost".into(), 200, 200);
+        app.player = Some(Player::spawn(&app.world));
+        {
+            let p = app.player.as_mut().unwrap();
+            p.ghost = true;
+            p.dead = true;
+        }
+        // Jump held in the open: the ghost climbs.
+        app.keys.insert(KeyCode::Space);
+        update_player(&mut app, 1.0 / 60.0);
+        {
+            let p = app.player.as_ref().unwrap();
+            assert!(p.control_jump, "raw Jump reaches the ghost controls");
+            assert!(p.vy < 0.0, "the ghost climbs while Jump is held: vy={}", p.vy);
+        }
+        // Chat open (`Main.drawingPlayerChat`): the gate zeroes the controls
+        // and the ghost only coasts (vy decays x0.9 instead of accelerating).
+        assert!(app.chat_key(KeyCode::Enter, None), "Enter opens the chat");
+        assert!(app.chat.open);
+        update_player(&mut app, 1.0 / 60.0);
+        {
+            let p = app.player.as_ref().unwrap();
+            assert!(
+                !p.control_jump
+                    && !p.control_up
+                    && !p.control_down
+                    && !p.control_left
+                    && !p.control_right,
+                "modal chat zeroes all five ghost flight controls"
+            );
+            assert!(
+                p.vy > -0.2,
+                "the ghost coasts to rest instead of accelerating while chat is open: vy={}",
+                p.vy
+            );
+        }
     }
 
     /// DW-4.1 (the players group) + DW-4.4: the touch-damage rolls draw the
@@ -6192,10 +6856,11 @@ mod tests {
             false,
             None,
             &mut rng,
-            &[],
+            &mut [],
             None,
             true,
             Some(&mut pool),
+            None,
             None,
             None,
             None,
@@ -6237,10 +6902,11 @@ mod tests {
             false,
             None,
             &mut UnifiedRandom::default(),
-            &[],
+            &mut [],
             None,
             true,
             Some(&mut pool),
+            None,
             None,
             None,
             None,
@@ -9329,6 +9995,99 @@ mod tests {
             assert!(!p.slime);
         }
 
+        /// A01-0068 — `Player.Update`'s ghost arm (`Player.cs:24922-24926`):
+        /// `Ghost()` -> `ResetEffects()` -> `ResetProjectileCaches()`
+        /// (`:6710`, `:18911`, `:12293-12301`) and the early return skips
+        /// `UpdateProjectileCaches`, which runs only in the dead branch
+        /// (`:24930-24931`). The caches stay zeroed on a ghost tick even with
+        /// live owned projectiles; the dead-only tick is the recount control.
+        #[test]
+        fn a01_0068_ghost_tick_keeps_projectile_caches_zeroed() {
+            let mut app = ammo_app();
+            {
+                let pool = &mut app.projectiles;
+                pool.spawn(
+                    373,
+                    0,
+                    Vec2::new(100.0, 100.0),
+                    Vec2::ZERO,
+                    10,
+                    1.0,
+                    false,
+                );
+                let tiger = pool
+                    .spawn(
+                        831,
+                        0,
+                        Vec2::new(110.0, 100.0),
+                        Vec2::ZERO,
+                        50,
+                        1.0,
+                        false,
+                    )
+                    .unwrap();
+                pool.set_original_damage(tiger, 50);
+            }
+            {
+                let p = app.player.as_mut().unwrap();
+                // Pre-poison as if the last live tick had filled the caches.
+                p.owned_projectile_counts[373] = 1;
+                p.owned_projectile_counts[831] = 1;
+                p.highest_storm_tiger_gem_original_damage = 50;
+                p.highest_abigail_counter_original_damage = 7;
+                p.ghost = true;
+                p.dead = true;
+                // Keep the dead branch's respawn timer running so the
+                // dead-only control tick does not revive (`Player.cs:17157`).
+                p.respawn_timer = 3600;
+            }
+            tick_ammo(&mut app);
+            {
+                let p = app.player.as_ref().unwrap();
+                assert!(p.ghost && p.dead, "the hardcore ghost stays in the ghost arm");
+                assert_eq!(
+                    p.owned_projectile_counts[373], 0,
+                    "ghost tick leaves the reset count zero"
+                );
+                assert_eq!(
+                    p.owned_projectile_counts[831], 0,
+                    "ghost tick leaves the reset count zero"
+                );
+                assert_eq!(
+                    p.highest_storm_tiger_gem_original_damage, 0,
+                    "ghost tick leaves the reset storm-tiger max zero"
+                );
+                assert_eq!(
+                    p.highest_abigail_counter_original_damage, 0,
+                    "ghost tick leaves the reset abigail max zero"
+                );
+            }
+            assert_eq!(app.projectiles.active_count(), 2, "the pool is intact");
+            // Control: the dead-only branch (ghost cleared) still recounts.
+            app.player.as_mut().unwrap().ghost = false;
+            tick_ammo(&mut app);
+            {
+                let p = app.player.as_ref().unwrap();
+                assert!(p.dead && !p.ghost, "the dead branch is the control");
+                assert_eq!(
+                    p.owned_projectile_counts[373], 1,
+                    "dead branch still recounts (Player.cs:24930-24931)"
+                );
+                assert_eq!(
+                    p.owned_projectile_counts[831], 1,
+                    "dead branch still recounts (Player.cs:24930-24931)"
+                );
+                assert_eq!(
+                    p.highest_storm_tiger_gem_original_damage, 50,
+                    "dead branch still recounts (Player.cs:24930-24931)"
+                );
+                assert_eq!(
+                    p.highest_abigail_counter_original_damage, 0,
+                    "no live 970 in the pool"
+                );
+            }
+        }
+
         /// DW-2.3 — the cap buffs move the budgets by the verbatim deltas
         /// (`Player.cs:10248-10258`) and expiry returns to the 1/1 base; 150/348
         /// never tick down (`BuffID.Sets.TimeLeftDoesNotDecrease`).
@@ -10029,6 +10788,102 @@ mod tests {
         assert_eq!(rng2, before2, "the alias path spends no draw");
     }
 
+    /// A01-0022 — `Player.TryUsingDiggerCart` (`Player.cs:20306, 20313-20334`)
+    /// + `MinecartDiggerHelper.TryDigging` (`MinecartDiggerHelper.cs:10-56`):
+    /// the drain mines the 5-tall column ahead, consumes a 2340 Minecart Track
+    /// and places the track; without a pickaxe or a track item it refuses.
+    #[test]
+    fn a01_0022_digger_cart_digs_and_places_a_track() {
+        let build = || -> (App, Player) {
+            let mut app = flow_app(None, vec![], vec![]);
+            // 64x64 world: worldSurface = 16.0, so row 30 is below it and far
+            // from the 5-tile frame edge guard. (29, 30) is the front-wheel
+            // track (straight frame 1); (30, 30) is the dirt cell the dig
+            // should mine and replace.
+            app.world = World::new("digger".into(), 64, 64);
+            let i = app.world.index(29, 30);
+            app.world.tiles[i] = Tile {
+                kind: 314,
+                frame_x: 1,
+                frame_y: -1,
+                ..Default::default()
+            };
+            app.world.tiles[i].flags |= FLAG_ACTIVE;
+            let j = app.world.index(30, 30);
+            app.world.tiles[j] = Tile {
+                kind: 0,
+                ..Default::default()
+            };
+            app.world.tiles[j].flags |= FLAG_ACTIVE;
+            let p = Player::spawn(&app.world);
+            (app, p)
+        };
+        let track = ItemSlot {
+            kind: 2340,
+            name: "Minecart Track",
+            count: 2,
+            prefix: 0,
+        };
+        let pick = ItemSlot {
+            kind: 3509, // Copper Pickaxe, pick 35
+            name: "Copper Pickaxe",
+            count: 1,
+            prefix: 0,
+        };
+
+        // Success: Copper Pickaxe in slot 0 + tracks in slot 3; +1 direction
+        // digs column 30 rows 26..=30 and places a track at (30, 30).
+        let (mut app, mut p) = build();
+        app.inventory[0] = pick;
+        app.inventory[3] = track;
+        p.vx = 5.0;
+        digger_cart_try_digging(&mut app, &mut p, 29, 30, 1);
+        assert_eq!(
+            app.inventory[3].count, 1,
+            "one Minecart Track is consumed (`MinecartDiggerHelper.cs:63-71`)"
+        );
+        let placed = app.world.tile(30, 30).copied().unwrap();
+        assert!(
+            placed.active() && placed.kind == 314,
+            "the dirt at (30, 30) is mined and replaced by a track: kind {} active {}",
+            placed.kind,
+            placed.active()
+        );
+        assert!(
+            usize::try_from(i32::from(placed.frame_x)).is_ok_and(|f| f < 36),
+            "refit_tracks_around gives the placed track a valid front frame: {}",
+            placed.frame_x
+        );
+        for y in 26..=29 {
+            assert!(!app.world.tile(30, y).unwrap().active(), "row {y} stays air");
+        }
+        assert_eq!(p.vx, 1.0, "velocity.X clamps to [-1, 1] (:50)");
+
+        // No pickaxe (only the track item): nothing changes.
+        let (mut app, mut p) = build();
+        app.inventory[3] = track;
+        p.vx = 5.0;
+        digger_cart_try_digging(&mut app, &mut p, 29, 30, 1);
+        assert_eq!(app.world.tile(30, 30).unwrap().kind, 0, "no pick → dirt stays");
+        assert_eq!(app.inventory[3].count, 2, "no pick → no track consumed");
+        assert_eq!(p.vx, 5.0, "no pick → velocity untouched");
+
+        // No track item (pickaxe only): nothing is mined.
+        let (mut app, mut p) = build();
+        app.inventory[0] = pick;
+        digger_cart_try_digging(&mut app, &mut p, 29, 30, 1);
+        assert_eq!(app.world.tile(30, 30).unwrap().kind, 0, "no track → dirt stays");
+        assert_eq!(app.world.tile(29, 30).unwrap().frame_x, 1, "no track → no refit");
+
+        // Not a track at the probe start (`point.type != 314`): refused.
+        let (mut app, mut p) = build();
+        app.inventory[0] = pick;
+        app.inventory[3] = track;
+        digger_cart_try_digging(&mut app, &mut p, 29, 29, 1);
+        assert_eq!(app.world.tile(30, 30).unwrap().kind, 0, "air point → dirt stays");
+        assert_eq!(app.inventory[3].count, 2);
+    }
+
 /// W4-d80 — the vampire sun-scorch sizzle (research/64 sites 22-24): the
 /// counter ramp, the lerp volume, the ensure/follow dance through the
 /// drain, the shared-atomic condition fold and the RNG contract (zero
@@ -10339,6 +11194,53 @@ mod w4_d80_vampire_sizzle_tests {
         app.inventory[0] = EMPTY_SLOT;
         tick_ammo(&mut app);
         assert!(!app.player.as_ref().unwrap().info_acc_mech_show_wires);
+    }
+
+    /// A01-0014 — `Player.cs:13021`: the Void Bag bank4 walk also runs
+    /// `RefreshInfoAccsFromItemType(type2)` for the `WorksInVoidBag` kinds, so
+    /// info accessories in the vault arm their flags (and `ResetEffects`
+    /// clears them when the bag is dropped).
+    #[test]
+    fn a01_0014_void_bag_info_accessories_grant_flags() {
+        let mut app = ammo_app();
+        {
+            let p = app.player.as_mut().unwrap();
+            p.banks[3][0] = slot(395); // GPS: watch 3 + depth meter + compass
+            p.banks[3][1] = slot(3121); // Stopwatch + Metal Detector + DPS Meter
+            p.banks[3][2] = slot(3118); // Lifeform Analyzer
+            p.banks[3][3] = slot(5095); // Lucy the Axe (WorksInVoidBag false)
+        }
+        // Without the Void Bag (4131) the bank4 slots are inert.
+        tick_ammo(&mut app);
+        {
+            let p = app.player.as_ref().unwrap();
+            assert_eq!(
+                (p.acc_watch, p.acc_depth_meter, p.acc_compass),
+                (0, 0, 0),
+                "bank4 info accs need 4131"
+            );
+            assert!(!p.acc_stopwatch && !p.acc_dream_catcher && !p.acc_critter_guide);
+        }
+        app.inventory[0] = stocked(4131, 1);
+        tick_ammo(&mut app);
+        {
+            let p = app.player.as_ref().unwrap();
+            assert_eq!(
+                (p.acc_watch, p.acc_depth_meter, p.acc_compass),
+                (3, 1, 1),
+                "395 in the void bag arms GPS"
+            );
+            assert!(
+                p.acc_stopwatch && p.acc_ore_finder && p.acc_dream_catcher,
+                "3121 in the void bag arms stopwatch/ore/dream"
+            );
+            assert!(p.acc_critter_guide, "3118 in the void bag arms the critter guide");
+        }
+        app.inventory[0] = EMPTY_SLOT;
+        tick_ammo(&mut app);
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.acc_watch, 0, "ResetEffects clears the info-acc flags");
+        assert!(!p.acc_stopwatch && !p.acc_critter_guide);
     }
 
     /// F546 c2855 — `Player.cs:25000-25023`: the QuickHeal/QuickMana block
@@ -10673,8 +11575,9 @@ mod w4_d80_vampire_sizzle_tests {
     /// lanes (hair-dye `:24771` / mana-heat `:24808` / teleport visuals
     /// `:24870`) precede the Stardust Guardian ring (`:24916`), QuickMount's
     /// teleport effects (`:25068`), the stoned edge (`:25405`), the Dead Cells
-    /// ground pound (`:25503`), Yoraiz0rEye (`:25670`), UpdateBuffs' Inferno
-    /// aura (`:25747` < UpdateEquips `:25814` Eyebrella); HorizontalMovement's
+    /// ground pound (`:25503`), Yoraiz0rEye (`:25670`), then the UpdateEquips
+    /// Eyebrella drain (`:25814`) — A01-0004 moved UpdateBuffs' Inferno aura
+    /// (`:25747`) into the player tick at the buff-116 slot; HorizontalMovement's
     /// cart sound -> wheel sparks -> fart-cloud/step sound (`:19983` <
     /// `:19990` < `:20103`); JumpMovement -> DashMovement's dash strikes ->
     /// dash launch dust (`:26929` < `:21278-21392` < `:21419`); and the splash
@@ -10706,7 +11609,6 @@ mod w4_d80_vampire_sizzle_tests {
             "p.take_stoned_transition()",
             "p.take_ground_pound()",
             "p.take_yoraiz_eye_dust()",
-            "inferno_aura_scan_with_sink(",
             "p.take_eyebrella_rain()",
             "p.take_cart_sounds()",
             "p.take_cart_sparks()",
@@ -10726,14 +11628,40 @@ mod w4_d80_vampire_sizzle_tests {
                 pair[1]
             );
         }
-        // The tail teleport drain is gone: one in-tick drain, at QuickMount.
+        // The tail teleport drain is gone: the in-tick drains are the QuickMount
+        // slot and (A05-0081) the ShimmerUnstuck rescue's `Teleport(..., 12)`
+        // at `Player.cs:27810` (`:29106`).
         assert_eq!(
             tick.matches("p.take_teleport_effect()").count(),
-            1,
-            "one in-tick teleport-effect drain (the QuickMount slot)"
+            2,
+            "in-tick teleport-effect drains: QuickMount + ShimmerUnstuck"
         );
-        // The Inferno scan appears once (not duplicated at the frame fold).
-        assert_eq!(tick.matches("inferno_aura_scan_with_sink(").count(), 1);
+        // A01-0004: the Inferno aura scan left the post-tick drain list — it
+        // now runs inside `update_with_grapple_pooled` right after the
+        // `update_buff_frame` 116 arm (the C# `UpdateBuffs` slot), before the
+        // accessory pass and `UpdateEquips`.
+        assert_eq!(
+            tick.matches("inferno_aura_scan_with_sink(").count(),
+            0,
+            "the Inferno scan moved into the player tick at the buff-116 slot"
+        );
+        let player_src = include_str!("../player.rs");
+        let frame_at = player_src
+            .find("crate::buff_frame_wiring::update_buff_frame(self, pool, world, &inputs);")
+            .expect("the in-tick UpdateBuffs frame pass");
+        let scan_at = player_src
+            .find("crate::buff_inferno_aura::inferno_aura_scan_with_sink(")
+            .expect("the in-tick Inferno scan");
+        let accessory_at = player_src
+            .find("crate::buff_effects_accessory::update_accessory_buff_arms(")
+            .expect("the in-tick accessory pass");
+        let equips_at = player_src
+            .find("self.update_equips(world, rng, projectiles.as_deref_mut(), &*npcs);")
+            .expect("UpdateEquips");
+        assert!(
+            frame_at < scan_at && scan_at < accessory_at && accessory_at < equips_at,
+            "A01-0004: the Inferno scan runs at the buff-116 slot inside UpdateBuffs, before UpdateEquips"
+        );
     }
 
     /// A05-0012 — `Player.cs:27732-27798`: a minecart moving faster than
@@ -10853,6 +11781,491 @@ mod w4_d80_vampire_sizzle_tests {
         assert_eq!(
             app.npcs[0].hp, 192,
             "collide_with_npcs: ichor penetration folds through the lane"
+        );
+    }
+
+    /// A05-0075 — `Player.cs:24948-24949`/`:24996-24999`: while the local
+    /// player owns a Jim's Drone (1020) or RC Car (1105), the live movement
+    /// controls are zeroed each tick, while `LocalInputCache` keeps the raw
+    /// pre-zero controls the toy AI read (`Projectile.cs:38747`/`:41626`).
+    #[test]
+    fn a05_0075_operating_entity_zeroes_controls_but_keeps_raw_cache() {
+        for kind in [1020usize, 1105] {
+            let mut app = flow_app(None, vec![], vec![]);
+            app.world = World::new("operate".into(), 64, 48);
+            let mut p = Player::spawn(&app.world);
+            p.owned_projectile_counts[kind] = 1;
+            app.player = Some(p);
+            app.keys.insert(KeyCode::KeyD); // Right
+            app.keys.insert(KeyCode::Space); // Jump
+            update_player(&mut app, 1.0 / 60.0);
+            let p = app.player.as_ref().unwrap();
+            assert!(p.is_operating_another_entity, "kind {kind}: operating flag");
+            assert!(
+                !p.control_right && !p.control_jump,
+                "kind {kind}: live movement controls zeroed while operating"
+            );
+            assert!(
+                p.local_input_cache.control_right && p.local_input_cache.control_jump,
+                "kind {kind}: raw pre-zero snapshot kept for the toy AI"
+            );
+            let cache = p.sync_input();
+            assert!(
+                cache.control_right && cache.control_jump,
+                "kind {kind}: the toy AI reads the raw cache"
+            );
+        }
+        // Without a live toy the same keys drive the player normally.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = World::new("operate0".into(), 64, 48);
+        app.player = Some(Player::spawn(&app.world));
+        app.keys.insert(KeyCode::KeyD);
+        app.keys.insert(KeyCode::Space);
+        update_player(&mut app, 1.0 / 60.0);
+        let p = app.player.as_ref().unwrap();
+        assert!(!p.is_operating_another_entity);
+        assert!(
+            p.control_right && p.control_jump,
+            "no toy -> the live controls stay as held"
+        );
+    }
+
+    /// A05-0076 — `Player.cs:57560`/`:57645`: `CommandForbiddenStorm` scans
+    /// and reloads the 656 Sandnados owned by `whoAmI` and spawns the new one
+    /// owned by `Main.myPlayer` — the local net slot, not hard-coded 0.
+    #[test]
+    fn a05_0076_forbidden_storm_uses_the_local_slot_owner() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = World::new("storm".into(), 64, 96);
+        app.local_id = 3;
+        let mut p = Player::spawn(&app.world);
+        p.x = 200.0;
+        p.y = 500.0;
+        p.mana = 100;
+        p.mana_max = 200;
+        p.minion_rest_target_point = Vec2::new(600.0, 600.0);
+        p.forbidden_storm_request = true;
+        app.player = Some(p);
+        let mine = app
+            .projectiles
+            .spawn_with_data_ai_owned(656, 3, 300.0, 300.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0)
+            .expect("own sandnado");
+        let foreign = app
+            .projectiles
+            .spawn_with_data_ai_owned(656, 0, 340.0, 300.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0)
+            .expect("other sandnado");
+        app.projectiles.slots_mut()[mine].ai[0] = 0.0;
+        app.projectiles.slots_mut()[foreign].ai[0] = 0.0;
+        drain_forbidden_storm(&mut app);
+        assert_eq!(
+            app.projectiles.slots()[mine].ai[0], 780.0,
+            "the local slot's Sandnado is reloaded"
+        );
+        assert_eq!(
+            app.projectiles.slots()[foreign].ai[0], 0.0,
+            "another owner's Sandnado is untouched"
+        );
+        let owned = app
+            .projectiles
+            .slots()
+            .iter()
+            .filter(|q| q.active && q.kind == 656 && q.owner == 3)
+            .count();
+        assert_eq!(owned, 2, "the newly spawned 656 is owned by local_id (3)");
+    }
+
+    /// A05-0077 — `Player.ApplyDamageToNPC` (`Player.cs:20582-20606`): the
+    /// mount-dash `CollideWithNPCs` lane runs `OnHit` at the victim centre
+    /// (Titanium Storm 908 + buff 306, Hallowed dodge buff 59) before the
+    /// strike and records `lastCreatureHit` from the banner id.
+    #[test]
+    fn a05_0077_collide_with_npcs_runs_on_hit_and_last_creature_hit() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = World::new("dash".into(), 64, 32);
+        let mut p = Player::spawn(&app.world);
+        p.x = 400.0;
+        p.y = 200.0;
+        p.on_hit_titanium_storm = true;
+        p.titanium_storm_cooldown = 0;
+        p.on_hit_dodge = true;
+        p.shadow_dodge_timer = 0;
+        let mut npc =
+            crate::npc::Npc::new(crate::npc::NpcKind::Zombie, 408.0, 200.0, 1, 0.0);
+        npc.hp = 200;
+        npc.live_no_tile_collide = true;
+        app.npcs.push(npc);
+        let want_banner =
+            tr_core::bestiary::npc_to_banner(crate::banners::npc_banner_net_id(&app.npcs[0]));
+        collide_with_npcs(&mut app, &mut p, 400, 190, 40, 60, 8, 2.0, 12, 6);
+        assert!(
+            p.buffs.find_buff_index(306).is_some(),
+            "OnHit Titanium Storm grants buff 306"
+        );
+        assert!(
+            p.buffs.find_buff_index(59).is_some(),
+            "OnHit Hallowed dodge grants buff 59"
+        );
+        let me = app.local_id as u8;
+        assert!(
+            app.projectiles
+                .slots()
+                .iter()
+                .any(|q| q.active && q.kind == 908 && q.owner == me),
+            "OnHit spawns the Titanium Storm shard 908"
+        );
+        assert!(want_banner >= 0);
+        assert_eq!(
+            p.last_creature_hit, want_banner,
+            "lastCreatureHit records the victim's banner id"
+        );
+    }
+
+    /// A05-0078 — `Player.cs:24808-24840`: the manaHeat ambient dust block
+    /// runs BEFORE the ghost (`:24922-24926`) / dead (`:24927-24933`) early
+    /// returns. On the tick a dead or ghost player still has `manaHeat != 1`
+    /// the type-267 dust must spawn before `Ghost()`/`UpdateDead()` resets
+    /// `manaHeat = 1f`.
+    #[test]
+    fn a05_0078_mana_heat_dust_runs_on_dead_and_ghost_ticks() {
+        let dusts_267 = |app: &App| -> usize {
+            app.dust
+                .slots()
+                .iter()
+                .filter(|d| d.active && d.dust_type == 267)
+                .count()
+        };
+        for ghost in [false, true] {
+            let mut spawned = false;
+            for shift in 0..64usize {
+                let mut app = flow_app(None, vec![], vec![]);
+                app.world = World::new("manaheat".into(), 64, 48);
+                let mut p = Player::spawn(&app.world);
+                p.mana_heat = 1.5; // Remap clamps to num4 = 1.0
+                if ghost {
+                    p.ghost = true;
+                } else {
+                    p.dead = true;
+                }
+                app.player = Some(p);
+                for _ in 0..shift {
+                    let _ = app.rngs.stream(RngKey::UpdatePlayers).next();
+                }
+                update_player(&mut app, 1.0 / 60.0);
+                if dusts_267(&app) > 0 {
+                    assert_eq!(
+                        app.player.as_ref().unwrap().mana_heat,
+                        1.0,
+                        "ghost={ghost}: manaHeat reset happened after the dust block"
+                    );
+                    spawned = true;
+                    break;
+                }
+            }
+            assert!(spawned, "ghost={ghost}: the type-267 dust spawned on the tick");
+        }
+    }
+
+    /// A05-0079 — `Player.cs:24934` + `:16881-16888`: the live player's
+    /// `ZoneShimmer` rising edge spawns the Shimmerfly 677 burst
+    /// (`NPC.Spawner.SpawnFaelings`) and stamps `_wasInShimmerZone` every tick.
+    #[test]
+    fn a05_0079_shimmer_zone_rising_edge_spawns_shimmerflies() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = World::new("shimmer".into(), 400, 700);
+        let mut p = Player::spawn(&app.world);
+        p.x = 200.0 * 16.0;
+        p.y = 300.0 * 16.0;
+        app.player = Some(p);
+        // Shimmer liquid above the screen and outside the safe rect: the
+        // spawn area is [116..284]x[248..352], the safe rect [138..262]x
+        // [261..339]; a candidate in rows 248..260 walks up to row 247.
+        for x in 250..270 {
+            for y in 248..=260 {
+                let i = app.world.index(x, y);
+                app.world.tiles[i].liquid = 128;
+                app.world.tiles[i].set_liquid_kind(tr_core::tile::LiquidKind::Shimmer);
+            }
+        }
+        // Not in the zone yet: no spawn, latch stays false.
+        update_player(&mut app, 1.0 / 60.0);
+        assert!(!app.player.as_ref().unwrap().was_in_shimmer_zone);
+        assert!(app.npcs.iter().all(|n| n.kind.cs_id() != 677));
+        // Entering the shimmer zone: the rising edge spawns the burst.
+        app.scene_metrics.zone_shimmer = true;
+        update_player(&mut app, 1.0 / 60.0);
+        assert!(
+            app.player.as_ref().unwrap().was_in_shimmer_zone,
+            "the _wasInShimmerZone latch is stamped"
+        );
+        assert!(
+            app.npcs.iter().any(|n| n.kind.cs_id() == 677),
+            "the Shimmerfly burst spawned on the ZoneShimmer rising edge"
+        );
+        // Staying in the zone: no new edge.
+        let count = app.npcs.iter().filter(|n| n.kind.cs_id() == 677).count();
+        update_player(&mut app, 1.0 / 60.0);
+        assert_eq!(
+            app.npcs.iter().filter(|n| n.kind.cs_id() == 677).count(),
+            count
+        );
+    }
+
+    /// A05-0157 — `GolfState.Update` (`GolfState.cs:125-133`) reads
+    /// `Main.LocalPlayer.HeldItem`, which is the cursor stack while
+    /// `selectedItem == 58` (`inventory[58] = Main.mouseItem`, `Player.cs:5125`).
+    /// `update_golf_state` must gate the settle-wait on the cursor-held item.
+    #[test]
+    fn a05_0157_golf_state_reads_cursor_held_item_when_selected() {
+        use tr_core::golf_state::{GolfBall, GolfState, GOLF_BALL_PROJECTILES};
+        let ball_kind = GOLF_BALL_PROJECTILES[0] as u16;
+        let pos = Vec2::new(100.0, 100.0);
+        let ball = |kind: u16| GolfBall {
+            who_am_i: 0,
+            kind: kind as i32,
+            owner: 0,
+            active: true,
+            position: pos,
+            center: Vec2::new(105.0, 105.0),
+            ai1: 0.0,
+            local_ai1: 1.0,
+        };
+        let rescan = |gs: &GolfState| {
+            let live = ball(ball_kind);
+            gs.try_get_camera_tracking_position(Some(&live), 0, 0.0)
+                .is_some()
+        };
+        let mut pool = crate::projectile::ProjectilePool::new();
+        {
+            let q = &mut pool.slots_mut()[0];
+            q.active = true;
+            q.kind = ball_kind;
+            q.owner = 0;
+            q.pos = pos;
+            q.ai[1] = 0.0;
+            q.local_ai[1] = 1.0;
+        }
+        let fresh = || {
+            let mut gs = GolfState::new();
+            gs.record_swing(&ball(ball_kind));
+            gs
+        };
+        let club = crate::item::ItemSlot {
+            kind: 4039,
+            count: 1,
+            ..crate::item::EMPTY_SLOT
+        };
+        let rock = crate::item::ItemSlot {
+            kind: 3,
+            count: 1,
+            ..crate::item::EMPTY_SLOT
+        };
+        let inv = [crate::item::EMPTY_SLOT; crate::item::INV];
+
+        // Cursor-selected golf club keeps the settle-wait alive.
+        let mut gs = fresh();
+        update_golf_state(&mut gs, &inv, 0, true, club, &pool, 0);
+        assert!(
+            rescan(&gs),
+            "cursor-held golf club keeps waitingForBallToSettle"
+        );
+
+        // Cursor-selected non-golf item clears it (HeldItem is the cursor stack).
+        let mut gs2 = fresh();
+        update_golf_state(&mut gs2, &inv, 0, true, rock, &pool, 0);
+        assert!(
+            !rescan(&gs2),
+            "cursor-held non-golf item clears waitingForBallToSettle"
+        );
+
+        // Normal hotbar slot still gates when the cursor is not selected.
+        let mut inv2 = inv;
+        inv2[0] = club;
+        let mut gs3 = fresh();
+        update_golf_state(&mut gs3, &inv2, 0, false, rock, &pool, 0);
+        assert!(
+            rescan(&gs3),
+            "hotbar golf club keeps waitingForBallToSettle"
+        );
+    }
+
+    /// A05-0080 — `CanNPCBeHitByPlayerOrPlayerProjectile` (`Player.cs:20658-20674`,
+    /// `NPC.IsCritterThatIsHostileToPlayers` `NPC.cs:19861-19869`): the
+    /// `dontHurtCritters` shield skips a `CountsAsCritter` NPC, but a critter
+    /// that turned hostile (`CritterThatCanTurnOnPlayers[type]` && `aiStyle == 3`)
+    /// is exempt — the Dead Cells ground-pound lane now shares this gate.
+    #[test]
+    fn a05_0080_critter_shield_exempts_hostile_critters() {
+        let bunny = crate::npc::Npc::new(crate::npc::NpcKind::Bunny, 0.0, 0.0, 1, 0.0);
+        assert!(crate::projectile::COUNTS_AS_CRITTER.contains(&bunny.kind.cs_id()));
+        assert!(critter_shield_blocks(&bunny, true), "passive critter is shielded");
+        assert!(!critter_shield_blocks(&bunny, false), "no shield without dontHurtCritters");
+
+        let mut squirrel =
+            crate::npc::Npc::new(crate::npc::NpcKind::Squirrel, 0.0, 0.0, 1, 0.0);
+        assert!(
+            critter_shield_blocks(&squirrel, true),
+            "a calm turn-on-player critter is still shielded"
+        );
+        squirrel.ai_style_override = Some(3);
+        assert!(
+            !critter_shield_blocks(&squirrel, true),
+            "hostile critter (aiStyle 3) is exempt from the critter shield"
+        );
+    }
+
+    /// A09-0206 — `Player.cs:16828-16832` (`UpdateBiomes`): the
+    /// `HasGardenGnomeNearby` copy raises `luckNeedsSync` only on a flip,
+    /// and `UpdateLuck` (`:29288-29292`) queues the 134 once.
+    #[test]
+    fn a09_0206_garden_gnome_flip_raises_luck_needs_sync() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(Player::spawn(&app.world));
+        // No gnome: false == false -> no sync.
+        update_player(&mut app, 1.0 / 60.0);
+        assert!(
+            !app.player.as_ref().unwrap().pending_luck_sync,
+            "no gnome flip, no 134"
+        );
+        // Entering the gnome radius: false -> true raises the latch.
+        app.scene_metrics.has_garden_gnome = true;
+        update_player(&mut app, 1.0 / 60.0);
+        {
+            let p = app.player.as_ref().unwrap();
+            assert!(p.luck_state.has_garden_gnome_nearby, "the gnome copy lands");
+            assert!(p.pending_luck_sync, "gnome flip queues the 134");
+            assert!(!p.luck_needs_sync, "UpdateLuck cleared the latch");
+        }
+        // Settled: still true on the next tick -> no second 134.
+        app.player.as_mut().unwrap().pending_luck_sync = false;
+        update_player(&mut app, 1.0 / 60.0);
+        assert!(
+            !app.player.as_ref().unwrap().pending_luck_sync,
+            "steady gnome: no second 134"
+        );
+        // Leaving the radius: true -> false raises the latch again.
+        app.scene_metrics.has_garden_gnome = false;
+        update_player(&mut app, 1.0 / 60.0);
+        {
+            let p = app.player.as_ref().unwrap();
+            assert!(!p.luck_state.has_garden_gnome_nearby);
+            assert!(p.pending_luck_sync, "gnome flip back queues the 134");
+        }
+    }
+
+    /// A09-0207 — `Player.cs:24922-24933` precedes the `Main.myPlayer`
+    /// map-input block (`:24943-25165`): the dead/ghost early returns in
+    /// `update_player_body` skip the map pan/zoom keys, the minimap/style
+    /// keys and the wheel zoom, and the queued wheel detents are dropped
+    /// instead of leaking into the first respawn tick.
+    #[test]
+    fn a09_0207_dead_and_ghost_ticks_skip_the_map_controls() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = World::new("mapdead".into(), 320, 200);
+        app.player = Some(Player::spawn(&app.world));
+        app.map = Some(crate::map::WorldMap::new(&app.world));
+        {
+            let m = app.map.as_mut().unwrap();
+            m.open = true;
+            m.scale = 8.0;
+            m.pos = [20.0, 20.0];
+        }
+        app.keys.insert(KeyCode::KeyS); // cDown pan
+        app.keys.insert(KeyCode::NumpadAdd); // cMapZoomIn
+        for (dead, ghost) in [(true, false), (true, true)] {
+            {
+                let p = app.player.as_mut().unwrap();
+                p.dead = dead;
+                p.ghost = ghost;
+            }
+            app.map_wheel_pending = 240.0;
+            update_player(&mut app, 1.0 / 60.0);
+            let m = app.map.as_ref().unwrap();
+            assert_eq!(m.pos, [20.0, 20.0], "dead={dead} ghost={ghost}: no pan");
+            assert_eq!(m.scale, 8.0, "dead={dead} ghost={ghost}: no zoom");
+            assert_eq!(
+                app.map_wheel_pending, 0.0,
+                "dead={dead} ghost={ghost}: wheel detents dropped"
+            );
+        }
+        // Not-fullscreen minimap/style keys freeze while dead/ghost too.
+        app.map.as_mut().unwrap().open = false;
+        app.map_style = 1;
+        app.release_map_style = true;
+        app.keys.clear();
+        app.keys.insert(KeyCode::NumpadAdd);
+        app.keys.insert(KeyCode::Tab);
+        let minimap_before = app.map.as_ref().unwrap().minimap_scale;
+        update_player(&mut app, 1.0 / 60.0); // still dead + ghost
+        assert_eq!(app.map_style, 1, "dead/ghost: Tab does not cycle mapStyle");
+        assert_eq!(
+            app.map.as_ref().unwrap().minimap_scale,
+            minimap_before,
+            "dead/ghost: minimap zoom frozen"
+        );
+        // Alive control: the same keys pan and zoom the open map.
+        {
+            let p = app.player.as_mut().unwrap();
+            p.dead = false;
+            p.ghost = false;
+        }
+        app.keys.clear();
+        app.keys.insert(KeyCode::KeyS);
+        app.keys.insert(KeyCode::NumpadAdd);
+        app.map.as_mut().unwrap().open = true;
+        app.map_wheel_pending = 240.0;
+        update_player(&mut app, 1.0 / 60.0);
+        let m = app.map.as_ref().unwrap();
+        assert!(m.pos[1] > 20.0, "alive: cDown pans ({:?})", m.pos);
+        assert!(m.scale > 8.0, "alive: zoom key + wheel scale up ({})", m.scale);
+    }
+
+    /// A09-0389 — `Main.cs:56847-56866,56894-56920`: the fullscreen-map
+    /// left-button drag and the scale/pos clamp live in `DrawMap`, outside
+    /// the `Player.cs:24946` `!drawingPlayerChat` input gate: with chat open
+    /// over the map the drag keeps panning and the clamp keeps applying.
+    #[test]
+    fn a09_0389_map_drag_and_clamp_run_while_chat_is_open() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = World::new("mapchat".into(), 320, 200);
+        app.player = Some(Player::spawn(&app.world));
+        app.map = Some(crate::map::WorldMap::new(&app.world));
+        {
+            let m = app.map.as_mut().unwrap();
+            m.open = true;
+            m.pos = [50.0, 50.0];
+        }
+        app.mine_down = true;
+        app.map_grab = Some([100.0, 100.0]);
+        app.mouse_pos = Vec2::new(140.0, 120.0);
+        app.chat.open = true; // `Main.drawingPlayerChat`: pan/zoom keys gated
+        let scale0 = app.map.as_ref().unwrap().scale;
+        let pos0 = app.map.as_ref().unwrap().pos;
+        update_player(&mut app, 1.0 / 60.0);
+        let d = crate::map::map_drag_delta([40.0, 20.0], scale0);
+        let m = app.map.as_ref().unwrap();
+        assert_eq!(
+            m.pos,
+            [pos0[0] + d[0], pos0[1] + d[1]],
+            "chat open: the left-button drag still pans the map"
+        );
+        assert_eq!(app.map_grab, Some([140.0, 120.0]), "the anchor follows the cursor");
+        // Clamp still applies while typing: out-of-range scale/pos snap back.
+        app.chat.open = false;
+        app.mine_down = false;
+        app.map_grab = None;
+        {
+            let m = app.map.as_mut().unwrap();
+            m.scale = 1000.0;
+            m.pos = [-5000.0, 5000.0];
+        }
+        app.chat.open = true;
+        update_player(&mut app, 1.0 / 60.0);
+        let m = app.map.as_ref().unwrap();
+        assert!(m.scale <= 31.18, "chat open: scale clamp applies ({})", m.scale);
+        assert!(
+            m.pos[0] >= 10.0 && m.pos[1] <= 190.0,
+            "chat open: pos clamp applies ({:?})",
+            m.pos
         );
     }
 

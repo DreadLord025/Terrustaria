@@ -303,13 +303,19 @@ pub fn get_balance(net_mode: i32, players: &[(bool, bool)]) -> f32 {
     get_stat_scaling_factors(get_active_player_count(net_mode, players)).0
 }
 
+/// `NPC.GetMyBalance` (`NPC.cs:18530-18538`) over the spawn-time carrier
+/// count: `statsAreScaledForThisManyPlayers <= 1 → 1f`, else the ladder.
+pub fn get_my_balance_for(stats_scaled_for_players: i32) -> f32 {
+    if stats_scaled_for_players <= 1 {
+        return 1.0;
+    }
+    get_stat_scaling_factors(stats_scaled_for_players).0
+}
+
 /// `NPC.GetMyBalance` (`NPC.cs:18530-18538`) — the spawn-time balance;
 /// `statsAreScaledForThisManyPlayers <= 1 → 1f`.
 pub fn get_my_balance(stats: &ScalingStats) -> f32 {
-    if stats.stats_scaled_for_players <= 1 {
-        return 1.0;
-    }
-    get_stat_scaling_factors(stats.stats_scaled_for_players).0
+    get_my_balance_for(stats.stats_scaled_for_players)
 }
 
 // ---------------------------------------------------------------------

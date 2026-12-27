@@ -33,8 +33,8 @@
 //! generation + `EmitSpawnDust`, the `:1042` `settings.PositionInWorld =
 //! EndPosition` write-back, the `!weapon` camera-punch NextFloat
 //! (`:1045`) + `Main.NewLightning` thunder draws (`:1047`,
-//! `Main.cs:60342-60369`), then the `:1052-1165` tile-sweep/explosion
-//! tail at the resolved EndPosition.
+//! `Main.cs:60342-60369`), the `:1055` PlaySound (`audio`, A05-0024), then
+//! the `:1052-1165` tile-sweep/explosion tail at the resolved EndPosition.
 //!
 //! WRITTEN NOT RUN (code-only mode).
 
@@ -238,7 +238,8 @@ pub(crate) fn spawn_orchestra_d54(
             // (int)MovementVector.X. The full arm (`storm_lightning`):
             // `:1040` Prepare (bolt + EmitSpawnDust), `:1042`
             // PositionInWorld = EndPosition, `:1045`/`:1047` the !weapon
-            // camera NextFloat + Main.NewLightning draws, then the
+            // camera NextFloat + Main.NewLightning draws, `:1055` PlaySound
+            // (LightningStrikeHit / InstantThunder, A05-0024), then the
             // `:1052-1165` tile-sweep/explosion tail at EndPosition.
             let white = if settings.info != 0 {
                 let packed = settings.info as u32;
@@ -259,6 +260,7 @@ pub(crate) fn spawn_orchestra_d54(
                 weapon,
                 flashy_effects_world,
                 shimmer_alpha,
+                audio,
                 gore,
             );
         }
@@ -289,7 +291,7 @@ pub(crate) fn spawn_orchestra_d54(
             let Some(Some(p)) = players.get(settings.invoker as usize) else { return };
             orch_dust_town::load_out_change(rng, dust, ctx, world, &load_out_player(p));
         }
-        DEAD_CELLS_BARNACLE_SHOT_FIRING => orch_dust_town::barnacle_shot_firing(rng, dust, ctx, world, settings.position, settings.movement),
+        DEAD_CELLS_BARNACLE_SHOT_FIRING => orch_dust_town::barnacle_shot_firing(rng, dust, ctx, world, settings.position, settings.movement, audio),
         TOWN_SLIME_TRANSFORM => match settings.info {
             // `Spawn_TownSlimeTransform` (`:2410-2424`): 0 Nerdy / 1
             // Copper / 2 Elder; no default arm — other info draws nothing.
@@ -608,6 +610,7 @@ mod tests {
             true,
             0.0,
             None,
+            None,
         );
         assert_eq!(rng.peek(), probe.peek(), "storm body parity");
         let live = dust.slots().iter().filter(|d| d.active).count();
@@ -630,6 +633,7 @@ mod tests {
             false,
             true,
             0.0,
+            None,
             None,
         );
         let snap = |pool: &DustPool| -> Vec<(f32, f32, i32)> {

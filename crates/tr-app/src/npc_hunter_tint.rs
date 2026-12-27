@@ -75,15 +75,15 @@ use crate::npc::Npc;
 /// keeps both `false`; the live draw site (`render/entities.rs::draw_npcs`)
 /// calls [`tint_flags_from_buffs_with`].
 pub fn tint_flags_from_buffs(n: &Npc) -> NpcTintFlags {
-    tint_flags_from_buffs_with(n, false, false)
+    tint_flags_from_buffs_with(n, false, false, false)
 }
 
 /// `NPC.canDisplayBuffs` (`NPC.cs:6213`, cleared for the Golem 245-248
 /// parts only under `Main.getGoodWorld`, `:18052-18066`). The shared
 /// `Npc::can_display_buffs` helper gates the same way here and in the
-/// light/BuffApplyVFX folds (audit 4 c12652). The draw-side caller has no
-/// world, so it passes the stock `false`; the sim-side folds pass the real
-/// `SeedFlags::FOR_THE_WORTHY` flag.
+/// light/BuffApplyVFX folds (audit 4 c12652). The draw-side caller threads
+/// the world's `SeedFlags::FOR_THE_WORTHY` (`EmpressDrawCtx::good_world`,
+/// A02-0135); the sim-side folds pass their own world flag.
 fn can_display_buffs(n: &Npc, get_good_world: bool) -> bool {
     n.can_display_buffs(get_good_world)
 }
@@ -113,17 +113,21 @@ pub fn appears_friendly_to_hunter_potion(n: &Npc) -> bool {
 /// booleans come from the last-tick snapshot (`NPC.cs:93227-93411`; the slot
 /// test `buffType <= 0 || buffTime <= 0` at `:93231` runs BEFORE `buffTime--`
 /// `:93239-93242`, so a `1 -> 0` tick still sets its flag `:93243-93246` until
-/// the next tick's reset `:93413-93454`).
+/// the next tick's reset `:93413-93454`). `get_good_world` is
+/// `Main.getGoodWorld` (`SeedFlags::FOR_THE_WORTHY`, the draw site's
+/// `EmpressDrawCtx::good_world`): under FTW the Golem 245-248 parts clear
+/// `canDisplayBuffs` (`NPC.cs:18052-18066`, A02-0135).
 pub fn tint_flags_from_buffs_with(
     n: &Npc,
     hunter_active: bool,
     hunter_friendly: bool,
+    get_good_world: bool,
 ) -> NpcTintFlags {
     let b = &n.last_buff_flags;
     NpcTintFlags {
-        // `NPC.cs:18052-18070` — 245/246/247/248 clear canDisplayBuffs only
-        // under Main.getGoodWorld; draw has no world, so stock `false`.
-        can_display_buffs: can_display_buffs(n, false),
+        // A02-0135 / `NPC.cs:92284` + `:18052-18066` — 245/246/247/248 clear
+        // canDisplayBuffs only under Main.getGoodWorld (`FOR_THE_WORTHY`).
+        can_display_buffs: can_display_buffs(n, get_good_world),
         broken_armor: b.broken_armor,          // `:93287-93290`
         poisoned: b.poisoned,                  // `:93243-93246`
         venom: b.venom,                        // `:93259-93262`
@@ -506,6 +510,39 @@ mod tests {
         assert!(can_display_buffs(&n, true), "249 keeps true under FTW");
     }
 
+    /// A02-0135 — `NPC.cs:92284` + `:18052-18066`: the draw-side fold takes
+    /// `Main.getGoodWorld`; under `SeedFlags::FOR_THE_WORTHY` the Golem
+    /// 245-248 parts' `canDisplayBuffs` is cleared, so the colour returns
+    /// untouched even with a debuff (the stock world still tints).
+    #[test]
+    fn a02_0135_good_world_golem_parts_skip_the_draw_tint() {
+        use crate::npc::NpcKind::*;
+        for k in [Golem, GolemHead, GolemFistLeft, GolemFistRight] {
+            let mut n = Npc::new(k, 0.0, 0.0, 1, 0.0);
+            n.buffs.add_buff(69, 600); // Ichor
+            latch_buff_tick(&mut n);
+            let ftw = tint_flags_from_buffs_with(&n, false, false, true);
+            assert!(!ftw.can_display_buffs, "{k:?} FTW clears canDisplayBuffs");
+            assert_eq!(
+                npc_color_tinted_by_buffs([10, 20, 30, 255], &ftw),
+                [10, 20, 30, 255],
+                "{k:?}: `if (!canDisplayBuffs) return npcColor;`"
+            );
+            let stock = tint_flags_from_buffs_with(&n, false, false, false);
+            assert!(stock.can_display_buffs, "{k:?} stock keeps canDisplayBuffs");
+            assert_eq!(
+                npc_color_tinted_by_buffs([10, 20, 30, 255], &stock),
+                [255, 255, 0, 255],
+                "{k:?}: stock ichor still replaces the colour"
+            );
+        }
+        let free = Npc::new(GolemHeadFree, 0.0, 0.0, 1, 0.0);
+        assert!(
+            tint_flags_from_buffs_with(&free, false, false, true).can_display_buffs,
+            "249 keeps canDisplayBuffs under FTW"
+        );
+    }
+
     /// The G6 `npc_key` widening: an ichor gain changes the tint key, an
     /// expiry (time 0) restores it — two frames differing only in the buff
     /// bar must not share the cached world range (the d70-tint precedent).
@@ -542,14 +579,14 @@ mod tests {
         let n = Npc::new(crate::npc::NpcKind::DemonEye, 0.0, 0.0, 1, 0.0);
         let plain = tint_flags_from_buffs(&n);
         assert!(!plain.hunter_active && !plain.hunter_friendly);
-        let hostile = tint_flags_from_buffs_with(&n, true, false);
+        let hostile = tint_flags_from_buffs_with(&n, true, false, false);
         assert!(hostile.hunter_active && !hostile.hunter_friendly);
         assert_eq!(
             npc_color_tinted_by_buffs([0, 0, 0, 255], &hostile),
             [255, 50, 50, 255],
             "the hostile floor is reachable through the fold"
         );
-        let friendly = tint_flags_from_buffs_with(&n, true, true);
+        let friendly = tint_flags_from_buffs_with(&n, true, true, false);
         assert!(friendly.hunter_friendly);
         assert_eq!(
             npc_color_tinted_by_buffs([0, 0, 0, 255], &friendly),
@@ -629,6 +666,7 @@ mod tests {
             &hostile,
             true,
             appears_friendly_to_hunter_potion(&hostile),
+            false,
         );
         assert_eq!(
             npc_color_tinted_by_buffs([0, 0, 0, 255], &f),
@@ -643,6 +681,7 @@ mod tests {
             &town,
             true,
             appears_friendly_to_hunter_potion(&town),
+            false,
         );
         assert_eq!(
             npc_color_tinted_by_buffs([0, 0, 0, 255], &f),
@@ -650,7 +689,7 @@ mod tests {
             "friendly hunter floor"
         );
         // Potion off: no floor even for an eligible NPC.
-        let f = tint_flags_from_buffs_with(&hostile, false, false);
+        let f = tint_flags_from_buffs_with(&hostile, false, false, false);
         assert_eq!(npc_color_tinted_by_buffs([0, 0, 0, 255], &f), [0, 0, 0, 255]);
         // lifeMax == 1: the hunter arm's `lifeMax > 1` gate refuses the floor.
         let mut one_life = hostile;
@@ -659,6 +698,7 @@ mod tests {
             &one_life,
             true,
             appears_friendly_to_hunter_potion(&one_life),
+            false,
         );
         assert_eq!(npc_color_tinted_by_buffs([0, 0, 0, 255], &f), [0, 0, 0, 255]);
     }

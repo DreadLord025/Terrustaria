@@ -1736,19 +1736,23 @@ fn island_house(
         rng,
     );
     if let Some(p) = placed {
-        super::chest_stock::stock_placed_chest_plain_flag12(
+        super::chest_stock::stock_placed_chest_resolved(
             world,
             stock.as_deref_mut(),
             rng,
             p.x,
             p.y,
-            p.style,
+            // A10-0078 / WorldGen.cs:36439,36505,36531: chest_style is the
+            // caller's ARGUMENT (`chest_style` = 2/13), not resolved num9.
+            chest_style,
             p.style,
             p.kind,
             main,
             false,
             Some(p.plain_wood),
             p.flag12,
+            // A10-0040: carry the core-resolved flag2 too.
+            p.flag2,
         );
     }
     // `:80775-80791`: the fountain scatter (islandStyle > 0 — the drunk
@@ -2554,17 +2558,19 @@ mod tests {
             gv.island_style.push(0);
             gv.sky_lake.push(false);
             gv.num_island_houses = 1;
-            let mut events: Vec<(i32, u16)> = Vec::new();
+            let mut events: Vec<(i32, i32, u16)> = Vec::new();
             {
                 let mut hook = |ev: &super::super::chest_stock::ChestSiteEvent,
                                 _rng: &mut dyn super::super::chest_stock::WorldGenRand|
                  -> Vec<crate::save::ChestItem> {
-                    events.push((ev.chest_style, ev.chest_tile_type));
+                    events.push((ev.chest_style, ev.resolved_style, ev.chest_tile_type));
                     Vec::new()
                 };
                 pass_floating_island_houses(&mut w, &mut gv, &mut Rng(11), Some(&mut hook), crimson);
             }
-            assert_eq!(events, vec![(style, kind)], "crimson={crimson}");
+            // A10-0078: chest_style is the call-site ARGUMENT (13), the
+            // resolved num9 after the remix retype rides resolved_style.
+            assert_eq!(events, vec![(13, style, kind)], "crimson={crimson}");
             assert!(count_kind(&w, kind) >= 4, "the retyped chest places");
         }
         // The classic world keeps the wood style 13 (the control).
@@ -2577,17 +2583,17 @@ mod tests {
         gv.island_style.push(0);
         gv.sky_lake.push(false);
         gv.num_island_houses = 1;
-        let mut events: Vec<(i32, u16)> = Vec::new();
+        let mut events: Vec<(i32, i32, u16)> = Vec::new();
         {
             let mut hook = |ev: &super::super::chest_stock::ChestSiteEvent,
                             _rng: &mut dyn super::super::chest_stock::WorldGenRand|
              -> Vec<crate::save::ChestItem> {
-                events.push((ev.chest_style, ev.chest_tile_type));
+                events.push((ev.chest_style, ev.resolved_style, ev.chest_tile_type));
                 Vec::new()
             };
             pass_floating_island_houses(&mut w, &mut gv, &mut Rng(11), Some(&mut hook), false);
         }
-        assert_eq!(events, vec![(13, 21)]);
+        assert_eq!(events, vec![(13, 13, 21)]);
     }
 
     /// The core's larva veto is INERT on a fresh sunplate floor (the
@@ -2639,6 +2645,7 @@ mod tests {
     fn the_error_world_house_chest_shuffles_the_style() {
         let mut saw_other = false;
         let mut saw_13 = false;
+        let mut arg_stays_13 = true;
         for seed in 1..64u64 {
             let mut w = sky_world(4200, 1200, 520);
             w.micro_seeds |= MicroSeedFlags::ERROR_WORLD;
@@ -2655,7 +2662,11 @@ mod tests {
                 let mut hook = |ev: &super::super::chest_stock::ChestSiteEvent,
                                 _rng: &mut dyn super::super::chest_stock::WorldGenRand|
                  -> Vec<crate::save::ChestItem> {
-                    styles.push(ev.chest_style);
+                    // A10-0078 / WorldGen.cs:36402-36430,36435-36531: the
+                    // errorWorld shuffle rewrites num9 (resolved_style) only;
+                    // the chestStyle ARGUMENT stays 13.
+                    styles.push(ev.resolved_style);
+                    arg_stays_13 &= ev.chest_style == 13;
                     Vec::new()
                 };
                 pass_floating_island_houses(&mut w, &mut gv, &mut Rng(seed), Some(&mut hook), false);
@@ -2666,7 +2677,8 @@ mod tests {
             }
         }
         assert!(saw_13, "the Next(2) gate keeps 13 on some seeds");
-        assert!(saw_other, "the shuffle changes the style on some seeds");
+        assert!(saw_other, "the shuffle changes the resolved style on some seeds");
+        assert!(arg_stays_13, "chest_style stays the 13 argument on every seed");
     }
 
     /// The skyblock island-side arms (`:13020-13023`, `:13063-13067`,

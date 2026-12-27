@@ -58,6 +58,7 @@ Main.cs:6612-6624).
 """
 
 from pathlib import Path
+import json
 import math
 import re
 import struct
@@ -67,6 +68,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent.parent
 DEC = ROOT / "decompiled" / "Terraria"
 OUT = ROOT / "crates" / "tr-app" / "src" / "itemdata.rs"
+# en-US `ItemName.*` rows (`Lang.GetItemNameValue`, Lang.cs:220-223).
+ITEMS_LOC_JSON = ROOT / "decompiled" / "Terraria.Localization.Content.en-US.Items.json"
 
 ITEM_CS = DEC / "Item.cs"
 ITEMID_CS = DEC / "ID" / "ItemID.cs"
@@ -90,6 +93,33 @@ def parse_rarity_enum():
     if not consts:
         fail(str(RARITY_CS), 1, "no ItemRarityColor values found")
     return consts
+
+
+def parse_item_names():
+    """`ItemName.<ItemID const>` → display name (A10-0079).
+
+    `Lang.GetItemNameValue(type)` (`Lang.cs:220-223`) answers
+    `_itemNameCache[type]`, filled by `Lang.FillNameCacheArray` (`Lang.cs:481-501`)
+    from `"ItemName." + field.Name`. The en-US dump carries trailing commas (C#
+    serializer), so strip those before stdlib `json.loads`. `{$ItemName.X}`
+    substitutions resolve to the referenced row of the same table; rows whose
+    value is empty are dropped so emit falls back to NAME_OVERRIDES/display_split.
+    """
+    text = ITEMS_LOC_JSON.read_text(encoding="utf-8-sig")
+    data = json.loads(re.sub(r",(\s*[}\]])", r"\1", text)).get("ItemName", {})
+    if not data:
+        fail(str(ITEMS_LOC_JSON), 1, "no ItemName rows found")
+
+    def resolve(value):
+        return re.sub(r"\{\$ItemName\.(\w+)\}",
+                      lambda m: data.get(m.group(1), m.group(0)), value).strip()
+
+    out = {}
+    for key, value in data.items():
+        resolved = resolve(value)
+        if resolved:
+            out[key] = resolved
+    return out
 PROJECTILE_CS = DEC / "Projectile.cs"
 RECIPE_CS = DEC / "Recipe.cs"
 ITEMVARIANTS_CS = DEC / "GameContent" / "Items" / "ItemVariants.cs"
@@ -1876,8 +1906,8 @@ def parse_legacy_sizes():
 
 
 # Display names `display_split` gets wrong (lowercase connectors, apostrophes,
-# `Music Box (...)` labels, a few legacy misnames). Keyed by item id; applied
-# at emit so redirect copies keep the source item's corrected name.
+# `Music Box (...)` labels, a few legacy misnames). Keyed by item id; only the
+# fallback for rows with no en-US `ItemName.*` localization entry (A10-0079).
 NAME_OVERRIDES = {
     111: "Band of Starpower",
     112: "Flower of Fire",
@@ -2255,11 +2285,18 @@ def scan_recipes(recipe_lines, groups, full_ids, texture_copy_load):
             `requiredItem[N].SetDefaults(ARG);` → resolve ARG (literal, ItemID
                 const, local, loop-var expression, array column, or
                 TextureCopyLoad values) — each id is an ingredient
+            `SetIngredients(a, b, ...);` → (id, stack) pairs: each even arg is
+                an ingredient of requiredItem[slot] (`Recipe.cs:16696-16712`)
             `RequireGroup(RecipeGroups.X);` → all group members are ingredients
             `createItem.SetDefaults(ARG);` → remember the crafted id
             `AddRecipe();` → close the recipe (create, [ingredients])
             anything else mentioning requiredItem/createItem/RequireGroup → fail
-        returns (direct ids, used-group members, [(create, [ingredients])])
+        returns (direct ids, used-group members,
+                [(create, [ingredients], [requiredItem[0] candidates], slot count)])
+        The last two fields let `reverse_recipe_materials` (Recipe.cs:16648-16694)
+        see whether `requiredItem[1]` stayed air (single-ingredient recipe) and
+        whether `requiredItem[0].createWall == -1`; loop-expanded candidates all
+        describe the same slot.
     """
     direct = set()
     used_group_members = set()
@@ -2271,6 +2308,8 @@ def scan_recipes(recipe_lines, groups, full_ids, texture_copy_load):
     depth = 0
     cur_create = [0]
     cur_ings = [None]  # boxed list so inner helpers can reset it
+    cur_first = [None]  # boxed requiredItem[0] candidates of the open recipe
+    cur_slots = [0]     # requiredItem slots filled by the open recipe
 
     def resolve(arg, line):
         arg = arg.strip()
@@ -2363,9 +2402,34 @@ def scan_recipes(recipe_lines, groups, full_ids, texture_copy_load):
             except SystemExit:
                 pass  # not a simple int local — ignored (stacks of arrays etc.)
             continue
-        m = re.match(r"(?:(?:Recipe\.)?currentRecipe\.)?requiredItem\[\d+\]\.SetDefaults\((.*)\);", s)
+        m = re.match(r"(?:(?:Recipe\.)?currentRecipe\.)?requiredItem\[(\d+)\]\.SetDefaults\((.*)\);", s)
         if m:
-            for item in resolve(m.group(1), line):
+            slot = int(m.group(1))
+            items = resolve(m.group(2), line)
+            cur_slots[0] = max(cur_slots[0], slot + 1)
+            if slot == 0:
+                cur_first[0] = (cur_first[0] or []) + [item for item in items if item > 0]
+            for item in items:
+                if item > 0:
+                    direct.add(item)
+                    cur_ings[0] = (cur_ings[0] or []) + [item]
+            continue
+        m = re.match(r"(?:(?:Recipe\.)?currentRecipe\.)?SetIngredients\((.*)\);", s)
+        if m:
+            # 1-arg call = (id, 1); otherwise (id, stack) pairs (Recipe.cs:16696-16712)
+            parts = [p.strip() for p in m.group(1).split(",")]
+            if len(parts) == 1:
+                items, n_slots = resolve(parts[0], line), 1
+            else:
+                if len(parts) % 2:
+                    fail("Recipe.cs", line, "odd SetIngredients argument count: " + s[:100])
+                items, n_slots = [], len(parts) // 2
+                for k in range(0, len(parts), 2):
+                    items.extend(resolve(parts[k], line))
+            cur_slots[0] = max(cur_slots[0], n_slots)
+            if not cur_first[0]:
+                cur_first[0] = [item for item in items if item > 0]
+            for item in items:
                 if item > 0:
                     direct.add(item)
                     cur_ings[0] = (cur_ings[0] or []) + [item]
@@ -2383,9 +2447,11 @@ def scan_recipes(recipe_lines, groups, full_ids, texture_copy_load):
             cur_create[0] = ids[0] if ids else 0
             continue
         if re.match(r"(?:Recipe\.)?AddRecipe\(\);", s):
-            recipes.append((cur_create[0], cur_ings[0] or []))
+            recipes.append((cur_create[0], cur_ings[0] or [], cur_first[0] or [], cur_slots[0]))
             cur_create[0] = 0
             cur_ings[0] = None
+            cur_first[0] = None
+            cur_slots[0] = 0
             continue
         # field tweaks on the recipe's items (`createItem.stack = 3;`,
         # Recipe.cs SetupRecipes) do not change which ids are ingredients
@@ -2464,6 +2530,159 @@ def parse_set_ingredients(recipe_lines):
     return ids
 
 
+def parse_platform_tiles():
+    """`TileID.Sets.Platforms = Factory.CreateBoolSet(...)` (`TileID.cs`)."""
+    text = "\n".join(read_lines(TILEID_CS))
+    m = re.search(r"Platforms\s*=\s*Factory\.CreateBoolSet\(([^)]*)\)", text)
+    if not m:
+        fail("TileID.cs", 1, "TileID.Sets.Platforms not found")
+    return {int(x) for x in m.group(1).split(",")}
+
+
+def parse_helper_recipes(recipe_lines, call_lo, helper_lo, helper_hi):
+    """Recipes added by the helper methods `SetupRecipes` calls
+    (`AddSolarFurniture` .. `AddStandardFurnitureSetRecipes`,
+    Recipe.cs:15260-16645): `createItem.SetDefaults(N)` + `SetIngredients(...)`
+    pairs + `AddRecipe()`.
+
+    Returns [(create, [ingredients], [requiredItem[0] candidates], slot count)]
+    like `scan_recipes` (the `[ingredients]` slot is unused here). Parameterised helpers (`AddStandardFurnitureSetRecipes`,
+    `AddCritterStatueRecipe`) are instantiated once per numeric call site
+    (`call_lo` = SetupRecipes header, so the statue helper calls inside
+    SetupRecipes are bound too). An unresolved create id is skipped: none of
+    those is a wall/platform item (`A10-0018` only needs those).
+    """
+    methods = {}  # name -> [header index, body end index, params]
+    cur = None
+    for i in range(helper_lo, helper_hi):
+        m = re.match(r"\t(?:public|private|internal) static [\w\[\]<>]+ (\w+)\(([^)]*)\)",
+                     recipe_lines[i])
+        if m:
+            params = []
+            for p in m.group(2).split(","):
+                p = p.strip()
+                if not p:
+                    continue
+                pm = re.search(r"(\w+)\s*(=.*)?$", p)
+                params.append(pm.group(1) if pm else p)
+            cur = m.group(1)
+            methods[cur] = [i, None, params]
+            continue
+        if cur is None or methods[cur][1] is not None or recipe_lines[i].rstrip() != "\t}":
+            continue
+        depth = 0
+        opened = False
+        for j in range(methods[cur][0], helper_hi):
+            if "{" in recipe_lines[j]:
+                opened = True
+            depth += recipe_lines[j].count("{") - recipe_lines[j].count("}")
+            if opened and depth == 0:
+                methods[cur][1] = j + 1
+                break
+    if any(v[1] is None for v in methods.values()):
+        fail("Recipe.cs", helper_lo + 1, "unterminated recipe helper: %s"
+             % sorted(k for k, v in methods.items() if v[1] is None))
+
+    # numeric call-site bindings for the parameterised helpers
+    calls = {}
+    for i in range(call_lo, helper_hi):
+        for m in re.finditer(r"(?<![\w.])(\w+)\(([^;()]*)\);", recipe_lines[i]):
+            if m.group(1) in methods and methods[m.group(1)][2]:
+                calls.setdefault(m.group(1), []).append(m.group(2))
+
+    def parse_method(name, bindings):
+        start, end, _params = methods[name]
+        locals_ = {}
+        create = None
+        pairs = None
+        out = []
+
+        def value(arg):
+            arg = arg.strip()
+            if re.fullmatch(r"\d+", arg):
+                return int(arg)
+            if arg in locals_:
+                return locals_[arg]
+            return bindings.get(arg)
+
+        for i in range(start + 1, end - 1):
+            s = recipe_lines[i].strip()
+            m = re.match(r"int (\w+) = (\d+);$", s)
+            if m:
+                locals_[m.group(1)] = int(m.group(2))
+                continue
+            m = re.match(r"(?:(?:Recipe\.)?currentRecipe\.)?createItem\.SetDefaults\((\w+)\);", s)
+            if m:
+                create = value(m.group(1))
+                pairs = None
+                continue
+            m = re.match(r"(?:(?:Recipe\.)?currentRecipe\.)?SetIngredients\((.*)\);", s)
+            if m:
+                parts = [p.strip() for p in m.group(1).split(",")]
+                if len(parts) % 2:
+                    fail("Recipe.cs", i + 1, "odd SetIngredients argument count: " + s[:100])
+                pairs = (pairs or []) + [value(parts[k]) for k in range(0, len(parts), 2)]
+                continue
+            if "RequireGroup" in s and s.endswith(");"):
+                continue  # does not occupy a requiredItem slot (:143-153)
+            if re.match(r"(?:(?:Recipe\.)?currentRecipe\.)?AddRecipe\(\);", s):
+                if create is not None:
+                    first = [x for x in (pairs or [])[:1] if x is not None]
+                    out.append((create, [], first, len(pairs or [])))
+                create = None
+                pairs = None
+        return out
+
+    recipes = []
+    for name, (_start, _end, params) in methods.items():
+        if not params:
+            recipes.extend(parse_method(name, {}))
+            continue
+        for argstr in calls.get(name, []):
+            bindings = {}
+            for p, a in zip(params, [a.strip() for a in argstr.split(",")]):
+                if re.fullmatch(r"\d+", a):
+                    bindings[p] = int(a)
+            recipes.extend(parse_method(name, bindings))
+    return recipes
+
+
+def reverse_recipe_materials(recipes, rows, platforms):
+    """IsAMaterial ids added by the reverse-recipe passes
+    (`Recipe.cs:16648-16694`, called at `:15148-15149` before
+    `UpdateWhichItemsAreMaterials` `:15205-15239`; A10-0018).
+
+    Each synthetic reverse recipe takes the original `createItem.type` as its
+    `requiredItem[0]` (`:16657` / `:16681`), so the crafted wall / platform
+    becomes a material id (`:15224`). Both passes take `num = numRecipes` when
+    they start; the wall pass runs first and the platform pass sees the wall
+    reverses it inserted, so that list is extended the same way here.
+    """
+    def create_wall(i):
+        return rows[i].get("createWall", -1) if 0 <= i < len(rows) else -1
+
+    def create_tile(i):
+        return rows[i].get("createTile", -1) if 0 <= i < len(rows) else -1
+
+    added = set()
+    after_wall = []
+    for create, _ings, first, slots in recipes:
+        after_wall.append((create, first, slots))
+        # CreateReverseWallRecipes (:16677): createWall > 0, requiredItem[1]
+        # air, requiredItem[0].createWall == -1
+        if slots == 1 and create_wall(create) > 0:
+            for ing in first:
+                if create_wall(ing) == -1:
+                    added.add(create)
+                    after_wall.append((ing, [create], 1))  # the reverse wall recipe
+    for create, _first, slots in after_wall:
+        # CreateReversePlatformRecipes (:16653): createTile >= 0 in
+        # TileID.Sets.Platforms, requiredItem[1] air
+        if slots == 1 and create_tile(create) >= 0 and create_tile(create) in platforms:
+            added.add(create)
+    return added
+
+
 def compute_material(rows, itemid_text, ids):
     """The full IsAMaterial set (Recipe.cs:15205-15239 semantics)."""
     recipe_lines = read_lines(RECIPE_CS)
@@ -2472,12 +2691,20 @@ def compute_material(rows, itemid_text, ids):
     # scan ONLY the SetupRecipes body (Recipe.cs:604-15160) — the whole file
     # would feed class field declarations into the statement scan.
     lo, hi = find_method_span(recipe_lines, "public static void SetupRecipes()", "Recipe.cs")
-    direct, group_members, _recipes = scan_recipes(
+    direct, group_members, recipes = scan_recipes(
         recipe_lines[lo + 1:hi - 1], groups, ids, texture_copy_load)
+    # The helper methods SetupRecipes calls (Recipe.cs:15260-16645) add more
+    # recipes; they go through the same reverse passes (A10-0018).
+    r_lo, _r_hi = find_method_span(
+        recipe_lines, "private static void CreateReversePlatformRecipes()", "Recipe.cs")
+    recipes = recipes + parse_helper_recipes(recipe_lines, lo, hi, r_lo)
     # Recipe.cs:15205-15239 marks ONLY recipe requiredItem ids (including
     # Recipe.SetIngredients pair-writes) and members of the RecipeGroups such
-    # recipes use; a crafted result (createItem) never becomes a material.
+    # recipes use; a plain crafted result (createItem) never becomes a
+    # material — except via the reverse wall/platform recipes, whose
+    # requiredItem[0] IS the original createItem (:16657/:16681; A10-0018).
     material = direct | group_members | parse_set_ingredients(recipe_lines)
+    material |= reverse_recipe_materials(recipes, rows, parse_platform_tiles())
     return material
 
 
@@ -2810,8 +3037,7 @@ def emit_rows(rows, names, multi_flags):
         parts = []
         for rust, key, kind in RUST_FIELDS:
             if kind == "name":
-                parts.append("name: %s" % rust_str(
-                    NAME_OVERRIDES.get(item_id, display_split(row["name"]))))
+                parts.append("name: %s" % rust_str(row["name"]))
                 continue
             if kind == "id":
                 parts.append("id: %d" % item_id)
@@ -2873,15 +3099,13 @@ STRUCT_TEMPLATE = """/// One item's effective defaults — what `Item.SetDefault
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ItemDef {
     pub id: u16,
-    /// Derived fallback name — NOT the C# display name: the `ItemID` identifier
-    /// de-camel-cased and space-split (`"DirtBlock"` → `"Dirt Block"`,
-    /// `tools/GenItemData/gen.py`'s `display_split`), a heuristic that breaks on
-    /// lowercase connectors (`"Bandof Regeneration"`, `"The Horsemans Blade"`,
-    /// `"Wandof Sparking"`). C# `Item.Name` is `_nameOverride ??
-    /// Lang.GetItemNameValue(type)` (`Item.cs:331`); the live name comes from
-    /// `lang::item_name` (the active culture's `ItemName.*` resources) and this
-    /// field is only the fallback when that lookup misses. The raw identifier
-    /// lives in [`NAMES`]/`ID/ItemID.cs`.
+    /// Fallback display name for `Lang.GetItemNameValue(type)` (`Item.cs:331`)
+    /// when no localization resources are loaded (`lang::item_name`). Resolved
+    /// at generation from the en-US `ItemName.<ItemID const>` rows (`Lang.cs:481-501`,
+    /// `decompiled/Terraria.Localization.Content.en-US.Items.json`) so connectors
+    /// stay correct (`"Wand of Sparking"`, `"Rod of Discord"`); missing/empty rows
+    /// fall back to `NAME_OVERRIDES`/`display_split`. The raw identifier lives in
+    /// [`NAMES`]/`ID/ItemID.cs`.
     pub name: &'static str,
     /// `Item.color` (`Item.cs:1600` Iron Bar, `:1614` Gel, `:2028` Starfury,
     /// `:4164/4204/9438/23336/24285/33220` the `[255,255,255,0]` rows, `:4546`
@@ -3327,15 +3551,13 @@ def emit_redirects(redirects):
     lines.append("/// target id, not the requested one. `ITEMS[id]`'s row is keyed by the")
     lines.append("/// array position, so the emitted `ItemDef.id` stays the requested id;")
     lines.append("/// this table is the `canonical_type` mapping consumers key on.")
-    lines.append("#[allow(dead_code)] // latent seam: no caller today (the G4/D3 save paths do not apply it)")
     lines.append("pub static REDIRECTS: &[(u16, u16)] = &[%s];"
                  % ", ".join("(%d, %d)" % p for p in redirects))
     lines.append("")
     lines.append("/// The redirects above only — NOT the full post-`SetDefaults`")
     lines.append("/// `this.type`: the `>= ItemID.Count` clamp (`Item.cs:40861-40864`) and")
-    lines.append("/// `ItemID.Sets.Deprecated` -> 0 (`:41112-41115`) are not")
-    lines.append("/// folded (no caller today).")
-    lines.append("#[allow(dead_code)]")
+    lines.append("/// `ItemID.Sets.Deprecated` -> 0 (`:41112-41115`) are applied by the")
+    lines.append("/// callers (`registry::net_default` and the save load paths).")
     lines.append("pub fn canonical_type(id: u16) -> u16 {")
     lines.append("    for &(from, to) in REDIRECTS {")
     lines.append("        if from == id {")
@@ -3666,6 +3888,31 @@ def emit_test_module(spot_checks, food_ids, deprecated_ids, bait_rare3, variant_
     lines.append("        assert_eq!(ITEMS[2].name, \"Dirt Block\");")
     lines.append("    }")
     lines.append("")
+    lines.append("    // A10-0079 — ItemDef.name is the en-US `ItemName.*` row")
+    lines.append("    // (`Lang.FillNameCacheArray`, Lang.cs:481-501; `Item.Name`,")
+    lines.append("    // Item.cs:331), not display_split: connectors keep their spacing.")
+    lines.append("    #[test]")
+    lines.append("    fn test_a10_0079_item_names_from_localization() {")
+    lines.append("        assert_eq!(ITEMS[3069].name, \"Wand of Sparking\");")
+    lines.append("        assert_eq!(ITEMS[1019].name, \"Red and Black Dye\");")
+    lines.append("        assert_eq!(ITEMS[1326].name, \"Rod of Discord\");")
+    lines.append("        assert_eq!(ITEMS[1248].name, \"Eye of the Golem\");")
+    lines.append("        assert_eq!(ITEMS[1993].name, \"Firefly in a Bottle\");")
+    lines.append("        assert_eq!(ITEMS[1571].name, \"Scourge of the Corruptor\");")
+    lines.append("        assert_eq!(ITEMS[4622].name, \"Smoothie of Darkness\");")
+    lines.append("        assert_eq!(ITEMS[1422].name, \"Something Evil is Watching You\");")
+    lines.append("        assert_eq!(ITEMS[968].name, \"Marshmallow on a Stick\");")
+    lines.append("        assert_eq!(ITEMS[987].name, \"Blizzard in a Bottle\");")
+    lines.append("        assert_eq!(ITEMS[1553].name, \"S.D.M.G.\");")
+    lines.append("        assert_eq!(ITEMS[121].name, \"Volcano\");")
+    lines.append("        // 226 -> 227 re-point takes the target's localized name.")
+    lines.append("        assert_eq!(ITEMS[226].name, \"Restoration Potion\");")
+    lines.append("        // Missing/empty localization rows keep the identifier-split fallback.")
+    lines.append("        assert_eq!(ITEMS[0].name, \"None\");")
+    lines.append("        assert_eq!(ITEMS[3853].name, \"Boring Bow\"); // no ItemName.BoringBow row")
+    lines.append("        assert_eq!(ITEMS[4143].name, \"Mana Cloak Star\"); // empty ManaCloakStar row")
+    lines.append("    }")
+    lines.append("")
     lines.append("    // G3 — the provisioned behaviour/equipment columns, the")
     lines.append("    // infected-seed table and the key-mould redirect.")
     lines.append("    #[test]")
@@ -3723,6 +3970,28 @@ def emit_test_module(spot_checks, food_ids, deprecated_ids, bait_rare3, variant_
     lines.append("        // data and name (`Item.Name` reads `type`, 227 = Restoration Potion).")
     lines.append("        assert!(same_except_id(&ITEMS[226], &ITEMS[227]));")
     lines.append("        assert_eq!(ITEMS[226].name, \"Restoration Potion\");")
+    lines.append("    }")
+    lines.append("")
+    lines.append("    // A10-0018 — walls/fences and platforms are materials: the reverse-recipe")
+    lines.append("    // passes (Recipe.cs:16648-16694, called at :15148-15149) put the crafted")
+    lines.append("    // wall/platform into requiredItem[0] (:16657/:16681), so")
+    lines.append("    // UpdateWhichItemsAreMaterials (:15224) marks it in ItemID.Sets.IsAMaterial.")
+    lines.append("    #[test]")
+    lines.append("    fn test_a10_0018_reverse_recipe_walls_and_platforms_are_materials() {")
+    lines.append("        // Dirt Wall 30, Wood Wall 93, Wood Platform 94, Blue Brick Platform 1384,")
+    lines.append("        // Copper Plating Wall 2432, Cactus Platform 2744, Crystal Block Wall 3238,")
+    lines.append("        // Lunar Brick Wall 3472, Stone Platform 4416, Shimmer Fall Wall 5494.")
+    lines.append("        for &id in &[30u16, 93, 94, 130, 1384, 2432, 2744, 3238, 3472, 4416, 4486, 5494] {")
+    lines.append("            assert!(ITEMS[id as usize].material, \"id {id} wall/platform must be material\");")
+    lines.append("        }")
+    lines.append("        // Explicit `material = false` overrides stay non-material: coins 71-74")
+    lines.append("        // (Item.cs:2098/2117/2136/2154), Mechanical Eye/Worm/Skull 544/556/557")
+    lines.append("        // (:6802/:6906/:6917); 3665 Fake Chest is only a recipe result.")
+    lines.append("        for &id in &[71u16, 72, 73, 74, 544, 556, 557, 3665] {")
+    lines.append("            assert!(!ITEMS[id as usize].material, \"id {id} stays non-material\");")
+    lines.append("        }")
+    lines.append("        // 1042 recipe ingredients + 308 reverse-recipe wall/platform ids = 1350")
+    lines.append("        assert_eq!(ITEMS.iter().filter(|d| d.material).count(), 1350);")
     lines.append("    }")
     lines.append("}")
     return "\n".join(lines)
@@ -4039,6 +4308,14 @@ def _main_inner():
     names = [by_value[i] for i in range(ITEM_COUNT)]
     (rows, all_variants, deviations, material_written, redirects, seed_overrides,
      player_colors) = build_rows(parsed, tables, ids, prices, is_food, names)
+    # A10-0079 — `ItemDef.name` is the en-US `ItemName.*` display name; the
+    # identifier split / NAME_OVERRIDES remain only for rows without a row
+    # (and for deprecated rows, which carry id 0's "None").
+    item_names = parse_item_names()
+    for item_id, row in enumerate(rows):
+        ident = row["name"]
+        row["name"] = (item_names.get(ident)
+                       or NAME_OVERRIDES.get(item_id, display_split(ident)))
     material_set = compute_material(rows, itemid_text, ids)
     for i in range(ITEM_COUNT):
         if not material_written[i]:

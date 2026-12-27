@@ -179,11 +179,17 @@ fn tile_collision_vel(
                 continue;
             }
             if py + ch <= ty {
-                // `:2388` — came from above (`result.Y = tileY - (pos.Y + H)`).
-                if num6 > ty {
+                // `:2388-2404` — came from above (`result.Y = tileY - (pos.Y + H)`).
+                // A04-0160: HandleMovement calls `TileCollision(..., flag6, flag6)`
+                // (`Projectile.cs:17610`, `fallThrough = fall2 = true`), so the C#
+                // gate `(!(tileSolidTop & fallThrough) || !(Velocity.Y <= 1f | fall2))`
+                // reduces to `!tileSolidTop`: a solid-top platform never enters the
+                // down branch (no result.Y, no num3/num4 write). Slopes (`flag2`)
+                // are not modelled, so the inner `!flag2` is always true.
+                if !solid_top && num6 > ty {
                     num3 = i;
                     num4 = j;
-                    if num3 != num && !solid_top {
+                    if num3 != num {
                         result.y = ty - (py + ch);
                         num6 = ty;
                     }
@@ -824,7 +830,11 @@ fn target_sticker_step_core(
     // `AI_113_UpdateDrawLayer()` (`:41579-41599`). The split transition tick
     // (`StopBeforeReturn` then `ResumeReturn`) runs the C#-end update once,
     // on the ResumeReturn half (the AI call ends after the return block).
-    if !matches!(stage, StickerStage::StopBeforeReturn) {
+    // A04-0086: when `StopBeforeReturn` did NOT transition, that call is the
+    // whole AI body (the dispatch only appends the ResumeReturn half when the
+    // transition fired), so the update must run here — otherwise `draw_layer`
+    // is never set while a sticker is pinned (`ai[0] == 1`).
+    if !matches!(stage, StickerStage::StopBeforeReturn) || !transitioned {
         update_113_draw_layer(p, npcs);
     }
     transitioned
@@ -1588,20 +1598,13 @@ pub(crate) fn bee_step(
 /// stick pin, `:11272`) - the pool sets the pin BEFORE this call (the
 /// `:13210-13217` stick runs ahead of `StatusNPC`).
 pub(crate) fn thrown_on_hit(p: &Projectile, npc: &mut Npc, npc_idx: u16, rng: &mut dyn DropRng) {
-    // `:11251-11253` - the Ale (669): 1/20 Confused (31) for `60 * Next(2,6)`
-    // ticks (W4-d7 F4). The `Next(20)` gate draws FIRST; the duration draw
-    // only on a hit.
-    if p.kind == ALE && rng.next_range(0, 20) == 0 {
-        npc.buffs.add_buff(31, 60 * rng.next_range(2, 6));
-    }
+    // A04-0059: the Ale 669 (`:11251-11254`) and Molotov/Greek fire
+    // 399-402 (`:11444-11447`) rolls moved into `special_arrows::status_npc_flags`
+    // at their C# positions ABOVE the frostBurn arm (`:11456-11458`); only the
+    // post-frostBurn arms stay in this helper.
     // `:11566-11572` - the poisoned knife (54): 1/2 Poisoned 600.
     if p.kind == POISONED_KNIFE && rng.next_range(0, 2) == 0 {
         npc.buffs.add_buff(20, 600);
-    }
-    // `:11444-11447` - the molotov (399) + the greek fires (400-402):
-    // OnFire `60 * Next(3,7)`.
-    if matches!(p.kind, MOLOTOV_COCKTAIL | MOLOTOV_FIRE_1 | MOLOTOV_FIRE_2 | MOLOTOV_FIRE_3) {
-        npc.buffs.add_buff(24, 60 * rng.next_range(3, 7));
     }
     // `:11272-11275` - the bone javelin (598): Daybroken 900 when pinned to
     // this NPC (`ai[1] == i`).
@@ -2176,13 +2179,14 @@ mod tests {
         assert!(n2.buffs.find_buff_index(20).is_none(), "roll 1 saves");
     }
 
-    /// The molotov's OnFire `60 * Next(3,7)` (`Projectile.cs:11508`).
+    /// The molotov's OnFire `60 * Next(3,7)` (`Projectile.cs:11444-11447`,
+    /// A04-0059: the arm moved into `special_arrows::status_npc_flags`).
     #[test]
     fn s1_p_i28_molotov_onfire_roll() {
         let p = proj(MOLOTOV_COCKTAIL);
         let mut n = Npc::new(crate::npc::NpcKind::Zombie, 0.0, 0.0, 0, 0.0);
         let mut rng = ScriptRng::with_rolls(&[5]);
-        thrown_on_hit(&p, &mut n, 0, &mut rng);
+        crate::special_arrows::status_npc(p.kind, &mut n, &mut rng);
         assert_eq!(rng.draws, vec![(3, 7)]);
         assert!(n.buffs.find_buff_index(24).is_some(), "OnFire applied");
     }
@@ -2432,20 +2436,21 @@ mod tests {
     }
 
     /// W4-d7 F4 - the Ale's Confused roll: Next(20) gate FIRST, then 60*Next(2,6)
-    /// only on a hit (`Projectile.cs:11251-11253`).
+    /// only on a hit (`Projectile.cs:11251-11253`; A04-0059: the arm moved
+    /// into `special_arrows::status_npc_flags`).
     #[test]
     fn w4_d7_f4_ale_confused_roll() {
         let p = proj(ALE);
         let mut n = Npc::new(crate::npc::NpcKind::Zombie, 0.0, 0.0, 0, 0.0);
         // gate 0 → Confused, duration Next(2,6)=3 → 180 ticks.
         let mut rng = ScriptRng::with_rolls(&[0, 3]);
-        thrown_on_hit(&p, &mut n, 0, &mut rng);
+        crate::special_arrows::status_npc(p.kind, &mut n, &mut rng);
         assert_eq!(rng.draws, vec![(0, 20), (2, 6)]);
         assert!(n.buffs.find_buff_index(31).is_some(), "gate 0 applies Confused");
         // gate 1 → no Confused, no duration draw.
         let mut n2 = Npc::new(crate::npc::NpcKind::Zombie, 0.0, 0.0, 0, 0.0);
         let mut rng2 = ScriptRng::with_rolls(&[1]);
-        thrown_on_hit(&p, &mut n2, 0, &mut rng2);
+        crate::special_arrows::status_npc(p.kind, &mut n2, &mut rng2);
         assert_eq!(rng2.draws, vec![(0, 20)]);
         assert!(n2.buffs.find_buff_index(31).is_none(), "gate 1 saves");
     }
@@ -3493,5 +3498,100 @@ mod tests {
         let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
         assert_eq!(live.len(), 3, "3 stone dusts from the tile hit");
         assert!(live.iter().all(|d| d.dust_type == 1), "stone dust type 1");
+    }
+
+    /// A04-0086 — `AI_113_TargetSticker`'s last statement is
+    /// `AI_113_UpdateDrawLayer()` (`Projectile.cs:41576-41599`) every tick;
+    /// the live dispatch entry (`target_sticker_step_dusted_to_return`, the
+    /// `StopBeforeReturn` half) must run it on a non-transition tick too, so
+    /// a sticker pinned to an NPC (`ai[0] == 1`) lands in drawLayer 1
+    /// (`behindTiles`) or 2, the same as the single-call witness entry.
+    #[test]
+    fn a04_0086_pinned_sticker_sets_draw_layer_on_live_path() {
+        let w = empty_world();
+        let (mut dust, dctx) = scratch_dust(&w);
+        let mut rng = ScriptRng::with_rolls(&[]);
+        let mut n = Npc::new(crate::npc::NpcKind::Zombie, 600.0, 500.0, 0, 0.0);
+        n.hp = n.max_hp;
+        for (behind, want) in [(true, 1u8), (false, 2u8)] {
+            n.behind_tiles = behind;
+            let mut p = proj(BONE_JAVELIN);
+            p.active = true;
+            p.draw_layer = 3;
+            p.ai[0] = 1.0;
+            p.ai[1] = 0.0;
+            p.pos = Vec2::new(590.0, 500.0);
+            p.vel = Vec2::new(2.0, 0.0);
+            p.time_left = 300;
+            let transitioned = target_sticker_step_dusted_to_return(
+                &mut p,
+                &w,
+                std::slice::from_ref(&n),
+                &mut rng,
+                None,
+                &mut dust,
+                &dctx,
+            );
+            assert!(!transitioned, "a pinned javelin does not transition");
+            assert_eq!(p.ai[0], 1.0, "still pinned");
+            assert_eq!(p.draw_layer, want, "ai[0]==1 pinned to NPC 0 (behind_tiles={behind})");
+        }
+        // The 614 returns before any write (`:41581-41584`): draw_layer untouched.
+        let mut c = proj(crate::projectile::STARDUST_CELL_MINION_SHOT);
+        c.active = true;
+        c.draw_layer = 2;
+        c.ai[0] = 1.0;
+        c.ai[1] = 0.0;
+        c.time_left = 300;
+        c.pos = Vec2::new(590.0, 500.0);
+        target_sticker_step_dusted_to_return(
+            &mut c,
+            &w,
+            std::slice::from_ref(&n),
+            &mut rng,
+            None,
+            &mut dust,
+            &dctx,
+        );
+        assert_eq!(c.draw_layer, 2, "kind 614 returns before any draw_layer write (:41581)");
+    }
+
+    /// A04-0160 — `Collision.TileCollision`'s down branch
+    /// (`Collision.cs:2388-2404`): HandleMovement passes
+    /// `fallThrough = fall2 = flag6 = true` (`Projectile.cs:17492,17610`), so
+    /// the C# gate `(!(tileSolidTop & fallThrough) || !(Velocity.Y <= 1f | fall2))`
+    /// reduces to `!tileSolidTop`: a solid-top platform (kind 14, frame_y 0)
+    /// never enters the down branch and never writes num3/num4. A platform in
+    /// the same column as a wall must not poison the wall's `num3 == num`
+    /// check and suppress a lower solid floor's `result.Y`.
+    #[test]
+    fn a04_0160_solid_top_platform_skips_down_branch() {
+        // Platform alone: a projectile falling from above passes through.
+        let mut w = empty_world();
+        let plat = w.index(31, 30); // px 496..512 × 480..496
+        w.tiles[plat] = tr_core::tile::Tile { kind: 14, ..Default::default() };
+        w.tiles[plat].flags |= tr_core::tile::FLAG_ACTIVE;
+        let v = tile_collision_vel(&w, 500.0, 470.0, 8.0, 8.0, Vec2::new(0.0, 10.0));
+        assert_eq!(v, Vec2::new(0.0, 10.0), "a solid-top platform does not stop from above");
+
+        // Wall (30,30) in column 30, platform (31,31) one column right, solid
+        // floor (31,32) below it. Tall 8x40 box: pre-move 472..480 x 456..496,
+        // swept 492..500 x 486..526 with vel (20,30). The wall sets num = 30
+        // and result.x = 0 (480 - 480); the platform must NOT enter the down
+        // branch (else it writes result.y = 496 - 496 = 0 and lowers num6 to
+        // 496, suppressing the lower floor's 512 > num6 check); the floor in
+        // column 31 != num resolves result.y = 512 - 496 = 16.
+        let wall = w.index(30, 30); // wall px 480..496 x 480..496
+        w.tiles[wall] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[wall].flags |= tr_core::tile::FLAG_ACTIVE;
+        let plat2 = w.index(31, 31); // platform px 496..512 x 496..512
+        w.tiles[plat2] = tr_core::tile::Tile { kind: 14, ..Default::default() };
+        w.tiles[plat2].flags |= tr_core::tile::FLAG_ACTIVE;
+        let solid = w.index(31, 32); // floor px 496..512 x 512..528
+        w.tiles[solid] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[solid].flags |= tr_core::tile::FLAG_ACTIVE;
+        let v = tile_collision_vel(&w, 472.0, 456.0, 8.0, 40.0, Vec2::new(20.0, 30.0));
+        assert_eq!(v.x, 0.0, "the wall left face stops X (480 - 480)");
+        assert_eq!(v.y, 16.0, "the floor resolves Y: 512 - 496 (not poisoned by the platform)");
     }
 }

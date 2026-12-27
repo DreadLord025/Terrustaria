@@ -365,9 +365,19 @@ pub(crate) fn melee_rect(
     Some((rect, damage_multiplier, special_override))
 }
 
+/// `NPC.damage` live field read by this block (`NPC.cs:93715` `nPC.damage > 0`,
+/// `:93735` `Main.DamageVar(thatNPC.damage)`, `:93754` `num2 = damage;`).
+/// A02-0057: the `ScaleStats`-scaled `difficulty_damage` sits above the
+/// Classic SetDefaults row (under the AI `damage_override`); slime variants
+/// carry their own row like `Npc::contact_with_flags` (`npc.rs`).
 fn contact_damage(n: &Npc) -> i32 {
-    n.damage_override
-        .unwrap_or_else(|| n.kind.contact_damage())
+    n.damage_override.or(n.difficulty_damage).unwrap_or_else(|| {
+        if n.kind == NpcKind::Slime {
+            n.slime.stats().damage
+        } else {
+            n.kind.contact_damage()
+        }
+    })
 }
 
 /// `NPC.BeHurtByOtherNPC` (`NPC.cs:93728-93760`).
@@ -927,6 +937,47 @@ mod tests {
             npcs[1].last_hit_dir, -1,
             "with the ward also firing the bee arm flips back to orig"
         );
+    }
+
+    /// A02-0057 (`NPC.cs:93715,93735,93754`) — `BeHurtByOtherNPC` /
+    /// `GetHurtByOtherNPCs` read the LIVE `NPC.damage`: the AI
+    /// `damage_override` on top, then the `ScaleStats`-scaled
+    /// `difficulty_damage`, then the Classic SetDefaults row (slime variants
+    /// their own stats row).
+    #[test]
+    fn a02_0057_contact_damage_reads_difficulty_damage() {
+        let mut z = npc(NpcKind::Zombie);
+        assert_eq!(contact_damage(&z), 14, "classic zombie SetDefaults row");
+        z.difficulty_damage = Some(28);
+        assert_eq!(contact_damage(&z), 28, "expert/master scaled damage");
+        z.damage_override = Some(0);
+        assert_eq!(contact_damage(&z), 0, "the AI override stays on top");
+
+        let mut sl = npc(NpcKind::Slime);
+        sl.slime = crate::npc::SlimeVariant::Slimeling;
+        assert_eq!(contact_damage(&sl), 45, "slimeling row, not the kind 7");
+        sl.difficulty_damage = Some(90);
+        assert_eq!(contact_damage(&sl), 90, "expert slimeling scaled damage");
+
+        // Behaviour: an Expert-scaled attacker deals the scaled damage
+        // through `BeHurtByOtherNPC` (`Main.DamageVar(thatNPC.damage)`).
+        let w = World::new("t".into(), 200, 120);
+        let mut victim = npc(NpcKind::Guide);
+        victim.max_hp = 500;
+        victim.hp = 500;
+        let mut attacker = npc(NpcKind::Zombie);
+        attacker.difficulty_damage = Some(28);
+        let seed = 7;
+        let mut twin = UnifiedRandom::new(seed);
+        let num2 = tr_core::damage::damage_var(&mut twin, 28.0, 0.0);
+        let dealt = tr_core::damage::strike_npc_damage(num2, victim.defense(), false);
+        let dealt = (dealt as f32 * victim.kind.taken_damage_multiplier()) as i32;
+        let mut npcs = vec![victim, attacker];
+        let mut rng = UnifiedRandom::new(seed);
+        let mut dust = DustPool::new();
+        let ctx = dust_ctx(&w);
+        hostile_regen_drown_pass(&mut npcs, &w, &mut dust, &ctx, false, &mut rng);
+        assert_eq!(npcs[0].hp, 500 - dealt, "the scaled attacker damage landed");
     }
 
     /// I1-4 — the aiStyle-0 arm runs the generic `UpdateNPC` tail: a bound

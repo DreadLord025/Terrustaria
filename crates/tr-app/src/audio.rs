@@ -1702,32 +1702,82 @@ fn sound_type(cue: &str) -> u32 {
 
 /// One prepared cue play — the shared tail of the slot-tracked paths
 /// ([`Audio::play_thunder`], [`Audio::play_critter`], the case-19 splash):
-/// the attenuation's final volume/pan plus the decoded PCM, resampled for
-/// the instance pitch.
+/// the attenuation's final volume/pan plus the shared decoded PCM and the
+/// instance playback-speed factor.
 struct Prepared {
     channels: u16,
     rate: u32,
-    /// The PCM frames, already resampled for the pitch.
-    samples: Vec<i16>,
+    /// The cue's decoded PCM, shared with the cue bank (refcount clone only —
+    /// A09-0334; the C# `SoundEffect` instances share one decoded buffer).
+    samples: std::sync::Arc<[i16]>,
+    /// `2^pitch`: the XNA `SoundEffectInstance.Pitch` (octaves) as a rodio
+    /// source-level playback-rate factor, applied via [`rodio::Source::speed`]
+    /// instead of a per-play resample.
+    speed: f32,
     volume: f32,
     pan: f32,
 }
 
-/// The XNA `SoundEffectInstance.Pitch` (octaves) as a playback-rate resample:
-/// the instance frequency scales by `2^pitch`, so the buffer is re-stepped
-/// at that rate — frame-aligned (each channel group stays intact), nearest
-/// frame, no interpolation (the legacy engine skips/repeats frames).
-/// `ratio > 1` is a higher pitch (a shorter buffer).
-fn resample_i16(samples: &[i16], channels: u16, ratio: f32) -> Vec<i16> {
-    let ch = channels.max(1) as usize;
-    let frames = samples.len() / ch;
-    let out_frames = ((frames as f32) / ratio) as usize;
-    let mut out = Vec::with_capacity(out_frames * ch);
-    for f in 0..out_frames {
-        let src = (((f as f32) * ratio) as usize).min(frames.saturating_sub(1));
-        out.extend_from_slice(&samples[src * ch..(src + 1) * ch]);
+/// Decoded PCM shared between plays — the port's stand-in for the XNA
+/// `SoundEffect` buffer (`ActiveSound.cs:82`/`:93`,
+/// `LegacySoundPlayer.cs:1423`): the cue bank holds one `Arc<[i16]>` and every
+/// play clones the refcount. The pitch rides a source-level `speed` factor
+/// (the output mixer resamples by the reported sample rate, like
+/// `Sink::set_speed`), so a play neither copies nor re-steps the whole buffer
+/// (A09-0334).
+struct SharedPcm {
+    data: std::sync::Arc<[i16]>,
+    pos: usize,
+    channels: u16,
+    sample_rate: u32,
+    duration: Duration,
+}
+
+impl SharedPcm {
+    fn new(channels: u16, sample_rate: u32, data: std::sync::Arc<[i16]>) -> Self {
+        assert!(channels != 0 && sample_rate != 0);
+        let duration_ns = 1_000_000_000u64
+            .saturating_mul(data.len() as u64)
+            / sample_rate as u64
+            / channels as u64;
+        Self {
+            data,
+            pos: 0,
+            channels,
+            sample_rate,
+            duration: Duration::new(
+                duration_ns / 1_000_000_000,
+                (duration_ns % 1_000_000_000) as u32,
+            ),
+        }
     }
-    out
+}
+
+impl Iterator for SharedPcm {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        let sample = *self.data.get(self.pos)?;
+        self.pos += 1;
+        // The same i16 → f32 scale `SamplesBuffer<i16>.convert_samples::<f32>()`
+        // applied (`rodio::sample`: `self as f32 / 32768.0`).
+        Some(sample as f32 / 32768.0)
+    }
+}
+
+impl Source for SharedPcm {
+    fn current_frame_len(&self) -> Option<usize> {
+        None
+    }
+    fn channels(&self) -> u16 {
+        self.channels
+    }
+    fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        Some(self.duration)
+    }
 }
 
 impl Default for Audio {
@@ -1741,7 +1791,7 @@ impl Default for Audio {
 pub struct Audio {
     _stream: Option<rodio::OutputStream>,
     handle: Option<rodio::OutputStreamHandle>,
-    cues: HashMap<&'static str, (u16, u32, Vec<i16>)>,
+    cues: HashMap<&'static str, (u16, u32, std::sync::Arc<[i16]>)>,
     /// The two `SoundInstanceLiquid[n]` stand-ins (`LegacySoundPlayer.cs:20`):
     /// 0 = the waterfall, 1 = the lavafall. `Some` while the loop plays.
     liquid_loops: [Option<rodio::Sink>; 2],
@@ -1992,12 +2042,12 @@ impl Audio {
                 let path = dir.join(format!("{asset}.xnb"));
                 match load_sound(&path) {
                     Ok(s) => {
-                        let samples = s
+                        let samples: Vec<i16> = s
                             .data
                             .chunks_exact(2)
                             .map(|b| i16::from_le_bytes([b[0], b[1]]))
                             .collect();
-                        cues.insert(*name, (s.channels, s.sample_rate, samples));
+                        cues.insert(*name, (s.channels, s.sample_rate, samples.into()));
                     }
                     Err(e) => log::debug!("sound {name}: {e:#}"),
                 }
@@ -2036,12 +2086,12 @@ impl Audio {
                     let path = custom.join(format!("{name}.xnb"));
                     match load_sound(&path) {
                         Ok(s) => {
-                            let samples = s
+                            let samples: Vec<i16> = s
                                 .data
                                 .chunks_exact(2)
                                 .map(|b| i16::from_le_bytes([b[0], b[1]]))
                                 .collect();
-                            cues.insert(*name, (s.channels, s.sample_rate, samples));
+                            cues.insert(*name, (s.channels, s.sample_rate, samples.into()));
                         }
                         Err(e) => log::debug!("trackable cue {name}: {e:#}"),
                     }
@@ -2174,7 +2224,13 @@ impl Audio {
     }
 
     fn record_cue(&self, cue: &str) {
+        // A09-0331 / A09-0332 — the cue-name history is a test-only witness:
+        // release builds retain NO per-play String and take no mutex (only the
+        // cheap atomic `played` counter ticks).
+        #[cfg(test)]
         self.played_cues.lock().unwrap().push(cue.to_string());
+        #[cfg(not(test))]
+        let _ = cue;
     }
 
     pub fn play_at(&self, cue: &str, x: f32, y: f32, volume_scale: f32) {
@@ -2183,20 +2239,30 @@ impl Audio {
         // attenuation/pan walk reads truncated pixels.
         let x = x.trunc();
         let y = y.trunc();
-        self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.record_cue(cue);
-        let Some((channels, rate, samples)) = self.cues.get(cue) else {
-            return;
-        };
-        let Some(handle) = &self.handle else { return };
+        // A09-0333 — the attenuation gate (`LegacySoundPlayer.cs:369-436`)
+        // runs BEFORE the witness counters, so a muted / out-of-range cue is
+        // not falsely counted (same shape as every other play_* façade). A
+        // loaded bank's missing cue is a silent gap; the headless test seam
+        // (`Audio::new(None)` decodes no bank at all) still witnesses audible
+        // plays.
         let Some(playback) = sound::play_sound(sound_type(cue), x, y, self.listener, volume_scale)
         else {
             return;
         };
+        let Some((channels, rate, samples)) = self.cues.get(cue) else {
+            if self.cues.is_empty() {
+                self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                self.record_cue(cue);
+            }
+            return;
+        };
+        self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.record_cue(cue);
+        let Some(handle) = &self.handle else { return };
         let (left, right) = sound::pan_gains(playback.pan);
-        let buf = rodio::buffer::SamplesBuffer::new(*channels, *rate, samples.clone());
+        // A09-0334 — share the decoded cue PCM instead of cloning it per play.
         let source = Panned {
-            inner: buf.convert_samples::<f32>(),
+            inner: SharedPcm::new(*channels, *rate, std::sync::Arc::clone(samples)),
             channels: *channels,
             left: playback.volume * left,
             right: playback.volume * right,
@@ -2207,8 +2273,8 @@ impl Audio {
     }
 
     /// The slot-tracked play paths' shared head: resolve the cue, attenuate
-    /// it, and resample the PCM for the pitch (XNA octaves — the rate scales
-    /// by `2^pitch`; 0 keeps the buffer untouched).
+    /// it, and carry the pitch factor (`2^pitch` XNA octaves; 1.0 = unpitched)
+    /// with a refcount clone of the shared PCM.
     fn prepare(&self, cue: &str, x: f32, y: f32, volume_scale: f32, pitch: f32) -> Option<Prepared> {
         self.prepare_typed(cue, sound_type(cue), x, y, volume_scale, pitch)
     }
@@ -2229,16 +2295,12 @@ impl Audio {
     ) -> Option<Prepared> {
         let (channels, rate, samples) = self.cues.get(cue)?;
         let playback = sound::play_sound(legacy_type, x, y, self.listener, volume_scale)?;
-        let ratio = 2.0f32.powf(pitch.clamp(-1.0, 1.0));
-        let samples = if (ratio - 1.0).abs() < f32::EPSILON {
-            samples.clone()
-        } else {
-            resample_i16(samples, *channels, ratio)
-        };
+        let speed = 2.0f32.powf(pitch.clamp(-1.0, 1.0));
         Some(Prepared {
             channels: *channels,
             rate: *rate,
-            samples,
+            samples: std::sync::Arc::clone(samples),
+            speed,
             volume: playback.volume,
             pan: playback.pan,
         })
@@ -2268,12 +2330,12 @@ impl Audio {
         let Some(handle) = &self.handle else { return };
         let Ok(sink) = rodio::Sink::try_new(handle) else { return };
         let (left, right) = sound::pan_gains(prepared.pan);
-        let buf = rodio::buffer::SamplesBuffer::new(
+        let buf = SharedPcm::new(
             prepared.channels,
             prepared.rate,
             prepared.samples,
         )
-        .convert_samples::<f32>();
+        .speed(prepared.speed);
         sink.append(Panned {
             inner: buf,
             channels: prepared.channels,
@@ -2322,12 +2384,12 @@ impl Audio {
         let Some(handle) = &self.handle else { return };
         let Ok(sink) = rodio::Sink::try_new(handle) else { return };
         let (left, right) = sound::pan_gains(prepared.pan);
-        let buf = rodio::buffer::SamplesBuffer::new(
+        let buf = SharedPcm::new(
             prepared.channels,
             prepared.rate,
             prepared.samples,
         )
-        .convert_samples::<f32>();
+        .speed(prepared.speed);
         sink.append(Panned {
             inner: buf,
             channels: prepared.channels,
@@ -2584,12 +2646,12 @@ impl Audio {
         let Some(handle) = &self.handle else { return };
         let Ok(sink) = rodio::Sink::try_new(handle) else { return };
         let (left, right) = sound::pan_gains(prepared.pan);
-        let buf = rodio::buffer::SamplesBuffer::new(
+        let buf = SharedPcm::new(
             prepared.channels,
             prepared.rate,
             prepared.samples,
         )
-        .convert_samples::<f32>();
+        .speed(prepared.speed);
         sink.append(Panned {
             inner: buf,
             channels: prepared.channels,
@@ -2820,11 +2882,14 @@ impl Audio {
                 // roll is the `_` arm (`:631-633`).
                 (192, 1.0, 0.0)
             } else if let Some(pre) = prepitched {
-                // `LegacySoundPlayer.cs:631-633` — the default arm's
-                // `Next(-6, 7) * 0.01` pitch roll was already consumed at
-                // the call site (aiStyle-86's `PlaySound(SoundID.Item8)`):
-                // replay the rolled value without a second draw.
-                (style.style, 1.0, pre as f32 * 0.01)
+                // A09-0166 / `LegacySoundPlayer.cs:516-644` — the default
+                // arm's `Next(-6, 7) * 0.01` pitch roll was already consumed
+                // at the call site (aiStyle-86's `PlaySound(SoundID.Item8)`,
+                // the golf cup's Item129): replay the rolled value WITHOUT a
+                // second draw, but still run the whole case-2 tweak/switch
+                // (Item129 ×0.6, 169 −0.8, 26/35/47 musicPitch ×0.75, the
+                // style-1 remap, …) instead of bypassing it.
+                sound::item_use_case2_prepitched(style.style, self.music_pitch, pre, &mut roll)
             } else {
                 sound::item_use_case2(style.style, self.music_pitch, &mut roll)
             };
@@ -3012,12 +3077,12 @@ impl Audio {
         let handle = self.handle.as_ref()?;
         let sink = rodio::Sink::try_new(handle).ok()?;
         let (left, right) = sound::pan_gains(prepared.pan);
-        let buf = rodio::buffer::SamplesBuffer::new(
+        let buf = SharedPcm::new(
             prepared.channels,
             prepared.rate,
             prepared.samples,
         )
-        .convert_samples::<f32>();
+        .speed(prepared.speed);
         sink.append(Panned {
             inner: buf,
             channels: prepared.channels,
@@ -4055,9 +4120,10 @@ impl Audio {
     }
 
     /// The custom-volume emit tail (the case-41 cry's player-distance
-    /// falloff, the case-27 pixie live-pan shape): resample the cue's PCM for
-    /// the pitch, then append one panned source at the CALLER's volume
-    /// (bypassing [`Audio::prepare`]'s attenuation volume). The pan rides a
+    /// falloff, the case-27 pixie live-pan shape): share the cue's decoded PCM
+    /// with the pitch as a source-level playback-rate factor, then append one
+    /// panned source at the CALLER's volume (bypassing [`Audio::prepare`]'s
+    /// attenuation volume). The pan rides a
     /// [`LiquidPanGains`] pair returned next to the sink so a live branch can
     /// re-pan the playing source (`LegacySoundPlayer.cs:983`, AUDIT-3 c0451).
     /// Headless this is a no-op past the cue lookup.
@@ -4072,15 +4138,10 @@ impl Audio {
         let handle = self.handle.as_ref()?;
         let sink = rodio::Sink::try_new(handle).ok()?;
         let ratio = 2.0f32.powf(pitch.clamp(-1.0, 1.0));
-        let samples = if (ratio - 1.0).abs() < f32::EPSILON {
-            samples.clone()
-        } else {
-            resample_i16(samples, *channels, ratio)
-        };
         let (left, right) = sound::pan_gains(pan);
         let gains = LiquidPanGains::new(volume * left, volume * right);
-        let buf = rodio::buffer::SamplesBuffer::new(*channels, *rate, samples)
-            .convert_samples::<f32>();
+        // A09-0334 — shared PCM refcount clone + source-level playback rate.
+        let buf = SharedPcm::new(*channels, *rate, std::sync::Arc::clone(samples)).speed(ratio);
         sink.append(PannedShared {
             inner: buf,
             channels: *channels,
@@ -4532,9 +4593,24 @@ impl Audio {
         pitch_offset: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
-        // The unpositioned gate first — the flag arm still checks the
-        // volume slider (`LegacySoundPlayer.cs:369-436`).
-        if sound::play_sound(1, -1.0, -1.0, self.listener, 1.0).is_none() {
+        self.play_hurt_sound_at(pitch_offset, -1.0, -1.0, rng)
+    }
+
+    /// A09-0114 — the positioned case-1 male-hurt play: a peer's
+    /// `PlayHurtSound` passes the peer's `Center` (`Player.cs:38904` /
+    /// `:38951-38954` swaps to `(-1,-1)` only for `whoAmI == Main.myPlayer`).
+    /// Same case-1 body as the local unpositioned play: ONE `Next(3)`
+    /// variation pick, NO `GetRandomPitch` draw.
+    pub fn play_hurt_sound_at(
+        &mut self,
+        pitch_offset: f32,
+        x: f32,
+        y: f32,
+        rng: &mut tr_core::unified_random::UnifiedRandom,
+    ) -> Option<&'static str> {
+        let x = x.trunc();
+        let y = y.trunc();
+        if sound::play_sound(1, x, y, self.listener, 1.0).is_none() {
             return None;
         }
         let slot = sound::player_hit_case1(&mut |lo, hi| rng.next_range(lo, hi));
@@ -4544,9 +4620,7 @@ impl Audio {
             1 => "Player_Hit_1",
             _ => "Player_Hit_2",
         };
-        // `:506-510` — the picked slot's old instance is Stop()ed, then
-        // re-created (one voice per Player_Hit slot).
-        let sink = self.emit(cue, -1.0, -1.0, 1.0, pitch_offset.clamp(-1.0, 1.0));
+        let sink = self.emit(cue, x, y, 1.0, pitch_offset.clamp(-1.0, 1.0));
         let idx = slot as usize % 3;
         if let Some(old) = self.player_hit_slots[idx].take() {
             old.stop();
@@ -4708,6 +4782,18 @@ impl Audio {
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
         self.female_hit_play(-1.0, -1.0, pitch_offset, rng)
+    }
+
+    /// A09-0114 — the positioned female-voice hurt play (a peer's
+    /// `PlayHurtSound`: case 20 at the peer's `Center`).
+    pub fn play_female_hurt_sound_at(
+        &mut self,
+        pitch_offset: f32,
+        x: f32,
+        y: f32,
+        rng: &mut tr_core::unified_random::UnifiedRandom,
+    ) -> Option<&'static str> {
+        self.female_hit_play(x, y, pitch_offset, rng)
     }
 
     /// W4-e10 — one player-voice STYLE play (`Player.PlayHurtSound`'s
@@ -5838,12 +5924,12 @@ impl Audio {
             return Some(voice.asset);
         };
         let (left, right) = sound::pan_gains(prepared.pan);
-        let buf = rodio::buffer::SamplesBuffer::new(
+        let buf = SharedPcm::new(
             prepared.channels,
             prepared.rate,
             prepared.samples,
         )
-        .convert_samples::<f32>();
+        .speed(prepared.speed);
         sink.append(Panned {
             inner: buf,
             channels: prepared.channels,
@@ -6779,15 +6865,11 @@ impl Audio {
             return tr_core::slot::SlotId::INVALID;
         };
         // `ActiveSound.cs:83-84` — `soundEffectInstance.Pitch +=
-        // this.Style.GetRandomPitch(); this.Pitch = …`. The source buffer is
-        // re-stepped by `2^pitch` at creation (the `prepare` shape), so every
+        // this.Style.GetRandomPitch(); this.Pitch = …`. A09-0334 — the cue PCM
+        // is shared by refcount clone and the pitch rides the source-level
+        // playback-rate factor `2^pitch` (the `prepare` shape), so every
         // tracked sound carries its pitch instead of playing at 0.
         let ratio = 2.0f32.powf(pitch.clamp(-1.0, 1.0));
-        let samples = if (ratio - 1.0).abs() < f32::EPSILON {
-            samples.clone()
-        } else {
-            resample_i16(samples, *channels, ratio)
-        };
         let is_global = position.is_none();
         let pos = position.unwrap_or((0.0, 0.0));
         // `ActiveSound.cs:148`'s pan — baked at creation (the engine
@@ -6813,8 +6895,8 @@ impl Audio {
         let initial_gain = active.determine_intended_volume(&self.listener, self.music_volume);
         if let Some(handle) = &self.handle {
             if let Ok(s) = rodio::Sink::try_new(handle) {
-                let buf = rodio::buffer::SamplesBuffer::new(*channels, *rate, samples)
-                    .convert_samples::<f32>();
+                let buf = SharedPcm::new(*channels, *rate, std::sync::Arc::clone(samples))
+                    .speed(ratio);
                 let (left, right) = sound::pan_gains(pan);
                 // `ActiveSound.cs:148`'s pan is re-written every `Update`
                 // (`:136-138`); the shared atomic pair keeps the live source
@@ -6898,7 +6980,8 @@ impl Audio {
     /// dance without an output device.
     #[cfg(test)]
     pub(crate) fn test_seed_tracked_cue(&mut self, cue: &'static str) {
-        self.cues.insert(cue, (1, 22050, vec![0i16; 2205]));
+        self.cues
+            .insert(cue, (1, 22050, vec![0i16; 2205].into()));
     }
 
     /// The test seam: keep the headless tracked slot addressable across
@@ -6942,7 +7025,7 @@ impl Audio {
     /// always-true headless stand-in — a registered cue plays.
     #[cfg(test)]
     pub(crate) fn insert_test_cue(&mut self, name: &'static str) {
-        self.cues.insert(name, (1, 22050, vec![0]));
+        self.cues.insert(name, (1, 22050, vec![0].into()));
     }
 }
 
@@ -7136,15 +7219,25 @@ pub enum TitleMusicStyle {
 }
 
 impl TitleMusicStyle {
-    /// `Enum.TryParse<TitleMusicStyle>` (`Main.cs:4767`): the exact enum
-    /// names; any other string leaves the previous style untouched.
+    /// `Enum.TryParse<TitleMusicStyle>` (`Main.cs:4767`): .NET trims
+    /// surrounding whitespace and accepts either the exact enum names or a
+    /// numeric value (`"0".."3"`); any other string leaves the previous style
+    /// untouched. Out-of-range numerics (which .NET accepts as an undefined
+    /// enum value) are rejected here and fall back to the current style.
     pub fn parse(name: &str) -> Option<Self> {
-        match name {
+        let trimmed = name.trim();
+        match trimmed {
             "Current" => Some(Self::Current),
             "Old" => Some(Self::Old),
             "Console" => Some(Self::Console),
             "Random" => Some(Self::Random),
-            _ => None,
+            _ => match trimmed.parse::<i32>() {
+                Ok(0) => Some(Self::Current),
+                Ok(1) => Some(Self::Old),
+                Ok(2) => Some(Self::Console),
+                Ok(3) => Some(Self::Random),
+                _ => None,
+            },
         }
     }
 
@@ -7786,7 +7879,8 @@ impl MusicSystem {
     }
 
     /// `LegacyAudioSystem.IsTrackPlaying` — the sink is still playing (music
-    /// loops; the one-shot `Music_102` intro stops it once its buffer drains).
+    /// loops; the one-shot intro tracks `Music_50` / `Music_102` stop it once
+    /// their buffer drains).
     fn is_track_playing(&self, i: usize) -> bool {
         self.tracks
             .get(i)
@@ -8113,7 +8207,9 @@ impl MusicSystem {
     /// non-For-the-Worthy world (`Main.cs:11358-11377`); the Party Girl's
     /// `swapMusic` toggle can also run it on any other world, so the
     /// `Main.remixWorld` arms are live (and ported below). The boss scan's per-type table is keyed through
-    /// [`tow_boss_music`] from [`MusicEnv::boss_music`]. The credits-roll
+    /// [`tow_boss_music`] from the TOW scan ([`tow_boss_slot`] /
+    /// [`tow_boss_track`]); the normal-ladder `boss_music` is not consulted
+    /// (A09-0336). The credits-roll
     /// arm (89) heads the TOW chain too (`:12142-12145`), and the front end
     /// never runs this ladder (`Main.gameMenu` resets `swapMusic`,
     /// `:11354-11377`).
@@ -8142,16 +8238,12 @@ impl MusicSystem {
             self.new_music = tow;
             return;
         }
-        if let Some(boss) = env.boss_music {
-            // Test/legacy fallback only: production always feeds
-            // `tow_boss_music` from the scan.
-            self.new_music = if boss == GENERIC_BOSS_MUSIC {
-                81
-            } else {
-                tow_boss_track(1)
-            };
-            return;
-        }
+        // A09-0336 — no legacy `boss_music` fallback: the normal-ladder track
+        // is not invertible (Destroyer segments 135/136, Skeletron Prime arms
+        // 128-131 and Skeletron hands 36 share their head's track but have no
+        // TOW slot). Production feeds `tow_boss_music` from the real TOW scan
+        // (`tow_boss_slot`, including the generic-boss slot-1 arm), so when it
+        // is None the scan skipped those NPCs and the zone ladder continues.
         // `Main.cs:12039-12056`, `:12158-12217`: every invasion group
         // (1/2/3/4/-3) re-slots into the flag10/flag9/flag12/flag13 arms,
         // all of which select OtherworldInvasion (82).
@@ -8816,6 +8908,15 @@ impl MusicSystem {
         }
     }
 
+    /// Tracks whose XACT cue plays once instead of looping: the title intro
+    /// `Music_50` (the title tail only stays on 50 while `!IsTrackPlaying(50)`
+    /// is false, `Main.cs:12762-12788`, so the cue must finish for 51/6/60 to
+    /// take over) and the Rainbow Boulder intro `Music_102` (`UpdateCommonTrack`
+    /// replays it and the play callback `:63313-63323` hands over to 103).
+    fn track_is_one_shot(i: usize) -> bool {
+        matches!(i, 50 | 102)
+    }
+
     /// `AudioTracks[i].Reuse(); SetVariable("Volume"); Play()`.
     fn start_track(&mut self, i: usize, volume: f32) {
         let Some(handle) = self.handle.as_ref() else {
@@ -8859,10 +8960,11 @@ impl MusicSystem {
         // totalVolume); Play();` - open at the target volume so playback
         // never starts at the pre-fade gain (AUDIT-3 c0462).
         sink.set_volume(volume);
-        // `Music_102` is the one-shot Rainbow Boulder intro: its cue does not
-        // loop (`UpdateCommonTrack` replays it and the play callback
-        // `:63313-63323` hands over to 103). Every other track loops forever.
-        if i == 102 {
+        // A09-0337 — the one-shot intros (`track_is_one_shot`: Music_50 title
+        // intro, Music_102 Rainbow Boulder intro) do not loop; their sink
+        // drains so `IsTrackPlaying` turns false and the next arm takes over.
+        // Every other track loops forever.
+        if Self::track_is_one_shot(i) {
             sink.append(buffer);
         } else {
             sink.append(buffer.repeat_infinite());
@@ -9256,7 +9358,10 @@ mod tests {
         m.decide_ladder(e, &mut rng);
         assert_eq!(m.new_music, 82);
         e.invasion_music = None;
+        // A09-0336 — the TOW scan feeds `tow_boss_music` (King Slime is a
+        // boss with no TOW type case → generic slot 1 → 81).
         e.boss_music = Some(93);
+        e.tow_boss_music = Some(81);
         m.decide_ladder(e, &mut rng);
         assert_eq!(m.new_music, 81);
         // Counter: 6 during the 1047 draw, decremented once per draw frame.
@@ -10239,10 +10344,12 @@ mod tests {
         e.jungle = true;
         m.decide_ladder(e, &mut rng);
         assert_eq!(m.new_music, 86);
-        // A boss still outranks the biome arms → Otherworld Boss (81).
+        // A boss still outranks the biome arms → Otherworld Boss (81); the
+        // TOW scan's slot-1 fallback arrives as `tow_boss_music` (A09-0336).
         let mut e = env(true);
         e.drunk = true;
         e.boss_music = Some(5);
+        e.tow_boss_music = Some(81);
         m.decide_ladder(e, &mut rng);
         assert_eq!(m.new_music, 81);
         // The gate: remixWorld or getGoodWorld keeps the normal ladder.
@@ -13122,6 +13229,109 @@ mod tests {
         assert_eq!(audio.play_chest_eat_sound(16.0, 16.0, &mut rng), None);
         assert_eq!(rng.peek(), peek);
     }
+
+    /// A09-0334 — the cue cache stores one `Arc<[i16]>` per decoded cue
+    /// (`play_at` / `prepare_typed` / `emit_custom_volume` / tracked plays
+    /// clone the refcount) and `SharedPcm` reproduces rodio's
+    /// `SamplesBuffer<i16>.convert_samples::<f32>()` scale; the pitch is the
+    /// source-level `speed` factor rather than a resampled buffer copy.
+    #[test]
+    fn a09_0334_shared_pcm_shares_cue_buffer_and_speed_scales_rate() {
+        use std::sync::Arc;
+        let data: Arc<[i16]> = vec![0i16, 16384, -32768].into();
+        assert_eq!(Arc::strong_count(&data), 1);
+        let pcm = SharedPcm::new(1, 44_100, Arc::clone(&data));
+        assert_eq!(Arc::strong_count(&data), 2, "the source shares the cue PCM");
+        assert_eq!(rodio::Source::channels(&pcm), 1);
+        assert_eq!(rodio::Source::sample_rate(&pcm), 44_100);
+        assert_eq!(
+            rodio::Source::total_duration(&pcm),
+            Some(std::time::Duration::from_nanos(68_027))
+        );
+        assert_eq!(pcm.collect::<Vec<f32>>(), vec![0.0, 0.5, -1.0]);
+        assert_eq!(Arc::strong_count(&data), 1, "dropping the source leaves the cue");
+        // `2^pitch` rides the source-level speed factor (rodio reports the
+        // scaled sample rate); the buffer itself is not copied or re-stepped.
+        let fast = rodio::Source::speed(SharedPcm::new(1, 44_100, Arc::clone(&data)), 2.0);
+        assert_eq!(Arc::strong_count(&data), 2);
+        assert_eq!(rodio::Source::sample_rate(&fast), 88_200);
+        let fast_samples: Vec<f32> = fast.take(3).collect();
+        assert_eq!(fast_samples, vec![0.0, 0.5, -1.0]);
+        assert_eq!(Arc::strong_count(&data), 1);
+        let mut audio = Audio::new(None);
+        audio
+            .cues
+            .insert("a09_shared", (1, 44_100, Arc::clone(&data)));
+        let (_, _, stored) = audio.cues.get("a09_shared").unwrap();
+        assert!(Arc::ptr_eq(stored, &data), "cue table holds the shared Arc");
+    }
+
+    /// A09-0335 — `Enum.TryParse<TitleMusicStyle>` (`Main.cs:4767`) accepts
+    /// trimmed exact names and numeric values `"0".."3"`; unknown strings and
+    /// out-of-range numerics leave the previous style (`Current`).
+    #[test]
+    fn a09_0335_title_music_style_parse_accepts_numeric_and_trimmed() {
+        assert_eq!(TitleMusicStyle::parse("Current"), Some(TitleMusicStyle::Current));
+        assert_eq!(TitleMusicStyle::parse("Old"), Some(TitleMusicStyle::Old));
+        assert_eq!(TitleMusicStyle::parse("Console"), Some(TitleMusicStyle::Console));
+        assert_eq!(TitleMusicStyle::parse("Random"), Some(TitleMusicStyle::Random));
+        assert_eq!(TitleMusicStyle::parse("0"), Some(TitleMusicStyle::Current));
+        assert_eq!(TitleMusicStyle::parse(" 1 "), Some(TitleMusicStyle::Old));
+        assert_eq!(TitleMusicStyle::parse("2"), Some(TitleMusicStyle::Console));
+        assert_eq!(TitleMusicStyle::parse(" 3"), Some(TitleMusicStyle::Random));
+        assert_eq!(TitleMusicStyle::parse("Old "), Some(TitleMusicStyle::Old));
+        assert_eq!(TitleMusicStyle::parse("4"), None);
+        assert_eq!(TitleMusicStyle::parse("-1"), None);
+        assert_eq!(
+            TitleMusicStyle::parse("old"),
+            None,
+            "Enum.TryParse is case-sensitive without ignoreCase"
+        );
+        assert_eq!(TitleMusicStyle::parse("Bogus"), None);
+        assert_eq!(TitleMusicStyle::parse(""), None);
+    }
+
+    /// A09-0336 — a `boss_music` without a TOW slot (Skeletron Prime arms
+    /// 128-131 / Destroyer segments 135-136 report the normal head track
+    /// 98/92) does NOT force Otherworld Boss 81; with `tow_boss_music` None
+    /// the TOW ladder continues into the zone arms (`Main.cs:12061-12068`,
+    /// `:12242-12249`). The real TOW scan feeds `tow_boss_music` (81 for the
+    /// generic-boss slot-1 arm, 80 for the Twins/Destroyer head).
+    #[test]
+    fn a09_0336_tow_ladder_does_not_fallback_on_normal_boss_track() {
+        let mut m = system();
+        let mut e = env(true);
+        e.boss_music = Some(98); // Skeletron Prime limbs, no TOW slot
+        m.decide_tow_music(e);
+        assert_eq!(m.new_music, 63, "surface day: the TOW zone arm, not 81");
+        let mut m = system();
+        let mut e = env(true);
+        e.boss_music = Some(92); // Destroyer segments, no TOW slot
+        e.underworld = true;
+        m.decide_tow_music(e);
+        assert_eq!(m.new_music, 71, "underworld: the TOW zone arm, not 81");
+        // The actual TOW scan result still wins (slot 1 -> 81, slot 2 -> 80).
+        for (tow, want) in [(81u32, 81u32), (80, 80)] {
+            let mut m = system();
+            let mut e = env(true);
+            e.boss_music = Some(98);
+            e.tow_boss_music = Some(tow);
+            m.decide_tow_music(e);
+            assert_eq!(m.new_music, want);
+        }
+    }
+
+    /// A09-0337 — the title intro `Music_50` and Rainbow Boulder `Music_102`
+    /// are one-shot cues: their sink drains so `IsTrackPlaying` turns false
+    /// and the title tail hands over to 51/6/60 (`Main.cs:12762-12788`).
+    #[test]
+    fn a09_0337_music_50_and_102_are_one_shot_loops_rest_loop() {
+        assert!(MusicSystem::track_is_one_shot(50));
+        assert!(MusicSystem::track_is_one_shot(102));
+        for i in [0usize, 1, 6, 51, 60, 103, 104] {
+            assert!(!MusicSystem::track_is_one_shot(i), "track {i} loops");
+        }
+    }
 }
 
 /// AUDIT-19 `a19-audio-tests-3-11`: these 12 tests used to sit at module scope
@@ -14944,6 +15154,115 @@ mod r_l9_case66_tests {
         assert_eq!(
             audio.play_use_sound(sonar, 0.0, 0.0, 0.0, &mut rng),
             Some("sonar_potion")
+        );
+    }
+
+    /// A09-0166 — the prepitched branch of `play_item_style`
+    /// (`LegacySoundPlayer.cs:516-644`): the golf cup's Item129 still gets
+    /// case 2's ×0.6 volume tweak and the pre-rolled pitch, without a second
+    /// gameplay draw; Item169 still drops 0.8 from the pitch.
+    #[test]
+    fn a09_0166_prepitched_item_style_keeps_case2_tweaks() {
+        use tr_core::unified_random::UnifiedRandom;
+        let mut audio = Audio::new(None);
+        // Item129 (GolfHelper.cs:168): roll 3 was drawn at the call site.
+        let mut rng = UnifiedRandom::new(7);
+        let peek = rng.peek();
+        let cue = audio.play_proj_sound_prepitched(129, 0.0, 0.0, 0.0, 1.0, 3, &mut rng);
+        assert_eq!(cue, Some("Item_129"));
+        assert_eq!(rng.peek(), peek, "prepitched play consumes no gameplay draw");
+        let (name, volume, pitch) = last_emit().expect("Item_129 emits");
+        assert_eq!(name, "Item_129");
+        assert!(
+            (volume - 0.6).abs() < 1e-6,
+            "C# :521-524 num2 *= 0.6f, got {volume}"
+        );
+        assert!(
+            (pitch - 0.03).abs() < 1e-6,
+            "pre-rolled pitch 3 * 0.01 = 0.03, got {pitch}"
+        );
+        // Item169 drops 0.8 from the pitch (`:640-643`).
+        let mut rng = UnifiedRandom::new(7);
+        let cue = audio.play_proj_sound_prepitched(169, 0.0, 0.0, 0.0, 1.0, 2, &mut rng);
+        assert_eq!(cue, Some("Item_169"));
+        let (_, volume, pitch) = last_emit().expect("Item_169 emits");
+        assert!(
+            (volume - 1.0).abs() < 1e-6,
+            "Item169 has no volume tweak, got {volume}"
+        );
+        assert!(
+            (pitch - (0.02 - 0.8)).abs() < 1e-6,
+            "C# :642 Pitch -= 0.8f, got {pitch}"
+        );
+    }
+
+    /// A09-0331 / A09-0332 — the cue-name history (`played_cues`) is a
+    /// test-only witness: `record_cue` pushes only under `#[cfg(test)]`, so
+    /// release builds allocate nothing and take no mutex per played cue.
+    #[test]
+    fn a09_0331_record_cue_history_is_test_only() {
+        let src = include_str!("audio.rs");
+        let start = src
+            .find("fn record_cue(&self, cue: &str) {")
+            .expect("record_cue exists");
+        let body = &src[start..start + 500];
+        let gate = body.find("#[cfg(test)]").expect("the cfg(test) gate exists");
+        let push = body
+            .find("self.played_cues.lock()")
+            .expect("the push exists");
+        assert!(gate < push, "the cue-history push sits under #[cfg(test)]");
+        assert!(
+            body.contains("#[cfg(not(test))]"),
+            "release builds drop the cue name without allocating"
+        );
+    }
+
+    /// A09-0333 — `play_at` counts only after the attenuation gate
+    /// (`LegacySoundPlayer.cs:369-436`) and after a loaded bank resolves the
+    /// cue: muted / out-of-range / bank-gap plays leave `played` untouched.
+    #[test]
+    fn a09_0333_play_at_counts_only_audible_resolved_cues() {
+        let mut audio = Audio::new(None);
+        // Headless seam: no bank decoded, an audible play still counts.
+        let before = audio.played_count();
+        audio.play_at("Menu_Close", -1.0, -1.0, 1.0);
+        assert_eq!(
+            audio.played_count(),
+            before + 1,
+            "audible headless play counts"
+        );
+        // Muted: the gate refuses before the counter (`:369-372`).
+        let mut l = audio.listener;
+        l.sound_volume = 0.0;
+        audio.set_listener(l);
+        audio.play_at("Menu_Close", -1.0, -1.0, 1.0);
+        assert_eq!(
+            audio.played_count(),
+            before + 1,
+            "muted play is not counted"
+        );
+        // Out of range: distance >= 2500 px -> the gate refuses.
+        l.sound_volume = 1.0;
+        audio.set_listener(l);
+        audio.play_at("Menu_Close", 5000.0, 0.0, 1.0);
+        assert_eq!(
+            audio.played_count(),
+            before + 1,
+            "out-of-range play is not counted"
+        );
+        // Loaded bank: a missing cue is a silent bank gap, a present cue counts.
+        audio.insert_test_cue("Menu_Close");
+        audio.play_at("Missing_Cue", -1.0, -1.0, 1.0);
+        assert_eq!(
+            audio.played_count(),
+            before + 1,
+            "bank gap is not counted"
+        );
+        audio.play_at("Menu_Close", -1.0, -1.0, 1.0);
+        assert_eq!(
+            audio.played_count(),
+            before + 2,
+            "resolved cue counts"
         );
     }
 }

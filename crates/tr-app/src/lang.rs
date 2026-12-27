@@ -90,6 +90,44 @@ fn manifest_rank(name: &str) -> (usize, usize, String) {
     (MANIFEST_ORDER.len(), 0, name.to_string())
 }
 
+/// The culture segment of a resource file name
+/// (`Terraria.Localization.Content.<culture>[.<group>].json`).
+fn resource_culture(name: &str) -> &str {
+    let tail = name
+        .strip_prefix("Terraria.Localization.Content.")
+        .and_then(|t| t.strip_suffix(".json"))
+        .unwrap_or(name);
+    match tail.split_once('.') {
+        Some((culture, _)) => culture,
+        None => tail,
+    }
+}
+
+/// Reads resource candidates (already sorted in [`MANIFEST_ORDER`] via
+/// [`manifest_rank`]) like `LanguageManager.LoadFilesForCulture`
+/// (`LanguageManager.cs:139-155`): the first file that cannot be read logs
+/// "Failed to load language file" and the rest of that culture's files are
+/// skipped — the C# `catch` `break`s out of the culture's file loop
+/// (A08-0244). Other cultures are unaffected.
+fn read_culture_resources(candidates: Vec<(String, PathBuf)>) -> Vec<(String, String)> {
+    let mut failed_culture: Option<String> = None;
+    let mut resources = Vec::with_capacity(candidates.len());
+    for (name, path) in candidates {
+        let culture = resource_culture(&name);
+        if failed_culture.as_deref() == Some(culture) {
+            continue;
+        }
+        match std::fs::read_to_string(&path) {
+            Ok(text) => resources.push((name, text)),
+            Err(e) => {
+                eprintln!("Failed to load language file: {name}: {e}");
+                failed_culture = Some(culture.to_string());
+            }
+        }
+    }
+    resources
+}
+
 static MANAGER: OnceLock<Mutex<LanguageManager>> = OnceLock::new();
 
 fn manager() -> &'static Mutex<LanguageManager> {
@@ -158,19 +196,19 @@ pub fn init(culture: GameCulture) {
         // `IndexedFromCategory` / `category_grouped_keys` mappings match the
         // original per culture — `BuffDescription` spans Game+Items and the
         // two cultures groups declare them in different orders (S1-L-12c).
-        let mut resources: Vec<(String, String)> = entries
+        let mut candidates: Vec<(String, PathBuf)> = entries
             .flatten()
             .filter_map(|entry| {
                 let name = entry.file_name();
-                let name = name.to_str()?;
+                let name = name.to_str()?.to_string();
                 if !name.starts_with("Terraria.Localization.Content.") || !name.ends_with(".json") {
                     return None;
                 }
-                let text = std::fs::read_to_string(entry.path()).ok()?;
-                Some((name.to_string(), text))
+                Some((name, entry.path()))
             })
             .collect();
-        resources.sort_by_cached_key(|(name, _)| manifest_rank(name));
+        candidates.sort_by_cached_key(|(name, _)| manifest_rank(name));
+        let resources = read_culture_resources(candidates);
         if resources.is_empty() {
             continue;
         }
@@ -372,12 +410,13 @@ pub fn refresh_global_substitutions(app: &crate::app::App) {
     values.push(("HardMode", Substitution::Bool(app.world.hard_mode)));
 
     // Player / interaction (`Lang.cs:136-144`).
-    // `Homeless`: `Main.LocalPlayer.talkNPC >= 0 && Main.npc[talkNPC].homeless`;
-    // the port models `NPC.homeless` as `home == None` (`npc.rs:4287-4296, 42794-42796`).
+    // `Homeless`: `Main.LocalPlayer.talkNPC >= 0 && Main.npc[talkNPC].homeless`
+    // — the distinct `Npc::homeless` flag (`npc.rs:4065-4069`), not a merely
+    // missing home tile (A08-0245).
     let homeless = app
         .talk_npc
         .and_then(|i| app.npcs.get(i))
-        .map(|n| n.homeless || n.home.is_none())
+        .map(|n| n.homeless)
         .unwrap_or(false);
     values.push(("Homeless", Substitution::Bool(homeless)));
     // `Main.cInv` (`Lang.cs:137`) — the live inventory bind.
@@ -611,10 +650,10 @@ mod s1_l12b_tests {
         assert_eq!(sub("IceQueenDefeated"), Some(Substitution::Bool(true)));
     }
 
-    /// `Lang.cs:136` — `Homeless` = `talkNPC >= 0 && npc[talkNPC].homeless`;
-    /// the port models `homeless` as `home == None` (`npc.rs:4287-4296, 42794-42796`).
+    /// `Lang.cs:136` — `Homeless` = `talkNPC >= 0 && npc[talkNPC].homeless`
+    /// (A08-0245): the distinct `Npc::homeless` flag, not `home == None`.
     #[test]
-    fn homeless_producer_follows_the_talk_npc() {
+    fn a08_0245_homeless_producer_follows_the_talk_npc_flag() {
         let _guard = test_lock().lock().unwrap_or_else(|e| e.into_inner());
         let mut a = app();
         refresh_global_substitutions(&a);
@@ -625,7 +664,15 @@ mod s1_l12b_tests {
         a.talk_npc = Some(0);
         refresh_global_substitutions(&a);
         assert_eq!(sub("Homeless"), Some(Substitution::Bool(false)));
+        // A fresh/talked NPC with no home tile is NOT homeless (`npc.rs:4065-4069`).
         a.npcs[0].home = None;
+        refresh_global_substitutions(&a);
+        assert_eq!(sub("Homeless"), Some(Substitution::Bool(false)));
+        // The flag alone flips `{Homeless}` (a stale home pair does not matter).
+        a.npcs[0].homeless = true;
+        refresh_global_substitutions(&a);
+        assert_eq!(sub("Homeless"), Some(Substitution::Bool(true)));
+        a.npcs[0].home = Some((10, 20));
         refresh_global_substitutions(&a);
         assert_eq!(sub("Homeless"), Some(Substitution::Bool(true)));
     }
@@ -1030,6 +1077,85 @@ mod s1_l12c_tests {
         apply_init_culture(&mut m, GameCulture::English, 1);
         assert_eq!(m.get_text_value("A.K"), "late");
     }
+
+    /// A08-0244 — `LanguageManager.LoadFilesForCulture`
+    /// (`LanguageManager.cs:139-155`): an unreadable resource logs "Failed to
+    /// load language file" and breaks out of THAT culture's remaining files;
+    /// other cultures still register every file.
+    #[test]
+    fn a08_0244_unreadable_resource_stops_the_cultures_remaining_files() {
+        let dir = std::env::temp_dir().join(format!("tr_lang_a08_0244_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let items = dir.join("Terraria.Localization.Content.en-US.Items.json");
+        if std::fs::write(&items, r#"{"A":{"K":"items"}}"#).is_err() {
+            return; // no writable temp dir: nothing to verify here
+        }
+        let base = dir.join("Terraria.Localization.Content.en-US.json");
+        std::fs::write(&base, r#"{"A":{"K":"base"}}"#).unwrap();
+        let game = dir.join("Terraria.Localization.Content.en-US.Game.json");
+        std::fs::write(&game, r#"{"A":{"K":"game"}}"#).unwrap();
+        let de = dir.join("Terraria.Localization.Content.de-DE.json");
+        std::fs::write(&de, r#"{"A":{"K":"de"}}"#).unwrap();
+        // en-US declares Items first, then base, ... then Game; remove the
+        // Items file (the first en-US manifest row) so the read fails.
+        let missing = dir.join("Terraria.Localization.Content.en-US.Items.json");
+        let _ = std::fs::remove_file(&missing);
+        let mut candidates = vec![
+            ("Terraria.Localization.Content.de-DE.json".to_string(), de.clone()),
+            (
+                "Terraria.Localization.Content.en-US.Items.json".to_string(),
+                missing,
+            ),
+            (
+                "Terraria.Localization.Content.en-US.json".to_string(),
+                base.clone(),
+            ),
+            (
+                "Terraria.Localization.Content.en-US.Game.json".to_string(),
+                game,
+            ),
+        ];
+        candidates.sort_by_cached_key(|(name, _)| manifest_rank(name));
+        let loaded = read_culture_resources(candidates);
+        let names: Vec<&str> = loaded.iter().map(|(n, _)| n.as_str()).collect();
+        // The failing Items file stops base + Game of en-US (its remaining
+        // manifest rows) while de-DE still registers.
+        assert_eq!(
+            names,
+            vec!["Terraria.Localization.Content.de-DE.json"],
+            "one unreadable en-US file drops the rest of en-US only"
+        );
+        // Same shape when a later file fails: earlier en-US rows stay.
+        let items = dir.join("Terraria.Localization.Content.en-US.Items.json");
+        std::fs::write(&items, r#"{"A":{"K":"items"}}"#).unwrap();
+        let missing_game = dir.join("Terraria.Localization.Content.en-US.Game.json");
+        let _ = std::fs::remove_file(&missing_game);
+        let mut candidates = vec![
+            ("Terraria.Localization.Content.de-DE.json".to_string(), de),
+            (
+                "Terraria.Localization.Content.en-US.Items.json".to_string(),
+                items,
+            ),
+            ("Terraria.Localization.Content.en-US.json".to_string(), base),
+            (
+                "Terraria.Localization.Content.en-US.Game.json".to_string(),
+                missing_game,
+            ),
+        ];
+        candidates.sort_by_cached_key(|(name, _)| manifest_rank(name));
+        let loaded = read_culture_resources(candidates);
+        let names: Vec<&str> = loaded.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "Terraria.Localization.Content.de-DE.json",
+                "Terraria.Localization.Content.en-US.Items.json",
+                "Terraria.Localization.Content.en-US.json",
+            ],
+            "the failing Game file keeps the earlier en-US rows"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// The keyboard profile's key list for one trigger
@@ -1113,10 +1239,32 @@ pub fn text_args(key: &str, args: &[String]) -> String {
     manager().lock().unwrap().get_text_value_args(key, args)
 }
 
+/// A08-0230 — `Language.GetTextValue(key, args)` with `string.Format`'s
+/// failure surfaced (`None`): `NetworkText.ToString()` catches the
+/// `FormatException` of a malformed placeholder and returns `""`
+/// (`NetworkText.cs:146-176`). An absent key returns the key verbatim without
+/// formatting (`LanguageManager.cs:494-501`).
+pub fn text_args_strict(key: &str, args: &[String]) -> Option<String> {
+    let mut m = manager().lock().unwrap();
+    if !m.exists(key) {
+        return Some(key.to_string());
+    }
+    let text = m.get_text(key).clone();
+    let value = text.value_with(&|name| m.substitution(name));
+    tr_core::localization::format_net_strict(&value, args)
+}
+
 /// `Language.GetTextValue(key, args)` with boxed typed arguments (C# `int`/
 /// `double` callers, e.g. the prefix tooltip's `{0:+0;-#}` rows).
 pub fn text_args_values(key: &str, args: &[Substitution]) -> String {
     manager().lock().unwrap().get_text_value_values(key, args)
+}
+
+/// `Lang.GetGlobalSubstitution(name)` (`Lang.cs:91-98`, `null` when unset):
+/// the fallback `LocalizedText.GetPropertyLookupFunc` uses for a name the
+/// caller's object lacks (`LocalizedText.cs:202-206`; A08-0405).
+pub(crate) fn substitution(name: &str) -> Option<Substitution> {
+    manager().lock().unwrap().substitution(name)
 }
 
 /// `LocalizedText.FormatWith(substitutes)` (`ReLogic.Localization`,
@@ -1275,11 +1423,15 @@ pub(crate) fn test_register_source(name: &str, text: &str) {
 /// Sets one global substitution for a test (`Lang.SetGlobalSubstitution`).
 /// The caller must hold [`test_lock`] for the whole test.
 #[cfg(test)]
-pub(crate) fn test_set_substitution(name: &str, value: &str) {
-    manager()
-        .lock()
-        .unwrap()
-        .set_substitution(name, Substitution::Text(value.to_string()));
+pub(crate) fn test_set_substitution(name: &str, value: impl Into<Substitution>) {
+    manager().lock().unwrap().set_substitution(name, value);
+}
+
+/// Clears one global substitution for a test (`Lang.RemoveGlobalSubstitution`).
+/// The caller must hold [`test_lock`] for the whole test.
+#[cfg(test)]
+pub(crate) fn test_remove_substitution(name: &str) {
+    manager().lock().unwrap().remove_substitution(name);
 }
 
 /// `Lang.menu[i].Value` — the key is `LegacyMenu.{i}` (`Lang.cs:510-513`).
@@ -1466,6 +1618,48 @@ pub fn random_from_category(category: &str, index: usize) -> String {
         .value_with(&|name| m.substitution(name))
 }
 
+/// `Language.RandomFromCategory(category).Key` (`LanguageManager.cs:429`): the
+/// picked row's key, selected by the caller's index — the `NetworkText.FromKey`
+/// input of `Lang.CreateDeathMessage` (`Lang.cs:1070`, A09-0093).
+pub fn random_from_category_key(category: &str, index: usize) -> String {
+    let mut m = manager().lock().unwrap();
+    m.random_from_category(category, index).key().to_string()
+}
+
+/// `Lang.GetProjectileName(type).Key` (`Lang.cs:472-479`): the key of the
+/// projectile name row, `""` (`LocalizedText.Empty`) for out-of-range ids.
+pub fn projectile_name_key(id: i32) -> String {
+    if id < 0 || id >= crate::projectile_id::PROJECTILE_COUNT {
+        return String::new();
+    }
+    match crate::projectile_id::PROJECTILE_ID
+        .iter()
+        .find(|(n, _)| *n as i32 == id)
+        .map(|(_, name)| *name)
+    {
+        Some(name) => format!("ProjectileName.{name}"),
+        None => String::new(),
+    }
+}
+
+/// `Lang.GetItemName(id).Key` (`Lang.cs:198-209`): the `ItemName.{const}`
+/// key, remapped through `FromNetId` for negative ids; unknown/zero ids are
+/// `LocalizedText.Empty` (`""`) (A09-0093).
+pub fn item_name_key(id: i32) -> String {
+    let id = if id < 0 {
+        item_id_from_net_id(id as i16 as i32)
+    } else {
+        id
+    };
+    if id <= 0 {
+        return String::new();
+    }
+    match crate::itemdata::NAMES.get(id as usize) {
+        Some(name) => format!("ItemName.{name}"),
+        None => String::new(),
+    }
+}
+
 /// `Language.FindAll(Lang.CreateDialogFilter(prefix, checkConditions))` over a
 /// key PREFIX that is not a whole JSON category (`Lang.cs:453-456`'s
 /// `key.StartsWith(prefix)`). The grouped-key table only carries the top-level
@@ -1558,7 +1752,7 @@ fn const_name(table: &'static [(i32, &'static str)], id: i32) -> Option<&'static
 /// `NPCID.FromNetId` map first, then the twelve explicit slime rows. The
 /// positive arm is bounded to `1..NPCID.Count` (697, `NPCID.cs:12465`,
 /// `Lang.cs:182`) before the exact const-name lookup (AUDIT-3 c0695).
-fn npc_name_key(id: i32) -> Option<String> {
+pub(crate) fn npc_name_key(id: i32) -> Option<String> {
     if id == 0 {
         return None;
     }
@@ -1599,15 +1793,24 @@ pub fn npc_name(id: i32) -> String {
     }
 }
 
-/// `Lang.GetNPCNameValue(netID)` (`Lang.cs:175-178`) with the port's
-/// resource-less fallback (the [`item_name`] pattern): the localized
-/// `NPCName.*` row, or the caller's bundled English name when the manager
-/// answers the bare key (no resources loaded) or an empty row (unknown id).
-/// The banner announcement, the bestiary name column and the slime variant
-/// names all read this seam (`task/W4-c23-lang-fsorder-npcnames`).
+/// `Lang.GetNPCNameValue(netID)` (`Lang.cs:175-178`) = `GetNPCName(netID).Value`:
+/// a missing `NPCName.*` row answers its key (e.g. `NPCName.None2`), an empty
+/// row stays empty and `LocalizedText.Empty` (id 0 / out of the caches)
+/// answers "" — no English substitution once resources are loaded (A08-0246).
+/// Only the resource-less mode (`sources().is_empty()`) keeps the caller's
+/// bundled English name, the [`item_name_net`] pattern. The banner
+/// announcement, the bestiary name column and the slime variant names all
+/// read this seam.
 pub fn npc_name_or(net_id: i32, english: &str) -> String {
-    let value = npc_name(net_id);
-    if value.is_empty() || value.starts_with("NPCName.") {
+    let Some(key) = npc_name_key(net_id) else {
+        return if manager().lock().unwrap().sources().is_empty() {
+            english.to_string()
+        } else {
+            String::new()
+        };
+    };
+    let value = text(&key);
+    if value == key && manager().lock().unwrap().sources().is_empty() {
         english.to_string()
     } else {
         value
@@ -1787,11 +1990,12 @@ enum MapLegendRow {
 }
 
 /// The map legend cache — `Lang.BuildMapAtlas` (`Lang.cs:585-1042`): the
-/// lookup-id indexed table the C# fills with the `MapObject.*` keys and the
-/// `itemNameCache[N]` rows. Fill ORDER is the C#'s: the tree-trunk loop runs
-/// FIRST (`:596-602`), then the explicit rows (`:604+`) overwrite — tile 72
-/// is a tree trunk (`TileID.cs:161`) but its explicit row wins with
-/// `MapObject.GiantMushroom` (`Lang.cs:696`, W4-c21).
+/// lookup-id indexed table the C# fills with the `MapObject.*` keys, the
+/// `itemNameCache[N]` rows and the `_npcNameCache[N]` row (`:830`). The
+/// generated `MAP_LEGEND` rows carry the C#'s fill order: the tree-trunk
+/// loop first (`:596-602`), then the explicit rows (`:604+`) overwrite —
+/// tile 72 is a tree trunk (`TileID.cs:161`) but its explicit row wins with
+/// `MapObject.GiantMushroom` (`Lang.cs:696`, W4-c21). A10-0086.
 fn map_legend_rows() -> &'static [Option<MapLegendRow>] {
     use std::sync::OnceLock;
     static ROWS: OnceLock<Vec<Option<MapLegendRow>>> = OnceLock::new();
@@ -1804,24 +2008,15 @@ fn map_legend_rows() -> &'static [Option<MapLegendRow>] {
                 rows[lookup] = Some(row);
             }
         };
-        // `:596-602`: every tree trunk reads "MapObject.Tree".
-        for tile in 0..table.tile_lookup.len() {
-            if tr_core::tileobject::is_a_tree_trunk(tile as u16) {
-                put(tile as u16, 0, MapLegendRow::Key("MapObject.Tree"));
-            }
-        }
-        // `:604+`: the explicit rows, overwriting the trunk defaults.
         for (tile, option, kind, value) in crate::lang_tables::MAP_LEGEND {
-            if *kind == "key" {
-                put(*tile, *option, MapLegendRow::Key(value));
-            } else {
-                put(*tile, *option, MapLegendRow::Item(value.parse().unwrap_or(0)));
-            }
+            let row = match *kind {
+                "key" => MapLegendRow::Key(value),
+                "item" => MapLegendRow::Item(value.parse().unwrap_or(0)),
+                "npc" => MapLegendRow::Npc(value.parse().unwrap_or(0)),
+                _ => continue,
+            };
+            put(*tile, *option, row);
         }
-        // `Lang.cs:830`: `_mapLegendCache[TileToLookup(240, 2)] =
-        // _npcNameCache[21]` — the trophy's Skeleton row, which the generated
-        // item/`MapObject` table cannot represent.
-        put(240, 2, MapLegendRow::Npc(21));
         rows
     })
 }
@@ -1840,9 +2035,31 @@ pub fn misc(i: usize) -> String {
     text(&format!("LegacyMisc.{i}"))
 }
 
-/// `Lang.GetInvasionWaveText(wave, npcIds)` (`Lang.cs:1167-1189`): the
-/// `Game.FirstWave` / `Game.FinalWave` / `Game.Wave {n}` prefix plus the
-/// `Game.InvasionWave_Type{len}` template over the NPC names.
+/// `Lang.GetInvasionWaveText(wave, npcIds)` (`Lang.cs:1167-1189`) as the keyed
+/// `NetworkText` the C# broadcasts: `Game.FinalWave` / `Game.FirstWave` /
+/// `Game.Wave {n}` prefix plus one `NPCName.<const>` key per roster id
+/// (`GetNPCName(id).Key`; `LocalizedText.Empty` is the empty key), all as
+/// substitutions of `Game.InvasionWave_Type{len}`. Each client resolves it in
+/// its own culture (A08-0074).
+pub fn invasion_wave_text_net(wave: i32, npc_ids: &[u16]) -> crate::chat::WireText {
+    use crate::chat::WireText;
+    let mut args = Vec::with_capacity(npc_ids.len() + 1);
+    args.push(match wave {
+        -1 => WireText::key("Game.FinalWave", Vec::new()),
+        1 => WireText::key("Game.FirstWave", Vec::new()),
+        _ => WireText::key("Game.Wave", vec![WireText::literal(wave.to_string())]),
+    });
+    for &id in npc_ids {
+        let key = npc_name_key(id as i32).unwrap_or_default();
+        args.push(WireText::key(&key, Vec::new()));
+    }
+    WireText::key(&format!("Game.InvasionWave_Type{}", npc_ids.len()), args)
+}
+
+/// `Lang.GetInvasionWaveText(wave, npcIds)` (`Lang.cs:1167-1189`) resolved in
+/// the local culture: the `Game.FirstWave` / `Game.FinalWave` / `Game.Wave {n}`
+/// prefix plus the `Game.InvasionWave_Type{len}` template over the NPC names.
+/// Local-only callers use this; broadcasts carry [`invasion_wave_text_net`].
 pub fn invasion_wave_text(wave: i32, npc_ids: &[u16]) -> String {
     let mut args: Vec<String> = Vec::with_capacity(npc_ids.len() + 1);
     args.push(match wave {
@@ -1909,10 +2126,23 @@ mod tests {
         assert!(crate::lang_tables::BUFF_ID
             .iter()
             .any(|(id, name)| *id == 24 && *name == "OnFire"));
-        // The map legend carries both row kinds.
+        // The map legend carries all three row kinds, including the tree-trunk
+        // loop (`Lang.cs:596-602`) and the NPC-name row (`:830`, A10-0086).
         let legend = crate::lang_tables::MAP_LEGEND;
         assert!(legend.iter().any(|(_, _, kind, _)| *kind == "key"));
         assert!(legend.iter().any(|(_, _, kind, _)| *kind == "item"));
+        assert!(legend
+            .iter()
+            .any(|(tile, option, kind, value)| *tile == 240
+                && *option == 2
+                && *kind == "npc"
+                && *value == "21"));
+        assert!(legend
+            .iter()
+            .any(|(tile, option, kind, value)| *tile == 5
+                && *option == 0
+                && *kind == "key"
+                && *value == "MapObject.Tree"));
     }
 
     /// S1-L-12 — the name caches: every table's accessor reads the C#'s
@@ -1991,8 +2221,7 @@ mod tests {
 
     /// L9-8 — `Lang.cs:830`:
     /// `_mapLegendCache[TileToLookup(240, 2)] = _npcNameCache[21]`. The
-    /// generated `MAP_LEGEND` table only carries `(240, 0/1/3/4)`, so the
-    /// NPC-name row is added by `map_legend_rows` directly.
+    /// generated `MAP_LEGEND` table carries the `"npc"` row (A10-0086).
     #[test]
     fn l9_8_the_map_legend_has_the_skeleton_trophy_row() {
         let _guard = test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -2103,9 +2332,84 @@ mod tests {
         assert_eq!(SlimeVariant::Pinky.localized_name(), "Пинки");
         assert_eq!(npc_name_or(-1, "bundled"), "Слизнячок");
         set_language(GameCulture::English);
-        // An id outside the caches answers the caller's English fallback
-        // (`Lang.GetNPCName` → `LocalizedText.Empty`, `Lang.cs:190`).
-        assert_eq!(npc_name_or(i32::MAX, "bundled"), "bundled");
+        // An id outside the caches answers the empty `LocalizedText.Empty`
+        // value (`Lang.cs:190`), not the caller's bundled English name.
+        assert_eq!(npc_name_or(i32::MAX, "bundled"), "");
+    }
+
+    /// A08-0246 — `Lang.GetNPCNameValue` (`Lang.cs:175-178`) returns
+    /// `GetNPCName(netID).Value`: a missing `NPCName.*` row answers its key and
+    /// an out-of-cache id is `LocalizedText.Empty.Value` ("").
+    #[test]
+    fn a08_0246_npc_name_or_keeps_missing_key_and_empty_like_csharp() {
+        let _guard = test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        init(GameCulture::English);
+        // `NPCID.None2` (76) is a real cache row whose `NPCName.None2` row
+        // ships in no culture file: C# answers the key itself.
+        assert_eq!(npc_name(76), "NPCName.None2");
+        assert_eq!(npc_name_or(76, "bundled"), "NPCName.None2");
+        assert_eq!(npc_name_or(403, "bundled"), "NPCName.StardustWormBody");
+        assert_eq!(npc_name_or(408, "bundled"), "NPCName.StardustJellyfishSmall");
+        // Out of the positive/negative caches: `LocalizedText.Empty` → "".
+        assert_eq!(npc_name_or(697, "bundled"), "");
+        assert_eq!(npc_name_or(i32::MAX, "bundled"), "");
+        // A real row still localizes.
+        set_language(GameCulture::Russian);
+        assert_eq!(npc_name_or(22, "bundled"), "Гид");
+        set_language(GameCulture::English);
+    }
+
+    /// A08-0074 — `Lang.GetInvasionWaveText` (`Lang.cs:1167-1189`) builds a
+    /// keyed NetworkText: `Game.InvasionWave_TypeN` with a prefix key
+    /// substitution (`Game.FirstWave`/`Game.FinalWave`/`Game.Wave`) and one
+    /// `NPCName.<const>` key per roster id.
+    #[test]
+    fn a08_0074_invasion_wave_text_is_keyed_per_culture() {
+        use crate::chat::WireText;
+        let _guard = test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        init(GameCulture::English);
+        let wire = invasion_wave_text_net(1, &[305]);
+        assert_eq!(
+            wire,
+            WireText::key(
+                "Game.InvasionWave_Type1",
+                vec![
+                    WireText::key("Game.FirstWave", Vec::new()),
+                    WireText::key("NPCName.Scarecrow1", Vec::new()),
+                ],
+            )
+        );
+        let en = wire.resolve();
+        assert_eq!(en, invasion_wave_text(1, &[305]));
+        assert_eq!(
+            invasion_wave_text_net(-1, &[338, 342]),
+            WireText::key(
+                "Game.InvasionWave_Type2",
+                vec![
+                    WireText::key("Game.FinalWave", Vec::new()),
+                    WireText::key("NPCName.ZombieElf", Vec::new()),
+                    WireText::key("NPCName.GingerbreadMan", Vec::new()),
+                ],
+            )
+        );
+        assert_eq!(
+            invasion_wave_text_net(3, &[338, 342]),
+            WireText::key(
+                "Game.InvasionWave_Type2",
+                vec![
+                    WireText::key("Game.Wave", vec![WireText::literal("3")]),
+                    WireText::key("NPCName.ZombieElf", Vec::new()),
+                    WireText::key("NPCName.GingerbreadMan", Vec::new()),
+                ],
+            )
+        );
+        // Same wire in every culture; the receiver resolves it in its own.
+        set_language(GameCulture::Russian);
+        let ru = invasion_wave_text_net(1, &[305]).resolve();
+        assert_eq!(ru, invasion_wave_text(1, &[305]));
+        assert_ne!(ru, en, "ru-RU resolves the keyed wave text in Russian");
+        assert_eq!(invasion_wave_text_net(1, &[305]), wire);
+        set_language(GameCulture::English);
     }
 
     /// The manager answers from the shipped resources when they are present

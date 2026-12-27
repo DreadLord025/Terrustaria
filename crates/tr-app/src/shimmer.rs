@@ -211,6 +211,24 @@ fn recipe_contains_ingredient(recipe: &craft::Recipe, item_type: u16) -> bool {
     recipe.required.iter().any(|r| r.item == item_type)
 }
 
+/// The `WorldItem.GetShimmered` CommonCoin arm (`WorldItem.cs:1729-1751`)
+/// multiplier (`None` when `item_type` is not a common coin): copper 71 has
+/// no switch case (×1), silver 72 ×100, gold 73 ×10000, platinum 74 ×1000000.
+/// Shared by `resolve_shimmer` and the inline CoinMerge apply (`items.rs`,
+/// A05-0071).
+pub(crate) fn coin_merge_multiplier(item_type: u16) -> Option<u32> {
+    let equivalent = shimmer::shimmer_equivalent_type(item_type, false);
+    if !shimmer::is_common_coin(equivalent) {
+        return None;
+    }
+    Some(match equivalent {
+        72 => 100,
+        73 => 10_000,
+        74 => 1_000_000,
+        _ => 1,
+    })
+}
+
 /// `WorldItem.GetShimmered` (`WorldItem.cs:1723-1885`) as a decision function:
 /// the chain order IS the branch order, and every arm keeps the C#'s exact
 /// guard. `make_npc` is `Item.makeNPC` (the port's generated item data does not
@@ -222,14 +240,7 @@ pub fn resolve_shimmer(
     make_npc: u16,
 ) -> ShimmerOutcome {
     // 1. Coins (`:1729-1751`).
-    let equivalent = shimmer::shimmer_equivalent_type(item_type, false);
-    if shimmer::is_common_coin(equivalent) {
-        let multiplier = match equivalent {
-            72 => 100,
-            73 => 10_000,
-            74 => 1_000_000,
-            _ => 1,
-        };
+    if let Some(multiplier) = coin_merge_multiplier(item_type) {
         return ShimmerOutcome::CoinMerge { multiplier };
     }
     // 2. Transform to item (`:1752-1758`). The C# resolves the transform on
@@ -237,6 +248,7 @@ pub fn resolve_shimmer(
     // `ContentSamples.ItemsByType[shimmerEquivalentType]`
     // (`ShimmerTransforms.cs:95-108`), so the createTile/placeStyle fields
     // come from the equivalent too (the old port read the RAW kind).
+    let equivalent = shimmer::shimmer_equivalent_type(item_type, false);
     let create_tile = registry::place_tile(equivalent).map_or(-1, i32::from) as i16;
     let place_style = registry::place_style(equivalent);
     let transform = shimmer::transform_to_item(equivalent, create_tile, place_style, ctx.moon_phase);
@@ -358,6 +370,20 @@ pub fn decraft_ingredients(recipe_index: usize) -> Vec<DecraftIngredient> {
 /// stream — the NPC drain passes `UpdateNpcs` (`Main.cs:17767`), the item
 /// chain passes `UpdateItems` (`Main.cs:18024`). The net-146 send is MP-only.
 pub(crate) fn shimmer_effect(app: &mut App, center: Vec2, rng_key: crate::app::RngKey) {
+    // A05-0069 / `WorldItem.cs:1695-1699`: a netMode 2 host does not play the
+    // local effect (no Item176 cue, no dust 309, no `Next(6)` draws) — it
+    // broadcasts 146 ShimmerAction kind 0 at the FX position and returns.
+    if crate::bug_net::app_net_mode(app) == 2 {
+        if let crate::app::NetRole::Host(server) = &app.net {
+            server.broadcast(&crate::net::S2c::ShimmerAction(
+                crate::net::ShimmerAction::Effect {
+                    x: center.x,
+                    y: center.y,
+                },
+            ));
+        }
+        return;
+    }
     // `SoundID.Item176` (`SoundID.cs`'s style row) — the case-2 façade, the
     // 0.9 volume tweak (`sound.rs::item_use_case2`), no pitch variance.
     let idx = crate::soundid::SOUND_STYLES
@@ -651,6 +677,7 @@ pub(crate) fn apply_due_transforms(app: &mut App, indices: &[u32]) {
                 let mut budget = crate::world_sim::npcs::npc_spawn_budget(
                     app.npcs.len(),
                     app.items[idx as usize].count,
+                    200, // A03-0116 / `WorldItem.cs:1802`: explicit `maxNPCs` (200)
                 );
                 let mut left = 50u32;
                 while left > 0 && budget > 0 && app.items[idx as usize].count > 0 {
@@ -1171,14 +1198,20 @@ mod tests {
 
     #[test]
     fn w4_e19_the_release_budget_counts_free_slots() {
-        // `NPC.GetAvailableAmountOfNPCsToSpawnUpToSlot` (`NPC.cs:80635-80654`):
-        // 200 slots, the free count capped at the wanted amount.
+        // A03-0116 / `NPC.GetAvailableAmountOfNPCsToSpawnUpToSlot`
+        // (`NPC.cs:81614-81633`): `WorldItem.cs:1802` passes `maxNPCs` = 200;
+        // the free count over 0..200 is capped at the wanted amount.
         use crate::world_sim::npcs::npc_spawn_budget;
-        assert_eq!(npc_spawn_budget(0, 60), 60); // 200 free, want 60
-        assert_eq!(npc_spawn_budget(190, 60), 10); // 10 free, want 60
-        assert_eq!(npc_spawn_budget(200, 60), 0); // full
-        assert_eq!(npc_spawn_budget(250, 60), 0); // over-full saturates
-        assert_eq!(npc_spawn_budget(0, 0), 0); // want 0 → 0 (no draw)
+        assert_eq!(npc_spawn_budget(0, 60, 200), 60); // 200 free, want 60
+        assert_eq!(npc_spawn_budget(190, 60, 200), 10); // 10 free, want 60
+        assert_eq!(npc_spawn_budget(200, 60, 200), 0); // full
+        assert_eq!(npc_spawn_budget(250, 60, 200), 0); // over-full saturates
+        assert_eq!(npc_spawn_budget(0, 0, 200), 0); // want 0 → 0 (no draw)
+        // The C# default `highestNPCSlotIndexWeWillPick` is 100
+        // (`NPC.cs:81614`): a live roster of 90 leaves 10 slots, not 60.
+        assert_eq!(npc_spawn_budget(90, 60, 100), 10);
+        assert_eq!(npc_spawn_budget(100, 60, 100), 0);
+        assert_eq!(npc_spawn_budget(0, 60, 100), 60);
     }
 
     #[test]
@@ -1399,5 +1432,51 @@ mod tests {
         assert_eq!(app.items[0].kind, 3, "the ingredient now owns slot 0");
         assert_eq!(app.items[0].count, 1, "the ingredient's stack is untouched");
         assert_eq!(app.items[0].age_ticks, 150, "its spawn age, not the source's");
+    }
+
+    /// A05-0069 — `WorldItem.cs:1695-1699`: a netMode 2 host does not play the
+    /// local ShimmerEffect; it broadcasts 146 ShimmerAction kind 0 and returns
+    /// (no Item176 cue, no 20x309 dust, no `Next(6)` draws). SP keeps the
+    /// local effect.
+    #[test]
+    fn a05_0069_host_shimmer_effect_skips_the_local_fx_and_draws() {
+        let c = Vec2::new(100.0, 100.0);
+        let mut host = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        host.gfx_quality.max_dust_to_draw = 6000;
+        host.camera = c;
+        host.net =
+            crate::app::NetRole::Host(crate::net::Server::start(0, String::new()).unwrap());
+        *host.rngs.stream(crate::app::RngKey::UpdateItems) = tr_core::UnifiedRandom::new(0);
+        shimmer_effect(&mut host, c, crate::app::RngKey::UpdateItems);
+        let n309 = host
+            .dust
+            .slots()
+            .iter()
+            .filter(|d| d.active && d.dust_type == 309)
+            .count();
+        assert_eq!(n309, 0, "the host plays no local ShimmerEffect dust");
+        assert_eq!(
+            *host.rngs.stream(crate::app::RngKey::UpdateItems),
+            tr_core::UnifiedRandom::new(0),
+            "the host consumed none of the 20 Next(6) draws"
+        );
+
+        let mut sp = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        sp.gfx_quality.max_dust_to_draw = 6000;
+        sp.camera = c;
+        *sp.rngs.stream(crate::app::RngKey::UpdateItems) = tr_core::UnifiedRandom::new(0);
+        shimmer_effect(&mut sp, c, crate::app::RngKey::UpdateItems);
+        let n309 = sp
+            .dust
+            .slots()
+            .iter()
+            .filter(|d| d.active && d.dust_type == 309)
+            .count();
+        assert!(n309 >= 20, "SP plays the 20-dust burst: {n309}");
+        assert_ne!(
+            *sp.rngs.stream(crate::app::RngKey::UpdateItems),
+            tr_core::UnifiedRandom::new(0),
+            "SP drew the effect on the UpdateItems stream"
+        );
     }
 }

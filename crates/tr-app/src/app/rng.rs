@@ -191,6 +191,19 @@ impl NamedRngs {
         self.global = None;
     }
 
+    /// A09-0155 — re-point a carried registry at the new world's seed without
+    /// disturbing the live streams: `App::swap_world` carries `NamedRngs`
+    /// across the rebuild (a13-rng-01-2, `Main.cs:6748`), but the port seeds
+    /// each stream first created from the WORLD seed (a13-rng-01-1), unlike
+    /// the C# per-key `_sessionRngSeed ^ key.GetHashCode()` (`Main.cs:3424`)
+    /// which never depends on the old world. Without this the boot sentinel
+    /// world leaves `world_seed == 0`, so every stream (and the lazy
+    /// `global`) first created after the swap would stay on seed 0 instead
+    /// of the new world's seed. Existing streams keep their positions.
+    pub(crate) fn set_world_seed(&mut self, world_seed: i32) {
+        self.world_seed = world_seed;
+    }
+
     /// `Main.SwapRandom(key)` without the swap: returns the key's stream,
     /// creating it on first use. The C# seed is
     /// `_sessionRngSeed ^ key.GetHashCode()` (`Main.cs:3424`, with
@@ -450,6 +463,35 @@ mod tests {
             rngs.created().collect::<Vec<_>>(),
             Vec::<&str>::new(),
             "reset clears the global stream as well"
+        );
+    }
+
+    /// A09-0155 — a carried registry keeps its live streams' positions
+    /// (a13-rng-01-2), but streams (and the lazy `global`) first created
+    /// after the swap must seed from the NEW world's seed, not the boot
+    /// sentinel world's 0 (`Main.cs:6748`, `:3424`; `WorldGen.cs:11170`).
+    #[test]
+    fn a09_0155_set_world_seed_reseeds_only_not_yet_created_streams() {
+        let mut rngs = NamedRngs::new(0);
+        let mut seed0 = UnifiedRandom::new(0);
+        assert_eq!(rngs.stream(RngKey::UpdateItems).next(), seed0.next());
+        rngs.set_world_seed(42);
+        // Existing stream continues from where it was (seed 0, draw #2).
+        assert_eq!(rngs.stream(RngKey::UpdateItems).next(), seed0.next());
+        // Not-yet-created stage and the lazy global take the new world seed.
+        let first42 = UnifiedRandom::new(42).next();
+        assert_eq!(rngs.stream(RngKey::UpdateNpcs).next(), first42);
+        assert_eq!(rngs.global().next(), first42);
+
+        // An already-created global keeps its live position too.
+        let mut booted = NamedRngs::new(0);
+        let mut seed0_global = UnifiedRandom::new(0);
+        assert_eq!(booted.global().next(), seed0_global.next());
+        booted.set_world_seed(99);
+        assert_eq!(booted.global().next(), seed0_global.next());
+        assert_eq!(
+            booted.stream(RngKey::UpdateGores).next(),
+            UnifiedRandom::new(99).next()
         );
     }
 }

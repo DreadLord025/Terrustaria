@@ -91,6 +91,12 @@ impl App {
         // and `enter_front` stamps the matching card.
         match crate::app::worldgen_job::WorldGenJob::start(&draft) {
             Some(job) => {
+                // A08-0254 / `Main.cs:49719-49722`: `if (noTrapsWorld) boulderLogo = true;`
+                // — `WorldGen.Reset` sets `Main.noTrapsWorld` for the NoTraps seed
+                // (`WorldGen.cs:11143`), latching Logo5/Logo6 for the session.
+                if job.seed_flags.contains(tr_core::seeds::SeedFlags::NO_TRAPS) {
+                    crate::menu::set_boulder_logo(true);
+                }
                 // W4-g24 — `worldGenCallback`'s HEAD (`WorldGen.cs:6539`):
                 // `SoundEngine.PlaySound(10)` before `GenerateWorld` runs.
                 // Case 10 (`LegacySoundPlayer.cs:750-759`) is the
@@ -266,7 +272,11 @@ impl App {
             None => return,
         };
         if let Some(path) = path {
-            if let Err(e) = crate::player_file::rename_player_file(&path, new_name) {
+            // A01-0059: the rename load draws a rejected-prefix re-roll on the
+            // shared `Main.rand` (`rngs.global()`), like the listing's load.
+            if let Err(e) =
+                crate::player_file::rename_player_file_with_rng(&path, new_name, self.rngs.global())
+            {
                 log::warn!("character rename failed: {e}");
                 self.front_hint = Some(format!("renaming failed: {e}"));
                 return;
@@ -363,20 +373,37 @@ impl App {
         };
     }
 
-    pub(crate) fn world_load_queue_abort(&mut self) {
+    /// Shared `!QueuedAbort` gate (`WorldGenerator.CurrentController.QueuedAbort`,
+    /// `UIWorldLoad.cs:54`, `UIWorldGenDebug.cs:1241-1243`): returns whether
+    /// this call newly queued the abort.
+    fn queue_world_abort_if_needed(&mut self) -> bool {
         let Some(job) = self.world_gen_job.as_ref() else {
-            return;
+            return false;
         };
         if job.queued_abort() {
-            return; // `!WorldGenerator.CurrentController.QueuedAbort` (`:54`)
+            return false; // `!WorldGenerator.CurrentController.QueuedAbort` (`:54`)
         }
         job.queue_abort();
-        // `SoundEngine.PlaySound(11)` (`:57`).
-        self.audio.play_menu("Menu_Close");
         // The screen's own flag mirrors the controller's (`:86`'s read).
         if let Some(FrontScreen::WorldLoad(state)) = self.front.as_mut() {
             state.queued_abort = true;
         }
+        true
+    }
+
+    pub(crate) fn world_load_queue_abort(&mut self) {
+        if self.queue_world_abort_if_needed() {
+            // `SoundEngine.PlaySound(11)` (`UIWorldLoad.cs:57`).
+            self.audio.play_menu("Menu_Close");
+        }
+    }
+
+    /// A08-0214 — `UIWorldGenDebug.Update`'s Inventory arm
+    /// (`UIWorldGenDebug.cs:1241-1244`): once F5 has swapped to the debug
+    /// overlay only `Controller.QueuedAbort = true` runs; `UIWorldLoad.Update`
+    /// with its `SoundEngine.PlaySound(11)` (`UIWorldLoad.cs:54-58`) is inactive.
+    pub(crate) fn worldgen_debug_queue_abort(&mut self) {
+        self.queue_world_abort_if_needed();
     }
 
     /// The loading screen's per-frame update — `UIWorldLoad.Update`
@@ -395,11 +422,24 @@ impl App {
         if !matches!(self.front, Some(FrontScreen::WorldLoad(_))) {
             return;
         }
-        let (_sw, sh) = self.screen_size();
+        let (sw, sh) = self.screen_size();
         // The result poll first — a finished job leaves the screen.
         let result = self.world_gen_job.as_ref().and_then(|j| j.take_result());
         if let Some(result) = result {
             use crate::app::worldgen_job::JobResult;
+            // A09-0328 / `WorldGen.Finish` → `Main.NotifyOfEvent(GameNotificationType.WorldGen)`
+            // (`WorldGen.cs:22717-22720`, `Main.cs:17092-17101`): the taskbar
+            // icon flashes when generation ends while the window is unfocused
+            // (`FocusHelper.AllowTaskbarFlash = !IsSelectedApplication`).
+            // `Finish` runs on the completed and aborted arms (`GenerateWorld`
+            // `:11113-11115`), not on the port's panic arm.
+            if !matches!(&result, JobResult::Failed(_)) && !self.window_focused {
+                if let Some(w) = &self.window {
+                    w.request_user_attention(Some(
+                        winit::window::UserAttentionType::Informational,
+                    ));
+                }
+            }
             match result {
                 JobResult::Saved(path) => {
                     log::info!("created world -> {}", path.display());
@@ -453,16 +493,24 @@ impl App {
         // stays — the C# reads the live `CurrentGenerationProgress` static,
         // which the preset stands in for.
         let snap = self.world_gen_job.as_ref().map(|j| j.snapshot());
+        // A09-0326 / `WorldGenerator.cs:463`: the worker nulls
+        // `CurrentGenerationProgress` before `SaveNewWorld`
+        // (`WorldGen.cs:6541-6544`); `UIWorldLoad.Draw` then draws nothing
+        // (`:69-73`).
+        let saving = self.world_gen_job.as_ref().is_some_and(|j| j.saving());
         let aborted = self.world_gen_job.as_ref().is_some_and(|j| j.queued_abort());
         if let Some(FrontScreen::WorldLoad(state)) = self.front.as_mut() {
-            state.update_layout(sh);
+            state.update_layout(sw, sh);
             // `UILinkPointNavigator.Update`'s 0.3 lerp runs in the Update
             // phase (`Main.cs:18658` → `UILinkPointNavigator.cs:394-417`),
             // toward the link point the previous Draw's `UpdateGamepadSquiggle`
             // stored (`UIWorldLoad.cs:119-127`) — once per UI update, not in
             // the draw pass (c1146/c1147).
             state.tick_cursor_chase();
-            if let Some(snap) = snap {
+            if saving {
+                // `CurrentGenerationProgress = null` while the save runs.
+                state.set_progress(None);
+            } else if let Some(snap) = snap {
                 state.queued_abort = aborted;
                 // c3750: `WorldGen.placingTraps` (`WorldGen.cs:18791-18913`)
                 // is true while the Traps pass body runs (`"traps"`).
@@ -472,6 +520,22 @@ impl App {
                     value: snap.value,
                     message: snap.message,
                 }));
+            }
+        }
+        // `UIWorldGenDebug`'s OnUpdate pass-list auto-scroll
+        // (`UIWorldGenDebug.cs:901-905`, `EnsurePassVisible` `:1079-1094`):
+        // when the completed-pass count changes, scroll the next pass row into
+        // view (A08-0419). Runs in the update phase, before the draw.
+        if self.worldgen_debug_open {
+            if let Some(feed) = self.worldgen_debug_feed() {
+                let (fw, fh) = self.front_screen_size();
+                self.front_scroll = ui::worldgen_debug::ensure_pass_visible(
+                    glam::Vec2::new(fw, fh),
+                    &feed,
+                    &self.worldgen_debug_search,
+                    self.front_scroll,
+                    &mut self.worldgen_debug_ui.last_pass_index,
+                );
             }
         }
     }
@@ -804,5 +868,30 @@ mod tests {
             );
         });
         crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A09-0328 / `WorldGen.Finish` → `Main.NotifyOfEvent(GameNotificationType.WorldGen)`
+    /// (`WorldGen.cs:22717-22720`, `Main.cs:17092-17101`): the loading
+    /// screen's completion tail flashes the taskbar icon while the window is
+    /// unfocused (`FocusHelper.AllowTaskbarFlash = !IsSelectedApplication`).
+    /// A headless test has no winit window, so the call site is pinned by a
+    /// source scan: the request sits in `update_world_load`'s result block,
+    /// ahead of the result match, and is skipped on the port-only Failed arm.
+    #[test]
+    fn a09_0328_world_gen_finish_flashes_taskbar_when_unfocused() {
+        let src = include_str!("session.rs");
+        let start = src
+            .find("pub(crate) fn update_world_load(&mut self)")
+            .expect("update_world_load");
+        let body = &src[start..];
+        let end = body.find("let snap = self.world_gen_job").expect("tail");
+        let block = &body[..end];
+        let req = block
+            .find("request_user_attention(Some(")
+            .expect("WorldGen notification requests attention");
+        let match_pos = block.find("match result {").expect("result match");
+        assert!(req < match_pos, "the notification sits in the result block");
+        assert!(block.contains("!matches!(&result, JobResult::Failed(_)) && !self.window_focused"));
+        assert!(block.contains("WorldGen.cs:22717-22720"));
     }
 }

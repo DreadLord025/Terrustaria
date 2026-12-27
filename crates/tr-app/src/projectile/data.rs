@@ -5552,9 +5552,10 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `scale = 1.2f`, `penetrate = 1`, `timeLeft = 600`, ignoreWater.
             CRYSTAL_STORM => (9.0, 9.0, 24, 1, 600, 0, true, false, false, (false, -2, false, -1, 50, 1.2)),
             // `Projectile.cs:10445-10456` — the Daybloom Staff's shard (1114):
-            // 8x8, aiStyle 24, friendly, alpha 50, scale 1.2, timeLeft 600,
-            // magic, tileCollide (same shape as the crystal storm 94).
-            1114 => (8.0, 8.0, 24, 1, 600, 0, true, false, false, (false, -2, false, -1, 50, 1.2)),
+            // 9x9 post-scale (8x8 base, `(int)(8 * 1.2f)`, `:10727-10728`),
+            // aiStyle 24, friendly, alpha 50, scale 1.2, timeLeft 600, magic,
+            // tileCollide (same shape as the crystal storm 94). A10-0022.
+            1114 => (9.0, 9.0, 24, 1, 600, 0, true, false, false, (false, -2, false, -1, 50, 1.2)),
             // `:1792-1804` — the friendly cursed flame: 16x16, aiStyle 8,
             // alpha 100, `penetrate = 2` (the hostile twin 96 rides above).
             CURSED_FLAME_FRIENDLY => (16.0, 16.0, 8, 2, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 100, 1.0)),
@@ -8451,11 +8452,12 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // melee, `extraUpdates = 1` (stock 3600 life / tileCollide).
             484 => (10.0, 10.0, 1, 1, TIME_LEFT_DEFAULT, 1, true, false, false, RESET_STATE),
             // `Projectile.cs:10409-10417` — the MeleeBone (1111) the Bone
-            // Sword (1166) / Bone Pickaxe (1320) on-hit arm spawns: 16x16,
+            // Sword (1166) / Bone Pickaxe (1320) on-hit arm spawns: 19x19
+            // post-scale (16x16 base, `(int)(16 * 1.2f)`, `:10727-10728`),
             // aiStyle 2, `scale = 1.2f`, friendly, melee (`melee` census
             // below); the stock penetrate 1 / timeLeft 3600 / tileCollide
-            // true stand.
-            1111 => (16.0, 16.0, 2, 1, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 0, 1.2)),
+            // true stand. A10-0022.
+            1111 => (19.0, 19.0, 2, 1, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 0, 1.2)),
             // c18751 — `Projectile.cs:2798-2812` — the 189 bee (aiStyle 36):
             // 8x8, `penetrate = 3`, `alpha = 255`, `timeLeft = 600`, magic
             // (the magic census below), `extraUpdates = 3`,
@@ -10116,6 +10118,45 @@ pub const MINION_TARGETING_FEATURE: &[u16] = &[
     1119, 377, 308, 643, 641, 663, 665, 667, 677, 678, 679, 688, 689, 690, 691, 692, 693, 966,
     1025,
 ];
+
+/// `ProjectileID.Sets.DespawnItemIcon` (`ID/ProjectileID.cs:19`): the
+/// `Factory.CreateIntSet(0, ...)` table `DrawProjDirect` reads
+/// (`Main.cs:28783-28791`) and hands to `TryDespawningProjectile` as the
+/// cursor icon / give-back item type (`Main.cs:38855-38929`). Unlisted kinds
+/// read 0 (not despawnable by right click).
+const DESPAWN_ITEM_ICON: &[(u16, u16)] = &[
+    (163, 931), (310, 1614), (1008, 5377), (1009, 5378), (1010, 5379), (1011, 5380),
+    (50, 282), (53, 286), (473, 3002), (515, 3112), (870, 4776), (1089, 5643),
+    (308, 1572), (377, 2366), (641, 3569), (643, 3571), (663, 3818), (665, 3819),
+    (667, 3820), (677, 3824), (678, 3825), (679, 3826), (688, 3829), (689, 3830),
+    (690, 3831), (691, 3832), (692, 3833), (693, 3834), (966, 5119), (1025, 5463),
+    (238, 1244), (237, 1244), (244, 1256), (243, 1256), (155, 859), (482, 3014),
+    (24, 161), (250, 1260), (251, 1260), (721, 3989), (739, 4242), (740, 4243),
+    (741, 4244), (742, 4245), (743, 4246), (744, 4247), (745, 4248), (746, 4249),
+    (747, 4250), (748, 4251), (749, 4252), (750, 4253), (751, 4254), (752, 4255),
+    (28, 166), (37, 235), (196, 1168), (516, 3115), (519, 3196), (773, 4423),
+    (903, 4824), (904, 4825), (905, 4826), (906, 4827), (910, 4908), (911, 4909),
+    (1077, 5542), (1086, 5594), (1087, 5595), (29, 167), (470, 2896), (637, 3547),
+];
+
+/// `ProjectileID.Sets.DespawnItemIcon[kind]` (`ID/ProjectileID.cs:19`).
+pub fn despawn_item_icon(kind: u16) -> u16 {
+    DESPAWN_ITEM_ICON
+        .iter()
+        .find_map(|&(k, icon)| (k == kind).then_some(icon))
+        .unwrap_or(0)
+}
+
+/// `ProjectileID.Sets.DespawnItemGivesItemBack` (`ID/ProjectileID.cs:21`):
+/// `Factory.CreateBoolSet(false, ...)` — the `TryDespawningProjectile`
+/// give-back gate (`Main.cs:38914`). Unlisted kinds read false.
+pub fn despawn_item_gives_item_back(kind: u16) -> bool {
+    matches!(
+        kind,
+        50 | 53 | 473 | 515 | 870 | 1089 | 28 | 37 | 516 | 519 | 773 | 903 | 904 | 905 | 906 | 910
+            | 911 | 1077 | 1086 | 1087 | 29 | 470 | 637
+    )
+}
 
 /// `Main.projFrames` (`Main.cs:1322` — the array `Initialize_TileAndNPCData1`
 /// fills with 1 for every id at `Main.cs:8725-8728` and overrides per kind at
@@ -11998,6 +12039,11 @@ mod tests {
             (251, 14.0, 14.0, 1.25, 17.0),
             (272, 32.0, 32.0, 0.9, 28.0),
             (274, 42.0, 42.0, 1.1, 46.0),
+            // A10-0022 — the MeleeBone 1111 (`:10409-10417`, 16x16, 1.2 ->
+            // 19x19) and the Daybloom shard 1114 (`:10445-10456`, 8x8, 1.2 ->
+            // 9x9).
+            (1111, 16.0, 16.0, 1.2, 19.0),
+            (1114, 8.0, 8.0, 1.2, 9.0),
         ];
         for &(kind, bw, bh, scale, side) in cases {
             let d = proj_data(kind).unwrap_or_else(|| panic!("kind {kind} rowed"));
@@ -12060,6 +12106,23 @@ mod tests {
         for kind in 191..=193u16 {
             let d = proj_data(kind).unwrap();
             assert_eq!((d.w, d.h), (18.0, 18.0), "kind {kind}");
+        }
+    }
+
+    /// A10-0022 — MeleeBone 1111 (`Projectile.cs:10409-10417` + the
+    /// `:10727-10728` post-scale tail) and the Daybloom shard 1114
+    /// (`:10445-10456`) store the post-scale box `(int)(16 * 1.2f) = 19` /
+    /// `(int)(8 * 1.2f) = 9`, keeping their `scale = 1.2f`.
+    #[test]
+    fn a10_0022_meleebone_and_daybloom_shard_post_scale_boxes() {
+        for &(kind, base, scale, side) in &[
+            (1111u16, 16.0f32, 1.2f32, 19.0f32),
+            (1114u16, 8.0f32, 1.2f32, 9.0f32),
+        ] {
+            let d = proj_data(kind).unwrap_or_else(|| panic!("kind {kind} rowed"));
+            assert_eq!((d.w, d.h), (side, side), "kind {kind} post-scale box");
+            assert_eq!(d.scale, scale, "kind {kind} scale");
+            assert_eq!(d.w, (base * scale) as i32 as f32, "kind {kind} tail rule");
         }
     }
 

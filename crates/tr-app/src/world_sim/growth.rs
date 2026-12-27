@@ -46,24 +46,9 @@ fn spawn_storm_lightning_tick(app: &mut App) {
         any_danger: crate::world_sim::npcs::any_danger(app),
         wind_speed_current: app.wind.speed_current,
     };
-    let players: Vec<crate::storm_lightning::StrikePlayer> = app
-        .player
-        .as_ref()
-        .map(|p| {
-            vec![crate::storm_lightning::StrikePlayer {
-                active: true,
-                dead: p.dead,
-                center: Vec2::new(p.x + p.width * 0.5, p.y + p.height * 0.5),
-                vx: p.vx,
-                zone_rain: app.scene_metrics.zone_rain,
-                zone_snow: app.scene_metrics.zone_snow,
-                afk_counter: p.afk_counter,
-                sleeping: p.sleeping,
-                holding_fishing_pole: crate::registry::get(p.held_item_kind)
-                    .is_some_and(|d| d.fishing_pole > 0),
-            }]
-        })
-        .unwrap_or_default();
+    // A05-0066 — `Main.player[0..255]`: the local seat plus the synced remote
+    // peers, in ascending slot order (`WorldGen.cs:72693-72725`).
+    let players = storm_strike_players(app);
     let bolts: Vec<Vec2> = app
         .projectiles
         .slots()
@@ -99,6 +84,68 @@ fn spawn_storm_lightning_tick(app: &mut App) {
             app.projectiles.slots_mut()[slot].ai[2] = s.seed as f32;
         }
     }
+}
+
+/// A05-0066 — the `Main.player[0..255]` roster for `WorldGen.SpawnStormLightning`
+/// (`WorldGen.cs:72693-72725`): the local seat (`app.local_id`, zones and afk
+/// from the scene scan and live player) plus the synced peers (`app.remote_players`),
+/// sorted by ascending slot like the C# `for (i = 0; i < 255; i++)` loops (the
+/// strike roll `Main.rand.Next(num4)` runs in slot order). Remote fields come
+/// from `PlayerNet`: `center`/`vx`/`dead` from `13 PlayerState`, `ZoneRain`
+/// (`zone3[6]`, `Player.cs:3678-3688`) and `ZoneSnow` (`zone1[5]`, `:3474-3484`)
+/// from `36 SyncPlayerZone` (`MessageBuffer.cs:2262-2267`), `sleeping` from
+/// `bitsByte29[0]` (`NetMessage.cs:487`), the held fishing pole from the synced
+/// `5` inventory at `selected`. `afkCounter` is not on the wire (only
+/// `Player.Update` ticks it, `Player.cs:25678-25687`); the unsimulated peer
+/// reads 0 (the conservative non-AFK value).
+fn storm_strike_players(app: &App) -> Vec<crate::storm_lightning::StrikePlayer> {
+    let mut slots: Vec<(u32, crate::storm_lightning::StrikePlayer)> = Vec::new();
+    if let Some(p) = app.player.as_ref() {
+        slots.push((
+            app.local_id,
+            crate::storm_lightning::StrikePlayer {
+                active: true,
+                dead: p.dead,
+                center: Vec2::new(p.x + p.width * 0.5, p.y + p.height * 0.5),
+                vx: p.vx,
+                zone_rain: app.scene_metrics.zone_rain,
+                zone_snow: app.scene_metrics.zone_snow,
+                afk_counter: p.afk_counter,
+                sleeping: p.sleeping,
+                holding_fishing_pole: crate::registry::get(p.held_item_kind)
+                    .is_some_and(|d| d.fishing_pole > 0),
+            },
+        ));
+    }
+    for (&id, peer) in &app.remote_players {
+        if id == app.local_id || id >= 255 {
+            continue;
+        }
+        let (_, _, w, h) = peer.hitbox();
+        let held_slot = (peer.selected as u8).min(58);
+        let held = peer
+            .inventory
+            .get(&(held_slot as i16))
+            .filter(|it| it.kind > 0 && it.stack > 0)
+            .map_or(0, |it| it.kind);
+        slots.push((
+            id,
+            crate::storm_lightning::StrikePlayer {
+                active: true,
+                dead: peer.dead,
+                center: Vec2::new(peer.x + w as f32 * 0.5, peer.y + h as f32 * 0.5),
+                vx: peer.vx,
+                zone_rain: peer.zone.zone3.get(6),
+                zone_snow: peer.zone.zone1.get(5),
+                afk_counter: 0,
+                sleeping: peer.control_flags_d.get(0),
+                holding_fishing_pole: crate::registry::get(held as u16)
+                    .is_some_and(|d| d.fishing_pole > 0),
+            },
+        ));
+    }
+    slots.sort_unstable_by_key(|(slot, _)| *slot);
+    slots.into_iter().map(|(_, p)| p).collect()
 }
 
 /// `WorldGen.StartHardmode`'s runner half (`WorldGen.cs:31879`,
@@ -142,9 +189,12 @@ pub(crate) fn start_hardmode_force(app: &mut App, force: bool) -> bool {
     }
     app.world.hard_mode = true;
     run_hardmode_init(&mut app.world, app.rngs.stream(RngKey::UpdateWorldGen));
-    crate::chat::broadcast_death_text(
-        &mut app.chat,
-        &crate::lang::text("LegacyMisc.15"),
+    // A09-0204 / `WorldGen.cs:32021`: `ChatHelper.BroadcastChatMessage(
+    // NetworkText.FromKey(Lang.misc[15].Key), ChatColors.World)` — keyed
+    // host fan-out.
+    crate::world_sim::npcs::announce_world_net(
+        app,
+        crate::world_sim::npcs::misc_wire(15),
         crate::chat::COLOR_WORLD,
     );
     let _ = app.notify_progression_net(9);
@@ -239,6 +289,21 @@ impl tr_core::growth::GrowthSink for GrowthInlineSink<'_> {
                         s5: pass_style as i16,
                         b6: 0,
                     }));
+                }
+                // A09-0197 / `MessageBuffer.cs:3927-3931`: the Host&Play
+                // client is the host's own loopback peer (slot 0) and runs
+                // `WorldGen.TreeGrowFX` on the bare `Main.rand` stream when
+                // the 112 lands. A headless host (no local player) only
+                // relays, as the C# server process does.
+                if app.player.is_some() && matches!(app.net, crate::app::NetRole::Host(_)) {
+                    // The host client half is `Main.netMode == 1`
+                    // (`Gore.cs:1362-1365`), where `Gore.NewGore` spawns; the
+                    // App mirrors the server netMode 2 onto the pool, so lend
+                    // it the client mode for the burst and restore it after.
+                    let saved_gore_net_mode = app.gore.net_mode;
+                    app.gore.net_mode = 1;
+                    app.tree_grow_fx(x, y, height, pass_style, false);
+                    app.gore.net_mode = saved_gore_net_mode;
                 }
                 return;
             }
@@ -901,7 +966,7 @@ mod tests {
         World::new("growth".into(), 400, 300)
     }
 
-    fn fresh_app() -> crate::app::App {
+    pub(super) fn fresh_app() -> crate::app::App {
         let mut app = flow_app(None, vec![], vec![]);
         app.world = big_world();
         // The swap path re-seeds the named streams from the world it loads
@@ -1357,6 +1422,7 @@ mod tests {
 /// NOT RUN (code-only round).
 #[cfg(test)]
 mod w4_d15_starfall_tests {
+    use super::tests::fresh_app;
     use super::{spawn_natural_starfall, update_growth};
     use crate::app::RngKey;
     use crate::app::flow::front_flow_tests::flow_app;
@@ -1799,5 +1865,210 @@ mod w4_d15_starfall_tests {
         let off = twin.next_range(-n, n + 1);
         let px = fresh.player.as_ref().unwrap().x;
         assert_eq!(f.pos.x + 8.0, px + off as f32, "the fresh spawn rides the offset");
+    }
+
+    /// A05-0066 — `WorldGen.SpawnStormLightning` (`WorldGen.cs:72693-72725`)
+    /// walks `Main.player[0..255]`: the host's synced peers join the local seat
+    /// in ascending slot order, with their zones (`36 SyncPlayerZone`), sleeping
+    /// bit and held fishing pole read from `PlayerNet`.
+    #[test]
+    fn a05_0066_storm_lightning_roster_includes_remote_players_by_slot() {
+        use super::storm_strike_players;
+        use crate::net::{NetItem, PlayerNet};
+        let mut app = fresh_app();
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        let local = app.player.as_mut().unwrap();
+        local.x = 100.0;
+        local.y = 200.0;
+        local.vx = 1.5;
+        local.dead = false;
+        let local_box = (local.width, local.height);
+        app.scene_metrics.zone_rain = true;
+
+        let mut peer5 = PlayerNet::default();
+        peer5.id = 5;
+        peer5.x = 640.0;
+        peer5.y = 320.0;
+        peer5.vx = -2.0;
+        // bitsByte29[0] = sleeping (`NetMessage.cs:487`).
+        peer5.control_flags_d.set(0, true);
+        // zone3[6] = ZoneRain, zone1[5] = ZoneSnow (`Player.cs:3678,3474`).
+        peer5.zone.zone3.set(6, true);
+        peer5.zone.zone1.set(5, true);
+        // Selected slot 0 = Wood Fishing Pole (2289, fishingPole 5).
+        peer5.selected = 0;
+        peer5.inventory.insert(
+            0,
+            NetItem { kind: 2289, stack: 1, ..Default::default() },
+        );
+        let mut peer2 = PlayerNet::default();
+        peer2.id = 2;
+        peer2.x = 320.0;
+        peer2.y = 160.0;
+        peer2.dead = true;
+        app.remote_players.insert(5, peer5);
+        app.remote_players.insert(2, peer2);
+        // A peer entry keyed by the local slot is not a second player.
+        let local_id = app.local_id;
+        app.remote_players.insert(local_id, PlayerNet::default());
+
+        let roster = storm_strike_players(&app);
+        assert_eq!(roster.len(), 3, "local seat + peers 2 and 5, one per slot");
+        assert_eq!(
+            roster[0].center,
+            glam::Vec2::new(100.0 + local_box.0 * 0.5, 200.0 + local_box.1 * 0.5),
+            "slot local_id comes first"
+        );
+        assert!(roster[0].zone_rain && !roster[0].zone_snow);
+        assert!(roster[1].dead, "peer 2 is dead");
+        assert_eq!(
+            roster[1].center,
+            glam::Vec2::new(320.0 + crate::player::WIDTH * 0.5, 160.0 + crate::player::HEIGHT * 0.5)
+        );
+        assert_eq!(
+            roster[2].center,
+            glam::Vec2::new(640.0 + crate::player::WIDTH * 0.5, 320.0 + crate::player::HEIGHT * 0.5)
+        );
+        assert_eq!(roster[2].vx, -2.0);
+        assert!(roster[2].zone_rain, "zone3[6] -> ZoneRain");
+        assert!(roster[2].zone_snow, "zone1[5] -> ZoneSnow");
+        assert!(roster[2].sleeping, "bitsByte29[0] -> sleeping");
+        assert!(roster[2].holding_fishing_pole, "selected 2289 is a pole");
+        assert_eq!(roster[2].afk_counter, 0, "afkCounter is not on the wire");
+    }
+
+    /// A05-0066 — a host peer in the rain zone is rolled by
+    /// `SpawnStormLightning` like the C# `Main.player[j]` loop, with its
+    /// sleeping (`num4 *= 2`) and held fishing pole (`num4 *= 2`) multipliers
+    /// (`WorldGen.cs:72706-72724`). The seed's first `Next(150)` hits but
+    /// `Next(600)` misses: a port that dropped the ×4 would spend the roll and
+    /// the 400-attempt scan's 800 draws, a port that skipped the peer spends
+    /// none, and the C# path spends exactly the one `Next(600)` miss.
+    #[test]
+    fn a05_0066_remote_rain_player_rolls_with_sleeping_and_fishing_multipliers() {
+        use super::spawn_storm_lightning_tick;
+        use crate::net::{NetItem, PlayerNet};
+        // A seed where the base 150 roll hits (a port that dropped the
+        // sleeping/fishing x4 would spend the roll AND the 400-attempt scan)
+        // while the real 600 roll misses (exactly one draw, no scan).
+        let seed = (0..100_000i32)
+            .find(|&s| UnifiedRandom::new(s).next_max(150) == 0 && UnifiedRandom::new(s).next_max(600) != 0)
+            .expect("a seed where 150 hits and 600 misses");
+        let mut app = fresh_app();
+        app.world.seed = seed as u64;
+        app.rngs.reset(seed);
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app.wind.storming = true;
+        app.scene_metrics.zone_rain = false; // local is out of the rain: no roll
+        let mut peer = PlayerNet::default();
+        peer.id = 4;
+        peer.x = 3200.0;
+        peer.y = 3200.0;
+        peer.zone.zone3.set(6, true); // ZoneRain
+        peer.control_flags_d.set(0, true); // sleeping
+        peer.selected = 0;
+        peer.inventory.insert(
+            0,
+            NetItem { kind: 2289, stack: 1, ..Default::default() },
+        );
+        app.remote_players.insert(4, peer);
+        let pristine = UnifiedRandom::new(seed);
+        let mut one_draw = pristine.clone();
+        assert_ne!(one_draw.next_max(600), 0, "the x4 roll misses Next(600)");
+        let mut base_150 = UnifiedRandom::new(seed);
+        assert_eq!(base_150.next_max(150), 0, "a dropped x4 would hit Next(150) and scan");
+        spawn_storm_lightning_tick(&mut app);
+        let after = app.rngs.stream(RngKey::UpdateWorldGen).clone();
+        assert_ne!(after, pristine, "the remote peer's roll is spent on the stream");
+        assert_eq!(
+            after, one_draw,
+            "exactly one Next(600) roll: sleeping x2 and fishing x2 applied, no base-150 scan"
+        );
+        assert!(
+            app.projectiles.slots().iter().all(|p| !p.active),
+            "the all-air world has no lightning attractor, so no bolt spawns"
+        );
+    }
+
+    /// A09-0197 / `MessageBuffer.cs:3927-3931`, `NPC.cs:49160-49169` +
+    /// `:3937-3939`: the Host&Play client is the host's own loopback peer at
+    /// slot 0 and runs `WorldGen.TreeGrowFX` (`:29902-29939`) on the bare
+    /// `Main.rand` stream when the host's 112 kind 1 lands. The port folds that
+    /// client into `NetRole::Host`, so the host's `TreeGrowFXCheck` arm must
+    /// also draw the burst locally when a local player is present (35 gores
+    /// for the height-5 / style-910 fixture, like single player); a headless
+    /// host only relays the broadcast and spends no bare-stream draws.
+    #[test]
+    fn a09_0197_host_tree_grow_fx_loops_back_to_local_player() {
+        let tree_world = || {
+            let mut w = World::new("fx".into(), 64, 64);
+            for x in 8..14 {
+                let i = w.index(x, 20);
+                w.tiles[i] = tr_core::tile::Tile {
+                    kind: 2,
+                    flags: tr_core::tile::FLAG_ACTIVE,
+                    ..Default::default()
+                };
+            }
+            for dy in 0..5 {
+                let i = w.index(10, 19 - dy);
+                let (fx, fy) = if dy == 4 { (22, 198) } else { (0, 0) };
+                w.tiles[i] = tr_core::tile::Tile {
+                    kind: 5,
+                    frame_x: fx,
+                    frame_y: fy,
+                    flags: tr_core::tile::FLAG_ACTIVE,
+                    ..Default::default()
+                };
+            }
+            w
+        };
+        let run = |host: bool, with_player: bool| -> (i32, bool, u8) {
+            let mut app = fresh_app();
+            if host {
+                app.net = crate::app::NetRole::Host(
+                    crate::net::Server::start(0, String::new()).expect("ephemeral bind"),
+                );
+                // `in_world_pause_gates` mirrors the role netMode onto the
+                // pool; a Host pool is at 2 during the growth pass.
+                app.gore.net_mode = 2;
+            }
+            if with_player {
+                app.player = Some(crate::player::Player::spawn(&app.world));
+            }
+            let mut world = tree_world();
+            let mut rng = UnifiedRandom::new(world.seed as i32);
+            assert_eq!(
+                tr_core::tree::tree_grow_fx_check(&world, 10, 19),
+                Some((5, 910)),
+                "fixture is a height-5 forest tree"
+            );
+            let gore_before = app.gore.slots().iter().filter(|g| g.active).count() as i32;
+            let global_before = app.rngs.global().clone();
+            {
+                use tr_core::growth::GrowthSink;
+                let mut sink = super::GrowthInlineSink { app: &mut app };
+                sink.tree_grow_fx(&mut world, &mut rng, 10, 19);
+            }
+            let gore_after = app.gore.slots().iter().filter(|g| g.active).count() as i32;
+            (
+                gore_after - gore_before,
+                *app.rngs.global() != global_before,
+                app.gore.net_mode,
+            )
+        };
+        let (sp_gore, sp_global_drew, _) = run(false, true);
+        assert_eq!(sp_gore, 35, "netMode 0: TreeGrowFX spawns 15 trunk + 20 crown gores");
+        assert!(
+            !sp_global_drew,
+            "netMode 0 draws on the UpdateWorldGen stream, not the bare Main.rand"
+        );
+        let (host_gore, host_drew, host_mode_after) = run(true, true);
+        assert_eq!(host_gore, 35, "Host&Play loopback draws the same 35 gores");
+        assert!(host_drew, "the loopback FX rides the bare Main.rand stream");
+        assert_eq!(host_mode_after, 2, "the pool's server netMode is restored");
+        let (bare_gore, bare_drew, _) = run(true, false);
+        assert_eq!(bare_gore, 0, "headless host only relays the 112 broadcast");
+        assert!(!bare_drew, "headless host spends no bare Main.rand draws");
     }
 }

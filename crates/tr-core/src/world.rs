@@ -117,8 +117,11 @@ pub struct World {
     /// (`Liquid.cs:69-73` -> `WorldGen.SetBoulderSolidity` `:11035-11046`,
     /// `Main.tileSolid[546]`): while set, the grate 546 and the nine boulder
     /// kinds read as non-solid in the worldgen `SolidTile` predicates — the
-    /// ShimmerCleanUp Shimmerator window (`WorldGen.cs:35162`/`:35205`) whose
-    /// `KillTile` cascade must see the boulders passable. Runtime-only.
+    /// ShimmerCleanUp Shimmerator window (`WorldGen.cs:35162`/`:35205`) and the
+    /// liquid pass windows (`Liquid.UpdateLiquid` `:995`/`:1166`, `QuickWater`
+    /// `:115`/`:135`, `SettleWaterAt` `:153`/`:288`, `WaterCheck` `:81926`/
+    /// `:82002`) whose `KillTile` cascades must see the boulders passable.
+    /// Runtime-only.
     pub ignore_solids: bool,
     /// `Main.tileSolid[484]` (the RollingCactus): the live solidity slot the
     /// worldgen settle/cleanup passes poke false (`WorldGen.cs:16303`/
@@ -146,6 +149,15 @@ pub struct World {
     /// SmoothWorld clears it (`:16708`) and Piles restores it (`:19609`).
     /// Boots solid (`Main.cs:10544`). Runtime-only.
     pub tile_solid_192: bool,
+    /// `Main.tileSolid[10]` (DoorClosed) live slot: `Liquid.worldGenTilesIgnoreWater`
+    /// (`Liquid.cs:75-81`) clears it for the gen settle pass and the
+    /// `:16302`/`:21483` tail restores it (`A06-0037`). Boots solid.
+    /// Runtime-only.
+    pub tile_solid_10: bool,
+    /// `Main.tileSolid[191]` (LivingWood) live slot: the same
+    /// `worldGenTilesIgnoreWater` clear/restore pair as 10 (`A06-0037`).
+    /// Boots solid. Runtime-only.
+    pub tile_solid_191: bool,
     /// `Main.tileSolid[137]` (Traps / dart trap) live slot: `JungleShrines`
     /// clears it at the pass tail (`WorldGen.cs:16223`) and `SmoothWorld`
     /// restores it (`:16706`). Boots solid (`Main.cs:7731`). Runtime-only
@@ -180,6 +192,22 @@ pub struct World {
     /// `RestoreTemporaryStateChanges` restores them after `GenerateWorld`.
     /// Runtime-only.
     pub tile_solid_481: bool,
+    /// `Main.tileSolid[379]` (Bubble) live slot (`A06-0023`): boots solid
+    /// (`Main.cs:9754`), cleared for the whole entity half of the tick
+    /// (`Main.cs:18033`, before `UpdateWorld_Players`) and re-armed after
+    /// `UpdateWorld_Time` (`:18079`). `Liquid.Update`/`QuickWater` also set it
+    /// true (`Liquid.cs:453`/`:114`). Runtime-only (not persisted).
+    pub tile_solid_379: bool,
+    /// `Liquid.wetCounter` (`Liquid.cs:37`), `Liquid.stuckCount` (`:21`) and
+    /// `Liquid.stuckAmount` (`:23`) (`A06-0109`): C# statics shared by both
+    /// generation settle passes (`Settle Liquids` `WorldGen.cs:16226` and
+    /// `Settle Liquids Again` `:21423`) and zeroed only by `Liquid.ReInit`
+    /// (`Liquid.cs:83-102`, called once at `WorldGen.cs:11253`). Mirrored on
+    /// the world so the per-pass `LiquidSystem` instances carry them across.
+    /// Runtime-only (not persisted).
+    pub liquid_wet_counter: usize,
+    pub liquid_stuck_count: i32,
+    pub liquid_stuck_amount: i32,
     /// `WorldGen.treeShakes`' per-day dedupe (`WorldGen.cs:63143`): the
     /// shaken tree bases (bottom x, bottom y), capped at 500. Runtime-only.
     pub tree_shakes: Vec<(i32, i32)>,
@@ -248,6 +276,13 @@ pub struct World {
     /// alternation toggled by each AddBuriedChest desert arm
     /// (`buried_chest.rs`). Runtime-only worldgen state (never saved).
     pub desert_chest_loot_state: bool,
+    /// `GenVars.boulderPetsPlaced` (`GenVars.cs`, reset `WorldGen.cs:8270`):
+    /// the world-wide pet-boulder (716) budget shared by the Dungeon trap
+    /// pass (`:9312-9316`) and the later Traps pass (`:18786`). Mirrored on
+    /// the world for the dungeon trap generator, which has no `GenVars`
+    /// handle; `pipeline::step_dungeon` syncs it with `GenVars`. Runtime-only
+    /// worldgen state (never saved).
+    pub boulder_pets_placed: i32,
     /// `Main.time`: world time in ticks (0..=54000).
     pub time: f64,
     /// `Main.dayTime`: whether the saved world is in daylight.
@@ -418,8 +453,19 @@ pub struct World {
     /// `int`). `None` = a world that never came from a header (a generated
     /// world): `WorldGen.setWorldSize` only assigns `right = maxTilesX * 16`
     /// and `bottom = maxTilesY * 16` (`WorldGen.cs:6497-6503`), so the writer
-    /// falls back to that same derivation with `0` left/top.
+    /// falls back to that same derivation with `0` left/top. A loaded header's
+    /// right/bottom are normalized the same way by `clearWorld` → `setWorldSize`
+    /// (A05-0199); left/top stay as read.
     pub bounds: Option<[i32; 4]>,
+    /// `Main.WorldFileMetadata` (`IO/WorldFile.cs:1936`/`:1192`): the `.wld`
+    /// header's 20-byte metadata (revision + favourite bit) as the live world
+    /// carries it. `None` = the `FromCurrentSettings(FileType.World)` state
+    /// (revision 0, not favourite — a generated world, or a pre-135/pre-88
+    /// load: `WorldFile.cs:605`, `:1947`, `:3487`). A v2 load stores the
+    /// file's metadata here and `wld::save` bumps it in place like
+    /// `IncrementAndWrite` (`:1192`) instead of re-reading the old file
+    /// (A05-0201).
+    pub wld_metadata: Option<crate::wld::FileMetadata>,
     /// `Main.GameMode` (`WorldFile.cs:1257` write / `:2011` read): the world's
     /// difficulty — 0 Classic / 1 Expert / 2 Master / 3 Journey
     /// (`GameModeID.cs:15-22`, `Main.IsJourneyMode` `:2634`). The expert/master
@@ -497,6 +543,12 @@ pub struct World {
     /// loop and refreshes it at each 658 slot turn (the C# static reads the
     /// live list); the 658 slime arm reads it via `SlimeCtx::count_npcs_658`.
     pub count_npcs_658: i32,
+    /// `NPC.CountNPCS(32)` (`NPC.cs:22244`) — the per-tick snapshot of the
+    /// active Dark Caster (32) NPC count. `world_sim::npcs::update_npcs`
+    /// stamps it before the NPC loop (the C# static reads the live list);
+    /// the For-the-Worthy / red-hat Skeletron spin's Dark-Caster spawn
+    /// (`NPC.cs:22236-22274`, A02-0036) reads it.
+    pub count_npcs_32: i32,
     /// Bumped by every tile/wall/liquid mutation; the light (D2) and instance (G6)
     /// caches key on it so an edit invalidates them. Loading does not bump it.
     pub revision: u64,
@@ -1214,6 +1266,12 @@ pub struct World {
     /// [`World::count_tiles_tick`] (`net_mode == 2`), drained by `net_tick`
     /// (`netglue.rs`) to broadcast `S2c::WorldEvilBytes`. No C# field.
     pub world_evil_sync_pending: bool,
+    /// A06-0060 — port-only: `NetMessage.SendData(7)` from `Skyblock.Calculate`
+    /// (`WorldGen.cs:3185-3188`: `if (lowTiles != flag) NetMessage.SendData(7);`).
+    /// Armed by [`World::scan_skyblock_low_tiles`] only when `skyblock_low_tiles`
+    /// flips; drained by `net_tick` (`netglue.rs`) to broadcast `S2c::WorldInfo`
+    /// on a host (no C# field).
+    pub world_info_sync_pending: bool,
 
     /// `NPC.butterflyChance` (`NPC.cs:6115`): the ambience Butterflies gate reads
     /// `< 6` (`AmbienceServer.cs:65`). Reset to 0 each world load/day
@@ -1477,6 +1535,8 @@ impl World {
             tile_solid_162: true,
             tile_solid_190: true,
             tile_solid_192: true,
+            tile_solid_10: true,
+            tile_solid_191: true,
             // Boot table holds Traps 137 solid (`Main.cs:7731`); the
             // JungleShrines tail clears it until SmoothWorld restores it.
             tile_solid_137: true,
@@ -1488,6 +1548,14 @@ impl World {
             tile_solid_232: true,
             tile_solid_56: true,
             tile_solid_481: true,
+            // `Main.cs:9754` — the boot table holds Bubble 379 solid; the
+            // tick head clears it for the entity half (`Main.cs:18033`).
+            tile_solid_379: true,
+            // `Liquid.ReInit` (`Liquid.cs:83-102`): the settle statics start
+            // zeroed at generation entry (`WorldGen.cs:11253`), `A06-0109`.
+            liquid_wet_counter: 0,
+            liquid_stuck_count: 0,
+            liquid_stuck_amount: 0,
             tree_shakes: Vec::new(),
             // `Main.AnnouncementBoxDisabled`'s stock is false (the launch
             // switch off) and `Main.AnnouncementBoxRange`'s stock is -1
@@ -1526,6 +1594,7 @@ impl World {
             desert_hive_high: height,
             desert_hive_low: 0,
             desert_chest_loot_state: false,
+            boulder_pets_placed: 0,
             time: 0.0,
             day_time: true,
             moon_type: 0,
@@ -1656,6 +1725,7 @@ impl World {
             seed_text: String::new(),
             seed_text_known: false,
             bounds: None,
+            wld_metadata: None,
             // `Main.GameMode`'s classic default (`WorldFile.cs:2035`'s pre-112
             // arm, `GameModeID.Normal`).
             game_mode: 0,
@@ -1671,6 +1741,7 @@ impl World {
             skyblock_no_hellforge: false,
             any_life_crystal_slimes: false,
             count_npcs_658: 0,
+            count_npcs_32: 0,
             revision: 0,
             extras: std::collections::HashMap::new(),
             eclipse: false,
@@ -1795,6 +1866,7 @@ impl World {
             total_blood2: 0,
             total_solid2: 0,
             world_evil_sync_pending: false,
+            world_info_sync_pending: false,
             butterfly_chance: 0,
             firefly_chance: 0,
             firefly_friendly: 0,
@@ -2518,9 +2590,10 @@ impl World {
         self.dd2_downed_t1 || self.dd2_downed_t2 || self.dd2_downed_t3
     }
 
-    /// `Main.Sundialing` (`Main.cs:6452-6465`), single-player branch: arm the
-    /// fast-forward to dawn and start the 8-day cooldown. The `netMode == 1`
-    /// message branch is not ported.
+    /// `Main.Sundialing` (`Main.cs:6452-6465`), single-player/host branch
+    /// (`netMode != 1`): arm the fast-forward to dawn and start the 8-day
+    /// cooldown. The `netMode == 1` message branch (`SendData(51, …, 3f)` at
+    /// `:6456-6460`) is app-side (A06-0026, `doors.rs`), never this local arm.
     pub fn sundialing(&mut self) {
         if self.sundial_cooldown == 0 {
             // `Main.cs:6461-6462`: `fastForwardTimeToDawn = true;
@@ -2530,9 +2603,10 @@ impl World {
         }
     }
 
-    /// `Main.Moondialing` (`Main.cs:6467-6480`), single-player branch: arm the
-    /// fast-forward to dusk and start the 8-day cooldown. The `netMode == 1`
-    /// message branch is not ported.
+    /// `Main.Moondialing` (`Main.cs:6467-6480`), single-player/host branch
+    /// (`netMode != 1`): arm the fast-forward to dusk and start the 8-day
+    /// cooldown. The `netMode == 1` message branch (`SendData(51, …, 6f)` at
+    /// `:6471-6475`) is app-side (A06-0026, `doors.rs`), never this local arm.
     pub fn moondialing(&mut self) {
         if self.moondial_cooldown == 0 {
             // `Main.cs:6476-6477`: `fastForwardTimeToDusk = true;
@@ -2581,11 +2655,24 @@ impl World {
     /// item-content init reads the hellstone/fossil/life-crystal ledgers
     /// (`NPC.cs:60393`/`:60428`/`:60452`); the EoC noAltars gate and the
     /// loot-drop gates read the rest (`NPC.cs:79832-79851`, `Main.cs:67094`).
-    /// Called at world load (`WorldFile.cs:782`) and generation completion —
-    /// the C# also recalculates per save-column (`WorldGen.cs:72004`), a
-    /// worldgen-time path.
+    /// Called at world load (`WorldFile.cs:782`) and generation completion;
+    /// the `CountTiles` sweep tail (`WorldGen.cs:72002-72005`) runs the same
+    /// ledger pass over every swept column (`scan_skyblock_low_tiles_cols(0,
+    /// width)`). A06-0060: a `lowTiles` flip arms
+    /// [`Self::world_info_sync_pending`]
+    /// (`if (lowTiles != flag) NetMessage.SendData(7);`, `:3185-3188`).
     /// (g67 `f8c4b659` fold, research/134 R5; I6-2 extends the ledger.)
     pub fn scan_skyblock_low_tiles(&mut self) {
+        // `Skyblock.ScanTiles` (`WorldGen.cs:3191-3218`): the 40-margin interior.
+        let x_end = self.width - 40;
+        self.scan_skyblock_low_tiles_cols(40, x_end);
+    }
+
+    /// A06-0060 — the `Skyblock.Calculate` ledger pass over columns
+    /// `x_start..x_end`, rows `40..height-40`. `ScanTiles` (`:3191-3218`) uses
+    /// the 40-margin interior; the `CountTiles` sweep tail (`:71971-72004`)
+    /// has just visited EVERY column `0..width` (including the outer margins).
+    fn scan_skyblock_low_tiles_cols(&mut self, x_start: i32, x_end: i32) {
         // `Main.tileDungeon` (`Main.cs:8278-8283`) and `Main.wallDungeon`
         // (`Main.cs:10884-10892`).
         const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
@@ -2598,9 +2685,8 @@ impl World {
         let mut has_fossils = false;
         let mut has_life_crystals = false;
         let mut has_hellforge = false;
-        let x_end = self.width - 40;
         let y_end = self.height - 40;
-        for x in 40..x_end {
+        for x in x_start..x_end {
             for y in 40..y_end {
                 let t = &self.tiles[self.index(x, y)];
                 if t.active() {
@@ -2640,8 +2726,16 @@ impl World {
         // `:3163-3171`: the fraction is f32 in the C# (`(float)count / (float)num`).
         let num = (self.width as i64) * (self.height as i64);
         let num2 = current_active_tiles as f32 / num as f32;
+        // `:3166-3170`: `bool flag = lowTiles; lowTiles = false; if (num2 < 0.1f
+        // && Main.skyblockWorld) lowTiles = true;`
+        let flag = self.skyblock_low_tiles;
         self.skyblock_low_tiles =
             num2 < 0.1 && self.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK);
+        // `:3185-3188`: `if (lowTiles != flag) NetMessage.SendData(7);` — the
+        // host broadcast is armed here and sent by `net_tick` (A06-0060).
+        if self.skyblock_low_tiles != flag {
+            self.world_info_sync_pending = true;
+        }
         // `:3180-3184`: `if (noDungeon) { Main.dungeonX = -1; Main.dungeonY = -1; }`.
         if self.skyblock_no_dungeon {
             self.dungeon_x = -1;
@@ -2738,10 +2832,12 @@ impl World {
         }
         self.add_up_alignment_counts(false);
         // `:72002-72005`: `if (X == Main.maxTilesX - 1) Skyblock.Calculate();`
-        // — a finished sweep has just visited exactly the `ScanTiles`
-        // interior, so the existing full-scan twin reproduces its ledgers.
+        // — the sweep has visited every column `0..maxTilesX-1` over rows
+        // `40..maxTilesY-40`, so the Calculate twin scans that same area
+        // (A06-0060; wider than the `ScanTiles` 40-margin interior).
         if x == self.width - 1 {
-            self.scan_skyblock_low_tiles();
+            let w = self.width;
+            self.scan_skyblock_low_tiles_cols(0, w);
         }
     }
 
@@ -3102,20 +3198,25 @@ impl World {
     /// C# passes poke (`WorldGen.cs:11511,15800,16223,16303,16335,16706-16709,
     /// 16716,16796-16797,16871,16958,17090-17093,17234-17237,17495-17498,
     /// 17531-17535,17827-17837,18011-18119,18555-18570,18923-18936,19608-19619,
-    /// 21039-21076,21419-21484,21703-22337`). Kind 379 is pass-local and is
-    /// excluded by the callers inside its false windows.
+    /// 21039-21076,21419-21484,21703-22337`). Kind 379 also rides the live
+    /// `tile_solid_379` slot (the entity window of `Main.cs:18033`/`:18079`,
+    /// `A06-0023`); the worldgen passes still carry their own pass-local
+    /// `bubble_solid` and exclude 379 explicitly inside its false windows.
     #[inline]
     pub fn tile_solid_live(&self, kind: u16) -> bool {
         match kind {
+            10 => self.tile_solid_10,
             56 => self.tile_solid_56,
             137 => self.tile_solid_137,
             162 => self.tile_solid_162,
             190 => self.tile_solid_190,
+            191 => self.tile_solid_191,
             192 => self.tile_solid_192,
             225 => self.tile_solid_225,
             226 => self.tile_solid_226,
             229 => self.tile_solid_229,
             232 => self.tile_solid_232,
+            379 => self.tile_solid_379,
             481..=483 => self.tile_solid_481,
             484 => self.tile_solid_484,
             659 => self.tile_solid_659,
@@ -3132,6 +3233,8 @@ impl World {
         self.tile_solid_162 = true;
         self.tile_solid_190 = true;
         self.tile_solid_192 = true;
+        self.tile_solid_10 = true;
+        self.tile_solid_191 = true;
         self.tile_solid_137 = true;
         self.tile_solid_659 = true;
         self.tile_solid_226 = true;
@@ -3139,6 +3242,7 @@ impl World {
         self.tile_solid_232 = true;
         self.tile_solid_56 = true;
         self.tile_solid_481 = true;
+        self.tile_solid_379 = true;
     }
 
     #[inline]
@@ -3872,6 +3976,65 @@ mod tests {
             (-1, -1),
             "noDungeon clears dungeonX/dungeonY (`WorldGen.cs:3180-3184`)"
         );
+    }
+
+    /// A06-0060 — `Skyblock.Calculate`'s `lowTiles` flip arms the host
+    /// `NetMessage.SendData(7)` (`WorldGen.cs:3166-3170,3185-3188`), and the
+    /// `CountTiles` sweep tail (`:72002-72005`) re-derives the ledgers over
+    /// every swept column `0..maxTilesX-1` (not only the `ScanTiles` interior).
+    #[test]
+    fn a06_0060_skyblock_low_tiles_flip_arms_world_info_sync() {
+        let mut w = super::World::new("sky".into(), 200, 200);
+        w.seeds |= crate::seeds::SeedFlags::SKYBLOCK;
+        w.world_surface = 100.0;
+        // Empty interior: lowTiles false -> true flips and arms SendData(7).
+        w.scan_skyblock_low_tiles();
+        assert!(w.skyblock_low_tiles);
+        assert!(w.world_info_sync_pending, "lowTiles false -> true arms the 7 re-push");
+        // No flip -> no packet.
+        w.world_info_sync_pending = false;
+        w.scan_skyblock_low_tiles();
+        assert!(w.skyblock_low_tiles);
+        assert!(!w.world_info_sync_pending, "an unchanged lowTiles sends nothing");
+        // 4000 active cells of num = 200*200 = 40000: fraction 0.1, not < 0.1,
+        // so lowTiles flips true -> false.
+        let mut placed = 0;
+        'fill: for y in 40..160 {
+            for x in 40..160 {
+                let i = w.index(x, y);
+                w.tiles[i].flags |= crate::tile::FLAG_ACTIVE;
+                placed += 1;
+                if placed == 4000 {
+                    break 'fill;
+                }
+            }
+        }
+        w.scan_skyblock_low_tiles();
+        assert!(!w.skyblock_low_tiles, "0.1 exactly is not < 0.1");
+        assert!(w.world_info_sync_pending, "lowTiles true -> false arms the 7 re-push");
+        w.world_info_sync_pending = false;
+        w.scan_skyblock_low_tiles();
+        assert!(!w.skyblock_low_tiles);
+        assert!(!w.world_info_sync_pending);
+        // `CountTiles` sweep tail (`X == width - 1`): an altar at x=5 (outside
+        // the 40-margin ScanTiles interior) sits in the swept columns
+        // (0..width, rows 40..height-40), so Calculate clears noAltars.
+        let mut sweep = super::World::new("sweep".into(), 100, 100);
+        sweep.seeds |= crate::seeds::SeedFlags::SKYBLOCK;
+        sweep.world_surface = 50.0;
+        let i = sweep.index(5, 50);
+        sweep.tiles[i].kind = 26;
+        sweep.tiles[i].flags |= crate::tile::FLAG_ACTIVE;
+        sweep.scan_skyblock_low_tiles();
+        assert!(sweep.skyblock_no_altars, "the 40-margin interior ignores x=5");
+        sweep.world_info_sync_pending = false;
+        sweep.count_tiles(sweep.width - 1);
+        assert!(
+            !sweep.skyblock_no_altars,
+            "the CountTiles sweep tail covers columns 0..width"
+        );
+        assert!(sweep.skyblock_low_tiles, "one tile of 10000 stays below 0.1");
+        assert!(!sweep.world_info_sync_pending, "lowTiles did not flip in the sweep");
     }
     use super::*;
 

@@ -73,8 +73,7 @@ impl App {
                     message: crate::lang::text("LegacyWorldGen.11"),
                 }));
                 let (sw, sh) = self.screen_size();
-                let _ = sw;
-                state.update_layout(sh);
+                state.update_layout(sw, sh);
                 self.front_backup = None;
                 self.front = None;
                 self.enter_front(FrontScreen::WorldLoad(Box::new(state)));

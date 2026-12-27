@@ -556,6 +556,14 @@ pub(crate) fn draw_butterfly_cage_uv(
 /// selection (`:8085`), `Prefix(frameX2)` (`:8082`) and the `item.color`
 /// second pass (`:8101-8104`) are omitted (see [`push_weapon_rack_item`]).
 /// Do not treat it as a complete port.
+///
+/// A07-0228 / `TileDrawing.cs:8065` + `TileDrawingBase.cs:28-30`: the 237
+/// sun orb goes through Deferred `Main.spriteBatch`, flushed at
+/// `TileDrawingBase.End` AFTER `Main.tileBatch.End`, so it always lands
+/// after every tileBatch quad of this legacy pass (the 620 cage, `:8170`).
+/// The orb pushes are therefore deferred past this pass's
+/// [`SpriteRenderer::end_tile_batch`] (next epoch, unlayered) instead of
+/// sharing the layer-0 texture-ordinal sort key with the cage.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_legacy_specials(
     r: &mut SpriteRenderer,
@@ -563,6 +571,8 @@ pub(crate) fn draw_legacy_specials(
     atlas: Option<&tr_render::Atlas>,
     lookups: &crate::assets::Lookups,
     light: &tr_core::lighting::LightMap,
+    style: &tr_core::lighting::LightStyle,
+    anim_time: f32,
     points: &[(i32, i32)],
     mouse_text_color: u8,
     sun_circle: f32,
@@ -576,6 +586,9 @@ pub(crate) fn draw_legacy_specials(
     let Some(atlas) = atlas else {
         return;
     };
+    // A07-0228: 237 points are collected here and pushed after the legacy
+    // `TileBatch` pass closes (below), like the C# Deferred spriteBatch.
+    let mut sun_orbs: Vec<(i32, i32)> = Vec::new();
     for &(tx, ty) in points {
         let Some(tile) = world.tile(tx, ty) else {
             continue;
@@ -584,23 +597,11 @@ pub(crate) fn draw_legacy_specials(
         // legacy point arms layer 0 / stack 0 (the restarted batch, `:8053`).
         r.set_tile_layer(0, 0);
         // `if (type == 237)` (`:8063-8066`) — the Lihzahrd sun orb.
+        // `Main.spriteBatch.Draw` at `:8065` is Deferred and flushed after
+        // `Main.tileBatch.End` (`TileDrawingBase.cs:28-30`), so the push is
+        // deferred past `r.end_tile_batch()` below (A07-0228).
         if tile.kind == 237 {
-            if let Some(rect) = atlas.sheet("SunOrb") {
-                let size = [rect.width as f32, rect.height as f32];
-                if let Some(uv) = r.uv("SunOrb", 0.0, 0.0, size[0], size[1]) {
-                    draw_sun_orb(
-                        r,
-                        uv,
-                        size,
-                        [0.0, 0.0],
-                        [0.0, 0.0],
-                        tx,
-                        ty,
-                        mouse_text_color,
-                        sun_circle,
-                    );
-                }
-            }
+            sun_orbs.push((tx, ty));
         }
         // `if (type == 334 && frameX >= 5000)` (`:8067-8105`) — the legacy
         // weapon-rack display. UNREACHABLE / TEST-ONLY: no registration path
@@ -623,8 +624,10 @@ pub(crate) fn draw_legacy_specials(
                         .get(item_kind.unwrap_or(0) as usize)
                         .map_or(1.0, |d| d.scale);
                     let scale = weapon_rack_display_scale(w as i32, h as i32, def_scale);
-                    // `Color color = Lighting.GetColor(num, num2)` (`:8099`).
-                    let l = light.get(tx, ty);
+                    // `Color color = Lighting.GetColor(num, num2)` (`:8099`):
+                    // the raw sample scaled by GlobalBrightness (`style.shade`,
+                    // A07-0230) instead of the bare `light.get`.
+                    let c = style.shade(light.get(tx, ty), tx, ty, anim_time);
                     push_weapon_rack_item(
                         r,
                         uv,
@@ -635,7 +638,7 @@ pub(crate) fn draw_legacy_specials(
                         ty,
                         scale,
                         flip,
-                        [l[0], l[1], l[2], 1.0],
+                        [c[0], c[1], c[2], 1.0],
                     );
                 }
             }
@@ -668,6 +671,28 @@ pub(crate) fn draw_legacy_specials(
     // the C# closes it with the later `TileBatch.End`) so the world pushes
     // that follow stay unlayered in their own pass epoch.
     r.end_tile_batch();
+    // A07-0228: the `Main.spriteBatch` flush half (`TileDrawingBase.cs:28-30`)
+    // — the 237 orbs land unlayered in the bumped pass epoch, after every
+    // tileBatch quad of this legacy pass (the 620 cage) and before the
+    // trailing world sprites in push order.
+    for (tx, ty) in sun_orbs {
+        if let Some(rect) = atlas.sheet("SunOrb") {
+            let size = [rect.width as f32, rect.height as f32];
+            if let Some(uv) = r.uv("SunOrb", 0.0, 0.0, size[0], size[1]) {
+                draw_sun_orb(
+                    r,
+                    uv,
+                    size,
+                    [0.0, 0.0],
+                    [0.0, 0.0],
+                    tx,
+                    ty,
+                    mouse_text_color,
+                    sun_circle,
+                );
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -897,5 +922,79 @@ mod tests {
         assert!(!crate::render::special_points::legacy_point(334, 5000, 18));
         assert!(crate::render::special_points::legacy_point(620, 0, 0));
         assert!(crate::render::special_points::legacy_point(237, 18, 0));
+    }
+
+    /// A07-0228 (`TileDrawing.cs:8065`, `TileDrawingBase.cs:28-30`): the 237
+    /// sun orb is a Deferred `Main.spriteBatch` draw flushed after
+    /// `Main.tileBatch.End`, so it must be emitted after the legacy pass's
+    /// `end_tile_batch()` (the 620 cage is a tileBatch draw, `:8170`).
+    #[test]
+    fn a07_0228_sun_orb_is_deferred_past_the_legacy_tile_batch() {
+        let raw = include_str!("special_tiles.rs");
+        let src = raw.replace("\r\n", "\n");
+        let body = &src[src.find("pub(crate) fn draw_legacy_specials(").unwrap()..];
+        let body = &body[..body.find("#[cfg(test)]").unwrap_or(body.len())];
+        let cage = body.find("draw_butterfly_cage_uv(").expect("620 cage push");
+        let end = body.find("r.end_tile_batch();").expect("legacy batch close");
+        let orb = body.find("draw_sun_orb(").expect("237 sun orb push");
+        assert!(cage < end, "the 620 cage stays in the legacy tileBatch");
+        assert!(end < orb, "the 237 orb is pushed after end_tile_batch (spriteBatch flush)");
+        assert!(body.contains("sun_orbs.push((tx, ty));"));
+        // Why the deferral matters: on the same layer 0 the sort key orders
+        // by first-use texture ordinal, so an orb seen first (ordinal 0)
+        // sorted UNDER a later cage (ordinal 1); the bumped epoch lifts the
+        // orb past every layer-0 key of the legacy pass.
+        let layer0 = tr_render::batch::layer_stack(0, 0);
+        assert!(
+            tr_render::batch::sort_key(layer0, 0) < tr_render::batch::sort_key(layer0, 1),
+            "same-batch ordering puts the earlier-ordinal sheet first"
+        );
+        let next_epoch = 1u64 << 48;
+        assert!(
+            next_epoch > tr_render::batch::sort_key(layer0, u16::MAX as u32),
+            "next epoch sorts after every legacy-pass key"
+        );
+    }
+
+    /// A07-0229: the 334 legacy arm is a documented PARTIAL parity port, and
+    /// it is dead in both engines: `AddSpecialLegacyPoint` never receives a
+    /// 334 (`TileDrawing.cs:4280-4287`: only the TE-free 620/237 tests), and
+    /// the port's `cache_legacy_point` matches 620/237 only. The full port
+    /// (itemAnimations frame / Prefix / item.color second pass) stays
+    /// skipped as unreachable code; the tint fix rides A07-0230.
+    #[test]
+    fn a07_0229_weapon_rack_334_legacy_arm_is_unreachable_parity_code() {
+        let mut legacy = crate::render::tile_draw_pass::LegacyCaches::default();
+        for &fx in &[0i16, 5000, 10000, 15000, 5101] {
+            assert!(!crate::render::special_points::legacy_point(334, fx, 0));
+            crate::render::special_points::cache_legacy_point(1, 1, 334, fx, 0, &mut legacy);
+        }
+        assert!(legacy.legacy_points.is_empty(), "334 never enters the legacy list");
+        let raw = include_str!("special_tiles.rs");
+        let src = raw.replace("\r\n", "\n");
+        let doc = &src[..src.find("pub(crate) fn draw_legacy_specials(").unwrap()];
+        assert!(doc.contains("UNREACHABLE / TEST-ONLY"));
+        assert!(doc.contains("PARTIAL port"));
+    }
+
+    /// A07-0230 (`TileDrawing.cs:8099-8100`): the legacy 334 display tint is
+    /// `Lighting.GetColor(x, y)` — the raw engine sample × GlobalBrightness —
+    /// so the arm must use `style.shade(light.get(...))`, not the bare
+    /// `light.get`. Dead parity branch, but the tint now matches.
+    #[test]
+    fn a07_0230_weapon_rack_legacy_tint_uses_light_style_shade() {
+        let raw = include_str!("special_tiles.rs");
+        let src = raw.replace("\r\n", "\n");
+        let body = &src[src.find("pub(crate) fn draw_legacy_specials(").unwrap()..];
+        let body = &body[..body.find("#[cfg(test)]").unwrap_or(body.len())];
+        let arm = &body[body.find("if tile.kind == 334 && tile.frame_x >= 5000").unwrap()..];
+        let arm = &arm[..arm.find("if tile.kind == 620").unwrap()];
+        assert!(arm.contains("let c = style.shade(light.get(tx, ty), tx, ty, anim_time);"));
+        assert!(arm.contains("[c[0], c[1], c[2], 1.0],"));
+        assert!(!arm.contains("let l = light.get(tx, ty);"));
+        // `style.shade` applies GlobalBrightness (1.2): raw 0.5 -> 0.6.
+        let style = tr_core::lighting::LightStyle::for_mode(tr_core::lighting::LightMode::Color);
+        let c = style.shade([0.5, 0.5, 0.5], 0, 0, 0.0);
+        assert!((c[0] - 0.6).abs() < 1e-6, "GlobalBrightness 1.2 applied: {c:?}");
     }
 }

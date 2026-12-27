@@ -18,7 +18,11 @@
 //! (`Dust.cs:895-1097`) and the Sandnado arm (`:1111-1127`). 42 of the dust
 //! family's 94 call sites. Every dust arm anchors on the dust's own
 //! `position` — `(int)(dust.position.X / 16f)` per axis, i.e. the
-//! [`XAnchor::Center`] form with a zero box (a dust has no width/height).
+//! [`XAnchor::Center`] form with a zero box (a dust has no width/height);
+//! for the arms whose `AddLight` precedes their `customData` follower
+//! (`325/86-92/286/263/264/182/261/43`, A05-0018) the anchor is the
+//! AddLight-time `Dust::arm_light_pos` stamp, since the follower moves the
+//! stored `position` after the light.
 //!
 //! # What stays dropped, exactly
 //!
@@ -567,9 +571,21 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
     };
     // Every arm anchors `(int)(position / 16f)` per axis — the Center form
     // with a zero box (the dust position IS the anchor; no width/height).
+    // A05-0018 / `Dust.cs:514`/`:574`/`:635`/`:706`/`:724`/`:1516`: these
+    // arms light BEFORE their `customData` Player/Projectile follower moves
+    // `position` (`:516-528`, `:576-591`, `:637-647`, `:708-713`, `:736-740`,
+    // `:1518-1522`), so anchor on the AddLight-time stamp `arm_light_pos`
+    // (bare test record: stored position). 27/45 and 267 push first and read
+    // the stored position.
+    let pos = match d.dust_type {
+        325 | 86..=92 | 286 | 263 | 264 | 182 | 261 | 43 => {
+            d.arm_light_pos.unwrap_or(d.position)
+        }
+        _ => d.position,
+    };
     Some((
-        tile_x(d.position, 0.0, XAnchor::Center),
-        tile_y(d.position, 0.0, XAnchor::Center),
+        tile_x(pos, 0.0, XAnchor::Center),
+        tile_y(pos, 0.0, XAnchor::Center),
         rgb,
     ))
 }
@@ -893,6 +909,52 @@ mod tests {
     }
 
     #[test]
+    fn a05_0107_torch_family_light_reads_post_custom_int_damp_scale() {
+        // `Dust.cs:609-628` runs before the torch-family light (`:925`):
+        // for 6/135/158 with an int customData the light uses the damped scale.
+        let p = params();
+        for (custom_int, solid_hit, damped) in [
+            (1, false, 0.3f32 * 0.98),
+            (0, true, 0.3f32 * 0.9),
+        ] {
+            let mut d = dust(6, 0.3, Vec2::ZERO);
+            d.custom_int = Some(custom_int);
+            let mut rng = UnifiedRandom::new(7);
+            let w = tr_core::World::new(String::from("dust_lights"), 16, 16);
+            let solid = move |_: Vec2, _: f32, _: f32| solid_hit;
+            let wet = |_: Vec2, _: f32, _: f32| false;
+            let light = |_: i32, _: i32| Color::WHITE;
+            let mut spawns: Vec<tr_core::dust_physics::DustChildSpawn> = Vec::new();
+            let mut sand = 0;
+            let mut snow = 0;
+            let mut env = tr_core::dust_physics::DustPhysicsEnv {
+                world: &w,
+                show_sandstorm_visuals: false,
+                player_vx: 0.0,
+                player_vy: 0.0,
+                player_wet: false,
+                player_centers: &[],
+                player_delta: Vec2::ZERO,
+                projectile_delta: &|_: usize| None::<Vec2>,
+                solid_collision: &solid,
+                wet_collision: &wet,
+                light_color: &light,
+                spawns: &mut spawns,
+                sand_storm_count: &mut sand,
+                snow_dust: &mut snow,
+            };
+            tr_core::dust_physics::type_chain(&mut d, &mut rng, &mut env);
+            // The chain's burn-out (`:2204`) lands after the light.
+            assert_eq!(d.scale, damped - 0.01, "post-tick 6 record");
+            let n = damped * 1.4;
+            assert_eq!(
+                dust_light(&d, &p).unwrap().2,
+                [n, n * 0.65, n * 0.4]
+            );
+        }
+    }
+
+    #[test]
     fn w4_d50_the_230_recovers_the_pre_increment_scale() {
         // `:649-659`: the C# light reads the scale BEFORE `+= 0.02` (`:658`).
         // The real POST-tick record 1.01 (the chain grew 1.0 by +0.02, the
@@ -1184,5 +1246,33 @@ mod tests {
                 num16 * (num16 * 0.1)
             ]
         );
+    }
+
+    /// A05-0018 / `Dust.cs:514`/`:574`/`:635`/`:706`/`:724`: these first-ladder
+    /// arms call `Lighting.AddLight` BEFORE their `customData` Player /
+    /// Projectile follower moves `position` (`:516-528`, `:576-591`,
+    /// `:637-647`, `:708-713`, `:736-740`), so they anchor on the AddLight-time
+    /// `arm_light_pos` stamp. The 228/229/279 family chain follows first
+    /// (`:901-921`) and lights after, so it keeps the stored position.
+    #[test]
+    fn a05_0018_pre_follower_arms_anchor_on_arm_light_pos() {
+        let p = params();
+        let stamp = Some(Vec2::new(160.0, 176.0)); // tile (10, 11)
+        let post = Vec2::new(176.0, 176.0); // tile (11, 11)
+        for ty in [325, 86, 92, 286, 263, 264, 182, 261] {
+            let mut d = dust(ty, 1.0, post);
+            d.arm_light_pos = stamp;
+            let (x, y, _) = dust_light(&d, &p).unwrap();
+            assert_eq!((x, y), (10, 11), "type {ty} anchors on the pre-follower tile");
+            d.arm_light_pos = None;
+            let (x, y, _) = dust_light(&d, &p).unwrap();
+            assert_eq!((x, y), (11, 11), "type {ty} bare record falls back to position");
+        }
+        for ty in [228, 229, 279, 269] {
+            let mut d = dust(ty, 1.0, post);
+            d.arm_light_pos = stamp;
+            let (x, y, _) = dust_light(&d, &p).unwrap();
+            assert_eq!((x, y), (11, 11), "type {ty} lights on the stored position");
+        }
     }
 }

@@ -75,10 +75,11 @@ pub(crate) enum FeatureKind {
 /// veto a `DungeonRoom` contributes (`DungeonData.cs:157-164`) and the
 /// per-dungeon cracked-brick set (`DungeonCrawler.cs:134-183`).
 ///
-/// The live `generate_dungeon_with_setup` call site (`dungeon.rs:3738-3756`)
-/// passes [`place_spikes_scoped`] the `entrance`/`entrance_type` and the
-/// EarlyDual `trap_bounds` (`dungeon.rs:3695-3707`); the room-style veto stays
-/// hard-coded `false` because the crawler only materialises style-0 rooms.
+/// The live `generate_dungeon_with_data_variables` call site passes
+/// [`place_spikes_scoped`] the `entrance`/`entrance_type`, the generated room
+/// records (`DungeonData.cs:157-164`, `rooms`) and the EarlyDual
+/// `trap_bounds`; every current record is legacy style 0 until the dual
+/// layout is ported (W4-c32), so the room term matches nothing today.
 /// [`place_spikes`] remains the neutral wrapper ([`SpikeGate::default`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpikeGate<'a> {
@@ -88,12 +89,12 @@ pub struct SpikeGate<'a> {
     /// `DungeonGlobalSpikes` inside their box (`DomeDungeonEntrance.cs:31-38`,
     /// `TowerDungeonEntrance.cs:31-38`).
     pub entrance_type: super::dungeon::DungeonEntranceType,
-    /// `DungeonRoom.CanGenerateFeatureAt`'s style term: LivingWood / Beehive
-    /// rooms return `false` for `DungeonGlobalSpikes`
-    /// (`DungeonGenerationStyles.cs:27-31`, `:41-51`). The port's crawler never
-    /// materialises room records for this pass, so the caller collapses the
-    /// per-room test to this flag.
-    pub room_refuses_spikes: bool,
+    /// `data.dungeonRooms` (`DungeonData.cs:157-164`): a generated room vetoes
+    /// the cells inside its `OuterBounds` when `room_refuses_spikes` matches
+    /// its style — LivingWood / Beehive `StyleData` overrides
+    /// (`DungeonGenerationStyles.cs:27-31`, `:41-51`) and the
+    /// `BiomeRuggedDungeonRoom` class (`BiomeDungeonRoom.cs:27-34`).
+    pub rooms: &'a [super::dungeon::DungeonRoomRecord],
     /// Generated `DungeonFeature.Bounds` that refuse `DungeonGlobalSpikes`
     /// (`DungeonData.cs:145-156`): `DungeonPitTrap` returns true only for
     /// Paintings/WallVariants (`DungeonPitTrap.cs:33-40`), `DungeonDropTrap`
@@ -119,7 +120,7 @@ impl<'a> Default for SpikeGate<'a> {
         Self {
             entrance: None,
             entrance_type: super::dungeon::DungeonEntranceType::Legacy,
-            room_refuses_spikes: false,
+            rooms: &[],
             feature_bounds: &[],
             cracked_bricks: CRACKED_BRICKS,
             dungeon_walls: DUNGEON_WALLS,
@@ -393,8 +394,8 @@ pub fn place_spikes(
 }
 
 /// [`place_spikes`] with the `DungeonData` context the C# gate reads:
-/// the entrance box/type, the generated-feature bounds, the room-style veto and
-/// the per-dungeon cracked-brick set ([`SpikeGate`]).
+/// the entrance box/type, the generated-feature bounds, the generated room
+/// records and the per-dungeon cracked-brick set ([`SpikeGate`]).
 #[allow(clippy::too_many_arguments)]
 pub fn place_spikes_scoped(
     world: &mut World,
@@ -459,12 +460,31 @@ pub fn place_spikes_scoped(
     total
 }
 
+/// `DungeonData.CanGenerateFeatureAt`'s generated-room term
+/// (`DungeonData.cs:157-164`) for `DungeonGlobalSpikes`: a cell inside a
+/// generated room's `OuterBounds` is vetoed when `DungeonRoom.CanGenerateFeatureAt`
+/// refuses the feature there. The spike-refusing styles are the LivingWood
+/// (13) and Beehive (9) `StyleData` overrides (`DungeonGenerationStyles.cs:27-31`,
+/// `:41-51`) and the `BiomeRuggedDungeonRoom` class, which refuses every
+/// `DungeonGlobalSpikes` cell through its `BiomeDungeonRoom` base
+/// (`BiomeDungeonRoom.cs:27-34`) — the port encodes the room class as its
+/// `BiomeRoomType` style set ([`style_is_biome_rugged`]: 2..=9, 11..=14,
+/// which contains 9 and 13). Both sets reduce to `style_is_biome_rugged`.
+fn room_refuses_spikes(room: &super::dungeon::DungeonRoomRecord, x: i32, y: i32) -> bool {
+    let (left, top, right, bottom) = room.outer;
+    if x < left || x >= right || y < top || y >= bottom {
+        return false;
+    }
+    style_is_biome_rugged(room.style)
+}
+
 /// The C#'s `data.CanGenerateFeatureAt(this, x, y)` inside a spike arm: the
 /// generated-`DungeonFeature` bounds (`DungeonData.cs:145-156`) plus the
-/// `DungeonEntrance` term (`DungeonData.cs:134-137`) and the room-style veto
-/// (`DungeonData.cs:157-164`). `DungeonPitTrap`/`DungeonDropTrap`/`DungeonWindow`
-/// all refuse `DungeonGlobalSpikes` inside their `Bounds`
-/// (`DungeonPitTrap.cs:33-40`, `DungeonDropTrap.cs:28-31`, `DungeonWindow.cs:11-18`).
+/// `DungeonEntrance` term (`DungeonData.cs:134-137`) and the generated-room
+/// term (`DungeonData.cs:157-164`, [`room_refuses_spikes`]). `DungeonPitTrap`/
+/// `DungeonDropTrap`/`DungeonWindow` all refuse `DungeonGlobalSpikes` inside
+/// their `Bounds` (`DungeonPitTrap.cs:33-40`, `DungeonDropTrap.cs:28-31`,
+/// `DungeonWindow.cs:11-18`).
 fn spike_arm_allows(
     world: &World,
     fp: &DungeonFootprint,
@@ -473,7 +493,7 @@ fn spike_arm_allows(
     gate: SpikeGate,
 ) -> bool {
     !in_hitbox(gate.feature_bounds, x, y)
-        && !gate.room_refuses_spikes
+        && !gate.rooms.iter().any(|room| room_refuses_spikes(room, x, y))
         && fp.can_generate_at_feature(
             world,
             x,
@@ -2348,7 +2368,6 @@ fn placed_mayan_traps(
         return;
     }
     let mut num9 = num8;
-    let mut gen_rng = crate::UnifiedRandom::new(world.seed as i32);
     let floor_abort = world.height - 300;
     // `:78-97` — generated style-10 halls (`Bounds`).
     for hall in halls {
@@ -2365,7 +2384,7 @@ fn placed_mayan_traps(
                 false,
                 false,
             )
-            && mayan_trap_inpass(world, x, y, floor_abort, r, &mut gen_rng)
+            && mayan_trap_inpass(world, x, y, floor_abort, r)
         {
             num9 -= 1;
             if num9 <= 0 {
@@ -2388,7 +2407,7 @@ fn placed_mayan_traps(
                 false,
                 false,
             )
-            && mayan_trap_inpass(world, x, y, floor_abort, r, &mut gen_rng)
+            && mayan_trap_inpass(world, x, y, floor_abort, r)
         {
             num9 -= 1;
             if num9 <= 0 {
@@ -2418,7 +2437,7 @@ fn placed_mayan_traps(
                     false,
                     false,
                 )
-                && mayan_trap_inpass(world, x, y, floor_abort, r, &mut gen_rng)
+                && mayan_trap_inpass(world, x, y, floor_abort, r)
             {
                 num9 -= 1;
             }
@@ -2494,8 +2513,8 @@ pub(crate) fn outer_progression_bounds(
 /// `WorldGen.mayanTrap(x, y)` inside the traps pass. The temple port's
 /// [`super::temple::mayan_trap`] (`WorldGen.cs:8296-8680`) draws on the
 /// `genRand` stream, so the pass's `HallSeed` is handed over as the
-/// `PassRng` and restored after; `gen_rng` is the framing dispatch's
-/// `world.seed` stand-in (`temple::pass_temple_part2` contract). The
+/// `PassRng` and restored after; the `PlaceTile`/`KillTile` framing draws
+/// consume the SAME stream (A06-0070, `WorldGen.cs:4349`). The
 /// `spike_solid` window is `true` (tile 232 is solid before the temple pass
 /// flips it); tile 379 is absent inside the dungeon.
 fn mayan_trap_inpass(
@@ -2504,7 +2523,6 @@ fn mayan_trap_inpass(
     y: i32,
     floor_abort: i32,
     r: &mut HallSeed,
-    gen_rng: &mut crate::UnifiedRandom,
 ) -> bool {
     let world_surface = world.world_surface;
     let mut pass = super::noise::PassRng(r.take_inner());
@@ -2516,7 +2534,6 @@ fn mayan_trap_inpass(
         world_surface,
         true,
         &mut pass,
-        gen_rng,
     );
     r.restore_inner(pass.0);
     placed
@@ -2966,7 +2983,7 @@ mod tests {
         let gate = SpikeGate {
             entrance: Some((0, 0, 4200, 120)),
             entrance_type: crate::worldgen::dungeon::DungeonEntranceType::Dome,
-            room_refuses_spikes: false,
+            rooms: &[],
             feature_bounds: &[],
             cracked_bricks: CRACKED_BRICKS,
             dungeon_walls: DUNGEON_WALLS,
@@ -2987,7 +3004,7 @@ mod tests {
         let gate = SpikeGate {
             entrance: Some((0, 0, 4200, 120)),
             entrance_type: crate::worldgen::dungeon::DungeonEntranceType::Legacy,
-            room_refuses_spikes: false,
+            rooms: &[],
             feature_bounds: &[],
             cracked_bricks: CRACKED_BRICKS,
             dungeon_walls: DUNGEON_WALLS,
@@ -2998,21 +3015,89 @@ mod tests {
         assert!(spike_count(&w) > 0, "the arms write their runs");
     }
 
-    /// The room-style term (`DungeonData.cs:157-164`): LivingWood / Beehive
-    /// rooms return `false` for `DungeonGlobalSpikes`
-    /// (`DungeonGenerationStyles.cs:27-31`, `:41-51`).
+    /// The generated-room term (`DungeonData.cs:157-164`): LivingWood /
+    /// Beehive / `BiomeRuggedDungeonRoom` styles return `false` for
+    /// `DungeonGlobalSpikes` (`DungeonGenerationStyles.cs:27-31`, `:41-51`,
+    /// `BiomeDungeonRoom.cs:27-34`).
     #[test]
     fn a_spike_hostile_room_style_refuses_the_spike_arms() {
         let (mut w, fp) = room(4200, 80);
         let mut r = HallSeed::new(0x5EED);
+        let hostile = crate::worldgen::dungeon::DungeonRoomRecord {
+            start: (0, 0),
+            end: (0, 0),
+            strength: 0,
+            inner: (0, 0, 4200, 120),
+            outer: (0, 0, 4200, 120),
+            style: 13,
+        };
         let gate = SpikeGate {
-            room_refuses_spikes: true,
+            rooms: std::slice::from_ref(&hostile),
             ..SpikeGate::default()
         };
         let placed =
             place_spikes_scoped(&mut w, &fp, 40.0, 1.0, false, false, false, 40, gate, &mut r);
         assert_eq!(placed, 84, "the runs are still counted");
         assert_eq!(spike_count(&w), 0, "but a LivingWood/Beehive room vetoes every arm cell");
+    }
+
+    /// A06-0053 / `DungeonData.cs:157-164`: the generated-room term is a
+    /// per-cell `OuterBounds.Contains` check (`Rectangle.Contains` is half-open,
+    /// `left <= x < right`, `top <= y < bottom`) against the spike-refusing
+    /// room styles: cells inside a LivingWood (13) / LivingMahogany (14) room's
+    /// `OuterBounds` are vetoed, while a legacy style-0 room covering the whole
+    /// area vetoes nothing and the arms keep writing outside.
+    #[test]
+    fn a06_0053_spike_room_veto_checks_outer_bounds_per_cell() {
+        let (mut w, fp) = room(4200, 80);
+        let rooms = [
+            crate::worldgen::dungeon::DungeonRoomRecord {
+                start: (0, 0),
+                end: (0, 0),
+                strength: 0,
+                inner: (0, 0, 4200, 120),
+                outer: (0, 0, 4200, 120),
+                style: 0,
+            },
+            crate::worldgen::dungeon::DungeonRoomRecord {
+                start: (1000, 40),
+                end: (1000, 40),
+                strength: 0,
+                inner: (1000, 20, 2000, 80),
+                outer: (1000, 0, 2000, 120),
+                style: 13,
+            },
+            crate::worldgen::dungeon::DungeonRoomRecord {
+                start: (2600, 40),
+                end: (2600, 40),
+                strength: 0,
+                inner: (2600, 20, 3000, 80),
+                outer: (2600, 0, 3000, 120),
+                style: 14,
+            },
+        ];
+        let mut r = HallSeed::new(0x5EED);
+        let gate = SpikeGate {
+            rooms: &rooms,
+            ..SpikeGate::default()
+        };
+        let placed =
+            place_spikes_scoped(&mut w, &fp, 40.0, 1.0, false, false, false, 40, gate, &mut r);
+        assert_eq!(placed, 84, "the runs are still counted inside the vetoed rooms");
+        let mut outside = 0;
+        for y in 0..w.height {
+            for x in 0..w.width {
+                let t = w.tiles[w.index(x, y)];
+                if t.kind == SPIKE && t.active() {
+                    assert!(
+                        !(1000..2000).contains(&x) && !(2600..3000).contains(&x),
+                        "a spike at ({x},{y}) landed inside a vetoed room's OuterBounds"
+                    );
+                    outside += 1;
+                }
+            }
+        }
+        assert!(outside > 0, "the spike arms still write outside the vetoed rooms");
     }
 
     /// `DungeonData.cs:145-156`: a generated `DungeonFeature.Bounds` refuses

@@ -117,11 +117,45 @@ fn banner_head(npc: &Npc) -> Option<usize> {
     if head > 0 { Some(head as usize) } else { None }
 }
 
+/// A08-0072 / `Main.cs:41874-41881`: the banner anchor `num11` in screen px.
+/// Under `gravDir == -1` it is reflected about the screen height AND shifted
+/// up by the banner frame height (`num11 -= (float)value2.Height`).
+fn banner_base_sy(
+    num11: f32,
+    camera_y: f32,
+    zoom: f32,
+    screen_y: f32,
+    reversed: bool,
+    bh: f32,
+) -> f32 {
+    let base = (num11 - camera_y) * zoom + screen_y * 0.5;
+    if reversed {
+        screen_y - base - bh * zoom
+    } else {
+        base
+    }
+}
+
+/// A07-0028 / c1667: the ui range is drawn through the `UIScale` globals
+/// (`screen = world * UIScale`), while C# layer 7 draws under
+/// `GameViewMatrix` only (`InterfaceScaleType.Game`, `Main.cs:45929-45933`).
+/// The physical screen-space quad `(x, y, w, h)` is pre-divided by `UIScale`
+/// so the ui batch restores it pixel-for-pixel; `ui_scale <= 0` is treated as 1.
+fn ui_range_quad(x: f32, y: f32, w: f32, h: f32, ui_scale: f32) -> ([f32; 2], [f32; 2]) {
+    let inv = if ui_scale > 0.0 { 1.0 / ui_scale } else { 1.0 };
+    ([x * inv, y * inv], [w * inv, h * inv])
+}
+
 /// The banner draw + hover-box pass (`Main.cs:41791-41915`). Returns the
 /// banners in draw order; the caller hit-tests the right-click against them.
-/// `camera`/`zoom`/`screen` are the world→UI transform the C# reads through
-/// `Main.screenPosition` (the port's banners ride the world-effect range like
-/// the pylon pass, so the transform is the same `draw_cam`/`world_zoom`).
+/// `camera`/`zoom`/`screen` are the physical world→pixel transform (`draw_cam`/
+/// `world_zoom`); the returned hover boxes stay in those physical pixels
+/// (`Main.cs:41903`, the same space as `banner_at`'s pointer).
+///
+/// A07-0028: the quads are queued into `fx` and moved to the `ui` range by the
+/// caller, whose batch scales by `UIScale`; C# layer 7 is
+/// `InterfaceScaleType.Game` (`Main.cs:45929-45933`, no UIScaleMatrix). The
+/// pushed quads are therefore pre-divided by `ui_scale` (see [`ui_range_quad`]).
 /// `reversed_gravity` is the local player's `gravDir == -1` (`:41874-41881`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_house_banners(
@@ -137,6 +171,7 @@ pub(crate) fn draw_house_banners(
     zoom: f32,
     screen: Vec2,
     reversed_gravity: bool,
+    ui_scale: f32,
 ) -> Vec<Banner> {
     let Some(banner_sheet) = lookups.house_banner.as_ref() else {
         return Vec::new();
@@ -192,25 +227,33 @@ pub(crate) fn draw_house_banners(
         // top-left is the draw position minus half the cell.
         let bx = home_x as f32 * 16.0 + 8.0;
         // `:41874-41881`: `gravDir == -1` reflects `num11` about the screen
-        // height, flips both sprites vertically and adds `num10 = 4` to the
+        // height, subtracts the frame height (`num11 -= value2.Height`,
+        // A08-0072), flips both sprites vertically and adds `num10 = 4` to the
         // banner only. `base_sy` is the screen-space y of `num11` (before
         // `num9`), so the hover box and the head reuse the same reflection.
-        let mut base_sy = (num11 - camera.y) * zoom + screen.y * 0.5;
+        let base_sy = banner_base_sy(
+            num11,
+            camera.y,
+            zoom,
+            screen.y,
+            reversed_gravity,
+            bh,
+        );
         let mut num10 = 0.0;
         if reversed_gravity {
-            base_sy = screen.y - base_sy;
             uv.swap(1, 3);
             num10 = 4.0;
         }
         let sx = (bx - camera.x) * zoom + screen.x * 0.5;
         let sy = base_sy + (num9 + num10) * zoom;
-        r.push_fx_sprite_rot(
-            [sx - bw * 0.5 * zoom, sy - bh * 0.5 * zoom],
-            [bw * zoom, bh * zoom],
-            uv,
-            color,
-            0.0,
+        let (bpos, bsize) = ui_range_quad(
+            sx - bw * 0.5 * zoom,
+            sy - bh * 0.5 * zoom,
+            bw * zoom,
+            bh * zoom,
+            ui_scale,
         );
+        r.push_fx_sprite_rot(bpos, bsize, uv, color, 0.0);
         // The head icon (`:41883-41891`): `TownNPCProfiles.GetHeadIndexSafe`
         // through `banner_head` (variation / shimmer / pet heads), scaled to
         // fit 24 px, centred at `(bx, num11 + num9 + 2)`.
@@ -233,13 +276,14 @@ pub(crate) fn draw_house_banners(
                 let hy = base_sy + (num9 + 2.0) * zoom;
                 let hsx = sx;
                 let hsy = hy;
-                r.push_fx_sprite_rot(
-                    [hsx - hw * 0.5 * scale * zoom, hsy - hh * 0.5 * scale * zoom],
-                    [hw * scale * zoom, hh * scale * zoom],
-                    huv,
-                    color,
-                    0.0,
+                let (hpos, hsize) = ui_range_quad(
+                    hsx - hw * 0.5 * scale * zoom,
+                    hsy - hh * 0.5 * scale * zoom,
+                    hw * scale * zoom,
+                    hh * scale * zoom,
+                    ui_scale,
                 );
+                r.push_fx_sprite_rot(hpos, hsize, huv, color, 0.0);
             }
         }
         // The hover box (`:41892-41894`): x = bx - bw/2, y = num11 + 4,
@@ -355,6 +399,21 @@ mod tests {
         assert_eq!(banner_anchor_row(&w, 60, 100), Some(91));
     }
 
+    /// A08-0072 / `Main.cs:41878`: under `gravDir == -1` the anchor is
+    /// reflected about the screen height and shifted up by the banner frame
+    /// height (`num11 -= value2.Height`), scaled by zoom.
+    #[test]
+    fn a08_0072_reversed_gravity_subtracts_frame_height() {
+        // Screen 1080 high, zoom 1, banner half-sheet height 48.
+        let normal = banner_base_sy(2080.0, 2000.0, 1.0, 1080.0, false, 48.0);
+        assert_eq!(normal, 620.0);
+        let flipped = banner_base_sy(2080.0, 2000.0, 1.0, 1080.0, true, 48.0);
+        assert_eq!(flipped, 412.0, "1080 - 620 - bh");
+        // Zoom scales the frame-height shift with the rest of the transform.
+        let zoomed = banner_base_sy(2080.0, 2000.0, 2.0, 1080.0, true, 48.0);
+        assert_eq!(zoomed, 1080.0 - (80.0 * 2.0 + 540.0) - 96.0);
+    }
+
     /// `banner_at` hit-tests the inclusive hover box.
     #[test]
     fn w4_g21_banner_at_hit_tests_the_box() {
@@ -450,5 +509,82 @@ mod tests {
         // The Travelling Merchant (21/80) is not dropped by the housing filter.
         let tm = housed_npc(NpcKind::TravellingMerchant, (60, 100));
         assert_eq!(banner_head(&tm), Some(21));
+    }
+
+    /// A07-0028 — the banners ride the UIScale-scaled `ui` range but C# layer 7
+    /// is `InterfaceScaleType.Game` (`Main.cs:45929-45933`). The pushed quad
+    /// is pre-divided by UIScale, so after the ui batch multiplies by UIScale
+    /// it lands back on the physical screen box at every scale.
+    #[test]
+    fn a07_0028_banner_quad_is_pre_divided_by_ui_scale() {
+        for s in [1.0f32, 1.1, 1.47, 2.0] {
+            let (pos, size) = ui_range_quad(300.0, 220.0, 32.0, 48.0, s);
+            assert!((pos[0] * s - 300.0).abs() < 1e-4, "x at scale {s}");
+            assert!((pos[1] * s - 220.0).abs() < 1e-4, "y at scale {s}");
+            assert!((size[0] * s - 32.0).abs() < 1e-4, "w at scale {s}");
+            assert!((size[1] * s - 48.0).abs() < 1e-4, "h at scale {s}");
+        }
+        // Non-positive scale falls back to identity (no div-by-zero/NaN).
+        let (pos, size) = ui_range_quad(10.0, 20.0, 30.0, 40.0, 0.0);
+        assert_eq!((pos, size), ([10.0, 20.0], [30.0, 40.0]));
+        // The physical hover box still feeds `banner_at`/`banner_hover_text`
+        // directly (untouched by the draw-only compensation).
+        let src = include_str!("house_banners.rs");
+        let sig = src.find("pub(crate) fn draw_house_banners(").expect("signature");
+        assert!(src[sig..].contains("ui_scale: f32"), "ui_scale is threaded in");
+        let rect_at = src.find("let rect = [").expect("hover box");
+        let rect_end = src[rect_at..].find(']').expect("hover box end") + rect_at;
+        let rect_block = &src[rect_at..rect_end];
+        assert!(
+            !rect_block.contains("ui_range_quad") && !rect_block.contains("inv"),
+            "the hover box stays in physical pixels"
+        );
+    }
+
+    /// A07-0029 — the banner hover box is physical screen pixels, so the
+    /// tooltip pass must hit-test the physical pointer (`Main.cs:41903`:
+    /// layer 7 runs under `SetZoom_World`, the same physical box as the
+    /// right-click kick-out), not the UIScale-logical UI pointer.
+    #[test]
+    fn a07_0029_banner_hover_uses_the_physical_pointer() {
+        let ui_src = include_str!("ui/mod.rs");
+        assert!(
+            ui_src.contains("banner_hover_text(house_banners, npcs, world_mouse)"),
+            "draw_hud must hit-test banners with the physical world_mouse"
+        );
+        assert!(
+            !ui_src.contains("banner_hover_text(house_banners, npcs, mouse_pos)"),
+            "the UIScale-logical pointer must not hit-test physical banner boxes"
+        );
+        let draw_src = include_str!("app/frame/draw.rs");
+        let call = draw_src.find("ui::draw_hud(").expect("draw_hud call");
+        let house = draw_src[call..]
+            .find("&self.house_banners,")
+            .expect("house_banners arg")
+            + call;
+        let args_end = draw_src[house..]
+            .find("player.as_ref(),")
+            .expect("player arg after world_mouse")
+            + house;
+        let after = &draw_src[house..args_end];
+        assert!(
+            after.contains("self.mouse_pos,"),
+            "draw_hud receives self.mouse_pos as the physical world_mouse"
+        );
+        let ui_sig = ui_src.find("pub fn draw_hud(").expect("draw_hud signature");
+        let world_param = ui_src[ui_sig..]
+            .find("world_mouse: Vec2,")
+            .expect("draw_hud takes the physical world_mouse parameter");
+        let sig_close = ui_src[ui_sig..].find("\n) {").expect("draw_hud sig close");
+        assert!(
+            world_param < sig_close,
+            "world_mouse is a draw_hud parameter"
+        );
+        // The right-click path in clicks.rs keeps using the same physical pointer.
+        let clicks_src = include_str!("app/clicks.rs");
+        assert!(
+            clicks_src.contains("banner_at(&self.house_banners, self.mouse_pos)"),
+            "banner_at stays on the physical pointer"
+        );
     }
 }

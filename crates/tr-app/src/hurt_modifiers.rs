@@ -467,11 +467,14 @@ pub fn drain_hurt_dust(
 /// W4-f50 — the football hurt drain (`Player.cs:38604-38622`): the accepted
 /// hit queued the hit direction; the caller owns the projectile pool + the
 /// inventory. The drain scans the 59 inventory slots (`i = 0..58`, `:38609`)
-/// for the Football (4743) — grid, coins, ammo and the trash slot 58
-/// (`equip.trash`) — and spawns the 861 return at the player's center
-/// with `(-hitDirection * 4, -6)`, damage 0, ai1 = 1, ai2 = stack, then
-/// clears the slot; a trash-slot match also clears `Main.mouseItem`
-/// (`:38615-38618`). `Main.mouseItem` itself is never scanned. The 861
+/// for the Football (4743) — grid, coins, ammo and `inventory[58]`, the
+/// local player's `Main.mouseItem` mirror (`inventory[58] =
+/// Main.mouseItem.Clone()`, `:5125`; the port's `mouse_item`) — and spawns
+/// the 861 return at the player's center with `(-hitDirection * 4, -6)`,
+/// damage 0, ai1 = 1, ai2 = stack, then clears the slot; a slot-58 match
+/// also clears `Main.mouseItem` (`:38615-38618`). The trash slot
+/// (`equip.trash` = `Player.trashItem`, `:1480`) is not part of
+/// `inventory[0..59]` and is never scanned (A01-0010). The 861
 /// top-left is `Center - (5, 5)`: `NewProjectile` subtracts
 /// `width * 0.5f` / `height * 0.5f` (`Projectile.cs:10943-10944`) after
 /// `SetDefaults` 861 sets 10x10 (`Projectile.cs:8317-8324`, c0658). The
@@ -520,8 +523,10 @@ pub fn drain_football(
         }
     };
     // `Player.cs:38609-38620`: `for (int i = 0; i < 59; i++)` — the port's
-    // 50-slot grid + coins (50..53) + ammo (54..57) + trash (58). Every
-    // matching slot spawns + clears.
+    // 50-slot grid + coins (50..53) + ammo (54..57) + `inventory[58]`, the
+    // `Main.mouseItem` mirror (`:5125`, here `mouse_item`). The separate
+    // trash slot (`Player.trashItem`, `:1480`) is not part of the scan.
+    // Every matching slot spawns + clears.
     for slot in inventory.iter_mut() {
         if slot.count > 0 && slot.kind == 4743 {
             spawn_return(&mut *pool, slot.count);
@@ -534,9 +539,8 @@ pub fn drain_football(
             *slot = crate::item::EMPTY_SLOT;
         }
     }
-    if equip.trash.count > 0 && equip.trash.kind == 4743 {
-        spawn_return(&mut *pool, equip.trash.count);
-        equip.trash = crate::item::EMPTY_SLOT;
+    if mouse_item.count > 0 && mouse_item.kind == 4743 {
+        spawn_return(&mut *pool, mouse_item.count);
         // `:38615-38618`: `if (i == 58) Main.mouseItem = new Item();`
         *mouse_item = crate::item::EMPTY_SLOT;
     }
@@ -559,10 +563,20 @@ pub fn drain_golf_club_kill(
     if !matches!(held_kind, 4788 | 4789 | 4790) {
         return;
     }
-    for proj in pool.slots_mut() {
-        if proj.active && proj.owner == owner && matches!(proj.kind, 877 | 878 | 879) {
-            proj.active = false;
-        }
+    // A04-0095 — `Player.cs:38629` calls `Main.projectile[j].Despawn()`, not a
+    // bare `active = false`: the pool runs `OnKillOrDespawn()` and queues the
+    // silent `(key, NaN, NaN)` `29` (`Projectile.cs:71742-71753`).
+    let victims: Vec<usize> = pool
+        .slots()
+        .iter()
+        .enumerate()
+        .filter(|(_, proj)| {
+            proj.active && proj.owner == owner && matches!(proj.kind, 877 | 878 | 879)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    for slot in victims {
+        pool.despawn(slot);
     }
 }
 
@@ -1068,13 +1082,14 @@ mod tests {
         let mut equip = crate::inv::EquipSlots::empty();
         equip.ammo[1] = crate::item::ItemSlot { kind: 4743, name: "Football", count: 4, prefix: 0 };
         equip.trash = crate::item::ItemSlot { kind: 4743, name: "Football", count: 2, prefix: 0 };
-        // A Football on the cursor is NOT scanned: C# reads `inventory[0..59]`
-        // (slot 58 = trash) and only clears `Main.mouseItem` when the trash
-        // slot gave up a Football (`Player.cs:38609-38618`).
+        // `Player.cs:5125`: `inventory[58] = Main.mouseItem.Clone()` — the
+        // cursor Football IS slot 58 and is scanned/cleared; the separate
+        // trash slot (`Player.trashItem`, `:1480`) is NOT scanned or cleared
+        // (A01-0010; the old test asserted the inverted behavior).
         let mut mouse = crate::item::ItemSlot { kind: 4743, name: "Football", count: 7, prefix: 0 };
         drain_football(&mut p, &mut pool, &mut inv, &mut equip, &mut mouse, 0);
         let slots: Vec<_> = pool.slots().iter().filter(|s| s.active).collect();
-        assert_eq!(slots.len(), 3, "grid + ammo + trash spawn; the cursor alone does not");
+        assert_eq!(slots.len(), 3, "grid + ammo + slot 58 (mouse item) spawn; the trash does not");
         let slot = slots[0];
         assert_eq!(slot.kind, 861);
         assert_eq!(slot.damage, 0);
@@ -1089,15 +1104,54 @@ mod tests {
         assert_eq!(inv[3].kind, 0, "the slot cleared");
         assert_eq!(equip.ammo[1].kind, 0, "the ammo slot cleared");
         assert_eq!(slots[1].ai[2], 4.0, "ammo stack 4");
-        // The trash (inventory[58]) arm spawns the same return (stack 2),
-        // clears the trash and clears `Main.mouseItem`.
+        // Slot 58 (`inventory[58]` = the `Main.mouseItem` mirror) spawns the
+        // same return (stack 7), and the `i == 58` arm clears `Main.mouseItem`.
         let tslot = slots[2];
         assert_eq!(tslot.kind, 861);
-        assert_eq!(tslot.ai[2], 2.0, "trash stack");
+        assert_eq!(tslot.ai[2], 7.0, "mouse-item stack");
         assert_eq!(tslot.pos, Vec2::new(cx - 5.0, cy - 5.0));
-        assert_eq!(equip.trash.kind, 0, "the trash slot cleared");
-        assert_eq!(mouse.kind, 0, "the trash match clears mouseItem (:38615-38618)");
+        assert_eq!(equip.trash.kind, 4743, "the trash Football is not consumed");
+        assert_eq!(equip.trash.count, 2);
+        assert_eq!(mouse.kind, 0, "the slot-58 match clears mouseItem (:38615-38618)");
         assert!(p.take_football().is_none(), "the request is a one-shot");
+    }
+
+    #[test]
+    fn a01_0010_football_drain_scans_mouse_item_not_trash() {
+        // `Player.cs:38609-38618`: the scan is `inventory[0..59]` with
+        // `inventory[58] = Main.mouseItem.Clone()` (`:5125`). `Player.trashItem`
+        // (`:1480`, port `equip.trash`) is never scanned, and `Main.mouseItem`
+        // is only cleared when slot 58 itself held the Football.
+        let w = World::new("t".into(), 64, 800);
+        let mut p = Player::spawn(&w);
+        p.has_football = true;
+        p.hurt_cd = 0.0;
+        p.immune = false;
+        assert!(p.hurt(10, p.x + 100.0, &mut tr_core::UnifiedRandom::default(), true));
+        let mut pool = ProjectilePool::new();
+        let mut inv = [crate::item::EMPTY_SLOT; 50];
+        let mut equip = crate::inv::EquipSlots::empty();
+        equip.trash = crate::item::ItemSlot { kind: 4743, name: "Football", count: 2, prefix: 0 };
+        let mut mouse = crate::item::ItemSlot { kind: 1, name: "Iron Pickaxe", count: 1, prefix: 0 };
+        drain_football(&mut p, &mut pool, &mut inv, &mut equip, &mut mouse, 0);
+        assert!(pool.slots().iter().all(|s| !s.active), "no Football in inventory[0..59] → no return");
+        assert_eq!(equip.trash.kind, 4743, "the trash Football is not consumed");
+        assert_eq!(equip.trash.count, 2);
+        assert_eq!(mouse.kind, 1, "an unrelated cursor item is not wiped");
+        assert_eq!(mouse.count, 1);
+        // A Football on the cursor (`inventory[58]`) is scanned and spawns.
+        let mut q = Player::spawn(&w);
+        q.has_football = true;
+        q.hurt_cd = 0.0;
+        q.immune = false;
+        assert!(q.hurt(10, q.x + 100.0, &mut tr_core::UnifiedRandom::default(), true));
+        let mut mouse2 = crate::item::ItemSlot { kind: 4743, name: "Football", count: 7, prefix: 0 };
+        drain_football(&mut q, &mut pool, &mut inv, &mut equip, &mut mouse2, 0);
+        let active: Vec<_> = pool.slots().iter().filter(|s| s.active).collect();
+        assert_eq!(active.len(), 1, "the cursor Football spawns the 861 return");
+        assert_eq!(active[0].kind, 861);
+        assert_eq!(active[0].ai[2], 7.0, "ai2 = the cursor stack");
+        assert_eq!(mouse2.kind, 0, "the cursor slot clears");
     }
 
     #[test]
@@ -1128,6 +1182,41 @@ mod tests {
         pool2.spawn(877, 0, glam::Vec2::ZERO, glam::Vec2::ZERO, 10, 0.0, false);
         drain_golf_club_kill(&mut q, &mut pool2, 1, 0);
         assert!(pool2.slots()[0].active, "a non-lance held item kills nothing");
+    }
+
+    /// A04-0095 — `Player.cs:38629` calls `Despawn()`, not a bare
+    /// `active = false`: the owned 877/878 keys land in the pool's despawn
+    /// queue and the cadence's `despawn_sync` turns them into the silent
+    /// `(key, NaN, NaN)` `29` (`Projectile.cs:71742-71753`).
+    #[test]
+    fn a04_0095_golf_club_drain_queues_nan_despawn() {
+        use crate::app::net_proj_sync::{ProjSend, ProjSync};
+        let w = World::new("t".into(), 64, 800);
+        let mut p = Player::spawn(&w);
+        p.hurt_cd = 0.0;
+        p.immune = false;
+        assert!(p.hurt(10, p.x + 100.0, &mut tr_core::UnifiedRandom::default(), true));
+        let mut pool = ProjectilePool::new();
+        pool.spawn(877, 0, glam::Vec2::ZERO, glam::Vec2::ZERO, 10, 0.0, false);
+        pool.spawn(878, 0, glam::Vec2::ZERO, glam::Vec2::ZERO, 10, 0.0, false);
+        pool.spawn(879, 1, glam::Vec2::ZERO, glam::Vec2::ZERO, 10, 0.0, false);
+        pool.spawn(1, 0, glam::Vec2::ZERO, glam::Vec2::ZERO, 10, 0.0, false);
+        let mut expect = vec![pool.key_of(0), pool.key_of(1)];
+        drain_golf_club_kill(&mut p, &mut pool, 4789, 0);
+        let mut queued = pool.take_despawned_keys();
+        queued.sort_unstable();
+        expect.sort_unstable();
+        assert_eq!(queued, expect, "only the owned 877/878 queue the despawn 29");
+        let mut sync = ProjSync::default();
+        for slot in [0usize, 1] {
+            match sync.despawn_sync(&pool, slot, 0, 2) {
+                Some(ProjSend::Kill { key, x, y }) => {
+                    assert_eq!(key, pool.key_of(slot));
+                    assert!(x.is_nan() && y.is_nan(), "despawn carries (NaN, NaN)");
+                }
+                other => panic!("expected the NaN despawn 29, got {other:?}"),
+            }
+        }
     }
 
     #[test]

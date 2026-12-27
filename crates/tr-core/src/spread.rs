@@ -98,6 +98,75 @@ pub enum ConversionFlavor {
     Hallow,
 }
 
+/// `SpecialSeedFeatures.RainbowSandAndBlackSandWalls` (`SpecialSeedFeatures.cs:93`)
+/// = `Main.onlyShimmerOceanWorlds` (`Main.cs:2873-2883`): drunk + tenth
+/// anniversary, not remix/zenith/notTheBees (A06-0042).
+fn rainbow_sand_walls(world: &World) -> bool {
+    use crate::seeds::SeedFlags as F;
+    world.seeds.contains(F::DRUNK)
+        && world.seeds.contains(F::TENTH_ANNIVERSARY)
+        && !world.seeds.intersects(F::REMIX | F::ZENITH | F::NOT_THE_BEES)
+}
+
+/// `Convert_ActuallyConvertTile`/`Torch`'s paint reset (`WorldGen.cs:56856-56860`,
+/// `:56873-56877`): conversionType 1/2/4 on an onlyShimmerOceanWorlds world
+/// calls `paintTile(x, y, 0)` then `paintCoatTile(x, y, 0)` before the frame
+/// (A06-0042).
+fn reset_converted_tile_paint(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    mut rng: Option<&mut UnifiedRandom>,
+) {
+    if !rainbow_sand_walls(world) {
+        return;
+    }
+    crate::edit::paint_tile(world, x, y, 0);
+    match rng.as_deref_mut() {
+        Some(r) => {
+            crate::edit::paint_coat_tile(world, x, y, 0, r);
+        }
+        None => {
+            let mut r = UnifiedRandom::new(world.seed as i32);
+            crate::edit::paint_coat_tile(world, x, y, 0, &mut r);
+        }
+    }
+}
+
+/// `Convert_ActuallyConvertWall`'s paint reset (`WorldGen.cs:56889-56893`):
+/// `paintWall(x, y, 0)` then `paintCoatWall(x, y, 0)` (A06-0042).
+fn reset_converted_wall_paint(world: &mut World, x: i32, y: i32) {
+    if !rainbow_sand_walls(world) {
+        return;
+    }
+    crate::edit::paint_wall(world, x, y, 0);
+    crate::edit::paint_coat_wall(world, x, y, 0);
+}
+
+/// Convert's `SquareTileFrame` tail (`WorldGen.cs:56861`/`:56878`/`:56894`):
+/// the full `TileFrame` 3x3 dispatch (TileFrameImportant `Check*` arms incl.
+/// `PlantCheck`, the non-solid `CheckCactus`/`CheckVines`/`CheckOnTable1x1`
+/// arms, CheckTorch, and the cosmetic variant roll when not generating) on the
+/// caller's `genRand` stream instead of the cosmetic-only `reframe_tiles_area`
+/// (A06-0043). `rng = None` keeps the `world.seed` stand-in the streamless
+/// wrappers use.
+fn square_tile_frame_convert(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: Option<&mut UnifiedRandom>,
+) {
+    match rng {
+        Some(r) => {
+            crate::growth::square_tile_frame_runtime(world, x, y, true, r, None);
+        }
+        None => {
+            let mut r = UnifiedRandom::new(world.seed as i32);
+            crate::growth::square_tile_frame_runtime(world, x, y, true, &mut r, None);
+        }
+    }
+}
+
 /// `WorldGen.Convert(i, j, conversionType, tiles: true, walls)`'s
 /// single-cell arm (`:55639-56840`): the flavor's tile/wall maps over the
 /// cell. The SpreadGrass arms call it with `walls: false`.
@@ -152,6 +221,9 @@ pub fn convert_cell_flavor_rng(
                         if let Some(t) = world.tile_mut(x, y) {
                             t.wall = new_wall;
                         }
+                        // `Convert_ActuallyConvertWall` (`:56889-56893`):
+                        // type 1/4 paint + coating reset on the seed feature.
+                        reset_converted_wall_paint(world, x, y);
                         crate::framing::reframe_walls_area_with_rng(world, x, y, 1, true, rng);
                     }
                 }
@@ -168,13 +240,16 @@ pub fn convert_cell_flavor_rng(
                     if let Some(t) = world.tile_mut(x, y) {
                         t.frame_y = new_style * 22;
                     }
-                    crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, rng);
+                    // `Convert_ActuallyConvertTorch` (`:56856-56860`): type
+                    // 1/4 paint + coating reset, then the full `SquareTileFrame`.
+                    reset_converted_tile_paint(world, x, y, Some(rng));
+                    square_tile_frame_convert(world, x, y, Some(rng));
                 }
             } else if let Some(new_kind) = convert_tile(kind, corruption) {
                 // `:55696-55726`/`:55857-55888` — the tile ladder through
                 // `Convert_ActuallyConvertTile` (`:56866-56881`): the active +
                 // different gate, the tree-above validity kill and the re-frame.
-                actually_convert_tile_rng(world, x, y, kind, active, new_kind, rng);
+                actually_convert_tile_flavor_rng(world, x, y, kind, active, new_kind, rng);
             }
         }
         // `:55730-55814` — the real type-2 cell (not the GERunner map).
@@ -795,7 +870,7 @@ pub(crate) fn convert_cleanse_cell(
             if let Some(t) = world.tile_mut(x, y) {
                 t.frame_y = style * 22;
             }
-            crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, rng);
+            square_tile_frame_convert(world, x, y, Some(rng));
         }
         return;
     }
@@ -830,7 +905,7 @@ pub(crate) fn convert_cleanse_cell(
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = new_kind;
             }
-            crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, rng);
+            square_tile_frame_convert(world, x, y, Some(rng));
         }
     } else if kind == 32 || kind == 352 {
         // `:56210-56216` — the thorn bushes die (the netMode arm is MP-only).
@@ -919,9 +994,11 @@ pub fn convert_sized_rng(
 /// wrapper keeps the no-rng 64 / `world.seed` stand-in (types 1/4's tree
 /// cross-kill draws too — live tr-app callers pass the stream via
 /// [`convert_sized_rng`]). The `RainbowSandAndBlackSandWalls`
-/// paint arms (`:56858-56859`/`:56875-56876`/`:56891-56892`) gate on
-/// `Main.onlyShimmerOceanWorlds`, a mode the port does not generate
-/// (`worldgen/finish_seeds.rs`) — skipped.
+/// paint arms (`:56856-56860`/`:56873-56877`/`:56889-56893`) gate on
+/// `Main.onlyShimmerOceanWorlds`, which the port does generate
+/// (`worldgen/pipeline.rs:2904`): types 1/4 clear the converted cell's paint
+/// and coating before the re-frame (A06-0042); type 11 is outside the C#
+/// `num` gate (`:56870`).
 ///
 /// `tiles`/`walls` are the C# `Convert`'s per-cell flags (`:55639`, a03-P3-3):
 /// the wall half runs only under `walls` (`:55655`/`:55816`, and type 11's own
@@ -977,6 +1054,11 @@ fn convert_powder_cell(
             if let Some(t) = world.tile_mut(x, y) {
                 t.wall = new_wall;
             }
+            // `Convert_ActuallyConvertWall` (`:56889-56893`): types 1/4 only
+            // (type 11 purify is not in the C# `num` gate).
+            if matches!(conversion_type, 1 | 4) {
+                reset_converted_wall_paint(world, x, y);
+            }
             let _ = match rng.as_deref_mut() {
                 Some(r) => crate::framing::reframe_walls_area_rng(world, x, y, 1, true, r),
                 None => crate::framing::reframe_walls_area(world, x, y, 1, true),
@@ -1012,10 +1094,11 @@ fn convert_powder_cell(
             if let Some(t) = world.tile_mut(x, y) {
                 t.frame_y = style * 22;
             }
-            let _ = match rng.as_deref_mut() {
-                Some(r) => crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, r),
-                None => crate::framing::reframe_tiles_area(world, x, y, 1, true),
-            };
+            // `Convert_ActuallyConvertTorch` (`:56856-56860`): types 1/4 only.
+            if matches!(conversion_type, 1 | 4) {
+                reset_converted_tile_paint(world, x, y, rng.as_deref_mut());
+            }
+            square_tile_frame_convert(world, x, y, rng.as_deref_mut());
         }
         return;
     }
@@ -1097,10 +1180,11 @@ fn convert_powder_cell(
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = new_kind;
             }
-            let _ = match rng.as_deref_mut() {
-                Some(r) => crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, r),
-                None => crate::framing::reframe_tiles_area(world, x, y, 1, true),
-            };
+            // `Convert_ActuallyConvertTile` (`:56873-56877`): types 1/4 only.
+            if matches!(conversion_type, 1 | 4) {
+                reset_converted_tile_paint(world, x, y, rng.as_deref_mut());
+            }
+            square_tile_frame_convert(world, x, y, rng.as_deref_mut());
         }
     }
 }
@@ -1171,10 +1255,7 @@ fn convert_cell_mushroom_rng(
                 if let Some(t) = world.tile_mut(x, y) {
                     t.frame_y = 22 * 22;
                 }
-                let _ = match rng.as_deref_mut() {
-                    Some(r) => crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, r),
-                    None => crate::framing::reframe_tiles_area(world, x, y, 1, true),
-                };
+                square_tile_frame_convert(world, x, y, rng.as_deref_mut());
             }
             return;
         }
@@ -1196,10 +1277,7 @@ fn convert_cell_mushroom_rng(
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = 70;
             }
-            let _ = match rng.as_deref_mut() {
-                Some(r) => crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, r),
-                None => crate::framing::reframe_tiles_area(world, x, y, 1, true),
-            };
+            square_tile_frame_convert(world, x, y, rng.as_deref_mut());
         }
         return;
     }
@@ -1441,10 +1519,10 @@ pub fn convert_hallow_cell_rng(world: &mut World, x: i32, y: i32, rng: &mut Unif
 /// grass 109 4-neighbour → dirt 0), both gated on `tiles` (the C#'s
 /// `if (!tiles) break;` at `:55766` sits before them).
 /// `Convert_ActuallyConvertTile`/`Wall`/`Torch` (`:56841-56897`) write only
-/// when the cell differs and re-frame — the port's `reframe_tiles_area` /
-/// `reframe_walls_area` split (a03-P5-2). The genRand-free wall ladder takes
-/// `None` (type 2 draws nothing); the `RainbowSandAndBlackSandWalls` paint
-/// arms are the d1-documented skip.
+/// when the cell differs, clear the paint/coating on the
+/// `RainbowSandAndBlackSandWalls` worlds (type 2, A06-0042), and run the
+/// full `SquareTileFrame`/`SquareWallFrame` re-frame (A06-0043). The
+/// genRand-free wall ladder takes `None` (type 2 draws nothing).
 ///
 /// This wrapper re-seeds `UnifiedRandom::new(world.seed)` for EVERY cell
 /// (a03-P4-1). A caller holding a live `WorldGen.genRand` stream calls
@@ -1492,6 +1570,8 @@ pub fn convert_hallow_cell_halves_rng(
                 if let Some(t) = world.tile_mut(x, y) {
                     t.wall = new_wall;
                 }
+                // Type 2 is in the C# `num` gate (`:56887`): rainbow paint reset.
+                reset_converted_wall_paint(world, x, y);
                 crate::framing::reframe_walls_area_rng(world, x, y, 1, true, rng);
             }
         }
@@ -1508,7 +1588,9 @@ pub fn convert_hallow_cell_halves_rng(
             if let Some(t) = world.tile_mut(x, y) {
                 t.frame_y = 20 * 22;
             }
-            crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, rng);
+            // `Convert_ActuallyConvertTorch` (`:56856-56860`): type 2 reset.
+            reset_converted_tile_paint(world, x, y, Some(rng));
+            square_tile_frame_convert(world, x, y, Some(rng));
         }
     } else {
         // `Main.tileMoss[type] || Conversion.Stone[type]` (`:55774`) — the
@@ -1540,7 +1622,9 @@ pub fn convert_hallow_cell_halves_rng(
                 if let Some(t) = world.tile_mut(x, y) {
                     t.kind = new_kind;
                 }
-                crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, rng);
+                // `Convert_ActuallyConvertTile` (`:56873-56877`): type 2 reset.
+                reset_converted_tile_paint(world, x, y, Some(rng));
+                square_tile_frame_convert(world, x, y, Some(rng));
             }
         } else if CONV_THORN.contains(&kind) {
             // `:55802-55809` — the thorn bushes die (the netMode arm is MP).
@@ -1565,7 +1649,9 @@ pub fn convert_hallow_cell_halves_rng(
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = 0;
             }
-            crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, rng);
+            // `Convert_ActuallyConvertTile` (`:56873-56877`): type 2 reset.
+            reset_converted_tile_paint(world, x, y, Some(rng));
+            square_tile_frame_convert(world, x, y, Some(rng));
         }
     }
 }
@@ -1618,9 +1704,9 @@ pub fn convert_sized_spray_rng(
 /// Deviations (the `convert_cleanse_cell` / d1 precedent): the wall halves
 /// ride the shared `convert_wall_by_case` (types 5/6 verbatim; type 7's
 /// `:56019` `HardenedSand | Snow | Dirt` union now lives in that function).
-/// The `RainbowSandAndBlackSandWalls` paint arms are the documented
-/// skip; the re-frame is the `reframe_tiles_area` / `reframe_walls_area`
-/// split (a03-P5-2).
+/// Types 5/6/7 are outside the C# `num` gate (`:56870`), so the
+/// `RainbowSandAndBlackSandWalls` paint arms never apply; the re-frame is the
+/// full `SquareTileFrame` / `SquareWallFrame` split (A06-0043).
 pub fn convert_spray_cell(world: &mut World, x: i32, y: i32, conversion_type: u8) {
     convert_spray_cell_rng(world, x, y, conversion_type, None);
 }
@@ -1678,10 +1764,7 @@ fn convert_spray_cell_rng(
             if let Some(t) = world.tile_mut(x, y) {
                 t.frame_y = style * 22;
             }
-            let _ = match rng.as_deref_mut() {
-                Some(r) => crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, r),
-                None => crate::framing::reframe_tiles_area(world, x, y, 1, true),
-            };
+            square_tile_frame_convert(world, x, y, rng.as_deref_mut());
         }
         return;
     }
@@ -1783,10 +1866,7 @@ fn convert_spray_cell_rng(
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = new_kind;
             }
-            let _ = match rng.as_deref_mut() {
-                Some(r) => crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, r),
-                None => crate::framing::reframe_tiles_area(world, x, y, 1, true),
-            };
+            square_tile_frame_convert(world, x, y, rng.as_deref_mut());
         }
     } else if CONV_THORN.contains(&kind) && kind != 69 {
         // `:55954-55961`/`:55991-55998`/`:56072-56079` — the thorn kill
@@ -1888,7 +1968,7 @@ fn convert_chlorophyte_cell_rng(
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = 211;
             }
-            crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, rng);
+            square_tile_frame_convert(world, x, y, Some(rng));
         }
         return;
     }
@@ -1912,7 +1992,7 @@ fn convert_chlorophyte_cell_rng(
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = new_kind;
             }
-            crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, rng);
+            square_tile_frame_convert(world, x, y, Some(rng));
         }
     } else if matches!(kind, 24 | 32 | 201 | 205 | 352 | 636) {
         // `:56261-56272` / `:56304-56315` — the thorn/evil kinds die (the
@@ -1981,11 +2061,11 @@ pub fn convert_sized_biome_rng(
 /// Deviations (the `convert_cleanse_cell` / C3-C5 precedent): the wall
 /// halves ride the cell-local chains below (the shared
 /// `convert_wall_by_case` carries no 13/14/15/16/17/18/19/20 arm); the re-frame is the
-/// `reframe_tiles_area`/`reframe_walls_area` split (a03-P5-2); the
-/// `RainbowSandAndBlackSandWalls` paint arms
-/// (`:56873-56877`/`:56889-56893`) are the d1-documented skip; the `NetMessage` tails
-/// are MP-only. The type-19 wall switch's `case 15` no-op and the default
-/// 15 arm are verbatim (`:56745-56761`).
+/// full `SquareTileFrame`/`reframe_walls_area` split (A06-0043); types
+/// 12-20 are outside the C# `num` gate (`:56870`), so the
+/// `RainbowSandAndBlackSandWalls` paint arms (`:56873-56877`/`:56889-56893`)
+/// never apply; the `NetMessage` tails are MP-only. The type-19 wall switch's
+/// `case 15` no-op and the default 15 arm are verbatim (`:56745-56761`).
 ///
 /// NOT PORTED: conversion type 21 (`WorldGen.cs:56807-56837`, the dungeon
 /// brick style) needs `GenVars.CurrentDungeonGenVars.brickTileType`/
@@ -2176,7 +2256,7 @@ pub fn convert_biome_cell_rng(
             if let Some(t) = world.tile_mut(x, y) {
                 t.frame_y = style * 22;
             }
-            crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, rng);
+            square_tile_frame_convert(world, x, y, Some(rng));
         }
         return;
     }
@@ -2344,12 +2424,14 @@ pub fn convert_biome_cell_rng(
 }
 
 /// `Convert_ActuallyConvertTile` (`WorldGen.cs:56866-56881`): the active +
-/// different gate, the tree-invalidity kill, the kind write, the re-frame.
-/// The `RainbowSandAndBlackSandWalls` paint arm (`:56873-56877`) is the
-/// d1-documented skip; the `NetMessage` tail is MP-only.
+/// different gate, the tree-invalidity kill, the kind write, the paint reset
+/// (type 1/4 only, see [`actually_convert_tile_flavor_rng`]), the full
+/// `SquareTileFrame` re-frame ([`square_tile_frame_convert`], A06-0043).
+/// The `NetMessage` tail is MP-only.
 /// The tree cross-kill / frame-roll stream comes from the caller (`:56871`,
 /// a03-P6-2): the biome cells thread the phase `genRand` here instead of
-/// re-seeding from `world.seed`.
+/// re-seeding from `world.seed`; conversion types 12-20 are outside the C#
+/// `num` paint gate (`:56870`).
 fn actually_convert_tile_rng(
     world: &mut World,
     x: i32,
@@ -2359,12 +2441,46 @@ fn actually_convert_tile_rng(
     new_kind: u16,
     rng: &mut UnifiedRandom,
 ) {
+    actually_convert_tile_inner_rng(world, x, y, kind, active, new_kind, false, rng);
+}
+
+/// The conversion-type 1/4 flavor form of [`actually_convert_tile_rng`]:
+/// `Convert_ActuallyConvertTile`'s `RainbowSandAndBlackSandWalls` paint reset
+/// (`:56873-56877`) applies because types 1/2/4 are in the `num` gate
+/// (`:56870`) — A06-0042.
+fn actually_convert_tile_flavor_rng(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    active: bool,
+    new_kind: u16,
+    rng: &mut UnifiedRandom,
+) {
+    actually_convert_tile_inner_rng(world, x, y, kind, active, new_kind, true, rng);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn actually_convert_tile_inner_rng(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    active: bool,
+    new_kind: u16,
+    paint_reset: bool,
+    rng: &mut UnifiedRandom,
+) {
     if active && kind != new_kind {
         try_kill_invalid_tree_above(world, x, y, new_kind, rng);
         if let Some(t) = world.tile_mut(x, y) {
             t.kind = new_kind;
         }
-        crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, rng);
+        if paint_reset {
+            // `:56873-56877` — paintTile(x, y, 0) + paintCoatTile(x, y, 0).
+            reset_converted_tile_paint(world, x, y, Some(rng));
+        }
+        square_tile_frame_convert(world, x, y, Some(rng));
     }
 }
 
@@ -2529,7 +2645,7 @@ pub fn gerunner(
                         if let Some(t) = world.tile_mut(m, n) {
                             t.kind = k;
                         }
-                        crate::framing::reframe_tiles_area(world, m, n, 1, true);
+                        square_tile_frame_convert(world, m, n, Some(rng));
                     }
                 } else if !corruption {
                     // The crimson ladder (`:77322-77367`).
@@ -2550,7 +2666,7 @@ pub fn gerunner(
                         if let Some(t) = world.tile_mut(m, n) {
                             t.kind = k;
                         }
-                        crate::framing::reframe_tiles_area(world, m, n, 1, true);
+                        square_tile_frame_convert(world, m, n, Some(rng));
                     }
                 } else {
                     // The corruption ladder (`:77382-77426`).
@@ -2571,7 +2687,7 @@ pub fn gerunner(
                         if let Some(t) = world.tile_mut(m, n) {
                             t.kind = k;
                         }
-                        crate::framing::reframe_tiles_area(world, m, n, 1, true);
+                        square_tile_frame_convert(world, m, n, Some(rng));
                     }
                 }
             }
@@ -4126,6 +4242,132 @@ mod tests {
             w.tile(401, 200).unwrap().frame_y,
             22 * 22,
             "type 15 → style 22"
+        );
+    }
+
+    /// A06-0042 (`WorldGen.cs:56856-56860`, `:56873-56877`, `:56889-56893`):
+    /// conversion types 1/2/4 on a `RainbowSandAndBlackSandWalls`
+    /// (onlyShimmerOceanWorlds) world clear the converted cell's tile/wall
+    /// paint + coating before the re-frame; type 11 purify and other worlds
+    /// leave them alone.
+    #[test]
+    fn a06_0042_rainbow_world_convert_clears_paint_and_coating() {
+        use crate::seeds::SeedFlags as F;
+        let mut w = world();
+        w.seeds = F::from(F::DRUNK | F::TENTH_ANNIVERSARY);
+        // Corruption (type 1) on stone 1 → ebonstone 25, wall 1 → evil wall.
+        put(&mut w, 400, 200, 1);
+        {
+            let t = w.tile_mut(400, 200).unwrap();
+            t.set_paint(9);
+            t.flags |= crate::tile::FLAG_FULLBRIGHT;
+            t.wall = 1;
+        }
+        w.set_wall_paint(400, 200, 7);
+        w.set_fullbright_wall(400, 200, true);
+        let mut rng = UnifiedRandom::new(5);
+        convert_cell_flavor_rng(&mut w, 400, 200, ConversionFlavor::Corruption, true, &mut rng);
+        let t = *w.tile(400, 200).unwrap();
+        assert_eq!(t.kind, 25, "stone converts");
+        assert_eq!(t.paint(), 0, "tile paint cleared (paintTile 0)");
+        assert!(!t.fullbright_block(), "tile Glow cleared (paintCoatTile 0)");
+        assert_ne!(t.wall, 1, "wall converts");
+        assert_eq!(w.wall_paint(400, 200), 0, "wall paint cleared");
+        assert!(!w.fullbright_wall(400, 200), "wall Glow cleared");
+
+        // Hallow (type 2) torch 4 style 0 → style 20; tile paint + Echo reset.
+        put(&mut w, 410, 200, 4);
+        put(&mut w, 410, 201, 1); // floor the torch stands on
+        w.tile_mut(410, 200).unwrap().set_paint(4);
+        w.set_invisible_block(410, 200, true);
+        let mut rng = UnifiedRandom::new(5);
+        convert_hallow_cell_rng(&mut w, 410, 200, &mut rng);
+        let t = *w.tile(410, 200).unwrap();
+        assert_eq!(t.frame_y, 20 * 22, "torch restyled");
+        assert_eq!(t.paint(), 0, "torch paint cleared");
+        assert!(!w.invisible_block(410, 200), "torch Echo cleared");
+
+        // Hallow (type 2) grass 2 → 109; tile paint + Glow reset.
+        put(&mut w, 420, 200, 2);
+        {
+            let t = w.tile_mut(420, 200).unwrap();
+            t.set_paint(11);
+            t.flags |= crate::tile::FLAG_FULLBRIGHT;
+        }
+        let mut rng = UnifiedRandom::new(5);
+        convert_hallow_cell_rng(&mut w, 420, 200, &mut rng);
+        let t = *w.tile(420, 200).unwrap();
+        assert_eq!(t.kind, 109, "hallow grass");
+        assert_eq!(t.paint(), 0, "hallow tile paint cleared");
+        assert!(!t.fullbright_block(), "hallow Glow cleared");
+
+        // Type 11 purify is outside the C# `num` gate (`:56870`): paint stays.
+        put(&mut w, 430, 200, 109);
+        w.tile_mut(430, 200).unwrap().set_paint(3);
+        let mut rng = UnifiedRandom::new(5);
+        convert_powder_cell(&mut w, 430, 200, 11, true, true, Some(&mut rng));
+        let t = *w.tile(430, 200).unwrap();
+        assert_eq!(t.kind, 2, "purify grass 109 → 2");
+        assert_eq!(t.paint(), 3, "type 11 never clears paint");
+
+        // Off the seed feature the paint/coating survive the conversion.
+        let mut plain = world();
+        put(&mut plain, 400, 200, 1);
+        {
+            let t = plain.tile_mut(400, 200).unwrap();
+            t.set_paint(9);
+            t.wall = 1;
+        }
+        plain.set_wall_paint(400, 200, 7);
+        let mut rng = UnifiedRandom::new(5);
+        convert_cell_flavor_rng(&mut plain, 400, 200, ConversionFlavor::Corruption, true, &mut rng);
+        let t = *plain.tile(400, 200).unwrap();
+        assert_eq!(t.kind, 25);
+        assert_eq!(t.paint(), 9, "non-rainbow world keeps tile paint");
+        assert_eq!(plain.wall_paint(400, 200), 7, "non-rainbow world keeps wall paint");
+    }
+
+    /// A06-0043 (`WorldGen.cs:82862-82866`, `:86740-86751`, `:82050-82115`):
+    /// Convert's `SquareTileFrame` runs the full `TileFrame` dispatch, so the
+    /// `TileFrameImportant` `PlantCheck` arm re-flavours / kills plants whose
+    /// ground was just converted (the old cosmetic-only reframe ignored them).
+    #[test]
+    fn a06_0043_convert_square_frame_runs_plant_check() {
+        let mut w = world();
+        // Flower 73 on grass 2: hallow 2 → 109 re-flavours the plant 73 → 113
+        // (`WorldGen.cs:82162-82171`).
+        put(&mut w, 420, 200, 2);
+        put(&mut w, 420, 199, 73);
+        let mut rng = UnifiedRandom::new(9);
+        convert_hallow_cell_rng(&mut w, 420, 200, &mut rng);
+        assert_eq!(w.tile(420, 200).unwrap().kind, 109);
+        assert_eq!(
+            w.tile(420, 199).unwrap().kind,
+            113,
+            "PlantCheck re-flavours 73 → 113 on hallowed grass"
+        );
+        // Flower 3 on grass 2: corruption 2 → 23 re-flavours 3 → 24
+        // (`WorldGen.cs:82139-82146`).
+        put(&mut w, 440, 200, 2);
+        put(&mut w, 440, 199, 3);
+        let mut rng = UnifiedRandom::new(9);
+        convert_cell_flavor_rng(&mut w, 440, 200, ConversionFlavor::Corruption, false, &mut rng);
+        assert_eq!(w.tile(440, 200).unwrap().kind, 23);
+        assert_eq!(
+            w.tile(440, 199).unwrap().kind,
+            24,
+            "PlantCheck re-flavours 3 → 24 on corrupt grass"
+        );
+        // Flower 3 on stone 1: corruption 1 → 25 leaves no matching ground
+        // row, so PlantCheck kills the plant (`WorldGen.cs:82109-82114`).
+        put(&mut w, 460, 200, 1);
+        put(&mut w, 460, 199, 3);
+        let mut rng = UnifiedRandom::new(9);
+        convert_cell_flavor_rng(&mut w, 460, 200, ConversionFlavor::Corruption, false, &mut rng);
+        assert_eq!(w.tile(460, 200).unwrap().kind, 25);
+        assert!(
+            !w.tile(460, 199).unwrap().active(),
+            "PlantCheck kills the plant on invalid ground"
         );
     }
 }

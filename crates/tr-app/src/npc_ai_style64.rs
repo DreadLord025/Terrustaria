@@ -55,8 +55,9 @@
 //! the `:78717` fighter arm is style-3-only, so no `directionY` rewrite).
 //!
 //! Documented folds (all cited):
-//! * `Main.netMode != 1` → true (the port is single-player) — the rearm
-//!   block (`:34381-34426`) always runs.
+//! * `Main.netMode != 1` (the rearm block `:34381-34426`) rides
+//!   [`Ai64Ctx::net_mode`] (A03-0076): the sim / solo axis pass the live
+//!   `Main.netMode` mirror; a netMode 1 client skips the block.
 //! * `Lighting.AddLight(i2, j2, r, g, b)` (`:34520`/`:34524`/`:34528`) →
 //!   an [`Ai64Effects::light`] request; the wiring feeds the shared
 //!   `EntityLights` pair (`npc_lights.rs`'s seam, S1-E-5). The tile
@@ -193,6 +194,10 @@ pub struct Ai64Ctx<'a> {
     /// (`NPC.cs:78736`) — 0 until the ticker is plumbed (the S1-D-3p
     /// precedent).
     pub ticker: u64,
+    /// `Main.netMode` (0 SP / 1 client / 2 host). A03-0076: the rearm block
+    /// (`NPC.cs:34381-34426`) is gated on `Main.netMode != 1`; a client
+    /// skips it (no `localAI[0]` decrement, no scale latch/rearm draws).
+    pub net_mode: i32,
 }
 
 /// The side effects the pure arm cannot apply itself.
@@ -309,64 +314,68 @@ pub fn ai_064_step(
     let mut num958 = npc.ai[0];
     let mut num959 = npc.ai[1];
 
-    // `:34381-34426` — the rearm block (`Main.netMode != 1` folds true).
+    // `:34381-34426` — the rearm block, `if (Main.netMode != 1)` (A03-0076:
+    // a netMode 1 client skips the decrement, the scale latch and every
+    // rearm draw; `num958`/`num959` keep the synced `ai[0]`/`ai[1]`).
     // The decrement runs EVERY tick, BEFORE the scale latch draw.
-    npc.local_ai[0] -= 1.0;
-    // `:34384-34387` — the one-time scale latch: Next(75, 111) * 0.01f.
-    if npc.ai[3] == 0.0 {
-        npc.ai[3] = rng.next_range(75, 111) as f32 * 0.01;
-    }
-    if npc.local_ai[0] <= 0.0 {
-        // `:34390` — TargetClosest BEFORE the timer draw (it draws
-        // nothing; the tracking writes ride npc_target.rs unmodified).
-        target_closest(npc, world, ctx.players, true, 64, ctx.ticker);
-        // `:34391`.
-        npc.local_ai[0] = rng.next_range(60, 180) as f32;
-        // `:34392` — the horizontal gap to the (possibly new) target's
-        // Center.X (float halves). A sentinel/stale `target` (255) or an
-        // empty player slice reads the C# inactive dummy slot instead of
-        // panicking (`Main.player` is a fixed 256 slots, `Main.cs:1834`).
-        let p = ctx.players.get(npc.target as usize).unwrap_or(&NO_TARGET);
-        let (cx, _cy) = npc.center();
-        let num960 = (cx - (p.x + p.width as f32 / 2.0)).abs();
-        // `:34393-34413` — the FAR wander: > 700 px and the near-latch
-        // (localAI[3]) never set.
-        if num960 > 700.0 && npc.local_ai[3] == 0.0 {
-            // `:34395-34403` — the speed ladder, one draw per tick.
-            let mut num961 = rng.next_range(50, 151) as f32 * 0.01;
-            if num960 > 1000.0 {
-                num961 = rng.next_range(150, 201) as f32 * 0.01;
-            } else if num960 > 850.0 {
-                num961 = rng.next_range(100, 151) as f32 * 0.01;
-            }
-            // `:34404-34405` — the direction-scaled X, the Y spread.
-            let num962 = npc.facing * rng.next_range(100, 251);
-            let mut num963 = rng.next_range(-50, 51);
-            // `:34406-34409` — the CONDITIONAL downward-bias draw: only
-            // when the firefly sits below player.Y - 100.
-            if npc.y > p.y - 100.0 {
-                num963 -= rng.next_range(100, 251);
-            }
-            // `:34410-34412` — the int-sum f64 sqrt, cast to f32 BEFORE
-            // the divide; NO zero guard (the C# NaN/Inf pass-through).
-            let num964 =
-                num961 / ((num962 * num962 + num963 * num963) as f64).sqrt() as f32;
-            num958 = num962 as f32 * num964;
-            num959 = num963 as f32 * num964;
-        } else {
-            // `:34414-34423` — the NEAR wander: the latch sticks at 1
-            // for the NPC's whole life (nothing in the arm clears it).
-            npc.local_ai[3] = 1.0;
-            let num965 = rng.next_range(5, 151) as f32 * 0.01;
-            let num966 = rng.next_range(-100, 101);
-            let num967 = rng.next_range(-100, 101);
-            let num968 =
-                num965 / ((num966 * num966 + num967 * num967) as f64).sqrt() as f32;
-            num958 = num966 as f32 * num968;
-            num959 = num967 as f32 * num968;
+    if ctx.net_mode != 1 {
+        npc.local_ai[0] -= 1.0;
+        // `:34384-34387` — the one-time scale latch: Next(75, 111) * 0.01f.
+        if npc.ai[3] == 0.0 {
+            npc.ai[3] = rng.next_range(75, 111) as f32 * 0.01;
         }
-        // `:34424`.
-        npc.net_update = true;
+        if npc.local_ai[0] <= 0.0 {
+            // `:34390` — TargetClosest BEFORE the timer draw (it draws
+            // nothing; the tracking writes ride npc_target.rs unmodified).
+            target_closest(npc, world, ctx.players, true, 64, ctx.ticker);
+            // `:34391`.
+            npc.local_ai[0] = rng.next_range(60, 180) as f32;
+            // `:34392` — the horizontal gap to the (possibly new) target's
+            // Center.X (float halves). A sentinel/stale `target` (255) or an
+            // empty player slice reads the C# inactive dummy slot instead of
+            // panicking (`Main.player` is a fixed 256 slots, `Main.cs:1834`).
+            let p = ctx.players.get(npc.target as usize).unwrap_or(&NO_TARGET);
+            let (cx, _cy) = npc.center();
+            let num960 = (cx - (p.x + p.width as f32 / 2.0)).abs();
+            // `:34393-34413` — the FAR wander: > 700 px and the near-latch
+            // (localAI[3]) never set.
+            if num960 > 700.0 && npc.local_ai[3] == 0.0 {
+                // `:34395-34403` — the speed ladder, one draw per tick.
+                let mut num961 = rng.next_range(50, 151) as f32 * 0.01;
+                if num960 > 1000.0 {
+                    num961 = rng.next_range(150, 201) as f32 * 0.01;
+                } else if num960 > 850.0 {
+                    num961 = rng.next_range(100, 151) as f32 * 0.01;
+                }
+                // `:34404-34405` — the direction-scaled X, the Y spread.
+                let num962 = npc.facing * rng.next_range(100, 251);
+                let mut num963 = rng.next_range(-50, 51);
+                // `:34406-34409` — the CONDITIONAL downward-bias draw: only
+                // when the firefly sits below player.Y - 100.
+                if npc.y > p.y - 100.0 {
+                    num963 -= rng.next_range(100, 251);
+                }
+                // `:34410-34412` — the int-sum f64 sqrt, cast to f32 BEFORE
+                // the divide; NO zero guard (the C# NaN/Inf pass-through).
+                let num964 =
+                    num961 / ((num962 * num962 + num963 * num963) as f64).sqrt() as f32;
+                num958 = num962 as f32 * num964;
+                num959 = num963 as f32 * num964;
+            } else {
+                // `:34414-34423` — the NEAR wander: the latch sticks at 1
+                // for the NPC's whole life (nothing in the arm clears it).
+                npc.local_ai[3] = 1.0;
+                let num965 = rng.next_range(5, 151) as f32 * 0.01;
+                let num966 = rng.next_range(-100, 101);
+                let num967 = rng.next_range(-100, 101);
+                let num968 =
+                    num965 / ((num966 * num966 + num967 * num967) as f64).sqrt() as f32;
+                num958 = num966 as f32 * num968;
+                num959 = num967 as f32 * num968;
+            }
+            // `:34424`.
+            npc.net_update = true;
+        }
     }
 
     // `:34427` — scale rides the latched ai[3] every tick.
@@ -658,6 +667,7 @@ mod tests {
             players,
             npcs,
             ticker: 0,
+            net_mode: 0,
         }
     }
 
@@ -668,6 +678,25 @@ mod tests {
             flags: FLAG_ACTIVE,
             ..Tile::default()
         };
+    }
+
+    /// A03-0076 / `NPC.cs:34381`: `Main.netMode != 1` gates the whole rearm
+    /// block — a netMode 1 client keeps `localAI[0]` and draws nothing.
+    #[test]
+    fn a03_0076_firefly_rearm_is_netmode_gated() {
+        let w = air();
+        let players = [cand(4000.0, 4000.0)];
+        let mut n = fly(100.0, 100.0);
+        let mut rng = UnifiedRandom::new(9);
+        let start = rng.clone();
+        let mut c = ctx(&players, &[]);
+        c.net_mode = 1;
+        let _ = ai_064_step(FIREFLY, &mut n, &w, &c, &mut rng);
+        assert_eq!(n.local_ai[0], 50.0, "a client never decrements localAI[0]");
+        assert_eq!(rng, start, "a client takes no rearm draws");
+        let c0 = ctx(&players, &[]);
+        let _ = ai_064_step(FIREFLY, &mut n, &w, &c0, &mut rng);
+        assert_eq!(n.local_ai[0], 49.0, "SP decrements the rearm timer");
     }
 
     /// The census: the four `this.aiStyle = 64;` rows and their NPCIDs.

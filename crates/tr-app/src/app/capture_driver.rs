@@ -65,10 +65,14 @@ impl App {
         let (sw, sh) = (screen.x, screen.y);
         // `Main.MouseWorld` — the screen→world transform the right-click
         // cluster uses (`clicks.rs:6721-6722`) and `SetZoom_World` uses
-        // (`PlayerInput.cs:2563-2577`): `App::mouse_world` = RenderZoom
-        // (ForcedMinimumZoom * zoom) + the `(int)` truncation of
+        // (`PlayerInput.cs:2563-2577`): `App::mouse_world_with_zoom` =
+        // RenderZoom (ForcedMinimumZoom * zoom) + the `(int)` truncation of
         // `screen/2 + (mouse - screen/2)/RenderZoom` before the camera add.
-        let mw = self.mouse_world(screen);
+        // The capture interface updates in the draw pass after the draw's
+        // `GameViewMatrix.Zoom` rebuild (`Main.cs:63704`) and calls
+        // `PlayerInput.SetZoom_World()` (`CaptureInterface.cs:956`), so it
+        // reads THIS draw's zoom (A09-0057), unlike the update pass.
+        let mw = self.mouse_world_with_zoom(screen, self.render_zoom(screen));
         let (mouse_world_x, mouse_world_y) = (mw.x, mw.y);
         // `Main.screenPosition` = `Camera.UnscaledPosition`
         // (`PlayerFocusedScreenPosition`, `Main.cs:64280`: the centre -
@@ -148,8 +152,10 @@ impl App {
             player_dead: self.player.as_ref().is_some_and(|p| p.dead),
             // `Main.player[Main.myPlayer].ghost` (`CaptureInterface.cs:998`).
             player_ghost: self.player.as_ref().is_some_and(|p| p.ghost),
-            // `Player.gravDir` is unported (the gravity potion); normal.
-            gravity_reversed: false,
+            // A09-0340 — `Main.player[Main.myPlayer].gravDir == -1f`
+            // (`CaptureInterface.cs:192, 200, 426`): the same live read the
+            // draw sites pass to `CaptureInterface::draw`.
+            gravity_reversed: self.player.as_ref().is_some_and(|p| p.grav_dir == -1.0),
             // `Main.graphics.IsFullScreen` (`CaptureInterface.cs:1079`) —
             // the live exclusive-fullscreen readback, not a literal false.
             is_fullscreen: self.exclusive_fullscreen(),
@@ -452,13 +458,6 @@ impl App {
             self.finish_capture_out_of_memory();
             return;
         }
-        // `Main.DoDraw` ticks `magmaBGFrameCounter` once per rendered frame
-        // (`Main.cs:63923-63931`). The port ticks ONCE here, at the DoDraw
-        // head (`Main.cs:63414`, before this frame's capture chunk and the
-        // live draw): `DrawCapture` never ticks it, and the chunk's and the
-        // live `DrawBackground` of this frame both read the same latched
-        // frame (C# bumps AFTER `DrawBackground`, `:63914`/`:63923-63931`).
-        crate::render::bg::tick_magma_bg_frame();
         // The capture's `NewDust` cull inputs are read from `&self` BEFORE
         // the disjoint field borrows below. A07-0004 / `Main.cs:1391`: the
         // orb-family `NewDust` rolls ride the same `main_rand` stream
@@ -486,6 +485,7 @@ impl App {
         let post = self.post.as_mut();
         let noise_tex = self.noise_tex.as_ref();
         let noir_noise_tex = self.noir_noise_tex.as_ref();
+        let dst_noise_tex = self.dst_noise_tex.as_ref();
         let filter_driver = &self.filter_driver;
         let compositor = self
             .target_compositor
@@ -696,6 +696,7 @@ impl App {
             post,
             noise_tex,
             noir_noise_tex,
+            dst_noise_tex,
             filter_driver: Some(filter_driver),
         };
         // The finished-image save (`FinishCapture`, `CaptureCamera.cs:370-

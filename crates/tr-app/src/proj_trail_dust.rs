@@ -1386,7 +1386,8 @@ pub fn trail_642(
 /// Draw order: `amount3 = NextFloat` FIRST (`:36068`), then the X-lerp
 /// `NextFloat` (`:36069`); the internals; the conditional `velocity.X`
 /// `NextFloat` (`:36081`, only when `vector160.X > -1.2`); the `velocity.Y`
-/// `NextFloat` ALWAYS (`:36083`). `customData` (`:36076`) is dropped.
+/// `NextFloat` ALWAYS (`:36688`). `customData = vector158 + vector161`
+/// (`:36681`) stored in `Dust::custom_vec` (the type-269 follower).
 pub fn trail_656(
     vector158: Vec2,
     vector159: Vec2,
@@ -1403,12 +1404,12 @@ pub fn trail_656(
     );
     vector160.x *= lerp(2.2, 0.6, amount3);
     vector160.x *= -1.0;
-    let vector161 = Vec2::new(2.0, 10.0); // `:36709`
-    let vector162 = vector158 + vector159 * vector160 * 0.5 + vector161; // `:36073`
+    let vector161 = Vec2::new(6.0, 10.0); // `:36677` A04-0099 (was the 128 sibling's (2,10))
+    let vector162 = vector158 + vector159 * vector160 * 0.5 + vector161; // `:36678`
     let idx = dust.new_dust(&mut DustDraw(rng), ctx, world, vector162, 0, 0, 269, 0.0, 0.0, 0, Color::default(), 1.0);
     let d = dust.slot_mut(idx);
-    d.position = vector162; // `:36075`
-    // `:36076` customData = vector158 + vector161 — dropped field.
+    d.position = vector162; // `:36680`
+    d.custom_vec = Some(vector158 + vector161); // `:36681` customData = vector153 + vector156 (A04-0100)
     d.fade_in = 1.0; // `:36077`
     d.scale = 0.3; // `:36078`
     if vector160.x > -1.2 {
@@ -3195,11 +3196,12 @@ mod tests {
             let mut v160 = Vec2::new(lerp(0.1, 1.0, mirror.next_float()), lerp(-0.5, 0.9, amount3));
             v160.x *= lerp(2.2, 0.6, amount3);
             v160.x *= -1.0;
-            let v161 = Vec2::new(2.0, 10.0); // `Projectile.cs:36709`
+            let v161 = Vec2::new(6.0, 10.0); // `Projectile.cs:36677`
             let v162 = v158 + v159 * v160 * 0.5 + v161;
             let idx = mpool.new_dust(&mut mirror, &c, &w, v162, 0, 0, 269, 0.0, 0.0, 0, Color::default(), 1.0);
             let d = mpool.slot_mut(idx);
             d.position = v162;
+            d.custom_vec = Some(v158 + v161); // `Projectile.cs:36681`
             d.fade_in = 1.0;
             d.scale = 0.3;
             if v160.x > -1.2 {
@@ -3214,6 +3216,31 @@ mod tests {
         for _ in 0..8 {
             assert_eq!(rng.next_range(0, 1000), mirror.next_max(1000));
         }
+    }
+
+    /// A04-0099 / A04-0100 — kind 656 (aiStyle 127, `Projectile.cs:36677-36681`):
+    /// the offset is (6,10) (NOT the adjacent 128/657 block's (2,10)) and
+    /// `customData = vector158 + (6,10)` lands in `Dust::custom_vec`.
+    #[test]
+    fn a04_0099_656_offset_6_10_and_custom_vec() {
+        let w = world();
+        let c = ctx();
+        let v158 = Vec2::new(1000.0, 800.0);
+        let v159 = Vec2::new(40.0, 200.0);
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(5);
+        trail_656(v158, v159, &mut rng, &mut pool, &c, &w);
+        let mut m = UnifiedRandom::new(5);
+        let amount3 = m.next_float();
+        let mut v160 = Vec2::new(lerp(0.1, 1.0, m.next_float()), lerp(-0.5, 0.9, amount3));
+        v160.x *= lerp(2.2, 0.6, amount3);
+        v160.x *= -1.0;
+        let off = Vec2::new(6.0, 10.0);
+        let act = active(&pool);
+        assert_eq!(act.len(), 1);
+        let d = pool.slot(act[0]);
+        assert_eq!(d.position, v158 + v159 * v160 * 0.5 + off, "A04-0099 offset (6,10)");
+        assert_eq!(d.custom_vec, Some(v158 + off), "A04-0100 customData = vector153 + vector156");
     }
 
     /// W4-g64 — kind 659: the per-iteration Next(3) gates CONTINUE (never

@@ -50,8 +50,8 @@
 //! self-centre `AddLight`, RNG-free, so the feed stays pure. The seal
 //! round's 19-unrowed census therefore reads 19 − 9 = 10 still unrowed.
 //!
-//! Accounting: **27 ported sites / 30 light contributions, 13 absent**
-//! (10 still-unrowed kinds + the 2 owner-centre seeds + the `:80306` rand
+//! Accounting: **28 ported sites / 31 light contributions, 12 absent**
+//! (9 still-unrowed kinds + the 2 owner-centre seeds + the `:80306` rand
 //! gate). Family headline: c19's sealed 63 covered / 4 absent (its
 //! kind-group register; the phaseblade pair counts once there, twice in
 //! the line census) + e6's 27 covered / 13 absent → the g18 bible §2
@@ -88,7 +88,9 @@
 //!   (0.3, 0.45, 0.8), inside `if (alpha == 0)` AFTER the `localAI[1] >= 120`
 //!   kill (`:55696`) — the port's `ai_electrosphere_missile` runs that
 //!   kill in the sim, so the feed gates on `alpha == 0` only. PORTED.
-//! * `:55732` — 440 LaserMachinegunLaser: no row. Absent.
+//! * `:55732` — 440 LaserMachinegunLaser (`AI_001`'s 440/449/606 shared
+//!   arm): `(int)Center/16`, (0.25, 0.4, 0.7) (A04-0039 — rowed at
+//!   `data.rs:7971`). PORTED.
 //! * `:55736` — 449 SaucerLaser (`AI_001`'s 440/449/606 shared arm):
 //!   `(int)Center/16`, (0.7, 0.65, 0.3). PORTED.
 //! * `:55740` — 606 ScutlixLaser: PORTED (seal round) — rowed by W4-d8
@@ -280,6 +282,15 @@ pub(crate) fn proj_ai_lights(
                 [0.3, 0.45, 0.8],
             ));
         }
+    } else if kind == 440 {
+        // `:55730-55733` — the 440/449/606 shared arm's 440 sub-if:
+        // `(int)Center/16`, (0.25, 0.4, 0.7). A04-0039: 440 is rowed at
+        // `data.rs:7971` (LaserMachinegunLaser).
+        out.push((
+            tile_x(pos, w, XAnchor::CenterTruncated),
+            tile_y(pos, h, XAnchor::CenterTruncated),
+            [0.25, 0.4, 0.7],
+        ));
     } else if kind == SAUCER_LASER {
         // `:55734-55737` — the 440/449/606 shared arm's 449 sub-if:
         // `(int)Center/16`, (0.7, 0.65, 0.3).
@@ -651,6 +662,7 @@ mod tests {
             CULTIST_BOSS_FIRE_BALL_CLONE,
             312,
             435,
+            440,
             576,
             606,
             709,
@@ -720,11 +732,25 @@ mod tests {
         // `data.rs:1772` / W4-c14 `:1987`, the research/226 §5 contract):
         // `AddLight(Center, 0.7, 0.3, 0.3)` — QUOTIENT truncation, unlike
         // the shared arm's 449 sub-if (`(int)Center/16`, orange). The 440
-        // stays dark (no row). The anchor forms agree for real coords
-        // (the sweep above), but the colour split is the arm's identity.
+        // is covered by its own test (A04-0039). The anchor forms agree for
+        // real coords (the sweep above), but the colour split is the arm's
+        // identity.
         assert_eq!(at(606), vec![(10, 11, [0.7, 0.3, 0.3])]);
         assert_eq!(at(SAUCER_LASER)[0].2, [0.7, 0.65, 0.3]);
-        assert!(at(440).is_empty());
+    }
+
+    #[test]
+    fn a04_0039_laser_machinegun_laser_lights_blue_at_truncated_centre() {
+        // `:55730-55733` — the 440 sub-if of the shared arm:
+        // `Lighting.AddLight((int)Center.X / 16, (int)Center.Y / 16,
+        // 0.25f, 0.4f, 0.7f)`, unconditional. A04-0039: the row exists at
+        // `data.rs:7971` (kind 440, aiStyle 1).
+        assert_eq!(at(440), vec![(10, 11, [0.25, 0.4, 0.7])]);
+        let d = crate::projectile::proj_data(440).expect("the 440 row");
+        assert_eq!(d.ai_style, 1);
+        // Negative centre: `(int)-1 / 16 == 0` (truncation toward zero).
+        let neg = proj_ai_lights(440, Vec2::new(-9.0, -9.0), 16.0, 16.0, 0, 0.0, None);
+        assert_eq!(neg, vec![(0, 0, [0.25, 0.4, 0.7])]);
     }
 
     #[test]

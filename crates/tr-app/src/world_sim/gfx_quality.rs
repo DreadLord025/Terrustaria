@@ -34,7 +34,7 @@ pub(crate) struct GfxQuality {
     /// hidden-UI/focus-loss sites (`:47412`, `:63455`, `:64158`); the next
     /// per-second block snaps `gfxQuality` to 1 and disarms it
     /// (`:17258-17262`).
-    max_q: bool,
+    pub(crate) max_q: bool,
     /// `Main.IsActive` — the other half of the `maxQ && IsActive` gate
     /// (`:17258`), mirrored from the window focus (`App::window_focused`,
     /// `loop.rs`'s winit `Focused` event) by [`Self::apply`].

@@ -77,8 +77,9 @@
 //! * Legacy special-point overflow: `AddSpecialLegacyPoint` (`:6729-6734`)
 //!   indexes the fixed `int[1000]` arrays (`:100-102`, `MAX_SPECIALS_LEGACY`
 //!   `:70`) with no guard, so the 1001st write throws
-//!   `IndexOutOfRangeException`; the port panics at the same call instead
-//!   of silently dropping the excess (no cap-drop deviation).
+//!   `IndexOutOfRangeException`, caught per frame (`Main.cs:65055-65058`);
+//!   A07-0247: the port keeps the first 1000 points and drops the excess
+//!   instead of panicking out of the render loop.
 #![allow(dead_code)] // UNWIRED — see the module doc; the wiring is the pass-family merge step.
 
 use tr_core::World;
@@ -370,7 +371,8 @@ pub(crate) fn layer_cache_clears(solid_layer: bool) -> &'static [LayerCacheClear
 /// `AddSpecialLegacyPoint` (`TileDrawing.cs:6729-6734`) + the
 /// `_specialTileX/_specialTileY` arrays (`:100-102`). C# indexes a fixed
 /// 1000-slot array with no guard and throws `IndexOutOfRangeException` on
-/// the 1001st write (`:6731-6733`); the port panics at the same cap.
+/// the 1001st write (`:6731-6733`), caught per frame (`Main.cs:65055-
+/// 65058`); A07-0247: the port drops the excess instead of panicking.
 #[derive(Default)]
 pub(crate) struct LegacySpecialPoints {
     pub points: Vec<(i32, i32)>,
@@ -378,13 +380,9 @@ pub(crate) struct LegacySpecialPoints {
 
 impl LegacySpecialPoints {
     pub(crate) fn add(&mut self, x: i32, y: i32) {
-        assert!(
-            self.points.len() < MAX_SPECIALS_LEGACY,
-            "AddSpecialLegacyPoint: index {} out of bounds for int[{}] (TileDrawing.cs:6731-6733)",
-            self.points.len(),
-            MAX_SPECIALS_LEGACY
-        );
-        self.points.push((x, y));
+        if self.points.len() < MAX_SPECIALS_LEGACY {
+            self.points.push((x, y));
+        }
     }
 
     /// `_specialTilesCount = 0` (`:6744`) — the count reset, not the
@@ -1539,11 +1537,11 @@ mod tests {
     /// Witness (REBIND, contract §1.3): `AddSpecialLegacyPoint`
     /// (`:6729-6734`) appends without dedup into the fixed `int[1000]`
     /// arrays (`:70`, `:100-102`); the C# write is unguarded
-    /// (`:6731-6733`), so the 1001st call throws `IndexOutOfRangeException`.
-    /// The port panics at the same call (no silent drop); the clear resets
-    /// the count (`:6744`). Retargeted from
-    /// the dropped `LegacySpecialPoints` onto the g32 `LegacyCaches`
-    /// storage canonical.
+    /// (`:6731-6733`), so the 1001st call throws `IndexOutOfRangeException`
+    /// (caught per frame, `Main.cs:65055-65058`); A07-0247: the port drops
+    /// the excess instead of panicking; the clear resets the count
+    /// (`:6744`). Retargeted from the dropped `LegacySpecialPoints` onto
+    /// the g32 `LegacyCaches` storage canonical.
     #[test]
     fn w4_g29_legacy_points_append_and_cap() {
         let mut p = crate::render::tile_draw_pass::LegacyCaches::default();
@@ -1554,12 +1552,12 @@ mod tests {
             p.add_special_legacy_point(i as i32, 0);
         }
         assert_eq!(p.legacy_points.len(), MAX_SPECIALS_LEGACY);
-        // The 1001st write is out of bounds in C# (`:6731-6733` on
-        // `new int[1000]`, `:100-102`) — panic, never a silent drop.
-        let over = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            p.add_special_legacy_point(0, 0);
-        }));
-        assert!(over.is_err(), "1001st AddSpecialLegacyPoint must panic like C#");
+        // A07-0247: the 1001st write is out of bounds in C# (`:6731-6733`
+        // on `new int[1000]`, `:100-102`), caught per frame; the port
+        // drops the excess instead of panicking.
+        p.add_special_legacy_point(7, 7);
+        assert_eq!(p.legacy_points.len(), MAX_SPECIALS_LEGACY);
+        assert_eq!(p.legacy_points[0], (1, 2), "the excess point is not stored");
         p.clear_legacy_cached_draws();
         assert!(p.legacy_points.is_empty());
     }

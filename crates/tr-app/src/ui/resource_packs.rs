@@ -1244,29 +1244,18 @@ fn draw_list(
     );
 }
 
-/// c23043 — whether the pointer is over the `UIResourcePack` card panel
-/// itself: inside the owning `UIList` and the card, and outside the children
-/// that intercept `GetElementAt` (`UIElement.cs:330-358`) in the C#: the name
-/// `UIText` (16 px tall, `UIText.cs:187`), the 0.7 author `UIText` (11.2 px),
-/// the divider `UIImage` and the `ContentPanel` (all buttons live inside it)
-/// (`UIResourcePack.cs:57-96`). `name_w`/`author_w` are the measured text
-/// widths (`ChatManager.GetStringSize`, the `UIText` `MinWidth`).
-fn pack_card_hover(
-    mouse: Vec2,
-    list: [f32; 4],
-    card: &kit::PackCard,
-    name_w: f32,
-    author_w: f32,
-) -> bool {
-    crate::ui::in_rect(mouse, list)
-        && crate::ui::in_rect(mouse, card.card)
-        && !crate::ui::in_rect(mouse, [card.name_pos[0], card.name_pos[1], name_w, 16.0])
-        && !crate::ui::in_rect(
-            mouse,
-            [card.author_pos[0], card.author_pos[1], author_w, 16.0 * 0.7],
-        )
-        && !crate::ui::in_rect(mouse, card.divider)
-        && !crate::ui::in_rect(mouse, card.content)
+/// A08-0158 — whether the pointer is over the `UIResourcePack` card panel:
+/// inside the owning `UIList` and the card. `UserInterface.Update`
+/// (`UserInterface.cs:206-216`) hands `MouseOver` to the deepest element
+/// under the pointer, and `UIElement.MouseOver` (`UIElement.cs:516-527`)
+/// bubbles it up through every `Parent` (`MouseOut` likewise, `:529-540`),
+/// so `UIResourcePack.MouseOver` (`UIResourcePack.cs:121-126`) lights the
+/// card even when the pointer is on its name/author `UIText`, divider
+/// `UIImage` or `ContentPanel` (and `MouseOut`, `:128-133`, resets it when
+/// leaving any of them). The list gate mirrors the ancestor
+/// `ContainsPoint` walk (`UIElement.cs:330-358`).
+fn pack_card_hover(mouse: Vec2, list: [f32; 4], card: &kit::PackCard) -> bool {
+    crate::ui::in_rect(mouse, list) && crate::ui::in_rect(mouse, card.card)
 }
 
 /// One `UIResourcePack` card (`UIResourcePack.cs:40-114` +
@@ -1291,16 +1280,14 @@ fn draw_pack_card(
     mouse: Vec2,
 ) {
     // `UserInterface.cs:206-216` hands `MouseOver` to the single deepest
-    // element under the pointer and `UIElement.GetElementAt` (`UIElement.cs:
-    // 330-358`) returns the card's children first: the name/author `UIText`s,
-    // the divider `UIImage` and the `ContentPanel` (the buttons live inside
-    // it) are plain non-ignoring children (`UIResourcePack.cs:57-96`), so the
-    // card's hover colours (`:121-133`) only show on the bare panel around
-    // them (c23043).
+    // element under the pointer and `UIElement.MouseOver` (`UIElement.cs:
+    // 516-527`) bubbles it up through `Parent` to the card, whose override
+    // (`UIResourcePack.cs:121-126`) swaps to the hover colours for ANY part
+    // of the card (name/author `UIText`s, divider `UIImage`, `ContentPanel`
+    // included; the children's own `MouseOver` call `base.MouseOver`), with
+    // `MouseOut` (`:128-133`) resetting on leave (A08-0158).
     let author = kit::author_line(pack);
-    let name_w = text::hud_text_width(r, lookups, &pack.name, 1.0);
-    let author_w = text::hud_text_width(r, lookups, &author, 0.7);
-    let hover = pack_card_hover(mouse, list, card, name_w, author_w);
+    let hover = pack_card_hover(mouse, list, card);
     let (bg, border) = if hover {
         (kit::PACK_BG_HOVER, kit::PACK_BORDER_HOVER)
     } else {
@@ -1763,55 +1750,52 @@ mod selection_menu_tests {
         assert_eq!(border, [10, 30, 72, 72]);
     }
 
-    /// c23043: the card's hover colours only show on the bare panel — the
-    /// name / author `UIText`s, the divider `UIImage` and the `ContentPanel`
-    /// (with its buttons) intercept `GetElementAt` (`UIElement.cs:330-358`,
-    /// `UIResourcePack.cs:57-96`).
+    /// A08-0158: `UIElement.MouseOver` (`UIElement.cs:516-527`) bubbles from
+    /// the deepest element up to `Parent`, so `UIResourcePack.MouseOver`
+    /// (`UIResourcePack.cs:121-126`) lights the whole card — name/author
+    /// `UIText`s, divider `UIImage` and `ContentPanel` included.
     #[test]
-    fn the_card_hover_skips_the_child_rects_that_intercept_the_mouse() {
+    fn a08_0158_card_hover_covers_the_child_rects() {
         let list = [100.0, 100.0, 400.0, 500.0];
         let card = kit::pack_card(list, 0, 4.0);
-        // The bare panel strip left of the icon column is the card itself.
-        assert!(pack_card_hover(Vec2::new(120.0, 150.0), list, &card, 80.0, 60.0));
+        // Bare panel strip left of the icon column.
+        assert!(pack_card_hover(Vec2::new(120.0, 150.0), list, &card));
         // A card straddling the viewport edge is not hoverable from outside
         // the list (`UIElement.cs:330-358` ancestor chain).
         let short_list = [100.0, 100.0, 400.0, 30.0];
-        assert!(!pack_card_hover(Vec2::new(120.0, 180.0), short_list, &card, 80.0, 60.0));
-        // Name, author, divider and content panel all intercept.
+        assert!(!pack_card_hover(Vec2::new(120.0, 180.0), short_list, &card));
+        // Name, author, divider and content panel all bubble MouseOver to the
+        // card, so the hover colours stay on.
         let p = |x: f32, y: f32| Vec2::new(card.name_pos[0] + x, card.name_pos[1] + y);
-        assert!(!pack_card_hover(p(10.0, 8.0), list, &card, 80.0, 60.0), "name");
+        assert!(pack_card_hover(p(10.0, 8.0), list, &card), "name");
         assert!(
-            !pack_card_hover(
+            pack_card_hover(
                 Vec2::new(card.author_pos[0] + 10.0, card.author_pos[1] + 5.0),
                 list,
                 &card,
-                80.0,
-                60.0,
             ),
             "author"
         );
         assert!(
-            !pack_card_hover(
+            pack_card_hover(
                 Vec2::new(card.divider[0] + 20.0, card.divider[1] + 1.0),
                 list,
                 &card,
-                80.0,
-                60.0,
             ),
             "divider"
         );
         assert!(
-            !pack_card_hover(
+            pack_card_hover(
                 Vec2::new(card.content[0] + 20.0, card.content[1] + 5.0),
                 list,
                 &card,
-                80.0,
-                60.0,
             ),
             "content panel / buttons"
         );
-        // Right of the measured 80 px name the panel is the hover target again.
-        assert!(pack_card_hover(p(120.0, 8.0), list, &card, 80.0, 60.0));
+        // Right of the name is still the card itself.
+        assert!(pack_card_hover(p(120.0, 8.0), list, &card));
+        // Outside the card / list is not hovered.
+        assert!(!pack_card_hover(Vec2::new(50.0, 150.0), list, &card));
     }
 
     /// c23047: the pack toggle / order arrows are `GroupOptionButton`s whose

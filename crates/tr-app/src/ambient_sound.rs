@@ -902,9 +902,10 @@ pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
             // reads it at the `:58014` chase gate). None of these ids sits
             // in the moan type lists (`NPC.cs:58018-58042`), so the moan
             // emitter stays draw-free for them; the counter is the change.
-            // The martian engineer/zapper/walker (386/389/520) and the
-            // officer (383) are NOT here — their head machines own ai[2]/
-            // ai[3] state (the deferred per-type ports).
+            // A09-0040 — the martian officer/engineer/zapper (383/386/389)
+            // are listed below with the walker 520: their head arms own only
+            // ai[2]/localAI[0], so ai[3] is the C# idle counter
+            // (`NPC.cs:57797-57826`).
             | GrayGrunt
             | Scutlix
             | VortexSoldier
@@ -1060,6 +1061,14 @@ pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
             | BrainScrambler
             | RayGunner
             | MartianWalker
+            // A09-0040 — the Martian officer (383), engineer (386) and
+            // zapper (389) ride the C# `AI_003_Fighters` walker through
+            // `update_skeleton`; none sits in the `:57760-57795` flag10
+            // switch (or flag9 `:57755`), so the `ai[3]` idle counter ticks
+            // (`NPC.cs:57797-57826`) and the `:58014` chase gate reads it.
+            | MartianOfficer
+            | MartianEngineer
+            | GigaZapper
     )
         // A02-0004 — the aiStyle-3 kinds without a per-type arm ride the
         // shared `npc_ai_style3::fighter_core_step` fallback: their `ai[3]`
@@ -3823,6 +3832,37 @@ mod tests {
                 fighter_idle_counter(npc_type, 1.0, 5.0, 0.0, 0.0, 1, 100.0, 100.0, false, false).ai3,
                 5.0,
                 "type {npc_type}: the stop state freezes the counter"
+            );
+        }
+    }
+
+    /// A09-0040 — the Martian officer (383), engineer (386) and zapper
+    /// (389) ride `update_skeleton` -> `fighter_ai3_tail_rng`, whose chase
+    /// gate reads `ai[3] < 60` (`NPC.cs:58014`). None sits in the
+    /// `:57760-57795` flag10 switch (or flag9 `:57755`), so the idle
+    /// counter (`:57797-57826`) must tick pre-AI for them even while
+    /// `ai[2] > 0`.
+    #[test]
+    fn a09_0040_martian_officer_engineer_zapper_tick_the_ai3_counter() {
+        use crate::npc::NpcKind;
+        for kind in [
+            NpcKind::MartianOfficer,
+            NpcKind::MartianEngineer,
+            NpcKind::GigaZapper,
+        ] {
+            assert!(fighter_walker_kind(kind), "{kind:?} ticks the ai[3] counter");
+        }
+        for npc_type in [383, 386, 389] {
+            assert_eq!(
+                fighter_idle_counter(npc_type, 0.0, 0.0, 0.0, 0.0, 1, 100.0, 100.0, false, false).ai3,
+                1.0,
+                "type {npc_type}: idle under the cap increments"
+            );
+            // Not in flag10: `ai[2] > 0` does not freeze the counter.
+            assert_eq!(
+                fighter_idle_counter(npc_type, 5.0, 0.0, 0.0, 0.0, 1, 100.0, 100.0, false, false).ai3,
+                1.0,
+                "type {npc_type}: ai[2] > 0 does not freeze the counter"
             );
         }
     }

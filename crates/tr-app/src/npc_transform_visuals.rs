@@ -284,8 +284,8 @@ fn census_new_dust(
 /// kicks (`:1401-1402`), so [`new_gore_kicks`] draws nothing then.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GoreAdmission {
-    /// `Main.netMode == 2` (`:1362-1365`, dropped in the single-player
-    /// port) `|| Main.gamePaused` (`:1366-1369`)
+    /// `Main.netMode == 2` (`:1362-1365`, A05-0093: `GorePool::net_mode`)
+    /// `|| Main.gamePaused` (`:1366-1369`)
     /// `|| WorldGen.isGeneratingOrLoadingWorld` (`:1370-1373`).
     pub blocked: bool,
     /// Inactive `Main.gore[0..600]` slots left (`Gore.cs:1382-1390`).
@@ -303,7 +303,7 @@ impl GoreAdmission {
             .filter(|g| !g.active)
             .count();
         Self {
-            blocked: pool.game_paused || pool.generating,
+            blocked: pool.net_mode == 2 || pool.game_paused || pool.generating,
             free_slots,
         }
     }

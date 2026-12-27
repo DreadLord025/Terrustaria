@@ -1167,8 +1167,9 @@ pub(crate) enum SparkVariant {
     TerraFart,
     /// `SparksMech` — dust 260, the 213 body with a +0.5 fadeIn (`:374-393`).
     Mech,
-    /// `SparksMeow` — the 213 body + the Meowmere shader (`:395-415`, the
-    /// shader is the documented `Dust.shader` drop).
+    /// `SparksMeow` — the 213 body + the Meowmere shader (`:395-415`): the
+    /// same rolls as `Sparks`, plus `dust.shader = 2870` (`Dust::shader`,
+    /// drawn through the fx dye channel).
     Meow,
 }
 
@@ -1190,8 +1191,10 @@ pub(crate) fn spark_variant_of(mount_kind: i32) -> SparkVariant {
 /// either the 51 delegate or the TerraFart branch's `SparksFart` call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SparkBody {
-    /// dust 213 (`Sparks`/`SparksMeow`, the shader is a drop).
+    /// dust 213 (`Sparks`).
     Dust213,
+    /// dust 213 + `shader = 2870` (`SparksMeow`, `DelegateMethods.cs:395-415`).
+    Dust213Meow,
     /// dust 260 (`SparksMech`).
     Dust260,
     /// dust 211 (`SparksFart`).
@@ -1199,6 +1202,10 @@ enum SparkBody {
     /// dust 107 (`SparksTerraFart`'s green arm).
     Dust107,
 }
+
+/// `GameShaders.Armor.GetShaderFromItemId(2870)` — the Meowmere cart spark's
+/// Living Rainbow shader item (`DelegateMethods.cs:399`, A10-0056).
+const MEOWMERE_SHADER_ITEM: u16 = 2870;
 
 /// The 6 `Dust.NewDust` defaults-block rolls (`Dust.cs:177-197`) plus the
 /// widest delegate body: 7 rolls (`SparksTerraFart`'s green arm: the colour
@@ -1264,6 +1271,14 @@ impl tr_core::particles::DustRng for SparkRollRecorder<'_> {
 /// replay jumps to the delegate's post-spawn arms (which C# still rolls on
 /// `Main.dust[6000]`). `skip_defaults` covers the refusals before the loop
 /// (guards/cull, or a full scan): same six-draw skip, no band draw.
+///
+/// A10-0055 accepted residual: the band roll happens here at drain time (the
+/// pool occupancy is unknown in `Player::update` where the queue-time body
+/// rolls run), so under pool pressure the C# roll (`Dust.cs:121` before the
+/// six defaults) lands after the tick's recorded body rolls instead of
+/// between the speed args and the defaults; below half capacity no band roll
+/// occurs and the stream matches C# byte for byte (`docs/ANALYSIS.md`,
+/// "Pre-rolled cart sparks replay the `NewDust` pressure band at drain time").
 struct SparkReplayRand<'a> {
     rolls: &'a SparkBodyRolls,
     pos: usize,
@@ -1364,9 +1379,10 @@ fn roll_spark_body(rng: &mut dyn tr_core::loot::DropRng, body: SparkBody) -> Spa
     let _ = tr_core::particles::DustRng::next_max(&mut rec, 3);
     let _ = tr_core::particles::DustRng::next_range(&mut rec, -20, 21);
     match body {
-        // `:228-243` (`Sparks`) / `:378-393` (`SparksMech`): fadeIn, the three
-        // velocity rolls, gravity.
-        SparkBody::Dust213 | SparkBody::Dust260 => {
+        // `:228-243` (`Sparks`) / `:378-393` (`SparksMech`) / `:395-415`
+        // (`SparksMeow`, the same 213 rolls): fadeIn, the three velocity
+        // rolls, gravity.
+        SparkBody::Dust213 | SparkBody::Dust213Meow | SparkBody::Dust260 => {
             let _ = tr_core::particles::DustRng::next_max(&mut rec, 51);
             let _ = tr_core::particles::DustRng::next_range(&mut rec, 15, 51);
             let _ = tr_core::particles::DustRng::next_range(&mut rec, 25, 101);
@@ -1426,7 +1442,7 @@ pub(crate) fn spawn_spark<R: tr_core::particles::DustRng>(
         Some(rolls) => {
             let band_at = if spawn.body == SparkBody::Dust107 { 1 } else { 0 };
             let dust_type = match spawn.body {
-                SparkBody::Dust213 => 213,
+                SparkBody::Dust213 | SparkBody::Dust213Meow => 213,
                 SparkBody::Dust260 => 260,
                 SparkBody::Dust211 => 211,
                 SparkBody::Dust107 => 107,
@@ -1465,7 +1481,9 @@ fn spawn_spark_body<R: tr_core::particles::DustRng>(
     spawn: SparkSpawn,
 ) -> usize {
     match spawn.body {
-        SparkBody::Dust213 => spawn_spark_213(pool, rng, ctx, world, spawn),
+        SparkBody::Dust213 | SparkBody::Dust213Meow => {
+            spawn_spark_213(pool, rng, ctx, world, spawn)
+        }
         SparkBody::Dust260 => spawn_spark_mech(pool, rng, ctx, world, spawn),
         SparkBody::Dust211 => spawn_spark_fart(pool, rng, ctx, world, spawn),
         SparkBody::Dust107 => spawn_spark_terra(pool, rng, ctx, world, spawn),
@@ -1475,7 +1493,8 @@ fn spawn_spark_body<R: tr_core::particles::DustRng>(
 /// `DelegateMethods.Minecart.Sparks` (`DelegateMethods.cs:224-243`) — the
 /// type-213 body. `SparksMeow` (`:395-415`) is the SAME body plus the
 /// `dust.shader = GameShaders.Armor.GetShaderFromItemId(2870)` write (`:399`,
-/// the documented `Dust.shader` drop — no draw-shader chain).
+/// carried on [`tr_core::particles::Dust::shader`] and drawn through the fx
+/// dye channel in [`draw_slot`], A10-0056).
 fn spawn_spark_213<R: tr_core::particles::DustRng>(
     pool: &mut tr_core::particles::DustPool,
     rng: &mut R,
@@ -1500,9 +1519,15 @@ fn spawn_spark_213<R: tr_core::particles::DustRng>(
         tr_core::particles::Color::default(),
         1.0,
     );
+    // `:399`: `Main.dust[num].shader = GameShaders.Armor.GetShaderFromItemId(2870)`
+    // — only the Meowmere cart's delegate (`SparksMeow`); plain `Sparks` keeps
+    // the `NewDust` null (0).
+    let slot = pool.slot_mut(idx);
+    if spawn.body == SparkBody::Dust213Meow {
+        slot.shader = MEOWMERE_SHADER_ITEM;
+    }
     // `:228-230`: `noGravity = true` twice (verbatim), then the fadeIn band
     // over the pool's rolled scale.
-    let slot = pool.slot_mut(idx);
     slot.no_gravity = true;
     slot.fade_in = slot.scale + 1.0 + 0.01 * rng.next_max(51) as f32;
     slot.no_gravity = true;
@@ -1853,17 +1878,6 @@ fn tick_with_light(
         |d: &mut tr_core::particles::Dust,
          rng: &mut _,
          spawns: &mut Vec<tr_core::dust_physics::DustChildSpawn>| {
-            // `Dust.cs:2405-2409` (type 272) / `:1352-1356` (type 31) — the
-            // `customData is NPC` follower: `dust.position += npc.position -
-            // npc.oldPosition`. The tag is the `Main.npc` slot; the delta
-            // snapshot is this tick's displacement.
-            if d.dust_type == 272 || d.dust_type == 31 {
-                if let Some(i) = d.custom_npc {
-                    if let Some(delta) = npc_deltas.get(i) {
-                        d.position += *delta;
-                    }
-                }
-            }
             // `Dust.cs:908-912` (229/228/279) and `Dust.cs:1675-1679` (type 267)
             // Player followers, and `Dust.cs:576-591` (86-92/286) Projectile
             // follower, run in `type_chain` in C# statement order via
@@ -1886,7 +1900,23 @@ fn tick_with_light(
                 sand_storm_count: &mut sand,
                 snow_dust: &mut snow,
             };
-            tr_core::dust_physics::type_chain(d, rng, &mut env)
+            // `type_chain` stamps the AddLight-time position at entry, before
+            // any follower (A05-0018, `Dust.cs:2389`).
+            let matched = tr_core::dust_physics::type_chain(d, rng, &mut env);
+            // `Dust.cs:2405-2409` (type 272) / `:1352-1356` (type 31) — the
+            // `customData is NPC` follower: `dust.position += npc.position -
+            // npc.oldPosition`. For 272 it runs AFTER the arm's AddLight and
+            // Player follower (`:2389`, `:2400-2404`); the tag is the
+            // `Main.npc` slot and the delta snapshot is this tick's
+            // displacement.
+            if d.dust_type == 272 || d.dust_type == 31 {
+                if let Some(i) = d.custom_npc {
+                    if let Some(delta) = npc_deltas.get(i) {
+                        d.position += *delta;
+                    }
+                }
+            }
+            matched
         },
     );
     // `Dust.SandStormCount` (`:1866`) + `Main.snowDust` (`:1822`): the head
@@ -2010,13 +2040,22 @@ pub(crate) fn draw_slot(
                 let size = 8.0 * scale * zoom;
                 let p = to_screen(d.position);
                 let off = spark_origin_offset(scale, zoom, d.rotation);
-                r.push_fx_sprite_rot(
-                    [p[0] - off[0], p[1] - off[1]],
-                    [size, size],
-                    uv,
-                    [a, a, a, a],
-                    d.rotation,
-                );
+                let tl = [p[0] - off[0], p[1] - off[1]];
+                // A10-0056 / `Main.cs:39899-39912` + `DelegateMethods.cs:399`:
+                // the Meowmere cart's spark carries `shader = 2870`
+                // (`GameShaders.Armor.GetShaderFromItemId`) and draws through
+                // the fx dye channel; every other 213/260 spark (and all
+                // non-dye shader sites) keeps the plain fx quad.
+                let dye = if d.shader != 0 {
+                    crate::dye::shader_id_for(d.shader)
+                } else {
+                    0
+                };
+                if dye != 0 {
+                    r.push_fx_sprite_dye(tl, [size, size], uv, [a, a, a, a], d.rotation, dye);
+                } else {
+                    r.push_fx_sprite_rot(tl, [size, size], uv, [a, a, a, a], d.rotation);
+                }
             }
             211 | 107 => {
                 // The light-tinted generic path (`Main.cs:40035-40085`).
@@ -2167,7 +2206,8 @@ pub(crate) fn wheel_sparks_with(
         // the Fart arm then re-rolls its OWN side offset (`:330`, the C#
         // calls `SparksFart(dustPosition)` with the un-offset point).
         let body = match variant {
-            SparkVariant::Sparks | SparkVariant::Meow => SparkBody::Dust213,
+            SparkVariant::Sparks => SparkBody::Dust213,
+            SparkVariant::Meow => SparkBody::Dust213Meow,
             SparkVariant::Mech => SparkBody::Dust260,
             SparkVariant::Fart => SparkBody::Dust211,
             SparkVariant::TerraFart => {
@@ -2649,6 +2689,90 @@ pub(crate) fn flip_switch_track(world: &mut World, i: i32, j: i32) -> bool {
         }
         _ => false,
     }
+}
+
+/// `Minecart.ConvertOffsetYToTrackConnectionValue` (`Minecart.cs:1620-1628`):
+/// −1 → 0 (up), 1 → 2 (down), anything else → 1 (straight).
+fn convert_offset_y_to_track_connection(offset_y: i32) -> i32 {
+    match offset_y {
+        -1 => 0,
+        1 => 2,
+        _ => 1,
+    }
+}
+
+/// `Minecart.GetAreExpectationsForSidesMet` (`Minecart.cs:1551-1573`): the
+/// active track at `tile` satisfies the requested left/right neighbour
+/// Y-offsets. `None` = that side is unconstrained. The `FrontTrack()` row
+/// lookup is UNGUARDED in C# (`_leftSideConnection[num]`); the port indexes
+/// the 36-row table the same way (panics out of range, matching C#).
+pub(crate) fn get_are_expectations_for_sides_met(
+    world: &World,
+    tile: (i32, i32),
+    expected_left: Option<i32>,
+    expected_right: Option<i32>,
+) -> bool {
+    // `Framing.GetTileSafely` — a missing cell is the default tile (frameX 0).
+    let front = world.tile(tile.0, tile.1).map_or(0, |t| i32::from(t.frame_x));
+    let row = &TRACK_FRAMES[front as usize];
+    if let Some(left) = expected_left {
+        if i32::from(row.left_connection) != convert_offset_y_to_track_connection(left) {
+            return false;
+        }
+    }
+    if let Some(right) = expected_right {
+        if i32::from(row.right_connection) != convert_offset_y_to_track_connection(right) {
+            return false;
+        }
+    }
+    true
+}
+
+/// `Minecart.TryFittingTileOrientation` (`Minecart.cs:1575-1618`): refit the
+/// track's front frame to the requested side offsets while keeping its
+/// `_trackType`. Returns whether a new front was written.
+pub(crate) fn try_fitting_tile_orientation(
+    world: &mut World,
+    tile: (i32, i32),
+    expected_left: Option<i32>,
+    expected_right: Option<i32>,
+) -> bool {
+    let mask = tr_core::minecart::nearby_tiles_set_lookup_index(world, tile.0, tile.1) as u32;
+    let Some(options) = tr_core::minecart::track_switch_options_for_mask(mask) else {
+        return false;
+    };
+    let Some(front) = world.tile(tile.0, tile.1).map(|t| i32::from(t.frame_x)) else {
+        return false;
+    };
+    // `_trackType[tileSafely.FrontTrack()]` — unguarded in C#.
+    let track_type = TRACK_FRAMES[front as usize].track_type;
+    let mut chosen: Option<i32> = None;
+    for &num3 in options {
+        let row = &TRACK_FRAMES[num3 as usize];
+        if let Some(left) = expected_left {
+            if i32::from(row.left_connection) != convert_offset_y_to_track_connection(left) {
+                continue;
+            }
+        }
+        if let Some(right) = expected_right {
+            if i32::from(row.right_connection) != convert_offset_y_to_track_connection(right) {
+                continue;
+            }
+        }
+        if row.track_type == track_type {
+            chosen = Some(num3);
+            break;
+        }
+    }
+    if let Some(num) = chosen {
+        // `tileSafely.FrontTrack((short)num2.Value)` (+ the SP-discarded
+        // `NetMessage.SendTileSquare(-1, x, y)`).
+        if let Some(t) = world.tile_mut(tile.0, tile.1) {
+            t.frame_x = num as i16;
+        }
+        return true;
+    }
+    false
 }
 /// `DelegateMethods.Minecart.SpawnFartCloud` (`DelegateMethods.cs:259-307`) —
 /// the fart carts' (51/53) cloud visual. The three fart sound delegates
@@ -5559,5 +5683,50 @@ mod tests {
             assert!(d.scale >= 0.48 - 1e-4 && d.scale <= 0.72 + 1e-4);
             assert!(d.color.g >= 220, "the green lerp G {}", d.color.g);
         }
+    }
+
+    /// A10-0056 — `SparksMeow` (`DelegateMethods.cs:395-415`) is the 213 body
+    /// with `dust.shader = GameShaders.Armor.GetShaderFromItemId(2870)`
+    /// (`:399`): the Meowmere cart's spark sets `Dust::shader = 2870` on the
+    /// slot, the plain `Sparks` spark leaves it 0, a recycled slot drops a
+    /// stale shader (`Dust.cs:183`), and `2870` resolves to a dye id in the
+    /// fx dye channel.
+    #[test]
+    fn a10_0056_meow_cart_spark_carries_the_meowmere_shader() {
+        let world = World::new("spark".into(), 8, 8);
+        let ctx = spark_ctx();
+        let mut pool = tr_core::particles::DustPool::new();
+        let mut rng = tr_core::UnifiedRandom::new(4242);
+        let mut queue = Vec::new();
+        wheel_sparks(&mut queue, &mut rng, SPARK_POS, 20, 52, 1, 0.0, SparkVariant::Meow);
+        assert_eq!(queue[0].body, SparkBody::Dust213Meow);
+        let mut twin = tr_core::UnifiedRandom::new(4242);
+        let mut plain = Vec::new();
+        wheel_sparks(&mut plain, &mut twin, SPARK_POS, 20, 52, 1, 0.0, SparkVariant::Sparks);
+        assert_eq!(rng, twin, "SparksMeow rolls the identical 213 body");
+        assert_eq!(queue[0].body_rolls, plain[0].body_rolls, "same body rolls");
+        let idx = spawn_spark(&mut pool, &mut rng, &ctx, &world, queue[0]);
+        let d = *pool.slot(idx);
+        assert_eq!(d.dust_type, 213);
+        assert_eq!(d.shader, MEOWMERE_SHADER_ITEM);
+        assert_ne!(crate::dye::shader_id_for(d.shader), 0, "2870 resolves to a dye");
+        // Plain Sparks leaves the NewDust null shader (0).
+        let idx2 = spawn_spark(&mut pool, &mut twin, &ctx, &world, plain[0]);
+        assert_eq!(pool.slot(idx2).shader, 0);
+        // A recycled slot does not keep the previous occupant's shader.
+        {
+            let s = pool.slot_mut(idx);
+            s.active = false;
+            s.shader = MEOWMERE_SHADER_ITEM;
+        }
+        let idx3 = spawn_spark(&mut pool, &mut twin, &ctx, &world, plain[0]);
+        assert_eq!(idx3, idx, "the inactive shader-carrying slot is reused");
+        assert_eq!(pool.slot(idx3).shader, 0, "NewDust resets shader to null");
+        // The draw arm emits the dye-capable fx push for a shader-bearing slot.
+        let raw = include_str!("minecart.rs").replace("\r\n", "\n");
+        let slot_fn = &raw[raw.find("pub(crate) fn draw_slot(").unwrap()..];
+        let slot_fn = &slot_fn[..slot_fn.find("fn spark_origin_offset(").unwrap()];
+        assert!(slot_fn.contains("push_fx_sprite_dye("));
+        assert!(slot_fn.contains("crate::dye::shader_id_for(d.shader)"));
     }
 }

@@ -440,6 +440,11 @@ pub struct SortScaling {
     pub get_good_world: bool,
     pub downed_plant_boss: bool,
     pub net_mode: i32,
+    /// A08-0107 — the `NPC.SetDefaults` seed tail flags (`NPC.cs:17883-17890`):
+    /// `Main.zenithWorld` / `Main.remixWorld` / `Main.tenthAnniversaryWorld`.
+    pub zenith_world: bool,
+    pub remix_world: bool,
+    pub tenth_anniversary: bool,
 }
 
 impl Default for SortScaling {
@@ -450,6 +455,9 @@ impl Default for SortScaling {
             get_good_world: false,
             downed_plant_boss: false,
             net_mode: 0,
+            zenith_world: false,
+            remix_world: false,
+            tenth_anniversary: false,
         }
     }
 }
@@ -472,6 +480,12 @@ fn sort_stats(
         entry.kind,
         entry.variant.unwrap_or(crate::npc::SlimeVariant::Blue),
     );
+    let seed_adjust = crate::npc::SeedAdjust {
+        zenith: scaling.zenith_world,
+        get_good: scaling.get_good_world,
+        tenth: scaling.tenth_anniversary,
+        remix: scaling.remix_world,
+    };
     let any_npcs = |t: i32| live_npcs.contains(&t);
     let env = crate::npc_scaling::ScalingEnv {
         difficulty: scaling.difficulty,
@@ -482,13 +496,22 @@ fn sort_stats(
         any_npcs: &any_npcs,
     };
     let players = player_slots;
-    let base = |npc_type: i32, raw: &crate::npc::EntryStats, boss: bool| {
+    let base = |kind: crate::npc::NpcKind, npc_type: i32, raw: &crate::npc::EntryStats, boss: bool| {
+        // A08-0107 — `NPC.SetDefaults`' seed tail writes lifeMax/damage/defense
+        // before `ScaleStats` (`NPC.cs:17883-17900`).
+        let (life, damage, defense) = crate::npc::seed_adjusted_stats(
+            kind,
+            raw.hp,
+            raw.damage,
+            raw.defense,
+            seed_adjust,
+        );
         crate::npc_scaling::ScalingStats {
             npc_type,
-            life: raw.hp,
-            life_max: raw.hp,
-            damage: raw.damage,
-            defense: raw.defense,
+            life,
+            life_max: life,
+            damage,
+            defense,
             value: raw.value,
             knockback_resist: raw.kb,
             scale: 1.0,
@@ -502,7 +525,7 @@ fn sort_stats(
             stats_scaled_for_players: 0,
         }
     };
-    let mut s = base(entry.net_id, &raw, is_boss_entry(entry.net_id));
+    let mut s = base(entry.kind, entry.net_id, &raw, is_boss_entry(entry.net_id));
     crate::npc_scaling::scale_stats(&mut s, &env, None, None, &players);
     // `OnRefreshStats` (`BestiaryDatabaseNPCsPopulator.cs:669-683`).
     if entry.net_id == 13 {
@@ -522,7 +545,12 @@ fn sort_stats(
             crate::npc::NpcKind::FlyingDutchmanCannon,
             crate::npc::SlimeVariant::Blue,
         );
-        let mut cannon = base(492, &cannon_raw, false);
+        let mut cannon = base(
+            crate::npc::NpcKind::FlyingDutchmanCannon,
+            492,
+            &cannon_raw,
+            false,
+        );
         crate::npc_scaling::scale_stats(&mut cannon, &env, Some(1), None, &players);
         s.life_max = 4 * cannon.life_max;
     }

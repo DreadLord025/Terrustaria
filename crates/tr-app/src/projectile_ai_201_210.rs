@@ -225,14 +225,26 @@ pub(crate) fn thrown_melee_collision(p: &mut Projectile, world: &World) {
 /// favour helper (1084): flies to the torch tile `ai[1]`/`ai[2]`, snaps the
 /// torch's frame to the favour style `ai[0]` on arrival and dies. The
 /// 4-dust trail's `Dust.NewDust` internals + per-dust `Next(3)` noGravity pick
-/// stay on the stream (`:40604-40610`, c17770); the dust bodies are the layer
-/// skip and the Item8 cue queues through `wants_sound` (c17769).
+/// stay on the stream (`:40604-40610`, c17770); the Item8 cue queues through
+/// `wants_sound` (c17769).
+/// A04-0148 — the arrival `Kill()` at `:40595` runs `Kill_Inner` synchronously
+/// (`:72115-72136`, the 1084 40-dust burst): the burst is emitted inline HERE
+/// (`dust`/`dust_ctx`/`disco`), BEFORE the tail's 4-dust loop, and sets
+/// `kill_dust_emitted` so the death hook skips the deferred 1084 snapshot for
+/// this death (non-arrival 1084 deaths still drain through the death-dust lane).
 /// The torch reframe also sends `NetMessage.SendTileSquare(owner, num, num2,
 /// 1)` (`:40593`); the pool has no tile-square queue, so only the local
 /// `frameY` write runs and `net_update` stays untouched (no false `27` sync).
 /// `tileCollide = false` + `extraUpdates = 2` (the row) — the free integrate
 /// runs per sub-step.
-pub(crate) fn ai_torch_god_helper(p: &mut Projectile, world: &mut World, rng: &mut dyn DropRng) {
+pub(crate) fn ai_torch_god_helper(
+    p: &mut Projectile,
+    world: &mut World,
+    rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+    disco: [u8; 3],
+) {
     // `:40583-40585` — the target torch tile → world coordinates (the
     // tile's centre, `Point.ToWorldCoordinates()` = `(x*16+8, y*16+8)`).
     let tx = p.ai[1] as i32;
@@ -261,6 +273,42 @@ pub(crate) fn ai_torch_god_helper(p: &mut Projectile, world: &mut World, rng: &m
         p.kill_time_left = p.time_left;
         p.active = false;
         p.time_left = 0;
+        // A04-0148 / `Projectile.cs:40595` → `Kill_Inner` `:72115-72136`:
+        // the 1084 burst (40× `Dust.NewDust(position, 4, 4, TorchID.Dust[(int)ai[0]],
+        // 0, 0, 100)`, the per-dust `Next(3) != 0` noGravity pick, `velocity
+        // *= 2.5`, the id-66 disco colour + noGravity) spends its draws
+        // BEFORE the tail's 4-dust loop (`:40602-40620`).
+        let kill_dust = TORCH_DUST[(p.ai[0] as usize).min(TORCH_DUST.len() - 1)];
+        for _ in 0..40 {
+            let idx = dust.new_dust(
+                &mut crate::projectile_trail_dust::DustDraw(&mut *rng),
+                dust_ctx,
+                world,
+                p.pos,
+                4,
+                4,
+                kill_dust,
+                0.0,
+                0.0,
+                100,
+                tr_core::particles::Color::default(),
+                1.0,
+            );
+            let no_gravity = rng.next_range(0, 3) != 0; // `:72124`
+            if let Some(d) = dust.slots_mut().get_mut(idx) {
+                if no_gravity {
+                    d.no_gravity = true;
+                }
+                d.velocity *= 2.5;
+                if kill_dust == 66 {
+                    d.color = tr_core::particles::Color::new(disco[0], disco[1], disco[2], 255);
+                    d.no_gravity = true;
+                }
+            }
+        }
+        // A04-0147's death-hook flag: the deferred 1084 snapshot must not
+        // drain this death's burst a second time (reset per spawn/type set).
+        p.kill_dust_emitted = true;
     }
     // `:40597-40601` — the one-shot Item8 cue latch.
     if p.local_ai[0] == 0.0 {
@@ -493,11 +541,19 @@ pub(crate) fn ai_glacier_fang_shot_pre(
 /// call so the damage walk's crit/DamageVar draws stay ahead of the burst and
 /// trail dust draws (c17775/c17776). `num` is the pre-increment `ai[0]`
 /// snapshot the charge-tick trail gate reads (`:37641`).
+/// A04-0149 — the `CanHit` `Kill()` at `:37598` runs `Kill_Inner` synchronously
+/// (`:77084-77098`, the 1115 dust burst): the burst is emitted inline HERE
+/// (`dust`/`dust_ctx`), BEFORE the 15-dust release burst (`:37600-37610`) and
+/// the trail, and sets `kill_dust_emitted` so the death hook skips the
+/// deferred 1115 snapshot for this death only (other 1115 deaths still drain
+/// through the death-dust lane).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn ai_glacier_fang_shot_post(
     p: &mut Projectile,
     world: &World,
     rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
     num: f32,
     just_released: bool,
     release_branch: bool,
@@ -521,6 +577,40 @@ pub(crate) fn ai_glacier_fang_shot_post(
                 p.kill_time_left = p.time_left;
                 p.active = false;
                 p.time_left = 0;
+                // A04-0149 / `Projectile.cs:37598` → `Kill_Inner`
+                // `:77084-77098`: `num717 = Remap(ai[0], 0, 60, 0, 1)`,
+                // `num718 = 10 + (int)(20 * num717)`, each dust-197
+                // `Dust.NewDust(position, width, height, 197)` then
+                // `velocity *= 1 + num717 * 2`, `velocity += vel * NextFloat()
+                // * num717`, noGravity. Spends its draws ahead of the
+                // release burst below.
+                let t = remap(p.ai[0], 0.0, 60.0, 0.0, 1.0);
+                let count = 10 + (20.0 * t) as i32;
+                for _ in 0..count {
+                    let idx = dust.new_dust(
+                        &mut crate::projectile_trail_dust::DustDraw(&mut *rng),
+                        dust_ctx,
+                        world,
+                        p.pos,
+                        p.w as i32,
+                        p.h as i32,
+                        197,
+                        0.0,
+                        0.0,
+                        0,
+                        tr_core::particles::Color::default(),
+                        1.0,
+                    );
+                    let roll = rng.next_float();
+                    if let Some(d) = dust.slots_mut().get_mut(idx) {
+                        d.velocity *= 1.0 + t * 2.0;
+                        d.velocity += p.vel * roll * t;
+                        d.no_gravity = true;
+                    }
+                }
+                // A04-0147's death-hook flag: skip the deferred 1115 snapshot
+                // for this inline death (reset per spawn/type set).
+                p.kill_dust_emitted = true;
             }
             // `:37600-37610` — the 15-dust release burst: each rolls
             // `Next(2)`; the taken branch spawns a type-197
@@ -1081,14 +1171,19 @@ pub(crate) fn ai_remote_control_car(
         let flag2 = bits & (1 << 4) != 0; // the jump latch
         let mut flag3 = bits & (1 << 5) != 0; // the fly mode
         let mut out: u8 = 0;
+        // A05-0075 / `Projectile.cs:38747` — `LocalInputCache` via
+        // `sync_input` (the raw snapshot before the operating-entity zeroing).
         let (cl, cr, cu, cd, cj) = match player {
-            Some(pl) => (
-                pl.control_left,
-                pl.control_right,
-                pl.control_up,
-                pl.control_down,
-                pl.control_jump,
-            ),
+            Some(pl) => {
+                let c = pl.sync_input();
+                (
+                    c.control_left,
+                    c.control_right,
+                    c.control_up,
+                    c.control_down,
+                    c.control_jump,
+                )
+            }
             None => (false, false, false, false, false),
         };
         if cl {
@@ -1628,13 +1723,16 @@ fn walk_down_slope(
 /// `who_am_i` is the slot index (the C#'s `base.whoAmI` — the petting
 /// target match `player.petting.proj == base.whoAmI`, `:39162`). The dig's
 /// `PickTile` calls ride the [`DigtoiseDig`] intent out to the App drain
-/// (the pool cannot borrow the hit-tile book).
+/// (the pool cannot borrow the hit-tile book). `update_count` is the pool's
+/// `Main.GameUpdateCount` stand-in for the 60-tick net cadence (`:39142`,
+/// A04-0150).
 pub(crate) fn ai_digtoise(
     p: &mut Projectile,
     who_am_i: usize,
     world: &World,
     player: Option<&crate::player::Player>,
     rng: &mut dyn DropRng,
+    update_count: u64,
 ) -> Vec<(i32, i32)> {
     let mut digs = Vec::new();
     // `:39119` — the out-of-world kill (20-tile fluff).
@@ -1678,12 +1776,15 @@ pub(crate) fn ai_digtoise(
         p.time_left = 0;
         return digs;
     }
-    // `:39142-39145` — `if ((Main.GameUpdateCount + whoAmI) % 60 * 10 == 0)
-    // netUpdate = true`: the 60-tick net cadence is NOT ported (single-player
-    // only, no field here); the dispatch's 204 arm does not set `net_update`
-    // either. Recorded as a net-only divergence, not a false wiring claim.
-    // `:39146` — the section-load probe (the MP skip; the single-
-    // player IsTileLoaded folds true, so no velocity zero).
+    // A04-0150 / `:39142-39145` — `if ((Main.GameUpdateCount + whoAmI) % 60 * 10 == 0L)
+    // netUpdate = true;`. `update_count` is the pool's `ProjectilePool::update_count`
+    // (`Main.GameUpdateCount` stand-in) threaded by the dispatch.
+    if (update_count.wrapping_add(who_am_i as u64) % 60) * 10 == 0 {
+        p.net_update = true;
+    }
+    // `:39146` — the section-load probe: the client's `IsTileLoaded` gate is
+    // replaced by the host `RemoteClient.CheckSection(owner, point, 0)` queue
+    // in the pool dispatch (`pending_section_checks`, A09-0188).
     let point = {
         let bottom = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h);
         let probe = bottom + Vec2::new(0.0, -15.0);
@@ -2042,16 +2143,13 @@ pub(crate) fn do_pal_appear_effect(
 /// hand anchor (`:70775-70788` — the caller resolves it off the owner
 /// snapshot; `None` = no owner link, the bolt starts at the centre).
 /// The particle/orchestrator bodies are the skip. The 1091/1117's leafy-
-/// tree-top greek-fire spawn (`:70846-70853`) rides the returned spawn
-/// list.
+/// tree-top greek-fire spawn (`:71999-72007`) is NOT rolled here: A04-0132
+/// moved it to [`storm_lightning_leafy_spawns`] (local-owner-gated, called by
+/// `projectile.rs::storm_lightning_death` after `Damage()` in the C# order).
 ///
 /// Returns `(hitbox, spawns)`: the bolt's `MultiPointHitbox` (the boxed
-/// `Damage()` seam reads it through `damage_pve_boxed`'s 203 arm) and the
-/// greek-fire spawns `(kind, x, y, vx, vy)` (the 400-402 trio,
-/// `timeLeft /= 3` applied by the caller). `x`/`y` are the TOP-LEFT the
-/// pool's `spawn_with_data_owned` takes: the C# `NewProjectile(..., Center,
-/// ...)` centres the new row by half its size (`Projectile.cs:10943-10944`),
-/// so the half-size offset is applied here (`:72003`, c1904).
+/// `Damage()` seam reads it through `damage_pve_boxed`'s 203 arm) and an
+/// always-empty spawn list kept for the existing callers/tests.
 ///
 /// The liquid self-hurt (`Projectile.cs:71989-71992`, the 1117's
 /// `localAI[0] == 3 && owner == Main.myPlayer` -> `SelfHurtPlayers()`)
@@ -2065,7 +2163,7 @@ pub(crate) fn storm_lightning_kill(
     rng: &mut dyn DropRng,
 ) -> (crate::lightning_generator::MultiPointHitbox, Vec<(u16, f32, f32, f32, f32)>) {
     use crate::lightning_generator::{LightningGenerator, MultiPointHitbox};
-    let mut spawns = Vec::new();
+    let spawns = Vec::new();
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
     if p.kind == 1122 {
         // `:70788-70797` — the Arc Surge: the hand→centre bolt, then
@@ -2130,21 +2228,45 @@ pub(crate) fn storm_lightning_kill(
     // (`projectile.rs::storm_lightning_death`) right after
     // `damage_pve_boxed_world` (the C# order: `Damage()` then the self-hurt).
     // `:71999-72007` (`:72001-72006`) — the leafy-tree-top greek-fire spawn
-    // (NOT the 1117): Next(2,6) fires, each NextVector2Circular(5,3) +
-    // Next(3); the C# passes `Center` to `NewProjectile`, which centres the
-    // new row by half its size, so the top-left is pushed here (c1904).
-    let flag7 = p.kind != 1117;
-    if flag7 && p.owner == 0 && tile.is_some_and(is_tile_a_leafy_tree_top) {
-        let count = rng.next_range(2, 6);
-        for _ in 0..count {
-            let v = next_vector2_circular(rng, 5.0, 3.0);
-            let kind = 400 + rng.next_range(0, 3) as u16;
-            let (half_w, half_h) = crate::projectile::proj_data(kind)
-                .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
-            spawns.push((kind, center.x - half_w, center.y - half_h, v.x, v.y));
+    // (NOT the 1117) runs AFTER `Damage()` in the C# order and is gated on
+    // `owner == Main.myPlayer`; it lives in [`storm_lightning_leafy_spawns`],
+    // called by `projectile.rs::storm_lightning_death` after the boxed walk
+    // (A04-0132: the old `p.owner == 0` gate here was a local-slot-0 hack).
+    (MultiPointHitbox::new((16, 16), bolt.positions), spawns)
+}
+
+/// A04-0132 / `Projectile.cs:71999-72007` — the 1091 Storm Lightning's
+/// leafy-tree-top greek-fire spawn (`:72001-72006`; NOT the 1117, `flag9`):
+/// gated on `owner == Main.myPlayer` (`local_owner`) and rolled AFTER
+/// `Damage()` (the caller runs it after `damage_pve_boxed_world`). Next(2, 6)
+/// fires, each NextVector2Circular(5, 3) + Next(3) kind pick; the C# passes
+/// `Center` to `NewProjectile`, which centres the new 400-402 row by half its
+/// size (`:10943-10944`), so the TOP-LEFT is returned (c1904).
+pub(crate) fn storm_lightning_leafy_spawns(
+    p: &Projectile,
+    local_owner: u8,
+    world: &World,
+    rng: &mut dyn DropRng,
+) -> Vec<(u16, f32, f32, f32, f32)> {
+    let mut spawns = Vec::new();
+    // `flag9 = type != 1117`; the surviving type is 1091 StormLightning.
+    if p.kind == 1091 && p.owner == local_owner {
+        let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+        // `Framing.GetTileSafely(Vector2)` (`:71977`): divide by 16f,
+        // truncate toward zero (c1904).
+        let (tx, ty) = tile_safely_of(center);
+        if world.tile(tx, ty).is_some_and(is_tile_a_leafy_tree_top) {
+            let count = rng.next_range(2, 6);
+            for _ in 0..count {
+                let v = next_vector2_circular(rng, 5.0, 3.0);
+                let kind = 400 + rng.next_range(0, 3) as u16;
+                let (half_w, half_h) = crate::projectile::proj_data(kind)
+                    .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
+                spawns.push((kind, center.x - half_w, center.y - half_h, v.x, v.y));
+            }
         }
     }
-    (MultiPointHitbox::new((16, 16), bolt.positions), spawns)
+    spawns
 }
 
 /// `SpawnLightningLiquidElectrificationParticles` (`Projectile.cs:80284-80309`):
@@ -2263,14 +2385,15 @@ fn is_tile_a_leafy_tree_top(t: &tr_core::tile::Tile) -> bool {
 /// `type == 1084` arm): `num17 = TorchID.Dust[(int)ai[0]]`, 40 dust, each
 /// `Dust.NewDust(..., 4, 4, num17, 0, 0, 100)` spending its six `NewDust`
 /// internals + the per-type `Next(-10, 6)` tweak (`Dust.cs:177-197`,
-/// `:221-226`) before the `Next(3)` noGravity pick (`:72124`). The LIVE arm
-/// (bodies + draws) now runs in the death-dust lane
-/// (`projectile_death_dust.rs`, `1084`), which owns the stream; this
-/// draw-only helper is kept as the c17827/c17831/c17832 witness of the
-/// NewDust-internals + Next(3) sequence and is no longer called from the
-/// Kill hook. The 1098/1123 (`:71901-71910`) and 1020/1105 (`:72009-72062`)
-/// and 1115 (`:77084-77098`) bursts are owned by the death-dust lane, so no
-/// inline helper exists for them here.
+/// `:221-226`) before the `Next(3)` noGravity pick (`:72124`). The LIVE arrival
+/// arm (bodies + draws) runs inline in [`ai_torch_god_helper`] ahead of the
+/// 4-dust trail (A04-0148); non-arrival 1084 deaths still run through the
+/// death-dust lane (`projectile_death_dust.rs`, `1084`). This draw-only helper
+/// is kept as the c17827/c17831/c17832 witness of the NewDust-internals +
+/// Next(3) sequence and is not called from the Kill hook. The 1098/1123
+/// (`:71901-71910`) and 1020/1105 (`:72009-72062`) and 1115 (`:77084-77098`)
+/// bursts are owned by the death-dust lane (1115's occluded-release kill is
+/// inline in [`ai_glacier_fang_shot_post`], A04-0149).
 #[allow(dead_code)] // test-only witness: the live 1084 arm is death_bursts' 1084
 pub(crate) fn torch_god_helper_kill_draws(p: &Projectile, rng: &mut dyn DropRng) {
     let dust_type = TORCH_DUST[(p.ai[0] as usize).min(TORCH_DUST.len() - 1)];
@@ -2293,6 +2416,17 @@ mod tests {
 
     fn air() -> World {
         World::new("t".into(), 200, 200)
+    }
+
+    fn spawn_ctx(w: &World) -> tr_core::particles::SpawnCtx {
+        tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * 16.0, w.height as f32 * 16.0),
+            max_dust_to_draw: 6000,
+        }
     }
 
     /// A bare slot carrying its SetDefaults row slice (the special-bullets
@@ -2422,13 +2556,57 @@ mod tests {
         // Place the helper within 16 px of the torch centre (328, 328).
         p.pos = Vec2::new(326.0, 326.0);
         let mut rng = FastRandom::new(7);
-        ai_torch_god_helper(&mut p, &mut w, &mut rng);
+        let ctx = spawn_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
+        ai_torch_god_helper(&mut p, &mut w, &mut rng, &mut dust, &ctx, [0, 0, 0]);
+        assert!(p.kill_dust_emitted, "A04-0148: the arrival kill ran inline");
         assert!(!p.active, ":39926");
         assert_eq!(p.vel, Vec2::ZERO, ":39920");
         assert_eq!(w.tiles[i].frame_y, 66, "ai[0]*22 = 3*22 (:39923)");
         // `:40590-40594` — the reframe never touches `netUpdate` (the C#
         // sends `NetMessage.SendTileSquare` instead; c1898).
         assert!(!p.net_update, "C# AI_202 never sets netUpdate");
+        let active = dust.slots().iter().filter(|d| d.active).count();
+        assert_eq!(active, 40, "A04-0148: the 1084 Kill burst bodies at the kill point");
+    }
+
+    /// A04-0148 / `Projectile.cs:40595` → `:72115-72136` — on the arrival
+    /// tick the 1084 `Kill()` 40-dust burst spends its draws BEFORE the AI
+    /// tail's 4-dust trail (`:40602-40620`), not after it.
+    #[test]
+    fn a04_0148_torch_helper_kill_burst_draws_precede_the_trail() {
+        let mut w = air();
+        let i = w.index(20, 20);
+        w.tiles[i].kind = 4;
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut p = slot(TORCH_GOD_HELPER);
+        p.ai[0] = 3.0; // TorchID.Dust[3] = 61 (per-type tweak: Next(-10, 6))
+        p.ai[1] = 20.0;
+        p.ai[2] = 20.0;
+        p.pos = Vec2::new(326.0, 326.0);
+        let mut rng = FastRandom::new(7);
+        let ctx = spawn_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
+        ai_torch_god_helper(&mut p, &mut w, &mut rng, &mut dust, &ctx, [0, 0, 0]);
+        assert!(p.kill_dust_emitted);
+        // Expected stream: 40× (six NewDust internals + the type-61 tweak +
+        // Next(3)), THEN 4× (the same six + tweak + Next(3)) trail.
+        let mut exp = FastRandom::new(7);
+        let mut spend = |count: usize| {
+            for _ in 0..count {
+                exp.next_range(0, 1); // position X: max(4, 5) - 4
+                exp.next_range(0, 1); // position Y
+                exp.next_range(-20, 21); // velocity X
+                exp.next_range(-20, 21); // velocity Y
+                exp.next_range(0, 3); // frame Y
+                exp.next_range(-20, 21); // scale
+                exp.next_range(-10, 6); // Dust.cs:221-226 tweak (id 61)
+                exp.next_range(0, 3); // noGravity pick
+            }
+        };
+        spend(40); // Kill_Inner 1084 burst first
+        spend(4); // AI tail trail second
+        assert_eq!(rng.seed, exp.seed, ":40595 bursts before :40602 trail");
     }
 
     /// AI_203: the target lock + the MoveTowards + the age kill.
@@ -2758,15 +2936,20 @@ mod tests {
         assert!(just_released && release_branch, ":37573");
         assert_eq!(p.wants_sound, Some((2, 201, 165.0, 165.0, 0.2, 1.0)), ":37576");
         let (px, py) = pl.center();
+        let ctx = spawn_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
         ai_glacier_fang_shot_post(
             &mut p,
             &w,
             &mut rng,
+            &mut dust,
+            &ctx,
             pre_ai0,
             just_released,
             release_branch,
             Vec2::new(px, py),
         );
+        assert!(!p.kill_dust_emitted, "can_hit true → no inline 1115 kill burst");
         assert_eq!(p.ai[1], 1.0, ":37575");
         // num5 = Remap(60, 0, 60, 0, 1) = 1 → damage ×4, kb ×4, penetrate 3.
         assert_eq!(p.damage, 40, ":37590");
@@ -2775,6 +2958,78 @@ mod tests {
         assert_eq!(p.extra_updates, 2, ":37612-37616");
         assert!(p.tile_collide, ":37617");
         assert!(p.active, "the clear line to the owner keeps the shot");
+    }
+
+    /// A04-0149 / `Projectile.cs:37598` → `Kill_Inner` `:77084-77098` — on the
+    /// release tick with the owner occluded (`can_hit` false) the 1115 dust
+    /// burst spends its draws BEFORE the 15-dust release burst and the trail.
+    #[test]
+    fn a04_0149_glacier_fang_kill_burst_draws_precede_the_release_burst() {
+        let mut w = air();
+        // One solid tile between the owner centre and the shot centre makes
+        // Collision.CanHit false (the tile walk steps onto (6, 10)).
+        let i = w.index(6, 10);
+        w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut p = slot(GLACIER_FANG_SHOT); // 10×10 row box
+        p.ai[0] = 60.0; // full charge → t = 1, count = 30
+        p.ai[1] = 1.0; // already released
+        p.vel = Vec2::new(8.0, 0.0);
+        p.pos = Vec2::new(160.0, 160.0); // centre (165, 165) = tile (10, 10)
+        let mut rng = FastRandom::new(7);
+        let ctx = spawn_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
+        ai_glacier_fang_shot_post(
+            &mut p,
+            &w,
+            &mut rng,
+            &mut dust,
+            &ctx,
+            60.0,
+            true,
+            true,
+            Vec2::new(48.0, 165.0), // tile (3, 10), solid tile (6, 10) between
+        );
+        assert!(p.kill_dust_emitted, "the occluded release kills inline");
+        assert!(!p.active, ":37598");
+        let active = dust.slots().iter().filter(|d| d.active).count();
+        assert_eq!(active, 30, "10 + (int)(20 * 1) = 30 dust-197 bodies");
+        // Expected stream: 30× (six NewDust internals for type 197 + the
+        // velocity NextFloat), then the 15-dust release loop (Next(2), taken
+        // branch: six internals + 2 + 1), then the trail gate Next(3) with
+        // its taken branch (six internals; ai[1] == 1 → no circular pair).
+        let mut exp = FastRandom::new(7);
+        for _ in 0..30 {
+            exp.next_range(0, 6); // position X: w=10 → Next(6)
+            exp.next_range(0, 6); // position Y
+            exp.next_range(-20, 21); // velocity X
+            exp.next_range(-20, 21); // velocity Y
+            exp.next_range(0, 3); // frame Y
+            exp.next_range(-20, 21); // scale
+            exp.next_float(); // `:77095` velocity blend
+        }
+        for _ in 0..15 {
+            if exp.next_range(0, 2) == 0 {
+                exp.next_range(0, 6);
+                exp.next_range(0, 6);
+                exp.next_range(-20, 21);
+                exp.next_range(-20, 21);
+                exp.next_range(0, 3);
+                exp.next_range(-20, 21);
+                exp.next_float(); // NextVector2Unit angle `:1290`
+                exp.next_float(); // radius
+                exp.next_float(); // `:37608` velocity blend
+            }
+        }
+        if exp.next_range(0, 3) == 0 {
+            exp.next_range(0, 6);
+            exp.next_range(0, 6);
+            exp.next_range(-20, 21);
+            exp.next_range(-20, 21);
+            exp.next_range(0, 3);
+            exp.next_range(-20, 21);
+        }
+        assert_eq!(rng.seed, exp.seed, ":37598 Kill burst before :37600 release burst");
     }
 
     /// AI_204: the idle appear fades the alpha in and counts to the dig.
@@ -2789,16 +3044,43 @@ mod tests {
         let mut pl = crate::player::Player::spawn(&air());
         pl.held_item_kind = 5667; // the matching staff keeps it alive
         let mut rng = FastRandom::new(7);
-        let digs = ai_digtoise(&mut p, 0, &air(), Some(&pl), &mut rng);
+        let digs = ai_digtoise(&mut p, 0, &air(), Some(&pl), &mut rng, 0);
         assert!(digs.is_empty(), "the idle state digs nothing");
         assert_eq!(p.alpha, 240, "DoPalAppearEffect -15 (:39464)");
         assert_eq!(p.ai[1], 1.0, ":39213");
         assert_eq!(p.time_left, 2, ":39136");
         // 180 ticks: the idle → dig-down transition.
         for _ in 0..179 {
-            ai_digtoise(&mut p, 0, &air(), Some(&pl), &mut rng);
+            ai_digtoise(&mut p, 0, &air(), Some(&pl), &mut rng, 0);
         }
         assert_eq!(p.ai[0], 1.0, ":39214-39218");
+    }
+
+    /// A04-0150 / `Projectile.cs:39142-39145` — the Digtoise's 60-tick network
+    /// sync cadence: `(Main.GameUpdateCount + whoAmI) % 60 * 10 == 0` sets
+    /// `netUpdate = true`; off-cadence ticks leave it untouched.
+    #[test]
+    fn a04_0150_digtoise_net_sync_cadence() {
+        let w = air();
+        let mut pl = crate::player::Player::spawn(&w);
+        pl.held_item_kind = 5667;
+        // whoAmI = 7 fires at GameUpdateCount ≡ 53 (mod 60); whoAmI = 0 at ≡ 0.
+        for (who, update_count, want) in [
+            (7usize, 53u64, true),
+            (7, 113, true),
+            (7, 54, false),
+            (0, 0, true),
+            (0, 60, true),
+            (0, 1, false),
+        ] {
+            let mut p = slot(DIGTOISE);
+            p.pos = Vec2::new(320.0, 320.0);
+            p.alpha = 255;
+            p.net_update = false;
+            let mut rng = FastRandom::new(7);
+            ai_digtoise(&mut p, who, &w, Some(&pl), &mut rng, update_count);
+            assert_eq!(p.net_update, want, "who {who} count {update_count}");
+        }
     }
 
     /// W4-d21 fold 2 — `Projectile.IsInteractable` (`Projectile.cs:80583-
@@ -2867,7 +3149,7 @@ mod tests {
         pl.petting.is_petting = true;
         pl.petting.proj = 0;
         let mut rng = FastRandom::new(7);
-        ai_digtoise(&mut p, 0, &air(), Some(&pl), &mut rng);
+        ai_digtoise(&mut p, 0, &air(), Some(&pl), &mut rng, 0);
         assert_eq!(p.ai[0], 5.0, ":39169");
         assert_eq!(p.ai[1], 1.0, "the appear branch increments (:39213)");
         // The pet faces the player: pet centre right → direction -1 (:39166).
@@ -2877,7 +3159,7 @@ mod tests {
         // Drop the petting → the else-if reset returns to idle (:39174-39180).
         pl.petting.is_petting = false;
         p.wants_sound = None;
-        ai_digtoise(&mut p, 0, &air(), Some(&pl), &mut rng);
+        ai_digtoise(&mut p, 0, &air(), Some(&pl), &mut rng, 0);
         assert_eq!(p.ai[0], 0.0, "the reset (:39178)");
     }
 
@@ -2893,7 +3175,7 @@ mod tests {
         pl.held_item_kind = 5667;
         let mut rng = FastRandom::new(7);
         // 0 -> -1: PalSummon (`:39187-39190`).
-        ai_digtoise(&mut p, 0, &air(), Some(&pl), &mut rng);
+        ai_digtoise(&mut p, 0, &air(), Some(&pl), &mut rng, 0);
         assert_eq!(p.sound_delay, -1);
         assert_eq!(
             p.wants_sound,
@@ -2903,7 +3185,7 @@ mod tests {
         // -19 -> -20: PalDigtoise (`:39183-39186`).
         p.wants_sound = None;
         p.sound_delay = -19;
-        ai_digtoise(&mut p, 0, &air(), Some(&pl), &mut rng);
+        ai_digtoise(&mut p, 0, &air(), Some(&pl), &mut rng, 0);
         assert_eq!(p.sound_delay, -20);
         assert_eq!(
             p.wants_sound,
@@ -2913,7 +3195,7 @@ mod tests {
         // Any other value stays silent.
         p.wants_sound = None;
         p.sound_delay = -5;
-        ai_digtoise(&mut p, 0, &air(), Some(&pl), &mut rng);
+        ai_digtoise(&mut p, 0, &air(), Some(&pl), &mut rng, 0);
         assert_eq!(p.sound_delay, -6);
         assert_eq!(p.wants_sound, None);
     }
@@ -2943,7 +3225,7 @@ mod tests {
         let mut pl = crate::player::Player::spawn(&air());
         pl.held_item_kind = 5667;
         let mut rng = FastRandom::new(7);
-        let digs = ai_digtoise(&mut p, 0, &w, Some(&pl), &mut rng);
+        let digs = ai_digtoise(&mut p, 0, &w, Some(&pl), &mut rng, 0);
         assert!(digs.is_empty(), "ai[1] = 42 < 70 returns before the cell scan");
         assert_eq!(p.sound_delay, 10, ":39335 — the cooldown re-arm");
         assert_eq!(
@@ -3112,7 +3394,9 @@ mod tests {
         p.pos = Vec2::new(160.0, 160.0);
         p.ai[2] = 42.0;
         let mut rng = FastRandom::new(7);
-        let (_, spawns) = storm_lightning_kill(&mut p, &w, None, &mut rng);
+        // A04-0132: the leafy roll moved to `storm_lightning_leafy_spawns`
+        // (local-owner-gated, run after Damage by the caller).
+        let spawns = storm_lightning_leafy_spawns(&p, 0, &w, &mut rng);
         assert!(!spawns.is_empty(), "the leafy-tree-top arm fired");
         let mut exp = FastRandom::new(7);
         let count = exp.next_range(2, 6);

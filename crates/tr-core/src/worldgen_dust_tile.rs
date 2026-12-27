@@ -674,19 +674,20 @@ fn tile_ladder_frames2(t: &Tile, num: i32) -> i32 {
 /// out-of-bounds index and the walk stops there - a deliberate safe
 /// deviation that only differs out of bounds (never in normal play).
 ///
-/// The bubble 379 is SOLID here, as `Main.tileSolid[379]` is `true`
-/// in the WorldGen half of the tick: `Main.cs:18079` restores it right
-/// before `UpdateWorld` (`Main.cs:18388`), and `Liquid.Update` forces
-/// it true (`Liquid.cs:453`). The type-5/323 ground walks
+/// The bubble 379 is SOLID in the WorldGen half of the tick:
+/// `Main.cs:18079` restores `Main.tileSolid[379]` right before
+/// `UpdateWorld` (`Main.cs:18388`), and `Liquid.Update` forces it true
+/// (`Liquid.cs:453`). The type-5/323 ground walks
 /// (`WorldGen.cs:68883`/`:68929`) run from `KillTile` in that half
 /// (`CheckTree`/`CheckPalmTree` at `WorldGen.cs:87471`/`:87504`, plus
 /// generation), so they stop on a bubble tile like any other solid.
-/// (The entity-window `tileSolid[379] = false` at `Main.cs:18033` is
-/// not modelled: the port has a static `TILE_SOLID`.)
+/// `A06-0023`: the predicate reads the live `World::tile_solid_live`
+/// table, so the entity-window `tileSolid[379] = false` (`Main.cs:18033`,
+/// `World::tile_solid_379`) is honoured on entity-half kills too.
 fn walk_stops(world: &World, x: i32, y: i32) -> bool {
     match world.tile(x, y) {
         None => true,
-        Some(t) => t.active() && td::TILE_SOLID.has(t.kind),
+        Some(t) => t.active() && world.tile_solid_live(t.kind),
     }
 }
 
@@ -1652,9 +1653,13 @@ fn kill_tile_make_tile_dust_inner(
             Color::new(disco.0, disco.1, disco.2, 255),
             1.0,
         );
-        let d = dust.slot_mut(idx);
-        d.no_gravity = true;
-        d.no_light_emittance = true;
+        // A06-0121 / `WorldGen.cs:69842-69844`: skip the sentinel write on a
+        // scratch pool without slot 6000 (full pool writes it like C#).
+        if idx != DUST_SENTINEL || dust.slots().len() > DUST_SENTINEL {
+            let d = dust.slot_mut(idx);
+            d.no_gravity = true;
+            d.no_light_emittance = true;
+        }
         return idx;
     }
     // `WorldGen.cs:69847-69856` — the 518 liquid lift.
@@ -1683,11 +1688,14 @@ fn kill_tile_make_tile_dust_inner(
         let idx = dust.new_dust(
             rng, ctx, world, pos, 16, 16, 5, 0.0, 0.0, 100, Color::default(), 1.0,
         );
-        let d = dust.slot_mut(idx);
-        d.scale = 1.5;
-        d.no_gravity = true;
-        d.velocity *= 1.65;
-        d.fade_in = 1.6;
+        // A06-0121 / `WorldGen.cs:69859-69863`.
+        if idx != DUST_SENTINEL || dust.slots().len() > DUST_SENTINEL {
+            let d = dust.slot_mut(idx);
+            d.scale = 1.5;
+            d.no_gravity = true;
+            d.velocity *= 1.65;
+            d.fade_in = 1.6;
+        }
         return idx;
     }
     // `WorldGen.cs:69866-69871` — the 160/692 disco puff.
@@ -1706,7 +1714,10 @@ fn kill_tile_make_tile_dust_inner(
             Color::new(disco.0, disco.1, disco.2, 255),
             0.75,
         );
-        dust.slot_mut(idx).no_gravity = true;
+        // A06-0121 / `WorldGen.cs:69868-69869`.
+        if idx != DUST_SENTINEL || dust.slots().len() > DUST_SENTINEL {
+            dust.slot_mut(idx).no_gravity = true;
+        }
         return idx;
     }
     // `WorldGen.cs:69872-69876` — the 323 palm offset (frameY rides X).
@@ -1743,17 +1754,20 @@ fn kill_tile_make_tile_dust_inner(
         let idx = dust.new_dust(
             rng, ctx, world, pos, 16, 16, 213, sx, sy, 0, Color::default(), 1.0,
         );
-        let d = dust.slot_mut(idx);
-        d.no_gravity = true;
-        d.fade_in = d.scale
-            + 1.0
-            + 0.01
-                * match gen_rng.as_mut() {
-                    Some(g) => &mut **g,
-                    None => &mut *rng,
-                }
-                .next_range(0, 51) as f32;
-        d.no_gravity = true;
+        // A06-0121 / `WorldGen.cs:69880-69882`: the genRand fadeIn draw is an
+        // argument of the assignment, so it runs even on a refused spawn;
+        // only the sentinel write is skipped on a scratch pool.
+        let fade_roll = match gen_rng.as_mut() {
+            Some(g) => &mut **g,
+            None => &mut *rng,
+        }
+        .next_range(0, 51) as f32;
+        if idx != DUST_SENTINEL || dust.slots().len() > DUST_SENTINEL {
+            let d = dust.slot_mut(idx);
+            d.no_gravity = true;
+            d.fade_in = d.scale + 1.0 + 0.01 * fade_roll;
+            d.no_gravity = true;
+        }
         return idx;
     }
     // `WorldGen.cs:69885-69890` — the gem-sparkle flag2 arm.
@@ -1761,7 +1775,10 @@ fn kill_tile_make_tile_dust_inner(
         let idx = dust.new_dust(
             rng, ctx, world, pos, 16, 16, num, 0.0, 0.0, 75, Color::default(), 0.75,
         );
-        dust.slot_mut(idx).no_light = true;
+        // A06-0121 / `WorldGen.cs:69887-69888`.
+        if idx != DUST_SENTINEL || dust.slots().len() > DUST_SENTINEL {
+            dust.slot_mut(idx).no_light = true;
+        }
         return idx;
     }
     // `WorldGen.cs:69891-69894` — the blue family.
@@ -1803,7 +1820,10 @@ fn kill_tile_make_tile_dust_inner(
         let idx = dust.new_dust(
             rng, ctx, world, pos, 16, 16, num, 0.0, 0.0, 75, Color::default(), 0.75,
         );
-        dust.slot_mut(idx).no_light = true;
+        // A06-0121 / `WorldGen.cs:69901-69902`.
+        if idx != DUST_SENTINEL || dust.slots().len() > DUST_SENTINEL {
+            dust.slot_mut(idx).no_light = true;
+        }
         return idx;
     }
     // `WorldGen.cs:69905-69910` — the torch-disco arm. The C# float ctor
@@ -1830,7 +1850,10 @@ fn kill_tile_make_tile_dust_inner(
             Color::new(ch(disco.0), ch(disco.1), ch(disco.2), 255),
             1.0,
         );
-        dust.slot_mut(idx).no_gravity = true;
+        // A06-0121 / `WorldGen.cs:69907-69908`.
+        if idx != DUST_SENTINEL || dust.slots().len() > DUST_SENTINEL {
+            dust.slot_mut(idx).no_gravity = true;
+        }
         return idx;
     }
     // `WorldGen.cs:69911-69915` — the 139 family: the Main.rand.Next(4) argument
@@ -1846,7 +1869,10 @@ fn kill_tile_make_tile_dust_inner(
         let idx = dust.new_dust(
             rng, ctx, world, pos, 16, 16, num, 0.0, 0.0, 0, Color::default(), 1.0,
         );
-        dust.slot_mut(idx).velocity *= 0.4;
+        // A06-0121 / `WorldGen.cs:69918-69919`.
+        if idx != DUST_SENTINEL || dust.slots().len() > DUST_SENTINEL {
+            dust.slot_mut(idx).velocity *= 0.4;
+        }
         return idx;
     }
     // `WorldGen.cs:69922` — the plain tail.
@@ -2240,6 +2266,51 @@ mod tests {
             400, 100, &t, (0, 0, 0), &mut rng, &mut gen_rng, &mut pool, &c, &w,
         );
         assert_eq!(pool.slot(idx).dust_type, 7);
+    }
+
+    /// A06-0121 — every post-spawn `Main.dust[idx]` write arm must skip the
+    /// sentinel write on a scratch `with_slots(n)` pool (no slot 6000) while
+    /// still returning 6000; the full pool keeps the C# sentinel write.
+    #[test]
+    fn a06_0121_scratch_pool_sentinel_writes_skip() {
+        let w = world();
+        let c = ctx();
+        // (tile, gen seed) hitting each guarded arm: 627 moss-disco, 352 num5
+        // (seed 37 rolls Next(3)==0), 160 puff, 314 track, 178 flag2,
+        // 185 fx/36=19 fy=18 -> num 86, 4 torch-disco num 66, 722.
+        let cases: [(u16, i16, i16, i32); 8] = [
+            (627, 0, 0, 3),
+            (352, 0, 0, 37),
+            (160, 0, 0, 3),
+            (314, 0, 0, 3),
+            (178, 0, 0, 3),
+            (185, 19 * 36, 18, 3),
+            (4, 0, 14 * 22, 3),
+            (722, 0, 0, 3),
+        ];
+        for (kind, fx, fy, gen_seed) in cases {
+            let mut pool = DustPool::with_slots(0); // 1 slot (index 0), no 6000
+            let mut rng = UnifiedRandom::new(13);
+            let mut gen_rng = UnifiedRandom::new(gen_seed);
+            let t = tile(kind, fx, fy);
+            let idx = kill_tile_make_tile_dust(
+                400, 100, &t, (10, 20, 30), &mut rng, &mut gen_rng, &mut pool, &c, &w,
+            );
+            assert_eq!(idx, DUST_SENTINEL, "kind {kind} refused on scratch pool");
+        }
+        // The type-314 arm still consumes its genRand fadeIn draw on refusal.
+        let mut pool = DustPool::with_slots(0);
+        let mut rng = UnifiedRandom::new(13);
+        let mut gen_rng = UnifiedRandom::new(3);
+        let mut gtail = UnifiedRandom::new(3);
+        let t = tile(314, 0, 0);
+        let _ = kill_tile_make_tile_dust(
+            400, 100, &t, (10, 20, 30), &mut rng, &mut gen_rng, &mut pool, &c, &w,
+        );
+        let _ = gtail.next_range(-2, 3);
+        let _ = gtail.next_range(-2, 3);
+        let _ = gtail.next_range(0, 51);
+        streams_agree(&mut gen_rng, &mut gtail);
     }
 }
 

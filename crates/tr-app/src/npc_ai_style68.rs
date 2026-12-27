@@ -185,6 +185,9 @@ fn transform_core(npc: &mut Npc, world: &World, cands: &[TargetCandidate], ticke
     npc.net_update = true; // :8570
     npc.collide_x = false; // :8567-8568
     npc.collide_y = false;
+    // A02-0062 / NPC.cs:8582 — `timeLeft = activeTime` (750): the walker
+    // must NOT inherit the swimmer's expiring despawn countdown.
+    npc.despawn_timer = Npc::ACTIVE_TIME;
     npc.max_hp = 5; // the walker rows' lifeMax
     // :82079 — `position.Y -= height` (the NEW height).
     npc.y -= 26.0;
@@ -900,6 +903,40 @@ mod tests {
             // (`npc.rs:17490`) runs on this tick.
             assert!(!out.no_gravity, "SetDefaults' noGravity = false (:8575)");
         }
+    }
+
+    /// A02-0062 / `NPC.cs:8582` — the dry landing's `Transform` → `SetDefaults`
+    /// resets `timeLeft = activeTime` (750): the walker must not inherit the
+    /// swimmer's nearly expired `despawn_timer`. A wet landing (no Transform)
+    /// leaves the timer untouched.
+    #[test]
+    fn a02_0062_dry_landing_resets_despawn_timer_to_active_time() {
+        let w = air();
+        let players = [player(2000.0, 1000.0, 0.0, false)];
+        let c = ctx(&players);
+        let mut n = bird(363, 1000.0, 1000.0);
+        n.ai[0] = 1.0;
+        n.ai[1] = 299.0;
+        n.target = 0;
+        n.local_ai[3] = 1.0;
+        n.vy = 0.0; // grounded
+        n.despawn_timer = 12; // nearly expired swimmer
+        let out = ai_style_68(&mut n, 363, &w, &c, &mut UnifiedRandom::new(1));
+        assert!(out.transform.is_some(), "the dry landing transformed");
+        assert_eq!(n.despawn_timer, Npc::ACTIVE_TIME, "timeLeft = activeTime (750)");
+        assert_eq!(Npc::ACTIVE_TIME, 750);
+
+        // A wet landing zeroes the state but never transforms: the timer stays.
+        let mut n2 = bird(603, 1000.0, 1000.0);
+        n2.ai[0] = 1.0;
+        n2.ai[1] = 299.0;
+        n2.target = 0;
+        n2.local_ai[3] = 1.0;
+        n2.wet = true;
+        n2.despawn_timer = 12;
+        let out2 = ai_style_68(&mut n2, 603, &w, &c, &mut UnifiedRandom::new(1));
+        assert_eq!(out2.transform, None);
+        assert_eq!(n2.despawn_timer, 12, "no SetDefaults on a wet landing");
     }
 
     /// `NPC.cs:35113-35126` — a WET landing zeroes the state but never

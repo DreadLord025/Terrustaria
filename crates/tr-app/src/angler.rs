@@ -489,6 +489,20 @@ mod tests {
         assert_eq!(accumulate_golfing_score(900_000_000, 200_000_000), 1_000_000_000);
     }
 
+    /// A03-0091 / `Player.cs:4930-4934`: unchecked C# arithmetic wraps instead
+    /// of panicking in debug on an out-of-range saved `golferScoreAccumulated`.
+    #[test]
+    fn a03_0091_golf_score_wraps_like_unchecked_csharp() {
+        assert_eq!(
+            accumulate_golfing_score(i32::MIN, 400),
+            i32::MIN.wrapping_add(400)
+        );
+        assert_eq!(
+            accumulate_golfing_score(1_500_000_000, 1_000_000_000),
+            1_500_000_000i32.wrapping_add(1_000_000_000)
+        );
+    }
+
     /// `Main.cs:1888-1895`: the 41-id pool — the 39 rows of 2450-2488 and
     /// the two Legendary fish (4393/4394).
     #[test]
@@ -749,10 +763,11 @@ mod tests {
 /// system (the balls/cups/scoring ride M4-GOLF-1); the Golfer's shop and
 /// chatter tier read it.
 pub fn accumulate_golfing_score(current: i32, score: i32) -> i32 {
-    let capped = 1_000_000_000 - current;
-    if score > capped {
-        current + capped
-    } else {
-        current + score
+    // A03-0091 / `Player.cs:4930-4934`: the C# is unchecked, so wrap like the
+    // CLR instead of panicking in debug on an out-of-range saved score.
+    let mut num = score;
+    if current.wrapping_add(num) > 1_000_000_000 {
+        num = 1_000_000_000i32.wrapping_sub(current);
     }
+    current.wrapping_add(num)
 }

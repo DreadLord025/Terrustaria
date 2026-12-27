@@ -70,17 +70,18 @@ namespace Terraria.GameContent
             => _roomLocationPairs.Add(System.Tuple.Create(npcID, new Point(x, y)));
     }
 
-    // BannerSystem.Save writes killCount[] then claimableBanners[]. W4-c44:
-    // the arrays are allocated by the EXTRACTED static cctor
-    // (BannerSystem.cs:1451-1457) and populated by the extracted kill chain
+    // BannerSystem.Save writes killCount[] then claimableBanners[]. W4-c44 /
+    // A10-0042: 1.4.6.2 BannerSystem has field initializers only
+    // (BannerSystem.cs:124-132, no static cctor), so the arrays are initialized
+    // here and populated by the extracted kill chain
     // (AddNPCKillBy/AddKill/AddClaimableBanner, :231-278) - no shim setters.
     public static partial class BannerSystem
     {
-        public static readonly int MaxBannerTypes;   // cctor: 293 (:1453)
-        private static int[] killCount;              // cctor (:1454)
-        private static ushort[] claimableBanners;    // cctor (:1455)
-        private static bool[] newBanner;             // cctor (:1456)
-        public static bool AnyNewClaimableBanners;   // :132
+        public static readonly int MaxBannerTypes = 293;                      // :124
+        private static int[] killCount = new int[MaxBannerTypes];             // :126
+        private static ushort[] claimableBanners = new ushort[MaxBannerTypes]; // :128
+        private static bool[] newBanner = new bool[MaxBannerTypes];           // :130
+        public static bool AnyNewClaimableBanners;                            // :132
 
         // The netMode==2 broadcast sinks the extracted AddKill /
         // AddClaimableBanner guard on (:265-268, :274-277). The fixture runs

@@ -122,7 +122,8 @@ impl OwnerView {
 /// (`:20460-20466` — the arm sets `tileCollide = false` at `:61084`, so
 /// `HandleMovement`'s `:17490` collision half never runs; while wet the
 /// `:16775` pre-AI `wetVelocity` capture integrates, the `:17626` drag
-/// never rewrites it).
+/// never rewrites it; A04-0082: the `wet` gate is the fresh post-AI
+/// `WetCollision` probe of `projectile_wet::fresh_wet`).
 pub(crate) fn ai026_b_tick(
     p: &mut Projectile,
     world: &World,
@@ -157,15 +158,17 @@ pub(crate) fn ai026_b_tick(
     boss_head_spin_arm(p, world, &owner, rng, dust, dust_ctx);
     // `UpdatePosition` (`:19878` → `:20454-20467`): the `wet ? wetVelocity :
     // velocity` integrate rides every tick — the arm's early returns leave
-    // `AI_026`, not `Update`, so the integration still runs. The wet branch
-    // integrates the `:16775` pre-AI capture (the pets keep `tileCollide =
-    // false`), the dry branch the post-AI velocity — `wet_velocity_mut`
-    // still owns the `tileCollide` wet drag / skip cases (the slice-A
-    // mirror).
-    let wet_disp = if p.wet && !p.tile_collide {
+    // `AI_026`, not `Update`, so the integration still runs. A04-0082: the
+    // `wet` gate is the FRESH post-AI `Collision.WetCollision` probe
+    // (`:16807` → `:17025`; `p.wet` is the tick-tail `wet_block` value of
+    // the previous move). The wet branch integrates the `:16775` pre-AI
+    // capture (the arm clears `tileCollide` at `:61084`, so the `:17626`
+    // drag never rewrites it), the dry branch the post-AI velocity
+    // (`:20466`).
+    let wet_disp = if crate::projectile_wet::fresh_wet(p, world) {
         wet_capture
     } else {
-        crate::projectile_wet::wet_velocity_mut(p, world)
+        p.vel
     };
     p.pos += wet_disp;
     true

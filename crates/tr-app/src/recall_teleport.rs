@@ -73,9 +73,11 @@
 //!
 //! ## Scope / deviations (ANALYSIS "The recall / mirror teleport (S1-P-i38)")
 //!
-//! * The mirror / recall / return arms are single-player: their
-//!   `Main.netMode` arms have no port; `whoAmI == Main.myPlayer` always
-//!   holds. The conch / shellphone / teleportation-potion arms
+//! * The mirror / recall / return arms' `Main.netMode` sends ARE ported:
+//!   `spawn_recall` sends `12 PlayerSpawn` (`Player.cs:37926-37929`,
+//!   A09-0189) and the Potion of Return spawn leg pushes `13 PlayerState`
+//!   (`:37854`, A09-0189); `whoAmI == Main.myPlayer` always holds. The
+//!   conch / shellphone / teleportation-potion arms
 //!   (`:43410-43516` / `:43583-43604`) DO send the client `73`
 //!   request and run the matching `Player` method in single-player
 //!   (A09-0030). Their per-tick swirl dust is cosmetic and unported.
@@ -553,6 +555,55 @@ pub(crate) fn spawn_set_position_at_team_spawn(app: &mut App) -> Option<(f32, f3
 
 // --- Player.Spawn (RecallFromItem) ------------------------------------------
 
+/// The `12 PlayerSpawn` body `Player.Spawn` sends on the local client
+/// (`Player.cs:37926-37929`; writer `NetMessage.cs:439-450`): the
+/// FindSpawn/CheckSpawn-sanitized bed pair (`:37918-37923`: the valid bed
+/// cell, else `-1/-1`), the live respawn timer, death counters, team and the
+/// spawn-context byte. A09-0189.
+fn player_spawn_12_body(
+    app: &App,
+    bed: Option<(i32, i32)>,
+    context: u8,
+) -> Option<crate::net::PlayerSpawn> {
+    let p = app.player.as_ref()?;
+    let (x, y) = bed.map_or((-1i16, -1i16), |(bx, by)| (bx as i16, by as i16));
+    Some(crate::net::PlayerSpawn {
+        player_id: app.local_id as u8,
+        x,
+        y,
+        respawn_timer: p.respawn_timer,
+        deaths_pve: p.deaths_pve.min(i16::MAX as i32) as i16,
+        deaths_pvp: p.deaths_pvp.min(i16::MAX as i32) as i16,
+        team: p.team.clamp(0, u8::MAX as i32) as u8,
+        spawn_context: context,
+    })
+}
+
+/// `NetMessage.SendData(12, -1, -1, null, Main.myPlayer, (int)(byte)context)`
+/// from `Player.Spawn` (`Player.cs:37926-37929`): a `NetRole::Client` sends
+/// `C2s::PlayerSpawn` (the host runs `Spawn(context)` on the peer copy and
+/// relays `12` to the others); the port's `NetRole::Host` (netMode 2 on the
+/// same app, no loopback client) broadcasts `S2c::PlayerSpawn` to the peers
+/// directly, mirroring the server relay of the host client's `12`;
+/// single-player (`NetRole::Off`, netMode 0) is a no-op. A09-0189.
+fn send_player_spawn_12(app: &App, bed: Option<(i32, i32)>, context: u8) {
+    if matches!(app.net, crate::app::NetRole::Off) {
+        return;
+    }
+    let Some(msg) = player_spawn_12_body(app, bed, context) else {
+        return;
+    };
+    match &app.net {
+        crate::app::NetRole::Client(client) => {
+            client.send(&crate::net::C2s::PlayerSpawn(msg))
+        }
+        crate::app::NetRole::Host(server) => {
+            server.broadcast(&crate::net::S2c::PlayerSpawn(msg))
+        }
+        crate::app::NetRole::Off => {}
+    }
+}
+
 /// `Player.Spawn(PlayerSpawnContext.RecallFromItem)` (`Player.cs:37882-38058`),
 /// the single-player recall subset. The bed re-validation, the vanity stop,
 /// the lava refill, the dead/immune reset, the position pick, the
@@ -563,6 +614,15 @@ pub(crate) fn spawn_recall(app: &mut App) {
     let Some(mut p) = app.player.take() else {
         return;
     };
+    // A10-0061 / `Player.cs:37884-37885`: `Main.LocalPlayer.creativeInterface
+    // = false; _funkytownAchievementCheckCooldown = 100;` — the recall spawn
+    // re-arms the 100-tick FUNKYTOWN / FOUND_GRAVEYARD suppression gate.
+    // (`creativeInterface` is a draw-time hover latch the port computes live,
+    // not a stored Player field: nothing to clear.)
+    p.funkytown_achievement_check_cooldown = 100;
+    // `:37907` `Main.NotifyOfEvent(GameNotificationType.SpawnOrDeath)` (the
+    // local player is always `Main.myPlayer` here): queue the taskbar flash.
+    p.spawn_or_death_notification = true;
     // `:37904` StopVanityActions — StopPettingAnimal + SitUp + StopSleeping.
     p.stop_vanity_actions();
     p.rabbit_order_reset_pending = true; // `:37936`
@@ -716,13 +776,17 @@ pub(crate) fn spawn_recall(app: &mut App) {
     // `start_camera_transition_for_player_teleport`. The unported Spawn tails
     // are cited in the module doc.
     app.player = Some(p);
+    // `:37926-37929` client `SendData(12, -1, -1, null, Main.myPlayer,
+    // (int)(byte)context)`: the FindSpawn/CheckSpawn-sanitized bed pair above
+    // (`bed`), the live counters and `RecallFromItem` (2). A09-0189.
+    send_player_spawn_12(app, bed, 2);
 }
 
 /// `Player.DoPotionOfReturnTeleportationAndSetTheComebackPoint`
 /// (`Player.cs:37845-37857`): the 4870 spawn leg — RemoveAllGrapplingHooks,
 /// record the use position (Bottom), save immune, StopVanityActions(false),
-/// Spawn(RecallFromItem), record the home position (post-spawn Bottom), restore
-/// immune. The `SendData(13)` net arm has no port.
+/// Spawn(RecallFromItem), record the home position (post-spawn Bottom), push
+/// `13 PlayerState` (`:37854`), restore immune. A09-0189.
 fn do_potion_of_return_teleport(app: &mut App) {
     let Some(p) = app.player.as_mut() else {
         return;
@@ -743,7 +807,13 @@ fn do_potion_of_return_teleport(app: &mut App) {
     // `:37853` PotionOfReturnHomePosition = base.Bottom (post-spawn).
     if let Some(p) = app.player.as_mut() {
         p.potion_of_return_home_position = Some((p.x + p.width * 0.5, p.y + p.height));
-        // `:37855-37856` restore immune / immuneTime.
+    }
+    // `:37854` `NetMessage.SendData(13, -1, whoAmI, null, whoAmI)`: push the
+    // post-spawn `13 PlayerState` (new position + the just-recorded comeback
+    // point) right away instead of waiting for the periodic beat. A09-0189.
+    app.send_player_state_13_now();
+    if let Some(p) = app.player.as_mut() {
+        // `:37855-37856` restore immune / immuneTime (not carried by `13`).
         p.immune = was_immune;
         p.immune_time = was_immune_time;
     }
@@ -1197,8 +1267,12 @@ pub(crate) fn recall_item_check(app: &mut App, press_edge: bool) -> bool {
     // The press edge: button down now, was up last tick. Only the START is
     // cursor/UI-gated (`controlUseItem` cleared over HUD/map/minimap); the
     // per-tick arm above already ran for a live swing.
+    // A10-0023 / `TriggersSet.cs:837-843`, `Player.cs:43143`: `controlUseItem`
+    // has no `playerInventory` term — only `blockMouse` / `mouseInterface`
+    // (and the cursor-over-UI box) clear it, all carried by
+    // `start_blocked_by_cursor_or_ui` below; an open inventory with the
+    // pointer off its panels still starts the mirror/recall.
     if app.mine_down
-        && !app.inventory_open
         && press_edge
         && !app.pending_item_reuse
         && !app.selection.has_buffered_change()
@@ -1896,6 +1970,77 @@ mod tests {
         );
     }
 
+    /// A09-0189 / `Player.cs:37926-37929` + `:37854`: `Spawn(RecallFromItem)`
+    /// sends `12 PlayerSpawn` (the FindSpawn/CheckSpawn bed pair or `-1/-1`,
+    /// live respawn timer/deaths/team, context 2) and the Potion of Return
+    /// spawn leg pushes an immediate `13 PlayerState`.
+    #[test]
+    fn a09_0189_recall_spawn_sends_12_and_potion_of_return_pushes_13() {
+        let mut app = rig(RECALL_POTION, 1);
+        {
+            let p = app.player.as_mut().unwrap();
+            p.respawn_timer = 0;
+            p.deaths_pve = 3;
+            p.deaths_pvp = 1;
+            p.team = 2;
+        }
+        app.local_id = 7;
+        // No bed: FindSpawn/CheckSpawn leave the `-1/-1` pair (`:37918-37923`).
+        assert_eq!(app.world.bed_spawn, None);
+        let body = player_spawn_12_body(&app, None, 2).expect("a live local player");
+        assert_eq!(body.player_id, 7);
+        assert_eq!(
+            (body.x, body.y),
+            (-1, -1),
+            "no bed -> -1/-1 (Spawn_SetPositionAtWorldSpawn)"
+        );
+        assert_eq!(body.respawn_timer, 0);
+        assert_eq!((body.deaths_pve, body.deaths_pvp), (3, 1));
+        assert_eq!(body.team, 2);
+        assert_eq!(body.spawn_context, 2, "PlayerSpawnContext.RecallFromItem = 2");
+        // A valid bed goes out as the tile pair the receiver reads
+        // (`NetMessage.cs:443-444`, `MessageBuffer.cs:956-957`).
+        let bedded = player_spawn_12_body(&app, Some((67, 108)), 2).unwrap();
+        assert_eq!((bedded.x, bedded.y), (67, 108));
+        // The send sites (a live socket is not available in a unit test, so
+        // they are source-scanned like the `73` witness above).
+        let src = include_str!("recall_teleport.rs");
+        let spawn_fn = {
+            let a = src.find("pub(crate) fn spawn_recall(app: &mut App) {").unwrap();
+            let b = src.find("fn do_potion_of_return_teleport(app: &mut App) {").unwrap();
+            &src[a..b]
+        };
+        assert!(
+            spawn_fn.contains("send_player_spawn_12(app, bed, 2);"),
+            "Spawn sends 12 PlayerSpawn with RecallFromItem (2)"
+        );
+        let por_fn = {
+            let a = src.find("fn do_potion_of_return_teleport(app: &mut App) {").unwrap();
+            let b = src
+                .find("pub(crate) fn do_potion_of_return_return_to_original_use_position")
+                .unwrap();
+            &src[a..b]
+        };
+        let send_at = por_fn
+            .find("app.send_player_state_13_now();")
+            .expect("DoPotionOfReturn pushes 13 PlayerState");
+        let restore_at = por_fn
+            .find("p.immune = was_immune;")
+            .expect("immune restore stays in the leg");
+        assert!(
+            send_at < restore_at,
+            "SendData(13) runs before the immune restore (`Player.cs:37854-37856`)"
+        );
+        assert!(
+            src.contains("client.send(&crate::net::C2s::PlayerSpawn(msg))"),
+            "the client 12 send site is present"
+        );
+        assert!(
+            src.contains("server.broadcast(&crate::net::S2c::PlayerSpawn(msg))"),
+            "the host 12 relay is present"
+        );
+    }
+
     // ---- the return arm ----------------------------------------------------
 
     #[test]
@@ -2272,6 +2417,118 @@ mod tests {
             "the killed solid dropped its item"
         );
         assert!(app.world.tile(100, 120).unwrap().active(), "the floor survives");
+    }
+
+    /// A10-0023 / `TriggersSet.cs:837-843` + `Player.cs:43143`:
+    /// `controlUseItem` has no `playerInventory` term — an open inventory with
+    /// the pointer off its panels (`mouseInterface == false`) still starts the
+    /// mirror; only a UI-claimed pointer (`mouseInterface == true`) vetoes it.
+    #[test]
+    fn a10_0023_recall_start_ignores_inventory_open_off_ui() {
+        let mut app = rig(50, 1);
+        let (sw, sh) = app.screen_size();
+        app.mouse_pos = Vec2::new(sw * 0.5, sh * 0.5);
+        app.inventory_open = true;
+        assert!(!app.mouse_interface_now(), "the pointer is off the inventory panels");
+        press(&mut app);
+        assert!(
+            recall_item_check(&mut app, true),
+            "an open inventory off-UI does not veto the mirror start"
+        );
+        assert_eq!(ticks_of(app.swing), 89, "the 90-tick swing started");
+        // The UI-claimed pointer (`mouseInterface`) still clears controlUseItem.
+        let mut app = rig(50, 1);
+        app.inventory_open = true;
+        app.mouse_pos = Vec2::new(100.0, 100.0);
+        assert!(app.mouse_interface_now(), "the inventory grid claims the pointer");
+        press(&mut app);
+        assert!(
+            !recall_item_check(&mut app, true),
+            "a UI-claimed pointer still vetoes the start"
+        );
+        assert_eq!(ticks_of(app.swing), 0, "no swing started over the panel");
+    }
+
+    /// A10-0061 / `Player.cs:37884-37885` + `:37907`: `spawn_recall` re-arms
+    /// the 100-tick FUNKYTOWN/FOUND_GRAVEYARD cooldown and queues the
+    /// `SpawnOrDeath` notification (drained once).
+    #[test]
+    fn a10_0061_spawn_recall_resets_funkytown_cooldown_and_queues_notification() {
+        let mut app = rig(50, 1);
+        {
+            let p = app.player.as_mut().unwrap();
+            p.funkytown_achievement_check_cooldown = 0;
+            p.spawn_or_death_notification = false;
+        }
+        spawn_recall(&mut app);
+        let p = app.player.as_mut().unwrap();
+        assert_eq!(
+            p.funkytown_achievement_check_cooldown, 100,
+            "_funkytownAchievementCheckCooldown = 100 (`Player.cs:37885`)"
+        );
+        assert!(
+            p.take_spawn_or_death_notification(),
+            "NotifyOfEvent(SpawnOrDeath) queued (`Player.cs:37907`)"
+        );
+        assert!(
+            !p.take_spawn_or_death_notification(),
+            "the queued notification drains once"
+        );
+    }
+
+    /// A10-0062 / `Player.cs:43143` reads `itemAnimation` BEFORE the
+    /// `:43218-43224` decrement: tick s+useAnimation-1 (pre-decrement 1)
+    /// refuses a press, tick s+useAnimation allows it. Driven through
+    /// `update_editing` (the only production caller) so the head decay and
+    /// the `pendingItemReuse` latch run; the f32 residue after the last decay
+    /// is the case the raw `swing <= 0.0` test missed.
+    #[test]
+    fn a10_0062_next_use_is_refused_on_the_last_animation_tick() {
+        let step = |app: &mut App, screen: Vec2, down: bool| {
+            app.mine_down = down;
+            crate::world_sim::editing::update_editing(app, ONE_TICK_SECS, screen);
+        };
+        let screen = Vec2::from(rig(50, 1).screen_size());
+
+        // Scenario 1: a fresh press on tick s+useAnimation-1 (s+89) is refused
+        // (the pre-decrement animation is 1; the head decay already ran, so
+        // the rounded-zero check arms the reuse latch).
+        let mut app = rig(50, 1);
+        step(&mut app, screen, true); // tick s: start
+        assert_eq!(ticks_of(app.swing), 89, "swing = useAnimation - 1");
+        for _ in 0..88 {
+            step(&mut app, screen, false); // release
+        }
+        assert_eq!(ticks_of(app.swing), 1, "one animation tick left");
+        step(&mut app, screen, true); // tick s+89: fresh press
+        assert_eq!(
+            ticks_of(app.swing),
+            0,
+            "tick s+useAnimation-1 press must not start a second swing"
+        );
+        step(&mut app, screen, false); // tick s+90: release
+        assert_eq!(ticks_of(app.swing), 0, "still no swing");
+        step(&mut app, screen, true); // tick s+91: fresh press starts
+        assert_eq!(
+            ticks_of(app.swing),
+            89,
+            "the next use starts once the animation is over"
+        );
+
+        // Scenario 2: a fresh press on tick s+useAnimation (s+90) starts at once.
+        let mut app = rig(50, 1);
+        step(&mut app, screen, true); // tick s: start
+        assert_eq!(ticks_of(app.swing), 89);
+        for _ in 0..89 {
+            step(&mut app, screen, false); // ticks s+1..s+89
+        }
+        assert_eq!(ticks_of(app.swing), 0, "animation over at tick s+89");
+        step(&mut app, screen, true); // tick s+90: fresh press
+        assert_eq!(
+            ticks_of(app.swing),
+            89,
+            "tick s+useAnimation starts the next use"
+        );
     }
 }
 

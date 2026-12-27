@@ -58,6 +58,18 @@ fn paint_tool(kind: u16) -> Option<PaintTool> {
     }
 }
 
+/// The held item as `Player.inventory[selectedItem]` sees it
+/// (`Player.cs:400-533`): while the cursor stack owns the live slot
+/// (`selected == 58`, `SelectionState::cursor_selected`), the held item is
+/// `Main.mouseItem`, not the underlying grid slot.
+fn held_paint_item(app: &App) -> ItemSlot {
+    if app.selection.cursor_selected {
+        app.mouse_item
+    } else {
+        app.inventory[app.selected]
+    }
+}
+
 /// `Player.IsInTileInteractionRange(tx, ty, TileReachCheckSettings.Simple,
 /// item.tileBoost + blockRange)` (`Player.cs:32320-32324`) for the paint tools
 /// (`:42210`/`:42293`/`:42311`): the mining reach rect plus the held item's
@@ -318,7 +330,7 @@ fn paint_wall_broadcast(app: &mut App, tx: i32, ty: i32, color: u8) -> bool {
 /// = tile coating (the `apply_edit` arm reads the id out of `tile`).
 fn paint_coat_tile_broadcast(app: &mut App, tx: i32, ty: i32, coat_id: u8) -> bool {
     let old_colors = coating_colors(app, tx, ty, true);
-    let (applied, drops) = edit::paint_coat_tile_drops(
+    let (applied, kill) = edit::paint_coat_tile_kill(
         &mut app.world,
         tx,
         ty,
@@ -328,10 +340,17 @@ fn paint_coat_tile_broadcast(app: &mut App, tx: i32, ty: i32, coat_id: u8) -> bo
     if !applied {
         return false;
     }
-    // The 0/2 arms' `SquareTileFrame` -> `CheckTorch` -> `KillTile` drops
-    // (`WorldGen.cs:87772` -> `:64584`) spawn at the `Item.NewItem` centre;
-    // the C# spawns them inline before the 63 relay (c27771/c27772/c27773).
-    crate::app::net_apply::spawn_object_drops(app, drops);
+    // A06-0032 — the 0/2 arms' `SquareTileFrame` cascade's full `TileKill`
+    // record (nested `Check*` -> `KillTile` per-cell drops, events, liquid
+    // wakes, CheckTorch drops; `WorldGen.cs:87772` -> `:64584`) resolves
+    // inline before the 63 relay on the UpdatePlayers stream.
+    if !kill.is_blank() {
+        super::resolve_edit_kills_on_stream(
+            app,
+            vec![kill],
+            Some(crate::app::RngKey::UpdatePlayers),
+        );
+    }
     app.request_edit(tx, ty, 6, coat_id as u16);
     app.world_key = None;
     paint_coat_effect(app, tx, ty, coat_id, &old_colors);
@@ -376,11 +395,13 @@ fn apply_paint(app: &mut App, tx: i32, ty: i32, wall: bool, slot: PaintSlot, pai
         return false;
     }
     slot.consume_one(app);
-    let held = app.inventory[app.selected];
+    let held = held_paint_item(app);
     let mult = app.player.as_ref().map_or(1.0, |p| {
         if wall { p.wall_speed_multiplier() } else { p.tile_speed_multiplier() }
     });
     app.item_time = apply_item_time_secs(app, held, mult);
+    // A05-0145 — `SetItemTime` writes both (`Player.cs:4394-4401`).
+    app.item_time_max = app.item_time;
     true
 }
 
@@ -397,11 +418,12 @@ fn apply_coating(app: &mut App, tx: i32, ty: i32, wall: bool, slot: PaintSlot, c
         return false;
     }
     slot.consume_one(app);
-    let held = app.inventory[app.selected];
+    let held = held_paint_item(app);
     let mult = app.player.as_ref().map_or(1.0, |p| {
         if wall { p.wall_speed_multiplier() } else { p.tile_speed_multiplier() }
     });
     app.item_time = apply_item_time_secs(app, held, mult);
+    app.item_time_max = app.item_time;
     true
 }
 
@@ -459,11 +481,13 @@ fn scraper_try_scraping(app: &mut App, tx: i32, ty: i32, held: ItemSlot) -> bool
     // `:42280-42283` — the tile arms first (short-circuit `||`).
     if paint_tile_broadcast(app, tx, ty, 0) || paint_coat_tile_broadcast(app, tx, ty, 0) {
         app.item_time = apply_item_time_secs(app, held, tile_mult);
+        app.item_time_max = app.item_time;
         return true;
     }
     // `:42284-42287` — then the wall arms.
     if paint_wall_broadcast(app, tx, ty, 0) || paint_coat_wall_broadcast(app, tx, ty, 0) {
         app.item_time = apply_item_time_secs(app, held, wall_mult);
+        app.item_time_max = app.item_time;
         return true;
     }
     false
@@ -509,6 +533,7 @@ fn scraper_long_moss(app: &mut App, tx: i32, ty: i32, held: ItemSlot) -> bool {
     }
     // `:42240` — the plain `ApplyItemTime(item)` (no multiplier).
     app.item_time = held_use_time_ticks(held).max(0) as f32 * ONE_TICK_SECS;
+    app.item_time_max = app.item_time;
     // `:42245-42266` — the 1-in-9 drop roll.
     let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
     if rng.next_max(9) == 0 {
@@ -565,7 +590,7 @@ pub(super) fn use_paint_tool(
     starting: bool,
     inside_swing: bool,
 ) -> bool {
-    let held = app.inventory[app.selected];
+    let held = held_paint_item(app);
     let Some(tool) = paint_tool(held.kind) else {
         return false;
     };
@@ -641,13 +666,28 @@ pub(super) fn use_paint_tool(
     // press edge like the generic place route, BEFORE the reach gate — the
     // reach check lives only inside `PlaceThing_Paint*` and guards the paint
     // ACTION, not the swing (`:42311-42324`).
-    if starting {
+    // A05-0063 — `Player.ItemCheck`'s use-start gate (`Player.cs:43143`)
+    // requires `!selectedItemState.HasBufferedChange`, and
+    // `ItemCheck_CheckCanUse_Inner` (`Player.cs:52704-52707`) refuses every
+    // use while `Main.LocalPlayerHasPendingInventoryActions()` (an armed
+    // `FakeCursorItem`, not a held `mouseItem` — A01-0002); the port's
+    // `use_attempt` also carries `!pending_item_reuse` (the pre-decrement
+    // `itemAnimation == 0` half). Without a successful start `itemAnimation`
+    // stays 0, so the `ItemTimeIsZero && itemAnimation > 0 && controlUseItem`
+    // action gates (`:42320`/`:42302`/`:42278`/`:42229`) stay shut: no swing,
+    // no UseSound, no paint. A mid-swing action (`inside_swing`) is NOT
+    // vetoed — the C# `PlaceThing_Paint*` gates read `itemAnimation > 0` only.
+    let start_allowed = starting
+        && !app.selection.has_buffered_change()
+        && !crate::app::clicks::local_player_has_pending_inventory_actions(app)
+        && !app.pending_item_reuse;
+    if start_allowed {
         start_use_timers(app, held);
     }
     if !in_reach {
         return true;
     }
-    let action = inside_swing || (starting && app.item_time <= 0.0);
+    let action = inside_swing || (start_allowed && app.item_time <= 0.0);
     match tool {
         PaintTool::Brush => {
             // `PlaceThing_Paintbrush` (`:42309-42325`): the ACTIVE-tile gate,
@@ -1190,5 +1230,108 @@ mod tests {
             !app.player.as_ref().unwrap().cursor_item_icon_enabled,
             "out of reach: no icon (reach precedes the icon, `:42311`)"
         );
+    }
+
+    /// A05-0063: a buffered hotbar switch (`selectedItemState.HasBufferedChange`,
+    /// `Player.cs:43143`) or an armed fake cursor (`Main.LocalPlayerHasPendingInventoryActions`,
+    /// `Player.cs:52704-52707`) refuses the paint use start — no swing, no
+    /// paint consumed, no paint written — while the icon still arms on hover.
+    /// A mid-swing action (`itemAnimation > 0 && ItemTimeIsZero`) is not vetoed
+    /// (`:42320`), and the cursor stack owns the held slot when selected (58).
+    #[test]
+    fn a05_0063_paint_start_refuses_buffered_switch_and_fake_cursor() {
+        // Buffered hotbar switch: no start, no paint; the icon still arms.
+        let mut app = paint_app(1071);
+        app.equip.ammo[0] = slot(1073, 2);
+        assert!(app.selection.select(app.selected, 5, false));
+        assert!(app.selection.has_buffered_change());
+        assert!(use_paint_tool(&mut app, 10, 20, true, false));
+        assert_eq!(app.world.tile(10, 20).unwrap().paint(), 0, "no paint while buffered");
+        assert_eq!(app.equip.ammo[0].count, 2, "no paint consumed");
+        assert_eq!(ticks_of(app.swing), 0, "no swing starts (:43143)");
+        assert_eq!(app.item_time, 0.0, "no cadence");
+        assert!(app.player.as_ref().unwrap().cursor_item_icon_enabled, "icon still arms");
+        // Clearing the buffer lets the press start and paint.
+        app.selection.buffered = -1;
+        assert!(use_paint_tool(&mut app, 10, 20, true, false));
+        assert_eq!(app.world.tile(10, 20).unwrap().paint(), 1, "paint lands once clear");
+        assert_eq!(app.equip.ammo[0].count, 1);
+        assert!(ticks_of(app.swing) > 0, "the swing starts");
+
+        // Armed fake cursor: same refusal (:52704-52707).
+        let mut app = paint_app(1071);
+        app.equip.ammo[0] = slot(1073, 2);
+        app.fake_cursor.add(99, 1, 0);
+        assert!(use_paint_tool(&mut app, 10, 20, true, false));
+        assert_eq!(app.world.tile(10, 20).unwrap().paint(), 0, "no paint under fake cursor");
+        assert_eq!(app.equip.ammo[0].count, 2, "no paint consumed");
+        assert_eq!(ticks_of(app.swing), 0, "no swing under fake cursor (:52704)");
+
+        // Mid-swing action: the C# action gate reads itemAnimation > 0 only.
+        let mut app = paint_app(1071);
+        app.equip.ammo[0] = slot(1073, 2);
+        app.swing = 5.0 * ONE_TICK_SECS;
+        assert!(app.selection.select(app.selected, 5, false));
+        assert!(use_paint_tool(&mut app, 10, 20, false, true));
+        assert_eq!(app.world.tile(10, 20).unwrap().paint(), 1, "mid-swing action continues");
+        assert_eq!(app.equip.ammo[0].count, 1);
+
+        // Cursor stack owns the live slot (`selected == 58`): a non-tool on
+        // the cursor is not a paint tool; a paintbrush on the cursor is.
+        let mut app = paint_app(1071);
+        app.equip.ammo[0] = slot(1073, 2);
+        app.mouse_item = slot(2, 1); // Stone Block
+        app.selection.cursor_selected = true;
+        assert!(!use_paint_tool(&mut app, 10, 20, true, false));
+        assert_eq!(app.world.tile(10, 20).unwrap().paint(), 0, "cursor stone: no paint");
+        assert_eq!(ticks_of(app.swing), 0, "cursor stone: no swing");
+        app.mouse_item = slot(1071, 1); // Paintbrush on the cursor
+        assert!(use_paint_tool(&mut app, 10, 20, true, false));
+        assert_eq!(app.world.tile(10, 20).unwrap().paint(), 1, "cursor brush paints");
+        assert_eq!(app.equip.ammo[0].count, 1);
+    }
+
+    /// A05-0145: `SetItemTime` writes both `itemTime` and `itemTimeMax`
+    /// (`Player.cs:4394-4401`): every paint cadence write (apply paint,
+    /// coating, scraper tile/wall scrape, long-moss harvest) sets
+    /// `item_time_max == item_time`, never leaving the previous value stale.
+    #[test]
+    fn a05_0145_paint_cadence_sets_item_time_max() {
+        // apply_paint (brush tile).
+        let mut app = paint_app(1071);
+        app.equip.ammo[0] = slot(1073, 1);
+        app.item_time_max = 77.0 * ONE_TICK_SECS;
+        assert!(use_paint_tool(&mut app, 10, 20, true, false));
+        assert_eq!(app.item_time_max, app.item_time, "paint: max mirrors item_time");
+        assert_eq!(ticks_of(app.item_time_max), 10);
+        // apply_coating (Glow paint → coating arm).
+        let mut app = paint_app(1071);
+        app.equip.ammo[0] = slot(4668, 1);
+        app.item_time_max = 77.0 * ONE_TICK_SECS;
+        assert!(use_paint_tool(&mut app, 10, 20, true, false));
+        assert_eq!(app.item_time_max, app.item_time, "coating: max mirrors item_time");
+        // scraper_try_scraping — tile arm then wall arm.
+        let mut app = paint_app(1100);
+        assert!(edit::paint_tile(&mut app.world, 10, 20, 1));
+        app.item_time_max = 77.0 * ONE_TICK_SECS;
+        assert!(use_paint_tool(&mut app, 10, 20, true, false));
+        assert_eq!(app.item_time_max, app.item_time, "scrape tile: max mirrors item_time");
+        let mut app = paint_app(1100);
+        let i = app.world.index(10, 20);
+        app.world.tiles[i].wall = 1;
+        assert!(edit::paint_wall(&mut app.world, 10, 20, 2));
+        app.item_time_max = 77.0 * ONE_TICK_SECS;
+        assert!(use_paint_tool(&mut app, 10, 20, true, false));
+        assert_eq!(app.item_time_max, app.item_time, "scrape wall: max mirrors item_time");
+        // scraper_long_moss (184 cell).
+        let mut app = paint_app(1100);
+        let i = app.world.index(10, 19);
+        app.world.tiles[i] = tr_core::tile::Tile { kind: 184, ..Default::default() };
+        app.world.tiles[i].flags |= FLAG_ACTIVE;
+        app.item_time_max = 77.0 * ONE_TICK_SECS;
+        assert!(use_paint_tool(&mut app, 10, 19, true, false));
+        assert!(!app.world.tile(10, 19).unwrap().active(), "moss broke");
+        assert_eq!(app.item_time_max, app.item_time, "moss: max mirrors item_time");
+        assert_eq!(ticks_of(app.item_time_max), 10);
     }
 }

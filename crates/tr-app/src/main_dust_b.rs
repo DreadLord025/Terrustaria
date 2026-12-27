@@ -32,6 +32,15 @@
 //!   `_isActiveAndNotPaused` stand-in).
 //! * The Moon Lord puffs are draw-path too; the dead `flag8` gate means
 //!   no stream ever moves on the live path.
+//! * Known ordering deviation (A05-0113): in C# the bone-arm puffs
+//!   (`DrawNPCDirect`, `Main.cs:23174`/`:23257`) and the Tavernkeep ale-toss
+//!   burst (`DrawNPCExtras`, `:28069`/`:28072`) run per NPC inside ONE
+//!   descending-slot `DrawNPCs` walk (`:22748`). The port calls
+//!   [`spawn_bone_arm_dust`] from the tile pass (`render/tiles.rs`) and
+//!   lifts `main_dust::tavernkeep_ale_feed` to the per-frame feed
+//!   (`app/frame/draw.rs`), so every bone-arm puff rolls before every ale
+//!   burst. Accepted deviation until the DrawNPCs/DrawNPCExtras feeds are
+//!   unified (a cross-file per-NPC interleave over `&mut [Npc]`).
 //!
 //! The bone-arm SPRITE draws (`TextureAssets.BoneArm`/`BoneArm2`/
 //! `BoneArm3`, the `localAI[3]` pick) remain the staged geometry plan
@@ -296,20 +305,35 @@ pub(crate) fn spawn_bone_arm_dust<R: DustRng>(
         if !(nx < rx + rw && rx < nx + cw as i32 && ny < ry + rh && ry < ny + ch as i32) {
             continue;
         }
-        // `Main.cs:23134-23135`/`:23224-23225` — `Main.npc[(int)ai[1]]`,
-        // read unconditionally (no kind/hp filter, no live-head fallback).
+        // `Main.cs:23134-23135`/`:23224-23225` — `Main.npc[(int)ai[1]]`.
         // The port's hand spawn writes the head's stable `uid + 1` into
-        // `ai[1]` (`world_sim/npcs.rs:18283`) and a Prime limb's spawn
-        // writes the head's roster index (`:18034`); an unresolved slot
-        // keeps the C# empty-slot (0, 0, 0, 0) read (the
+        // `ai[1]` (`world_sim/npcs.rs`), so the hand resolves by uid; an
+        // unresolved id keeps the C# empty-slot (0, 0, 0, 0) read (the
         // `render/entities.rs` `skeletron_hand_head` convention, c19761).
-        let head = if n.ai[1] < 0.0 {
-            None
-        } else if n.kind == crate::npc::NpcKind::SkeletronHand {
-            let id = n.ai[1] as u32;
-            npcs.iter().find(|c| c.uid != 0 && c.uid + 1 == id)
+        // A05-0023: a Prime limb's spawn writes the head's roster index
+        // (`world_sim/npcs.rs` `limb.ai[1] = i as f32`), but the dense
+        // roster compacts on death (`retain`), so that raw index can go
+        // stale or point at another NPC. Resolve like the Prime arm-bone
+        // sprites (`render/entities.rs`): the slot only counts when it is a
+        // live `SkeletronPrime`, else fall back to the live head.
+        let head = if n.kind == crate::npc::NpcKind::SkeletronHand {
+            if n.ai[1] < 0.0 {
+                None
+            } else {
+                let id = n.ai[1] as u32;
+                npcs.iter().find(|c| c.uid != 0 && c.uid + 1 == id)
+            }
         } else {
-            npcs.get(n.ai[1] as usize)
+            let slot = if n.ai[1] >= 0.0 {
+                npcs.get(n.ai[1] as usize)
+                    .filter(|c| c.kind == crate::npc::NpcKind::SkeletronPrime && c.hp > 0)
+            } else {
+                None
+            };
+            slot.or_else(|| {
+                npcs.iter()
+                    .find(|c| c.kind == crate::npc::NpcKind::SkeletronPrime && c.hp > 0)
+            })
         };
         let (hw, _hh) = n.size();
         let (head_x, head_y, head_w, head_h) = head.map_or((0.0f32, 0.0f32, 0i32, 0i32), |c| {
@@ -666,5 +690,60 @@ mod tests {
         assert_eq!(pa.slot(aa[0]).position, pb.slot(ab[0]).position);
         assert_eq!(pa.slot(aa[0]).velocity, pb.slot(ab[0]).velocity);
         assert_eq!(ra, rb);
+    }
+
+    /// A05-0023 — a Prime limb's `ai[1]` is a dense-roster index from spawn
+    /// time, which goes stale once the roster compacts (`retain`). The dust
+    /// head resolve must filter by a live `SkeletronPrime` and fall back to
+    /// the live head, matching `render/entities.rs`'s arm-bone sprite path.
+    #[test]
+    fn a05_0023_prime_limb_head_resolves_after_roster_compaction() {
+        use crate::npc::{Npc, NpcKind};
+        let w = world();
+        let c = ctx();
+        let mut head = Npc::new(NpcKind::SkeletronPrime, 800.0, 400.0, 0, 0.0);
+        head.hp = 100;
+        // After compaction the head sits at slot 0 and the limb at slot 1,
+        // but the limb's spawn-time `ai[1]` still says 1 (its own slot — a
+        // non-head NPC the old raw `npcs.get(1)` read would aim the chain at).
+        let mut limb = Npc::new(NpcKind::PrimeSaw, 600.0, 500.0, 1, 0.0);
+        limb.hp = 100;
+        limb.ai[0] = -1.0;
+        limb.ai[1] = 1.0;
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(23);
+        spawn_bone_arm_dust(&[head.clone(), limb.clone()], &mut rng, &mut pool, &c, &w, true);
+        let live = active(&pool);
+        assert_eq!(live.len(), 1, "the stale slot must fall back to the live head");
+        // Mirror the chain aimed at the real head (the sprite path's head).
+        let (hw, hh) = head.size();
+        let (lw, _lh) = limb.size();
+        let mut mp = DustPool::new();
+        let mut mr = UnifiedRandom::new(23);
+        prime_limb_bone_dust(
+            600.0, 500.0, lw, -1.0,
+            head.x, head.y, hw as i32, hh as i32,
+            true, &mut mr, &mut mp, &c, &w,
+        );
+        let mact = active(&mp);
+        assert_eq!(mact.len(), 1);
+        let (d, m) = (pool.slot(live[0]), mp.slot(mact[0]));
+        assert_eq!(d.position, m.position);
+        assert_eq!(d.velocity, m.velocity);
+        assert_eq!(d.scale, m.scale);
+        assert_eq!(rng, mr);
+
+        // The slot branch itself still resolves directly when `ai[1]` points
+        // at the live head.
+        let mut direct = limb;
+        direct.ai[1] = 0.0;
+        let mut pool2 = DustPool::new();
+        let mut rng2 = UnifiedRandom::new(23);
+        spawn_bone_arm_dust(&[head, direct], &mut rng2, &mut pool2, &c, &w, true);
+        let live2 = active(&pool2);
+        assert_eq!(live2.len(), 1);
+        assert_eq!(pool2.slot(live2[0]).position, m.position);
+        assert_eq!(pool2.slot(live2[0]).velocity, m.velocity);
+        assert_eq!(rng2, mr);
     }
 }

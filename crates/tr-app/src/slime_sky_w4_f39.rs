@@ -298,3 +298,52 @@ fn w4_f39_reset_clears_the_active_flag_and_the_next_rain_regenerates() {
     assert!(sky.is_active());
     assert_eq!(sky.slimes.len(), 200);
 }
+
+/// A10-0069 / `Main.cs:17414`, `:18367`/`:20277`, `:66609`: the
+/// `StartSlimeRain` world step (`UpdateTime`) runs AFTER `SkyManager.Update`
+/// (`:17414`) of the same `DoUpdate` and calls `SkyManager.Activate("Slime")`
+/// (`:66609`) right there — so on the tick the rain starts the freshly
+/// generated field is active for that frame's draw (frame 0, no fall tick
+/// yet), and the first `Update` is the NEXT frame's. The port consumes the
+/// edge at the post-step `sync_edge`, not one frame late in `update`.
+#[test]
+fn a10_0069_sync_edge_activates_frame_zero_and_the_next_update_ticks_once() {
+    let mut sky = SlimeSky::new(7);
+    let c = ctx();
+    // This frame's `SkyManager.Update` (`:17414`): the rain is not up yet, so
+    // the sky is not active and draws nothing.
+    sky.update(STEP, false, 1, &c);
+    assert!(!sky.is_active());
+    assert!(sky.slimes.is_empty());
+    // The world step's `StartSlimeRain` raises `World.slime_rain` after
+    // `:17414`; the post-step sync consumes the rising edge on this frame.
+    sky.sync_edge(true, &c);
+    assert!(sky.is_active(), "Activate(\"Slime\") on the same frame");
+    assert_eq!(sky.slimes.len(), 200);
+    assert_eq!(sky.remaining, 200);
+    assert!(
+        sky.slimes.iter().all(|s| s.active && s.frame == 0),
+        "generated only: no fall tick on the activation frame"
+    );
+    let generated = sky.rng.clone();
+    let (y0, v0) = (sky.slimes[0].position.y, sky.slimes[0].speed);
+    // The next frame's `SkyManager.Update` ticks the active sky once and does
+    // NOT regenerate (the edge was already consumed by `sync_edge`).
+    sky.update(STEP, true, 1, &c);
+    assert!(sky.slimes.iter().all(|s| s.frame == 1), "one fall tick");
+    assert_eq!(sky.slimes[0].position.y, y0 + v0);
+    assert_eq!(sky.rng, generated, "the edge was consumed by sync_edge");
+    // The stop edge (`StopSlimeRain`'s `Deactivate`) only arms `_isLeaving`:
+    // the sky stays active and drawn on the stop frame.
+    sky.sync_edge(false, &c);
+    assert!(sky.is_active(), "Deactivate keeps the sky draining");
+    // Consumed again: the next update draws nothing extra and drains with
+    // `_isLeaving` set (all slimes below the surface line go inactive).
+    for s in &mut sky.slimes {
+        s.position.y = 4800.0 - 1.0;
+        s.speed = 5.0;
+    }
+    sky.update(STEP, false, 1, &c);
+    assert_eq!(sky.remaining, 0);
+    assert!(!sky.is_active());
+}

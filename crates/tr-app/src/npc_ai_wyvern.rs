@@ -66,13 +66,19 @@
 //! (two box, two velocity, frame, scale; `ChildSafety.Disabled` skips the
 //! seventh) = 60 draws, then `Next(1,4)` and one `Next(11,14)` per gore
 //! (1..=3) → 62-64 draws per dying link. The port models the orphan death as
-//! `hp = 0` and pays the death half on the death retain instead of inside the
-//! AI: `npc_death_dust::death_dust`'s `87` arm (the 88-92 segments fold onto
+//! `hp = 0` and pays the death half on the death retain (later in the SAME
+//! tick, `world_sim/npcs.rs`) instead of inside the AI:
+//! `npc_death_dust::death_dust`'s `87` arm (the 88-92 segments fold onto
 //! the head's cs_id, `NPC.cs:90082`) draws the 10 dust puffs, and
 //! `npc_hit_effect_d::wyvern_death` draws the gore tail (`Next(1,4)` + one
-//! `Next(11,14)` per gore). Every link death
-//! therefore consumes the same 62-64 draws as the C#, one batched tick later
-//! than the C#'s within-AI call (the recorded S1-E-21c batch deviation).
+//! `Next(11,14)` per gore + the gore bodies). Every link death therefore
+//! consumes the same 62-64 draws as the C#, but later on the tick's
+//! `UpdateNPCs` stream than the C#'s within-AI call — after every NPC slot
+//! instead of at the link's own AI turn (the recorded S1-E-21c death-batch
+//! deviation, A02-0067: the draw count is equal, the stream position is
+//! not). Moving the draws inline needs the per-slot NPC-loop refactor plus
+//! de-batching every death HitEffect draw (docs/ANALYSIS.md "The wyvern
+//! wiring (N16)").
 //! This module holds no RNG: the machine is RNG-free and the draws live in
 //! the death pass.
 //!
@@ -753,10 +759,14 @@ fn wyvern_link_alive(npcs: &[Npc], wid: u32, seg: u32) -> bool {
 /// retain (`npc_death_dust`'s 87 arm + `npc_hit_effect_d::wyvern_death`)
 /// for the head AND (since `checkDead` returns early for a carrier link,
 /// `NPC.cs:78998`, but `HitEffect()` runs before it at `:52035`/`:52078`)
-/// for every dead wyvern follower, not inside this pass. The flag7
+/// for every dead wyvern follower, not inside this pass. A02-0067: those
+/// 62-64 draws therefore land at the death retain later in the same tick
+/// (pool order, after every NPC slot), not at the link's own AI turn — the
+/// documented RNG-order deviation (S1-E-21c; ANALYSIS "The wyvern wiring
+/// (N16)"); the flag7
 /// deep-underground kill (`:52639-52658`) is a silent `active = false`
-/// (`hp = 0` + `moon_despawn_kill`, no HitEffect/checkDead/RNG) and drops
-/// the whole chain in the head's own tick.
+/// (`hp = 0` + `moon_despawn_kill`, no HitEffect/checkDead/RNG, draw-free
+/// in both) and drops the whole chain in the head's own tick.
 ///
 /// The step takes no RNG parameter: [`wyvern_head_step`],
 /// [`wyvern_follower_step`] and [`assemble_wyvern_chain`] draw nothing, so

@@ -226,7 +226,7 @@ fn fits_filter(kind: FilterKind, d: &ItemDef) -> bool {
 pub struct FilterBoard {
     /// `EntryFilterer.ActiveFilters` as a strip index; `None` = the empty list,
     /// which passes everything (`EntryFilterer.cs:43-45`).
-    pub active: Option<usize>,
+    pub(crate) active: Option<usize>,
 }
 
 impl FilterBoard {
@@ -250,14 +250,17 @@ impl FilterBoard {
     /// `EntryFilterer.IsFilterActive` (`EntryFilterer.cs:70-78`) as
     /// `UpdateVisuals` reads it (`UICreativeItemsInfiniteFilteringOptions.cs:104`).
     pub fn is_active(&self, index: usize) -> bool {
-        self.active == Some(index)
+        // A10-0052 / EntryFilterer.cs:72: out-of-range index is never active.
+        index < FILTERS.len() && self.active == Some(index)
     }
 
     /// The `active` flags `ui::crafting::draw_filter_strip` wants.
     pub fn active_flags(&self) -> [bool; 11] {
         let mut flags = [false; 11];
         if let Some(i) = self.active {
-            flags[i] = true;
+            if let Some(flag) = flags.get_mut(i) {
+                *flag = true;
+            }
         }
         flags
     }
@@ -265,9 +268,10 @@ impl FilterBoard {
     /// `EntryFilterer.FitsFilter` (`EntryFilterer.cs:30-55`) for one item type.
     /// The always-active list is empty in the crafting UI.
     pub fn fits(&self, kind: u16) -> bool {
-        match self.active {
+        // A10-0052 / EntryFilterer.cs:70-78: an out-of-range index is no filter.
+        match self.active.and_then(|i| FILTERS.get(i).copied()) {
             None => true,
-            Some(i) => crate::registry::item(kind).is_some_and(|d| fits_filter(FILTERS[i], d)),
+            Some(filter) => crate::registry::item(kind).is_some_and(|d| fits_filter(filter, d)),
         }
     }
 
@@ -455,5 +459,27 @@ mod tests {
         // An out-of-range index is a no-op rather than a panic.
         b.click(11);
         assert_eq!(b.active, None);
+    }
+
+    /// A10-0052 / `EntryFilterer.cs:70-78`: an out-of-range `active` index is
+    /// treated as no filter instead of panicking on `FILTERS[i]` / `flags[i]`.
+    #[test]
+    fn a10_0052_invalid_active_index_is_no_filter() {
+        let boards = [
+            FilterBoard {
+                active: Some(FILTERS.len()),
+            },
+            FilterBoard {
+                active: Some(usize::MAX),
+            },
+        ];
+        for bad in boards {
+            assert!(bad.fits(4), "out-of-range index = no filter; sword passes");
+            assert!(bad.fits(2), "…and so does the Dirt Block");
+            assert_eq!(bad.active_flags(), [false; 11]);
+            assert!(!bad.is_active(FILTERS.len()), "IsFilterActive bounds-checks");
+            assert!(!bad.is_active(usize::MAX));
+            assert_eq!(bad.shown(vec![0]), vec![0]);
+        }
     }
 }

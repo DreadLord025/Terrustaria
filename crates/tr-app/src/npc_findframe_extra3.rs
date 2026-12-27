@@ -276,7 +276,7 @@ fn cyborg_pose_guard(s: &mut FrameState, num60: u32) {
 /// row alternates between `num60 - 5` (hand down) and `num60 - 4` (hand
 /// up) with 6-tick blinks to row 0. The dust burst at `:69879-69893` is
 /// a side effect the machine does not take.
-pub(crate) fn humanoid_wave_row(counter: f32, num60: u32) -> u32 {
+pub(crate) fn humanoid_wave_row(counter: f64, num60: u32) -> u32 {
     if counter < 10.0 {
         0
     } else if counter < 16.0 {
@@ -339,7 +339,7 @@ pub(crate) fn humanoid_wave_row(counter: f32, num60: u32) -> u32 {
 /// strips (`:70144`/`:70156`). The emote bubbles at `:70182`/`:70186`
 /// are skipped.
 pub(crate) fn humanoid_talk_row(
-    counter: f32,
+    counter: f64,
     num60: u32,
     three: bool,
     client: bool,
@@ -418,7 +418,7 @@ pub(crate) fn humanoid_talk_row(
 /// `:70232`/`:70260`/`:70288` emote arms are `netMode != 1`, so on a
 /// client 40/100/160 fall through into the next strips. The
 /// `localAI`/`Main.rand` emote pick at `:70296-70397` is skipped.
-pub(crate) fn humanoid_nod_row(counter: f32, num60: u32, client: bool) -> u32 {
+pub(crate) fn humanoid_nod_row(counter: f64, num60: u32, client: bool) -> u32 {
     if counter < 10.0 {
         0
     } else if counter < 16.0 {
@@ -817,7 +817,7 @@ pub fn find_frame_extra3_with(
                     // `:69867-69899` — the wave ladder.
                     s.counter += 1.0;
                     cyborg_pose_guard(s, num60);
-                    s.row = humanoid_wave_row(s.counter as f32, num60);
+                    s.row = humanoid_wave_row(s.counter, num60);
                     if s.counter >= 300.0 {
                         s.counter = 0.0;
                     }
@@ -966,7 +966,7 @@ pub fn find_frame_extra3_with(
                     // `:70095-70194` — the talk pair (`CanTalk` holds).
                     s.counter += 1.0;
                     cyborg_pose_guard(s, num60);
-                    s.row = humanoid_talk_row(s.counter as f32, num60, i.ai[0] == 3.0, env.net_mode == 1);
+                    s.row = humanoid_talk_row(s.counter, num60, i.ai[0] == 3.0, env.net_mode == 1);
                     if s.counter >= 420.0 {
                         s.counter = 0.0;
                     }
@@ -975,7 +975,7 @@ pub fn find_frame_extra3_with(
                     // strip (`flag6 ? num97 : num97`).
                     s.counter += 1.0;
                     cyborg_pose_guard(s, num60);
-                    s.row = humanoid_nod_row(s.counter as f32, num60, env.net_mode == 1);
+                    s.row = humanoid_nod_row(s.counter, num60, env.net_mode == 1);
                     if s.counter >= 420.0 {
                         s.counter = 0.0;
                     }

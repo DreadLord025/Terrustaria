@@ -498,11 +498,12 @@ fn attempt_find_teleport_spot_near_books(
 /// the C#'s fixed `Point[20]` (`NPC.cs:6615`/`:63058`), then picks one
 /// via `Next(count)`. Returns the chosen book tile.
 ///
-/// Faithful to the C#: the 20-book cap breaks only the INNER x-loop
-/// (`:63089-63092`), so the outer y-loop keeps scanning and a 21st book
-/// writes index 20 — the C# `nearbyBooks[20]` out-of-range. The fixed
-/// array reproduces that fault (Rust panic / C# IndexOutOfRange) instead
-/// of silently clamping the candidate set like a growable Vec would.
+/// A02-0051: deliberate deviation from the C# fault. The C# 20-book cap
+/// breaks only the INNER x-loop (`:63089-63092`), so the outer y-loop keeps
+/// scanning and a 21st book writes `nearbyBooks[20]` (IndexOutOfRange /
+/// Rust panic). The port ends the whole scan at 20 books instead: the
+/// candidate set is still the first 20 books in row-major order, so
+/// `Next(count)` and the RNG draws match C# for every non-faulting world.
 fn find_nearby_book(
     world: &World,
     search: (i32, i32),
@@ -518,17 +519,20 @@ fn find_nearby_book(
     // `:63057-63059` — `Point[20]` + its `num2` cursor (`_nearbyBooks`).
     let mut books = [(0i32, 0i32); 20];
     let mut count = 0usize;
-    // `:63067-63094` — the row-major collection; the cap breaks only the
-    // inner loop (the outer y-loop keeps scanning).
-    for y in y0..y1 {
+    // `:63067-63094` — the row-major collection capped at 20 books
+    // (A02-0051: the cap ends both loops instead of the C# `break` of the
+    // inner loop only, which would fault on a 21st book).
+    'scan: for y in y0..y1 {
         for x in x0..x1 {
             if world.tile(x, y).is_some_and(|t| t.active() && t.kind == 50) {
-                // `:63088` — `nearbyBooks[num2++] = new Point(j, i)`; a
-                // 21st book writes index 20 and faults like the C# array.
-                books[count] = (x, y);
+                // `:63088` — `nearbyBooks[num2++] = new Point(j, i)`.
+                let Some(slot) = books.get_mut(count) else {
+                    break 'scan;
+                };
+                *slot = (x, y);
                 count += 1;
                 if count >= 20 {
-                    break; // `:63089-63092` — the inner break only
+                    break 'scan; // `:63089-63092` — the cap
                 }
             }
         }
@@ -2711,6 +2715,34 @@ mod tests {
                 }
                 _ => assert_eq!(d.dust_type, 6),
             }
+        }
+    }
+
+    /// A02-0051 / `NPC.cs:63087-63093` — 21 books in the 20x30 search box
+    /// must not write `books[20]` (the C# `nearbyBooks[20]` fault / Rust
+    /// panic): the port caps at the first 20 row-major books and still draws
+    /// exactly one `Next(20)`.
+    #[test]
+    fn a02_0051_find_nearby_book_caps_at_20_without_panicking() {
+        let mut w = World::new("t".into(), 200, 200);
+        // Row-major first 20: (10..30, 10); the 21st book is (10, 11).
+        for x in 10..30 {
+            let i = w.index(x, 10);
+            w.tiles[i] = Tile { kind: 50, ..Default::default() };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let i = w.index(10, 11);
+        w.tiles[i] = Tile { kind: 50, ..Default::default() };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        for seed in 0..64i32 {
+            let mut rng = UnifiedRandom::new(seed);
+            let mut mirror = UnifiedRandom::new(seed);
+            let book = find_nearby_book(&w, (10, 10), 20, 30, &mut rng);
+            let (bx, by) = book.expect("books are found");
+            assert_eq!(by, 10, "only the first 20 row-major books are candidates");
+            assert!((10..30).contains(&bx), "the chosen book is in row 10");
+            let _ = mirror.next_max(20);
+            assert_eq!(rng, mirror, "exactly one Next(20) draw");
         }
     }
 }

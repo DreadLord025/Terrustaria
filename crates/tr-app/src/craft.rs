@@ -1707,8 +1707,8 @@ pub(crate) fn try_craft(
 }
 
 /// The full recipe table - GENERATED from the decompiled `Recipe.cs`
-/// `SetupRecipes` (decompiler tree 1.4.6.2; the port targets 1.4.5.8) by
-/// `tools/gen_recipes.py` (3603 rows: 3292
+/// `SetupRecipes` (decompiler tree 1.4.6.2, incl. the 1.4.6.x rows the port
+/// uses) by `tools/gen_recipes.py` (3603 rows: 3292
 /// authored + 311 derived reverse — the main body, the furniture helpers, the
 /// critter statues, the loop ranges and the derived reverse platform/wall
 /// recipes, in the C# registration order).

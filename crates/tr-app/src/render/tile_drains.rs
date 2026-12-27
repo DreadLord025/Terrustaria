@@ -142,7 +142,12 @@ impl DrainBuckets {
 /// the drains seam it because d56 is not on main yet (the d-lane merge
 /// binds it; gated dust emission is d60). `can_do_dust` is the per-cell
 /// `_rand.Next(4)==0` flag the drain ALREADY drew (the stream-order rule —
-/// the binding must NOT re-roll); `base` is `Lighting.GetColor`.
+/// the binding must NOT re-roll); `base` is `Lighting.GetColor`; `rng` is
+/// the same shared `TileDrawing._rand` the per-cell `Next(4)` came from: a
+/// seam that models `DrawAnimatedTile_AdjustForVisionChangers` consumes the
+/// vision-changer `Next(30)`/`Next(60)`/`Next(480)` draws through it
+/// (A07-0115).
+#[allow(clippy::too_many_arguments)]
 pub(crate) trait DrainCellLight {
     fn cell_light(
         &mut self,
@@ -154,6 +159,7 @@ pub(crate) trait DrainCellLight {
         frame_y: i16,
         base: [f32; 3],
         can_do_dust: bool,
+        rng: &mut UnifiedRandom,
     ) -> [f32; 3];
 
     /// `Main.mouseTextColor` (`Main.cs:1784`, oscillating 190..=255,
@@ -198,7 +204,122 @@ impl DrainCellLight for PlainLight {
         _frame_y: i16,
         base: [f32; 3],
         _can_do_dust: bool,
+        _rng: &mut UnifiedRandom,
     ) -> [f32; 3] {
+        base
+    }
+}
+
+/// The `TileDrawing` + `_perspectivePlayer` + `Main` inputs of
+/// `DrawAnimatedTile_AdjustForVisionChangers` (`TileDrawing.cs:8664-8736`):
+/// the three sight flags, the `_isActiveAndNotPaused` emission gate
+/// (`TileDrawing.cs:474`) and the `IsTileDangerous` player/world flags.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct VisionChangerCtx {
+    pub danger_sense: bool,
+    pub find_treasure: bool,
+    pub biome_sight: bool,
+    pub active_and_not_paused: bool,
+    pub remix_world: bool,
+    pub ice_skates: bool,
+    pub fire_walk: bool,
+    pub good_world: bool,
+    pub dont_starve_world: bool,
+}
+
+/// `DrawAnimatedTile_AdjustForVisionChangers`'s `_rand` draws
+/// (`TileDrawing.cs:8664-8736`), in C# source order, with the exact
+/// short-circuit/bitwise gates:
+/// * danger (`:8680`): `(_isActiveAndNotPaused & canDoDust) && Next(30) == 0`
+///   — rolled only inside `dangerSense && IsTileDangerous`;
+/// * spelunker (`:8699`): `_isActiveAndNotPaused && ((Next(60) == 0) &
+///   canDoDust)` — rolled whenever active, EVEN if `canDoDust` is false
+///   (the bitwise `&` is the RNG-consumption effect), hit only with dust;
+/// * biome (`:8726`): `(_isActiveAndNotPaused & canDoDust) && Next(480) == 0`
+///   — rolled only inside `biomeSight && IsTileBiomeSightable`.
+/// Returns the three `== 0` hits (fed to
+/// `tr_render::animated_tiles::vision_changer_light` at the pixel bind);
+/// the light floors themselves are not applied here.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn roll_vision_changer_dust(
+    ctx: &VisionChangerCtx,
+    world: &World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    frame_x: i16,
+    frame_y: i16,
+    can_do_dust: bool,
+    rng: &mut UnifiedRandom,
+) -> (bool, bool, bool) {
+    let mut danger_hit = false;
+    let mut spelunker_hit = false;
+    let mut biome_hit = false;
+    let Some(tile) = world.tile(x, y) else {
+        return (danger_hit, spelunker_hit, biome_hit);
+    };
+    // `TileDrawing.cs:8666-8688` — the Danger Sense arm.
+    let danger = ctx.danger_sense
+        && tr_render::animated_tiles::is_tile_dangerous(
+            kind,
+            frame_x,
+            tile.slope(),
+            tile.inactive(),
+            ctx.ice_skates,
+            ctx.fire_walk,
+            ctx.good_world,
+            ctx.dont_starve_world,
+        );
+    if danger && ctx.active_and_not_paused && can_do_dust {
+        danger_hit = rng.next_max(tr_render::animated_tiles::DANGER_DUST_GATE) == 0;
+    }
+    // `TileDrawing.cs:8689-8706` — the Spelunker arm: the bitwise `&`
+    // rolls `Next(60)` whenever `_isActiveAndNotPaused`, even without dust.
+    if ctx.find_treasure
+        && tr_render::animated_tiles::is_tile_spelunkable(kind, frame_x, frame_y)
+        && ctx.active_and_not_paused
+    {
+        let roll = rng.next_max(tr_render::animated_tiles::SPELUNKER_DUST_GATE) == 0;
+        spelunker_hit = roll && can_do_dust;
+    }
+    // `TileDrawing.cs:8707-8735` — the Biome Sight arm.
+    if ctx.biome_sight
+        && tr_render::animated_tiles::is_tile_biome_sightable(kind, ctx.remix_world).is_some()
+        && ctx.active_and_not_paused
+        && can_do_dust
+    {
+        biome_hit = rng.next_max(tr_render::animated_tiles::BIOME_DUST_GATE) == 0;
+    }
+    (danger_hit, spelunker_hit, biome_hit)
+}
+
+/// A light seam that consumes the C# vision-changer `_rand` draws
+/// (`DrawAnimatedTile_AdjustForVisionChangers`, `TileDrawing.cs:8664-8736`)
+/// while passing the cell light through (the byte floors and
+/// `DrawTiles_GetLightOverride` ride `tr_render::animated_tiles` at the
+/// pixel bind). The shadow attach binds this with the frame's live
+/// `_perspectivePlayer` flags so its shared `_rand` reaches the later
+/// drains at C#'s stream position (A07-0115).
+pub(crate) struct VisionChangerSeam {
+    pub ctx: VisionChangerCtx,
+}
+
+impl DrainCellLight for VisionChangerSeam {
+    fn cell_light(
+        &mut self,
+        world: &World,
+        x: i32,
+        y: i32,
+        kind: u16,
+        frame_x: i16,
+        frame_y: i16,
+        base: [f32; 3],
+        can_do_dust: bool,
+        rng: &mut UnifiedRandom,
+    ) -> [f32; 3] {
+        roll_vision_changer_dust(
+            &self.ctx, world, x, y, kind, frame_x, frame_y, can_do_dust, rng,
+        );
         base
     }
 }
@@ -552,7 +673,7 @@ pub(crate) fn drain_grass(
         // `bool flag = this._rand.Next(4) == 0` (`TileDrawing.cs:8527`) — consumed in order.
         let can_do_dust = rng.next_max(4) == 0;
         let base = base_light(light, x, y);
-        let tint = seam.cell_light(world, x, y, kind, tile.frame_x, tile.frame_y, base, can_do_dust);
+        let tint = seam.cell_light(world, x, y, kind, tile.frame_x, tile.frame_y, base, can_do_dust, rng);
         // `position = (x*16+8, y*16+16)` (`:8540`).
         let mut pos = [x as f32 * 16.0 + 8.0, y as f32 * 16.0 + 16.0];
         // `num3 = GetWindCycle(x, y, _grassWindCounter)` (`:8541`).
@@ -659,7 +780,7 @@ pub(crate) fn drain_any_directional_grass(
         let (dd, half) = drain_draw_data(world, x, y, kind, tile.frame_x, tile.frame_y, &wx);
         let can_do_dust = rng.next_max(4) == 0; // `TileDrawing.cs:8585`.
         let base = base_light(light, x, y);
-        let tint = seam.cell_light(world, x, y, kind, tile.frame_x, tile.frame_y, base, can_do_dust);
+        let tint = seam.cell_light(world, x, y, kind, tile.frame_x, tile.frame_y, base, can_do_dust, rng);
         // `position = (x*16, y*16)` (`:8598`).
         let mut pos = [x as f32 * 16.0, y as f32 * 16.0];
         let mut num3 = wind.cycle(x, y, grass_counter); // `:8599`.
@@ -972,8 +1093,9 @@ pub(crate) fn multi_tile_grass_in_wind(
             }
             let can_do_dust = rng.next_max(4) == 0; // `:9165`.
             let base = base_light(light, i, j);
-            let tint =
-                seam.cell_light(world, i, j, tile.kind, tile.frame_x, tile.frame_y, base, can_do_dust);
+            let tint = seam.cell_light(
+                world, i, j, tile.kind, tile.frame_x, tile.frame_y, base, can_do_dust, rng,
+            );
             // `vector2 = (i*16, j*16 + tileTop)` (`:9173`).
             let mut vector2 = [i as f32 * 16.0, j as f32 * 16.0 + dd.top as f32];
             let mut flip = dd.flip;
@@ -1266,6 +1388,11 @@ pub(crate) fn multi_tile_vines_in_wind(
     master_color: f32,
     tile_frame_seed: u64,
     global_time: f32,
+    // `Main.timeForVisualEffects` (`Main.cs:1280`): the exact per-update
+    // `f64` tick counter (wraps at 216000), used by the 660 fairy-jar hue
+    // (`TileDrawing.cs:9715`). `global_time` is the seconds clock and stays
+    // the `GetTileFlameData` input (A07-0246).
+    time_for_visuals: f64,
     out: &mut Vec<DrainSprite>,
     fairy_jars: &mut Vec<DrainFairyJar>,
     jar_items: &mut Vec<DrainJarItem>,
@@ -1383,8 +1510,9 @@ pub(crate) fn multi_tile_vines_in_wind(
             }
             let can_do_dust = rng.next_max(4) == 0; // `:9684`.
             let base = base_light(light, i, j);
-            let tint =
-                seam.cell_light(world, i, j, tile.kind, tile.frame_x, tile.frame_y, base, can_do_dust);
+            let tint = seam.cell_light(
+                world, i, j, tile.kind, tile.frame_x, tile.frame_y, base, can_do_dust, rng,
+            );
             // `vector3 = (i*16, j*16 + tileTop) + offSet + vector2`
             // (`:9692-9693`) — the 698 offSet lands here, on the anchor.
             let vector3 = [
@@ -1409,13 +1537,14 @@ pub(crate) fn multi_tile_vines_in_wind(
             // (A=127) AFTER (`:9720`). The discarded `% 1f` computation at
             // `:9707` is dead — the glow re-derives it at `:9715`.
             if tile.kind == 660 && j == top_left_y + size_y - 1 {
-                // `:9715` — `hslToRgb((float)Main.timeForVisualEffects, 1f, 0.8f)`
-                // plus the `(i + j) % 200` phase: the C# clock is the frame
-                // counter, not the seconds clock (`a16-d03-1`). `global_time`
-                // is `anim_time % 3600` seconds, so `* 60` is the frame
-                // convention already used by the live renderer
-                // (`multi_tile_vines.rs:424`).
-                let hue = (((i + j) % 200) as f32 * 0.11 + (global_time * 60.0) / 360.0) % 1.0;
+                // `:9715` — `hslToRgb(((float)((i + j) % 200) * 0.11f +
+                // (float)Main.timeForVisualEffects / 360f) % 1f, 1f, 0.8f)`.
+                // The C# clock is the exact `f64` tick counter
+                // `Main.timeForVisualEffects` (`Main.cs:1280`, 216000-tick
+                // wrap), NOT `anim_time * 60` (A07-0246); the live renderer
+                // uses the same clock (`multi_tile_vines.rs:469-471`).
+                let hue =
+                    (((i + j) % 200) as f32 * 0.11 + time_for_visuals as f32 / 360.0) % 1.0;
                 let hsl = tr_core::tile_light::hsl_to_rgb(hue, 1.0, 0.8);
                 fairy_jars.push(DrainFairyJar {
                     x: i,
@@ -1690,6 +1819,7 @@ pub(crate) fn drain_multi_tile_vines(
     master_color: f32,
     tile_frame_seed: u64,
     global_time: f32,
+    time_for_visuals: f64,
     points: &[(i32, i32)],
     out: &mut Vec<DrainSprite>,
     fairy_jars: &mut Vec<DrainFairyJar>,
@@ -1705,7 +1835,7 @@ pub(crate) fn drain_multi_tile_vines(
         multi_tile_vines_in_wind(
             world, wind, light, sunflower_counter, rng, seam, show_invisible,
             x, y, size_x, size_y, disco, master_color, tile_frame_seed, global_time,
-            out, fairy_jars, jar_items, flames,
+            time_for_visuals, out, fairy_jars, jar_items, flames,
         );
     }
 }
@@ -1789,24 +1919,18 @@ pub(crate) trait PortedBodyDrain {
     /// body draws from the ONE shared `TileDrawing._rand` (`:104`/`:191`):
     /// `DrawTrees` (`Next(28, 42)` for a style-14 tree, `:8283`/`:8335`/
     /// `:8390`), `DrawTeleportationPylons` (`Next(4)` + the gated `Next(10)`,
-    /// `:8855-8856`) and `DrawVines` (`Next(480)`, `:9298`). The seam used to
-    /// take no `rng` at all, so those mid-pass rolls could never be threaded
-    /// and the stream entering the later drains lost them.
+    /// `:8855-8856`) and `DrawVines` (`Next(480)`, `:9298`).
     ///
-    /// The default keeps the rng-free body (the counting shadow, and the two
-    /// passes that provably draw nothing — `DrawVoidLenses`/`DrawMasterTrophies`),
-    /// so a binder that DOES consume must override this form.
-    fn tree_point_with_rng(&mut self, world: &World, x: i32, y: i32, _rng: &mut UnifiedRandom) {
-        self.tree_point(world, x, y);
-    }
+    /// REQUIRED (A07-0116): the old default bodies forwarded to the
+    /// rng-free methods and silently dropped `_rng`, so a binder that did
+    /// not override them left the shared stream offset from C#'s
+    /// `TileDrawing._rand`. Every binder must consume the C# rolls in pass
+    /// order (or explicitly document why the pass draws nothing).
+    fn tree_point_with_rng(&mut self, world: &World, x: i32, y: i32, rng: &mut UnifiedRandom);
     /// See [`PortedBodyDrain::tree_point_with_rng`].
-    fn vine_root_with_rng(&mut self, world: &World, x: i32, y: i32, _rng: &mut UnifiedRandom) {
-        self.vine_root(world, x, y);
-    }
+    fn vine_root_with_rng(&mut self, world: &World, x: i32, y: i32, rng: &mut UnifiedRandom);
     /// See [`PortedBodyDrain::tree_point_with_rng`].
-    fn pylon_point_with_rng(&mut self, world: &World, x: i32, y: i32, _rng: &mut UnifiedRandom) {
-        self.pylon_point(world, x, y);
-    }
+    fn pylon_point_with_rng(&mut self, world: &World, x: i32, y: i32, rng: &mut UnifiedRandom);
 }
 
 /// UNION (contract §2.3): the g29 `PostDrawStep` → drain-pass map — the
@@ -1861,6 +1985,7 @@ pub(crate) fn post_draw_drain_order(
     master_color: f32,
     tile_frame_seed: u64,
     global_time: f32,
+    time_for_visuals: f64,
     buckets: &[Vec<(i32, i32)>; 11],
     sprites: &mut Vec<DrainSprite>,
     fairy_jars: &mut Vec<DrainFairyJar>,
@@ -1872,8 +1997,8 @@ pub(crate) fn post_draw_drain_order(
         drain_one_pass(
             pass, world, wind, light, grass_counter, sunflower_counter,
             vine_counter, rng, seam, ported, show_invisible, disco,
-            master_color, tile_frame_seed, global_time, buckets, sprites,
-            fairy_jars, rising, jar_items, flames,
+            master_color, tile_frame_seed, global_time, time_for_visuals,
+            buckets, sprites, fairy_jars, rising, jar_items, flames,
         );
     }
 }
@@ -1902,6 +2027,7 @@ pub(crate) fn drain_one_pass(
     master_color: f32,
     tile_frame_seed: u64,
     global_time: f32,
+    time_for_visuals: f64,
     buckets: &[Vec<(i32, i32)>; 11],
     sprites: &mut Vec<DrainSprite>,
     fairy_jars: &mut Vec<DrainFairyJar>,
@@ -1913,8 +2039,8 @@ pub(crate) fn drain_one_pass(
     match pass {
         DrainPass::MultiTileVines => drain_multi_tile_vines(
             world, wind, light, sunflower_counter, rng, seam, show_invisible,
-            disco, master_color, tile_frame_seed, global_time, points,
-            sprites, fairy_jars, jar_items, flames,
+            disco, master_color, tile_frame_seed, global_time, time_for_visuals,
+            points, sprites, fairy_jars, jar_items, flames,
         ),
         DrainPass::MultiTileGrass => drain_multi_tile_grass(
             world, wind, light, sunflower_counter, rng, seam, show_invisible,
@@ -2023,6 +2149,7 @@ mod tests {
             _frame_y: i16,
             base: [f32; 3],
             can_do_dust: bool,
+            _rng: &mut UnifiedRandom,
         ) -> [f32; 3] {
             self.flags.push(can_do_dust);
             base
@@ -2049,6 +2176,17 @@ mod tests {
         }
         fn trophy_point(&mut self, _w: &World, x: i32, y: i32) {
             self.calls.push(("trophy", x, y));
+        }
+        // A07-0116: the rng-carrying methods are required; this witness
+        // seam logs the order and consumes no rolls.
+        fn tree_point_with_rng(&mut self, w: &World, x: i32, y: i32, _rng: &mut UnifiedRandom) {
+            self.tree_point(w, x, y);
+        }
+        fn vine_root_with_rng(&mut self, w: &World, x: i32, y: i32, _rng: &mut UnifiedRandom) {
+            self.vine_root(w, x, y);
+        }
+        fn pylon_point_with_rng(&mut self, w: &World, x: i32, y: i32, _rng: &mut UnifiedRandom) {
+            self.pylon_point(w, x, y);
         }
     }
 
@@ -2284,6 +2422,7 @@ mod tests {
                 _frame_y: i16,
                 base: [f32; 3],
                 _can_do_dust: bool,
+                _rng: &mut UnifiedRandom,
             ) -> [f32; 3] {
                 base
             }
@@ -2416,7 +2555,7 @@ mod tests {
         let mut flames = Vec::new();
         drain_one_pass(
             DrainPass::AnyDirectionalGrass, &w, &wind, &light, 0.0, 0.0, 0.0,
-            &mut rng2, &mut seam2, &mut ported, false, disco, 0.0, 0, 0.0,
+            &mut rng2, &mut seam2, &mut ported, false, disco, 0.0, 0, 0.0, 0.0,
             &buckets.points, &mut sprites, &mut fairy, &mut rising, &mut jars,
             &mut flames,
         );
@@ -2654,7 +2793,7 @@ mod tests {
         let mut flames = Vec::new();
         multi_tile_vines_in_wind(
             &w, &wind, &light, 0.0, &mut rng, &mut seam, false, 5, 20, 1, 3,
-            [0, 0, 0], 0.0, 0, 0.0, &mut out, &mut fairy, &mut jars, &mut flames,
+            [0, 0, 0], 0.0, 0, 0.0, 0.0, &mut out, &mut fairy, &mut jars, &mut flames,
         );
         assert!(!out.is_empty());
         // The anchor vector is lifted: vector.y = 20*16 - 2 - 8 = 310 and
@@ -2693,7 +2832,7 @@ mod tests {
         let mut flames = Vec::new();
         multi_tile_vines_in_wind(
             &w, &wind, &light, 0.0, &mut rng, &mut seam, false, 5, 20, 1, 2,
-            [0, 0, 0], 0.0, 0, 0.0, &mut out, &mut fairy, &mut jars, &mut flames,
+            [0, 0, 0], 0.0, 0, 0.0, 0.0, &mut out, &mut fairy, &mut jars, &mut flames,
         );
         // Both tile sprites draw (`:9711` runs for every cell).
         assert_eq!(out.len(), 2);
@@ -2726,7 +2865,7 @@ mod tests {
         let mut flames = Vec::new();
         multi_tile_vines_in_wind(
             &w, &wind, &light, 0.0, &mut rng, &mut seam, false, 5, 20, 1, 2,
-            [0, 0, 0], 0.0, 12345, 0.0, &mut out, &mut fairy, &mut jars, &mut flames,
+            [0, 0, 0], 0.0, 12345, 0.0, 0.0, &mut out, &mut fairy, &mut jars, &mut flames,
         );
         // 7 flames per cell, 14 total; all derive from the FIRST cell's seed.
         assert_eq!(flames.len(), 14);
@@ -2855,7 +2994,7 @@ mod tests {
         let mut flames = Vec::new();
         post_draw_drain_order(
             &w, &wind, &light, 0.0, 0.0, 0.0, &mut rng, &mut seam, &mut ported,
-            false, [0, 0, 0], 0.0, 0, 0.0, &buckets.points, &mut sprites, &mut fairy,
+            false, [0, 0, 0], 0.0, 0, 0.0, 0.0, &buckets.points, &mut sprites, &mut fairy,
             &mut rising, &mut jars, &mut flames,
         );
         // The pylon (pass 4) runs before the trees (pass 8) before the vines
@@ -2890,6 +3029,7 @@ mod tests {
                 _frame_y: i16,
                 base: [f32; 3],
                 can_do_dust: bool,
+                _rng: &mut UnifiedRandom,
             ) -> [f32; 3] {
                 self.cells.push((x, y, can_do_dust));
                 base
@@ -2918,7 +3058,7 @@ mod tests {
         let mut flames = Vec::new();
         post_draw_drain_order(
             &w, &wind, &light, 0.0, 0.0, 0.0, &mut rng, &mut seam, &mut ported,
-            false, [0, 0, 0], 0.0, 0, 0.0, &buckets.points, &mut sprites, &mut fairy,
+            false, [0, 0, 0], 0.0, 0, 0.0, 0.0, &buckets.points, &mut sprites, &mut fairy,
             &mut rising, &mut jars, &mut flames,
         );
         // 4 multi-tile cells (pass 2, x outer / y inner: `TileDrawing.cs:9142-9145`)
@@ -2943,7 +3083,7 @@ mod tests {
         for pass in [DrainPass::Grass, DrainPass::MultiTileGrass] {
             drain_one_pass(
                 pass, &w, &wind, &light, 0.0, 0.0, 0.0, &mut rng_rev, &mut rev,
-                &mut ported, false, [0, 0, 0], 0.0, 0, 0.0, &buckets.points,
+                &mut ported, false, [0, 0, 0], 0.0, 0, 0.0, 0.0, &buckets.points,
                 &mut sprites, &mut fairy, &mut rising, &mut jars, &mut flames,
             );
         }
@@ -3118,5 +3258,196 @@ mod tests {
             assert_eq!(s.frame_y, 54);
             assert_eq!(s.paint, 7);
         }
+    }
+
+    // -- A07-0115 / A07-0116 / A07-0246 (M341) --------------------------------
+
+    /// A07-0115 / `TileDrawing.cs:8664-8736`: the vision-changer `_rand`
+    /// draws are consumed by the light seam in C# order with the exact gates:
+    /// danger `Next(30)` only inside `active && canDoDust`; spelunker
+    /// `Next(60)` whenever active EVEN when `canDoDust` is false (the bitwise
+    /// `&`); biome `Next(480)` only inside `active && canDoDust`.
+    #[test]
+    fn a07_0115_vision_changer_dust_rolls_match_cs_order_and_gates() {
+        use tr_render::animated_tiles::{BIOME_DUST_GATE, DANGER_DUST_GATE, SPELUNKER_DUST_GATE};
+        let mut w = world(20, 40);
+        put(&mut w, 5, 20, 37, 0, 0); // hot (danger) + spelunkable
+        put(&mut w, 6, 20, 32, 0, 0); // touch damage (danger) + corrupt biome sight
+        put(&mut w, 7, 20, 3, 0, 0); // plain grass: no vision arm
+        let base = [0.25f32, 0.5, 0.75];
+        let all_on = VisionChangerCtx {
+            danger_sense: true,
+            find_treasure: true,
+            biome_sight: true,
+            active_and_not_paused: true,
+            ..VisionChangerCtx::default()
+        };
+        let run = |ctx: VisionChangerCtx, x: i32, y: i32, can: bool, rng: &mut UnifiedRandom| {
+            let mut seam = VisionChangerSeam { ctx };
+            let tile = *w.tile(x, y).unwrap();
+            seam.cell_light(&w, x, y, tile.kind, tile.frame_x, tile.frame_y, base, can, rng)
+        };
+        // No sight flags: no rolls, rng untouched.
+        let mut rng = UnifiedRandom::new(77);
+        let mut expect = UnifiedRandom::new(77);
+        assert_eq!(run(VisionChangerCtx::default(), 5, 20, true, &mut rng), base);
+        assert_eq!(rng.next(), expect.next());
+        // Spelunker arm: active + can_do_dust = false STILL rolls Next(60).
+        let mut rng = UnifiedRandom::new(11);
+        let mut expect = UnifiedRandom::new(11);
+        let ctx = VisionChangerCtx {
+            find_treasure: true,
+            active_and_not_paused: true,
+            ..VisionChangerCtx::default()
+        };
+        run(ctx, 5, 20, false, &mut rng);
+        expect.next_max(SPELUNKER_DUST_GATE);
+        assert_eq!(rng.next(), expect.next(), "Next(60) consumed with can_do_dust=false");
+        // Inactive: the spelunker arm does not roll at all.
+        let mut rng = UnifiedRandom::new(11);
+        let mut expect = UnifiedRandom::new(11);
+        run(
+            VisionChangerCtx { find_treasure: true, ..VisionChangerCtx::default() },
+            5,
+            20,
+            true,
+            &mut rng,
+        );
+        assert_eq!(rng.next(), expect.next(), "inactive rolls nothing");
+        // Danger arm: only with can_do_dust. 37: Next(30) then Next(60);
+        // 32: Next(30) then Next(480).
+        let mut rng = UnifiedRandom::new(5);
+        let mut expect = UnifiedRandom::new(5);
+        run(all_on, 5, 20, false, &mut rng);
+        expect.next_max(SPELUNKER_DUST_GATE);
+        assert_eq!(rng.next(), expect.next(), "danger skipped without dust; spelunker rolls");
+        let mut rng = UnifiedRandom::new(5);
+        let mut expect = UnifiedRandom::new(5);
+        run(all_on, 5, 20, true, &mut rng);
+        expect.next_max(DANGER_DUST_GATE);
+        expect.next_max(SPELUNKER_DUST_GATE);
+        assert_eq!(rng.next(), expect.next(), "37: Next(30) then Next(60)");
+        let mut rng = UnifiedRandom::new(5);
+        let mut expect = UnifiedRandom::new(5);
+        run(all_on, 6, 20, true, &mut rng);
+        expect.next_max(DANGER_DUST_GATE);
+        expect.next_max(BIOME_DUST_GATE);
+        assert_eq!(rng.next(), expect.next(), "32: Next(30) then Next(480)");
+        // Plain cell: all flags on, no predicate hit -> zero rolls.
+        let mut rng = UnifiedRandom::new(5);
+        let mut expect = UnifiedRandom::new(5);
+        run(all_on, 7, 20, true, &mut rng);
+        assert_eq!(rng.next(), expect.next(), "3: no vision arm");
+        // Direct helper hits: pick a seed whose Next(60) == 0; the roll is
+        // kept without dust but the hit is gated by can_do_dust.
+        let mut seed = 1;
+        let hit_seed = loop {
+            let mut r = UnifiedRandom::new(seed);
+            if r.next_max(SPELUNKER_DUST_GATE) == 0 {
+                break seed;
+            }
+            seed += 1;
+        };
+        let mut r = UnifiedRandom::new(hit_seed);
+        let hits = roll_vision_changer_dust(&ctx, &w, 5, 20, 37, 0, 0, false, &mut r);
+        assert_eq!(hits, (false, false, false), "roll==0 without dust is not a hit");
+        let mut r = UnifiedRandom::new(hit_seed);
+        let hits = roll_vision_changer_dust(&ctx, &w, 5, 20, 37, 0, 0, true, &mut r);
+        assert_eq!(hits, (false, true, false), "roll==0 with dust is a hit");
+        // Integration: drain_grass consumes Next(4) then Next(60) per cell
+        // through the seam.
+        let mut wg = world(20, 40);
+        put(&mut wg, 5, 20, 83, 0, 0); // daybloom: grass + spelunkable
+        let wind = calm_wind();
+        let light = LightMap::new();
+        let mut rng = UnifiedRandom::new(9);
+        let mut seam = VisionChangerSeam { ctx };
+        let mut out = Vec::new();
+        drain_grass(&wg, &wind, &light, 0.0, &mut rng, &mut seam, false, &[(5, 20)], &mut out);
+        let mut expect = UnifiedRandom::new(9);
+        expect.next_max(4);
+        expect.next_max(SPELUNKER_DUST_GATE);
+        assert_eq!(rng.next(), expect.next(), "drain_grass: Next(4) then Next(60)");
+    }
+
+    /// A07-0116: the rng-carrying body-drain hooks are REQUIRED (no default
+    /// that silently drops `_rng`) and the wired `CountingPorted` binder
+    /// overrides all three with the C# `_rand` draws (`DrawTrees`
+    /// `Next(28, 42)`, `DrawTeleportationPylons` `Next(4)` + gated
+    /// `Next(10)`, `DrawVines` `Next(480)`).
+    #[test]
+    fn a07_0116_ported_body_rng_hooks_are_required_and_bound() {
+        let src = include_str!("tile_drains.rs").replace("\r\n", "\n");
+        let start = src.find("pub(crate) trait PortedBodyDrain").expect("trait");
+        let end = src[start..].find("\n}\n").expect("trait end") + start;
+        let trait_src = &src[start..end];
+        for name in ["tree_point_with_rng", "vine_root_with_rng", "pylon_point_with_rng"] {
+            let sig = format!(
+                "fn {name}(&mut self, world: &World, x: i32, y: i32, rng: &mut UnifiedRandom);"
+            );
+            assert!(trait_src.contains(&sig), "{name} must be a required rng method");
+        }
+        assert!(
+            !trait_src.contains("_rng: &mut UnifiedRandom"),
+            "no default body may silently drop the shared rng"
+        );
+        let attach = include_str!("tile_attach.rs");
+        for name in ["fn tree_point_with_rng", "fn vine_root_with_rng", "fn pylon_point_with_rng"] {
+            assert!(
+                attach.contains(name),
+                "the shadow binder CountingPorted must override {name}"
+            );
+        }
+    }
+
+    /// A07-0246 / `TileDrawing.cs:9715`: the 660 fairy-jar glow hue reads
+    /// the exact `Main.timeForVisualEffects` tick counter (`f64`, wraps at
+    /// 216000), not `anim_time * 60`.
+    #[test]
+    fn a07_0246_fairy_jar_hue_uses_time_for_visuals_ticks() {
+        use tr_core::tile_light::hsl_to_rgb;
+        let mut w = world(20, 40);
+        put(&mut w, 5, 20, 660, 0, 0);
+        put(&mut w, 5, 21, 660, 0, 18);
+        let wind = calm_wind();
+        let light = LightMap::new();
+        let mut buckets = DrainBuckets::new();
+        buckets.points[BUCKET_MULTI_TILE_VINE] = vec![(5, 20)];
+        let global_time = 123.45f32; // seconds clock, deliberately far from tve
+        let tve = 215999.0f64; // last tick before Main.cs:17437 wraps
+        let mut rng = UnifiedRandom::new(1);
+        let mut seam = PlainLight;
+        let mut ported = RecordingBodies::default();
+        let mut sprites = Vec::new();
+        let mut fairy = Vec::new();
+        let mut rising = Vec::new();
+        let mut jars = Vec::new();
+        let mut flames = Vec::new();
+        drain_one_pass(
+            DrainPass::MultiTileVines, &w, &wind, &light, 0.0, 0.0, 0.0,
+            &mut rng, &mut seam, &mut ported, false, [0, 0, 0], 0.0, 0,
+            global_time, tve, &buckets.points, &mut sprites, &mut fairy,
+            &mut rising, &mut jars, &mut flames,
+        );
+        assert_eq!(fairy.len(), 1);
+        let hue = (((5 + 21) % 200) as f32 * 0.11 + tve as f32 / 360.0) % 1.0;
+        let expected = hsl_to_rgb(hue, 1.0, 0.8);
+        for ch in 0..3 {
+            assert!(
+                (fairy[0].glow_color[ch] - expected[ch]).abs() < 1e-6,
+                "channel {ch}: expected {}, got {}",
+                expected[ch],
+                fairy[0].glow_color[ch]
+            );
+        }
+        // The old `(global_time * 60) / 360` phase is a different hue here.
+        let old_hue = (((5 + 21) % 200) as f32 * 0.11 + (global_time * 60.0) / 360.0) % 1.0;
+        assert!((old_hue - hue).abs() > 1e-3, "the two clocks must differ here");
+        let old = hsl_to_rgb(old_hue, 1.0, 0.8);
+        assert!(
+            (0..3).any(|ch| (fairy[0].glow_color[ch] - old[ch]).abs() > 1e-4),
+            "the drain hue must come from time_for_visuals, not global_time"
+        );
+        assert!((fairy[0].glow_color[3] - 127.0 / 255.0).abs() < 1e-6);
     }
 }

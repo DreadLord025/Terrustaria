@@ -1042,9 +1042,12 @@ struct DeathReasonNames {
     world: String,
     player: Option<String>,
     npc: Option<String>,
-    projectile: Option<String>,
-    item: Option<String>,
     other: i16,
+    /// A09-0093: the keyed `NetworkText` parts `PlayerDeathReason.GetDeathText`
+    /// broadcasts (`Lang.CreateDeathMessage`, `Lang.cs:1043-1164`).
+    npc_wire: Option<crate::chat::WireText>,
+    projectile_key: Option<String>,
+    item_key: String,
 }
 
 /// Resolves the wire reason's name lookups against the local maxima
@@ -1064,40 +1067,47 @@ fn resolve_reason_names(app: &App, reason: &crate::net::PlayerDeathReason) -> De
     } else {
         None
     };
-    let npc = if reason.source_npc_index >= 0 {
+    let npc_ent = if reason.source_npc_index >= 0 {
         let slot = reason.source_npc_index as u32;
         app.net_npcs
             .get(&slot)
             .or_else(|| app.npcs.get(slot as usize))
-            // `Lang.cs:1055` reads `NPC.GetGivenOrTypeNetName` — the given
-            // name alone, NOT `FullName`'s `Game.NPCTitle` ("{0} the {1}").
-            .map(crate::npc_names::given_or_type_name)
     } else {
         None
     };
+    // `Lang.cs:1055` reads `NPC.GetGivenOrTypeNetName` — the given
+    // name alone, NOT `FullName`'s `Game.NPCTitle` ("{0} the {1}").
+    let npc = npc_ent.map(crate::npc_names::given_or_type_name);
+    let npc_wire = npc_ent.map(|n| {
+        if n.given_name.is_empty() {
+            crate::chat::WireText::key(
+                &crate::lang::npc_name_key(n.kind.net_id()).unwrap_or_default(),
+                Vec::new(),
+            )
+        } else {
+            crate::chat::WireText::literal(n.given_name.clone())
+        }
+    });
     // `Lang.cs:1049-1052` sets the by-projectile text whenever the index is
     // valid; the type is NOT gated on non-zero. `ProjectileName.None`
     // (type 0) is the empty string, so the branch still wins over `other`.
-    let projectile = if reason.source_projectile_local_index >= 0 {
-        Some(crate::lang::projectile_name(
+    let projectile_key = if reason.source_projectile_local_index >= 0 {
+        Some(crate::lang::projectile_name_key(
             reason.source_projectile_type as i32,
         ))
     } else {
         None
     };
-    let item = if reason.source_item_type > 0 {
-        Some(crate::lang::item_name(reason.source_item_type as u16))
-    } else {
-        None
-    };
+    let item_key = crate::lang::item_name_key(reason.source_item_type as i32);
     DeathReasonNames {
         custom: reason.source_custom_reason.clone(),
         world: app.world.name.clone(),
         player,
         npc,
-        projectile,
-        item,
         other: reason.source_other_index,
+        npc_wire,
+        projectile_key,
+        item_key,
     }
 }
 
@@ -1107,51 +1117,65 @@ fn resolve_reason_names(app: &App, reason: &crate::net::PlayerDeathReason) -> De
 /// draw `Next(n) + 1`). `rng` is the caller's bare `Main.rand` stream: the
 /// net `118`→`KillMe` path runs from `Netplay.UpdateInMainThread`
 /// (`Main.cs:17170`) outside every `SwapRandom`, i.e. the `global` stream.
-fn reason_death_text(ctx: &DeathReasonNames, dead_name: &str, rng: &mut UnifiedRandom) -> String {
+fn reason_death_text_wire(
+    ctx: &DeathReasonNames,
+    dead_name: &str,
+    rng: &mut UnifiedRandom,
+) -> crate::chat::WireText {
+    use crate::chat::WireText;
     if let Some(custom) = &ctx.custom {
-        return custom.clone();
+        return WireText::literal(custom.clone());
     }
     let generic_size = crate::lang::category_size("DeathTextGeneric");
     let generic = if generic_size == 0 {
-        crate::lang::text_args("DeathText.Slain", &[dead_name.to_string()])
+        WireText::key("DeathText.Slain", vec![WireText::literal(dead_name)])
     } else {
         let idx = rng.next_max(generic_size as i32) as usize;
         // `Lang.cs:1070`: `NetworkText.FromKey(RandomFromCategory(...).Key,
         // deadPlayerName, Main.worldName)` — one-pass substitution, so an
         // argument containing `{1}` is not re-expanded (the old chained
-        // `str::replace` re-scanned the inserted name).
-        let row = crate::lang::random_from_category("DeathTextGeneric", idx);
-        tr_core::localization::format_net(&row, &[dead_name.to_string(), ctx.world.clone()])
+        // `str::replace` re-scanned the inserted name). A09-0093: the keyed
+        // wire keeps the picked row's key so each client localizes it.
+        let row_key = crate::lang::random_from_category_key("DeathTextGeneric", idx);
+        WireText::key(
+            &row_key,
+            vec![
+                WireText::literal(dead_name),
+                WireText::literal(ctx.world.clone()),
+            ],
+        )
     };
     if let Some(player) = &ctx.player {
         // `Lang.cs:1073`: the weapon is the projectile name when present,
         // otherwise the player's held item name.
-        let weapon = ctx
-            .projectile
-            .clone()
-            .or_else(|| ctx.item.clone())
-            .unwrap_or_default();
-        return crate::lang::text_args(
+        let weapon = match (&ctx.projectile_key, ctx.item_key.is_empty()) {
+            (Some(k), _) => WireText::key(k, Vec::new()),
+            (None, false) => WireText::key(&ctx.item_key, Vec::new()),
+            (None, true) => WireText::key("", Vec::new()),
+        };
+        return WireText::key(
             "DeathSource.Player",
-            &[generic, player.clone(), weapon],
+            vec![generic, WireText::literal(player.clone()), weapon],
         );
     }
-    if let Some(npc) = &ctx.npc {
-        return crate::lang::text_args("DeathSource.NPC", &[generic, npc.clone()]);
+    if ctx.npc.is_some() {
+        if let Some(npc_wire) = &ctx.npc_wire {
+            return WireText::key("DeathSource.NPC", vec![generic, npc_wire.clone()]);
+        }
     }
-    if let Some(projectile) = &ctx.projectile {
-        return crate::lang::text_args(
+    if let Some(projectile_key) = &ctx.projectile_key {
+        return WireText::key(
             "DeathSource.Projectile",
-            &[generic, projectile.clone()],
+            vec![generic, WireText::key(projectile_key, Vec::new())],
         );
     }
-    let name = dead_name.to_string();
+    let name = WireText::literal(dead_name);
     let mut variant = |n: i32| rng.next_max(n) + 1;
     let key: Option<String> = match ctx.other {
         0 => Some(format!("DeathText.Fell_{}", variant(9))),
         1 => Some(format!("DeathText.Drowned_{}", variant(7))),
         2 => Some(format!("DeathText.Lava_{}", variant(5))),
-        3 => return crate::lang::text_args("DeathText.Default", &[generic]),
+        3 => return WireText::key("DeathText.Default", vec![generic]),
         4 => Some("DeathText.Slain".to_string()),
         5 => Some(format!("DeathText.Petrified_{}", variant(4))),
         6 => Some("DeathText.Stabbed".to_string()),
@@ -1176,8 +1200,14 @@ fn reason_death_text(ctx: &DeathReasonNames, dead_name: &str, rng: &mut UnifiedR
         _ => None,
     };
     match key {
-        Some(k) => crate::lang::text_args(&k, &[name, ctx.world.clone()]),
-        None => String::new(),
+        Some(k) => {
+            let mut subs = vec![name];
+            if matches!(ctx.other, 19 | 21 | 22) {
+                subs.push(WireText::literal(ctx.world.clone()));
+            }
+            WireText::key(&k, subs)
+        }
+        None => WireText::literal(""),
     }
 }
 
@@ -1192,7 +1222,7 @@ pub fn on_player_death_reason(
     y: f32,
     reason: &crate::net::PlayerDeathReason,
 ) -> String {
-    death_pipeline(app, x, y, None, Some(PendingDeath::Reason(reason)), false)
+    death_pipeline(app, x, y, None, Some(PendingDeath::Reason(reason)), false).0
 }
 
 /// PvP-aware net-death entry: `KillMe(reason, dmg, hitDir, pvp)`
@@ -1205,6 +1235,20 @@ pub fn on_player_death_reason_pvp(
     reason: &crate::net::PlayerDeathReason,
     pvp: bool,
 ) -> String {
+    death_pipeline(app, x, y, None, Some(PendingDeath::Reason(reason)), pvp).0
+}
+
+/// A09-0093: [`on_player_death_reason_pvp`] with the keyed `NetworkText` the
+/// C# `KillMe` broadcasts (`PlayerDeathReason.GetDeathText`, `Player.cs:39300`
+/// → `ChatHelper.BroadcastChatMessage(networkText, ...)`). The resolved line
+/// and the wire share the same single RNG pass.
+pub fn on_player_death_reason_pvp_wire(
+    app: &mut App,
+    x: f32,
+    y: f32,
+    reason: &crate::net::PlayerDeathReason,
+    pvp: bool,
+) -> (String, Option<crate::chat::WireText>) {
     death_pipeline(app, x, y, None, Some(PendingDeath::Reason(reason)), pvp)
 }
 
@@ -1221,9 +1265,22 @@ pub fn death_text_for_peer(
     name: &str,
     reason: &crate::net::PlayerDeathReason,
 ) -> String {
+    death_text_wire_for_peer(app, name, reason).resolve()
+}
+
+/// A09-0093: [`death_text_for_peer`] as the keyed `NetworkText`
+/// (`PlayerDeathReason.GetDeathText` → `ChatHelper.BroadcastChatMessage`): the
+/// wire carries the keys so each client resolves the death line in its own
+/// culture. The caller resolves it with [`crate::chat::WireText::resolve`] for
+/// the local display/tombstone.
+pub fn death_text_wire_for_peer(
+    app: &mut App,
+    name: &str,
+    reason: &crate::net::PlayerDeathReason,
+) -> crate::chat::WireText {
     let ctx = resolve_reason_names(app, reason);
     let rng = DeathRng::Global.rngs(&mut app.rngs);
-    reason_death_text(&ctx, name, rng)
+    reason_death_text_wire(&ctx, name, rng)
 }
 
 /// The death entry point for a caller that has already resolved the message
@@ -1253,7 +1310,7 @@ pub fn on_player_death_attributed(
     y: f32,
     pending: Option<DotDeath>,
 ) -> String {
-    death_pipeline(app, x, y, None, pending.map(PendingDeath::Dot), false)
+    death_pipeline(app, x, y, None, pending.map(PendingDeath::Dot), false).0
 }
 
 /// The local `KillMe` entry with both the DoT attribution and the killing
@@ -1274,7 +1331,7 @@ pub fn on_player_death_local(
         (None, Some(d)) => Some(PendingDeath::Dot(d)),
         (None, None) => None,
     };
-    death_pipeline(app, x, y, None, pending, pvp)
+    death_pipeline(app, x, y, None, pending, pvp).0
 }
 
 /// `KillMe`'s post-DropItems particle block: the six head/body/leg velocity
@@ -1350,6 +1407,13 @@ fn killme_velocity_and_dust(app: &mut App, x: f32, y: f32, stream: DeathRng) {
     } else {
         5
     };
+    // A10-0015 / `Dust.cs:94-97`: on the host (`Main.netMode == 2`) every
+    // `Dust.NewDust` returns 6000 before any draw — `KillMe_DustExplosion`
+    // spawns nothing and consumes no RNG there (the six velocity rolls above
+    // still run on both modes, `Player.cs:39275-39280`).
+    if crate::bug_net::app_net_mode(app) == 2 {
+        return;
+    }
     let speed_x = 2.0 * hit_dir as f32;
     let ctx = app.spawn_ctx();
     for _ in 0..100 {
@@ -1371,6 +1435,274 @@ fn killme_velocity_and_dust(app: &mut App, x: f32, y: f32, stream: DeathRng) {
     }
 }
 
+/// The dead peer's synced state for `KillMe`'s post-`DropItems` block on a
+/// non-local slot (`apply_player_death` remote arm, `MessageBuffer.cs:4001` →
+/// `Player.KillMe` `Player.cs:39248-39288`).
+#[derive(Clone, Debug)]
+pub struct RemoteKillTail {
+    pub x: f32,
+    pub y: f32,
+    pub width: i32,
+    pub height: i32,
+    pub vx: f32,
+    pub vy: f32,
+    pub facing: i32,
+    pub grav_dir: f32,
+    pub stoned: bool,
+    pub frost: bool,
+    pub bone: bool,
+    pub hit_dir: i32,
+    /// `Some(type)` while the peer's `mount.Active` (`13` flags_b bit 7) names
+    /// a valid mount row; `None` = dismounted (nothing for `mount.Dismount`).
+    pub mount_type: Option<u16>,
+    pub name: String,
+}
+
+/// `mount.Dismount`'s `DoSpawnDust(mountedPlayer, isDismounting: true)`
+/// (`Mount.cs:6240-6243` → `:6448-6644`) for a remote peer on a CLIENT
+/// (`netMode == 1`; the `netMode == 2` head at `:6450-6453` returns on the
+/// host without a draw). The box `r` is `Player::queue_spawn_dust`'s
+/// (`Mount.cs:6516-6536`) computed from the peer's pre-dismount box.
+#[allow(clippy::too_many_arguments)]
+fn remote_dismount_dust(
+    app: &mut App,
+    kind: i32,
+    pos: Vec2,
+    width: i32,
+    height: i32,
+    vel: Vec2,
+    facing: i32,
+    grav_dir: f32,
+    player_name: &str,
+    stream: DeathRng,
+) {
+    let Some(row) = crate::mount::mount_data(kind) else {
+        return;
+    };
+    let center = Vec2::new(pos.x + width as f32 * 0.5, pos.y + height as f32 * 0.5);
+    let mut r_top_left = Vec2::new(pos.x as i32 as f32 - 20.0, pos.y as i32 as f32);
+    let mut r_w = width + 40;
+    let mut r_h = height;
+    if kind == 56 || kind == 61 {
+        // `:6517-6529` — `isDismounting`: the Bottom-anchored DefaultSize
+        // (20×42), inflated (10, 10).
+        let bottom = Vec2::new(pos.x + width as f32 * 0.5, pos.y + height as f32);
+        r_top_left = Vec2::new(
+            bottom.x as i32 as f32 - (crate::player::WIDTH as i32 / 2) as f32,
+            bottom.y as i32 as f32 - crate::player::HEIGHT as i32 as f32,
+        );
+        r_w = crate::player::WIDTH as i32;
+        r_h = crate::player::HEIGHT as i32;
+        r_top_left -= Vec2::new(10.0, 10.0);
+        r_w += 20;
+        r_h += 20;
+    }
+    if kind > 0 && crate::mount::is_roller_skates(kind) {
+        // `:6530-6536` — the roller skates' bottom strip.
+        let num3 = width / 2;
+        r_top_left = Vec2::new(
+            center.x as i32 as f32 - num3 as f32 - 10.0,
+            (pos.y + height as f32) as i32 as f32 - 10.0,
+        );
+        r_w = (num3 + 20).max(1);
+        r_h = 10;
+    }
+    let ctx = app.spawn_ctx();
+    let rng = stream.rngs(&mut app.rngs);
+    if kind == 52 {
+        crate::mount_dust::wolf_spawn_dust(
+            pos, width, height, vel, rng, &mut app.dust, &ctx, &app.world,
+        );
+    } else if matches!(kind, 62..=65) {
+        crate::mount_dust::chillet_spawn_dust(
+            pos, width, height, vel, rng, &mut app.dust, &ctx, &app.world,
+        );
+    } else {
+        crate::mount_dust::generic_spawn_dust(
+            kind,
+            row.spawn_dust,
+            row.spawn_dust_no_gravity,
+            crate::mount::is_cart(kind),
+            true,
+            pos,
+            facing,
+            r_top_left,
+            r_w,
+            r_h,
+            vel,
+            grav_dir,
+            player_name,
+            center,
+            &mut app.gore,
+            rng,
+            &mut app.dust,
+            &ctx,
+            &app.world,
+        );
+    }
+}
+
+/// The inline post-writes of `KillMe`'s tenth-anniversary confetti
+/// (`Player.cs:39250-39273`) on a host (`Main.netMode == 2`): `Dust.NewDust`
+/// (`Dust.cs:94-97`) and `Gore.NewGore` (`Gore.cs:1362-1365`) return the
+/// sentinel slots 6000/600 before any internal draw, but the 85×8 + 40×8
+/// inline `Main.rand` post-rolls on those slots still run (zero spawns).
+fn death_confetti_inline_rolls(rng: &mut UnifiedRandom) {
+    for _ in 0..85 {
+        let _ = rng.next_range(139, 143);
+        for _ in 0..6 {
+            let _ = rng.next_range(-50, 51);
+        }
+        let _ = rng.next_range(-30, 31);
+    }
+    for _ in 0..40 {
+        let _ = rng.next_range(276, 283);
+        for _ in 0..4 {
+            let _ = rng.next_range(-50, 51);
+        }
+        let _ = rng.next_range(-20, 21);
+        for _ in 0..2 {
+            let _ = rng.next_range(-50, 51);
+        }
+    }
+}
+
+/// `Player.KillMe`'s post-`DropItems` block for a REMOTE peer slot
+/// (`Player.cs:39248-39288`, the `118`→`KillMe` apply):
+/// 1. tenth-anniversary confetti (`:39248-39274`) — on the client the 85
+///    dusts + 40 gores spawn (`death_confetti_gores`, internal draws); on the
+///    host (`Main.netMode == 2`) `Dust.NewDust` / `Gore.NewGore` return the
+///    sentinels 6000/600 without an internal draw, but the inline post-writes
+///    on `Main.dust[6000]` / `Main.gore[600]` still roll their 7 `Next` each
+///    (8 × 125 = 1000 draws, zero spawns);
+/// 2. the six head/body/leg velocity rolls (`:39275-39280`) — both modes;
+/// 3. `KillMe_DustExplosion` (`:39287` → `:39409-39439`) — client 100
+///    `Dust.NewDust` over the peer box, host nothing (`Dust.cs:94-97`);
+/// 4. `mount.Dismount` (`:39288` → `Mount.cs:6214-6267`) — client
+///    `DoSpawnDust(isDismounting: true)`, host nothing (`Mount.cs:6450-6453`),
+///    then the 20×42 bottom-centre resize on BOTH modes.
+/// Returns the peer's post-dismount `(x, y, width, height)` for the
+/// `DropCoins`/`DropTombstone` that follow. All draws ride the bare
+/// `Main.rand` (`global`) stream like the rest of the wire `KillMe`.
+pub fn kill_me_remote_tail(
+    app: &mut App,
+    s: &RemoteKillTail,
+    net_client: bool,
+) -> (f32, f32, i32, i32) {
+    let stream = DeathRng::Global;
+    // `:39248-39274` — `if (Main.tenthAnniversaryWorld)`.
+    if app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY)
+    {
+        if net_client {
+            let state = crate::player_gore_d::DeathConfettiState {
+                x: s.x,
+                y: s.y,
+                width: s.width,
+                height: s.height,
+            };
+            let ctx = app.spawn_ctx();
+            let rng = stream.rngs(&mut app.rngs);
+            crate::player_gore_d::death_confetti_gores(
+                &state,
+                &mut app.gore,
+                &mut app.dust,
+                &ctx,
+                rng,
+                &app.world,
+            );
+        } else {
+            // `Dust.NewDust` (`Dust.cs:94-97`) / `Gore.NewGore`
+            // (`Gore.cs:1362-1365`) early-return on `Main.netMode == 2`
+            // without an internal draw; the 85×8 + 40×8 inline post-rolls
+            // still execute on the sentinel slots.
+            death_confetti_inline_rolls(stream.rngs(&mut app.rngs));
+        }
+    }
+    // `:39275-39280` — head/body/leg Y then X (6 draws, both modes). The peer
+    // copy is not simulated, so the rolls only advance the stream.
+    {
+        let rng = stream.rngs(&mut app.rngs);
+        for _ in 0..3 {
+            let _ = rng.next_range(-40, -10);
+        }
+        for _ in 0..3 {
+            let _ = rng.next_range(-20, 21);
+        }
+    }
+    // `:39287` → `KillMe_DustExplosion` (`:39409-39439`). Host (`netMode 2`):
+    // every `Dust.NewDust` returns 6000 before any draw (`Dust.cs:94-97`).
+    if net_client {
+        let dust_type = if s.stoned {
+            1
+        } else if s.frost {
+            135
+        } else if s.bone {
+            26
+        } else {
+            5
+        };
+        let speed_x = 2.0 * s.hit_dir as f32;
+        let ctx = app.spawn_ctx();
+        for _ in 0..100 {
+            let rng = stream.rngs(&mut app.rngs);
+            app.dust.new_dust(
+                rng,
+                &ctx,
+                &app.world,
+                Vec2::new(s.x, s.y),
+                s.width,
+                s.height,
+                dust_type,
+                speed_x,
+                -2.0,
+                0,
+                tr_core::particles::Color::default(),
+                1.0,
+            );
+        }
+    }
+    // `:39288` → `mount.Dismount(this)` (`Mount.cs:6214-6267`).
+    let (mut x, mut y, mut w, mut h) = (s.x, s.y, s.width, s.height);
+    if let Some(mount) = s.mount_type {
+        let kind = mount as i32;
+        if net_client {
+            remote_dismount_dust(
+                app,
+                kind,
+                Vec2::new(s.x, s.y),
+                s.width,
+                s.height,
+                Vec2::new(s.vx, s.vy),
+                s.facing,
+                s.grav_dir,
+                &s.name,
+                stream,
+            );
+        }
+        // `Mount.cs:6249-6266` — the 20×42 restore from the bottom centre.
+        match crate::collision::try_changing_size_from_bottom_center(
+            &app.world,
+            [x as i32 as f32, y as i32 as f32],
+            [w as f32, h as f32],
+            [crate::player::WIDTH, crate::player::HEIGHT],
+        ) {
+            Some([nx, ny]) => {
+                x = nx;
+                y = ny;
+            }
+            None => {
+                y = y + h as f32 - crate::player::HEIGHT;
+            }
+        }
+        w = crate::player::WIDTH as i32;
+        h = crate::player::HEIGHT as i32;
+    }
+    (x, y, w, h)
+}
+
 /// `KillMe`'s in-order body (`Player.cs:39186-39341`): the coin count and the
 /// `lostCoins` booking before `DropItems` (`:39229-39233`), the drops
 /// (`:39242`), the hardcore penalty (`:39243-39246`), the death text
@@ -1383,7 +1715,7 @@ fn death_pipeline(
     premade: Option<String>,
     pending: Option<PendingDeath<'_>>,
     pvp: bool,
-) -> String {
+) -> (String, Option<crate::chat::WireText>) {
     // W4-c36 — `KillMe`'s achievement head (`Player.cs:39201-39208`): a trap
     // debuff source fires WATCH_YOUR_STEP ("Hit"), and a death inside the
     // rigged-chest window fires DIE_TO_DEAD_MANS_CHEST ("Do"). Both run
@@ -1467,24 +1799,32 @@ fn death_pipeline(
         .seeds
         .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY)
     {
-        let confetti = app.player.as_ref().map(|p| {
-            crate::player_gore_d::DeathConfettiState {
-                x: p.x,
-                y: p.y,
-                width: p.width as i32,
-                height: p.height as i32,
+        if crate::bug_net::app_net_mode(app) == 2 {
+            // A10-0015 / `Dust.cs:94-97`, `Gore.cs:1362-1365`: on the host
+            // `Dust.NewDust` / `Gore.NewGore` return the 6000/600 sentinels
+            // without an internal draw or spawn; only the inline post-rolls
+            // on those slots run (85×8 + 40×8 = 1000 draws, zero spawns).
+            death_confetti_inline_rolls(stream.rngs(&mut app.rngs));
+        } else {
+            let confetti = app.player.as_ref().map(|p| {
+                crate::player_gore_d::DeathConfettiState {
+                    x: p.x,
+                    y: p.y,
+                    width: p.width as i32,
+                    height: p.height as i32,
+                }
+            });
+            if let Some(state) = confetti {
+                let ctx = app.spawn_ctx();
+                crate::player_gore_d::death_confetti_gores(
+                    &state,
+                    &mut app.gore,
+                    &mut app.dust,
+                    &ctx,
+                    stream.rngs(&mut app.rngs),
+                    &app.world,
+                );
             }
-        });
-        if let Some(state) = confetti {
-            let ctx = app.spawn_ctx();
-            crate::player_gore_d::death_confetti_gores(
-                &state,
-                &mut app.gore,
-                &mut app.dust,
-                &ctx,
-                stream.rngs(&mut app.rngs),
-                &app.world,
-            );
         }
     }
     killme_velocity_and_dust(app, x, y, stream);
@@ -1539,13 +1879,19 @@ fn death_pipeline(
         }
         _ => None,
     };
+    let mut death_wire: Option<crate::chat::WireText> = None;
     let death_text = match premade {
         Some(text) => text,
         None => {
             let name = app.player_name.clone();
             let rng = stream.rngs(&mut app.rngs);
             match reason_names {
-                Some(ctx) => reason_death_text(&ctx, &name, rng),
+                Some(ctx) => {
+                    let wire = reason_death_text_wire(&ctx, &name, rng);
+                    let text = wire.resolve();
+                    death_wire = Some(wire); // A09-0093: keyed broadcast form
+                    text
+                }
                 None => {
                     // `Lang.cs:1070` — `RandomFromCategory("DeathTextGeneric")`
                     // is drawn UNCONDITIONALLY before the family switch
@@ -1666,6 +2012,14 @@ fn death_pipeline(
     // drawing its pitch on the `KillMe` stream (`stream`, c0594).
     if app.mouse_item.count > 0 {
         let it = app.mouse_item;
+        // A10-0016 / `Player.cs:5125`, `:39764-39783`: `inventory[58] =
+        // Main.mouseItem.Clone()` keeps `favorited`; a favorited cursor item
+        // fills the FIRST empty slot forward (`:39766-39772`) and the fill
+        // copies the whole `newItem` (`GetItem_FillEmptyInventorySlot`,
+        // `:39941-39951`), favorite star included. `fill_pickup_with_sound`
+        // both picks the forward scan and records the destination in
+        // `favorite_slots` when `incoming_favorited` is set.
+        let mouse_favorited = app.mouse_favorited;
         let favorite_slots = app.favorite_slots.clone();
         let audio = &mut app.audio;
         let rngs = &mut app.rngs;
@@ -1676,7 +2030,7 @@ fn death_pipeline(
             it.kind,
             it.prefix,
             it.count,
-            false,
+            mouse_favorited,
             |i| favorite_slots.contains(&i),
             Some(&mut app.favorite_slots),
             |is_coin| {
@@ -1756,7 +2110,7 @@ fn death_pipeline(
     // `WorldGen.cs:6809-6817` -> `Player.cs:55419-55424`). The C# wraps it in
     // try/catch; the port's save calls log their own errors.
     app.save_toon();
-    death_text
+    (death_text, death_wire)
 }
 
 /// `Player.DropTombstone`'s date line (`Player.cs:39517-39522`):
@@ -2298,6 +2652,123 @@ mod revenge_tests {
             40,
             "the 40 anniversary gores spawned"
         );
+    }
+
+    /// A10-0015 / `Dust.cs:94-97`, `Gore.cs:1362-1365`: on the host
+    /// (`Main.netMode == 2`) the local `KillMe`'s `KillMe_DustExplosion`
+    /// (`Player.cs:39409-39439`) draws no RNG and spawns no dust; in a
+    /// tenth-anniversary world the 85 dusts + 40 gores spawn nothing and only
+    /// the 85×8 + 40×8 inline post-rolls remain (before the six velocity
+    /// rolls and the tombstone).
+    #[test]
+    fn a10_0015_host_death_skips_dust_and_gore_and_keeps_inline_confetti_rolls() {
+        use tr_core::seeds::SeedFlags as S;
+        let host = |seeds: S| {
+            let mut app = flow_app(None, vec![], vec![]);
+            app.net_dispatch_mode = Some(2); // `Main.netMode == 2`
+            app.world.seeds = seeds;
+            app.player_name = "Tester".into();
+            app.coins = 0;
+            let mut p = crate::player::Player::spawn(&app.world);
+            p.x = 100.0;
+            p.y = 100.0;
+            app.player = Some(p);
+            *app.rngs.stream(RngKey::UpdatePlayers) = UnifiedRandom::new(777);
+            app
+        };
+        let velocity_draws = |rng: &mut UnifiedRandom| {
+            for _ in 0..3 {
+                rng.next_range(-40, -10);
+            }
+            for _ in 0..3 {
+                rng.next_range(-20, 21);
+            }
+        };
+        // Plain world: six velocity rolls + tombstone, zero dust.
+        let mut app = host(S::from(0));
+        on_player_death(&mut app, 100.0, 100.0, "Tester was slain...");
+        let mut expect = UnifiedRandom::new(777);
+        velocity_draws(&mut expect);
+        tombstone_roll_launch_draws(&mut expect);
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdatePlayers),
+            expect,
+            "host KillMe_DustExplosion draws no RNG (Dust.cs:94-97)"
+        );
+        assert_eq!(
+            app.dust.slots().iter().filter(|d| d.active).count(),
+            0,
+            "host KillMe_DustExplosion spawns no dust"
+        );
+        // Tenth-anniversary world: 1000 inline confetti rolls, no spawns.
+        let mut app = host(S::from(S::DONT_STARVE | S::TENTH_ANNIVERSARY));
+        on_player_death(&mut app, 100.0, 100.0, "Tester was slain...");
+        let mut expect = UnifiedRandom::new(777);
+        death_confetti_inline_rolls(&mut expect);
+        velocity_draws(&mut expect);
+        tombstone_roll_launch_draws(&mut expect);
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdatePlayers),
+            expect,
+            "host confetti keeps only the 1000 inline post-rolls + 6 velocity + tombstone"
+        );
+        assert_eq!(
+            app.dust.slots().iter().filter(|d| d.active).count(),
+            0,
+            "host confetti dusts spawn nothing"
+        );
+        assert_eq!(
+            app.gore.slots().iter().filter(|g| g.active).count(),
+            0,
+            "host confetti gores spawn nothing"
+        );
+    }
+
+    /// A10-0016 / `Player.cs:5125`, `:39764-39783`: `inventory[58] =
+    /// Main.mouseItem.Clone()` keeps `favorited`; a favorited cursor stack
+    /// returns into the FIRST empty slot forward (scan 0..49) and keeps its
+    /// favorite star (`favorite_slots`), while a plain stack still takes the
+    /// last empty slot (reverse scan) unstarred.
+    #[test]
+    fn a10_0016_favorited_cursor_returns_to_first_empty_slot_and_keeps_favorite() {
+        let filled = |only: &[usize]| {
+            let mut app = flow_app(None, vec![], vec![]);
+            for i in 0..crate::item::INV {
+                if !only.contains(&i) {
+                    app.inventory[i] = crate::item::ItemSlot {
+                        kind: 2,
+                        name: crate::registry::name(2),
+                        count: 1,
+                        prefix: 0,
+                    };
+                }
+            }
+            app.coins = 0;
+            app
+        };
+        // Favorited cursor: forward scan -> slot 11, star restored.
+        let mut app = filled(&[11, 30]);
+        app.mouse_item = crate::item::ItemSlot {
+            kind: 3, name: crate::registry::name(3), count: 9, prefix: 0,
+        };
+        app.mouse_favorited = true;
+        on_player_death(&mut app, 100.0, 100.0, "Tester was slain...");
+        assert_eq!(app.inventory[11].kind, 3, "favorited cursor -> first empty slot forward");
+        assert_eq!(app.inventory[11].count, 9);
+        assert_eq!(app.inventory[30].kind, 0, "the last empty slot stays empty");
+        assert!(app.favorite_slots.contains(&11), "the favorite star is kept");
+        assert!(!app.favorite_slots.contains(&30));
+        assert!(!app.mouse_favorited);
+        assert_eq!(app.mouse_item.count, 0);
+        // Plain cursor: reverse scan -> slot 30, no favorite star.
+        let mut app = filled(&[11, 30]);
+        app.mouse_item = crate::item::ItemSlot {
+            kind: 3, name: crate::registry::name(3), count: 9, prefix: 0,
+        };
+        on_player_death(&mut app, 100.0, 100.0, "Tester was slain...");
+        assert_eq!(app.inventory[30].kind, 3, "plain cursor -> last empty slot (reverse)");
+        assert_eq!(app.inventory[11].kind, 0);
+        assert!(app.favorite_slots.is_empty(), "an unstarred return stays unstarred");
     }
 
     #[test]

@@ -496,6 +496,20 @@ fn credits_line_top(anchor_y: f32, d: f32, line_spacing: f32, scale: f32) -> f32
     anchor_y + d * 0.75 - line_spacing * scale * 0.5
 }
 
+/// `Segments.cs:62-63` tints for one credits line: every chained `Color * float`
+/// truncates all channels to bytes in turn (XNA `Color * float`), so quantise
+/// after each multiply. Returns the `(shadow, text)` RGBAs
+/// (`color * num6 * num6 * 0.25f * opacity`, `Color.White * num6 * opacity`).
+fn credits_tints(rgb: [u8; 4], num6: f32, opacity: f32) -> ([u8; 4], [u8; 4]) {
+    // A08-0262 / Segments.cs:62-63.
+    let shadow = color::mul(
+        color::mul(color::mul(color::mul(rgb, num6), num6), 0.25),
+        opacity,
+    );
+    let text = color::mul(color::mul([255, 255, 255, 255], num6), opacity);
+    (shadow, text)
+}
+
 /// `CreditsRollComposer.FillSegments` (`CreditsRollComposer.cs:61-165`) for the
 /// main menu (`inGame: false`): returns the peak frame of every text line and
 /// the roll's `_endTime`. Vanilla opens with `num5 = 180` menu pre-roll frames
@@ -535,13 +549,15 @@ fn credits_timeline(lines: &[pages::CreditsLine]) -> (Vec<f32>, f32) {
     const PRINCESS_TIME: f32 = 785.0;
     let mut starts = vec![0.0f32; lines.len()];
     let mut num = 180.0f32; // `num5 = 180` when `!inGame` (`:77-82`)
-    let mut block = 0usize;
     let mut i = 0usize;
     let mut end_time = num;
-    while i < lines.len() {
+    // A08-0255: `FillSegments` runs one `PlaySegment_TextRoll` per category
+    // unconditionally (`:83-161`), so the blocks follow the category order,
+    // not a `title` row in the data; an empty category (`array.Length == 0`)
+    // still advances `num` by `totalTime = 0 * 55 - 55 = -55` (`:339`).
+    for (block, _) in pages::CREDITS_CATEGORY_KEYS.iter().enumerate() {
         let first = i;
-        i += 1;
-        while i < lines.len() && !lines[i].title {
+        while i < lines.len() && lines[i].category == block {
             i += 1;
         }
         let count = i - first;
@@ -549,21 +565,19 @@ fn credits_timeline(lines: &[pages::CreditsLine]) -> (Vec<f32>, f32) {
             *slot = num + k as f32 * FRAMES_PER_LINE;
         }
         // `PlaySegment_TextRoll`: `totalTime = array.Length * 55 - 55` (`:339`).
-        num += count.saturating_sub(1) as f32 * FRAMES_PER_LINE;
-        if i >= lines.len() {
-            // `num += num6` (450 when `!inGame`) and `_endTime = num + 10` (`:162-163`).
-            num += 450.0;
-            end_time = num + 10.0;
-            break;
+        num += count as f32 * FRAMES_PER_LINE - FRAMES_PER_LINE;
+        match block {
+            0..=13 => num += GAP + SCENE_TIME[block] + GAP,
+            14 => num += GAP,                       // Localization -> SpecialThanks (`:153-155`)
+            15 => num += GAP * 2.0,                 // SpecialThanks -> Dedication (`:156`)
+            16 => num += GAP + PRINCESS_TIME + GAP, // Dedication -> EndingNotes (`:157-161`)
+            _ => {
+                // EndingNotes: `num += num6` (450 when `!inGame`) and
+                // `_endTime = num + 10` (`:162-163`).
+                num += 450.0;
+                end_time = num + 10.0;
+            }
         }
-        num += match block {
-            0..=13 => GAP + SCENE_TIME[block] + GAP,
-            14 => GAP,                       // Localization -> SpecialThanks (`:153-155`)
-            15 => GAP * 2.0,                 // SpecialThanks -> Dedication (`:156`)
-            16 => GAP + PRINCESS_TIME + GAP, // Dedication -> EndingNotes (`:157-161`)
-            _ => GAP,                        // unreachable: EndingNotes is the last segment
-        };
-        block += 1;
     }
     (starts, end_time)
 }
@@ -587,37 +601,48 @@ pub struct Menu {
     /// front end's `Main.tileColor` stock. Set once per drawn frame from
     /// `app/frame/draw.rs` before [`Menu::draw`].
     pub backdrop_r: u8,
-    /// `Main.dayTime` (`Main.cs:1276`; boot seed `true`, `Main.cs:66823`):
+    /// `Main.dayTime` (`Main.cs:1276`; boot seed `true`):
     /// the day arm of the logo crossfade (`Main.cs:49738`). C# flips it on the
     /// fast menu clock (`Main.cs:20243-20273`); `app/frame/draw.rs` mirrors the
     /// backdrop world's `world.day_time` here before [`Menu::draw`]. `true` is
     /// the static default.
     pub day_time: bool,
     /// `WorldGen.remixWorldGen` (`Main.cs:49601`, `:49738`): the remix logo
-    /// spin and the disabled day arm of the crossfade. Wired from the world's
-    /// `REMIX` seed in `app/frame/draw.rs`.
+    /// spin and the disabled day arm of the crossfade. Generation-only in C#
+    /// (`WorldGen.cs:11129` clears it), so `app/frame/draw.rs` feeds `false`
+    /// at draw time (A07-0148).
     pub remix_world: bool,
     /// `WorldGen.drunkWorldGen` (`Main.cs:49646`, `:53264`): the drunk logo
-    /// shrink and the suppressed version label. Wired from the world's `DRUNK`
-    /// seed in `app/frame/draw.rs`.
+    /// shrink and the suppressed version label. Generation-only in C#
+    /// (`WorldGen.cs:11123`), so `app/frame/draw.rs` feeds `false` at draw
+    /// time (A07-0148).
     pub drunk_world: bool,
     /// `WorldGen.notTheBees` (`Main.cs:49646`): suppresses the drunk logo
-    /// branch. Wired from the world's `NOT_THE_BEES` seed in
-    /// `app/frame/draw.rs`.
+    /// branch. Generation-only in C# (`WorldGen.cs:11124`), so
+    /// `app/frame/draw.rs` feeds `false` at draw time (A07-0148).
     pub not_the_bees: bool,
     /// True once the player used the mouse or the arrow keys: until then no row is
     /// focused, which is how `Main.DrawMenu` starts (every item at 0.8).
     focus_keyboard: bool,
+    /// A08-0077: the current row was chosen with the arrow keys (keyboard
+    /// play), not by the mouse hover. Only then may `Enter` activate a
+    /// non-input row — C# `selectedMenu` is click-only (`Main.cs:53185-53188`)
+    /// and `inputTextEnter` is read only in the input modes.
+    keyboard_selected: bool,
+    /// `Main.changeTheTitle` (`Main.cs:49866`/`:49832`): a language pick asks
+    /// the App to re-roll `SetTitle()` (`:17171-17175` -> `:6675-6681`) in the
+    /// new language; `apply_menu_action` drains it (A08-0247).
+    pub change_title: bool,
     item_scale: [f32; MAX_ITEMS],
     /// Screen-space boxes of the last frame, for hit-testing.
     boxes: Vec<[f32; 4]>,
     /// `Main.getIP` (`Main.cs:2133`): the menuMode 13 input string. The static
     /// initializer seeds it from `Main.defaultIP`, which is `""`
-    /// (`:67159` / `:66711`).
+    /// (`Main.cs:752`).
     pub get_ip: String,
     /// `Main.getPort` (`Main.cs:2135`): the menuMode 131 input string, seeded
     /// from `Netplay.ListenPort` — `7777` in the static ctor
-    /// (`:67160` / `Netplay.cs:863`).
+    /// (`Netplay.cs:863`).
     pub get_port: String,
     /// `Netplay.ServerPassword` (`Netplay.cs:858`): the menuMode 30 input
     /// string. Vanilla shares one string with 31; the port splits them so a
@@ -665,13 +690,15 @@ pub struct Menu {
     /// `DeleteButtonClick` (`UICharacterListItem.cs:246-249` /
     /// `UIWorldListItem.cs:350-353`) before the mode opens.
     pub confirm_index: usize,
-    /// Host/join address shown after the server starts.
+    /// `Main.statusText` (`Main.cs:1254`): the connecting overlay's status row
+    /// (`Net.ConnectingTo(getIP)` / `Lang.menu[8]`, filled by the menu actions).
     pub status: Option<String>,
     /// The settings screens edit this; `App` copies it when the menu closes.
     pub settings: Settings,
     /// `Main.mouseX/mouseY` at draw time: the pointer (the `TR_MOUSE` pin when
-    /// one is set), kept current by [`Menu::update_hover`] so the value bars
-    /// draw and drag in the same pass as the original.
+    /// one is set), kept current by [`Menu::update_hover`] and refreshed from
+    /// the live pointer at every [`Menu::draw`] (`set_frame_pointer`) so the
+    /// value bars draw and drag in the same pass as the original.
     pub mouse: Vec2,
     /// `Main.mouseLeft` (`Main.cs:51101`): the real left button, set by `App`
     /// on the mouse-input events while the menu is open.
@@ -779,14 +806,23 @@ pub struct Menu {
     /// `SkyManager.Activate("CreditsRoll")` cinematic, which the port renders
     /// as this page body.
     credits: Option<Vec<pages::CreditsLine>>,
-    /// The credits roll's upward scroll in pixels. Vanilla advances the
-    /// segments at 0.75 px/frame (`Segments.cs:48-49`); the page stops once
-    /// the last line has finished its 250-frame fade-out.
+    /// The credits roll's upward scroll in pixels (vanilla `_currentTime *
+    /// 0.75`: `Segments.cs:48-49`). Restarts only from a fully faded-out state
+    /// (`CreditsRollSky.Activate`'s `if (_opacity == 0f)`).
     credits_scroll: f32,
     /// `CreditsRollSky._opacity` (`CreditsRollSky.cs:41-47`): on the main menu
-    /// it ramps `1/15` per frame toward 1 and multiplies every segment's alpha
-    /// through `GameAnimationSegment.DisplayOpacity` (`Segments.cs:62-63`).
+    /// it ramps `1/15` per frame toward 1 while `_wantsToBeSeen` and toward 0
+    /// after deactivation, multiplying every segment's alpha through
+    /// `GameAnimationSegment.DisplayOpacity` (`Segments.cs:62-63`).
     credits_opacity: f32,
+    /// A08-0083 — `CreditsRollSky._isActive` (`CreditsRollSky.cs:22`): the sky
+    /// updates and draws every frame while active, including the off-page
+    /// fade-out after leaving `menuMode 3000` (`:48-65`).
+    credits_active: bool,
+    /// A08-0083 — `CreditsRollSky._wantsToBeSeen` (`CreditsRollSky.cs:24`):
+    /// set by `Activate` (`:110-119`), cleared by `Deactivate` (`:53-65`,
+    /// `:132-135`).
+    credits_wants: bool,
     /// Write `config.json` on every toggle (off in unit tests).
     persist: bool,
     time: f32,
@@ -830,10 +866,12 @@ impl Menu {
             drunk_world: false,
             not_the_bees: false,
             focus_keyboard: false,
+            keyboard_selected: false,
+            change_title: false,
             item_scale: [0.8; MAX_ITEMS],
             boxes: Vec::new(),
-            get_ip: String::new(), // `Main.getIP = Main.defaultIP` (`Main.cs:67159`; `defaultIP = ""` at `:66711`)
-            get_port: "7777".into(), // `Main.getPort = Convert.ToString(Netplay.ListenPort)` (`:67160`; `Netplay.cs:863`)
+            get_ip: String::new(), // `Main.getIP = Main.defaultIP` (`Main.cs:2133`; `defaultIP = ""` at `:752`)
+            get_port: "7777".into(), // `Main.getPort = Convert.ToString(Netplay.ListenPort)` (`:2135`; `Netplay.cs:863`)
             server_password: String::new(), // `Netplay.ServerPassword = ""` (`Netplay.cs:858`)
             join_password: String::new(),
             blink_timer: 0,
@@ -875,6 +913,8 @@ impl Menu {
             credits: None,
             credits_scroll: 0.0,
             credits_opacity: 0.0,
+            credits_active: false,
+            credits_wants: false,
             persist: true,
             time: 0.0,
             // `Main.cs:2425-2433`: the instance defaults are scale 1.0,
@@ -940,6 +980,12 @@ impl Menu {
             // W4-g22 DOC-SWEEP — the load-failure pages, screenshotable.
             "200" => Page::LoadFailedBackup,
             "201" => Page::LoadFailedNoBackup,
+            // A08-0257 — the P6 legacy modes' numeric names (`Main.cs:50766`
+            // mode 5, `:50806` mode 40, `:51039` mode 9, `:51058` mode 3000).
+            "5" => Page::ConfirmDeletePlayer,
+            "9" => Page::ConfirmDeleteWorld,
+            "40" => Page::ConfirmDiscard,
+            "3000" => Page::Credits,
             _ => return None,
         })
     }
@@ -985,6 +1031,7 @@ impl Menu {
     pub fn open_credits(settings: Settings) -> Self {
         let mut me = Self::new(settings, String::new());
         me.page = Page::Credits;
+        me.activate_credits();
         me
     }
 
@@ -1043,6 +1090,12 @@ impl Menu {
     /// (`GamepadMainMenuHandler.MenuItemPositions` skips `array`/`array2`,
     /// `:53162-53164`). A page whose row 0 is a title (`Page::Effects`) opens
     /// on its first toggle instead of highlighting the header.
+    ///
+    /// A08-0079 (documented deviation): the C# navigator's chain also contains
+    /// the value-bar and HSL-slider positions (`Main.cs:52920-52944`,
+    /// `:53020`, `:52546`-`:52658`) and `GamepadMainMenuHandler.Update` drops
+    /// the empty row 0 on menuMode 26/28 (`GamepadMainMenuHandler.cs:46-62`).
+    /// The legacy port walks the text rows only; the bars are pointer-only.
     pub(super) fn first_selectable(&self) -> usize {
         self.items()
             .iter()
@@ -1055,7 +1108,8 @@ impl Menu {
     /// row has `Up = -1`, the last row `Down = -2`
     /// (`GamepadMainMenuHandler.cs:80-93`), and page 1000 registers no
     /// `ReachEndEvent`, so focus stays on `from` at either end
-    /// (`UILinkPage.cs:131-149`; AUDIT 4 c6702).
+    /// (`UILinkPage.cs:131-149`; AUDIT 4 c6702). See [`Self::first_selectable`]
+    /// for the A08-0079 slider-position deviation.
     pub(super) fn next_selectable(&self, from: usize, delta: i32) -> usize {
         let items = self.items();
         let count = items.len();
@@ -1091,28 +1145,23 @@ impl Menu {
         });
         // Heading rows are drawn but not clickable: the C# hit-test answers
         // `focusMenu = -1` for them (`Main.cs:53176-53180`), so a pointer over
-        // a title neither highlights it nor moves the cursor.
+        // a title neither highlights it nor moves the cursor. A08-0080 — an
+        // index past this page's row list (the boxes still belong to the
+        // PREVIOUS page until the next draw rebuilds them) is a miss too: the
+        // C# hit test only ever sees the current frame's rows.
         if let Some(i) = self.hover {
-            if self.items().get(i).is_some_and(|item| item.header) {
-                self.hover = None;
-            } else {
-                self.selected = i;
-                self.focus_keyboard = true;
-                // AUDIT 4 c6534 — the menuMode 27/272727 capture re-latches
-                // `setKey = selectedMenu` (`Main.cs:51913-51916`,
-                // `:51820-51823`) while a capture is open: moving the pointer
-                // onto another bind row retargets the `_` row (Reset/Back
-                // keep the latch and handle their own click).
-                if self.set_key.is_some() {
-                    let bind_count = match self.page {
-                        Page::Keybindings => self.keybinds.len(),
-                        Page::MapKeys => self.map_binds.len(),
-                        _ => 0,
-                    };
-                    if i < bind_count {
-                        self.set_key = Some(i);
-                    }
+            match self.items().get(i) {
+                Some(item) if !item.header => {
+                    self.selected = i;
+                    self.focus_keyboard = true;
+                    self.keyboard_selected = false; // pointer pick, not arrow keys (A08-0077)
+                    // A08-0081 — `Main.setKey = selectedMenu`
+                    // (`Main.cs:51913-51916`/`:51820-51823`) reads the
+                    // CLICKED row (`selectedMenu`, `:53185-53188`), not the
+                    // hovered one; the capture retarget lives in `activate`'s
+                    // `Act::BindKey` arm, never on pointer motion.
                 }
+                _ => self.hover = None,
             }
         }
         // `focusMenu = -1` is re-derived from the pointer every `DrawMenu`
@@ -1120,7 +1169,17 @@ impl Menu {
         // must not keep the last row focused (arrow keys re-arm it).
         if self.hover.is_none() {
             self.focus_keyboard = false;
+            self.keyboard_selected = false; // pointer moved off the rows (A08-0077)
         }
+    }
+
+    /// `Main.mouseX/mouseY` for the current drawn frame: `PlayerInput.SetZoom_UI`
+    /// re-reads the live pointer every frame (`PlayerInput.cs:2557`/`:2583`), so
+    /// `DrawMenu`'s hit test (`Main.cs:53171`) sees the current pointer even
+    /// when no `CursorMoved` arrived since the menu opened or the layout
+    /// changed (A08-0082). [`Menu::draw`] calls this at its head.
+    fn set_frame_pointer(&mut self, pos: Vec2) {
+        self.mouse = pos;
     }
 
     /// Re-derives [`Menu::hover`] from the stored pointer against the boxes
@@ -1129,6 +1188,12 @@ impl Menu {
     /// does not clear `focus_keyboard` when the pointer is over empty space,
     /// so arrow-key focus survives a resting pointer (AUDIT 4 c6536).
     fn refresh_hover_from_mouse(&mut self) {
+        // A08-0259 / A08-0260 — `Main.cs:52453` (`num50 = focusMenu`) before
+        // the hit test overwrites it: the focus the previous DrawMenu left.
+        let focus_before = self
+            .hover
+            .or(if self.focus_keyboard { Some(self.selected) } else { None });
+        let had_hover = self.hover.is_some();
         self.hover = self.boxes.iter().rposition(|b| {
             self.mouse.x > b[0]
                 && self.mouse.x < b[0] + b[2]
@@ -1140,7 +1205,21 @@ impl Menu {
                 self.hover = None;
             } else {
                 self.selected = i;
+                self.keyboard_selected = false; // pointer pick (A08-0077)
             }
+        }
+        if self.hover.is_none() {
+            // A08-0258 — a mouse-hovered row whose layout moved away under a
+            // resting pointer loses its focus like C#'s `focusMenu = -1`
+            // re-derivation (`Main.cs:52477-52479`); keep arrow-key focus
+            // alive (AUDIT 4 c6536).
+            if had_hover && !self.keyboard_selected {
+                self.focus_keyboard = false;
+            }
+        } else if self.hover != focus_before {
+            // A08-0259 / A08-0260 — DrawMenu's `flag10` tick 12 when the hit
+            // test changes `focusMenu` (`Main.cs:53219-53222`).
+            self.pending_ticks.push(12);
         }
     }
 
@@ -1293,16 +1372,25 @@ impl Menu {
 
     /// Draws the menu over the paused world. `ui_scale` and `bg_zoom` are the
     /// live `Main.UIScaleMatrix.M22` and `Main.BackgroundViewMatrix.Zoom.Y`
-    /// (`CreditsRollSky.cs:76`).
+    /// (`CreditsRollSky.cs:76`). `pointer` is the live logical `mouseX`/`mouseY`
+    /// (`App::menu_pointer`) used by this frame's hit tests (A08-0082).
+    /// `legacy_rows` is false for a `menuMode == 888` `MenuUI` state (the
+    /// achievements screen in the menu, A07-0035): `DrawMenu` then draws the
+    /// logo / social strip / version number (`Main.cs:49723-49764`,
+    /// `:53258-53268`) but none of the `menuMode == 0` legacy rows
+    /// (`:50242`).
     pub fn draw(
         &mut self,
         r: &mut SpriteRenderer,
         lookups: &assets::Lookups,
         screen: Vec2,
+        pointer: Vec2,
         dt: f32,
         ui_scale: f32,
         bg_zoom: f32,
+        legacy_rows: bool,
     ) {
+        self.set_frame_pointer(pointer);
         self.step_animation(dt);
         // `Main.PendingResolutionWidth = Main.screenWidth; ...` (`Main.cs
         // :66399-66400`): the menuMode 111 row reads the live window size.
@@ -1335,8 +1423,12 @@ impl Menu {
         // `DrawMenu` (`:63827`). The port draws the composer's text roll here,
         // before the logo and unclipped, like the sky-layer background (AUDIT 4
         // c6582; scene sprites/NPCs still unported — documented deviation).
-        if self.page == Page::Credits {
-            self.draw_credits(r, lookups, screen, dt, ui_scale, bg_zoom);
+        // A08-0083: like the C# sky it steps and draws every frame while
+        // `_isActive`, independent of the current page, so leaving credits
+        // fades the roll out on the main menu (`CreditsRollSky.cs:35-95`).
+        if self.credits_active {
+            self.step_credits(dt);
+            self.draw_credits(r, lookups, screen, ui_scale, bg_zoom);
         }
 
         // `TextureAssets.Logo` at (screenWidth / 2, 100), centre origin. The
@@ -1402,7 +1494,14 @@ impl Menu {
         if self.page == Page::JoinIp {
             self.input_frame();
         }
-        let layout = self.page.layout();
+        // The connecting overlay (`Main.cs:49948-49958`) overrides `num2 = 300`
+        // over the default `num4 = 80` (`:49767`) and never inherits the
+        // current page's layout.
+        let layout = if self.connecting {
+            pages::CONNECTING_LAYOUT
+        } else {
+            self.page.layout()
+        };
         let Some(font) = lookups.death_font.as_ref() else {
             return;
         };
@@ -1431,6 +1530,12 @@ impl Menu {
         self.boxes.clear();
         let cx = screen.x * 0.5;
         for (i, item) in items.iter().enumerate() {
+            // A07-0035: a `menuMode == 888` `MenuUI` state draws no legacy
+            // rows (`Main.cs:50242` is the `menuMode == 0` arm only); the
+            // boxes stay empty so hover/click cannot reach hidden rows.
+            if !legacy_rows {
+                break;
+            }
             let measured = font_width(font, &item.label, 1.0);
             let origin = [measured * 0.5, font.line_spacing * 0.5];
             let scale_now = self.item_scale[i] * item.scale;
@@ -1503,6 +1608,10 @@ impl Menu {
             .or(if self.focus_keyboard { Some(self.selected) } else { None })
             .filter(|i| items.get(*i).is_some_and(|item| !item.header));
         for (i, scale) in self.item_scale.iter_mut().enumerate() {
+            // A07-0035: no rows, no `menuItemScale` easing.
+            if !legacy_rows {
+                break;
+            }
             if Some(i) == focus {
                 if *scale < 1.0 {
                     *scale += 0.02;
@@ -1605,6 +1714,56 @@ impl Menu {
         }
     }
 
+    /// `CreditsRollSky.Activate` (`CreditsRollSky.cs:110-119`): sets
+    /// `_isActive`/`_wantsToBeSeen`; only a fully faded-out sky
+    /// (`_opacity == 0f`) restarts `_currentTime` (here the 0.75 px/frame
+    /// scroll) and the segments. A re-entry during the fade-out resumes the
+    /// roll where it was (A08-0083).
+    fn activate_credits(&mut self) {
+        self.credits_active = true;
+        self.credits_wants = true;
+        if self.credits_opacity == 0.0 {
+            self.credits_scroll = 0.0;
+        }
+    }
+
+    /// `CreditsRollSky.Update` (`CreditsRollSky.cs:35-66`) on the main menu:
+    /// `_currentTime++` and `_opacity = Clamp(_opacity + (1/15) * dir, 0, 1)`;
+    /// at opacity 0 with `!_wantsToBeSeen` the sky deactivates; otherwise
+    /// `CanPlayCreditsRoll()` (`Main.cs:3338-3349`: in the menu only
+    /// `menuMode == 3000`) and `_currentTime < _endTime` gate `Deactivate`,
+    /// which only clears `_wantsToBeSeen` so the fade-out runs to completion
+    /// (A08-0083).
+    fn step_credits(&mut self, dt: f32) {
+        if !self.credits_active {
+            return;
+        }
+        if self.credits.is_none() {
+            self.credits = Some(pages::credits_lines());
+        }
+        let frames = (dt * 60.0).max(0.0);
+        // `_currentTime++` (`:41`) at 0.75 px/frame (`Segments.cs:48-49`).
+        self.credits_scroll += 0.75 * frames;
+        let dir = if self.credits_wants { 1.0 } else { -1.0 };
+        self.credits_opacity =
+            (self.credits_opacity + dir * frames / 15.0).clamp(0.0, 1.0);
+        if self.credits_opacity == 0.0 && !self.credits_wants {
+            // `:48-52`: `_isActive = false; return;`
+            self.credits_active = false;
+            return;
+        }
+        let end_frames = self
+            .credits
+            .as_ref()
+            .map_or(0.0, |lines| credits_timeline(lines).1);
+        let playing =
+            self.page == Page::Credits && self.credits_scroll / 0.75 < end_frames;
+        if !playing {
+            // `:53-65`: `SkyManager.Instance.Deactivate("CreditsRoll")`.
+            self.credits_wants = false;
+        }
+    }
+
     /// The credits roll: the `CreditsRoll` sky's text segments
     /// (`Segments.LocalizedTextSegment`, `Segments.cs:40-65`) on the composer's
     /// `FillSegments` timeline (`CreditsRollComposer.cs:61-165`). Drawn before
@@ -1619,32 +1778,17 @@ impl Menu {
         r: &mut SpriteRenderer,
         lookups: &assets::Lookups,
         screen: Vec2,
-        dt: f32,
         ui_scale: f32,
         bg_zoom: f32,
     ) {
         let Some(font) = lookups.death_font.as_ref() else {
             return;
         };
-        // Built once per menu instance; the resource rows are static until
-        // `SetLanguage`, and the page is re-entered through a fresh menu.
-        if self.credits.is_none() {
-            self.credits = Some(pages::credits_lines());
-        }
         let Some(lines) = self.credits.as_ref() else {
             return;
         };
-        // `CreditsRollSky.Update` (`CreditsRollSky.cs:41-47`): `_currentTime++`
-        // every frame and, on the main menu, `_opacity += 1/15` up to 1.
-        let step = (dt * 60.0 / 15.0).max(0.0);
-        self.credits_opacity = (self.credits_opacity + step).min(1.0);
-        let (starts, end_frames) = credits_timeline(lines);
-        // The sky deactivates once `_currentTime >= _endTime`, so the roll
-        // stops at the composer's end time (`CreditsRollComposer.cs:163`).
-        let max_scroll = end_frames * 0.75;
+        let (starts, _) = credits_timeline(lines);
         // `Segments.cs:48-49`: `position.Y = peak - time`, i.e. 0.75 px/frame.
-        // The menu clock's dt is the pinned 1/60 under `TR_SHOT`.
-        self.credits_scroll = (self.credits_scroll + 0.75 * 60.0 * dt).min(max_scroll);
         let scroll = self.credits_scroll;
         // Frames since the roll started; line `i` peaks at `starts[i]`.
         let t = scroll / 0.75;
@@ -1655,7 +1799,7 @@ impl Menu {
         if hue < 0.0 {
             hue += 1.0;
         }
-        let shadow_rgb = color::tint(color::hsl_to_rgb(hue as f64, 1.0, 0.5, 255));
+        let shadow_rgb = color::hsl_to_rgb(hue as f64, 1.0, 0.5, 255);
         // `CreditsRollSky.cs:73-77`: the main-menu anchor X is the screen
         // centre (`anchorOffset.X = 0` for `!inGame`, `:72` + `:330`).
         let cx = screen.x * 0.5;
@@ -1682,21 +1826,16 @@ impl Menu {
             let x = cx - w * 0.5;
             // `DrawColorCodedStringShadow`'s ±2 px ring, in
             // `color * num6 * num6 * 0.25f * info.DisplayOpacity`
-            // (`Segments.cs:52-57`, `:62`).
-            let k = num6 * num6 * 0.25 * opacity;
-            let shadow = [
-                shadow_rgb[0] * k,
-                shadow_rgb[1] * k,
-                shadow_rgb[2] * k,
-                shadow_rgb[3] * k,
-            ];
+            // (`Segments.cs:52-57`, `:62`); each `Color * float` truncates bytes
+            // (A08-0262). `Color.White * num6 * info.DisplayOpacity` (`:63`) for
+            // EVERY `LocalizedTextSegment`, captions included — the reference
+            // makes no title/name distinction (AUDIT a11-menu-05-4).
+            let (shadow, text_rgb) = credits_tints(shadow_rgb, num6, opacity);
+            let shadow = color::tint(shadow);
             for (dx, dy) in [(-2.0, 0.0), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
                 push_font_text(r, font, x + dx, y + dy, scale, shadow, &line.text);
             }
-            // `Color.White * num6 * info.DisplayOpacity` (`Segments.cs:63`) for
-            // EVERY `LocalizedTextSegment`, captions included — the reference
-            // makes no title/name distinction (AUDIT a11-menu-05-4).
-            push_font_text(r, font, x, y, scale, [1.0, 1.0, 1.0, num6 * opacity], &line.text);
+            push_font_text(r, font, x, y, scale, color::tint(text_rgb), &line.text);
         }
     }
 
@@ -3315,6 +3454,7 @@ mod tests {
     #[test]
     fn keybindings_screen_lists_the_fourteen_binds() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
         // `Main.cs:51861-51985`: `num2 = 176`, `num4 = 22`, `num5 = 16`; the
         // bind rows are left-aligned at `array5 = -80` with scale 0.45
         // (`:51891-51893`), the raw `Lang.menu` values ([74]..[85], [120],
@@ -3386,12 +3526,14 @@ mod tests {
         assert_eq!(m.page, Page::Settings);
     }
 
-    /// AUDIT 4 c6534 — the capture re-latches `set_key` from the hovered bind
-    /// row (`Main.cs:51913-51916`, `:51820-51823`), so moving the pointer to
-    /// another bind row while `_` is waiting retargets the capture; Reset and
-    /// Back do not re-latch.
+    /// A08-0081 — `setKey = selectedMenu` (`Main.cs:51913-51916`,
+    /// `:51820-51823`) reads the CLICKED row (`selectedMenu`, `:53185-53188`),
+    /// not the hovered one: moving the pointer to another bind row while `_`
+    /// is waiting leaves the capture on its row, and only a click retargets
+    /// it (`Menu::click` → `activate` → `Act::BindKey`). Reset and Back
+    /// handle their own click. (Supersedes AUDIT 4 c6534's hover reading.)
     #[test]
-    fn bind_capture_retargets_to_the_hovered_bind_row() {
+    fn a08_0081_bind_capture_retargets_on_click_not_hover() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
         let mut m = menu(Page::Keybindings);
@@ -3401,7 +3543,13 @@ mod tests {
             .map(|i| [0.0, 176.0 + 22.0 * i as f32, 200.0, 20.0])
             .collect();
         m.update_hover(Vec2::new(10.0, 176.0 + 22.0 * 3.0 + 5.0));
-        assert_eq!(m.set_key, Some(3), "hover retargets the capture");
+        assert_eq!(m.set_key, Some(0), "hover must not retarget the capture");
+        assert!(m.items()[0].label.ends_with('_'), "row 0 is still the capturing row");
+        assert!(m.items()[3].label.ends_with('D'), "row 3 keeps its bind");
+        // A press runs update_hover then click: the clicked bind row
+        // retargets the capture (`selectedMenu` -> `setKey`).
+        let _ = m.click();
+        assert_eq!(m.set_key, Some(3), "click retargets the capture");
         assert!(m.items()[0].label.ends_with('W'), "row 0 shows its bind again");
         assert!(m.items()[3].label.ends_with('_'), "row 3 is the capturing row");
         m.key(winit::keyboard::KeyCode::KeyK);
@@ -3448,6 +3596,7 @@ mod tests {
     #[test]
     fn map_keys_screen_lists_the_six_map_binds() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
         // `Main.cs:51771-51860`: `num2 = 200`, `num4 = 30`, `num5 = 14` — but
         // rows 8-13 stay null and the item loop skips them (`Main.cs:53040`),
         // so eight rows show. The bind rows are left-aligned at
@@ -4139,19 +4288,20 @@ mod tests {
         }
         assert_eq!(m.page, Page::JoinPort);
         assert_eq!(m.take_cue(), None);
-        // menuMode 30 (`Main.cs:50061-50068`): the Back-row arm
-        // (`selectedMenu == 3 | flag5`) precedes `inputTextEnter`, so Enter
-        // on the highlighted Back row runs `ExitServerPasswordMenu`
-        // (`:53419-53430`, silent, clears the password) — never HostAndPlay.
+        // menuMode 30 (`Main.cs:50061-50068`): `selectedMenu == 3` is set
+        // only by a CLICK (`:53185-53188`), never by hover; Enter is
+        // `inputTextEnter` and submits `HostAndPlay` from any row, including
+        // with the Back row highlighted (A08-0077). Escape (`flag5`) is the
+        // Back arm (`escape_from_the_input_screens_walks_the_parents`).
         let mut m = menu(Page::HostPassword);
         m.selected = 3;
         m.server_password = "pw".into();
-        assert!(matches!(
-            m.key(winit::keyboard::KeyCode::Enter),
-            Action::ExitServerPassword
-        ));
-        assert!(m.server_password.is_empty(), "`Netplay.ServerPassword = \"\"`");
-        assert_eq!(m.take_cue(), None, "ExitServerPasswordMenu is silent");
+        match m.key(winit::keyboard::KeyCode::Enter) {
+            Action::Host { port: 7777, password } => {
+                assert_eq!(password, "pw", "Enter submits HostAndPlay, keeping the typed password")
+            }
+            _ => panic!("expected Action::Host"),
+        }
         // Enter on the Accept row (or any other row) submits HostAndPlay.
         let mut m = menu(Page::HostPassword);
         m.selected = 2;
@@ -4446,6 +4596,19 @@ mod tests {
         assert!((later - (peak + 75.0)).abs() < 1e-4);
     }
 
+    /// A08-0262 — `Segments.cs:62-63`: every chained `Color * float` truncates
+    /// all channels (alpha included) to bytes in turn, so the credits shadow and
+    /// white text are quantised after each multiply, not once at the end.
+    #[test]
+    fn a08_0262_credits_tints_truncate_at_each_color_mul() {
+        let (shadow, text) = credits_tints([200, 100, 51, 255], 0.7, 0.9);
+        // (((200,100,51,255 * 0.7) * 0.7) * 0.25) * 0.9:
+        // r 140->98->24->21, g 70->49->12->10, b 35->24->6->5, a 178->124->31->27.
+        assert_eq!(shadow, [21, 10, 5, 27]);
+        // (White * 0.7) * 0.9: 255 -> 178 -> 160 (a continuous product gives 161).
+        assert_eq!(text, [160, 160, 160, 160]);
+    }
+
     #[test]
     fn credits_timeline_reproduces_fill_segments_cadence() {
         // `CreditsRollComposer.FillSegments` (`:61-165`, `!inGame`): 180-frame
@@ -4455,8 +4618,16 @@ mod tests {
         // EndingNotes; EndingNotes tail is 450 + 10.
         let mut lines = Vec::new();
         for b in 0..18 {
-            lines.push(pages::CreditsLine { text: format!("block{b}"), title: true });
-            lines.push(pages::CreditsLine { text: "name".into(), title: false });
+            lines.push(pages::CreditsLine {
+                text: format!("block{b}"),
+                title: true,
+                category: b,
+            });
+            lines.push(pages::CreditsLine {
+                text: "name".into(),
+                title: false,
+                category: b,
+            });
         }
         let (starts, end) = credits_timeline(&lines);
         assert_eq!(starts.len(), lines.len());
@@ -4466,6 +4637,106 @@ mod tests {
         assert_eq!(block_start(16) - block_start(15), 55.0 + 420.0);
         assert_eq!(block_start(17) - block_start(16), 55.0 + 210.0 + 785.0 + 210.0);
         assert_eq!(end, block_start(17) + 55.0 + 450.0 + 10.0);
+    }
+
+    /// A08-0255 — `FillSegments` (`CreditsRollComposer.cs:83-161`) runs its 18
+    /// `PlaySegment_TextRoll` calls in category order regardless of the rows
+    /// returned, and an empty category still contributes `0 * 55 - 55 = -55`
+    /// (`:332-340`). The blocks must therefore follow `CreditsLine::category`,
+    /// not the `title` flag: a missing/empty caption (no `title` row) or a
+    /// fully empty category leaves every later scene gap aligned to its own
+    /// category.
+    #[test]
+    fn a08_0255_credits_timeline_groups_by_category_not_title() {
+        let mut lines = Vec::new();
+        for b in 0..18 {
+            if b == 1 || b == 16 {
+                continue; // empty categories: `array.Length == 0` -> totalTime -55
+            }
+            let rows = match b {
+                5 => 1,
+                9 => 3,
+                _ => 2,
+            };
+            for k in 0..rows {
+                lines.push(pages::CreditsLine {
+                    text: format!("b{b}_{k}"),
+                    // Category 0 has no caption row (`title` all false).
+                    title: b != 0 && k == 0,
+                    category: b,
+                });
+            }
+        }
+        let (starts, end) = credits_timeline(&lines);
+        assert_eq!(starts.len(), lines.len());
+        assert_eq!(starts[0], 180.0, "category 0 starts after the 180 pre-roll");
+        // cat0 (2 rows: +55) -> gap + Grox scene 0 (597) + gap -> cat1 empty
+        // (-55) -> gap + Grox scene 1 (1207) + gap -> cat2 first row.
+        // 180 + 55 + (420 + 597) - 55 + (420 + 1207) = 2824.
+        assert_eq!(starts[2], 2824.0, "empty category 1 keeps the scene cadence");
+        let last = lines
+            .iter()
+            .position(|l| l.category == 17)
+            .expect("category 17 present");
+        assert_eq!(end, starts[last] + 55.0 + 450.0 + 10.0);
+    }
+
+    /// A08-0083 — `CreditsRollSky` lifetime (`CreditsRollSky.cs:35-66`,
+    /// `:110-119`, `:132-135`): a fresh activation starts at opacity 0 and
+    /// resets `_currentTime` only from `_opacity == 0`; leaving menuMode 3000
+    /// clears `_wantsToBeSeen` (`CanPlayCreditsRoll`, `Main.cs:3338-3349`)
+    /// while the sky stays active and fades out at 1/15 per frame with the
+    /// roll still advancing; re-entering during that fade keeps `_currentTime`.
+    #[test]
+    fn a08_0083_credits_sky_fades_out_off_page_and_resets_only_at_zero_opacity() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let dt = 1.0 / 60.0;
+        let mut m = menu(Page::Main);
+        assert!(!m.credits_active && !m.credits_wants);
+        // Main menu row -> menuMode 3000 + `SkyManager.Activate("CreditsRoll")`.
+        m.nav_to(Page::Credits);
+        assert!(m.credits_active && m.credits_wants);
+        assert_eq!(m.credits_scroll, 0.0);
+        assert_eq!(m.credits_opacity, 0.0);
+        // Fade-in: 1/15 per frame to 1 (`CreditsRollSky.cs:43-47`); scroll 0.75/frame.
+        for _ in 0..15 {
+            m.step_credits(dt);
+        }
+        assert!((m.credits_opacity - 1.0).abs() < 1e-4, "reaches full opacity");
+        assert!((m.credits_scroll - 15.0 * 0.75).abs() < 1e-4);
+        // Back to the main menu (`Main.cs:51064-51069` -> menuMode 0): the sky
+        // stays active; one update still ramps up (Update steps opacity before
+        // CanPlayCreditsRoll), deactivates, then fades at 1/15 per frame.
+        m.activate(0);
+        assert_eq!(m.page, Page::Main);
+        assert!(m.credits_active, "active while fading out off-page");
+        let scroll_before = m.credits_scroll;
+        m.step_credits(dt);
+        assert!(!m.credits_wants, "CanPlayCreditsRoll false outside menuMode 3000");
+        assert!(m.credits_active, "opacity > 0 keeps the sky active");
+        assert!(m.credits_scroll > scroll_before, "currentTime keeps running");
+        m.step_credits(dt);
+        assert!((m.credits_opacity - (1.0 - 1.0 / 15.0)).abs() < 1e-4);
+        // Re-enter during the fade-out: `_opacity > 0` so `Activate` does NOT
+        // reset `_currentTime` (`CreditsRollSky.cs:114-118`).
+        let mid_scroll = m.credits_scroll;
+        m.nav_to(Page::Credits);
+        assert!(m.credits_wants);
+        assert!((m.credits_scroll - mid_scroll).abs() < 1e-6, "no restart mid-fade");
+        // Leave and let the fade-out finish: 15 frames to opacity 0 -> inactive
+        // (`:48-52`); the next entry restarts at scroll 0 and fades in again.
+        m.nav_to(Page::Main);
+        for _ in 0..20 {
+            m.step_credits(dt);
+        }
+        assert!(!m.credits_active, "fully faded-out sky deactivates");
+        assert_eq!(m.credits_opacity, 0.0);
+        m.nav_to(Page::Credits);
+        assert!(m.credits_active && m.credits_wants);
+        assert_eq!(m.credits_scroll, 0.0, "re-entry at opacity 0 resets currentTime");
+        m.step_credits(dt);
+        assert!((m.credits_opacity - 1.0 / 15.0).abs() < 1e-5, "fades in again");
     }
 
     #[test]
@@ -4945,6 +5216,50 @@ mod tests {
         ));
     }
 
+    /// A08-0085 — `Main.statusText` is filled when a join/host starts:
+    /// `OnSubmitServerPort` (`Main.cs:53454`, also recent rows `:52180`) and
+    /// `HostAndPlay` (`:53414`), so the connecting overlay never falls back to
+    /// the port placeholder.
+    #[test]
+    fn a08_0085_connecting_status_filled_on_join_and_host() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let expected_join =
+            crate::lang::text_args("Net.ConnectingTo", &["127.0.0.1".to_string()]);
+        // Join port Accept by click and by Enter (`OnSubmitServerPort`).
+        let mut m = menu(Page::JoinPort);
+        m.get_ip = "127.0.0.1".into();
+        m.get_port = "7777".into();
+        assert!(matches!(m.activate(2), Action::Join { .. }));
+        assert_eq!(m.status.as_deref(), Some(expected_join.as_str()));
+        let mut m = menu(Page::JoinPort);
+        m.get_ip = "127.0.0.1".into();
+        m.get_port = "7777".into();
+        assert!(matches!(m.key(winit::keyboard::KeyCode::Enter), Action::Join { .. }));
+        assert_eq!(m.status.as_deref(), Some(expected_join.as_str()));
+        // Password request submit keeps the connecting status.
+        let mut m = menu(Page::JoinPassword);
+        m.get_ip = "127.0.0.1".into();
+        m.get_port = "7777".into();
+        assert!(matches!(m.activate(2), Action::Join { .. }));
+        assert_eq!(m.status.as_deref(), Some(expected_join.as_str()));
+        // Host password Accept by click and by Enter (`HostAndPlay`).
+        let expected_host = crate::lang::menu(8);
+        let mut m = menu(Page::HostPassword);
+        assert!(matches!(m.activate(2), Action::Host { .. }));
+        assert_eq!(m.status.as_deref(), Some(expected_host.as_str()));
+        let mut m = menu(Page::HostPassword);
+        assert!(matches!(m.key(winit::keyboard::KeyCode::Enter), Action::Host { .. }));
+        assert_eq!(m.status.as_deref(), Some(expected_host.as_str()));
+        // The overlay row 0 renders that status, not the placeholder.
+        let mut m = menu(Page::JoinPort);
+        m.get_ip = "127.0.0.1".into();
+        m.get_port = "7777".into();
+        m.activate(2);
+        m.connecting = true;
+        assert_eq!(m.items()[0].label, expected_join);
+    }
+
     /// W4-g22 DOC-SWEEP witness — the 200/201 pages' rows and cues
     /// (`Main.cs:50172-50206` / `:50207-50225`): 200's Load Backup queues
     /// NOTHING in the menu (the App's `.bak` probe owns the 10/11,
@@ -5096,6 +5411,204 @@ mod tests {
         assert_eq!(m.take_pending_ticks(), vec![12]);
         assert_eq!(m.take_cue(), None, "no activation leak");
     }
+
+    /// A08-0248 — `Main.CycleNPCPortraitMode` (`Main.cs:41367-41386`) is a
+    /// switch with no default arm: an out-of-range stored value (settings keeps
+    /// the raw int, `PortraitPreference = 9`) stays unchanged, and `i32::MAX`
+    /// must not overflow the old `(v + 1) % 4`.
+    #[test]
+    fn a08_0248_portrait_preference_out_of_range_stays_unchanged() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        for raw in [9, -1, i32::MAX, i32::MIN] {
+            let mut m = menu(Page::Interface);
+            m.settings.portrait_preference = raw;
+            m.toggle(Toggle::PortraitPreference);
+            assert_eq!(
+                m.settings.portrait_preference, raw,
+                "out-of-range PortraitPreference {raw} stays unchanged (C# switch has no default)"
+            );
+        }
+        let mut m = menu(Page::Interface);
+        m.settings.portrait_preference = 3;
+        m.toggle(Toggle::PortraitPreference);
+        assert_eq!(m.settings.portrait_preference, 0, "Disabled -> Detailed");
+    }
+
+    /// A08-0247 — a language row raises `Main.changeTheTitle` (`Main.cs:49866`
+    /// on 1213, `:49832` on 1212); `apply_menu_action` drains it through
+    /// `flush_menu_change_title`, which re-rolls `window_title()`.
+    #[test]
+    fn a08_0247_set_language_raises_change_title() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let before = crate::lang::active_culture();
+        let mut m = menu(Page::Language);
+        assert!(!m.change_title, "no title re-roll before a language pick");
+        m.activate(1);
+        assert!(m.change_title, "1213 language row sets changeTheTitle");
+        let mut m = menu(Page::LanguageInitial);
+        assert!(!m.change_title);
+        m.activate(1);
+        assert!(m.change_title, "1212 first-launch pick sets changeTheTitle");
+        crate::lang::set_language(before);
+        let src = include_str!("../app/clicks.rs").replace("\r\n", "\n");
+        assert!(
+            src.contains("self.flush_menu_change_title();"),
+            "apply_menu_action drains changeTheTitle after the action"
+        );
+        assert!(
+            src.contains("w.set_title(title.as_str())"),
+            "the drain calls Window::set_title with the re-rolled title"
+        );
+    }
+
+    /// A08-0077 — `Main.cs:50061-50068`: Enter is `inputTextEnter` and always
+    /// runs `HostAndPlay`; the `selectedMenu == 3` Back arm is click-only and
+    /// `selectedMenu` is never set by hover (`Main.cs:53185-53188`). On the
+    /// non-input pages plain Enter is inert unless the arrow keys selected
+    /// the row (a merely hovered row is never activated by Enter).
+    #[test]
+    fn a08_0077_enter_ignores_hovered_row_and_hostpassword_submits() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut m = menu(Page::HostPassword);
+        m.server_password = "pw".into();
+        m.selected = 3; // hovered Back row
+        match m.key(winit::keyboard::KeyCode::Enter) {
+            Action::Host { port: 7777, password } => assert_eq!(password, "pw"),
+            _ => panic!("Enter on HostPassword submits HostAndPlay, even over Back"),
+        }
+        // Confirm page: hover over Yes (row 1) then Enter must not confirm.
+        let mut m = menu(Page::ConfirmDeletePlayer);
+        m.selected = 1;
+        m.hover = Some(1);
+        assert!(matches!(
+            m.key(winit::keyboard::KeyCode::Enter),
+            Action::None
+        ));
+        // Main menu: hover over Quit (last row) then Enter must not quit.
+        let mut m = menu(Page::Main);
+        m.selected = m.items().len() - 1;
+        m.hover = Some(m.selected);
+        assert!(matches!(
+            m.key(winit::keyboard::KeyCode::Enter),
+            Action::None
+        ));
+        // Arrow-key keyboard play still works: Down moves to row 1 and Enter
+        // activates that row (the guard does not kill keyboard play).
+        let mut m = menu(Page::Main);
+        assert_eq!(m.selected, 0);
+        m.key(winit::keyboard::KeyCode::ArrowDown);
+        assert_eq!(m.selected, 1);
+        assert!(matches!(
+            m.key(winit::keyboard::KeyCode::Enter),
+            Action::Multiplayer
+        ));
+    }
+
+    /// A08-0249 — `Main.cs:20309-20364`: the Ctrl arm of `GetInputText` never
+    /// runs the else-arm key loop, so `inputTextEnter`/`inputTextEscape` stay
+    /// false; Ctrl+Enter does not submit JoinPort and Ctrl+Escape does not
+    /// Back out. Backspace lives outside the if/else (`:20369`) and
+    /// Ctrl+Alt+Enter takes the else arm (`:20309` needs `!PressingAlt`).
+    #[test]
+    fn a08_0249_ctrl_chords_do_not_enter_or_escape_input_pages() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut m = menu(Page::JoinPort);
+        m.get_port = "7777".into();
+        assert!(matches!(
+            m.key_with_modifiers(winit::keyboard::KeyCode::Enter, true, false, false, false),
+            Action::None
+        ));
+        assert_eq!(m.page, Page::JoinPort, "Ctrl+Enter must not submit");
+        assert!(matches!(
+            m.key_with_modifiers(winit::keyboard::KeyCode::Escape, true, false, false, false),
+            Action::None
+        ));
+        assert_eq!(m.page, Page::JoinPort, "Ctrl+Escape must not Back out");
+        assert_eq!(m.take_cue(), None, "swallowed chords queue no cue");
+        // Ctrl+Backspace still trims (`:20369` sits outside the Ctrl if/else).
+        assert!(matches!(
+            m.key_with_modifiers(winit::keyboard::KeyCode::Backspace, true, false, false, false),
+            Action::None
+        ));
+        assert_eq!(m.get_port, "777");
+        // Ctrl+Alt falls into the else arm and submits like plain Enter.
+        assert!(matches!(
+            m.key_with_modifiers(winit::keyboard::KeyCode::Enter, true, false, true, false),
+            Action::Join { .. }
+        ));
+    }
+
+    /// A08-0250 — `Main.cs:20315-20323`: Ctrl+X / Ctrl+C / Ctrl+Insert (and
+    /// Shift+Delete, `:20333-20337`) assign `IClipboard.Value = oldString`
+    /// unconditionally, even for an empty field. Source-scan pins the three
+    /// clipboard writes outside any `if` guard (the OS clipboard bridge stays
+    /// untouched by the test).
+    #[test]
+    fn a08_0250_copy_and_cut_write_clipboard_unconditionally() {
+        let src = include_str!("actions.rs").replace("\r\n", "\n");
+        let body = src
+            .split("fn input_text_shortcut(")
+            .nth(1)
+            .and_then(|s| s.split("pub fn key(").next())
+            .expect("input_text_shortcut body");
+        for arm in ["K::KeyX =>", "K::KeyC | K::Insert =>", "K::Delete =>"] {
+            let piece = body.split(arm).nth(1).expect(arm);
+            let piece = &piece[..piece.len().min(400)];
+            let call = piece
+                .find("clipboard::set_text(target.as_str())")
+                .expect("set_text call in arm");
+            assert!(
+                !piece[..call].contains("if "),
+                "{arm} must write the clipboard without an emptiness guard: {piece:?}"
+            );
+        }
+    }
+
+    /// A08-0251 — `Main.cs:20388-20392`: Backspace parses the line with
+    /// `ChatManager.ParseMessage` and drops a completed `DeleteWhole` tag
+    /// (`[i:…]`/`[g:…]`) as a unit; plain text trims one character.
+    #[test]
+    fn a08_0251_backspace_drops_whole_chat_tag_in_input_pages() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut m = menu(Page::JoinPassword);
+        m.join_password = "pw[i:2]".into();
+        assert!(matches!(m.key(winit::keyboard::KeyCode::Backspace), Action::None));
+        assert_eq!(m.join_password, "pw", "item tag dropped as a unit");
+        assert_eq!(m.take_cue(), Some("Menu_Tick"));
+        m.key(winit::keyboard::KeyCode::Backspace);
+        assert_eq!(m.join_password, "p", "plain tail trims one char");
+        let mut m = menu(Page::HostPassword);
+        m.server_password = "x[g:0]".into();
+        m.key(winit::keyboard::KeyCode::Backspace);
+        assert_eq!(m.server_password, "x", "glyph tag dropped as a unit");
+    }
+
+    /// A08-0252 — `Main.cs:49785`: `flag5` is the rebindable Inventory Back
+    /// key, not a literal Escape. The `back` flag routes any bound key through
+    /// the Back arm, while a literal Escape with `back = false` (rebound away)
+    /// is inert; `key()` keeps Escape-as-Back for the other tests.
+    #[test]
+    fn a08_0252_back_flag_drives_menu_back_not_literal_escape() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        // A non-Escape key with back=true acts as Back (Inventory bound to I).
+        let mut m = menu(Page::JoinPort);
+        assert!(matches!(
+            m.key_with_modifiers(winit::keyboard::KeyCode::KeyI, false, false, false, true),
+            Action::CharSelect
+        ));
+        assert_eq!(m.take_cue(), Some("Menu_Close"));
+        // A literal Escape with back=false (Inventory rebound away) is inert.
+        let mut m = menu(Page::JoinPort);
+        assert!(matches!(
+            m.key_with_modifiers(winit::keyboard::KeyCode::Escape, false, false, false, false),
+            Action::None
+        ));
+        assert_eq!(m.page, Page::JoinPort);
+        assert_eq!(m.take_cue(), None);
+    }
 }
 
 #[cfg(test)]
@@ -5142,5 +5655,194 @@ mod menu_header_focus_tests {
         assert_eq!(m.hover, None, "the exact left/top pixel is outside");
         m.update_hover(Vec2::new(0.5, 0.5));
         assert!(m.hover.is_some(), "just inside the strict edge is a hit");
+    }
+
+    /// A08-0080 — stale boxes from the previous page may name row indices past
+    /// the new page's `items()`; `update_hover` must treat `get(i) == None` as
+    /// a miss (C# hit-tests the same frame's row array, `Main.cs:53171-53180`),
+    /// not write the out-of-range index into `selected`/`focus_keyboard`.
+    #[test]
+    fn a08_0080_update_hover_ignores_out_of_range_stale_box() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut m = Menu::new(crate::settings::Settings::default(), String::new());
+        m.page = Page::Credits; // one row (Back)
+        assert_eq!(m.items().len(), 1);
+        m.selected = 0;
+        m.focus_keyboard = false;
+        m.boxes = (0..4)
+            .map(|i| [0.0, 100.0 * i as f32, 200.0, 50.0])
+            .collect();
+        // Box 3 belongs to the previous page: items().get(3) is None.
+        m.update_hover(Vec2::new(10.0, 310.0));
+        assert_eq!(m.hover, None, "an out-of-range box is a miss");
+        assert_eq!(m.selected, 0, "selected stays in range");
+        assert!(!m.focus_keyboard, "no keyboard focus on a miss");
+        // A real row still hits.
+        m.update_hover(Vec2::new(10.0, 10.0));
+        assert_eq!(m.hover, Some(0));
+        assert_eq!(m.selected, 0);
+        assert!(m.focus_keyboard);
+    }
+
+    /// A08-0082 — `DrawMenu` re-reads `Main.mouseX/mouseY` from the live
+    /// pointer every frame (`Main.cs:53171`, `PlayerInput.cs:2557`/`:2583`);
+    /// `Menu::draw` starts with `set_frame_pointer(live)` so the hover refresh
+    /// sees the current pointer even with no `CursorMoved` (menu just opened,
+    /// window resized). The old code hit-tested the cached `mouse == ZERO`.
+    #[test]
+    fn a08_0082_draw_refreshes_hover_from_live_frame_pointer() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut m = Menu::new(crate::settings::Settings::default(), String::new());
+        m.page = Page::Credits;
+        m.boxes = vec![[400.0, 200.0, 300.0, 50.0]];
+        assert_eq!(m.mouse, Vec2::ZERO, "fresh menu has no cached pointer");
+        let live = Vec2::new(500.0, 220.0);
+        m.set_frame_pointer(live);
+        m.refresh_hover_from_mouse();
+        assert_eq!(m.hover, Some(0), "hover uses the live frame pointer");
+        assert_eq!(m.selected, 0);
+        // A fresh menu that has never seen CursorMoved still resolves the row.
+        let mut fresh = Menu::new(crate::settings::Settings::default(), String::new());
+        fresh.page = Page::Credits;
+        fresh.boxes = vec![[400.0, 200.0, 300.0, 50.0]];
+        fresh.set_frame_pointer(live);
+        fresh.refresh_hover_from_mouse();
+        assert_eq!(fresh.hover, Some(0));
+        // The frame loop hands the live logical pointer to `Menu::draw`.
+        let draw_src = include_str!("../app/frame/draw.rs").replace("\r\n", "\n");
+        assert!(draw_src.contains("let menu_live_pointer = self.menu_pointer();"));
+        let call = draw_src.split("menu.draw(").nth(1).unwrap_or("");
+        let call = &call[..call.len().min(240)];
+        assert!(
+            call.contains("menu_live_pointer"),
+            "Menu::draw must receive the live logical pointer: {call:?}"
+        );
+    }
+
+    /// A08-0257 — the P6 legacy modes' numeric `TR_PAGE` aliases match the
+    /// `menuMode` values in `Main.cs:50766`/`:50806`/`:51039`/`:51058`.
+    #[test]
+    fn a08_0257_page_from_name_resolves_p6_numeric_aliases() {
+        assert_eq!(Menu::page_from_name("5"), Some(Page::ConfirmDeletePlayer));
+        assert_eq!(Menu::page_from_name("9"), Some(Page::ConfirmDeleteWorld));
+        assert_eq!(Menu::page_from_name("40"), Some(Page::ConfirmDiscard));
+        assert_eq!(Menu::page_from_name("3000"), Some(Page::Credits));
+    }
+
+    /// A08-0258 — when the layout moves rows out from under a resting pointer,
+    /// the DrawMenu hit-test re-derivation drops the stale mouse focus
+    /// (`Main.cs:52477-52479`); arrow-key focus survives a resting pointer
+    /// (AUDIT 4 c6536).
+    #[test]
+    fn a08_0258_refresh_hover_clears_stale_mouse_focus_keeps_keyboard_focus() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut m = Menu::new(crate::settings::Settings::default(), String::new());
+        m.page = Page::Main;
+        m.hover = Some(1);
+        m.selected = 1;
+        m.focus_keyboard = true;
+        m.keyboard_selected = false;
+        m.boxes = vec![[0.0, 0.0, 50.0, 50.0]];
+        m.set_frame_pointer(Vec2::new(500.0, 500.0));
+        m.refresh_hover_from_mouse();
+        assert_eq!(m.hover, None, "the pointer no longer hits a row");
+        assert!(!m.focus_keyboard, "stale mouse focus must not outlive the row");
+        assert_eq!(m.selected, 1, "selected stays where the cursor can re-arm it");
+        // Arrow-key focus with the pointer resting over empty space stays.
+        let mut k = Menu::new(crate::settings::Settings::default(), String::new());
+        k.page = Page::Main;
+        k.hover = None;
+        k.selected = 2;
+        k.focus_keyboard = true;
+        k.keyboard_selected = true;
+        k.boxes = vec![[0.0, 0.0, 50.0, 50.0]];
+        k.set_frame_pointer(Vec2::new(500.0, 500.0));
+        k.refresh_hover_from_mouse();
+        assert_eq!(k.hover, None);
+        assert!(k.focus_keyboard, "arrow-key focus survives a resting pointer");
+        assert!(k.keyboard_selected, "the keyboard selection is not cleared");
+    }
+
+    /// A08-0259 — the DrawMenu hit-test plays sound 12 when `focusMenu` changes
+    /// (`Main.cs:53219-53222`): a fresh focus queues one tick on the draw-time
+    /// chrome queue, and an unchanged focus does not repeat it.
+    #[test]
+    fn a08_0259_refresh_hover_queues_tick_on_focus_change() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut m = Menu::new(crate::settings::Settings::default(), String::new());
+        m.page = Page::Credits;
+        m.boxes = vec![[400.0, 200.0, 300.0, 50.0]];
+        m.set_frame_pointer(Vec2::new(500.0, 220.0));
+        // Previous frame had no focused row: the hit test picks row 0 -> tick.
+        m.refresh_hover_from_mouse();
+        assert_eq!(m.hover, Some(0));
+        assert_eq!(m.take_pending_ticks(), vec![12]);
+        // The same focus on the next frame does not tick again.
+        m.refresh_hover_from_mouse();
+        assert_eq!(m.hover, Some(0));
+        assert!(m.take_pending_ticks().is_empty());
+        // The hit test moving to another row ticks once more.
+        m.page = Page::Main;
+        m.boxes = vec![[0.0, 0.0, 50.0, 50.0], [0.0, 100.0, 50.0, 50.0]];
+        m.set_frame_pointer(Vec2::new(10.0, 110.0));
+        m.refresh_hover_from_mouse();
+        assert_eq!(m.hover, Some(1));
+        assert_eq!(m.take_pending_ticks(), vec![12]);
+    }
+
+    /// A08-0260 — after a page change `nav_to` clears `hover`; the row under
+    /// the stationary pointer is picked by the next draw's hit test
+    /// (`Main.cs:53219-53222`) and plays one tick 12.
+    #[test]
+    fn a08_0260_refresh_hover_ticks_row_under_pointer_after_page_change() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut m = Menu::new(crate::settings::Settings::default(), String::new());
+        m.page = Page::Main;
+        m.hover = Some(1);
+        m.selected = 1;
+        m.focus_keyboard = true;
+        m.nav_to(Page::Credits);
+        assert_eq!(m.hover, None, "nav_to drops the old page's hover");
+        assert!(!m.focus_keyboard);
+        m.boxes = vec![[400.0, 200.0, 300.0, 50.0]];
+        m.set_frame_pointer(Vec2::new(500.0, 220.0));
+        m.refresh_hover_from_mouse();
+        assert_eq!(m.hover, Some(0), "the Back row under the stationary pointer");
+        assert_eq!(m.take_pending_ticks(), vec![12], "one DrawMenu tick 12");
+    }
+
+    /// A08-0261 — C#'s credits segments hold live `LocalizedText` references
+    /// (`CreditsRollComposer.cs:332-335`) that `ReloadLanguage` rewrites
+    /// (`LanguageManager.cs:316`); the port's cached resolved strings must be
+    /// dropped on `SetLanguage` so the roll follows the new culture.
+    #[test]
+    fn a08_0261_set_language_invalidates_cached_credits_lines() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let before = crate::lang::active_culture();
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        crate::lang::set_language(tr_core::localization::GameCulture::English);
+        let mut m = Menu::new(crate::settings::Settings::default(), String::new());
+        m.page = Page::Language;
+        m.persist = false;
+        m.activate_credits();
+        m.step_credits(1.0 / 60.0);
+        assert!(m.credits.is_some(), "the roll cache fills on the first step");
+        let en = m.credits.as_ref().unwrap()[0].text.clone();
+        // Row 6 is Russian in the 12-culture list (row 0 is the header).
+        m.activate(6);
+        assert_eq!(
+            crate::lang::active_culture(),
+            tr_core::localization::GameCulture::Russian
+        );
+        assert!(m.credits.is_none(), "SetLanguage drops the resolved credits cache");
+        m.step_credits(1.0 / 60.0);
+        let ru = m.credits.as_ref().unwrap()[0].text.clone();
+        assert_ne!(ru, en, "the reloaded roll follows the new culture");
+        crate::lang::set_language(before);
     }
 }

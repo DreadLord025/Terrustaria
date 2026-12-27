@@ -285,8 +285,14 @@ fn bucket_pickup(
     }
     app.world.mark_chunk(tx, ty);
     // `:46380` SquareTileFrame(resetFrame: false) + `:46387` AddWater (SP).
+    // A05-0059 / `Player.cs:46858-46865`: netMode == 1 sends the cell through
+    // `NetMessage.sendWater` (48 LiquidUpdate), else `Liquid.AddWater`.
     frame_and_wake(app, tx, ty, false);
-    app.liquids.add_water(&mut app.world, app.rngs.stream(crate::app::RngKey::UpdatePlayers), tx, ty);
+    if app.is_client() {
+        app.send_water(tx, ty);
+    } else {
+        app.liquids.add_water(&mut app.world, app.rngs.stream(crate::app::RngKey::UpdatePlayers), tx, ty);
+    }
     // `:46389-46392` — a full target needs no top-up.
     if num3 >= 255 {
         return;
@@ -321,7 +327,12 @@ fn bucket_pickup(
                 }
                 app.world.mark_chunk(k, l);
                 frame_and_wake(app, k, l, false);
-                app.liquids.add_water(&mut app.world, app.rngs.stream(crate::app::RngKey::UpdatePlayers), k, l);
+                // A05-0059 / `Player.cs:46890-46897`.
+                if app.is_client() {
+                    app.send_water(k, l);
+                } else {
+                    app.liquids.add_water(&mut app.world, app.rngs.stream(crate::app::RngKey::UpdatePlayers), k, l);
+                }
             }
         }
     }
@@ -378,6 +389,12 @@ fn bucket_place(app: &mut App, tx: i32, ty: i32, held: ItemSlot, target: tr_core
     }
     // `:46444/:46464/:46484/:46497` — ApplyItemTime.
     app.item_time = super::held_use_time_ticks(held) as f32 * super::ONE_TICK_SECS;
+    // A05-0059 / `Player.cs:46922-46925` (also :46942-46945/:46962-46965/
+    // :46975-46978): netMode == 1 sends the poured cell to the host; the
+    // `TileFrame` AddWater hook above is already `!client`.
+    if app.is_client() {
+        app.send_water(tx, ty);
+    }
 }
 
 /// `sItem.stack--` (`Player.cs:46356/:46361/:46370/:46441/:46461/:46481`).
@@ -734,6 +751,78 @@ mod tests {
         assert_eq!(
             app.inventory[app.selected].kind, 205,
             "the pour hands back an Empty Bucket"
+        );
+    }
+
+    /// A05-0059 — `Player.cs:46858-46865`/`:46890-46897` (pickup) and
+    /// `:46922-46925` (also `:46942-46945`/`:46962-46965`/`:46975-46978`,
+    /// place): on a client (`netMode == 1`) the bucket family hands each
+    /// touched cell to `NetMessage.sendWater` (48 LiquidUpdate) instead of
+    /// running the local `Liquid.AddWater`; SP/host keeps `Liquid.AddWater`.
+    /// Source-scan: the client role needs a live socket, so the split is
+    /// pinned structurally (and the helper's wire body with it).
+    #[test]
+    fn a05_0059_bucket_water_uses_send_water_on_client_only() {
+        let src = include_str!("buckets.rs").replace("\r\n", "\n");
+        let code = src
+            .split("#[cfg(test)]")
+            .next()
+            .expect("non-test module body");
+        let pickup = code
+            .split("fn bucket_pickup(")
+            .nth(1)
+            .and_then(|s| s.split("fn bucket_place(").next())
+            .expect("bucket_pickup body");
+        assert_eq!(
+            pickup
+                .matches("if app.is_client() {\n        app.send_water(tx, ty);")
+                .count(),
+            1,
+            "pickup target cell (`:46858-46865`): client arm sends water"
+        );
+        assert_eq!(
+            pickup
+                .matches("if app.is_client() {\n                    app.send_water(k, l);")
+                .count(),
+            1,
+            "pickup neighbour cell (`:46890-46897`): client arm sends water"
+        );
+        assert_eq!(
+            pickup.matches("if app.is_client() {").count(),
+            2,
+            "exactly the two wake sites split client/host"
+        );
+        assert_eq!(
+            pickup.matches("app.liquids.add_water(").count(),
+            2,
+            "Liquid.AddWater runs only on the non-client arm"
+        );
+        let place = code
+            .split("fn bucket_place(")
+            .nth(1)
+            .and_then(|s| s.split("/// `sItem.stack--`").next())
+            .expect("bucket_place body");
+        let item_time = place.find("app.item_time = super::held_use_time_ticks(held)");
+        let send = place.find("if app.is_client() {\n        app.send_water(tx, ty);\n    }");
+        assert!(
+            matches!((item_time, send), (Some(t), Some(s)) if s > t),
+            "place arms (`:46922-46925`): the netMode == 1 send follows ApplyItemTime"
+        );
+        // The helper sends `48 LiquidUpdate` with the tile's own liquid byte
+        // and kind (`NetMessage.cs:996-1004`, `:2929-2932`).
+        let netglue = include_str!("../../app/netglue.rs").replace("\r\n", "\n");
+        let helper = netglue
+            .split("pub(crate) fn send_water(&self, x: i32, y: i32)")
+            .nth(1)
+            .and_then(|s| s.split("pub(crate) fn request_replace_tile(").next())
+            .expect("App::send_water helper");
+        assert!(
+            helper.contains("client.send(&C2s::LiquidUpdate("),
+            "NetMessage.sendWater client arm sends 48 LiquidUpdate"
+        );
+        assert!(
+            helper.contains("liquid: t.liquid,") && helper.contains("liquid_type,"),
+            "the 48 body is read back off the tile (liquid + liquidType)"
         );
     }
 }

@@ -179,7 +179,13 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// `WorldFile.cs:1731-1739` `NPC.ShimmeredTownNPCs`; `LoadNPCs` `:2920-2927`)
 /// to the v23 world tail, before the seed text; a pre-v28 `.trwld` loads an
 /// empty list (the `.wld` path always carried it in `data.npcs.shimmered`).
-pub const VERSION: u32 = 28;
+/// v29 appends the stable `Npc.uid` (`u32`) to each town-NPC record so the
+/// saved native party-celebrant list (written as uids) keeps naming the same
+/// NPCs after a load (A09-0156); a pre-v29 record reads 0.
+/// v30 appends the `Main.noSpidersSeed` byte (`WorldFile.cs:1446`, read
+/// `:2537`) to the v23 world tail after the two force-season bytes; a pre-v30
+/// file re-derives it from the v12 micro-seed mask (A09-0214).
+pub const VERSION: u32 = 30;
 
 /// The v7+ sections' payload — the world chests, the banner kill counts, the
 /// bestiary kill counts and the town NPCs. New sections grow this struct
@@ -272,6 +278,12 @@ pub struct NpcRecord {
     /// `NPC.homelessDespawn` (`WorldFile.cs:1760` writer; read at
     /// `version >= 315`, `:2951-2954`) — the homeless-arrival despawn flag.
     pub homeless_despawn: bool,
+    /// A09-0156: the port's stable NPC identity (`Npc.uid`, the `NPC.whoAmI`
+    /// stand-in). v29 persists it per record so the native party-celebrant
+    /// list (written as uids) still names the same NPCs after a load; a
+    /// pre-v29 record reads 0 and the load assigns the uid in roster order
+    /// like the first tick.
+    pub uid: u32,
 }
 
 /// One banner's kill count — the C# `BannerSystem.Save` shape (`int32` per
@@ -1034,7 +1046,7 @@ pub fn save(path: &Path, world: &World, side: &WorldSide) -> Result<()> {
 /// `MoveFileEx` fails with ACCESS_DENIED over a read-only target, and
 /// `FileUtilities.Write` clears it at `:145` before `File.Open(path,
 /// FileMode.Create)` at `:146`.
-fn remove_read_only(path: &Path) {
+pub fn remove_read_only(path: &Path) {
     let Ok(meta) = std::fs::metadata(path) else {
         return;
     };
@@ -1325,6 +1337,11 @@ fn write_world_at(
         if version >= 27 {
             w.write_all(&[u8::from(npc.homeless_despawn)])?;
         }
+        // v29: the stable NPC uid (A09-0156) — keeps the native
+        // `party_celebrants` uid list valid across a load.
+        if version >= 29 {
+            w.write_all(&npc.uid.to_le_bytes())?;
+        }
     }
     // v11: the saved ore tiers — the seven `i32` tiers in the `SavedOreTiers`
     // field order (the C# rides them in the world-flags block,
@@ -1344,10 +1361,18 @@ fn write_world_at(
     w.write_all(&world.micro_seeds.sum().to_le_bytes())?;
     // v13: the signs and the weighted pressure plates. Both are `World`
     // fields (loaded from the C# `.wld` in M6-SAVE-1), so the `.trwld` used
-    // to lose them on reload. Sorted by position for a deterministic file —
-    // the two vectors are load-order dependent (`apply_loaded` appends).
-    let mut signs: Vec<&crate::wld::sections::WldSign> = world.signs.iter().flatten().collect();
-    signs.sort_by_key(|s| (s.x, s.y));
+    // to lose them on reload. A09-0391 / `SaveSigns:1706-1725` walks
+    // `Main.sign[0..32000]` in slot order and `LoadSigns:2862-2885` puts record
+    // `i` back at `Main.sign[i]`: `flatten` emits the occupied slots in that
+    // order (holes compress, no coordinate sort), like `signs::from_world`, and
+    // the count is clamped to `MAX_SIGNS` (32000) like the `.wld` writer. The
+    // plates stay sorted by position (the C# dictionary order is unspecified).
+    let signs: Vec<&crate::wld::sections::WldSign> = world
+        .signs
+        .iter()
+        .flatten()
+        .take(crate::wld::sections::signs::MAX_SIGNS as usize)
+        .collect();
     w.write_all(&(signs.len() as u32).to_le_bytes())?;
     for sign in signs {
         let text = sign.text.as_bytes();
@@ -1617,8 +1642,9 @@ const V23_LEN_FOOTER: usize = 4;
 /// The smallest v23 trailer (empty celebrant/extra lists + empty manifest): the
 /// fixed fields plus the length footer. Used only to sanity-check the downgrade
 /// peel against a truncated buffer. The v25 field widths (the `numClouds`
-/// `short`, 153 B) make the floor 153; a v24 trailer is 2 B longer and still
-/// passes the floor.
+/// `short`, 153 B) make the floor 153; a v24 trailer is 2 B longer, a v30
+/// trailer (the v30 no_spiders_seed byte, A09-0214) 1 B longer, and both still
+/// pass the floor.
 const V23_MIN_LEN: usize = 153;
 
 /// v23: the consolidated remaining `SaveWorldFlags` world-tail state (T21-3/
@@ -1751,6 +1777,11 @@ fn write_flags_v23(
         u8::from(world.force_halloween_for_today),
         u8::from(world.force_xmas_for_today),
     ])?;
+    if version >= 30 {
+        // A09-0214 — `WorldFile.cs:1446` `writer.Write(Main.noSpidersSeed)`;
+        // the `.wld` read is `:2537` (`version >= 328`).
+        b.write_all(&[u8::from(world.no_spiders_seed)])?;
+    }
     let manifest = world.manifest_json.as_bytes();
     b.write_all(&(manifest.len() as u32).to_le_bytes())?;
     b.write_all(manifest)?;
@@ -1807,6 +1838,84 @@ fn write_flags_v23(
     w.write_all(&b)?;
     Ok(())
 }
+
+/// The seed-text section of a v23+ trailer block: the bytes
+/// [`write_flags_v23`] emits without the trailing [`V23_LEN_FOOTER`] length
+/// word. Walks the block's fixed and length-prefixed fields to the appended
+/// `WorldFileData.SeedText` copy (`WorldFile.cs:1241`; `save.rs:1795-1804`)
+/// and returns it when a u32 length fills the rest of the block; `None` for a
+/// malformed block or an older v23 file that ends at its footer (A08-0176 —
+/// lets the world-select listing read the literal seed text from the file
+/// tail without parsing the tile body).
+pub fn seed_text_from_v23_block(block: &[u8], version: u32) -> Option<String> {
+    let mut r = crate::binio::Reader::new(block);
+    // saved_mech/downed_clown/after_party_of_doom, tree_style[4],
+    // cloud_bg_active, num_clouds (i16 since v25, i32 before), wind_speed,
+    // angler trio, seven flag bytes, party_cooldown.
+    r.skip(3 + 16 + 4)?;
+    r.skip(if version >= 25 { 2 } else { 4 })?;
+    r.skip(4 + 1 + 4 + 4 + 7 + 4)?;
+    let celebrants = (r.u32()? as i32).max(0) as usize;
+    if celebrants > 1 << 16 {
+        return None;
+    }
+    r.skip(celebrants.checked_mul(4)?)?;
+    // sandstorm (bool + i32 + f32 + f32), lantern-night cool + eight bools,
+    // meteor_shower_count, coin_rain.
+    r.skip(1 + 4 + 4 + 4)?;
+    r.skip(4 + 8 + 4 + 4)?;
+    let extra = (r.u32()? as i32).max(0) as usize;
+    if extra > 255 {
+        return None;
+    }
+    r.skip(extra.checked_mul(4)?)?;
+    // tree_tops[13], downed_mech_boss_any, force_halloween, force_xmas.
+    r.skip(13 * 4 + 3)?;
+    if version >= 30 {
+        r.skip(1)?; // v30 no_spiders_seed (A09-0214)
+    }
+    let manifest_len = r.u32()? as usize;
+    if manifest_len > 1 << 20 {
+        return None;
+    }
+    r.skip(manifest_len)?;
+    if version >= 28 {
+        let shimmered = (r.u32()? as i32).max(0) as usize;
+        if shimmered > 1 << 16 {
+            return None;
+        }
+        r.skip(shimmered.checked_mul(4)?)?;
+        let towers = (r.u32()? as i32).max(0) as usize;
+        if towers > 1 << 16 {
+            return None;
+        }
+        r.skip(towers.checked_mul(10)?)?; // u16 kind + two f32
+        let rooms = (r.u32()? as i32).max(0) as usize;
+        if rooms > 1 << 16 {
+            return None;
+        }
+        r.skip(rooms.checked_mul(12)?)?; // three i32
+        for _ in 0..2 {
+            let count = (r.u32()? as i32).max(0) as usize;
+            if count > 1 << 16 {
+                return None;
+            }
+            for _ in 0..count {
+                let len = r.u32()? as usize;
+                r.skip(len)?;
+            }
+        }
+    }
+    if r.remaining() == 0 {
+        return None; // older v23 file / seed_text_known == false
+    }
+    let len = r.u32()? as usize;
+    if len > 1 << 20 || len != r.remaining() {
+        return None;
+    }
+    String::from_utf8(r.take(len)?.to_vec()).ok()
+}
+
 /// The fixed size of the v6 flags block (16 + 16 bools, 14 i32s, 2 f64s, 1 f32) —
 /// a back-compat test truncates exactly this many bytes.
 const V6_FLAGS_LEN: usize = 16 + 16 + 14 * 4 + 2 * 8 + 4;
@@ -1845,16 +1954,20 @@ fn write_flags_v6(w: &mut impl Write, world: &World) -> Result<()> {
         u8::from(world.downed_pirates),
     ])?;
     // `shadowOrbSmashed`/`spawnMeteor`/`hardMode` (`:1317-1321`), the DD2
-    // event flag (`DD2Event.Save`, `DD2Event.cs:151-156` — the port carries the
-    // live event state instead of only the tier flags), `downedMoonlord`
-    // (`:1363`), `slimeRainTime`'s companion flag and kill counter (port-only),
-    // `TowerActive*` (`:1373-1376`) and `downedTower*` (`:1369-1372`).
+    // event flag, `downedMoonlord` (`:1363`), `slimeRainTime`'s companion flag
+    // and kill counter (port-only), `TowerActive*` (`:1373-1376`) and
+    // `downedTower*` (`:1369-1372`). A09-0215 — `DD2Event.Save`
+    // (`DD2Event.cs:152-157`) persists only the tiers (`write_flags_v23`);
+    // `LoadWorld` runs `WorldGen.clearWorld` -> `DD2Event.ResetProgressEntirely`
+    // (`WorldGen.cs:7057`, `DD2Event.cs:173-181`), so the live event slots
+    // stay frozen in this block for layout back-compat but are written as the
+    // reset state (false/0) and discarded on read.
     w.write_all(&[
         u8::from(world.shadow_orb_smashed),
         u8::from(world.spawn_meteor),
         u8::from(world.hard_mode),
-        u8::from(world.dd2_event_ongoing),
-        u8::from(world.dd2_lost),
+        0, // `dd2_event_ongoing` (live, not saved — A09-0215)
+        0, // `dd2_lost` (live, not saved — A09-0215)
         u8::from(world.downed_moon_lord),
         u8::from(world.slime_rain),
         u8::from(world.tower_active_solar),
@@ -1869,10 +1982,11 @@ fn write_flags_v6(w: &mut impl Write, world: &World) -> Result<()> {
     ])?;
     // `shadowOrbCount`/`altarCount` (`:1319-1320`), the invasion block
     // (`:1323-1326` + `invasionSizeStart` `:1356`), the slime-rain counter
-    // (port-only), the DD2 wave counters (port-only) and the tower shields —
-    // the C# never saves the shields; its load re-arms every active tower to
-    // `ShieldStrengthTowerMax` (`WorldFile.cs:2261-2276`). The four slots stay in
-    // the frozen block for back-compat, but the reader discards them.
+    // (port-only), the DD2 wave counters (frozen, live-only — A09-0215) and
+    // the tower shields — the C# never saves the shields; its load re-arms
+    // every active tower to `ShieldStrengthTowerMax` (`WorldFile.cs:2261-2276`).
+    // The four slots stay in the frozen block for back-compat, but the reader
+    // discards them.
     for v in [
         world.shadow_orb_count,
         world.altars_smashed,
@@ -1881,8 +1995,8 @@ fn write_flags_v6(w: &mut impl Write, world: &World) -> Result<()> {
         world.invasion_type,
         world.invasion_size_start,
         world.slime_rain_kills,
-        world.dd2_wave,
-        world.dd2_spawn_hold,
+        0, // `dd2_wave` (live, not saved — A09-0215)
+        0, // `dd2_spawn_hold` (live, not saved — A09-0215)
         world.tower_shield_solar,
         world.tower_shield_vortex,
         world.tower_shield_nebula,
@@ -1893,7 +2007,7 @@ fn write_flags_v6(w: &mut impl Write, world: &World) -> Result<()> {
     }
     w.write_all(&world.invasion_x.to_le_bytes())?;
     w.write_all(&world.slime_rain_time.to_le_bytes())?;
-    w.write_all(&world.dd2_wave_kills.to_le_bytes())?;
+    w.write_all(&0f32.to_le_bytes())?; // `dd2_wave_kills` (live — A09-0215)
     Ok(())
 }
 
@@ -1920,8 +2034,8 @@ fn read_flags_v6(r: &mut Reader<'_>, world: &mut World) -> Result<()> {
     world.shadow_orb_smashed = b[0] != 0;
     world.spawn_meteor = b[1] != 0;
     world.hard_mode = b[2] != 0;
-    world.dd2_event_ongoing = b[3] != 0;
-    world.dd2_lost = b[4] != 0;
+    // b[3]/b[4] are the frozen `dd2_event_ongoing`/`dd2_lost` slots — live
+    // event state the C# never saves (A09-0215); discarded after the reads.
     world.downed_moon_lord = b[5] != 0;
     world.slime_rain = b[6] != 0;
     world.tower_active_solar = b[7] != 0;
@@ -1979,6 +2093,16 @@ fn read_flags_v6(r: &mut Reader<'_>, world: &mut World) -> Result<()> {
     world.invasion_x = r.f64()?;
     world.slime_rain_time = r.f64()?;
     world.dd2_wave_kills = r.f32()?;
+    // A09-0215 — `LoadWorld` runs `WorldGen.clearWorld` ->
+    // `DD2Event.ResetProgressEntirely` (`WorldGen.cs:7057`,
+    // `DD2Event.cs:173-181`) before `LoadWorldFlags` (`WorldFile.cs:2003-2004`),
+    // and `DD2Event.Save` persists only the tiers. A reload aborts the Old
+    // One's Army: the frozen live slots are discarded.
+    world.dd2_event_ongoing = false;
+    world.dd2_lost = false;
+    world.dd2_wave = 0;
+    world.dd2_spawn_hold = 0;
+    world.dd2_wave_kills = 0.0;
     Ok(())
 }
 
@@ -2007,7 +2131,14 @@ pub fn load(path: &Path) -> Result<(World, WorldSide)> {
 /// sidecar fallbacks, e.g. `App::new`'s bestiary arm).
 pub fn load_with_version(path: &Path) -> Result<(World, WorldSide, u32)> {
     let data = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    parse_with_version(&data).with_context(|| format!("parsing {}", path.display()))
+    let (mut world, side, version) =
+        parse_with_version(&data).with_context(|| format!("parsing {}", path.display()))?;
+    // A09-0254 — `WorldFile.cs:748` `ClearTempTiles()` runs for every load
+    // format (the `.wld` parser already calls it, the `.trwld` path did not):
+    // the transient MagicalIceBlock 127 / MysticSnakeRope 504 tiles are killed
+    // after decoding, like the C# `LoadWorld` tail (`WorldFile.cs:633-645`).
+    crate::wld::clear_temp_tiles(&mut world);
+    Ok((world, side, version))
 }
 
 /// The engine's largest selectable world (`Main.maxTilesX`/`Main.maxTilesY`);
@@ -2131,6 +2262,11 @@ pub fn parse_with_version(data: &[u8]) -> Result<(World, WorldSide, u32)> {
         let mut crimstone = 0usize;
         let mut ebonstone = 0usize;
         for t in &world.tiles {
+            // A09-0392 / `WorldGen.CountTileTypesInWorld` (`WorldGen.cs:88489`)
+            // skips inactive tiles; a cleared tile keeps its stale kind.
+            if !t.active() {
+                continue;
+            }
             match t.kind {
                 23 | 25 => ebonstone += 1,
                 199 | 203 => crimstone += 1,
@@ -2261,6 +2397,12 @@ pub fn parse_with_version(data: &[u8]) -> Result<(World, WorldSide, u32)> {
         // zero records. The port-native count is u32, so read it signed and
         // clamp at 0 instead of looping ~4e9 times.
         let count = (r.u32()? as i32).max(0) as usize;
+        // A09-0219 / `Main.sign` has 32000 slots (`Main.cs:1736`, `Sign.cs:5`);
+        // `LoadSigns:2884` (`Main.sign[i] = sign`) throws past it. The `.wld`
+        // decoder refuses the same (`wld/sections/signs.rs:68-70`).
+        if count > crate::wld::sections::signs::MAX_SIGNS as usize {
+            bail!("bad sign count {count}");
+        }
         world.signs = Vec::with_capacity(count.min(4096));
         // `LoadSigns` (`WorldFile.cs:2871-2883`) keeps a record only when its
         // anchor is an active `Main.tileSign` tile, and the duplicate pass
@@ -2293,13 +2435,21 @@ pub fn parse_with_version(data: &[u8]) -> Result<(World, WorldSide, u32)> {
         crate::wld::sections::signs::trim(&mut world.signs);
         let count = (r.u32()? as i32).max(0) as usize;
         world.pressure_plates = Vec::with_capacity(count.min(65536));
+        // A09-0219 / `LoadWeightedPressurePlates:3443` inserts each point into
+        // the `PressurePlatesPressed` dictionary; `.Add` throws `ArgumentException`
+        // on a repeated key (`loadFailed`), the rule the `.wld` decoder enforces
+        // (`wld/sections/pressure_plates.rs:56-64`).
+        let mut seen: std::collections::HashSet<(i32, i32)> =
+            std::collections::HashSet::with_capacity(count.min(65536));
         for _ in 0..count {
-            world
-                .pressure_plates
-                .push(crate::wld::sections::WldPressurePlate {
-                    x: r.i32()?,
-                    y: r.i32()?,
-                });
+            let plate = crate::wld::sections::WldPressurePlate {
+                x: r.i32()?,
+                y: r.i32()?,
+            };
+            if !seen.insert((plate.x, plate.y)) {
+                bail!("duplicate pressure plate at ({}, {})", plate.x, plate.y);
+            }
+            world.pressure_plates.push(plate);
         }
     }
     // v14: the rain event's triple (see the writer's citation) — a pre-v14
@@ -2426,8 +2576,14 @@ pub fn parse_with_version(data: &[u8]) -> Result<(World, WorldSide, u32)> {
     // `App::new`'s `WorldGen.cs:6779-6782` derive still runs on its list.
     if version >= 21 {
         world.angler_who_finished_today = read_angler_v21(&mut r)?;
-        world.angler_quest_finished = r.u8()? != 0;
-        world.angler_quest_turned_in = r.u8()? != 0;
+        // A09-0216 — the two bools stay in the file for layout back-compat,
+        // but they are not authoritative: `WorldFile.ResetTemps`
+        // (`WorldFile.cs:629-630`) clears `anglerQuestFinished` before
+        // `LoadWorldFlags` (`:2003-2004`), and the post-load derive
+        // (`WorldGen.cs:6779-6782`) sets it from the name list plus the
+        // current player's name. `World::new` already starts them false.
+        let _ = r.u8()?;
+        let _ = r.u8()?;
     }
     // v22: the saved/unlocked seller booleans (see the writer's citation). A
     // pre-v22 file keeps the `World::new` false defaults — the vanilla reset
@@ -2567,6 +2723,15 @@ fn read_flags_v23(
     world.downed_mech_boss_any = r.u8()? != 0;
     world.force_halloween_for_today = r.u8()? != 0;
     world.force_xmas_for_today = r.u8()? != 0;
+    // A09-0214 — `WorldFile.cs:1446` `Main.noSpidersSeed` (read `:2537`).
+    world.no_spiders_seed = if version >= 30 {
+        r.u8()? != 0
+    } else {
+        // A pre-v30 `.trwld` predates the byte: mirror
+        // `WorldGen.InitializeSecretSeeds` (`WorldGen.cs:570-572`) over the v12
+        // micro-seed mask instead of leaving the `World::new` false.
+        world.micro_seeds.no_spiders()
+    };
     let manifest_len = r.u32()? as usize;
     if manifest_len > 1 << 20 {
         bail!("bad world manifest length {manifest_len}");
@@ -2581,11 +2746,22 @@ fn read_flags_v23(
         }
         side.shimmered.clear();
         for _ in 0..count {
-            side.shimmered.push(r.i32()?);
+            let index = r.i32()?;
+            // A09-0393 / `NPC.ShimmeredTownNPCs[reader.ReadInt32()] = true`
+            // (`WorldFile.cs:2925`) indexes a `bool[NPCID.Count]` bitmap
+            // (`NPC.cs:6085`) and throws past it; the `.wld` decoder refuses
+            // the same (`wld/sections/npcs.rs:142-144`).
+            if !(0..crate::wld::sections::npcs::NPCID_COUNT as i32).contains(&index) {
+                bail!("shimmered NPC index {index} out of range");
+            }
+            side.shimmered.push(index);
         }
-        // `SaveNPCs` block C: the `SavesAndLoads` passives.
+        // `SaveNPCs` block C: the `SavesAndLoads` passives. A09-0218 — the
+        // town and tower lists share `Main.npc`'s 201 slots (`LoadNPCs:2932`,
+        // `:2963`; `wld/sections/npcs.rs::MAX_NPC_SLOTS`).
         let count = (r.u32()? as i32).max(0) as usize;
-        if count > 1 << 16 {
+        let max_npc_slots = crate::wld::sections::npcs::MAX_NPC_SLOTS;
+        if count > 1 << 16 || side.npcs.len() + count > max_npc_slots {
             bail!("bad tower NPC count {count}");
         }
         side.towers.clear();
@@ -2603,12 +2779,18 @@ fn read_flags_v23(
         }
         side.town_rooms.clear();
         for _ in 0..count {
-            side.town_rooms
-                .push(crate::wld::sections::town_rooms::WldTownRoom {
-                    npc_id: r.i32()?,
-                    x: r.i32()?,
-                    y: r.i32()?,
-                });
+            let room = crate::wld::sections::town_rooms::WldTownRoom {
+                npc_id: r.i32()?,
+                x: r.i32()?,
+                y: r.i32()?,
+            };
+            // A09-0393 / `TownRoomManager.cs:117`: `_hasRoom[num2] = true` is a
+            // `bool[NPCID.Count]` index and throws out of range; the `.wld`
+            // decoder refuses the same (`wld/sections/town_rooms.rs:53-55`).
+            if !(0..crate::wld::sections::npcs::NPCID_COUNT as i32).contains(&room.npc_id) {
+                bail!("town room npc id {} out of range", room.npc_id);
+            }
+            side.town_rooms.push(room);
         }
         // `SaveBestiary`: the sight and chat credit-id sets.
         for list in [&mut side.bestiary_sights, &mut side.bestiary_chats] {
@@ -2727,6 +2909,12 @@ fn read_bestiary_v9(r: &mut Reader<'_>) -> Result<Vec<BestiaryKill>> {
 /// original single clamped byte.
 fn read_npcs_v10(r: &mut Reader<'_>, version: u32) -> Result<Vec<NpcRecord>> {
     let count = (r.u32()? as i32).max(0) as usize;
+    // A09-0218 — `Main.npc[num2]` has 201 slots (`Main.cs:1724`,
+    // `WorldFile.cs:2932`); the `.wld` codec rejects more (`MAX_NPC_SLOTS`).
+    let max_npc_slots = crate::wld::sections::npcs::MAX_NPC_SLOTS;
+    if count > max_npc_slots {
+        bail!("bad town NPC count {count}");
+    }
     let mut out = Vec::with_capacity(count.min(1024));
     for _ in 0..count {
         let kind = r.u16()?;
@@ -2740,6 +2928,9 @@ fn read_npcs_v10(r: &mut Reader<'_>, version: u32) -> Result<Vec<NpcRecord>> {
         let home_y = r.i32()?;
         let variation_index = if version >= 26 { r.i32()? } else { r.u8()? as i32 };
         let homeless_despawn = if version >= 27 { r.u8()? != 0 } else { false };
+        // v29: the stable NPC uid (A09-0156); a pre-v29 record reads 0 and the
+        // app load assigns it in roster order.
+        let uid = if version >= 29 { r.u32()? } else { 0 };
         out.push(NpcRecord {
             kind,
             given_name,
@@ -2750,6 +2941,7 @@ fn read_npcs_v10(r: &mut Reader<'_>, version: u32) -> Result<Vec<NpcRecord>> {
             home_y,
             variation_index,
             homeless_despawn,
+            uid,
         });
     }
     Ok(out)
@@ -2758,13 +2950,19 @@ fn read_npcs_v10(r: &mut Reader<'_>, version: u32) -> Result<Vec<NpcRecord>> {
 /// The v7 chests reader — the exact inverse of the v7 write.
 fn read_chests_v7(r: &mut Reader<'_>, version: u32) -> Result<Vec<ChestRecord>> {
     let count = (r.u32()? as i32).max(0) as usize;
+    // A09-0219 / `Main.chest` has 8000 slots (`Main.cs:1116,1734`), so
+    // `LoadChests:2767` (`Chest.CreateWorldChest(i, ..)` → `Main.chest[i]`) throws
+    // past it; the `.wld` decoder refuses the same (`wld/sections/chests.rs:299`).
+    if count > crate::wld::sections::chests::MAX_CHESTS as usize {
+        bail!("bad chest count {count}");
+    }
     let mut out = Vec::with_capacity(count.min(8192));
-    // `LoadChests` (`WorldFile.cs:2815-2830`) drops a later chest whose anchor
-    // repeats an earlier one (`Chest.RemoveChest`), keeping the first — the
-    // store keys by the anchor too (`Chest.cs:108-112`), so a duplicate would
-    // otherwise shadow.
-    let mut seen: std::collections::HashSet<(i32, i32)> =
-        std::collections::HashSet::with_capacity(count.min(8192));
+    // A09-0394: duplicate `(x, y)` anchors stay in the parsed list. The
+    // `LoadChests` pass (`WorldFile.cs:2815-2830`) is not a plain drop:
+    // `Chest.RemoveChest` (`Chest.cs:128-136`) also deletes the surviving
+    // first chest's `_chestsByCoords[(x, y)]` key, which the app-side
+    // `chest_gen::store_from_records` mirrors by marking the survivor
+    // `unfindable` (the `.wld` twin is `chest::drop_duplicate_positions`).
     for _ in 0..count {
         let x = r.i32()?;
         let y = r.i32()?;
@@ -2772,8 +2970,22 @@ fn read_chests_v7(r: &mut Reader<'_>, version: u32) -> Result<Vec<ChestRecord>> 
         let name = String::from_utf8(r.take(name_len)?.to_vec())
             .map_err(|e| anyhow!("chest name is not UTF-8: {e}"))?;
         // v28: the live `chest.maxItems` (`WorldFile.cs:1680`); a pre-v28
-        // record keeps the port's frozen 40.
-        let max_items = if version >= 28 { r.u32()? } else { 40 };
+        // record keeps the port's frozen 40. A09-0220 / `LoadChests:2771-2772`
+        // reads a signed `int` and `chest.Resize` (`Chest.cs:114-126`) cannot
+        // take a negative size; stored as `u32` a `-1` would later resize to
+        // ~4e9 slots and abort. Refuse a negative size and anything past the C#
+        // chest ceiling (`AbsoluteMaxItemsWeCanEverReachInAChestForNow = 200`,
+        // `Chest.cs:60`), like the `.wld` decoder refuses negative sizes
+        // (`wld/sections/chests.rs:333`).
+        let max_items = if version >= 28 {
+            let n = r.i32()?;
+            if !(0..=200).contains(&n) {
+                bail!("bad chest maxItems {n}");
+            }
+            n as u32
+        } else {
+            40
+        };
         let slots = r.u32()? as usize;
         let mut items = Vec::with_capacity(slots.min(64));
         for _ in 0..slots {
@@ -2814,15 +3026,13 @@ fn read_chests_v7(r: &mut Reader<'_>, version: u32) -> Result<Vec<ChestRecord>> 
                 prefix,
             });
         }
-        if seen.insert((x, y)) {
-            out.push(ChestRecord {
-                x,
-                y,
-                name,
-                slots: items,
-                max_items,
-            });
-        }
+        out.push(ChestRecord {
+            x,
+            y,
+            name,
+            slots: items,
+            max_items,
+        });
     }
     Ok(out)
 }
@@ -2962,6 +3172,52 @@ mod tests {
         let t = read_tile(&mut r).unwrap();
         assert_eq!(t.kind, 5);
         assert_eq!(t.wall, 0, "wall >= WALL_COUNT clamps to 0");
+    }
+
+    /// A09-0254 — `WorldFile.cs:748`: `ClearTempTiles()` (`:633-645`) runs for
+    /// every world load; the native `.trwld` path now clears the transient
+    /// MagicalIceBlock 127 / MysticSnakeRope 504 tiles after decoding, keeping
+    /// the wall/liquid behind the killed block (`KillTile` top half) and every
+    /// other tile untouched.
+    #[test]
+    fn a09_0254_trwld_load_clears_temp_tiles() {
+        let mut w = World::new("Temps".into(), 32, 24);
+        let t127 = w.index(8, 8);
+        w.tiles[t127] = Tile {
+            kind: 127,
+            wall: 5,
+            liquid: 200,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        let t504 = w.index(10, 10);
+        w.tiles[t504] = Tile {
+            kind: 504,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        let keep = w.index(12, 8);
+        w.tiles[keep] = Tile {
+            kind: 5,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        let path = std::env::temp_dir().join(format!(
+            "tr_save_a09_0254_{}.trwld",
+            std::process::id()
+        ));
+        save(&path, &w, &WorldSide::default()).unwrap();
+        let (back, _side, _version) = load_with_version(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let a = back.tiles[back.index(8, 8)];
+        assert!(!a.active() && a.kind == 0, "tile 127 is killed on load");
+        assert_eq!((a.wall, a.liquid), (5, 200), "wall and liquid survive");
+        assert!(
+            !back.tiles[back.index(10, 10)].active(),
+            "tile 504 is killed on load"
+        );
+        let k = back.tiles[back.index(12, 8)];
+        assert_eq!((k.kind, k.active()), (5, true), "normal tile untouched");
     }
 
     #[test]
@@ -3403,8 +3659,8 @@ mod tests {
                 x: 9,
                 y: 4,
             }),
-            // Out of order on purpose: the writer sorts by position so the
-            // file is deterministic, and the reader keeps that order.
+            // Out of coordinate order on purpose: A09-0391 / `SaveSigns:1706-1725`
+            // walks `Main.sign` in slot order, so slot 0 stays first.
             Some(crate::wld::sections::WldSign {
                 text: "first — ünïcode".into(),
                 x: 3,
@@ -3421,10 +3677,10 @@ mod tests {
         assert_eq!(back.signs.len(), 2);
         let s0 = back.signs[0].as_ref().expect("slot 0");
         let s1 = back.signs[1].as_ref().expect("slot 1");
-        assert_eq!(s0.text, "first — ünïcode", "sorted by x");
-        assert_eq!((s0.x, s0.y), (3, 7));
-        assert_eq!(s1.text, "second");
-        assert_eq!((s1.x, s1.y), (9, 4));
+        assert_eq!(s0.text, "second", "slot 0 stays first (slot order, not x)");
+        assert_eq!((s0.x, s0.y), (9, 4));
+        assert_eq!(s1.text, "first — ünïcode");
+        assert_eq!((s1.x, s1.y), (3, 7));
         assert_eq!(
             back.pressure_plates
                 .iter()
@@ -3682,7 +3938,9 @@ mod tests {
         assert!(
             back.downed_pirates && back.shadow_orb_smashed && back.spawn_meteor && back.hard_mode
         );
-        assert!(back.dd2_event_ongoing && back.downed_moon_lord && back.slime_rain);
+        // A09-0215: the live DD2 event slots are not restored — a load equals
+        // `WorldGen.clearWorld` -> `DD2Event.ResetProgressEntirely`.
+        assert!(!back.dd2_event_ongoing && back.downed_moon_lord && back.slime_rain);
         assert!(back.tower_active_nebula && back.downed_tower_stardust);
         assert!(!back.downed_eow && !back.downed_frost && !back.eclipse && !back.downed_goblins);
         // The counters and the float fields.
@@ -3693,8 +3951,8 @@ mod tests {
         assert_eq!(back.invasion_type, 2);
         assert_eq!(back.invasion_size_start, 120);
         assert_eq!(back.slime_rain_kills, 41);
-        assert_eq!(back.dd2_wave, 3);
-        assert_eq!(back.dd2_spawn_hold, 90);
+        assert_eq!(back.dd2_wave, 0, "A09-0215: live DD2 wave is reset on load");
+        assert_eq!(back.dd2_spawn_hold, 0, "A09-0215: live DD2 hold is reset");
         // The loader re-arms every ACTIVE pillar to `ShieldStrengthTowerMax`
         // (`WorldFile.cs:2261-2276`; the port's `wld/sections/flags.rs:632`
         // mirror), so the file's 4000 is clamped to the 50 the halved
@@ -3703,7 +3961,7 @@ mod tests {
         assert_eq!(back.lunar_shield_power_normal, 100);
         assert_eq!(back.invasion_x, 1234.5);
         assert_eq!(back.slime_rain_time, 9876.25);
-        assert_eq!(back.dd2_wave_kills, 12.5);
+        assert_eq!(back.dd2_wave_kills, 0.0, "A09-0215: live DD2 kills reset");
         // The wires.
         assert!(back.wires.get(3, 4, WireColor::Red));
         assert!(back.wires.get(0, 0, WireColor::Blue));
@@ -4090,6 +4348,44 @@ mod tests {
         tail.extend_from_slice(&0u32.to_le_bytes());
         let after = at + name.len();
         assert_eq!(&buf[after..after + tail.len()], &tail[..]);
+    }
+
+    /// A09-0394: the v7 reader keeps duplicate `(x, y)` records so the app-side
+    /// `LoadChests` pass (`chest_gen::store_from_records`) can mirror
+    /// `Chest.RemoveChest`'s survivor side effect (`unfindable`,
+    /// `WorldFile.cs:2815-2830`, `Chest.cs:128-136`). Dropping them in the
+    /// parser would erase the evidence that the survivor's coords key was
+    /// deleted.
+    #[test]
+    fn a09_0394_read_chests_v7_preserves_duplicate_anchors() {
+        let w = World::new("Test".into(), 32, 32);
+        let chests = vec![
+            ChestRecord {
+                x: 12,
+                y: 7,
+                name: "First".into(),
+                slots: Vec::new(),
+                max_items: 40,
+            },
+            ChestRecord {
+                x: 12,
+                y: 7,
+                name: "Dup".into(),
+                slots: Vec::new(),
+                max_items: 40,
+            },
+            ChestRecord {
+                x: 40,
+                y: 9,
+                name: "Other".into(),
+                slots: Vec::new(),
+                max_items: 40,
+            },
+        ];
+        let mut buf = Vec::new();
+        write_world(&mut buf, &w, &chest_side(&chests)).unwrap();
+        let (_back, side) = parse(&buf).unwrap();
+        assert_eq!(side.chests, chests, "duplicate anchors survive the parse");
     }
 
     #[test]
@@ -4521,6 +4817,7 @@ mod tests {
                     home_y: 7,
                     variation_index: 7,
                     homeless_despawn: false,
+                    uid: 0,
                 },
                 NpcRecord {
                     kind: 17, // the Merchant
@@ -4532,6 +4829,7 @@ mod tests {
                     home_y: -1,
                     variation_index: 300,
                     homeless_despawn: true,
+                    uid: 0,
                 },
             ],
             banner_claimable: Vec::new(),
@@ -4578,6 +4876,7 @@ mod tests {
                 home_y: 1,
                 variation_index: 0,
                 homeless_despawn: false,
+                uid: 0,
             }],
             banner_claimable: Vec::new(),
             ore_tiers: None,
@@ -4615,6 +4914,7 @@ mod tests {
                 home_y: 1,
                 variation_index: 0,
                 homeless_despawn: false,
+                uid: 0,
             }],
             banner_claimable: Vec::new(),
             ore_tiers: None,
@@ -4650,6 +4950,7 @@ mod tests {
                     home_y: -1,
                     variation_index: 0,
                     homeless_despawn: false,
+                    uid: 0,
                 },
                 NpcRecord {
                     kind: 17,
@@ -4661,6 +4962,7 @@ mod tests {
                     home_y: 3,
                     variation_index: 0,
                     homeless_despawn: false,
+                    uid: 0,
                 },
             ],
             banner_claimable: Vec::new(),
@@ -4694,6 +4996,7 @@ mod tests {
                 home_y: 1,
                 variation_index,
                 homeless_despawn: false,
+                uid: 0,
             }],
             ..Default::default()
         };
@@ -5534,11 +5837,13 @@ mod tests {
     }
 
     /// D5-1 — the `.trwld` v21 Angler section: `Main.anglerWhoFinishedToday`
-    /// (the C#'s count + name list, `WorldFile.cs:1346-1350`) plus the port's
-    /// SP-collapsed `anglerQuestFinished`/`anglerQuestTurnedIn` booleans
-    /// survive a reload of a port-native world; a pre-v21 file loads the
-    /// empty/false set (and `App::new`'s `WorldGen.cs:6779-6782` derive still
-    /// runs on whatever list the file carries).
+    /// (the C#'s count + name list, `WorldFile.cs:1346-1350`) survives a
+    /// reload of a port-native world; the two trailing booleans stay in the
+    /// layout but are discarded on load (A09-0216: C# `ResetTemps` clears
+    /// `anglerQuestFinished` and `WorldGen.cs:6779-6782` re-derives it). A
+    /// pre-v21 file loads the empty/false set (and `App::new`'s
+    /// `WorldGen.cs:6779-6782` derive still runs on whatever list the file
+    /// carries).
     #[test]
     fn d5_1_the_angler_daily_state_round_trips_in_v21() {
         let mut w = World::new("Angler".into(), 32, 32);
@@ -5552,8 +5857,17 @@ mod tests {
             back.angler_who_finished_today, w.angler_who_finished_today,
             "v21 carries the name list in order"
         );
-        assert!(back.angler_quest_finished, "the finished flag survives");
-        assert!(back.angler_quest_turned_in, "the SP hand-in bool survives");
+        // A09-0216: the two booleans are layout-only (C# `WorldFile.ResetTemps`
+        // clears `anglerQuestFinished` before load and `WorldGen.cs:6779-6782`
+        // re-derives it from the list + player name), so `parse` discards them.
+        assert!(
+            !back.angler_quest_finished,
+            "the finished flag is not restored as authoritative"
+        );
+        assert!(
+            !back.angler_quest_turned_in,
+            "the SP hand-in bool is not restored as authoritative"
+        );
         // A pre-v21 file (only the section version-gated off, the GameMode
         // header untouched) loads the `World::new` empty/false defaults.
         downgrade_trwld_header(&mut buf, 20);
@@ -5892,6 +6206,7 @@ mod tests {
                 home_y: 2,
                 variation_index: 0,
                 homeless_despawn: true,
+                uid: 0,
             }],
             shimmered: vec![17, 18],
             towers: vec![TowerRecord {
@@ -5933,5 +6248,388 @@ mod tests {
         assert!(old_back.town_rooms.is_empty());
         assert!(old_back.bestiary_sights.is_empty());
         assert!(old_back.bestiary_chats.is_empty());
+    }
+
+    #[test]
+    fn a09_0156_trwld_v29_npc_uid_round_trips_and_pre_v29_reads_zero() {
+        // A09-0156: v29 persists the stable `Npc.uid` per town-NPC record so
+        // the native `party_celebrants` uid list keeps naming the same NPCs
+        // after a load; a pre-v29 record reads 0 (the load assigns it in
+        // roster order, like the first tick).
+        let w = World::new("Test".into(), 32, 32);
+        let side = WorldSide {
+            npcs: vec![NpcRecord {
+                kind: 17,
+                given_name: "Merchant".into(),
+                x: 16.0,
+                y: 32.0,
+                homeless: false,
+                home_x: 1,
+                home_y: 2,
+                variation_index: 0,
+                homeless_despawn: false,
+                uid: 42,
+            }],
+            ..Default::default()
+        };
+        let mut buf = Vec::new();
+        write_world(&mut buf, &w, &side).unwrap();
+        assert_eq!(&buf[8..12], VERSION.to_le_bytes());
+        let (_, back) = parse(&buf).unwrap();
+        assert_eq!(back.npcs[0].uid, 42, "the v29 record keeps its uid");
+        let mut old = Vec::new();
+        write_world_at(&mut old, &w, &side, 28).unwrap();
+        assert_eq!(&old[8..12], 28u32.to_le_bytes());
+        let (_, old_back) = parse(&old).unwrap();
+        assert_eq!(old_back.npcs[0].uid, 0, "a v28 record has no uid");
+        assert_eq!(old_back.npcs[0].given_name, "Merchant");
+    }
+
+    /// A09-0214 — v30 appends `Main.noSpidersSeed` (`WorldFile.cs:1446`, read
+    /// `:2537`) to the v23 world tail. A pre-v30 `.trwld` has no byte and
+    /// re-derives it from the v12 micro-seed mask (`InitializeSecretSeeds`,
+    /// `WorldGen.cs:570-572`).
+    #[test]
+    fn a09_0214_trwld_v30_no_spiders_seed_round_trips() {
+        let mut w = World::new("Spiders".into(), 32, 32);
+        w.no_spiders_seed = true;
+        let mut buf = Vec::new();
+        write_world(&mut buf, &w, &WorldSide::default()).unwrap();
+        assert_eq!(&buf[8..12], VERSION.to_le_bytes());
+        let (back, _) = parse(&buf).unwrap();
+        assert!(back.no_spiders_seed, "v30 carries Main.noSpidersSeed");
+
+        let mut old = Vec::new();
+        write_world_at(&mut old, &w, &WorldSide::default(), 29).unwrap();
+        let (old_back, _) = parse(&old).unwrap();
+        assert!(
+            !old_back.no_spiders_seed,
+            "a v29 file has no noSpidersSeed byte"
+        );
+
+        let mut w2 = World::new("SpidersMask".into(), 32, 32);
+        w2.micro_seeds = crate::seeds::MicroSeedFlags::from_sum(
+            crate::seeds::MicroSeedFlags::NO_SPIDER_CAVES,
+        );
+        let mut old2 = Vec::new();
+        write_world_at(&mut old2, &w2, &WorldSide::default(), 29).unwrap();
+        let (old2_back, _) = parse(&old2).unwrap();
+        assert!(
+            old2_back.no_spiders_seed,
+            "a pre-v30 file mirrors InitializeSecretSeeds over the micro-seed mask"
+        );
+    }
+
+    /// A09-0215 — `DD2Event.Save` persists only the tiers (`DD2Event.cs:152-
+    /// 157`); a load runs `WorldGen.clearWorld` -> `DD2Event.ResetProgressEntirely`
+    /// (`WorldGen.cs:7057`, `DD2Event.cs:173-181`), so the live event state in
+    /// the frozen v6 block is discarded.
+    #[test]
+    fn a09_0215_trwld_load_resets_live_dd2_event_state() {
+        let mut w = World::new("DD2".into(), 32, 32);
+        w.dd2_event_ongoing = true;
+        w.dd2_lost = true;
+        w.dd2_wave = 4;
+        w.dd2_spawn_hold = 60;
+        w.dd2_wave_kills = 7.5;
+        w.dd2_downed_t1 = true;
+        w.dd2_downed_t2 = true;
+        w.dd2_downed_t3 = true;
+        let mut buf = Vec::new();
+        write_world(&mut buf, &w, &WorldSide::default()).unwrap();
+        let (back, _) = parse(&buf).unwrap();
+        assert!(
+            !back.dd2_event_ongoing && !back.dd2_lost,
+            "DD2Event.ResetProgressEntirely clears Ongoing/Lost"
+        );
+        assert_eq!((back.dd2_wave, back.dd2_spawn_hold), (0, 0));
+        assert_eq!(back.dd2_wave_kills, 0.0);
+        assert!(
+            back.dd2_downed_t1 && back.dd2_downed_t2 && back.dd2_downed_t3,
+            "the downed tiers persist"
+        );
+    }
+
+    /// A09-0216 — `WorldFile.ResetTemps` (`WorldFile.cs:629-630`) clears
+    /// `anglerQuestFinished` before load and `WorldGen.cs:6779-6782` derives
+    /// it from `anglerWhoFinishedToday` + the current player's name; the v21
+    /// booleans stay layout-only and are not restored.
+    #[test]
+    fn a09_0216_trwld_angler_finished_bools_are_not_restored() {
+        let mut w = World::new("Angler".into(), 32, 32);
+        w.angler_who_finished_today = vec!["A".into()];
+        w.angler_quest_finished = true;
+        w.angler_quest_turned_in = true;
+        let mut buf = Vec::new();
+        write_world(&mut buf, &w, &WorldSide::default()).unwrap();
+        let (back, _) = parse(&buf).unwrap();
+        assert_eq!(back.angler_who_finished_today, vec!["A".to_string()]);
+        assert!(
+            !back.angler_quest_finished,
+            "ResetTemps clears anglerQuestFinished; the post-load derive owns it"
+        );
+        assert!(
+            !back.angler_quest_turned_in,
+            "the SP hand-in bool is re-derived, not loaded"
+        );
+    }
+
+    /// A09-0218 — the town and tower lists share `Main.npc`'s 201 slots
+    /// (`LoadNPCs:2932`, `:2963`); a `.trwld` with more records is rejected
+    /// like the `.wld` codec (`MAX_NPC_SLOTS`).
+    #[test]
+    fn a09_0218_trwld_npc_and_tower_lists_respect_201_slots() {
+        let w = World::new("NpcCap".into(), 32, 32);
+        let npc = |i: usize| NpcRecord {
+            kind: 17,
+            given_name: format!("n{i}"),
+            x: 1.0,
+            y: 2.0,
+            homeless: false,
+            home_x: 1,
+            home_y: 2,
+            variation_index: 0,
+            homeless_despawn: false,
+            uid: i as u32,
+        };
+        let tower = |i: usize| TowerRecord {
+            kind: 1,
+            x: i as f32,
+            y: 0.0,
+        };
+        // Boundary: 201 town NPCs load.
+        let side_ok = WorldSide {
+            npcs: (0..201).map(npc).collect(),
+            ..Default::default()
+        };
+        let mut buf = Vec::new();
+        write_world(&mut buf, &w, &side_ok).unwrap();
+        let (_, back) = parse(&buf).unwrap();
+        assert_eq!(back.npcs.len(), 201);
+        // 202 town NPCs are rejected.
+        let side_bad = WorldSide {
+            npcs: (0..202).map(npc).collect(),
+            ..Default::default()
+        };
+        let mut buf = Vec::new();
+        write_world(&mut buf, &w, &side_bad).unwrap();
+        assert!(
+            parse(&buf).is_err(),
+            "202 town NPCs exceed Main.npc's 201 slots"
+        );
+        // Towers share the same slot cursor: 1 town + 200 towers loads,
+        // 1 town + 201 towers is rejected.
+        let side_mix = WorldSide {
+            npcs: vec![npc(0)],
+            towers: (0..200).map(tower).collect(),
+            ..Default::default()
+        };
+        let mut buf = Vec::new();
+        write_world(&mut buf, &w, &side_mix).unwrap();
+        let (_, back) = parse(&buf).unwrap();
+        assert_eq!(back.npcs.len() + back.towers.len(), 201);
+        let side_over = WorldSide {
+            npcs: vec![npc(0)],
+            towers: (0..201).map(tower).collect(),
+            ..Default::default()
+        };
+        let mut buf = Vec::new();
+        write_world(&mut buf, &w, &side_over).unwrap();
+        assert!(
+            parse(&buf).is_err(),
+            "town + tower NPCs share the 201 Main.npc slots"
+        );
+    }
+
+    /// A09-0219 — the native v7/v13 sections must not pass the C# fixed-array
+    /// ceilings (`Main.chest` 8000, `Main.sign` 32000) and a repeated weighted
+    /// pressure-plate point must be refused (`WorldFile.cs:3443` `.Add` throws).
+    #[test]
+    fn a09_0219_trwld_native_count_ceilings_and_plate_duplicates() {
+        // Chest count past `Main.chest`'s 8000 slots (`Main.cs:1734`).
+        let bad_count = 8001u32.to_le_bytes();
+        let mut r = Reader::new(&bad_count);
+        let err = read_chests_v7(&mut r, VERSION).unwrap_err();
+        assert!(format!("{err:#}").contains("bad chest count"), "{err:#}");
+        // Sign count past `Main.sign`'s 32000 slots (`Main.cs:1736`).
+        let mut w = World::new("Test".into(), 32, 32);
+        let i = w.index(3, 7);
+        w.tiles[i].kind = 55; // Sign
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        w.signs = vec![Some(crate::wld::sections::WldSign {
+            text: "A09S".into(),
+            x: 3,
+            y: 7,
+        })];
+        let mut buf = Vec::new();
+        write_world(&mut buf, &w, &WorldSide::default()).unwrap();
+        parse(&buf).expect("baseline sign file loads");
+        let at = buf
+            .windows(4)
+            .position(|b| b == b"A09S")
+            .expect("sign text in the v13 section");
+        // Layout: u32 count, then per sign u32 text_len + text + x + y.
+        let mut bad = buf.clone();
+        bad[at - 8..at - 4].copy_from_slice(&32_001u32.to_le_bytes());
+        let err = parse(&bad).err().expect("32001 signs must bail");
+        assert!(format!("{err:#}").contains("bad sign count"), "{err:#}");
+
+        // A repeated pressure-plate point (`LoadWeightedPressurePlates:3443`).
+        let mut w2 = World::new("Test".into(), 32, 32);
+        w2.pressure_plates = vec![
+            crate::wld::sections::WldPressurePlate { x: 5, y: 6 },
+            crate::wld::sections::WldPressurePlate { x: 5, y: 6 },
+        ];
+        let mut dup = Vec::new();
+        write_world(&mut dup, &w2, &WorldSide::default()).unwrap();
+        let err = parse(&dup).err().expect("a duplicate plate must bail");
+        assert!(
+            format!("{err:#}").contains("duplicate pressure plate"),
+            "{err:#}"
+        );
+    }
+
+    /// A09-0220 — the v28 `max_items` is a C# signed `int` (`WorldFile.cs:2771`)
+    /// and `Chest.Resize` (`Chest.cs:114-126`) cannot take a negative size; the
+    /// native reader must refuse negative and oversized values instead of
+    /// turning `-1` into ~4e9 slots that abort on `slots.resize`.
+    #[test]
+    fn a09_0220_trwld_chest_max_items_rejects_negative_and_oversized() {
+        let chest_bytes = |max_items: i32| {
+            let mut bytes = Vec::new();
+            bytes.extend_from_slice(&1u32.to_le_bytes()); // count
+            bytes.extend_from_slice(&3i32.to_le_bytes()); // x
+            bytes.extend_from_slice(&4i32.to_le_bytes()); // y
+            bytes.extend_from_slice(&0u32.to_le_bytes()); // empty name
+            bytes.extend_from_slice(&max_items.to_le_bytes());
+            bytes.extend_from_slice(&0u32.to_le_bytes()); // zero slots
+            bytes
+        };
+        for bad in [-1i32, 201, i32::MIN, i32::MAX] {
+            let bytes = chest_bytes(bad);
+            let mut r = Reader::new(&bytes);
+            let err = read_chests_v7(&mut r, VERSION).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("bad chest maxItems"),
+                "{bad}: {err:#}"
+            );
+        }
+        // 0 is a valid `Resize(0)`; 200 is the C# chest ceiling (`Chest.cs:60`).
+        for ok in [0i32, 40, 200] {
+            let bytes = chest_bytes(ok);
+            let mut r = Reader::new(&bytes);
+            let chests = read_chests_v7(&mut r, VERSION).unwrap();
+            assert_eq!(chests.len(), 1);
+            assert_eq!(chests[0].max_items, ok as u32);
+        }
+    }
+
+    /// A09-0391 — `SaveSigns:1706-1725` walks `Main.sign` in slot order and
+    /// `LoadSigns:2862-2885` writes record `i` back into `Main.sign[i]`: the
+    /// native writer must not re-sort the signs by `(x, y)`.
+    #[test]
+    fn a09_0391_trwld_signs_keep_slot_order() {
+        use crate::wld::sections::WldSign;
+        let mut w = World::new("Test".into(), 32, 32);
+        for &(x, y) in &[(9, 4), (3, 7), (20, 20)] {
+            let i = w.index(x, y);
+            w.tiles[i].kind = 55;
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        w.signs = vec![
+            Some(WldSign {
+                text: "slot0".into(),
+                x: 9,
+                y: 4,
+            }),
+            None, // a dropped record's hole stays at slot 1
+            Some(WldSign {
+                text: "slot2".into(),
+                x: 3,
+                y: 7,
+            }),
+            Some(WldSign {
+                text: "slot3".into(),
+                x: 20,
+                y: 20,
+            }),
+        ];
+        let mut buf = Vec::new();
+        write_world(&mut buf, &w, &WorldSide::default()).unwrap();
+        let (back, _) = parse(&buf).unwrap();
+        // SaveSigns emits only the occupied slots, consecutively (0, 2, 3).
+        let texts: Vec<&str> = back.signs.iter().flatten().map(|s| s.text.as_str()).collect();
+        assert_eq!(texts, vec!["slot0", "slot2", "slot3"], "slot order");
+        let coords: Vec<(i32, i32)> = back.signs.iter().flatten().map(|s| (s.x, s.y)).collect();
+        assert_eq!(coords, vec![(9, 4), (3, 7), (20, 20)]);
+    }
+
+    /// A09-0392 — the pre-v18 crimson recovery must count only active evil
+    /// tiles, like `WorldGen.CountTileTypesInWorld` (`WorldGen.cs:88489`); a
+    /// cleared tile keeps its stale kind under air.
+    #[test]
+    fn a09_0392_pre_v18_crimson_recovery_skips_inactive_tiles() {
+        let mut w = World::new("Test".into(), 16, 12);
+        let active_corrupt = w.index(2, 2);
+        w.tiles[active_corrupt].kind = 25; // Ebonstone, active
+        w.tiles[active_corrupt].flags |= FLAG_ACTIVE;
+        for &(x, y) in &[(4, 4), (5, 5)] {
+            let i = w.index(x, y);
+            w.tiles[i].kind = 199; // CrimsonGrass kind left on an inactive tile
+        }
+        let mut buf = Vec::new();
+        write_world_at(&mut buf, &w, &WorldSide::default(), 23).unwrap();
+        let v18 = v18_tail_len(&buf);
+        downgrade(&mut buf, 17);
+        buf.truncate(
+            buf.len()
+                - (v18
+                    + EMPTY_ANGLER_TRAILER
+                    + EMPTY_CREATIVE_TRAILER
+                    + EMPTY_CLAIMABLE_TRAILER
+                    + 8
+                    + 115),
+        );
+        let (back, _) = parse(&buf).unwrap();
+        assert!(!back.crimson, "inactive stale crimson kinds are not counted");
+        assert_eq!(back.tiles[active_corrupt].kind, 25);
+        assert!(!back.tiles[w.index(4, 4)].active());
+    }
+
+    /// A09-0393 — the v28 shimmered NPC indices (`ShimmeredTownNPCs[idx]`,
+    /// `WorldFile.cs:2925`) and town-room npc ids (`TownRoomManager.cs:117`)
+    /// index `bool[NPCID.Count]` tables in C#; out-of-range values fail the
+    /// load and are refused at parse time like the `.wld` codec.
+    #[test]
+    fn a09_0393_trwld_v28_out_of_range_indices_bail() {
+        use crate::wld::sections::npcs::NPCID_COUNT;
+        use crate::wld::sections::town_rooms::WldTownRoom;
+        let w = World::new("Test".into(), 32, 32);
+        let bad_shimmer = WorldSide {
+            shimmered: vec![NPCID_COUNT as i32],
+            ..Default::default()
+        };
+        let mut buf = Vec::new();
+        write_world_at(&mut buf, &w, &bad_shimmer, 28).unwrap();
+        let err = parse(&buf).err().expect("shimmered index >= NPCID_COUNT");
+        assert!(
+            format!("{err:#}").contains("shimmered NPC index"),
+            "{err:#}"
+        );
+        let bad_room = WorldSide {
+            town_rooms: vec![WldTownRoom {
+                npc_id: -1,
+                x: 1,
+                y: 2,
+            }],
+            ..Default::default()
+        };
+        let mut buf = Vec::new();
+        write_world_at(&mut buf, &w, &bad_room, 28).unwrap();
+        let err = parse(&buf).err().expect("room npc id out of range must bail");
+        assert!(
+            format!("{err:#}").contains("town room npc id"),
+            "{err:#}"
+        );
     }
 }

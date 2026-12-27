@@ -2124,7 +2124,13 @@ fn add_wire_from_point_to_point(world: &mut World, x: i32, y: i32, x2: i32, y2: 
 /// (`:60070-60073`) only runs on an INACTIVE cell, so an overwrite of an
 /// active frame-important tile keeps its old frameX (the C# quirk — the
 /// column runs' second write keeps the first style's +18 flip).
-fn place_trap_tile(world: &mut World, x: i32, y: i32, style: i32) {
+fn place_trap_tile(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    style: i32,
+    gen_rng: &mut crate::UnifiedRandom,
+) {
     if !in_world(world, x, y, 0) {
         return;
     }
@@ -2141,7 +2147,7 @@ fn place_trap_tile(world: &mut World, x: i32, y: i32, style: i32) {
     t.frame_y = (18 * style) as i16;
     // `PlaceTile`'s active tail (`:60852-60858`): 137 is not a wall-truncator,
     // then `SquareTileFrame` — the framer keeps the stored 137 frames.
-    crate::edit::square_tile_frame_gen_legacy(world, x, y);
+    crate::edit::square_tile_frame_gen_worldgen(world, x, y, gen_rng);
 }
 
 /// The pressure-plate write — `PlaceTile(x, y, 135, forced: true, style)`
@@ -2152,7 +2158,14 @@ fn place_trap_tile(world: &mut World, x: i32, y: i32, style: i32) {
 /// EmptyTile gate but NOT Place1x1's own empty + floor checks. The
 /// mechanism-over-boulder guard (`:45652`) is ported verbatim — 135 is not
 /// in `IsAMechanism` (`TileID.cs:132`), so its boulder term never fires.
-fn place_plate_tile(world: &mut World, x: i32, y: i32, style: i32, spike_solid: bool) {
+fn place_plate_tile(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    style: i32,
+    spike_solid: bool,
+    gen_rng: &mut crate::UnifiedRandom,
+) {
     // `PlaceTile`'s outer bounds (`:59951`, fluff 0), then the pre-branch
     // Clear on an inactive cell (`:60070-60073`) — it runs BEFORE Place1x1's
     // own guards, so a refused placement still clears the stored frames.
@@ -2190,15 +2203,14 @@ fn place_plate_tile(world: &mut World, x: i32, y: i32, style: i32, spike_solid: 
     t.frame_y = (18 * style) as i16;
     // `PlaceTile` case 135 (`:60727-60736`) + the active tail
     // (`:60852-60858`): `SquareTileFrame`.
-    crate::edit::square_tile_frame_gen_legacy(world, x, y);
+    crate::edit::square_tile_frame_gen_worldgen(world, x, y, gen_rng);
 }
 
 /// `WorldGen.Place2x1` (`WorldGen.cs:47831-47869`) for the temple workbench
 /// 18 style 10: both floor columns solid, both cells empty, then
 /// `frameX = 36 * style + col * 18`, `frameY = 0` + `SquareTileFrame`.
-/// `gen_rng` is the worldgen `genRand` stand-in (`world.frame_rng`) the
-/// framing dispatch threads (W4-g83 contract §2 — the pass's xorshift stream
-/// is a different generator; only the seaweed tip re-roll would draw it).
+/// `gen_rng` is the pass's `genRand` stream (`Main.rand`, A06-0070) the
+/// framing dispatch threads — the same `rng` the `templePart2` loop draws.
 fn place_workbench(
     world: &mut World,
     x: i32,
@@ -2240,7 +2252,7 @@ fn place_workbench(
 /// `WorldGen.Place3x2`'s default path (`WorldGen.cs:52604-52734`) for the
 /// temple table 14 style 9: the 3×2 body empty, the floor solid under all
 /// three columns, `frameX = 54 * style + col * 18`, `frameY = row * 18`.
-/// `gen_rng` threads the worldgen `genRand` stand-in (the [`place_workbench`]
+/// `gen_rng` threads the pass's `genRand` stream (the [`place_workbench`]
 /// note).
 fn place_table(
     world: &mut World,
@@ -2288,7 +2300,7 @@ fn place_table(
     }
     // `PlaceTile` case 14 (`:60584`/`:60598`) + the active tail
     // (`:60852-60858`): `SquareTileFrame`.
-    crate::edit::square_tile_frame_gen_legacy(world, x, y);
+    crate::edit::square_tile_frame_gen_worldgen(world, x, y, gen_rng);
     true
 }
 
@@ -2297,7 +2309,13 @@ fn place_table(
 /// `frameY = 40 * style + row * 18` (the chair sheet's 40-px stride),
 /// `frameX = 0` (the sapling swing roll never fires for chairs), then
 /// `SquareTileFrame` (`:60636-60637`).
-fn place_chair(world: &mut World, x: i32, y: i32, style: i32) -> bool {
+fn place_chair(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    style: i32,
+    gen_rng: &mut crate::UnifiedRandom,
+) -> bool {
     // `PlaceTile`'s pre-Clear (`WorldGen.cs:60070-60073`) fires on the anchor
     // cell BEFORE the case-15 dispatch (`:60636`) and `Place1x2`'s guards.
     clear_anchor_tile(world, x, y);
@@ -2318,15 +2336,15 @@ fn place_chair(world: &mut World, x: i32, y: i32, style: i32) -> bool {
         t.frame_x = 0;
         t.frame_y = (40 * style + row * 18) as i16;
     }
-    crate::edit::square_tile_frame_gen_legacy(world, x, y);
+    crate::edit::square_tile_frame_gen_worldgen(world, x, y, gen_rng);
     true
 }
 
 /// `WorldGen.Place2xX` (`WorldGen.cs:40098-40157`) for the temple statue
 /// 105 styles 43-45: three body rows empty over both columns, the floor
 /// solid under both, `frameX = 36 * style + col * 18`,
-/// `frameY = row * 18`, `SquareTileFrame`. `gen_rng` threads the worldgen
-/// `genRand` stand-in (the [`place_workbench`] note).
+/// `frameY = row * 18`, `SquareTileFrame`. `gen_rng` threads the pass's
+/// `genRand` stream (the [`place_workbench`] note).
 fn place_statue(
     world: &mut World,
     x: i32,
@@ -2391,7 +2409,13 @@ fn place_statue(
 /// style folds by 36 into sheet rows (`num3`), writing
 /// `frameX = 54 * (style % 36) + col * 18`,
 /// `frameY = 54 * (style / 36) + row * 18` over the FULL 3×3.
-fn place_painting(world: &mut World, x: i32, y: i32, style: i32) -> bool {
+fn place_painting(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    style: i32,
+    gen_rng: &mut crate::UnifiedRandom,
+) -> bool {
     // `PlaceTile`'s pre-Clear (`WorldGen.cs:60070-60073`) fires on the anchor
     // cell BEFORE the case-240 dispatch (`:60535-60538`) and `Place3x3Wall`'s
     // wall gate — the anchor is the 3×3's bottom-centre, `(x, y)`.
@@ -2432,7 +2456,7 @@ fn place_painting(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     }
     // `PlaceTile`'s active tail (`:60852-60858`): `SquareTileFrame` — the
     // framer keeps the stored 240 frames (frame-important, `Main.cs:10493`).
-    crate::edit::square_tile_frame_gen_legacy(world, x, y);
+    crate::edit::square_tile_frame_gen_worldgen(world, x, y, gen_rng);
     true
 }
 
@@ -2461,7 +2485,8 @@ fn near_other_chests(world: &World, x: i32, y: i32) -> bool {
 /// placement half (`structures.rs`, W4-c33) — hence `pub(crate)`.
 pub(crate) fn place_buried_chest(world: &mut World, x: i32, y: i32, not_near: bool, style: i32) -> bool {
     // Standalone `PlaceChest`: no pass window (both 162 and 232 stay solid).
-    place_buried_chest_window(world, x, y, not_near, style, true, true)
+    let mut rng = super::Rng(world.seed);
+    place_buried_chest_window(world, x, y, not_near, style, true, true, &mut rng)
 }
 
 /// [`place_buried_chest`] under the caller's `Main.tileSolid[162]/[232]`
@@ -2479,6 +2504,7 @@ pub(crate) fn place_buried_chest_window(
     style: i32,
     ice_solid: bool,
     spike_solid: bool,
+    rng: &mut super::Rng,
 ) -> bool {
     let Some(def) = crate::tileobject::def_for_tile(21) else {
         return false;
@@ -2501,10 +2527,9 @@ pub(crate) fn place_buried_chest_window(
     if not_near && near_other_chests(world, x - 1, y - 1) {
         return false;
     }
-    // S1-F-7b: the placement stream is taken out for the read-only
-    // `can_place` call and restored after (chest 21 has RandomStyleRange 0,
-    // so this path draws nothing — the pass stream stays aligned).
-    let mut rand = std::mem::take(&mut world.place_rng);
+    // A06-0046 — the caller's pass `genRand` (`Main.rand` in worldgen) is the
+    // stream both `CanPlace` and `Place` draw from (chest 21 has
+    // RandomStyleRange 0; Place's KillTile/SlopeTile records need it too).
     let instance = crate::tileobject::can_place(
         world,
         x,
@@ -2513,14 +2538,13 @@ pub(crate) fn place_buried_chest_window(
         style,
         1,
         None,
-        &mut rand,
+        &mut rng.0,
         world.tile_object_random_cache,
     );
-    world.place_rng = rand;
     let Some(instance) = instance else {
         return false;
     };
-    crate::tileobject::place(world, &instance)
+    crate::tileobject::place(world, &instance, &mut rng.0)
 }
 
 /// `WorldGen.AddBuriedChest` (`WorldGen.cs:36293`)'s placement half for the
@@ -2541,6 +2565,8 @@ fn add_buried_chest(
     spike_solid: bool,
     stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
     rng: &mut super::Rng,
+    hell_chest: &mut usize,
+    hell_items: &[u16],
 ) -> bool {
     super::structures::add_buried_chest(
         world,
@@ -2554,6 +2580,8 @@ fn add_buried_chest(
         spike_solid,
         stock,
         rng,
+        hell_chest,
+        hell_items,
     )
 }
 
@@ -2576,7 +2604,6 @@ pub(crate) fn mayan_trap(
     world_surface: f64,
     spike_solid: bool,
     rng: &mut super::Rng,
-    gen_rng: &mut crate::UnifiedRandom,
 ) -> bool {
     // `:8298-8301`: the actuallyNoTraps variation counts the attempt as a
     // placed trap (draw-free) so the loop's budget still drains. The getter
@@ -2642,8 +2669,8 @@ pub(crate) fn mayan_trap(
         return false;
     }
     match num2 {
-        0 => mayan_trap_horizontal(world, x2, num3, spike_solid, rng, gen_rng),
-        1 => mayan_trap_vertical(world, x2, num3, world_surface, spike_solid, rng, gen_rng),
+        0 => mayan_trap_horizontal(world, x2, num3, spike_solid, rng),
+        1 => mayan_trap_vertical(world, x2, num3, world_surface, spike_solid, rng),
         _ => false,
     }
 }
@@ -2656,7 +2683,6 @@ fn mayan_trap_horizontal(
     num3: i32,
     spike_solid: bool,
     rng: &mut super::Rng,
-    gen_rng: &mut crate::UnifiedRandom,
 ) -> bool {
     let mut num11 = x2;
     let num12 = num3 - rng.range(0, 3);
@@ -2726,10 +2752,10 @@ fn mayan_trap_horizontal(
     if !can_pressure_plate_at_p2(world, x2, num3, spike_solid) {
         return false;
     }
-    place_plate_tile(world, x2, num3, 6, spike_solid);
-    // W4-g83: the trap-site kill's framing dispatch threads the worldgen
-    // genRand stand-in (`world.frame_rng`), not the pass's xorshift stream.
-    crate::edit::kill_tile(world, num11, num12, true, gen_rng);
+    place_plate_tile(world, x2, num3, 6, spike_solid, &mut rng.0);
+    // A06-0070 / `WorldGen.cs:8464-8466`: `PlaceTile(135)` → `SquareTileFrame`
+    // and `KillTile` run on the SAME pass `genRand` stream as the loop draws.
+    crate::edit::kill_tile(world, num11, num12, true, &mut rng.0);
     let num19 = {
         // `:8466` — the colour draw is UNCONDITIONAL; the wire flags only
         // OVERRIDE its result below (the stream advances even when the
@@ -2748,7 +2774,7 @@ fn mayan_trap_horizontal(
     };
     let num20 = (num11 - x2).abs();
     let style2 = if num20 < 10 && rng.range(0, 3) != 0 { 2 } else { 1 };
-    place_trap_tile(world, num11, num12, style2);
+    place_trap_tile(world, num11, num12, style2, &mut rng.0);
     if num18 == 1 {
         if let Some(t) = world.tile_mut(num11, num12) {
             t.frame_x += 18;
@@ -2765,7 +2791,7 @@ fn mayan_trap_horizontal(
         {
             break;
         }
-        place_trap_tile(world, num11, num22, style2);
+        place_trap_tile(world, num11, num22, style2, &mut rng.0);
         if num18 == 1 {
             if let Some(t) = world.tile_mut(num11, num22) {
                 t.frame_x += 18;
@@ -2786,7 +2812,6 @@ fn mayan_trap_vertical(
     world_surface: f64,
     spike_solid: bool,
     rng: &mut super::Rng,
-    _gen_rng: &mut crate::UnifiedRandom,
 ) -> bool {
     let (mut num4, mut num5) = (x2, num3);
     while !solid_or_sloped_p2(world, num4, num5, spike_solid) {
@@ -2830,8 +2855,8 @@ fn mayan_trap_vertical(
     if !can_pressure_plate_at_p2(world, x2, num3, spike_solid) {
         return false;
     }
-    place_plate_tile(world, x2, num3, 6, spike_solid);
-    place_trap_tile(world, num4, num5, style);
+    place_plate_tile(world, x2, num3, 6, spike_solid, &mut rng.0);
+    place_trap_tile(world, num4, num5, style, &mut rng.0);
     for i in 0..2 {
         let mut num8 = rng.range(1, 5);
         let mut num9 = num4;
@@ -2844,7 +2869,7 @@ fn mayan_trap_vertical(
             {
                 break;
             }
-            place_trap_tile(world, num9, num5, style);
+            place_trap_tile(world, num9, num5, style, &mut rng.0);
             add_wire(world, num9, num5, num7);
         }
     }
@@ -2867,12 +2892,14 @@ pub(crate) fn pass_temple_part2(
     world_surface: f64,
     rng: &mut super::Rng,
     mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
+    hell_chest: &mut usize,
+    hell_items: &[u16],
 ) {
-    // W4-g83 contract §2: the framing dispatch's genRand stand-in — the
-    // worldgen `Main.rand` model (`UnifiedRandom(worldSeed)`,
-    // `WorldGen.cs:6611`); the pass's xorshift `rng` stays untouched (the
-    // world-hash contract). Only a seaweed tip re-roll would draw it.
-    let mut gen_rng = crate::UnifiedRandom::new(world.seed as i32);
+    // A06-0070 / `WorldGen.cs:34853-35061` + `:4349`: `templePart2` runs
+    // wholly on the pass's single `genRand` (`Main.rand`, re-seeded once per
+    // pass at `WorldGenerator.cs:499`), so the `PlaceTile`/`KillTile` →
+    // `SquareTileFrame` framing draws consume the SAME `rng` stream as the
+    // loops' `Next` calls.
     let floor_abort = world.height - 300;
     let rooms = t_rooms as f64;
     // The dart traps — the spikes still solid in this window.
@@ -2885,7 +2912,7 @@ pub(crate) fn pass_temple_part2(
             .tile(num3, num4)
             .is_some_and(|t| t.wall == WALL_TEMPLE_UNSAFE && !t.active())
         {
-            if mayan_trap(world, num3, num4, floor_abort, world_surface, true, rng, &mut gen_rng) {
+            if mayan_trap(world, num3, num4, floor_abort, world_surface, true, rng) {
                 num -= 1.0;
                 num2 = 0;
             } else {
@@ -2910,7 +2937,7 @@ pub(crate) fn pass_temple_part2(
         if world
             .tile(num6, num7)
             .is_some_and(|t| t.wall == WALL_TEMPLE_UNSAFE && !t.active())
-            && add_buried_chest(world, num6, num7, true, 16, false, stock.as_deref_mut(), rng)
+            && add_buried_chest(world, num6, num7, true, 16, false, stock.as_deref_mut(), rng, hell_chest, hell_items)
         {
             num5 -= 1.0;
             num2 = 0;
@@ -2939,10 +2966,11 @@ pub(crate) fn pass_temple_part2(
                 }
             }
             num12 -= 1;
-            if num12 <= bounds.bottom
-                && place_statue(world, num11, num12, rng.range(43, 46), &mut gen_rng)
-            {
-                num8 -= 1.0;
+            if num12 <= bounds.bottom {
+                let style = rng.range(43, 46);
+                if place_statue(world, num11, num12, style, &mut rng.0) {
+                    num8 -= 1.0;
+                }
             }
         }
         if num2 > 10000 {
@@ -2969,10 +2997,11 @@ pub(crate) fn pass_temple_part2(
             }
             num17 -= 1;
             if num17 <= bounds.bottom {
-                let placed = match rng.range(0, 3) {
-                    0 => place_workbench(world, num16, num17, 10, &mut gen_rng),
-                    1 => place_table(world, num16, num17, 9, &mut gen_rng),
-                    _ => place_chair(world, num16, num17, 12),
+                let pick = rng.range(0, 3);
+                let placed = match pick {
+                    0 => place_workbench(world, num16, num17, 10, &mut rng.0),
+                    1 => place_table(world, num16, num17, 9, &mut rng.0),
+                    _ => place_chair(world, num16, num17, 12, &mut rng.0),
                 };
                 if placed {
                     num13 -= 1.0;
@@ -3029,7 +3058,7 @@ pub(crate) fn pass_temple_part2(
                 // `num2 > 10000` give-up check below.
                 continue;
             }
-            if place_painting(world, num19, num20, 88) {
+            if place_painting(world, num19, num20, 88, &mut rng.0) {
                 num18 -= 1;
             }
         }
@@ -3923,7 +3952,7 @@ mod tests {
             right: b.t_right,
             bottom: b.t_bottom,
         };
-        pass_temple_part2(&mut world, bounds, b.t_rooms, 300.0, &mut rng, None);
+        pass_temple_part2(&mut world, bounds, b.t_rooms, 300.0, &mut rng, None, &mut 0, &[]);
         let plates: Vec<_> = world
             .tiles
             .iter()
@@ -3980,7 +4009,7 @@ mod tests {
             right: b.t_right,
             bottom: b.t_bottom,
         };
-        pass_temple_part2(&mut world, bounds, b.t_rooms, 300.0, &mut rng, None);
+        pass_temple_part2(&mut world, bounds, b.t_rooms, 300.0, &mut rng, None, &mut 0, &[]);
         let chests: Vec<_> = world
             .tiles
             .iter()
@@ -4042,7 +4071,7 @@ mod tests {
             right: b.t_right,
             bottom: b.t_bottom,
         };
-        pass_temple_part2(&mut world, bounds, b.t_rooms, 300.0, &mut rng, None);
+        pass_temple_part2(&mut world, bounds, b.t_rooms, 300.0, &mut rng, None, &mut 0, &[]);
         let chairs: Vec<_> = world
             .tiles
             .iter()
@@ -4137,7 +4166,7 @@ mod tests {
         for _ in 0..8 {
             let abort = world.height - 300;
             assert!(
-                !mayan_trap(&mut world, 150, 290, abort, 200.0, true, &mut rng, &mut crate::UnifiedRandom::new(0)),
+                !mayan_trap(&mut world, 150, 290, abort, 200.0, true, &mut rng),
                 "the maxTilesY - 300 abort refuses in a 300-tall world"
             );
         }
@@ -4151,7 +4180,7 @@ mod tests {
         pocket(&mut world, 101, 140, 140, 150);
         let mut rng = Rng(1);
         let abort = world.height - 300;
-        let placed = mayan_trap(&mut world, 120, 145, abort, 200.0, true, &mut rng, &mut crate::UnifiedRandom::new(0));
+        let placed = mayan_trap(&mut world, 120, 145, abort, 200.0, true, &mut rng);
         assert!(placed, "the trap places inside the 1000-tall world (abort {abort})");
         assert!(
             world.tiles.iter().any(|t| t.active() && t.kind == 135),
@@ -4245,7 +4274,7 @@ mod tests {
         // Chair (15): refused on the missing floor.
         let mut w = World::new("t".into(), 300, 300);
         stale(&mut w, 150, 150);
-        assert!(!place_chair(&mut w, 150, 150, 12));
+        assert!(!place_chair(&mut w, 150, 150, 12, &mut rng));
         assert_cleared(&w, 150, 150, "chair");
         // Statue (105): refused on the missing floor.
         let mut w = World::new("t".into(), 300, 300);
@@ -4255,7 +4284,7 @@ mod tests {
         // Painting (240): refused on the wall-0 body.
         let mut w = World::new("t".into(), 300, 300);
         stale(&mut w, 150, 150);
-        assert!(!place_painting(&mut w, 150, 150, 88));
+        assert!(!place_painting(&mut w, 150, 150, 88, &mut rng));
         assert_cleared(&w, 150, 150, "painting");
     }
 
@@ -4266,7 +4295,8 @@ mod tests {
     fn w4_g43_painting_place3x3wall_fold() {
         let mut world = World::new("t".into(), 300, 300);
         pocket(&mut world, 100, 140, 140, 150);
-        assert!(place_painting(&mut world, 120, 145, 88));
+        let mut rng = crate::UnifiedRandom::new(0);
+        assert!(place_painting(&mut world, 120, 145, 88, &mut rng));
         for col in 0..3i32 {
             for row in 0..3i32 {
                 let t = world.tile(119 + col, 144 + row).unwrap();
@@ -4281,20 +4311,20 @@ mod tests {
         pocket(&mut bare, 100, 140, 140, 150);
         let i = bare.index(120, 145);
         bare.tiles[i].wall = 0;
-        assert!(!place_painting(&mut bare, 120, 145, 88), "the wall-0 refusal");
+        assert!(!place_painting(&mut bare, 120, 145, 88, &mut rng), "the wall-0 refusal");
         // The active gate: one occupied body cell refuses.
         let mut occupied = World::new("t".into(), 300, 300);
         pocket(&mut occupied, 100, 140, 140, 150);
         let i = occupied.index(121, 146);
         occupied.tiles[i].flags |= FLAG_ACTIVE;
-        assert!(!place_painting(&mut occupied, 120, 145, 88), "the active refusal");
+        assert!(!place_painting(&mut occupied, 120, 145, 88, &mut rng), "the active refusal");
         // a == b: two identical runs write byte-identical tiles.
         let mut a = World::new("t".into(), 300, 300);
         let mut b = World::new("t".into(), 300, 300);
         pocket(&mut a, 100, 140, 140, 150);
         pocket(&mut b, 100, 140, 140, 150);
-        place_painting(&mut a, 120, 145, 88);
-        place_painting(&mut b, 120, 145, 88);
+        place_painting(&mut a, 120, 145, 88, &mut rng);
+        place_painting(&mut b, 120, 145, 88, &mut rng);
         assert_eq!(a.tiles, b.tiles, "a == b");
     }
 
@@ -4335,7 +4365,7 @@ mod tests {
                 world.wires.set(120, 149, crate::wiring::WireColor::Red, true);
             }
             let mut rng = Rng(1);
-            let placed = mayan_trap(&mut world, 120, 145, 300, 200.0, true, &mut rng, &mut crate::UnifiedRandom::new(0));
+            let placed = mayan_trap(&mut world, 120, 145, 300, 200.0, true, &mut rng);
             (placed, rng.0, world)
         };
         let (pa, sa, wa) = run(true);
@@ -4388,14 +4418,14 @@ mod tests {
         let before = world.tiles.clone();
         let mut rng = Rng(0x5EED);
         let state = rng.0.clone();
-        assert!(mayan_trap(&mut world, 120, 145, 300, 200.0, true, &mut rng, &mut crate::UnifiedRandom::new(0)));
+        assert!(mayan_trap(&mut world, 120, 145, 300, 200.0, true, &mut rng));
         assert_eq!(rng.0, state, "no draw");
         assert_eq!(world.tiles, before, "no write");
         // The classic control spends the direction draw at least.
         let mut classic = World::new("t".into(), 300, 600);
         pocket(&mut classic, 101, 140, 140, 150);
         let mut crng = Rng(0x5EED);
-        let _ = mayan_trap(&mut classic, 120, 145, 300, 200.0, true, &mut crng, &mut crate::UnifiedRandom::new(0));
+        let _ = mayan_trap(&mut classic, 120, 145, 300, 200.0, true, &mut crng);
         assert_ne!(crng.0, state, "the classic arm draws");
         // The derived getter requires fewer than four active secrets
         // (`WorldGen.cs:269-279`): with three more flags active, the trap
@@ -4410,7 +4440,7 @@ mod tests {
         );
         assert_eq!(crate::seeds::active_secret_seed_count(crowded.micro_seeds), 4);
         let mut crowded_rng = Rng(0x5EED);
-        let _ = mayan_trap(&mut crowded, 120, 145, 300, 200.0, true, &mut crowded_rng, &mut crate::UnifiedRandom::new(0));
+        let _ = mayan_trap(&mut crowded, 120, 145, 300, 200.0, true, &mut crowded_rng);
         assert_ne!(crowded_rng.0, state, "the crowded arm draws");
     }
 
@@ -4441,7 +4471,7 @@ mod tests {
         let mut classic = rig();
         let mut crng = Rng(1);
         assert!(
-            !mayan_trap(&mut classic, 120, 145, 300, 200.0, true, &mut crng, &mut crate::UnifiedRandom::new(0)),
+            !mayan_trap(&mut classic, 120, 145, 300, 200.0, true, &mut crng),
             "the classic arm refuses at the :8444-8447 spike check"
         );
         let mut dual = rig();
@@ -4450,7 +4480,7 @@ mod tests {
         );
         let mut drng = Rng(1);
         assert!(
-            !mayan_trap(&mut dual, 120, 145, 300, 200.0, true, &mut drng, &mut crate::UnifiedRandom::new(0)),
+            !mayan_trap(&mut dual, 120, 145, 300, 200.0, true, &mut drng),
             "the dual arm rejects both spike walls (num17 = 232)"
         );
         // The stream-position difference: dual spent 2 draws, classic 3.
@@ -4470,7 +4500,7 @@ mod tests {
             crate::seeds::MicroSeedFlags::DUAL_DUNGEONS,
         );
         let mut srng = Rng(1);
-        assert!(!mayan_trap(&mut short, 120, 145, 200, 200.0, true, &mut srng, &mut crate::UnifiedRandom::new(0)), "the dual override aborts at 95");
+        assert!(!mayan_trap(&mut short, 120, 145, 200, 200.0, true, &mut srng), "the dual override aborts at 95");
         let mut after_dir = Rng(1);
         after_dir.next_u32();
         assert_eq!(srng.0, after_dir.0, "the direction draw precedes the abort");
@@ -4479,7 +4509,7 @@ mod tests {
         let mut classic_short = World::new("t".into(), 300, 300);
         pocket(&mut classic_short, 101, 140, 140, 150);
         let mut csrng = Rng(1);
-        assert!(mayan_trap(&mut classic_short, 120, 145, 200, 200.0, true, &mut csrng, &mut crate::UnifiedRandom::new(0)), "the classic arm reaches the floor");
+        assert!(mayan_trap(&mut classic_short, 120, 145, 200, 200.0, true, &mut csrng), "the classic arm reaches the floor");
         assert_ne!(csrng.0, after_dir.0, "the classic arm keeps drawing");
         // a == b: the dual refusal replays byte-identically.
         let mut dual2 = rig();
@@ -4487,7 +4517,7 @@ mod tests {
             crate::seeds::MicroSeedFlags::DUAL_DUNGEONS,
         );
         let mut drng2 = Rng(1);
-        let _ = mayan_trap(&mut dual2, 120, 145, 300, 200.0, true, &mut drng2, &mut crate::UnifiedRandom::new(0));
+        let _ = mayan_trap(&mut dual2, 120, 145, 300, 200.0, true, &mut drng2);
         assert_eq!(dual.tiles, dual2.tiles, "a == b tiles");
         assert_eq!(drng.0, drng2.0, "a == b stream");
     }
@@ -4550,14 +4580,14 @@ mod tests {
         // The clean control: a wall-87 pocket with a brick floor places.
         let mut clean = World::new("t".into(), 300, 300);
         pocket(&mut clean, 100, 140, 140, 150);
-        assert!(add_buried_chest(&mut clean, 120, 145, false, 16, false, None, &mut Rng(0)));
+        assert!(add_buried_chest(&mut clean, 120, 145, false, 16, false, None, &mut Rng(0), &mut 0, &[]));
         // Shimmer liquid in the scan column refuses before the floor.
         let mut shimmer = World::new("t".into(), 300, 300);
         pocket(&mut shimmer, 100, 140, 140, 150);
         let i = shimmer.index(120, 147);
         shimmer.tiles[i].liquid = 255;
         shimmer.tiles[i].flags |= crate::tile::FLAG_LIQUID_SHIMMER;
-        assert!(!add_buried_chest(&mut shimmer, 120, 145, false, 16, false, None, &mut Rng(0)));
+        assert!(!add_buried_chest(&mut shimmer, 120, 145, false, 16, false, None, &mut Rng(0), &mut 0, &[]));
         // A boulder (138) within the ±2 box refuses.
         let mut boulder = World::new("t".into(), 300, 300);
         pocket(&mut boulder, 100, 140, 140, 150);
@@ -4567,7 +4597,7 @@ mod tests {
             flags: FLAG_ACTIVE,
             ..Default::default()
         };
-        assert!(!add_buried_chest(&mut boulder, 120, 145, false, 16, false, None, &mut Rng(0)));
+        assert!(!add_buried_chest(&mut boulder, 120, 145, false, 16, false, None, &mut Rng(0), &mut 0, &[]));
         // PlaceChest's boulder-floor refusal: the floor under the chest's
         // left column is an ACTIVE boulder — the raw-type read still
         // refuses (`:58404-58407` reads `.type` without the active gate), so
@@ -4591,14 +4621,14 @@ mod tests {
         let i = spike_floor.index(119, 150);
         spike_floor.tiles[i].kind = 232;
         spike_floor.tiles[i].flags |= FLAG_ACTIVE;
-        assert!(!add_buried_chest(&mut spike_floor, 120, 145, false, 16, false, None, &mut Rng(0)));
+        assert!(!add_buried_chest(&mut spike_floor, 120, 145, false, 16, false, None, &mut Rng(0), &mut 0, &[]));
         // Positive control: the same 232 cell stays solid when the pass does.
         let mut spike_solid_world = World::new("t".into(), 300, 300);
         pocket(&mut spike_solid_world, 100, 140, 140, 150);
         let i = spike_solid_world.index(119, 150);
         spike_solid_world.tiles[i].kind = 232;
         spike_solid_world.tiles[i].flags |= FLAG_ACTIVE;
-        assert!(add_buried_chest(&mut spike_solid_world, 120, 145, false, 16, true, None, &mut Rng(0)));
+        assert!(add_buried_chest(&mut spike_solid_world, 120, 145, false, 16, true, None, &mut Rng(0), &mut 0, &[]));
         // The remix centre-bottom band refuses the scan before any other gate
         // (`:36361-36364`): the same clean pocket on a remix world, at
         // x = 120 ∈ (0.37·300, 0.63·300) and k > 300 - 250, never places.
@@ -4606,13 +4636,13 @@ mod tests {
         remix.seeds = SeedFlags::from(SeedFlags::REMIX);
         pocket(&mut remix, 100, 140, 140, 150);
         assert!(
-            !add_buried_chest(&mut remix, 120, 145, false, 16, false, None, &mut Rng(0)),
+            !add_buried_chest(&mut remix, 120, 145, false, 16, false, None, &mut Rng(0), &mut 0, &[]),
             "the remix deep-centre band refuses the buried chest"
         );
         // a == b: the clean placement replays byte-identically.
         let mut clean2 = World::new("t".into(), 300, 300);
         pocket(&mut clean2, 100, 140, 140, 150);
-        assert!(add_buried_chest(&mut clean2, 120, 145, false, 16, false, None, &mut Rng(0)));
+        assert!(add_buried_chest(&mut clean2, 120, 145, false, 16, false, None, &mut Rng(0), &mut 0, &[]));
         assert_eq!(clean.tiles, clean2.tiles, "a == b");
     }
 
@@ -4695,6 +4725,7 @@ mod tests {
     #[test]
     fn w4_g43_trap_write_frame_quirk_and_plate_preclear() {
         let mut world = World::new("t".into(), 300, 300);
+        let mut rng = crate::UnifiedRandom::new(0);
         // An active 137 with the +18 flip: the overwrite keeps frameX.
         let i = world.index(150, 150);
         world.tiles[i] = Tile {
@@ -4704,7 +4735,7 @@ mod tests {
             flags: FLAG_ACTIVE,
             ..Default::default()
         };
-        place_trap_tile(&mut world, 150, 150, 2);
+        place_trap_tile(&mut world, 150, 150, 2, &mut rng);
         let t = world.tile(150, 150).unwrap();
         assert_eq!(t.frame_x, 18, "the active overwrite keeps frameX");
         assert_eq!(t.frame_y, 36, "frameY = 18 * style");
@@ -4718,7 +4749,7 @@ mod tests {
         };
         world.tiles[i].set_paint(7);
         world.tiles[i].set_slope(3);
-        place_trap_tile(&mut world, 160, 150, 1);
+        place_trap_tile(&mut world, 160, 150, 1, &mut rng);
         let t = world.tile(160, 150).unwrap();
         assert!(t.active() && t.kind == 137);
         assert_eq!(t.frame_x, 0, "the inactive pre-Clear resets frameX");
@@ -4735,7 +4766,7 @@ mod tests {
             flags: 0,
             ..Default::default()
         };
-        place_plate_tile(&mut world, 170, 150, 6, true);
+        place_plate_tile(&mut world, 170, 150, 6, true, &mut rng);
         let t = world.tile(170, 150).unwrap();
         assert!(!t.active(), "Place1x1 refused (no floor)");
         assert_eq!(t.frame_x, 0, "the pre-Clear ran before the refusal");
@@ -5100,5 +5131,83 @@ mod tests {
             "the remix fallback (0.3·maxTilesX, Next(200, rockLayer)) with NO_SURFACE"
         );
         assert_eq!(rng.0, fresh.0, "exactly the one fallback y draw");
+    }
+
+    /// A06-0070 / `WorldGen.cs:34853-35061` + `:4349` + `:8464-8466`:
+    /// `templePart2`/`mayanTrap` run on the pass's single `genRand` stream,
+    /// so a framing draw inside `mayanTrap`'s `PlaceTile(135)`/`KillTile`
+    /// `SquareTileFrame` ring consumes the SAME `Rng` the loop draws. A valid
+    /// seaweed column (549) in the ring of the dart wall cell (one tip
+    /// column 0 under a 549 above → `CheckUnderwaterPlant` rolls
+    /// `Next(1, 8)` at `WorldGen.cs:58601`) advances the pass stream: the
+    /// final state must equal the manual oracle with that draw in place; the
+    /// control world without the seaweed stops one draw shorter.
+    #[test]
+    fn a06_0070_mayan_trap_framing_draws_share_the_pass_stream() {
+        let rig = |seaweed: bool| {
+            let mut world = World::new("t".into(), 300, 600);
+            pocket(&mut world, 101, 140, 140, 150);
+            if seaweed {
+                // Column x = 139 (the ring of the dart wall cell (140, 149)):
+                // 549 at rows 147..=150, each with water and wall 0; water
+                // rows 146..=150; the support 549 at row 151.
+                for y in 146..=150 {
+                    let i = world.index(139, y);
+                    world.tiles[i].liquid = 255;
+                    world.tiles[i].wall = 0;
+                }
+                for (y, fx) in [(147, 126i16), (148, 0), (149, 18), (150, 18)] {
+                    let i = world.index(139, y);
+                    world.tiles[i] = Tile {
+                        kind: 549,
+                        wall: 0,
+                        liquid: 255,
+                        frame_x: fx,
+                        flags: FLAG_ACTIVE,
+                        ..Default::default()
+                    };
+                }
+                let i = world.index(139, 151);
+                world.tiles[i] = Tile {
+                    kind: 549,
+                    wall: 0,
+                    flags: FLAG_ACTIVE,
+                    ..Default::default()
+                };
+            }
+            let mut rng = Rng(1);
+            let placed = mayan_trap(&mut world, 120, 145, 300, 200.0, true, &mut rng);
+            (placed, rng, world)
+        };
+        let (placed, rng, world) = rig(true);
+        assert!(placed, "the horizontal trap places (seed 1)");
+        let tip = world.tile(139, 148).unwrap();
+        assert!(
+            (1..=7).contains(&(tip.frame_x / 18)),
+            "the ring seaweed tip rolled its frame column ({})",
+            tip.frame_x
+        );
+        // Oracle: direction, row offset, side pick, the ring's 549 tip
+        // re-roll (`Next(1, 8)`), the colour draw, the column-length draw.
+        let mut want = Rng(1);
+        want.range(0, 3);
+        want.range(0, 3);
+        want.range(0, 2);
+        want.range(1, 8);
+        want.range(0, 3);
+        want.range(0, 5);
+        assert_eq!(rng.0, want.0, "the framing draw rides the pass stream");
+        // Control: no seaweed in the ring → no framing draw, the stream stops
+        // at the five trap draws.
+        let (placed, plain, _) = rig(false);
+        assert!(placed, "the control trap places");
+        let mut want_plain = Rng(1);
+        want_plain.range(0, 3);
+        want_plain.range(0, 3);
+        want_plain.range(0, 2);
+        want_plain.range(0, 3);
+        want_plain.range(0, 5);
+        assert_eq!(plain.0, want_plain.0, "the control has no framing draw");
+        assert_ne!(rng.0, plain.0, "the ring draw advances the pass stream");
     }
 }

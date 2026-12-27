@@ -52,14 +52,26 @@ use crate::ui::{text, tooltip, tooltip_lines2, UiPulse};
 /// (`screenPosition + screen/2`), so `ReverseGravitySupport(MouseScreen) +
 /// screenPosition` is `mouse_screen + camera - screen/2`.
 /// `ReverseGravitySupport` (`Main.cs:3358-3366`, the `gravDir == -1` Y
-/// mirror) has no port — gravity is always 1.
-pub fn mouse_world_point(mouse: Vec2, camera: Vec2, zoom: f32, screen: Vec2) -> Vec2 {
+/// mirror) runs before the `screenPosition` add when `grav_dir == -1`
+/// (A08-0172 / `Main.cs:2947-2953`, `:44007-44008`).
+pub fn mouse_world_point(
+    mouse: Vec2,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    grav_dir: f32,
+) -> Vec2 {
     let half = screen * 0.5;
     // `vector6 = vector - screenPosition + vector4 * num` (`PlayerInput.cs:2571`)
     // = `screen/2 + (origMouse - screen/2) / RenderZoom`; `(int)` at `:2572-2573`
     // truncates the screen-space sum, not the bare zoom offset (c2623).
     let sx = (half.x + (mouse.x - half.x) / zoom) as i32 as f32;
-    let sy = (half.y + (mouse.y - half.y) / zoom) as i32 as f32;
+    let mut sy = (half.y + (mouse.y - half.y) / zoom) as i32 as f32;
+    if grav_dir == -1.0 {
+        // `ReverseGravitySupport(MouseScreen)`: `pos.Y = screenHeight - pos.Y`
+        // (`Main.cs:3364`, `:44007`).
+        sy = screen.y - sy;
+    }
     // `(int)(MouseScreen + screenPosition)` (`Main.cs:44008`).
     Vec2::new(
         (sx + camera.x - half.x) as i32 as f32,
@@ -139,11 +151,17 @@ pub fn drop_hover_text_with_world(
     if drop.count > 1 {
         name = format!("{name} ({})", drop.count);
     }
-    // `rare = inner.rare; if (inner.expert) rare = -12;` (`:44037-44041`).
+    // A08-0147 — `rare = inner.rare; if (inner.expert) rare = -12;`
+    // (`:44037-44041`): `inner` is the prefixed INSTANCE, so `Item.Prefix`
+    // (`Item.cs:582-608`) already shifted its rare (through
+    // `prefixed_stats_of`); only the base row's `expert` flag forces -12.
     let rare = if crate::registry::expert(drop.kind) {
         -12
     } else {
-        crate::registry::rare(drop.kind)
+        crate::registry::item(drop.kind).map_or_else(
+            || crate::registry::rare(drop.kind),
+            |d| crate::prefix::prefixed_stats_of(d, drop.prefix).rare,
+        )
     };
     let color = if rare == -12 {
         DISCO_RARE_COLOR
@@ -177,9 +195,11 @@ pub fn hovered_drop<'a>(
 /// `DrawMouseOver` — the first peer (`j = 0..254` slot order = ascending
 /// peer id here) with `active && !dead && !ShouldNotDraw && stealth > 0.5`
 /// whose `32x48` rect (`position.X + width/2 - 16`, `position.Y + height - 48`)
-/// holds the pointer. `PlayerNet` carries no `invis`, so `ShouldNotDraw`
-/// (`invis && itemAnimation == 0`, `Player.cs:3989-4003`) is false as in
-/// the C# default (c23547).
+/// holds the pointer. `ShouldNotDraw` (`invis && itemAnimation == 0`,
+/// `Player.cs:3989-4003`; `invis` is set by the Invisibility buff 10,
+/// `Player.cs:10064-10067`) hides a peer that is not animating (A08-0410);
+/// a live remote peer is never a display doll or hat-rack doll, so the
+/// exemption arms never apply.
 pub fn hovered_remote_player<'a>(
     remote_players: &'a std::collections::HashMap<u32, crate::net::PlayerNet>,
     mouse_world: Vec2,
@@ -189,7 +209,11 @@ pub fn hovered_remote_player<'a>(
     ids.into_iter()
         .map(|id| &remote_players[&id])
         .find(|rp| {
-            if !rp.active || rp.dead || !(rp.stealth > 0.5) {
+            if !rp.active
+                || rp.dead
+                || (rp.has_live_buff(10) && rp.item_animation == 0)
+                || !(rp.stealth > 0.5)
+            {
                 return false;
             }
             let (_, _, w, h) = rp.hitbox();
@@ -537,21 +561,53 @@ mod tests {
         // 450 - 232.867 = 217.133 -> 217; 217 + 4000 - 450 = 3767.
         // (The old offset-first truncation gave 15534 / 3768.)
         assert_eq!(
-            mouse_world_point(Vec2::new(100.7, 100.7), camera, 1.5, screen),
+            mouse_world_point(Vec2::new(100.7, 100.7), camera, 1.5, screen, 1.0),
             Vec2::new(15533.0, 3767.0)
         );
         // An integer cursor still keeps the screen-space truncation:
         // 800 + (100 - 800) / 1.5 = 333.333 -> 333;
         // 450 + (100 - 450) / 1.5 = 216.667 -> 216.
         assert_eq!(
-            mouse_world_point(Vec2::new(100.0, 100.0), camera, 1.5, screen),
+            mouse_world_point(Vec2::new(100.0, 100.0), camera, 1.5, screen, 1.0),
             Vec2::new(15533.0, 3766.0)
         );
         // c2623's example at zoom 1.0 / 1600x900: 800 + (100 - 800) = 100;
         // 100 + 16000 - 800 = 15300; y 100 + 4000 - 450 = 3650.
         assert_eq!(
-            mouse_world_point(Vec2::new(100.0, 100.0), camera, 1.0, screen),
+            mouse_world_point(Vec2::new(100.0, 100.0), camera, 1.0, screen, 1.0),
             Vec2::new(15300.0, 3650.0)
+        );
+    }
+
+    /// A08-0172 — `Main.cs:2947-2953`, `:3358-3366`, `:44007-44008`: under
+    /// `gravDir == -1` `ReverseGravitySupport(MouseScreen)` mirrors the
+    /// truncated screen Y (`screenHeight - mouseY`) before `screenPosition`.
+    #[test]
+    fn a08_0172_mouse_world_point_mirrors_y_under_reversed_gravity() {
+        let screen = Vec2::new(1600.0, 900.0);
+        let camera = Vec2::new(16000.0, 4000.0);
+        // Forward gravity keeps the plain Y (3650 for the integer cursor).
+        assert_eq!(
+            mouse_world_point(Vec2::new(100.0, 100.0), camera, 1.0, screen, 1.0),
+            Vec2::new(15300.0, 3650.0)
+        );
+        // Reversed gravity: sy = 900 - 100 = 800; 800 + 4000 - 450 = 4350.
+        assert_eq!(
+            mouse_world_point(Vec2::new(100.0, 100.0), camera, 1.0, screen, -1.0),
+            Vec2::new(15300.0, 4350.0)
+        );
+        // Same numbers as A09-0240's `App::mouse_world`: camera (100, 200) on
+        // 1280x720 is screenPosition (-540, -160); mouseY 365 -> 720 - 365 =
+        // 355; 355 - 160 = 195.
+        assert_eq!(
+            mouse_world_point(
+                Vec2::new(650.7, 365.4),
+                Vec2::new(100.0, 200.0),
+                1.0,
+                Vec2::new(1280.0, 720.0),
+                -1.0
+            ),
+            Vec2::new(110.0, 195.0)
         );
     }
 
@@ -601,6 +657,34 @@ mod tests {
             [1.0, 100.0 / 255.0, 0.0, 1.0],
             "the -13 colour follows the live masterColor pulse"
         );
+    }
+
+    /// A08-0147 — `Main.cs:44037-44041`: the drop colour follows the
+    /// PREFIX-shifted instance rare (`Item.Prefix`, `Item.cs:582-608`), not the
+    /// base row's rare.
+    #[test]
+    fn a08_0147_drop_colour_uses_the_prefix_shifted_rare() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let base = ItemDrop::new(4, 1, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        let (_, base_color) = drop_hover_text(&base);
+        assert_eq!(base_color, [1.0; 4], "Iron Broadsword base rare 0 is white");
+        let def = crate::registry::item(4).expect("Iron Broadsword row");
+        let shifted = crate::prefix::prefixed_stats_of(def, 81).rare;
+        assert_ne!(shifted, 0, "prefix 81 (Legendary, x1.15) shifts the rarity");
+        let prefixed = ItemDrop::new(4, 1, 81, 0.0, 0.0, 0.0, 0.0, 0.0);
+        let (_, prefix_color) = drop_hover_text(&prefixed);
+        assert_eq!(
+            prefix_color,
+            tooltip_lines2::tooltip_name_color(
+                shifted,
+                false,
+                0,
+                &tooltip_lines2::TooltipWorld::STOCK
+            ),
+            "the drop hover colour uses the prefixed rare"
+        );
+        assert_ne!(prefix_color, base_color, "the prefix changes the colour");
     }
 
     /// `Main.cs:44229-44238`: the NPC text is `GivenOrTypeName` plus the
@@ -823,5 +907,49 @@ mod tests {
         let mut hurt = rp;
         hurt.hp = -5;
         assert_eq!(remote_player_hover_text(&hurt).0, "Bob: 0/100");
+    }
+
+    /// A08-0410 — `Main.cs:44050` + `Player.ShouldNotDraw` (`Player.cs:3989-4003`):
+    /// an invisible peer (buff 10) whose `itemAnimation == 0` is not hoverable;
+    /// while swinging (`itemAnimation != 0`) it is drawn and hovers again.
+    #[test]
+    fn a08_0410_hovered_remote_player_skips_should_not_draw() {
+        let mut rp = crate::net::PlayerNet::default();
+        rp.id = 4;
+        rp.active = true;
+        rp.stealth = 0.75;
+        rp.x = 100.0;
+        rp.y = 200.0;
+        rp.buffs = vec![10];
+        rp.buff_time = vec![60];
+        rp.item_animation = 0;
+        let (_, _, w, h) = rp.hitbox();
+        let at = Vec2::new(
+            (rp.x + w as f32 * 0.5 - 16.0) as i32 as f32 + 1.0,
+            (rp.y + h as f32 - 48.0) as i32 as f32 + 1.0,
+        );
+        let mut peers = std::collections::HashMap::new();
+        peers.insert(rp.id, rp.clone());
+        assert_eq!(
+            hovered_remote_player(&peers, at).map(|p| p.id),
+            None,
+            "invis && itemAnimation == 0 is ShouldNotDraw"
+        );
+        let mut swinging = rp.clone();
+        swinging.item_animation = 1;
+        peers.insert(swinging.id, swinging);
+        assert_eq!(
+            hovered_remote_player(&peers, at).map(|p| p.id),
+            Some(4),
+            "an animating invisible peer is drawn and hoverable"
+        );
+        let mut expired = rp;
+        expired.buff_time = vec![0];
+        peers.insert(expired.id, expired);
+        assert_eq!(
+            hovered_remote_player(&peers, at).map(|p| p.id),
+            Some(4),
+            "an expired invisibility buff no longer hides the peer"
+        );
     }
 }

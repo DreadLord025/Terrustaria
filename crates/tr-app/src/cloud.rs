@@ -32,11 +32,6 @@ use crate::assets;
 /// `Main.cloud[200]` (`Main.cs:66843`).
 pub(crate) const CLOUD_SLOTS: usize = 200;
 
-/// The load-time weather stream's seed mixed into the world seed. `:777`'s
-/// `weatherCounter` draw and `:2170`'s `cloudBGActive` re-roll share this one
-/// stream (`WorldGen.genRand` in the C# — the recorded NamedRngs deviation).
-const LOAD_WEATHER_SEED: u64 = 0x5745_4154_4845_5221;
-
 /// `CloudID.Sets.RareClouds_Normal` (`CloudID.cs:11-15`).
 const RARE_NORMAL: [i32; 20] = [
     22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41,
@@ -103,6 +98,11 @@ pub(crate) struct CloudEnv {
     pub hard_mode: bool,
     /// The drunk-menu type override's flags (`Cloud.cs:352-392`):
     /// `WorldGen.drunkWorldGenText && Main.gameMenu` gates the whole arm.
+    /// A07-0045: all four are GENERATION-only (`drunkWorldGenText` is cleared
+    /// in `WorldGen.Finish` `WorldGen.cs:22721`, the `*WorldGen` statics in
+    /// `GenerateWorld`'s finally `:11123-11130`), so [`CloudEnv::gather`]
+    /// leaves them `false` and the loading screen fills them with
+    /// [`CloudEnv::with_gen_flags`].
     pub drunk_world_text: bool,
     pub dont_starve_gen: bool,
     pub get_good_gen: bool,
@@ -116,9 +116,9 @@ impl CloudEnv {
     /// `NPC.downedBoss2` folds to `downed_eow`, which covers BOTH orb bosses
     /// (the EoW and the Brain share the flag — `world_sim/npcs.rs`'s death
     /// hooks, `NPC.cs:79443-79458`'s shared case 13/14/15/266). The
-    /// drunk-menu arm is fed from the world's seed flags (a17-cld-01-4),
-    /// including `Main.onlyShimmerOceanWorlds`, whose pure-flag test is the
-    /// menu's `audio::shimmer_ocean_generation`.
+    /// drunk-menu arm (`Cloud.cs:352-392`) is NOT fed here: it keys on the
+    /// generation-only `WorldGen` statics (A07-0045, see
+    /// [`CloudEnv::with_gen_flags`]), so the four fields start `false`.
     pub(crate) fn gather(
         world: &World,
         screen: Vec2,
@@ -146,17 +146,34 @@ impl CloudEnv {
             downed_boss3: world.downed_skeletron,
             crimson: world.crimson,
             hard_mode: world.hard_mode,
-            // a17-cld-01-4 — the drunk-menu type override's inputs
-            // (`Cloud.cs:352-392`): feed the world's seed flags instead of the
-            // four `false` literals. `Main.onlyShimmerOceanWorlds`
-            // (`Main.cs:2873-2883`) is the pure-flag test the menu's
-            // `shimmer_ocean_generation` already ports (same `drunk &&
-            // tenthAnniversary && !remix && !zenith && !notTheBees`).
-            drunk_world_text: world.seeds.contains(SeedFlags::DRUNK),
-            dont_starve_gen: world.seeds.contains(SeedFlags::DONT_STARVE),
-            get_good_gen: world.seeds.contains(SeedFlags::FOR_THE_WORTHY),
-            only_shimmer_ocean: crate::audio::shimmer_ocean_generation(world.seeds),
+            // A07-0045 / `Cloud.cs:352-392`: the drunk-menu type override
+            // reads generation-only `WorldGen` statics (`drunkWorldGenText`,
+            // `dontStarveWorldGen`, `getGoodWorldGen`) — false outside the
+            // world-gen job; persisted seed flags never drive it.
+            drunk_world_text: false,
+            dont_starve_gen: false,
+            get_good_gen: false,
+            only_shimmer_ocean: false,
         }
+    }
+
+    /// A07-0045 / `Cloud.cs:352-392`: the drunk-menu type override's inputs
+    /// are the generation-only `WorldGen` statics — `drunkWorldGenText`
+    /// (`= drunkWorldGen` in `WorldGen.Reset`, `WorldGen.cs:11164`; cleared in
+    /// `Finish`, `:22721`), `dontStarveWorldGen` and `getGoodWorldGen`
+    /// (cleared in `GenerateWorld`'s finally, `:11123-11130`) — plus
+    /// `Main.onlyShimmerOceanWorlds` (`Main.cs:2873-2883`), reached only
+    /// inside the `drunkWorldGenText` gate. `gen` is the running generation
+    /// job's flags: the loading screen passes it, every other caller is empty
+    /// so a persisted DRUNK / DONT_STARVE / FOR_THE_WORTHY world keeps normal
+    /// cloud types.
+    pub(crate) fn with_gen_flags(mut self, flags: tr_core::seeds::SeedFlags) -> Self {
+        use tr_core::seeds::SeedFlags;
+        self.drunk_world_text = flags.contains(SeedFlags::DRUNK);
+        self.dont_starve_gen = flags.contains(SeedFlags::DONT_STARVE);
+        self.get_good_gen = flags.contains(SeedFlags::FOR_THE_WORTHY);
+        self.only_shimmer_ocean = crate::audio::shimmer_ocean_generation(flags);
+        self
     }
 }
 
@@ -241,9 +258,7 @@ pub(crate) struct CloudField {
     pub num_clouds_temp: i32,
     /// `Main.weatherCounter` (`Main.cs:1356`) — the jump cadence. The ctor's
     /// 0 is only the static default; [`CloudField::arm_weather_counter`] runs
-    /// the world-load re-arm (`WorldFile.cs:777`) before the first tick, and
-    /// [`CloudField::load_from_world`] supersedes it with the C# stream-order
-    /// sample on a file load (a20-s25-3).
+    /// the world-load re-arm (`WorldFile.cs:777`) before the first tick.
     pub weather_counter: i32,
     /// `Main.cloudBGActive` (`Main.cs:551`) — the overcast state machine's
     /// value: >0 active (≥1 while the deck shows), <0 the cooldown climb.
@@ -268,15 +283,14 @@ impl CloudField {
     }
 
     /// `WorldFile.LoadWorld`'s weather re-arm (`WorldFile.cs:777`):
-    /// `Main.weatherCounter = WorldGen.genRand.Next(3600, 18000)`. The C#
-    /// draws from `WorldGen.genRand` (the world-generation stream); the port
-    /// has no live `genRand` at world install, so a dedicated load-time stream
-    /// stands in — it must NOT advance the cloud deck's own `rand` (whose
-    /// draws the frame witnesses pin) nor the bare global stream. Without
-    /// this the counter starts 0, the first `UpdateClouds` tick decrements to
-    /// −1 and runs the 1–3-minute jump (`Main.cs:60647-60671`) on frame 1.
-    pub(crate) fn arm_weather_counter(&mut self, world_seed: u64) {
-        let mut rng = UnifiedRandom::new((world_seed ^ LOAD_WEATHER_SEED) as i32);
+    /// `Main.weatherCounter = WorldGen.genRand.Next(3600, 18000)`. `genRand` is
+    /// the bare `Main.rand` (`WorldGen.cs:4349`) and `LoadWorld` runs outside
+    /// every `SwapRandom`, so the caller passes the port's bare-`Main.rand`
+    /// stand-in (`NamedRngs::global`, A09-0072). It must NOT advance the cloud
+    /// deck's own `rand` (whose draws the frame witnesses pin). Without this
+    /// the counter starts 0, the first `UpdateClouds` tick decrements to −1 and
+    /// runs the 1–3-minute jump (`Main.cs:60647-60671`) on frame 1.
+    pub(crate) fn arm_weather_counter(&mut self, rng: &mut UnifiedRandom) {
         self.weather_counter = rng.next_range(3600, 18000);
     }
 
@@ -291,19 +305,12 @@ impl CloudField {
     /// value on the install path (`app/mod.rs`, a17-cld-01-3); the countdown
     /// below is always re-rolled, exactly like `:2170`.
     ///
-    /// The re-roll draws on a dedicated world-seeded stream in the C#'s
-    /// `WorldGen.genRand` load order: `LoadWorldFlags`' `:2170`
-    /// `cloudBGActive` draw comes FIRST (that flags block is read early, from
-    /// `LoadHeader`, `WorldFile.cs:1978`/`2007-2168`) and `:777`'s
-    /// `weatherCounter` draw comes LAST, at the tail of `LoadWorld` — so the
-    /// countdown below is the stream's first sample and the `weatherCounter`
-    /// the second (assigned here, superseding the first-sample value
-    /// [`CloudField::arm_weather_counter`] armed; a20-s25-3). The port has no
-    /// live `WorldGen.genRand` at install time (the recorded NamedRngs
-    /// deviation, same as L1-7). Order fix (a20-s25-3): every load now rolls a
-    /// different `cloud_bg_active` than the swapped pre-fix code — the C#
-    /// value.
-    pub(crate) fn load_from_world(&mut self, world: &World) {
+    /// The re-roll is a `LoadWorldFlags` draw: `WorldGen.genRand` is the bare
+    /// `Main.rand` (`WorldGen.cs:4349`) and the load runs outside every
+    /// `SwapRandom`, so `rng` is the caller's `NamedRngs::global()` (A09-0072).
+    /// It precedes `LoadChests`' prefix re-rolls; the `:777` `weatherCounter`
+    /// tail draw is the separate [`CloudField::arm_weather_counter`] roll.
+    pub(crate) fn load_from_world(&mut self, world: &World, rng: &mut UnifiedRandom) {
         // a17-cld-01-1: honour the saved `numClouds` unconditionally —
         // `WorldFile.cs:2171` reads it as-is (`Main.numClouds = reader.ReadInt16()`),
         // so a legal saved 0 must stay 0 (clear sky). The old `> 0` guard
@@ -325,14 +332,7 @@ impl CloudField {
         // `World.cloud_bg_active` (`app/mod.rs`, a17-cld-01-3). The
         // `cloud_bg_active` written below is only the re-rolled countdown,
         // exactly like `:2170`.
-        let mut rng = UnifiedRandom::new((world.seed ^ LOAD_WEATHER_SEED) as i32);
-        // `:2170` (LoadWorldFlags) precedes `:777` (LoadWorld tail) on the
-        // shared genRand stream — the draws must run in that order.
         self.cloud_bg_active = -rng.next_range(8640, 86400) as f32; // `:2170`
-        // `:777`: `Main.weatherCounter = WorldGen.genRand.Next(3600, 18000)` —
-        // the stream's SECOND load sample, so assign it here (a20-s25-3). This
-        // supersedes the first-sample value `arm_weather_counter` armed.
-        self.weather_counter = rng.next_range(3600, 18000); // `:777`
         self.reset_pending = true; // `Cloud.resetClouds` (`:762`)
     }
 
@@ -1300,32 +1300,72 @@ mod tests {
     }
 
     /// L1-7 — `WorldFile.LoadWorld` re-arms the counter with
-    /// `WorldGen.genRand.Next(3600, 18000)` (`WorldFile.cs:777`). Deliberate
-    /// deviation (docs/ANALYSIS.md): the port draws from the seed-only
-    /// `LOAD_WEATHER_SEED` stand-in, not the live `WorldGen.genRand` state at
-    /// the end of `LoadWorld`, so no draw-for-draw parity with the C# is
-    /// claimed; the stand-in never advances the deck's own `rand`.
+    /// `WorldGen.genRand.Next(3600, 18000)` (`WorldFile.cs:777`). A09-0072:
+    /// `genRand` is the bare `Main.rand` (`WorldGen.cs:4349`), so the draw is
+    /// taken from the caller's `NamedRngs::global` stream; the cloud deck's own
+    /// `rand` is untouched.
     #[test]
     fn l1_7_the_world_load_arms_the_weather_counter() {
+        let mut global = UnifiedRandom::new(0xDEAD_BEEFu32 as i32);
+        let mut twin = global.clone();
         let mut f2 = field();
-        f2.arm_weather_counter(0xDEAD_BEEF);
-        assert!(
-            (3600..18000).contains(&f2.weather_counter),
-            "the re-arm range is `Next(3600, 18000)`"
+        f2.arm_weather_counter(&mut global);
+        assert_eq!(
+            f2.weather_counter,
+            twin.next_range(3600, 18000),
+            "the re-arm is `Next(3600, 18000)` on the passed stream"
         );
-        // The same seed arms the same value (deterministic world install).
+        assert_eq!(global.next(), twin.next(), "one bare-stream draw");
+        // The same stream state arms the same value (deterministic install).
+        let mut a = UnifiedRandom::new(7);
+        let mut b = UnifiedRandom::new(7);
         let mut f3 = field();
-        f3.arm_weather_counter(0xDEAD_BEEF);
-        assert_eq!(f2.weather_counter, f3.weather_counter);
-        // The deck's own stream starts where it did (the load draw is a
-        // separate stand-in stream).
+        let mut f4 = field();
+        f3.arm_weather_counter(&mut a);
+        f4.arm_weather_counter(&mut b);
+        assert_eq!(f3.weather_counter, f4.weather_counter);
+        // The deck's own stream starts where it did.
         let expected = {
             let mut base = field();
             base.rand.next()
         };
-        let mut f4 = field();
-        f4.arm_weather_counter(7);
         assert_eq!(f4.rand.next(), expected);
+    }
+
+    /// A09-0072 — the load rolls (`WorldFile.cs:2170` `cloudBGActive` in
+    /// `LoadWorldFlags`, `:777` `weatherCounter` in the `LoadWorld` tail) draw
+    /// on the bare `Main.rand` stand-in (`WorldGen.genRand => Main.rand`,
+    /// `WorldGen.cs:4349`; the load runs outside every `SwapRandom`), in C#
+    /// order and on one shared stream — not on a private seed-only stream; the
+    /// cloud deck's own `rand` is not advanced.
+    #[test]
+    fn a09_0072_cloud_load_rolls_draw_from_the_shared_global_stream() {
+        let mut world = World::new("Clouds".into(), 64, 64);
+        world.seed = 0x1234_5678;
+        world.num_clouds = 77;
+        let mut global = UnifiedRandom::new(world.seed as i32);
+        let mut twin = global.clone();
+        let mut f = field();
+        let mut deck_before = f.rand.clone();
+        f.load_from_world(&world, &mut global);
+        assert_eq!(f.num_clouds, 77, "numClouds read as-is (`:2171`)");
+        assert_eq!(
+            f.cloud_bg_active,
+            -twin.next_range(8640, 86400) as f32,
+            "`:2170` is the stream's first load draw"
+        );
+        f.arm_weather_counter(&mut global);
+        assert_eq!(
+            f.weather_counter,
+            twin.next_range(3600, 18000),
+            "`:777` is the stream's second load draw"
+        );
+        assert_eq!(global.next(), twin.next(), "exactly two bare-stream draws");
+        assert_eq!(
+            f.rand.next(),
+            deck_before.next(),
+            "the deck's own `Cloud.rand` is untouched"
+        );
     }
 
     #[test]
@@ -1607,5 +1647,125 @@ mod tests {
         f.cloud_bg_active = 5.0;
         f.update_cloud_layer(&mut rng, 0.0, 1, false, false, false);
         assert_eq!(f.cloud_bg_active, 4.0);
+    }
+
+    /// A07-0045 / `Cloud.cs:352-392`, `WorldGen.cs:11123-11130`, `:22721`:
+    /// the drunk-menu cloud type override reads the generation-only `WorldGen`
+    /// statics (`drunkWorldGenText`, `dontStarveWorldGen`, `getGoodWorldGen`),
+    /// never the persisted world seeds — outside world generation a DRUNK /
+    /// DONT_STARVE / FOR_THE_WORTHY world keeps the normal cloud types.
+    #[test]
+    fn a07_0045_drunk_menu_cloud_types_are_generation_only() {
+        use tr_core::seeds::SeedFlags;
+        let l = lookups();
+        // Persisted secret seeds in the world do NOT feed the env.
+        let mut w = World::new("t".into(), 64, 64);
+        w.seeds = SeedFlags::from(
+            SeedFlags::DRUNK
+                | SeedFlags::DONT_STARVE
+                | SeedFlags::FOR_THE_WORTHY
+                | SeedFlags::TENTH_ANNIVERSARY,
+        );
+        let persisted = CloudEnv::gather(
+            &w,
+            Vec2::new(1280.0, 720.0),
+            0.0,
+            0.0,
+            true,
+            1,
+            0.0,
+            0.0,
+        );
+        assert!(
+            !persisted.drunk_world_text
+                && !persisted.dont_starve_gen
+                && !persisted.get_good_gen
+                && !persisted.only_shimmer_ocean,
+            "persisted seeds never turn the takeover on"
+        );
+        let kind_after = |env: &CloudEnv, scale: f32| {
+            let mut f = field();
+            f.slots[0] = Cloud {
+                scale,
+                kind: 3,
+                active: true,
+                alpha: 1.0,
+                ..Default::default()
+            };
+            f.update_one(0, env, &l);
+            f.slots[0].kind
+        };
+        // Menu open, no running generation job: every cloud keeps its type.
+        let plain = persisted.with_gen_flags(SeedFlags::default());
+        for s in [0.65, 0.75, 0.85, 0.95, 1.1] {
+            assert_eq!(
+                kind_after(&plain, s),
+                3,
+                "persisted seeds keep the cloud type at scale {s}"
+            );
+        }
+        // Generation job active: the WorldGen statics decide the type.
+        let drunk = persisted.with_gen_flags(SeedFlags::from(SeedFlags::DRUNK));
+        assert!(
+            drunk.drunk_world_text
+                && !drunk.dont_starve_gen
+                && !drunk.get_good_gen
+                && !drunk.only_shimmer_ocean
+        );
+        assert_eq!(kind_after(&drunk, 1.1), 28, "drunk -> type 28");
+        // In-world (`game_menu` false) the takeover is inert even mid-gen.
+        let mut in_world = drunk;
+        in_world.game_menu = false;
+        assert_eq!(kind_after(&in_world, 1.1), 3);
+
+        let ds = persisted.with_gen_flags(SeedFlags::from(
+            SeedFlags::DRUNK | SeedFlags::DONT_STARVE,
+        ));
+        assert_eq!(kind_after(&ds, 0.65), 40);
+        assert_eq!(kind_after(&ds, 0.75), 39);
+        assert_eq!(kind_after(&ds, 0.85), 38);
+        assert_eq!(kind_after(&ds, 0.95), 37);
+
+        let ftw = persisted.with_gen_flags(SeedFlags::from(
+            SeedFlags::DRUNK | SeedFlags::FOR_THE_WORTHY,
+        ));
+        assert_eq!(kind_after(&ftw, 0.75), 25);
+        assert_eq!(kind_after(&ftw, 0.85), 26);
+
+        let shimmer = persisted.with_gen_flags(SeedFlags::from(
+            SeedFlags::DRUNK | SeedFlags::TENTH_ANNIVERSARY,
+        ));
+        assert!(shimmer.only_shimmer_ocean);
+        assert_eq!(kind_after(&shimmer, 0.75), 29);
+        let remix = persisted.with_gen_flags(SeedFlags::from(
+            SeedFlags::DRUNK | SeedFlags::TENTH_ANNIVERSARY | SeedFlags::REMIX,
+        ));
+        assert!(!remix.only_shimmer_ocean);
+        assert_eq!(kind_after(&remix, 0.75), 28);
+
+        // Wiring: gather leaves the takeover off; the menu callers fill it
+        // from the generation flags only.
+        let src = include_str!("cloud.rs").replace("\r\n", "\n");
+        let gather_at = src.find("pub(crate) fn gather(").expect("gather");
+        let gather_body = &src[gather_at..gather_at + src[gather_at..].find("\n    }\n").expect("end")];
+        assert!(gather_body.contains("drunk_world_text: false,"));
+        assert!(!gather_body.contains(["world.seeds.contains(SeedFlags::DRUNK", ")"].concat().as_str()));
+        assert!(!gather_body.contains("shimmer_ocean_generation(world.seeds)"));
+        let draw = include_str!("app/frame/draw.rs").replace("\r\n", "\n");
+        let menu_start = draw
+            .find("fn menu_background_update(&mut self")
+            .expect("menu_background_update");
+        let menu_end = menu_start
+            + draw[menu_start..]
+                .find("fn bounce_oscillator(")
+                .expect("end of menu_background_update");
+        assert_eq!(
+            draw[menu_start..menu_end].matches(".with_gen_flags(gen_flags)").count(),
+            2,
+            "both menu cloud updates take the generation flags"
+        );
+        let weather = include_str!("world_sim/weather.rs").replace("\r\n", "\n");
+        assert!(weather.contains("crate::app::generation_seed_flags("));
+        assert!(weather.contains(".with_gen_flags(gen_flags)"));
     }
 }

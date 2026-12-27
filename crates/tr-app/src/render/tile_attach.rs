@@ -64,15 +64,17 @@
 //! * `layer_inputs` threads `draw_to_screen` from `ShadowInputs`, bound in
 //!   `tiles.rs` from the fused pass's `LightMode::Retro | Trippy`
 //!   predicate = `Lighting.UpdateEveryFrame` (`Main.cs:63436-63443`,
-//!   `Lighting.cs:77-87`), and feeds `off_screen_range` 0 when true
-//!   (`TileDrawing.cs:6676` `drawOffSet = Vector2.Zero`) else 192.
+//!   `Lighting.cs:77-87`), and feeds `off_screen_range` from
+//!   `crate::render::bg::live_offscreen_range` (0 when true,
+//!   `TileDrawing.cs:6676` `drawOffSet = Vector2.Zero`; else the InitTargets
+//!   clamp `Main.cs:59802-59806`, A07-0245).
 
 use crate::render::special_points::{
     self, SpecialPoints,
 };
 use crate::render::tile_drains::{
-    self, DrainFairyJar, DrainFlame, DrainJarItem, DrainSprite, PlainLight,
-    PortedBodyDrain, RisingVineSegment,
+    self, DrainFairyJar, DrainFlame, DrainJarItem, DrainSprite, PortedBodyDrain,
+    RisingVineSegment, VisionChangerCtx, VisionChangerSeam,
 };
 use crate::render::tile_draw_pass::LegacyCaches;
 use crate::render::tile_pass::{
@@ -102,6 +104,11 @@ pub(crate) struct ShadowInputs {
     pub sunflower_counter: f64,
     pub vine_counter: f64,
     pub anim_time: f32,
+    /// `Main.timeForVisualEffects` (`Main.cs:1280`): the exact per-update
+    /// `f64` tick counter, bound from `params.time_for_visuals` in
+    /// `tiles.rs`. Drives the 660 fairy-jar hue (`TileDrawing.cs:9715`,
+    /// A07-0246).
+    pub time_for_visuals: f64,
     /// The frame's sparkle seed — the shadow `_rand` derives from it
     /// (a SEPARATE stream; `leaf_rng` is never passed here).
     pub sparkle_seed: u64,
@@ -114,6 +121,19 @@ pub(crate) struct ShadowInputs {
     /// predicate, bound in `tiles.rs`. True ⇒ `GetScreenDrawArea(!drawToScreen)`
     /// gets `drawOffSet = Vector2.Zero` (`TileDrawing.cs:6676`).
     pub draw_to_screen: bool,
+    /// `_perspectivePlayer.biomeSight` (`TileDrawing.cs:9281`) — the vine
+    /// `_rand.Next(480)` roll only runs under Biome Sight; bound from the
+    /// fused pass's live `player` in `tiles.rs` (A07-0244).
+    pub biome_sight: bool,
+    /// `_perspectivePlayer.dangerSense` / `.findTreasure` (`TileDrawing.cs:
+    /// 8666`/`:8689`) — the vision-changer dust arms the light seam rolls
+    /// (A07-0115). Bound from the fused pass's live `player` in `tiles.rs`.
+    pub danger_sense: bool,
+    pub find_treasure: bool,
+    /// `IsTileDangerous` player flags (`TileDrawing.cs:4481-4505`,
+    /// A07-0115): `Player.iceSkate` / `Player.fireWalk`.
+    pub ice_skates: bool,
+    pub fire_walk: bool,
     /// `TileDrawing._isActiveAndNotPaused` = `!WorldUpdateStepper.
     /// DrawnThisUpdate` (`TileDrawing.cs:474`, `FocusHelper.cs:27`).
     pub allow_emit_effects: bool,
@@ -139,7 +159,7 @@ pub(crate) struct ShadowSeams<'a> {
     pub martian_glow: [u8; 4],
     /// The ONE `_rand` the ten nature passes share (C# `:104`/`:191`).
     rng: UnifiedRandom,
-    light_seam: PlainLight,
+    light_seam: VisionChangerSeam,
     ported: CountingPorted,
     pub sprites: Vec<DrainSprite>,
     pub fairy_jars: Vec<DrainFairyJar>,
@@ -169,7 +189,16 @@ pub(crate) struct ShadowSeams<'a> {
 
 /// The `PortedBodyDrain` shadow: the five ported bodies need the
 /// renderer + `SpecialEnv` (the `pylons.rs` convention) — count the
-/// per-point calls the driver dispatches, draw nothing.
+/// per-point calls the driver dispatches, draw nothing. The `*_with_rng`
+/// hooks (A07-0244) consume the C# `_rand` rolls those passes make in the
+/// live body (`DrawTeleportationPylons` `Next(4)` + gated `Next(10)`,
+/// `DrawTrees` style-14 `Next(28, 42)`, `DrawVines` `Next(480)`) so the
+/// shared shadow stream reaches the later drains at the same position for
+/// those arms. NOT modeled (the counting shadow leaves the stream shifted
+/// on frames that hit them): `EmitTreeLeaves`' own `_rand.Next(num2)`
+/// (`TileDrawing.cs:7983`), the `DrawSingleTile` vision rolls (`:919`/`:938`/
+/// `:963`) and `DrawTiles_EmitParticles` (`:6819+`) — the fused pass owns
+/// those draws.
 #[derive(Default)]
 struct CountingPorted {
     trees: u32,
@@ -177,6 +206,14 @@ struct CountingPorted {
     void_lenses: u32,
     pylons: u32,
     trophies: u32,
+    /// `TileDrawing._isActiveAndNotPaused` (`TileDrawing.cs:474`).
+    emit_effects: bool,
+    /// `TileDrawing._shouldShowInvisibleBlocks` (`TileDrawing.cs:384`).
+    show_invisible: bool,
+    /// `_perspectivePlayer.biomeSight` (`TileDrawing.cs:9281`).
+    biome_sight: bool,
+    /// `Main.remixWorld` (`Main.cs:22221`/`:22226`).
+    remix_world: bool,
 }
 
 impl PortedBodyDrain for CountingPorted {
@@ -194,6 +231,68 @@ impl PortedBodyDrain for CountingPorted {
     }
     fn trophy_point(&mut self, _world: &World, _x: i32, _y: i32) {
         self.trophies += 1;
+    }
+    /// A07-0244 / `TileDrawing.cs:8239-8390`: `DrawTrees` walks a Tree-bucket
+    /// marker, probes its foliage (`GetTreeFoliageDataMethod`, false ⇒
+    /// `continue` before any roll) and rolls `_rand.Next(28, 42)` for a
+    /// style-14 (glowing mushroom) canopy/branch.
+    fn tree_point_with_rng(&mut self, world: &World, x: i32, y: i32, rng: &mut UnifiedRandom) {
+        self.trees += 1;
+        let Some(tile) = world.tile(x, y) else {
+            return;
+        };
+        if !tile.active() || !tr_core::tree::is_tree(tile.kind) {
+            return;
+        }
+        let Some(part) = tr_core::tree::TreePart::marker(tile.frame_x, tile.frame_y) else {
+            return;
+        };
+        let Some(f) = tr_core::tree::foliage_at(world, x, y, part, tile.frame_y, tile.kind) else {
+            return;
+        };
+        if f.style == 14 {
+            rng.next_range(28, 42);
+        }
+    }
+    /// A07-0244 / `TileDrawing.cs:9281-9306`: `DrawVineStrip` rolls the shared
+    /// `_rand.Next(480)` once per drawn vine-thread cell that is sightable
+    /// under `_perspectivePlayer.biomeSight` (the roll precedes `IsVisible`).
+    fn vine_root_with_rng(&mut self, world: &World, x: i32, y: i32, rng: &mut UnifiedRandom) {
+        self.vines += 1;
+        if !self.biome_sight || !self.emit_effects {
+            return;
+        }
+        // `for (int i = startY; i < Main.maxTilesY - 10; i++)` (`:9236`)
+        // with the `!active || !VineThreads[type]` break (`:9244`).
+        for i in y..world.height - 10 {
+            let Some(tile) = world.tile(x, i) else {
+                break;
+            };
+            if !tile.active() || !crate::render::vines::is_vine_thread(tile.kind) {
+                break;
+            }
+            if tr_render::animated_tiles::is_tile_biome_sightable(tile.kind, self.remix_world)
+                .is_some()
+            {
+                rng.next_max(tr_render::animated_tiles::BIOME_DUST_GATE);
+            }
+        }
+    }
+    /// A07-0244 / `TileDrawing.cs:8833-8860`: `DrawTeleportationPylons` rolls
+    /// `_rand.Next(4)` per pylon whose companion tile `(x+1, y+1)` is active
+    /// and visible, then `_rand.Next(10)` when the gate is active and the
+    /// `Next(4)` roll hit 0 (non-short-circuit `&` in the C# gate).
+    fn pylon_point_with_rng(&mut self, world: &World, x: i32, y: i32, rng: &mut UnifiedRandom) {
+        self.pylons += 1;
+        let companion_ok = world.tile(x + 1, y + 1).is_some_and(|t| t.active())
+            && crate::render::tile_drains::is_visible(world, x + 1, y + 1, self.show_invisible);
+        if !companion_ok {
+            return;
+        }
+        let flag = rng.next_max(4) == 0;
+        if self.emit_effects && flag {
+            rng.next_max(10);
+        }
     }
 }
 
@@ -213,8 +312,30 @@ impl<'a> ShadowSeams<'a> {
             // the shadow pins it per frame like the sparkle draws so
             // two runs of the same frame produce identical plans.
             rng: UnifiedRandom::new((inputs.sparkle_seed & 0x7FFF_FFFF) as i32),
-            light_seam: PlainLight,
-            ported: CountingPorted::default(),
+            // A07-0115: consume the `DrawAnimatedTile_AdjustForVisionChangers`
+            // `_rand` draws (danger Next(30), spelunker Next(60), biome
+            // Next(480)) so the shared shadow `_rand` reaches the later
+            // drains at C#'s stream position.
+            light_seam: VisionChangerSeam {
+                ctx: VisionChangerCtx {
+                    danger_sense: inputs.danger_sense,
+                    find_treasure: inputs.find_treasure,
+                    biome_sight: inputs.biome_sight,
+                    active_and_not_paused: inputs.allow_emit_effects,
+                    remix_world: world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
+                    ice_skates: inputs.ice_skates,
+                    fire_walk: inputs.fire_walk,
+                    good_world: world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+                    dont_starve_world: world.seeds.contains(tr_core::seeds::SeedFlags::DONT_STARVE),
+                },
+            },
+            ported: CountingPorted {
+                emit_effects: inputs.allow_emit_effects,
+                show_invisible: crate::env::show_invisible(),
+                biome_sight: inputs.biome_sight,
+                remix_world: world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
+                ..CountingPorted::default()
+            },
             sprites: Vec::new(),
             fairy_jars: Vec::new(),
             rising: Vec::new(),
@@ -254,7 +375,14 @@ impl<'a> ShadowSeams<'a> {
             // Vector2.Zero` (`TileDrawing.cs:6676`). The flag is threaded from
             // the fused pass's `LightMode` predicate (`ShadowInputs`).
             draw_to_screen: self.inputs.draw_to_screen,
-            off_screen_range: if self.inputs.draw_to_screen { 0 } else { 192 },
+            // A07-0245 / Main.cs:59802-59806: `InitTargets` starts at 192
+            // and shrinks it to `(_renderTargetMaxSize - num) / 2` on 4K-wide
+            // backbuffers; `live_offscreen_range` owns the clamp (0 while
+            // `draw_to_screen`).
+            off_screen_range: crate::render::bg::live_offscreen_range(
+                self.inputs.screen,
+                self.inputs.draw_to_screen,
+            ) as i32,
             scaled_position: [min.x, min.y],
             scaled_size: [half.x * 2.0, half.y * 2.0],
             screen_position: [unscaled_min.x, unscaled_min.y],
@@ -370,10 +498,15 @@ impl TilePassSeams for ShadowSeams<'_> {
         // shadow plans the direct-bind call order (`drip_plan`) and
         // consumes the gate roll exactly like `EmitLiquidDrops`
         // (`TileDrawing.cs:7741-7759`: a wet tile short-circuits before
-        // the roll), so `self.rng` reaches PostDrawTiles at C#'s stream
-        // position. The recorded `liquid_drop_cells` stay the census
-        // input; draining the recorded cells later would re-order the
-        // stream (C5).
+        // the roll), so the drip gate itself draws on the same `_rand` at
+        // the C# cell position. A07-0244: full stream alignment is NOT
+        // claimed — the `DrawSingleTile` vision/particle rolls
+        // (`:919`/`:938`/`:963`, `DrawTiles_EmitParticles`) and the other
+        // shadow-unmodeled `_rand` draws are not consumed here; the
+        // `*_with_rng` hooks on `CountingPorted` align only the post-pass
+        // rolls they override. The recorded `liquid_drop_cells` stay the
+        // census input; draining the recorded cells later would re-order
+        // the stream (C5).
         if class == special_points::CellClass::LiquidDrops {
             let num: i32 = match tile.kind {
                 374 => 120,
@@ -440,6 +573,9 @@ impl TilePassSeams for ShadowSeams<'_> {
             // the shadow `_rand` (`ShadowSeams::new`).
             tr_core::flame::tile_frame_seed_at(self.inputs.anim_time),
             self.inputs.anim_time % 3600.0,
+            // `Main.timeForVisualEffects`: exact tick clock for the 660
+            // fairy-jar hue (`TileDrawing.cs:9715`, A07-0246).
+            self.inputs.time_for_visuals,
             &self.reg.buckets,
             &mut self.sprites,
             &mut self.fairy_jars,
@@ -450,9 +586,15 @@ impl TilePassSeams for ShadowSeams<'_> {
     }
 }
 
-/// Run the four C# calls in frame order — `Draw(false)` →
-/// `PostDrawTiles(false)` → `Draw(true)` → `PostDrawTiles(true)`
-/// (`Main.cs:58570-58601` + `:22177-22180`) — over the live world.
+/// Run the four C# calls in frame order over the live world. The order
+/// branches on `Main.drawToScreen` (A07-0113):
+/// * target path (`!drawToScreen`, Color/White default): `RenderTiles`
+///   (solid `Draw`) → `RenderTiles2` (non-solid `Draw`) (`Main.cs:58905-58906`)
+///   → `PostDrawTiles(false)` → `PostDrawTiles(true)` (`Main.cs:65081/65092`,
+///   `:65046/65061` via `DrawTileEntities`);
+/// * direct-screen path (`drawToScreen`, Retro/Trippy): `Draw(false)` →
+///   `PostDrawTiles(false)` → `Draw(true)` → `PostDrawTiles(true)`
+///   (`Main.cs:65081/65092`, `:65046/65061`, `:22177-22180`).
 /// Returns the seams so the caller can log/inspect the plans.
 pub(crate) fn run_shadow<'a>(
     world: &'a World,
@@ -461,12 +603,21 @@ pub(crate) fn run_shadow<'a>(
     inputs: &'a ShadowInputs,
 ) -> ShadowSeams<'a> {
     let mut seams = ShadowSeams::new(world, wind, light, inputs);
-    let non_solid = seams.layer_inputs(false);
-    tile_pass::draw_layer(world, &non_solid, special_points::is_tile_draw_layer_solid, &mut seams);
-    tile_pass::post_draw_tiles(false, &mut seams);
-    let solid = seams.layer_inputs(true);
-    tile_pass::draw_layer(world, &solid, special_points::is_tile_draw_layer_solid, &mut seams);
-    tile_pass::post_draw_tiles(true, &mut seams);
+    if inputs.draw_to_screen {
+        let non_solid = seams.layer_inputs(false);
+        tile_pass::draw_layer(world, &non_solid, special_points::is_tile_draw_layer_solid, &mut seams);
+        tile_pass::post_draw_tiles(false, &mut seams);
+        let solid = seams.layer_inputs(true);
+        tile_pass::draw_layer(world, &solid, special_points::is_tile_draw_layer_solid, &mut seams);
+        tile_pass::post_draw_tiles(true, &mut seams);
+    } else {
+        let solid = seams.layer_inputs(true);
+        tile_pass::draw_layer(world, &solid, special_points::is_tile_draw_layer_solid, &mut seams);
+        let non_solid = seams.layer_inputs(false);
+        tile_pass::draw_layer(world, &non_solid, special_points::is_tile_draw_layer_solid, &mut seams);
+        tile_pass::post_draw_tiles(false, &mut seams);
+        tile_pass::post_draw_tiles(true, &mut seams);
+    }
     seams
 }
 
@@ -530,20 +681,27 @@ mod tests {
             sunflower_counter: 0.0,
             vine_counter: 0.0,
             anim_time: 10.0,
+            time_for_visuals: 0.0,
             sparkle_seed: 42,
             disco: [255, 255, 255],
             martian_light: 0.0,
             allow_emit_effects: true,
             master_color: 0.0,
             draw_to_screen: false,
+            biome_sight: false,
+            danger_sense: false,
+            find_treasure: false,
+            ice_skates: false,
+            fire_walk: false,
         }
     }
 
-    /// The four-call frame order: the log carries the non-solid head
-    /// (critterCage + SpecialBlockCounts), the 12-step non-solid post
-    /// list, then the solid head (NO critterCage, the clothing pair)
-    /// and the 2-step solid post list — the g29 driver order over the
-    /// real binds.
+    /// The four-call frame order on the target path (`draw_to_screen: false`,
+    /// the default `inputs()`): A07-0113 / `Main.cs:58905-58906` renders the
+    /// solid layer (`RenderTiles`) first, then the non-solid layer
+    /// (`RenderTiles2`); the log carries the solid head (NO critterCage, the
+    /// clothing pair), the non-solid head (critterCage + SpecialBlockCounts),
+    /// the 12-step non-solid post list, then the 2-step solid post list.
     #[test]
     fn w4_g31_attach_shadow_runs_the_four_call_frame_order() {
         let w = world(128, 128);
@@ -552,10 +710,15 @@ mod tests {
         let inp = inputs();
         let s = run_shadow(&w, &wind, &light, &inp);
         let log = s.log.join("|");
-        // Two heads, two tails, in order.
-        let first_critter = log.find("critterCage").expect("non-solid head");
+        // Two heads, two tails, in order: solid Draw before non-solid Draw
+        // (the target path), then Post(false) before Post(true).
         let solid_clear = log.find("layer DisplayDollTileEntityPositions").expect("solid head");
-        assert!(first_critter < solid_clear);
+        let first_critter = log.find("critterCage").expect("non-solid head");
+        assert!(solid_clear < first_critter);
+        let post_non_solid = log.find("post DrawMultiTileVines").expect("non-solid post");
+        let post_solid = log.find("post DrawEntitiesHatRacks").expect("solid post");
+        assert!(first_critter < post_non_solid);
+        assert!(post_non_solid < post_solid);
         assert_eq!(log.matches("critterCage").count(), 1, "non-solid only (:477-480)");
         assert_eq!(log.matches("legacy ChestPositions").count(), 2, "every Draw (:482)");
         assert_eq!(log.matches("layer SpecialBlockCounts").count(), 1);
@@ -605,6 +768,195 @@ mod tests {
         let li = seams.layer_inputs(true);
         assert!(li.draw_to_screen);
         assert_eq!(li.off_screen_range, 0);
+    }
+
+    /// A07-0113 / `Main.cs:58905-58906`, `:65046-65092`: the shadow's four
+    /// calls follow `Main.drawToScreen`. Target path (`!drawToScreen`, the
+    /// default): `Draw(true)` → `Draw(false)` → `PostDrawTiles(false)` →
+    /// `PostDrawTiles(true)`. Direct-screen path (`drawToScreen`):
+    /// `Draw(false)` → `PostDrawTiles(false)` → `Draw(true)` →
+    /// `PostDrawTiles(true)`.
+    #[test]
+    fn a07_0113_run_shadow_layer_order_branches_on_draw_to_screen() {
+        let w = world(128, 128);
+        let wind = Wind::new(7);
+        let light = LightMap::default();
+        let mut inp = inputs();
+        inp.draw_to_screen = false;
+        let target = run_shadow(&w, &wind, &light, &inp);
+        let log = target.log.join("|");
+        let solid = log.find("layer DisplayDollTileEntityPositions").expect("solid Draw head");
+        let critter = log.find("critterCage").expect("non-solid Draw head");
+        let special = log.find("layer SpecialBlockCounts").expect("non-solid clear");
+        let post_lo = log.find("post DrawMultiTileVines").expect("PostDrawTiles(false)");
+        let post_hi = log.find("post DrawEntitiesHatRacks").expect("PostDrawTiles(true)");
+        assert!(solid < critter, "target path: solid Draw before non-solid Draw");
+        assert!(critter < special && special < post_lo, "both Draws before Post(false)");
+        assert!(post_lo < post_hi, "Post(false) before Post(true)");
+        assert_eq!(log.matches("legacy ChestPositions").count(), 2, "both Draws cleared legacy");
+        inp.draw_to_screen = true;
+        let direct = run_shadow(&w, &wind, &light, &inp);
+        let log = direct.log.join("|");
+        let critter = log.find("critterCage").expect("non-solid Draw head");
+        let post_lo = log.find("post DrawMultiTileVines").expect("PostDrawTiles(false)");
+        let solid = log.find("layer DisplayDollTileEntityPositions").expect("solid Draw head");
+        let post_hi = log.find("post DrawEntitiesHatRacks").expect("PostDrawTiles(true)");
+        assert!(
+            critter < post_lo && post_lo < solid && solid < post_hi,
+            "direct path: Draw(false) -> Post(false) -> Draw(true) -> Post(true)"
+        );
+    }
+
+    /// A07-0245 / `Main.cs:59802-59806`: `InitTargets` keeps 192 px unless the
+    /// clamped backbuffer width exceeds `_renderTargetMaxSize - 384` (with
+    /// C# `SupportWideScreen == false` the width caps at 1920, so 3840x2160
+    /// stays at 192); the shadow reads `live_offscreen_range`, and the
+    /// fore-water prepare rect in `tiles.rs` uses the same live helper instead
+    /// of a literal.
+    #[test]
+    fn a07_0245_off_screen_range_uses_the_init_targets_clamp() {
+        let w = world(128, 128);
+        let wind = Wind::new(7);
+        let light = LightMap::default();
+        let mut inp = inputs();
+        inp.screen = glam::Vec2::new(3840.0, 2160.0);
+        let seams = ShadowSeams::new(&w, &wind, &light, &inp);
+        let li = seams.layer_inputs(true);
+        assert_eq!(li.off_screen_range, 192);
+        assert_eq!(
+            li.off_screen_range as f32,
+            crate::render::bg::live_offscreen_range(inp.screen, false)
+        );
+        let attach_src = include_str!("tile_attach.rs").replace("\r\n", "\n");
+        assert!(
+            attach_src.contains(concat!(
+                "off_screen_range: crate::render::bg::",
+                "live_offscreen_range("
+            )),
+            "shadow off_screen_range uses the live helper"
+        );
+        let src = include_str!("tiles.rs");
+        let fg = &src[src.find("pub(crate) fn draw_foreground_water(").unwrap()..];
+        let fg = &fg[..fg.find("pub(crate) fn light_area_rect(").unwrap()];
+        assert!(fg.contains("live_offscreen_range("), "fore-water uses the live clamp");
+        assert!(!fg.contains("192"), "no literal 192 pad in draw_foreground_water");
+        inp.draw_to_screen = true;
+        let seams = ShadowSeams::new(&w, &wind, &light, &inp);
+        assert_eq!(seams.layer_inputs(true).off_screen_range, 0);
+    }
+
+    /// A07-0244 / `TileDrawing.cs:8833-8860`: the pylon hook consumes
+    /// `_rand.Next(4)` per pylon whose companion `(x+1, y+1)` is active and
+    /// visible, then `_rand.Next(10)` only when the emit gate is on and the
+    /// `Next(4)` roll hit 0.
+    #[test]
+    fn a07_0244_pylon_hook_consumes_next4_and_gated_next10() {
+        let wind = Wind::new(7);
+        let light = LightMap::default();
+        let mut w = world(128, 128);
+        put(&mut w, 9, 20, 597, 0, 0);
+        put(&mut w, 10, 21, 1, 0, 0);
+        let seed = (1..10_000)
+            .find(|&s| UnifiedRandom::new(s).next_max(4) == 0)
+            .expect("a seed with the Next(4) hit");
+        let mut inp = inputs();
+        inp.sparkle_seed = seed as u64;
+        let mut seams = ShadowSeams::new(&w, &wind, &light, &inp);
+        seams.ported.pylon_point_with_rng(&w, 9, 20, &mut seams.rng);
+        let mut expected = UnifiedRandom::new(seed);
+        assert_eq!(expected.next_max(4), 0);
+        expected.next_max(10);
+        assert_eq!(seams.rng.next(), expected.next(), "Next(4) hit ⇒ Next(10) consumed");
+        assert_eq!(seams.ported.pylons, 1);
+
+        inp.allow_emit_effects = false;
+        let mut seams = ShadowSeams::new(&w, &wind, &light, &inp);
+        seams.ported.pylon_point_with_rng(&w, 9, 20, &mut seams.rng);
+        let mut expected = UnifiedRandom::new(seed);
+        expected.next_max(4);
+        assert_eq!(seams.rng.next(), expected.next(), "gate off ⇒ only Next(4)");
+
+        let mut bare = world(128, 128);
+        put(&mut bare, 9, 20, 597, 0, 0);
+        let mut inp = inputs();
+        inp.sparkle_seed = seed as u64;
+        let mut seams = ShadowSeams::new(&bare, &wind, &light, &inp);
+        seams.ported.pylon_point_with_rng(&bare, 9, 20, &mut seams.rng);
+        let mut fresh = UnifiedRandom::new(seed);
+        assert_eq!(seams.rng.next(), fresh.next(), "no companion ⇒ no roll");
+    }
+
+    /// A07-0244 / `TileDrawing.cs:8239-8390`: the tree hook consumes
+    /// `_rand.Next(28, 42)` for a style-14 (glowing-mushroom) canopy/branch
+    /// marker whose foliage probe succeeds, and nothing when the probe fails.
+    #[test]
+    fn a07_0244_tree_hook_consumes_style14_next28_42() {
+        let wind = Wind::new(7);
+        let light = LightMap::default();
+        let inp = inputs();
+        let mut w = world(128, 128);
+        put(&mut w, 30, 30, 5, 22, 198);
+        put(&mut w, 30, 31, 70, 0, 0);
+        let mut seams = ShadowSeams::new(&w, &wind, &light, &inp);
+        seams.ported.tree_point_with_rng(&w, 30, 30, &mut seams.rng);
+        let mut expected = UnifiedRandom::new((inp.sparkle_seed & 0x7FFF_FFFF) as i32);
+        expected.next_range(28, 42);
+        assert_eq!(seams.rng.next(), expected.next(), "style-14 rolls Next(28, 42)");
+        assert_eq!(seams.ported.trees, 1);
+
+        let mut bare = world(128, 128);
+        put(&mut bare, 30, 30, 5, 22, 198);
+        let mut seams = ShadowSeams::new(&bare, &wind, &light, &inp);
+        seams.ported.tree_point_with_rng(&bare, 30, 30, &mut seams.rng);
+        let mut fresh = UnifiedRandom::new((inp.sparkle_seed & 0x7FFF_FFFF) as i32);
+        assert_eq!(seams.rng.next(), fresh.next(), "probe false ⇒ no roll");
+        assert_eq!(seams.ported.trees, 1);
+    }
+
+    /// A07-0244 / `TileDrawing.cs:9281-9306`: the vine hook consumes
+    /// `_rand.Next(480)` once per vine-thread cell that is sightable under
+    /// Biome Sight (kind 636 corrupt / 115 hallow here, kind 52 not), and
+    /// nothing without Biome Sight or with the emit gate off.
+    #[test]
+    fn a07_0244_vine_hook_consumes_next480_under_biome_sight() {
+        let wind = Wind::new(7);
+        let light = LightMap::default();
+        let mut w = world(128, 128);
+        put(&mut w, 30, 30, 636, 0, 0);
+        put(&mut w, 30, 31, 636, 0, 0);
+        let mut inp = inputs();
+        inp.biome_sight = true;
+        let mut seams = ShadowSeams::new(&w, &wind, &light, &inp);
+        seams.ported.vine_root_with_rng(&w, 30, 30, &mut seams.rng);
+        let mut expected = UnifiedRandom::new((inp.sparkle_seed & 0x7FFF_FFFF) as i32);
+        expected.next_max(480);
+        expected.next_max(480);
+        assert_eq!(seams.rng.next(), expected.next(), "two sightable cells = two Next(480)");
+        assert_eq!(seams.ported.vines, 1);
+
+        inp.biome_sight = false;
+        let mut seams = ShadowSeams::new(&w, &wind, &light, &inp);
+        seams.ported.vine_root_with_rng(&w, 30, 30, &mut seams.rng);
+        let mut fresh = UnifiedRandom::new((inp.sparkle_seed & 0x7FFF_FFFF) as i32);
+        assert_eq!(seams.rng.next(), fresh.next(), "no Biome Sight ⇒ no roll");
+
+        let mut mixed = world(128, 128);
+        put(&mut mixed, 30, 30, 636, 0, 0);
+        put(&mut mixed, 30, 31, 52, 0, 0);
+        put(&mut mixed, 30, 32, 115, 0, 0);
+        inp.biome_sight = true;
+        let mut seams = ShadowSeams::new(&mixed, &wind, &light, &inp);
+        seams.ported.vine_root_with_rng(&mixed, 30, 30, &mut seams.rng);
+        let mut expected = UnifiedRandom::new((inp.sparkle_seed & 0x7FFF_FFFF) as i32);
+        expected.next_max(480);
+        expected.next_max(480);
+        assert_eq!(seams.rng.next(), expected.next(), "sightable cells roll, kind 52 does not");
+
+        inp.allow_emit_effects = false;
+        let mut seams = ShadowSeams::new(&w, &wind, &light, &inp);
+        seams.ported.vine_root_with_rng(&w, 30, 30, &mut seams.rng);
+        let mut fresh = UnifiedRandom::new((inp.sparkle_seed & 0x7FFF_FFFF) as i32);
+        assert_eq!(seams.rng.next(), fresh.next(), "gate off ⇒ no roll");
     }
 
     /// The registry + drain binds: a vine cell crawled into bucket 4

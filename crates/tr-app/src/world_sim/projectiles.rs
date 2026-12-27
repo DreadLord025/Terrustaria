@@ -724,6 +724,10 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // it (`Projectile.cs:37262`); the clock's `advance_disco` owns the cycle.
     let disco = app.disco;
     app.projectiles.set_disco(disco);
+    // A10-0031 — the live `LegacySoundPlayer` gate state for the Snapping
+    // Stone strike sounds' pre-rolled case-2 pitch draw
+    // (`LegacySoundPlayer.cs:369-399`, `:632`).
+    app.projectiles.set_sound_listener(Some(app.audio.listener()));
     // c18846/c18847 — the live `UpdateProjectiles` stream is a concrete
     // `UnifiedRandom`: the pool drains each dying slot's `Kill()` death-dust
     // INLINE at the death hook in slot order (C# `Main.rand` order).
@@ -1257,6 +1261,18 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             }
         }
     });
+    // A05-0163 / `Main.cs:18276-18280` + `Projectile.cs:33623`/`:53055`/
+    // `:59159`: `UpdateWorld_Projectiles` clears
+    // `CurrentFrameFlags.HadAnActiveInteractableProjectile` at the pass head
+    // and the 525/734/960 AI arms raise it during the pass; the player tick
+    // reads that flag (`Player.cs:23308`) BEFORE the projectile pass of the
+    // same frame runs, so store this pass's answer for the next player tick
+    // instead of letting `smart_interact` rescan the live pool mid-player.
+    app.smart_interact.had_active_interactable_projectile = app
+        .projectiles
+        .slots()
+        .iter()
+        .any(|q| q.active && matches!(q.kind, 525 | 734 | 960));
     // q00142 (c23793) — the Globe `Kill()` arms' App-side tails (the C#
     // `RandomizeBackgroundBasedOnPlayer` ends with `BackgroundsCache.UpdateCache()`
     // at `WorldGen.cs:7892`; `Projectile.cs:75145` then `SendData(7)`). The 869
@@ -1364,11 +1380,18 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         // `SecretSeed.anySecretSeedIsActive` (`WorldGen.cs:419`): only the 37
         // registered MICRO seeds increment the counter (`a17-star-01-2`).
         let any_seed = app.world.micro_seeds.bits() != 0;
+        // A07-0105: `Main.starGame` — generation-only (the running job's
+        // ZENITH bit), never the persisted world seed.
+        let star_game = crate::app::star_game_active(
+            app.front.as_ref(),
+            app.world_gen_job.as_ref().map(|j| j.seed_flags),
+        );
         app.stars.star_fall(
             x,
             right_world,
             app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
             any_seed,
+            star_game,
         );
     }
     // W4-d21 — the digtoise dig drain: the aiStyle-204 arm queued the dig
@@ -1376,6 +1399,14 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // resolve them on the same `UpdateProjectiles` stream the C#'s PickTile
     // runs under (`Main.cs:17775-17777`).
     crate::world_sim::editing::drain_digtoise_digs(app);
+    // A09-0188 — the projectile arms' section-check intents
+    // (`CheckSectionsInCaseOwnerIsWatching` for golf 149 while Moving / Jim's
+    // drone 195 / RC car 205, and Digtoise 204's single-section probes): on
+    // the host each IN_WORLD remote owner is run through
+    // `RemoteClient.CheckSection(owner, position, fluff)`
+    // (`Projectile.cs:20391-20410, 39114, 39151-39159, 41752`).
+    let section_checks = app.projectiles.drain_section_checks();
+    app.host_projectile_section_checks(&section_checks);
     // S1-P-i55 — the golf context writeback: the arms mutated the clone
     // (RecordSwing / the cup scoring); the resolved state is authoritative
     // for the tick. The `golfer_score` accumulator rides the player.
@@ -1475,6 +1506,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         // stream (`WorldGen.genRand == Main.rand`, `WorldGen.cs:4349`) —
         // no separate `frame_rng` mirror (c26801).
         let ctx = app.spawn_ctx();
+        let is_client = app.is_client();
         let rng = app.rngs.stream(crate::app::RngKey::UpdateProjectiles);
         let _ = tr_core::worldgen_dust_tile::kill_tile_make_tile_dust_shared(
             shake.x,
@@ -1503,9 +1535,10 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             num10 /= 8;
         }
         // `Main.netMode != 1 && localAI[2] >= (float)num10 && Main.rand.Next(5) == 0`
-        // (`:71309`): the short-circuit keeps `Next(5)` conditional
-        // on the counter snapshot; the taken branch zeroes `localAI[2]`.
-        if shake.ai2 >= num10 as f32 && rng.next_range(0, 5) == 0 {
+        // (`:71309`): A04-0093 — the `netMode != 1` gate short-circuits
+        // BEFORE the counter compare and `Next(5)` (a multiplayer client
+        // draws neither and never drops); the taken branch zeroes `localAI[2]`.
+        if !is_client && shake.ai2 >= num10 as f32 && rng.next_range(0, 5) == 0 {
             if let Some(s) = app.projectiles.slots_mut().get_mut(shake.slot) {
                 s.local_ai[2] = 0.0;
             }
@@ -1641,7 +1674,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             app.lookups.combat_text_font.as_ref()
         };
         let size = match font {
-            Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
+            Some(f) => crate::ui::text::font_text_size(f, &text),
             None => [text.chars().count() as f32 * 8.0, 10.0],
         };
         let p = app.player.as_mut().unwrap();
@@ -1725,11 +1758,17 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // Audit 4 c25349 — the landed projectile strikes' `NPCDamageTracker.AddDamage`
     // intents (`NPC.cs:82356`): feed the invasion/boss damage trackers (the
     // queued victim index rides this tick's roster, before the NPC pass's
-    // death retain compacts it).
-    for (idx, owner, damage) in app.projectiles.drain_npc_damage_events() {
-        let name = crate::npc_damage_tracker::player_name_for(app, owner);
-        app.npc_damage_trackers
-            .add_damage(&app.npcs, idx, owner, damage, i32::MAX, Some(&name));
+    // death retain compacts it). A02-0129: the pool already capped each
+    // intent at the CARRIER's pre-hit life. A02-0130 / `NPC.cs:82354`:
+    // `Main.netMode != 1` — a multiplayer client never maintains trackers,
+    // so the intents are drained and dropped there.
+    let damage_events = app.projectiles.drain_npc_damage_events();
+    if !app.is_client() {
+        for (idx, owner, damage) in damage_events {
+            let name = crate::npc_damage_tracker::player_name_for(app, owner);
+            app.npc_damage_trackers
+                .add_damage(&app.npcs, idx, owner, damage, i32::MAX, Some(&name));
+        }
     }
     // W4-d116 — the landed strikes' combat texts (`NPC.cs:81250-81264`,
     // inside `StrikeNPC_Inner` BEFORE `HitEffect`/`HitSound`): the pool
@@ -1748,7 +1787,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         // `FontAssets.CombatText[crit ? 1 : 0].MeasureString`
         // (`CombatText.cs:76`).
         let size = match font {
-            Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
+            Some(f) => crate::ui::text::font_text_size(f, &text),
             None => [text.chars().count() as f32 * 8.0, 10.0],
         };
         let color = crate::combat_text::damage_text_color(crit, friendly, false);
@@ -2304,7 +2343,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     for (x, y, w, h, amount, jx, jy) in app.projectiles.drain_heal_texts() {
         let text = amount.to_string();
         let size = match app.lookups.combat_text_font.as_ref() {
-            Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
+            Some(f) => crate::ui::text::font_text_size(f, &text),
             None => [text.chars().count() as f32 * 8.0, 10.0],
         };
         let location = crate::combat_text::Rect { x, y, width: w, height: h };
@@ -2472,6 +2511,15 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     for text in app.projectiles.drain_portal_chats() {
         app.chat.new_text(text, [255, 255, 255]);
     }
+    // A04-0055 — `RemoveIntersectingPortals`'s `95 MurderPortal`
+    // (`PortalHelper.cs:366-369`): a foreign peer's intersecting 602 queues
+    // `(owner, form)`; `NetMessage.SendData(95, ...)` runs when
+    // `Main.netMode != 2` (the client arm below).
+    for (owner, form) in app.projectiles.drain_murder_portals() {
+        if let crate::app::NetRole::Client(client) = &app.net {
+            client.send(&crate::net::C2s::MurderPortal { owner, form });
+        }
+    }
     // W4-d4 — the Mechanical Piranha's `SetDummyItemTime(5)`
     // (`Projectile.cs:27528`): the C# calls it per active piranha per
     // sub-step (idempotent); the port applies ONE dummy-item-time(5) when
@@ -2564,7 +2612,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             [
                 crate::ui::text::ui_font_width(lookups, s, 1.0)
                     .unwrap_or(s.chars().count() as f32 * 8.0),
-                crate::ui::text::ui_font_height(lookups, 1.0).unwrap_or(8.0),
+                crate::ui::text::ui_font_text_height(lookups, s, 1.0).unwrap_or(8.0),
             ]
         };
         for popup in sonar_popups {
@@ -3320,9 +3368,24 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                 .skip(consumed);
         }
     }
+    // A09-0208 — `RequestParticleSpawn(clientOnly: false, ...)`'s network tail
+    // (`ParticleOrchestrator.cs:59-63`): the local `SpawnParticlesDirect` ran
+    // above (or inline at the queue site); the non-clientOnly requests now
+    // ship `NetParticlesModule` (`NetParticlesModule.cs:9-15`) so the server
+    // relays them and the peers run them too. A client sends to the server, a
+    // Host&Play host broadcasts to its clients, SP is a no-op. The pool's
+    // no-override sites carry invoker 0 (`Main.myPlayer` placeholder) — the
+    // wire carries the local slot.
+    for (kind, mut wire) in app.projectiles.take_particle_net() {
+        if wire.invoker == 0 {
+            wire.invoker = app.local_id as u8;
+        }
+        app.net_send_particle(kind, &wire);
+    }
     // p00498 c14808 — the Ice Rod block's tile-edit replication intents
-    // (`Projectile.cs:26111-26124` place kind 1, `:25964-25967` kill kind 0):
-    // the arms parked them on the slot; forward to `App::request_edit`
+    // (`Projectile.cs:26111-26124` place kind 1, `:25964-25967` kill kind 0)
+    // and the 472 SpawnWebs host relay (A04-0162, `Projectile.cs:71709-71712`,
+    // `(i, j, 1, 51)`): forward to `App::request_edit`
     // (a no-op in single-player, the `17` edit on a client / square on host).
     for (x, y, kind, tile) in app.projectiles.drain_tile_edits() {
         app.request_edit(x, y, kind, tile);
@@ -6141,6 +6204,92 @@ mod a06_new_npc_ftw_drain_tests {
         assert!(bunny.spawned_from_statue && bunny.can_be_replaced_by_other_npcs);
         assert!(bunny.net_update);
         assert_eq!((bunny.vx, bunny.vy), (0.0, 0.0), "the style is not a velocity");
+    }
+}
+
+/// A04-0093 — the 1050 shake-tick drop gate (`Projectile.cs:71309`):
+/// `if (Main.netMode != 1 && localAI[2] >= (float)num10 && Main.rand.Next(5) == 0)`.
+/// The `netMode != 1` arm short-circuits BEFORE the counter compare and the
+/// `Next(5)` draw: a multiplayer client runs neither and never spawns the
+/// `KillTile_DropItems` drops (`:71312`).
+#[cfg(test)]
+mod a04_dd2_shake_drain_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+    use crate::app::RngKey;
+    use crate::projectile_ai_dd2::Dd2Shake;
+    use tr_core::tile::{FLAG_ACTIVE, Tile};
+
+    const TX: i32 = 3;
+    const TY: i32 = 3;
+
+    /// `flow_app` (8x8 world) with one active mushroom-tree cell (72 — a
+    /// shakeable kind whose drops are the `mushroom_tree_drops` rolls) and
+    /// one queued shake-tick request carrying `ai2`.
+    fn shake_app(ai2: f32) -> App {
+        let mut app = flow_app(None, vec![], vec![]);
+        let i = app.world.index(TX, TY);
+        app.world.tiles[i] = Tile { kind: 72, ..Default::default() };
+        app.world.tiles[i].flags |= FLAG_ACTIVE;
+        app.projectiles
+            .test_push_dd2_shake(Dd2Shake { x: TX, y: TY, ai2, slot: 0 });
+        app
+    }
+
+    fn client_role_app(app: &mut App) {
+        let server = crate::net::Server::start(0, String::new()).expect("ephemeral bind");
+        let addr = server.addr().to_string();
+        app.net = crate::app::NetRole::Client(
+            crate::net::Client::connect(&addr).expect("loopback connect"),
+        );
+    }
+
+    #[test]
+    fn a04_0093_client_skips_the_shake_next5_and_tile_drops() {
+        // Control: single-player with `ai2` below the counter gate — the
+        // drain draws dust/sound/Next(100)/Next(20) but no Next(5), no drops.
+        let mut sp_low = shake_app(0.0);
+        update_projectiles(&mut sp_low, 1.0 / 60.0);
+        assert!(sp_low.items.is_empty(), "the low counter takes no drop arm");
+        let base = sp_low.rngs.stream(RngKey::UpdateProjectiles).clone();
+
+        // Client with `ai2` past every num10 (200 + Next(100) <= 299,
+        // `:71304`): the `netMode != 1` guard short-circuits before the
+        // compare and the Next(5) draw, so the stream matches the
+        // low-counter control and no tile drop spawns.
+        let mut client = shake_app(1000.0);
+        client_role_app(&mut client);
+        update_projectiles(&mut client, 1.0 / 60.0);
+        assert!(
+            client.items.is_empty(),
+            "a multiplayer client never runs KillTile_DropItems (`:71309`)"
+        );
+        assert_eq!(
+            *client.rngs.stream(RngKey::UpdateProjectiles),
+            base,
+            "a client draws no Next(5) at :71309"
+        );
+
+        // Single-player with the same `ai2`: the gate is live and consumes
+        // exactly one Next(5) (roll 0 continues into the drop rolls).
+        let mut sp_high = shake_app(1000.0);
+        update_projectiles(&mut sp_high, 1.0 / 60.0);
+        let mut probe = base.clone();
+        let roll = probe.next_range(0, 5);
+        if roll != 0 {
+            assert_eq!(
+                *sp_high.rngs.stream(RngKey::UpdateProjectiles),
+                probe,
+                "single-player consumes one Next(5) at :71309"
+            );
+            assert!(sp_high.items.is_empty(), "a missed roll drops nothing");
+        } else {
+            assert_ne!(
+                *sp_high.rngs.stream(RngKey::UpdateProjectiles),
+                probe,
+                "roll 0 enters KillTile_DropItems (the drop rolls follow)"
+            );
+        }
     }
 }
 

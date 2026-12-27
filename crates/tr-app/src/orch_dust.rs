@@ -68,9 +68,12 @@ pub(crate) fn next_vector2_circular(rng: &mut UnifiedRandom, hw: f32, hh: f32) -
 
 /// XNA `Vector2.Normalize` — the reciprocal-first order (`num = 1f /
 /// sqrt(...)` then the two multiplies; a zero vector yields NaN
-/// components, the npc_ai_style75 helper's shape).
+/// components, the npc_ai_style75 helper's shape). `A05-0114`: the sum
+/// stays in f32 and the sqrt is `Math.Sqrt` in double, cast back to f32
+/// (same sequence as `bow_launch::safe_normalize`); glam's `length()`
+/// takes an f32 sqrt.
 fn normalize(v: Vec2) -> Vec2 {
-    let inv = 1.0f32 / v.length();
+    let inv = 1.0 / ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32;
     Vec2::new(v.x * inv, v.y * inv)
 }
 
@@ -707,5 +710,39 @@ mod tests {
             probe.next_max(6);
             assert_eq!(rng.peek(), probe.peek(), "nature_fly stream @{i}");
         }
+    }
+
+    /// A05-0114 — `Vector2.Normalize` (`ParticleOrchestrator.cs:828-830`):
+    /// the sum stays in f32, `Math.Sqrt` is double, then `1f /` and the
+    /// two f32 multiplies (the `safe_normalize` sequence), not glam's
+    /// f32 `length()`.
+    #[test]
+    fn a05_0114_normalize_matches_xna_double_sqrt() {
+        for v in [
+            Vec2::new(3.0, 4.0),
+            Vec2::new(-1.5, 2.25),
+            Vec2::new(0.1, 0.2),
+            Vec2::new(1234.5, -6789.25),
+        ] {
+            let inv = 1.0 / ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32;
+            let want = Vec2::new(v.x * inv, v.y * inv);
+            assert_eq!(
+                normalize(v).to_array().map(f32::to_bits),
+                want.to_array().map(f32::to_bits),
+                "{v:?}"
+            );
+        }
+        let src = include_str!("orch_dust.rs").replace("\r\n", "\n");
+        let body = src
+            .split("fn normalize(v: Vec2) -> Vec2 {")
+            .nth(1)
+            .unwrap()
+            .split('}')
+            .next()
+            .unwrap();
+        assert!(body.contains("as f64).sqrt() as f32"), "normalize must use double sqrt");
+        assert!(!body.contains(".length()"), "normalize must not use glam f32 length");
+        let z = normalize(Vec2::ZERO);
+        assert!(z.x.is_nan() && z.y.is_nan());
     }
 }

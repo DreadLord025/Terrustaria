@@ -16,13 +16,15 @@
 //! slot in place and `Sign.ReadSign` (`:36-58`) claims the FIRST null slot;
 //! the slot index is the wire identity of messages 46/47
 //! (`MessageBuffer.cs:2439-2481`) and of `Player.sign`/`Main.signHover`.
-//! The sign editor UI is not ported yet (S1-E-26)
-//! — `Main.editSign`/`InputTextSign` stay absent — but the open/close latch
-//! and its menu cues ARE ported (W4-e10 gap census: `OpenSign`/`CloseSign`
+//! The sign editor is ported (W4-f22 + A10-0068): the ctx-1 virtual keyboard
+//! on `Main.screenHeight > 700` (`UIVirtualKeyboard.CanDisplay(1)`,
+//! `UIVirtualKeyboard.cs:1126-1133`) and the inline `Main.InputTextSign`
+//! editor (`Main.cs:20062-20079`) below that, plus the open/close latch
+//! and its menu cues (W4-e10 gap census: `OpenSign`/`CloseSign`
 //! `Player.cs:33848-33871`, the `:33867`/`:33857` sites): the message layer,
 //! the Escape chain and the per-tick range close all ride them.
-//! `Main.editSign` is exactly "the sign keyboard session is open"
-//! (`App::sign_editing`, the chest twin's shape).
+//! `Main.editSign` is exactly `App::sign_editing` — the sign keyboard
+//! session OR the short-screen inline editor (`App::sign_inline`).
 //!
 //! C# semantics preserved (audit4 c21259/c21260; p00077/p00808 fixes kept):
 //! `find_or_create` returns the slot id and allocates the first null slot;
@@ -120,6 +122,8 @@ pub(crate) fn close_all_windows_quiet(app: &mut App) {
     if let Some(m) = app.map.as_mut() {
         m.set_open(false);
     }
+    // `IngameFancyUI.Close(quiet)` → `SetState(null)` → `Deactivate` → `OnDeactivate` (A08-0165).
+    app.bestiary_ui.search.on_deactivate();
     app.bestiary_open = false;
     // `:33-42` — `if (talkNPC >= 0) SetTalkNPC(-1)`: the seam resets the
     // `NotInShop` shopping settings (`Player.cs:4371-4374`), not a bare latch.
@@ -270,6 +274,7 @@ pub(crate) fn close_sign(app: &mut App, quiet: bool) {
     }
     if app.sign_editing() {
         app.front = None; // `:33853` — `Main.editSign = false`
+        app.sign_inline = None; // the short-screen inline editor is the flag too
     }
     app.npc_chat_text.clear(); // `:33854`
     if !quiet {
@@ -334,22 +339,55 @@ pub(crate) fn try_open_sign_at_cursor(app: &mut App, world_pos: glam::Vec2) -> b
     true
 }
 
+/// `UIVirtualKeyboard.CanDisplay(1)` (`UIVirtualKeyboard.cs:1126-1133`,
+/// via `IngameFancyUI.CanShowVirtualKeyboard`, `IngameFancyUI.cs:81-84`):
+/// the ctx-1 sign keyboard is shown only when `Main.screenHeight > 700`.
+/// `screen_height` is the logical `Main.screenHeight` (`App::hud_screen_size`).
+pub(crate) fn can_show_sign_keyboard_height(screen_height: f32) -> bool {
+    screen_height > 700.0
+}
+
+/// The port's `CanShowVirtualKeyboard(1)` over the live logical screen.
+pub(crate) fn can_show_sign_keyboard(app: &App) -> bool {
+    can_show_sign_keyboard_height(app.hud_screen_size().1)
+}
+
+/// `Main.InputTextSign`'s inline editor state (`Main.cs:20062-20079`) — the
+/// short-screen fallback when `CanShowVirtualKeyboard(1)` is false: no
+/// `UIVirtualKeyboard` state exists, `Main.editSign` stays true (the port's
+/// `App::sign_inline.is_some()`) and the dialog edits `Main.npcChatText`
+/// directly (`Main.GetInputText(npcChatText, allowMultiLine: true)`).
+#[derive(Default)]
+pub(crate) struct InlineSignEdit {
+    /// `Main.backSpaceRate`/`backSpaceCount` (`Main.cs:1949-1951`, driven at
+    /// `:20369-20387`) — the held-Backspace machine.
+    pub(crate) repeat: crate::ui::keyboard::BackspaceRepeat,
+    /// `oldInputText.IsKeyDown(Keys.Back)` (`Main.cs:20369`) — the previous
+    /// pass's held state.
+    pub(crate) held: bool,
+}
+
 /// `IngameFancyUI.OpenVirtualKeyboard(1)` (`IngameFancyUI.cs:86-145`):
 /// `ClearChat` (`:53-57` — the player chat closes), sound 12 (`:90`),
-/// `Main.editSign = true` (`:95`) and the ctx-1 keyboard with the
+/// `Main.editSign = true` (`:95`) and, when `CanShowVirtualKeyboard(1)`
+/// holds (`screenHeight > 700`, `:129-132`), the ctx-1 keyboard with the
 /// `UI.EnterMessage` label, the sign text prefill, `allowEmpty: false` and
-/// **`maxLength: 1200`** (`:145` — NOT 500; the census pin). The port's
-/// `editSign` is exactly the session, so the keyboard open IS the flag.
-/// Deviation: `CanShowVirtualKeyboard(1)`'s `screenHeight > 700` gate
-/// (`IngameFancyUI.cs:129-132`, `UIVirtualKeyboard.cs:1126-1133`) is not
-/// ported — the C# falls back to the inline `Main.InputTextSign` editor
-/// (`Main.cs:20062-20079`) on short screens, which the port does not carry,
-/// so the keyboard opens at every height (ANALYSIS "The sign keyboard
-/// (W4-f22)").
+/// **`maxLength: 1200`** (`:145` — NOT 500; the census pin). On short
+/// screens the C# returns before mounting the keyboard and `Main.Update`
+/// runs the inline `Main.InputTextSign` editor (`Main.cs:20062-20079`) —
+/// the port's `App::sign_inline`. A10-0068.
 pub(crate) fn open_sign_keyboard(app: &mut App) {
     app.chat.open = false; // `ClearChat` -> `Main.ClosePlayerChat`
     app.chat.text.clear();
     crate::chest::play_menu_sound(app, 12); // `:90`
+    if !can_show_sign_keyboard(app) {
+        // `IngameFancyUI.cs:94-95` sets `Main.editSign = true` for ctx 1
+        // BEFORE the `:129-131` return; no keyboard state is mounted, the
+        // inline `Main.InputTextSign` path owns the edit.
+        app.sign_inline = Some(InlineSignEdit::default());
+        return;
+    }
+    app.sign_inline = None;
     let initial = app.npc_chat_text.clone(); // `:137` — `Main.npcChatText`
     app.open_keyboard_with_tail(
         Request {
@@ -386,6 +424,7 @@ pub(crate) fn submit_sign_text(app: &mut App, text: &str) {
     };
     let Some((x, y)) = coords else {
         app.front = None; // the editor closes even without a record
+        app.sign_inline = None;
         return;
     };
     // `Sign.TextSign` (`Sign.cs:63-73`) nulls the slot in place on a dead
@@ -393,6 +432,7 @@ pub(crate) fn submit_sign_text(app: &mut App, text: &str) {
     // next `sign_tick` sees the null slot and runs `CloseSign()`.
     text_sign(&mut app.world, idx as usize, x, y, text.to_string()); // `:41778`
     app.front = None; // `:41779` + `Close(quiet: true)`
+    app.sign_inline = None;
     if let crate::app::NetRole::Client(client) = &app.net {
         client.send(&crate::net::C2s::SignData(crate::net::SignData {
             sign: idx as i16,
@@ -415,6 +455,7 @@ pub(crate) fn submit_sign_text(app: &mut App, text: &str) {
 pub(crate) fn input_text_sign_cancel(app: &mut App, live_text: &str) {
     app.sign_cancel_cache = live_text.to_string(); // `:20101`
     app.front = None; // `:20099` + `Close(quiet: true)`
+    app.sign_inline = None; // `Main.editSign = false` (`:20099`)
     if let Some(p) = app.player.as_ref() {
         if p.sign >= 0 {
             app.npc_chat_text = store::get(&app.world.signs, p.sign as usize)
@@ -552,6 +593,7 @@ pub(crate) fn sign_tick(app: &mut App) {
     // `Player.cs:27713-27723` — `editSign && sign == -1` clears the editor.
     if app.sign_editing() && app.player.as_ref().is_some_and(|p| p.sign == -1) {
         app.front = None;
+        app.sign_inline = None;
     }
 }
 
@@ -1309,5 +1351,132 @@ mod tests {
         assert!(!is_sign_tile(395), "the item frame shares CheckSign, not tileSign");
         // The Announcement Box is a wiring device (`mech`, `Item.cs:27600`).
         assert!(crate::registry::get(3617).unwrap().mech);
+    }
+
+    /// A10-0068 — `UIVirtualKeyboard.CanDisplay(1)` (`UIVirtualKeyboard.cs:
+    /// 1126-1133`, via `IngameFancyUI.CanShowVirtualKeyboard`, `:81-84`): the
+    /// ctx-1 sign keyboard is shown only for `Main.screenHeight > 700`.
+    #[test]
+    fn a10_0068_can_show_sign_keyboard_gate_is_height_above_700() {
+        assert!(!can_show_sign_keyboard_height(700.0), "700 is not > 700");
+        assert!(!can_show_sign_keyboard_height(600.0));
+        assert!(can_show_sign_keyboard_height(701.0));
+        assert!(can_show_sign_keyboard_height(720.0));
+    }
+
+    /// A10-0068 — `IngameFancyUI.cs:129-132` + `Main.InputTextSign`
+    /// (`Main.cs:20062-20079`): at `Main.screenHeight <= 700` (1280x720
+    /// physical @ UIScale 1.2 -> 1066x600 logical) the ctx-1 keyboard state is
+    /// NOT mounted: `Main.editSign` is the inline editor over `npcChatText`,
+    /// typed chars + Enter ('\n') edit it, the dialog's Save click writes the
+    /// record, and Escape runs `InputTextSignCancel` (cache + re-read).
+    #[test]
+    fn a10_0068_short_screen_uses_the_inline_input_text_sign_editor() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut app = sign_app();
+        app.settings.ui_scale = 1.2;
+        assert!(app.hud_screen_size().1 <= 700.0, "720 / 1.2 -> 600 logical");
+        assert!(!can_show_sign_keyboard(&app));
+        assert!(try_open_sign_at_cursor(&mut app, click(20, 30)));
+        text_sign(&mut app.world, 0, 19, 30, "stored".into());
+        app.npc_chat_text = "stored".into();
+        let before = app.audio.played_count();
+        open_sign_keyboard(&mut app);
+        assert_eq!(app.audio.played_count(), before + 1, "sound 12 (`:90`)");
+        assert!(app.front.is_none(), "no UIVirtualKeyboard (`:129-131`)");
+        assert!(app.sign_editing(), "Main.editSign = true (`:95`)");
+        assert!(app.sign_inline.is_some(), "the inline editor is live");
+        // `Main.InputTextSign` (`Main.cs:20068`): `GetInputText(npcChatText, true)`.
+        app.sign_inline_key(winit::keyboard::KeyCode::KeyX, Some("x"), false);
+        assert_eq!(app.npc_chat_text, "storedx");
+        app.sign_inline_key(winit::keyboard::KeyCode::NumpadEnter, None, false);
+        assert_eq!(app.npc_chat_text, "storedx\n", "`:20069-20073` Enter -> '\\n'");
+        assert_eq!(app.sign_edit_text(), "storedx\n", "the inline buffer is npcChatText");
+        // The dialog's Save interaction submits the inline text: the rect walk
+        // is the `hud_pointer()` space (scaled by 1 / UIScale 1.2).
+        let labels = crate::ui::npc_chat::interactions(true, true);
+        let (sw, sh) = app.hud_screen_size();
+        let rects = crate::ui::npc_chat::interaction_rects(
+            &app.lookups,
+            glam::Vec2::new(sw, sh),
+            &app.npc_chat_text,
+            &labels,
+        );
+        app.mouse_pos = glam::Vec2::new(
+            (rects[1][0] + 2.5) * 1.2,
+            (rects[1][1] + 2.5) * 1.2,
+        );
+        app.ui_left_press = true;
+        app.handle_npc_chat_clicks();
+        assert!(!app.ui_left_press, "the Save press is consumed");
+        assert!(!app.sign_editing(), "SubmitSignText closed the inline editor");
+        assert!(app.sign_inline.is_none());
+        assert_eq!(
+            store::get(&app.world.signs, 0).unwrap().text,
+            "storedx\n",
+            "`:41778` Sign.TextSign wrote the inline text"
+        );
+        assert_eq!(app.player.as_ref().unwrap().sign, 0, "the sign stays open");
+        // Re-open (the Edit click opens the inline editor again) and Escape:
+        // `InputTextSignCancel` (`Main.cs:20074-20077`, `:20097-20106`).
+        open_sign_keyboard(&mut app);
+        assert!(app.sign_inline.is_some());
+        app.sign_inline_key(winit::keyboard::KeyCode::KeyY, Some("y"), false);
+        assert_eq!(app.npc_chat_text, "storedx\ny");
+        app.sign_inline_key(winit::keyboard::KeyCode::Escape, None, false);
+        assert!(!app.sign_editing(), "`:20076` InputTextSignCancel");
+        assert!(app.sign_inline.is_none());
+        assert!(app.front.is_none());
+        assert_eq!(app.sign_cancel_cache, "storedx\ny", "CacheCanceledInput(1)");
+        assert_eq!(app.npc_chat_text, "storedx\n", "`:20104` re-read the record");
+        assert_eq!(
+            store::get(&app.world.signs, 0).unwrap().text,
+            "storedx\n",
+            "the cancel never writes"
+        );
+    }
+
+    /// A10-0068 — the inline editor's held-Backspace machine
+    /// (`Main.cs:20369-20392`): the press edge trims `npcChatText` once, 15
+    /// held passes seed the counter and the 16th fires; the default 720-px
+    /// headless height still mounts the ctx-1 keyboard (no inline latch).
+    #[test]
+    fn a10_0068_inline_sign_backspace_machine_and_tall_screen_keyboard() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut tall = sign_app();
+        // 1280x720 @ UIScale 1.0 -> 720 > 700: the keyboard front (A10-0068 gate).
+        assert!(can_show_sign_keyboard(&tall));
+        assert!(try_open_sign_at_cursor(&mut tall, click(20, 30)));
+        open_sign_keyboard(&mut tall);
+        assert!(tall.sign_inline.is_none(), "the gate keeps the tall screen path");
+        assert!(
+            matches!(tall.front.as_ref(), Some(FrontScreen::Keyboard(s)) if s.tail == KeyboardTail::SignEdit),
+            "the ctx-1 keyboard session is mounted"
+        );
+        // Short screen: the inline editor + its Backspace machine.
+        let mut app = sign_app();
+        assert!(try_open_sign_at_cursor(&mut app, click(20, 30)));
+        app.settings.ui_scale = 1.2; // 600 logical
+        assert!(!can_show_sign_keyboard(&app));
+        open_sign_keyboard(&mut app);
+        assert!(app.sign_inline.is_some());
+        app.npc_chat_text = "abc".into();
+        app.physical_keys.insert(winit::keyboard::KeyCode::Backspace);
+        app.sign_inline_tick();
+        assert_eq!(app.npc_chat_text, "ab", "the press edge trims once");
+        for _ in 0..15 {
+            app.sign_inline_tick();
+        }
+        assert_eq!(app.npc_chat_text, "ab", "15 held frames seed the counter");
+        app.sign_inline_tick();
+        assert_eq!(app.npc_chat_text, "a", "the 16th held frame fires");
+        app.physical_keys.remove(&winit::keyboard::KeyCode::Backspace);
+        app.sign_inline_tick();
+        assert_eq!(app.npc_chat_text, "a", "release never trims");
+        // IME commit appends to the inline `npcChatText` (`Main.cs:20068`).
+        app.chat_ime_event(winit::event::Ime::Commit("z".into()));
+        assert_eq!(app.npc_chat_text, "az");
     }
 }

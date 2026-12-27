@@ -84,6 +84,20 @@ pub fn init_target_layout(
     }
 }
 
+/// A07-0137 / `Main.cs:59809-59842`: whether the `InitTargets` geometry fits
+/// the device's `max_texture_dimension_2d` (every world layer and every
+/// screen target). C# catches the `RenderTarget2D` constructor's exception;
+/// wgpu's `create_texture` has no Result — an oversized descriptor panics
+/// through the default error handler — so the port checks up front and lets
+/// the caller take the catch arm (Retro lighting + map off + SaveSettings).
+pub fn target_layout_fits(layout: &TargetLayout, max_texture_dimension_2d: u32) -> bool {
+    let m = max_texture_dimension_2d;
+    layout.layer_size.0 <= m
+        && layout.layer_size.1 <= m
+        && layout.screen_size.0 <= m
+        && layout.screen_size.1 <= m
+}
+
 /// `WorldSceneLayerTarget.IsPartiallyOffscreen`
 /// (`WorldSceneLayerTarget.cs:17-34`), pure. A zero position (never
 /// rendered) counts as offscreen; otherwise the target's centre must sit
@@ -694,10 +708,10 @@ pub struct RenderTargetFamily {
 impl RenderTargetFamily {
     /// `Main.InitTargets` (`Main.cs:59787-59843`): compute the layout, then
     /// allocate all ten targets in the C#'s creation order (`:59814-59823`).
-    /// Deviation (ANALYSIS): the C#'s catch arm falls back to Retro lighting
-    /// + map off (`:59830-59842`); wgpu texture creation aborts on failure,
-    /// so the fallback is not ported. `ReleaseTargets` (`:59720-59777`) is
-    /// Rust `Drop` — dropping the family disposes every target.
+    /// Infallible form for callers that know the layout fits the device;
+    /// [`try_init`](Self::try_init) is the checked variant.
+    /// `ReleaseTargets` (`:59720-59777`) is Rust `Drop` — dropping the family
+    /// disposes every target.
     pub fn init(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
@@ -706,16 +720,53 @@ impl RenderTargetFamily {
         support_wide_screen: bool,
         render_target_max_size: i32,
     ) -> Self {
+        Self::try_init(
+            device,
+            format,
+            backbuffer,
+            hidef,
+            support_wide_screen,
+            render_target_max_size,
+        )
+        .expect("render target layout exceeds device max_texture_dimension_2d")
+    }
+
+    /// [`init`](Self::init) with the `Main.cs:59809-59842` try/catch arm made
+    /// explicit (A07-0137): `None` when the `InitTargets` geometry does not
+    /// fit `device.limits().max_texture_dimension_2d`, so no texture is
+    /// created and the process is not aborted by wgpu validation. The OOM arm
+    /// of the C# catch stays the documented deviation (ANALYSIS "The
+    /// render-target family"): wgpu allocation failure is not catchable here.
+    pub fn try_init(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        backbuffer: (u32, u32),
+        hidef: bool,
+        support_wide_screen: bool,
+        render_target_max_size: i32,
+    ) -> Option<Self> {
         let layout = init_target_layout(
             backbuffer,
             hidef,
             support_wide_screen,
             render_target_max_size,
         );
+        let max_dim = device.limits().max_texture_dimension_2d;
+        if !target_layout_fits(&layout, max_dim) {
+            log::warn!(
+                "InitTargets layout layer {}x{} screen {}x{} exceeds max_texture_dimension_2d \
+                 {max_dim}; target family disabled (A07-0137)",
+                layout.layer_size.0,
+                layout.layer_size.1,
+                layout.screen_size.0,
+                layout.screen_size.1
+            );
+            return None;
+        }
         let (lw, lh) = layout.layer_size;
         let (sw, sh) = layout.screen_size;
         let layer = |label: &str| WorldSceneLayerTarget::new(device, format, lw, lh, label);
-        Self {
+        Some(Self {
             layout,
             water: layer("waterTarget"),
             back_water: layer("backWaterTarget"),
@@ -728,14 +779,22 @@ impl RenderTargetFamily {
             screen: ScreenTarget::new(device, format, sw, sh, "screenTarget"),
             screen_swap: ScreenTarget::new(device, format, sw, sh, "screenTargetSwap"),
             background_swap_pending: false,
-        }
+        })
     }
 
     /// `Main.EnsureRenderTargetContent` (`Main.cs:59779-59785`) for an
-    /// `Option`-held family: re-init when absent or when the backbuffer
-    /// size changed. wgpu has no `IsContentLost` (device loss recreates
-    /// everything), so the null check + size check is the port's equivalent
-    /// (ANALYSIS).
+    /// `Option`-held family: re-init when absent or stale. A07-0275: wgpu has
+    /// no `IsContentLost`, so staleness compares the WHOLE layout with the
+    /// freshly computed one — a backbuffer resize or a
+    /// `hidef`/`support_wide_screen`/`render_target_max_size` profile change
+    /// all force `InitTargets` (device loss remains the documented ANALYSIS
+    /// deviation: the port has no device-loss recovery path).
+    ///
+    /// Returns `true` when the family is allocated. `false` (A07-0137) means
+    /// the layout exceeds the device's `max_texture_dimension_2d`: any old
+    /// family is dropped (`ReleaseTargets` in the C# catch) and the caller
+    /// must take the catch-arm fallback (`Lighting.Mode = Retro`,
+    /// `mapEnabled = false`, `SaveSettings`).
     pub fn ensure(
         slot: &mut Option<Self>,
         device: &wgpu::Device,
@@ -744,21 +803,28 @@ impl RenderTargetFamily {
         hidef: bool,
         support_wide_screen: bool,
         render_target_max_size: i32,
-    ) {
+    ) -> bool {
+        let layout = init_target_layout(
+            backbuffer,
+            hidef,
+            support_wide_screen,
+            render_target_max_size,
+        );
         let stale = match slot {
-            Some(f) => f.layout.screen_size != (backbuffer.0.max(1), backbuffer.1.max(1)),
+            Some(f) => f.layout != layout,
             None => true,
         };
         if stale {
-            *slot = Some(Self::init(
+            *slot = Self::try_init(
                 device,
                 format,
                 backbuffer,
                 hidef,
                 support_wide_screen,
                 render_target_max_size,
-            ));
+            );
         }
+        slot.is_some()
     }
 
     /// `Main.ApplyPendingBackgroundTargetSwap` (`Main.cs:59674-59681`):
@@ -1495,5 +1561,144 @@ mod tests {
         sky.clear_transparent(&device, &queue);
         let px = crate::test_gpu::read_texture(&device, &queue, sky.texture(), (1, 1), 4);
         assert_eq!(px, vec![0, 0, 0, 0]);
+    }
+
+    // ---- A07-0137 / A07-0275: InitTargets fallback + EnsureRenderTargetContent ----
+
+    #[test]
+    fn a07_0137_target_layout_fits_device_limit() {
+        // 1080p HiDef (SupportWideScreen=false): 1920+384 x 1080+384.
+        let hd = init_target_layout((1920, 1080), true, false, RENDER_TARGET_MAX_HIDEF);
+        assert_eq!(hd.layer_size, (2304, 1464));
+        assert!(target_layout_fits(&hd, 4096));
+        assert!(target_layout_fits(&hd, 2304));
+        // A 2048-limit adapter cannot hold the 2304-wide world layers.
+        assert!(!target_layout_fits(&hd, 2048));
+        // The capture family: 2048x2048 layers, offScreenRange shrunk to 0.
+        let cap = init_target_layout((2048, 2048), true, true, RENDER_TARGET_MAX_REACH);
+        assert_eq!(cap.layer_size, (2048, 2048));
+        assert_eq!(cap.screen_size, (2048, 2048));
+        assert!(target_layout_fits(&cap, 2048));
+        assert!(!target_layout_fits(&cap, 2047));
+    }
+
+    #[test]
+    fn a07_0137_ensure_degrades_instead_of_aborting_on_oversized_targets() {
+        let Some((device, _queue)) = crate::test_gpu::headless() else {
+            return;
+        };
+        let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let max_dim = device.limits().max_texture_dimension_2d;
+        let over = max_dim.saturating_add(1);
+        let mut slot: Option<RenderTargetFamily> = None;
+        // Oversized backbuffer → the screen targets do not fit: ensure reports
+        // the failure (the caller takes the Main.cs:59830-59842 catch arm)
+        // and no family is allocated.
+        assert!(!RenderTargetFamily::ensure(
+            &mut slot,
+            &device,
+            format,
+            (over, 720),
+            true,
+            false,
+            RENDER_TARGET_MAX_HIDEF,
+        ));
+        assert!(slot.is_none());
+        // A fitting layout still allocates.
+        assert!(RenderTargetFamily::ensure(
+            &mut slot,
+            &device,
+            format,
+            (1280, 720),
+            true,
+            false,
+            RENDER_TARGET_MAX_HIDEF,
+        ));
+        assert!(slot.is_some());
+        // A later oversized resize drops the old family (ReleaseTargets in
+        // the catch arm) and reports the failure.
+        assert!(!RenderTargetFamily::ensure(
+            &mut slot,
+            &device,
+            format,
+            (over, 720),
+            true,
+            false,
+            RENDER_TARGET_MAX_HIDEF,
+        ));
+        assert!(slot.is_none());
+    }
+
+    #[test]
+    fn a07_0275_profile_change_at_same_backbuffer_changes_layout() {
+        // Same backbuffer + same profile → identical layout (family kept).
+        let base = init_target_layout((1700, 300), true, false, RENDER_TARGET_MAX_HIDEF);
+        assert_eq!(
+            base,
+            init_target_layout((1700, 300), true, false, RENDER_TARGET_MAX_HIDEF)
+        );
+        // Reach cap 2048 vs HiDef 4096: offScreenRange shrinks 192 → 174.
+        let reach = init_target_layout((1700, 300), true, false, RENDER_TARGET_MAX_REACH);
+        assert_eq!(reach.layer_size, (2048, 648));
+        assert_ne!(base, reach);
+        // SupportWideScreen raises the view cap to 4096 on HiDef.
+        let narrow = init_target_layout((2560, 1440), true, false, RENDER_TARGET_MAX_HIDEF);
+        let wide = init_target_layout((2560, 1440), true, true, RENDER_TARGET_MAX_HIDEF);
+        assert_eq!(narrow.layer_size, (2304, 1824));
+        assert_eq!(wide.layer_size, (2944, 1824));
+        assert_ne!(narrow, wide);
+    }
+
+    #[test]
+    fn a07_0275_ensure_reinits_on_profile_change_same_backbuffer() {
+        let Some((device, queue)) = crate::test_gpu::headless() else {
+            return;
+        };
+        let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let mut slot: Option<RenderTargetFamily> = None;
+        assert!(RenderTargetFamily::ensure(
+            &mut slot,
+            &device,
+            format,
+            (1700, 300),
+            true,
+            false,
+            RENDER_TARGET_MAX_HIDEF,
+        ));
+        slot.as_mut().unwrap().water.update_content(
+            &device,
+            &queue,
+            [900.0, 600.0],
+            192,
+            |_, _| {},
+        );
+        let marker = slot.as_ref().unwrap().water.position();
+        assert_eq!(slot.as_ref().unwrap().layout.layer_size, (2084, 684));
+        // Same backbuffer + same profile → kept (marker survives).
+        assert!(RenderTargetFamily::ensure(
+            &mut slot,
+            &device,
+            format,
+            (1700, 300),
+            true,
+            false,
+            RENDER_TARGET_MAX_HIDEF,
+        ));
+        assert_eq!(slot.as_ref().unwrap().water.position(), marker);
+        // Same backbuffer, Reach cap instead of HiDef → stale via the layout
+        // comparison → InitTargets again (fresh layers + shrunk layout).
+        assert!(RenderTargetFamily::ensure(
+            &mut slot,
+            &device,
+            format,
+            (1700, 300),
+            true,
+            false,
+            RENDER_TARGET_MAX_REACH,
+        ));
+        let f = slot.as_ref().unwrap();
+        assert_eq!(f.water.position(), [0.0, 0.0]);
+        assert_eq!(f.layout.layer_size, (2048, 648));
+        assert_eq!(f.layout.offscreen_range, 174);
     }
 }

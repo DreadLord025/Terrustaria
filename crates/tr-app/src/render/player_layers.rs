@@ -89,7 +89,9 @@ pub(crate) fn transformed_armor_slots(
     player: &crate::player::Player,
     armor: [i16; 3],
 ) -> [i16; 3] {
-    let mut out = armor;
+    // `Player.cs:36112-36150`: the three `SetMatch` passes run before the
+    // werewolf/merman look overwrites the trio.
+    let mut out = set_match_armor_slots(player, armor);
     if (player.were_wolf || player.force_werewolf) && !player.hide_wolf {
         out = [38, 21, 20];
     }
@@ -97,6 +99,117 @@ pub(crate) fn transformed_armor_slots(
         out = [39, 22, 21];
     }
     out
+}
+
+/// `Player.SetMatch` (`Player.cs:37516-37759`): one `ArmorSlotRequested` pass
+/// (`1` = body→legs, `2` = legs→legs, `0` = head). Returns `-1` when nothing
+/// matches. `wearsRobe` (`somethingSpecial` of pass 1) is decided separately by
+/// `Player::wears_robe`.
+fn set_match(
+    head: i16,
+    body: i16,
+    legs: i16,
+    male: bool,
+    armor_slot_requested: i32,
+    tv_mount: bool,
+) -> i16 {
+    let num: i16 = match armor_slot_requested {
+        1 => body,
+        2 => legs,
+        _ => head,
+    };
+    if armor_slot_requested == 0 && num == 201 {
+        // `:37528-37538`: any other mount keeps the 201/202 gender swap; on
+        // the Velociraptor (mount 54) head 201 is pinned to 201.
+        return if !tv_mount && !male { 202 } else { 201 };
+    }
+    if armor_slot_requested == 1 {
+        return match num {
+            15 => 88,
+            36 => 89,
+            41 => 97,
+            42 => 90,
+            58 => 91,
+            59 => 92,
+            60 => 93,
+            61 => 94,
+            62 => 95,
+            63 => 96,
+            77 => 121,
+            165 => if male { 118 } else { 99 },
+            166 => if male { 119 } else { 100 },
+            167 => if male { 101 } else { 102 },
+            180 => 115,
+            181 => 116,
+            183 => if male { 136 } else { 123 },
+            191 => 131,
+            93 => 165,
+            90 => 166,
+            88 => 168,
+            81 if legs == -1 || legs == 0 => 169,
+            213 => 187,
+            215 => 189,
+            219 => 196,
+            221 => 199,
+            223 => 204,
+            231 => 214,
+            232 => 215,
+            233 => 216,
+            241 => 229,
+            256 => 244,
+            _ => -1,
+        };
+    }
+    if armor_slot_requested == 2 {
+        return match num {
+            83 if male => 117,
+            84 if male => 120,
+            132 if male => 135,
+            57 if male => 137,
+            180 if !male => 179,
+            184 if !male => 183,
+            146 => if male { 146 } else { 147 },
+            154 => if male { 155 } else { 154 },
+            158 if male => 157,
+            191 if !male => 192,
+            193 if !male => 194,
+            197 if !male => 198,
+            203 if !male => 202,
+            208 if !male => 207,
+            219 if !male => 220,
+            232 if !male => 233,
+            236 if !male => 248,
+            249 if !male => 250,
+            _ => -1,
+        };
+    }
+    -1
+}
+
+/// `PlayerFrame`'s three `SetMatch` passes (`Player.cs:36112-36150`):
+/// `ArmorSlotRequested = 1` (body → legs, e.g. body 191 → legs 131),
+/// `2` (legs self-match, e.g. 197 → 198 on the female body) and `0` (head
+/// 201 → 201/202; the Velociraptor mount 54 pins 201).
+pub(crate) fn set_match_armor_slots(
+    player: &crate::player::Player,
+    armor: [i16; 3],
+) -> [i16; 3] {
+    let [mut head, body, mut legs] = armor;
+    let male = player.male();
+    let tv_mount = player.mount.is_active() && player.mount.kind() == 54;
+    let m = set_match(head, body, legs, male, 1, tv_mount);
+    if m != -1 {
+        legs = m;
+    }
+    let m = set_match(head, body, legs, male, 2, tv_mount);
+    if m != -1 {
+        legs = m;
+    }
+    let m = set_match(head, body, legs, male, 0, tv_mount);
+    if m != -1 {
+        head = m;
+    }
+    [head, body, legs]
 }
 
 /// `Player.ItemIsVisuallyIncompatible` (`Player.cs:36835-36858`): an accessory
@@ -170,6 +283,12 @@ pub(crate) struct AccessorySlots {
     /// `:37325-37332`): visible items 4563 / 1987.
     pub has_unicorn_horn: bool,
     pub has_angel_halo: bool,
+    /// `Player.yoraiz0rDarkness` (`Player.cs:1996`, `:37313-37316`): a visible
+    /// Yoraiz0r's Scowl (item 3581) arms the `Extra[67]` overlay
+    /// (`PlayerDrawLayers.cs:2626-2632`). The world state also ORs head 267 in
+    /// (`SetArmorEffectVisuals` `:37504-37507`); the card preview reads this
+    /// field because its `preview_accessory_slots` has no `Player` to latch on.
+    pub yoraiz0r_darkness: bool,
     pub hand_on: i16,
     pub hand_off: i16,
     pub face: i16,
@@ -240,6 +359,7 @@ impl Default for AccessorySlots {
             leinfors_hair: false,
             has_unicorn_horn: false,
             has_angel_halo: false,
+            yoraiz0r_darkness: false,
             hand_on: -1,
             hand_off: -1,
             face: -1,
@@ -480,6 +600,11 @@ pub(crate) fn visible_accessory_slots(player: &crate::player::Player) -> Accesso
         if kind == 3929 {
             out.leinfors_hair = true;
         }
+        // `Player.cs:37313-37316`: item 3581 (Yoraiz0r's Scowl) arms
+        // `yoraiz0rDarkness` (A07-0101).
+        if kind == 3581 {
+            out.yoraiz0r_darkness = true;
+        }
         // `Player.cs:37325-37332`: a visible Unicorn Horn (4563) / Angel Halo
         // (1987) arms the 22_FaceAcc extra layers.
         if kind == 4563 {
@@ -660,6 +785,30 @@ pub(crate) fn visible_accessory_slots(player: &crate::player::Player) -> Accesso
                 }
             }
         }
+    }
+    // `A07-0208 / Player.cs:36220-36223`: Chippy's Cloak (back 38) hides while
+    // the always-animated wing set 48 draws airborne. `wings` is the visible
+    // wing slot the `UpdateVisibleAccessories` pass left (`visible_wings`).
+    if out.back == 38
+        && player.visible_wings() == 48
+        && player.should_draw_wings_that_are_always_animated(false)
+    {
+        out.back = -1;
+    }
+    // `A07-0080 / Player.cs:36224-36231`: legs 67 (Creeper Pants) and 140
+    // (Djinn's Curse / Moon Lord legs) clear the shoe slot after the
+    // `SetMatch` leg rewrites and before the werewolf/merman look overwrites
+    // the trio. `c_shoe` stays (the C# only writes `shoe = 0`).
+    let legs = set_match_armor_slots(
+        player,
+        [
+            crate::registry::get(armor[0]).map_or(-1, |d| d.head_slot),
+            body,
+            crate::registry::get(armor[2]).map_or(-1, |d| d.leg_slot),
+        ],
+    )[2];
+    if legs == 67 || legs == 140 {
+        out.shoe = 0;
     }
     // `Player.cs:36238-36245` / `:36256-36263`: behind the werewolf/merman
     // look the body-supplied capes (`flag`/`flag2`) drop out.
@@ -886,9 +1035,15 @@ pub(crate) enum PlayerPart {
     /// `DrawPlayer_21_Head`'s glow-mask / special overlays (`:2175`, `:2200`,
     /// `:2357-2418`) stamped with `cHead`.
     HelmetGlow,
-    /// `DrawPlayer_21_Head`'s plain/skin-dyed overlays (`:2344-2356`,
-    /// `:2445-2486`) stamped with `skinDyePacked`/0.
+    /// `DrawPlayer_21_Head`'s skin-dyed overlays (`:2344-2349`,
+    /// `:2445-2451`, `:2626-2632`) stamped with `skinDyePacked`: head 292
+    /// `Extra[300]`, head 205 `Extra[77]` and the Yoraiz0r's Scowl.
     HelmetOverlay,
+    /// `DrawPlayer_21_Head`'s plain overlays (`:2350-2356`, `:2452-2486`,
+    /// `:2487-2513`) whose `DrawData` leaves `shader = 0`: head 109
+    /// `Extra[276]`, head 214 `Extra[90]`, head 137 JackHat and the
+    /// baby-bird `Extra[100]` (A07-0215).
+    HelmetOverlayNoDye,
     /// `DrawPlayer_09_Wings` (`PlayerDrawLayers.cs:655-1105`): the worn
     /// wing strip's animated band (plus its glow-mask overlay).
     Wings,
@@ -938,10 +1093,20 @@ pub(crate) enum PlayerPart {
     /// `DrawPlayer_37_BeetleBuff` (`PlayerDrawLayers.cs:4130-4155`): the
     /// Beetle orb sprites — 5 trail ghosts + 1 body per live orb.
     BeetleOrb,
+    /// A07-0219 / `PlayerDrawLayers.cs:2887-2901,2964-3008`: the
+    /// `DrawTiedBalloons` (`Extra[141]`, mount 34) and `DrawMeowcartTrail`
+    /// (`Projectile[250]`, mount 33) sprites `DrawPlayer_02_MountBehindPlayer`
+    /// adds before the mount passes; plain `shader = 0`.
+    MountTrail,
     /// `DrawPlayer_01_3_BackHead` (`PlayerDrawLayers.cs:319-338`): the
     /// `ArmorHead[FrontToBackID[head]]` back layer for the six two-layer
     /// helmets.
     BackHead,
+    /// `DrawPlayer_ChippysHeadband` (`PlayerDrawLayers.cs:333-336`,
+    /// `:2690-2773`, A07-0099): the face-23 Chippy's Headband `Extra[279]`
+    /// strip `01_3_BackHead` draws after the back-head helmet (`cFace` dye,
+    /// `colorArmorHead` tint).
+    ChippysHeadband,
     /// `DrawPlayer_03_Carpet` (`:230-245`): `TextureAssets.FlyingCarpet`.
     Carpet,
     /// `DrawPlayer_03_PortableStool` (`:246-259`): `Extra[102]`.
@@ -1189,6 +1354,14 @@ pub(crate) struct PlayerCompositeState {
     /// `player.petting.isPetting && player.petting.mount` — the Chillet
     /// mounts' petting frame override (`Mount.cs:5703-5711`).
     pub(crate) petting_mount: bool,
+    /// `Player.MountFishronSpecialCounter` (`Player.cs:3004`): the Cute
+    /// Fishron's 60/420-tick special window, clamped `/ 60` into the mount
+    /// 12 `drawType 0` glow tint (`Mount.cs:5852`, A07-0214).
+    pub(crate) mount_fishron_special_counter: f32,
+    /// `Colors.CurrentLiquidColor` (`Colors.cs:97-120`): the cross-faded
+    /// current liquid colour for the mount 12 `drawType 0` glow
+    /// (`Mount.cs:5853`, A07-0214). `[0,0,0,0]` = `Color.Transparent`.
+    pub(crate) current_liquid_color: [u8; 4],
     /// `Player.head` — the equipped helmet's armor slot (−1 = none); a set
     /// slot suppresses the hair (`Head.Sets.HidesHead`,
     /// `DataStructures/PlayerDrawLayers.cs:2578`). Slot 0 is real (Familiar Wig). Slot 195
@@ -1355,6 +1528,14 @@ pub(crate) struct PlayerCompositeState {
     /// bladed-glove `(W-6|6, H-6)` vector3 origin override
     /// (`PlayerDrawLayers.cs:3204-3210`, `:3877-3880`).
     pub(crate) is_display_doll_or_inanimate: bool,
+    /// A07-0112 — `Player.HandPosition` (`Player.cs:4176-4203`) for the
+    /// display doll / hat rack: `Some` = the on-hand point, `None` = no
+    /// hand position (`DelegateMethods.Mount.NoPosition` mounts 52/54/55/56/61
+    /// or a non-doll). `ItemCheck_ApplyUseStyle` (`Player.cs:51391-51394`)
+    /// puts the held item at `HandPosition ?? Center` with the swing rotation
+    /// for the `UsesHandPositionForItemLocationOnDisplayDolls` set
+    /// (65/724/1827/3352, `ItemID.cs:78`).
+    pub(crate) hand_position_override: Option<[f32; 2]>,
     /// `PlayerDrawSet.SelectedDrawnProjectile` (`PlayerDrawSet.cs:262`).
     pub(crate) selected_drawn_projectile: Option<SelectedDrawnProjectile>,
     /// `Player.compositeFrontArm` (`Player.cs:1906`).
@@ -1473,6 +1654,15 @@ pub(crate) struct PlayerCompositeState {
     /// `Player.velocity.X`: the style-40 comet band's `velocity * -1.5`
     /// term (`PlayerDrawLayers.cs:869`).
     pub(crate) velocity_x: f32,
+    /// A07-0219 / `Player.cs:4306-4314`: `GetAdvancedShadow(i).Position` for
+    /// i = 0..=20 (the ring slots `DrawMeowcartTrail` reads,
+    /// `PlayerDrawLayers.cs:2968-2997`).
+    pub(crate) advanced_shadow_pos: [[f32; 2]; 21],
+    /// A07-0219 / `Player.cs:1884`: `availableAdvancedShadowsCount`.
+    pub(crate) advanced_shadow_count: i32,
+    /// A07-0219 / `Player.cs:3324-3334`: `Player.MountedCenter` — the
+    /// `DrawTiedBalloons` anchor (`PlayerDrawLayers.cs:2898`).
+    pub(crate) mounted_center: [f32; 2],
     /// `Player.grappling[0] >= 0`: the style-22 flame trail draws only when
     /// `grappling[0] == -1` (`PlayerDrawLayers.cs:682`).
     pub(crate) grappling: bool,
@@ -1524,6 +1714,10 @@ pub(crate) struct PlayerCompositeState {
     pub(crate) first_fractal_after_image_opacity: f32,
     /// `Player.eyeHelper.EyeFrameToShow`: the eyelid strip frame.
     pub(crate) eye_frame: i32,
+    /// `DrawPlayer_Head_GetTVScreen` (`PlayerDrawLayers.cs:2516-2539`) for the
+    /// head-271 TV screen frame: 0 off, 1 low life, 2 wet, 3 default, 4
+    /// danger, 5 town/party/lantern. Filled by [`head_tv_screen_for`].
+    pub(crate) tv_screen: i32,
     /// `Player.bodyRotation` — stock 0 for a living player (`ResetEffects`);
     /// the death ragdoll integrates it in `UpdateDead` (`Player.cs:17134`).
     pub(crate) body_rotation: f32,
@@ -1546,7 +1740,24 @@ pub(crate) struct PlayerCompositeState {
     /// `drawPlayer.Size` (`PlayerDrawSet.cs:444-445`): `(width, 42 +
     /// heightBoost)` — the light-sample height.
     pub(crate) player_size: [f32; 2],
+    /// A07-0094 — `Player.wind_for_visuals` (`Main.WindForVisuals`,
+    /// `Main.cs:2823`) and `Player.wind_in_place` (`WorldGen.InAPlaceWithWind(
+    /// Center.ToTileCoordinates(), 1, 1)`): the Witch Broom (23) trinket's
+    /// wind sway (`Mount.cs:3591-3604`).
+    pub(crate) wind_for_visuals: f32,
+    pub(crate) wind_in_place: bool,
+    /// A07-0094 — `DrillMountData.beams[i].curTileTarget` (`Mount.cs:6103-6135`):
+    /// the Drill's (8) drawType 3 mining-beam tile targets (`(-1, -1)` = none).
+    pub(crate) mount_beams: [(i32, i32); 8],
+    /// A07-0094 — `ExtraFrameMountData.frame` (`Mount.cs:5928-5965`): the
+    /// Pirate Minecart's (35) drawType 2 `Extra[142]` frame.
+    pub(crate) mount_pirate_frame: i32,
 }
+
+/// A07-0094 — the [`LayerSprite::uv`] sentinel for `TextureAssets.MagicPixel`
+/// quads (the Drill's beam lines): `push_layers`/`push_layers_fx` map it to the
+/// renderer's built-in white pixel (`r.white_uv()`).
+pub(crate) const LAYER_WHITE_UV: [f32; 4] = [-1.0, -1.0, -1.0, -1.0];
 
 /// `WeaponDrawOrder` (`PlayerDrawSet.cs:358`): which of the three
 /// `DrawPlayer_27_HeldItem` call slots the held item occupies.
@@ -1960,12 +2171,14 @@ pub(crate) const WING_GLOW_IDS: [u16; 7] = [92, 181, 183, 213, 251, 272, 366];
 /// `Item.glow_mask` sheets of the drawable (non-`noUseGraphic`, `useStyle`/
 /// `holdStyle` non-zero) held items the `PlayerDrawLayers.cs:3499-3510` glow
 /// pass reads: 5/10/36/38/93/98/129/178/194/196/197/198/218/227/234/238/244/
-/// 328/355/372/373 (incl. the 3870 staff's 238, `:3437-3441`). The atlas
+/// 328/355/372/373 (incl. the 3870 staff's 238, `:3437-3441`); 308 is head
+/// 269's FrontShoulder overlay (`:107-117`, `:3800-3810`, A07-0091). The atlas
 /// packer and `make_player_assets` both walk this list.
-pub(crate) const PLAYER_GLOW_IDS: [u16; 59] = [
+pub(crate) const PLAYER_GLOW_IDS: [u16; 61] = [
     5, 10, 15, 16, 17, 36, 38, 41, 93, 96, 98, 129, 178, 184, 187, 194, 195, 196, 197, 198, 199,
     208, 209, 212, 218, 220, 227, 234, 238, 240, 242, 244, 245, 249, 250, 256, 273, 274, 301, 302,
-    303, 304, 305, 306, 307, 309, 328, 331, 332, 355, 357, 363, 364, 367, 372, 373, 375, 376, 378,
+    303, 304, 305, 306, 307, 308, 309, 328, 331, 332, 355, 357, 363, 364, 365, 367, 372, 373, 375,
+    376, 378,
 ];
 
 /// Look up a `GlowMask[id]` sheet from [`PlayerAssets::player_glow`].
@@ -2038,10 +2251,20 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
     // `PlayerDrawSet.Position` includes `gfxOffY` (`LegacyPlayerRenderer.cs:
     // 468`), so the wing anchor rides it too (all other layers do).
     let base = wing_vector([s.origin[0], s.origin[1] + s.gfx_off_y]);
+    // `A07-0081 / PlayerDrawLayers.cs:763,839`: styles 34 and 48 anchor on
+    // `drawinfo.Position + drawPlayer.Size / 2f` (the live hitbox size
+    // `42 + heightBoost`), NOT on `vector` (whose Y folds `height - 21` and
+    // cancels `heightBoost`). `Position` already carries `gfxOffY`.
+    let center = [
+        s.position[0] + s.player_size[0] * 0.5,
+        s.position[1] + s.player_size[1] * 0.5,
+    ];
     let mut out = Vec::new();
     // `drawinfo.stealth *= drawinfo.stealth` (`PlayerDrawLayers.cs:758/851/
-    // 966/972`): the translucent arms scale by stealth squared.
-    let stealth2 = s.stealth * s.stealth;
+    // 966/972`): the translucent arms scale by stealth squared. A07-0054:
+    // `drawinfo.stealth` is the derived `draw_stealth(s)`, not raw Player.stealth.
+    let ds = draw_stealth(s);
+    let stealth2 = ds * ds;
     if s.wings == 40 {
         // `PlayerDrawLayers.cs:849-895` — the style-40 comet: a 14-row sheet
         // (`Frame(1, 14, 0, k)`, 2-px crop), 6 sub-bands grounded
@@ -2111,11 +2334,11 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
         28 => (4, [base[0], base[1] + 19.0 * grav], true, [1.0, 1.0, 1.0, 1.0]),
         // `:700-724` — Starboard Rainbow: 6 rows at (0,22), white.
         45 => (6, [base[0], base[1] + 22.0 * grav], false, [1.0, 1.0, 1.0, 1.0]),
-        // `:725-743` — 6 rows, centred with the -4 x pull,
+        // `:725-743` — 6 rows, `Position + Size/2 - 4·dir`,
         // `(250,250,250,100·stealth)`.
         34 => (
             6,
-            [base[0] - 4.0 * dir, base[1]],
+            [center[0] - 4.0 * dir, center[1]],
             true,
             [
                 250.0 / 255.0 * stealth2,
@@ -2155,8 +2378,8 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
             true,
             body_color(s),
         ),
-        // `:803-819` — 8 rows at (4,0), -4 x pull.
-        48 => (8, [base[0] + 4.0 * dir - 4.0 * dir, base[1]], true, body_color(s)),
+        // `:803-819` — 8 rows at `Position + Size/2 + (4,0)·Directions - 4·dir`.
+        48 => (8, [center[0] + 4.0 * dir - 4.0 * dir, center[1]], true, body_color(s)),
         // `:883-896` — 11 rows at the vector, -4 x pull.
         50 => (11, [base[0] - 4.0 * dir, base[1]], false, body_color(s)),
         // `:864-882` — 6 rows at (-6,-7).
@@ -2208,13 +2431,13 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
         // `:953-957` — alpha `160*stealth`, then the whole colour `*= 0.9` (the
         // multiply scales alpha too: 160*0.9 = 144 at stealth 1).
         6 => {
-            color[3] = 160.0 / 255.0 * s.stealth;
+            color[3] = 160.0 / 255.0 * ds;
             for c in &mut color {
                 *c *= 0.9;
             }
         }
-        31 => color[3] = 220.0 / 255.0 * s.stealth,
-        32 => color[3] = 127.0 / 255.0 * s.stealth,
+        31 => color[3] = 220.0 / 255.0 * ds,
+        32 => color[3] = 127.0 / 255.0 * ds,
         // `:976-979`: `if (wings == 11 && color9.A > Main.gFade) color9.A =
         // Main.gFade`. `color9.A` already carries `(1−shadow)` through
         // `GetImmuneAlphaPure`, i.e. `apply_shadow`; pre-divide so the pass
@@ -2275,7 +2498,7 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
         if let Some(fl) = a.item_flame_1866 {
             let band_h = (tex.h as i32 / 7) as f32;
             let f_origin = [(tex.w as i32 / 2) as f32, (tex.h as i32 / 14) as f32];
-            let mut f = s.stealth;
+            let mut f = ds;
             for i in 0..7usize {
                 f = f * f * (1.0 - s.shadow);
                 let rgb = ((250 - 10 * i) as f32 * f) as u8;
@@ -2315,7 +2538,7 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
                 pos: [anchor[0] - o_origin[0], anchor[1] - o_origin[1]],
                 size: [ov.w, o_band],
                 uv: flip_uv(wing_uv(&ov, 7, frame), dir < 0.0),
-                color: [s.stealth, s.stealth, s.stealth, s.stealth],
+                color: [ds, ds, ds, ds],
                 rotation: 0.0,
                 dye: 0,
             });
@@ -2381,15 +2604,18 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
             e_uv[3] = e_uv[1] + dv * ((e_band - 2.0) / e_band);
             let e_size = [ex.w - 2.0, e_band - 2.0];
             let e_origin = [e_size[0] / 2.0, e_size[1] / 2.0];
+            // `Lerp(colorArmorBody, White, 0.5)` (`color_armor_body` carries the
+            // A07-0085 body 177/190 override and the A07-0088 knife scaling).
+            let bc = body_color(s);
             out.push(LayerSprite {
                 part: PlayerPart::Wings,
                 pos: [anchor[0] - e_origin[0], anchor[1] - e_origin[1]],
                 size: e_size,
                 uv: flip_uv(e_uv, dir < 0.0),
                 color: [
-                    (s.light[0] + 1.0) * 0.5,
-                    (s.light[1] + 1.0) * 0.5,
-                    (s.light[2] + 1.0) * 0.5,
+                    (bc[0] + 1.0) * 0.5,
+                    (bc[1] + 1.0) * 0.5,
+                    (bc[2] + 1.0) * 0.5,
                     1.0,
                 ],
                 rotation: 0.0,
@@ -2428,18 +2654,18 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
             let mut copy = base_layer;
             copy.pos = [main_pos[0] + orbit * cs, main_pos[1] + orbit * sn];
             copy.color = [
-                rgb[0] * s.stealth * 0.5,
-                rgb[1] * s.stealth * 0.5,
-                rgb[2] * s.stealth * 0.5,
+                rgb[0] * ds * 0.5,
+                rgb[1] * ds * 0.5,
+                rgb[2] * ds * 0.5,
                 0.0,
             ];
             out.push(copy);
         }
         let mut center = base_layer;
         center.color = [
-            rgb[0] * s.stealth,
-            rgb[1] * s.stealth,
-            rgb[2] * s.stealth,
+            rgb[0] * ds,
+            rgb[1] * ds,
+            rgb[2] * ds,
             0.0,
         ];
         out.push(center);
@@ -2493,7 +2719,7 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
                     dye: 0,
                 });
                 let spin_y = 2.0 - s.shadow * 2.0;
-                let c = 127.0 / 255.0 * s.stealth;
+                let c = 127.0 / 255.0 * ds;
                 for m in 0..4i32 {
                     let ang = std::f32::consts::PI / 2.0 * m as f32;
                     let (sn, cs) = ang.sin_cos();
@@ -2545,7 +2771,161 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
 
 /// `colorArmorBody` in the state's no-GlobalBrightness form.
 fn body_color(s: &PlayerCompositeState) -> [f32; 4] {
-    [s.light[0], s.light[1], s.light[2], 1.0]
+    color_armor_body(s)
+}
+
+/// A07-0085 / `PlayerDrawSet.cs:582-593`: `colorArmorHead` — heads 171/189
+/// override the light sample with `GetImmuneAlphaPure((250,250,250,255),
+/// shadow)` (`b = (byte)(62.5 * (1 + 3)) = 250`). Shadow rides `apply_shadow`.
+fn color_armor_head(s: &PlayerCompositeState) -> [f32; 4] {
+    let c = match s.head_armor {
+        171 | 189 => [250.0 / 255.0, 250.0 / 255.0, 250.0 / 255.0, 1.0],
+        _ => tint(s.light_head, ARMOR_WHITE),
+    };
+    armor_stealth_color(s, c)
+}
+
+/// A07-0085 / `PlayerDrawSet.cs:689-731`: `colorArmorBody` — bodies 177/190
+/// override the light sample with `GetImmuneAlphaPure((250,250,250,255),
+/// shadow)` (`b = (byte)(62.5 * (1 + 3)) = 250`).
+fn color_armor_body(s: &PlayerCompositeState) -> [f32; 4] {
+    let c = match s.body_armor {
+        177 | 190 => [250.0 / 255.0, 250.0 / 255.0, 250.0 / 255.0, 1.0],
+        _ => tint(s.light, ARMOR_WHITE),
+    };
+    armor_stealth_color(s, c)
+}
+
+/// A07-0088 / A07-0089 / `PlayerDrawSet.cs:1563-1624`: holding the Psycho
+/// Knife (3106) or active shroomite stealth rewrites `colorArmorHead`/`Body`/
+/// `Legs` per channel in byte space: R/G/A *= num (`max(stealth, 0.03)`,
+/// clamped to >= 0, then shadow-clamped) and B *= numB =
+/// `(1 + 10 * raw) / 11`.
+///
+/// A07-0090 / `PlayerDrawSet.cs:1647-1666`: vortex stealth multiplies each
+/// armor colour by `Lerp(One, (0, 0.12, 0.16, 0), 1 - num29)` via
+/// `MultiplyRGBA` (`num29 = max(stealth, 0.03)`, shadow-clamped).
+///
+/// The branches are else-if in the C#: 3106 beats shroomite beats vortex.
+fn armor_stealth_color(s: &PlayerCompositeState, color: [f32; 4]) -> [f32; 4] {
+    if !(s.item_type == 3106 || s.shroomite_stealth || s.set_vortex) {
+        return color;
+    }
+    let to_bytes = |c: [f32; 4]| -> [u8; 4] {
+        [
+            (c[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (c[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (c[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (c[3].clamp(0.0, 1.0) * 255.0).round() as u8,
+        ]
+    };
+    let from_bytes = |b: [u8; 4]| -> [f32; 4] {
+        [
+            b[0] as f32 / 255.0,
+            b[1] as f32 / 255.0,
+            b[2] as f32 / 255.0,
+            b[3] as f32 / 255.0,
+        ]
+    };
+    if s.item_type == 3106 || s.shroomite_stealth {
+        let raw = if (s.stealth as f64) < 0.03 {
+            0.03
+        } else {
+            s.stealth
+        };
+        let num_b = (1.0 + raw * 10.0) / 11.0;
+        let mut num = raw;
+        if num < 0.0 {
+            num = 0.0;
+        }
+        if !(num < 1.0 - s.shadow) && s.shadow > 0.0 {
+            num = s.shadow * 0.5;
+        }
+        let b = to_bytes(color);
+        return from_bytes([
+            (b[0] as f32 * num) as i32 as u8,
+            (b[1] as f32 * num) as i32 as u8,
+            (b[2] as f32 * num_b) as i32 as u8,
+            (b[3] as f32 * num) as i32 as u8,
+        ]);
+    }
+    let mut num29 = if (s.stealth as f64) < 0.03 {
+        0.03
+    } else {
+        s.stealth
+    };
+    if num29 < 0.0 {
+        num29 = 0.0;
+    }
+    if !(num29 < 1.0 - s.shadow) && s.shadow > 0.0 {
+        num29 = s.shadow * 0.5;
+    }
+    let t = 1.0 - num29;
+    // `new Color(Vector4.Lerp(Vector4.One, (0, 0.12, 0.16, 0), 1 - num29))`.
+    let second = [
+        (num29 * 255.0) as i32 as u8,
+        ((1.0 - 0.88 * t) * 255.0) as i32 as u8,
+        ((1.0 - 0.84 * t) * 255.0) as i32 as u8,
+        (num29 * 255.0) as i32 as u8,
+    ];
+    from_bytes(crate::render::special_tiles::xna_multiply_rgba(
+        to_bytes(color),
+        second,
+    ))
+}
+
+/// A07-0084 / `PlayerDrawSet.cs:1562-1688`: the squared stealth multiplier
+/// of the `Color.Multiply(color, num²)` families (glow colours, floating
+/// tube, display-doll skin, body colours). `num` is `num25`/`num27`/`num29`:
+/// `max(stealth, 0.03)` then the shadow clamp `!(n < 1 - shadow) && shadow > 0
+/// -> n = shadow * 0.5`. No stealth branch = 1.0.
+fn stealth_color_scale(s: &PlayerCompositeState) -> f32 {
+    if !(s.item_type == 3106 || s.shroomite_stealth || s.set_vortex) {
+        return 1.0;
+    }
+    let mut n = if (s.stealth as f64) < 0.03 {
+        0.03
+    } else {
+        s.stealth
+    };
+    if n < 0.0 {
+        n = 0.0;
+    }
+    if !(n < 1.0 - s.shadow) && s.shadow > 0.0 {
+        n = s.shadow * 0.5;
+    }
+    n * n
+}
+
+/// `Color.Multiply(color, scale)` in XNA byte space (`A07-0084`/`A07-0086`):
+/// when no stealth branch is active the colour is returned untouched. The
+/// float -> byte step rounds so a port colour stored as `k / 255.0` recovers
+/// the exact byte `k` before the truncating XNA multiply.
+fn stealth_color_mul(s: &PlayerCompositeState, color: [f32; 4]) -> [f32; 4] {
+    let scale = stealth_color_scale(s);
+    if scale == 1.0 {
+        return color;
+    }
+    let b = [
+        (color[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (color[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (color[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (color[3].clamp(0.0, 1.0) * 255.0).round() as u8,
+    ];
+    let out = crate::render::special_tiles::xna_scale_color(b, scale);
+    [
+        out[0] as f32 / 255.0,
+        out[1] as f32 / 255.0,
+        out[2] as f32 / 255.0,
+        out[3] as f32 / 255.0,
+    ]
+}
+
+/// A07-0086 / `PlayerDrawSet.cs:1583-1593`: the ten body colours
+/// (`colorEyeWhites`..`colorLegs`) are `Color.Multiply(color, num²)`; this is
+/// `tint(light, part)` followed by that multiply (including alpha).
+fn body_tint(s: &PlayerCompositeState, c: [f32; 3], part: [f32; 3]) -> [f32; 4] {
+    stealth_color_mul(s, tint(c, part))
 }
 
 /// `GetLunaGlowColor`'s `miscCounter` remap (`PlayerDrawLayers.cs:189-191`):
@@ -2568,25 +2948,27 @@ fn luna_glow_scale(s: &PlayerCompositeState) -> f32 {
 /// arm rides the whole-set `apply_shadow` pass (like `GetImmuneAlphaPure`),
 /// except 43 which is drawn only at shadow 0.
 fn wing_glow_color(s: &PlayerCompositeState) -> [f32; 4] {
-    let stealth2 = s.stealth * s.stealth;
+    // A07-0054: derived `drawinfo.stealth`.
+    let ds = draw_stealth(s);
+    let stealth2 = ds * ds;
     match s.wings {
         // `:1020/1038`: `(255,255,255,127) * stealth * (1−shadow)`.
         27 | 30 => [
-            s.stealth,
-            s.stealth,
-            s.stealth,
-            127.0 / 255.0 * s.stealth,
+            ds,
+            ds,
+            ds,
+            127.0 / 255.0 * ds,
         ],
         // `:1072/1101`: zero-alpha colour scaled by `stealth`.
-        32 | 36 => [s.stealth, s.stealth, s.stealth, 0.0],
+        32 | 36 => [ds, ds, ds, 0.0],
         // `:1044`: `ArkhalisColor * stealth * (1−shadow)`.
         38 => {
             let u = s.under_shirt_color;
             [
-                u[0] * s.stealth,
-                u[1] * s.stealth,
-                u[2] * s.stealth,
-                180.0 / 255.0 * s.stealth,
+                u[0] * ds,
+                u[1] * ds,
+                u[2] * ds,
+                180.0 / 255.0 * ds,
             ]
         }
         // `:999-1005`: `Color.Multiply(new Color(230,230,230,60), scale2)`
@@ -2604,7 +2986,7 @@ fn wing_glow_color(s: &PlayerCompositeState) -> [f32; 4] {
         // supplies the `GetImmuneAlphaPure` `(1−shadow)`.
         47 => {
             let f = stealth2 * (1.0 - s.shadow.clamp(0.0, 1.0));
-            let a = if s.stealth == 1.0 && s.shadow == 0.0 {
+            let a = if ds == 1.0 && s.shadow == 0.0 {
                 180.0 / 255.0
             } else {
                 0.0
@@ -2975,32 +3357,73 @@ fn head_frame_uv(tex: &BgTex, row: u32, dy_px: f32, h_px: f32) -> [f32; 4] {
     [full[0], v0, full[2], v0 + dv * h_px]
 }
 
+/// `Main.mouseTextColor` pulse: `n = (mouseTextColor / 255)^2`
+/// (`PlayerDrawSet.cs:557-559`, `:617-619`, `:675-677`).
+fn mouse_text_pulse(s: &PlayerCompositeState) -> f32 {
+    let m = s.mouse_text_color as f32 / 255.0;
+    m * m
+}
+
+/// `DrawPlayer_Head_GetTVScreen` (`PlayerDrawLayers.cs:2516-2539`) for the
+/// head-271 TV frame: 0 = off (evil zone), 1 = low life, 2 = wet, 3 = default,
+/// 4 = danger, 5 = town/party/lantern. The port `Player` carries the low-life
+/// (`hp <= statLifeMax2 / 4`), graveyard and wet gates; `NPC.AnyDanger`, the
+/// Corrupt/Crimson zones and the town/party/lantern flags are world state the
+/// draw call does not get (the same stand-in as the map-head icon).
+pub(crate) fn head_tv_screen_for(player: &crate::player::Player) -> i32 {
+    if player.hp <= player.stat_life_max2 / 4 {
+        1
+    } else if player.zone_graveyard {
+        0
+    } else if player.wet {
+        2
+    } else {
+        3
+    }
+}
+
 /// `PlayerDrawSet.cs:521-640`: `(headGlowMask, headGlowColor)` for the head
-/// slot. `-1` = no glow overlay. The dynamic mouse-text/Luna/Chicken-Bones
-/// colours are stand-ins for the port's missing globals.
+/// slot. `-1` = no glow overlay. A07-0082/A07-0083: the mouse-text pulse
+/// (268/282), the Chicken-Bones glow (284 → 365) and the Luna glow (292 → 378).
 fn head_glow_info(s: &PlayerCompositeState) -> (i32, [f32; 4]) {
     let g = |v: f32, a: f32| [v, v, v, a];
-    match s.head_armor {
+    let n = mouse_text_pulse(s);
+    let (id, c) = match s.head_armor {
         169 => (15, g(250.0 / 255.0, 0.0)),
         216 => (256, g(127.0 / 255.0, 0.0)),
         210 => (242, g(127.0 / 255.0, 0.0)),
         214 => (245, [s.under_shirt_color[0], s.under_shirt_color[1], s.under_shirt_color[2], 180.0 / 255.0]),
         240 => (273, g(230.0 / 255.0, 60.0 / 255.0)),
         267 => (301, g(230.0 / 255.0, 60.0 / 255.0)),
-        268 => (302, g(1.0, 0.0)),
+        // `:557-559`: `new Color(255, 255, 255) * n` — the alpha pulses too.
+        268 => (302, g(n, n)),
         269 => (304, [200.0 / 255.0, 200.0 / 255.0, 200.0 / 255.0, 1.0]),
         270 => (305, [200.0 / 255.0, 200.0 / 255.0, 200.0 / 255.0, 150.0 / 255.0]),
+        // `:571-575`: head 271's TV screen (`Color.White`; the frame arm is in
+        // the head layer).
+        271 => (309, g(1.0, 1.0)),
         170 => (16, g(250.0 / 255.0, 0.0)),
         189 => (184, g(250.0 / 255.0, 0.0)),
         175 => (41, g(1.0, 0.0)),
         193 => (209, g(1.0, 127.0 / 255.0)),
         109 => (208, g(1.0, 0.0)),
         178 => (96, g(1.0, 0.0)),
-        282 => (357, g(1.0, 0.0)),
+        // `:617-619`: `new Color(255, 255, 255, 0) * n`.
+        282 => (357, g(n, 0.0)),
+        // `:621-625`: `GetChickenBonesGlowColor(scaleByShadow: false)`.
+        284 => (365, chicken_bones_glow(s)),
+        // `:636-640`: `GetLunaGlowColor(scaleByShadow: false)`.
+        292 => {
+            let v = luna_glow_scale(s);
+            (378, [v, v, v, 100.0 / 255.0 * v])
+        }
         285 => (367, g(1.0, 0.0)),
         291 => (375, g(1.0, 1.0)),
         _ => (-1, [0.0, 0.0, 0.0, 0.0]),
-    }
+    };
+    // A07-0084: headGlowColor = Color.Multiply(headGlowColor, num²)
+    // (`PlayerDrawSet.cs:1596`).
+    (id, stealth_color_mul(s, c))
 }
 
 /// `PlayerSleepingHelper.SetOffsetbyBed` (`PlayerSleepingHelper.cs:226-279`),
@@ -3303,11 +3726,12 @@ fn legs_glow(
 /// `b14 = (byte)(127 * (1 + num5)) = 252`. The shadow alpha rides the
 /// whole-set [`apply_shadow`] pass.
 fn color_armor_legs(s: &PlayerCompositeState) -> [f32; 4] {
-    match s.leg_armor {
+    let c = match s.leg_armor {
         112 => [250.0 / 255.0, 250.0 / 255.0, 250.0 / 255.0, 1.0],
         130 => [252.0 / 255.0, 252.0 / 255.0, 252.0 / 255.0, 1.0],
         _ => tint(s.light_legs, ARMOR_WHITE),
-    }
+    };
+    armor_stealth_color(s, c)
 }
 
 /// `GetChickenBonesGlowColor(ref drawinfo, scaleByShadow: true)`
@@ -3345,7 +3769,9 @@ fn chicken_bones_robe_glow(s: &PlayerCompositeState) -> [f32; 4] {
     // `GetImmuneAlphaPure` (`Player.cs:54903-54915`): `Color.Multiply(c1, keep)`.
     let c2 = crate::render::special_tiles::xna_scale_color(c1, keep);
     // `DrawLongCoat` (`:1833-1835`): `Color.Multiply(c2, stealth² * (1 - shadow))`.
-    let n = s.stealth * s.stealth * keep;
+    // A07-0054: derived `drawinfo.stealth`.
+    let ds = draw_stealth(s);
+    let n = ds * ds * keep;
     let c3 = crate::render::special_tiles::xna_scale_color(c2, n);
     let f = |b: u8| b as f32 / 255.0 / keep;
     [f(c3[0]), f(c3[1]), f(c3[2]), f(c3[3])]
@@ -3353,8 +3779,9 @@ fn chicken_bones_robe_glow(s: &PlayerCompositeState) -> [f32; 4] {
 
 /// `PlayerDrawSet.cs:641-745`: the `bodyGlowColor`/`armGlowColor` a composite
 /// body sets for its `DrawCompositeArmorPiece` overlays (body 175/237 are
-/// body-only; 208/227/238/260/239/190/176/194/179 both). The `Main.mouseTextColor`
-/// pulse (237) is at its 255 white value. Returns the 0..1 tint.
+/// body-only; 208/227/238/260/239/190/176/194/179 both). Body 237 pulses with
+/// `Main.mouseTextColor` (`(mouse/255)^2`, alpha included). Returns the 0..1
+/// tint.
 fn composite_glow_color(
     s: &PlayerCompositeState,
     body_index: i16,
@@ -3367,7 +3794,11 @@ fn composite_glow_color(
             [u[0], u[1], u[2], 180.0 / 255.0]
         }
         227 => [230.0 / 255.0, 230.0 / 255.0, 230.0 / 255.0, 60.0 / 255.0],
-        237 if torso => [1.0, 1.0, 1.0, 1.0],
+        // `:675-677`: `new Color(255, 255, 255) * n` — the alpha pulses too.
+        237 if torso => {
+            let n = mouse_text_pulse(s);
+            [n, n, n, n]
+        }
         238 | 260 => [1.0, 1.0, 1.0, 1.0],
         239 => [200.0 / 255.0, 200.0 / 255.0, 200.0 / 255.0, 150.0 / 255.0],
         190 | 176 => [250.0 / 255.0, 250.0 / 255.0, 250.0 / 255.0, 0.0],
@@ -3375,7 +3806,57 @@ fn composite_glow_color(
         179 => [1.0, 1.0, 1.0, 0.0],
         _ => return None,
     };
-    Some(c)
+    // A07-0084: bodyGlowColor / armGlowColor = Color.Multiply(color, num²)
+    // (`PlayerDrawSet.cs:1597-1598`).
+    Some(stealth_color_mul(s, c))
+}
+
+/// A07-0091 / `PlayerDrawLayers.cs:107-117` (composite armor `FrontShoulder`)
+/// and `:3800-3810` (no-armor shoulder): head 269 draws `Extra[214]` (tinted
+/// `colorArmorHead`) and `GlowMask[308]` (tinted `headGlowColor`) at the head
+/// anchor — helmet offset + mount head nudge — rotated by `headRotation` with
+/// the default `playerEffect` flips, both stamped `cHead` (`HelmetGlow`'s dye).
+fn push_head_269_shoulder(out: &mut Vec<LayerSprite>, s: &PlayerCompositeState, a: &PlayerAssets) {
+    if s.head_armor != 269 {
+        return;
+    }
+    let face_head = alt_face_head(s.head_armor, s.face_head);
+    let helmet_off = helmet_draw_offset_full(
+        s.head_armor,
+        s.hair_style,
+        face_head,
+        s.mount.map_or(-1, |m| m.id),
+        s.facing,
+        s.grav_dir,
+    );
+    let mount_pos = mount_head_offset(s);
+    let mut pos = part_pos(s, seat_drop(s), HEAD_PIVOT, s.head_rotation);
+    pos[0] += helmet_off[0] + mount_pos[0];
+    pos[1] += helmet_off[1] + mount_pos[1];
+    let flip = s.facing < 0.0;
+    let grav_flip = s.grav_dir < 0.0;
+    let uv = |t: &BgTex| flip_uv_v(flip_uv(player_frame_uv(t, s.body_frame), flip), grav_flip);
+    let (_, glow_color) = head_glow_info(s);
+    push_part_h(
+        out,
+        PlayerPart::HelmetGlow,
+        a.extra_214,
+        |t| uv(t),
+        pos,
+        s.head_rotation,
+        color_armor_head(s),
+        56.0,
+    );
+    push_part_h(
+        out,
+        PlayerPart::HelmetGlow,
+        player_glow_tex(a, 308),
+        |t| uv(t),
+        pos,
+        s.head_rotation,
+        glow_color,
+        56.0,
+    );
 }
 
 /// `DrawCompositeArmorPiece` (`PlayerDrawLayers.cs:40-162`): the base
@@ -3406,7 +3887,7 @@ fn push_composite_armor_piece(
         |t| flip_uv(player_cell_uv(t, cell.0, cell.1), flip),
         pos,
         rotation,
-        tint(s.light, ARMOR_WHITE),
+        color_armor_body(s),
     );
     if let Some(color) = composite_glow_color(s, body_index, torso) {
         let copies = if body_index == 227 { 2 } else { 1 };
@@ -3444,6 +3925,14 @@ fn push_composite_armor_piece(
             }
         }
     }
+    // A07-0091 / `PlayerDrawLayers.cs:107-117`: a composite piece drawn in the
+    // FrontShoulder context carries head 269's Extra[214] + GlowMask[308].
+    if matches!(
+        part,
+        PlayerPart::FrontShoulderArmor | PlayerPart::FrontShoulderCoat
+    ) {
+        push_head_269_shoulder(out, s, a);
+    }
     match body_index {
         251 => {
             if let Some(glow) = player_glow_tex(a, 364) {
@@ -3461,7 +3950,9 @@ fn push_composite_armor_piece(
         }
         259 => {
             if let Some(glow) = player_glow_tex(a, 376) {
-                let n = s.stealth * s.stealth * (1.0 - s.shadow.clamp(0.0, 1.0));
+                // A07-0054: derived `drawinfo.stealth`.
+                let ds = draw_stealth(s);
+                let n = ds * ds * (1.0 - s.shadow.clamp(0.0, 1.0));
                 push_part(
                     out,
                     part,
@@ -3515,7 +4006,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             |t| flip_uv(player_frame_uv(t, 0), flip),
             part_pos(s, shift, [0.0, 0.0], 0.0),
             0.0,
-            tint(s.light_legs, ARMOR_WHITE),
+            stealth_color_mul(s, tint(s.light_legs, ARMOR_WHITE)),
         );
     }
     // 12_Skin_Composite: torso skin, leg skin, back-arm stack.
@@ -3535,7 +4026,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         },
         part_pos(s, shift, [0.0, 0.0], 0.0),
         0.0,
-        tint(s.light, s.skin_color),
+        body_tint(s, s.light, s.skin_color),
     );
     // `DrawPlayer_12_Skin`'s bottom-skin block (`PlayerDrawLayers.cs:1150-1157`):
     // seated the leg-skin piece goes through `DrawSittingLegs`. The layer is
@@ -3553,7 +4044,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 PlayerPart::LegsSkin,
                 a.legs,
                 s,
-                tint(s.light_legs, s.skin_color),
+                body_tint(s, s.light_legs, s.skin_color),
                 s.leg_armor,
                 true,
                 [0.0, 0.0],
@@ -3567,7 +4058,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 |t| flip_uv(player_frame_uv(t, s.leg_frame), flip),
                 part_pos(s, 0.0, [0.0, 0.0], 0.0),
                 0.0,
-                tint(s.light_legs, s.skin_color),
+                body_tint(s, s.light_legs, s.skin_color),
             );
         }
     }
@@ -3586,7 +4077,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         |t| flip_uv(player_cell_uv(t, back_cell.0, back_cell.1), flip),
         back_pos,
         back_rotation,
-        tint(s.light, s.skin_color),
+        body_tint(s, s.light, s.skin_color),
     );
     // The under-skin layer (`Players[skinVar, 5]`, body-skin tint) rides on
     // BOTH armor paths, right behind the arm skin: with a chest armor the
@@ -3607,7 +4098,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         |t| flip_uv(player_cell_uv(t, back_cell.0, back_cell.1), flip),
         back_pos,
         back_rotation,
-        tint(s.light, s.skin_color),
+        body_tint(s, s.light, s.skin_color),
     );
     // The under-shirt sleeve (`Players[8]`, `colorUnderShirt`) and the shirt
     // sleeve (`Players[13]`) live in the `!flag3` block inside `if (flag)`
@@ -3620,7 +4111,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         |t| flip_uv(player_cell_uv(t, back_cell.0, back_cell.1), flip),
         back_pos,
         back_rotation,
-        tint(s.light, s.under_shirt_color),
+        body_tint(s, s.light, s.under_shirt_color),
     );
     // `PlayerDrawLayers.cs:1402`: `DrawPlayer_12_1_BalloonFronts` sits between
     // the `Players[8]` under-shirt sleeve and the `Players[13]` shirt sleeve.
@@ -3636,7 +4127,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         |t| flip_uv(player_cell_uv(t, back_cell.0, back_cell.1), flip),
         back_pos,
         back_rotation,
-        tint(s.light, s.shirt_color),
+        body_tint(s, s.light, s.shirt_color),
     );
     // The armor pieces close the back-arm stack: the back shoulder at the
     // body anchor and the back arm over the skin arm
@@ -3678,7 +4169,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                     },
                     part_pos(s, shift, [0.0, 0.0], 0.0),
                     0.0,
-                    tint(s.light, ARMOR_WHITE),
+                    color_armor_body(s),
                 );
             }
         }
@@ -3710,7 +4201,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 |t| flip_uv(player_cell_uv(t, back_cell.0, back_cell.1), flip),
                 back_pos,
                 back_rotation,
-                tint(s.light, ARMOR_WHITE),
+                color_armor_body(s),
             );
         }
     }
@@ -3769,7 +4260,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             |t| flip_uv(player_cell_uv(t, back_cell.0, back_cell.1), flip),
             back_pos,
             back_rotation,
-            tint(s.light, ARMOR_WHITE),
+            color_armor_body(s),
         );
     }
     // `PlayerDrawLayers.cs:1429-1437`: `drawingFootball` draws the carried
@@ -3793,7 +4284,9 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 flip_uv(sheet_px_uv(&tex, 0.0, 0.0, frame_w, frame_h), flip),
                 grav_flip,
             );
-            let rotation = back_rotation + std::f32::consts::FRAC_PI_4 * dir;
+            // A07-0209 / `PlayerDrawLayers.cs:1309,1436`: the football sprite
+            // rotates by `bodyRotation`, NOT the composite back-arm `rotation`.
+            let rotation = s.body_rotation + std::f32::consts::FRAC_PI_4 * dir;
             let size = [frame_w * 0.8, frame_h * 0.8];
             let origin = [size[0] * 0.5, size[1] * 0.5];
             let (sn, cs) = rotation.sin_cos();
@@ -3805,7 +4298,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 ],
                 size,
                 uv,
-                color: tint(s.light, ARMOR_WHITE),
+                color: color_armor_body(s),
                 rotation,
                 dye: 0,
             });
@@ -3819,6 +4312,56 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     let legs_offset = legs_draw_offset(s.leg_armor, s.facing);
     let leg_base = part_pos(s, 0.0, [0.0, 0.0], 0.0);
     let leg_pos = [leg_base[0] + legs_offset[0], leg_base[1] + legs_offset[1]];
+    // A07-0087 / `LegacyPlayerRenderer.cs:195-204`: a robe body (`wearsRobe`
+    // && body != 166) draws `14_Shoes` BEFORE `13_Leggings`; every other body
+    // draws the leggings first.
+    let shoes_before_legs = s.wears_robe && s.body_armor != 166;
+    // `DrawPlayer_14_Shoes` (`PlayerDrawLayers.cs:1709-1727`): the accessory
+    // shoe layer, gated `shoe > 0 && < Count && !ShouldOverrideLegs_CheckPants`;
+    // `GetShoeDrawOffset` (`Player.cs:4917-4925`) lifts shoes 27-30 by
+    // `(0, 2) * Directions` = `(0, 2 * gravDir)`.
+    let push_acc_shoes = |out: &mut Vec<LayerSprite>| {
+        if s.shoe_acc > 0
+            && (s.shoe_acc as i32) < crate::id_tables::ARMOR_SHOE_COUNT
+            && !crate::id_tables::legs_override_pants(s.leg_armor, s.shoe_acc)
+        {
+            let shoe_off = if matches!(s.shoe_acc, 27 | 28 | 29 | 30) {
+                2.0 * if s.grav_dir < 0.0 { -1.0 } else { 1.0 }
+            } else {
+                0.0
+            };
+            // `DrawPlayer_14_Shoes` (`:1724`) does NOT add `legsOffset` (unlike
+            // `13_Leggings`, `:1498`): the shoe anchor is the bare body position
+            // plus the `GetShoeDrawOffset` lift.
+            let shoe_pos = [leg_base[0], leg_base[1] + shoe_off];
+            if s.sitting {
+                push_sitting_legs(
+                    &mut *out,
+                    PlayerPart::AccShoes,
+                    a.acc_shoe.get(s.shoe_acc as usize).copied().flatten(),
+                    s,
+                    color_armor_legs(s),
+                    s.leg_armor,
+                    false,
+                    [0.0, shoe_off],
+                    0,
+                );
+            } else {
+                push_part(
+                    &mut *out,
+                    PlayerPart::AccShoes,
+                    a.acc_shoe.get(s.shoe_acc as usize).copied().flatten(),
+                    |t| flip_uv(player_frame_uv(t, s.leg_frame), flip),
+                    shoe_pos,
+                    0.0,
+                    color_armor_legs(s),
+                );
+            }
+        }
+    };
+    if shoes_before_legs {
+        push_acc_shoes(&mut out);
+    }
     // `PlayerDrawLayers.cs:1466/1540`: the armor-leg draw is gated on
     // `(!ShouldOverrideLegs_CheckShoes || wearsRobe)`: a robe body keeps the
     // armor legs drawn past the shoe-15 (Frog Leg) override.
@@ -3959,6 +4502,9 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         if let Some((mask_id, glow_color)) =
             legs_glow(s.leg_armor, s.under_shirt_color, s.mouse_text_color)
         {
+            // A07-0084: legsGlowColor = Color.Multiply(legsGlowColor, num²)
+            // (`PlayerDrawSet.cs:1599`).
+            let glow_color = stealth_color_mul(s, glow_color);
             if let Some(tex) = player_glow_tex(a, mask_id) {
                 let copies = if mask_id == 274 { 2 } else { 1 };
                 for _ in 0..copies {
@@ -4000,7 +4546,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 PlayerPart::Pants,
                 a.pants,
                 s,
-                tint(s.light_legs, s.pants_color),
+                body_tint(s, s.light_legs, s.pants_color),
                 s.leg_armor,
                 true,
                 [0.0, 0.0],
@@ -4011,7 +4557,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 PlayerPart::Shoes,
                 a.shoes,
                 s,
-                tint(s.light_legs, s.shoe_color),
+                body_tint(s, s.light_legs, s.shoe_color),
                 s.leg_armor,
                 true,
                 [0.0, 0.0],
@@ -4025,7 +4571,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 |t| flip_uv(player_frame_uv(t, s.leg_frame), flip),
                 leg_pos,
                 0.0,
-                tint(s.light_legs, s.pants_color),
+                body_tint(s, s.light_legs, s.pants_color),
             );
             push_part(
                 &mut out,
@@ -4034,50 +4580,12 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 |t| flip_uv(player_frame_uv(t, s.leg_frame), flip),
                 leg_pos,
                 0.0,
-                tint(s.light_legs, s.shoe_color),
+                body_tint(s, s.light_legs, s.shoe_color),
             );
         }
     }
-    // `DrawPlayer_14_Shoes` (`PlayerDrawLayers.cs:1709-1727`): the accessory
-    // shoe layer, gated `shoe > 0 && < Count && !ShouldOverrideLegs_CheckPants`;
-    // `GetShoeDrawOffset` (`Player.cs:4917-4925`) lifts shoes 27-30 by
-    // `(0, 2) * Directions` = `(0, 2 * gravDir)`.
-    if s.shoe_acc > 0
-        && (s.shoe_acc as i32) < crate::id_tables::ARMOR_SHOE_COUNT
-        && !crate::id_tables::legs_override_pants(s.leg_armor, s.shoe_acc)
-    {
-        let shoe_off = if matches!(s.shoe_acc, 27 | 28 | 29 | 30) {
-            2.0 * if s.grav_dir < 0.0 { -1.0 } else { 1.0 }
-        } else {
-            0.0
-        };
-        // `DrawPlayer_14_Shoes` (`:1724`) does NOT add `legsOffset` (unlike
-        // `13_Leggings`, `:1498`): the shoe anchor is the bare body position
-        // plus the `GetShoeDrawOffset` lift.
-        let shoe_pos = [leg_base[0], leg_base[1] + shoe_off];
-        if s.sitting {
-            push_sitting_legs(
-                &mut out,
-                PlayerPart::AccShoes,
-                a.acc_shoe.get(s.shoe_acc as usize).copied().flatten(),
-                s,
-                color_armor_legs(s),
-                s.leg_armor,
-                false,
-                [0.0, shoe_off],
-                0,
-            );
-        } else {
-            push_part(
-                &mut out,
-                PlayerPart::AccShoes,
-                a.acc_shoe.get(s.shoe_acc as usize).copied().flatten(),
-                |t| flip_uv(player_frame_uv(t, s.leg_frame), flip),
-                shoe_pos,
-                0.0,
-                color_armor_legs(s),
-            );
-        }
+    if !shoes_before_legs {
+        push_acc_shoes(&mut out);
     }
     // `LegacyPlayerRenderer.cs:205-208`: 15_SkinLongCoat + 16_ArmorLongCoat
     // ride the extra_TorsoPlus/Minus pair between the legs/shoes and 17_Torso.
@@ -4126,7 +4634,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 |t| flip_uv(player_cell_uv(t, torso_cell.0, torso_cell.1), flip),
                 torso_pos,
                 0.0,
-                tint(s.light, ARMOR_WHITE),
+                color_armor_body(s),
             );
         }
     } else if s.body_armor > 0 && !uses_composite_torso {
@@ -4149,7 +4657,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
                 torso_pos,
                 0.0,
-                tint(s.light, ARMOR_WHITE),
+                color_armor_body(s),
             );
         }
     } else if !s.invis {
@@ -4159,25 +4667,25 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 PlayerPart::TorsoUnderShirt,
                 a.torso_undershirt,
                 shoulder_cell,
-                tint(s.light, s.under_shirt_color),
+                body_tint(s, s.light, s.under_shirt_color),
             ),
             (
                 PlayerPart::Shirt,
                 a.shirt,
                 shoulder_cell,
-                tint(s.light, s.shirt_color),
+                body_tint(s, s.light, s.shirt_color),
             ),
             (
                 PlayerPart::TorsoUnderShirt,
                 a.torso_undershirt,
                 torso_cell,
-                tint(s.light, s.under_shirt_color),
+                body_tint(s, s.light, s.under_shirt_color),
             ),
             (
                 PlayerPart::Shirt,
                 a.shirt,
                 torso_cell,
-                tint(s.light, s.shirt_color),
+                body_tint(s, s.light, s.shirt_color),
             ),
         ] {
             push_part(
@@ -4224,7 +4732,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             |t| flip_uv(sheet_px_uv(t, 0.0, 56.0, 40.0, 56.0), flip),
             torso_pos,
             0.0,
-            tint(s.light_legs, ARMOR_WHITE),
+            stealth_color_mul(s, tint(s.light_legs, ARMOR_WHITE)),
         );
     }
     // `DrawPlayer_18_OffhandAcc` (`PlayerDrawLayers.cs:2046-2055`): the
@@ -4242,7 +4750,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
             part_pos(s, seat_drop, [0.0, 0.0], 0.0),
             0.0,
-            tint(s.light, ARMOR_WHITE),
+            color_armor_body(s),
         );
     }
     // `DrawPlayer_19_WaistAcc` (`PlayerDrawLayers.cs:2011-2024`):
@@ -4291,7 +4799,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             // composite shift does NOT apply (only the seated drop does).
             part_pos(s, seat_drop, [0.0, 0.0], 0.0),
             0.0,
-            tint(s.light, ARMOR_WHITE),
+            color_armor_body(s),
         );
     }
     // `PlayerDrawLayers.cs:2578`/`:2592-2615`: a `HidesHead` helmet skips the
@@ -4344,7 +4852,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
             fh_pos,
             s.head_rotation,
-            tint(s.light_head, ARMOR_WHITE),
+            color_armor_head(s),
         );
         // `:2598-2613`: an under-hair face (the Blindfold, slot 5) draws here
         // too — never in the late `22_FaceAcc` (`:2809`). Slot 5 gains a 2-px
@@ -4363,7 +4871,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
                 base,
                 s.head_rotation,
-                tint(s.light_head, ARMOR_WHITE),
+                color_armor_head(s),
             );
         }
     }
@@ -4377,7 +4885,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
         part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation),
         s.head_rotation,
-        tint(s.light_head, s.skin_color),
+        body_tint(s, s.light_head, s.skin_color),
     );
     push_part(
         &mut out,
@@ -4386,7 +4894,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
         part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation),
         s.head_rotation,
-        tint(s.light_head, EYE_WHITE),
+        body_tint(s, s.light_head, EYE_WHITE),
     );
     push_part(
         &mut out,
@@ -4395,7 +4903,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
         part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation),
         s.head_rotation,
-        tint(s.light_head, s.eye_color),
+        body_tint(s, s.light_head, s.eye_color),
     );
     // `:2554` — the eyelid strip rides right after the eyes (inside the
     // no-faceHead arm only, `:2625`); on mount 54 the mount branch draws it
@@ -4418,7 +4926,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
             part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation),
             s.head_rotation,
-            tint(s.light_head, s.skin_color),
+            body_tint(s, s.light_head, s.skin_color),
         );
     }
     // `:2633-2638`: the skin-head arm also draws the `DrawInFaceUnderHairLayer`
@@ -4441,7 +4949,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
             [base[0] + mount_pos[0], base[1] + mount_pos[1]],
             s.head_rotation,
-            tint(s.light_head, ARMOR_WHITE),
+            color_armor_head(s),
         );
     }
     // `:2069-2084` — the face mask drawn UNDER the hair for the
@@ -4470,7 +4978,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 base[1] + off[1] + helmet_off[1] + mount_pos[1],
             ],
             s.head_rotation,
-            tint(s.light_head, ARMOR_WHITE),
+            color_armor_head(s),
         );
     }
     // 21_Head: head, eye whites, eyes, hair. The hair rides its own trimmed
@@ -4530,8 +5038,8 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             _ => a.armor_head.get(h.max(0) as usize).copied().flatten(),
         }
     };
-    let armor_head_color = tint(s.light_head, ARMOR_WHITE);
-    let skin_head_color = tint(s.light_head, s.skin_color);
+    let armor_head_color = color_armor_head(s);
+    let skin_head_color = body_tint(s, s.light_head, s.skin_color);
     let head_color = if head > 0 && crate::id_tables::head_uses_skin_color(head) {
         skin_head_color
     } else {
@@ -4572,7 +5080,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 |t| flip_uv(hair_uv_height(t, s.body_frame, hair_height), flip),
                 hair_pos,
                 s.head_rotation,
-                tint(s.light_head_bright, s.hair_color),
+                body_tint(s, s.light_head_bright, s.hair_color),
                 hair_height,
             );
         }
@@ -4586,7 +5094,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             |t| flip_uv(hair_uv_height(t, s.body_frame, hair_height), flip),
             hair_pos,
             s.head_rotation,
-            tint(s.light_head_bright, s.hair_color),
+            body_tint(s, s.light_head_bright, s.hair_color),
             hair_height,
         );
     }
@@ -4614,7 +5122,8 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             uv270,
             helmet_head(0.0, 0.0),
             s.head_rotation,
-            [200.0 / 255.0, 200.0 / 255.0, 200.0 / 255.0, 150.0 / 255.0],
+            // A07-0084: headGlowColor *= stealth² (`PlayerDrawSet.cs:1596`).
+            stealth_color_mul(s, [200.0 / 255.0, 200.0 / 255.0, 200.0 / 255.0, 150.0 / 255.0]),
             [42.0, 56.0],
         );
     } else if flag4 && head == 282 {
@@ -4642,7 +5151,13 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             |t| flip_uv(head_frame_uv(t, 0, 0.0, 56.0), flip),
             helmet_head(0.0, vy),
             s.head_rotation,
-            [1.0, 1.0, 1.0, 0.0],
+            // `A07-0082 / PlayerDrawLayers.cs:2200`: `drawinfo.headGlowColor`
+            // = `new Color(255, 255, 255, 0) * n`, not a constant white;
+            // A07-0084: times stealth² (`PlayerDrawSet.cs:1596`).
+            {
+                let n = mouse_text_pulse(s);
+                stealth_color_mul(s, [n, n, n, 0.0])
+            },
             [40.0, 56.0],
         );
     } else if flag4 && flag {
@@ -4707,7 +5222,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 |t| flip_uv(hair_uv_height(t, s.body_frame, hair_height), flip),
                 hair_pos,
                 s.head_rotation,
-                tint(s.light_head_bright, s.hair_color),
+                body_tint(s, s.light_head_bright, s.hair_color),
                 hair_height,
             );
         }
@@ -4825,7 +5340,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 if head == 109 {
                     push_head_sprite(
                         &mut out,
-                        PlayerPart::HelmetOverlay,
+                        PlayerPart::HelmetOverlayNoDye,
                         a.extra_276,
                         |t| flip_uv(head_frame_uv(t, s.body_frame, 0.0, 52.0), flip),
                         pos,
@@ -4835,7 +5350,42 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                     );
                 }
                 let (glow_id, glow_color) = head_glow_info(s);
-                if glow_id != -1 && glow_id != 309 {
+                if glow_id == 309 {
+                    // `A07-0083 / PlayerDrawLayers.cs:2359-2388`: head 271's
+                    // `GlowMask[309]` TV screen — `Frame(6, 4, screen, frameY,
+                    // -2)` (6 columns, 4 rows, width −2) shifted by the
+                    // headgear `(0, Y−2)` vector, with the `screen == 5` eye
+                    // frame override.
+                    let screen = s.tv_screen;
+                    if screen != 0 {
+                        let row = s.body_frame as usize;
+                        let row = if row >= 20 { 0 } else { row };
+                        let v5y = (crate::player::offsets_player_headgear_y(row) - 2.0)
+                            * if grav_flip { -1.0 } else { 1.0 };
+                        let frame_y = if screen == 5 {
+                            if s.eye_frame > 0 { 2 } else { 0 }
+                        } else {
+                            (s.misc_counter % 20 / 5) as i32
+                        };
+                        if let Some(t) = player_glow_tex(a, 309) {
+                            let cw = (t.w as i32 / 6) as f32;
+                            let ch = (t.h as i32 / 4) as f32;
+                            let w = cw - 2.0;
+                            let sx = cw * screen as f32;
+                            let sy = ch * frame_y as f32;
+                            push_head_sprite(
+                                &mut out,
+                                PlayerPart::HelmetGlow,
+                                Some(t),
+                                |t| flip_uv(sheet_px_uv(t, sx, sy, w, ch), flip),
+                                [pos[0], pos[1] + v5y],
+                                s.head_rotation,
+                                glow_color,
+                                [w, ch],
+                            );
+                        }
+                    }
+                } else if glow_id != -1 {
                     let copies = if glow_id == 273 { 2 } else { 1 };
                     for _ in 0..copies {
                         push_head_sprite(
@@ -4880,7 +5430,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             |t| flip_uv(hair_uv_height(t, s.body_frame, hair_height), flip),
             hair_pos,
             s.head_rotation,
-            tint(s.light_head_bright, s.hair_color),
+            body_tint(s, s.light_head_bright, s.hair_color),
             hair_height,
         );
     }
@@ -4912,13 +5462,13 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             color = lerp4(transparent, c200, t);
         }
         for ch in &mut color {
-            *ch *= s.stealth;
+            *ch *= draw_stealth(s);
         }
         let row = (s.body_frame as usize).min(19);
         let og_y = crate::player::offsets_player_headgear_y(row);
         push_head_sprite(
             &mut out,
-            PlayerPart::HelmetOverlay,
+            PlayerPart::HelmetOverlayNoDye,
             a.extra_90,
             |t| flip_uv(head_frame_uv(t, 0, 0.0, 56.0), flip),
             helmet_head(0.0, -og_y),
@@ -4932,7 +5482,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         // itemFlamePos table, so the offsets are zero).
         push_head_sprite(
             &mut out,
-            PlayerPart::HelmetOverlay,
+            PlayerPart::HelmetOverlayNoDye,
             a.jack_hat,
             |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
             helmet_head(0.0, 0.0),
@@ -4944,7 +5494,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             let v = (110 - l * 10) as f32 / 255.0;
             push_head_sprite(
                 &mut out,
-                PlayerPart::HelmetOverlay,
+                PlayerPart::HelmetOverlayNoDye,
                 a.jack_hat,
                 |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
                 helmet_head(0.0, 0.0),
@@ -4969,7 +5519,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         let og_y = crate::player::offsets_player_headgear_y(row) * hgrav;
         push_head_sprite(
             &mut out,
-            PlayerPart::HelmetOverlay,
+            PlayerPart::HelmetOverlayNoDye,
             a.extra_100,
             |t| flip_uv(head_frame_uv(t, 0, 0.0, 56.0), flip),
             [head_anchor[0] + pos2[0], head_anchor[1] + pos2[1] + og_y],
@@ -5006,7 +5556,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             [0.0, 0.0]
         };
         let beard_color = if crate::id_tables::beard_uses_hair_color(s.beard) {
-            tint(s.light_head_bright, s.hair_color)
+            body_tint(s, s.light_head_bright, s.hair_color)
         } else {
             armor_head_color
         };
@@ -5089,7 +5639,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 fp[1] + face_mount_vec[1] + face_extra_addon[1],
             ],
             s.head_rotation,
-            tint(s.light_head, ARMOR_WHITE),
+            color_armor_head(s),
         );
     }
     // `:2820-2828` — the face mask the head layer does NOT own; a
@@ -5112,7 +5662,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 base[1] + off[1] + helmet_off[1] + face_mount_vec[1] + face_extra_addon[1],
             ],
             s.head_rotation,
-            tint(s.light_head, ARMOR_WHITE),
+            color_armor_head(s),
         );
     }
     // `PlayerDrawLayers.cs:2840-2859` — the face-flower accessory
@@ -5137,7 +5687,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                 base[1] + off[1] + helmet_off[1] + face_mount_vec[1] + face_extra_addon[1],
             ],
             s.head_rotation,
-            tint(s.light_head, ARMOR_WHITE),
+            color_armor_head(s),
         );
     }
     // `PlayerDrawLayers.cs:2860-2870`: the Unicorn Horn overlay (`Extra[143]`,
@@ -5156,7 +5706,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                     base[1] + face_mount_vec[1] + face_extra_addon[1],
                 ],
                 0.0,
-                tint(s.light_head, ARMOR_WHITE),
+                color_armor_head(s),
             );
         }
     }
@@ -5170,7 +5720,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             extra[1] += -14.0 * grav;
         }
         if let Some(tex) = a.acc_face[7] {
-            let k = s.stealth;
+            let k = draw_stealth(s);
             let base = part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation);
             push_part(
                 &mut out,
@@ -5286,7 +5836,7 @@ fn arm_stack(
             } else {
                 a.arm
             },
-            tint(s.light, s.skin_color),
+            body_tint(s, s.light, s.skin_color),
         ),
         (
             // `PlayerDrawLayers.cs:3651`/`:3735` — the `Players[9]` hand under
@@ -5299,7 +5849,7 @@ fn arm_stack(
             } else {
                 a.arm_hand
             },
-            tint(s.light, s.skin_color),
+            body_tint(s, s.light, s.skin_color),
         ),
         (
             if shoulder {
@@ -5310,7 +5860,7 @@ fn arm_stack(
             // The shoulder piece is skipped when `hideCompositeShoulders` is
             // raised (`PlayerDrawLayers.cs:3624`).
             if hide_shoulder { None } else { armor_tex },
-            tint(s.light, ARMOR_WHITE),
+            color_armor_body(s),
         ),
         (
             if shoulder {
@@ -5325,7 +5875,7 @@ fn arm_stack(
             } else {
                 a.under_arm
             },
-            tint(s.light, s.under_shirt_color),
+            body_tint(s, s.light, s.under_shirt_color),
         ),
         (
             if shoulder {
@@ -5338,7 +5888,7 @@ fn arm_stack(
             } else {
                 a.arm_shirt
             },
-            tint(s.light, s.shirt_color),
+            body_tint(s, s.light, s.shirt_color),
         ),
         (
             if shoulder {
@@ -5351,7 +5901,7 @@ fn arm_stack(
             } else {
                 a.shirt
             },
-            tint(s.light, s.shirt_color),
+            body_tint(s, s.light, s.shirt_color),
         ),
     ] {
         let Some(tex) = tex else { continue };
@@ -5402,7 +5952,7 @@ fn arm_stack(
                     pos,
                     size: [40.0, 56.0],
                     uv: flip_uv_v(flip_uv(player_cell_uv(&extra, cell.0, cell.1), flip), grav_flip),
-                    color: tint(s.light, ARMOR_WHITE),
+                    color: color_armor_body(s),
                     rotation,
                     dye: 0,
                 });
@@ -5414,7 +5964,7 @@ fn arm_stack(
                         pos,
                         size: [40.0, 56.0],
                         uv: flip_uv_v(flip_uv(player_cell_uv(&extra, cell.0, cell.1), flip), grav_flip),
-                        color: tint(s.light, ARMOR_WHITE),
+                        color: color_armor_body(s),
                         rotation,
                         dye: 0,
                     });
@@ -5428,12 +5978,18 @@ fn arm_stack(
                     pos,
                     size: [40.0, 56.0],
                     uv: flip_uv_v(flip_uv(player_cell_uv(&extra, cell.0, cell.1), flip), grav_flip),
-                    color: tint(s.light, ARMOR_WHITE),
+                    color: color_armor_body(s),
                     rotation,
                     dye: 0,
                 });
             }
         }
+    }
+    // A07-0091 / `PlayerDrawLayers.cs:3800-3810`: the no-armor shoulder pass
+    // draws head 269's Extra[214] + GlowMask[308] inside the
+    // `!hideCompositeShoulders` block after the shirt trio.
+    if shoulder && s.body_armor <= 0 && !s.invis && !hide_shoulder {
+        push_head_269_shoulder(&mut out, s, a);
     }
     out
 }
@@ -5594,7 +6150,7 @@ pub(crate) fn front_arm_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Ve
                 pos: arm_pos,
                 size: [40.0, 56.0],
                 uv: flip_uv_v(flip_uv(player_cell_uv(&tex, cell.0, cell.1), flip), grav_flip),
-                color: tint(s.light, ARMOR_WHITE),
+                color: color_armor_body(s),
                 rotation,
                 dye: 0,
             });
@@ -5817,7 +6373,9 @@ fn hold_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([
     // and the rotation negates (holdStyle 3 has no flip, `:51207-51215`).
     if s.grav_dir < 0.0 && matches!(s.hold_style, 1 | 2 | 4 | 5 | 6 | 8) {
         rot = -rot;
-        loc[1] = pos_y + crate::player::HEIGHT + (pos_y - loc[1]);
+        // A07-0211 / `Player.cs:51163` + `Mount.cs:6344`: the mirror uses the
+        // live hitbox height (`42 + heightBoost`), not the constant 42.
+        loc[1] = pos_y + s.player_size[1] + (pos_y - loc[1]);
         if s.hold_style == 1 && s.item_type == 930 {
             // `:51164-51166`.
             loc[1] -= 24.0;
@@ -6079,21 +6637,37 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
         // the `(anim/max - 0.5) * -dir * 3.5 - dir * 0.3` rotation, through
         // the shared `melee_swing` module (S1-P-i04 — the raw tick counters,
         // the per-item nudges, the claw arm).
-        _ => (
-            item_location(
-                s.swing_anim_ticks.round() as i32,
-                (s.swing_max_ticks.round() as i32).max(1),
-                dir,
-                // `base.position` — the module adds `width * 0.5` itself
-                // (`Player.cs:51423-51452`).
-                pos_x,
-                pos_y,
-                w,
-                h,
-                s.item_type,
-            ),
-            item_rotation(remaining, dir),
-        ),
+        _ => {
+            // A07-0112 / `Player.cs:51389-51395` + `ItemID.cs:78`: on a display
+            // doll / inanimate, useStyle-1 items in
+            // `UsesHandPositionForItemLocationOnDisplayDolls` (65/724/1827/3352)
+            // anchor at `HandPosition ?? Center` with the swing rotation.
+            if s.use_style == 1
+                && s.is_display_doll_or_inanimate
+                && matches!(s.item_type, 65 | 724 | 1827 | 3352)
+            {
+                (
+                    s.hand_position_override.unwrap_or([center_x, mounted_y]),
+                    item_rotation(remaining, dir),
+                )
+            } else {
+                (
+                    item_location(
+                        s.swing_anim_ticks.round() as i32,
+                        (s.swing_max_ticks.round() as i32).max(1),
+                        dir,
+                        // `base.position` — the module adds `width * 0.5` itself
+                        // (`Player.cs:51423-51452`).
+                        pos_x,
+                        pos_y,
+                        w,
+                        h,
+                        s.item_type,
+                    ),
+                    item_rotation(remaining, dir),
+                )
+            }
+        }
     };
     // `Player.cs:51568-51572`, `:51587-51591`, `:51618-51622`, `:51643-51647`,
     // `:51685-51689`, `:51739-51743`, `:51773-51777`, `:51799-51803` and
@@ -6105,7 +6679,8 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
     // `ItemCheck_ApplyHoldStyle` (`:52100-52106`), which already mirrored.
     if s.grav_dir < 0.0 && !matches!(s.use_style, 5 | 13 | 16) {
         rot = -rot;
-        loc[1] = pos_y + crate::player::HEIGHT + (pos_y - loc[1]);
+        // A07-0211 / `Player.cs:51571,52377` + `Mount.cs:6344`: live height.
+        loc[1] = pos_y + s.player_size[1] + (pos_y - loc[1]);
     }
     (loc, rot)
 }
@@ -6705,9 +7280,10 @@ fn item_draw_offset_color(
                 + item_color_pre[2] * item_color_pre[2])
                 .sqrt()
                 / 1.731;
-            // `Utils.Remap(len, 0.3, 0.5, 1, 0)` = `1 - t`; then the per-channel
-            // `Color.Lerp(Color.Transparent, target, amount)` — Transparent is
-            // `(255,255,255,0)`, so RGB interpolate 1 → 0.7 (not 0 → 0.7).
+            // `Utils.Remap(len, 0.3, 0.5, 1, 0)` = `1 - t` (clamped=true default);
+            // then `Color.Lerp(Color.Transparent, target, amount)` with
+            // `Color.Transparent == (0, 0, 0, 0)` (A07-0092): every channel
+            // interpolates 0 -> target byte.
             let t = ((len - 0.3) / 0.2).clamp(0.0, 1.0);
             let amount = 1.0 - t;
             // `new Color(255, 255, 255, 127) * 0.7f` truncates each byte:
@@ -6718,7 +7294,7 @@ fn item_draw_offset_color(
                 178.0 / 255.0,
                 88.0 / 255.0,
             ];
-            color = lerp_color_bytes([1.0, 1.0, 1.0, 0.0], target, amount);
+            color = lerp_color_bytes([0.0, 0.0, 0.0, 0.0], target, amount);
         }
         // `:3129-3131`.
         204 => off = [4.0 * dir, -6.0 * grav],
@@ -6735,19 +7311,18 @@ fn item_draw_offset_color(
             color = c;
         }
         // `:3143-3155`: the 5462 glow is transparent until its 1040 projectile
-        // reports the phase: `Color.Lerp((255, 140, 0, 5), Transparent,
-        // Remap(ai[1], 0, 30, 0, 1))` (`Transparent` = `(255, 255, 255, 0)`).
+        // reports the phase: `Color.Lerp(value2: (255, 140, 0, 5), value1:
+        // Color.Transparent, Remap(ai[1], 0, 30, 0, 1))` — value1 is
+        // Transparent `(0, 0, 0, 0)` so the result is target * amount
+        // (A07-0092).
         5462 => {
             off = [12.0 * dir, -14.0 * grav];
             color = [0.0, 0.0, 0.0, 0.0];
             if let Some(p) = s.selected_drawn_projectile {
                 if p.active && p.kind == 1040 {
                     let amount = (p.ai1 / 30.0).clamp(0.0, 1.0);
-                    let l = |a: u8, b: u8| -> f32 {
-                        (a as f32 + (b as f32 - a as f32) * amount) as i32 as u8 as f32
-                            / 255.0
-                    };
-                    color = [l(255, 255), l(140, 255), l(0, 255), l(5, 0)];
+                    let l = |b: u8| -> f32 { (b as f32 * amount) as i32 as u8 as f32 / 255.0 };
+                    color = [l(255), l(140), 0.0, l(5)];
                 }
             }
         }
@@ -6935,6 +7510,40 @@ fn held_item_base_color(s: &PlayerCompositeState) -> [f32; 4] {
     }
 }
 
+/// A07-0054 / `PlayerDrawSet.cs:1562-1688`: the derived `drawinfo.stealth`
+/// the layer builders multiply by. `s.stealth` itself stays the raw
+/// `Player.stealth` for the held-item `ApplyStealthToColor`/`GetItemLight`
+/// scalar (`held_item_stealth_color`, `held_item_color`).
+/// - held 3106 / shroomite: `n = max(stealth, 0.03)`, `(1 + 10n) / 11` (the
+///   C# shadow clamp only feeds the colour fields, not `stealth`);
+/// - vortex: `n = max(stealth, 0.03)`, then the shadow clamp
+///   `!(n < 1 - shadow) && shadow > 0 → n = shadow * 0.5`, `stealth = n`;
+/// - otherwise 1.0.
+pub(crate) fn draw_stealth(s: &PlayerCompositeState) -> f32 {
+    // A07-0220 / `PlayerDrawSet.cs:1694-1698`: `hideEntirePlayer` (mounts
+    // 52/55/56/61) forces `stealth = 1f` AFTER the shroomite/vortex block, so
+    // the hard-coded-colour layers (Angel Halo) are not dimmed by stealth.
+    if mount_hide_mode(s) == 1 {
+        return 1.0;
+    }
+    let floor03 = |v: f32| if (v as f64) < 0.03 { 0.03 } else { v };
+    if s.item_type == 3106 || s.shroomite_stealth {
+        let n = floor03(s.stealth);
+        (1.0 + n * 10.0) / 11.0
+    } else if s.set_vortex {
+        let mut n = floor03(s.stealth);
+        if n < 0.0 {
+            n = 0.0;
+        }
+        if !(n < 1.0 - s.shadow) && s.shadow > 0.0 {
+            n = s.shadow * 0.5;
+        }
+        n
+    } else {
+        1.0
+    }
+}
+
 /// `DrawPlayer_27_HeldItem_ApplyStealthToColor` (`PlayerDrawLayers.cs:3589-3613`):
 /// Shroomite stealth scales R/G/A by `max(stealth, 0.03)` and B by
 /// `(1 + 10*s) / 11`; Vortex stealth then multiplies by
@@ -7108,6 +7717,9 @@ fn held_item_layers_inner(
     // ring copies, and the `(0.5,0.5,0.5,0.8)` MultiplyRGBA tint on the item.
     if drawn_kind == 3779 {
         let flip = dir < 0.0;
+        // A07-0093 / `PlayerDrawSet.cs:1722-1728`: the default `itemEffect`
+        // also carries `FlipVertically` under reversed gravity.
+        let grav_flip = s.grav_dir < 0.0;
         // `rectangle2 = texture2D.Frame()`; `vector5 = (Width/2*dir, 0)`.
         let v5 = [(w as i32 / 2) as f32 * dir, 0.0];
         // `(ItemLocation - screenPosition + vector5).Floor()`.
@@ -7136,7 +7748,7 @@ fn held_item_layers_inner(
             ];
             // `GlowMask[218]` at `Floor(...) + (num5 * PI/2).ToRotationVector2() * 2`
             // (`num4 = 2f` reassigned before the loop).
-            let uv_glow = flip_uv(sheet_px_uv(&glow, 0.0, 0.0, w, h), flip);
+            let uv_glow = flip_uv_v(flip_uv(sheet_px_uv(&glow, 0.0, 0.0, w, h), flip), grav_flip);
             for k in 0..4u32 {
                 let ang = k as f32 * std::f32::consts::FRAC_PI_2;
                 let (sn, cs) = ang.sin_cos();
@@ -7167,7 +7779,7 @@ fn held_item_layers_inner(
             part: PlayerPart::HeldItem,
             pos: [base_pos[0] + to_tl[0], base_pos[1] + to_tl[1]],
             size: [ws, hs],
-            uv: flip_uv(uv, flip),
+            uv: flip_uv_v(flip_uv(uv, flip), grav_flip),
             color: [
                 m[0] as f32 / 255.0,
                 m[1] as f32 / 255.0,
@@ -7381,7 +7993,8 @@ fn held_item_layers_inner(
         // `ItemLocation` anchor and the default `itemEffect` flip apply.
         let anchor = item_loc_anchor;
         let flip_h = item_flip;
-        let flip_v = false;
+        // A07-0093 / `PlayerDrawSet.cs:1722-1728`: FlipVertically under gravDir -1.
+        let flip_v = s.grav_dir < 0.0;
         let mut out = Vec::new();
         let (sin_r, cos_r) = s.item_rotation.sin_cos();
         let color_f32 = |c: [u8; 4]| -> [f32; 4] {
@@ -7668,11 +8281,13 @@ fn held_item_layers_inner(
                 let l_byte = |a: u8, b: u8| -> u8 {
                     (a as f32 + (b as f32 - a as f32) * amount) as i32 as u8
                 };
-                // `color = Color.Lerp((255, 180, 60, 0), Transparent, amount)`.
+                // `:3517`: `Color.Lerp(value2: new Color(255, 180, 60, 0),
+                // value1: Color.Transparent, amount)` — value1 is (0,0,0,0),
+                // so each channel ramps 0 -> target (A07-0092).
                 let ring_bytes = [
-                    l_byte(255, 255),
-                    l_byte(180, 255),
-                    l_byte(60, 255),
+                    l_byte(0, 255),
+                    l_byte(0, 180),
+                    l_byte(0, 60),
                     l_byte(0, 0),
                 ];
                 let num12 = remap(from_value, 20.0, 26.0, 0.0, 1.0)
@@ -7754,9 +8369,70 @@ fn held_item_layers_inner(
             }
         }
     }
-    // `:3540-3586`: the `heldItem.flame` ItemFlame pass is not drawn - the
-    // port has neither `Player.itemFlamePos[7]` (`Player.cs:986`, a sim
-    // field) nor an `ItemFlame_{num}` sheet in `PlayerAssets`.
+    // A09-0163 / `PlayerDrawLayers.cs:3540-3586`: the `heldItem.flame` ItemFlame
+    // pass — 7 tinted copies (3 for 4952) of `TextureAssets.ItemFlame[num]` at
+    // the item placement, shifted by `player.itemFlamePos[i]`. The port has no
+    // itemFlamePos table (its Main.rand jitter is zeroed — the documented
+    // deviation in docs/ANALYSIS.md:96231-96233), so every copy sits at the
+    // same `vector` anchor. `drawinfo.shadow != 0` already returned at the top
+    // of this function (`s.shadow != 0.0`).
+    if def.is_some_and(|d| d.flame) {
+        if let Some(flame) = a.and_then(|a| a.item_flames.get(&(drawn_kind as u16)).copied()) {
+            let mut color5 = [100.0 / 255.0, 100.0 / 255.0, 100.0 / 255.0, 0.0];
+            let mut count = 7u32;
+            let mut num21 = 0.0f32;
+            match drawn_kind {
+                // `Main.DiscoR/G/B` from the 0..1 `s.disco` state, byte-truncated.
+                3045 => {
+                    color5 = [
+                        (s.disco[0].clamp(0.0, 1.0) * 255.0) as i32 as u8 as f32 / 255.0,
+                        (s.disco[1].clamp(0.0, 1.0) * 255.0) as i32 as u8 as f32 / 255.0,
+                        (s.disco[2].clamp(0.0, 1.0) * 255.0) as i32 as u8 as f32 / 255.0,
+                        0.0,
+                    ];
+                }
+                5293 => color5 = [50.0 / 255.0, 50.0 / 255.0, 100.0 / 255.0, 20.0 / 255.0],
+                5353 => color5 = [1.0, 1.0, 1.0, 200.0 / 255.0],
+                // `num19 = 3`, `num20 = 0.6` (num20 only scales the zeroed
+                // itemFlamePos offsets, so it has no effect here).
+                4952 => {
+                    count = 3;
+                    color5 = [50.0 / 255.0, 50.0 / 255.0, 50.0 / 255.0, 0.0];
+                }
+                5322 => {
+                    color5 = [100.0 / 255.0, 100.0 / 255.0, 100.0 / 255.0, 150.0 / 255.0];
+                    num21 = -2.0 * dir;
+                }
+                _ => {}
+            }
+            // `DrawPlayer_27_HeldItem_ApplyStealthToColor(ref drawinfo, heldItem, flag, flag2, ref color5)`.
+            let color5 = held_item_stealth_color(s, color5, flag, flag2, ranged);
+            let flame_uv = flip_uv_v(
+                flip_uv(sheet_px_uv(&flame, 0.0, 0.0, w, h), flip_h),
+                flip_v,
+            );
+            let (sin_r, cos_r) = rotation.sin_cos();
+            let to_tl = [
+                -(origin[0] * scale * cos_r - origin[1] * scale * sin_r),
+                -(origin[0] * scale * sin_r + origin[1] * scale * cos_r),
+            ];
+            for _ in 0..count {
+                // `new Vector2((int)(vector.X + num22 + num21), (int)(vector.Y + num23))`
+                // with num22 = num23 = 0 (itemFlamePos zeroed).
+                let px = (anchor[0] + num21) as i32 as f32;
+                let py = anchor[1] as i32 as f32;
+                out.push(LayerSprite {
+                    part: PlayerPart::HeldItem,
+                    pos: [px + to_tl[0], py + to_tl[1]],
+                    size: [ws, hs],
+                    uv: flame_uv,
+                    color: color5,
+                    rotation,
+                    dye: 0,
+                });
+            }
+        }
+    }
     out
 }
 
@@ -7815,7 +8491,10 @@ fn bladed_glove_layer(s: &PlayerCompositeState) -> Option<LayerSprite> {
             anchor[1] - (origin[0] * scale * sin + origin[1] * scale * cos),
         ],
         size: [w * scale, h * scale],
-        uv: flip_uv(uv, dir < 0.0),
+        // A07-0096 / `PlayerDrawLayers.cs:3883`: `drawinfo.itemEffect`
+        // (`PlayerDrawSet.cs:1699-1736` — `FlipVertically` under `gravDir == -1`;
+        // item 1827 is not in the `:1737-1755` XOR set).
+        uv: flip_uv_v(flip_uv(uv, dir < 0.0), s.grav_dir == -1.0),
         color: held_item_color(s),
         rotation,
         dye: 0,
@@ -7957,14 +8636,35 @@ fn mount_frame_count(row: &crate::mount::MountData, id: i32, draw_type: u8) -> i
     }
 }
 
-/// One of the four mount passes (`Mount.Draw` `Mount.cs:5501-5735`): a
-/// vertical-strip frame, `frameH = textureHeight / num4`, the drawn band
-/// cropped by the vanilla `Height -= 2` (`:5722`). The frame center lands at
-/// `player.center + (xOffset * direction, yOffset + PlayerOffset)`
-/// (`:5554-5561`, origin `:622`). Draw types: 0 back, 1 back extra, 2 front,
-/// 3 front extra (`:5509-5535`); the extra strips carry the Wolf's
-/// `Extra_254`, the Scutlix eye glow, the Bee wings and the Santank turret.
-fn mount_strip(s: &PlayerCompositeState, a: &PlayerAssets, draw_type: u8) -> Option<LayerSprite> {
+/// The shared `Mount.Draw` pass inputs (`Mount.cs:5568-5904`) after the
+/// early-return gates: the pass sheet and band, the truncated screen anchor,
+/// the row `Origin`, the `spriteEffects` pair, the `num9` rotation and the
+/// final `drawColor`. Read by [`mount_strip`] and the per-type overlays of
+/// [`mount_extra_layers`] (A07-0094).
+#[derive(Clone, Copy)]
+struct MountPass {
+    idx: usize,
+    row: &'static crate::mount::MountData,
+    tex: BgTex,
+    frames: i32,
+    frame: i32,
+    band_px: f32,
+    band_h: f32,
+    cx: f32,
+    cy: f32,
+    origin: [f32; 2],
+    dir: f32,
+    flip_h: bool,
+    flip_v: bool,
+    rotation: f32,
+    color: [f32; 4],
+}
+
+/// `Mount.Draw`'s per-pass inputs: every early `return`/`None` of
+/// `Mount.cs:5509-5904` (empty sheet, Rudolph idle front, the 0/9 fragment-3
+/// shadow gate, Scutlix's empty charge) is kept so the overlays skip with the
+/// base pass.
+fn mount_pass(s: &PlayerCompositeState, a: &PlayerAssets, draw_type: u8) -> Option<MountPass> {
     let m = s.mount?;
     let idx = crate::mount::mount_index(m.id)?;
     let row = crate::mount::mount_data(m.id)?;
@@ -7979,7 +8679,7 @@ fn mount_strip(s: &PlayerCompositeState, a: &PlayerAssets, draw_type: u8) -> Opt
     if sheet.is_empty() {
         return None;
     }
-    let tex = tex_slot.as_ref()?;
+    let tex = *tex_slot.as_ref()?;
     // `Mount.cs:5618-5621`: Rudolph's and Scutlix's extra strip (drawType
     // 3) does not draw while `shadow != 0`.
     if matches!(m.id, 0 | 9) && draw_type == 3 && s.shadow != 0.0 {
@@ -7996,14 +8696,6 @@ fn mount_strip(s: &PlayerCompositeState, a: &PlayerAssets, draw_type: u8) -> Opt
     let band_px = (tex.h as i32 / frames).max(0) as f32;
     let band_h = band_px - 2.0;
     let frame = mount_frame_index(s, m, draw_type).clamp(0, frames - 1);
-    let y0 = band_px * frame as f32;
-    let v0 = tex.uv[1] + (tex.uv[3] - tex.uv[1]) * (y0 / tex.h);
-    let uv = [
-        tex.uv[0],
-        v0,
-        tex.uv[2],
-        v0 + (tex.uv[3] - tex.uv[1]) * (band_h / tex.h),
-    ];
     let dir = if s.facing < 0.0 { -1.0 } else { 1.0 };
     // `Mount.cs:5622-5629`: `Position += (drawPlayer.width / 2 + XOffset *
     // direction, drawPlayer.height / 2 + YOffset + PlayerOffset)` on the
@@ -8032,7 +8724,9 @@ fn mount_strip(s: &PlayerCompositeState, a: &PlayerAssets, draw_type: u8) -> Opt
     let origin = [tex.w / 2.0, tex.h / (2.0 * frames as f32)];
     // `Mount.cs:5791-5824`: the per-type `drawColor` overrides; type 61's
     // `drawType 3` reads the local player's `whoAmI` name.
-    let base = [s.light[0], s.light[1], s.light[2], 1.0];
+    // A07-0086 / `PlayerDrawSet.cs:1594`: `colorMount = Color.Multiply(colorMount, num²)`
+    // (A07-0095 is covered by this same multiply).
+    let base = stealth_color_mul(s, [s.light[0], s.light[1], s.light[2], 1.0]);
     let mut color = base;
     match (m.id, draw_type) {
         (0, 3) => color = [1.0, 1.0, 1.0, 1.0],
@@ -8047,8 +8741,10 @@ fn mount_strip(s: &PlayerCompositeState, a: &PlayerAssets, draw_type: u8) -> Opt
             color = [r, r, r, 0.0];
         }
         (7, 3) => {
-            // `:5810-5815`: `new Color(250, 250, 250, 255) * stealth * (1 - shadow)`.
-            let sc = s.stealth * (1.0 - s.shadow);
+            // A07-0213 / `:5810-5815`: `new Color(250, 250, 250, 255) * stealth
+            // * (1 - shadow)` — a single `(1 - shadow)`; this override replaces
+            // `drawColor` wholesale, so the pass comes from `apply_shadow`.
+            let sc = draw_stealth(s);
             let c = 250.0 / 255.0 * sc;
             color = [c, c, c, sc];
         }
@@ -8089,21 +8785,25 @@ fn mount_strip(s: &PlayerCompositeState, a: &PlayerAssets, draw_type: u8) -> Opt
                     fq.a as f32 / 255.0 * 0.65,
                 ];
             }
-            let sc = s.stealth * (1.0 - s.shadow);
+            let sc = draw_stealth(s) * (1.0 - s.shadow);
             color = [c[0] * sc, c[1] * sc, c[2] * sc, c[3] * sc];
         }
         _ => {}
     }
     // `Mount.cs:5895-5904`: the `spriteEffects` override — type 7 is never
-    // flipped, type 8 flips only the right-facing front pass; then `Cart`
+    // flipped and type 8 only flips the right-facing front pass (both replace
+    // `playerEffect`, so neither gets `FlipVertically`); every other type
+    // keeps `playerEffect`, whose `FlipVertically` is set whenever
+    // `gravDir == -1` (`PlayerDrawSet.cs:1718-1729` — A07-0096); then `Cart`
     // (every `MountData.minecart` row) resets to `playerEffect` and toggles
     // `FlipHorizontally` when `Math.Sign(drawPlayer.velocity.X) == -direction`.
+    let flip_v = !matches!(m.id, 7 | 8) && s.grav_dir == -1.0;
     let base_flip = match m.id {
         7 => false,
         8 => dir > 0.0 && draw_type == 2,
         _ => dir < 0.0,
     };
-    let flip = if row.minecart {
+    let flip_h = if row.minecart {
         let vx_sign = if s.velocity_x > 0.0 {
             1.0
         } else if s.velocity_x < 0.0 {
@@ -8129,33 +8829,551 @@ fn mount_strip(s: &PlayerCompositeState, a: &PlayerAssets, draw_type: u8) -> Opt
         (7, _) => s.full_rotation,
         _ => 0.0,
     };
-    // `Mount.cs:5891`: `Origin` = `(textureWidth / 2, textureHeight / (2 *
-    // totalFrames))`; the layer's top-left is the anchor minus
-    // `R(rotation) * origin` (the rotated-sprite contract of `push_layers`).
-    let pos = if rotation == 0.0 {
-        [cx - origin[0], cy - origin[1]]
+    Some(MountPass {
+        idx,
+        row,
+        tex,
+        frames,
+        frame,
+        band_px,
+        band_h,
+        cx,
+        cy,
+        origin,
+        dir,
+        flip_h,
+        flip_v,
+        rotation,
+        color,
+    })
+}
+
+/// `anchor - R(rotation) * origin`: the top-left of an XNA
+/// `Draw(position, ..., rotation, origin, scale)` quad (the rotated-sprite
+/// contract of `push_layers`).
+fn mount_top_left(anchor: [f32; 2], origin: [f32; 2], rotation: f32) -> [f32; 2] {
+    if rotation == 0.0 {
+        [anchor[0] - origin[0], anchor[1] - origin[1]]
     } else {
         let (sin_r, cos_r) = rotation.sin_cos();
         [
-            cx - (origin[0] * cos_r - origin[1] * sin_r),
-            cy - (origin[0] * sin_r + origin[1] * cos_r),
+            anchor[0] - (origin[0] * cos_r - origin[1] * sin_r),
+            anchor[1] - (origin[0] * sin_r + origin[1] * cos_r),
         ]
+    }
+}
+
+/// A07-0219 / `DrawPlayer_02_MountBehindPlayer` (`PlayerDrawLayers.cs:219-228`):
+/// `DrawTiedBalloons` (`:2887-2901`, mount 34, `Extra[141]` 3-frame sheet at
+/// `MountedCenter + (0, 4)`) and `DrawMeowcartTrail` (`:2964-3008`, mount 33,
+/// `Projectile[250]` ribbon over the 20 newest advanced-shadow slots). Both run
+/// before the mount `drawType` 0/1 passes and carry no dye shader.
+fn mount_behind_trail_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
+    let Some(m) = s.mount else {
+        return Vec::new();
     };
+    let mut out = Vec::new();
+    if m.id == 34 {
+        if let Some(tex) = a.extra_141 {
+            let band = tex.h / 3.0;
+            // `:2894`: `(int)(GlobalTimeWrappedHourly * 3f + position.X / 50f)
+            // % 3`; `position.X` = `MountedCenter.X - width / 2`.
+            let px = s.mounted_center[0] - s.player_size[0] * 0.5;
+            let frame = ((s.global_time * 3.0 + px / 50.0).trunc() as i32).rem_euclid(3);
+            let dv = (tex.uv[3] - tex.uv[1]) / 3.0;
+            let uv = [
+                tex.uv[0],
+                tex.uv[1] + dv * frame as f32,
+                tex.uv[2],
+                tex.uv[1] + dv * (frame + 1) as f32,
+            ];
+            let anchor = [s.mounted_center[0], s.mounted_center[1] + 4.0];
+            // `value.Frame(1, 3, 0, frameY)`: `origin = (frameWidth / 2 int,
+            // frameHeight)`.
+            let origin = [(tex.w as i32 / 2) as f32, band];
+            let rotation = -s.velocity_x * 0.1 - s.full_rotation;
+            out.push(LayerSprite {
+                part: PlayerPart::MountTrail,
+                pos: mount_top_left(anchor, origin, rotation),
+                size: [tex.w, band],
+                uv: flip_uv_v(flip_uv(uv, s.facing < 0.0), s.grav_dir < 0.0),
+                // `colorMount` = `colorArmorBody` (`PlayerDrawSet.cs:453`), the
+                // same body-light tint the mount strips use.
+                color: [s.light[0], s.light[1], s.light[2], 1.0],
+                rotation,
+                dye: 0,
+            });
+        }
+    }
+    // `:2966`: `mount.Type == 33 && !(shadow > 0f)`.
+    if m.id == 33 && s.shadow <= 0.0 {
+        if let Some(tex) = a.projectile_250 {
+            // `:2968`: `Math.Min(availableAdvancedShadowsCount - 1, 20)`.
+            let num = (s.advanced_shadow_count - 1).min(20);
+            if num > 0 {
+                let dir = if s.facing < 0.0 { -1.0 } else { 1.0 };
+                let mut num2 = 0.0f32;
+                for k in (1..=num).rev() {
+                    let p1 = s.advanced_shadow_pos[k as usize];
+                    let p2 = s.advanced_shadow_pos[(k - 1) as usize];
+                    num2 += ((p1[0] - p2[0]).powi(2) + (p1[1] - p2[1]).powi(2)).sqrt();
+                }
+                let num4 = (num2 / 160.0).clamp(0.0, 1.0);
+                // `:2986`: `vector3` is overwritten with `Vector2.Zero`, so
+                // only `vector4 = RotatedRelativePoint(Center + vector2) -
+                // position` survives. A mounted player never sleeps
+                // (`fullRotation == 0`, not sitting), so `RotatedRelativePoint`
+                // with the default `addGfxOffY` is `pos + (0, gfxOffY)`;
+                // `Center - position` is `(w/2, h/2)` and `vector2` is
+                // `(-direction * 10, 15)` (`:2981-2987`).
+                let vector4 = [
+                    s.player_size[0] * 0.5 - dir * 10.0,
+                    s.player_size[1] * 0.5 + 15.0 + s.gfx_off_y,
+                ];
+                for k in (1..=num).rev() {
+                    let p1 = s.advanced_shadow_pos[k as usize];
+                    let p2 = s.advanced_shadow_pos[(k - 1) as usize];
+                    let pos = [p1[0] + vector4[0], p1[1] + vector4[1]];
+                    let pos2 = [p2[0] + vector4[0], p2[1] + vector4[1]];
+                    // `:2998-3004`: rotation = `(pos2 - pos).ToRotation() - PI/2`,
+                    // scale = `(1.5, dist / Value.Height)`, origin = `(W/2, 0)`,
+                    // tint = `Color.White (A = 127) * (1 - k/num)^2 * num4`.
+                    let rotation = (pos2[1] - pos[1]).atan2(pos2[0] - pos[0])
+                        - std::f32::consts::FRAC_PI_2;
+                    let dist = ((pos2[0] - pos[0]).powi(2) + (pos2[1] - pos[1]).powi(2)).sqrt();
+                    let num7 = 1.0 - k as f32 / num as f32;
+                    let f = num7 * num7 * num4;
+                    // `Vector2 origin = new Vector2(value.Width / 2, 0f)` then
+                    // scaled by `scale.X = 1.5`.
+                    let origin = [(tex.w as i32 / 2) as f32 * 1.5, 0.0];
+                    out.push(LayerSprite {
+                        part: PlayerPart::MountTrail,
+                        pos: mount_top_left(pos, origin, rotation),
+                        size: [tex.w * 1.5, dist],
+                        uv: flip_uv_v(flip_uv(tex.uv, s.facing < 0.0), s.grav_dir < 0.0),
+                        color: [f, f, f, 127.0 / 255.0 * f],
+                        rotation,
+                        dye: 0,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// One of the four mount passes (`Mount.Draw` `Mount.cs:5501-5735`): a
+/// vertical-strip frame, `frameH = textureHeight / num4`, the drawn band
+/// cropped by the vanilla `Height -= 2` (`:5722`). The frame center lands at
+/// `player.center + (xOffset * direction, yOffset + PlayerOffset)`
+/// (`:5554-5561`, origin `:622`). Draw types: 0 back, 1 back extra, 2 front,
+/// 3 front extra (`:5509-5535`); the extra strips carry the Wolf's
+/// `Extra_254`, the Scutlix eye glow, the Bee wings and the Santank turret.
+fn mount_strip(s: &PlayerCompositeState, a: &PlayerAssets, draw_type: u8) -> Option<LayerSprite> {
+    let m = s.mount?;
+    // `Mount.cs:5975-5991`, `:5993`: the Coffin (38) drawType 0 draws
+    // `Extra[151]` in place of the base strip (`flag2 = true`) and skips the
+    // glow add; [`mount_extra_layers`] emits that overlay.
+    if m.id == 38 && draw_type == 0 {
+        return None;
+    }
+    let p = mount_pass(s, a, draw_type)?;
+    let y0 = p.band_px * p.frame as f32;
+    let v0 = p.tex.uv[1] + (p.tex.uv[3] - p.tex.uv[1]) * (y0 / p.tex.h);
+    let uv = [
+        p.tex.uv[0],
+        v0,
+        p.tex.uv[2],
+        v0 + (p.tex.uv[3] - p.tex.uv[1]) * (p.band_h / p.tex.h),
+    ];
     Some(LayerSprite {
         part: PlayerPart::Mount,
-        pos,
-        size: [tex.w, band_h],
-        uv: flip_uv(uv, flip),
+        // `Mount.cs:5891`: `Origin` = `(textureWidth / 2, textureHeight / (2 *
+        // totalFrames))`; the layer's top-left is the anchor minus
+        // `R(rotation) * origin`.
+        pos: mount_top_left([p.cx, p.cy], p.origin, p.rotation),
+        size: [p.tex.w, p.band_h],
+        // A07-0096 / `Mount.cs:5895-5900`: `playerEffect` carries
+        // `FlipVertically` under `gravDir == -1` for every type but 7/8.
+        uv: flip_uv_v(flip_uv(uv, p.flip_h), p.flip_v),
+        color: p.color,
+        rotation: p.rotation,
+        dye: 0,
+    })
+}
+
+/// The `n`-frame vertical strip's band UV (`Rectangle(0, bandPx * frame,
+/// width, bandPx - 2)`) on the sheet's own dimensions; returns
+/// `(uv, bandPx, bandH)` (`Mount.cs:5804-5809`, `:5965-5969`).
+fn mount_strip_band(tex: BgTex, frames: i32, frame: i32) -> ([f32; 4], f32, f32) {
+    let frames = frames.max(1);
+    let band_px = (tex.h as i32 / frames).max(0) as f32;
+    let band_h = band_px - 2.0;
+    let f = frame.clamp(0, frames - 1);
+    let y0 = band_px * f as f32;
+    let v0 = tex.uv[1] + (tex.uv[3] - tex.uv[1]) * (y0 / tex.h);
+    (
+        [
+            tex.uv[0],
+            v0,
+            tex.uv[2],
+            v0 + (tex.uv[3] - tex.uv[1]) * (band_h / tex.h),
+        ],
+        band_px,
+        band_h,
+    )
+}
+
+/// A07-0094 / `Mount.Draw`'s per-type switches (`Mount.cs:5906-6138`): the
+/// overlays are returned as `(before_base, after_glow)` — the first switch
+/// (50/35/38) adds before the base strip, the second (50/45/17/23/8) after
+/// the base + glow pair. Coffin (38) drawType 0 replaces the base pass
+/// (`flag2`, see [`mount_strip`]).
+fn mount_extra_layers(
+    s: &PlayerCompositeState,
+    a: &PlayerAssets,
+    draw_type: u8,
+) -> (Vec<LayerSprite>, Vec<LayerSprite>) {
+    let mut before = Vec::new();
+    let mut after = Vec::new();
+    let Some(m) = s.mount else {
+        return (before, after);
+    };
+    if !matches!(
+        (m.id, draw_type),
+        (50, 0) | (35, 2) | (38, 0) | (45, 0) | (17, 1) | (23, 0) | (8, 3)
+    ) {
+        return (before, after);
+    }
+    let Some(p) = mount_pass(s, a, draw_type) else {
+        return (before, after);
+    };
+    let sprite = |anchor: [f32; 2],
+                  origin: [f32; 2],
+                  size: [f32; 2],
+                  uv: [f32; 4],
+                  color: [f32; 4],
+                  rotation: f32| LayerSprite {
+        part: PlayerPart::Mount,
+        pos: mount_top_left(anchor, origin, rotation),
+        size,
+        uv,
         color,
         rotation,
         dye: 0,
-    })
+    };
+    match (m.id, draw_type) {
+        // `Mount.cs:5908-5921` + `:6007-6025`: Queen Slime (50) drawType 0 —
+        // `Extra[207]` at `Position + (0, 8 - PlayerOffset + 20)` BEFORE the
+        // base strip, then `Extra[205]` at `Position` and `Extra[206]` at the
+        // same `+ (0, 28 - PlayerOffset)` after it. `Extra[207]`/`[206]` read
+        // `_frameExtra` (the 4-frame flight fan, `:4089-4110`); `Extra[205]`
+        // repeats the base band (`_frame`).
+        (50, 0) => {
+            let y_extra = [p.cx, p.cy + 28.0 - m.player_offset as f32];
+            let fe = m.frame_extra.clamp(0, p.frames - 1);
+            let frac_uv = |tex: &BgTex, frame: i32| {
+                let y_px = p.band_px * frame as f32;
+                let dv = tex.uv[3] - tex.uv[1];
+                let v0 = tex.uv[1] + dv * (y_px / p.tex.h);
+                [tex.uv[0], v0, tex.uv[2], v0 + dv * (p.band_h / p.tex.h)]
+            };
+            if let Some(tex) = a.extra_207 {
+                let uv = flip_uv_v(flip_uv(frac_uv(&tex, fe), p.flip_h), p.flip_v);
+                before.push(sprite(
+                    y_extra,
+                    p.origin,
+                    [p.tex.w, p.band_h],
+                    uv,
+                    p.color,
+                    p.rotation,
+                ));
+            }
+            if let Some(tex) = a.extra_205 {
+                let uv = flip_uv_v(flip_uv(frac_uv(&tex, p.frame), p.flip_h), p.flip_v);
+                after.push(sprite(
+                    [p.cx, p.cy],
+                    p.origin,
+                    [p.tex.w, p.band_h],
+                    uv,
+                    p.color,
+                    p.rotation,
+                ));
+            }
+            if let Some(tex) = a.extra_206 {
+                let uv = flip_uv_v(flip_uv(frac_uv(&tex, fe), p.flip_h), p.flip_v);
+                after.push(sprite(
+                    y_extra,
+                    p.origin,
+                    [p.tex.w, p.band_h],
+                    uv,
+                    p.color,
+                    p.rotation,
+                ));
+            }
+        }
+        // `Mount.cs:5922-5974`: Pirate Minecart (35) drawType 2 —
+        // `Extra[142]` (`Frame(1, 8, 0, extraFrameMountData.frame)`) at
+        // `Position + (-36|+36, -26)` BEFORE the base strip; `+36` when
+        // `spriteEffects` has `FlipHorizontally`.
+        (35, 2) => {
+            if let Some(tex) = a.extra_142 {
+                let (uv, _bp, bh) = mount_strip_band(tex, 8, s.mount_pirate_frame);
+                let dx = if p.flip_h { 36.0 } else { -36.0 };
+                let uv = flip_uv_v(flip_uv(uv, p.flip_h), p.flip_v);
+                before.push(sprite(
+                    [p.cx + dx, p.cy - 26.0],
+                    p.origin,
+                    [tex.w, bh],
+                    uv,
+                    p.color,
+                    p.rotation,
+                ));
+            }
+        }
+        // `Mount.cs:5975-5991`: Coffin (38) drawType 0 — `Extra[151]` (full
+        // frame) at `Position + (0|22, -10)` (the `22` under
+        // `FlipHorizontally`) replaces the base strip.
+        (38, 0) => {
+            if let Some(tex) = a.extra_151 {
+                let dx = if p.flip_h { 22.0 } else { 0.0 };
+                let uv = flip_uv_v(flip_uv(tex.uv, p.flip_h), p.flip_v);
+                before.push(sprite(
+                    [p.cx + dx, p.cy - 10.0],
+                    p.origin,
+                    [tex.w, tex.h],
+                    uv,
+                    p.color,
+                    p.rotation,
+                ));
+            }
+        }
+        // `Mount.cs:6026-6050`: Spooky Wood (45) drawType 0, shadow 0 — two
+        // afterimages of the glow sheet's frame 3 (`Rectangle(0, num7 * 3,
+        // textureWidth, num7)`), tinted `(255,220,220,200)` at scale 1.1 while
+        // `|vx| > DashSpeed * 0.9`, else the glow tint `drawColor * 0.25 +
+        // 0.75` at scale 1. The C# jitters each copy by `Main.rand.Next(-10,
+        // 11) * 0.1` on both axes; the port's layer pass is RNG-free, so the
+        // copies share `Position`.
+        (45, 0) if s.shadow == 0.0 => {
+            if let Some(tex) = a.mount_back_glow[p.idx] {
+                let dash = s.velocity_x.abs() > p.row.dash_speed * 0.9;
+                let (color, scale) = if dash {
+                    ([1.0, 220.0 / 255.0, 220.0 / 255.0, 200.0 / 255.0], 1.1f32)
+                } else {
+                    (
+                        [
+                            p.color[0] * 0.25 + 0.75,
+                            p.color[1] * 0.25 + 0.75,
+                            p.color[2] * 0.25 + 0.75,
+                            p.color[3] * 0.25 + 0.75,
+                        ],
+                        1.0f32,
+                    )
+                };
+                let dv = tex.uv[3] - tex.uv[1];
+                let v0 = tex.uv[1] + dv * (p.band_px * 3.0 / p.tex.h);
+                let uv = [
+                    tex.uv[0],
+                    v0,
+                    tex.uv[2],
+                    v0 + dv * (p.band_h / p.tex.h),
+                ];
+                let uv = flip_uv_v(flip_uv(uv, p.flip_h), p.flip_v);
+                let origin = [p.origin[0] * scale, p.origin[1] * scale];
+                for _ in 0..2 {
+                    after.push(sprite(
+                        [p.cx, p.cy],
+                        origin,
+                        [tex.w * scale, p.band_h * scale],
+                        uv,
+                        color,
+                        p.rotation,
+                    ));
+                }
+            }
+        }
+        // `Mount.cs:6051-6064`: Golf Cart (17) drawType 1 — the extra sheet's
+        // frame 3 re-added as `White * 1` with `A = 0` (the cart's light
+        // quad). `ShouldGolfCartEmitLight()` is always true (`:4713-4716`).
+        (17, 1) => {
+            let (uv, _bp, bh) = mount_strip_band(p.tex, 4, 3);
+            let uv = flip_uv_v(flip_uv(uv, p.flip_h), p.flip_v);
+            after.push(sprite(
+                [p.cx, p.cy],
+                p.origin,
+                [p.tex.w, bh],
+                uv,
+                [1.0, 1.0, 1.0, 0.0],
+                p.rotation,
+            ));
+        }
+        // `Mount.cs:6066-6092`: Witch Broom (23) drawType 0 — the 2-frame
+        // `Extra[114]` trinket (frame 0 at `Position + (29 * direction, -4)`,
+        // origin `((frameW - 2) / 2, 0)`) at `GetWitchBroomTrinketRotation`,
+        // then its four zero-alpha orbit copies (frame 1, `color4` alpha 0)
+        // around the same anchor at radius `cos(miscCounter / 75 * 2π)`.
+        (23, 0) => {
+            if let Some(tex) = a.extra_114 {
+                let fw = tex.w * 0.5;
+                let w2 = fw - 2.0;
+                let origin = [w2 * 0.5, 0.0];
+                let vx = [p.cx + 29.0 * p.dir, p.cy - 4.0];
+                let rot = crate::mount_dust::witch_broom_trinket_rotation(
+                    s.velocity_x,
+                    s.misc_counter,
+                    s.wind_for_visuals,
+                    s.wind_in_place,
+                );
+                let du = (tex.uv[2] - tex.uv[0]) / tex.w;
+                let frame_uv = |x_px: f32| {
+                    [
+                        tex.uv[0] + du * x_px,
+                        tex.uv[1],
+                        tex.uv[0] + du * (x_px + w2),
+                        tex.uv[3],
+                    ]
+                };
+                let uv0 = flip_uv_v(flip_uv(frame_uv(0.0), p.flip_h), p.flip_v);
+                after.push(sprite(
+                    [vx[0].floor(), vx[1].floor()],
+                    origin,
+                    [w2, tex.h],
+                    uv0,
+                    p.color,
+                    rot,
+                ));
+                let tau = std::f32::consts::TAU;
+                let num13 = (s.misc_counter as f32 / 75.0 * tau).cos();
+                let k = (num13 / 8.0 + 0.5) * 0.8;
+                let color4 = [
+                    80.0 / 255.0 * k,
+                    70.0 / 255.0 * k,
+                    40.0 / 255.0 * k,
+                    0.0,
+                ];
+                let uv1 = flip_uv_v(flip_uv(frame_uv(fw), p.flip_h), p.flip_v);
+                for l in 0..4u32 {
+                    let ang = l as f32 * (std::f32::consts::PI / 2.0);
+                    let (sn, cs) = ang.sin_cos();
+                    let anchor = [
+                        (vx[0] + cs * num13).floor(),
+                        (vx[1] + sn * num13).floor(),
+                    ];
+                    after.push(sprite(
+                        anchor,
+                        origin,
+                        [w2, tex.h],
+                        uv1,
+                        color4,
+                        rot,
+                    ));
+                }
+            }
+        }
+        // `Mount.cs:6093-6137`: Drill (8) drawType 3 — for every latched beam
+        // (`curTileTarget != (-1, -1)`) two `MagicPixel` quads from the rotated
+        // `drillDiodePoint1`/`drillDiodePoint2` (`(36, -6)`/`(36, 8)`) to the
+        // target tile centre: CornflowerBlue then LightGreen, `A = 128`,
+        // `* 0.5`, scale `(2, length)`, rotation `atan2 - π/2`, no effects.
+        (8, 3) => {
+            let (sin_d, cos_d) = m.drill_diode_rotation.sin_cos();
+            for &(tx, ty) in s.mount_beams.iter() {
+                if (tx, ty) == (-1, -1) {
+                    continue;
+                }
+                let target = [tx as f32 * 16.0 + 8.0, ty as f32 * 16.0 + 8.0];
+                for j in 0..2 {
+                    let raw = if j == 0 {
+                        [36.0f32, -6.0]
+                    } else {
+                        [36.0f32, 8.0]
+                    };
+                    let v6 = [
+                        raw[0] * cos_d - raw[1] * sin_d,
+                        raw[0] * sin_d + raw[1] * cos_d,
+                    ];
+                    let v = [target[0] - p.cx - v6[0], target[1] - p.cy - v6[1]];
+                    let rot = v[1].atan2(v[0]) - std::f32::consts::FRAC_PI_2;
+                    let len = (v[0] * v[0] + v[1] * v[1]).sqrt();
+                    let rgb = if j == 0 {
+                        [100.0f32, 149.0, 237.0]
+                    } else {
+                        [144.0f32, 238.0, 144.0]
+                    };
+                    let color = [
+                        rgb[0] / 255.0 * 0.5,
+                        rgb[1] / 255.0 * 0.5,
+                        rgb[2] / 255.0 * 0.5,
+                        128.0 / 255.0 * 0.5,
+                    ];
+                    after.push(LayerSprite {
+                        part: PlayerPart::Mount,
+                        pos: [p.cx + v6[0], p.cy + v6[1]],
+                        size: [2.0, len],
+                        uv: LAYER_WHITE_UV,
+                        color,
+                        rotation: rot,
+                        dye: 0,
+                    });
+                }
+            }
+        }
+        _ => {}
+    }
+    (before, after)
 }
 
 /// The back (drawType 0) / front (drawType 2) pass — the wrapper the tests
 /// and the body order share; the extra passes go through [`mount_strip`].
 fn mount_layer(s: &PlayerCompositeState, a: &PlayerAssets, front: bool) -> Option<LayerSprite> {
     mount_strip(s, a, if front { 2 } else { 0 })
+}
+
+/// `Colors.CurrentLiquidColor` (`Colors.cs:75-120`): the first of the eleven
+/// liquid styles (`i < 11`) with `Main.liquidAlpha[i] > 0` seeds the colour,
+/// the rest `Color.Lerp` into it; `Color.Transparent` `(0,0,0,0)` when no
+/// style is fading in. A07-0214.
+pub(crate) fn current_liquid_color(liquid_alpha: &[f32; 15]) -> [u8; 4] {
+    // `Colors._liquidColors[0..11]` (`Colors.cs:75-89`), all opaque.
+    const LIQUID_COLORS: [[u8; 4]; 11] = [
+        [9, 61, 191, 255],
+        [253, 32, 3, 255],
+        [59, 29, 131, 255],
+        [7, 145, 142, 255],
+        [171, 11, 209, 255],
+        [9, 137, 191, 255],
+        [168, 106, 32, 255],
+        [36, 60, 148, 255],
+        [65, 59, 101, 255],
+        [200, 0, 0, 255],
+        [177, 54, 79, 255],
+    ];
+    let mut color = [0u8, 0, 0, 0];
+    let mut first = true;
+    for i in 0..11 {
+        if liquid_alpha[i] > 0.0 {
+            if first {
+                first = false;
+                color = LIQUID_COLORS[i];
+            } else {
+                // `Color.Lerp(color, _liquidColors[i], main.liquidAlpha[i])`:
+                // `MathHelper.Clamp(amount, 0, 1)` then
+                // `(int)(from + (to - from) * amount)`.
+                let a = liquid_alpha[i].clamp(0.0, 1.0);
+                let lerp = |x: u8, y: u8| -> u8 {
+                    ((x as f32 + (y as f32 - x as f32) * a) as i32).clamp(0, 255) as u8
+                };
+                color = [
+                    lerp(color[0], LIQUID_COLORS[i][0]),
+                    lerp(color[1], LIQUID_COLORS[i][1]),
+                    lerp(color[2], LIQUID_COLORS[i][2]),
+                    lerp(color[3], LIQUID_COLORS[i][3]),
+                ];
+            }
+        }
+    }
+    color
 }
 
 /// `Mount.Draw`'s second (`texture2D2`) glow pass (`Mount.cs:5574-5596`,
@@ -8192,12 +9410,30 @@ fn mount_glow_strip(
         dc[3] * 0.25 + 0.75,
     ];
     // `:5827-5869`: the glow tint overrides. Type 12's `drawType 0` swaps in
-    // `Colors.CurrentLiquidColor` (not threaded into the draw state; the
-    // `drawColor * 0.25 + 0.75` blend stays).
+    // `Colors.CurrentLiquidColor` (`Mount.cs:5849-5861`, A07-0214).
     match (m.id, draw_type) {
         (56, 2) => c = [1.0, 1.0, 1.0, 0.0],
         (45, 2) => c = [150.0 / 255.0, 110.0 / 255.0, 110.0 / 255.0, 100.0 / 255.0],
         (11, 2) => c = [1.0, 1.0, 1.0, 127.0 / 255.0],
+        (12, 0) => {
+            // `Mount.cs:5852-5859`:
+            // `float num8 = MathHelper.Clamp(drawPlayer.MountFishronSpecialCounter / 60f, 0f, 1f);`
+            // `color = Colors.CurrentLiquidColor; if (color == Color.Transparent) color = Color.White;`
+            // `color.A = 127; color *= num8;` (byte-truncating `Color * float`).
+            let num8 = (s.mount_fishron_special_counter / 60.0).clamp(0.0, 1.0);
+            let mut lc = s.current_liquid_color;
+            if lc == [0, 0, 0, 0] {
+                lc = [255, 255, 255, 255];
+            }
+            lc[3] = 127;
+            let scaled = crate::render::special_tiles::xna_scale_color(lc, num8);
+            c = [
+                scaled[0] as f32 / 255.0,
+                scaled[1] as f32 / 255.0,
+                scaled[2] as f32 / 255.0,
+                scaled[3] as f32 / 255.0,
+            ];
+        }
         (24, 2) => {
             // `Color.SkyBlue * 0.5f` = (135,206,235,255) * 0.5 (byte-truncated
             // `Color * float`), then `A = 20`.
@@ -8293,17 +9529,25 @@ fn apply_dye(layers: &mut [LayerSprite], s: &PlayerCompositeState) {
             // (`PlayerDrawLayers.cs:672` and the whole wing band).
             PlayerPart::Wings => s.c_wings,
             // `PlayerDrawSet.cs:386-391` + `PlayerDrawHelper.cs:38-48`:
-            // the hair shader (`hairDyePacked`); with the Familiar Wig
-            // (`drawPlayer.head == 0`) the HairShader case applies
-            // `Armor.Apply(cHead)`, and for any other head (including `-1`,
-            // no headgear) it applies `Hair.Apply(hairDye)`. (The port has
-            // no hair-shader pass yet, so a nonzero `hair_dye` rides the
-            // armor dye channel when `head == 0`.)
+            // the hair shader is `hairDyePacked = PackShader(hairDye,
+            // HairShader)` = 1000 + index — NOT an armor-dye id. With the
+            // Familiar Wig (`drawPlayer.head == 0`) the HairShader case applies
+            // `Armor.Apply(cHead)` (`:39-42`); for any other head (including
+            // `-1`, no headgear) it applies `Hair.Apply(localShaderIndex)`
+            // (`:44-48`), the separate hair-shader table (`DyeInitializer.cs:
+            // 143-421`: legacy CPU colour transforms + the ArmorTwilight pass),
+            // which the port has not ported yet. A07-0097: the HairShader index
+            // used to ride the armor-dye channel, tinting the hair with an
+            // unrelated armor row; the non-wig arm stays plain until the hair
+            // pass exists.
             PlayerPart::Hair | PlayerPart::BackHair => {
                 if s.head_armor == 0 {
                     s.c_head
                 } else {
-                    s.hair_dye
+                    // The hair pass (`HairShader` 1000 + `s.hair_dye`) is not
+                    // ported yet: keep the id referenced but feed no armor row.
+                    let _hair_shader = s.hair_dye;
+                    0
                 }
             }
             PlayerPart::Beard => s.c_beard,
@@ -8312,7 +9556,11 @@ fn apply_dye(layers: &mut [LayerSprite], s: &PlayerCompositeState) {
             PlayerPart::UnicornHorn => s.c_unicorn_horn,
             PlayerPart::AngelHalo => s.c_angel_halo,
             PlayerPart::HelmetGlow => s.c_head,
+            // `PlayerDrawLayers.cs:2347` (head 292) / `:2448` (head 205) /
+            // `:2629` (Scowl) set `shader = skinDyePacked`; the other helmet
+            // overlays leave the default `shader = 0` (A07-0215).
             PlayerPart::HelmetOverlay => s.skin_dye,
+            PlayerPart::HelmetOverlayNoDye => 0,
             PlayerPart::FaceHead => s.c_face_head,
             PlayerPart::FaceMask => s.c_face_mask,
             PlayerPart::BackAcc => s.c_back,
@@ -8347,6 +9595,9 @@ fn apply_dye(layers: &mut [LayerSprite], s: &PlayerCompositeState) {
             // `:4076` Eyebrella (`cHead`); `:3038` the solar shield
             // (`cBody`); `:2595` the eyelid (`skinDyePacked`).
             PlayerPart::BackHead | PlayerPart::SafemanSun | PlayerPart::Eyebrella => s.c_head,
+            // `PlayerDrawLayers.cs:2771`: `DrawPlayer_ChippysHeadband` sets
+            // `item.shader = drawinfo.cFace` (A07-0099).
+            PlayerPart::ChippysHeadband => s.c_face,
             PlayerPart::SolarShield => s.c_body,
             PlayerPart::Shield => s.c_shield,
             // `:2587`: the Velociraptor's eyelid rides `cMount`.
@@ -8365,9 +9616,9 @@ fn apply_dye(layers: &mut [LayerSprite], s: &PlayerCompositeState) {
 /// W4-f50 deviation 3 — `DrawPlayer_37_BeetleBuff`
 /// (`PlayerDrawLayers.cs:4130-4155`): per live orb, 5 trail ghosts (j =
 /// 0..4, the tint scaled `0.5 - j*0.1`, the position offset `-beetleVel *
-/// j`) then the full-tint body, all on the 3-frame wing sheet. The gate:
-/// a Beetle set worn and not a shadow draw (the port has no shadow pass,
-/// so the second disjunct folds false). The sprites centre on the
+/// j`) then the full-tint body, all on the 3-frame wing sheet. The gate
+/// (`:4132`): a Beetle set worn AND `shadow == 0` (A07-0098 — the ghost
+/// copies pass `shadow != 0` and draw no orbs). The sprites centre on the
 /// integer-truncated player centre + `beetlePos[i]`, origin `(W/2, H/6)`.
 /// `DrawPlayer_10_BackAcc` / `08_Backpacks` / `08_1_Tails` / `18_OffhandAcc`
 /// / `29_OnhandAcc` (`PlayerDrawLayers.cs:444-653`, `:2046-2055`,
@@ -8393,7 +9644,11 @@ fn body_acc_layer(
         part,
         pos: part_pos(s, shift, [0.0, 0.0], 0.0),
         size: [40.0, 56.0],
-        uv: flip_uv(player_frame_uv(&tex, frame), flip),
+        // A07-0096 / `PlayerDrawLayers.cs:584,627`: `playerEffect`.
+        uv: flip_uv_v(
+            flip_uv(player_frame_uv(&tex, frame), flip),
+            s.grav_dir == -1.0,
+        ),
         color,
         rotation: 0.0,
         dye: 0,
@@ -8498,7 +9753,7 @@ fn backpack_layers(
             (base_x + dx).floor() - 20.0,
             (base_y + dy).floor() - 28.0,
         ];
-        let sc = s.stealth;
+        let sc = draw_stealth(s);
         out.push(LayerSprite {
             part: PlayerPart::BackpackSpecial,
             pos,
@@ -8691,8 +9946,12 @@ fn balloon_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSpri
             part: PlayerPart::Balloon,
             pos: part_pos(s, 0.0, [0.0, 0.0], 0.0),
             size: [40.0, 56.0],
-            uv: flip_uv(player_frame_uv(&tex, s.body_frame), flip),
-            color: [s.light[0], s.light[1], s.light[2], 1.0],
+            // A07-0096 / `PlayerDrawLayers.cs:1149`: `playerEffect`.
+            uv: flip_uv_v(
+                flip_uv(player_frame_uv(&tex, s.body_frame), flip),
+                s.grav_dir == -1.0,
+            ),
+            color: color_armor_body(s),
             rotation: 0.0,
             dye: 0,
         });
@@ -8725,8 +9984,9 @@ fn balloon_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSpri
         part: PlayerPart::Balloon,
         pos: [anchor[0] - origin[0], anchor[1] - origin[1]],
         size: [tex.w, band],
-        uv: flip_uv(uv, flip),
-        color: [s.light[0], s.light[1], s.light[2], 1.0],
+        // A07-0096 / `PlayerDrawLayers.cs:1168`: `playerEffect`.
+        uv: flip_uv_v(flip_uv(uv, flip), s.grav_dir == -1.0),
+        color: color_armor_body(s),
         rotation: 0.0,
         dye: 0,
     })
@@ -8750,8 +10010,12 @@ fn balloon_front_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<Lay
             part: PlayerPart::BalloonFront,
             pos: part_pos(s, shift, [0.0, 0.0], 0.0),
             size: [40.0, 56.0],
-            uv: flip_uv(player_frame_uv(&tex, s.body_frame), flip),
-            color: [s.light[0], s.light[1], s.light[2], 1.0],
+            // A07-0096 / `PlayerDrawLayers.cs:1116`: `playerEffect`.
+            uv: flip_uv_v(
+                flip_uv(player_frame_uv(&tex, s.body_frame), flip),
+                grav_flip,
+            ),
+            color: color_armor_body(s),
             rotation: 0.0,
             dye: 0,
         });
@@ -8784,8 +10048,9 @@ fn balloon_front_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<Lay
         part: PlayerPart::BalloonFront,
         pos: [anchor[0] - origin[0], anchor[1] - origin[1]],
         size: [tex.w, band],
-        uv: flip_uv(uv, flip),
-        color: [s.light[0], s.light[1], s.light[2], 1.0],
+        // A07-0096 / `PlayerDrawLayers.cs:1135`: `playerEffect`.
+        uv: flip_uv_v(flip_uv(uv, flip), grav_flip),
+        color: color_armor_body(s),
         rotation: 0.0,
         dye: 0,
     })
@@ -8797,7 +10062,10 @@ fn balloon_front_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<Lay
 /// [`front_acc_front_half`]. The old full-frame draw is replaced.
 fn beetle_orb_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
     let mut out = Vec::new();
-    if !s.beetle_set {
+    // A07-0098 / `PlayerDrawLayers.cs:4132`: `(!beetleOffense &&
+    // !beetleDefense) || shadow != 0` returns — the orbs never draw in
+    // shadow/ghost copies.
+    if !s.beetle_set || s.shadow != 0.0 {
         return out;
     }
     let Some(tex) = a.beetle_orb else {
@@ -8820,19 +10088,21 @@ fn beetle_orb_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSpr
         let bp = s.beetle_pos[i];
         let bv = s.beetle_vel[i];
         // The 5 trail ghosts.
+        let cb = color_armor_body(s);
         for j in 0..5u32 {
             let ghost = beetle_ghost_color([255, 255, 255, 255], j);
             let color = [
-                s.light[0] * ghost[0] as f32 / 255.0,
-                s.light[1] * ghost[1] as f32 / 255.0,
-                s.light[2] * ghost[2] as f32 / 255.0,
+                cb[0] * ghost[0] as f32 / 255.0,
+                cb[1] * ghost[1] as f32 / 255.0,
+                cb[2] * ghost[2] as f32 / 255.0,
                 ghost[3] as f32 / 255.0,
             ];
             out.push(LayerSprite {
                 part: PlayerPart::BeetleOrb,
                 pos: beetle_orb_pos(center, bp, bv, j, &tex),
                 size,
-                uv: flip_uv(uv, flip),
+                // A07-0096 / `PlayerDrawLayers.cs:4149`: `playerEffect`.
+                uv: flip_uv_v(flip_uv(uv, flip), s.grav_dir == -1.0),
                 color,
                 rotation: 0.0,
                 dye: 0,
@@ -8843,8 +10113,9 @@ fn beetle_orb_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSpr
             part: PlayerPart::BeetleOrb,
             pos: beetle_orb_pos(center, bp, bv, 0, &tex),
             size,
-            uv: flip_uv(uv, flip),
-            color: [s.light[0], s.light[1], s.light[2], 1.0],
+            // A07-0096 / `PlayerDrawLayers.cs:4152`: `playerEffect`.
+            uv: flip_uv_v(flip_uv(uv, flip), s.grav_dir == -1.0),
+            color: color_armor_body(s),
             rotation: 0.0,
             dye: 0,
         });
@@ -8895,7 +10166,13 @@ pub(crate) fn shield_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<L
         0.0
     };
     let center = [anchor[0] + 20.0, anchor[1] + 28.0 + lift];
-    let uv = |t: &BgTex| flip_uv(player_frame_uv(t, s.body_frame), dir < 0.0);
+    // A07-0096 / `PlayerDrawLayers.cs:3090,3095,3120`: `playerEffect`.
+    let uv = |t: &BgTex| {
+        flip_uv_v(
+            flip_uv(player_frame_uv(t, s.body_frame), dir < 0.0),
+            s.grav_dir == -1.0,
+        )
+    };
     let mut out = Vec::with_capacity(7);
     if s.shield_raised {
         // `:2978-2990`: the four ghosts — `colorArmorBody.A = 0`, the RGB
@@ -8904,7 +10181,8 @@ pub(crate) fn shield_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<L
         // (`PlayerDrawLayers.cs:3083` — the sine runs in double, then casts).
         let (radius, scale, _breathe) =
             crate::player_dodge_draw::shield_raise_pulses(s.global_time);
-        let ghost = [s.light[0] * scale, s.light[1] * scale, s.light[2] * scale, 0.0];
+        let cb = color_armor_body(s);
+        let ghost = [cb[0] * scale, cb[1] * scale, cb[2] * scale, 0.0];
         for k in 0..4 {
             let angle = k as f32 / 4.0 * std::f32::consts::TAU;
             let (sin, cos) = angle.sin_cos();
@@ -8925,7 +10203,7 @@ pub(crate) fn shield_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<L
         pos: [center[0] - 20.0, center[1] - 28.0],
         size: [40.0, 56.0],
         uv: uv(&tex),
-        color: [s.light[0], s.light[1], s.light[2], 1.0],
+        color: color_armor_body(s),
         rotation: 0.0,
         dye: 0,
     });
@@ -8969,12 +10247,15 @@ pub(crate) fn shield_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<L
                 // `:3014-3015`: `A *= (1 − num4)` THEN `color *= (1 − num4)` —
                 // XNA's Color×float scales ALL four channels, so the alpha
                 // lands `(1 − num4)²` while the RGB lands `(1 − num4)`.
-                color: [
-                    s.light[0] * fade,
-                    s.light[1] * fade,
-                    s.light[2] * fade,
-                    fade * fade,
-                ],
+                color: {
+                    let cb = color_armor_body(s);
+                    [
+                        cb[0] * fade,
+                        cb[1] * fade,
+                        cb[2] * fade,
+                        fade * fade,
+                    ]
+                },
                 rotation: 0.0,
                 dye: 0,
             });
@@ -9035,8 +10316,12 @@ fn back_hair_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSp
         part: PlayerPart::BackHair,
         pos,
         size: [40.0, 54.0],
-        uv: flip_uv(hair_uv(&tex, s.body_frame), flip),
-        color: tint(s.light_head_bright, s.hair_color),
+        // A07-0096 / `PlayerDrawLayers.cs:206,212`: `playerEffect`.
+        uv: flip_uv_v(
+            flip_uv(hair_uv(&tex, s.body_frame), flip),
+            s.grav_dir == -1.0,
+        ),
+        color: body_tint(s, s.light_head_bright, s.hair_color),
         rotation: s.head_rotation,
         dye: 0,
     })
@@ -9160,7 +10445,11 @@ fn carpet_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSprit
         part: PlayerPart::Carpet,
         pos: [px - origin[0], py - origin[1]],
         size: [tex.w, tex.h / 6.0],
-        uv: flip_uv(strip_uv(&tex, s.carpet_frame, 6), s.facing < 0.0),
+        // A07-0096 / `PlayerDrawLayers.cs:240`: `playerEffect`.
+        uv: flip_uv_v(
+            flip_uv(strip_uv(&tex, s.carpet_frame, 6), s.facing < 0.0),
+            s.grav_dir == -1.0,
+        ),
         // `PlayerDrawLayers.cs:226,232`: `colorArmorLegs` (the 0.75-height
         // light sample), not the body's `colorArmorBody`.
         color: color_armor_legs(s),
@@ -9182,7 +10471,8 @@ fn portable_stool_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<La
         part: PlayerPart::PortableStool,
         pos: [px - tex.w / 2.0, py - tex.h],
         size: [tex.w, tex.h],
-        uv: flip_uv(tex.uv, s.facing < 0.0),
+        // A07-0096 / `PlayerDrawLayers.cs:254`: `playerEffect`.
+        uv: flip_uv_v(flip_uv(tex.uv, s.facing < 0.0), s.grav_dir == -1.0),
         color: color_armor_legs(s),
         rotation: s.body_rotation,
         dye: 0,
@@ -9230,7 +10520,11 @@ fn electrified_layers(
                 },
                 pos: [anchor[0] - origin[0], anchor[1] - origin[1]],
                 size: [tex.w, tex.h / 7.0],
-                uv: flip_uv(strip_uv(&tex, num, 7), s.facing < 0.0),
+                // A07-0096 / `PlayerDrawLayers.cs:273,4033`: `playerEffect`.
+                uv: flip_uv_v(
+                    flip_uv(strip_uv(&tex, num, 7), s.facing < 0.0),
+                    s.grav_dir == -1.0,
+                ),
                 color: [1.0, 1.0, 1.0, 100.0 / 255.0],
                 rotation: s.body_rotation,
                 dye: 0,
@@ -9256,11 +10550,7 @@ fn forbidden_ring_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Laye
     let mut color = if mount_hide_mode(s) != 0 {
         [178.0 / 255.0, 178.0 / 255.0, 178.0 / 255.0, 178.0 / 255.0]
     } else {
-        lerp4(
-            [s.light[0], s.light[1], s.light[2], 1.0],
-            [1.0, 1.0, 1.0, 1.0],
-            0.7,
-        )
+        lerp4(color_armor_body(s), [1.0, 1.0, 1.0, 1.0], 0.7)
     };
     let locked = s.forbidden_cooldown_locked;
     let tau = std::f32::consts::TAU;
@@ -9295,7 +10585,8 @@ fn forbidden_ring_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Laye
         part: PlayerPart::ForbiddenRing,
         pos: [anchor[0] - ring.w / 2.0, anchor[1] - ring.h / 2.0],
         size: [ring.w, ring.h],
-        uv: flip_uv(ring.uv, s.facing < 0.0),
+        // A07-0096 / `PlayerDrawLayers.cs:309`: `playerEffect`.
+        uv: flip_uv_v(flip_uv(ring.uv, s.facing < 0.0), s.grav_dir == -1.0),
         color,
         rotation: s.body_rotation,
         // `PlayerDrawLayers.cs:300`: the ring body uses `shader = cBody`; the
@@ -9312,7 +10603,8 @@ fn forbidden_ring_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Laye
             // / 2f`), not the glow sheet's.
             pos: [p[0] - ring.w / 2.0, p[1] - ring.h / 2.0],
             size: [glow.w, glow.h],
-            uv: flip_uv(glow.uv, s.facing < 0.0),
+            // A07-0096 / `PlayerDrawLayers.cs:312`: `playerEffect`.
+            uv: flip_uv_v(flip_uv(glow.uv, s.facing < 0.0), s.grav_dir == -1.0),
             color: color2,
             rotation: s.body_rotation,
             dye: 0,
@@ -9335,11 +10627,7 @@ fn safeman_sun_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSp
     let color = if mount_hide_mode(s) != 0 {
         [178.0 / 255.0, 178.0 / 255.0, 178.0 / 255.0, 178.0 / 255.0]
     } else {
-        lerp4(
-            [s.light[0], s.light[1], s.light[2], 1.0],
-            [1.0, 1.0, 1.0, 1.0],
-            0.7,
-        )
+        lerp4(color_armor_body(s), [1.0, 1.0, 1.0, 1.0], 0.7)
     };
     let tau = std::f32::consts::TAU;
     let num = (((s.misc_counter as f32 / 300.0) * tau).sin() * 6.0) as i32;
@@ -9368,7 +10656,8 @@ fn safeman_sun_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSp
         part: PlayerPart::SafemanSun,
         pos: [anchor[0] - tex.w / 2.0, anchor[1] - tex.h / 2.0],
         size: [tex.w, tex.h],
-        uv: flip_uv(tex.uv, s.facing < 0.0),
+        // A07-0096 / `PlayerDrawLayers.cs:372`: `playerEffect`.
+        uv: flip_uv_v(flip_uv(tex.uv, s.facing < 0.0), s.grav_dir == -1.0),
         color,
         rotation: s.body_rotation,
         dye: 0,
@@ -9381,7 +10670,8 @@ fn safeman_sun_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSp
             part: PlayerPart::SafemanSun,
             pos: [p[0] - tex.w / 2.0, p[1] - tex.h / 2.0],
             size: [tex.w, tex.h],
-            uv: flip_uv(tex.uv, s.facing < 0.0),
+            // A07-0096 / `PlayerDrawLayers.cs:377`: `playerEffect`.
+            uv: flip_uv_v(flip_uv(tex.uv, s.facing < 0.0), s.grav_dir == -1.0),
             color: color2,
             rotation: s.body_rotation,
             dye: 0,
@@ -9416,10 +10706,11 @@ fn webbed_layer(s: &PlayerCompositeState, a: &PlayerAssets, back: bool) -> Optio
     } else {
         anchor[1] += s.player_size[1] / 2.0;
     }
+    let cb = color_armor_body(s);
     let color = [
-        s.light[0] * 0.75,
-        s.light[1] * 0.75,
-        s.light[2] * 0.75,
+        cb[0] * 0.75,
+        cb[1] * 0.75,
+        cb[2] * 0.75,
         0.75,
     ];
     Some(LayerSprite {
@@ -9430,7 +10721,8 @@ fn webbed_layer(s: &PlayerCompositeState, a: &PlayerAssets, back: bool) -> Optio
         },
         pos: [anchor[0] - tex.w / 2.0, anchor[1] - tex.h / 2.0],
         size: [tex.w, tex.h],
-        uv: flip_uv(tex.uv, s.facing < 0.0),
+        // A07-0096 / `PlayerDrawLayers.cs:394,4014`: `playerEffect`.
+        uv: flip_uv_v(flip_uv(tex.uv, s.facing < 0.0), s.grav_dir == -1.0),
         color,
         rotation: s.body_rotation,
         dye: 0,
@@ -9466,9 +10758,159 @@ fn back_head_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSp
         part: PlayerPart::BackHead,
         pos,
         size: [40.0, 56.0],
-        uv: flip_uv(player_frame_uv(&tex, s.body_frame), flip),
-        color: tint(s.light_head, ARMOR_WHITE),
+        // A07-0096 / `PlayerDrawLayers.cs:328`: `playerEffect`.
+        uv: flip_uv_v(
+            flip_uv(player_frame_uv(&tex, s.body_frame), flip),
+            s.grav_dir == -1.0,
+        ),
+        color: color_armor_head(s),
         rotation: s.head_rotation,
+        dye: 0,
+    })
+}
+
+/// `DrawPlayer_GetMountOffsetForFaceAcc` (`PlayerDrawLayers.cs:2775-2801`):
+/// mount 52 offsets by `(28, -2) * Directions`; mounts 54/55/56/61 add
+/// `ApplyHeadOffsetFromMount - GetHelmetOffsetAddonFromMount` (the addon is
+/// mount-54 only, so zero elsewhere).
+fn face_acc_mount_offset(s: &PlayerCompositeState) -> [f32; 2] {
+    let dir = if s.facing < 0.0 { -1.0 } else { 1.0 };
+    let grav = if s.grav_dir < 0.0 { -1.0 } else { 1.0 };
+    let mount_id = s.mount.map_or(-1, |m| m.id);
+    match mount_id {
+        52 => [28.0 * dir, -2.0 * grav],
+        54 => {
+            let m = mount_head_offset(s);
+            let a = helmet_offset_addon_from_mount(s.head_armor, mount_id, s.facing, s.grav_dir);
+            [m[0] - a[0], m[1] - a[1]]
+        }
+        55 | 56 | 61 => mount_head_offset(s),
+        _ => [0.0, 0.0],
+    }
+}
+
+/// `Utils.MultiLerp` (`Utils.cs:279-290`): piecewise linear interpolation over
+/// `values`; the segment index walks while `percent / limit > 1` and the local
+/// amount is `(percent - step * i) / step`.
+fn multi_lerp(percent: f32, values: &[f32]) -> f32 {
+    let step = 1.0 / (values.len() as f32 - 1.0);
+    let mut limit = step;
+    let mut idx = 0usize;
+    while percent / limit > 1.0 && idx < values.len() - 2 {
+        limit += step;
+        idx += 1;
+    }
+    let t = (percent - step * idx as f32) / step;
+    let (a, b) = (values[idx], values[idx + 1]);
+    a + (b - a) * t
+}
+
+/// `DrawPlayer_ChippysHeadband` (`PlayerDrawLayers.cs:2690-2773`, A07-0099):
+/// the face slot 23 (Chippy's Headband, item 5628) `Extra[279]` strip that
+/// `DrawPlayer_01_3_BackHead` (`:333-336`) draws after the back-head helmet.
+/// 13 frames: frame 0 at rest, frames 1..=6 / 7..=12 cycle with the trailing
+/// shadow stretch; the rotation is the last shadow angle plus the wind term.
+/// The trail reads the `<= 20` ring slots `PlayerCompositeState` carries
+/// (`advanced_shadow_pos`, `advanced_shadow_count`; C# loops up to 30) and
+/// the angle origin is `s.position`; `headPosition` is omitted like every
+/// other head layer (the state carries no ragdoll head offset yet).
+fn chippys_headband_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSprite> {
+    if s.face != 23 {
+        return None;
+    }
+    let tex = a.extra_279?;
+    let dir = if s.facing < 0.0 { -1.0 } else { 1.0 };
+    let grav = if s.grav_dir < 0.0 { -1.0 } else { 1.0 };
+    // `:2692-2712`: `Extra[279]` 13-row sheet, `GetFaceDrawOffset(face)` +
+    // the velociraptor/Rock-Golem addon + `GetMountOffsetForFaceAcc`.
+    let frame_h = (tex.h as i32 / 13) as f32;
+    let mount_id = s.mount.map_or(-1, |m| m.id);
+    let is_velociraptor = mount_id == 54;
+    let mut face_off = face_draw_offset(s.face, s.head_armor, s.facing, s.grav_dir);
+    if is_velociraptor && s.head_armor == 241 {
+        let a = helmet_offset_addon_from_mount(s.head_armor, mount_id, s.facing, s.grav_dir);
+        face_off[0] += a[0];
+        face_off[1] += a[1];
+    }
+    let mount_vec = face_acc_mount_offset(s);
+    face_off[0] += mount_vec[0];
+    face_off[1] += mount_vec[1];
+    // `:2713-2725`: the trail stretch = `clamp(sum of consecutive shadow
+    // distances, slots 1..=min(count-1, 30), /160, 0..1)`, and `num10` is the
+    // angle from `drawPlayer.position` to shadow 1 (`Vector2.AngleFrom`).
+    let n = (s.advanced_shadow_count - 1).min(20);
+    let mut len = 0.0f32;
+    let mut trail_angle = 0.0f32;
+    for k in (1..=n).rev() {
+        let a1 = s.advanced_shadow_pos[k as usize];
+        let b1 = s.advanced_shadow_pos[(k - 1) as usize];
+        if k == 1 {
+            trail_angle = (s.position[1] - a1[1]).atan2(s.position[0] - a1[0]);
+        }
+        len += ((a1[0] - b1[0]).powi(2) + (a1[1] - b1[1]).powi(2)).sqrt();
+    }
+    let stretch = (len / 160.0).clamp(0.0, 1.0);
+    // `:2726-2747`: `num7 = -WindForVisuals * 0.45 * Directions.Y *
+    // MultiLerp(miscCounter % 100 / 100, ...)`; `num6` picks the band
+    // (`>= 0.8` -> 2, `>= 0.4` -> 1, else 0) and the frame cycles 1..=6 /
+    // 7..=12 on `miscCounter` (`(int)Utils.Lerp(lo, hi, t)` truncates).
+    const WIND_LERP: [f32; 10] = [0.3, 0.5, 0.8, 1.0, 0.8, 1.0, 0.7, 0.6, 0.8, 0.3];
+    let wind = -s.wind_for_visuals
+        * 0.45
+        * grav
+        * multi_lerp((s.misc_counter % 100) as f32 / 100.0, &WIND_LERP);
+    let frame = if stretch >= 0.8 {
+        let t = (s.misc_counter % 18) as f32 / 18.0;
+        (7.0 + (12.0 - 7.0) * t) as i32
+    } else if stretch >= 0.4 {
+        let t = (s.misc_counter % 24) as f32 / 24.0;
+        (1.0 + (6.0 - 1.0) * t) as i32
+    } else {
+        0
+    };
+    // `:2748-2754`: `num5 = num10` (+PI facing left) + wind, `%= 2π`.
+    let mut rot = trail_angle;
+    if rot != 0.0 && dir < 0.0 {
+        rot += std::f32::consts::PI;
+    }
+    rot += wind;
+    rot %= std::f32::consts::TAU;
+    // `:2756-2764`: `vector2 = (26,22)`, X 46 facing left, Y `56 - Y` under
+    // inverted gravity.
+    let mut origin = [26.0f32, 22.0];
+    if dir < 0.0 {
+        origin[0] = 46.0;
+    }
+    if grav < 0.0 {
+        origin[1] = 56.0 - origin[1];
+    }
+    // `:2765-2770`: the truncated body anchor + origin + `(1,-2)*Directions`
+    // + `OffsetsPlayerHeadgear[row]` shifted `Y -= 2` and mirrored by
+    // `Directions.Y`.
+    let bx = (s.position[0] - tex.w / 2.0 + s.player_size[0] / 2.0).trunc();
+    let by = (s.position[1] + s.player_size[1] - frame_h + 4.0).trunc();
+    face_off[0] += 1.0 * dir;
+    face_off[1] += -2.0 * grav;
+    let row = (s.body_frame as usize).min(19);
+    let hg_y = (crate::player::offsets_player_headgear_y(row) - 2.0) * grav;
+    let p = [
+        bx + face_off[0] + origin[0],
+        by + face_off[1] + origin[1] + hg_y,
+    ];
+    // `LayerSprite` rotates around its top-left while XNA rotates around
+    // `origin`: top-left = P - R(rot)·origin.
+    let (sin, cos) = rot.sin_cos();
+    let top_left = [
+        p[0] - (origin[0] * cos - origin[1] * sin),
+        p[1] - (origin[0] * sin + origin[1] * cos),
+    ];
+    Some(LayerSprite {
+        part: PlayerPart::ChippysHeadband,
+        pos: top_left,
+        size: [tex.w, frame_h],
+        uv: flip_uv_v(flip_uv(wing_uv(&tex, 13, frame), dir < 0.0), grav < 0.0),
+        color: color_armor_head(s),
+        rotation: rot,
         dye: 0,
     })
 }
@@ -9510,7 +10952,7 @@ fn push_long_coat(
     } else {
         PlayerPart::ArmorLongCoat
     };
-    let color = tint(s.light, ARMOR_WHITE);
+    let color = color_armor_body(s);
     if s.sitting && !crate::id_tables::does_not_support_sitting_draw(ext) {
         // `PlayerDrawLayers.cs:1448`: the carried back coat passes
         // `(0, seatYOffset)` as `DrawSittingLegs`' offset (the front coat at
@@ -9570,7 +11012,7 @@ fn skin_long_coat_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Laye
         return Vec::new();
     };
     let mut out = Vec::new();
-    let color = tint(s.light, s.shirt_color);
+    let color = body_tint(s, s.light, s.shirt_color);
     if s.sitting {
         push_sitting_legs(&mut out, PlayerPart::SkinLongCoat, Some(tex), s, color, s.leg_armor, true, [0.0, 0.0], 0);
         return out;
@@ -9664,7 +11106,7 @@ fn pulley_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSprit
             flip_uv(strip_uv(&tex, s.pulley_frame, 2), s.facing < 0.0),
             s.grav_dir == -1.0,
         ),
-        color: tint(s.light_head, ARMOR_WHITE),
+        color: color_armor_head(s),
         rotation,
         dye: 0,
     })
@@ -9722,10 +11164,11 @@ fn frozen_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSprit
     }
     let tex = a.frozen?;
     let anchor = body_anchor(s);
+    let cb = color_armor_body(s);
     let color = [
-        s.light[0] * 0.55,
-        s.light[1] * 0.55,
-        s.light[2] * 0.55,
+        cb[0] * 0.55,
+        cb[1] * 0.55,
+        cb[2] * 0.55,
         0.55,
     ];
     Some(LayerSprite {
@@ -10024,7 +11467,7 @@ fn front_acc_back_half(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<Lay
             flip_uv(half_frame_uv(&tex, s.body_frame, true), s.facing < 0.0),
             s.grav_dir == -1.0,
         ),
-        color: tint(s.light, ARMOR_WHITE),
+        color: color_armor_body(s),
         rotation: s.body_rotation,
         dye: 0,
     })
@@ -10063,7 +11506,7 @@ fn front_acc_front_half(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<La
             flip_uv(half_frame_uv(&tex, s.body_frame, false), s.facing < 0.0),
             s.grav_dir == -1.0,
         ),
-        color: tint(s.light, ARMOR_WHITE),
+        color: color_armor_body(s),
         rotation: s.body_rotation,
         dye: 0,
     })
@@ -10179,7 +11622,10 @@ fn back_acc_shimmer_strips(
             part: PlayerPart::BackAcc,
             pos: [base_pos[0] + num2 + i as f32 * num4, base_pos[1]],
             size: [2.0, 56.0],
-            uv: flip_uv(raw_uv, flip),
+            // A07-0218 / `PlayerDrawLayers.cs:648`: the strip DrawData carries
+            // `drawinfo.playerEffect`, which flips vertically under gravDir -1
+            // (`PlayerDrawSet.cs:1722`) — same as `front_acc_shimmer_strips`.
+            uv: flip_uv_v(flip_uv(raw_uv, flip), s.grav_dir == -1.0),
             color: [g(c[0]), g(c[1]), g(c[2]), 0.0],
             rotation: s.body_rotation,
             dye: 0,
@@ -10220,7 +11666,7 @@ fn eyelid_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSprit
     let mut color = if raptor {
         tint(s.light, [158.0 / 255.0, 92.0 / 255.0, 67.0 / 255.0])
     } else {
-        tint(s.light_head, s.skin_color)
+        body_tint(s, s.light_head, s.skin_color)
     };
     let mut frame = s.eye_frame;
     // `:2589-2593`: the head-288 mask is painted black on frame 2.
@@ -10307,13 +11753,15 @@ fn apply_social_ghost(layers: &mut [LayerSprite], s: &PlayerCompositeState) {
             | PlayerPart::FrontShoulderShirt
             | PlayerPart::SkinLongCoat
             | PlayerPart::Eyelid
-            | PlayerPart::HelmetOverlay => l.color = [0.0, 0.0, 0.0, 0.0],
+            | PlayerPart::HelmetOverlay
+            | PlayerPart::HelmetOverlayNoDye => l.color = [0.0, 0.0, 0.0, 0.0],
             // `colorArmorHead`/`colorArmorBody`/`colorArmorLegs` (plus the
             // accessory/wardrobe layers tinted `colorArmorBody`) -> alpha
             // clamped to `Main.gFade`.
             PlayerPart::Helmet
             | PlayerPart::HelmetGlow
             | PlayerPart::BackHead
+            | PlayerPart::ChippysHeadband
             | PlayerPart::Pulley
             | PlayerPart::FaceAcc
             | PlayerPart::FaceHead
@@ -10440,6 +11888,12 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     let mount_front_glow = mount_glow_strip(s, a, 2);
     let mount_front_extra = mount_strip(s, a, 3);
     let mount_front_extra_glow = mount_glow_strip(s, a, 3);
+    // A07-0094 / `Mount.cs:5906-6138`: the per-type overlays each pass adds
+    // around its base + glow pair (`(before_base, after_glow)`).
+    let (mount_back_before, mount_back_after) = mount_extra_layers(s, a, 0);
+    let (mount_back_extra_before, mount_back_extra_after) = mount_extra_layers(s, a, 1);
+    let (mount_front_before, mount_front_after) = mount_extra_layers(s, a, 2);
+    let (mount_front_extra_before, mount_front_extra_after) = mount_extra_layers(s, a, 3);
     let head_handled = mount_handles_head(s);
     // `PlayerDrawSet.cs:1806-1812` + `PlayerDrawLayers.cs:2919-2929`: mount
     // 54 owns the head, so the head/helmet block moves AFTER the mount front.
@@ -10455,6 +11909,7 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
                     | PlayerPart::Helmet
                     | PlayerPart::HelmetGlow
                     | PlayerPart::HelmetOverlay
+                    | PlayerPart::HelmetOverlayNoDye
                     | PlayerPart::FaceAcc
                     | PlayerPart::FaceFlower
                     | PlayerPart::FaceHead
@@ -10462,6 +11917,11 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
                     | PlayerPart::Eyelid
                     | PlayerPart::UnicornHorn
                     | PlayerPart::AngelHalo
+                    // A07-0100 / `PlayerDrawLayers.cs:3017-3020`: on mount 54
+                    // (`mountHandlesHeadDraw`) `DrawPlayer_21_Head` runs after
+                    // the mount front and it owns the beard (`:2428-2444`), so
+                    // the beard layer moves with the head stack.
+                    | PlayerPart::Beard
             )
         });
         body = rest;
@@ -10476,14 +11936,24 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     // `:217-218`: drawType 0 then 1, both behind everything.
     // `Mount.cs:5995-6003`: the second `Add(item)` sits OUTSIDE the
     // `texture2D2 != null` branch, so each pass adds two DrawData: the base
-    // strip and the glow strip — or, with no glow texture, the base again.
+    // strip and the glow strip - or, with no glow texture, the base again.
+    // A07-0094: the pass's `before` overlays precede the base strip and its
+    // `after` overlays follow the glow (Coffin 38 drawType 0 has no base:
+    // `Extra[151]` is the only `before` layer and the base is skipped).
+    // A07-0219 / `PlayerDrawLayers.cs:221-226`: `DrawMeowcartTrail` and
+    // `DrawTiedBalloons` run first, before `mount.Draw(0)`.
+    out.extend(mount_behind_trail_layers(s, a));
+    out.extend(mount_back_before);
     if let Some(back) = mount_back {
         out.push(back);
         out.push(mount_back_glow.unwrap_or(back));
+        out.extend(mount_back_after);
     }
+    out.extend(mount_back_extra_before);
     if let Some(back_extra) = mount_back_extra {
         out.push(back_extra);
         out.push(mount_back_extra_glow.unwrap_or(back_extra));
+        out.extend(mount_back_extra_after);
     }
     // `LegacyPlayerRenderer.cs:169-176`: 03_Carpet/03_PortableStool then the
     // debuff-back family (04 electrified, 05 forbidden, 05_2 Safeman, 06
@@ -10500,7 +11970,7 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     if let Some(webbed) = webbed_layer(s, a, true) {
         out.push(webbed);
     }
-    let body_light = [s.light[0], s.light[1], s.light[2], 1.0];
+    let body_light = color_armor_body(s);
     // `LegacyPlayerRenderer.cs:178` backpacks, `:180` tails: both behind the
     // wings. The tail adds the female +2 x and the sitting −2 y
     // (`PlayerDrawLayers.cs:555-565`).
@@ -10561,9 +12031,14 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
         out.push(back);
         out.extend(strips);
     }
-    // `:188` 11_Balloons (outside the torso pair).
+    // `:188` 11_Balloons (outside the torso pair). `01_3_BackHead` draws the
+    // back-head helmet and then the face-23 Chippy's Headband
+    // (`PlayerDrawLayers.cs:319-337`, A07-0099) before the balloons.
     if let Some(bh) = back_head_layer(s, a) {
         out.push(bh);
+    }
+    if let Some(hb) = chippys_headband_layer(s, a) {
+        out.push(hb);
     }
     if let Some(balloon) = balloon_layer(s, a) {
         out.push(balloon);
@@ -10591,14 +12066,20 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     // `25_Shield` (:231), the held item (:237) and the front-arm composite
     // (:239) — the arm/weapon overlay the mount, not the reverse.
     if let Some(front) = mount_front {
+        out.extend(mount_front_before);
         out.push(front);
         out.push(mount_front_glow.unwrap_or(front));
+        out.extend(mount_front_after);
+    } else {
+        out.extend(mount_front_before);
     }
     let mount_is_54 = s.mount.map_or(false, |m| m.id == 54);
     if !mount_is_54 {
+        out.extend(mount_front_extra_before.iter().copied());
         if let Some(extra) = mount_front_extra {
             out.push(extra);
             out.push(mount_front_extra_glow.unwrap_or(extra));
+            out.extend(mount_front_extra_after.iter().copied());
         }
     }
     if head_handled {
@@ -10664,9 +12145,11 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     // Glove's second claw copy (HeldItem part, not blanked on mount 54) must
     // draw OVER the `Extra_272` strip.
     if mount_is_54 {
+        out.extend(mount_front_extra_before.iter().copied());
         if let Some(extra) = mount_front_extra {
             out.push(extra);
             out.push(mount_front_extra_glow.unwrap_or(extra));
+            out.extend(mount_front_extra_after.iter().copied());
         }
     }
     // `LegacyPlayerRenderer.cs:240` 29_OnhandAcc (inside the torso pair) —
@@ -10746,10 +12229,18 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
                 | PlayerPart::SafemanSun
                 | PlayerPart::Eyebrella
                 | PlayerPart::IceBarrier => true,
+                // A07-0220 / `PlayerDrawLayers.cs:2871-2884`: the Angel Halo
+                // tint is hard-coded `GetImmuneAlphaPure((200,200,200,150),
+                // shadow) * stealth`, not a blanked `color*` cache, so the
+                // `hideEntirePlayer` mounts (52/55/56/61) still draw it.
+                PlayerPart::AngelHalo => true,
                 _ if hide == 1 => false,
                 // `DataStructures/PlayerDrawLayers.cs:2106-2111`: mount 54 keeps only the
                 // `CanDrawOnVelociraptorMount` helmets.
-                PlayerPart::Helmet | PlayerPart::HelmetGlow | PlayerPart::HelmetOverlay => {
+                PlayerPart::Helmet
+                | PlayerPart::HelmetGlow
+                | PlayerPart::HelmetOverlay
+                | PlayerPart::HelmetOverlayNoDye => {
                     s.head_armor > 0 && crate::id_tables::can_draw_head_on_velociraptor(s.head_armor)
                 }
                 // Each face part checks its own slot against
@@ -10775,12 +12266,21 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
                 // `colorArmorHead`, which
                 // `hideEntirePlayerExceptHelmetsAndFaceAccessories`
                 // (`PlayerDrawSet.cs:1689-1693`) never blanks — both stay
-                // visible on mount 54.
-                PlayerPart::BackHead | PlayerPart::Pulley => true,
-                // `DrawPlayer_22_FaceAcc`'s Unicorn Horn / Angel Halo use
-                // `colorArmorHead` (never blanked by the mount-54 hide), no
-                // mount gate (`PlayerDrawLayers.cs:2860-2884`).
-                PlayerPart::UnicornHorn | PlayerPart::AngelHalo => true,
+                // visible on mount 54. The Chippy's Headband also tints
+                // `colorArmorHead` (`:2770`), so it stays visible there too.
+                PlayerPart::BackHead | PlayerPart::Pulley | PlayerPart::ChippysHeadband => true,
+                // `DrawPlayer_22_FaceAcc`'s Unicorn Horn uses `colorArmorHead`
+                // (never blanked by the mount-54 hide, blanked by
+                // `hideEntirePlayer`), no mount gate
+                // (`PlayerDrawLayers.cs:2860-2870`); the Angel Halo stays in
+                // both modes (kept above).
+                PlayerPart::UnicornHorn => true,
+                // A07-0220 / `PlayerDrawLayers.cs:2143-2167`: on mount 54
+                // `hideHair` only gates `01_BackHair`; `colorHair` is not
+                // blanked by `hideEntirePlayerExceptHelmetsAndFaceAccessories`
+                // (`PlayerDrawSet.cs:1689-1693`), so `21_Head`'s fullHair /
+                // hatHair front hair (and the bare-head hair arm) still draw.
+                PlayerPart::Hair => true,
                 // `PlayerDrawLayers.cs:2428-2432`: mount 54 forces the beard
                 // gate (`flag7 = true`) and the beard block is not gated by
                 // the head `flag4`.
@@ -10900,6 +12400,7 @@ pub(crate) fn preview_base_state() -> PlayerCompositeState {
         using_biome_torches: false,
         drawn_kind: 0,
         is_display_doll_or_inanimate: false,
+        hand_position_override: None,
         selected_drawn_projectile: None,
         head_armor: -1,
         invis: false,
@@ -10918,6 +12419,8 @@ pub(crate) fn preview_base_state() -> PlayerCompositeState {
         back_arm: CompositeArmState::DISABLED,
         mount: None,
         petting_mount: false,
+        mount_fishron_special_counter: 0.0,
+        current_liquid_color: [0, 0, 0, 0],
         c_head: 0,
         c_body: 0,
         c_legs: 0,
@@ -10960,6 +12463,9 @@ pub(crate) fn preview_base_state() -> PlayerCompositeState {
         hat_stacks_5004: 0,
         velocity_y: 0.0,
         velocity_x: 0.0,
+        advanced_shadow_pos: [[0.0; 2]; 21],
+        advanced_shadow_count: 0,
+        mounted_center: [0.0, 0.0],
         grappling: false,
         carpet_frame: -1,
         portable_stool: false,
@@ -10986,11 +12492,16 @@ pub(crate) fn preview_base_state() -> PlayerCompositeState {
         first_fractal_after_image: false,
         first_fractal_after_image_opacity: 1.0,
         eye_frame: 0,
+        tv_screen: 3,
         body_rotation: 0.0,
         social_ghost: false,
         yoraiz0r_darkness: false,
         position: [10.0, 10.0],
         player_size: [20.0, 42.0],
+        wind_for_visuals: 0.0,
+        wind_in_place: false,
+        mount_beams: [(-1, -1); 8],
+        mount_pirate_frame: 0,
     }
 }
 
@@ -11008,6 +12519,16 @@ pub(crate) fn preview_accessory_slots(
     female: bool,
 ) -> AccessorySlots {
     let mut out = AccessorySlots::default();
+    // `PlayerFrame`'s effective trio (`Player.cs:36103-36105`): the social
+    // override wins per part while its slot id is >= 0.
+    // `ItemIsVisuallyIncompatible` (`:37175-37198`) reads the RAW effective
+    // `body`/`legs` slots, i.e. before any `SetMatch` rewrite (A07-0102).
+    let social_body = crate::registry::get(equipped[11]).map_or(-1, |d| d.body_slot);
+    let body_kind = if social_body >= 0 { equipped[11] } else { equipped[1] };
+    let body_slot = crate::registry::get(body_kind).map_or(-1, |d| d.body_slot);
+    let social_legs = crate::registry::get(equipped[12]).map_or(-1, |d| d.leg_slot);
+    let legs_kind = if social_legs >= 0 { equipped[12] } else { equipped[2] };
+    let legs_slot = crate::registry::get(legs_kind).map_or(-1, |d| d.leg_slot);
     let mut apply = |kind: u16, c: u32, out: &mut AccessorySlots| {
         let Some(item) = crate::registry::get(kind) else {
             return;
@@ -11085,6 +12606,28 @@ pub(crate) fn preview_accessory_slots(
                 out.c_balloon = c;
             }
         }
+        // `Player.cs:37117-37120` / `:37139`: `ItemIsVisuallyIncompatible`
+        // gates the visible slots while the dye caches above still fold
+        // (`UpdateDyes` ignores the gate, A07-0102). The two shield arms
+        // (composite back arm / held food, `:37177-37184`) are unreachable on
+        // the card preview: its player has no held item and `compositeBackArm`
+        // stays disabled.
+        if body_slot == 96
+            && item.back_slot > 0
+            && (item.back_slot as i32) < crate::id_tables::ARMOR_BACK_COUNT
+            && crate::id_tables::back_draw_in_tail(item.back_slot)
+        {
+            return;
+        }
+        if legs_slot > 0
+            && matches!(legs_slot, 106 | 143 | 217 | 222 | 226 | 228 | 138)
+            && item.shoe_slot == 15
+        {
+            return;
+        }
+        if item.balloon_slot == 18 && matches!(body_slot, 93 | 83) {
+            return;
+        }
         // `UpdateVisibleAccessory` (`:37209-37340`) visible slot ids.
         if item.hand_on_slot > 0 {
             out.hand_on = item.hand_on_slot;
@@ -11134,6 +12677,17 @@ pub(crate) fn preview_accessory_slots(
         }
         if kind == 4404 {
             out.has_floating_tube = true;
+        }
+        // A07-0221 / `Player.cs:37317-37320`: a visible Leinfors Accessory
+        // (3929) arms `leinforsHair` in the preview too.
+        if kind == 3929 {
+            out.leinfors_hair = true;
+        }
+        // `Player.cs:37313-37316` (A07-0101): a visible Yoraiz0r's Scowl
+        // (3581) arms `yoraiz0rDarkness`; `draw_card_character` also ORs in
+        // head 267 (`SetArmorEffectVisuals` `:37504-37507`).
+        if kind == 3581 {
+            out.yoraiz0r_darkness = true;
         }
         if kind == 4563 {
             out.has_unicorn_horn = true;
@@ -11435,6 +12989,45 @@ mod tests {
         assert!((loc[0] - 126.0).abs() < 1e-6, "{:?}", loc);
         assert!((loc[1] - 228.0).abs() < 1e-6, "{:?}", loc);
         assert!((rot + 0.75).abs() < 1e-6, "{rot}");
+    }
+
+    #[test]
+    fn a07_0112_display_doll_uses_hand_position_for_use_style_1_set() {
+        // `Player.cs:51389-51395` + `ItemID.cs:78`: on a display doll /
+        // inanimate, useStyle-1 items 65/724/1827/3352 anchor at
+        // `HandPosition ?? Center` with the swing rotation instead of the
+        // claw (1827) / generic arc.
+        let mut s = state();
+        s.use_style = 1;
+        s.is_display_doll_or_inanimate = true;
+        s.hand_position_override = Some([140.5, 222.25]);
+        s.swing = 0.25;
+        s.swing_anim_ticks = 5.0;
+        s.swing_max_ticks = 20.0;
+        for item_type in [65, 724, 1827, 3352] {
+            s.item_type = item_type;
+            let (loc, rot) = use_item_placement(&s, 1.0, 24.0, 28.0);
+            assert_eq!(loc, [140.5, 222.25], "kind {item_type}");
+            let expect_rot = (0.25 - 0.5) * -3.5 - 0.3;
+            assert!((rot - expect_rot).abs() < 1e-6, "kind {item_type} rot {rot}");
+        }
+        // HandPosition None (NoPosition mount 52/54/55/56/61) -> Center =
+        // origin + (20, 31) = (120, 231).
+        s.item_type = 1827;
+        s.hand_position_override = None;
+        let (loc, _) = use_item_placement(&s, 1.0, 24.0, 28.0);
+        assert_eq!(loc, [120.0, 231.0]);
+        // Non-doll players keep the claw third-phase placement (anim 5 of 20
+        // is the first third: x = 110 + 10 + (12 - 10) = 122, y = 210 + 26).
+        s.is_display_doll_or_inanimate = false;
+        s.hand_position_override = Some([140.5, 222.25]);
+        let (loc, _) = use_item_placement(&s, 1.0, 24.0, 28.0);
+        assert_eq!(loc, [122.0, 236.0]);
+        // A kind outside the set ignores the override even on a doll.
+        s.is_display_doll_or_inanimate = true;
+        s.item_type = 66;
+        let (loc, _) = use_item_placement(&s, 1.0, 24.0, 28.0);
+        assert_ne!(loc, [140.5, 222.25]);
     }
 
     /// W4-g67 (folded `01ba6c7a`, research/134 R7) — the umbrella holdStyle-2
@@ -12013,6 +13606,8 @@ mod tests {
     fn fixture() -> PlayerAssets {
         PlayerAssets {
             projectile_861: None,
+            projectile_250: None,
+            extra_141: None,
             head: Some(sheet()),
             eye_whites: Some(sheet()),
             eyes: Some(sheet()),
@@ -12052,10 +13647,18 @@ mod tests {
             extra_171: None,
             extra_174: None,
             item_flame_1866: None,
+            item_flames: std::collections::HashMap::new(),
             extra_105: None,
             extra_67: None,
+            extra_279: None,
             extra_153: None,
             extra_261: None,
+            extra_114: None,
+            extra_142: None,
+            extra_151: None,
+            extra_205: None,
+            extra_206: None,
+            extra_207: None,
             extra_212: None,
             extra_213: None,
             backpacks: [None; 10],
@@ -12193,6 +13796,7 @@ mod tests {
             using_biome_torches: false,
             drawn_kind: 0,
             is_display_doll_or_inanimate: false,
+            hand_position_override: None,
             selected_drawn_projectile: None,
             head_armor: -1,
             invis: false,
@@ -12211,6 +13815,8 @@ mod tests {
             back_arm: CompositeArmState::DISABLED,
             mount: None,
             petting_mount: false,
+            mount_fishron_special_counter: 0.0,
+            current_liquid_color: [0, 0, 0, 0],
             c_head: 0,
             c_body: 0,
             c_legs: 0,
@@ -12253,6 +13859,9 @@ mod tests {
             hat_stacks_5004: 0,
             velocity_y: 0.0,
             velocity_x: 0.0,
+            advanced_shadow_pos: [[0.0; 2]; 21],
+            advanced_shadow_count: 0,
+            mounted_center: [0.0, 0.0],
             grappling: false,
             carpet_frame: -1,
             portable_stool: false,
@@ -12279,11 +13888,16 @@ mod tests {
             first_fractal_after_image: false,
             first_fractal_after_image_opacity: 1.0,
             eye_frame: 0,
+            tv_screen: 3,
             body_rotation: 0.0,
             social_ghost: false,
             yoraiz0r_darkness: false,
             position: [90.0, 190.0],
             player_size: [20.0, 42.0],
+            wind_for_visuals: 0.0,
+            wind_in_place: false,
+            mount_beams: [(-1, -1); 8],
+            mount_pirate_frame: 0,
         }
     }
 
@@ -12887,6 +14501,76 @@ mod tests {
         assert_eq!(all[hair + 2], PlayerPart::FrontArmSkin);
     }
 
+    /// A09-0163 — `PlayerDrawLayers.cs:3540-3586`: an `Item.flame` held item
+    /// emits its `ItemFlame_<id>` copies after the base sprite — 7 by default
+    /// (100,100,100,0), 3 for 4952 (50,50,50,0), 5322 shifted by -2*dir with
+    /// alpha 150, 3045 tinted by `Main.DiscoR/G/B` (A 0). The port zeroes
+    /// `itemFlamePos`, so every copy shares the base anchor.
+    #[test]
+    fn a09_0163_held_item_flame_pass_emits_item_flame_copies() {
+        let mut a = fixture();
+        let flame_sheet = BgTex { uv: [0.0, 0.0, 0.01, 0.01], w: 16.0, h: 16.0 };
+        for id in [8u16, 4952, 5322, 3045] {
+            a.item_flames.insert(id, flame_sheet);
+        }
+        let mut s = state();
+        s.swing = 1.0;
+        s.swing_anim_ticks = 20.0;
+        s.swing_max_ticks = 20.0;
+        s.item_uv = Some([0.0, 0.0, 1.0, 1.0]);
+        s.item_type = 8; // Torch: Item.flame = true
+        s.disco = [1.0, 0.5, 0.25];
+        // Without a bound ItemFlame sheet only the base sprite is emitted.
+        let base = held_item_layers_with(&s, &fixture());
+        assert_eq!(base.len(), 1, "no flame sheet -> no flame copies");
+        let out = held_item_layers_with(&s, &a);
+        assert_eq!(out.len(), 8, "base + 7 ItemFlame copies");
+        for l in &out[1..] {
+            assert_eq!(l.pos, out[0].pos, "zeroed itemFlamePos sits on the anchor");
+            assert_eq!(l.uv, [0.0, 0.0, 0.01, 0.01]);
+            let want = [100.0 / 255.0, 100.0 / 255.0, 100.0 / 255.0, 0.0];
+            assert!(
+                l.color.iter().zip(want).all(|(c, w)| (c - w).abs() < 1e-6),
+                "{:?}",
+                l.color
+            );
+        }
+        // 4952: num19 = 3, color (50,50,50,0).
+        s.item_type = 4952;
+        let out = held_item_layers_with(&s, &a);
+        assert_eq!(out.len(), 4, "base + 3 copies (num19 = 3)");
+        let c = out[1].color;
+        let q = 50.0 / 255.0;
+        assert!(
+            (c[0] - q).abs() < 1e-6 && c[1] == c[0] && c[2] == c[0] && c[3] == 0.0,
+            "{c:?}"
+        );
+        // 5322: color (100,100,100,150), x shifted by -2*dir.
+        s.item_type = 5322;
+        let out = held_item_layers_with(&s, &a);
+        assert_eq!(out.len(), 8);
+        assert!((out[1].color[3] - 150.0 / 255.0).abs() < 1e-6);
+        assert!(
+            (out[1].pos[0] - (out[0].pos[0] - 2.0)).abs() < 1e-4,
+            "{:?} vs {:?}",
+            out[1].pos,
+            out[0].pos
+        );
+        assert_eq!(out[1].pos[1], out[0].pos[1]);
+        // 3045: Main.DiscoR/G/B = byte-truncated s.disco * 255, A = 0.
+        s.item_type = 3045;
+        let out = held_item_layers_with(&s, &a);
+        assert_eq!(out.len(), 8);
+        let c = out[1].color;
+        assert!(
+            (c[0] - 1.0).abs() < 1e-6
+                && (c[1] - 127.0 / 255.0).abs() < 1e-6
+                && (c[2] - 63.0 / 255.0).abs() < 1e-6
+                && c[3] == 0.0,
+            "{c:?}"
+        );
+    }
+
     /// `DrawPlayer_27_HeldItem`'s useStyle-5 generic arm
     /// (`PlayerDrawLayers.cs:3342-3350` + `Main.DrawPlayerItemPos`
     /// `Main.cs:3473-3815`): the bow's grip is `frame.Size()/2` (num 10,
@@ -13392,25 +15076,33 @@ mod tests {
         assert!(ps.contains(&PlayerPart::AccShoes));
     }
 
-    /// F6-17 - `PlayerDrawSet.cs:386-391`: the hair layer carries the
-    /// `hairDye` shader (`PackShader`), and with the Familiar Wig (`head == 0`)
-    /// `PlayerDrawHelper.cs:38-42` applies the `cHead` armor dye; with no
-    /// headgear (`head == -1`) or any helmet the hair dye wins.
+    /// F6-17 / A07-0097 - `PlayerDrawSet.cs:386-391`: the hair layer's shader
+    /// is `hairDyePacked = PackShader(hairDye, HairShader)` (1000 + index), NOT
+    /// an armor-dye id. With the Familiar Wig (`head == 0`) `PlayerDrawHelper.
+    /// cs:38-42` applies the `cHead` armor dye; for any other head (`head == -1`
+    /// or a helmet) the HairShader arm (`:44-48`) is the separate hair-shader
+    /// table, which the port has not ported — the hair stays plain (dye 0)
+    /// instead of indexing an unrelated armor-dye row.
     #[test]
     fn f6_17_hair_dye_reaches_the_hair_layer() {
         let a = fixture();
         // Full-hair helmet (head 10, `fullHair`): the hair strip still draws
-        // under the helmet and takes the hair dye (`head != 0`).
+        // under the helmet, but the HairShader index must not ride the armor
+        // dye channel (A07-0097).
         let s = PlayerCompositeState {
             hair_dye: 7,
             head_armor: 10,
+            c_head: 5,
             ..state()
         };
         let hair = assemble_layers(&s, &a)
             .into_iter()
             .find(|l| l.part == PlayerPart::Hair)
             .expect("hair layer");
-        assert_eq!(hair.dye, 7);
+        assert_eq!(
+            hair.dye, 0,
+            "hairDye 7 is a HairShader index, not armor dye 7"
+        );
         // Familiar Wig (`head == 0`): the HairShader case falls back to
         // `Armor.Apply(cHead)`.
         let s = PlayerCompositeState {
@@ -13424,7 +15116,8 @@ mod tests {
             .find(|l| l.part == PlayerPart::Hair)
             .expect("hair layer");
         assert_eq!(hair.dye, 5);
-        // No headgear (`head == -1`): `head != 0`, so the hair shader applies.
+        // No headgear (`head == -1`): `head != 0`, the HairShader arm — plain
+        // until the hair table is ported.
         let s = PlayerCompositeState {
             hair_dye: 7,
             head_armor: -1,
@@ -13435,7 +15128,7 @@ mod tests {
             .into_iter()
             .find(|l| l.part == PlayerPart::Hair)
             .expect("hair layer");
-        assert_eq!(hair.dye, 7);
+        assert_eq!(hair.dye, 0);
     }
 
     /// F6-23 — the slot-driven accessory layers and their dyes
@@ -13859,6 +15552,9 @@ mod tests {
         );
         // Type 7 drawType 3: `(250,250,250,255) * stealth * (1 - shadow)`.
         s.light = [1.0, 1.0, 1.0];
+        // A07-0054: layer colours read the derived `drawinfo.stealth`; with
+        // set_vortex + shadow 0 it equals the raw 0.5.
+        s.set_vortex = true;
         s.stealth = 0.5;
         s.mount = Some(MountDraw {
             id: 7,
@@ -14286,6 +15982,718 @@ mod tests {
         let a2 = PlayerAssets { beetle_orb: None, ..fixture() };
         assert!(beetle_orb_layers(&s, &a2).is_empty());
     }
+
+    /// A07-0209 — `PlayerDrawLayers.cs:1309,1429-1437`: the carried football
+    /// (`Projectile[861]`) rotates by `bodyRotation + PI/4 * direction`, not
+    /// by the composite back-arm `rotation = bodyRotation +
+    /// compositeBackArmRotation` (ShouldDrawFootball sets
+    /// `compositeBackArmRotation = -PI/10 * direction`).
+    #[test]
+    fn a07_0209_football_rotates_by_body_rotation_not_back_arm() {
+        let a = PlayerAssets {
+            projectile_861: Some(BgTex {
+                uv: [0.0, 0.0, 1.0, 1.0],
+                w: 20.0,
+                h: 80.0,
+            }),
+            ..fixture()
+        };
+        let mut s = state();
+        s.drawing_football = true;
+        s.body_rotation = 0.25;
+        s.back_arm = CompositeArmState {
+            enabled: true,
+            stretch: CompositeStretch::Full,
+            rotation: -(std::f32::consts::PI / 10.0) * s.facing,
+        };
+        let body = body_layers(&s, &a);
+        let back = body
+            .iter()
+            .find(|l| l.part == PlayerPart::BackArmSkin)
+            .expect("back arm skin");
+        let football = body
+            .iter()
+            .find(|l| l.part == PlayerPart::Football)
+            .expect("football");
+        let dir = s.facing;
+        let grav = s.grav_dir;
+        let want_rot = s.body_rotation + std::f32::consts::FRAC_PI_4 * dir;
+        assert!(
+            (football.rotation - want_rot).abs() < 1e-6,
+            "football rotation {} vs body-rotation form {}",
+            football.rotation,
+            want_rot
+        );
+        // The top-left origin term rotates with the SAME angle: rebuild
+        // `vector3` from the back-arm anchor (`back.pos` + R(back.rotation) *
+        // origin_c) and the plain `(20, 28) + composite pivot` frame.
+        let pivot = composite_pivot(true, s.facing, s.grav_dir);
+        let origin_c = [20.0 + pivot[0], 28.0 + pivot[1]];
+        let (bs, bc) = back.rotation.sin_cos();
+        let vector3 = [
+            back.pos[0] + origin_c[0] * bc - origin_c[1] * bs,
+            back.pos[1] + origin_c[0] * bs + origin_c[1] * bc,
+        ];
+        let (sn, cs) = want_rot.sin_cos();
+        // frame 20x20 at scale 0.8 → origin (8, 8).
+        let want_pos = [
+            vector3[0] - 2.0 * dir - (8.0 * cs - 8.0 * sn),
+            vector3[1] + 4.0 * grav - (8.0 * sn + 8.0 * cs),
+        ];
+        assert!((football.pos[0] - want_pos[0]).abs() < 1e-4, "{:?} vs {:?}", football.pos, want_pos);
+        assert!((football.pos[1] - want_pos[1]).abs() < 1e-4, "{:?} vs {:?}", football.pos, want_pos);
+        // The old back-arm-angle form would have differed by PI/10.
+        assert!((football.rotation - (back.rotation + std::f32::consts::FRAC_PI_4 * dir)).abs() > 0.3);
+    }
+
+    /// A07-0211 — `Player.cs:51163,51571,52373-52378` + `Mount.cs:6344`: the
+    /// reversed-gravity item mirror uses the LIVE hitbox height (`42 +
+    /// heightBoost`), carried on the state as `player_size[1]`.
+    #[test]
+    fn a07_0211_gravity_mirror_uses_live_hitbox_height() {
+        let pos_y = 200.0 + 10.0; // state origin[1] + 10
+        // holdStyle 1 generic anchor: Y = pos_y + 24.
+        let mut s = state();
+        s.hold_style = 1;
+        s.item_type = 24;
+        s.grav_dir = -1.0;
+        s.player_size = [20.0, 62.0]; // Rudolph: 42 + heightBoost 20
+        let (loc, _) = hold_item_placement(&s, 1.0, 16.0, 16.0);
+        let want = pos_y + 62.0 + (pos_y - (pos_y + 24.0));
+        assert!((loc[1] - want).abs() < 1e-4, "hold mirror {} vs {}", loc[1], want);
+        // Old constant 42 would have given 228 instead of 248.
+        assert!((loc[1] - (pos_y + 42.0 + (pos_y - (pos_y + 24.0)))).abs() > 1.0);
+        // useStyle 1 swing arm (`use_item_placement`).
+        let mut u = state();
+        u.use_style = 1;
+        u.player_size = [20.0, 62.0];
+        u.swing = 0.5;
+        u.swing_anim_ticks = 10.0;
+        u.swing_max_ticks = 20.0;
+        u.grav_dir = 1.0;
+        let (up, _) = use_item_placement(&u, 1.0, 16.0, 16.0);
+        u.grav_dir = -1.0;
+        let (down, _) = use_item_placement(&u, 1.0, 16.0, 16.0);
+        let want_u = pos_y + 62.0 + (pos_y - up[1]);
+        assert!((down[1] - want_u).abs() < 1e-4, "use mirror {} vs {}", down[1], want_u);
+    }
+
+    /// A07-0213 — `Mount.cs:5810-5814`: the type 7 (UFO) drawType 3 glow
+    /// colour is `(250,250,250,255) * stealth * (1 - shadow)` ONCE (the
+    /// override replaces `drawColor` outright, bypassing `GetImmuneAlpha`),
+    /// so the strip's own colour carries no shadow and the whole-set
+    /// `apply_shadow` supplies the single `(1 - shadow)`.
+    #[test]
+    fn a07_0213_mount7_extra_shadow_applied_once() {
+        let a = fixture();
+        let mut s = state();
+        s.light = [1.0, 1.0, 1.0];
+        s.shroomite_stealth = true; // draw_stealth = (1 + 10*n) / 11
+        s.stealth = 0.5;
+        s.shadow = 0.0;
+        s.mount = Some(MountDraw {
+            id: 7,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 16,
+            is_idle: false,
+            drill_outer_ring_rotation: 0.0,
+            drill_diode_rotation: 0.0,
+            ability_charge_ratio: 0.0,
+        });
+        let ds = draw_stealth(&s);
+        let strip0 = mount_strip(&s, &a, 3).expect("UFO glow");
+        let c = 250.0 / 255.0 * ds;
+        assert!((strip0.color[0] - c).abs() < 1e-6);
+        assert!((strip0.color[3] - ds).abs() < 1e-6);
+        // With shadow 0.5 the strip colour is UNCHANGED (single factor comes
+        // from the layer pass, not baked into the strip twice).
+        s.shadow = 0.5;
+        let strip = mount_strip(&s, &a, 3).expect("UFO glow");
+        assert!((strip.color[0] - c).abs() < 1e-6, "{:?}", strip.color);
+        assert!((strip.color[3] - ds).abs() < 1e-6, "{:?}", strip.color);
+        // The whole-set shadow pass then yields opacity ds * (1 - 0.5).
+        let mut one = [strip];
+        apply_shadow(&mut one, s.shadow);
+        assert!((one[0].color[3] - ds * 0.5).abs() < 1e-6, "single (1-shadow) factor");
+        assert!((one[0].color[0] - c * 0.5).abs() < 1e-6);
+    }
+
+    /// A07-0094 — `Mount.Draw`'s per-type overlays (`Mount.cs:5906-6138`):
+    /// Coffin 38, Pirate Minecart 35, Queen Slime 50, Spooky Wood 45, Golf
+    /// Cart 17, Witch Broom 23 and Drill 8.
+    #[test]
+    fn a07_0094_mount_per_type_extras() {
+        let md = |id: i32, frame: i32, frame_extra: i32, player_offset: i32| MountDraw {
+            id,
+            frame,
+            frame_extra,
+            player_offset,
+            is_idle: false,
+            ability_charge_ratio: 0.0,
+            drill_outer_ring_rotation: 0.0,
+            drill_diode_rotation: 0.0,
+        };
+        let anchor = |s: &PlayerCompositeState, draw_type: u8| -> [f32; 2] {
+            let m = s.mount.unwrap();
+            let row = crate::mount::mount_data(m.id).unwrap();
+            let dir = if s.facing < 0.0 { -1.0 } else { 1.0 };
+            let cx = (s.position[0]
+                + (s.player_size[0] * 0.5).floor()
+                + row.x_offset as f32 * dir)
+                .trunc();
+            let cy = (s.position[1]
+                + (s.player_size[1] * 0.5).floor()
+                + row.y_offset as f32
+                + m.player_offset as f32
+                + if draw_type >= 2 { seat_drop(s) } else { 0.0 })
+                .trunc();
+            [cx, cy]
+        };
+        let mounts = |out: Vec<LayerSprite>| -> Vec<LayerSprite> {
+            out.into_iter().filter(|l| l.part == PlayerPart::Mount).collect()
+        };
+        let near = |x: f32, y: f32| (x - y).abs() < 1e-4;
+
+        let mut a = fixture();
+
+        // --- Coffin (38) drawType 0: Extra[151] replaces the base strip. ---
+        a.extra_151 = Some(BgTex { uv: [0.1, 0.2, 0.9, 0.8], w: 200.0, h: 100.0 });
+        let mut s = state();
+        s.light = [0.5, 0.5, 0.5];
+        s.mount = Some(md(38, 0, 0, 0));
+        assert!(mount_strip(&s, &a, 0).is_none(), "38/0 base is replaced");
+        assert!(mount_glow_strip(&s, &a, 0).is_none(), "38/0 glow skipped");
+        let out = mounts(assemble_layers(&s, &a));
+        // DrawType 0 replaces its base with Extra[151]; the front pass (2,
+        // `Extra_150`) still draws its base + glow-or-base pair.
+        assert_eq!(out.len(), 3, "38/0: Extra[151] + front pair");
+        let c = out[0];
+        assert_eq!(c.size, [200.0, 100.0]);
+        assert_eq!(c.uv, [0.1, 0.2, 0.9, 0.8]);
+        // Mount.Origin from the row's base data: 360x224 sheet, 3 frames.
+        let origin38 = [360.0 / 2.0, 224.0 / 6.0];
+        let an = anchor(&s, 0);
+        assert!(near(c.pos[0], an[0] - origin38[0]), "{:?}", c.pos);
+        assert!(near(c.pos[1], an[1] - 10.0 - origin38[1]), "{:?}", c.pos);
+        // gravDir -1 flips the whole sprite vertically (A07-0096).
+        s.grav_dir = -1.0;
+        let cf = mounts(assemble_layers(&s, &a));
+        assert_eq!(cf.len(), 3);
+        assert_eq!(cf[0].uv, [0.1, 0.8, 0.9, 0.2]);
+        s.grav_dir = 1.0;
+        // Facing left (velocity 0): FlipHorizontally -> dx = 22.
+        s.facing = -1.0;
+        let cl = mounts(assemble_layers(&s, &a));
+        assert_eq!(cl.len(), 3);
+        assert_eq!(cl[0].uv, [0.9, 0.2, 0.1, 0.8]);
+        let anl = anchor(&s, 0);
+        assert!(near(cl[0].pos[0], anl[0] + 22.0 - origin38[0]), "{:?}", cl[0].pos);
+
+        // --- Queen Slime (50) drawType 0: Extra[207] before, Extra[205]/[206] after. ---
+        a.extra_205 = Some(BgTex { uv: [0.0, 0.0, 1.0, 1.0], w: 360.0, h: 224.0 });
+        a.extra_206 = Some(BgTex { uv: [0.0, 0.0, 1.0, 1.0], w: 360.0, h: 224.0 });
+        a.extra_207 = Some(BgTex { uv: [0.0, 0.0, 1.0, 1.0], w: 360.0, h: 224.0 });
+        s = state();
+        s.light = [0.5, 0.25, 0.75];
+        s.mount = Some(md(50, 2, 1, 10));
+        let out = mounts(assemble_layers(&s, &a));
+        // Extra[207], base, base (no glow sheet -> base again), Extra[205], Extra[206].
+        assert_eq!(out.len(), 5, "50/0: Extra[207] + base x2 + Extra[205]/[206]");
+        let an = anchor(&s, 0);
+        let origin50 = [360.0 / 2.0, 224.0 / 16.0];
+        let band50 = 224.0 / 8.0 - 2.0;
+        let e207 = out[0];
+        assert_eq!(e207.size, [360.0, band50]);
+        assert!(near(e207.uv[1], 28.0 / 224.0), "{:?}", e207.uv);
+        assert!(near(e207.uv[3], (28.0 + band50) / 224.0), "{:?}", e207.uv);
+        assert!(near(e207.pos[0], an[0] - origin50[0]));
+        assert!(near(e207.pos[1], an[1] + 28.0 - 10.0 - origin50[1]));
+        assert_eq!(e207.color, [0.5, 0.25, 0.75, 1.0]);
+        let e205 = out[3];
+        assert_eq!(e205.size, [360.0, band50]);
+        assert!(near(e205.uv[1], 56.0 / 224.0), "{:?}", e205.uv);
+        assert!(near(e205.uv[3], (56.0 + band50) / 224.0), "{:?}", e205.uv);
+        assert!(near(e205.pos[0], an[0] - origin50[0]));
+        assert!(near(e205.pos[1], an[1] - origin50[1]));
+        let e206 = out[4];
+        assert!(near(e206.uv[1], 28.0 / 224.0), "{:?}", e206.uv);
+        assert!(near(e206.pos[1], an[1] + 28.0 - 10.0 - origin50[1]));
+        assert_eq!(e206.color, [0.5, 0.25, 0.75, 1.0]);
+
+        // --- Pirate Minecart (35) drawType 2: Extra[142] frame before base. ---
+        a.extra_142 = Some(BgTex { uv: [0.0, 0.0, 1.0, 1.0], w: 80.0, h: 160.0 });
+        s = state();
+        s.light = [1.0, 1.0, 1.0];
+        s.mount = Some(md(35, 0, 0, 0));
+        s.mount_pirate_frame = 3;
+        let out = mounts(assemble_layers(&s, &a));
+        assert_eq!(out.len(), 3, "35/2: Extra[142] + front x2 (no glow sheet)");
+        let an = anchor(&s, 2);
+        let origin35 = [360.0 / 2.0, 224.0 / 6.0];
+        let e142 = out[0];
+        assert_eq!(e142.size, [80.0, 18.0]);
+        assert!(near(e142.uv[1], 60.0 / 160.0), "{:?}", e142.uv);
+        assert!(near(e142.uv[3], 78.0 / 160.0), "{:?}", e142.uv);
+        assert!(near(e142.pos[0], an[0] - 36.0 - origin35[0]), "{:?}", e142.pos);
+        assert!(near(e142.pos[1], an[1] - 26.0 - origin35[1]), "{:?}", e142.pos);
+        s.facing = -1.0;
+        let out = mounts(assemble_layers(&s, &a));
+        let e142l = out[0];
+        let anl = anchor(&s, 2);
+        assert!(near(e142l.pos[0], anl[0] + 36.0 - origin35[0]), "{:?}", e142l.pos);
+        assert!(e142l.uv[0] > e142l.uv[2], "mirrored horizontally");
+
+        // --- Golf Cart (17) drawType 1: alpha-0 light quad of frame 3. ---
+        s = state();
+        s.mount = Some(md(17, 0, 2, 0));
+        let out = mounts(assemble_layers(&s, &a));
+        // DrawType 0 (`Extra_97`) pair, drawType 1 (`Extra_96`) pair, light quad.
+        assert_eq!(out.len(), 5, "17/1: back pair + extra base pair + light quad");
+        let light = out[4];
+        let an = anchor(&s, 1);
+        let origin17 = [360.0 / 2.0, 224.0 / 8.0];
+        assert_eq!(light.size, [360.0, 54.0]);
+        assert!(near(light.uv[1], 168.0 / 224.0), "{:?}", light.uv);
+        assert!(near(light.uv[3], (168.0 + 54.0) / 224.0), "{:?}", light.uv);
+        assert!(near(light.pos[0], an[0] - origin17[0]));
+        assert!(near(light.pos[1], an[1] - origin17[1]));
+        assert_eq!(light.color, [1.0, 1.0, 1.0, 0.0]);
+
+        // --- Witch Broom (23) drawType 0: trinket + 4 zero-alpha orbs. ---
+        a.extra_114 = Some(BgTex { uv: [0.0, 0.0, 1.0, 1.0], w: 100.0, h: 50.0 });
+        s = state();
+        s.light = [1.0, 1.0, 1.0];
+        s.mount = Some(md(23, 0, 0, 0));
+        s.misc_counter = 0;
+        s.velocity_x = 0.0;
+        s.wind_for_visuals = 0.0;
+        s.wind_in_place = false;
+        let out = mounts(assemble_layers(&s, &a));
+        assert_eq!(out.len(), 7, "23/0: base x2 + trinket + 4 orbs");
+        let an = anchor(&s, 0);
+        let trinket = out[2];
+        assert_eq!(trinket.size, [48.0, 50.0]);
+        assert_eq!(trinket.uv, [0.0, 0.0, 0.48, 1.0]);
+        assert!(near(trinket.pos[0], an[0] + 29.0 - 24.0), "{:?}", trinket.pos);
+        assert!(near(trinket.pos[1], an[1] - 4.0), "{:?}", trinket.pos);
+        assert_eq!(trinket.rotation, 0.0);
+        assert_eq!(trinket.color, [1.0, 1.0, 1.0, 1.0]);
+        for (l, orb) in out[3..].iter().enumerate() {
+            assert_eq!(orb.size, [48.0, 50.0]);
+            assert!(near(orb.uv[0], 0.5) && near(orb.uv[2], 0.98), "{:?}", orb.uv);
+            assert_eq!(orb.color[3], 0.0, "color4 = new Color(80,70,40,0) * .. has A = 0");
+            assert!(near(orb.color[0], 80.0 / 255.0 * 0.5), "{:?}", orb.color);
+            let (dx, dy) = match l {
+                0 => (1.0, 0.0),
+                1 => (0.0, 1.0),
+                2 => (-1.0, 0.0),
+                _ => (0.0, -1.0),
+            };
+            assert!(near(orb.pos[0], an[0] + 29.0 + dx - 24.0), "{l}: {:?}", orb.pos);
+            assert!(near(orb.pos[1], an[1] - 4.0 + dy), "{l}: {:?}", orb.pos);
+        }
+
+        // --- Spooky Wood (45) drawType 0: two glow afterimages. ---
+        let idx45 = crate::mount::mount_index(45).expect("mount 45 row");
+        a.mount_back_glow[idx45] =
+            Some(BgTex { uv: [0.0, 0.0, 1.0, 1.0], w: 360.0, h: 224.0 });
+        s = state();
+        s.light = [1.0, 1.0, 1.0];
+        s.mount = Some(md(45, 0, 0, 0));
+        s.velocity_x = 0.0;
+        let out = mounts(assemble_layers(&s, &a));
+        assert_eq!(out.len(), 4, "45/0: base + glow + 2 afterimages");
+        let an = anchor(&s, 0);
+        let origin45 = [360.0 / 2.0, 224.0 / 16.0];
+        let band45 = 224.0 / 8.0 - 2.0;
+        for copy in &out[2..] {
+            assert_eq!(copy.size, [360.0, band45]);
+            assert!(near(copy.uv[1], 84.0 / 224.0), "{:?}", copy.uv);
+            assert!(near(copy.uv[3], (84.0 + band45) / 224.0), "{:?}", copy.uv);
+            assert!(near(copy.pos[0], an[0] - origin45[0]));
+            assert!(near(copy.pos[1], an[1] - origin45[1]));
+            assert!(
+                near(copy.color[0], 1.0) && near(copy.color[3], 1.0),
+                "{:?}",
+                copy.color
+            );
+        }
+        s.velocity_x = 20.0;
+        let out = mounts(assemble_layers(&s, &a));
+        assert_eq!(out.len(), 4);
+        for copy in &out[2..] {
+            assert!(near(copy.size[0], 360.0 * 1.1), "{:?}", copy.size);
+            assert!(near(copy.size[1], band45 * 1.1), "{:?}", copy.size);
+            assert!(near(copy.pos[0], an[0] - origin45[0] * 1.1), "{:?}", copy.pos);
+            assert!(near(copy.pos[1], an[1] - origin45[1] * 1.1), "{:?}", copy.pos);
+            assert!(near(copy.color[1], 220.0 / 255.0), "{:?}", copy.color);
+            assert!(near(copy.color[3], 200.0 / 255.0), "{:?}", copy.color);
+        }
+        s.velocity_x = 0.0;
+        s.shadow = 0.5;
+        let out = mounts(assemble_layers(&s, &a));
+        assert_eq!(out.len(), 2, "45/0 draws no afterimages under shadow");
+
+        // --- Drill (8) drawType 3: two MagicPixel beams per latched beam. ---
+        s = state();
+        s.mount = Some(md(8, 0, 0, 0));
+        s.mount_beams[0] = (10, 20);
+        let out = mounts(assemble_layers(&s, &a));
+        assert_eq!(out.len(), 8, "8/3: base passes x2 each + 2 beams");
+        let an = anchor(&s, 3);
+        let b0 = out[6];
+        let b1 = out[7];
+        assert_eq!(b0.uv, LAYER_WHITE_UV);
+        assert_eq!(b1.uv, LAYER_WHITE_UV);
+        let target = [10.0 * 16.0 + 8.0, 20.0 * 16.0 + 8.0];
+        for (j, b) in [b0, b1].iter().enumerate() {
+            let raw = if j == 0 { [36.0f32, -6.0] } else { [36.0f32, 8.0] };
+            assert!(near(b.pos[0], an[0] + raw[0]), "{j}: {:?}", b.pos);
+            assert!(near(b.pos[1], an[1] + raw[1]), "{j}: {:?}", b.pos);
+            let v = [target[0] - an[0] - raw[0], target[1] - an[1] - raw[1]];
+            let len = (v[0] * v[0] + v[1] * v[1]).sqrt();
+            assert!(near(b.size[0], 2.0));
+            assert!(near(b.size[1], len), "{} vs {len}", b.size[1]);
+            let want_rot = v[1].atan2(v[0]) - std::f32::consts::FRAC_PI_2;
+            assert!((b.rotation - want_rot).abs() < 1e-5);
+        }
+        assert!(
+            near(b0.color[0], 100.0 / 255.0 * 0.5)
+                && near(b0.color[2], 237.0 / 255.0 * 0.5)
+                && near(b0.color[3], 128.0 / 255.0 * 0.5),
+            "{:?}",
+            b0.color
+        );
+        assert!(
+            near(b1.color[0], 144.0 / 255.0 * 0.5)
+                && near(b1.color[1], 238.0 / 255.0 * 0.5)
+                && near(b1.color[3], 128.0 / 255.0 * 0.5),
+            "{:?}",
+            b1.color
+        );
+        s.mount_beams[0] = (-1, -1);
+        let out = mounts(assemble_layers(&s, &a));
+        assert_eq!(out.len(), 6, "8/3: no latched beam, no beam quads");
+    }
+
+    /// A07-0095 — `PlayerDrawSet.cs:453,1594,1636,1678`: `colorMount =
+    /// colorArmorBody` is multiplied by `num²` (`num25`/`num27`/`num29`) in the
+    /// stealth branches (fixed through A07-0086's shared `stealth_color_mul`
+    /// in `mount_pass`). The scalar is the shadow-clamped `n`, NOT the derived
+    /// `draw_stealth` field.
+    #[test]
+    fn a07_0095_mount_color_scaled_by_stealth_squared() {
+        let a = fixture();
+        let mut s = state();
+        s.light = [1.0, 1.0, 1.0];
+        s.mount = Some(MountDraw {
+            id: 10,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 0,
+            is_idle: false,
+            ability_charge_ratio: 0.0,
+            drill_outer_ring_rotation: 0.0,
+            drill_diode_rotation: 0.0,
+        });
+        // Unicorn (10) only has a back sheet; drawType 0 is its drawing pass.
+        let plain = mount_strip(&s, &a, 0).unwrap();
+        assert_eq!(plain.color, [1.0, 1.0, 1.0, 1.0]);
+        // Shroomite stealth 0.5, shadow 0: n = 0.5, 255 * 0.25 = 63.
+        s.shroomite_stealth = true;
+        s.stealth = 0.5;
+        let m = mount_strip(&s, &a, 0).unwrap();
+        assert!((m.color[0] - 63.0 / 255.0).abs() < 1e-6, "{:?}", m.color);
+        assert!((m.color[3] - 63.0 / 255.0).abs() < 1e-6, "{:?}", m.color);
+        // Shadow clamp: 0.5 >= 1 - 0.9 -> n = 0.45, n² = 0.2025 -> 51.
+        s.shadow = 0.9;
+        let m = mount_strip(&s, &a, 0).unwrap();
+        assert!((m.color[0] - 51.0 / 255.0).abs() < 1e-6, "{:?}", m.color);
+        assert!((m.color[3] - 51.0 / 255.0).abs() < 1e-6, "{:?}", m.color);
+        let mut a2 = fixture();
+        let sheet = Some(BgTex { uv: [0.0, 0.0, 1.0, 1.0], w: 360.0, h: 224.0 });
+        a2.mount_front_glow = std::array::from_fn(|_| sheet);
+        // The Drill (8) row names a front glow sheet (`Mount_Glow_DrillSeat`)
+        // and has no per-type drawColor override.
+        s.mount.as_mut().unwrap().id = 8;
+        let glow = mount_glow_strip(&s, &a2, 2).expect("glow");
+        let want = (51.0 / 255.0 * 0.25 + 0.75) * (51.0 / 255.0);
+        assert!(
+            (glow.color[0] - want).abs() < 1e-4,
+            "{} vs {want}",
+            glow.color[0]
+        );
+    }
+
+    /// A07-0096 — `PlayerDrawSet.cs:1718-1729`: `playerEffect` carries
+    /// `FlipVertically` under `gravDir == -1`; every layer whose C# call passes
+    /// `playerEffect`/`itemEffect` must flip its UV quad vertically (and leave
+    /// the horizontal axis alone), while mount types 7/8 replace
+    /// `playerEffect` with `SpriteEffects.None` / horizontal-only.
+    #[test]
+    fn a07_0096_uv_layers_flip_vertically_under_grav_dir() {
+        let mut a = fixture();
+        a.acc_back[2] = Some(sheet());
+        a.acc_balloon[1] = Some(sheet());
+        a.beetle_orb = Some(BgTex { uv: [0.0, 0.0, 1.0, 1.0], w: 36.0, h: 96.0 });
+        a.flying_carpet = Some(sheet());
+        a.portable_stool = Some(sheet());
+        a.electrified = Some(sheet());
+        a.forbidden_ring = Some(sheet());
+        a.forbidden_glow = Some(sheet());
+        a.safeman_sun = Some(sheet());
+        a.webbed_front = Some(sheet());
+        a.armor_head = vec![Some(sheet()); 300];
+        a.player_glow = vec![(331, Some(sheet())), (332, Some(sheet()))];
+        let with_grav = |s: PlayerCompositeState, g: f32| -> PlayerCompositeState {
+            let mut t = s;
+            t.grav_dir = g;
+            t
+        };
+        let assert_vflip = |name: &str, base: &[f32; 4], inv: &[f32; 4]| {
+            assert!(
+                (base[1] - inv[3]).abs() < 1e-6
+                    && (base[3] - inv[1]).abs() < 1e-6
+                    && (base[0] - inv[0]).abs() < 1e-6
+                    && (base[2] - inv[2]).abs() < 1e-6,
+                "{name}: expected vertical flip, got {base:?} vs {inv:?}"
+            );
+        };
+
+        // Mount strip: every type but 7/8 keeps playerEffect.
+        let mut s = state();
+        s.mount = Some(MountDraw {
+            id: 10,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 30,
+            is_idle: false,
+            ability_charge_ratio: 0.0,
+            drill_outer_ring_rotation: 0.0,
+            drill_diode_rotation: 0.0,
+        });
+        // Unicorn (10) draws only its back sheet (drawType 0).
+        let n = mount_strip(&s, &a, 0).unwrap();
+        let i = mount_strip(&with_grav(s, -1.0), &a, 0).unwrap();
+        assert_vflip("mount_strip (10)", &n.uv, &i.uv);
+        for id in [7, 8] {
+            s.mount.as_mut().unwrap().id = id;
+            let n = mount_strip(&s, &a, 2).unwrap();
+            let i = mount_strip(&with_grav(s, -1.0), &a, 2).unwrap();
+            assert_eq!(n.uv, i.uv, "mount {id} replaces playerEffect (no FlipVertically)");
+        }
+
+        // body_acc_layer through assemble_layers (Tail/BackAcc/backpack/hands).
+        let mut s = state();
+        s.back = 2;
+        let n = assemble_layers(&s, &a)
+            .into_iter()
+            .find(|l| l.part == PlayerPart::BackAcc)
+            .unwrap();
+        let i = assemble_layers(&with_grav(s, -1.0), &a)
+            .into_iter()
+            .find(|l| l.part == PlayerPart::BackAcc)
+            .unwrap();
+        assert_vflip("body_acc_layer (BackAcc)", &n.uv, &i.uv);
+
+        // balloon_layer + balloon_front_layer.
+        let mut s = state();
+        s.balloon = 1;
+        let n = balloon_layer(&s, &a).unwrap();
+        let i = balloon_layer(&with_grav(s, -1.0), &a).unwrap();
+        assert_vflip("balloon_layer", &n.uv, &i.uv);
+        let mut s = state();
+        s.balloon_front = 1;
+        let n = balloon_front_layer(&s, &a).unwrap();
+        let i = balloon_front_layer(&with_grav(s, -1.0), &a).unwrap();
+        assert_vflip("balloon_front_layer", &n.uv, &i.uv);
+
+        // beetle_orb_layers (5 ghosts + body).
+        let mut s = state();
+        s.beetle_set = true;
+        s.beetle_orbs = 1;
+        let n = beetle_orb_layers(&s, &a);
+        let i = beetle_orb_layers(&with_grav(s, -1.0), &a);
+        assert_eq!(n.len(), 6);
+        for (n, i) in n.iter().zip(&i) {
+            assert_vflip("beetle_orb_layers", &n.uv, &i.uv);
+        }
+
+        // shield_layers.
+        let mut s = state();
+        s.shield = 1;
+        let n = shield_layers(&s, &a);
+        let i = shield_layers(&with_grav(s, -1.0), &a);
+        assert!(!n.is_empty());
+        for (n, i) in n.iter().zip(&i) {
+            assert_vflip("shield_layers", &n.uv, &i.uv);
+        }
+
+        // carpet_layer / portable_stool_layer.
+        let mut s = state();
+        s.carpet_frame = 0;
+        let n = carpet_layer(&s, &a).unwrap();
+        let i = carpet_layer(&with_grav(s, -1.0), &a).unwrap();
+        assert_vflip("carpet_layer", &n.uv, &i.uv);
+        let mut s = state();
+        s.portable_stool = true;
+        let n = portable_stool_layer(&s, &a).unwrap();
+        let i = portable_stool_layer(&with_grav(s, -1.0), &a).unwrap();
+        assert_vflip("portable_stool_layer", &n.uv, &i.uv);
+
+        // electrified_layers (back pass).
+        let mut s = state();
+        s.electrified = true;
+        s.misc_counter = 0;
+        let n = electrified_layers(&s, &a, false);
+        let i = electrified_layers(&with_grav(s, -1.0), &a, false);
+        assert!(!n.is_empty());
+        for (n, i) in n.iter().zip(&i) {
+            assert_vflip("electrified_layers", &n.uv, &i.uv);
+        }
+
+        // forbidden_ring_layers (ring + 4 motes) and safeman_sun_layers.
+        let mut s = state();
+        s.set_forbidden = true;
+        let n = forbidden_ring_layers(&s, &a);
+        let i = forbidden_ring_layers(&with_grav(s, -1.0), &a);
+        assert_eq!(n.len(), 5);
+        for (n, i) in n.iter().zip(&i) {
+            assert_vflip("forbidden_ring_layers", &n.uv, &i.uv);
+        }
+        let mut s = state();
+        s.head_armor = 238;
+        let n = safeman_sun_layers(&s, &a);
+        let i = safeman_sun_layers(&with_grav(s, -1.0), &a);
+        assert_eq!(n.len(), 5);
+        for (n, i) in n.iter().zip(&i) {
+            assert_vflip("safeman_sun_layers", &n.uv, &i.uv);
+        }
+
+        // webbed_layer (front, velocity.Y == 0).
+        let mut s = state();
+        s.webbed = true;
+        s.velocity_y = 0.0;
+        let n = webbed_layer(&s, &a, false).unwrap();
+        let i = webbed_layer(&with_grav(s, -1.0), &a, false).unwrap();
+        assert_vflip("webbed_layer", &n.uv, &i.uv);
+
+        // back_hair_layer: find a backHairDraw style in the default hair set.
+        let mut s = state();
+        let mut found = false;
+        for style in 0..64i32 {
+            s.hair_style = style;
+            if let Some(n) = back_hair_layer(&s, &a) {
+                let i = back_hair_layer(&with_grav(s, -1.0), &a).unwrap();
+                assert_vflip("back_hair_layer", &n.uv, &i.uv);
+                found = true;
+                break;
+            }
+        }
+        assert!(found, "a backHairDraw hair style exists");
+
+        // back_head_layer: any slot with a FrontToBackID.
+        let mut s = state();
+        let head = (0..300i16)
+            .find(|&slot| {
+                let b = crate::id_tables::head_front_to_back(slot);
+                b >= 0 && (b as usize) < 300
+            })
+            .expect("a front-to-back helmet slot");
+        s.head_armor = head;
+        let n = back_head_layer(&s, &a).unwrap();
+        let i = back_head_layer(&with_grav(s, -1.0), &a).unwrap();
+        assert_vflip("back_head_layer", &n.uv, &i.uv);
+
+        // bladed_glove_layer (itemEffect).
+        let mut s = state();
+        s.item_type = 1827;
+        s.item_uv = Some([0.0, 0.0, 1.0, 1.0]);
+        s.item_size = [16.0, 16.0];
+        s.swing = 1.0;
+        let n = bladed_glove_layer(&s).unwrap();
+        let i = bladed_glove_layer(&with_grav(s, -1.0)).unwrap();
+        assert_vflip("bladed_glove_layer", &n.uv, &i.uv);
+
+        // back_acc_shimmer_strips.
+        let s = state();
+        let n = back_acc_shimmer_strips(&s, &a, [0.0, 0.0]);
+        let i = back_acc_shimmer_strips(&with_grav(s, -1.0), &a, [0.0, 0.0]);
+        assert_eq!(n.len(), 20);
+        for (n, i) in n.iter().zip(&i) {
+            assert_vflip("back_acc_shimmer_strips", &n.uv, &i.uv);
+        }
+    }
+
+    /// A07-0097 — `PlayerDrawHelper.cs:38-48`: a hair dye is a `HairShader`
+    /// index (`1000 + i`), not an armor-dye id; only the Familiar Wig
+    /// (`head == 0`) arm reads `cHead`, the hair-shader table itself is not
+    /// ported, so the hair layer never takes an armor dye row.
+    #[test]
+    fn a07_0097_hair_dye_never_feeds_the_armor_dye_table() {
+        let mut a = fixture();
+        a.hair_alt_styles = vec![Some(sheet())];
+        let s = PlayerCompositeState {
+            hair_dye: 12, // hairDye 12 = Twilight Hair Dye (old tint: armor row 12)
+            head_armor: -1,
+            c_head: 5,
+            ..state()
+        };
+        let out = assemble_layers(&s, &a);
+        for l in out.iter().filter(|l| matches!(l.part, PlayerPart::Hair | PlayerPart::BackHair)) {
+            assert_eq!(l.dye, 0, "{:?} must not index the armor-dye table", l.part);
+        }
+        assert!(out.iter().any(|l| l.part == PlayerPart::Hair));
+        // Familiar Wig: Armor.Apply(cHead) per PlayerDrawHelper.cs:39-42.
+        let s = PlayerCompositeState {
+            hair_dye: 12,
+            head_armor: 0,
+            c_head: 5,
+            ..state()
+        };
+        let hair = assemble_layers(&s, &a)
+            .into_iter()
+            .find(|l| l.part == PlayerPart::Hair)
+            .unwrap();
+        assert_eq!(hair.dye, 5);
+    }
+
+    /// A07-0098 — `PlayerDrawLayers.cs:4132`: the Beetle orbs gate on
+    /// `shadow == 0`; ghost/afterimage copies (`shadow != 0`) draw no orbs.
+    #[test]
+    fn a07_0098_beetle_orbs_gated_by_shadow() {
+        let mut a = fixture();
+        a.beetle_orb = Some(BgTex { uv: [0.0, 0.0, 1.0, 1.0], w: 36.0, h: 96.0 });
+        let mut s = state();
+        s.beetle_set = true;
+        s.beetle_orbs = 1;
+        s.light = [1.0, 1.0, 1.0];
+        assert_eq!(beetle_orb_layers(&s, &a).len(), 6, "5 trail ghosts + body");
+        assert_eq!(
+            assemble_layers(&s, &a)
+                .iter()
+                .filter(|l| l.part == PlayerPart::BeetleOrb)
+                .count(),
+            6
+        );
+        for shadow in [0.5f32, 0.8, 1.0] {
+            s.shadow = shadow;
+            assert!(
+                beetle_orb_layers(&s, &a).is_empty(),
+                "shadow {shadow} hides the orbs"
+            );
+            assert!(
+                assemble_layers(&s, &a)
+                    .iter()
+                    .all(|l| l.part != PlayerPart::BeetleOrb),
+                "no orb in the shadow/ghost composite at shadow {shadow}"
+            );
+        }
+        s.shadow = 0.0;
+        s.beetle_set = false;
+        assert!(beetle_orb_layers(&s, &a).is_empty());
+    }
 }
 
 
@@ -14305,6 +16713,8 @@ mod player_draw_tests {
     fn assets_all() -> PlayerAssets {
         PlayerAssets {
             projectile_861: None,
+            projectile_250: None,
+            extra_141: None,
             head: dummy(40.0, 1120.0),
             eye_whites: dummy(40.0, 1120.0),
             eyes: dummy(40.0, 1120.0),
@@ -14344,10 +16754,18 @@ mod player_draw_tests {
             extra_171: None,
             extra_174: None,
             item_flame_1866: None,
+            item_flames: std::collections::HashMap::new(),
             extra_105: None,
             extra_67: None,
+            extra_279: None,
             extra_153: None,
             extra_261: None,
+            extra_114: None,
+            extra_142: None,
+            extra_151: None,
+            extra_205: None,
+            extra_206: None,
+            extra_207: None,
             extra_212: None,
             extra_213: None,
             backpacks: [None; 10],
@@ -14481,9 +16899,12 @@ mod player_draw_tests {
             using_biome_torches: false,
             drawn_kind: 0,
             is_display_doll_or_inanimate: false,
+            hand_position_override: None,
             selected_drawn_projectile: None,
             mount: None,
             petting_mount: false,
+            mount_fishron_special_counter: 0.0,
+            current_liquid_color: [0, 0, 0, 0],
             head_armor: -1,
             invis: false,
             body_armor: -1,
@@ -14541,6 +16962,9 @@ mod player_draw_tests {
             hat_stacks_5004: 0,
             velocity_y: 0.0,
             velocity_x: 0.0,
+            advanced_shadow_pos: [[0.0; 2]; 21],
+            advanced_shadow_count: 0,
+            mounted_center: [0.0, 0.0],
             grappling: false,
             carpet_frame: -1,
             portable_stool: false,
@@ -14567,11 +16991,16 @@ mod player_draw_tests {
             first_fractal_after_image: false,
             first_fractal_after_image_opacity: 1.0,
             eye_frame: 0,
+            tv_screen: 3,
             body_rotation: 0.0,
             social_ghost: false,
             yoraiz0r_darkness: false,
             position: [90.0, 190.0],
             player_size: [20.0, 42.0],
+            wind_for_visuals: 0.0,
+            wind_in_place: false,
+            mount_beams: [(-1, -1); 8],
+            mount_pirate_frame: 0,
         }
     }
 
@@ -14990,6 +17419,9 @@ mod player_draw_tests {
         let mut s = state(0, 1.0);
         s.light = [0.4, 0.4, 0.4];
         s.shadow = 0.0;
+        // A07-0054: layer colours read the derived `drawinfo.stealth`; with
+        // set_vortex + shadow 0 it equals the raw 0.5 / 1.0 used below.
+        s.set_vortex = true;
         // 28: frame from miscCounter / 5 % 4, not wingFrame; + Extra[38].
         // Ghost Wings gate on ShouldDrawWingsThatAreAlwaysAnimated
         // (`PlayerDrawLayers.cs:707`), so arm the airborne flag first.
@@ -15079,6 +17511,8 @@ mod player_draw_tests {
         let mut s = state(0, 1.0);
         s.origin = [1000.0, 2000.0];
         s.light = [0.4, 0.4, 0.4];
+        // A07-0054: derived `drawinfo.stealth` = 0.5 with set_vortex + shadow 0.
+        s.set_vortex = true;
         s.stealth = 0.5;
         s.shadow = 0.0;
         // 47: the glow reuses the 2-px cropped rectangle and origin
@@ -15344,9 +17778,10 @@ mod player_draw_tests {
         // The set helmet 5 draws NO hair arm in the C# head switch
         // (`PlayerDrawLayers.cs:2085-2362`: neither `fullHair`, `hatHair` nor
         // `head <= 0`), so the hair assertion needs a bare head: with no
-        // helmet the hair layer exists and the 54 hide pass blanks it to
-        // Transparent while keeping it in the cache (`PlayerDrawSet.cs:
-        // 1689-1693`).
+        // helmet the hair layer exists and stays VISIBLE on 54: `hideHair`
+        // only gates `01_BackHair`, the `colorHair` cache is never blanked by
+        // `hideEntirePlayerExceptHelmetsAndFaceAccessories`
+        // (`PlayerDrawSet.cs:1689-1693`; A07-0220).
         s.head_armor = -1;
         let bare = assemble_layers(&s, &a);
         let hair: Vec<_> = bare
@@ -15355,11 +17790,11 @@ mod player_draw_tests {
             .collect();
         assert!(
             !hair.is_empty(),
-            "54 keeps the Hair layer when 21_Head draws one (blanked, not dropped)"
+            "54 keeps the Hair layer when 21_Head draws one"
         );
         assert!(
-            hair.iter().all(|l| l.color == [0.0, 0.0, 0.0, 0.0]),
-            "Hair is blanked on 54: {:?}",
+            hair.iter().all(|l| l.color != [0.0, 0.0, 0.0, 0.0]),
+            "Hair stays visible on 54: {:?}",
             hair.iter().map(|l| l.color).collect::<Vec<_>>()
         );
     }
@@ -15986,6 +18421,7 @@ mod w5_player_visual_tests {
             using_biome_torches: false,
             drawn_kind: 0,
             is_display_doll_or_inanimate: false,
+            hand_position_override: None,
             selected_drawn_projectile: None,
             head_armor: -1,
             invis: false,
@@ -16004,6 +18440,8 @@ mod w5_player_visual_tests {
             back_arm: CompositeArmState::DISABLED,
             mount: None,
             petting_mount: false,
+            mount_fishron_special_counter: 0.0,
+            current_liquid_color: [0, 0, 0, 0],
             c_head: 3,
             c_body: 4,
             c_legs: 5,
@@ -16046,6 +18484,9 @@ mod w5_player_visual_tests {
             hat_stacks_5004: 0,
             velocity_y: 0.0,
             velocity_x: 0.0,
+            advanced_shadow_pos: [[0.0; 2]; 21],
+            advanced_shadow_count: 0,
+            mounted_center: [0.0, 0.0],
             grappling: false,
             carpet_frame: -1,
             portable_stool: false,
@@ -16072,11 +18513,16 @@ mod w5_player_visual_tests {
             first_fractal_after_image: false,
             first_fractal_after_image_opacity: 1.0,
             eye_frame: 0,
+            tv_screen: 3,
             body_rotation: 0.0,
             social_ghost: false,
             yoraiz0r_darkness: false,
             position: [100.0, 200.0],
             player_size: [20.0, 42.0],
+            wind_for_visuals: 0.0,
+            wind_in_place: false,
+            mount_beams: [(-1, -1); 8],
+            mount_pirate_frame: 0,
         }
     }
 
@@ -17464,6 +19910,246 @@ mod w5_player_visual_tests {
         assert!(!visible_accessory_slots(&p).leinfors_hair);
     }
 
+    /// A07-0101 — `Player.cs:37313-37316`: the card-preview accessory fold
+    /// arms `yoraiz0r_darkness` for a visible Yoraiz0r's Scowl (3581), in a
+    /// visible functional slot or any vanity slot; hidden functional slots and
+    /// every other item leave it clear.
+    #[test]
+    fn a07_0101_preview_yoraiz0r_darkness_from_scowl_3581() {
+        let mut equipped = [0u16; 20];
+        let dye = [0u16; 10];
+        let hide = [false; 10];
+        assert!(!preview_accessory_slots(&equipped, &dye, &hide, false).yoraiz0r_darkness);
+        equipped[3] = 3581;
+        let acc = preview_accessory_slots(&equipped, &dye, &hide, false);
+        assert!(acc.yoraiz0r_darkness, "visible functional 3581");
+        // A hidden functional slot is skipped (`:37129`), the vanity rows are not.
+        let mut hide3 = [false; 10];
+        hide3[3] = true;
+        assert!(!preview_accessory_slots(&equipped, &dye, &hide3, false).yoraiz0r_darkness);
+        equipped[3] = 0;
+        equipped[13] = 3581;
+        let acc = preview_accessory_slots(&equipped, &dye, &hide3, false);
+        assert!(acc.yoraiz0r_darkness, "vanity 3581 always counts");
+        // 3929 (Leinfors' Luxury Shampoo) arms leinfors_hair the same way.
+        equipped[13] = 3929;
+        assert!(preview_accessory_slots(&equipped, &dye, &hide3, false).leinfors_hair);
+        // The base preview state starts cleared; the card wiring arms it.
+        assert!(!preview_base_state().yoraiz0r_darkness);
+    }
+
+    /// A07-0102 — `Player.cs:37117-37120` / `:37139` + `:37175-37198`:
+    /// `ItemIsVisuallyIncompatible` gates the preview's visible slots (body 96
+    /// + tail-layer back, frog-leg legs + shoe 15, body 93/83 + balloon 18)
+    /// while the `UpdateDyes` caches still fold.
+    #[test]
+    fn a07_0102_preview_accessory_slots_apply_visual_incompatibility() {
+        let mut dye = [0u16; 10];
+        dye[3] = 1007; // Red Dye
+        let hide = [false; 10];
+        let c3 = crate::dye::shader_id_for(1007);
+        // body 96 (1839 Space Creature Shirt) hides tail-layer back 25 (4769 Dog Tail).
+        let mut equipped = [0u16; 20];
+        equipped[1] = 1839;
+        equipped[3] = 4769;
+        let acc = preview_accessory_slots(&equipped, &dye, &hide, false);
+        // Body 96's own included tail cape 18 (`PlayerFrame` `:36169-36187`)
+        // takes over; the tail accessory 25 is dropped by the gate. (Without
+        // body 96 the accessory wins with its own dye.)
+        assert_eq!(acc.tail, 18, "body 96 drops the tail-layer back accessory");
+        equipped[1] = 0;
+        let acc = preview_accessory_slots(&equipped, &dye, &hide, false);
+        assert_eq!(acc.tail, 25, "Dog Tail with no body 96");
+        assert_eq!(acc.c_tail, c3, "the dye cache folds");
+        // The same body 96 in the SOCIAL body slot (11) gates too.
+        equipped[11] = 1839;
+        assert_eq!(preview_accessory_slots(&equipped, &dye, &hide, false).tail, 18);
+        equipped[11] = 0;
+        // legs 106 (2419 Mermaid Tail, raw before SetMatch) + shoe 15 (2423 Frog Leg).
+        let mut equipped = [0u16; 20];
+        equipped[2] = 2419;
+        equipped[3] = 2423;
+        let acc = preview_accessory_slots(&equipped, &dye, &hide, false);
+        assert_eq!(acc.shoe, -1, "frog-leg shoe under Mermaid Tail legs");
+        assert_eq!(acc.c_shoe, c3);
+        equipped[2] = 0;
+        assert_eq!(preview_accessory_slots(&equipped, &dye, &hide, false).shoe, 15);
+        // body 93 (1820 Reaper Robe) + balloon 18 (5076 Royal Scepter).
+        let mut equipped = [0u16; 20];
+        equipped[1] = 1820;
+        equipped[3] = 5076;
+        let acc = preview_accessory_slots(&equipped, &dye, &hide, false);
+        assert_eq!(acc.balloon_front, -1, "balloon 18 under body 93");
+        assert_eq!(acc.c_balloon_front, c3);
+        equipped[1] = 0;
+        let acc = preview_accessory_slots(&equipped, &dye, &hide, false);
+        assert_eq!(acc.balloon_front, 18);
+    }
+
+    /// A07-0208 — `Player.cs:36220-36223`: back 38 (Chippy's Cloak) hides
+    /// while wings 48 draw through `ShouldDrawWingsThatAreAlwaysAnimated`
+    /// (airborne, not grappling, not floating, mount.CanUseWings).
+    #[test]
+    fn a07_0208_chippys_cloak_back_38_hides_with_wings_48_airborne() {
+        let w = tr_core::World::new("t".into(), 64, 800);
+        let mut p = crate::player::Player::spawn(&w);
+        p.equipped[3] = 5627; // Chippy's Cloak: back 38 + wing 48
+        assert_eq!(visible_accessory_slots(&p).back, 38, "grounded keeps the cloak");
+        p.vy = 1.0;
+        assert_eq!(p.visible_wings(), 48);
+        assert_eq!(visible_accessory_slots(&p).back, -1, "airborne hides back 38");
+        p.grappling_active = true;
+        assert_eq!(visible_accessory_slots(&p).back, 38, "grappling keeps it");
+        p.grappling_active = false;
+        p.wet = true;
+        p.can_float_in_water = true;
+        assert_eq!(visible_accessory_slots(&p).back, 38, "floating keeps it");
+        p.wet = false;
+        p.can_float_in_water = false;
+        assert_eq!(visible_accessory_slots(&p).back, -1, "airborne again");
+        // Grappling clears the wing-animated gate even with the wing worn.
+        p.grappling_active = true;
+        assert_eq!(visible_accessory_slots(&p).back, 38, "grappling keeps back");
+    }
+
+    /// A07-0099 — `PlayerDrawLayers.cs:333-336`, `:2690-2773`: face slot 23
+    /// (Chippy's Headband) draws the 13-frame `Extra[279]` sheet through
+    /// `01_3_BackHead`, tinted `colorArmorHead` and dyed `cFace`.
+    #[test]
+    fn a07_0099_chippys_headband_layer_draws_extra_279_for_face_23() {
+        let mut a = base_assets();
+        a.extra_279 = tex(72.0, 40.0 * 13.0);
+        assert!(
+            crate::assets::STATIC_SHEET_NAMES.contains(&"Extra_279"),
+            "Extra_279 must ride the static atlas pack list"
+        );
+        let mut s = base();
+        s.position = [110.0, 210.0];
+        s.player_size = [20.0, 42.0];
+        s.face = 23;
+        s.head_armor = -1;
+        s.c_face = 7;
+        // At rest (no trail, facing right): frame 0, rotation 0.
+        let hb = chippys_headband_layer(&s, &a).expect("face 23 headband");
+        assert_eq!(hb.part, PlayerPart::ChippysHeadband);
+        assert_eq!(hb.size, [72.0, 40.0], "one of the 13 sheet rows");
+        assert_eq!(hb.rotation, 0.0);
+        // bx = trunc(110 - 36 + 10) = 84, by = trunc(210 + 42 - 40 + 4) = 216;
+        // P = (84 + 1 + 26, 216 - 2 + 22) = (111, 236); origin (26,22) at
+        // rotation 0 -> top-left (85, 214).
+        assert_eq!(hb.pos, [85.0, 214.0]);
+        assert_eq!(hb.color, color_armor_head(&s));
+        assert_eq!(hb.uv, [0.0, 0.0, 1.0, 1.0 / 13.0]);
+        // MultiLerp (`Utils.cs:279-290`): endpoints 0.3/0.3, midpoint 0.9.
+        const WIND: [f32; 10] = [0.3, 0.5, 0.8, 1.0, 0.8, 1.0, 0.7, 0.6, 0.8, 0.3];
+        assert!((multi_lerp(0.0, &WIND) - 0.3).abs() < 1e-6);
+        assert!((multi_lerp(0.5, &WIND) - 0.9).abs() < 1e-6);
+        assert!((multi_lerp(1.0, &WIND) - 0.3).abs() < 1e-6);
+        assert!((multi_lerp(0.25, &[0.0, 1.0]) - 0.25).abs() < 1e-6);
+        // Trail stretch 80/160 = 0.5 -> frames 1..=6: misc 12 -> 1 + 5*0.5 = 3.5 -> 3.
+        s.advanced_shadow_count = 2;
+        s.advanced_shadow_pos[0] = [0.0, 0.0];
+        s.advanced_shadow_pos[1] = [80.0, 0.0];
+        s.misc_counter = 12;
+        let hb = chippys_headband_layer(&s, &a).expect("moving headband");
+        assert!((hb.uv[1] - 3.0 / 13.0).abs() < 1e-6, "uv {:?}", hb.uv);
+        assert!((hb.uv[3] - 4.0 / 13.0).abs() < 1e-6, "uv {:?}", hb.uv);
+        // Trail stretch 130/160 = 0.8125 >= 0.8 -> frames 7..=12: misc 9 -> 9.5 -> 9.
+        s.advanced_shadow_pos[1] = [130.0, 0.0];
+        s.misc_counter = 9;
+        let hb = chippys_headband_layer(&s, &a).expect("fast headband");
+        assert!((hb.uv[1] - 9.0 / 13.0).abs() < 1e-6, "uv {:?}", hb.uv);
+        // Facing left mirrors the origin X to 46 and the source rect.
+        s.advanced_shadow_count = 0;
+        s.misc_counter = 0;
+        s.facing = -1.0;
+        let hb = chippys_headband_layer(&s, &a).expect("facing left");
+        assert_eq!(hb.uv, [1.0, 0.0, 0.0, 1.0 / 13.0]);
+        assert_eq!(hb.pos, [83.0, 214.0]);
+        // A non-zero trail angle adds PI facing left (`:2749-2754`).
+        s.advanced_shadow_count = 2;
+        s.advanced_shadow_pos[0] = [0.0, 0.0];
+        s.advanced_shadow_pos[1] = [110.0 - 0.25f32.cos(), 210.0 - 0.25f32.sin()];
+        let hb = chippys_headband_layer(&s, &a).expect("trail angle");
+        assert!(
+            (hb.rotation - (0.25 + std::f32::consts::PI)).abs() < 1e-4,
+            "rotation {}",
+            hb.rotation
+        );
+        // Wind term: `-WindForVisuals * 0.45 * Directions.Y * MultiLerp`; at
+        // misc 50 (percent 0.5) MultiLerp is 0.9 -> -0.45 * 0.9 = -0.405.
+        s.facing = 1.0;
+        s.advanced_shadow_count = 0;
+        s.wind_for_visuals = 1.0;
+        s.misc_counter = 50;
+        let hb = chippys_headband_layer(&s, &a).expect("wind");
+        assert!((hb.rotation - (-0.405)).abs() < 1e-4, "rotation {}", hb.rotation);
+        s.wind_for_visuals = 0.0;
+        s.misc_counter = 0;
+        // Through assemble_layers the layer takes the cFace dye and needs no
+        // helmet; the FaceAcc layer is absent (head 287 skips 22_FaceAcc).
+        let layers = assemble_layers(&s, &a);
+        let assembled = layers
+            .iter()
+            .find(|l| l.part == PlayerPart::ChippysHeadband)
+            .expect("assembled headband");
+        assert_eq!(assembled.dye, 7, "item.shader = drawinfo.cFace");
+        assert!(!layers.iter().any(|l| l.part == PlayerPart::FaceAcc));
+        s.face = 1;
+        assert!(chippys_headband_layer(&s, &a).is_none());
+        assert!(assemble_layers(&s, &a)
+            .iter()
+            .all(|l| l.part != PlayerPart::ChippysHeadband));
+    }
+
+    /// A07-0100 — `PlayerDrawLayers.cs:3017-3020` + `:2428-2444`: mount 54's
+    /// `23_MountFront` re-runs `21_Head` after the mount front, beard included,
+    /// so the Beard layer must sit after the mount layers.
+    #[test]
+    fn a07_0100_mount_54_beard_draws_after_mount_front() {
+        let mut a = base_assets();
+        let sheet = || BgTex {
+            uv: [0.0, 0.0, 1.0, 1.0],
+            w: 40.0,
+            h: 56.0,
+        };
+        a.acc_beard[1] = Some(sheet());
+        let idx54 = crate::mount::mount_index(54).expect("mount 54 row");
+        a.mount_back = std::array::from_fn(|i| if i == idx54 { Some(sheet()) } else { None });
+        a.mount_back_extra =
+            std::array::from_fn(|i| if i == idx54 { Some(sheet()) } else { None });
+        a.mount_front = std::array::from_fn(|i| if i == idx54 { Some(sheet()) } else { None });
+        let mut s = base();
+        s.beard = 1;
+        // Without a mount the beard still draws (body stack).
+        assert!(assemble_layers(&s, &a)
+            .iter()
+            .any(|l| l.part == PlayerPart::Beard));
+        s.mount = Some(MountDraw {
+            id: 54,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 0,
+            is_idle: false,
+            ability_charge_ratio: 0.0,
+            drill_outer_ring_rotation: 0.0,
+            drill_diode_rotation: 0.0,
+        });
+        let layers = assemble_layers(&s, &a);
+        let mount_last = layers
+            .iter()
+            .rposition(|l| l.part == PlayerPart::Mount)
+            .expect("mount layers");
+        let beard = layers
+            .iter()
+            .position(|l| l.part == PlayerPart::Beard)
+            .expect("beard layer");
+        assert!(
+            beard > mount_last,
+            "beard {beard} must draw after the last mount layer {mount_last} on mount 54"
+        );
+    }
+
     /// a16-129 (c2147) — `Player.cs:9674-9681` + `:9685-9826`: `UpdateDyes`
     /// folds the `c*` caches in `UpdateItemDye` over all 20 rows with no
     /// `ItemIsVisuallyIncompatible` gate; compatibility only decides the
@@ -17817,6 +20503,9 @@ mod w5_player_visual_tests {
         a.player_glow = vec![(363, tex(40.0, 1120.0))];
         let mut s = base();
         s.misc_counter = 50; // the WrappedLerp triangle peaks at 1.0
+        // A07-0054: derived `drawinfo.stealth` = raw 0.5 (vortex, shadow 0.25
+        // does not clamp because 0.5 < 1 - 0.25).
+        s.set_vortex = true;
         s.stealth = 0.5;
         s.shadow = 0.25;
         let keep = 1.0 - 0.25;
@@ -17874,6 +20563,63 @@ mod w5_player_visual_tests {
             .find(|l| l.part == PlayerPart::ArmorLongCoat && l.color[3] == 0.0)
             .expect("the seated long-coat 363 glow");
         assert!((seated.color[0] - want).abs() < 1e-6, "{:?}", seated.color);
+    }
+
+    /// A07-0054 — `PlayerDrawSet.cs:1562-1688`: the layer builders read the
+    /// derived `drawinfo.stealth` (`draw_stealth`), while raw `Player.stealth`
+    /// stays the held-item `ApplyStealthToColor` / `GetItemLight` scalar.
+    #[test]
+    fn a07_0054_draw_stealth_derives_from_hold_and_shadow() {
+        let mut s = base();
+        s.stealth = 0.5;
+        s.shadow = 0.0;
+        // No stealth source -> drawinfo.stealth stays 1.
+        assert_eq!(draw_stealth(&s), 1.0);
+        // Held Psycho Knife (3106): floor 0.03, (1 + 10n) / 11; the shadow
+        // clamp only feeds the colour fields, NOT `stealth` (num26 precedes it).
+        s.item_type = 3106;
+        let want = (1.0 + 10.0 * 0.5) / 11.0;
+        assert!((draw_stealth(&s) - want).abs() < 1e-6);
+        s.shadow = 0.9;
+        assert!((draw_stealth(&s) - want).abs() < 1e-6);
+        s.stealth = 0.0;
+        let floor = (1.0 + 10.0 * 0.03) / 11.0;
+        assert!((draw_stealth(&s) - floor).abs() < 1e-6);
+        // Shroomite: the same formula, also no shadow clamp on `stealth`.
+        s.item_type = 0;
+        s.shroomite_stealth = true;
+        s.shadow = 0.0;
+        s.stealth = 0.25;
+        let sh = (1.0 + 10.0 * 0.25) / 11.0;
+        assert!((draw_stealth(&s) - sh).abs() < 1e-6);
+        s.shadow = 0.9;
+        assert!((draw_stealth(&s) - sh).abs() < 1e-6);
+        // Vortex: floor 0.03, then `!(n < 1 - shadow) && shadow > 0 -> n = shadow * 0.5`.
+        s.shroomite_stealth = false;
+        s.set_vortex = true;
+        s.shadow = 0.0;
+        s.stealth = 0.5;
+        assert!((draw_stealth(&s) - 0.5).abs() < 1e-6);
+        s.stealth = 0.0;
+        assert!((draw_stealth(&s) - 0.03).abs() < 1e-6);
+        s.stealth = 0.5;
+        s.shadow = 0.6; // 0.5 >= 1 - 0.6 -> shadow * 0.5 = 0.3
+        assert!((draw_stealth(&s) - 0.3).abs() < 1e-6);
+        // Layer colour uses the derived value: wing 27 glow scales by it.
+        s.shadow = 0.0;
+        s.set_vortex = false;
+        s.item_type = 3106;
+        s.stealth = 0.5;
+        s.wings = 27;
+        let glow = wing_glow_color(&s);
+        assert!((glow[3] - 127.0 / 255.0 * want).abs() < 1e-6, "{glow:?}");
+        // The held-item scalar keeps the RAW Player.stealth.
+        let lit = held_item_stealth_color(&s, [1.0, 1.0, 1.0, 1.0], true, false, true);
+        assert_eq!(lit, [1.0, 1.0, 1.0, 1.0], "3106 alone does not scale the item");
+        s.shroomite_stealth = true;
+        let lit = held_item_stealth_color(&s, [1.0, 1.0, 1.0, 1.0], true, false, true);
+        assert!((lit[0] - 0.5).abs() <= 1.0 / 255.0, "raw 0.5 R = {lit:?}");
+        assert!((lit[2] - want).abs() <= 1.0 / 255.0, "raw 0.5 B = (1 + 5) / 11: {lit:?}");
     }
 
     /// a16-135 (c2158) — `PlayerDrawLayers.cs:1346/2005/3719`: the composite
@@ -18028,5 +20774,1419 @@ mod w5_player_visual_tests {
             1
         );
         assert!(mask_i < helmet_i, "under-head mask draws before the helmet");
+    }
+
+    /// A07-0079 — `Player.cs:36112-36150` + `SetMatch` `:37516-37759`: the
+    /// three passes (body→legs, legs→legs, head) run before the
+    /// werewolf/merman look overwrites the trio.
+    #[test]
+    fn a07_0079_set_match_rewrites_the_world_armor_slots() {
+        let w = tr_core::World::new("t".into(), 64, 800);
+        let mut p = crate::player::Player::spawn(&w);
+        // Male: body 191 (The Bride Dress) → legs 131; body 165 → 118; body 81
+        // rewrites only an empty leg slot.
+        assert_eq!(set_match_armor_slots(&p, [-1, 191, -1]), [-1, 191, 131]);
+        assert_eq!(transformed_armor_slots(&p, [-1, 191, -1]), [-1, 191, 131]);
+        assert_eq!(transformed_armor_slots(&p, [-1, 165, -1]), [-1, 165, 118]);
+        assert_eq!(transformed_armor_slots(&p, [-1, 81, -1]), [-1, 81, 169]);
+        assert_eq!(transformed_armor_slots(&p, [-1, 81, 0]), [-1, 81, 169]);
+        assert_eq!(transformed_armor_slots(&p, [-1, 81, 5]), [-1, 81, 5]);
+        // Female: head 201 → 202, body 165 → legs 99, legs 197 → 198.
+        p.skin_variant = 9;
+        assert!(!p.male());
+        assert_eq!(transformed_armor_slots(&p, [201, 165, -1]), [202, 165, 99]);
+        assert_eq!(transformed_armor_slots(&p, [201, -1, 197]), [202, -1, 198]);
+        // Male keeps head 201 and the body-165 male legs 118.
+        p.skin_variant = 0;
+        assert_eq!(transformed_armor_slots(&p, [201, 165, 197]), [201, 165, 118]);
+        // The werewolf look wins over the SetMatch trio (`:36233-36247`).
+        p.were_wolf = true;
+        assert_eq!(transformed_armor_slots(&p, [-1, 191, -1]), [38, 21, 20]);
+    }
+
+    /// A07-0080 — `Player.cs:36224-36231`: legs 67 and 140 clear the shoe
+    /// slot (after the SetMatch legs rewrites, before the werewolf look).
+    #[test]
+    fn a07_0080_legs_67_and_140_clear_the_shoe_slot() {
+        let w = tr_core::World::new("t".into(), 64, 800);
+        let mut p = crate::player::Player::spawn(&w);
+        assert_eq!(crate::registry::get(1748).unwrap().leg_slot, 67);
+        assert_eq!(crate::registry::get(3770).unwrap().leg_slot, 140);
+        assert_eq!(crate::registry::get(2423).unwrap().shoe_slot, 15);
+        p.equipped[2] = 1748; // Creeper Pants (legs 67)
+        p.equipped[3] = 2423; // Frog Leg (shoe 15)
+        assert_eq!(visible_accessory_slots(&p).shoe, 0, "legs 67 clears shoe");
+        p.equipped[2] = 3770; // Djinn's Curse (legs 140, Moon Lord legs)
+        assert_eq!(visible_accessory_slots(&p).shoe, 0, "legs 140 clears shoe");
+        p.equipped[2] = 76; // copper leggings (legs 1)
+        assert_eq!(visible_accessory_slots(&p).shoe, 15, "other legs keep shoe");
+        // The clear runs before the werewolf look: legs 140 still clears.
+        p.equipped[2] = 3770;
+        p.were_wolf = true;
+        assert_eq!(visible_accessory_slots(&p).shoe, 0);
+    }
+
+    /// A07-0081 — `PlayerDrawLayers.cs:763,839`: wings 34 and 48 anchor on
+    /// `Position + Size/2` (the live height), not on the `height - 21`
+    /// `wing_vector`, so a `heightBoost` mount does not drop them by boost/2.
+    #[test]
+    fn a07_0081_wings_34_and_48_anchor_on_position_plus_size_half() {
+        let mut a = base_assets();
+        a.wings = vec![None; 52];
+        a.wings[34] = tex(360.0, 168.0); // 6 rows of 28
+        a.wings[48] = tex(360.0, 224.0); // 8 rows of 28
+        let mut s = base();
+        s.position = [100.0, 200.0];
+        s.player_size = [20.0, 62.0]; // heightBoost +20
+        s.origin = [90.0, 210.0]; // Position.Y + height - 52
+        s.gfx_off_y = 0.0;
+        s.wing_animated = true;
+        let cx = 100.0 + 10.0;
+        let cy = 200.0 + 31.0;
+        s.wings = 34;
+        let out = wing_layers(&s, &a);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].size, [358.0, 26.0]);
+        assert!(
+            (out[0].pos[0] - (cx - 4.0 - 358.0 / 2.0)).abs() < 1e-4,
+            "{:?}",
+            out[0].pos
+        );
+        assert!(
+            (out[0].pos[1] - (cy - 26.0 / 2.0)).abs() < 1e-4,
+            "{:?}",
+            out[0].pos
+        );
+        s.wings = 48;
+        let out = wing_layers(&s, &a);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].size, [358.0, 26.0]);
+        assert!(
+            (out[0].pos[0] - (cx + 4.0 - 4.0 - 358.0 / 2.0)).abs() < 1e-4,
+            "{:?}",
+            out[0].pos
+        );
+        assert!(
+            (out[0].pos[1] - (cy - 26.0 / 2.0)).abs() < 1e-4,
+            "{:?}",
+            out[0].pos
+        );
+    }
+
+    /// A07-0082 — `PlayerDrawSet.cs:554-560, 614-619, 673-678`: heads 268,
+    /// 282 and body 237 pulse with `Main.mouseTextColor` (`n = (m/255)^2`);
+    /// 268 and 237 use `new Color(255,255,255)` so alpha pulses too.
+    #[test]
+    fn a07_0082_mouse_text_pulse_drives_heads_268_282_and_body_237() {
+        let n = (128.0f32 / 255.0).powi(2);
+        let mut s = base();
+        s.mouse_text_color = 128;
+        s.head_armor = 268;
+        let (id, c) = head_glow_info(&s);
+        assert_eq!(id, 302);
+        for v in c {
+            assert!((v - n).abs() < 1e-5, "268 {c:?}");
+        }
+        s.head_armor = 282;
+        let (id, c) = head_glow_info(&s);
+        assert_eq!(id, 357);
+        assert!((c[0] - n).abs() < 1e-5 && c[3].abs() < 1e-6, "282 {c:?}");
+        let body = composite_glow_color(&s, 237, true).unwrap();
+        for v in body {
+            assert!((v - n).abs() < 1e-5, "237 {body:?}");
+        }
+        // At mouseTextColor 255 the pulse is the old constant white.
+        s.mouse_text_color = 255;
+        s.head_armor = 268;
+        assert_eq!(head_glow_info(&s).1, [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(composite_glow_color(&s, 237, true).unwrap(), [1.0, 1.0, 1.0, 1.0]);
+        // The special 282 head-layer glow (`PlayerDrawLayers.cs:2200`) also
+        // reads the pulsed `headGlowColor`.
+        let mut a = base_assets();
+        a.armor_head = vec![None; 300];
+        a.armor_head[282] = tex(40.0, 1008.0);
+        a.player_glow = vec![(357, tex(40.0, 56.0))];
+        s.head_armor = 282;
+        s.mouse_text_color = 128;
+        let layers = body_layers(&s, &a);
+        let glow = layers
+            .iter()
+            .find(|l| l.part == PlayerPart::HelmetGlow)
+            .expect("357 glow");
+        assert!((glow.color[0] - n).abs() < 1e-5, "{:?}", glow.color);
+        assert_eq!(glow.color[3], 0.0);
+    }
+
+    /// A07-0083 — `PlayerDrawSet.cs:571-575, 621-640`: heads 271/284/292
+    /// carry GlowMask 309/365/378; 271 draws the 6x4 TV-screen frame
+    /// (`PlayerDrawLayers.cs:2359-2388`) and 365 is in `PLAYER_GLOW_IDS`.
+    #[test]
+    fn a07_0083_head_glow_271_284_292_and_tv_screen_frame() {
+        assert!(PLAYER_GLOW_IDS.contains(&365));
+        assert!(PLAYER_GLOW_IDS.contains(&309) && PLAYER_GLOW_IDS.contains(&378));
+        let mut s = base();
+        s.head_armor = 271;
+        assert_eq!(head_glow_info(&s), (309, [1.0, 1.0, 1.0, 1.0]));
+        s.head_armor = 284;
+        s.misc_counter = 50; // triangle peak → 1.0
+        let (id, c) = head_glow_info(&s);
+        assert_eq!(id, 365);
+        assert!((c[0] - 1.0).abs() < 1e-6 && c[3] == 0.0, "{c:?}");
+        s.misc_counter = 0;
+        let (id, c) = head_glow_info(&s);
+        assert_eq!(id, 365);
+        assert!((c[0] - 0.8).abs() < 1e-6, "{c:?}");
+        s.head_armor = 292;
+        s.misc_counter = 50;
+        let (id, c) = head_glow_info(&s);
+        assert_eq!(id, 378);
+        assert!(
+            (c[0] - 1.0).abs() < 1e-6 && (c[3] - 100.0 / 255.0).abs() < 1e-6,
+            "{c:?}"
+        );
+        // TV screen: head 271, 6x4 GlowMask[309], Frame(6,4,screen,frameY,-2).
+        let mut a = base_assets();
+        a.armor_head = vec![None; 300];
+        a.armor_head[271] = tex(40.0, 1120.0);
+        let glow_tex = tex(240.0, 208.0).unwrap(); // 6 cols x 4 rows of 40x52
+        a.player_glow = vec![(309, Some(glow_tex))];
+        s.head_armor = 271;
+        s.body_frame = 0;
+        s.misc_counter = 7; // frameY = 7 % 20 / 5 = 1
+        s.tv_screen = 0;
+        assert!(
+            body_layers(&s, &a)
+                .iter()
+                .all(|l| l.part != PlayerPart::HelmetGlow),
+            "screen 0 draws no TV"
+        );
+        s.tv_screen = 1;
+        let layers = body_layers(&s, &a);
+        let glow = layers
+            .iter()
+            .find(|l| l.part == PlayerPart::HelmetGlow)
+            .expect("TV glow");
+        let helmet = layers
+            .iter()
+            .find(|l| l.part == PlayerPart::Helmet)
+            .expect("helmet");
+        assert_eq!(glow.size, [38.0, 52.0]);
+        assert_eq!(
+            glow.uv,
+            flip_uv(sheet_px_uv(&glow_tex, 40.0, 52.0, 38.0, 52.0), false)
+        );
+        assert!(
+            (glow.pos[0] - helmet.pos[0]).abs() < 1e-4
+                && (glow.pos[1] - helmet.pos[1]).abs() < 1e-4,
+            "body_frame 0 → headgear (0,2) − 2 = (0,0): {:?} vs {:?}",
+            glow.pos,
+            helmet.pos
+        );
+        // screen 5: frameY from the eye helper (2 when EyeFrameToShow > 0).
+        s.tv_screen = 5;
+        s.eye_frame = 2;
+        let layers = body_layers(&s, &a);
+        let glow = layers
+            .iter()
+            .find(|l| l.part == PlayerPart::HelmetGlow)
+            .expect("TV glow 5");
+        assert_eq!(
+            glow.uv,
+            flip_uv(sheet_px_uv(&glow_tex, 200.0, 104.0, 38.0, 52.0), false)
+        );
+        // Row 7 has headgear Y=0 → v5y = −2.
+        s.tv_screen = 3;
+        s.body_frame = 7;
+        let layers = body_layers(&s, &a);
+        let glow = layers
+            .iter()
+            .find(|l| l.part == PlayerPart::HelmetGlow)
+            .expect("TV glow row 7");
+        let helmet = layers
+            .iter()
+            .find(|l| l.part == PlayerPart::Helmet)
+            .expect("helmet row 7");
+        assert!(
+            (glow.pos[1] - (helmet.pos[1] - 2.0)).abs() < 1e-4,
+            "v5y = (0 − 2): {:?} vs {:?}",
+            glow.pos,
+            helmet.pos
+        );
+    }
+
+    /// A07-0089 / `PlayerDrawSet.cs:1605-1624`: shroomite stealth scales
+    /// `colorArmorHead`/`Body`/`Legs` in byte space: R/G/A *= num27
+    /// (floor 0.03, shadow-clamped) and B *= num28 = (1 + 10 * raw) / 11.
+    #[test]
+    fn a07_0089_shroomite_stealth_recolors_armor() {
+        let bytes = |c: [f32; 4]| -> [u8; 4] {
+            [
+                (c[0] * 255.0).round() as u8,
+                (c[1] * 255.0).round() as u8,
+                (c[2] * 255.0).round() as u8,
+                (c[3] * 255.0).round() as u8,
+            ]
+        };
+        let mut s = base();
+        s.shroomite_stealth = true;
+        s.stealth = 0.5;
+        s.shadow = 0.0;
+        s.light_head = [0.8, 0.8, 0.8];
+        s.light = [1.0, 1.0, 1.0];
+        s.light_legs = [0.4, 0.4, 0.4];
+        // num27 = 0.5, num28 = 6/11 (armor alpha starts at 255):
+        // head 204 * 0.5 = 102, 204 * 6/11 = 111.27 -> 111, A 255 * 0.5 = 127;
+        // body 255 * 0.5 = 127, 255 * 6/11 = 139.09 -> 139;
+        // legs 102 * 0.5 = 51, 102 * 6/11 = 55.63 -> 55.
+        assert_eq!(bytes(color_armor_head(&s)), [102, 102, 111, 127]);
+        assert_eq!(bytes(color_armor_body(&s)), [127, 127, 139, 127]);
+        assert_eq!(bytes(color_armor_legs(&s)), [51, 51, 55, 127]);
+        // Floor 0.03: num27 = 0.03, num28 = 1.3/11 = 0.11818...
+        // 255 * 0.03 = 7.65 -> 7; 255 * 0.11818 = 30.13 -> 30.
+        s.stealth = 0.0;
+        s.light_head = [1.0, 1.0, 1.0];
+        assert_eq!(bytes(color_armor_head(&s)), [7, 7, 30, 7]);
+        // Shadow clamp: stealth 0.5 with shadow 0.6 -> num27 = shadow*0.5 =
+        // 0.3, but num28 stays 6/11 (computed before the clamp).
+        s.stealth = 0.5;
+        s.shadow = 0.6;
+        s.light_head = [0.8, 0.8, 0.8];
+        // Head alpha: 255 * 0.3 = 76.5 -> 76.
+        assert_eq!(bytes(color_armor_head(&s)), [61, 61, 111, 76]);
+        // Shroomite is else-if ahead of vortex: no double transform.
+        s.shadow = 0.0;
+        s.set_vortex = true;
+        assert_eq!(bytes(color_armor_body(&s)), [127, 127, 139, 127]);
+        // Inactive: plain light tint.
+        s.set_vortex = false;
+        s.shroomite_stealth = false;
+        assert_eq!(bytes(color_armor_head(&s)), [204, 204, 204, 255]);
+    }
+
+    /// A07-0090 / `PlayerDrawSet.cs:1647-1666`: vortex stealth multiplies the
+    /// armor colours by `secondColor = Lerp(One, (0, 0.12, 0.16, 0), 1 - n)`
+    /// (n = floor 0.03, shadow-clamped) with byte-space `MultiplyRGBA`.
+    #[test]
+    fn a07_0090_vortex_stealth_multiplies_armor_colors() {
+        let bytes = |c: [f32; 4]| -> [u8; 4] {
+            [
+                (c[0] * 255.0).round() as u8,
+                (c[1] * 255.0).round() as u8,
+                (c[2] * 255.0).round() as u8,
+                (c[3] * 255.0).round() as u8,
+            ]
+        };
+        let mut s = base();
+        s.set_vortex = true;
+        s.stealth = 0.5;
+        s.shadow = 0.0;
+        s.light = [1.0, 1.0, 1.0];
+        s.light_head = [0.8, 0.8, 0.8];
+        s.light_legs = [0.4, 0.4, 0.4];
+        // n = 0.5 -> t = 0.5: secondColor = (127, 142, 147, 127) bytes.
+        assert_eq!(bytes(color_armor_body(&s)), [127, 142, 147, 127]);
+        // 204 * 127 / 255 = 101; * 142 / 255 = 113; * 147 / 255 = 117;
+        // A 255 * 127 / 255 = 127.
+        assert_eq!(bytes(color_armor_head(&s)), [101, 113, 117, 127]);
+        // 102 * 127 / 255 = 50; * 142 / 255 = 56; * 147 / 255 = 58.
+        assert_eq!(bytes(color_armor_legs(&s)), [50, 56, 58, 127]);
+        // Shadow clamp: shadow 0.6 with stealth 0.5 -> n = 0.3, t = 0.7:
+        // secondColor = (76, 97, 105, 76) bytes.
+        s.shadow = 0.6;
+        assert_eq!(bytes(color_armor_body(&s)), [76, 97, 105, 76]);
+        // Floor 0.03: n = 0.03, t = 0.97 -> (7, 37, 47, 7).
+        s.shadow = 0.0;
+        s.stealth = 0.0;
+        assert_eq!(bytes(color_armor_body(&s)), [7, 37, 47, 7]);
+        // Inactive: plain light tint.
+        s.set_vortex = false;
+        assert_eq!(bytes(color_armor_body(&s)), [255, 255, 255, 255]);
+    }
+
+    /// A07-0091 / `PlayerDrawLayers.cs:107-117`, `:3800-3810`: head 269's
+    /// `Extra[214]` + `GlowMask[308]` draw in both FrontShoulder contexts
+    /// (bare torso and composite armor), tinted colorArmorHead/headGlowColor.
+    #[test]
+    fn a07_0091_head_269_frontshoulder_extra214_and_glow308() {
+        assert!(PLAYER_GLOW_IDS.contains(&308));
+        let mut a = base_assets();
+        a.extra_214 = tex(40.0, 56.0);
+        let glow_tex = tex(40.0, 56.0).unwrap();
+        a.player_glow = vec![(308, Some(glow_tex))];
+        a.armor_body = vec![None; 2];
+        a.armor_body[1] = tex(40.0, 56.0);
+        let mut s = base();
+        s.head_armor = 269;
+        s.body_armor = 0;
+        s.light_head = [0.8, 0.8, 0.8];
+        // Bare torso: no-armor shoulder pass (body_armor == 0, !invis).
+        let layers = front_arm_layers(&s, &a);
+        let pair: Vec<&LayerSprite> = layers
+            .iter()
+            .filter(|l| l.part == PlayerPart::HelmetGlow)
+            .collect();
+        assert_eq!(pair.len(), 2, "Extra[214] + GlowMask[308]");
+        assert_eq!(pair[0].size, [40.0, 56.0]);
+        assert_eq!(pair[1].size, [40.0, 56.0]);
+        for k in 0..3 {
+            assert!(
+                (pair[0].color[k] - 204.0 / 255.0).abs() < 1e-6,
+                "Extra[214] colorArmorHead: {:?}",
+                pair[0].color
+            );
+            assert!(
+                (pair[1].color[k] - 200.0 / 255.0).abs() < 1e-6,
+                "GlowMask[308] headGlowColor: {:?}",
+                pair[1].color
+            );
+        }
+        assert_eq!(pair[0].color[3], 1.0);
+        assert_eq!(pair[1].color[3], 1.0);
+        let want_pos = part_pos(&s, seat_drop(&s), HEAD_PIVOT, s.head_rotation);
+        assert_eq!(pair[0].pos, want_pos);
+        assert_eq!(pair[1].pos, want_pos);
+        assert_eq!(
+            pair[0].uv,
+            flip_uv(player_frame_uv(&a.extra_214.unwrap(), 0), false)
+        );
+        assert_eq!(pair[1].uv, flip_uv(player_frame_uv(&glow_tex, 0), false));
+        // Composite armor FrontShoulder: body_armor 1 emits the pair right
+        // after the FrontShoulderArmor piece.
+        s.body_armor = 1;
+        let layers = front_arm_layers(&s, &a);
+        let sh_idx = layers
+            .iter()
+            .position(|l| l.part == PlayerPart::FrontShoulderArmor)
+            .expect("composite shoulder");
+        assert_eq!(layers[sh_idx + 1].part, PlayerPart::HelmetGlow);
+        assert_eq!(layers[sh_idx + 2].part, PlayerPart::HelmetGlow);
+        // Reversed gravity flips both UVs vertically (playerEffect).
+        s.grav_dir = -1.0;
+        let layers = front_arm_layers(&s, &a);
+        let pair_g: Vec<&LayerSprite> = layers
+            .iter()
+            .filter(|l| l.part == PlayerPart::HelmetGlow)
+            .collect();
+        assert_eq!(pair_g.len(), 2);
+        assert_eq!(pair_g[0].uv, flip_uv_v(pair[0].uv, true));
+        assert_eq!(pair_g[1].uv, flip_uv_v(pair[1].uv, true));
+        s.grav_dir = 1.0;
+        // Invisible bare torso skips the no-armor pair; other heads never emit.
+        s.body_armor = 0;
+        s.invis = true;
+        assert!(front_arm_layers(&s, &a)
+            .iter()
+            .all(|l| l.part != PlayerPart::HelmetGlow));
+        s.invis = false;
+        s.head_armor = 1;
+        s.body_armor = 1;
+        assert!(front_arm_layers(&s, &a)
+            .iter()
+            .all(|l| l.part != PlayerPart::HelmetGlow));
+    }
+
+    /// A07-0092 / `PlayerDrawLayers.cs:3234-3238,3255-3266,3517`: `Color.Lerp`
+    /// starts from `Color.Transparent == (0, 0, 0, 0)`, not (255, 255, 255, 0).
+    #[test]
+    fn a07_0092_transparent_lerp_for_item_46_and_5462_glow() {
+        let bytes = |c: [f32; 4]| -> [i32; 4] {
+            [
+                (c[0] * 255.0).round() as i32,
+                (c[1] * 255.0).round() as i32,
+                (c[2] * 255.0).round() as i32,
+                (c[3] * 255.0).round() as i32,
+            ]
+        };
+        // Item 46: amount = Remap(len/1.731, 0.3, 0.5, 1, 0); for
+        // itemColor = (0.4, 0.4, 0.4) amount ~= 0.49878.
+        let mut s = base();
+        s.item_type = 46;
+        let (_, c46) = item_draw_offset_color(&s, 1.0, [0.4, 0.4, 0.4, 1.0]);
+        let b = bytes(c46);
+        // 0 -> 178..88: R/G/B = floor(178*0.49878) = 88, A = floor(88*0.49878) = 43.
+        for k in 0..3 {
+            assert!((b[k] - 88).abs() <= 1, "item 46 RGB: {b:?}");
+        }
+        assert!((b[3] - 43).abs() <= 1, "item 46 A: {b:?}");
+        // Extremes: amount 1 (dark) -> target; amount 0 (bright) -> transparent.
+        let (_, t1) = item_draw_offset_color(&s, 1.0, [0.1, 0.1, 0.1, 1.0]);
+        assert_eq!(bytes(t1), [178, 178, 178, 88]);
+        let (_, t0) = item_draw_offset_color(&s, 1.0, [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(bytes(t0), [0, 0, 0, 0]);
+        // Item 5462 local glow: Lerp(value2=(255,140,0,5), value1=Transparent,
+        // ai1/30).
+        s.item_type = 5462;
+        let (_, g0) = item_draw_offset_color(
+            &s,
+            1.0,
+            [1.0, 1.0, 1.0, 1.0],
+        );
+        assert_eq!(bytes(g0), [0, 0, 0, 0], "no projectile -> Transparent");
+        s.selected_drawn_projectile = Some(SelectedDrawnProjectile {
+            active: true,
+            kind: 1040,
+            ai1: 0.0,
+        });
+        let (_, g00) = item_draw_offset_color(&s, 1.0, [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(bytes(g00), [0, 0, 0, 0], "amount 0");
+        s.selected_drawn_projectile.as_mut().unwrap().ai1 = 15.0;
+        let (_, g15) = item_draw_offset_color(&s, 1.0, [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(bytes(g15), [127, 70, 0, 2], "amount 0.5");
+        s.selected_drawn_projectile.as_mut().unwrap().ai1 = 30.0;
+        let (_, g30) = item_draw_offset_color(&s, 1.0, [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(bytes(g30), [255, 140, 0, 5], "amount 1");
+        // 5462 ring (C# :3517): Lerp((255,180,60,0), Transparent, ai1/30).
+        let mut a = base_assets();
+        a.player_glow = vec![(355, tex(16.0, 16.0))];
+        let mut h = base();
+        h.item_type = 5462;
+        h.item_uv = Some([0.0, 0.0, 0.5, 0.5]);
+        h.item_size = [16.0, 16.0];
+        h.swing = 1.0;
+        h.use_style = 1;
+        h.swing_anim_ticks = 20.0;
+        h.swing_max_ticks = 20.0;
+        h.misc_counter = 0;
+        h.selected_drawn_projectile = Some(SelectedDrawnProjectile {
+            active: true,
+            kind: 1040,
+            ai1: 30.0,
+        });
+        let layers = held_item_layers_with(&h, &a);
+        // Base item, GlowMask[355] pass, 4 ring copies (Extra[174] absent).
+        assert_eq!(layers.len(), 6, "{:?}", layers.iter().map(|l| l.part).collect::<Vec<_>>());
+        assert_eq!(bytes(layers[1].color), [255, 140, 0, 5]);
+        // ring_bytes at amount 1 = (255,180,60,0) (Transparent -> target);
+        // num12 = remap(30, 26, 32, 1, 0) = 1/3, then `Color * num12` truncates.
+        let t = (30.0f32 - 26.0) / 6.0;
+        let num12 = 1.0 + (0.0 - 1.0) * t;
+        let want = crate::render::special_tiles::xna_scale_color([255, 180, 60, 0], num12);
+        let rb = bytes(layers[2].color);
+        assert_eq!(
+            rb,
+            [want[0] as i32, want[1] as i32, want[2] as i32, want[3] as i32],
+            "ring glow color: {rb:?} want {want:?}"
+        );
+        // Green/blue must drop (the old reversed lerp flattened RGB to 255).
+        assert!(want[1] < want[0] && want[2] < want[1], "{want:?}");
+    }
+
+    /// A07-0093 / `PlayerDrawLayers.cs:3344,3358,3376` + `PlayerDrawSet.cs:
+    /// 1722-1728`: 3476/4049/3779 special held draws carry the default
+    /// `itemEffect`, i.e. FlipVertically under reversed gravity.
+    #[test]
+    fn a07_0093_special_held_item_draws_flip_under_reversed_gravity() {
+        // 3779 Spirit Flame: ring GlowMask[218] + item frame.
+        let mut a = base_assets();
+        a.player_glow = vec![(218, tex(32.0, 32.0))];
+        let mut s = base();
+        s.swing = 1.0;
+        s.swing_anim_ticks = 20.0;
+        s.swing_max_ticks = 20.0;
+        s.use_style = 5;
+        s.item_type = 3779;
+        s.item_uv = Some([0.0, 0.0, 0.5, 1.0]);
+        s.item_size = [32.0, 32.0];
+        s.misc_counter = 0;
+        s.grav_dir = -1.0;
+        let layers = held_item_layers_with(&s, &a);
+        assert_eq!(layers.len(), 5);
+        // base uv [0,0,0.5,1] flipped vertically -> [0,1,0.5,0].
+        assert_eq!(layers[4].uv, [0.0, 1.0, 0.5, 0.0]);
+        // glow sheet [0,0,1,1] flipped vertically -> [0,1,1,0].
+        assert_eq!(layers[0].uv, [0.0, 1.0, 1.0, 0.0]);
+        // Facing left too: horizontal + vertical flip.
+        s.facing = -1.0;
+        let left = held_item_layers_with(&s, &a);
+        assert_eq!(left[4].uv, [0.5, 1.0, 0.0, 0.0]);
+        assert_eq!(left[0].uv, [1.0, 1.0, 0.0, 0.0]);
+        // 3476 Nebula Arcanum: Extra[64] strip + GlowMask[195].
+        let mut a = base_assets();
+        let extra64 = tex(16.0, 90.0).unwrap();
+        a.extra_64 = Some(extra64);
+        a.player_glow = vec![(195, tex(16.0, 90.0))];
+        let mut s = base();
+        s.swing = 1.0;
+        s.use_style = 1;
+        s.item_type = 3476;
+        s.item_uv = Some([0.0, 0.0, 0.5, 0.5]);
+        s.item_size = [16.0, 16.0];
+        s.misc_counter = 0;
+        let up = held_item_layers_with(&s, &a);
+        assert_eq!(up.len(), 2);
+        let plain = flip_uv(sheet_px_uv(&extra64, 0.0, 0.0, 16.0, 10.0), false);
+        assert_eq!(up[0].uv, plain);
+        assert_eq!(up[1].uv, plain);
+        s.grav_dir = -1.0;
+        let down = held_item_layers_with(&s, &a);
+        assert_eq!(down.len(), 2);
+        assert_eq!(down[0].uv, flip_uv_v(plain, true));
+        assert_eq!(down[1].uv, flip_uv_v(plain, true));
+        // 4049 Lawn Mower: Extra[92].
+        let mut a = base_assets();
+        let extra92 = tex(16.0, 40.0).unwrap();
+        a.extra_92 = Some(extra92);
+        let mut m = base();
+        m.swing = 1.0;
+        m.use_style = 1;
+        m.item_type = 4049;
+        m.item_uv = Some([0.0, 0.0, 0.5, 0.5]);
+        m.item_size = [16.0, 16.0];
+        m.misc_counter = 0;
+        let plain92 = flip_uv(sheet_px_uv(&extra92, 0.0, 0.0, 16.0, 10.0), false);
+        let up = held_item_layers_with(&m, &a);
+        assert_eq!(up.len(), 1);
+        assert_eq!(up[0].uv, plain92);
+        m.grav_dir = -1.0;
+        let down = held_item_layers_with(&m, &a);
+        assert_eq!(down.len(), 1);
+        assert_eq!(down[0].uv, flip_uv_v(plain92, true));
+    }
+
+    /// A07-0084 — `PlayerDrawSet.cs:1595-1603`: glow colours, floating tube
+    /// and display-doll/body colours fall with `num²` (the squared
+    /// floor/shadow-clamped stealth of the active branch).
+    #[test]
+    fn a07_0084_stealth_squared_scales_glow_tube_and_doll_colors() {
+        let mut s = base();
+        s.item_type = 3106; // Psycho Knife branch: num25 = stealth
+        s.stealth = 0.5;
+        s.shadow = 0.0;
+        let e = |v: f32| -> f32 {
+            let b = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+            let o = (b as f32 * 0.25) as i32 as u8;
+            o as f32 / 255.0
+        };
+        // The multiplier is num25², not drawinfo.stealth (num26)².
+        assert_eq!(stealth_color_scale(&s), 0.25);
+        assert_eq!(e(1.0), 63.0 / 255.0, "255 * 0.25 truncates to 63");
+        // headGlowColor (head 169 -> (250,250,250,0)) * 0.25.
+        s.head_armor = 169;
+        let (id, c) = head_glow_info(&s);
+        assert_eq!(id, 15);
+        assert_eq!(
+            c,
+            [e(250.0 / 255.0), e(250.0 / 255.0), e(250.0 / 255.0), 0.0],
+            "{c:?}"
+        );
+        // bodyGlowColor / armGlowColor: body 175 (250,250,250,0) and body 227
+        // (230,230,230,60).
+        let g = composite_glow_color(&s, 175, true).unwrap();
+        assert_eq!(
+            g,
+            [e(250.0 / 255.0), e(250.0 / 255.0), e(250.0 / 255.0), 0.0],
+            "{g:?}"
+        );
+        let g = composite_glow_color(&s, 227, false).unwrap();
+        assert_eq!(
+            g,
+            [e(230.0 / 255.0), e(230.0 / 255.0), e(230.0 / 255.0), e(60.0 / 255.0)],
+            "{g:?}"
+        );
+        // Shadow clamp: `!(num < 1 - shadow) && shadow > 0 -> num = shadow * 0.5`.
+        s.shadow = 0.8; // 0.5 >= 0.2 -> num = 0.4, num² = 0.16
+        assert!((stealth_color_scale(&s) - 0.16).abs() < 1e-6);
+        assert!(
+            (composite_glow_color(&s, 175, true).unwrap()[0] - 40.0 / 255.0).abs()
+                <= 1.0 / 255.0,
+            "250 * 0.16 = 40 (within one byte): {:?}",
+            composite_glow_color(&s, 175, true)
+        );
+        // Shroomite / Vortex branches also use their own num² (num27/num29).
+        let mut v = s;
+        v.shadow = 0.0;
+        v.item_type = 24;
+        v.shroomite_stealth = true;
+        assert_eq!(stealth_color_scale(&v), 0.25);
+        v.shroomite_stealth = false;
+        v.set_vortex = true;
+        assert_eq!(stealth_color_scale(&v), 0.25);
+        v.shadow = 0.6; // 0.5 >= 0.4 -> num = 0.3 -> 0.09
+        assert!((stealth_color_scale(&v) - 0.09).abs() < 1e-6);
+        // Floating tube (`floatingTubeColor` = 0.75-height light sample) at
+        // both draw sites.
+        s.shadow = 0.0;
+        s.light_legs = [0.8, 0.6, 0.4];
+        s.has_floating_tube = true;
+        let mut a = base_assets();
+        a.extra_105 = tex(40.0, 112.0);
+        let layers = body_layers(&s, &a);
+        let tubes: Vec<_> = layers
+            .iter()
+            .filter(|l| l.part == PlayerPart::FloatingTube)
+            .collect();
+        assert_eq!(tubes.len(), 2, "12_Skin_Composite + 17_Torso tube");
+        for t in &tubes {
+            assert_eq!(
+                t.color,
+                [e(0.8), e(0.6), e(0.4), e(1.0)],
+                "tube colour: {:?}",
+                t.color
+            );
+        }
+        // Display-doll skin / body colours follow the same multiply
+        // (colorDisplayDollSkin *= num²): head layer with white skin.
+        s.head_armor = -1;
+        s.is_display_doll_or_inanimate = true;
+        s.skin_color = [1.0, 1.0, 1.0];
+        s.light_head = [1.0, 1.0, 1.0];
+        a.head = tex(40.0, 1120.0);
+        let layers = body_layers(&s, &a);
+        let head = layers
+            .iter()
+            .find(|l| l.part == PlayerPart::Head)
+            .expect("head layer");
+        assert_eq!(head.color, [e(1.0), e(1.0), e(1.0), e(1.0)]);
+        // No stealth branch: glow colours stay untouched.
+        s.item_type = 24;
+        s.head_armor = 169;
+        assert_eq!(head_glow_info(&s).1[0], 250.0 / 255.0);
+        assert_eq!(
+            composite_glow_color(&s, 227, false).unwrap()[0],
+            230.0 / 255.0
+        );
+    }
+
+    /// A07-0085 — `PlayerDrawSet.cs:582-593, 689-731`: heads 171/189 and
+    /// bodies 177/190 override colorArmorHead/colorArmorBody with
+    /// `GetImmuneAlphaPure((250,250,250,255), shadow)`, ignoring the light.
+    #[test]
+    fn a07_0085_armor_head_body_overrides_heads_171_189_bodies_177_190() {
+        let mut s = base();
+        s.light = [0.2, 0.3, 0.4];
+        s.light_head = [0.1, 0.2, 0.3];
+        // No override: raw light samples.
+        assert_eq!(color_armor_body(&s), [0.2, 0.3, 0.4, 1.0]);
+        assert_eq!(color_armor_head(&s), [0.1, 0.2, 0.3, 1.0]);
+        for h in [171i16, 189] {
+            s.head_armor = h;
+            let c = color_armor_head(&s);
+            assert_eq!(
+                c,
+                [250.0 / 255.0, 250.0 / 255.0, 250.0 / 255.0, 1.0],
+                "head {h}"
+            );
+        }
+        s.head_armor = 170;
+        assert_eq!(color_armor_head(&s), [0.1, 0.2, 0.3, 1.0]);
+        for b in [177i16, 190] {
+            s.body_armor = b;
+            let c = color_armor_body(&s);
+            assert_eq!(
+                c,
+                [250.0 / 255.0, 250.0 / 255.0, 250.0 / 255.0, 1.0],
+                "body {b}"
+            );
+            assert_eq!(body_color(&s), c, "wings/accessories read colorArmorBody");
+        }
+        s.body_armor = 176;
+        assert_eq!(color_armor_body(&s), [0.2, 0.3, 0.4, 1.0]);
+        // body_layers: helmet 171 and composite torso 190 use the override at
+        // dark light; a shield (also colorArmorBody) follows body 177.
+        let mut a = base_assets();
+        a.armor_head = vec![None; 300];
+        a.armor_head[171] = tex(40.0, 1120.0);
+        a.armor_body = (0..crate::id_tables::ARMOR_BODY_COUNT as usize)
+            .map(|i| if i == 190 { tex(40.0, 1120.0) } else { None })
+            .collect();
+        a.acc_shield[1] = tex(40.0, 1120.0);
+        s.head_armor = 171;
+        s.body_armor = 190;
+        s.shield = 1;
+        let layers = body_layers(&s, &a);
+        let want = [250.0 / 255.0, 250.0 / 255.0, 250.0 / 255.0, 1.0];
+        let helmet = layers
+            .iter()
+            .find(|l| l.part == PlayerPart::Helmet)
+            .expect("helmet 171");
+        assert_eq!(helmet.color, want);
+        let torso = layers
+            .iter()
+            .find(|l| l.part == PlayerPart::ArmorTorso)
+            .expect("torso 190");
+        assert_eq!(torso.color, want);
+        s.body_armor = 177;
+        let shield = shield_layers(&s, &a);
+        assert_eq!(shield[0].color, want, "shield tint = colorArmorBody");
+    }
+
+    /// A07-0086 — `PlayerDrawSet.cs:1583-1593`: the ten body colours are
+    /// `Color.Multiply(color, num²)` (byte truncation, alpha included).
+    #[test]
+    fn a07_0086_stealth_squared_scales_body_skin_clothes_hair_eyes() {
+        let mut a = base_assets();
+        a.head = tex(40.0, 1120.0);
+        a.torso = tex(40.0, 1120.0);
+        a.legs = tex(40.0, 1120.0);
+        a.arm = tex(40.0, 1120.0);
+        a.undershirt = tex(40.0, 1120.0);
+        a.under_arm = tex(40.0, 1120.0);
+        a.arm_shirt = tex(40.0, 1120.0);
+        a.arm_hand = tex(40.0, 1120.0);
+        a.shirt = tex(40.0, 1120.0);
+        a.torso_undershirt = tex(40.0, 1120.0);
+        a.pants = tex(40.0, 1120.0);
+        a.shoes = tex(40.0, 1120.0);
+        a.hair = tex(40.0, 1120.0);
+        a.hair_alt = tex(40.0, 1120.0);
+        a.eye_whites = tex(40.0, 1120.0);
+        a.eyes = tex(40.0, 1120.0);
+        a.long_coat[3] = tex(40.0, 1120.0);
+        let mut s = base();
+        s.skin_variant = 3; // SkinLongCoat arm
+        s.skin_color = [1.0, 0.5, 0.25];
+        s.shirt_color = [0.5, 0.5, 0.5];
+        s.under_shirt_color = [0.8, 0.8, 0.8];
+        s.pants_color = [0.6, 0.6, 0.6];
+        s.shoe_color = [0.4, 0.4, 0.4];
+        s.hair_color = [0.6, 0.6, 0.6];
+        s.eye_color = [0.5, 0.5, 0.5];
+        let col = |ls: &[LayerSprite], p: PlayerPart| -> [f32; 4] {
+            ls.iter()
+                .find(|l| l.part == p)
+                .unwrap_or_else(|| panic!("missing {p:?}"))
+                .color
+        };
+        // No stealth branch: raw tints (exact, unchanged).
+        let body = body_layers(&s, &a);
+        assert_eq!(col(&body, PlayerPart::TorsoSkin), [1.0, 0.5, 0.25, 1.0]);
+        assert_eq!(col(&body, PlayerPart::Shirt), [0.5, 0.5, 0.5, 1.0]);
+        // Held Psycho Knife, stealth 0.5, shadow 0: num25² = 0.25.
+        s.item_type = 3106;
+        s.stealth = 0.5;
+        s.shadow = 0.0;
+        let e = |v: f32| -> f32 {
+            let b = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+            let o = (b as f32 * 0.25) as i32 as u8;
+            o as f32 / 255.0
+        };
+        let body = body_layers(&s, &a);
+        let arms = front_arm_layers(&s, &a);
+        // colorBodySkin / colorLegs (skinColor * light).
+        let skin = [e(1.0), e(0.5), e(0.25), e(1.0)];
+        assert_eq!(col(&body, PlayerPart::TorsoSkin), skin);
+        assert_eq!(col(&body, PlayerPart::LegsSkin), skin);
+        assert_eq!(col(&body, PlayerPart::BackArmSkin), skin);
+        assert_eq!(col(&body, PlayerPart::BackUnder), skin);
+        assert_eq!(col(&body, PlayerPart::Head), skin);
+        assert_eq!(col(&arms, PlayerPart::FrontArmSkin), skin);
+        assert_eq!(col(&arms, PlayerPart::FrontShoulderSkin), skin);
+        // colorUnderShirt / colorShirt / colorPants / colorShoes.
+        let under = [e(0.8), e(0.8), e(0.8), e(1.0)];
+        assert_eq!(col(&body, PlayerPart::BackUnderArm), under);
+        assert_eq!(col(&body, PlayerPart::TorsoUnderShirt), under);
+        assert_eq!(col(&arms, PlayerPart::FrontArmUnder), under);
+        assert_eq!(col(&arms, PlayerPart::FrontShoulderUnder), under);
+        let shirt = [e(0.5), e(0.5), e(0.5), e(1.0)];
+        assert_eq!(col(&body, PlayerPart::Shirt), shirt);
+        assert_eq!(col(&body, PlayerPart::BackSleeve), shirt);
+        assert_eq!(col(&body, PlayerPart::SkinLongCoat), shirt);
+        assert_eq!(col(&arms, PlayerPart::FrontSleeve), shirt);
+        assert_eq!(col(&arms, PlayerPart::FrontShirt), shirt);
+        assert_eq!(col(&arms, PlayerPart::FrontShoulderSleeve), shirt);
+        assert_eq!(col(&arms, PlayerPart::FrontShoulderShirt), shirt);
+        let pants = [e(0.6), e(0.6), e(0.6), e(1.0)];
+        assert_eq!(col(&body, PlayerPart::Pants), pants);
+        let shoes = [e(0.4), e(0.4), e(0.4), e(1.0)];
+        assert_eq!(col(&body, PlayerPart::Shoes), shoes);
+        // colorEyeWhites / colorEyes / colorHair.
+        assert_eq!(
+            col(&body, PlayerPart::EyeWhites),
+            [e(1.0), e(1.0), e(1.0), e(1.0)]
+        );
+        assert_eq!(
+            col(&body, PlayerPart::Eyes),
+            [e(0.5), e(0.5), e(0.5), e(1.0)]
+        );
+        assert_eq!(
+            col(&body, PlayerPart::Hair),
+            [e(0.6), e(0.6), e(0.6), e(1.0)]
+        );
+        // Armor legs are NOT in the body stealth² family: colorArmorLegs uses
+        // the per-channel knife rule (R/G/A * num25, B * num26).
+        a.armor_legs = vec![None; crate::id_tables::ARMOR_LEGS_COUNT as usize];
+        a.armor_legs[12] = tex(40.0, 1120.0);
+        s.leg_armor = 12;
+        let body = body_layers(&s, &a);
+        assert_eq!(
+            col(&body, PlayerPart::Pants),
+            [127.0 / 255.0, 127.0 / 255.0, 139.0 / 255.0, 127.0 / 255.0]
+        );
+        // Shroomite and Vortex branches use their own num² (0.25 here).
+        s.leg_armor = -1;
+        s.item_type = 24;
+        s.shroomite_stealth = true;
+        let body = body_layers(&s, &a);
+        assert_eq!(col(&body, PlayerPart::TorsoSkin), skin);
+        s.shroomite_stealth = false;
+        s.set_vortex = true;
+        let body = body_layers(&s, &a);
+        assert_eq!(col(&body, PlayerPart::TorsoSkin), skin);
+    }
+
+    /// A07-0087 — `LegacyPlayerRenderer.cs:195-204`: a robe body
+    /// (`wearsRobe && body != 166`) draws 14_Shoes BEFORE 13_Leggings.
+    #[test]
+    fn a07_0087_robe_draws_acc_shoes_before_leggings() {
+        let mut a = base_assets();
+        a.pants = tex(40.0, 1120.0);
+        a.shoes = tex(40.0, 1120.0);
+        a.armor_legs = vec![None; crate::id_tables::ARMOR_LEGS_COUNT as usize];
+        a.armor_legs[12] = tex(40.0, 1120.0);
+        a.acc_shoe[1] = tex(40.0, 1120.0);
+        let order = |s: &PlayerCompositeState| -> Vec<PlayerPart> {
+            body_layers(s, &a)
+                .iter()
+                .filter(|l| matches!(l.part, PlayerPart::Pants | PlayerPart::AccShoes))
+                .map(|l| l.part)
+                .collect()
+        };
+        let mut s = base();
+        s.shoe_acc = 1;
+        // No robe: 13_Leggings (plain Pants) then 14_Shoes (AccShoes).
+        assert_eq!(order(&s), vec![PlayerPart::Pants, PlayerPart::AccShoes]);
+        // Robe body (wears_robe, body != 166): shoes first.
+        s.wears_robe = true;
+        assert_eq!(order(&s), vec![PlayerPart::AccShoes, PlayerPart::Pants]);
+        // Armor legs (Pants) still draw after the robe's shoes.
+        s.leg_armor = 12;
+        assert_eq!(order(&s), vec![PlayerPart::AccShoes, PlayerPart::Pants]);
+        // body == 166 keeps leggings first even with wears_robe.
+        s.body_armor = 166;
+        assert_eq!(order(&s), vec![PlayerPart::Pants, PlayerPart::AccShoes]);
+        s.body_armor = -1;
+        // Non-robe armor legs: leggings then shoes.
+        s.wears_robe = false;
+        assert_eq!(order(&s), vec![PlayerPart::Pants, PlayerPart::AccShoes]);
+    }
+
+    /// A07-0088 — `PlayerDrawSet.cs:1563-1582`: holding the Psycho Knife
+    /// (3106) scales colorArmorHead/Body/Legs R/G/A by num25 (floor 0.03,
+    /// shadow clamp) and B by num26 = (1 + 10*raw)/11 in byte space.
+    #[test]
+    fn a07_0088_psycho_knife_per_channel_armor_colors() {
+        let mut s = base();
+        s.light = [1.0, 1.0, 1.0];
+        s.light_head = [1.0, 1.0, 1.0];
+        s.light_legs = [1.0, 1.0, 1.0];
+        // Outside 3106 the armour colours are untouched.
+        assert_eq!(color_armor_head(&s), [1.0, 1.0, 1.0, 1.0]);
+        s.item_type = 3106;
+        s.stealth = 0.5;
+        s.shadow = 0.0;
+        // 255 * num25(0.5) = 127; B 255 * (1 + 5)/11 = 139.09 -> 139.
+        let want = [127.0 / 255.0, 127.0 / 255.0, 139.0 / 255.0, 127.0 / 255.0];
+        assert_eq!(color_armor_head(&s), want);
+        assert_eq!(color_armor_body(&s), want);
+        assert_eq!(color_armor_legs(&s), want);
+        assert_eq!(body_color(&s), want, "wings read the knife-scaled body colour");
+        // Head 189 / body 177 / legs 112 override to (250,250,250,255)
+        // (`PlayerDrawSet.cs:587/592/703/730/793`), then scale: 250 * 0.5 =
+        // 125; B 250 * 6/11 = 136.36 -> 136; A 255 * 0.5 = 127.
+        s.head_armor = 189;
+        s.body_armor = 177;
+        s.leg_armor = 112;
+        let want250 = [125.0 / 255.0, 125.0 / 255.0, 136.0 / 255.0, 127.0 / 255.0];
+        assert_eq!(color_armor_head(&s), want250);
+        assert_eq!(color_armor_body(&s), want250);
+        assert_eq!(color_armor_legs(&s), want250);
+        // Legs 130 overrides to (252,252,252,255): 252 * 0.5 = 126; B
+        // 252 * 6/11 -> 137; A 255 * 0.5 = 127.
+        s.leg_armor = 130;
+        assert_eq!(
+            color_armor_legs(&s),
+            [126.0 / 255.0, 126.0 / 255.0, 137.0 / 255.0, 127.0 / 255.0]
+        );
+        // Floor 0.03: stealth 0 -> num25 0.03, num26 (1 + 0.3)/11.
+        s.head_armor = -1;
+        s.body_armor = -1;
+        s.leg_armor = -1;
+        s.stealth = 0.0;
+        assert_eq!(
+            color_armor_head(&s),
+            [7.0 / 255.0, 7.0 / 255.0, 30.0 / 255.0, 7.0 / 255.0]
+        );
+        // Shadow clamp: raw 0.9 with shadow 0.5 -> 0.9 >= 0.5 -> num25 = 0.25,
+        // while num26 still uses the un-clamped 0.9: 10/11 -> B = 231.8 -> 231.
+        s.stealth = 0.9;
+        s.shadow = 0.5;
+        assert_eq!(
+            color_armor_head(&s),
+            [63.0 / 255.0, 63.0 / 255.0, 231.0 / 255.0, 63.0 / 255.0]
+        );
+        // body_layers: helmet 171 and composite torso 177 read the scaled
+        // colors through color_armor_head/color_armor_body (both override to
+        // 250 first, then the knife scales them).
+        let mut a = base_assets();
+        a.armor_head = vec![None; 300];
+        a.armor_head[171] = tex(40.0, 1120.0);
+        a.armor_body = (0..crate::id_tables::ARMOR_BODY_COUNT as usize)
+            .map(|i| if i == 177 { tex(40.0, 1120.0) } else { None })
+            .collect();
+        s.head_armor = 171;
+        s.body_armor = 177;
+        s.stealth = 0.5;
+        s.shadow = 0.0;
+        let layers = body_layers(&s, &a);
+        let helmet = layers
+            .iter()
+            .find(|l| l.part == PlayerPart::Helmet)
+            .expect("helmet 171");
+        assert_eq!(helmet.color, want250);
+        let torso = layers
+            .iter()
+            .find(|l| l.part == PlayerPart::ArmorTorso)
+            .expect("torso 177");
+        assert_eq!(torso.color, want250);
+    }
+
+    /// A07-0214 — `Colors.CurrentLiquidColor` (`Colors.cs:75-120`) and
+    /// `Mount.Draw` case 12 drawType 0 (`Mount.cs:5849-5861`): the Cute
+    /// Fishron back glow swaps in the cross-faded liquid colour (White when
+    /// transparent), `A = 127`, times `clamp(counter / 60, 0, 1)`.
+    #[test]
+    fn a07_0214_current_liquid_color_and_fishron_glow() {
+        // No liquid alpha -> `Color.Transparent` `(0,0,0,0)`.
+        assert_eq!(current_liquid_color(&[0.0; 15]), [0, 0, 0, 0]);
+        // Only style 0 (water, `Colors.cs:77` `(9,61,191)`).
+        let mut la = [0.0f32; 15];
+        la[0] = 1.0;
+        assert_eq!(current_liquid_color(&la), [9, 61, 191, 255]);
+        // Styles beyond index 10 are never read (`for i < 11`).
+        let mut la = [0.0f32; 15];
+        la[11] = 1.0;
+        la[13] = 1.0;
+        assert_eq!(current_liquid_color(&la), [0, 0, 0, 0]);
+        // Second positive style lerps by its alpha: water (9,61,191) -> lava
+        // (253,32,3) at 0.5 = (131,46,97) (XNA Color.Lerp truncates).
+        let mut la = [0.0f32; 15];
+        la[0] = 1.0;
+        la[1] = 0.5;
+        assert_eq!(current_liquid_color(&la), [131, 46, 97, 255]);
+        // Mount 12 drawType 0 glow.
+        let mut a = base_assets();
+        let mut s = base();
+        s.light = [0.5, 0.5, 0.5];
+        s.mount = Some(MountDraw {
+            id: 12,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 0,
+            is_idle: false,
+            ability_charge_ratio: 0.0,
+            drill_outer_ring_rotation: 0.0,
+            drill_diode_rotation: 0.0,
+        });
+        let idx = crate::mount::mount_index(12).expect("Cute Fishron row");
+        let sheet = Some(BgTex { uv: [0.0, 0.0, 1.0, 1.0], w: 400.0, h: 400.0 });
+        a.mount_back[idx] = sheet;
+        a.mount_back_glow[idx] = sheet;
+        // counter 0 -> num8 0 -> all channels 0.
+        s.mount_fishron_special_counter = 0.0;
+        s.current_liquid_color = [9, 61, 191, 255];
+        let glow = mount_glow_strip(&s, &a, 0).expect("fishron back glow");
+        assert_eq!(glow.color, [0.0, 0.0, 0.0, 0.0]);
+        // counter 60 -> num8 1: `(9,61,191,127) * 1`, times drawColor.A/255.
+        s.mount_fishron_special_counter = 60.0;
+        let glow = mount_glow_strip(&s, &a, 0).expect("fishron back glow 60");
+        for (got, want) in glow.color.iter().zip([9.0 / 255.0, 61.0 / 255.0, 191.0 / 255.0, 127.0 / 255.0]) {
+            assert!((got - want).abs() < 1e-6, "{:?}", glow.color);
+        }
+        // counter 30 -> num8 0.5: byte-truncated `Color * 0.5`
+        // ((9,61,191,127) * 0.5 = (4,30,95,63)).
+        s.mount_fishron_special_counter = 30.0;
+        let glow = mount_glow_strip(&s, &a, 0).expect("fishron back glow 30");
+        for (got, want) in glow.color.iter().zip([4.0 / 255.0, 30.0 / 255.0, 95.0 / 255.0, 63.0 / 255.0]) {
+            assert!((got - want).abs() < 1e-6, "{:?}", glow.color);
+        }
+        // No liquid (Transparent) -> `Color.White` fallback before `A = 127`.
+        s.mount_fishron_special_counter = 60.0;
+        s.current_liquid_color = [0, 0, 0, 0];
+        let glow = mount_glow_strip(&s, &a, 0).expect("fishron white glow");
+        for (got, want) in glow.color.iter().zip([1.0, 1.0, 1.0, 127.0 / 255.0]) {
+            assert!((got - want).abs() < 1e-6, "{:?}", glow.color);
+        }
+    }
+
+    /// A07-0215 — `PlayerDrawLayers.cs:2347/2354/2448/2452-2486/2512`: only
+    /// head 292 `Extra[300]`, head 205 `Extra[77]` and the Yoraiz0r Scowl
+    /// carry `shader = skinDyePacked`; heads 109 `Extra[276]`, 214
+    /// `Extra[90]`, 137 JackHat and the baby-bird `Extra[100]` stay shader 0.
+    #[test]
+    fn a07_0215_helmet_overlay_skin_dye_only_for_292_205_and_scowl() {
+        let mut a = base_assets();
+        let sheet = tex(40.0, 1120.0);
+        a.armor_head = vec![None; 300];
+        for h in [109, 137, 205, 214, 292] {
+            a.armor_head[h] = sheet;
+        }
+        a.extra_300 = sheet;
+        a.extra_276 = sheet;
+        a.extra_77 = sheet;
+        a.extra_90 = sheet;
+        a.jack_hat = sheet;
+        a.extra_100 = sheet;
+        a.extra_67 = sheet;
+        let mut s = base();
+        s.skin_dye = 7;
+        for (head, want) in [(292i16, 7u32), (205, 7), (109, 0), (214, 0), (137, 0)] {
+            s.head_armor = head;
+            let assembled = assemble_layers(&s, &a);
+            let ov: Vec<u32> = assembled
+                .iter()
+                .filter(|l| {
+                    matches!(l.part, PlayerPart::HelmetOverlay | PlayerPart::HelmetOverlayNoDye)
+                })
+                .map(|l| l.dye)
+                .collect();
+            assert!(!ov.is_empty(), "head {head} draws its overlay");
+            assert!(ov.iter().all(|&d| d == want), "head {head}: {ov:?}");
+        }
+        // Baby-bird Extra[100]: shader 0.
+        s.head_armor = -1;
+        s.baby_bird = true;
+        let assembled = assemble_layers(&s, &a);
+        assert!(
+            assembled
+                .iter()
+                .any(|l| l.part == PlayerPart::HelmetOverlayNoDye && l.dye == 0),
+            "baby-bird overlay stays undyed"
+        );
+        // Yoraiz0r's Scowl (`PlayerDrawLayers.cs:2626-2631`): skinDyePacked.
+        s.baby_bird = false;
+        s.yoraiz0r_darkness = true;
+        let assembled = assemble_layers(&s, &a);
+        assert!(
+            assembled.iter().any(|l| l.part == PlayerPart::HelmetOverlay && l.dye == 7),
+            "the Scowl keeps skinDyePacked"
+        );
+    }
+
+    /// A07-0218 — `PlayerDrawLayers.cs:648`: the Shimmer Cloak back strips
+    /// carry `drawinfo.playerEffect`, which flips vertically under gravDir -1
+    /// (`PlayerDrawSet.cs:1722`) like the front strips.
+    #[test]
+    fn a07_0218_back_shimmer_strips_flip_vertically_under_grav_dir() {
+        let mut a = base_assets();
+        a.acc_back[36] = tex(40.0, 1120.0);
+        a.player_glow = vec![(332, tex(40.0, 1120.0))];
+        let mut s = base();
+        s.back = 36;
+        s.c_back = 5;
+        s.body_frame = 0;
+        s.global_time = 0.0;
+        let strips = |s: &PlayerCompositeState| -> Vec<[f32; 4]> {
+            assemble_layers(s, &a)
+                .iter()
+                .filter(|l| l.part == PlayerPart::BackAcc && l.size == [2.0, 56.0])
+                .map(|l| l.uv)
+                .collect()
+        };
+        let normal = strips(&s);
+        assert_eq!(normal.len(), 20);
+        s.grav_dir = -1.0;
+        let inverted = strips(&s);
+        assert_eq!(inverted.len(), 20);
+        for (n, v) in normal.iter().zip(&inverted) {
+            assert!((n[1] - v[3]).abs() < 1e-6 && (n[3] - v[1]).abs() < 1e-6, "{n:?} vs {v:?}");
+            assert!((n[0] - v[0]).abs() < 1e-6 && (n[2] - v[2]).abs() < 1e-6, "{n:?} vs {v:?}");
+        }
+    }
+
+    /// A07-0216 (REFUTED) — `DrawSittingLegs` (`PlayerDrawLayers.cs:1654-1662`,
+    /// `:1747-1750`) sets `flag = true` for legIndex 238/239 and calls
+    /// `DrawLongCoat`, which adds the `GlowMask[363]` copy (`:1828-1837`), so
+    /// the seated long-coat extension 238 DOES draw the glow in C#.
+    #[test]
+    fn a07_0216_sitting_long_coat_238_keeps_the_draw_long_coat_glow() {
+        let mut a = base_assets();
+        a.armor_legs = vec![None; 300];
+        a.armor_legs[238] = tex(40.0, 1120.0);
+        a.player_glow = vec![(363, tex(40.0, 1120.0))];
+        let mut s = base();
+        s.sitting = true;
+        s.body_armor = 251;
+        let out = body_layers(&s, &a);
+        let base: Vec<_> = out
+            .iter()
+            .filter(|l| l.part == PlayerPart::ArmorLongCoat && l.color[3] > 0.0)
+            .collect();
+        let glow: Vec<_> = out
+            .iter()
+            .filter(|l| l.part == PlayerPart::ArmorLongCoat && l.color[3] == 0.0)
+            .collect();
+        assert!(!base.is_empty(), "the seated coat body strips");
+        assert_eq!(
+            glow.len(),
+            base.len(),
+            "each strip gets its GlowMask[363] copy (DrawLongCoat)"
+        );
+    }
+
+    /// A07-0217 (REFUTED) — `PlayerDrawLayers.cs:646-647` (and `:3942-3943`,
+    /// `:3986-3987`): `GetImmuneAlpha(glitter, shadow)` applies `(1 - shadow)`
+    /// AND `immuneAlpha *= colorArmorBody.A / 255` applies it again because
+    /// `colorArmorBody = GetImmuneAlphaPure(light, shadow)` (`PlayerDrawSet.cs:452`)
+    /// already has `A = trunc(255 * (1 - shadow))`. The port's embedded `keep`
+    /// + whole-set `apply_shadow` is that same double factor.
+    #[test]
+    fn a07_0217_shimmer_strips_keep_the_double_shadow_factor() {
+        let mut a = base_assets();
+        a.acc_back[36] = tex(40.0, 1120.0);
+        a.player_glow = vec![(332, tex(40.0, 1120.0))];
+        let mut s = base();
+        s.back = 36;
+        s.body_frame = 0;
+        s.global_time = 0.0;
+        s.shadow = 0.5;
+        let layers = assemble_layers(&s, &a);
+        let strip = layers
+            .iter()
+            .find(|l| l.part == PlayerPart::BackAcc && l.size == [2.0, 56.0])
+            .expect("first glitter strip");
+        // hsl(0,1,0.5) = (255,0,0); *0.5 = 127; GetImmuneAlpha * 0.5 = 63.5;
+        // * colorArmorBody.A(127)/255 = 63.5 * 0.5 = 31.75 (C# truncates the
+        // two Color.Multiply steps to 63 then 31 — sub-LSB float difference).
+        assert!(
+            (strip.color[0] - 127.0 * 0.25 / 255.0).abs() < 1e-7,
+            "{:?}",
+            strip.color
+        );
+        assert_eq!(strip.color[3], 0.0);
+    }
+
+    /// A07-0219 / `PlayerDrawLayers.cs:219-228,2887-2901,2964-3008`:
+    /// `DrawTiedBalloons` (mount 34, `Extra[141]` 3-frame sheet at
+    /// `MountedCenter + (0,4)`) and `DrawMeowcartTrail` (mount 33,
+    /// `Projectile[250]` ribbon over the advanced-shadow ring) draw before the
+    /// mount `drawType` 0/1 passes, with shader 0.
+    #[test]
+    fn a07_0219_mount_behind_draws_tied_balloons_and_meowcart_trail() {
+        let mount = |id: i32| MountDraw {
+            id,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 0,
+            is_idle: false,
+            ability_charge_ratio: 0.0,
+            drill_outer_ring_rotation: 0.0,
+            drill_diode_rotation: 0.0,
+        };
+        let mut a = base_assets();
+        a.extra_141 = tex(64.0, 192.0);
+        a.projectile_250 = tex(16.0, 16.0);
+        // Mount 33 is a minecart: only its front sheet (`Extra_125`) draws.
+        a.mount_back = std::array::from_fn(|_| tex(200.0, 1000.0));
+        a.mount_front = std::array::from_fn(|_| tex(200.0, 1000.0));
+
+        // Mount 34: Tied Balloons. `mounted_center = (300, 200)` -> player.x =
+        // 290 -> `position.X / 50 = 5.8` -> frame 5 % 3 = 2.
+        let mut s = base();
+        s.mount = Some(mount(34));
+        s.player_size = [20.0, 42.0];
+        s.mounted_center = [300.0, 200.0];
+        s.light = [0.5, 0.75, 1.0];
+        s.global_time = 0.0;
+        s.velocity_x = 10.0;
+        let out = assemble_layers(&s, &a);
+        let bal: Vec<_> = out
+            .iter()
+            .filter(|l| l.part == PlayerPart::MountTrail)
+            .collect();
+        assert_eq!(bal.len(), 1, "mount 34 draws one tied-balloons sprite");
+        assert_eq!(bal[0].size, [64.0, 64.0]);
+        assert!((bal[0].uv[1] - 2.0 / 3.0).abs() < 1e-6);
+        assert!((bal[0].uv[3] - 1.0).abs() < 1e-6);
+        assert!((bal[0].rotation - (-1.0)).abs() < 1e-5);
+        // origin = (W/2, frameH) = (32, 64), anchor = (300, 204):
+        // pos = anchor - R(-1) * origin.
+        let (sn, cs) = (-1.0f32).sin_cos();
+        let want = [
+            300.0 - (32.0 * cs - 64.0 * sn),
+            204.0 - (32.0 * sn + 64.0 * cs),
+        ];
+        assert!(
+            (bal[0].pos[0] - want[0]).abs() < 1e-3 && (bal[0].pos[1] - want[1]).abs() < 1e-3,
+            "balloons pos {:?} vs {:?}",
+            bal[0].pos,
+            want
+        );
+        assert_eq!(bal[0].dye, 0);
+        assert_eq!(bal[0].color, [0.5, 0.75, 1.0, 1.0], "colorMount = body light");
+
+        // Mount 33: Meowcart trail. Ring slots 0..2 at x = 100, 90, 80;
+        // vector4 = (w/2 - dir*10, h/2 + 15) = (0, 36).
+        let mut s = base();
+        s.mount = Some(mount(33));
+        s.player_size = [20.0, 42.0];
+        s.advanced_shadow_count = 3;
+        s.advanced_shadow_pos[0] = [100.0, 200.0];
+        s.advanced_shadow_pos[1] = [90.0, 200.0];
+        s.advanced_shadow_pos[2] = [80.0, 200.0];
+        let out = assemble_layers(&s, &a);
+        let trail: Vec<_> = out
+            .iter()
+            .filter(|l| l.part == PlayerPart::MountTrail)
+            .collect();
+        assert_eq!(trail.len(), 2, "num = min(count - 1, 20) = 2 segments");
+        // Oldest segment (k = 2) is fully faded; newest (k = 1) carries
+        // (1 - 1/2)^2 * (20 / 160) = 0.03125.
+        assert_eq!(trail[0].color, [0.0, 0.0, 0.0, 0.0]);
+        let f = 0.25 * (20.0 / 160.0);
+        assert!((trail[1].color[0] - f).abs() < 1e-6);
+        assert!((trail[1].color[3] - 127.0 / 255.0 * f).abs() < 1e-6);
+        assert!((trail[1].rotation + std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+        assert!(
+            (trail[1].size[0] - 24.0).abs() < 1e-5,
+            "scale x = 1.5: {:?}",
+            trail[1].size
+        );
+        assert!((trail[1].size[1] - 10.0).abs() < 1e-5, "length = 10");
+        // anchor = (90, 236), origin = (12, 0), rot = -PI/2:
+        // pos = anchor - R(-PI/2) * origin = (90, 248).
+        assert!(
+            (trail[1].pos[0] - 90.0).abs() < 1e-3 && (trail[1].pos[1] - 248.0).abs() < 1e-3,
+            "trail pos {:?}",
+            trail[1].pos
+        );
+        assert_eq!(trail[1].dye, 0);
+        let first_trail = out
+            .iter()
+            .position(|l| l.part == PlayerPart::MountTrail)
+            .unwrap();
+        let first_mount = out
+            .iter()
+            .position(|l| l.part == PlayerPart::Mount)
+            .expect("mount strip");
+        assert!(
+            first_trail < first_mount,
+            "trail precedes the mount drawType 0 strip"
+        );
+
+        // `shadow > 0` suppresses the Meowcart trail (`:2966`).
+        s.shadow = 1.0;
+        let out = assemble_layers(&s, &a);
+        assert!(!out.iter().any(|l| l.part == PlayerPart::MountTrail));
+
+        // Mount 34 without the Extra[141] sheet draws nothing.
+        a.extra_141 = None;
+        let mut s = base();
+        s.mount = Some(mount(34));
+        let out = assemble_layers(&s, &a);
+        assert!(!out.iter().any(|l| l.part == PlayerPart::MountTrail));
+    }
+
+    /// A07-0220 / `PlayerDrawSet.cs:1689-1698` + `PlayerDrawLayers.cs:2143-2167,
+    /// 2860-2884`: on mount 54 `hideHair` only gates `01_BackHair`, the
+    /// `21_Head` front hair (fullHair / hatHair) stays visible; on the
+    /// `hideEntirePlayer` mounts (52/55/56/61) the hard-coded-colour Angel Halo
+    /// still draws while the `colorArmorHead`-tinted Unicorn Horn is blanked.
+    #[test]
+    fn a07_0220_mount54_keeps_hair_and_ride_mounts_keep_angel_halo() {
+        let mut a = base_assets();
+        a.hair = tex(40.0, 1120.0);
+        a.hair_alt = tex(40.0, 1120.0);
+        a.armor_head = (0..300)
+            .map(|i| {
+                if i == 242 || i == 265 {
+                    tex(40.0, 1120.0)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        a.acc_face[7] = tex(40.0, 1120.0);
+        a.extra_143 = tex(40.0, 1120.0);
+        let mount = |id: i32| MountDraw {
+            id,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 0,
+            is_idle: false,
+            ability_charge_ratio: 0.0,
+            drill_outer_ring_rotation: 0.0,
+            drill_diode_rotation: 0.0,
+        };
+        let visible = |l: &&LayerSprite| l.color != [0.0, 0.0, 0.0, 0.0];
+        let mut s = base();
+        s.mount = Some(mount(54));
+        s.has_angel_halo = true;
+        // 242 is fullHair and in CanDrawOnVelociraptorMount.
+        s.head_armor = 242;
+        let out = assemble_layers(&s, &a);
+        let hair: Vec<_> = out.iter().filter(|l| l.part == PlayerPart::Hair).collect();
+        assert!(
+            !hair.is_empty(),
+            "fullHair head 242 draws the 21_Head front hair on 54"
+        );
+        assert!(
+            hair.iter().all(visible),
+            "fullHair stays visible on 54: {:?}",
+            hair.iter().map(|l| l.color).collect::<Vec<_>>()
+        );
+        // 265 is hatHair and in CanDrawOnVelociraptorMount: the ALT strip.
+        s.head_armor = 265;
+        let out = assemble_layers(&s, &a);
+        let hair: Vec<_> = out.iter().filter(|l| l.part == PlayerPart::Hair).collect();
+        assert!(
+            !hair.is_empty() && hair.iter().all(visible),
+            "hatHair stays visible on 54: {:?}",
+            hair.iter().map(|l| l.color).collect::<Vec<_>>()
+        );
+        assert!(
+            out.iter()
+                .any(|l| l.part == PlayerPart::AngelHalo && visible(&l)),
+            "Angel Halo stays visible on 54"
+        );
+
+        // Mount 52 (Wolf, hideEntirePlayer): the large hard-coded halo wins,
+        // the colorArmorHead horn is blanked.
+        let mut w = base();
+        w.mount = Some(mount(52));
+        w.has_angel_halo = true;
+        w.has_unicorn_horn = true;
+        // `PlayerDrawSet.cs:1696`: `hideEntirePlayer` resets `stealth = 1f`, so
+        // an active shroomite/vortex stealth must not dim the halo.
+        w.shroomite_stealth = true;
+        w.stealth = 0.25;
+        let out = assemble_layers(&w, &a);
+        let halo = out
+            .iter()
+            .find(|l| l.part == PlayerPart::AngelHalo)
+            .expect("Angel Halo layer present on the Wolf");
+        assert!(
+            visible(&halo),
+            "Angel Halo keeps its hard-coded (200,200,200,150) on mount 52: {:?}",
+            halo.color
+        );
+        assert!((halo.color[0] - 200.0 / 255.0).abs() < 1e-4);
+        assert!((halo.color[3] - 150.0 / 255.0).abs() < 1e-4);
+        let horn: Vec<_> = out
+            .iter()
+            .filter(|l| l.part == PlayerPart::UnicornHorn)
+            .collect();
+        assert!(
+            !horn.is_empty() && horn.iter().all(|l| l.color == [0.0, 0.0, 0.0, 0.0]),
+            "Unicorn Horn (colorArmorHead) is blanked by hideEntirePlayer"
+        );
+    }
+
+    /// A07-0221 / `Player.cs:37317-37320`: `preview_accessory_slots` arms
+    /// `leinfors_hair` for a visible Leinfors Accessory (3929) in a functional
+    /// or vanity row, and not for a hidden row.
+    #[test]
+    fn a07_0221_preview_leinfors_hair_tracks_visible_3929() {
+        let mut equipped = [0u16; 20];
+        let dyes = [0u16; 10];
+        let hidden = [false; 10];
+        assert!(!preview_accessory_slots(&equipped, &dyes, &hidden, false).leinfors_hair);
+        equipped[3] = 3929;
+        assert!(preview_accessory_slots(&equipped, &dyes, &hidden, false).leinfors_hair);
+        let mut hide = [false; 10];
+        hide[3] = true;
+        assert!(!preview_accessory_slots(&equipped, &dyes, &hide, false).leinfors_hair);
+        equipped[3] = 0;
+        equipped[13] = 3929;
+        assert!(preview_accessory_slots(&equipped, &dyes, &hide, false).leinfors_hair);
     }
 }

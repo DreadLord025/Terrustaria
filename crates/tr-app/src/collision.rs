@@ -8,11 +8,28 @@ use tr_core::tile::Tile;
 use tr_core::tiledata as td;
 use tr_core::{World, TILE_PX};
 
+/// `Main.tileSolid[kind]` on the entity-collision side (`A06-0023`): the
+/// static boot table plus the live bubble 379 slot. `Main.cs:18033` clears
+/// `tileSolid[379]` for the whole entity half of the tick (players through
+/// `UpdateWorld_Time`) and `:18079` re-arms it; `World::tile_solid_379` is
+/// the live slot the app seam toggles.
+#[inline]
+fn tile_solid(world: &World, kind: u16) -> bool {
+    if (kind as usize) >= td::TILE_COUNT {
+        return false;
+    }
+    if kind == 379 {
+        world.tile_solid_379
+    } else {
+        td::TILE_SOLID.has(kind)
+    }
+}
+
 /// `Main.tileSolid[type] || (Main.tileSolidTop[type] && frameY == 0)` — and
 /// the C#'s every solid test carries `!tile.inActive()`
 /// (`Collision.cs:445/:471/:549/:574/...`): an actuated tile is
 /// walk-through.
-fn solid(t: &Tile) -> bool {
+fn solid(world: &World, t: &Tile) -> bool {
     if !t.active() || t.flags & tr_core::tile::FLAG_INACTIVE != 0 {
         return false;
     }
@@ -22,20 +39,22 @@ fn solid(t: &Tile) -> bool {
     // Runtime table: `Main.cs:10544` sets `tileSolid[192] = true` and the last
     // worldgen writer, `Piles` (`WorldGen.cs:19609`, registered after the
     // `SmoothWorld` clear at `:16708`), keeps it true — leaves are solid.
-    td::TILE_SOLID.has(t.kind) || (td::TILE_SOLID_TOP.has(t.kind) && t.frame_y == 0)
+    // The bubble 379 rides the live entity-window slot (`A06-0023`).
+    tile_solid(world, t.kind) || (td::TILE_SOLID_TOP.has(t.kind) && t.frame_y == 0)
 }
 
-fn solid_kind(kind: u16) -> bool {
-    // `Main.tileSolid` at runtime — leaf 192 is solid (`WorldGen.cs:19609`).
-    (kind as usize) < td::TILE_COUNT && td::TILE_SOLID.has(kind)
+fn solid_kind(world: &World, kind: u16) -> bool {
+    // `Main.tileSolid` at runtime — leaf 192 is solid (`WorldGen.cs:19609`);
+    // the bubble 379 rides the live entity-window slot (`A06-0023`).
+    tile_solid(world, kind)
 }
 
 /// The support-test tile gate of `StepUp`/`StepDown`
 /// (`Collision.cs:445/:461/:549/:565/:574/...`): the tile counts as support
 /// only when it is active, **not actuated**, genuinely solid — the C#'s
 /// `!tile.inActive() && tile.active() && Main.tileSolid[...]` conjuncts.
-fn support_solid(t: &Tile) -> bool {
-    t.active() && t.flags & tr_core::tile::FLAG_INACTIVE == 0 && solid_kind(t.kind)
+fn support_solid(world: &World, t: &Tile) -> bool {
+    t.active() && t.flags & tr_core::tile::FLAG_INACTIVE == 0 && solid_kind(world, t.kind)
 }
 
 /// `Tile.slope() > 0 && slope() < 3`: the two ground ramps (`topSlope()`).
@@ -113,6 +132,7 @@ pub fn tile_collision_opts(
         ignore_aetherium_platforms,
         false,
         true,
+        1,
     )
 }
 
@@ -141,6 +161,7 @@ pub fn tile_collision_ignore_doors(
         false,
         true,
         true,
+        1,
     )
 }
 
@@ -170,9 +191,42 @@ pub fn tile_collision_hoik(
         false,
         false,
         hoik,
+        1,
     )
 }
 
+/// `Collision.TileCollision` (`Collision.cs:2299-2460`) with an explicit
+/// `gravDir` (`:2401`/`:2451`): the landing nudge is `-0.01` instead of `0`
+/// when `gravDir == -1`, and the ceiling nudge `+0.01` applies only at
+/// `gravDir == 1` (A01-0035).
+#[allow(dead_code)]
+#[allow(clippy::too_many_arguments)]
+pub fn tile_collision_grav(
+    world: &World,
+    pos: [f32; 2],
+    vel: [f32; 2],
+    width: f32,
+    height: f32,
+    fall_through: bool,
+    fall2: bool,
+    grav_dir: i32,
+) -> TileCollision {
+    tile_collision_flags(
+        world,
+        pos,
+        vel,
+        width,
+        height,
+        fall_through,
+        fall2,
+        false,
+        false,
+        true,
+        grav_dir,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn tile_collision_flags(
     world: &World,
     pos: [f32; 2],
@@ -184,6 +238,7 @@ fn tile_collision_flags(
     ignore_aetherium_platforms: bool,
     ignore_doors: bool,
     hoik: bool,
+    grav_dir: i32,
 ) -> TileCollision {
     let mut up = false;
     let mut down = false;
@@ -208,7 +263,7 @@ fn tile_collision_flags(
             let Some(t) = world.tile(i, j) else {
                 continue;
             };
-            if !solid(&t) {
+            if !solid(world, &t) {
                 continue;
             }
             // `:2332-2335` — the aetherium platform is non-solid for the
@@ -270,7 +325,9 @@ fn tile_collision_flags(
                         num4 += 1;
                     }
                     if num3 != num && !flag2 {
-                        result[1] = ry - (pos[1] + height);
+                        // `:2401` — `+ ((gravDir == -1) ? (-0.01f) : 0f)` (A01-0035).
+                        result[1] = ry - (pos[1] + height)
+                            + if grav_dir == -1 { -0.01 } else { 0.0 };
                         num6 = ry;
                     }
                 }
@@ -302,7 +359,8 @@ fn tile_collision_flags(
                 up = true;
                 num3 = i;
                 num4 = j;
-                result[1] = ry + rh - pos[1] + 0.01;
+                // `:2451` — `+ ((gravDir == 1) ? 0.01f : 0f)` (A01-0035).
+                result[1] = ry + rh - pos[1] + if grav_dir == 1 { 0.01 } else { 0.0 };
                 if num4 == num2 {
                     result[0] = vel[0];
                 }
@@ -369,7 +427,7 @@ pub fn slope_collision_opts(
             let Some(t) = world.tile(i, j) else {
                 continue;
             };
-            if !solid(&t) {
+            if !solid(world, &t) {
                 continue;
             }
             // `:1825-1828` — the aetherium platform skip (the item pass).
@@ -587,10 +645,11 @@ pub fn walk_down_slope(
         for j in value3..=value3 + 1 {
             let Some(t) = world.tile(i, j) else { continue };
             // `:1715` — nactive + the runtime solid/solidTop union.
+            // `A06-0023`: the bubble 379 rides the live entity slot.
             if !t.active() || t.inactive() {
                 continue;
             }
-            let solid = td::TILE_SOLID.has(t.kind) || td::TILE_SOLID_TOP.has(t.kind);
+            let solid = tile_solid(world, t.kind) || td::TILE_SOLID_TOP.has(t.kind);
             if !solid {
                 continue;
             }
@@ -665,6 +724,26 @@ pub fn step_up(
     gfx_off_y: &mut f32,
     holds_matching: bool,
 ) {
+    step_up_grav(
+        world, pos, vel, width, height, step_speed, gfx_off_y, holds_matching, 1,
+    );
+}
+
+/// `Collision.StepUp` (`Collision.cs:3641-3790`) with an explicit `gravDir`
+/// (`1` or `-1`, A01-0035): the mirrored branch (`:3718-3724`, `:3763-3789`)
+/// lifts a flipped-gravity body onto the underside of the cell above.
+#[allow(clippy::too_many_arguments)]
+pub fn step_up_grav(
+    world: &World,
+    pos: &mut [f32; 2],
+    vel: &mut [f32; 2],
+    width: f32,
+    height: f32,
+    step_speed: &mut f32,
+    gfx_off_y: &mut f32,
+    holds_matching: bool,
+    grav_dir: i32,
+) {
     let num = if vel[0] < 0.0 {
         -1i32
     } else if vel[0] > 0.0 {
@@ -676,7 +755,11 @@ pub fn step_up(
     // `:3639` — `width / 2` is integer division (the odd-width body probe).
     let half_width = (width as i32 / 2) as f32;
     let num2 = ((vx + half_width + (half_width + 1.0) * num as f32) / TILE_PX) as i32;
-    let num3 = ((pos[1] + height - 1.0) / TILE_PX) as i32;
+    // `:3655-3659` — the probe row: the feet at gravDir 1, the head otherwise.
+    let mut num3 = ((pos[1] as f64 + 0.1) / 16.0) as i32;
+    if grav_dir == 1 {
+        num3 = ((pos[1] + height - 1.0) / TILE_PX) as i32;
+    }
     let num4 = height as i32 / 16 + if height as i32 % 16 != 0 { 1 } else { 0 };
     // `:3646` — `WorldGen.InWorld(num2, num3, 1)`.
     if !in_world_fluff(world, num2, num3, 1) || num3 >= scan_bottom(world) {
@@ -687,79 +770,140 @@ pub fn step_up(
     }
     for i in 1..num4 + 2 {
         // `:3658` — `WorldGen.InWorld(num2, num3 - i * gravDir)` then the null check.
-        if !in_world_fluff(world, num2, num3 - i, 0) || world.tile(num2, num3 - i).is_none() {
+        let y = num3 - i * grav_dir;
+        if !in_world_fluff(world, num2, y, 0) || world.tile(num2, y).is_none() {
             return;
         }
     }
     // `:3663` — the sideways support cell, with the same border guard.
-    if !in_world_fluff(world, num2 - num, num3 - num4, 0)
-        || world.tile(num2 - num, num3 - num4).is_none()
+    let y_support = num3 - num4 * grav_dir;
+    if !in_world_fluff(world, num2 - num, y_support, 0)
+        || world.tile(num2 - num, y_support).is_none()
     {
         return;
     }
     let mut flag = true;
     for j in 2..num4 + 1 {
         // `:3670` — the per-row `InWorld(num2, num3 - j * gravDir)` guard.
-        if !in_world_fluff(world, num2, num3 - j, 0) {
+        let y = num3 - j * grav_dir;
+        if !in_world_fluff(world, num2, y, 0) {
             return;
         }
-        let Some(t) = world.tile(num2, num3 - j) else {
+        let Some(t) = world.tile(num2, y) else {
             return;
         };
-        flag = flag && (!support_solid(t) || td::TILE_SOLID_TOP.has(t.kind));
+        flag = flag && (!support_solid(world, t) || td::TILE_SOLID_TOP.has(t.kind));
     }
-    let t = world.tile(num2 - num, num3 - num4).unwrap();
-    let flag2 = !support_solid(t) || td::TILE_SOLID_TOP.has(t.kind);
-    let Some(tile_a) = world.tile(num2, num3 - 1) else {
-        return;
-    };
-    let Some(tile_a2) = world.tile(num2, num3 - (num4 + 1)) else {
-        return;
-    };
-    let flag3 = !support_solid(tile_a)
-        || td::TILE_SOLID_TOP.has(tile_a.kind)
-        || (tile_a.slope() == 1 && pos[0] + half_width > num2 as f32 * TILE_PX)
-        || (tile_a.slope() == 2 && pos[0] + half_width < num2 as f32 * TILE_PX + TILE_PX)
-        || (tile_a.half_brick()
-            && (!support_solid(tile_a2) || td::TILE_SOLID_TOP.has(tile_a2.kind)));
-    let tile_b = world.tile(num2, num3).unwrap();
-    let tile_b2 = world.tile(num2, num3 - 1).unwrap();
-    let holds = holds_matching
-        && ((td::TILE_SOLID_TOP.has(tile_b.kind) && tile_b.frame_y == 0)
-            || td::SET_PLATFORMS.has(tile_b.kind)
-            || tile_b.kind == 380)
-        && !support_solid(tile_b2);
-    let mut flag4 = (tile_b.active()
-        && tile_b.flags & tr_core::tile::FLAG_INACTIVE == 0
-        && (!top_slope(&tile_b)
-            || (tile_b.slope() == 1 && pos[0] + half_width < num2 as f32 * TILE_PX)
-            || (tile_b.slope() == 2 && pos[0] + half_width > num2 as f32 * TILE_PX + TILE_PX))
-        && (!top_slope(&tile_b) || pos[1] + height > num3 as f32 * TILE_PX)
-        && ((solid_kind(tile_b.kind) && !td::TILE_SOLID_TOP.has(tile_b.kind)) || holds))
-        || (tile_b2.half_brick()
-            && tile_b2.active()
-            && tile_b2.flags & tr_core::tile::FLAG_INACTIVE == 0);
-    flag4 &= !td::TILE_SOLID_TOP.has(tile_b.kind) || !td::TILE_SOLID_TOP.has(tile_b2.kind);
+    let t = world.tile(num2 - num, y_support).unwrap();
+    let flag2 = !support_solid(world, t) || td::TILE_SOLID_TOP.has(t.kind);
+    let mut flag3 = true;
+    let mut flag4 = true;
+    // `:3698-3724` — the two gravDir arms; `tile_b`/`tile_b2` are the C#'s
+    // final `tile`/`tile2` pair (`num3`, `num3 - 1` at gravDir 1; `num3`,
+    // `num3 + 1` at gravDir -1).
+    let (tile_b, tile_b2);
+    if grav_dir == 1 {
+        let Some(tile_a) = world.tile(num2, num3 - 1) else {
+            return;
+        };
+        let Some(tile_a2) = world.tile(num2, num3 - (num4 + 1)) else {
+            return;
+        };
+        flag3 = flag3
+            && (!support_solid(world, tile_a)
+                || td::TILE_SOLID_TOP.has(tile_a.kind)
+                || (tile_a.slope() == 1 && pos[0] + half_width > num2 as f32 * TILE_PX)
+                || (tile_a.slope() == 2 && pos[0] + half_width < num2 as f32 * TILE_PX + TILE_PX)
+                || (tile_a.half_brick()
+                    && (!support_solid(world, tile_a2)
+                        || td::TILE_SOLID_TOP.has(tile_a2.kind))));
+        tile_b = world.tile(num2, num3).unwrap();
+        tile_b2 = world.tile(num2, num3 - 1).unwrap();
+        let holds = holds_matching
+            && ((td::TILE_SOLID_TOP.has(tile_b.kind) && tile_b.frame_y == 0)
+                || td::SET_PLATFORMS.has(tile_b.kind)
+                || tile_b.kind == 380)
+            && !support_solid(world, tile_b2);
+        flag4 = (tile_b.active()
+            && tile_b.flags & tr_core::tile::FLAG_INACTIVE == 0
+            && (!top_slope(tile_b)
+                || (tile_b.slope() == 1 && pos[0] + half_width < num2 as f32 * TILE_PX)
+                || (tile_b.slope() == 2 && pos[0] + half_width > num2 as f32 * TILE_PX + TILE_PX))
+            && (!top_slope(tile_b) || pos[1] + height > num3 as f32 * TILE_PX)
+            && ((solid_kind(world, tile_b.kind) && !td::TILE_SOLID_TOP.has(tile_b.kind)) || holds))
+            || (tile_b2.half_brick()
+                && tile_b2.active()
+                && tile_b2.flags & tr_core::tile::FLAG_INACTIVE == 0);
+        flag4 &= !td::TILE_SOLID_TOP.has(tile_b.kind) || !td::TILE_SOLID_TOP.has(tile_b2.kind);
+    } else {
+        let Some(tile_a) = world.tile(num2, num3 - grav_dir) else {
+            return;
+        };
+        let Some(tile_a2) = world.tile(num2, num3 - (num4 + 1) * grav_dir) else {
+            return;
+        };
+        flag3 = flag3
+            && (!support_solid(world, tile_a)
+                || td::TILE_SOLID_TOP.has(tile_a.kind)
+                || tile_a.slope() != 0
+                || (tile_a.half_brick()
+                    && (!support_solid(world, tile_a2)
+                        || td::TILE_SOLID_TOP.has(tile_a2.kind))));
+        tile_b = world.tile(num2, num3).unwrap();
+        tile_b2 = world.tile(num2, num3 + 1).unwrap();
+        flag4 = (tile_b.active()
+            && tile_b.flags & tr_core::tile::FLAG_INACTIVE == 0
+            && ((solid_kind(world, tile_b.kind) && !td::TILE_SOLID_TOP.has(tile_b.kind))
+                || (holds_matching
+                    && td::TILE_SOLID_TOP.has(tile_b.kind)
+                    && tile_b.frame_y == 0
+                    && !support_solid(world, tile_b2))))
+            || (tile_b2.half_brick()
+                && tile_b2.active()
+                && tile_b2.flags & tr_core::tile::FLAG_INACTIVE == 0);
+    }
     if !(num2 as f32 * TILE_PX < vx + width) || !(num2 as f32 * TILE_PX + TILE_PX > vx) {
         return;
     }
-    if !(flag4 && flag3 && flag && flag2) {
-        return;
-    }
-    let mut num5 = num3 as f32 * TILE_PX;
-    if world.tile(num2, num3 - 1).is_some_and(|t| t.half_brick()) {
-        num5 -= 8.0;
-    } else if world.tile(num2, num3).is_some_and(|t| t.half_brick()) {
-        num5 += 8.0;
-    }
-    if !(num5 < pos[1] + height) {
-        return;
-    }
-    let num6 = pos[1] + height - num5;
-    if (num6 as f64) <= 16.1 {
-        *gfx_off_y += pos[1] + height - num5;
-        pos[1] = num5 - height;
-        *step_speed = if num6 < 9.0 { 1.0 } else { 2.0 };
+    if grav_dir == 1 {
+        if !(flag4 && flag3 && flag && flag2) {
+            return;
+        }
+        let mut num5 = num3 as f32 * TILE_PX;
+        if world.tile(num2, num3 - 1).is_some_and(|t| t.half_brick()) {
+            num5 -= 8.0;
+        } else if world.tile(num2, num3).is_some_and(|t| t.half_brick()) {
+            num5 += 8.0;
+        }
+        if !(num5 < pos[1] + height) {
+            return;
+        }
+        let num6 = pos[1] + height - num5;
+        if (num6 as f64) <= 16.1 {
+            *gfx_off_y += pos[1] + height - num5;
+            pos[1] = num5 - height;
+            *step_speed = if num6 < 9.0 { 1.0 } else { 2.0 };
+        }
+    } else {
+        // `:3763-3789` — the flipped-gravity lift: the platform/slope gates
+        // and the `num3 * 16 + 16` ceiling line.
+        if !(flag4 && flag3 && flag && flag2)
+            || tile_b.bottom_slope()
+            || td::SET_PLATFORMS.has(tile_b2.kind)
+        {
+            return;
+        }
+        let num7 = num3 as f32 * TILE_PX + TILE_PX;
+        if !(num7 > pos[1]) {
+            return;
+        }
+        let num8 = num7 - pos[1];
+        if (num8 as f64) <= 16.1 {
+            *gfx_off_y -= num7 - pos[1];
+            pos[1] = num7;
+            vel[1] = 0.0;
+            *step_speed = if num8 < 9.0 { 1.0 } else { 2.0 };
+        }
     }
 }
 
@@ -814,8 +958,10 @@ pub fn tile_collision_in_steps_of_16(
 /// (or, with `includePlatforms`, a solid-top platform), and not actuated.
 /// The no-space teleport scan's floor probes read it
 /// (`GameContent/TeleportHelpers.cs:32-33`, and `:65` for `includePlatforms`).
-pub fn solid_or_sloped_tile(t: &Tile, include_platforms: bool) -> bool {
-    if !t.active() || !td::TILE_SOLID.has(t.kind) {
+/// `A06-0023`: the solidity read is the entity-side live `tileSolid` (the
+/// bubble 379 honours `World::tile_solid_379`).
+pub fn solid_or_sloped_tile(world: &World, t: &Tile, include_platforms: bool) -> bool {
+    if !t.active() || !tile_solid(world, t.kind) {
         return false;
     }
     let solid_top = td::TILE_SOLID_TOP.has(t.kind);
@@ -1072,7 +1218,7 @@ pub fn step_down(
             let active_solid = t.is_some_and(|t| {
                 t.active()
                     && t.flags & tr_core::tile::FLAG_INACTIVE == 0
-                    && (td::TILE_SOLID.has(t.kind) || td::TILE_SOLID_TOP.has(t.kind))
+                    && (tile_solid(world, t.kind) || td::TILE_SOLID_TOP.has(t.kind))
             });
             if (j as f32) >= num6 || active_solid {
                 let mut num9 = j as f32 * TILE_PX;
@@ -1133,7 +1279,7 @@ pub fn get_tile_rotation(world: &World, position: [f32; 2]) -> f32 {
     let mut flag = false;
     for _ in 0..3 {
         if tile.active() {
-            if solid_kind(tile.kind) {
+            if solid_kind(world, tile.kind) {
                 let num5 = block_type(tile);
                 if tile.kind != 19 {
                     return match num5 {
@@ -1245,7 +1391,7 @@ pub fn drown_collision(
             // under a solid block does not drown.
             if j == num4
                 && t.active()
-                && solid_kind(t.kind)
+                && solid_kind(world, t.kind)
                 && !td::TILE_SOLID_TOP.has(t.kind)
                 && !(include_slopes && block_type(t) != 0)
             {
@@ -1302,7 +1448,7 @@ pub fn is_world_point_solid(
     let Some(t) = world.tile(px, py) else {
         return false;
     };
-    if !t.active() || t.inactive() || !solid_kind(t.kind) {
+    if !t.active() || t.inactive() || !solid_kind(world, t.kind) {
         return false;
     }
     if treat_platforms_as_non_solid && t.kind > 0 && (td::SET_PLATFORMS.has(t.kind) || t.kind == 380)
@@ -1746,7 +1892,8 @@ pub fn build_tile_contacts(
             }
             let kind = t.kind;
             // `:2163-2168`: the solid gate, with the solid-top `frameY == 0` arm.
-            let mut flag = (kind as usize) < td::TILE_COUNT && td::TILE_SOLID.has(kind);
+            // `A06-0023`: the bubble 379 rides the live entity slot.
+            let mut flag = tile_solid(world, kind);
             if (kind as usize) < td::TILE_COUNT && td::TILE_SOLID_TOP.has(kind) && t.frame_y == 0 {
                 flag = true;
             }
@@ -2425,40 +2572,23 @@ fn get_entity_edge_tiles(
     p
 }
 
-/// `Collision.StepConveyorBelt` (`Collision.cs:4215-4349`) for a Player: the
-/// belt under the feet walks the body along it.
-///
-/// `pos` is the box top-left and is mutated in place; the C#'s
-/// `entity.position += Collision.TileCollision(...)` moves it. `grav_dir` is
-/// kept because it scales both the direction sum and the fall probe, though the
-/// port never flips gravity (so every caller passes `1.0`).
-///
-/// ponytail: `artificialRising` has no port caller (it is the golf/reserved
-/// path) and is not carried.
-pub fn step_conveyor_belt_player(
+/// The contact-scan half of `Collision.StepConveyorBelt`
+/// (`Collision.cs:4228-4316`): walks the box's edge tiles, matches each belt's
+/// top line and returns the C#'s `(num, num2)` direction sums. `on_track` is
+/// the Player-only skip (`:4248`; an NPC passes false).
+fn conveyor_belt_contact_sums(
     world: &World,
-    pos: &mut [f32; 2],
+    pos: [f32; 2],
     width: i32,
     height: i32,
     grav_dir: f32,
-    gfx_off_y: f32,
-    grappling: bool,
-    pulley: bool,
     on_track: bool,
-) {
-    // `:4217-4227`: the Player guards and the 5 px shrink.
-    if gfx_off_y.abs() > 2.0 || grappling || pulley {
-        return;
-    }
-    let full_height = height;
-    let height = height - 5;
-    pos[1] += 5.0;
+) -> (i32, i32) {
     let mut num = 0i32;
     let mut num2 = 0i32;
-    let mut flag = false;
     // `:4231`: the row the on-track skip compares against.
     let num3 = pos[1] as i32 + height;
-    let edges = get_entity_edge_tiles(*pos, width, height, false, false, true, true);
+    let edges = get_entity_edge_tiles(pos, width, height, false, false, true, true);
     let vector = 0.0001f32;
     for (px, py) in edges {
         // `:4248`: out of world, or the cart rides over the belt.
@@ -2535,7 +2665,6 @@ pub fn step_conveyor_belt_player(
             num5 += 1;
         }
         if num5 != 0 {
-            flag = true;
             num += num4 * num5 * grav_dir as i32;
             // `:4307-4314`: the slope sides also push along the tile edge
             // (`leftSlope` = 2|4, `rightSlope` = 1|3).
@@ -2548,12 +2677,20 @@ pub fn step_conveyor_belt_player(
             }
         }
     }
-    // `:4317-4321`: the height comes back before the movement probes.
-    pos[1] -= 5.0;
-    let height = full_height;
-    if !flag {
-        return;
-    }
+    (num, num2)
+}
+
+/// The movement half of `Collision.StepConveyorBelt` (`Collision.cs:4322-4348`):
+/// the 2.5 px diagonal `TileCollision` step, then the down probe.
+fn conveyor_belt_apply(
+    world: &World,
+    pos: &mut [f32; 2],
+    width: i32,
+    height: i32,
+    grav_dir: f32,
+    num: i32,
+    num2: i32,
+) {
     if num != 0 {
         let num = num.signum();
         let num2 = num2.signum();
@@ -2576,6 +2713,53 @@ pub fn step_conveyor_belt_player(
         pos[0] += tc.vel[0];
         pos[1] += tc.vel[1];
     }
+}
+
+/// `Collision.StepConveyorBelt` (`Collision.cs:4215-4349`) for a non-Player
+/// entity: an NPC (`NPC.cs:93858-93861` passes `gravDir = 1`) has none of the
+/// Player guards, the 5 px shrink or the on-track skip.
+pub fn step_conveyor_belt(
+    world: &World,
+    pos: &mut [f32; 2],
+    width: i32,
+    height: i32,
+    grav_dir: f32,
+) {
+    let (num, num2) = conveyor_belt_contact_sums(world, *pos, width, height, grav_dir, false);
+    conveyor_belt_apply(world, pos, width, height, grav_dir, num, num2);
+}
+
+/// `Collision.StepConveyorBelt` (`Collision.cs:4215-4349`) for a Player: the
+/// belt under the feet walks the body along it.
+///
+/// `pos` is the box top-left and is mutated in place; the C#'s
+/// `entity.position += Collision.TileCollision(...)` moves it. `grav_dir` is
+/// kept because it scales both the direction sum and the fall probe, though the
+/// port never flips gravity (so every caller passes `1.0`).
+///
+/// ponytail: `artificialRising` has no port caller (it is the golf/reserved
+/// path) and is not carried.
+pub fn step_conveyor_belt_player(
+    world: &World,
+    pos: &mut [f32; 2],
+    width: i32,
+    height: i32,
+    grav_dir: f32,
+    gfx_off_y: f32,
+    grappling: bool,
+    pulley: bool,
+    on_track: bool,
+) {
+    // `:4217-4227`: the Player guards and the 5 px shrink.
+    if gfx_off_y.abs() > 2.0 || grappling || pulley {
+        return;
+    }
+    pos[1] += 5.0;
+    let (num, num2) =
+        conveyor_belt_contact_sums(world, *pos, width, height - 5, grav_dir, on_track);
+    // `:4317-4321`: the height comes back before the movement probes.
+    pos[1] -= 5.0;
+    conveyor_belt_apply(world, pos, width, height, grav_dir, num, num2);
 }
 
 /// `Collision.noSlopeCollision` (`Collision.cs:2038-2138`): `TileCollision`
@@ -2617,9 +2801,9 @@ pub fn no_slope_collision(
             };
             // `:2064`: the solid gate — no slope test and NO `inActive()` term
             // (an actuated block still stops the blazing wheel).
-            let flag = (t.kind as usize) < td::TILE_COUNT
-                && (td::TILE_SOLID.has(t.kind)
-                    || (td::TILE_SOLID_TOP.has(t.kind) && t.frame_y == 0));
+            // `A06-0023`: the bubble 379 rides the live entity slot.
+            let flag = tile_solid(world, t.kind)
+                || (td::TILE_SOLID_TOP.has(t.kind) && t.frame_y == 0);
             if !t.active() || !flag {
                 continue;
             }
@@ -2725,7 +2909,7 @@ pub fn advanced_tile_collision(
             };
             // `:4480`: the ignored-set skip sits in the same conjunct as the
             // solid gate.
-            if forced_ignored.has(t.kind) || !solid(&t) {
+            if forced_ignored.has(t.kind) || !solid(world, &t) {
                 continue;
             }
             let rx = i as f32 * TILE_PX;
@@ -2831,9 +3015,9 @@ pub fn advanced_tile_collision(
 /// (`:3029-3074`): the swept box's solid overlap, inclusive on both ends
 /// (unlike `TileCollision`'s strict comparisons). The C# answers every hit
 /// with `WorldGen.KillTile(fail: true, effectOnly: true)`, which returns at
-/// `WorldGen.cs:64333-64336` after the dust loop — no tile is removed. The
-/// port has no tile-dust layer, so the scan returns the hit cells and
-/// [`tile_dust_amount`] supplies the counts the C# would spawn.
+/// `WorldGen.cs:64333-64336` after the dust loop — no tile is removed. The scan
+/// returns the hit cells; the callers' `hit_tiles_dust` seam runs the
+/// effect-only dust loop (`tile_dust_amount` per hit cell).
 ///
 /// `circle` is the `HitTilesInACircle` arm: the centre-distance gate
 /// `(Width + Height) / 4` at `:3067`.
@@ -2875,9 +3059,10 @@ fn hit_tiles_scan(
                 continue;
             };
             // `:3057`/`:3104`: active, not actuated, solid or a platform top.
+            // `A06-0023`: the bubble 379 rides the live entity slot.
             if !t.active()
                 || t.flags & tr_core::tile::FLAG_INACTIVE != 0
-                || !(td::TILE_SOLID.has(t.kind)
+                || !(tile_solid(world, t.kind)
                     || (td::TILE_SOLID_TOP.has(t.kind) && t.frame_y == 0))
             {
                 continue;
@@ -3885,6 +4070,29 @@ mod tests {
         let _ = vel;
     }
 
+    /// A01-0005 / `NPC.cs:93858-93861`: `Collision.StepConveyorBelt` for a
+    /// non-Player entity — no 5 px Player shrink, no gfx guard: an 18x20
+    /// critter box on the 421 belt takes the same 2.5 px +X step.
+    #[test]
+    fn a01_0005_conveyor_belt_walks_a_non_player_body() {
+        let mut wd = world();
+        put(&mut wd, 10, 20, 421);
+        let mut pos = [160.0f32, 320.0 - 20.0];
+        step_conveyor_belt(&wd, &mut pos, 18, 20, 1.0);
+        assert!(
+            (pos[0] - 162.5).abs() < 0.01,
+            "the belt walks the NPC +X: {}",
+            pos[0]
+        );
+        assert_eq!(pos[1], 300.0, "the fall probe leaves it on the belt");
+        // A plain solid tile leaves the body alone.
+        let mut plain = world();
+        put(&mut plain, 10, 20, 1);
+        let mut pp = [160.0f32, 320.0 - 20.0];
+        step_conveyor_belt(&plain, &mut pp, 18, 20, 1.0);
+        assert_eq!(pp, [160.0, 300.0], "dirt does not walk the NPC");
+    }
+
     /// `Collision.noSlopeCollision` (`:2038-2138`) vs `Collision.TileCollision`:
     /// the `flag3` gate skips the slope-1 tile so a body sliding into the ramp
     /// passes through (`:237-261` / C# `Collision.cs:2361-2387`, slope 1:
@@ -4000,6 +4208,81 @@ mod tests {
         );
     }
 
+    /// A01-0006: every production `Collision.HitTiles` caller runs the
+    /// effect-only `KillTile(fail: true)` dust seam (`hit_tiles_dust`) instead
+    /// of discarding the scanned cells (`let _ = hit_tiles(...)`).
+    #[test]
+    fn a01_0006_hit_tiles_callers_spawn_the_effect_dust() {
+        let src = include_str!("projectile.rs").replace("\r\n", "\n");
+        assert!(
+            !src.contains("let _ = crate::collision::hit_tiles("),
+            "no caller discards the HitTiles cells"
+        );
+        let raw = src.matches("crate::collision::hit_tiles(").count();
+        let scanned = src
+            .matches("for (x, y) in crate::collision::hit_tiles(")
+            .count();
+        assert_eq!(
+            raw, scanned,
+            "the only raw hit_tiles call is the dust fallback's scan loop"
+        );
+        assert!(src.contains("crate::projectile_ai_boulder::hit_tiles_dust("));
+        assert!(
+            src.contains("kill_tile_make_tile_dust_draws("),
+            "the draw-only lane replays the KillTile dust draws"
+        );
+    }
+
+    /// A01-0035 / `Collision.cs:2401/:2451`: `TileCollision` with an explicit
+    /// `gravDir` — the landing nudge is -0.01 at gravDir -1 and the ceiling
+    /// nudge +0.01 only at gravDir 1.
+    #[test]
+    fn a01_0035_tile_collision_grav_dir_nudges() {
+        let mut floor = world();
+        for x in 8..12 {
+            put(&mut floor, x, 20, 1);
+        }
+        let (pos, vel) = ([128.0f32, 296.0], [0.0f32, 5.0]);
+        let down = tile_collision_grav(&floor, pos, vel, 20.0, 20.0, false, false, 1);
+        assert_eq!(down.vel[1], 4.0, "gravDir 1 lands flush");
+        let flipped = tile_collision_grav(&floor, pos, vel, 20.0, 20.0, false, false, -1);
+        assert!(flipped.down);
+        assert!(
+            (flipped.vel[1] - 3.99).abs() < 1e-4,
+            "gravDir -1 landing nudge: {}",
+            flipped.vel[1]
+        );
+        let mut ceiling = world();
+        for x in 8..11 {
+            put(&mut ceiling, x, 18, 1);
+        }
+        let (pos, vel) = ([128.0f32, 304.0], [0.0f32, -5.0]);
+        let up = tile_collision_grav(&ceiling, pos, vel, 20.0, 20.0, false, false, 1);
+        assert!(up.up);
+        assert_eq!(up.vel[1], 0.01, "gravDir 1 ceiling nudge");
+        let up_flipped = tile_collision_grav(&ceiling, pos, vel, 20.0, 20.0, false, false, -1);
+        assert!(up_flipped.up);
+        assert_eq!(up_flipped.vel[1], 0.0, "gravDir -1 has no ceiling nudge");
+    }
+
+    /// A01-0035 / `Collision.cs:3716-3724`, `:3763-3789`: `StepUp` at
+    /// `gravDir = -1` lifts the body up to the `num3 * 16 + 16` underside line
+    /// and zeroes the upward velocity.
+    #[test]
+    fn a01_0035_step_up_flipped_gravity_lifts_to_the_underside() {
+        let mut w = world();
+        put(&mut w, 10, 15, 1);
+        let mut pos = [160.0f32, 255.0];
+        let mut vel = [0.0f32, -1.0];
+        let mut speed = 0.0f32;
+        let mut gfx = 0.0f32;
+        step_up_grav(&w, &mut pos, &mut vel, 20.0, 20.0, &mut speed, &mut gfx, false, -1);
+        assert_eq!(pos[1], 256.0, "the body snaps to the cell underside line");
+        assert_eq!(vel[1], 0.0, "the upward velocity is zeroed");
+        assert_eq!(gfx, -1.0, "gfxOffY absorbs the 1 px lift");
+        assert_eq!(speed, 1.0, "a sub-9 px lift uses stepSpeed 1");
+    }
+
     /// `Collision.BuildTileContacts` (`:2140-2297`): the four side contacts,
     /// their pixel overlap and the corner fallback.
     #[test]
@@ -4095,5 +4378,51 @@ mod tests {
         assert_eq!(hoik.vel, vel, "hoik=true passes the ramp side");
         let no_hoik = tile_collision_hoik(&w, pos, vel, 20.0, 20.0, false, false, false);
         assert_eq!(no_hoik.vel[0], 10.0, "hoik=false stops at the tile edge");
+    }
+
+    /// A06-0023 — `Main.cs:18033`/`:18079`: `Main.tileSolid[379]` is false
+    /// for the whole entity half of the tick (`World::tile_solid_379`), so a
+    /// Bubble (379) block is walk-through for the shared entity collision
+    /// predicates; after the re-arm it is solid again.
+    #[test]
+    fn a06_0023_bubble_379_rides_the_entity_window_solid_slot() {
+        let mut w = world();
+        // The 2x2 Bubble block (`WorldGen.cs:1503-1510`): (10..=11, 20..=21).
+        for x in 10..=11 {
+            for y in 20..=21 {
+                put(&mut w, x, y, 379);
+            }
+        }
+        assert!(w.tile_solid_379, "`Main.cs:9754` boots tileSolid[379] true");
+        assert!(w.tile_solid_live(379));
+        let t = *w.tile(10, 20).unwrap();
+        let pos = [140.0f32, 324.0];
+        let vel = [8.0f32, 0.0];
+        // Boot / WorldGen half: the block stops the 16x20 body at its edge.
+        assert!(solid_or_sloped_tile(&w, &t, false));
+        assert!(is_world_point_solid(&w, 168.0, 328.0, true));
+        assert!(
+            hit_tiles(&w, pos, vel, 16, 20).contains(&(10, 20)),
+            "solid 379 is in the HitTiles sweep"
+        );
+        let blocked = tile_collision(&w, pos, vel, 16.0, 20.0, false, false);
+        assert_eq!(blocked.vel[0], 4.0, "solid 379 stops at x = 160");
+        // Entity half: `Main.cs:18033` clears `tileSolid[379]`.
+        w.tile_solid_379 = false;
+        assert!(!w.tile_solid_live(379));
+        assert!(!solid_or_sloped_tile(&w, &t, false));
+        assert!(!is_world_point_solid(&w, 168.0, 328.0, true));
+        assert!(hit_tiles(&w, pos, vel, 16, 20).is_empty());
+        let free = tile_collision(&w, pos, vel, 16.0, 20.0, false, false);
+        assert_eq!(free.vel[0], 8.0, "non-solid bubble lets the body pass");
+        // `Main.cs:18079` re-arms it: solid again.
+        w.tile_solid_379 = true;
+        let blocked_again = tile_collision(&w, pos, vel, 16.0, 20.0, false, false);
+        assert_eq!(blocked_again.vel[0], 4.0);
+        // A non-bubble solid kind is untouched by the slot.
+        w.tile_solid_379 = false;
+        put(&mut w, 10, 20, 1);
+        let stone = tile_collision(&w, [140.0, 324.0], vel, 16.0, 20.0, false, false);
+        assert_eq!(stone.vel[0], 4.0, "tileSolid[1] stays true");
     }
 }

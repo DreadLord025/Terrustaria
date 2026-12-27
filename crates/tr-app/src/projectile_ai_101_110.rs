@@ -920,6 +920,13 @@ fn wrench_movement(p: &mut Projectile, world: &World) {
 /// `wants_heal_text` intent carries the int-truncated hitbox rect (a07-061)
 /// + the pre-rolled jitter; the world-sim drain spawns the text DRAW-FREE.
 ///
+/// A04-0147 — `Kill()` on the host gate (`:34675`) and on the catch
+/// (`:34647`) runs `Kill_Inner`'s type-584 ten-dust-4 burst
+/// (`:77917-77924`) synchronously, i.e. BEFORE the catch's `HealEffect`
+/// jitters. `emit_nurse_death_dust` emits it inline on `dust`/`rng` and
+/// sets `kill_dust_emitted`, so the death hook does not queue/drain the
+/// deferred 584 death-dust arm a second time.
+///
 /// Movement: 584 keeps `tileCollide = true` and is not on `UpdatePosition`'s
 /// skip list (`:20456` in 1.4.6.2); the dispatch's `syringe_move` mirrors
 /// `HandleMovement`'s type-584 arm (`:18140-18163` — a -0.75x bounce that
@@ -928,6 +935,9 @@ pub(crate) fn ai_nurse_syringe(
     p: &mut Projectile,
     host: Option<&mut Npc>,
     rng: &mut dyn DropRng,
+    world: &World,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
     // `:34635-34638` — the speed latch.
     if p.local_ai[1] == 0.0 {
@@ -937,7 +947,9 @@ pub(crate) fn ai_nurse_syringe(
     // `is_town_npc_flag` is `is_town_npc_like` MINUS the Skeleton
     // Merchant (453), which the C# kills the syringe on.
     let Some(h) = host.filter(|h| h.hp > 0 && h.kind.is_town_npc_flag()) else {
+        // A04-0147 / `:34675` — `Kill()` emits the 584 dust burst inline.
         kill(p);
+        emit_nurse_death_dust(p, rng, world, dust, dust_ctx);
         return;
     };
     let zero4 = crate::projectile::npc_center(h);
@@ -955,7 +967,11 @@ pub(crate) fn ai_nurse_syringe(
     let overlap =
         hx < px + p.w as i32 && px < hx + hw as i32 && hy < py + p.h as i32 && py < hy + hh as i32;
     if value10.length() < num821 || overlap {
+        // A04-0147 / `:34647` -> `Kill_Inner` `:77917-77924`: `Kill()`'s
+        // ten-dust-4 burst (60 draws) runs BEFORE `HealEffect`'s two
+        // placement jitters at `:34657`.
         kill(p);
+        emit_nurse_death_dust(p, rng, world, dust, dust_ctx);
         let mut num822 = h.max_hp - h.hp;
         if num822 > 20 {
             num822 = 20;
@@ -986,6 +1002,37 @@ pub(crate) fn ai_nurse_syringe(
         value10.y += 1.0;
         p.vel = Vec2::lerp(p.vel, value10, 0.04);
         p.rot += p.vel.x * 0.05;
+    }
+}
+
+/// A04-0147 — `Kill_Inner`'s type-584 arm (`Projectile.cs:77917-77924`):
+/// ten dust-4, alpha 100, scale 0.8, colour (250, 20, 120, 240); each
+/// `new_dust` spends the six `Dust.cs:177-197` internals on `rng`. Emitted
+/// inline at the AI's `Kill()` call so it precedes the catch's `HealEffect`
+/// placement jitters (`CombatText.cs:88-89`); `kill_dust_emitted` keeps the
+/// death hook's deferred snapshot lane off the slot (no second drain).
+fn emit_nurse_death_dust(
+    p: &mut Projectile,
+    rng: &mut dyn DropRng,
+    world: &World,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+) {
+    p.kill_dust_emitted = true;
+    let mut d = crate::projectile_dust::ProjDust { pool: dust, ctx: dust_ctx, rng: &mut *rng };
+    for _ in 0..10 {
+        d.new_dust(
+            world,
+            p.pos,
+            p.w as i32,
+            p.h as i32,
+            4,
+            0.0,
+            0.0,
+            100,
+            tr_core::particles::Color::new(250, 20, 120, 240),
+            0.8,
+        );
     }
 }
 
@@ -1166,6 +1213,14 @@ mod tests {
         n.max_hp = 400;
         n.hp = 400;
         n
+    }
+
+    /// A04-0147 — run the 584 AI arm with a scratch live dust pool + ctx.
+    fn nurse_tick(p: &mut Projectile, host: Option<&mut Npc>, rng: &mut dyn DropRng) {
+        let w = world();
+        let mut dust = tr_core::particles::DustPool::new();
+        let c = dust_ctx(&w);
+        ai_nurse_syringe(p, host, rng, &w, &mut dust, &c);
     }
 
     /// The three orb rows + the 576 laser row (`Projectile.cs:6182-6190`,
@@ -1961,12 +2016,12 @@ mod tests {
         let mut rng = census();
         let mut p = proj(584);
         p.vel = Vec2::new(5.0, 0.0);
-        ai_nurse_syringe(&mut p, None, &mut rng);
+        nurse_tick(&mut p, None, &mut rng);
         assert!(!p.active, "no host -> Kill");
         assert_eq!(p.local_ai[1], 5.0, "the speed latch ran first");
         let mut zombie = host_npc(crate::npc::NpcKind::Zombie, 1200.0, 1000.0);
         let mut p = proj(584);
-        ai_nurse_syringe(&mut p, Some(&mut zombie), &mut rng);
+        nurse_tick(&mut p, Some(&mut zombie), &mut rng);
         assert!(!p.active, "a non-town host -> Kill");
     }
 
@@ -1983,7 +2038,7 @@ mod tests {
         p.pos = Vec2::new(1000.0, 1000.0);
         p.local_ai[1] = 6.0;
         let mut rng = census();
-        ai_nurse_syringe(&mut p, Some(&mut nurse), &mut rng);
+        nurse_tick(&mut p, Some(&mut nurse), &mut rng);
         assert!(!p.active, "the catch kills the syringe");
         assert_eq!(nurse.hp, 220, "min(50, 20) = 20");
         // The HealEffect intent: the host's hitbox + the healed amount +
@@ -1993,19 +2048,21 @@ mod tests {
         assert_eq!((hx, hy), (nurse.x, nurse.y), "the NPC rect, not the centre");
         let (nw, nh) = nurse.size();
         assert_eq!((hw, hh), (nw, nh));
-        // The two placement jitters were drawn at the catch on this slot's
-        // stream (CensusRng returns min).
+        // A04-0147 — the 584 `Kill()` ten-dust-4 burst (10 × 6 draws) leads
+        // the stream, and the two placement jitters follow at the catch
+        // (CensusRng returns min).
+        assert_eq!(rng.ranges.len(), 62, "60 Kill-burst draws then 2 jitters");
         assert_eq!(
-            rng.ranges,
+            rng.ranges[60..].to_vec(),
             vec![
                 (-((nw * 0.5) as i32), (nw * 0.5) as i32 + 1),
                 (-((nh * 0.5) as i32), (nh * 0.5) as i32 + 1)
             ],
-            "the two HealLife placement draws, inline at the catch"
+            "the two HealLife placement draws, inline at the catch after the Kill burst"
         );
         assert_eq!(jx, -((nw * 0.5) as i32));
         assert_eq!(jy, -((nh * 0.5) as i32));
-        // A full-health host: no heal, no text, no draws.
+        // A full-health host: no heal, no text; only the Kill burst draws.
         let mut nurse = host_npc(crate::npc::NpcKind::Nurse, 1002.0, 1000.0);
         nurse.max_hp = 250;
         nurse.hp = 250;
@@ -2013,10 +2070,10 @@ mod tests {
         p.pos = Vec2::new(1000.0, 1000.0);
         p.local_ai[1] = 6.0;
         let mut rng = census();
-        ai_nurse_syringe(&mut p, Some(&mut nurse), &mut rng);
+        nurse_tick(&mut p, Some(&mut nurse), &mut rng);
         assert_eq!(nurse.hp, 250, "no missing life -> no heal");
         assert!(p.wants_heal_text.is_none(), "no heal -> no text");
-        assert!(rng.ranges.is_empty(), "no heal -> no placement draws");
+        assert_eq!(rng.ranges.len(), 60, "no heal -> only the Kill burst draws");
         // A small wound heals exactly the wound.
         let mut nurse = host_npc(crate::npc::NpcKind::Nurse, 1002.0, 1000.0);
         nurse.max_hp = 250;
@@ -2025,7 +2082,7 @@ mod tests {
         p.pos = Vec2::new(1000.0, 1000.0);
         p.local_ai[1] = 6.0;
         let mut rng = census();
-        ai_nurse_syringe(&mut p, Some(&mut nurse), &mut rng);
+        nurse_tick(&mut p, Some(&mut nurse), &mut rng);
         assert_eq!(nurse.hp, 250, "min(7, 20) = 7");
         assert_eq!(p.wants_heal_text.map(|r| r.4), Some(7));
         // c1897 a07-061 — `NPC.HealEffect(int)` truncates the float position
@@ -2038,7 +2095,7 @@ mod tests {
         p.pos = Vec2::new(1000.0, 1000.0);
         p.local_ai[1] = 50.0; // wide latch: catch by distance
         let mut rng = census();
-        ai_nurse_syringe(&mut p, Some(&mut nurse), &mut rng);
+        nurse_tick(&mut p, Some(&mut nurse), &mut rng);
         assert_eq!(nurse.hp, 220);
         let (hx, hy, _, _, amount, _, _) = p.wants_heal_text.expect("the heal text");
         assert_eq!(amount, 20);
@@ -2047,6 +2104,54 @@ mod tests {
             (1002.0, 1000.0),
             "int-truncated NPC position (NPC.cs:78388), not the float 1002.75/1000.25"
         );
+    }
+
+    /// A04-0147 / `Projectile.cs:34647` -> `Kill_Inner` `:77917-77924`: the
+    /// 584 catch's `Kill()` ten-dust-4 burst (10 x 6 `Dust.cs:177-197`
+    /// internals) runs BEFORE `HealEffect`'s two CombatText placement
+    /// jitters (`CombatText.cs:88-89`), and the slot is flagged so the death
+    /// hook does not drain the deferred 584 arm a second time.
+    #[test]
+    fn a04_0147_nurse_syringe_kill_dust_precedes_heal_jitter() {
+        let w = world();
+        let mut dust = tr_core::particles::DustPool::new();
+        let c = dust_ctx(&w);
+        let mut nurse = host_npc(crate::npc::NpcKind::Nurse, 1002.0, 1000.0);
+        nurse.max_hp = 250;
+        nurse.hp = 200;
+        let mut p = proj(584);
+        p.pos = Vec2::new(1000.0, 1000.0);
+        p.local_ai[1] = 6.0;
+        let mut rng = census();
+        ai_nurse_syringe(&mut p, Some(&mut nurse), &mut rng, &w, &mut dust, &c);
+        assert!(!p.active, "the catch kills the syringe");
+        assert!(p.kill_dust_emitted, "the AI Kill burst is emitted inline");
+        let (nw, nh) = nurse.size();
+        let mut want: Vec<(i32, i32)> = Vec::new();
+        for _ in 0..10 {
+            // 8x8 box -> Next(4), Next(4), Next(-20,21) x2, Next(3), scale Next(-20,21).
+            want.extend_from_slice(&[(0, 4), (0, 4), (-20, 21), (-20, 21), (0, 3), (-20, 21)]);
+        }
+        want.push((-((nw * 0.5) as i32), (nw * 0.5) as i32 + 1));
+        want.push((-((nh * 0.5) as i32), (nh * 0.5) as i32 + 1));
+        assert_eq!(rng.ranges, want, "60 Kill-burst draws precede the 2 jitters");
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 10, "ten dust-4 bodies");
+        for d in active {
+            assert_eq!(d.dust_type, 4);
+            assert_eq!(d.alpha, 100);
+            assert_eq!(d.color, tr_core::particles::Color::new(250, 20, 120, 240));
+            // CensusRng scale draw returns -20 -> 1 + (-0.20) = 0.8, times the 0.8 arg.
+            assert!((d.scale - 0.64).abs() < 1e-6, "scale arg 0.8 (got {})", d.scale);
+        }
+        // The no-host Kill takes the same inline path.
+        let mut p = proj(584);
+        let mut rng = census();
+        let mut dust = tr_core::particles::DustPool::new();
+        ai_nurse_syringe(&mut p, None, &mut rng, &w, &mut dust, &c);
+        assert!(p.kill_dust_emitted);
+        assert_eq!(rng.ranges.len(), 60, "no-host Kill: the ten-dust burst only");
+        assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 10);
     }
 
     /// `:34661-34670` — the seek: the Y floor (value.Y = max(value.Y,
@@ -2064,7 +2169,7 @@ mod tests {
         let (_, nh) = nurse.size();
         nurse.y = p.pos.y + p.h * 0.5 - nh * 0.5;
         let mut rng = census();
-        ai_nurse_syringe(&mut p, Some(&mut nurse), &mut rng);
+        nurse_tick(&mut p, Some(&mut nurse), &mut rng);
         assert!(p.active, "outside the latch radius");
         // dir = (1, 0) * 6 = (6, 0); Y floor: max(0, 2) = 2, then ++ = 3.
         // vel = lerp((6,2), (6,3), 0.04) = (6, 2.04).
@@ -2091,7 +2196,7 @@ mod tests {
         p.pos = Vec2::new(110.0 * 16.0 - p.w, 50.0 * 16.0);
         p.vel = Vec2::new(8.0, 0.0);
         p.penetrate = 3;
-        p.syringe_move(&w);
+        p.syringe_move(&mut w, &mut census(), 0);
         assert!(p.active, "the wall hit does NOT kill the 584");
         // `num17 = last.Length() (8) / velocity.Length() (6)`; the -0.75x
         // reflected X is divided through: 6 / (8 / 6) = 4.5.
@@ -2111,16 +2216,64 @@ mod tests {
         p.penetrate = 1;
         p.vel = Vec2::new(8.0, 0.0);
         p.pos = Vec2::new(110.0 * 16.0 - p.w, 50.0 * 16.0);
-        p.syringe_move(&w);
+        p.syringe_move(&mut w, &mut census(), 0);
         assert_eq!(p.penetrate, 0, "the fourth contact spends the last penetrate");
         // An unblocked move is the plain `position += velocity` integrate.
         let mut free = proj(584);
         free.pos = Vec2::new(100.0, 100.0);
         free.vel = Vec2::new(3.0, -2.0);
-        free.syringe_move(&w);
+        free.syringe_move(&mut w, &mut census(), 0);
         assert_eq!(free.vel, Vec2::new(3.0, -2.0), "unblocked: velocity unchanged");
         assert_eq!(free.pos, Vec2::new(103.0, 98.0), "unblocked: pos += vel");
         assert_eq!(free.penetrate, 3, "unblocked: no penetrate spent");
+    }
+
+    /// A04-0047 — a blocked 584 move runs the `HandleMovement` prologue
+    /// (`Projectile.cs:17926-18001`): the `Main.rand.Next(3)` draw, the 484
+    /// rolling-cactus cut and (on roll 0) the CrackedBricks cut, then the
+    /// 584 bounce (`:18140-18163`); a free move draws and cuts nothing.
+    #[test]
+    fn a04_0047_syringe_blocked_move_runs_cut_prologue_and_next3() {
+        let mut w = world();
+        let wall = w.index(110, 50);
+        w.tiles[wall] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[wall].flags |= tr_core::tile::FLAG_ACTIVE;
+        // The blocked cut box (pos + pre-bounce velocity (6,0)) spans tiles
+        // x 109..110, y 49..50: the 484 at (110,49), cracked 481 at (109,49)
+        // (the starting box (109,50) stays empty so the wall at (110,50) is
+        // the clean blocking face).
+        let cactus = w.index(110, 49);
+        w.tiles[cactus] = tr_core::tile::Tile { kind: 484, ..Default::default() };
+        w.tiles[cactus].flags |= tr_core::tile::FLAG_ACTIVE;
+        let cracked = w.index(109, 49);
+        w.tiles[cracked] = tr_core::tile::Tile { kind: 481, ..Default::default() };
+        w.tiles[cracked].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut p = proj(584);
+        p.owner = 0;
+        p.friendly = true;
+        p.damage = 10;
+        p.pos = Vec2::new(110.0 * 16.0 - p.w, 50.0 * 16.0);
+        p.vel = Vec2::new(8.0, 0.0);
+        p.penetrate = 3;
+        let mut rng = census();
+        p.syringe_move(&mut w, &mut rng, 0);
+        assert_eq!(rng.ranges, vec![(0, 3)], "the blocked move spends Next(3)");
+        assert!(!w.tile(110, 49).unwrap().active(), "484 rolling cactus cut");
+        assert!(!w.tile(109, 49).unwrap().active(), "cracked bricks cut on roll 0");
+        assert!(
+            (p.vel.x + 4.5).abs() < 1e-4,
+            "the 584 bounce still runs after the prologue"
+        );
+        // Free move: no Next(3) draw.
+        let mut free = proj(584);
+        free.owner = 0;
+        free.friendly = true;
+        free.damage = 10;
+        free.pos = Vec2::new(100.0, 100.0);
+        free.vel = Vec2::new(3.0, -2.0);
+        let mut free_rng = census();
+        free.syringe_move(&mut w, &mut free_rng, 0);
+        assert!(free_rng.ranges.is_empty(), "a free move draws nothing");
     }
 
     /// c17732/c17737 — the volley/seek normalisations use XNA's exact

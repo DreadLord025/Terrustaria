@@ -209,18 +209,14 @@ pub(crate) fn horizon_phase(moon_phase: i32, day: bool, time: f64) -> usize {
     phase as usize
 }
 
-/// `Main.UpdateAtmosphereTransparencyToSkyColor` (`Main.cs:64901-64905`): the
-/// depth factor the horizon visibilities ride. `y` is the camera centre in
-/// world pixels (`Main.cs:63687`).
-pub(crate) fn atmosphere_factor(y: f32, world_surface: f64, max_tiles_x: i32) -> f32 {
-    // `Main.cs:64903-64905`: the numerator computes in f32, the division by
-    // `worldSurface / 5.0` in f64, the result casts back to f32 before the
-    // clamps (the `tr_core::sky::atmosphere_transparency` shape).
-    let n = max_tiles_x as f32 / 4200.0;
-    let numer = y / 16.0 - (65.0 + 10.0 * n * n);
-    let atmo = (numer as f64 / (world_surface / 5.0)) as f32;
-    atmo.clamp(0.0, 1.0)
-}
+/// `Main.UpdateAtmosphereTransparencyToSkyColor` (`Main.cs:64901-64917`): the
+/// depth factor the horizon visibilities ride. The formula lives in
+/// `tr_core::sky::atmosphere_transparency`; A07-0223 removed the local
+/// `atmosphere_factor` copy (it regrouped `10*n*n` as `(10*n)*n` and skipped
+/// the C# `if (gameMenu || netMode == 2) atmo = 1f;` override). Every caller
+/// applies the override itself: `world_sim::weather::weather_atmo`, the
+/// music-env `atmo` in `app/frame/world.rs::music_phase`, and the sky draw's
+/// `App::atmo` (`app/frame/draw.rs`, which also uses `atmo_input_y`).
 
 /// `NextHorizonRenderer.GetVisibilities` (`NextHorizonRenderer.cs:199-239`):
 /// the sunrise/sunset light-tint strengths, verbatim in f32 (the C# floats).
@@ -718,6 +714,22 @@ pub(crate) fn draw_underworld_background(
     // flash (`DrawSurfaceBG_DrawChangeOverlay(12)`, `Main.cs:54138`).
     flash_power: f32,
     background_enabled: bool,
+    // A07-0224 / `Main.cs:54129-54136`, `:54232`: the `SkyManager` band inputs
+    // the C# `DrawUnderworldBackground` re-emits after `ResetDepthTracker`
+    // (the same set `draw_surface_bg` threads) plus the `mapFullscreen` gate
+    // of the trailing `DrawRemainingDepth`.
+    map_fullscreen: bool,
+    sky_color: [f32; 3],
+    surface_px: f32,
+    game_menu: bool,
+    ambience: &[crate::ambience::SkyEntity],
+    lookups: &crate::assets::Lookups,
+    amb_ctx: &crate::ambience::SkyDrawCtx<'_>,
+    event_skies: &crate::event_skies::EventSkies,
+    slime_sky: Option<&crate::slime_sky::SlimeSky>,
+    sandstorm_sky: Option<&crate::render::sandstorm_sky::SandstormSky>,
+    sandstorm_severity: f32,
+    lantern_sky: &crate::render::lantern_sky::LanternSky,
 ) {
     if !background_enabled {
         return; // `Main.cs:65774`
@@ -754,8 +766,99 @@ pub(crate) fn draw_underworld_background(
     let underworld_layer = world.height - 200;
     let ids = super::underworld_bg::underworld_bg_set(world.underworld_bg_style as i32);
     let black_uv = sky.black_tile.map_or([0.0; 4], |t| t.uv);
+    // A07-0224 / `Main.cs:54129`, `:54136`, `:54232`: the C#
+    // `DrawUnderworldBackground` resets the `SkyManager` depth tracker at
+    // entry (`SkyManager.ResetDepthTracker`), every
+    // `DrawUnderworldBackgroundLayer` emits `DrawToDepth(1f / vector.X)`
+    // (`vector.X = 1 / (layer*2 + 3)` → minDepth 11, 9, 7, 5, 3) BEFORE pushing
+    // the layer, and the trailing `if (!mapFullscreen) DrawRemainingDepth`
+    // flushes the rest. Re-emit the same active-sky bands `draw_surface_bg`
+    // dispatches (ambience, party balloons, slime sky, sandstorm tint, lantern
+    // sky) on a fresh tracker.
+    let origin = camera - screen * 0.5 / zoom;
+    let screen_logical = logical_screen(screen, zoom);
+    let mut amb_last = f32::INFINITY;
+    let mut party_last = f32::INFINITY;
+    let mut lantern_last = f32::INFINITY;
+    let draw_bands = |r: &mut SpriteRenderer,
+                      min_depth: f32,
+                      amb_last: &mut f32,
+                      party_last: &mut f32,
+                      lantern_last: &mut f32| {
+        let band_max = *amb_last;
+        crate::ambience::draw_range_min(r, ambience, lookups, amb_ctx, min_depth, amb_last);
+        if *party_last > min_depth {
+            crate::event_skies::draw_balloons_band(
+                r,
+                event_skies,
+                lookups,
+                camera,
+                zoom,
+                screen,
+                origin,
+                screen_logical,
+                game_menu,
+                sky_color,
+                surface_px,
+                min_depth,
+                *party_last,
+            );
+            *party_last = min_depth;
+        }
+        if let Some(ss) = slime_sky {
+            ss.draw_band(
+                r,
+                &sky.slime_sky,
+                camera,
+                zoom,
+                screen,
+                origin,
+                sky_color,
+                min_depth,
+                band_max,
+                game_menu,
+            );
+        }
+        if let Some(sand) = sandstorm_sky {
+            let max_depth = if band_max == f32::INFINITY {
+                f32::MAX
+            } else {
+                band_max
+            };
+            sand.draw(
+                r,
+                camera,
+                zoom,
+                [screen.x, screen.y],
+                sky_color,
+                sandstorm_severity,
+                min_depth,
+                max_depth,
+            );
+        }
+        if *lantern_last > min_depth {
+            lantern_sky.draw(
+                r,
+                lookups,
+                camera,
+                zoom,
+                screen,
+                origin,
+                screen_logical,
+                world.world_surface,
+                global_time,
+                min_depth,
+                *lantern_last,
+            );
+            *lantern_last = min_depth;
+        }
+    };
     // `Main.cs:54130-54132`: `for (num = 4; num >= 0; num--)` — far to near.
     for layer in (0..5).rev() {
+        // `Main.cs:54152`, `:54232`: `num2 = layer*2 + 3`, `vector.X = 1 / num2`,
+        // `SkyManager.Instance.DrawToDepth(spriteBatch, 1f / vector.X)`.
+        let min_depth = (layer * 2 + 3) as f32;
+        draw_bands(r, min_depth, &mut amb_last, &mut party_last, &mut lantern_last);
         let Some(tex) = sky.underworld[layer] else {
             continue; // the sheet for this style/id did not decode
         };
@@ -781,6 +884,16 @@ pub(crate) fn draw_underworld_background(
             &plan,
             Some(&tex),
             black_uv,
+        );
+    }
+    // `Main.cs:54134-54136`: `if (!mapFullscreen) { SkyManager.Instance.DrawRemainingDepth(spriteBatch); }`
+    if !map_fullscreen {
+        draw_bands(
+            r,
+            f32::NEG_INFINITY,
+            &mut amb_last,
+            &mut party_last,
+            &mut lantern_last,
         );
     }
     // `Main.cs:54138`: the underworld's style-change overlay is area 12, drawn
@@ -1408,11 +1521,19 @@ fn draw_hallow_holy_pair(
     }
 }
 
-/// `Main.bgTopY` for the sky/sun/moon/fog plane (`Main.cs:62040-62044`):
-/// `(-screenPosition.Y) / (worldSurface*16 - 600) * 200`, forced to 0 in the
-/// front end (`Main.gameMenu || netMode == 2`). B09.
-fn sky_plane_top_y(view_top: f32, world_surface: f64, game_menu: bool) -> i32 {
-    if game_menu {
+/// `Main.bgTopY` for the sky/sun/moon plane (`Main.cs:63745-63749`):
+/// `(-screenPosition.Y) / (worldSurface*16 - 600) * 200`, forced to 0 when
+/// `Main.gameMenu || netMode == 2` (front end or listen-server host). B09;
+/// A06-0040: `game_menu` stays the bare `Main.gameMenu` (it also drives the
+/// front-end layout and the `:64624`/`:64648` checks), while `server_host`
+/// carries only the `netMode == 2` term into the `bgTopY` pin.
+pub(crate) fn sky_plane_top_y(
+    view_top: f32,
+    world_surface: f64,
+    game_menu: bool,
+    server_host: bool,
+) -> i32 {
+    if game_menu || server_host {
         0
     } else {
         tr_core::sky::sky_bg_top_y(view_top, world_surface)
@@ -1536,23 +1657,32 @@ fn star_trail_offset(fall_speed: [f32; 2], j: f32, zoom: f32) -> [f32; 2] {
 /// `Main.ShouldDrawSurfaceBackground` (`Main.cs:61306-61318`):
 /// `(!remixWorld || (gameMenu && !WorldGen.remixWorldGen)) &&
 /// (!WorldGen.remixWorldGen || !WorldGen.drunkWorldGen)`, then false while
-/// the fullscreen map is open. `WorldGen.remixWorldGen`/`drunkWorldGen` are
-/// generation-only flags (set in `GenerateWorld`, reset in its `finally`,
-/// `WorldGen.cs:11123-11130`), false on every draw, so the draw-time
-/// predicate is `(!remix || game_menu) && !map_fullscreen`: a remix world's
-/// front end still draws its surface background.
+/// the fullscreen map is open. A07-0225: `remix_world_gen`/`drunk_world_gen`
+/// are the generation-only `WorldGen` statics (the running `WorldLoad` job's
+/// REMIX/DRUNK bits, `app::generation_seed_flags`; false outside it).
+/// `WorldGen.Reset` sets `Main.remixWorld = remixWorldGen`
+/// (`WorldGen.cs:11147`), so the sentinel menu world takes the remix arm while
+/// a remix generation runs; outside generation the predicate reduces to
+/// `(!remix || game_menu) && !map_fullscreen` (a remix world's front end still
+/// draws its surface background).
 pub(crate) fn should_draw_surface_background(
     remix: bool,
     game_menu: bool,
     map_fullscreen: bool,
+    remix_world_gen: bool,
+    drunk_world_gen: bool,
 ) -> bool {
-    (!remix || game_menu) && !map_fullscreen
+    let remix_world = remix || remix_world_gen;
+    (!remix_world || (game_menu && !remix_world_gen))
+        && (!remix_world_gen || !drunk_world_gen)
+        && !map_fullscreen
 }
 
 /// The star-game hit branch's state (`Main.cs:64874-64886`): `Main.mouseX/Y`
 /// under `PlayerInput.SetZoom_Background()` (`Main.cs:63736`) — the logical
-/// `sceneArea` frame `vector2` lives in — `Main.starGame` (the port's
-/// `SeedFlags::ZENITH`), `Main.starsHit`, and the handles the two `PlaySound`s
+/// `sceneArea` frame `vector2` lives in — `Main.starGame` (A07-0105: the
+/// port's generation-only Everything/ZENITH signal, `app::star_game_active`),
+/// `Main.starsHit`, and the handles the two `PlaySound`s
 /// need (`Main.rand` stream + audio). `None` on the capture path (the capture
 /// never owns the live RNG/audio and never plays the star game).
 pub(crate) struct StarHitCtx<'a> {
@@ -1783,7 +1913,9 @@ pub(crate) fn draw_sky(
     // (`DrawUnderworldBackground`, `Main.cs:54123-54140`) reads it.
     game_zoom: f32,
     screen: Vec2,
-    world: &World,
+    // A07-0155: `&mut` — `DrawSunAndMoon` decays `sunModY`/`moonModY`
+    // (`Main.cs:64698-64699`) inside this pass under its own gates.
+    world: &mut World,
     cloud_field: &crate::cloud::CloudField,
     sky: &SkyAssets,
     // W4-g70 lane 8: the LIVE star pool (`Star.cs`) — the per-tick twinkle/
@@ -1909,6 +2041,11 @@ pub(crate) fn draw_sky(
     // front-end layout (scAdj 0, the 180/0 pushBGTopHack pair, the fixed
     // forest/mountain tops) and `bgTopY = 0` for the sky plane.
     game_menu: bool,
+    // A06-0040: `Main.netMode == 2` (the listen-server host, `NetRole::Host`).
+    // Only the `Main.bgTopY` pin (`Main.cs:63746-63748`: `gameMenu || netMode == 2`)
+    // reads it; every other `gameMenu` check in this pass stays the bare
+    // `Main.gameMenu` (`:64624`, `:64648`, the horizon kill).
+    server_host: bool,
     // `Lighting.GlobalBrightness` (`Lighting.cs:109-116`) — threaded to the
     // underground backdrop's brightness ramp (1.2, or 1.0 while blinded).
     global_brightness: f32,
@@ -1916,6 +2053,18 @@ pub(crate) fn draw_sky(
     // the background-zoomed mouse, `starGame`, `starsHit`, the audio handle
     // and the `Main.rand` stream. `None` when no live hit may fire.
     star_hit: Option<StarHitCtx<'_>>,
+    // A07-0106 / `WorldGen.cs:11123`, `:11141`: `WorldGen.drunkWorldGen` —
+    // the generation-only flag (the running `WorldLoad` job's DRUNK bit),
+    // never the persisted `world.seeds` bit. Feeds the menu visibility kill
+    // (`NextHorizonRenderer.cs:235-238`) and the SmileyMoon swap
+    // (`Main.cs:64679`).
+    drunk_world_gen: bool,
+    // A07-0225 / `WorldGen.cs:11129`, `:11147`: `WorldGen.remixWorldGen` —
+    // the generation-only flag (the running `WorldLoad` job's REMIX bit),
+    // never the persisted `world.seeds` bit. Skips the day sun
+    // (`Main.cs:64624`) and `ShouldDrawSurfaceBackground` (`:61309`) while a
+    // remix world generates.
+    remix_world_gen: bool,
 ) {
     // Back-range sprites pushed by this pass are compensated at the tail
     // (`compensate_back_projection`); remember where this pass starts.
@@ -1942,7 +2091,8 @@ pub(crate) fn draw_sky(
     // space (`DrawSurfaceBG` uses `screenPosition` directly).
     let world_surface_px = (world.world_surface as f32 * TILE_PX).max(1.0);
     let view_top = camera.y - screen.y * 0.5 / zoom;
-    let bg_top_y = sky_plane_top_y(view_top, world.world_surface, game_menu) as f32;
+    let bg_top_y =
+        sky_plane_top_y(view_top, world.world_surface, game_menu, server_host) as f32;
     // `Main.cs:62045-62051`: the gradient + horizon run only while the view is
     // at/above the surface (`screenPosition.Y < worldSurface*16 + 16`) and not
     // on the fullscreen map.
@@ -1987,6 +2137,8 @@ pub(crate) fn draw_sky(
             world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
             game_menu,
             false,
+            remix_world_gen,
+            drunk_world_gen,
         )
     {
         // `:62080`: `HorizonRenderer.DrawHorizon()` right after the sheet (it
@@ -2009,7 +2161,8 @@ pub(crate) fn draw_sky(
             mushroom_influence,
             eclipse,
             game_menu,
-            world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK),
+            // A07-0106: `WorldGen.drunkWorldGen`, generation-only.
+            drunk_world_gen,
         );
     }
 
@@ -2053,12 +2206,17 @@ pub(crate) fn draw_sky(
     // Sunglasses Sun2 + Extra_280 overlay, the Smiley/Pumpkin/Snow moons),
     // the byte-exact colour chain and the `DrawSun` flare quads.
     if !map_fullscreen && view_top / TILE_PX < world.world_surface as f32 + 2.0 {
-        let bg_top_y = sky_plane_top_y(view_top, world.world_surface, game_menu);
+        let bg_top_y = sky_plane_top_y(view_top, world.world_surface, game_menu, server_host);
         let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
-        let drunk = world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK);
-        if is_day && !(remix && !game_menu) {
-            // `:64624-64627`: `if ((remixWorld && !gameMenu) || remixWorldGen) return;`
-            // — a remix world's FRONT END still runs the day-sun branch.
+        // A07-0106 / `Main.cs:64679`, `NextHorizonRenderer.cs:235-238`:
+        // `WorldGen.drunkWorldGen` is generation-only (`WorldGen.cs:11123`,
+        // `:11141`); the persisted DRUNK bit must not drive the SmileyMoon or
+        // the menu visibility kill.
+        let drunk = drunk_world_gen;
+        // A07-0225 / `:64624-64627`: `if ((remixWorld && !gameMenu) ||
+        // WorldGen.remixWorldGen) return;` — a remix world's FRONT END still
+        // runs the day-sun branch, but a RUNNING remix generation skips it.
+        if is_day && !((remix && !game_menu) || remix_world_gen) {
             if let Some(sun_tex) = sky.sun {
                 let mut body = celestial_body_device(
                     clock_time,
@@ -2272,6 +2430,17 @@ pub(crate) fn draw_sky(
                 );
             }
         }
+        // A07-0155 / `Main.cs:64698-64699`: `DrawSunAndMoon` decays both drag
+        // offsets (* 0.999) after the body/hit-rect reads, and only after its
+        // remix-day early return (`:64624-64627`). The enclosing gate is the
+        // C# call site (`:63756` !mapFullscreen, `:63795` view top above
+        // `worldSurface + 2`), so a map frame, a deep-underground view or a
+        // daytime remix world in-game leaves the offsets untouched. A07-0225:
+        // the `remixWorldGen` early return (`:64624`) also skips the decay.
+        if !(is_day && ((remix && !game_menu) || remix_world_gen)) {
+            world.sun_mod_y = tr_core::sky::celestial_mod_y_decay(world.sun_mod_y);
+            world.moon_mod_y = tr_core::sky::celestial_mod_y_decay(world.moon_mod_y);
+        }
     }
 
     // `DrawSurfaceBG_BackMountainsStep1/2` + the front biome chains —
@@ -2344,6 +2513,9 @@ pub(crate) fn draw_sky(
         game_menu,
         None,
         Vec2::ONE,
+        // A07-0225: `WorldGen.remixWorldGen` / `WorldGen.drunkWorldGen`.
+        remix_world_gen,
+        drunk_world_gen,
     );
 
     // `Main.cs:61300-61303`: `if (!mapFullscreen) { SkyManager.Instance.DrawRemainingDepth(...); }`
@@ -2365,6 +2537,19 @@ pub(crate) fn draw_sky(
         global_time,
         flash_power[12],
         background_enabled,
+        // A07-0224: the `SkyManager` bands + the `mapFullscreen` flush gate.
+        map_fullscreen,
+        sky_color,
+        surface_px,
+        game_menu,
+        ambience,
+        lookups,
+        &amb_ctx,
+        event_skies,
+        slime_sky,
+        sandstorm_sky,
+        sandstorm_severity,
+        lantern_sky,
     );
     // `Main.DrawBackground_SurfaceTransitionBackground`,
     // `Main.DrawBackground_DirtBackground`, `DrawBackground_DrawUnderworldBlackBox`,
@@ -2379,6 +2564,9 @@ pub(crate) fn draw_sky(
         // `InitTargets` clamp against `_renderTargetMaxSize`.
         let off_screen_range =
             crate::render::bg::live_offscreen_range(screen, r.draw_to_screen());
+        // A07-0051: `Main.drawToScreen`, live from the renderer (Retro/Trippy
+        // lighting at 1x zoom).
+        let draw_to_screen = r.draw_to_screen();
         draw_background(
             r,
             camera,
@@ -2400,6 +2588,7 @@ pub(crate) fn draw_sky(
             background_enabled,
             global_brightness,
             off_screen_range,
+            draw_to_screen,
         );
     }
 
@@ -2647,6 +2836,12 @@ pub(crate) fn draw_surface_bg(
     // `Main.cs:58432-58438`: `vector7 = (screenWidth, screenHeight) / (num6, num7)`
     // — the cloud-position multiplier the capture head applies (`Vec2::ONE` live).
     cloud_scale: Vec2,
+    // A07-0225 / `WorldGen.cs:11129`, `:11147`: the generation-only
+    // `WorldGen.remixWorldGen`/`WorldGen.drunkWorldGen` statics of the running
+    // `WorldLoad` job (false outside generation; capture never generates).
+    // Feed `should_draw_surface_background` (`Main.cs:61309`).
+    remix_world_gen: bool,
+    drunk_world_gen: bool,
 ) {
     // `Main.DrawCapture` (`Main.cs:58384-58421`): under the capture transform
     // the pushes map `local` to `origin + scale * local` (the logical layout
@@ -2747,7 +2942,15 @@ pub(crate) fn draw_surface_bg(
     // `Main.ShouldDrawSurfaceBackground` (`Main.cs:61306-61318`): false on a
     // remix world in-game (true on its front end, `game_menu`) and while the
     // fullscreen map is open.
-    let should_draw_surface = should_draw_surface_background(remix, game_menu, map_fullscreen);
+    // A07-0225: the generation-only `remixWorldGen`/`drunkWorldGen` terms feed
+    // the same predicate (`Main.cs:61309`).
+    let should_draw_surface = should_draw_surface_background(
+        remix,
+        game_menu,
+        map_fullscreen,
+        remix_world_gen,
+        drunk_world_gen,
+    );
     // The block from `Main.cs:61023` (`!drunkWorldGen && flag &&
     // screenPosition.Y/16 <= worldSurface + 10`), inside `BackgroundEnabled`,
     // carries the storm banks, the mountain steps and the closer clouds.
@@ -2908,6 +3111,10 @@ pub(crate) fn draw_surface_bg(
         );
     }
     horizon_layer(r, 1); // `:61003` — after `DrawClouds_Distant`
+    // A07-0107 / `Main.cs:61004-61011`: the `SkyManager.Instance["Martian"]`
+    // activate/deactivate edge on `invasionType == 4` is not ported — the
+    // `MartianSky` effect (UFO `Extra_5`/`Extra_6` + glow masks 90/91, its own
+    // update/draw and RNG) and its assets are absent. Documented skip.
     // `DrawSurfaceBG` positions every layer from `screenPosition.Y` alone; anchoring
     // them to the surface of the camera's own column made the whole skyline jump
     // whenever the camera crossed a hill, so the horizon follows the world's average
@@ -2978,7 +3185,9 @@ pub(crate) fn draw_surface_bg(
                 screen,
                 &t,
                 1.65,
-                0.09,
+                // A07-0188 / `Main.cs:61053`: `bgParallax = 0.09000000357627869`
+                // (the C# `0.09f` literal widened to double).
+                0.09000000357627869,
                 far_top,
                 false,
                 tint,
@@ -3332,19 +3541,25 @@ pub(crate) fn draw_surface_bg(
         // `bgTopY` (`Main.cs:60996`).
         (2.0, 0.15, magic * 1200.0 + 1190.0 + sc_adj)
     };
-    // `Main.cs:61568` (`DrawSurfaceBG_BackMountainsStep2`) calls
+    // A07-0226 / `Main.cs:61568` (`DrawSurfaceBG_BackMountainsStep2`) calls
     // `UpdateOceanWaterLineForAmbience` (`Main.cs:61644-61663`), setting
     // `AmbientSkyDrawCache.OceanLineInfo = (bgTopY + GetLayerYOffset(oceanBG)
     // + num2 * bgScale, bgAlphaFarBackLayer[3])`; the fading ambience
     // entities read it in `GetColor` (`AmbientSky.cs:76-85`, `:165-168`).
+    // Step2 is reached only through `if (BackgroundEnabled)` (`:61185-61187`)
+    // inside the `!drunkWorldGen && flag && +10-tile` block
+    // (`mountains_block`), so the update stays inside that gate: with
+    // backgrounds off C# never runs Step2 and leaves the cache untouched (the
+    // port's per-draw `amb_ctx` keeps its initial `(0.0, 0.0)`, no ocean fade,
+    // rather than recomputing from the plain head `step2_top`).
     let ocean_bg = world.ocean_bg();
-    amb_ctx.ocean_line.set((
-        step2_top
-            + layer_y_offset(ocean_bg)
-            + crate::render::bg::ocean_water_line_offset(ocean_bg) * step2_scale,
-        bg_alpha_far[3],
-    ));
     if mountains_block {
+        amb_ctx.ocean_line.set((
+            step2_top
+                + layer_y_offset(ocean_bg)
+                + crate::render::bg::ocean_water_line_offset(ocean_bg) * step2_scale,
+            bg_alpha_far[3],
+        ));
         // Step2's own `+16 px` gate (`Main.cs:61570-61573`), like Step1's.
         let hills_visible = view_top < world_surface_px + TILE_PX;
         // `Main.cs:61562-61566`: the front end sets `bgStartX -= 500` once for
@@ -3875,7 +4090,7 @@ pub(crate) fn draw_surface_bg(
             FrontLayer {
                 // `1.2f / this.bgParallax` runs *after* `SetBackgroundOffsets`, so
                 // the divisor is the overridden parallax.
-                depth: 1.2 / hallow[0].parallax,
+                depth: 1.2 / hallow[0].parallax as f32,
                 ..hallow[0]
             },
             hallow[1],
@@ -4026,7 +4241,8 @@ pub(crate) fn draw_surface_bg(
         // recolours each row. `num5` is a fresh `Main.rand.Next(28, 42)` per row
         // (`:61681`, `:61746`, `:61809`); the port derives it from the frame
         // counter instead of consuming `Main.rand`, so the draw path stays out of
-        // the sim's RNG streams (documented in `docs/ANALYSIS.md`).
+        // the sim's RNG streams (documented in `docs/ANALYSIS.md`; A07-0108
+        // keeps that documented deviation).
         let mushroom_alpha = bg_alpha_front[9];
         let mut mushroom = front_layers(
             world.mushroom_bg(),
@@ -4171,8 +4387,12 @@ pub(crate) fn draw_surface_bg(
             // both operands are logical px (int `screenHeight`, the sheet
             // height), lifted to the framebuffer class `push_screen` expects (B2).
             let height = (screen_logical.y + 210.0).max(fog.h) * zoom;
-            // `:61290`: the fog re-derives the same `bgTopY` as the head.
-            let fog_top = sky_plane_top_y(view_top, world.world_surface, game_menu) as f32;
+            // `:61290`: the fog re-derives `bgTopY` with the raw formula — it
+            // has no `gameMenu || netMode == 2` pin there (only the DoDraw
+            // head `:63746-63749` pins it; this block is already `!game_menu`),
+            // so a host's fog stays camera-anchored while the head is 0
+            // (A06-0040).
+            let fog_top = tr_core::sky::sky_bg_top_y(view_top, world.world_surface) as f32;
             let sky_bytes = [
                 (tint[0] * 255.0) as i32 as u8,
                 (tint[1] * 255.0) as i32 as u8,
@@ -4396,8 +4616,15 @@ mod w4_g71_surface_variant_tests {
             [Some(sheet()); 3],
             -150.0,
         );
-        assert_eq!((m[0].k, m[0].top, m[0].parallax), (1800.0, 1550.0, 0.26));
-        assert_eq!((m[1].k, m[1].top, m[1].parallax), (2400.0, 1750.0, 0.35));
+        // A07-0188: the C# literals are `0.26f`/`0.35f` widened to double.
+        assert_eq!(
+            (m[0].k, m[0].top, m[0].parallax),
+            (1800.0, 1550.0, 0.25999999046325684)
+        );
+        assert_eq!(
+            (m[1].k, m[1].top, m[1].parallax),
+            (2400.0, 1750.0, 0.3499999940395355)
+        );
     }
 
     #[test]
@@ -4722,11 +4949,188 @@ mod cloud_star_tests {
         assert_eq!(noon, [255, 255, 255]);
     }
 
+    /// A07-0223 / `Main.cs:64903-64917`: the duplicate `atmosphere_factor`
+    /// helper is deleted; callers use `tr_core::sky::atmosphere_transparency`
+    /// (C# `num *= num` then `10f * num`) and apply the `gameMenu` force-1
+    /// override (the port has no dedicated-server process; Host & Play is the
+    /// C# `netMode == 1` client, A09-0068).
     #[test]
-    fn atmosphere_factor_clamps_to_the_unit_range() {
-        // Deep underground saturates at 1, high sky bottoms out at 0.
-        assert_eq!(atmosphere_factor(3000.0, 300.0, 4200), 1.0);
-        assert_eq!(atmosphere_factor(0.0, 300.0, 4200), 0.0);
+    fn a07_0223_atmo_uses_core_formula_and_menu_override() {
+        // Non-4200 world: `(10*n)*n` vs `10*(n*n)` is free to round differently;
+        // the shared core computes the C# order.
+        let ws = 200.0f64;
+        let y = 1800.0f32;
+        let mut num = 6400i32 as f32 / 4200.0;
+        num *= num;
+        let expect = (((y / 16.0) - (65.0 + 10.0 * num)) as f64 / (ws / 5.0)) as f32;
+        assert!(expect > 0.0 && expect < 1.0, "{expect}");
+        assert_eq!(
+            tr_core::sky::atmosphere_transparency(y, ws, 6400),
+            expect.clamp(0.0, 1.0)
+        );
+
+        let sky_src = include_str!("sky.rs");
+        assert!(
+            // Split so this witness cannot match its own literal.
+            !sky_src.contains(&["fn atmosphere", "_factor("].concat()),
+            "the duplicate atmo helper must stay deleted"
+        );
+        let weather_src = include_str!("../world_sim/weather.rs").replace("\r\n", "\n");
+        let atmo_fn = &weather_src[weather_src.find("fn weather_atmo(").unwrap()..];
+        let atmo_fn = &atmo_fn[..atmo_fn.find("\n}\n").unwrap()];
+        assert!(atmo_fn.contains("tr_core::sky::atmosphere_transparency("));
+        assert!(atmo_fn.contains("if game_menu || is_host {"));
+        let world_src = include_str!("../app/frame/world.rs").replace("\r\n", "\n");
+        let music_start = world_src.find("pub(super) fn music_phase(").unwrap();
+        let music = &world_src[music_start..];
+        let music = &music[..music.find("fn npcs_phase(").unwrap()];
+        assert!(
+            music.contains("tr_core::sky::atmosphere_transparency("),
+            "the music env reads the shared core formula"
+        );
+        assert!(
+            music.contains("let atmo = if game_menu {"),
+            "the music env applies the gameMenu force-1 override"
+        );
+        assert!(music.contains("atmo,\n"), "the music env takes the local atmo");
+    }
+
+    /// A07-0226 / `Main.cs:61185-61187`, `:61568`: `UpdateOceanWaterLineForAmbience`
+    /// runs only inside `DrawSurfaceBG_BackMountainsStep2`, which is reached only
+    /// under `if (BackgroundEnabled)` inside the `!drunkWorldGen && flag &&
+    /// +10-tile` block (`mountains_block` in the port). With backgrounds off the
+    /// port must not recompute `amb_ctx.ocean_line` from the plain-head `step2_top`.
+    #[test]
+    fn a07_0226_ocean_line_updated_only_inside_step2_gate() {
+        let src = include_str!("sky.rs").replace("\r\n", "\n");
+        let step2 = src
+            .find("let (step2_scale, step2_parallax, step2_top) =")
+            .expect("step2 table");
+        let rest = &src[step2..];
+        let set_at = rest.find("amb_ctx.ocean_line.set(").expect("ocean_line.set");
+        let gate_at = rest[..set_at]
+            .rfind("if mountains_block {")
+            .expect("mountains_block gate");
+        assert!(
+            !rest[gate_at..set_at].contains("\n    }\n"),
+            "ocean_line.set must sit inside the mountains_block gate \
+             (background_enabled && should_draw_surface && !drunk && bg_block)"
+        );
+        // Still runs before the first Step2 row (C# `:61568` before `:61574+`).
+        let after = &rest[set_at..];
+        let first_row = after
+            .find("if hills_visible && far_forest > 0.0 {")
+            .expect("first Step2 row");
+        assert!(
+            !after[..first_row].contains("\n    }\n"),
+            "ocean_line.set must precede the Step2 layer rows, inside the gate"
+        );
+    }
+
+    /// A07-0225 / `Main.cs:61306-61318`, `:64624`, `WorldGen.cs:11147`:
+    /// `ShouldDrawSurfaceBackground`'s generation-only `remixWorldGen`/
+    /// `drunkWorldGen` terms and the day-sun/decay `remixWorldGen` early return
+    /// are live while the running `WorldLoad` job generates a remix world
+    /// (`WorldGen.Reset` sets `Main.remixWorld = remixWorldGen`, so the
+    /// sentinel menu world still takes the remix arm).
+    #[test]
+    fn a07_0225_remix_world_gen_gates_sun_and_surface_background() {
+        // (remix, game_menu, map_fullscreen, remix_world_gen, drunk_world_gen)
+        let sd = should_draw_surface_background;
+        assert!(sd(false, false, false, false, false), "ordinary in-game draw");
+        assert!(!sd(false, false, true, false, false), "fullscreen map veto");
+        assert!(!sd(true, false, false, false, false), "remix world in-game");
+        assert!(sd(true, true, false, false, false), "remix front end still draws");
+        // Remix generation in the menu: sentinel world has no REMIX seed, but
+        // `remixWorldGen` makes `Main.remixWorld` true in C# → false.
+        assert!(!sd(false, true, false, true, false), "remix worldgen in menu");
+        assert!(!sd(true, true, false, true, false), "remix worldgen on a remix world");
+        // `(!remixWorldGen || !drunkWorldGen)`: remix+drunk generation is off.
+        assert!(!sd(false, true, false, true, true), "remix+drunk worldgen");
+        // Drunk-only generation leaves ShouldDrawSurfaceBackground true (the
+        // `!drunkWorldGen` term belongs to the callers, e.g. `Main.cs:61023`).
+        assert!(sd(false, true, false, false, true), "drunk-only generation");
+
+        let sky_src = include_str!("sky.rs").replace("\r\n", "\n");
+        let sky_at = sky_src.find("pub(crate) fn draw_sky(").unwrap();
+        let sky_body = &sky_src[sky_at..];
+        // Split literals so the scan cannot match this test's own text.
+        let sun_gate = ["is_day && !((remix && !game_menu) ", "|| remix_world_gen)"].concat();
+        let decay_gate = ["is_day && ((remix && !game_menu) ", "|| remix_world_gen)"].concat();
+        assert!(
+            sky_body.contains(&sun_gate),
+            "day sun skips during remix worldgen (`Main.cs:64624`)"
+        );
+        assert!(
+            sky_body.contains(&decay_gate),
+            "drag decay skips during the same early return (`Main.cs:64698`)"
+        );
+        let surface_at = sky_src.find("pub(crate) fn draw_surface_bg(").unwrap();
+        let surface_body = &sky_src[surface_at..];
+        assert!(surface_body.contains(&["remix_world", "_gen,"].concat()));
+        assert!(surface_body.contains(&["drunk_world", "_gen,"].concat()));
+
+        let draw_src = include_str!("../app/frame/draw.rs").replace("\r\n", "\n");
+        let call_at = draw_src.find("draw_sky(").unwrap();
+        let call_end = draw_src[call_at..]
+            .find("\n                    );\n")
+            .expect("end of draw_sky call")
+            + call_at;
+        let call = &draw_src[call_at..call_end];
+        assert!(
+            call.contains("generation_flags.contains(tr_core::seeds::SeedFlags::REMIX),"),
+            "draw_sky receives the running job's REMIX bit"
+        );
+        let ramp_at = draw_src.find("let gen_remix =").expect("cloud ramp gate");
+        let ramp = &draw_src[ramp_at..ramp_at + 900.min(draw_src.len() - ramp_at)];
+        assert!(ramp.contains("should_draw_surface_background("));
+        assert!(ramp.contains("gen_remix,") && ramp.contains("gen_drunk,"));
+    }
+
+    /// A07-0224 / `Main.cs:54129-54136`, `:54232`: `DrawUnderworldBackground`
+    /// resets the `SkyManager` depth tracker, emits `DrawToDepth(1f / vector.X)`
+    /// (`vector.X = 1 / (layer*2 + 3)` → 11, 9, 7, 5, 3) before each hell
+    /// layer, and flushes the rest (`DrawRemainingDepth`) only when
+    /// `!mapFullscreen`.
+    #[test]
+    fn a07_0224_underworld_background_emits_sky_bands() {
+        let src = include_str!("sky.rs").replace("\r\n", "\n");
+        let at = src.find("pub(crate) fn draw_underworld_background(").unwrap();
+        let rest = &src[at..];
+        let body = &rest[..rest.find("\n}\n").expect("function end")];
+        // Fresh tracker + every active-sky band the surface pass dispatches.
+        assert!(body.contains("let mut amb_last = f32::INFINITY;"));
+        assert!(body.contains("let mut party_last = f32::INFINITY;"));
+        assert!(body.contains("let mut lantern_last = f32::INFINITY;"));
+        for band in [
+            "crate::ambience::draw_range_min(",
+            "crate::event_skies::draw_balloons_band(",
+            "ss.draw_band(",
+            "sand.draw(",
+            "lantern_sky.draw(",
+        ] {
+            assert!(body.contains(band), "missing band {band}");
+        }
+        // `DrawUnderworldBackgroundLayer`: `num2 = layer*2 + 3`, `1f / (1/num2)`.
+        assert!(body.contains("let min_depth = (layer * 2 + 3) as f32;"));
+        let bands_at = body
+            .find("draw_bands(r, min_depth, &mut amb_last, &mut party_last, &mut lantern_last);")
+            .expect("per-layer band dispatch");
+        let push_at = body.find("super::bg_target::push_underworld_layer(").unwrap();
+        assert!(
+            bands_at < push_at,
+            "DrawToDepth runs before the layer's sprites (`Main.cs:54232` then `:54248`)"
+        );
+        // Trailing `if (!mapFullscreen) DrawRemainingDepth` (`Main.cs:54134-54136`).
+        let flush_at = body
+            .find("if !map_fullscreen {\n        draw_bands(")
+            .expect("trailing DrawRemainingDepth under !mapFullscreen");
+        let overlay_at = body.find("draw_change_overlay(").unwrap();
+        assert!(flush_at < overlay_at, "flush precedes the area-12 overlay");
+        assert!(body[flush_at..overlay_at].contains("f32::NEG_INFINITY,"));
+        // Depth thresholds for the five hell layers (4..=0): 11, 9, 7, 5, 3.
+        let depths: Vec<f32> = (0..5).rev().map(|l| (l * 2 + 3) as f32).collect();
+        assert_eq!(depths, vec![11.0, 9.0, 7.0, 5.0, 3.0]);
     }
 
     #[test]
@@ -5017,6 +5421,79 @@ mod cloud_star_tests {
 #[cfg(test)]
 mod j5_sky_fix_tests {
     use super::*;
+
+    fn call_body<'a>(src: &'a str, needle: &str) -> &'a str {
+        let at = src.find(needle).expect("call present");
+        let rest = &src[at..];
+        let open = needle.rfind('(').expect("call paren");
+        let mut depth = 0i32;
+        let mut end = rest.len();
+        for (i, &b) in rest.as_bytes().iter().enumerate().skip(open) {
+            match b {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = i;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        &rest[..end]
+    }
+
+    /// A06-0040: `Main.cs:63745-63749` — `Main.bgTopY` is pinned to 0 when
+    /// `gameMenu || netMode == 2` (front end OR the listen-server host), while
+    /// single-player (netMode 0) and clients (netMode 1) keep the
+    /// camera-derived value. `draw_sky` keeps the host term separate from
+    /// `game_menu` (the `:64624`/`:64648` checks read bare `gameMenu`).
+    #[test]
+    fn a06_0040_host_pins_bg_top_y_to_zero() {
+        let world_surface = 400.0f64;
+        let view_top = world_surface as f32 * 16.0 - 600.0; // raw bgTopY = -200
+        assert_eq!(sky_plane_top_y(view_top, world_surface, false, false), -200);
+        assert_eq!(sky_plane_top_y(view_top, world_surface, true, false), 0);
+        // Host & Play: gameMenu false, netMode == 2.
+        assert_eq!(sky_plane_top_y(view_top, world_surface, false, true), 0);
+        // The fog block re-derives the raw formula (`:61290`, no pin).
+        assert_eq!(tr_core::sky::sky_bg_top_y(view_top, world_surface), -200);
+        let sky_src = include_str!("sky.rs").replace("\r\n", "\n");
+        let sig = sky_src.find("pub(crate) fn draw_sky(").expect("draw_sky");
+        let sig_tail = &sky_src[sig..];
+        let sig_end = sig_tail.find(") {").expect("signature end");
+        assert!(sig_tail[..sig_end].contains("server_host: bool,"));
+        let body_start = sig + sig_end;
+        let body_end = sky_src[body_start..]
+            .find("\n}\n")
+            .map_or(sky_src.len(), |n| body_start + n);
+        let body = &sky_src[body_start..body_end];
+        assert_eq!(
+            body.matches("sky_plane_top_y(view_top, world.world_surface, game_menu, server_host)")
+                .count(),
+            2,
+            "the sky-sheet and sun/moon bgTopY reads both thread the host pin"
+        );
+        assert!(
+            sky_src.contains(concat!(
+                "let fog_top = tr_core::sky::",
+                "sky_bg_top_y(view_top, world.world_surface) as f32;"
+            )),
+            "the fog re-derives the raw formula (:61290, no host pin)"
+        );
+        let fx_src = include_str!("screen_fx.rs").replace("\r\n", "\n");
+        assert!(
+            fx_src.contains("crate::render::sky::sky_plane_top_y("),
+            "the lens flare anchors to LastCelestialBodyPosition's pinned bgTopY"
+        );
+        let draw_src = include_str!("../app/frame/draw.rs").replace("\r\n", "\n");
+        let call = call_body(&draw_src, "draw_sky(");
+        assert!(
+            call.contains("matches!(self.net, crate::app::NetRole::Host(_))"),
+            "the live draw_sky call threads the netMode == 2 host term"
+        );
+    }
 
     /// J5-2: the 1400 px `Background_0` sheet hangs from `bgTopY` at natural
     /// height (`Main.cs:63762-63768`), so the WHOLE sheet is visible from a
@@ -5620,5 +6097,180 @@ mod j5_sky_fix_tests {
             - crate::render::bg::ieee_remainder(drift_x * 0.17f32, num16 as f32)
             - (num16 / 2) as f32) as i32 as f32;
         assert_eq!(old, -17.0, "the pre-fix f32 phase drifts 1 px");
+    }
+}
+
+/// A07 M331 (audit-07 MED wave): the generation-only `WorldGen` statics
+/// (`drunkWorldGen`, `Main.starGame`) and the documented deviations that
+/// stay unported (HorizonClouds misc shader, MartianSky, mushroom glow RNG).
+#[cfg(test)]
+mod a07_m331_tests {
+    use super::*;
+
+    fn body_of<'a>(src: &'a str, name: &str) -> &'a str {
+        let start = src.find(name).expect("function present");
+        let rest = &src[start..];
+        let end = rest.find("\n}\n").expect("function end");
+        &rest[..end]
+    }
+
+    fn call_body<'a>(src: &'a str, needle: &str) -> &'a str {
+        let at = src.find(needle).expect("call present");
+        let rest = &src[at..];
+        let open = needle.rfind('(').expect("call paren");
+        let mut depth = 0i32;
+        let mut end = rest.len();
+        for (i, &b) in rest.as_bytes().iter().enumerate().skip(open) {
+            match b {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = i;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        &rest[..end]
+    }
+
+    /// A07-0104 — `NextHorizonRenderer.cs:327-361`: `CloudsEnd`'s
+    /// `GameShaders.Misc["HorizonClouds"]` shading is not ported (no
+    /// misc-shader infrastructure; documented deviation in ANALYSIS "Clouds
+    /// and stars"). The cloud passes still draw the byte-chain colours.
+    #[test]
+    fn a07_0104_horizon_clouds_shader_stays_documented_deviation() {
+        let src = include_str!("sky.rs").replace("\r\n", "\n");
+        assert!(src.contains("GameShaders.Misc[\"HorizonClouds\"]"));
+        assert!(src.contains("the documented deviation"));
+        let pass = body_of(&src, "fn draw_cloud_pass(");
+        assert!(pass.contains("draw_cloud_color("));
+        assert!(!pass.contains("miscShaderData"));
+    }
+
+    /// A07-0105 — `WorldGen.cs:11238-11241`, `Main.cs:64613-64616`:
+    /// `Main.starGame` is set only for the Everything seed while generation
+    /// runs and is cleared on the first non-generating draw, so it must
+    /// come from the running `WorldLoad` job's ZENITH bit, never from the
+    /// persisted `world.seeds` flag.
+    #[test]
+    fn a07_0105_star_game_is_generation_only() {
+        use crate::app::flow::FrontScreen;
+        use crate::ui::world_load::WorldLoadState;
+        use tr_core::seeds::SeedFlags;
+
+        assert!(!crate::app::star_game_active(None, None));
+        assert!(!crate::app::star_game_active(
+            None,
+            Some(SeedFlags::from(SeedFlags::ZENITH)),
+        ));
+        let plain = FrontScreen::WorldLoad(Box::new(WorldLoadState::new()));
+        assert!(!crate::app::star_game_active(Some(&plain), None));
+        let mut state = WorldLoadState::new();
+        state.flags.zenith_world = true;
+        let zenith = FrontScreen::WorldLoad(Box::new(state));
+        assert!(crate::app::star_game_active(Some(&zenith), None));
+        assert!(crate::app::star_game_active(
+            Some(&plain),
+            Some(SeedFlags::from(SeedFlags::ZENITH)),
+        ));
+        assert!(!crate::app::star_game_active(
+            Some(&plain),
+            Some(SeedFlags::from(SeedFlags::DRUNK | SeedFlags::REMIX)),
+        ));
+
+        let draw = include_str!("../app/frame/draw.rs").replace("\r\n", "\n");
+        assert!(!draw.contains("star_game: world"));
+        assert!(!draw.contains("let star_game = seeds.contains("));
+        assert!(draw.contains("let generation_flags = crate::app::generation_seed_flags("));
+        assert!(draw.contains("star_game: generation_flags"));
+        assert!(draw.contains("gen_flags.contains(tr_core::seeds::SeedFlags::ZENITH)"));
+        let weather = include_str!("../world_sim/weather.rs").replace("\r\n", "\n");
+        assert!(!weather.contains("world.seeds.contains(tr_core::seeds::SeedFlags::ZENITH)"));
+        assert!(weather.contains("gen_flags.contains(tr_core::seeds::SeedFlags::ZENITH)"));
+        let projectiles = include_str!("../world_sim/projectiles.rs").replace("\r\n", "\n");
+        assert!(projectiles.contains("crate::app::star_game_active("));
+        let frame = include_str!("../app/frame.rs").replace("\r\n", "\n");
+        assert!(frame.contains("crate::app::star_game_active("));
+        assert!(!frame.contains("set_star_game(self.world.seeds.contains("));
+        let scan = include_str!("../world_sim/scene_scan.rs").replace("\r\n", "\n");
+        assert!(scan.contains(
+            "star_game: generation_flags.contains(tr_core::seeds::SeedFlags::ZENITH)"
+        ));
+    }
+
+    /// A07-0106 — `NextHorizonRenderer.cs:235-238`, `WorldGen.cs:11123`,
+    /// `:11141`: `GetVisibilities`' `gameMenu && drunkWorldGen` kill reads
+    /// the generation-only flag (never the persisted DRUNK seed).
+    #[test]
+    fn a07_0106_drunk_world_gen_is_generation_only() {
+        // Pure kill gate: only `game_menu && drunk` zeroes the pair.
+        let (mut sunset, mut sunrise) =
+            horizon_visibilities(50400.0, true, 1.0, 0.0, 0.0, false);
+        let base = (sunset, sunrise);
+        assert!(base.0 > 0.0);
+        menu_visibility_kill(&mut sunset, &mut sunrise, true, false);
+        assert_eq!((sunset, sunrise), base, "persisted DRUNK must not kill");
+        menu_visibility_kill(&mut sunset, &mut sunrise, true, true);
+        assert_eq!((sunset, sunrise), (0.0, 0.0));
+        let (mut night_sunset, mut night_sunrise) = (1.0f32, 1.0f32);
+        menu_visibility_kill(&mut night_sunset, &mut night_sunrise, false, true);
+        assert_eq!((night_sunset, night_sunrise), (1.0, 1.0), "in-game keeps drawing");
+
+        let src = include_str!("sky.rs").replace("\r\n", "\n");
+        let sky = body_of(&src, "pub(crate) fn draw_sky(");
+        assert!(!sky.contains("world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK)"));
+        assert!(sky.contains("drunk_world_gen: bool,"));
+        assert!(sky.contains("let drunk = drunk_world_gen;"));
+        let horizon = body_of(&src, "pub(crate) fn draw_horizon(");
+        assert!(!horizon.contains("world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK)"));
+
+        let draw = include_str!("../app/frame/draw.rs").replace("\r\n", "\n");
+        assert!(
+            draw.matches("generation_flags.contains(tr_core::seeds::SeedFlags::DRUNK)")
+                .count()
+                >= 2,
+            "draw.rs modify_horizon_light + draw_sky pass the generation-only flag"
+        );
+        let horizon_light = call_body(&draw, "crate::render::sky::modify_horizon_light(");
+        assert!(!horizon_light.contains("world.seeds"));
+        assert!(horizon_light.contains("generation_flags.contains(tr_core::seeds::SeedFlags::DRUNK)"));
+        let sky_call = call_body(&draw, "draw_sky(");
+        assert!(sky_call.contains("generation_flags.contains(tr_core::seeds::SeedFlags::DRUNK)"));
+        let scan = include_str!("../world_sim/scene_scan.rs").replace("\r\n", "\n");
+        assert!(!call_body(&scan, "crate::render::sky::modify_horizon_light(")
+            .contains("world.seeds"));
+        assert!(scan.contains("generation_flags.contains(tr_core::seeds::SeedFlags::DRUNK)"));
+        let capture = include_str!("../app/capture_render.rs").replace("\r\n", "\n");
+        assert!(!call_body(&capture, "crate::render::sky::draw_horizon(")
+            .contains("SeedFlags::DRUNK"));
+    }
+
+    /// A07-0107 — `Main.cs:61004-61011`: the `Martian` sky activation edge
+    /// stays unported: `MartianSky` (UFO `Extra_5`/`Extra_6` + glow masks
+    /// 90/91, its own update/draw/RNG) and its assets are absent.
+    #[test]
+    fn a07_0107_martian_sky_activation_remains_unported() {
+        let src = include_str!("sky.rs").replace("\r\n", "\n");
+        let surface = body_of(&src, "pub(crate) fn draw_surface_bg(");
+        assert!(surface.contains("A07-0107"));
+        // (split so this witness does not match its own test name)
+        assert!(!src.contains(["mod ", "martian", "_sky"].concat().as_str()));
+        let assets = include_str!("../assets.rs").replace("\r\n", "\n");
+        assert!(!assets.contains(["\"Extra", "_5\""].concat().as_str()));
+        assert!(!assets.contains(["\"Extra", "_6\""].concat().as_str()));
+    }
+
+    /// A07-0108 — `Main.cs:61681`: the mushroom glow's `Main.rand.Next(28, 42)`
+    /// stays the documented deviation (the draw path never advances the
+    /// simulation RNG stream; ANALYSIS "Deviation (Mushroom glow RNG)").
+    #[test]
+    fn a07_0108_mushroom_glow_rng_stays_documented_deviation() {
+        let src = include_str!("sky.rs").replace("\r\n", "\n");
+        let surface = body_of(&src, "pub(crate) fn draw_surface_bg(");
+        assert!(surface.contains("next_rand(&mut seed)"));
+        assert!(surface.contains("A07-0108"));
     }
 }

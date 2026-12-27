@@ -75,14 +75,20 @@ fn new_dust_census(rng: &mut dyn DropRng, dust_id: i32) {
 /// the rect-rect `Colliding(base.Hitbox, localPlayer.Hitbox)` gate, the
 /// `DamageVar(damage, 0f - luck)` roll and the non-PVP `Hurt`
 /// (`flag = !hostile && type != 949` is FALSE for the 949, `:15053` — so
-/// `playerIndex = -1`, `pvp = false`). The shot does NOT die (no kill in
+/// `playerIndex = -1`, `pvp = false`, and `whoAmI` is the pool slot index
+/// passed as `who_am_i`). The shot does NOT die (no kill in
 /// this method; `penetrate = -1`). `FixedSelfDamageForPlayers[949]` is
 /// null (`ProjectileID.cs:342-422` — rockets + 1117 only), `trap` is false
 /// (the deadMansSweater halving + trapDebuffSource never fire), and
 /// `StatusPlayer` has no 949 arm (`:12108+`). `ownerHitCheck` is false
 /// (the stock default). Returns whether a hit landed (the C# `Hurt > 0`
 /// gate — the port's `hurt_with_source` bool).
-fn self_hurt_players(p: &mut Projectile, player: &mut Player, rng: &mut dyn DropRng) -> bool {
+fn self_hurt_players(
+    p: &mut Projectile,
+    player: &mut Player,
+    rng: &mut dyn DropRng,
+    who_am_i: usize,
+) -> bool {
     // `:15036` — `!localPlayer.active`, `dead`, `immune`, the box overlap.
     // The port's `Player` has no `active` field (one always-present local
     // player): the caller's `Some(pl)` binding IS the active player, so
@@ -127,14 +133,25 @@ fn self_hurt_players(p: &mut Projectile, player: &mut Player, rng: &mut dyn Drop
     // (`player.center >= from_x → +1`); feeding `player.center −
     // hit_direction` reproduces the C#'s explicit `hitDirection` exactly
     // (including the tie: C# `!(pcx < proj_cx)` → +1 when equal).
-    // `Projectile.cs:14637`: `PlayerDeathReason.ByProjectile(owner, whoAmI)`.
-    player.next_hurt_reason =
-        Some(crate::net::PlayerDeathReason::by_projectile(p.owner as i16, 0, p.kind as i16));
+    // A04-0087 / `Projectile.cs:15053-15060`: `flag = !hostile && type != 949`;
+    // the 949 takes the false arm → `playerIndex = -1` and
+    // `PlayerDeathReason.ByProjectile(-1, whoAmI)`.
+    let player_index = if !p.hostile && p.kind != 949 {
+        p.owner as i16
+    } else {
+        -1
+    };
+    player.next_hurt_reason = Some(crate::net::PlayerDeathReason::by_projectile(
+        player_index,
+        who_am_i as i16,
+        p.kind as i16,
+    ));
     player.hurt_with_source(dmg, pcx - hit_direction as f32, rng, true, p.kind)
 }
 
 /// `AI_184_BadTorchLuck` (`Projectile.cs:43524-43559`) — one AI sub-step.
-/// `local_owner` is `Main.myPlayer`; the hurt gate reads
+/// `local_owner` is `Main.myPlayer`; `who_am_i` is the pool slot index
+/// (`base.whoAmI`, the `ByProjectile` local index). The hurt gate reads
 /// `Main.LocalPlayer.unlockedBiomeTorches` (`:43526`): once the favor is
 /// used the rain stops hurting. The movement integrate is the pool's
 /// `kill_step` (the dispatch calls it after this arm — `HandleMovement`'s
@@ -147,6 +164,7 @@ pub fn ai_184_bad_torch_luck(
     p: &mut Projectile,
     player: Option<&mut Player>,
     local_owner: u8,
+    who_am_i: usize,
     rng: &mut dyn DropRng,
     dust: &mut DustPool,
     dust_ctx: &SpawnCtx,
@@ -159,7 +177,7 @@ pub fn ai_184_bad_torch_luck(
     if p.owner == local_owner {
         if let Some(pl) = player {
             if !pl.unlocked_biome_torches {
-                self_hurt_players(p, pl, rng);
+                self_hurt_players(p, pl, rng, who_am_i);
             }
         }
     }
@@ -270,7 +288,7 @@ mod tests {
     /// pool-pressure-independent here, so a fresh pool per call matches).
     fn run_ai(p: &mut Projectile, player: Option<&mut Player>, rng: &mut dyn DropRng) {
         let (mut dust, ctx, world) = dust_fixture();
-        ai_184_bad_torch_luck(p, player, 0, rng, &mut dust, &ctx, &world, [255, 0, 0]);
+        ai_184_bad_torch_luck(p, player, 0, 0, rng, &mut dust, &ctx, &world, [255, 0, 0]);
     }
 
     fn shot(dust_id: i32, distance: f32) -> Projectile {
@@ -533,5 +551,35 @@ mod tests {
         let (aim, dist) = launch_aim(spawn, spawn);
         assert_eq!(dist, 0.0);
         assert!(aim.x.is_nan() && aim.y.is_nan());
+    }
+
+    /// A04-0087 / `Projectile.cs:15053-15060`: `flag = !hostile && type != 949`
+    /// is false for the 949 → `PlayerDeathReason.ByProjectile(-1, whoAmI)`,
+    /// not `(owner, 0)`. The net hurt reason must carry `playerIndex = -1`
+    /// and the pool slot index as the local projectile index.
+    #[test]
+    fn a04_0087_torch_god_self_hurt_reason_uses_minus_one_and_who_am_i() {
+        let (_w, mut pl) = overlapping_player();
+        let mut p = shot(6, 100.0);
+        let mut rng = UnifiedRandom::new(31);
+        let (mut dust, ctx, world) = dust_fixture();
+        ai_184_bad_torch_luck(
+            &mut p,
+            Some(&mut pl),
+            0,
+            7,
+            &mut rng,
+            &mut dust,
+            &ctx,
+            &world,
+            [255, 0, 0],
+        );
+        let reason = pl
+            .take_hurt_net()
+            .expect("the self-hurt queued its net hurt")
+            .reason;
+        assert_eq!(reason.source_player_index, -1, "949: flag is false → -1");
+        assert_eq!(reason.source_projectile_local_index, 7, "whoAmI = slot");
+        assert_eq!(reason.source_projectile_type, 949);
     }
 }

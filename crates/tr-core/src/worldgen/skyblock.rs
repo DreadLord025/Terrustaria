@@ -15,8 +15,10 @@
 //! `lowTiles`) are the runtime tile-presence scan (`ScanTiles`/`Calculate`,
 //! `:3191-3218`/`:3102-3189`) the skyblock shop/spawn conditions read; the port carries
 //! them on a struct the generator owns (the C# statics are world-global).
-//! `Calculate`'s `NetMessage.SendData(7)` (`:3187`) is a runtime sync — no
-//! worldgen effect, cited skip.
+//! `Calculate`'s `NetMessage.SendData(7)` (`:3187`) lowTiles-change sync: the
+//! runtime twin on `World` arms `world_info_sync_pending` when `low_tiles`
+//! flips (`World::scan_skyblock_low_tiles`, A06-0060) and `net_tick` broadcasts
+//! `7 WorldInfo`; `SkyblockState::calculate` returns whether `lowTiles` flipped.
 //!
 //! Wired: the pruning tables are consulted by `pipeline.rs:1627`
 //! (`pass_disabled_by_special_seeds`) and `pipeline.rs:10498` (`run_pass`).
@@ -29,13 +31,15 @@ use crate::tiledata::{TILE_COUNT, WALL_COUNT};
 use crate::world::World;
 
 /// `Skyblock.denyAllGeneration` (`WorldGen.cs:3084`) — true for every
-/// skyblock world. The 74 passes whose body gates on it (the C# anchor
+/// skyblock world. The 73 passes whose body gates on it (the C# anchor
 /// census, `AddPasses` `:11536-22689`, mapped to the port's `VANILLA_CHAIN`
 /// names). TerrainPass is a class pass with no inline gate (it always runs;
 /// the Skyblock pass clears its tiles), so it is NOT here; the `Dunes` pass is
 /// added unconditionally and runs its dungeon-setup prefix before its own
 /// `!Skyblock.denyAllGeneration` gate (`WorldGen.cs:11551-11560`), so it is
-/// body-gated in `step_dunes`, not pruned here.
+/// body-gated in `step_dunes`, not pruned here. `Cave Walls` (`:17833-17838`)
+/// pokes `Main.tileSolid` 162/226/232 before its `!denyAllGeneration` gate
+/// (A06-0116), so it is body-gated in `step_cave_walls`, not pruned here.
 pub(crate) const SKYBLOCK_DENY_ALL_PASSES: &[&str] = &[
     "Ocean Sand",                     // :11614
     "Sand Patches",                   // :11689
@@ -93,7 +97,6 @@ pub(crate) const SKYBLOCK_DENY_ALL_PASSES: &[&str] = &[
     "Gem Caves",                      // :17428
     "Moss",                           // :17472
     "Temple",                         // :17701
-    "Cave Walls",                     // :17711
     "Jungle Trees",                   // :17840
     "Quick Cleanup",                  // :17875
     "Hellforge",                      // :18187
@@ -257,8 +260,10 @@ impl SkyblockState {
     /// (`:3180-3184`: `Main.dungeonX = -1; Main.dungeonY = -1;`).
     /// `is_dungeon_tile`/`is_dungeon_wall` are the `Main.tileDungeon`/
     /// `Main.wallDungeon` sets; `skyblock_world` is `Main.skyblockWorld`.
-    /// The `NetMessage.SendData(7)` lowTiles-change sync (`:3185-3188`) is a
-    /// runtime net message — no worldgen effect, cited skip.
+    /// Returns whether `lowTiles` flipped (`:3166-3170` `bool flag = lowTiles;
+    /// ...` and `:3185-3188` `if (lowTiles != flag) NetMessage.SendData(7);`);
+    /// the runtime twin (`World::scan_skyblock_low_tiles`) arms
+    /// `World::world_info_sync_pending` on that flip (A06-0060).
     pub fn calculate(
         &mut self,
         world: &mut World,
@@ -267,7 +272,7 @@ impl SkyblockState {
         skyblock_world: bool,
         is_dungeon_tile: impl Fn(u16) -> bool,
         is_dungeon_wall: impl Fn(u16) -> bool,
-    ) {
+    ) -> bool {
         // `:3104-3110`: reset the no* flags to true.
         self.no_altars = true;
         self.no_dungeon = true;
@@ -319,10 +324,12 @@ impl SkyblockState {
         let num = max_x * max_y;
         let num2 = self.current_active_tiles as f32 / num as f32;
         self.current_active_tiles = 0;
+        let flag = self.low_tiles;
         self.low_tiles = false;
         if num2 < 0.1 && skyblock_world {
             self.low_tiles = true;
         }
+        let low_tiles_changed = self.low_tiles != flag;
         // `:3172-3179`: clear the has* arrays.
         for t in self.has_tile.iter_mut() {
             *t = false;
@@ -336,6 +343,7 @@ impl SkyblockState {
             world.dungeon_x = -1;
             world.dungeon_y = -1;
         }
+        low_tiles_changed
     }
 
     /// `Skyblock.ScanTiles` (`WorldGen.cs:3191-3218`) — count the active
@@ -1126,13 +1134,10 @@ pub(crate) fn skyblock_island(
 /// cut/breakable cells as free and uses broader anchor sets. 658 is
 /// dispatched to [`place_2xx_monolith`] because `Place2xX`'s left-column
 /// anchor ignores the registry's `TileObjectData` origin (1,2). `style` is
-/// the C# `style` argument. The placement RNG is the world's `place_rng`.
-/// `WorldGen.genRand` IS `Main.rand` (`WorldGen.cs:4445`), so the pass stream
-/// and this one are the same stream in the C#; the three target placements
-/// (`Place3x3` 220, `Place2xX` 658, `PlaceMB` 139) draw no rand, so routing
-/// through `place_rng` writes identical tiles. A future `PlaceTile` path that
-/// DOES draw must use the pass `rng`.
-fn place_object(world: &mut World, _rng: &mut super::Rng, x: i32, y: i32, kind: u16, style: i32) {
+/// the C# `style` argument. The placement RNG is the pass `genRand` stream
+/// (`rng`, `WorldGen.genRand` IS `Main.rand`, `WorldGen.cs:4445`); A06-0046
+/// threads it into `TileObject.Place`'s KillTile / SlopeTile draws too.
+fn place_object(world: &mut World, rng: &mut super::Rng, x: i32, y: i32, kind: u16, style: i32) {
     // `:60070-60073` — `PlaceTile`'s pre-clear of the inactive target cell
     // (`Tile.Clear(Tile | TilePaint | Slope)`, `Tile.cs:744-790` +
     // `ClearBlockPaintAndCoating` `:904-909`), before the dispatch. The 658
@@ -1169,7 +1174,6 @@ fn place_object(world: &mut World, _rng: &mut super::Rng, x: i32, y: i32, kind: 
     let Some(def) = crate::tileobject::def_for_tile(kind) else {
         return;
     };
-    let mut rand = std::mem::take(&mut world.place_rng);
     let instance = crate::tileobject::can_place(
         world,
         x,
@@ -1178,12 +1182,11 @@ fn place_object(world: &mut World, _rng: &mut super::Rng, x: i32, y: i32, kind: 
         style,
         1,
         None,
-        &mut rand,
+        &mut rng.0,
         world.tile_object_random_cache,
     );
-    world.place_rng = rand;
     if let Some(instance) = instance {
-        crate::tileobject::place(world, &instance);
+        crate::tileobject::place(world, &instance, &mut rng.0);
     }
 }
 
@@ -1781,7 +1784,7 @@ mod tests {
             assert!(skyblock_prunes(name, sky, micro), "{name} should prune");
             assert!(!skyblock_prunes(name, classic, micro), "{name} classic");
         }
-        assert_eq!(SKYBLOCK_DENY_ALL_PASSES.len(), 74);
+        assert_eq!(SKYBLOCK_DENY_ALL_PASSES.len(), 73);
         // Terrain is a class pass — never pruned by the skyblock arm.
         assert!(!skyblock_prunes("Terrain", sky, micro));
         // Dunes runs its unconditional dungeon-setup prefix (`WorldGen.cs:
@@ -1789,6 +1792,11 @@ mod tests {
         // `step_dunes`, not pruned here.
         assert!(!SKYBLOCK_DENY_ALL_PASSES.contains(&"Dunes"));
         assert!(!skyblock_prunes("Dunes", sky, micro));
+        // A06-0116: Cave Walls pokes `Main.tileSolid` 162/226/232 before its
+        // `!Skyblock.denyAllGeneration` gate (`WorldGen.cs:17833-17838`), so
+        // it is body-gated in `step_cave_walls`, not pruned here.
+        assert!(!SKYBLOCK_DENY_ALL_PASSES.contains(&"Cave Walls"));
+        assert!(!skyblock_prunes("Cave Walls", sky, micro));
     }
 
     /// denySomeGeneration: the eight micro-seeds each open the denySome
@@ -1875,6 +1883,27 @@ mod tests {
         assert_eq!((world.dungeon_x, world.dungeon_y), (42, 43), "dungeon present keeps the anchor");
         // The has* arrays clear after Calculate.
         assert!(!s2.has_tile[26]);
+    }
+
+    /// A06-0060 — `Skyblock.Calculate` reports a `lowTiles` flip
+    /// (`WorldGen.cs:3166-3170,3185-3188`), so the caller knows when
+    /// `NetMessage.SendData(7)` is due.
+    #[test]
+    fn a06_0060_calculate_reports_low_tiles_flip() {
+        let mut world = World::new("sky".into(), 100, 100);
+        let mut s = SkyblockState::default();
+        // Empty world: false -> true.
+        assert!(s.calculate(&mut world, 100, 100, true, |_| false, |_| false));
+        assert!(s.low_tiles);
+        // Unchanged: true -> true.
+        assert!(!s.calculate(&mut world, 100, 100, true, |_| false, |_| false));
+        // Dense (5000/10000 = 0.5 >= 0.1): true -> false.
+        s.current_active_tiles = 5000;
+        assert!(s.calculate(&mut world, 100, 100, true, |_| false, |_| false));
+        assert!(!s.low_tiles);
+        // Unchanged: false -> false.
+        s.current_active_tiles = 5000;
+        assert!(!s.calculate(&mut world, 100, 100, true, |_| false, |_| false));
     }
 
     /// c3369 / `WorldGen.cs:22993-22994`: `GenerateSkyBlockWorld` writes

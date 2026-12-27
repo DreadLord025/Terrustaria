@@ -145,6 +145,7 @@ fn lens_mouse_world(app: &App, screen: Vec2) -> Vec2 {
         app.camera,
         app.render_zoom(screen),
         screen,
+        app.player.as_ref().map_or(1.0, |p| p.grav_dir),
     )
 }
 

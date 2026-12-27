@@ -1,8 +1,8 @@
 //! World-side `Gore.NewGore*` sites, wave B: the `WorldGen.CheckPot`
 //! gore switch (`WorldGen.cs:57352-57510`, switch `:57434-57510`).
-//! WIRED — `world_sim::editing::pot_gore_drain` calls [`pot_break_gores`]
-//! per `PotEvent` from `break_tile_inner`, after the pot break sound and
-//! BEFORE the loot loop (`break_drop_events`). The C# `CheckPot` order is
+//! WIRED — `world_sim::editing::pot_break_drain` calls [`pot_break_gores`]
+//! per `PotEvent` from `break_tile_inner`, the `17` reader and the edit-kill
+//! resolver, ahead of the pot loot loop (`break_drop_events`). The C# `CheckPot` order is
 //! sound → kill loop → gore switch → `SpawnThingsFromPot`
 //! (`:57414-57433` → `:57434-57510` → `:57569`).
 //!

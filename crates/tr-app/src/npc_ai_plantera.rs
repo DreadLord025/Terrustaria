@@ -472,8 +472,10 @@ pub fn step(
         crate::npc_hit_effect_e::fungi_spore_birth_gores(npc, gore, rng, world);
         npc.local_ai[2] = 1.0;
     }
-    npc.x += npc.vx;
-    npc.y += npc.vy;
+    // A02-0098 / `NPC.cs:91733-91742` — the noGravity+noTileCollide tail
+    // (`:12381`/`:12392`): the shared raw integration (dead-band + old
+    // position/direction latch + WetCollision water-perishable strip).
+    npc.integrate_no_tile_collide(world);
 
     if npc.hp > npc.max_hp / 2 {
         // ---- phase 1 (`:32142-32249`) ----
@@ -516,7 +518,9 @@ pub fn step(
             h,
             player.x,
             player.y,
-            crate::player::WIDTH,
+            // A02-0115 / `NPC.cs:32194` — the live `Main.player[target].width`
+            // (size-changing mounts shrink it below 20).
+            player.width,
             player.height,
         );
         if npc.local_ai[3] > 0.0 {
@@ -1216,5 +1220,39 @@ mod tests {
             }
         }
         assert!(spawned && gated, "saw both the Next(60) hit and the second-gate miss");
+    }
+
+    /// A02-0115 (`NPC.cs:32194`): the phase-1 volley sight gate passes the
+    /// live `Main.player[target].width` to `Collision.CanHit`. A narrow mount
+    /// hitbox (8 px) beside a wall keeps the sampled centre in the clear
+    /// column, while the hard-coded 20-px box pushes it into the wall column.
+    #[test]
+    fn a02_0115_plantera_sight_gate_uses_the_live_player_width() {
+        let mut w = world();
+        // Solid wall column 100, rows 148..=154.
+        for ty in 148..=154 {
+            let i = w.index(100, ty);
+            w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut player = jungle_player(&w);
+        // x = 1595: centre with width 8 -> col 99 (clear); width 20 -> col 100.
+        player.x = 100.0 * 16.0 - 5.0;
+        player.y = 152.0 * 16.0 - 20.0; // centre row 152 == NPC centre row
+        player.width = 8.0;
+        let mut pl = Npc::new(NpcKind::Plantera, 90.0 * 16.0, 150.0 * 16.0, 1, 0.0);
+        pl.local_ai[1] = 80.0; // cadence fires this tick (`> 80`)
+        let mut rng = UnifiedRandom::new(0);
+        let center = pl.center();
+        step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new(), 0);
+        assert!(!pl.wants_hostile_shot.is_empty(), "narrow live width sees past the wall");
+        // The classic 20-px box is blocked by the wall column.
+        player.width = crate::player::WIDTH;
+        let mut pl2 = Npc::new(NpcKind::Plantera, 90.0 * 16.0, 150.0 * 16.0, 1, 0.0);
+        pl2.local_ai[1] = 80.0;
+        let mut rng2 = UnifiedRandom::new(0);
+        let center2 = pl2.center();
+        step(&mut pl2, &w, &player, &mut rng2, center2, &mut GorePool::new(), 0);
+        assert!(pl2.wants_hostile_shot.is_empty(), "20-px box is blocked by the wall column");
     }
 }

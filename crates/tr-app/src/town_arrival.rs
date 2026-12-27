@@ -160,6 +160,86 @@ pub(crate) fn carry_slots(
     inventory.iter().chain(coins).chain(ammo).copied().collect()
 }
 
+/// A03-0045 / `NPC.cs:7107-7252`: every `SpawnAllowed_*` loop walks all 255
+/// `Main.player` slots (`if (!player.active) continue;` / `player.active`),
+/// not only the local player. On a host each connected peer is an entry of
+/// `app.remote_players` (presence is `active`, dead peers included) holding
+/// `max_hp` (`statLifeMax`) and the `5 PlayerInventory` `PlayerItemSlotID`
+/// map. This folds one active peer into the gate inputs the caller already
+/// built for the local player:
+/// - `max_hp` takes the maximum (`SpawnAllowed_Nurse`, `:7198-7205`);
+/// - `carry` appends the peer's `inventory[0..58]` — grid 0..=49, coins
+///   50..=53, ammo 54..=57 (the `for (j < 58)` loops of Demolitionist
+///   `:7114`, ArmsDealer `:7139`, DyeTrader `:7164`, Merchant `:7224`). The
+///   Merchant's copper total is cumulative over the players (`num2` sits
+///   outside the player loop, `:7216`), so one appended slice keeps the
+///   exact sum;
+/// - `equipped_dyes` appends `GetEffectiveDye(0..10)` (`Player.cs:5739-5761`:
+///   the live dye 79..=88, else the first favorited loadout dye at
+///   920/950/980 + slot) and the five `miscDyes` (94..=98) for
+///   `SpawnAllowed_DyeTrader` `:7172-7187`.
+pub(crate) fn fold_peer_gates(
+    max_hp: &mut i32,
+    carry: &mut Vec<ItemSlot>,
+    equipped_dyes: &mut Vec<ItemSlot>,
+    peer: &crate::net::PlayerNet,
+) {
+    // `PlayerItemSlotID`: `Dye0` = 79 (10 slots), `MiscDye0` = 94 (5 slots),
+    // `Loadout1/2/3_Dye0` = 920/950/980.
+    const DYE_0: i16 = 79;
+    const MISC_DYE_0: i16 = 94;
+    const LOADOUT_DYE_BASES: [i16; 3] = [920, 950, 980];
+    let slot_of = |it: &crate::net::NetItem| -> ItemSlot {
+        if it.kind <= 0 || it.stack <= 0 {
+            crate::item::EMPTY_SLOT
+        } else {
+            ItemSlot {
+                kind: it.kind as u16,
+                count: it.stack as u32,
+                prefix: it.prefix as u16,
+                ..crate::item::EMPTY_SLOT
+            }
+        }
+    };
+    *max_hp = (*max_hp).max(peer.max_hp);
+    // `player.inventory[0..58]`: 50 grid + 4 coins + 4 ammo.
+    for i in 0..58i16 {
+        if let Some(it) = peer.inventory.get(&i) {
+            let slot = slot_of(it);
+            if !slot.is_air() {
+                carry.push(slot);
+            }
+        }
+    }
+    // `GetEffectiveDye(0..10)` (`Player.cs:5747-5761`).
+    for k in 0..crate::inv::DYE as i16 {
+        let live = peer
+            .inventory
+            .get(&(DYE_0 + k))
+            .map(|it| slot_of(it))
+            .filter(|s| !s.is_air());
+        let effective = live.or_else(|| {
+            LOADOUT_DYE_BASES.iter().find_map(|base| {
+                let it = peer.inventory.get(&(*base + k))?;
+                let s = slot_of(it);
+                (!s.is_air() && it.favorited).then_some(s)
+            })
+        });
+        if let Some(s) = effective {
+            equipped_dyes.push(s);
+        }
+    }
+    // `player.miscDyes[0..5]` (`:7180-7187`).
+    for k in 0..5i16 {
+        if let Some(it) = peer.inventory.get(&(MISC_DYE_0 + k)) {
+            let s = slot_of(it);
+            if !s.is_air() {
+                equipped_dyes.push(s);
+            }
+        }
+    }
+}
+
 /// `NPC.SpawnAllowed_Merchant` (`NPC.cs:7209-7246`): 5000 copper across the
 /// inventory (`unlockedMerchantSpawn` overrides; the port has no unlock, so
 /// the money is the whole gate). The copper sum itself is
@@ -226,8 +306,15 @@ fn resident_counts(npcs: &[Npc]) -> impl Fn(NpcKind) -> i32 + '_ {
 /// Everything the gates read besides the residents.
 pub(crate) struct ArrivalContext<'a> {
     pub(crate) world: &'a World,
+    /// The `inventory[0..58]` carry span the `SpawnAllowed_*` gates scan.
+    /// A03-0045: the caller appends each active host peer's carry
+    /// (`fold_peer_gates`), so the gates read all active players like
+    /// `NPC.cs:7107-7252`.
     pub(crate) inventory: &'a [ItemSlot],
+    /// `GetEffectiveDye(0..10)` + `miscDyes[0..5]` (`NPC.cs:7172-7187`);
+    /// the caller appends every active host peer's (`fold_peer_gates`).
     pub(crate) equipped_dyes: &'a [ItemSlot],
+    /// `statLifeMax` — the maximum over the active players (`NPC.cs:7198-7205`).
     pub(crate) max_hp: i32,
     /// `Main.rand.Next(40) == 0` for the Party Girl's roll, evaluated once per
     /// check like the C# (`Main.cs:67626-67630`).
@@ -737,6 +824,133 @@ mod tests {
         let w = World::new("t".into(), 50, 50);
         assert!(condition_holds(NpcKind::Merchant, &ctx(&w, &carry)));
         assert!(condition_holds(NpcKind::ArmsDealer, &ctx(&w, &carry)));
+    }
+
+    /// A03-0045 / `NPC.cs:7107-7252`: the `SpawnAllowed_*` loops walk all 255
+    /// active `Main.player` slots, not only the local player. `fold_peer_gates`
+    /// folds a host peer (`PlayerNet`: `max_hp` = `statLifeMax`, `inventory` =
+    /// the `5 PlayerInventory` `PlayerItemSlotID` map) into the gate inputs.
+    #[test]
+    fn a03_0045_peer_gates_open_the_npc_arrival() {
+        use crate::net::{NetItem, PlayerNet};
+        let ni = |kind: i16, stack: i16| NetItem {
+            kind,
+            stack,
+            ..NetItem::default()
+        };
+        let world = World::new("t".into(), 50, 50);
+        let local: [ItemSlot; 0] = [];
+        let mut max_hp = 100;
+        let mut carry: Vec<ItemSlot> = Vec::new();
+        let mut dyes: Vec<ItemSlot> = Vec::new();
+        let mut c = ctx(&world, &local);
+        c.residents = 4; // the DyeTrader's `num40 >= 4` term (`Main.cs:67701`)
+        assert!(!condition_holds(NpcKind::Nurse, &c));
+        assert!(!condition_holds(NpcKind::Merchant, &c));
+        assert!(!condition_holds(NpcKind::ArmsDealer, &c));
+        assert!(!condition_holds(NpcKind::Demolitionist, &c));
+        assert!(!condition_holds(NpcKind::DyeTrader, &c));
+
+        // One remote peer: 120 HP, 49 silver + 99 copper = 4999 copper, a
+        // Musket Ball in ammo slot 57 and a Bomb in grid slot 49.
+        let mut peer = PlayerNet::default();
+        peer.max_hp = 120;
+        peer.inventory.insert(50, ni(72, 49)); // 49 silver = 4900 copper
+        peer.inventory.insert(53, ni(71, 99)); // +99 copper = 4999 (short of 5000)
+        peer.inventory.insert(57, ni(97, 20)); // Musket Ball (`inventory[57]`)
+        peer.inventory.insert(49, ni(166, 1)); // Bomb (`inventory[49]`)
+        fold_peer_gates(&mut max_hp, &mut carry, &mut dyes, &peer);
+        assert_eq!(max_hp, 120, "the max statLifeMax over the active players");
+        let c = ArrivalContext {
+            max_hp,
+            inventory: &carry,
+            equipped_dyes: &dyes,
+            residents: 4,
+            ..ctx(&world, &local)
+        };
+        assert!(
+            condition_holds(NpcKind::Nurse, &c),
+            "the peer's 120 HP (`:7201`)"
+        );
+        assert!(
+            condition_holds(NpcKind::ArmsDealer, &c),
+            "the peer's ammo slot 57"
+        );
+        assert!(
+            condition_holds(NpcKind::Demolitionist, &c),
+            "the peer's grid bomb"
+        );
+        assert!(
+            !condition_holds(NpcKind::Merchant, &c),
+            "4999 copper still waits across the players"
+        );
+        assert!(!condition_holds(NpcKind::DyeTrader, &c), "no dye yet");
+
+        // The Merchant's copper total is cumulative across the players
+        // (`num2` sits outside the player loop, `NPC.cs:7216`): 1 copper on
+        // a second peer reaches 5000.
+        let mut peer2 = PlayerNet::default();
+        peer2.inventory.insert(52, ni(71, 1));
+        fold_peer_gates(&mut max_hp, &mut carry, &mut dyes, &peer2);
+        let c = ArrivalContext {
+            max_hp,
+            inventory: &carry,
+            equipped_dyes: &dyes,
+            residents: 4,
+            ..ctx(&world, &local)
+        };
+        assert!(
+            condition_holds(NpcKind::Merchant, &c),
+            "4900 + 99 + 1 = 5000"
+        );
+
+        // A dead peer is still `active` in C# (`SpawnAllowed_*` never reads
+        // `statLife`), so its slots keep counting.
+        let mut peer3 = PlayerNet::default();
+        peer3.hp = 0;
+        peer3.dead = true;
+        peer3.inventory.insert(86, ni(1007, 1)); // Red Dye at Dye0 + 7
+        fold_peer_gates(&mut max_hp, &mut carry, &mut dyes, &peer3);
+        let c = ArrivalContext {
+            max_hp,
+            inventory: &carry,
+            equipped_dyes: &dyes,
+            residents: 4,
+            ..ctx(&world, &local)
+        };
+        assert!(
+            condition_holds(NpcKind::DyeTrader, &c),
+            "the peer's live dye slot 86"
+        );
+
+        // `GetEffectiveDye(0..10)` (`Player.cs:5747-5761`) on a peer: a
+        // loadout dye (920/950/980 + slot) counts only with the favourited
+        // share bit when the live dye slot is air.
+        let mut peer4 = PlayerNet::default();
+        peer4.inventory.insert(952, ni(1007, 1)); // Loadout 1 dye slot 2
+        let mut m4 = 100;
+        let mut c4: Vec<ItemSlot> = Vec::new();
+        let mut d4: Vec<ItemSlot> = Vec::new();
+        fold_peer_gates(&mut m4, &mut c4, &mut d4, &peer4);
+        assert!(
+            !spawn_allowed_dye_trader(&c4, &d4),
+            "an unshared loadout dye is not equipped"
+        );
+        peer4.inventory.insert(
+            952,
+            NetItem {
+                favorited: true,
+                ..ni(1007, 1)
+            },
+        );
+        let mut m4 = 100;
+        let mut c4: Vec<ItemSlot> = Vec::new();
+        let mut d4: Vec<ItemSlot> = Vec::new();
+        fold_peer_gates(&mut m4, &mut c4, &mut d4, &peer4);
+        assert!(
+            spawn_allowed_dye_trader(&c4, &d4),
+            "the first favourited loadout dye counts"
+        );
     }
 
     /// I8-6 — the six seller arrival arms the ladder was missing

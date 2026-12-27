@@ -11,13 +11,16 @@
 //! `AddDamage` draws `Main.rand.NextFloat()` for the wobble direction
 //! (`:64`). The port's crack-style stream is the world-seeded
 //! `App::mine_crack_rng` (the recorded determinism deviation, ANALYSIS
-//! "The tile-crack overlay"); the wobble direction is render-only and not
-//! drawn (its `animationDirection` is never read by `DrawFreshAnimations`).
-//! Both draws are therefore OUT of this module — the sim book takes
-//! no RNG, so the mining tick adds no draws to any stream (the C#'s
-//! `Main.rand` wobble draw rides the `UpdatePlayers` swap; its absence is
-//! recorded with the other render-only deviations, ANALYSIS "The pickaxe
-//! mining census (S1-P-i29)" → Deliberate deviations). The book still tracks
+//! "The tile-crack overlay"); the wobble direction is never read by
+//! `DrawFreshAnimations` (`zero` is drawn, `:443`/`:463`) and is not drawn.
+//! Both draws are OUT of this module — the sim book takes no RNG. The
+//! `AddDamage` draw is NOT harmless to the stream: it rides the active
+//! gameplay stage stream (`UpdatePlayers` under `Player.ItemCheck`,
+//! `UpdateProjectiles` for the digtoise, the bare `Main.rand` for the `125`
+//! reader), so omitting it is an ACCEPTED RNG-order deviation, not byte
+//! stream parity (A05-0100; ANALYSIS "The pickaxe mining census (S1-P-i29)"
+//! → Deliberate deviations + the RNG order section; the every-call draw
+//! site and the `Main.rand` stage are listed there). The book still tracks
 //! WHEN the C# roll would have happened: `clear_generation` bumps in every
 //! `clear()` (`:40-44` sits inside `Clear`), so the render-side roll cannot
 //! miss a same-frame clear + reuse of one slot.
@@ -80,7 +83,11 @@ impl HitTileObject {
     /// `HitTileObject.AddDamage` (`HitTile.cs:59-65`) minus the wobble
     /// draw (module doc): the damage adds, the TTL resets to 60, and
     /// `hit_generation` bumps (the C#'s `animationTimeElapsed = 0` at
-    /// `:63` fires on every call, zero damage included).
+    /// `:63` fires on every call, zero damage included). The C# `:64`
+    /// `Main.rand.NextFloat()` consumes one draw on the caller's gameplay
+    /// stage stream (A05-0100: omitted as the recorded accepted RNG-order
+    /// deviation; only the `updateAmount: true` path past the `:193-196`
+    /// buffer-zero early-out reaches it).
     pub fn add_damage(&mut self, damage_amount: i32) {
         self.damage += damage_amount;
         self.time_to_live = TIMETOLIVE;

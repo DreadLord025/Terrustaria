@@ -200,14 +200,16 @@ impl StarField {
     /// falling. `rng` is the caller's stage stream (`Fall`'s two rolls,
     /// `Star.cs:166-167`; any `DropRng` — the aiStyle-148 dispatch passes
     /// the erased `UpdateProjectiles` stream inline, c18068).
-    /// `any_secret_seed` gates the Fall (`Star.cs:162` — the port has no
-    /// starGame).
+    /// `any_secret_seed` gates the Fall (`Star.cs:162`):
+    /// `!anySecretSeedIsActive || starGame`; `star_game` is `Main.starGame`
+    /// (the Everything seed's `SeedFlags::ZENITH`).
     pub fn star_fall(
         &mut self,
         position_x: f32,
         right_world: f32,
         rng: &mut dyn DropRng,
         any_secret_seed: bool,
+        star_game: bool,
     ) {
         let target = position_x / right_world * 1920.0;
         let mut best: Option<usize> = None;
@@ -222,9 +224,10 @@ impl StarField {
             }
         }
         if let Some(i) = best {
-            // `Star.Fall` (`:160-169`): the secret-seed gate, then the two
+            // `Star.Fall` (`:160-169`): the secret-seed gate (A10-0033:
+            // `!anySecretSeedIsActive || Main.starGame`), then the two
             // rolls — Y first (7..10), then X (−4..4).
-            if !any_secret_seed {
+            if !any_secret_seed || star_game {
                 let s = &mut self.stars[i];
                 s.fall_time = 0;
                 s.falling = true;
@@ -440,7 +443,7 @@ mod tests {
         // rightWorld 19200 → target = 9600/19200*1920 = 960 → slot 1
         // (the hidden 950 is skipped).
         let mut rng = tr_core::UnifiedRandom::new(3);
-        f.star_fall(9600.0, 19200.0, &mut rng, false);
+        f.star_fall(9600.0, 19200.0, &mut rng, false, false);
         assert!(!f.stars[0].falling);
         assert!(f.stars[1].falling);
         assert!(!f.stars[2].falling);
@@ -452,13 +455,28 @@ mod tests {
 
     #[test]
     fn secret_seeds_block_the_fall() {
-        // `Star.cs:162`: `!anySecretSeedIsActive || starGame` — the port
-        // has no starGame, so a secret seed skips the Fall body.
+        // `Star.cs:162`: `!anySecretSeedIsActive || starGame` — a secret seed
+        // without starGame skips the Fall body.
         let mut f = StarField::new(7);
         f.stars = vec![Star { x: 100.0, ..Default::default() }];
         let mut rng = tr_core::UnifiedRandom::new(3);
-        f.star_fall(1000.0, 19200.0, &mut rng, true);
+        f.star_fall(1000.0, 19200.0, &mut rng, true, false);
         assert!(!f.stars[0].falling);
+    }
+
+    #[test]
+    fn a10_0033_star_game_reopens_star_fall_on_secret_seed() {
+        // A10-0033 / `Star.cs:162`: `!anySecretSeedIsActive || Main.starGame`.
+        // An Everything/Zenith world (secret seed active + starGame) still
+        // runs Fall's body and rolls both speeds.
+        let mut f = StarField::new(7);
+        f.stars = vec![Star { x: 100.0, ..Default::default() }];
+        let mut rng = tr_core::UnifiedRandom::new(3);
+        f.star_fall(1000.0, 19200.0, &mut rng, true, true);
+        assert!(f.stars[0].falling);
+        assert_eq!(f.stars[0].fall_time, 0);
+        assert!((7.0..=10.0).contains(&f.stars[0].fall_speed_y));
+        assert!((-4.0..=4.0).contains(&f.stars[0].fall_speed_x));
     }
 
     #[test]

@@ -2,7 +2,9 @@
 //! (`Main.cs:64965-64981`) + `Main.GetChatDrawPosition` (`:64960-64963`),
 //! drawn from the `DrawInterface` head under `Main.UIScaleMatrix` while
 //! `!Main.hideUI` (`Main.cs:64039-64043` wraps the
-//! `spriteBatch.Begin`/`DrawPlayerChatBubbles`/`End` block).
+//! `spriteBatch.Begin`/`DrawPlayerChatBubbles`/`End` block). The port keeps
+//! that `!hide_ui` slot in `app/frame/draw.rs`, ahead of the combat text and
+//! popup text (`Main.cs:64045-64113`, A08-0347).
 //!
 //! The state half rides [`crate::player::OverheadMessage`]
 //! (`Player.cs:749-768`): `ChatHelper.DisplayMessage`'s author arm
@@ -13,8 +15,8 @@
 //! `Player.cs:764`) and this pass draws/measures them like
 //! `ChatManager.LayoutSnippets`/`GetStringSize`. Deferred
 //! (docs/ANALYSIS.md "Overhead chat + text wrap (W4-d121)"): the gravity-flip
-//! anchor arm (`gravDir` stays 1). The F11 gate holds: `ui/mod.rs` calls
-//! this pass only in the `!hide_ui` path (`Main.cs:64039-64043`). Remote
+//! anchor arm (`gravDir` stays 1). The F11 gate holds: `app/frame/draw.rs`
+//! calls this pass only inside `!self.hide_ui` (`Main.cs:64039-64043`). Remote
 //! players' overheads are carried by `net::PlayerNet.chat_overhead` and
 //! drawn here for every peer snapshot whose timer is live
 //! (`Main.player[i]`, i != myPlayer — `Main.cs:64967-64970`).
@@ -70,6 +72,7 @@ pub(crate) fn draw(
     screen: Vec2,
     ui_scale: f32,
     pulse: super::UiPulse,
+    glyph_style: i32,
 ) {
     if let Some(p) = player {
         // `Main.cs:64970` — timer, life, or the hardcore ghost arm.
@@ -81,6 +84,7 @@ pub(crate) fn draw(
                 chat_draw_position(p, camera, zoom, screen),
                 ui_scale,
                 pulse,
+                glyph_style,
             );
         }
     }
@@ -96,6 +100,7 @@ pub(crate) fn draw(
                 remote_chat_draw_position(rp, camera, zoom, screen),
                 ui_scale,
                 pulse,
+                glyph_style,
             );
         }
     }
@@ -111,6 +116,7 @@ fn draw_bubble(
     anchor: Vec2,
     ui_scale: f32,
     pulse: super::UiPulse,
+    glyph_style: i32,
 ) {
     // The parsed snippets (`ParseMessage`, `Player.cs:764`); a defaulted
     // message (remote snapshot without snippets) falls back to the raw text.
@@ -163,7 +169,25 @@ fn draw_bubble(
     let mut x = pos.x;
     for span in spans {
         match span.kind {
-            crate::chat::ChatSnippetKind::Glyph { .. } => x += 26.0,
+            crate::chat::ChatSnippetKind::Glyph { index, style } => {
+                // A08-0117 / `GlyphSnippet.UniqueDraw` (`GlyphTagHandler.cs:120-145`):
+                // the colour pass draws the 26 px glyph box (`colorOverride` =
+                // `chatOverhead.color`, `ChatManager.cs:252`); the shadow passes
+                // skip it because the shadow colour is `Color.Black` (`:123`).
+                super::draw_chat_glyph(
+                    r,
+                    lookups,
+                    index,
+                    style,
+                    x,
+                    pos.y,
+                    1.0,
+                    glyph_style,
+                    pulse.global_time,
+                    c,
+                );
+                x += 26.0;
+            }
             crate::chat::ChatSnippetKind::Item => {
                 super::draw_chat_item_icon(r, lookups, span, x, pos.y, 1.0, pulse);
                 x += 24.0;
@@ -219,14 +243,17 @@ fn snippets_size(lookups: &Lookups, spans: &[crate::chat::ChatSpan]) -> Vec2 {
     let (mut x, mut y) = (0.0f32, 0.0f32);
     for span in spans {
         match span.kind {
+            // A08-0301 / `ItemTagHandler.cs:41-49` (`32 * 0.75` = 24) and
+            // `GlyphTagHandler.cs:122-143` (26 * 1): `GetStringSize` takes
+            // `Position.Y + Size.Y` (`ChatManager.cs:196-198`), not line_h.
             crate::chat::ChatSnippetKind::Item => {
                 w = w.max(x + 24.0);
-                h = h.max(y + line_h);
+                h = h.max(y + 24.0);
                 x += 24.0;
             }
             crate::chat::ChatSnippetKind::Glyph { .. } => {
                 w = w.max(x + 26.0);
-                h = h.max(y + line_h);
+                h = h.max(y + 26.0);
                 x += 26.0;
             }
             _ => {
@@ -268,11 +295,35 @@ pub(crate) fn arm_remote_overhead(rp: &mut crate::net::PlayerNet, text: &str, co
     rp.chat_overhead.color = color;
 }
 
+/// `NewMultiplayerClosePlayersOverlay.cs:126-134` per-peer gate:
+/// `Some(true)` lists the peer, `Some(false)` skips it, `None` stops the walk
+/// (the `team == 0 && !spectatingMyPlayer` bail). A08-0302: a hardcore ghost
+/// teammate (`dead && ghost`) and a teammate spectating the local player stay
+/// listed (`flag = player3.spectating == myPlayer`).
+fn close_player_gate(
+    rp: &crate::net::PlayerNet,
+    my_player: u32,
+    local_team: i32,
+) -> Option<bool> {
+    let spectating_me = rp.spectating >= 0 && rp.spectating as u32 == my_player;
+    // `Player.ghost` is `13 PlayerState` bitsByte27[6] stored in
+    // `control_flags_b` (`MessageBuffer.cs:1041`, `NetMessage.cs:471`).
+    let ghost = rp.control_flags_b.get(6);
+    if !rp.active || (rp.dead && !spectating_me && !ghost) || rp.team != local_team {
+        return Some(false);
+    }
+    if rp.team == 0 && !spectating_me {
+        return None;
+    }
+    Some(true)
+}
+
 /// `NewMultiplayerClosePlayersOverlay.Draw` (`NewMultiplayerClosePlayersOverlay.cs:96-185`):
 /// layer-20 `DrawInterface_20_MultiplayerPlayerNames` (`Main.cs:46960-46963`).
 /// Gates: `teamNamePlateDistance > 0` (`:98-102`), `netMode != 0` (`:114`),
-/// `active && !dead && team == myTeam` (`:127`) and the `team == 0` bail
-/// (`:131-134`). Colour = `teamColor[team] * mouseTextColor/255`
+/// `active && !(dead && !spectatingMe && !ghost) && team == myTeam` (`:126-130`)
+/// and the `team == 0 && !spectatingMe` bail (`:131-134`). Colour =
+/// `teamColor[team] * mouseTextColor/255`
 /// (`:137`); on-screen names: four ±2 px black copies then colour, scale 1.0
 /// (`:23-27`); off-screen: clamped position (`:196-210`), distance label at
 /// scale 0.85 (`:81-89`), the `DrawHealthBar` slices at 1.25 scale (`:72-79`)
@@ -287,6 +338,7 @@ pub(crate) fn draw_close_players_overlay(
     world: &tr_core::World,
     remote_players: &std::collections::HashMap<u32, crate::net::PlayerNet>,
     local_player: Option<&Player>,
+    my_player: u32,
     net_mode: i32,
     team_nameplate_distance: i32,
     mouse_text_color: u8,
@@ -317,11 +369,10 @@ pub(crate) fn draw_close_players_overlay(
     let mut off_screen: Vec<(&crate::net::PlayerNet, Vec2, Vec2, String, [f32; 4], Vec2)> =
         Vec::new();
     for rp in peers {
-        if rp.dead || rp.team != local_team {
-            continue;
-        }
-        if rp.team == 0 {
-            return;
+        match close_player_gate(rp, my_player, local_team) {
+            None => return,
+            Some(false) => continue,
+            Some(true) => {}
         }
         let name = rp.name.as_str();
         let (mw, mh) = super::text_wrap::measure_string(lookups.ui_font.as_ref(), name);
@@ -360,10 +411,16 @@ pub(crate) fn draw_close_players_overlay(
                     crate::lang::text_args("GameUI.PlayerDistance", &[feet.to_string()]);
                 let (dw, dh) =
                     super::text_wrap::measure_string(lookups.ui_font.as_ref(), &text_value);
+                // `PlayerOffScreenCache` floors the name-plate anchor and the
+                // distance-label anchor once on construction (`:37,41`); the
+                // distance position itself is derived from the unfloored
+                // anchor first (`:143-151`). A08-0304.
                 let dist_pos = Vec2::new(
-                    pos.x - num5,
-                    pos.y + measurement.y / 2.0 - dh / 2.0 - 20.0,
+                    (pos.x - num5).floor(),
+                    (pos.y + measurement.y / 2.0 - dh / 2.0 - 20.0).floor(),
                 );
+                pos.x = pos.x.floor();
+                pos.y = pos.y.floor();
                 off_screen.push((rp, pos, dist_pos, text_value, color, measurement));
             }
         } else {
@@ -387,10 +444,14 @@ pub(crate) fn draw_close_players_overlay(
         }
         text::hud_text(r, lookups, p[0], p[1], 1.0, *color, &rp.name);
     }
-    // `PlayerOffScreenCache.DrawPlayerName` (`:49-52`).
+    // `PlayerOffScreenCache.DrawPlayerName` (`:49-52`): the name rides
+    // `ChatManager.DrawColorCodedStringWithShadow`, whose shadow is
+    // `baseColor.MultiplyRGBA(Color.Black)` = `(0, 0, 0, namePlateColor.A)`
+    // (`ChatManager.cs:337`), so it fades with `mouseTextColor` — A08-0303.
+    // (The distance label `:81-89` uses `Color.Black`, kept opaque below.)
     for (rp, pos, _, _, color, _) in &off_screen {
-        let p = [pos.x.floor(), pos.y.floor()];
-        text::draw_border_string(
+        let p = [pos.x, pos.y];
+        text::draw_border_string_faded(
             r,
             lookups,
             text::BorderFont::Ui,
@@ -404,7 +465,7 @@ pub(crate) fn draw_close_players_overlay(
     }
     // `PlayerOffScreenCache.DrawPlayerDistance` (`:81-89`).
     for (_, _, dist_pos, dist_text, color, _) in &off_screen {
-        let p = [dist_pos.x.floor(), dist_pos.y.floor()];
+        let p = [dist_pos.x, dist_pos.y];
         text::draw_border_string(
             r,
             lookups,
@@ -447,11 +508,14 @@ pub(crate) fn draw_close_players_overlay(
             };
             let ratio = (rp.hp as f32 / life_max.max(1) as f32).clamp(0.0, 1.0);
             let rgb = crate::combat_text::bar_color(ratio);
+            // `DrawHealthBar(..., 1f, 1.25f, noFlip: true)` (`:77`) still applies
+            // `num9 = 0.95f` to RGB and alpha (`Main.cs:22362-22365`). A08-0305.
+            let a = 0.95;
             let color = [
-                rgb[0] as f32 / 255.0,
-                rgb[1] as f32 / 255.0,
-                rgb[2] as f32 / 255.0,
-                1.0,
+                rgb[0] as f32 / 255.0 * a,
+                rgb[1] as f32 / 255.0 * a,
+                rgb[2] as f32 / 255.0 * a,
+                a,
             ];
             let left = dist_pos.x + 26.0 - 18.0 * BAR_SCALE;
             let top = dist_pos.y + 20.0;
@@ -650,5 +714,199 @@ mod tests {
         // top = (100 + 10 + 4, 200 − 6); screen = top − camera + screen/2 − 2.
         assert_eq!(pos.x, 114.0 - 50.0 + 960.0);
         assert_eq!(pos.y, 194.0 - 100.0 + 540.0 - 2.0);
+    }
+
+    /// A08-0117 — the overhead bubble's fill pass and the NPC/sign talk-line
+    /// fill pass draw `[g:N]` glyph snippets via `draw_chat_glyph`
+    /// (`GlyphTagHandler.cs:120-145`), not just a blank 26 px advance.
+    /// Source scan: `draw_bubble`/`draw_panel` need a `SpriteRenderer` to run.
+    #[test]
+    fn a08_0117_glyph_spans_are_drawn_in_bubble_and_panel_fill_passes() {
+        let overhead = include_str!("chat_overhead.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production half");
+        let arm = overhead
+            .find("ChatSnippetKind::Glyph { index, style } =>")
+            .expect("overhead fill glyph arm");
+        let tail = &overhead[arm..];
+        let call = tail
+            .find("super::draw_chat_glyph(")
+            .expect("overhead bubble calls draw_chat_glyph");
+        assert!(call < 900, "the glyph call sits inside the fill arm");
+        let npc = include_str!("npc_chat.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production half");
+        assert!(npc.contains("ChatSnippetKind::Glyph { index, style } =>"));
+        let arm = npc
+            .find("ChatSnippetKind::Glyph { index, style } =>")
+            .expect("talk-line fill glyph arm");
+        let tail = &npc[arm..];
+        assert!(
+            tail.get(..900)
+                .is_some_and(|s| s.contains("super::draw_chat_glyph(")),
+            "the NPC talk-line fill arm calls draw_chat_glyph"
+        );
+    }
+
+    /// A08-0301 — `ItemTagHandler.cs:49` (`32 * 0.75 = 24`) and
+    /// `GlyphTagHandler.cs:143` (`26 * 1`) feed `GetStringSize`
+    /// (`ChatManager.cs:196-198`): a snippet-only message is 24/26 px tall,
+    /// not `Mouse_Text` line_spacing (29).
+    #[test]
+    fn a08_0301_item_and_glyph_snippets_use_unique_draw_heights() {
+        let lookups = Lookups::default();
+        let item_spans = crate::chat::parse_message("[i:1]", [255, 255, 255]);
+        assert!(
+            matches!(&item_spans[0].kind, crate::chat::ChatSnippetKind::Item),
+            "item tag parses to an Item span"
+        );
+        let size = snippets_size(&lookups, &item_spans);
+        assert_eq!(size, Vec2::new(24.0, 24.0));
+        let glyph_spans = crate::chat::parse_message("[g:3]", [255, 255, 255]);
+        assert!(matches!(
+            &glyph_spans[0].kind,
+            crate::chat::ChatSnippetKind::Glyph { index: 3, .. }
+        ));
+        let size = snippets_size(&lookups, &glyph_spans);
+        assert_eq!(size, Vec2::new(26.0, 26.0));
+    }
+
+    /// A08-0302 — `NewMultiplayerClosePlayersOverlay.cs:126-134`: active
+    /// team peers list; plain dead ones skip; a ghost teammate
+    /// (`control_flags_b` bit 6 = `Player.ghost`) and a teammate
+    /// `spectating == myPlayer` stay; `team == 0` bails unless spectating.
+    #[test]
+    fn a08_0302_close_player_gate_keeps_ghosts_and_spectators() {
+        let mut rp = crate::net::PlayerNet::default();
+        rp.active = true;
+        rp.team = 1;
+        assert_eq!(close_player_gate(&rp, 0, 1), Some(true));
+        rp.dead = true;
+        assert_eq!(close_player_gate(&rp, 0, 1), Some(false), "dead skips");
+        rp.control_flags_b.set(6, true);
+        assert_eq!(
+            close_player_gate(&rp, 0, 1),
+            Some(true),
+            "dead ghost teammate stays"
+        );
+        rp.control_flags_b.set(6, false);
+        rp.spectating = 0;
+        assert_eq!(
+            close_player_gate(&rp, 0, 1),
+            Some(true),
+            "dead teammate spectating the local player stays"
+        );
+        rp.spectating = -1;
+        rp.dead = false;
+        rp.team = 0;
+        assert_eq!(
+            close_player_gate(&rp, 0, 0),
+            None,
+            "team 0 non-spectator ends the walk"
+        );
+        rp.spectating = 0;
+        assert_eq!(close_player_gate(&rp, 0, 0), Some(true));
+        rp.spectating = -1;
+        rp.active = false;
+        assert_eq!(close_player_gate(&rp, 0, 0), Some(false), "inactive skips");
+    }
+
+    /// A08-0303 — `PlayerOffScreenCache.DrawPlayerName` (`:49-52`) uses
+    /// `ChatManager.DrawColorCodedStringWithShadow` whose shadow alpha is
+    /// `namePlateColor.A` (`ChatManager.cs:337`), so the off-screen name
+    /// border is drawn with `draw_border_string_faded`; the distance label
+    /// (`:81-89`, `Color.Black`) stays opaque `draw_border_string`.
+    #[test]
+    fn a08_0303_offscreen_name_uses_faded_border() {
+        let prod = include_str!("chat_overhead.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production half");
+        let name_at = prod
+            .find("// `PlayerOffScreenCache.DrawPlayerName`")
+            .expect("name arm");
+        let dist_at = prod
+            .find("// `PlayerOffScreenCache.DrawPlayerDistance`")
+            .expect("distance arm");
+        let name_arm = &prod[name_at..dist_at];
+        assert!(name_arm.contains("text::draw_border_string_faded("));
+        assert!(!name_arm.contains("text::draw_border_string("));
+        let dist_arm = &prod[dist_at..];
+        let dist_end = dist_arm
+            .find("// `PlayerOffScreenCache.DrawLifeBar`")
+            .expect("life bar arm follows");
+        assert!(dist_arm[..dist_end].contains("text::draw_border_string("));
+    }
+
+    /// A08-0304 — `PlayerOffScreenCache` floors the name-plate anchor and the
+    /// distance-label anchor once at cache construction
+    /// (`NewMultiplayerClosePlayersOverlay.cs:37,41`), after deriving the
+    /// distance position from the unfloored anchor (`:143-151`), so the name,
+    /// distance label, life bar and head use the floored anchors and the head
+    /// still floors after subtracting the fractional `num2` (`:60-63`).
+    #[test]
+    fn a08_0304_offscreen_anchors_are_floored_at_cache_insert() {
+        let prod = include_str!("chat_overhead.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production half");
+        let start = prod
+            .find("let dist_pos = Vec2::new(")
+            .expect("off-screen distance position");
+        let block = &prod[start..];
+        let push = block.find("off_screen.push((rp, pos, dist_pos").expect("off-screen push");
+        let block = &block[..push];
+        assert!(block.contains("(pos.x - num5).floor()"));
+        assert!(block.contains("(pos.y + measurement.y / 2.0 - dh / 2.0 - 20.0).floor()"));
+        assert!(block.contains("pos.x = pos.x.floor();"));
+        assert!(block.contains("pos.y = pos.y.floor();"));
+        let name_at = prod
+            .find("// `PlayerOffScreenCache.DrawPlayerName`")
+            .expect("name arm");
+        let dist_at = prod
+            .find("// `PlayerOffScreenCache.DrawPlayerDistance`")
+            .expect("distance arm");
+        assert!(prod[name_at..dist_at].contains("let p = [pos.x, pos.y];"));
+        let bar_at = prod
+            .find("// `PlayerOffScreenCache.DrawLifeBar`")
+            .expect("life bar arm");
+        let dist_arm = &prod[dist_at..bar_at];
+        assert!(dist_arm.contains("let p = [dist_pos.x, dist_pos.y];"));
+        let head_at = prod
+            .find("// `PlayerOffScreenCache.DrawPlayerHead`")
+            .expect("head arm");
+        assert!(prod[head_at..].contains("let vec = [vec[0].floor(), vec[1].floor()];"));
+    }
+
+    /// A08-0305 — `DrawHealthBar(vector.X, vector.Y, ..., 1f, 1.25f,
+    /// noFlip: true)` (`NewMultiplayerClosePlayersOverlay.cs:77`) applies
+    /// `num9 = 0.95f` to RGB and alpha (`Main.cs:22362-22365`).
+    #[test]
+    fn a08_0305_offscreen_life_bar_applies_095_multiply() {
+        let prod = include_str!("chat_overhead.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production half");
+        let start = prod
+            .find("// `PlayerOffScreenCache.DrawLifeBar`")
+            .expect("life bar arm");
+        let end = prod[start..]
+            .find("// `PlayerOffScreenCache.DrawPlayerHead`")
+            .expect("head arm follows")
+            + start;
+        let arm = &prod[start..end];
+        assert!(arm.contains("let a = 0.95;"));
+        assert!(arm.contains("rgb[0] as f32 / 255.0 * a,"));
+        assert!(arm.contains("rgb[1] as f32 / 255.0 * a,"));
+        assert!(arm.contains("rgb[2] as f32 / 255.0 * a,"));
+        let color_at = arm.find("let color = [").expect("bar colour literal");
+        let color = &arm[color_at..];
+        let close = color.find("];").expect("bar colour close");
+        assert!(
+            color[..close].contains("\n                a,"),
+            "alpha carries the 0.95 multiply, not 1.0"
+        );
     }
 }

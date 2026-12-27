@@ -14,9 +14,8 @@
 //! `DrawFront`, `DrawWhite`, `Draw` — after the projectiles and the wires).
 //!
 //! Deviations (recorded in `docs/ANALYSIS.md`): `TextureAssets.MagicPixel` is
-//! the renderer's built-in `white_uv` quad; the `MoonlordPiece` light average
-//! reads the port's `LightMap` rather than `Lighting.GetColor`; the lens
-//! flare's `GameShaders.Misc["LensFlare"]` sun-occlusion pixel mask
+//! the renderer's built-in `white_uv` quad; the lens flare's
+//! `GameShaders.Misc["LensFlare"]` sun-occlusion pixel mask
 //! (`HorizonHelper.UpdateSunVisibility`, a render-target downsample + 1×1
 //! Alpha8 readback) has no source in the single-pass renderer, so the flare
 //! draws at full temporal intensity (`sun_visibility_alpha` +
@@ -25,7 +24,7 @@
 
 use glam::Vec2;
 
-use tr_core::lighting::LightMap;
+use tr_core::lighting::{LightMap, LightStyle};
 use tr_core::scene::SceneState;
 use tr_render::sprite::SpriteRenderer;
 
@@ -291,18 +290,25 @@ fn tile_coord(v: f32) -> i32 {
 
 /// `MoonlordPiece.GetLight` (`MoonlordDeathDrama.cs:67-86`): the mean of the
 /// `Lighting.GetColor` samples over the ±5-tile box, white when it is empty.
-/// The C# returns `new Color(zero / num)`, whose `Vector3` ctor truncates every
-/// channel to a byte (`(byte)(v * 255)`), so the mean is quantised here too.
+/// A07-0222: each sample goes through `Lighting.GetColor(x, y)`
+/// (`Lighting.cs:222-250`) — the active light mode's transform plus
+/// `GlobalBrightness` (`style.shade`, the `gore.rs::light_color` convention),
+/// then `(int)(c * 255)` clamped at 255 as a byte — and `.ToVector3()` is that
+/// byte `/ 255`. The C# returns `new Color(zero / num)`, whose `Vector3` ctor
+/// truncates every channel to a byte (`(byte)(v * 255)`).
 /// The tile lookup is `_position.ToTileCoordinates()` (`:72`, see [`tile_coord`]).
-fn piece_light(light: &LightMap, p: [f32; 2]) -> [f32; 3] {
+fn piece_light(style: &LightStyle, light: &LightMap, p: [f32; 2], time: f32) -> [f32; 3] {
     let (tx, ty) = (tile_coord(p[0]), tile_coord(p[1]));
     let mut sum = [0.0f32; 3];
     let mut num = 0.0f32;
     for i in tx - 5..=tx + 5 {
         for j in ty - 5..=ty + 5 {
-            let c = light.get(i, j);
+            let c = style.shade(light.get(i, j), i, j, time);
             for k in 0..3 {
-                sum[k] += c[k];
+                // `Lighting.GetColor`: `(int)(color * GlobalBrightness * 255)`,
+                // capped at 255, packed as a byte; `ToVector3` divides by 255.
+                let b = ((c[k] * 255.0) as i32).min(255) as u8;
+                sum[k] += b as f32 / 255.0;
             }
             num += 1.0;
         }
@@ -329,6 +335,8 @@ pub(crate) fn draw_moonlord_pieces(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
     light: &LightMap,
+    style: &LightStyle,
+    anim_time: f32,
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
@@ -347,7 +355,7 @@ pub(crate) fn draw_moonlord_pieces(
         };
         let (w, h) = (sheet.width as f32, sheet.height as f32);
         let uv = assets::uv_rect(&sheet, r.atlas_size, 0, 0, sheet.width, sheet.height);
-        let c = piece_light(light, piece.position);
+        let c = piece_light(style, light, piece.position, anim_time);
         // `MoonlordPiece.Draw` (`:56-60`): the sheet's own size, the piece's
         // rotation about `_origin`, at the raw `_position - Main.screenPosition`
         // under `Main.Transform`. World-buffer units: the pre-rotation
@@ -1131,6 +1139,10 @@ fn flare_sun(
 /// W4-d70 DOC-SWEEP: `player` feeds the advanced-shadow offset
 /// (`LensFlareElement.cs:34-37`) and the sun-scorch override
 /// (`AdjustIntensity` `:398-406`); `None` (TR_NOPLAYER) keeps both at 0.
+/// A06-0040: `server_host` is `Main.netMode == 2` (`NetRole::Host`); the
+/// flare anchors to `Main.LastCelestialBodyPosition`, which `DrawSunAndMoon`
+/// computes from `sceneArea.bgTopY` pinned to 0 for `gameMenu || netMode == 2`
+/// (`Main.cs:63746-63749`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_lens_flare(
     r: &mut SpriteRenderer,
@@ -1147,6 +1159,7 @@ pub(crate) fn draw_lens_flare(
     should_draw_surface_bg: bool,
     sun_visibility_enabled: bool,
     game_menu: bool,
+    server_host: bool,
 ) {
     draw_lens_flare_with_visibility(
         r,
@@ -1162,6 +1175,7 @@ pub(crate) fn draw_lens_flare(
         should_draw_surface_bg,
         sun_visibility_enabled,
         game_menu,
+        server_host,
         1.0,
     );
 }
@@ -1188,6 +1202,7 @@ pub(crate) fn draw_lens_flare_with_visibility(
     should_draw_surface_bg: bool,
     sun_visibility_enabled: bool,
     game_menu: bool,
+    server_host: bool,
     sun_visibility: f32,
 ) {
     if !should_draw_surface_bg || !sun_visibility_enabled {
@@ -1213,9 +1228,16 @@ pub(crate) fn draw_lens_flare_with_visibility(
         return;
     }
     // The sky-body anchor stays in the BACKGROUND pass' space
-    // (`focus - screen/(2*bgZoom)`).
+    // (`focus - screen/(2*bgZoom)`). A06-0040: `DrawSunAndMoon` feeds
+    // `Main.LastCelestialBodyPosition` from `sceneArea.bgTopY`, pinned to 0
+    // when `gameMenu || netMode == 2` (`Main.cs:63746-63749`).
     let view_top = camera.y - screen.y * 0.5 / bg_zoom;
-    let bg_top_y = tr_core::sky::sky_bg_top_y(view_top, world.world_surface);
+    let bg_top_y = crate::render::sky::sky_plane_top_y(
+        view_top,
+        world.world_surface,
+        game_menu,
+        server_host,
+    );
     let (period, tex_w) = if world.day_time {
         (tr_core::sky::DAY_LENGTH, 114.0)
     } else {
@@ -1766,6 +1788,74 @@ mod w4_d70_screen_effect_tests {
     #[test]
     fn piece_light_outside_the_map_is_black() {
         let light = LightMap::new();
-        assert_eq!(piece_light(&light, [88.0, 88.0]), [0.0; 3]);
+        let style = LightStyle::for_mode(tr_core::lighting::LightMode::Color);
+        assert_eq!(piece_light(&style, &light, [88.0, 88.0], 0.0), [0.0; 3]);
+    }
+
+    /// A07-0222 / `MoonlordDeathDrama.cs:77-85` + `Lighting.cs:222-250`: every
+    /// sample of the ±5-tile box is `Lighting.GetColor(i, j)` — the active
+    /// light mode's transform plus `GlobalBrightness` (`style.shade`) truncated
+    /// to a byte — and `.ToVector3()` is that byte / 255, averaged in
+    /// byte/255 space, then truncated again by `new Color(Vector3)`. The old
+    /// raw-LightMap mean skipped the per-sample brightness and byte
+    /// quantisation (here it returned ~1.0 instead of the 0.5-brightness byte).
+    #[test]
+    fn a07_0222_piece_light_samples_through_get_color_bytes() {
+        let mut w = tr_core::World::new("moon".into(), 128, 128);
+        w.world_surface = 120.0;
+        let light = LightMap::compute(
+            &w,
+            0,
+            0,
+            127,
+            127,
+            &tr_core::lighting::LightParams::default(),
+        );
+        let mut style = LightStyle::for_mode(tr_core::lighting::LightMode::Color);
+        style.brightness = 0.5;
+        // Open-sky box around tile (100, 20): each sample goes through the
+        // `Lighting.GetColor` byte truncation.
+        let mut sum = 0.0f32;
+        for i in 95..=105 {
+            for j in 15..=25 {
+                let c = style.shade(light.get(i, j), i, j, 0.0);
+                let b = ((c[0] * 255.0) as i32).min(255) as u8;
+                sum += b as f32 / 255.0;
+            }
+        }
+        let want = ((sum / 121.0 * 255.0) as i32 as u8) as f32 / 255.0;
+        let got = piece_light(&style, &light, [100.0 * 16.0 + 8.0, 20.0 * 16.0 + 8.0], 0.0);
+        assert_eq!(got, [want; 3]);
+        assert!(want < 0.6, "brightness 0.5 halves the sky light: {want}");
+        // The default Color style (`GlobalBrightness` 1.2) clamps the open sky
+        // back to full white after the byte round trip.
+        let full = LightStyle::for_mode(tr_core::lighting::LightMode::Color);
+        let sky = piece_light(&full, &light, [100.0 * 16.0 + 8.0, 20.0 * 16.0 + 8.0], 0.0);
+        assert_eq!(sky, [1.0; 3]);
+    }
+
+    /// A07-0103 / `NextHorizonRenderer.cs:382-384`: the `LensFlare` misc shader's
+    /// Image1 term is `HorizonHelper.SunVisibilityPixelTexture`. The single-pass
+    /// renderer has no rendered `screenTarget` when `draw_lens_flare` runs in the
+    /// collection phase (the frame is drawn later by `renderer.render*`), so the
+    /// exact rendered-alpha readback is SKIPPED and the wrapper keeps the in-file
+    /// seam (`draw_lens_flare_with_visibility` → `lens_tint(c, sun_visibility)`)
+    /// with visibility 1.0. This scan pins the seam so a future tr-render
+    /// readback only has to feed `sun_visibility_alpha` into it.
+    #[test]
+    fn a07_0103_lens_flare_keeps_the_sun_visibility_seam() {
+        let src = include_str!("screen_fx.rs");
+        let wrapper = &src[src.find("pub(crate) fn draw_lens_flare(").unwrap()
+            ..src.find("pub(crate) fn draw_lens_flare_with_visibility(").unwrap()];
+        assert!(
+            wrapper.contains("draw_lens_flare_with_visibility("),
+            "the wrapper must route through the visibility seam"
+        );
+        let element = &src[src.find("fn draw_lens_element(").unwrap()
+            ..src.find("fn sun_visibility_alpha(").unwrap()];
+        assert!(
+            element.contains("lens_tint(c, sun_visibility)"),
+            "the element tint must carry the sun-visibility term"
+        );
     }
 }

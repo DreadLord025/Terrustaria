@@ -55,22 +55,24 @@ pub(crate) fn covers(kind: u16) -> bool {
 /// (`:56736-56746`, `:56759-56796`, `:56808-56821`) spend `Main.rand`
 /// draws there; the 709 spends none.
 pub(crate) fn step(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
-    // Each arm returns early when the C# block `return`s out of `AI()` (the
-    // 706 wet kill `:56726-56727`, the 709 age kill `:55668-55669`) — that
-    // `return` exits only `AI()`: `Update` still runs the shared tail
-    // (`oldPosition`, `HandleMovement` `:17025`, the direction write
-    // `:17026-17036`, `UpdatePosition` `:20454-20467`) before its
-    // `if (!active) return;` (`:17037-17040`), so the dying shot still
-    // clamps and moves on its kill tick (c18080; the dead-owner precedent
-    // `projectile_ai_light_pets.rs:212-216`).
-    match p.kind {
+    // Each arm returns `true` when the C# block `return`s out of `AI_001`
+    // (the 706 wet kill `:56726-56727`, the 709 age kill `:55668-55669`).
+    // That `return` exits `AI_001()` itself, so it also skips the shared
+    // `flag8` +16 Y clamp (`:58718-58734`) of the tail below; `Update` still
+    // runs `oldPosition`, `HandleMovement` (`:17025`), the direction write
+    // (`:17026-17036`) and `UpdatePosition` (`:20454-20467`) before its
+    // `if (!active) return;` (`:17037-17040`), so the dying shot still moves
+    // on its kill tick, with the unclamped velocity (A04-0153; c18080, the
+    // dead-owner precedent `projectile_ai_light_pets.rs:212-216`).
+    let early_return = match p.kind {
         PHANTOM_PHOENIX => phoenix(p, world, rng),
         SKY_DRAGONS_FURY_SHOT => sky_dragons_fury(p),
         _ => unreachable!("the dispatch gates on DD2_SHOT_KINDS"),
-    }
+    };
     // The shared tail: the +16 Y clamp (`flag8`, `:58718-58734`; `flag4` is
-    // false — no slice kind sets it) then the kill-on-tile movement.
-    if p.vel.y > 16.0 {
+    // false — no slice kind sets it) skipped on the early-return tick, then
+    // the kill-on-tile movement.
+    if !early_return && p.vel.y > 16.0 {
         p.vel.y = 16.0;
     }
     move_only(p, world, rng);
@@ -79,26 +81,31 @@ pub(crate) fn step(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
 /// The Phantom Phoenix shot (706, `Projectile.cs:56722-56826`): the wet
 /// kill, the `localAI[1] == 0` one-shot play into `localAI[0]` + the
 /// per-tick follow, the 40-tick frame machine (`frame = frameCounter / 5`),
-/// the alpha fade 55 and the rotation tail (`:58562-58573`). Returns early
-/// when the wet kill `return`s out of `AI()` (`:56726-56727`).
-fn phoenix(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
+/// the alpha fade 55 and the rotation tail (`:58562-58573`). Returns `true`
+/// when the wet kill `return`s out of `AI_001` (`:56726-56727`), skipping
+/// the shared `flag8` +16 Y clamp (`:58718-58734`, A04-0153).
+fn phoenix(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) -> bool {
     // `:56724-56728` — the wet kill: `if (wet) { Kill(); return; }` reads
-    // the `Projectile.wet` FIELD, which `Update`'s wet block writes AFTER
-    // `AI()` (`:16800-16926`, `:16925`/`:16929`) from the pre-`HandleMovement`
-    // probe `Collision.WetCollision(position, width, height)` (`:16807`
-    // over the projectile's own 66x66 box `:7507-7508`; spawn `:10952`).
-    // Mirror the 1-Update lag with the `p00472` `wet_latch` pattern (the
-    // 385 Sharknado bolt precedent): read last tick's pre-move probe, latch
-    // this tick's pre-move probe for the next AI. `crate::player::wet_collision`
-    // is the `Collision.cs:1572-1651` port (the 10 × `height / 2` inset box
-    // + the slope branch; the honey/shimmer out-params have no consumer
-    // here).
-    let wet = p.wet_latch;
+    // the `Projectile.wet` FIELD, which spawn seeds from
+    // `Collision.WetCollision(position, width, height)` (`:10952-10956`) and
+    // `Update`'s wet block rewrites AFTER `AI()` (`:16800-16926`,
+    // `:16925`/`:16929`) from the pre-`HandleMovement` probe `Collision.
+    // WetCollision(position, width, height)` (`:16807` over the projectile's
+    // own 66x66 box `:7507-7508`). Mirror the spawn seed + 1-Update lag with
+    // the `p00472` `wet_latch` pattern (the 385 Sharknado bolt precedent):
+    // the first tick reads the spawn seed `p.wet` (the pool's pending wet
+    // seed, A04-0154) + latch this tick's pre-move probe for the next AI;
+    // later ticks read last tick's pre-move probe. `crate::player::
+    // wet_collision` is the `Collision.cs:1572-1651` port (the 10 ×
+    // `height / 2` inset box + the slope branch; the honey/shimmer
+    // out-params have no consumer here).
+    let first_tick = p.local_ai[1] == 0.0;
+    let wet = p.wet_latch || (first_tick && p.wet);
     p.wet_latch = crate::player::wet_collision(world, p.pos.x, p.pos.y, p.w, p.h);
     if wet {
         p.active = false;
         p.time_left = 0;
-        return;
+        return true;
     }
     // `:56729-56758` — the one-shot play (`DD2_PhantomPhoenixShot`) into
     // `localAI[0]` on the `localAI[1] == 0` tick, then the per-tick follow
@@ -173,14 +180,16 @@ fn phoenix(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
     } else {
         (p.vel.y as f64).atan2(p.vel.x as f64) as f32
     };
+    false
 }
 
 /// The Sky Dragon's Fury shot (709, `Projectile.cs:55642-55671`): the alpha
 /// fade 30, the 3-tick frame machine (wrap 3), the `ai[1] == 0` one-shot
 /// (`DD2_SkyDragonsFuryShot`), the `ai[1]++` age and the >= 30 kill, then
-/// the rotation tail (`:58607-58614`). Draws nothing. Returns early when
-/// the age kill `return`s out of `AI()` (`:55668-55669`).
-fn sky_dragons_fury(p: &mut Projectile) {
+/// the rotation tail (`:58607-58614`). Draws nothing. Returns `true` when
+/// the age kill `return`s out of `AI_001` (`:55668-55669`), skipping the
+/// shared `flag8` +16 Y clamp (`:58718-58734`, A04-0153).
+fn sky_dragons_fury(p: &mut Projectile) -> bool {
     // `:55644-55648` — the alpha fade 30, clamped at 0.
     p.alpha -= 30;
     if p.alpha < 0 {
@@ -211,7 +220,7 @@ fn sky_dragons_fury(p: &mut Projectile) {
     if p.ai[1] >= 30.0 {
         p.active = false;
         p.time_left = 0;
-        return;
+        return true;
     }
     // `:58607-58614` — the rotation tail: the velocity angle, + π when
     // `direction == -1` (D4-#9: the pool's live `direction`, not the
@@ -220,6 +229,7 @@ fn sky_dragons_fury(p: &mut Projectile) {
     if p.direction == -1 {
         p.rot += std::f32::consts::PI;
     }
+    false
 }
 
 /// The tile-collide movement — the `HandleMovement` port for the two
@@ -750,5 +760,84 @@ mod tests {
             p.pos.x - before,
             clipped
         );
+    }
+
+    /// A04-0153 / `Projectile.cs:55666-55670`, `:56724-56728`, `:58718-58734`:
+    /// the 709 age kill and the 706 wet kill `return` out of `AI_001` BEFORE
+    /// the shared `flag8` +16 Y clamp, while `Update` still runs
+    /// `HandleMovement` (`:17025`) on the dying tick — so the death tick
+    /// integrates the unclamped velocity (|vy| > 16 stays), and only a live
+    /// tick clamps to 16.
+    #[test]
+    fn a04_0153_kill_tick_skips_the_y_clamp() {
+        let w = world();
+        let mut rng = tr_core::UnifiedRandom::new(0);
+        // 709: a live tick clamps 20 -> 16 (`:58730-58733`).
+        let mut live = proj(SKY_DRAGONS_FURY_SHOT);
+        live.vel = Vec2::new(0.0, 20.0);
+        step(&mut live, &w, &mut rng);
+        assert!(live.active, "tick 1 does not kill");
+        assert_eq!(live.vel.y, 16.0, "the live tick runs the flag8 clamp");
+        // 709: the age kill tick skips the clamp.
+        let mut q = proj(SKY_DRAGONS_FURY_SHOT);
+        q.vel = Vec2::new(0.0, 20.0);
+        q.ai[1] = 29.0;
+        let before = q.pos;
+        step(&mut q, &w, &mut rng);
+        assert!(!q.active, "the >= 30 kill (`:55666-55670`)");
+        assert_eq!(q.vel.y, 20.0, "the early return skips `:58730-58733`");
+        assert_eq!(
+            q.pos,
+            before + Vec2::new(0.0, 20.0),
+            "the death tick still moves with the unclamped velocity (`:17025`)"
+        );
+        // 706: the wet kill tick skips the clamp.
+        let mut r = proj(PHANTOM_PHOENIX);
+        r.vel = Vec2::new(0.0, 20.0);
+        r.wet_latch = true;
+        let before_r = r.pos;
+        step(&mut r, &w, &mut rng);
+        assert!(!r.active, "the wet kill (`:56724-56727`)");
+        assert_eq!(r.vel.y, 20.0, "the early return skips `:58730-58733`");
+        assert_eq!(
+            r.pos,
+            before_r + Vec2::new(0.0, 20.0),
+            "the death tick still moves with the unclamped velocity (`:17025`)"
+        );
+    }
+
+    /// A04-0154 / `Projectile.cs:10952-10956`, `:56724-56727`: the 706 wet
+    /// kill reads the spawn-time `Collision.WetCollision` seed (the pool's
+    /// `pending_wet_seeds` probe lands in `p.wet` before the slot's first AI
+    /// tick), so a shot spawned already inside liquid dies on tick 1 — no
+    /// one-tick delay, no play-tick burst. A dry spawn (`p.wet == false`)
+    /// keeps the first-tick latch and dies on tick 2.
+    #[test]
+    fn a04_0154_phoenix_spawn_wet_dies_on_first_tick() {
+        let w = world();
+        let mut rng = tr_core::UnifiedRandom::new(0);
+        let mut p = proj(PHANTOM_PHOENIX);
+        p.wet = true; // the spawn wet seed (`:10952`)
+        let before = p.pos;
+        step(&mut p, &w, &mut rng);
+        assert!(!p.active, "tick 1 reads the spawn wet and kills (`:56724-56727`)");
+        assert_eq!(p.time_left, 0, "Kill zeroes timeLeft");
+        assert_eq!(p.local_ai[1], 0.0, "the play arm never ran (early return)");
+        // `wet` stays true: Update still calls HandleMovement (`:17025`), whose
+        // wet arm (`:17656-17660`) integrates `wetVelocity = velocity * 0.5`.
+        assert_eq!(
+            p.pos,
+            before + p.vel * 0.5,
+            "HandleMovement still integrates the wet drag on the dying tick (`:17025`)"
+        );
+        assert_eq!(p.vel, Vec2::new(8.0, 0.0), "the wet arm keeps the full velocity");
+        // A later tick does not re-read the stale spawn flag: the latch owns
+        // the wet state after tick 1.
+        let mut q = proj(PHANTOM_PHOENIX);
+        q.wet = true;
+        q.local_ai[1] = 1.0; // past the play tick
+        step(&mut q, &w, &mut rng);
+        assert!(q.active, "not the first tick: only the pre-move latch is read");
+        assert!(!q.wet_latch, "dry world probe latches false");
     }
 }

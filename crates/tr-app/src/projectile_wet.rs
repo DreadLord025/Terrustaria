@@ -125,6 +125,46 @@ pub(crate) fn wet_factor(p: &Projectile) -> Option<f32> {
     })
 }
 
+/// The C# `:16806-16807` `Collision.WetCollision` probe on the box as it
+/// stands AFTER `AI()` and BEFORE `HandleMovement` (`:17025`): the fresh
+/// `wet` flag the C# wet machine writes at `:16925`/`:16929` before
+/// `HandleMovement` (`:17626`) and `UpdatePosition` (`:20460`) read it.
+/// The port's `wet_block` runs at the tick tail after the fused arms have
+/// already moved the box, so `p.wet` there is the NEXT tick's probe; the
+/// fused aiStyle-26 arms (A04-0082) consult this fresh probe for their
+/// movement/integrate decision and keep the previous tick's probe in
+/// `p.wet_latch` for their AI reads (A04-0145). Mirrors `wet_block`'s
+/// gates: `ignoreWater` (`:16800`), the ≤40-row dry fold
+/// (`Collision.cs:1597-1598`), the 242/302/638 preamble (`:16796-16799`),
+/// the 34 lava dry-out (`:16838-16841`) and the 80 never-wet rule
+/// (`:16842-16845`). `Some(f)` = wet + the `:17628-17669` factor with the
+/// `:17008-17013` sticky honey/shimmer flags folded in; `None` = dry.
+pub(crate) fn fresh_wet_factor(p: &Projectile, world: &World) -> Option<f32> {
+    if p.ignore_water || world.height <= 40 || matches!(p.kind, 80 | 242 | 302 | 638) {
+        return None;
+    }
+    if p.kind == 34 && crate::player::lava_collision(world, p.pos.x, p.pos.y, p.w, p.h) {
+        return None;
+    }
+    let (wet_now, honey, shimmer) =
+        crate::npc_ai_slime::wet_collision(world, p.pos.x, p.pos.y, p.w as i32, p.h as i32);
+    if !wet_now {
+        return None;
+    }
+    Some(if p.shimmer_wet || shimmer {
+        0.375
+    } else if p.honey_wet || honey {
+        0.25
+    } else {
+        0.5
+    })
+}
+
+/// [`fresh_wet_factor`] as the bare `:16925` `wet` bool.
+pub(crate) fn fresh_wet(p: &Projectile, world: &World) -> bool {
+    fresh_wet_factor(p, world).is_some()
+}
+
 /// `HandleMovement`'s wet drag (`Projectile.cs:17626-17669`) given the
 /// FULL-velocity `TileCollision` result: scale the post-collision velocity by
 /// the liquid factor, then restore each CHANGED axis to its full

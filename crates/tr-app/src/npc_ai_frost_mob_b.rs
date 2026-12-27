@@ -93,8 +93,9 @@
 //! shared stuck/jump/collision core (the stuck counter `:57803-57826` +
 //! the movement tail `:60494-60993`) — S1-D-3p's full AI_003 migration,
 //! cited not ported; the `FindFrame` arm (`NPC.FindFrame`, `:67548+`) —
-//! the defaults siblings' render wiring; `netUpdate` stamps
-//! (`:59786`/`:60089`/`:60374` — netcode, no rand);
+//! the defaults siblings' render wiring; the `netUpdate` stamps
+//! (`:59786`/`:60089`/`:60374` — no rand) ride [`FrostMobBState::net_update`]
+//! and are ORed into `Npc::net_update` by the wiring (`archer_step`);
 //! `Main.netMode != 1` (`:60249`) folds to the port's always-true
 //! server/local path.
 //!
@@ -192,6 +193,11 @@ pub struct FrostMobBState {
     /// `Main.player[target].ZoneGraveyard` (pre-stamped on the Npc) — the
     /// same guard term (`NPC.cs:60997`).
     pub target_zone_graveyard: bool,
+    /// `NPC.netUpdate` output latch (a02-0113): set by the three C#
+    /// stamps — justHit (`NPC.cs:59786`), fire (`:60089`) and entry
+    /// (`:60374`); reset at the top of each tick and ORed into
+    /// `Npc::net_update` by the wiring.
+    pub net_update: bool,
 }
 
 impl FrostMobBState {
@@ -221,6 +227,7 @@ impl FrostMobBState {
             despawn_timer: -1,
             spawned_from_statue: false,
             target_zone_graveyard: false,
+            net_update: false,
         }
     }
 
@@ -337,6 +344,9 @@ pub fn elf_archer_ai_retarget(
     shots: &mut Vec<FrostArcherShot>,
     retarget: &mut dyn FnMut(&mut FrostMobBState),
 ) {
+    // a02-0113 — `NPC.netUpdate` is a per-tick output here: cleared at the
+    // head and set at the three C# stamps below (`:59786`/`:60089`/`:60374`).
+    s.net_update = false;
     // a04-s029-1 — `:58014`/`:58047`: the AI_003 HEAD runs `TargetClosest()`
     // on EVERY tick, gated on `ai[3] < num58` (`num58` is 60 for 350 — only
     // type 120 raises it to 180, `:57711-57714`) AND
@@ -393,10 +403,11 @@ pub fn elf_archer_ai_retarget(
         s.ai[1] -= 1.0;
     }
     // `:59781-59787` — the justHit interrupt (flag20 is the 216 arm's
-    // latch — not carried; netUpdate is netcode).
+    // latch — not carried; `netUpdate = true` at `:59786` rides `s.net_update`).
     if tick.just_hit {
         s.ai[1] = 30.0;
         s.ai[2] = 0.0;
+        s.net_update = true; // `:59786`
     }
     // `:59888-59892` — the Confused clear (BEFORE the stopped arm).
     if tick.confused {
@@ -425,8 +436,10 @@ pub fn elf_archer_ai_retarget(
             num165 += rng.next_range(-40, 41) as f32;
             num167 += rng.next_range(-40, 41) as f32;
             // `:60088-60092` — the 11f normalisation (Math.Sqrt on the
-            // float product — f32 sqrt is exact here).
+            // float product — f32 sqrt is exact here). `:60089` stamps
+            // netUpdate between the sqrt and the scaling.
             let num168 = SHOT_SPEED / (num165 * num165 + num167 * num167).sqrt();
+            s.net_update = true; // `:60089`
             num165 *= num168;
             num167 *= num168;
             // `:60220-60233` — the 426 interception arm never runs for
@@ -492,8 +505,9 @@ pub fn elf_archer_ai_retarget(
             // `:60346` + `:60372` — the jittered distance vs the 700f gate.
             let num178 = (num175 * num175 + num177 * num177).sqrt();
             if num178 < AGGRO_RANGE {
-                // `:60375-60380` — the stop: half the walk speed, the
-                // octant latch, the 110-tick cycle.
+                // `:60374-60380` — the netUpdate stamp, the stop: half the
+                // walk speed, the octant latch, the 110-tick cycle.
+                s.net_update = true; // `:60374`
                 s.vx *= 0.5;
                 let num178 = 10.0 / num178;
                 num175 *= num178;
@@ -989,5 +1003,63 @@ mod tests {
             &mut |_st: &mut FrostMobBState| calls2 += 1,
         );
         assert_eq!(calls2, 0, "the stuck gate suppresses the head retarget");
+    }
+
+    // ---- the netUpdate stamps (a02-0113, NPC.cs:59786/60089/60374) ----
+
+    /// The three C# `netUpdate = true` stamps of the shooter block set
+    /// [`FrostMobBState::net_update`]: the justHit interrupt (`:59786`), the
+    /// fire tick (`:60089`) and the aggression entry (`:60374`); quiet ticks
+    /// leave the per-tick latch clear.
+    #[test]
+    fn a02_0113_net_update_stamps_on_just_hit_fire_and_entry() {
+        let w = air();
+        let t = target(1300.0, 600.0);
+        let mut shots = Vec::new();
+
+        // `:59786` — justHit on a stopped non-fire tick (ai[1] stays 30 > 0,
+        // so the entry cannot re-latch on the same tick).
+        let mut s = FrostMobBState::elf_archer(1000.0, 600.0);
+        s.ai[2] = 3.0;
+        s.ai[1] = 100.0;
+        let mut rng = UnifiedRandom::new(66);
+        let tick = ArcherTick { just_hit: true, confused: false };
+        elf_archer_ai(&mut s, &w, &t, tick, &mut rng, &mut shots);
+        assert_eq!((s.ai[1], s.ai[2]), (30.0, 0.0));
+        assert!(s.net_update, "justHit stamps netUpdate (`:59786`)");
+
+        // `:60089` — the fire tick (ai[1] reads 56 → 55 after the decrement).
+        let mut s = FrostMobBState::elf_archer(1000.0, 600.0);
+        s.ai[2] = 3.0;
+        s.ai[1] = 56.0;
+        let mut rng = UnifiedRandom::new(12345);
+        elf_archer_ai(&mut s, &w, &t, ArcherTick::default(), &mut rng, &mut shots);
+        assert_eq!(shots.len(), 1);
+        assert!(s.net_update, "the fire stamps netUpdate (`:60089`)");
+
+        // `:60374` — the aggression entry (grounded, idle, in range).
+        let mut s = FrostMobBState::elf_archer(1000.0, 600.0);
+        let mut rng = UnifiedRandom::new(11);
+        elf_archer_ai(&mut s, &w, &t, ArcherTick::default(), &mut rng, &mut shots);
+        assert_eq!((s.ai[1], s.ai[2]), (110.0, 3.0));
+        assert!(s.net_update, "the entry stamps netUpdate (`:60374`)");
+        // The next quiet stopped tick (110 → 109, not the fire tick 55)
+        // clears the per-tick latch.
+        elf_archer_ai(&mut s, &w, &t, ArcherTick::default(), &mut rng, &mut shots);
+        assert_eq!(s.ai[1], 109.0);
+        assert!(!s.net_update, "the latch is per tick");
+
+        // Out-of-range entry (draws the two jitter rolls, fails `:60372`)
+        // and a dead player in range both leave the latch clear.
+        let mut s = FrostMobBState::elf_archer(1000.0, 600.0);
+        let mut far = target(1900.0, 600.0);
+        elf_archer_ai(&mut s, &w, &far, ArcherTick::default(), &mut rng, &mut shots);
+        assert_eq!(s.ai[1], 0.0);
+        assert!(!s.net_update, "the stamp sits inside the `< num180` gate (`:60372-60374`)");
+        far = target(1300.0, 600.0);
+        far.dead = true;
+        let mut s = FrostMobBState::elf_archer(1000.0, 600.0);
+        elf_archer_ai(&mut s, &w, &far, ArcherTick::default(), &mut rng, &mut shots);
+        assert!(!s.net_update, "a dead-player entry stamps nothing");
     }
 }

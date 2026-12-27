@@ -195,6 +195,13 @@ fn enumerate_gore_sheet_ids(images_dir: &Path) -> Vec<u16> {
     enumerate_prefixed_ids(images_dir, "Gore_", |id| id != 910 && id != 911)
 }
 
+/// The `Images/ItemFlame_<id>.xnb` held-item flame sheets (`AssetInitializer.cs:
+/// 450-453`, `TextureAssets.ItemFlame[0..Count]`): A09-0163. Enumerated like
+/// the item/buff/gore ids — a missing file just leaves that id's overlay off.
+fn enumerate_item_flame_ids(images_dir: &Path) -> Vec<u16> {
+    enumerate_prefixed_ids(images_dir, "ItemFlame_", |_| true)
+}
+
 /// The two halves of the atlas content: the world-derived sheets (the tile and
 /// wall sheets this world's usage scan asked for) and the world-independent
 /// ones (backgrounds, NPCs, items, UI, …).
@@ -880,6 +887,9 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Extra_62",
         "Extra_63",
         "Extra_67",
+        // A07-0099 - `TextureAssets.Extra[279]` (`Images/Extra_279`):
+        // `DrawPlayer_ChippysHeadband` (face slot 23, `PlayerDrawLayers.cs:2692`).
+        "Extra_279",
         "Extra_74",
         "Extra_102",
         "Extra_152",
@@ -937,6 +947,10 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // `Main.cs:24706-24885`).
         "Ninja",
         "Extra_185",
+        // A07-0053: the Queen Slime's jelly (Extra_186) and crown (Extra_177)
+        // overlays (`Main.cs:24116`/`:24213`).
+        "Extra_186",
+        "Extra_177",
         "Extra_14",
         "Extra_15",
         "Extra_18",
@@ -1031,6 +1045,10 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Extra_126",
         "Extra_127",
         "Extra_128",
+        // A09-0171 — `TextureAssets.Extra[130]` (`Images/Extra_130`,
+        // `AssetInitializer.cs:668-671`): the 13-frame biome icon strip drawn
+        // by `CaptureInterface.DrawWaterChoices` (`CaptureInterface.cs:764-780`).
+        "Extra_130",
         // S1-L-8b — the non-row overlay sheets `Mount.Draw`'s switch draws:
         // Pirate Minecart 35's 8-frame ExtraFrame overlay `Extra[142]`
         // (`Mount.cs:5964`), Coffin 38's `Extra[151]` (`:5984`), Slime 50's
@@ -1123,6 +1141,12 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Extra_70",
         "Extra_71",
         "Extra_72",
+        // M419 (A08-0306/A08-0307): `TextureAssets.Extra[250]` is the Diva
+        // Slime (681) overlay (`Main.DrawNPCExtras`, `Main.cs:27878-27880`)
+        // and `TextureAssets.Extra[263]` the shimmer Mechanic's headgear
+        // (`Main.DrawNPCDirect`, `Main.cs:23586-23589`).
+        "Extra_250",
+        "Extra_263",
         // W4-g12 doc-sweep: the glowing-mushroom-tree cap
         // (`TextureAssets.ShroomCap`, `AssetInitializer.cs:837` —
         // `Images/Shroom_Tops`, the 3-frame 62x42 strip
@@ -1335,16 +1359,88 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Chain14",
         "Chain24",
         "Chain25",
+        // A07-0071 — the Clinger's (101) dedicated chain pair (`Main.cs:22977-
+        // 23018`): `TextureAssets.Chain10`/`Chain11` (alternating links, source
+        // rect `(0, 0, Chain10.Width(), height)`, origin Chain10.Size()/2).
+        "Chain10",
+        "Chain11",
+        // A07-0069 — the Golem fists' (247/248, aiStyle 47) `Chain21` links
+        // back to the Golem body (`Main.cs:23179-23218`).
+        "Chain21",
+        // A09-0162 — the hook / chain-projectile sheets of `Main.DrawProj`'s
+        // per-type chain arms (`Main.cs:29103-29971`; loaded by
+        // `AssetInitializer.cs:884-942`): the Ivy Whip 32 (`Chain5`, packed
+        // above), Web Slinger 165 (`Chain15`), Spear Trap 186 (`Chain17`),
+        // Skeletron Hand 256 (`Chain20`), Bat/Christmas/Candy Cane/Wood hooks
+        // 315/332/331/322 (`Chain28..Chain31`), Fish/Slime/Track/Anchor hooks
+        // 372/396/403/383 (`Chain33..Chain35` + default `Chain33`), Flairon
+        // 404/1058 (`Chain37`), Anti-Gravity hook 446 (`Extra_3`), the 1.4.4
+        // quartet 486..489 (`Chains_0..3`), Lunar Hooks 646..649
+        // (`Chains_8..11` + glow `Chains_12..15`), Static Hook 652
+        // (`Chains_16`), Amber/Squirrel/Queen Slime 753/865/935
+        // (`Extra_95`/`Extra_154`/`Extra_208`) and the Gem Hooks 230..235
+        // (`GemChain_1..6`).
+        "Chain15",
+        "Chain17",
+        "Chain20",
+        "Chain28",
+        "Chain29",
+        "Chain30",
+        "Chain31",
+        "Chain32",
+        "Chain33",
+        "Chain34",
+        "Chain35",
+        "Chain36",
+        "Chain37",
+        "GemChain_1",
+        "GemChain_2",
+        "GemChain_3",
+        "GemChain_4",
+        "GemChain_5",
+        "GemChain_6",
+        "Extra_3",
+        "Extra_95",
+        "Extra_154",
+        "Extra_208",
+        "Chains_0",
+        "Chains_1",
+        "Chains_2",
+        "Chains_3",
+        "Chains_8",
+        "Chains_9",
+        "Chains_10",
+        "Chains_11",
+        "Chains_12",
+        "Chains_13",
+        "Chains_14",
+        "Chains_15",
+        "Chains_16",
         // c19932 — `TextureAssets.AntLion` (`Images/AntlionBody`,
         // `AssetInitializer.cs:809`): the Antlion's (69) jaw layer
         // (`Main.cs:23423-23426`).
         "AntlionBody",
+        // A07-0065 — `TextureAssets.SpikeBase` (`Images/Spike_Base`,
+        // `AssetInitializer.cs:810`, 16x16): the Spike Ball's (70) chain cap
+        // (`Main.cs:23322`). `TextureAssets.Chain` (the 12x12 link) is
+        // already packed above.
+        "Spike_Base",
+        // A07-0063 — `TextureAssets.Chaos` (`Images/Chaos`,
+        // `AssetInitializer.cs:873`, 38x720 — the NPC_120 sheet shape): the
+        // Chaos Elemental's (120) oldPos shimmer trail (`Main.cs:26236`).
+        "Chaos",
+        // A07-0204 — `TextureAssets.Confuse` (`Images/Confuse`): the rotating
+        // "?" icon over a confused NPC (`Main.cs:26907-26910`).
+        "Confuse",
         // c19926/c19931 — the afterglow block's sheets (`Main.cs:23609-24001`):
         // `Extra[59]` (Blood Nautilus ai[0]==3 ring), `Extra[76]` (Tumbleweed
         // overlay), `Extra[129]` (Blood Nautilus body overlay).
+        // A07-0198 — `Extra[80]` (`Images/Extra_80`, 1x4 strip): the DD2
+        // skeletons' (566/567) rune overlay (`Main.cs:23956-23997`).
         "Extra_59",
         "Extra_76",
         "Extra_129",
+        "Extra_80",
         // The Destroyer's segments + the Probe (S1-D-3-wire-destroyer).
         "NPC_135",
         "NPC_136",
@@ -1839,6 +1935,11 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // 6 trash, 7 unequip/backpack, 8 from-chest, 9 to-chest, 10 sell
         // (`ItemSlot.cs:213-218`'s AlternateClickAction ids). W4-e19.
         "UI/Cursor_3",
+        // A07-0032 — `TextureAssets.Cursors[4/5]`: the capture edge cursors
+        // (`Utils.DrawCursorSingle(..., 4/5)` from `CaptureInterface.cs:195,
+        // 237, 261, 266, 307, 331`; `AssetInitializer.cs` Cursors[4/5]).
+        "UI/Cursor_4",
+        "UI/Cursor_5",
         "UI/Cursor_6",
         "UI/Cursor_7",
         "UI/Cursor_8",
@@ -1906,6 +2007,13 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // `TextureAssets.HouseBanner`, `AssetInitializer.cs:568`, W4-g21
         // batch 4 host 53).
         "UI/House_Banner",
+        // A07-0031 — the golf HUD sheets (`AssetInitializer.cs:947-953`,
+        // `DrawInterface_Resources_GolfPower` `Main.cs:44660-44691` and
+        // `DrawInterface_GolfBallIndicator` `:44693-44729`).
+        "UI/GolfSwingBarPanel",
+        "UI/GolfSwingBarFill",
+        "UI/GolfBall_Arrow",
+        "UI/GolfBall_Arrow_Shadow",
         // W4-g21 batch 5 hosts 71/72/73 — the hotbar-lock icon
         // (`TextureAssets.HbLock[0/1]`, `AssetInitializer.cs:780-781`), the
         // block-replacement icon (`TextureAssets.blockReplaceIcon[0]`,
@@ -2106,6 +2214,16 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "UI/ButtonBacking",
         "UI/Camera_4",
         "UI/Camera_7",
+        // A09-0172 — `TextureAssets.Camera[0..8]` (`Images/UI/Camera_0..7`,
+        // `AssetInitializer.cs:600-603`): the capture toolbar glyphs
+        // (`CaptureInterface.cs:1216-1242`); `Camera_4`/`Camera_7` already
+        // ride the A08-0020 row above.
+        "UI/Camera_0",
+        "UI/Camera_1",
+        "UI/Camera_2",
+        "UI/Camera_3",
+        "UI/Camera_5",
+        "UI/Camera_6",
         // The achievements menu (`UIAchievementsMenu.cs`): the 8-per-row
         // 64 px icon sheet (the locked copy rides +528 px), the icon border,
         // the name/description inner-panel splices (the `_Large` bottom for
@@ -3207,6 +3325,19 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // so the earlier slots keep their indexes.
         // `TextureAssets.WraithEye` (`Images/Wraith_Eyes`, AssetInitializer.cs:627).
         "Wraith_Eyes",
+        // A07-0073 — `TextureAssets.ReaperEye` (`Images/Reaper_Eyes`,
+        // AssetInitializer.cs:642): the Reaper's eye overlay + 19 trail copies
+        // (`Main.cs:26306-26313`).
+        "Reaper_Eyes",
+        // A07-0074 — `TextureAssets.Golem[1..3]` (`Images/GolemLights1..3`,
+        // AssetInitializer.cs:943-946) and `TextureAssets.Extra[106]`/`[107]`
+        // (`Images/Extra_106`/`Extra_107`): the Golem family's additive
+        // face/eye overlays (`Main.cs:26314-26356`).
+        "GolemLights1",
+        "GolemLights2",
+        "GolemLights3",
+        "Extra_106",
+        "Extra_107",
         // `TextureAssets.EyeLaser` (`Images/Eye_Laser`, AssetInitializer.cs:874).
         "Eye_Laser",
         // `TextureAssets.BoneArm` / `BoneArm3` (`Images/Arm_Bone`, `Arm_Bone_3`,
@@ -3409,16 +3540,29 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
         }
     }
     // The wing layer's `GlowMask` overlays (`Images/Glow_{id}`).
+    // A09-0329 — skip sheets that STATIC_SHEET_NAMES or GLOW_SHEET_NAMES
+    // already decode (`Glow_7` is in both the wing list and GLOW_SHEET_NAMES;
+    // the atlas dedup otherwise only drops the duplicate after a second
+    // XNB decode).
     for &id in crate::render::player_layers::WING_GLOW_IDS.iter() {
         let name = format!("Glow_{id}");
+        if STATIC_SHEET_NAMES.contains(&name.as_str()) || GLOW_SHEET_NAMES.contains(&name.as_str()) {
+            continue;
+        }
         if let Ok(img) = load_png(dir, &name, SheetLayout::Raw) {
             images.push(img);
         }
     }
     // The armor/accessory `GlowMask` overlays (`PlayerDrawSet.legsGlowMask`,
     // the ChickenBonesRobe coat glow, the held-item glows, the Shimmer Cloak).
+    // A09-0329 — 22 of these ids also ride GLOW_SHEET_NAMES (they are looked up
+    // by name in `Lookups::glow_sheets`), so skip them here and let the glow
+    // loop below decode each sheet once.
     for &id in crate::render::player_layers::PLAYER_GLOW_IDS.iter() {
         let name = format!("Glow_{id}");
+        if STATIC_SHEET_NAMES.contains(&name.as_str()) || GLOW_SHEET_NAMES.contains(&name.as_str()) {
+            continue;
+        }
         if let Ok(img) = load_png(dir, &name, SheetLayout::Raw) {
             images.push(img);
         }
@@ -3430,12 +3574,14 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     // (`:719-722`) and `Flames[8]` (`Images/Flame_8`) the style-23 wing
     // overlay (`:1010-1017`).
     for name in [
-        "Extra_73", "Extra_143", "Extra_77", "Extra_90", "Extra_214", "Extra_284", "Extra_300",
+        "Extra_73", "Extra_143", "Extra_141", "Extra_77", "Extra_90", "Extra_214", "Extra_284", "Extra_300",
         "Extra_276", "Extra_100", "JackHat", "Extra_278", "Extra_105", "Extra_277", "Extra_275",
         "Extra_38", "Flame_8", "Extra_64", "Extra_92", "Extra_174",
-        // Style-22 Flame Wings trail (`PlayerDrawLayers.cs:677/695`) and the
-        // style-44 `PlayerRainbowWings` overlay (`:1026-1034`).
-        "Extra_171", "ItemFlame_1866",
+        // Style-22 Flame Wings trail's `Extra[171]` overlay
+        // (`PlayerDrawLayers.cs:677/695`) and the style-44
+        // `PlayerRainbowWings` overlay (`:1026-1034`). The `ItemFlame_1866`
+        // trail sheet rides the `ItemFlame_<id>` enumeration below.
+        "Extra_171",
     ] {
         if let Ok(img) = load_png(dir, name, SheetLayout::Raw) {
             images.push(img);
@@ -3581,6 +3727,22 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
         .map(|&id| (id, load_png(dir, &format!("Gore_{id}"), SheetLayout::Raw)))
         .collect();
     for (id, result) in gore_images {
+        if let Ok(img) = result {
+            images.push(img);
+        }
+    }
+    // A09-0163 — the held-item flame overlays (`TextureAssets.ItemFlame`,
+    // `Images/ItemFlame_<id>.xnb`, `AssetInitializer.cs:450-453`; C# loads them
+    // lazily via `Main.LoadItemFlames`, `Main.cs:60770-60782`): the port packs
+    // every shipped `ItemFlame_<id>` up front like the buff/gore sets, and
+    // `entities::make_player_assets` indexes them into `PlayerAssets::item_flames`.
+    // Includes `ItemFlame_1866`, whose style-22 wing trail also reads it.
+    let item_flame_ids = enumerate_item_flame_ids(dir);
+    let item_flame_images: Vec<(u16, Result<AtlasImage>)> = item_flame_ids
+        .par_iter()
+        .map(|&id| (id, load_png(dir, &format!("ItemFlame_{id}"), SheetLayout::Raw)))
+        .collect();
+    for (_id, result) in item_flame_images {
         if let Ok(img) = result {
             images.push(img);
         }
@@ -3742,8 +3904,16 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     // The tile-side glow sheets of `DrawSingleTile_Flames`
     // (`TileDrawing.cs:2684-2825`, `:3463-3491`): `TextureAssets.GlowMask`
     // loads as `Images/Glow_{id}` (`AssetInitializer.cs:657-660`) and the
-    // named single sheets keep their own names.
+    // named single sheets keep their own names. A09-0329 — names that already
+    // rode STATIC_SHEET_NAMES (25 rows: Glow_132/143/149/162/224/239, the
+    // Chain4/5/10/11/14/24/25 chain rows, Extra_76/129/157/158/159/160/177/186,
+    // Eye_Laser, Probe, PumpkingCloak, PumpkingFace) are still listed in
+    // GLOW_SHEET_NAMES so `Lookups::glow_sheets` resolves them by name, but
+    // are not decoded a second time here (atlas dedup only runs after decode).
     for name in GLOW_SHEET_NAMES {
+        if STATIC_SHEET_NAMES.contains(name) {
+            continue;
+        }
         match load_png(dir, name, SheetLayout::Raw) {
             Ok(img) => images.push(img),
             Err(_) => log::warn!("missing glow sheet {name}"),
@@ -3801,9 +3971,9 @@ fn load_misc_png(dir: &Path, name: &str) -> Result<AtlasImage> {
 /// One glyph of a ReLogic `DynamicSpriteFont`, in screen pixels.
 #[derive(Clone, Copy, Debug)]
 pub struct FontGlyph {
-    /// uv inside the font array layer, already inset by the half texel the
-    /// main-atlas path applies in the shader (the font layers carry their own
-    /// 8192 px texel grid).
+    /// uv inside the font array layer: the glyph's source rect mapped
+    /// edge-to-edge (page origin + src / 8192), like XNA — A07-0135 removed
+    /// the former half-texel inset.
     pub uv: [f32; 4],
     pub w: f32,
     pub h: f32,
@@ -3988,7 +4158,6 @@ pub fn build_ui_font(
     font: &tr_content::DynamicSpriteFont,
     rect_cursor: usize,
 ) -> Option<UiFont> {
-    let half_texel = 0.5 / FONT_LAYER_SIZE;
     let mut out = UiFont {
         line_spacing: font.line_spacing as f32,
         spacing: font.spacing,
@@ -4007,14 +4176,16 @@ pub fn build_ui_font(
             let [sx, sy, w, h] = g.src;
             let u0 = rect.uv[0] + sx as f32 / FONT_LAYER_SIZE;
             let v0 = rect.uv[1] + sy as f32 / FONT_LAYER_SIZE;
+            // A07-0135: edge-to-edge source rect, like XNA's SpriteBatch glyph
+            // quads — no half-texel inset (it compressed the glyph's UV span).
             out.glyphs.insert(
                 g.ch,
                 FontGlyph {
                     uv: [
-                        u0 + half_texel,
-                        v0 + half_texel,
-                        u0 + w as f32 / FONT_LAYER_SIZE - half_texel,
-                        v0 + h as f32 / FONT_LAYER_SIZE - half_texel,
+                        u0,
+                        v0,
+                        u0 + w as f32 / FONT_LAYER_SIZE,
+                        v0 + h as f32 / FONT_LAYER_SIZE,
                     ],
                     w: w as f32,
                     h: h as f32,
@@ -4030,7 +4201,11 @@ pub fn build_ui_font(
             );
         }
     }
-    Some(out)
+    // A09-0390: a font whose pages were all skipped by `FontAtlas` (non-BC2
+    // surfaces such as Color/Dxt1) has no drawable glyph. Report the slot as
+    // missing so callers fall back to the bitmap font instead of drawing
+    // nothing (`DynamicSpriteFontReader` reads any XNA surface in C#).
+    (!out.glyphs.is_empty()).then_some(out)
 }
 
 /// One resolved frame: atlas UV plus whether it fully covers its 16x16 cell.
@@ -4092,7 +4267,8 @@ const GLOW_SHEET_NAMES: &[&str] = &[
     "Glow_8",   // NebulaDrill 430 (:5009)
     "Glow_10",  // NebulaPickaxe item 2781
     "Glow_11",  // MartianOfficer 383 (Main.cs:25772)
-    "Glow_24",  // BrainScrambler 381 rider frame (Main.cs:25855 — the Extra[0] twin, residual)
+    "Glow_24",  // BrainScrambler 381 rider frame (Main.cs:26442 — the Extra[0] twin, A02-0072)
+    "Extra_0",  // BrainScrambler 381 rider frame sheet (Main.cs:26441, A02-0072)
     "Glow_20",  // VortexChainsaw item 2773 (Item.cs:26504)
     "Glow_21",  // VortexDrill item 2774
     "Glow_22",  // VortexHamaxe item 2778 (:26574)
@@ -4106,6 +4282,7 @@ const GLOW_SHEET_NAMES: &[&str] = &[
     "Glow_32",  // MartianTurret 387 (:25971)
     "Glow_33",  // MartianDrone 388 (:25975)
     "Glow_34",  // GigaZapper 389 (:25979)
+    "Glow_35",  // A09-0164 — LaserMachinegun 439 doll preview overlay (Main.cs:32956-32959)
     "Glow_36",  // ElectrosphereLauncher item 2796
     "Glow_38",  // Xenopopper item 2797
     "Glow_39",  // LaserDrill item 2798
@@ -4119,7 +4296,8 @@ const GLOW_SHEET_NAMES: &[&str] = &[
     "Glow_98",  // MartianHairDye item 2863
     "Glow_99",  // MartianArmorDye item 2864
     "Glow_100", // MartianProbe 399 body (Main.cs:25103)
-    "Glow_101", // MartianProbe 399 Extra[20] twin (:25108)
+    "Glow_101", // MartianProbe 399 Extra[20] twin (:25678, A02-0071)
+    "Extra_20", // MartianProbe 399 status indicator sheet (:25673, A02-0071)
     "Glow_102", // ChargedBlasterCannon item 2882
     "Glow_103", // ChlorophyteDye item 2883
     "Glow_104", // PixieDye item 2879
@@ -4164,6 +4342,7 @@ const GLOW_SHEET_NAMES: &[&str] = &[
     "Glow_179", // StardustChainsaw 610 (Projectile.cs:5028)
     "Glow_180", // StardustDrill 609 (:5035)
     "Glow_191", // VortexBeater item 3475
+    "Glow_192", // A09-0164 — VortexBeater 615 doll preview overlay (Main.cs:32967-32970)
     "Glow_194", // NebulaArcanum item 3476
     "Glow_196", // LunarHamaxeVortex item 3523
     "Glow_197", // LunarHamaxeNebula item 3524
@@ -4335,6 +4514,79 @@ const GLOW_SHEET_NAMES: &[&str] = &[
     "CageTop_2",
     "CageTop_3",
     "CageTop_4",
+    // A08-0095/A08-0096/A08-0097/A08-0099 — the bestiary icon's dedicated
+    // DrawNPCDirect arms read these Extra sheets through Lookups::glow_sheets:
+    // Tumbleweed 546 Extra[76] and Blood Nautilus 618 Extra[129], Betsy 551
+    // wings Extra[82]/[81], Queen Slime 657 blob/crown Extra[186]/[177], and
+    // the Empress of Light 636 HallowBoss strips Extra[159]/[157]/[158]/[160]
+    // (the last four also ride STATIC_SHEET_NAMES; the atlas dedups by first
+    // occurrence). Extra_157/158/159/160 are 195x1221 / 174x1204 strips.
+    "Extra_76",
+    "Extra_129",
+    "Extra_82",
+    "Extra_81",
+    "Extra_186",
+    "Extra_177",
+    "Extra_159",
+    "Extra_157",
+    "Extra_158",
+    "Extra_160",
+    // A08-0102 — the Lunar pillars' GlowMask[132/143/149/162] (`Main.cs:24690-
+    // 24729`); already packed via STATIC_SHEET_NAMES, listed here so
+    // `Lookups::glow_sheets` resolves them by name (atlas dedups).
+    "Glow_132",
+    "Glow_143",
+    "Glow_149",
+    "Glow_162",
+    // A08-0103 — Martian Probe 399's energy-bar sheet Extra[27] (`Main.cs:25667`).
+    "Extra_27",
+    // A08-0104 — the stalk-chain pre-pass (`Main.cs:22977-23084`): Chain10/11
+    // (101 Clinger) and Chain4/5/14/24/25 (aiStyle 13); already packed via
+    // STATIC_SHEET_NAMES, listed here so `Lookups::glow_sheets` resolves them.
+    "Chain4",
+    "Chain5",
+    "Chain14",
+    "Chain24",
+    "Chain25",
+    "Chain10",
+    "Chain11",
+    // A08-0105/A08-0106 — the bestiary icon's post-body overlay arms
+    // (`Main.cs:23085-23092`, `:26143-26543`, `:26664-26894`): the named
+    // `TextureAssets` sheets the icon dummy draws through `Lookups::glow_sheets`.
+    // PumpkingCloak/PumpkingFace/Eye_Laser/Probe already ride
+    // STATIC_SHEET_NAMES (atlas dedups); TreeFace/IceQueen/Extra_1/Extra_39
+    // are packed by this list's own loop.
+    "PumpkingCloak",
+    "PumpkingFace",
+    "TreeFace",
+    "IceQueen",
+    "Eye_Laser",
+    "Probe",
+    "Extra_1",
+    "Extra_39",
+    // A07-0239 — the display-doll flail preview's chain sheets
+    // (`Main.DrawProj_FlailChains`, `Main.cs:36272-36350`, `render/te_furniture.rs`
+    // `glow_frame_uv(flail_chain_sheet(kind))`): the per-type defaults plus the
+    // Chain Guillotines 948 ramp Chain43 → Chain42 → Chain41.
+    "Chain2",
+    "Chain3",
+    "Chain6",
+    "Chain7",
+    "Chain13",
+    "Chain19",
+    "Chain41",
+    "Chain42",
+    "Chain43",
+    // A07-0122 — `TextureAssets.XmasTree[0..4]` (`TextureAssets.cs:176`,
+    // `AssetInitializer.cs:679-681`: `Images\Xmas_0`..`Xmas_4` — the sheet
+    // names are `Xmas_<i>`, not `XmasTree_<i>`): the five 64x128 Christmas-tree
+    // ornament sheets `TileDrawing.DrawXmasTree` draws for kind 171
+    // (`TileDrawing.cs:3696-3796`; `render/tiles.rs` `push_xmas_tree`).
+    "Xmas_0",
+    "Xmas_1",
+    "Xmas_2",
+    "Xmas_3",
+    "Xmas_4",
 ];
 
 /// The invasion progress bar's icon sheets in the order
@@ -4764,11 +5016,6 @@ pub struct Lookups {
     /// `Item_71..74`: copper/silver/gold/platinum coin sprites — the
     /// INVENTORY icons; the revenge map markers draw [`Self::coin_anim`].
     pub coins: [Option<tr_render::SheetRect>; 4],
-    /// `Coin_0..3` (`TextureAssets.Coin`, `AssetInitializer.cs:672-675`):
-    /// the coin SPIN strips — 8 vertical frames each, the
-    /// `CoinSlot.DrawItemCoin` source (`CoinSlot.cs:254-258`). The shop
-    /// savings pile draws these (`ItemSlot.DrawSavings`, W4-g58 D5).
-    pub coin_strips: [Option<tr_render::SheetRect>; 4],
     /// W4-d122: `TextureAssets.Coin[0..3]` (`Images/Coin_0..3`,
     /// `AssetInitializer.cs:674`) — the 8-frame vertical spin strips
     /// `CoinSlot.DrawItemCoin` reads (`CoinSlot.cs:254-258`'s
@@ -4880,6 +5127,12 @@ pub struct Lookups {
     /// `TextureAssets.Extra[72]`: the town-NPC party-hat strip
     /// (`Main.DrawNPCExtras`, `Main.cs:27609`), 20 frames across.
     pub extra_72: Option<tr_render::SheetRect>,
+    /// `TextureAssets.Extra[250]`: the Diva Slime (681) overlay
+    /// (`Main.DrawNPCExtras`, `Main.cs:27878-27880`). A08-0306.
+    pub extra_250: Option<tr_render::SheetRect>,
+    /// `TextureAssets.Extra[263]`: the shimmer Mechanic's headgear sheet
+    /// (`Main.DrawNPCDirect`, `Main.cs:23586-23589`). A08-0307.
+    pub extra_263: Option<tr_render::SheetRect>,
     /// `TextureAssets.Extra[66]`: the 650 tentacle pet's spelunker-pointer
     /// sprite (`Main.cs:34878`) — W4-d13's draw arm consumes it.
     pub extra_66: Option<tr_render::SheetRect>,
@@ -4951,6 +5204,9 @@ pub struct Lookups {
     /// (`Main.cs:46435-46476`), indexed by the position in `[3,6,7,8,9,10]`
     /// (the 4/5 gap collapsed) — see [`Lookups::cursor_override`]. W4-e19.
     pub cursor_overrides: [Option<tr_render::SheetRect>; 6],
+    /// A07-0032 — `TextureAssets.Cursors[4]` / `[5]`: the capture
+    /// edge-selection cursors (`CaptureInterface.DrawCursors`, `:195-331`).
+    pub cursor_capture: [Option<tr_render::SheetRect>; 2],
     /// `Images/UI/Wires_0..11` (`TextureAssets.WireUi`,
     /// `AssetInitializer.cs:604-607`): the wiring radial's petals/glyphs and
     /// the kite ghost's actuator stamp (`[11]`). S1-W4-g81 residuals.
@@ -5019,6 +5275,10 @@ pub struct Lookups {
     /// `TextureAssets.Cd` (`Images/CoolDown`): the cooldown ring overlay
     /// (`ItemSlot.cs:2717-2727`, G4-9).
     pub ui_cd: Option<tr_render::SheetRect>,
+    /// A09-0171 — `TextureAssets.Extra[130]` (`Images/Extra_130`): the
+    /// 13-frame 18-px biome icon strip (`CaptureInterface.DrawWaterChoices`,
+    /// `CaptureInterface.cs:764-780`), frame `num` at `(num * 18, 0, 16, 16)`.
+    pub extra_130: Option<tr_render::SheetRect>,
     /// `Extra_54`: the empty-equipment slot glyphs (`TextureAssets.Extra[54]`,
     /// `ItemSlot.cs:2477`).
     pub ui_equip_glyph: Option<tr_render::SheetRect>,
@@ -5044,6 +5304,16 @@ pub struct Lookups {
     /// `UI/House_Banner`: the world housing banner (`Main.cs:40783`,
     /// W4-g21 batch 4 host 53).
     pub house_banner: Option<tr_render::SheetRect>,
+    /// A07-0031 — `TextureAssets.GolfSwingBarPanel` / `GolfSwingBarFill`
+    /// (`Images/UI/GolfSwingBarPanel|GolfSwingBarFill`, `AssetInitializer.cs:
+    /// 947-948`): the golf swing power bar (`Main.cs:44687-44688`).
+    pub golf_swing_bar_panel: Option<tr_render::SheetRect>,
+    pub golf_swing_bar_fill: Option<tr_render::SheetRect>,
+    /// A07-0031 — `TextureAssets.GolfBallArrow` / `GolfBallArrowShadow`
+    /// (`Images/UI/GolfBall_Arrow|GolfBall_Arrow_Shadow`, `:952-953`): the
+    /// resting-ball indicator (`Main.cs:44713-44727`).
+    pub golf_ball_arrow: Option<tr_render::SheetRect>,
+    pub golf_ball_arrow_shadow: Option<tr_render::SheetRect>,
     /// `Images/Lock_0`/`Lock_1` (`TextureAssets.HbLock[0/1]`,
     /// `AssetInitializer.cs:780-781`): the hotbar-lock icon's locked/unlocked
     /// frames (`Main.DrawHotbarLockIcon`, `Main.cs:42488`, W4-g21 batch 5
@@ -5227,6 +5497,10 @@ pub struct Lookups {
     pub ui_button_backing: Option<tr_render::SheetRect>,
     pub ui_camera_4: Option<tr_render::SheetRect>,
     pub ui_camera_7: Option<tr_render::SheetRect>,
+    /// A09-0172 — `TextureAssets.Camera[0..8]` (`Images/UI/Camera_0..7`,
+    /// `AssetInitializer.cs:600-603`): the capture toolbar glyphs
+    /// (`CaptureInterface.cs:1216-1242`).
+    pub capture_camera: [Option<tr_render::SheetRect>; 8],
     /// `UI/Achievements`: the 8-per-row 64 px icons (index
     /// `RegisterIconIndex`), the locked column at +528 px
     /// (`UIAchievementListItem._iconFrameLocked`).
@@ -5440,6 +5714,17 @@ pub struct Lookups {
     /// 7-frame body stack, one 26x34 frame per layer
     /// (`UICharacterCreation.cs:747-759`).
     pub cc_color_character: Option<tr_render::SheetRect>,
+    /// A08-0293 — `TextureAssets.Players[variant, part]` pre-resolved once per
+    /// atlas (the `CopyVariant` chain + display-doll alias,
+    /// `Initializers/PlayerDataInitializer.cs:27-41,115-140`). The creation
+    /// previews index this table like the C# static arrays instead of
+    /// re-running `format!("Player_{v}_{p}")` + hash lookups every frame.
+    pub player_sheets: Vec<[Option<crate::render::BgTex>; 16]>,
+    /// A08-0293 — `TextureAssets.PlayerHair[style]` (`Images/Player_Hair_{style+1}`,
+    /// `Initializers/AssetInitializer.cs:155-158`), one entry per style.
+    pub player_hair_sheets: Vec<Option<crate::render::BgTex>>,
+    /// A08-0293 — `TextureAssets.PlayerHairAlt[style]` (`Player_HairAlt_{style+1}`).
+    pub player_hair_alt_sheets: Vec<Option<crate::render::BgTex>>,
     /// `UI/WorldCreation/PreviewBorder` 84x84 (`UIWorldCreationPreview.cs:46`).
     pub wc_preview_border: Option<tr_render::SheetRect>,
     /// `UI/WorldCreation/IconRandomName` / `IconRandomSeed` 38x38
@@ -5554,6 +5839,20 @@ impl Lookups {
         combat_text_font: Option<UiFont>,
         combat_crit_font: Option<UiFont>,
     ) -> Self {
+        // A08-0293 — one-time `BgTex` resolver for the pre-cached player/hair
+        // sheet tables (same uv/w/h arithmetic as `ui::char_creation::sheet_tex`).
+        let bg_tex = |name: &str| -> Option<crate::render::BgTex> {
+            atlas.sheet(name).map(|r| crate::render::BgTex {
+                uv: [
+                    r.x as f32 / atlas.width as f32,
+                    r.y as f32 / atlas.height as f32,
+                    (r.x + r.width) as f32 / atlas.width as f32,
+                    (r.y + r.height) as f32 / atlas.height as f32,
+                ],
+                w: r.width as f32,
+                h: r.height as f32,
+            })
+        };
         let mut me = Self {
             tiles: vec![None; tr_core::tiledata::TILE_COUNT],
             walls: vec![None; tr_core::tiledata::WALL_COUNT],
@@ -5638,7 +5937,6 @@ impl Lookups {
                 })
                 .collect(),
             coins: [71, 72, 73, 74].map(|i| atlas.sheet(&format!("Item_{i}")).copied()),
-            coin_strips: [0, 1, 2, 3].map(|i| atlas.sheet(&format!("Coin_{i}")).copied()),
             // W4-f29 fix F4: the revenge markers' 1x8 animation strips.
             coin_anim: [0, 1, 2, 3].map(|i| atlas.sheet(&format!("Coin_{i}")).copied()),
             ui_back: atlas.sheet("Inventory_Back").copied(),
@@ -5744,6 +6042,8 @@ impl Lookups {
             extra_98: atlas.sheet("Extra_98").copied(),
             extra_balloons: [69, 70, 71].map(|i| atlas.sheet(&format!("Extra_{i}")).copied()),
             extra_72: atlas.sheet("Extra_72").copied(),
+            extra_250: atlas.sheet("Extra_250").copied(),
+            extra_263: atlas.sheet("Extra_263").copied(),
             extra_66: atlas.sheet("Extra_66").copied(),
             kite_tails: [103u16, 104, 132, 133, 135, 136, 137, 138, 139, 140, 144, 145, 146, 147, 148]
                 .iter()
@@ -5795,6 +6095,7 @@ impl Lookups {
             ui_back12: atlas.sheet("Inventory_Back12").copied(),
             ui_trash: atlas.sheet("Trash").copied(),
             ui_cd: atlas.sheet("CoolDown").copied(),
+            extra_130: atlas.sheet("Extra_130").copied(),
             ui_equip_glyph: atlas.sheet("Extra_54").copied(),
             ui_defense_shield: atlas.sheet("Extra_58").copied(),
             ui_tick_on: atlas.sheet("Inventory_Tick_On").copied(),
@@ -5806,6 +6107,11 @@ impl Lookups {
                 atlas.sheet(&format!("UI/Sort_{i}")).copied()
             }),
             house_banner: atlas.sheet("UI/House_Banner").copied(),
+            golf_swing_bar_panel: atlas.sheet("UI/GolfSwingBarPanel").copied(),
+            golf_swing_bar_fill: atlas.sheet("UI/GolfSwingBarFill").copied(),
+            golf_ball_arrow: atlas.sheet("UI/GolfBall_Arrow").copied(),
+            golf_ball_arrow_shadow: atlas.sheet("UI/GolfBall_Arrow_Shadow").copied(),
+            cursor_capture: [4, 5].map(|i| atlas.sheet(&format!("UI/Cursor_{i}")).copied()),
             hb_lock: [0, 1].map(|i| atlas.sheet(&format!("Lock_{i}")).copied()),
             block_replace: atlas.sheet("UI/BlockReplace_0").copied(),
             torch_biome: atlas.sheet("Extra_211").copied(),
@@ -5929,6 +6235,9 @@ impl Lookups {
             ui_button_backing: atlas.sheet("UI/ButtonBacking").copied(),
             ui_camera_4: atlas.sheet("UI/Camera_4").copied(),
             ui_camera_7: atlas.sheet("UI/Camera_7").copied(),
+            capture_camera: std::array::from_fn(|i| {
+                atlas.sheet(&format!("UI/Camera_{i}")).copied()
+            }),
             ach_icons: atlas.sheet("UI/Achievements").copied(),
             ach_borders: atlas.sheet("UI/Achievement_Borders").copied(),
             ach_borders_hover_fat: atlas.sheet("UI/Achievement_Borders_MouseHover").copied(),
@@ -6071,6 +6380,21 @@ impl Lookups {
             cc_voice_arrows: atlas.sheet("UI/TexturePackButtons").copied(),
             cc_voice_arrows_outline: atlas.sheet("UI/TexturePackButtonsOutline").copied(),
             cc_color_character: atlas.sheet("UI/CharCreation/ColorCharacter").copied(),
+            player_sheets: (0..12u8)
+                .map(|v| {
+                    std::array::from_fn(|part: usize| {
+                        bg_tex(&crate::ui::char_creation::player_part_sheet_name(
+                            v, part as u8,
+                        ))
+                    })
+                })
+                .collect(),
+            player_hair_sheets: (0..PLAYER_HAIR_SHEETS)
+                .map(|i| bg_tex(&format!("Player_Hair_{}", i + 1)))
+                .collect(),
+            player_hair_alt_sheets: (0..PLAYER_HAIR_SHEETS)
+                .map(|i| bg_tex(&format!("Player_HairAlt_{}", i + 1)))
+                .collect(),
             wc_preview_border: atlas.sheet("UI/WorldCreation/PreviewBorder").copied(),
             wc_icons: [
                 "UI/WorldCreation/IconRandomName",
@@ -6313,18 +6637,6 @@ impl Lookups {
         ))
     }
 
-    /// One frame of a coin SPIN strip (`CoinSlot.DrawItemCoin`,
-    /// `CoinSlot.cs:254-258`: `TextureAssets.Coin[coinType-71].Frame(1, 8,
-    /// 0, coinFrame)`). Returns `(uv, frame_w, frame_h)` — the frame is
-    /// `width × height/8` (`Utils.Frame`, `Utils.cs:1356-1385`). `kind` is
-    /// 0 copper .. 3 platinum; `frame` is the 0..7 spin row.
-    pub fn coin_strip_frame(&self, kind: usize, frame: i32) -> Option<([f32; 4], f32, f32)> {
-        let rect = self.coin_strips.get(kind)?.as_ref()?;
-        let fw = rect.width;
-        let fh = rect.height / 8;
-        let uv = uv_rect(rect, self.atlas_size, 0, frame * fh as i32, fw, fh);
-        Some((uv, fw as f32, fh as f32))
-    }
     /// One WORLD frame of the coin strip: `_coinOnWorldAnimation` is a
     /// `DrawAnimationVertical(6, 8)` (`Main.cs:1744`), so its `GetFrame`
     /// trims 2 px off the frame height (`DrawAnimationVertical.cs:60-66`) —
@@ -6860,6 +7172,173 @@ mod tests {
             rgba: vec![0; (w * h * 4) as usize],
             layout: tr_render::SheetLayout::Raw,
         }
+    }
+
+    /// A02-0071/A02-0072 — the keyed glow sheet list carries the extra NPC
+    /// glow layers and the two rider/indicator sheets (`Main.cs:25673-25678`,
+    /// `26366-26443`): Extra_0 (BrainScrambler 381), Extra_20 (MartianProbe
+    /// 399), Glow_101, Glow_108 and the Cyborg 209 party variant Glow_351.
+    /// A08-0105/A08-0106 — the bestiary icon's named overlay sheets resolve
+    /// through `Lookups::glow_sheets` (the packing list carries them).
+    #[test]
+    fn a08_0105_glow_sheet_names_cover_bestiary_overlays() {
+        for name in [
+            "PumpkingCloak",
+            "PumpkingFace",
+            "TreeFace",
+            "IceQueen",
+            "Eye_Laser",
+            "Probe",
+            "Extra_0",
+            "Extra_1",
+            "Extra_39",
+            "Extra_56",
+            "Glow_165",
+        ] {
+            assert!(GLOW_SHEET_NAMES.contains(&name), "missing {name}");
+        }
+    }
+
+    #[test]
+    fn a02_0071_glow_sheet_names_cover_the_extra_npc_layers() {
+        for name in [
+            "Extra_0", "Extra_20", "Glow_24", "Glow_101", "Glow_108", "Glow_109", "Glow_133",
+            "Glow_134", "Glow_135", "Glow_225", "Glow_226", "Glow_350", "Glow_351", "Glow_352",
+        ] {
+            assert!(GLOW_SHEET_NAMES.contains(&name), "missing {name}");
+        }
+    }
+
+    /// A08-0102/A08-0103/A08-0104 — the bestiary dedicated-arm sheets the
+    /// `Lookups::glow_sheets` map resolves: the pillar GlowMasks, Extra_27,
+    /// the probe Glow_100/Glow_101/Extra_20 and the stalk-chain links.
+    #[test]
+    fn a08_0102_0104_glow_sheet_names_cover_the_bestiary_arms() {
+        for name in [
+            "Glow_132", "Glow_143", "Glow_149", "Glow_162", "Extra_27", "Glow_100",
+            "Glow_101", "Extra_20", "Chain4", "Chain5", "Chain14", "Chain24", "Chain25",
+            "Chain10", "Chain11",
+        ] {
+            assert!(GLOW_SHEET_NAMES.contains(&name), "missing {name}");
+        }
+    }
+
+    /// A09-0164 — the doll/held-projectile preview's LaserMachinegun 439 and
+    /// VortexBeater 615 glow overlays (`Main.cs:32956-32970`,
+    /// `render/te_furniture.rs` `glow_uv("Glow_35"/"Glow_192")`): both sheets
+    /// must be packed and resolve through `Lookups::glow_sheets`.
+    #[test]
+    fn a09_0164_glow_sheet_names_include_doll_preview_overlays() {
+        for name in ["Glow_35", "Glow_192"] {
+            assert!(GLOW_SHEET_NAMES.contains(&name), "missing {name}");
+        }
+    }
+
+    /// A07-0122 — `TextureAssets.XmasTree[0..4]` (`TextureAssets.cs:176`,
+    /// `AssetInitializer.cs:679-681`) load `Images/Xmas_0`..`Xmas_4`; all five
+    /// must be in `GLOW_SHEET_NAMES` so `Lookups::glow_uv("Xmas_<i>", ..)`
+    /// resolves the `DrawXmasTree` parts (`render/tiles.rs` `push_xmas_tree`).
+    #[test]
+    fn a07_0122_xmas_tree_sheets_are_packed_by_name() {
+        for i in 0..5 {
+            let name = format!("Xmas_{i}");
+            assert!(GLOW_SHEET_NAMES.contains(&name.as_str()), "missing {name}");
+        }
+    }
+
+    /// A07-0239 — the doll preview's flail-chain sheets
+    /// (`Main.DrawProj_FlailChains`, `Main.cs:36272-36350`,
+    /// `render/te_furniture.rs` `glow_frame_uv(flail_chain_sheet(kind))`):
+    /// every per-type sheet and the 948 ramp Chain43/Chain42/Chain41 must be
+    /// packed and resolve through `Lookups::glow_sheets`.
+    #[test]
+    fn a07_0239_glow_sheet_names_include_flail_chain_sheets() {
+        for name in [
+            "Chain2", "Chain3", "Chain6", "Chain7", "Chain13", "Chain19", "Chain41",
+            "Chain42", "Chain43",
+        ] {
+            assert!(GLOW_SHEET_NAMES.contains(&name), "missing {name}");
+            assert!(!STATIC_SHEET_NAMES.contains(&name), "duplicate {name}");
+        }
+    }
+
+    /// A09-0162 — the hook/chain projectile sheets `Main.DrawProj`'s per-type
+    /// chain arms draw (`Main.cs:29103-29971`, `AssetInitializer.cs:884-942`)
+    /// are packed into the static atlas half.
+    #[test]
+    fn a09_0162_static_sheet_names_include_hook_chain_sheets() {
+        for name in [
+            "Chain15", "Chain17", "Chain20", "Chain28", "Chain29", "Chain30", "Chain31",
+            "Chain32", "Chain33", "Chain34", "Chain35", "Chain36", "Chain37", "GemChain_1",
+            "GemChain_2", "GemChain_3", "GemChain_4", "GemChain_5", "GemChain_6", "Extra_3",
+            "Extra_95", "Extra_154", "Extra_208", "Chains_0", "Chains_1", "Chains_2",
+            "Chains_3", "Chains_8", "Chains_9", "Chains_10", "Chains_11", "Chains_12",
+            "Chains_13", "Chains_14", "Chains_15", "Chains_16",
+        ] {
+            assert!(STATIC_SHEET_NAMES.contains(&name), "missing {name}");
+        }
+    }
+
+    /// A09-0163 — `ItemFlame_<id>` sheets are enumerated by prefix (every
+    /// shipped `ItemFlame_*.xnb` is packed): sorted ascending, non-`ItemFlame_`
+    /// / non-numeric ignored, and `ItemFlame_1866` is no longer double-listed
+    /// in the explicit extra sheet list.
+    #[test]
+    fn a09_0163_item_flame_enumeration_sorted() {
+        let dir = std::env::temp_dir().join(format!("tr_item_flame_enum_{}", std::process::id()));
+        let images = dir.join("Images");
+        std::fs::create_dir_all(&images).unwrap();
+        for name in [
+            "ItemFlame_105.xnb",
+            "ItemFlame_8.xnb",
+            "ItemFlame_1866.xnb",
+            "ItemFlame_3045.xnb",
+            "ItemFlame_1866.xnb.bak",
+            "Item_3.xnb",
+            "ItemFlame_x.xnb",
+        ] {
+            std::fs::write(images.join(name), b"x").unwrap();
+        }
+        assert_eq!(
+            enumerate_item_flame_ids(&images),
+            vec![8, 105, 1866, 3045],
+            "sorted ascending, non-ItemFlame/non-numeric ignored"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A09-0329 — the glow decode loops skip names that other lists already
+    /// decode (PLAYER_GLOW_IDS / WING_GLOW_IDS vs GLOW_SHEET_NAMES, and
+    /// GLOW_SHEET_NAMES vs STATIC_SHEET_NAMES), so the atlas dedup is not the
+    /// first place duplicates are dropped.
+    #[test]
+    fn a09_0329_glow_decode_loops_skip_known_duplicates() {
+        let glow_id = |name: &str| -> Option<u16> {
+            name.strip_prefix("Glow_")?.parse::<u16>().ok()
+        };
+        let in_glow = |id: u16| GLOW_SHEET_NAMES.iter().any(|n| glow_id(n) == Some(id));
+        // The overlaps the skip guards cover are non-empty (otherwise the
+        // guards would be dead code).
+        assert!(crate::render::player_layers::PLAYER_GLOW_IDS
+            .iter()
+            .any(|&id| in_glow(id)));
+        // WING_GLOW_IDS and GLOW_SHEET_NAMES are currently disjoint; the skip
+        // guard in the wing decode loop is still pinned in source.
+        let src = include_str!("assets.rs");
+        let wing_at = src
+            .find("for &id in crate::render::player_layers::WING_GLOW_IDS.iter() {")
+            .expect("wing glow loop");
+        let wing = &src[wing_at..];
+        let wing = &wing[..wing.find("if let Ok(img)").expect("wing decode")];
+        assert!(
+            wing.contains(
+                "STATIC_SHEET_NAMES.contains(&name.as_str()) || GLOW_SHEET_NAMES.contains(&name.as_str())"
+            ),
+            "wing glow loop skips names decoded by the other lists"
+        );
+        assert!(GLOW_SHEET_NAMES
+            .iter()
+            .any(|n| STATIC_SHEET_NAMES.contains(n)));
     }
 
     /// The retail content pack is **optional and user-local** (`AGENTS.md`
@@ -8074,25 +8553,15 @@ mod tests {
     /// W4-g58 D5: the coin SPIN strips (`TextureAssets.Coin[0..3]`,
     /// `AssetInitializer.cs:672-675`) pack and slice into 8 vertical frames
     /// (`CoinSlot.DrawItemCoin`, `CoinSlot.cs:254-258`: `Frame(1, 8, 0,
-    /// coinFrame)`). The shop savings pile draws these. Both the strip API
-    /// (`coin_strips`/`coin_strip_frame`) and the `coin_anim` alias are
-    /// exercised (the old second `let` group shadowed the first, so the strip
-    /// half was never asserted).
+    /// coinFrame)`. The shop savings pile draws these through `coin_anim` /
+    /// `coin_anim_uv`. A09-0330: the dead strip duplicate (only exercised
+    /// here, and without the 0..8 frame guard) is deleted; `coin_anim_uv` is
+    /// the single implementation.
     #[test]
     fn the_coin_spin_strips_pack_and_slice_eight_frames() {
         require_retail_content!();
         let (_, lookups) = content_lookups();
         for kind in 0..4usize {
-            let strip_rect = lookups.coin_strips[kind].expect("Coin_{kind} packs");
-            let (strip_uv0, strip_w0, strip_h0) =
-                lookups.coin_strip_frame(kind, 0).expect("strip frame 0");
-            let (strip_uv7, strip_w7, strip_h7) =
-                lookups.coin_strip_frame(kind, 7).expect("strip frame 7");
-            assert_eq!(strip_w0, strip_rect.width as f32);
-            assert_eq!(strip_h0, (strip_rect.height / 8) as f32);
-            assert_eq!((strip_w0, strip_h0), (strip_w7, strip_h7));
-            assert!(strip_uv7[1] > strip_uv0[1], "frame 7 sits below frame 0");
-
             let rect = lookups.coin_anim[kind].expect("Coin_{kind} packs");
             // Each frame is width × height/8; frame 0 and frame 7 stay
             // inside the sheet and differ in V.
@@ -8118,6 +8587,19 @@ mod tests {
             assert!(lookups.coin_anim_world_uv(kind, 8).is_none());
             assert!(lookups.coin_anim_world_uv(kind, -1).is_none());
         }
+    }
+
+    /// A09-0330: source-scan witness that the dead coin strip duplicate
+    /// (only called from tests, missing the 0..8 frame guard) stays deleted
+    /// and `coin_anim_uv` remains the single strip slicer.
+    #[test]
+    fn a09_0330_coin_strip_duplicate_stays_deleted() {
+        let src = include_str!("assets.rs");
+        assert!(!src.contains(concat!("pub fn ", "coin_strip", "_frame(")));
+        assert!(!src.contains(concat!("pub coin_", "strips:")));
+        assert!(!src.contains(concat!("lookups.coin_", "strips")));
+        assert!(src.contains("pub fn coin_anim_uv("));
+        assert!(src.contains("frame < 0 || frame >= 8"));
     }
 
     /// The shop happiness icon (`TextureAssets.NPCHappiness`,
@@ -8245,10 +8727,11 @@ mod tests {
         require_retail_content!();
         let (atlas, lookups) = content_lookups();
         // `Atlas::build_ref` sizes the page through `effective_max_width`
-        // (`tr-render/src/atlas.rs:35-51`): `TR_ATLAS_MAX_WIDTH` overrides
-        // everything (clamped 64..=16384, may lower the bound); otherwise the
-        // caller's 8192 floor is raised to the device's
-        // `max_texture_dimension_2d`, capped at 16384 (`atlas.rs:25-30`). The
+        // (`tr-render/src/atlas.rs:17-76`): `TR_ATLAS_MAX_WIDTH` overrides
+        // the caller's bound (clamped 64..=16384, may lower it), but a known
+        // device `max_texture_dimension_2d` caps both the pin and the caller's
+        // 8192 floor (A07-0129; capped at 16384) — the page is never raised
+        // above the device limit. The
         // strict-GPU bound is the PAGE
         // layer (`page_width`/`page_height`), not the virtual page grid
         // (`width`/`height` = cols*page_width, rows*page_height; `atlas.rs:221-238`)
@@ -8694,16 +9177,16 @@ mod tests {
         }
     }
 
-    // ---- a19-assets-fonts-tex-21: build_ui_font bakes the half-texel inset ----
+    // ---- a19-assets-fonts-tex-21 / A07-0135: build_ui_font maps glyph uv edge-to-edge ----
 
     /// A synthetic two-page font packed through the real [`tr_render::FontAtlas`]
     /// pins [`build_ui_font`]'s uv maths: each glyph's uv box is its page origin
-    /// plus the glyph's page-pixel rect scaled by the 8192 px layer, shrunk by
-    /// half a texel at both ends (the inset the shader deliberately skips for
-    /// `FONT_LAYER` instances, `sprite.wgsl:148-153`), and every page keeps its
-    /// own 1-based layer (`PageRect.layer`, `font_atlas.rs:50-58`).
+    /// plus the glyph's page-pixel rect scaled by the 8192 px layer, edge-to-edge
+    /// (A07-0135: the former half-texel inset compressed the glyph UV span; the
+    /// shader no longer insets either), and every page keeps its own 1-based
+    /// layer (`PageRect.layer`, `font_atlas.rs:50-58`).
     #[test]
-    fn a19_fonts_tex_21_build_ui_font_insets_the_glyph_box_by_a_half_texel() {
+    fn a19_fonts_tex_21_build_ui_font_maps_the_glyph_box_edge_to_edge() {
         // Two 4096x4096 pages cannot share one 8192 layer: the guard block
         // makes the second wrap to a shelf row that overflows, so it starts a
         // new layer (`font_atlas.rs` `wraps_rows_then_layers` pins 1 then 2).
@@ -8745,7 +9228,6 @@ mod tests {
         assert_eq!(ui.spacing, 0.5);
         assert_eq!(ui.fallback, '*');
 
-        let half_texel = 0.5 / FONT_LAYER_SIZE;
         for (ch, src, rect_index) in [
             ('A', [8i32, 12, 20, 24], 0usize),
             ('B', [4, 4, 16, 16], 1),
@@ -8758,12 +9240,12 @@ mod tests {
             assert_eq!(
                 g.uv,
                 [
-                    u0 + half_texel,
-                    v0 + half_texel,
-                    u0 + w as f32 / FONT_LAYER_SIZE - half_texel,
-                    v0 + h as f32 / FONT_LAYER_SIZE - half_texel,
+                    u0,
+                    v0,
+                    u0 + w as f32 / FONT_LAYER_SIZE,
+                    v0 + h as f32 / FONT_LAYER_SIZE,
                 ],
-                "glyph {ch}: uv box = page origin + src/8192 -/+ half texel"
+                "glyph {ch}: uv box = page origin + src/8192 edge-to-edge"
             );
             assert_eq!((g.w, g.h), (w as f32, h as f32), "glyph {ch}: pixel size");
             assert_eq!(g.layer, rect.layer, "glyph {ch}: page layer");
@@ -8776,6 +9258,41 @@ mod tests {
         let layer_b = ui.glyph('B').unwrap().layer;
         assert_ne!(layer_a, layer_b, "two pages must not collapse onto one layer");
         assert_eq!((layer_a, layer_b), (1, 2));
+    }
+
+    /// A09-0390: the parser accepts SurfaceFormat.Color/Dxt1 pages, which
+    /// `FontAtlas` skips (it packs BC2 only). When that leaves a font with no
+    /// bound glyph, `build_ui_font` must return None so the UI falls back to
+    /// the bitmap font instead of holding a `Some` with an empty glyph map.
+    #[test]
+    fn a09_0390_build_ui_font_rejects_a_font_with_no_packed_pages() {
+        let font_atlas = tr_render::FontAtlas::build(vec![tr_render::FontPageData {
+            width: 64,
+            height: 64,
+            blocks: vec![0u8; 64 * 64 * 4], // RGBA32, not BC2
+        }]);
+        assert!(font_atlas.layers.is_empty(), "RGBA32 page skipped");
+        let font = tr_content::DynamicSpriteFont {
+            spacing: 0.5,
+            line_spacing: 29,
+            default_char: '*',
+            pages: vec![tr_content::FontPage {
+                format: 0, // SurfaceFormat.Color
+                width: 64,
+                height: 64,
+                mip0: Vec::new(),
+                glyphs: vec![tr_content::Glyph {
+                    ch: 'A',
+                    src: [0, 0, 8, 8],
+                    pad: [0; 4],
+                    kerning: [0.0; 3],
+                }],
+            }],
+        };
+        assert!(
+            build_ui_font(&font_atlas, &font, 0).is_none(),
+            "all pages skipped => missing slot, bitmap fallback"
+        );
     }
 
     /// a19-assets-tests-1-6 — [`LoadedFonts::tables`] is the world-swap cache,

@@ -1166,7 +1166,12 @@ mod tests {
     // only. Old -> new: 3439261134 -> 1011882219. (SUPERSEDED by the
     // 2026-12-23 audit-4 re-pin note at the end of this block: the current
     // pin is 1065938588.)
-    const SEED42_512: u32 = 3482888671;
+    // Fix6 re-pin (2026-12-27, measured on the fix6 tree): the audit-wave
+    // worldgen fixes (terrain, framing/RNG streams, dungeon entrances,
+    // desert/ocean/micro-biome passes, seed/save defaults) move the tiles BY
+    // DESIGN; the determinism half held and only the pin moved.
+    // Old -> new: 3482888671 -> 3875898281.
+    const SEED42_512: u32 = 3875898281;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1830,7 +1835,10 @@ mod tests {
     // Old -> new: 3427507758 -> 4055068289. (SUPERSEDED by the 2026-12-23
     // audit-4 re-pin note at the end of this block: the current pin is
     // 1899784966.)
-    const DEFAULT_WORLD: u32 = 1176358359;
+    // Fix6 re-pin (2026-12-27, measured on the fix6 tree): same movers as the
+    // `SEED42_512` note above; the determinism half held.
+    // Old -> new: 1176358359 -> 1561004084.
+    const DEFAULT_WORLD: u32 = 1561004084;
     // Audit-4 p01105 (code-only): the deterministically flattened near-spawn
     // lake shelf is gone from `terrain.rs::surface_height_map_impl` (69
     // columns at spawn+150 written to one level; C# `TerrainPass.cs` has no

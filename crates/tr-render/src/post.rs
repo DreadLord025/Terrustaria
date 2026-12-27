@@ -278,6 +278,10 @@ pub struct FilterImages<'a> {
     /// `UseImage("Images/NoirNoise", 0, SamplerState.PointWrap)`
     /// (`ScreenEffectInitializer.cs:29`). `None` falls back to `noise`.
     pub noir_noise: Option<&'a wgpu::Texture>,
+    /// `Images/DSTNoise` — the image the `Sepia` row binds
+    /// (`UseImage("Images/DSTNoise")`, `ScreenEffectInitializer.cs:28`);
+    /// A07-0269. `None` falls back to `noise`.
+    pub dst_noise: Option<&'a wgpu::Texture>,
     /// The water coverage mask (`WaterShaderData.Apply` binds
     /// `Main.waterTarget` as image 2, `WaterShaderData.cs:372`): R8, screen-
     /// sized, view-aligned. `None` binds a 1x1 zero texture (no water).
@@ -304,7 +308,13 @@ pub struct FilterPass {
 /// deliberate deviation: a changed `FilterLimit` is not honoured). Each slot
 /// owns a uniform buffer because a single submit sees only the last
 /// `write_buffer` per buffer.
-pub const MAX_CHAIN: usize = 16;
+///
+/// A07-0268: the port's `FilterDriver::chain` prepends up to two
+/// `Overlays.Scene` storm passes (`SANDSTORM_BACKGROUND`/`BLIZZARD_BACKGROUND`)
+/// before the `EndCapture` stack; vanilla draws those overlays inside the scene
+/// (`OverlayManager.Draw`, `OverlayManager.cs:90-117`), outside `_filterLimit`.
+/// So the longest valid chain is 16 filtered passes + 2 overlays = 18.
+pub const MAX_CHAIN: usize = 18;
 
 /// True when the offscreen target must be (re)created: no target yet, or the
 /// surface was resized away from it (DW-2.2 — `WindowEvent::Resized` reconfigures
@@ -324,16 +334,47 @@ fn noise_address_mode(width: u32, height: u32) -> wgpu::AddressMode {
 }
 
 /// Scene sampler choice per pass: XNA's `SpriteBatch` defaults slot 0 to
-/// `LinearClamp`, and `ScreenShaderData.Apply` only sets `SamplerStates[i + 1]`
+/// `LinearClamp` (`FilterManager.cs:148,170,189` begin with no sampler
+/// argument), and `ScreenShaderData.Apply` only sets `SamplerStates[i + 1]`
 /// (`ScreenShaderData.cs:171-174`), so the passes whose shader reads the scene
 /// at a displaced uv are bilinear; `WaterShaderData.Apply` overrides slot 0
 /// with `PointClamp` (`WaterShaderData.cs:367`), so the water pass stays
-/// nearest like the pixel-exact passes (DW-2.1).
+/// nearest like the pixel-exact passes (DW-2.1). A07-0267: the Crystal
+/// destruction vortex rotates/displaces the scene uv (`post.wgsl
+/// pass_crystal_vortex`), so it samples the scene bilinearly too.
 fn scene_uses_linear_sampler(pass: PassId) -> bool {
     matches!(
         pass,
-        PassId::HEAT_DISTORTION | PassId::MOON_LORD_SHAKE | PassId::MOON_LORD
+        PassId::HEAT_DISTORTION
+            | PassId::MOON_LORD_SHAKE
+            | PassId::MOON_LORD
+            | PassId::CRYSTAL_DESTRUCTION_VORTEX
     )
+}
+
+/// Auxiliary image a pass binds besides the scene
+/// (`ScreenEffectInitializer.cs:28-43`, `ScreenShaderData.cs:159-185`):
+/// `Noir` binds `Images/NoirNoise` with an explicit `PointWrap` (`:29`),
+/// `Sepia` binds `Images/DSTNoise` (`:28`), every other pass samples
+/// `Images/Misc/noise`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PassImage {
+    Noise,
+    Noir,
+    DstNoise,
+}
+
+fn pass_image(pass: PassId) -> PassImage {
+    match pass {
+        PassId::NOIR => PassImage::Noir,
+        PassId::SEPIA => PassImage::DstNoise,
+        _ => PassImage::Noise,
+    }
+}
+
+/// `uImageSize[1] = image dims × _imageScales[i]` (`ScreenShaderData.cs:183`).
+fn bound_image_size(width: u32, height: u32, scale: [f32; 2]) -> [f32; 2] {
+    [width as f32 * scale[0], height as f32 * scale[1]]
 }
 
 /// The 8x8 checkerboard bound when a filter asks for a noise image the content
@@ -381,10 +422,10 @@ pub struct PostPipeline {
     /// The XNA `SpriteBatch` default `LinearClamp` (`FilterManager.cs:148,170`
     /// begin with no sampler argument; `ScreenShaderData.Apply` only overrides
     /// `SamplerStates[i + 1]`, never slot 0). The passes that displace the
-    /// scene uv (`FilterHeatDistortion`/`FilterMoonLordShake`/`FilterMoonLord`)
-    /// sample the scene through it; `WaterShaderData.Apply` sets slot 0 to
-    /// `PointClamp` (`WaterShaderData.cs:367`), so the water pass keeps the
-    /// nearest sampler.
+    /// scene uv (`FilterHeatDistortion`/`FilterMoonLordShake`/`FilterMoonLord`/
+    /// `FilterCrystalDestructionVortex`) sample the scene through it;
+    /// `WaterShaderData.Apply` sets slot 0 to `PointClamp`
+    /// (`WaterShaderData.cs:367`), so the water pass keeps the nearest sampler.
     scene_sampler_linear: wgpu::Sampler,
     /// POT arm of the vanilla noise sampler rule: `LinearWrap`
     /// (`ScreenShaderData.cs:175-177`). `Images/Misc/noise` is 256x256.
@@ -751,8 +792,9 @@ impl PostPipeline {
         } else {
             passes
         };
-        // Vanilla caps the chain at the `_filterLimit` preference
-        // (`FilterManager.cs:15`), so a longer chain is a driver bug. Render it
+        // Vanilla caps the filtered stack at the `_filterLimit` preference
+        // (`FilterManager.cs:15`) plus up to two storm overlays the port
+        // prepends (A07-0268), so a longer chain is a driver bug. Render it
         // anyway (the ping-pong pair supports any length) instead of dropping
         // the frame; the debug build still flags the bug.
         debug_assert!(
@@ -789,9 +831,15 @@ impl PostPipeline {
         };
         // The `Noir` row binds `Images/NoirNoise` (`ScreenEffectInitializer.cs:29`)
         // — a 256x256 POT texture, same dims as `Images/Misc/noise`, so the
-        // uniform's `image_size` stays valid. Other rows keep `noise`.
+        // uniform's `image_size` stays valid. The `Sepia` row binds
+        // `Images/DSTNoise` (`ScreenEffectInitializer.cs:28`, A07-0269), whose
+        // dims drive `uImageSize[1]` and the default sampler below. Other rows
+        // keep `noise`.
         let noir_noise_view = images
             .noir_noise
+            .map(|tex| tex.create_view(&wgpu::TextureViewDescriptor::default()));
+        let dst_noise_view = images
+            .dst_noise
             .map(|tex| tex.create_view(&wgpu::TextureViewDescriptor::default()));
         let mask_view = match images.water_mask {
             Some(tex) => tex.create_view(&wgpu::TextureViewDescriptor::default()),
@@ -807,6 +855,17 @@ impl PostPipeline {
             .noise
             .map_or((8, 8), |tex| (tex.width(), tex.height()));
         let default_noise_sampler = match noise_address_mode(noise_w, noise_h) {
+            wgpu::AddressMode::Repeat => &self.noise_sampler,
+            _ => &self.noise_sampler_clamp,
+        };
+        // A07-0269: `Sepia` samples `Images/DSTNoise`; its real dims feed both
+        // `uImageSize[1]` (dims × `_imageScales[0]`, `ScreenShaderData.cs:183`)
+        // and the POT/non-POT sampler rule (`:175-182`). `None` falls back to
+        // the `noise` image's dims.
+        let (dst_w, dst_h) = images
+            .dst_noise
+            .map_or((noise_w, noise_h), |tex| (tex.width(), tex.height()));
+        let dst_noise_sampler = match noise_address_mode(dst_w, dst_h) {
             wgpu::AddressMode::Repeat => &self.noise_sampler,
             _ => &self.noise_sampler_clamp,
         };
@@ -826,17 +885,31 @@ impl PostPipeline {
             };
             let mut frame_params = fp.params;
             frame_params.pass_index = fp.pass.0;
-            queue.write_buffer(&self.params_bufs[i], 0, bytemuck::bytes_of(&frame_params));
             let scene_sampler = if scene_uses_linear_sampler(fp.pass) {
                 &self.scene_sampler_linear
             } else {
                 &self.scene_sampler
             };
-            let pass_noise: &wgpu::TextureView = if fp.pass == PassId::NOIR {
-                noir_noise_view.as_ref().unwrap_or(&noise_view)
-            } else {
-                &noise_view
-            };
+            let (pass_noise, pass_noise_sampler): (&wgpu::TextureView, &wgpu::Sampler) =
+                match pass_image(fp.pass) {
+                    PassImage::Noir => (
+                        noir_noise_view.as_ref().unwrap_or(&noise_view),
+                        &self.noise_sampler_point,
+                    ),
+                    PassImage::DstNoise => {
+                        // A07-0269 / `ScreenEffectInitializer.cs:28`: Sepia
+                        // binds `Images/DSTNoise`, and its dims × scale set
+                        // `uImageSize[1]` (`ScreenShaderData.cs:183`).
+                        frame_params.image_size =
+                            bound_image_size(dst_w, dst_h, fp.params.image_scale);
+                        (
+                            dst_noise_view.as_ref().unwrap_or(&noise_view),
+                            dst_noise_sampler,
+                        )
+                    }
+                    PassImage::Noise => (&noise_view, default_noise_sampler),
+                };
+            queue.write_buffer(&self.params_bufs[i], 0, bytemuck::bytes_of(&frame_params));
             let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("post-bind"),
                 layout: &layout,
@@ -859,11 +932,7 @@ impl PostPipeline {
                     },
                     wgpu::BindGroupEntry {
                         binding: 4,
-                        resource: wgpu::BindingResource::Sampler(if fp.pass == PassId::NOIR {
-                            &self.noise_sampler_point
-                        } else {
-                            default_noise_sampler
-                        }),
+                        resource: wgpu::BindingResource::Sampler(pass_noise_sampler),
                     },
                     wgpu::BindGroupEntry {
                         binding: 5,
@@ -1221,6 +1290,7 @@ mod tests {
                 FilterImages {
                     noise: Some(&self.noise),
                     noir_noise: None,
+                    dst_noise: None,
                     water_mask: mask,
                 },
             );
@@ -1284,6 +1354,7 @@ mod tests {
                 FilterImages {
                     noise: Some(noise),
                     noir_noise: Some(noir),
+                    dst_noise: None,
                     water_mask: None,
                 },
             );
@@ -1504,5 +1575,149 @@ mod tests {
         };
         let out = fx.run(&[], None);
         assert_eq!(out, fx.scene_bytes, "empty chain == unfiltered scene");
+    }
+
+    /// A07-0130 / `SandstormShaderData.cs:16-29`, `BlizzardShaderData.cs:24-35`:
+    /// `_texturePosition` advances ~2 px/s, wraps ±10 and is fed through
+    /// `UseTargetPosition`, so it is a world-pixel scroll in the same space as
+    /// the screen position — it must join `world_px` BEFORE the `uImageSize`
+    /// division. Adding it after the division treats 1 world px as 1 full
+    /// texture width (×256 for Sandstorm, ×768/×192 for Blizzard) and skips
+    /// Blizzard's `UseImageScale(3, 0.75)` anisotropy on the scroll.
+    #[test]
+    fn a07_0130_storm_scroll_is_world_px_before_image_size_division() {
+        let src = include_str!("post.wgsl");
+        let compact: String = src.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(
+            compact.contains(
+                "letstorm_noise=textureSample(noise_tex,noise_sampler,(world_px(in.uv)+params.target_pos)/params.image_size,).r;"
+            ),
+            "storm_noise must add the world-pixel scroll before dividing by image_size"
+        );
+        assert!(
+            !compact.contains("world_px(in.uv)/params.image_size+params.target_pos"),
+            "uv-space scroll (image_size× too fast) regressed"
+        );
+        // Noir's dither offset really is uv-space (`uImageOffset`) and stays so.
+        assert!(compact.contains(
+            "letnoir_noise=textureSample(noise_tex,noise_sampler,world_px(in.uv)/params.image_size+params.image_offset,).r;"
+        ));
+    }
+
+    /// A07-0267 / `FilterManager.cs:148,170`: `SpriteBatch.Begin` without a
+    /// sampler keeps slot 0 at `LinearClamp`; the Crystal destruction vortex
+    /// rotates the scene uv (`post.wgsl::pass_crystal_vortex`), so it must use
+    /// the bilinear scene sampler like heat/moonshake/MoonLord.
+    #[test]
+    fn a07_0267_scene_sampler_linear_includes_crystal_vortex() {
+        assert!(scene_uses_linear_sampler(
+            PassId::CRYSTAL_DESTRUCTION_VORTEX
+        ));
+        assert!(scene_uses_linear_sampler(PassId::HEAT_DISTORTION));
+        assert!(scene_uses_linear_sampler(PassId::MOON_LORD_SHAKE));
+        assert!(scene_uses_linear_sampler(PassId::MOON_LORD));
+        // Pixel-exact / `PointClamp` passes stay nearest.
+        assert!(!scene_uses_linear_sampler(PassId::WATER_DISTORTION));
+        assert!(!scene_uses_linear_sampler(PassId::SANDSTORM_FOREGROUND));
+        assert!(!scene_uses_linear_sampler(PassId::BLIZZARD_BACKGROUND));
+        assert!(!scene_uses_linear_sampler(PassId::CRYSTAL_DESTRUCTION_COLOR));
+        assert!(!scene_uses_linear_sampler(PassId::NOIR));
+        assert!(!scene_uses_linear_sampler(PassId::PASSTHROUGH));
+    }
+
+    /// A07-0268: `FilterDriver::chain` prepends up to two storm overlay passes
+    /// before the `EndCapture` window of `_filterLimit` = 16
+    /// (`FilterManager.cs:15,164`; overlays draw inside the scene,
+    /// `OverlayManager.cs:90-117`), so a valid port chain reaches 18 passes.
+    #[test]
+    fn a07_0268_max_chain_covers_two_overlays() {
+        assert_eq!(MAX_CHAIN, 16 + 2, "16 filtered passes + 2 storm overlays");
+        let Some(mut fx) = fixture() else {
+            return;
+        };
+        let neutral = pass(PassId::PASSTHROUGH, FilterParams::NEUTRAL);
+        let chain = vec![neutral; MAX_CHAIN];
+        let out = fx.run(&chain, None);
+        assert_eq!(out, fx.scene_bytes, "18-pass chain runs and is identity");
+    }
+
+    /// A07-0269 / `ScreenEffectInitializer.cs:28`: `Sepia` binds
+    /// `Images/DSTNoise` (`UseImage("Images/DSTNoise")`), not `Images/Misc/noise`;
+    /// `ScreenShaderData.cs:175-183` sizes `uImageSize[1]` and picks the sampler
+    /// from the bound image. The pixel half (skipped without a GPU adapter)
+    /// checks that the `dst_noise` slot is read instead of `noise`.
+    #[test]
+    fn a07_0269_sepia_binds_dst_noise() {
+        assert_eq!(pass_image(PassId::SEPIA), PassImage::DstNoise);
+        assert_eq!(pass_image(PassId::NOIR), PassImage::Noir);
+        assert_eq!(pass_image(PassId::HEAT_DISTORTION), PassImage::Noise);
+        assert_eq!(bound_image_size(512, 256, [1.0, 0.75]), [512.0, 192.0]);
+        assert!(FilterImages::default().dst_noise.is_none());
+        let Some(mut fx) = fixture() else {
+            return;
+        };
+        let flat = |v: u8| -> wgpu::Texture {
+            let px = vec![v; 64 * 64 * 4];
+            fx.device.create_texture_with_data(
+                &fx.queue,
+                &wgpu::TextureDescriptor {
+                    label: Some("test-flat-dst-noise"),
+                    size: wgpu::Extent3d {
+                        width: 64,
+                        height: 64,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                },
+                wgpu::util::TextureDataOrder::LayerMajor,
+                &px,
+            )
+        };
+        fn run_with(fx: &mut Fixture, noise: &wgpu::Texture, dst: &wgpu::Texture) -> Vec<u8> {
+            let out = offscreen_target_on(&fx.device, FMT, W, H, "test-out");
+            let view = out.create_view(&wgpu::TextureViewDescriptor::default());
+            let params = FilterParams {
+                color: [0.3, 0.2, 0.1, 0.0],
+                intensity: 1.0,
+                opacity: 1.0,
+                progress: 0.5,
+                screen_resolution: [W as f32, H as f32],
+                image_size: [256.0, 256.0],
+                ..FilterParams::NEUTRAL
+            };
+            fx.post.apply_filters_on(
+                &fx.device,
+                &fx.queue,
+                &view,
+                &[pass(PassId::SEPIA, params)],
+                FilterImages {
+                    noise: Some(noise),
+                    noir_noise: None,
+                    dst_noise: Some(dst),
+                    water_mask: None,
+                },
+            );
+            read_texture(&fx.device, &fx.queue, &out, (W, H), 4)
+        }
+        let black = flat(0);
+        let white = flat(255);
+        let dst_white = run_with(&mut fx, &black, &white);
+        // The `noise` slot is not the Sepia image: swapping it changes nothing.
+        assert_eq!(
+            dst_white,
+            run_with(&mut fx, &white, &white),
+            "Sepia reads dst_noise"
+        );
+        // And the dst_noise slot is: a black DSTNoise changes the output.
+        assert_ne!(
+            dst_white,
+            run_with(&mut fx, &black, &black),
+            "dst_noise matters"
+        );
     }
 }

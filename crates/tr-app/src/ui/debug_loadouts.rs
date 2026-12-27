@@ -229,7 +229,10 @@ pub enum Click {
     None,
 }
 
-/// The click table — the commands list's shape over the 70 px lattice.
+/// The click table — the commands list's shape over the 70 px lattice. The
+/// `OnLeftClick` rows are latched on the press and fired on the release
+/// inside the latched element (A08-0035); the scrollbar's `LeftMouseDown`
+/// acts on the press.
 pub fn click_at(screen: Vec2, mouse: Vec2, scroll: f32, rows: &[usize]) -> Click {
     let container = container_rect(screen);
     let panel = panel_rect(&container);
@@ -252,7 +255,15 @@ pub fn click_at(screen: Vec2, mouse: Vec2, scroll: f32, rows: &[usize]) -> Click
         if in_rect(mouse, cancel) {
             return Click::SearchCancel;
         }
-        return Click::Search;
+        // A08-0319: the magnifier (`OnLeftClick`, `UIWrappedSearchBar.cs:107`)
+        // and the box panel (`:136`) are separate subscribers; the 3 px gap
+        // between them (`Width (-buttonW - 3, 1)`, `:113`) has no handler.
+        if in_rect(mouse, search_button_rect(&panel))
+            || in_rect(mouse, [box_x, search[1], box_w, search[3]])
+        {
+            return Click::Search;
+        }
+        return Click::None;
     }
     let list = list_rect(&panel);
     // The attached `UIScrollbar` takes the press on its own rect first
@@ -361,6 +372,7 @@ pub fn draw_screen(
     pulse: super::UiPulse,
     dragging: bool,
     search_focused: bool,
+    back_faded: bool,
 ) {
     let container = container_rect(screen);
     let panel = panel_rect(&container);
@@ -376,7 +388,7 @@ pub fn draw_screen(
 
     draw_search_bar(r, lookups, &panel, search, mouse, search_focused);
     draw_title(r, lookups, &container);
-    draw_back(r, lookups, &container, mouse);
+    draw_back(r, lookups, &container, mouse, back_faded);
 
     let rows = visible_loadouts(entries, search);
     let list = list_rect(&panel);
@@ -478,7 +490,20 @@ fn draw_search_bar(
         0.8,
     );
     let (tx, ty) = search_text_pos(box_rect);
-    text::hud_text(r, lookups, tx, ty, 0.8, tint, &shown);
+    // A08-0320: `UITextBox` is a `UITextPanel<string>` (`UISearchBar.cs:52`),
+    // whose `DrawText` calls `Utils.DrawBorderString` (`UITextPanel.cs:168`);
+    // its four ±1.5 px shadow passes fade with the text alpha.
+    text::draw_border_string_faded(
+        r,
+        lookups,
+        BorderFont::Ui,
+        tx,
+        ty,
+        0.8,
+        &text::BORDER_STRING_SHADOW,
+        tint,
+        &shown,
+    );
     // The magnifier (`UIImageButton`): `UIDebugLoadoutsList.cs:47-55` builds
     // `new UIWrappedSearchBar(...)` with the default Blue theme
     // (`UIWrappedSearchBar.cs:77`), so the base sheet is `Button_Search`
@@ -540,10 +565,24 @@ fn draw_title(r: &mut SpriteRenderer, lookups: &Lookups, container: &[f32; 4]) {
 }
 
 /// The Back panel (`UI.Back`, 0.7 large, the faded pair, `:68-77`).
-fn draw_back(r: &mut SpriteRenderer, lookups: &Lookups, container: &[f32; 4], mouse: Vec2) {
+/// `back_faded` is the `FadedMouseOut` latch: the panel starts at
+/// `UIPanel.cs:20`'s `*0.7` and keeps the `*0.8` restore
+/// (`fat_button_style_after_hover_out`) after the first mouse-out
+/// (`UIDebugLoadoutsList.cs:128-132`), A08-0321.
+fn draw_back(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    container: &[f32; 4],
+    mouse: Vec2,
+    back_faded: bool,
+) {
     let rect = back_rect(container);
     let label = lang::text("UI.Back");
-    let style = super::cards::fat_button_style();
+    let style = if back_faded {
+        super::cards::fat_button_style_after_hover_out()
+    } else {
+        super::cards::fat_button_style()
+    };
     // `UITextPanel<LocalizedText>(..., 0.7f, large: true)` measures the
     // DeathText font (`UITextPanel.cs:80-90`, `:126-133`), unscaled.
     let w = text::large_text_width(r, lookups, &label);
@@ -867,5 +906,67 @@ mod tests {
             "UITextPanel.TextDrawPosition origin (UITextPanel.cs:92-109)"
         );
         assert!(!search.contains("box_rect[0] + 4.0"));
+    }
+
+    /// A08-0319: the 3 px gap between the 22 px magnifier button and the box
+    /// panel (`UIWrappedSearchBar.cs:103-117,136`) has no `OnLeftClick`
+    /// handler in C#; only the magnifier and the box open the keyboard.
+    #[test]
+    fn a08_0319_click_in_search_gap_is_none() {
+        let screen = Vec2::new(1600.0, 900.0);
+        // search = [412, 252, 200, 24], box_x = 412 + 22 + 3 = 437.
+        assert_eq!(
+            click_at(screen, Vec2::new(423.0, 264.0), 0.0, &[]),
+            Click::Search
+        );
+        assert_eq!(
+            click_at(screen, Vec2::new(435.0, 264.0), 0.0, &[]),
+            Click::None
+        );
+        assert_eq!(
+            click_at(screen, Vec2::new(500.0, 264.0), 0.0, &[]),
+            Click::Search
+        );
+    }
+
+    /// A08-0320: `UITextBox` draws through `UITextPanel.DrawText` →
+    /// `Utils.DrawBorderString` (`UITextPanel.cs:160-169`), i.e. the bordered
+    /// text with the four ±1.5 px shadow passes, not the single-pass HUD text.
+    #[test]
+    fn a08_0320_search_text_uses_bordered_text_with_shadow() {
+        fn slice<'a>(src: &'a str, from: &str, to: &str) -> &'a str {
+            let start = src.find(from).unwrap_or_else(|| panic!("missing {from}"));
+            let rest = &src[start..];
+            let end = rest.find(to).unwrap_or_else(|| panic!("missing {to}"));
+            &rest[..end]
+        }
+        let src = include_str!("debug_loadouts.rs");
+        let search = slice(src, "fn draw_search_bar(", "fn draw_title(");
+        assert!(search.contains("draw_border_string_faded("));
+        assert!(search.contains("BORDER_STRING_SHADOW"));
+        assert!(!search.contains("hud_text("));
+    }
+
+    /// A08-0321: the Back panel's `FadedMouseOut` latch switches
+    /// `draw_back` to the `(63,82,151)*0.8` style after the first hover-out
+    /// (`UIDebugLoadoutsList.cs:128-132`), matching the commands twin.
+    #[test]
+    fn a08_0321_back_faded_latch_selects_hover_out_style() {
+        fn slice<'a>(src: &'a str, from: &str, to: &str) -> &'a str {
+            let start = src.find(from).unwrap_or_else(|| panic!("missing {from}"));
+            let rest = &src[start..];
+            let end = rest.find(to).unwrap_or_else(|| panic!("missing {to}"));
+            &rest[..end]
+        }
+        let src = include_str!("debug_loadouts.rs");
+        let screen = slice(src, "pub fn draw_screen(", "fn draw_search_bar(");
+        assert!(screen.contains("back_faded: bool"));
+        assert!(screen.contains("draw_back(r, lookups, &container, mouse, back_faded)"));
+        let back = slice(src, "fn draw_back(", "fn draw_row(");
+        assert!(back.contains("fat_button_style_after_hover_out()"));
+        assert!(back.contains("if back_faded"));
+        let clicks = include_str!("../app/clicks.rs");
+        assert!(clicks.contains("if self.debug_loadouts_back_sounded && !back_hover {"));
+        assert!(clicks.contains("self.debug_loadouts_back_faded = true;"));
     }
 }

@@ -123,19 +123,23 @@ pub struct Style127Env<'a> {
     pub players: &'a [TargetCandidate],
     /// `Main.netMode`.
     pub net_mode: i32,
-    /// The two captor slots' active flags, indexed by `(int)ai[1+i]-1`
-    /// (the [`pal_try_unpack`] view). The wiring fills them from the
-    /// pool; `None` entries stand for out-of-range indices.
+    /// The live captor uids (the [`pal_try_unpack`] view): a captor
+    /// back-reference `(int)ai[1+i] - 1` is active iff that stable `uid`
+    /// is in the set. `None` = unresolved view (the solo axis wiring has
+    /// no pool; the wait then treats both captors as alive).
     ///
     /// The index is the spawned NPC's STABLE `uid`, not a pool `Vec`
     /// position: the C# stores the fixed `Main.npc` slot — `newNPC + 1`
     /// (`NPC.cs:43433-43434`), resolved by `(int)aiValue - 1` against the
     /// same immutable array (`:43529-43542`) — while the port's pool is a
-    /// compacting `Vec` (`world_sim/npcs.rs` retains dead NPCs at
-    /// `:11720`/`:6713`), so a raw position would go stale as soon as any
-    /// other NPC dies. The caller writes `ai[1+i] = uid + 1` and builds
-    /// `captors` indexed by uid (uid 0 is the unassigned sentinel).
-    pub captors: &'a [Option<bool>],
+    /// compacting `Vec` (`world_sim/npcs.rs` retains dead NPCs at its
+    /// tail), so a raw position would go stale as soon as any other NPC
+    /// dies. The caller writes `ai[1+i] = uid + 1` and passes the set of
+    /// live uids. A02-0136 / `NPC.cs:43529-43542`: the old
+    /// `Vec<Option<bool>>` of `max(uid) + 2` entries was reallocated per
+    /// tick per Pal while uids grow monotonically; the set is sized to the
+    /// live roster.
+    pub captors: Option<&'a std::collections::HashSet<u32>>,
     /// `Main.EverLastingTicker` for the selection's `targetSetFrame`.
     pub ticker: u64,
 }
@@ -299,17 +303,14 @@ fn check_floor2(world: &World, center: Vec2) -> Option<[(i32, i32); 2]> {
 }
 
 /// `AI_127_Pal_TryUnpackNPC` (`NPC.cs:43529-43542`): the `(int)ai-1`
-/// slot must be in range AND active. The env's `captors` slice carries
-/// the per-slot active flag (the wiring resolves the index).
-fn pal_try_unpack(ai_value: f32, captors: &[Option<bool>]) -> bool {
+/// slot must be in range AND active. The env's `captors` set carries the
+/// live uids (the wiring resolves the index by stable uid, A02-0136).
+fn pal_try_unpack(ai_value: f32, captors: Option<&std::collections::HashSet<u32>>) -> bool {
     let slot = ai_value as i32 - 1;
     if slot < 0 {
         return false;
     }
-    match captors.get(slot as usize) {
-        Some(Some(active)) => *active,
-        _ => false,
-    }
+    matches!(captors, Some(alive) if alive.contains(&(slot as u32)))
 }
 
 /// One fixed step of the aiStyle-127 arm (`NPC.cs:43412-43512`), in C#
@@ -380,9 +381,9 @@ pub fn style127_step(npc: &mut Npc, npc_type: i32, env: &mut Style127Env<'_>) ->
             // the spawn to the caller's pass (above), so `ai[1]/ai[2]`
             // are still 0/0 here and the raw check would collapse the
             // state 0 -> 1 on the very first tick.
-            let (c1, c2) = if just_spawned || env.captors.is_empty() {
+            let (c1, c2) = if just_spawned || env.captors.is_none() {
                 // Audit 4 c10597: the solo `npc.rs::axis_style127` wiring has
-                // no pool and passes `captors: &[]` — an unresolved view must
+                // no pool and passes `captors: None` — an unresolved view must
                 // not read as "both captors dead" (C# holds `timeLeft =
                 // activeTime` while either slot is active, `:43450-43452`).
                 (true, true)
@@ -522,6 +523,7 @@ pub fn pal_find_frame(npc_type: i32, frame_y: i32, frame_counter: f32, ai0: f32)
 mod tests {
     use super::*;
     use crate::npc::NpcKind;
+    use std::collections::HashSet;
     use tr_core::tile::{Tile, FLAG_ACTIVE};
 
     /// A 695-shaped NPC (the style73 placeholder convention).
@@ -586,7 +588,7 @@ mod tests {
             rng: &mut rng,
             players: &players,
             net_mode: 0,
-            captors: &[],
+            captors: None,
             ticker: 7,
         };
         let _ = style127_step(&mut n, 695, &mut env);
@@ -604,21 +606,21 @@ mod tests {
         n.ai[0] = 0.0;
         n.ai[1] = 1.0; // slot 0
         n.ai[2] = 2.0; // slot 1
-                       // Both captors active → the wait holds.
-        let captors = [Some(true), Some(true)];
+        // Both captors active → the wait holds.
+        let captors: HashSet<u32> = [0u32, 1].into_iter().collect();
         let mut env = Style127Env {
             world: &w,
             rng: &mut rng,
             players: &players,
             net_mode: 0,
-            captors: &captors,
+            captors: Some(&captors),
             ticker: 7,
         };
         let _ = style127_step(&mut n, 695, &mut env);
         assert_eq!(n.ai[0], 0.0);
         assert_eq!(n.despawn_timer, 750);
-        // Both gone → state 1.
-        let captors = [Some(false), Some(false)];
+        // Both gone (a resolved, EMPTY live set) → state 1.
+        let captors: HashSet<u32> = HashSet::new();
         let mut n = pal(100.0, 100.0);
         n.ai[0] = 0.0;
         n.ai[1] = 1.0;
@@ -628,7 +630,7 @@ mod tests {
             rng: &mut rng,
             players: &players,
             net_mode: 0,
-            captors: &captors,
+            captors: Some(&captors),
             ticker: 7,
         };
         let _ = style127_step(&mut n, 695, &mut env);
@@ -649,7 +651,7 @@ mod tests {
             rng: &mut rng,
             players: &players,
             net_mode: 0,
-            captors: &[],
+            captors: None,
             ticker: 7,
         };
         let _ = style127_step(&mut n, 695, &mut env);
@@ -670,7 +672,7 @@ mod tests {
         let mut oracle = UnifiedRandom::new(127);
         // `:43440` - the wait must hold state 0 so the `:43466` pain block
         // runs: keep the slot-0 captor alive.
-        let captors = [Some(true)];
+        let captors: HashSet<u32> = [0u32].into_iter().collect();
         let mut n = pal(100.0, 100.0);
         n.ai[0] = 0.0;
         n.ai[1] = 1.0; // captor slot 0
@@ -680,7 +682,7 @@ mod tests {
             rng: &mut rng,
             players: &players,
             net_mode: 0,
-            captors: &captors,
+            captors: Some(&captors),
             ticker: 7,
         };
         let out = style127_step(&mut n, 695, &mut env);
@@ -698,7 +700,7 @@ mod tests {
             rng: &mut rng,
             players: &players,
             net_mode: 0,
-            captors: &captors,
+            captors: Some(&captors),
             ticker: 7,
         };
         let out = style127_step(&mut n, 696, &mut env);
@@ -721,7 +723,7 @@ mod tests {
             rng: &mut rng,
             players: &players,
             net_mode: 0,
-            captors: &[],
+            captors: None,
             ticker: 7,
         };
         let out = style127_step(&mut n, 695, &mut env);
@@ -747,7 +749,7 @@ mod tests {
             rng: &mut rng,
             players: &players,
             net_mode: 0,
-            captors: &[],
+            captors: None,
             ticker: 7,
         };
         let out = style127_step(&mut n, 696, &mut env);
@@ -770,7 +772,7 @@ mod tests {
             rng: &mut rng,
             players: &players,
             net_mode: 0,
-            captors: &[],
+            captors: None,
             ticker: 7,
         };
         let _ = style127_step(&mut n, 695, &mut env);
@@ -782,7 +784,7 @@ mod tests {
             rng: &mut rng,
             players: &players,
             net_mode: 0,
-            captors: &[],
+            captors: None,
             ticker: 7,
         };
         let _ = style127_step(&mut n, 695, &mut env);
@@ -854,7 +856,7 @@ mod tests {
             rng: &mut rng,
             players: &players,
             net_mode: 0,
-            captors: &[],
+            captors: None,
             ticker: 7,
         };
         let out = style127_step(&mut n, 695, &mut env);
@@ -894,7 +896,7 @@ mod tests {
             rng: &mut rng,
             players: &[],
             net_mode: 0,
-            captors: &[],
+            captors: None,
             ticker: 7,
         };
         let _ = style127_step(&mut n, 695, &mut env);
@@ -931,7 +933,7 @@ mod tests {
                 rng: &mut rng_a,
                 players: &players,
                 net_mode: 0,
-                captors: &[],
+                captors: None,
                 ticker: 7,
             };
             let _ = style127_step(&mut a, 695, &mut env_a);
@@ -940,7 +942,7 @@ mod tests {
                 rng: &mut rng_b,
                 players: &players,
                 net_mode: 0,
-                captors: &[],
+                captors: None,
                 ticker: 7,
             };
             let _ = style127_step(&mut b, 695, &mut env_b);
@@ -966,7 +968,7 @@ mod tests {
             rng: &mut rng,
             players: &players,
             net_mode: 0,
-            captors: &[],
+            captors: None,
             ticker: 7,
         };
         let _ = style127_step(&mut n, 695, &mut env);
@@ -987,7 +989,7 @@ mod tests {
             rng: &mut rng,
             players: &[],
             net_mode: 0,
-            captors: &[],
+            captors: None,
             ticker: 7,
         };
         let _ = style127_step(&mut n, 695, &mut env);
@@ -1010,7 +1012,7 @@ mod tests {
             rng: &mut rng,
             players: &players,
             net_mode: 0,
-            captors: &[],
+            captors: None,
             ticker: 7,
         };
         let out = style127_step(&mut n, 695, &mut env);
@@ -1038,7 +1040,7 @@ mod tests {
             rng: &mut rng,
             players: &players,
             net_mode: 0,
-            captors: &[],
+            captors: None,
             ticker: 7,
         };
         let out = style127_step(&mut n, 695, &mut env);
@@ -1099,5 +1101,65 @@ mod tests {
         player.y = 100.0;
         g.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
         assert_eq!(g.ai[3], 0.0, "player within 200 px releases the hold");
+    }
+
+    /// A02-0136 / `NPC.cs:43529-43542` — the captor lookup is keyed by the
+    /// stable uid in a live-uid set (sized to the roster, not `max(uid)`):
+    /// a high uid resolves without any `max(uid)`-sized buffer, a missing
+    /// uid or a negative index reads inactive.
+    #[test]
+    fn a02_0136_captor_lookup_is_keyed_by_uid_not_uid_range() {
+        let mut alive: HashSet<u32> = HashSet::new();
+        alive.insert(4_000_000);
+        assert!(
+            pal_try_unpack(4_000_001.0, Some(&alive)),
+            "uid 4_000_000 is alive"
+        );
+        assert!(
+            !pal_try_unpack(4_000_002.0, Some(&alive)),
+            "uid 4_000_001 is missing"
+        );
+        assert!(!pal_try_unpack(0.0, Some(&alive)), "slot -1 is out of range");
+        assert!(!pal_try_unpack(-5.0, Some(&alive)), "negative slot");
+        assert!(
+            !pal_try_unpack(4_000_001.0, None),
+            "an unresolved view reads inactive in pal_try_unpack"
+        );
+        assert_eq!(alive.len(), 1, "only the live uid is stored");
+        // The wait holds while one high-uid captor is alive and collapses to
+        // state 1 once the live set is empty.
+        let w = air();
+        let players = [cand(100000.0, 100000.0)];
+        let mut rng = UnifiedRandom::new(127);
+        let mut n = pal(100.0, 100.0);
+        n.ai[0] = 0.0;
+        n.ai[1] = 4_000_001.0;
+        n.ai[2] = 4_000_002.0;
+        let mut env = Style127Env {
+            world: &w,
+            rng: &mut rng,
+            players: &players,
+            net_mode: 0,
+            captors: Some(&alive),
+            ticker: 7,
+        };
+        let _ = style127_step(&mut n, 695, &mut env);
+        assert_eq!(n.ai[0], 0.0, "one live captor holds the wait");
+        assert_eq!(n.despawn_timer, 750);
+        let none: HashSet<u32> = HashSet::new();
+        let mut n = pal(100.0, 100.0);
+        n.ai[0] = 0.0;
+        n.ai[1] = 4_000_001.0;
+        n.ai[2] = 4_000_002.0;
+        let mut env = Style127Env {
+            world: &w,
+            rng: &mut rng,
+            players: &players,
+            net_mode: 0,
+            captors: Some(&none),
+            ticker: 7,
+        };
+        let _ = style127_step(&mut n, 695, &mut env);
+        assert_eq!(n.ai[0], 1.0, "both captors dead → state 1");
     }
 }

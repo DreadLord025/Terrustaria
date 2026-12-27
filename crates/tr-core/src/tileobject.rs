@@ -103,10 +103,11 @@
 //!   `Player.UpdatePlacementPreview` caller (`Player.cs:43813-43826`) is
 //!   still the smart-cursor preview task; placement alone never writes.
 //!   `SpecificRandomStyles` is never assigned by `Initialize` (null in every
-//!   def; the branch is ported and tested with a synthetic def). The app's
-//!   placement stream (`World::place_rng`) is a dedicated `Main.rand`
-//!   stand-in for this family, seeded beside `frame_rng` — the house
-//!   per-consumer-stream pattern (`craft_rng`, S1-A-11).
+//!   def; the branch is ported and tested with a synthetic def). A06-0046:
+//!   `place`/`place_with_def*` take the caller's active `Main.rand` stream
+//!   explicitly (the same `UnifiedRandom` `can_place` drew from): the `:86`
+//!   KillTile loop, the 171 Xmas-tree cascade and SlopeTile's reframe records
+//!   all draw from it instead of the legacy `World::place_rng` stand-in.
 //!
 //! Hand-extracted `Main.*` tile tables (the `GenTileData` generator cannot emit
 //! `Main.`-prefixed assignments — see `torch.rs`'s module doc for the same
@@ -1287,7 +1288,7 @@ fn is_tree_trunk(kind: u16) -> bool {
 /// the placement call. Returns the resolved placement the C# version writes
 /// into `objectData`, or `None` when the object cannot be placed. `dir` is
 /// the player direction (`Player.direction`: -1 left, 1 right). `rand` is
-/// `Main.rand` (`UnifiedRandom`, the app's [`World::place_rng`] stream) and
+/// `Main.rand` (`UnifiedRandom`, the caller's active stream) and
 /// `random_cache` is `TileObjectPreviewData.randomCache`
 /// ([`World::tile_object_random_cache`]).
 ///
@@ -1898,14 +1899,18 @@ fn can_place_inner(
         };
     }
     // :831-843 — the onlyCheck preview writeback. `objectPreview` carries the
-    // winning alternate's rectangle fields (:322-331) only on a perfect score;
-    // otherwise :835 copies the fresh `Reset()` placementCache (:193), i.e.
-    // zeroed fields. `randomCache.CopyFrom(objectPreview)` runs only for a
-    // random-styled base def (:839-842).
+    // winning alternate's rectangle fields (:322-331) on a perfect score and,
+    // on an imperfect one, is replaced by `placementCache` (:835), which holds
+    // the best alternate accepted at :759 (`objectPreview.Type = type`,
+    // `ObjectStart = (num10, num11)`, `Coordinates = (num8 - num10, num9 - num11)`
+    // — sum = `x - winning.Origin`); only with NO accepted alternate does it
+    // stay the fresh `Reset()` copy (:193), i.e. zeroed fields.
+    // `randomCache.CopyFrom(objectPreview)` runs only for a random-styled base
+    // def (:839-842).
     if only_check {
         if base.random_style_range > 0 || !base.specific_random_styles.is_empty() {
-            let origin = winning.map_or(base.origin, |d| d.origin);
             let entry = if best_anchor == 1.0 && best_free == 1.0 {
+                let origin = winning.map_or(base.origin, |d| d.origin);
                 // :838-842 on the perfect path: Type = def.kind, Coordinates +
                 // ObjectStart = (num8, num9) = (x - Origin, y - Origin) (:331).
                 RandomCache {
@@ -1914,10 +1919,20 @@ fn can_place_inner(
                     object_start: Point16::ZERO,
                     random: num37,
                 }
+            } else if let Some(w) = winning {
+                // :759 + :833-837 — the imperfect path copies `placementCache`
+                // (the last accepted alternate's `objectPreview`): Type = type
+                // and Coordinates + ObjectStart = (x - winning.Origin, y - winning.Origin).
+                RandomCache {
+                    kind: def.kind,
+                    coordinates: Point16::new(x - w.origin.x, y - w.origin.y),
+                    object_start: Point16::ZERO,
+                    random: num37,
+                }
             } else {
-                // :833-837 — `objectPreview.CopyFrom(placementCache)` of the
-                // `Reset()` cache (:177-192 + :193): all fields zero, then
-                // Random = num37 (:838).
+                // :833-837 — no alternate was accepted, so `placementCache`
+                // stays `Reset()` (:193): all fields zero, then Random = num37
+                // (:838).
                 RandomCache {
                     kind: 0,
                     coordinates: Point16::ZERO,
@@ -2001,6 +2016,7 @@ fn place_xmas_tree_direct(
     y: i32,
     kind: u16,
     kills: &mut Vec<crate::edit::TileKill>,
+    rng: &mut crate::unified_random::UnifiedRandom,
 ) {
     // Mirror `Main.tileFrameImportant[171]` so `framing` keeps the tree frames
     // (the generic branch does this too; the override path must not skip it).
@@ -2010,22 +2026,18 @@ fn place_xmas_tree_direct(
             .resize(crate::tiledata::TILE_COUNT, false);
     }
     world.frame_important[kind as usize] = true;
-    // a18-t4-1 — the C# `KillTile` cascade runs on the live `Main.rand`; the
-    // port threads the placement family's dedicated stream (`World::place_rng`,
-    // docs/ANALYSIS.md:38740-38743) instead of fabricating a per-call
-    // `UnifiedRandom(world.seed)` (which never advanced between placements).
-    let mut rng = std::mem::take(&mut world.place_rng);
+    // A06-0046 — the C# `KillTile` cascade (WorldGen.cs:39966-39981) runs on
+    // the caller's live `Main.rand`, which `place` now receives explicitly.
     for i in 0..4 {
         for j in 0..8 {
             let (cx, cy) = (x + i, y + j);
             if world.tile(cx, cy).is_some_and(|t| t.active()) {
-                if let Some(kill) = crate::edit::kill_tile(world, cx, cy, false, &mut rng) {
+                if let Some(kill) = crate::edit::kill_tile(world, cx, cy, false, rng) {
                     kills.push(kill);
                 }
             }
         }
     }
-    world.place_rng = rng;
     for i in 0..4 {
         for j in 0..8 {
             let (cx, cy) = (x + i, y + j);
@@ -2054,9 +2066,16 @@ fn place_xmas_tree_direct(
 /// `TileObject.Place` (`TileObject.cs:29-172`). Writes the whole object (tiles,
 /// frames, `world.frame_important`), kills cut/breakable tiles under it and
 /// flattens anchored slopes for `FlattenAnchors` defs. `false` = the def does
-/// not resolve (no world change).
-pub fn place(world: &mut World, to_be_placed: &TileObjectInstance) -> bool {
-    place_collect(world, to_be_placed, &mut Vec::new())
+/// not resolve (no world change). `rng` is the active `Main.rand` stream the
+/// caller's `CanPlace` used: the `:86` `KillTile` cascade, the 171 Xmas-tree
+/// cascade and `SlopeTile`'s `:82289`/`:82292` records all draw from it
+/// (A06-0046).
+pub fn place(
+    world: &mut World,
+    to_be_placed: &TileObjectInstance,
+    rng: &mut crate::unified_random::UnifiedRandom,
+) -> bool {
+    place_collect(world, to_be_placed, &mut Vec::new(), rng)
 }
 
 /// [`place`] with the `KillTile` records from the cut/breakable cells under the
@@ -2067,8 +2086,9 @@ pub fn place_collect(
     world: &mut World,
     to_be_placed: &TileObjectInstance,
     kills: &mut Vec<crate::edit::TileKill>,
+    rng: &mut crate::unified_random::UnifiedRandom,
 ) -> bool {
-    place_collect_tracked(world, to_be_placed, kills, &mut Vec::new())
+    place_collect_tracked(world, to_be_placed, kills, &mut Vec::new(), rng)
 }
 
 /// [`place_collect`] surfacing the cells its `FlattenAnchors` pass actually
@@ -2080,6 +2100,7 @@ pub fn place_collect_tracked(
     to_be_placed: &TileObjectInstance,
     kills: &mut Vec<crate::edit::TileKill>,
     flattened: &mut Vec<(i32, i32)>,
+    rng: &mut crate::unified_random::UnifiedRandom,
 ) -> bool {
     // :31-35 — `GetTileData(type, style, alternate)` resolution.
     let Some(def) = def_for_tile(to_be_placed.kind) else {
@@ -2088,7 +2109,7 @@ pub fn place_collect_tracked(
     let Some(tile_data) = get_tile_data(def, to_be_placed.style, to_be_placed.alternate) else {
         return false;
     };
-    place_with_def_collect_tracked(world, tile_data, to_be_placed, kills, flattened)
+    place_with_def_collect_tracked(world, tile_data, to_be_placed, kills, flattened, rng)
 }
 
 /// The body of `TileObject.Place` after the `GetTileData` resolution (:35).
@@ -2098,8 +2119,9 @@ pub fn place_with_def(
     world: &mut World,
     tile_data: &TileObjectDef,
     to_be_placed: &TileObjectInstance,
+    rng: &mut crate::unified_random::UnifiedRandom,
 ) -> bool {
-    place_with_def_collect(world, tile_data, to_be_placed, &mut Vec::new())
+    place_with_def_collect(world, tile_data, to_be_placed, &mut Vec::new(), rng)
 }
 
 /// [`place_with_def`] collecting the `KillTile` records the placement's
@@ -2109,8 +2131,9 @@ pub fn place_with_def_collect(
     tile_data: &TileObjectDef,
     to_be_placed: &TileObjectInstance,
     kills: &mut Vec<crate::edit::TileKill>,
+    rng: &mut crate::unified_random::UnifiedRandom,
 ) -> bool {
-    place_with_def_collect_tracked(world, tile_data, to_be_placed, kills, &mut Vec::new())
+    place_with_def_collect_tracked(world, tile_data, to_be_placed, kills, &mut Vec::new(), rng)
 }
 
 /// [`place_with_def_collect`] surfacing the flattened anchor cells
@@ -2121,6 +2144,7 @@ pub fn place_with_def_collect_tracked(
     to_be_placed: &TileObjectInstance,
     kills: &mut Vec<crate::edit::TileKill>,
     flattened: &mut Vec<(i32, i32)>,
+    rng: &mut crate::unified_random::UnifiedRandom,
 ) -> bool {
     // B2-4 — `WorldGen.PlaceXmasTree_Direct` (`WorldGen.cs:39958-39990`): the
     // 171 def's `placeOverride` is a `&mut World` body (it kills the 4x8 box
@@ -2128,7 +2152,14 @@ pub fn place_with_def_collect_tracked(
     // carry. Run it here instead of the generic frame math. `processed_coordinates
     // = true`, so the override coordinates are the object's top-left.
     if tile_data.kind == 171 {
-        place_xmas_tree_direct(world, to_be_placed.x_coord, to_be_placed.y_coord, to_be_placed.kind, kills);
+        place_xmas_tree_direct(
+            world,
+            to_be_placed.x_coord,
+            to_be_placed.y_coord,
+            to_be_placed.kind,
+            kills,
+            rng,
+        );
         return true;
     }
     if tile_data.hook_place_override.hook.is_some() {
@@ -2194,10 +2225,9 @@ pub fn place_with_def_collect_tracked(
         // drops, the `CheckTileBreakability` gates, the TE hooks and the
         // `frameX/Y = -1` clear (B2-6; the earlier bare `remove_tile` skipped
         // all of them). The records are collected for the app's drop seam.
-        // a18-t4-1 — the cascade runs on the caller's placement stream
-        // (`World::place_rng`, the port's dedicated `Main.rand` for this
-        // family), not a fabricated per-call `UnifiedRandom(world.seed)`.
-        let mut kill_rng = std::mem::take(&mut world.place_rng);
+        // :86 — `WorldGen.KillTile(num6 + i, num7 + j)` runs on `Main.rand`
+        // (the caller's active stream, under `UpdatePlayers` during
+        // `Player.Update`; A06-0046).
         for i in 0..tile_data.width {
             for j in 0..tile_data.height {
                 let Some(tile) = world.tile(num6 + i, num7 + j) else {
@@ -2208,14 +2238,13 @@ pub fn place_with_def_collect_tracked(
                     && (tile_cut(tile.kind) || breakable_when_placing(tile.kind))
                 {
                     if let Some(kill) =
-                        crate::edit::kill_tile(world, num6 + i, num7 + j, false, &mut kill_rng)
+                        crate::edit::kill_tile(world, num6 + i, num7 + j, false, rng)
                     {
                         kills.push(kill);
                     }
                 }
             }
         }
-        world.place_rng = kill_rng;
         // Mirror `Main.tileFrameImportant[type]` into the world so `framing`
         // keeps the stored frames of every tile written below (DW-1.3;
         // `Main.cs:7918-7946` for the wooden set).
@@ -2253,8 +2282,7 @@ pub fn place_with_def_collect_tracked(
     // :112-170 — FlattenAnchors: level the slopes the object sits on/against.
     if tile_data.flatten_anchors {
         // Audit 4 c29249/c29250/c29253 — each `WorldGen.SlopeTile` runs its
-        // reframe / effect-only KillTile on the placement stream.
-        let mut flatten_rng = std::mem::take(&mut world.place_rng);
+        // reframe / effect-only KillTile on the active `Main.rand` (`rng`).
         // :114-127 — AnchorBottom.
         let anchor = tile_data.anchor_bottom;
         if anchor.tile_count != 0
@@ -2265,7 +2293,7 @@ pub fn place_with_def_collect_tracked(
             for m in 0..anchor.tile_count {
                 if let Some(tile) = world.tile(num10 + m, j2) {
                     if is_solid(tile.kind) && !is_solid_top(tile.kind) && block_type(tile) != 0 {
-                        if slope_tile_flatten(world, num10 + m, j2, kills, &mut flatten_rng) {
+                        if slope_tile_flatten(world, num10 + m, j2, kills, rng) {
                             flattened.push((num10 + m, j2));
                         }
                     }
@@ -2282,7 +2310,7 @@ pub fn place_with_def_collect_tracked(
             for n in 0..anchor.tile_count {
                 if let Some(tile) = world.tile(num11 + n, j3) {
                     if is_solid(tile.kind) && !is_solid_top(tile.kind) && block_type(tile) != 0 {
-                        if slope_tile_flatten(world, num11 + n, j3, kills, &mut flatten_rng) {
+                        if slope_tile_flatten(world, num11 + n, j3, kills, rng) {
                             flattened.push((num11 + n, j3));
                         }
                     }
@@ -2299,7 +2327,7 @@ pub fn place_with_def_collect_tracked(
             for num13 in 0..anchor.tile_count {
                 if let Some(tile) = world.tile(i2, num12 + num13) {
                     if is_solid(tile.kind) && !is_solid_top(tile.kind) && block_type(tile) != 0 {
-                        if slope_tile_flatten(world, i2, num12 + num13, kills, &mut flatten_rng) {
+                        if slope_tile_flatten(world, i2, num12 + num13, kills, rng) {
                             flattened.push((i2, num12 + num13));
                         }
                     }
@@ -2316,14 +2344,13 @@ pub fn place_with_def_collect_tracked(
             for num15 in 0..anchor.tile_count {
                 if let Some(tile) = world.tile(i3, num14 + num15) {
                     if is_solid(tile.kind) && !is_solid_top(tile.kind) && block_type(tile) != 0 {
-                        if slope_tile_flatten(world, i3, num14 + num15, kills, &mut flatten_rng) {
+                        if slope_tile_flatten(world, i3, num14 + num15, kills, rng) {
                             flattened.push((i3, num14 + num15));
                         }
                     }
                 }
             }
         }
-        world.place_rng = flatten_rng;
     }
     // :171
     true
@@ -2468,6 +2495,12 @@ mod tests {
         w.compute_column_surface();
         w.compute_chunks();
         w
+    }
+
+    /// A throwaway caller stream for `place`/`place_with_def` calls whose test
+    /// only checks tiles/frames (A06-0046: Place draws on the caller's rng).
+    fn rng0() -> crate::unified_random::UnifiedRandom {
+        crate::unified_random::UnifiedRandom::new(0)
     }
 
     fn set_active(w: &mut World, x: i32, y: i32, kind: u16) {
@@ -2953,7 +2986,7 @@ mod tests {
         let mut w = world();
         let bench = def_for_tile(18).unwrap();
         let obj = must_place(&w, 10, 19, bench, 1);
-        assert!(place(&mut w, &obj));
+        assert!(place(&mut w, &obj, &mut rng0()));
         for k in 0..2 {
             let t = *w.tile(10 + k, 19).unwrap();
             assert!(t.active() && t.kind == 18, "cell {k}");
@@ -2966,7 +2999,7 @@ mod tests {
         set_liquid(&mut w2, 10, 19, 200, false);
         set_liquid(&mut w2, 11, 19, 200, false);
         let obj2 = must_place(&w2, 10, 19, bench, 1);
-        assert!(place(&mut w2, &obj2));
+        assert!(place(&mut w2, &obj2, &mut rng0()));
         assert_eq!(w2.tile(10, 19).unwrap().liquid, 200);
     }
 
@@ -2979,7 +3012,7 @@ mod tests {
         // Work bench, style 3: horizontal, wrap 0 -> frameX = CFW*3 = 108.
         let bench = def_for_tile(18).unwrap();
         let obj = cp(&w, 8, 19, bench, 3, 1, None).unwrap();
-        assert!(place(&mut w, &obj));
+        assert!(place(&mut w, &obj, &mut rng0()));
         assert_eq!(
             (
                 w.tile(8, 19).unwrap().frame_x,
@@ -2998,7 +3031,7 @@ mod tests {
         // Table, style 2: frameX = 54*2 = 108, second row frameY = 18.
         let table = def_for_tile(14).unwrap();
         let obj = cp(&w, 12, 19, table, 2, 1, None).unwrap();
-        assert!(place(&mut w, &obj));
+        assert!(place(&mut w, &obj, &mut rng0()));
         assert_eq!(w.tile(11, 18).unwrap().frame_x, 108);
         assert_eq!(w.tile(11, 18).unwrap().frame_y, 0);
         assert_eq!(w.tile(12, 19).unwrap().frame_x, 126);
@@ -3008,7 +3041,7 @@ mod tests {
         let door = def_for_tile(10).unwrap();
         set_active(&mut w, 20, 16, 1); // door top anchor
         let obj = cp(&w, 20, 17, door, 1, 1, None).unwrap();
-        assert!(place(&mut w, &obj));
+        assert!(place(&mut w, &obj, &mut rng0()));
         assert_eq!(
             (
                 w.tile(20, 17).unwrap().frame_x,
@@ -3029,7 +3062,7 @@ mod tests {
         let mut w3 = world();
         set_active(&mut w3, 20, 16, 1);
         let obj = cp(&w3, 20, 17, door, 36, 1, None).unwrap();
-        assert!(place(&mut w3, &obj));
+        assert!(place(&mut w3, &obj, &mut rng0()));
         assert_eq!(
             (
                 w3.tile(20, 17).unwrap().frame_x,
@@ -3041,7 +3074,7 @@ mod tests {
         // Chest, style 1: frameX = 36*1, rows 0/18.
         let chest = def_for_tile(21).unwrap();
         let obj = cp(&w, 24, 19, chest, 1, 1, None).unwrap();
-        assert!(place(&mut w, &obj));
+        assert!(place(&mut w, &obj, &mut rng0()));
         assert_eq!(
             (
                 w.tile(24, 18).unwrap().frame_x,
@@ -3061,7 +3094,7 @@ mod tests {
         // wrap 2 -> column 1, row 2 -> frameX = 18, frameY = 40*2 = 80.
         let chair = def_for_tile(15).unwrap();
         let obj = cp(&w, 30, 19, chair, 2, 1, None).unwrap();
-        assert!(place(&mut w, &obj));
+        assert!(place(&mut w, &obj, &mut rng0()));
         assert_eq!(
             (
                 w.tile(30, 18).unwrap().frame_x,
@@ -3083,7 +3116,7 @@ mod tests {
         let mut w2 = world();
         set_active(&mut w2, 20, 16, 1);
         let obj = cp(&w2, 20, 17, open, 0, 1, None).unwrap();
-        assert!(place(&mut w2, &obj));
+        assert!(place(&mut w2, &obj, &mut rng0()));
         assert_eq!(
             (
                 w2.tile(20, 17).unwrap().frame_x,
@@ -3108,7 +3141,7 @@ mod tests {
         let mut w4 = world();
         set_active(&mut w4, 20, 16, 1);
         let obj = cp(&w4, 20, 17, open, 0, -1, None).unwrap();
-        assert!(place(&mut w4, &obj));
+        assert!(place(&mut w4, &obj, &mut rng0()));
         assert_eq!(
             (
                 w4.tile(19, 17).unwrap().frame_x,
@@ -3146,7 +3179,8 @@ mod tests {
                 style: 0,
                 alternate: 0,
                 random: -1
-            }
+            },
+            &mut rng0()
         ));
         assert_eq!(w.tiles, before, "null def leaves the tiles unchanged");
         assert_eq!(w.revision, rev, "null def is not a revision event");
@@ -3166,7 +3200,8 @@ mod tests {
                 style: 0,
                 alternate: 0,
                 random: -1
-            }
+            },
+            &mut rng0()
         ));
         assert_eq!(w.tiles, before, "out-of-range kind leaves the tiles unchanged");
         assert_eq!(w.revision, rev, "out-of-range kind is not a revision event");
@@ -3186,7 +3221,8 @@ mod tests {
                 style: 0,
                 alternate: 0,
                 random: -1
-            }
+            },
+            &mut rng0()
         ));
         assert_eq!(before, w.tiles, "tiles unchanged (both cells occupied)");
         // C# has no revision — it is the port's cache key, and `World::tile_mut`
@@ -3205,7 +3241,7 @@ mod tests {
         set_active(&mut w, 10, 19, 82);
         set_active(&mut w, 11, 19, 82);
         let obj = must_place(&w, 10, 19, bench, 1);
-        assert!(place(&mut w, &obj));
+        assert!(place(&mut w, &obj, &mut rng0()));
         for k in 0..2 {
             let t = *w.tile(10 + k, 19).unwrap();
             assert!(t.active() && t.kind == 18, "cut tile replaced by cell {k}");
@@ -3434,9 +3470,9 @@ mod tests {
         let door = def_for_tile(10).unwrap();
         set_active(&mut w, 20, 16, 1); // door top anchor
         let bench_obj = must_place(&w, 8, 19, bench, 1);
-        assert!(place(&mut w, &bench_obj));
+        assert!(place(&mut w, &bench_obj, &mut rng0()));
         let door_obj = must_place(&w, 20, 17, door, 1);
-        assert!(place(&mut w, &door_obj));
+        assert!(place(&mut w, &door_obj, &mut rng0()));
         // Snapshot every object cell's frame.
         let mut object_frames = Vec::new();
         for (x, y) in [(8, 19), (9, 19), (20, 17), (20, 18), (20, 19)] {
@@ -3574,11 +3610,11 @@ mod tests {
         assert_eq!(obj.alternate, 0);
         let mut w_ok = world();
         obj.alternate = 5; // past the 1-entry list -> the base def stands.
-        assert!(place(&mut w_ok, &obj));
+        assert!(place(&mut w_ok, &obj, &mut rng0()));
         // Byte-equal to the alternate-0 placement (same resolved def).
         let mut w_ref = world();
         obj.alternate = 0;
-        assert!(place(&mut w_ref, &obj));
+        assert!(place(&mut w_ref, &obj, &mut rng0()));
         assert_eq!(w_ok.tiles, w_ref.tiles);
     }
 
@@ -3934,7 +3970,8 @@ mod tests {
                 style: 0,
                 alternate: 0,
                 random: -1
-            }
+            },
+            &mut rng0()
         ));
         assert!(
             !w.tile(10, 19).unwrap().active(),
@@ -3951,7 +3988,8 @@ mod tests {
                 style: 0,
                 alternate: 0,
                 random: -1
-            }
+            },
+            &mut rng0()
         ));
     }
 
@@ -4004,7 +4042,8 @@ mod tests {
                 style: 0,
                 alternate: 0,
                 random: -1
-            }
+            },
+            &mut rng0()
         ));
         let t = *w.tile(10, 20).unwrap();
         assert_eq!(t.slope(), 0);
@@ -4029,7 +4068,8 @@ mod tests {
                 style: 0,
                 alternate: 0,
                 random: -1
-            }
+            },
+            &mut rng0()
         ));
         assert_eq!(before, w.tiles, "out-of-bounds writes are discarded");
     }
@@ -4100,7 +4140,7 @@ mod tests {
                 assert_eq!(rand, witness, "stream state after seed {seed} x {x}");
                 // The pick rides `CalculatePlacementStyle` (:60, :1990-1998):
                 // frameX = CFW(36) * (0*1 + 0 + random) + column*18.
-                assert!(place(&mut w, &obj));
+                assert!(place(&mut w, &obj, &mut rng0()));
                 assert_eq!(
                     w.tile(x, 19).unwrap().frame_x,
                     (36 * expected) as i16,
@@ -4196,18 +4236,137 @@ mod tests {
             w.tile(14, 19).unwrap().frame_x,
             (36 * fresh) as i16
         );
-        // An imperfect preview writes the zeroed placementCache copy (:833-837):
-        // type 0, so the later placement at that cell cannot stick (:787-789).
+        // An imperfect preview WITH an accepted alternate copies that
+        // alternate's `objectPreview` via placementCache (:759, :833-837): the
+        // sunflower base is the best (and only) alternate, so Type = 27 and
+        // Coordinates = (x - Origin, y - Origin) = (10, 15).
         let mut w2 = sunflower_world();
         let mut rand = crate::unified_random::UnifiedRandom::new(31);
+        let mut witness = crate::unified_random::UnifiedRandom::new(31);
+        let drawn = witness.next_max(3);
         let refused = can_place_preview(&mut w2, 10, 18, sunflower, 0, 1, None, &mut rand);
-        assert!(refused.is_none(), "no floor anchor at row 18");
+        assert!(refused.is_none(), "no floor anchor at row 19");
+        assert_eq!(rand, witness);
         let c = w2
             .tile_object_random_cache
-            .expect("onlyCheck still writes the zeroed copy (:835)");
-        assert_eq!(c.kind, 0);
-        assert_eq!(c.coordinates, Point16::ZERO);
+            .expect("onlyCheck still writes the placementCache copy (:835)");
+        assert_eq!(c.kind, 27, "Type = the clicked tile type (:326)");
+        assert_eq!(c.coordinates, Point16::new(10, 15), "x - Origin, y - Origin (:331)");
         assert_eq!(c.object_start, Point16::ZERO);
+        assert_eq!(c.random, drawn);
+        // The next preview at the same cell reuses the cached random (the
+        // :780 check compares Coordinates+ObjectStart with x/y - Origin) while
+        // still spending the :792 draw.
+        let mut rand = crate::unified_random::UnifiedRandom::new(77);
+        let mut witness = crate::unified_random::UnifiedRandom::new(77);
+        let _ = witness.next_max(3);
+        assert!(can_place_preview(&mut w2, 10, 18, sunflower, 0, 1, None, &mut rand).is_none());
+        assert_eq!(rand, witness, "the :792 draw is spent on the cache hit");
+        assert_eq!(
+            w2.tile_object_random_cache.unwrap().random,
+            drawn,
+            "the previewed random sticks across frames (:797)"
+        );
+    }
+
+    #[test]
+    fn a06_0045_imperfect_preview_cache_carries_best_alternate_and_zero_only_when_none() {
+        // TileObject.cs:326-331, :759, :833-842 — an accepted imperfect
+        // alternate leaves its Type/Coordinates+ObjectStart in placementCache,
+        // which the imperfect writeback copies; only "no alternate accepted at
+        // all" leaves the zeroed Reset() cache (:193).
+        static ALT: TileObjectDef = TileObjectDef {
+            kind: 0,
+            width: 1,
+            height: 3,
+            origin: Point16::new(0, 1),
+            anchor_bottom: AnchorData::new(anchor_type::SOLID_TILE, 1, 0),
+            anchor_valid_tiles: &[2],
+            ..base_def()
+        };
+        static DEF: TileObjectDef = TileObjectDef {
+            kind: 27,
+            width: 1,
+            height: 1,
+            anchor_bottom: AnchorData::new(anchor_type::SOLID_TILE, 1, 0),
+            anchor_valid_tiles: &[2],
+            random_style_range: 3,
+            alternates: &[ALT],
+            ..base_def()
+        };
+        let mut w = sunflower_world();
+        // Occupied (12, 18): base (origin (0,0), height 1) scores anchor 0 /
+        // free 0; ALT (origin (0,1), height 3) scores anchor 1 / free 2/3 and
+        // becomes the best alternate (imperfect, so CanPlace still refuses).
+        set_active(&mut w, 12, 18, 1);
+        let mut rand = crate::unified_random::UnifiedRandom::new(31);
+        let mut witness = crate::unified_random::UnifiedRandom::new(31);
+        let drawn = witness.next_max(3);
+        assert!(can_place_preview(&mut w, 12, 18, &DEF, 0, 1, None, &mut rand).is_none());
+        assert_eq!(rand, witness);
+        let c = w
+            .tile_object_random_cache
+            .expect("an imperfect accepted alternate still writes (:835-842)");
+        assert_eq!(c.kind, 27, "Type = the clicked tile type, not 0 (:326)");
+        assert_eq!(c.coordinates, Point16::new(12, 17), "x - ALT.Origin (:331)");
+        assert_eq!(c.object_start, Point16::ZERO);
+        assert_eq!(c.random, drawn);
+
+        // No accepted alternate: the direction filter (:209-211) skips the
+        // only def, placementCache never left Reset() (:193) -> zeroed cache.
+        static LEFTWARD: TileObjectDef = TileObjectDef {
+            kind: 27,
+            width: 1,
+            height: 1,
+            direction: TileObjectDirection::PlaceLeft,
+            random_style_range: 3,
+            ..base_def()
+        };
+        let mut w2 = sunflower_world();
+        let mut rand = crate::unified_random::UnifiedRandom::new(31);
+        assert!(can_place_preview(&mut w2, 10, 19, &LEFTWARD, 0, 1, None, &mut rand).is_none());
+        let z = w2
+            .tile_object_random_cache
+            .expect("onlyCheck writes the zeroed Reset copy");
+        assert_eq!(z.kind, 0);
+        assert_eq!(z.coordinates, Point16::ZERO);
+        assert_eq!(z.object_start, Point16::ZERO);
+    }
+
+    #[test]
+    fn a06_0046_place_draws_on_the_caller_rng_not_world_place_rng() {
+        // TileObject.cs:86 + WorldGen.cs:82289-82292 — Place's KillTile cascade
+        // and SlopeTile's reframe record consume `Main.rand`, the SAME stream
+        // the caller's CanPlace drew from, never a separate world stream.
+        static FLATTENING: TileObjectDef = TileObjectDef {
+            width: 1,
+            height: 1,
+            anchor_bottom: AnchorData::new(anchor_type::SOLID_TILE, 1, 0),
+            flatten_anchors: true,
+            ..base_def()
+        };
+        let mut w = world();
+        // A sloped stone support triggers FlattenAnchors -> SlopeTile, whose
+        // `SquareTileFrame` record rolls the centre frame variant on `rng`.
+        let i = w.index(10, 20);
+        w.tiles[i].set_slope(1);
+        let place_rng_before = w.place_rng.clone();
+        let mut rng = crate::unified_random::UnifiedRandom::new(123);
+        let mut witness = crate::unified_random::UnifiedRandom::new(123);
+        let inst = TileObjectInstance {
+            x_coord: 10,
+            y_coord: 19,
+            kind: FLATTENING.kind,
+            style: 0,
+            alternate: 0,
+            random: -1,
+        };
+        assert!(place_with_def(&mut w, &FLATTENING, &inst, &mut rng));
+        assert_ne!(rng, witness, "the SlopeTile record drew from the caller rng");
+        assert_eq!(
+            w.place_rng, place_rng_before,
+            "world.place_rng is untouched by Place"
+        );
     }
 
     #[test]
@@ -4506,7 +4665,7 @@ mod tests {
         let obj = cp(&w, 10, 19, sunflower, 0, 1, Some(0)).unwrap();
         assert_eq!((obj.x_coord, obj.y_coord), (10, 16));
         assert_eq!(obj.random, 0);
-        assert!(place(&mut w, &obj));
+        assert!(place(&mut w, &obj, &mut rng0()));
         // The 8 cells: columns frameX 0/18, rows frameY 0/18/36/54 — the
         // generic `TileObject.Place` math (`TileObject.cs:94-110`), NOT
         // `WorldGen.PlaceSunflower` (`WorldGen.cs:54176-54226`): that worldgen
@@ -4547,7 +4706,7 @@ mod tests {
         let sunflower = def_for_tile(27).unwrap();
         let obj = cp(&w2, 10, 19, sunflower, 0, 1, Some(2)).unwrap();
         assert_eq!(obj.random, 2);
-        assert!(place(&mut w2, &obj));
+        assert!(place(&mut w2, &obj, &mut rng0()));
         // frameX = CFW(36) * placement(2) + column(18) = 90 on the right cell.
         assert_eq!(w2.tile(10, 19).unwrap().frame_x, 72);
         assert_eq!(w2.tile(11, 19).unwrap().frame_x, 90);
@@ -4565,7 +4724,7 @@ mod tests {
         let mut w = world(); // stone floor: solid, flat
         assert!(cp(&w, 10, 19, pots, 0, 1, None).is_some());
         let obj = must_place(&w, 10, 19, pots, 1);
-        assert!(place(&mut w, &obj));
+        assert!(place(&mut w, &obj, &mut rng0()));
         // Cells (10..11, 18..19), frames 0/18 × 0/18 (heights 16/16).
         for (dx, dy) in [(0i32, 0i32), (1, 0), (0, 1), (1, 1)] {
             let t = w.tile(10 + dx, 18 + dy).unwrap();
@@ -4628,7 +4787,7 @@ mod tests {
         // frameY = dy*18 (`TileObject.cs:56-110`).
         let obj = cp(&sand, 11, 19, large2, 29, 1, None).unwrap();
         assert_eq!((obj.x_coord, obj.y_coord), (10, 18));
-        assert!(place(&mut sand, &obj));
+        assert!(place(&mut sand, &obj, &mut rng0()));
         for dx in 0..3i32 {
             for dy in 0..2i32 {
                 let t = sand.tile(10 + dx, 18 + dy).unwrap();
@@ -4709,7 +4868,7 @@ mod tests {
         // (the click is the bottom-centre cell, as in vanilla).
         let inst = cp(&w, 10, 19, def, 0, 1, None).expect("3x3 headroom");
         assert_eq!((inst.x_coord, inst.y_coord), (9, 17));
-        assert!(place(&mut w, &inst));
+        assert!(place(&mut w, &inst, &mut rng0()));
         for sub_y in 0..3 {
             for sub_x in 0..3 {
                 let t = w.tile(9 + sub_x, 17 + sub_y).unwrap();
@@ -4864,7 +5023,7 @@ mod tests {
         // Placed on the floor, the kill cascade removes all nine cells
         // (`KillTile`'s registry cascade, `edit::kill_tile`).
         let inst = cp(&w, 10, 19, def, 0, 1, None).unwrap();
-        assert!(place(&mut w, &inst));
+        assert!(place(&mut w, &inst, &mut rng0()));
         assert!(crate::edit::kill_tile(&mut w, 11, 18, false, &mut crate::UnifiedRandom::new(0)).is_some());
         for sub_y in 0..3 {
             for sub_x in 0..3 {
@@ -5179,7 +5338,7 @@ mod tests {
         let mut w = world();
         let first = cp(&w, 20, 19, pylon, 0, 1, None).expect("first pylon places");
         assert_eq!(first.alternate, 0);
-        assert!(place(&mut w, &first), "the first pylon lands");
+        assert!(place(&mut w, &first, &mut rng0()), "the first pylon lands");
         // The duplicate gate reads `Main.PylonSystem.HasPylonOfType`
         // (`TETeleportationPylon.cs:157` → `TeleportPylonsSystem.cs:41-44`),
         // which asks the `_pylons` book that `UpdatePylonsListAndBroadcastChanges`
@@ -5247,7 +5406,7 @@ mod tests {
                 w.tiles[i].flags |= FLAG_ACTIVE | crate::tile::FLAG_HALF_BRICK;
                 w.tiles[i].set_slope(1);
             }
-            assert!(place_with_def(&mut w, tile_data, &inst));
+            assert!(place_with_def(&mut w, tile_data, &inst, &mut rng0()));
             let support = w.tile(20, 20).unwrap();
             assert_eq!(
                 support.slope(),
@@ -5266,7 +5425,7 @@ mod tests {
                 w.tiles[i].flags |= crate::tile::FLAG_HALF_BRICK;
                 w.tiles[i].set_slope(1);
             }
-            assert!(place_with_def(&mut w, tile_data, &inst));
+            assert!(place_with_def(&mut w, tile_data, &inst, &mut rng0()));
             let support = w.tile(20, 20).unwrap();
             assert_eq!(
                 support.slope(),

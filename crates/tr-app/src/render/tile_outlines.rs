@@ -67,28 +67,35 @@
 //! The C# draws the outline at the END of `DrawSingleTile`
 //! (`TileDrawing.cs:1422-1428`, after the base sprite + flames) with
 //! `Main.tileBatch.Draw(highlightTexture, …)` — it does NOT re-arm the
-//! layer, so the quad lands on whatever `DrawSingleTile` set at `:885-896`
-//! (`Layer_BehindTiles` / `Layer_Tiles` / `Layer_OverTiles`): inside the
-//! tile batch and UNDER every later entity draw.
+//! layer, so the quad lands on whatever layer `DrawSingleTile`'s `:885-896`
+//! pick armed for the cell (`Layer_BehindTiles` / `Layer_Tiles` /
+//! `Layer_OverTiles`, lifted one stack by the outline texture change at
+//! `TileBatch.cs:433-436`): inside the tile batch and UNDER every later
+//! entity draw.
 //!
 //! The port pushes the outline quad into the fused `world` range through
-//! [`tr_render::sprite::SpriteRenderer::push_sprite_between_tiles_and_entities`]:
-//! its sort key is `(epoch << 48) - 1`, the largest key below the entity
-//! epoch boundary, so `render_world`'s `reorder_layered` places it AFTER the
-//! finished tile passes (`TileBatch.End`'s epoch bumps) and BEFORE the
-//! trailing entity pushes (`draw_npcs`/`draw_player`, unlayered `epoch << 48`)
-//! — under the NPC/player sprites, as in C#. The quads stay per-frame: the
+//! [`tr_render::sprite::SpriteRenderer::push_sprite_between_tiles_and_entities`]
+//! with the cell's own layer ([`crate::render::tile_draw_pass::single_tile_layer`]
+//! on the same `dd.top`/`dd.height` the tile pass arms): its sort key is the
+//! last closed tile-batch pass (`epoch - 1`, bits 48..63 — strictly below the
+//! `epoch << 48` entity boundary) plus that layer's sort key with the reserved
+//! outline stack tag (A07-0248), so `render_world`'s `reorder_layered` places
+//! it INSIDE the final tile pass (`TileBatch.End`'s epoch bumps) on the cell's
+//! layer and BEFORE the trailing entity pushes (`draw_npcs`/`draw_player`,
+//! unlayered `epoch << 48`) — at the cell's layer and under the NPC/player
+//! sprites, as in C#. The quads stay per-frame: the
 //! G6 `WorldFrameKey` is untouched, and on a cached frame
 //! `app/frame/draw.rs` calls `clear_world_between_tiles_and_entities()`
-//! before the pass so stale outline quads never linger in the kept range.
-//! The smart-cursor box/arrow stay in the trailing `fx` range
-//! (`Main.DrawSmartCursor`'s own `spriteBatch` opened after the world,
-//! `Main.cs:47854-47855`), so the box still draws ABOVE the outline.
-//! Residual: within the tile batch the quad rides one layer between the
-//! tiles and the entities rather than the per-cell `:885-896` layer, and a
-//! mounted rotating player's `MOUNTED_SAMPLER_TAG` blend run splits the
-//! entity tail (the outline then sits above the entities pushed before that
-//! player, still under it).
+//! (the reserved stack tag) before the pass so stale outline quads never
+//! linger in the kept range. The smart-cursor box/arrow stay in the trailing
+//! `fx` range (`Main.DrawSmartCursor`'s own `spriteBatch` opened after the
+//! world, `Main.cs:47854-47855`), so the box still draws ABOVE the outline.
+//! Residual: the pass epoch is the one that just closed (the solid-tile pass
+//! in the fused `All` walk), so an outline on a non-solid-pass cell still
+//! rides that pass rather than the non-solid pass, and a mounted rotating
+//! player's `MOUNTED_SAMPLER_TAG` blend run splits the entity tail (the
+//! outline then sits above the entities pushed before that player, still
+//! under it).
 //!
 //! ## RNG census
 //!
@@ -442,7 +449,8 @@ fn smart_cursor_box_pos(
 /// (`tiles.rs:653-734`: `draw_data` → `apply_world_corrections` →
 /// `case_draw_data` → `apply_cases_a`) and push the `:1422-1428` quad into
 /// the fused `world` range on the inter-layer key between the finished tile
-/// passes and the entity tail (`push_sprite_between_tiles_and_entities`), so
+/// passes and the entity tail (`push_sprite_between_tiles_and_entities`),
+/// on the cell's own batch layer (A07-0248, `single_tile_layer`), so
 /// it draws in the tile layer UNDER the NPC/player sprites while the G6
 /// `WorldFrameKey` stays untouched (see the module doc's z-order section).
 /// Returns the quad count.
@@ -821,10 +829,20 @@ pub(crate) fn draw_tile_outlines_with_chests(
             q.color[2] as f32 / 255.0,
             q.color[3] as f32 / 255.0,
         ];
+        // A07-0248 / `TileDrawing.cs:885-896` + `:1427`: the outline never
+        // re-arms `SetLayer`, so it rides the cell's own `DrawSingleTile`
+        // batch layer — the same `single_tile_layer(dd.top, dd.height)` pick
+        // the tile pass arms before the cell sprite (`render/tiles.rs`),
+        // computed on the same post-chest-adjust `dd`.
+        let cell_layer = crate::render::tile_draw_pass::single_tile_layer(
+            dd.top as i32,
+            dd.height as i32,
+        );
         // The outline rides the fused `world` range on the inter-layer key
         // between the finished tile passes and the trailing entity pushes
         // (`push_sprite_between_tiles_and_entities`): `reorder_layered`
-        // sorts it after the tiles and UNDER the NPC/player sprites — the C#
+        // sorts it inside the closed tile pass on `cell_layer` and UNDER the
+        // NPC/player sprites — the C#
         // `Main.tileBatch.Draw(highlightTexture, …)` inside `DrawSingleTile`
         // (`TileDrawing.cs:885-896`, `:1427`).
         r.push_sprite_between_tiles_and_entities(
@@ -832,6 +850,7 @@ pub(crate) fn draw_tile_outlines_with_chests(
             [dd.width as f32, dd.height as f32],
             uv,
             c,
+            cell_layer,
         );
         quads += 1;
     }
@@ -1398,9 +1417,10 @@ mod audit3_f587_tests {
 mod audit4_outline_layer_tests {
     /// Audit-4 c20844-c20848 — the outline quad leaves the trailing `fx`
     /// range and joins the fused `world` range on the inter-layer key
-    /// (`(epoch << 48) - 1`, between the finished tile passes and the
-    /// entity tail), and the draw hook strips the previous frame's cached
-    /// quads before the pass (`TileDrawing.cs:885-896`/`:1427`).
+    /// (the last closed tile pass, between the finished tile passes and the
+    /// entity tail; A07-0248 adds the cell layer), and the draw hook strips
+    /// the previous frame's cached quads before the pass
+    /// (`TileDrawing.cs:885-896`/`:1427`).
     #[test]
     fn c20844_the_outline_rides_the_world_range_between_tiles_and_entities() {
         let src = include_str!("tile_outlines.rs");
@@ -1415,5 +1435,51 @@ mod audit4_outline_layer_tests {
             .expect("the cached outline layer is stripped each frame");
         let cache_close = draw.find("*world_key = Some(key);").unwrap();
         assert!(cache_close < clear && clear < hook, "clear then push, after the cached range");
+    }
+
+    /// A07-0248 — `TileDrawing.cs:885-896` + `:1427`: the outline inherits
+    /// the cell's `DrawSingleTile` layer pick (`single_tile_layer`: tileTop < 0
+    /// -> OverTiles, tileTop + tileHeight <= 16 -> Tiles, else BehindTiles),
+    /// computed from the same post-chest-adjust `dd` the tile pass arms
+    /// (`render/tiles.rs`), and hands it to the renderer's inter-layer push.
+    #[test]
+    fn a07_0248_outline_uses_the_cell_layer() {
+        use tr_render::batch::{LAYER_BEHIND_TILES, LAYER_OVER_TILES, LAYER_TILES};
+        let pick = crate::render::tile_draw_pass::single_tile_layer;
+        assert_eq!(pick(-1, 16), LAYER_OVER_TILES, "tileTop < 0 -> OverTiles");
+        assert_eq!(pick(0, 16), LAYER_TILES, "fits the row -> Tiles");
+        assert_eq!(
+            pick(0, 18),
+            LAYER_BEHIND_TILES,
+            "tileTop + tileHeight > 16 -> BehindTiles"
+        );
+
+        let src = include_str!("tile_outlines.rs");
+        let start = src
+            .find("pub(crate) fn draw_tile_outlines_with_chests(")
+            .unwrap();
+        let push = src
+            .find("r.push_sprite_between_tiles_and_entities(")
+            .unwrap();
+        let body = &src[start..push];
+        let chest = body
+            .rfind("apply_chest_outline_adjust(&mut dd,")
+            .expect("the chest adjust precedes the outline push");
+        let layer = body
+            .rfind("crate::render::tile_draw_pass::single_tile_layer(")
+            .expect("the outline computes the cell layer from dd.top/dd.height");
+        assert!(
+            chest < layer,
+            "the layer pick reads the same post-chest-adjust dd as the tile pass"
+        );
+        let call_end = src[push..]
+            .find(");")
+            .expect("outline push call closes")
+            + push;
+        let call = &src[push..call_end];
+        assert!(
+            call.contains("cell_layer"),
+            "the outline push hands the cell layer to the renderer: {call}"
+        );
     }
 }

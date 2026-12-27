@@ -1144,13 +1144,15 @@ pub(crate) fn tile_frame_platform(world: &mut World, x: i32, y: i32) {
     );
     // `GetTileMergeCulling` (`:86349-86367`): with echo blocks hidden an
     // echo-coated neighbour whose `invisibleBlock()` differs from the
-    // centre's is culled from the merge. (The worldgen crawl writes no echo
-    // coating, so every flag is false there; the port keeps the full term.)
+    // centre's is culled from the merge; when `ShouldShowInvisibleBlocksAndWalls()`
+    // is true the C# returns the default (all-false) cache, so nothing is culled.
+    let show_hidden = crate::framing::show_invisible_blocks_and_walls();
     let centre_hidden = world.invisible_block(x, y);
     let cull = |nx: i32, ny: i32| {
-        world
-            .tile(nx, ny)
-            .is_some_and(|_| world.invisible_block(nx, ny) != centre_hidden)
+        !show_hidden
+            && world
+                .tile(nx, ny)
+                .is_some_and(|_| world.invisible_block(nx, ny) != centre_hidden)
     };
     let cull_left = cull(x - 1, y);
     let cull_right = cull(x + 1, y);
@@ -2440,7 +2442,7 @@ fn furniture_tile(item: i32) -> Option<(u16, i32)> {
         2403 => (89, 7), // Green Dungeon Sofa
         2404 => (89, 8), // Pink Dungeon Sofa
         2411 => (89, 15), // Honey Sofa
-        2413 => (89, 23), // Mushroom Sofa
+        2413 => (89, 17), // Mushroom Sofa (A06-0107 / Item.cs:20149-20160 range arm wins over dead case 2413 at :20916)
         2416 => (89, 20), // Lihzahrd Sofa
         2537 => (90, 18), // Mushroom Bathtub
         2538 => (79, 23), // Mushroom Bed
@@ -3159,6 +3161,7 @@ pub(crate) fn ground_furniture_dual(
     halls: &[super::dungeon::DungeonHallRecord],
     styles: &[RoomStyle],
     global_feature_scalar: f64,
+    feature_bounds: &[(i32, i32, i32, i32)],
     r: &mut Rng,
 ) {
     let has_style0 = styles.iter().any(|s| s.style == 0);
@@ -3175,12 +3178,9 @@ pub(crate) fn ground_furniture_dual(
     let sets = DungeonTileSets::build(styles, true);
     let dungeon_walls: &[u16] = &sets.is_dungeon_wall;
     // `DungeonData.CanGenerateFeatureAt`'s generated-feature term
-    // (`DungeonData.cs:145-156`): the port generates no dual
-    // `DungeonWindow`/`DungeonDropTrap` features and `early_dual_features`
-    // returns no pit bounds on a dual world (`dungeon.rs:4386-4388`), so the
-    // dual veto list is empty. CROSS-FILE: when the dual features land, pass
-    // their `Bounds` here.
-    let feature_bounds: &[(i32, i32, i32, i32)] = &[];
+    // (`DungeonData.cs:145-156`): the generated `DungeonWindow` bounds arrive
+    // from the caller (A06-0009); a dual world has no pit-trap tail
+    // (`early_dual_features` returns no bounds under `dual`).
 
     for room in rooms {
         // `GetFurnitureCount(4)` — the base returns the default
@@ -4856,7 +4856,7 @@ mod tests {
         for (item, tile, style) in [
             (810, 15, 9),
             (814, 18, 7),
-            (2413, 89, 23),
+            (2413, 89, 17),
             (2537, 90, 18),
             (2538, 79, 23),
             (2540, 101, 24),
@@ -4870,6 +4870,19 @@ mod tests {
         ] {
             assert_eq!(furniture_tile(item), Some((tile, style)), "item {item}");
         }
+    }
+
+    /// A06-0107: Mushroom Sofa (2413) falls in `Item.SetDefaults`'s
+    /// `type >= 2397 && type <= 2416` arm (`Item.cs:20149-20160`), which
+    /// returns `placeStyle = 1 + type - 2397 = 17`; the later `case 2413`
+    /// (`:20916-20926`, style 23) is dead code.
+    #[test]
+    fn a06_0107_mushroom_sofa_place_style_17() {
+        assert_eq!(furniture_tile(2413), Some((89, 17)));
+        // Neighbours in the same range arm stay aligned with `1 + type - 2397`.
+        assert_eq!(furniture_tile(2397), Some((89, 1)));
+        assert_eq!(furniture_tile(2411), Some((89, 15)));
+        assert_eq!(furniture_tile(2416), Some((89, 20)));
     }
 
     /// The dual `GroundFurniture_DualDungeons` arm (`:35-182`): it walks the
@@ -4947,6 +4960,7 @@ mod tests {
                 std::slice::from_ref(&hall_rec),
                 &styles,
                 1.0,
+                &[],
                 &mut rng,
             );
             let count = w

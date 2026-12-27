@@ -279,22 +279,35 @@ pub(super) fn try_painting(app: &mut App, x: i32, y: i32, painting_a_wall: bool)
     // `ApplyCoating` (`:42362-42392`) — the coating half.
     if src.coating != 0 {
         let old = coating_colors(&app.world, x, y, !painting_a_wall);
-        let (applied, drops) = if painting_a_wall {
-            (edit::paint_coat_wall(&mut app.world, x, y, src.coating), Vec::new())
+        let (applied, kill) = if painting_a_wall {
+            (
+                edit::paint_coat_wall(&mut app.world, x, y, src.coating),
+                None,
+            )
         } else {
-            edit::paint_coat_tile_drops(
+            let (applied, kill) = edit::paint_coat_tile_kill(
                 &mut app.world,
                 x,
                 y,
                 src.coating,
                 app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-            )
+            );
+            (applied, Some(kill))
         };
         if applied {
-            // The 0/2 arms' `SquareTileFrame` cascade drops (`CheckTorch` ->
-            // `KillTile`, `WorldGen.cs:87772` -> `:64584`) spawn at the
-            // `Item.NewItem` centre (c27771/c27772/c27773).
-            crate::app::net_apply::spawn_object_drops(app, drops);
+            // A06-0032 — the 0/2 arms' `SquareTileFrame` cascade: the full
+            // `TileKill` record (nested `Check*` -> `KillTile` per-cell drops,
+            // events, liquid wakes, CheckTorch drops; `WorldGen.cs:87772` ->
+            // `:64584`) resolves on the UpdatePlayers stream.
+            if let Some(kill) = kill {
+                if !kill.is_blank() {
+                    super::resolve_edit_kills_on_stream(
+                        app,
+                        vec![kill],
+                        Some(crate::app::RngKey::UpdatePlayers),
+                    );
+                }
+            }
             // `WorldGen.paintCoatTile`/`paintCoatWall` send `63`/`64` with
             // `number7 = 1f` (`WorldGen.cs:44609-44612` / `:44657-44660`) —
             // the port's kinds 6/7 carrying the coating id byte.

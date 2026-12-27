@@ -24,7 +24,7 @@ if r.returncode: print(r.stderr); sys.exit(1)
 dims = json.loads(r.stdout)
 # C# npcFrameCount (Main.cs:67082's array literal)
 cs = open(os.path.join(ROOT,'decompiled','Terraria','Main.cs'),encoding='utf-8-sig',errors='replace').read()
-i = cs.index('Main.npcFrameCount = new int[697]')
+i = cs.index('npcFrameCount = new int[697]')
 j = cs.index('{',i); k = cs.index('}',j)
 cs_counts = [int(x) for x in re.findall(r'\d+', cs[j:k])]
 assert len(cs_counts)==697, len(cs_counts)

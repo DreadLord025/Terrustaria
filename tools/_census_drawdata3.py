@@ -4,19 +4,55 @@ Brace-balanced extraction of every `match kind`/`match k` body in each port
 module, plus `kind == N` and `matches!(kind, ...)` guards.
 """
 import re
+from pathlib import Path
 
-ROOT = r"C:\Users\DreadLord\Desktop\TR-W4-d61"
+# A10-0081: repo root from this file (tools/..), not a foreign worktree
+ROOT = Path(__file__).resolve().parent.parent
+TILE_DRAWING = ROOT / "decompiled" / "Terraria" / "GameContent" / "Drawing" / "TileDrawing.cs"
 
-def cs_case_ids(lo, hi, indent):
-    lines = open(ROOT + r"\decompiled\Terraria\GameContent\Drawing\TileDrawing.cs",
-                 encoding="utf-8-sig").read().splitlines()
-    ids, seen = [], set()
-    for i in range(lo - 1, hi):
-        m = re.match(r"^(\t+)case (\d+):", lines[i])
-        if m and len(m.group(1)) == indent and int(m.group(2)) not in seen:
-            seen.add(int(m.group(2)))
-            ids.append((int(m.group(2)), i + 1))
-    return ids
+def _code(line):
+    """line with comments and string literals stripped, for brace counting"""
+    line = re.sub(r"//.*", "", line)
+    return re.sub(r'"(?:[^"\\]|\\.)*"', '""', line)
+
+def cs_switch_cases(method="GetTileDrawData"):
+    """case ids (+1-based line) of every top-level switch in method `method`,
+    derived from the method span and switch blocks by brace matching (no line
+    constants; 1.4.6.2 GetTileDrawData has two switches)."""
+    lines = TILE_DRAWING.read_text(encoding="utf-8-sig").splitlines()
+    start = next(i for i, ln in enumerate(lines)
+                 if re.match(r"^\s*(?:private|public|internal|protected)\b[^;]*\b"
+                             + method + r"\s*\(", ln))
+    depth, opened, end = 0, False, None
+    for j in range(start, len(lines)):
+        code = _code(lines[j])
+        depth += code.count("{") - code.count("}")
+        opened = opened or "{" in code
+        if opened and depth == 0:
+            end = j
+            break
+    if end is None:
+        raise ValueError("unbalanced method " + method)
+    switches, i = [], start
+    while i <= end:
+        m = re.match(r"^(\t*)switch\s*\(", lines[i])
+        if not m:
+            i += 1
+            continue
+        indent, depth, j, ids, seen = m.group(1), 0, i, [], set()
+        while j <= end:
+            code = _code(lines[j])
+            c = re.match(r"^" + re.escape(indent) + r"case (\d+):", lines[j])
+            if depth == 1 and c and int(c.group(1)) not in seen:
+                seen.add(int(c.group(1)))
+                ids.append((int(c.group(1)), j + 1))
+            depth += code.count("{") - code.count("}")
+            if j > i and depth == 0 and "{" not in code:
+                break
+            j += 1
+        switches.append(ids)
+        i = j + 1
+    return switches
 
 def strip_comments(src):
     src = re.sub(r"//[^\n]*", "", src)
@@ -64,7 +100,7 @@ def pattern_ids(text):
     return ids
 
 def module_ids(path):
-    src = strip_comments(open(ROOT + "\\" + path, encoding="utf-8").read())
+    src = strip_comments((ROOT / path).read_text(encoding="utf-8"))
     ids = set()
     for m in re.finditer(r"match\s+(?:kind|base_kind|k|tile_type|t)\b[^{;]*\{", src):
         ids |= pattern_ids(balanced(src, m.end() - 1))
@@ -80,8 +116,7 @@ def module_ids(path):
     return ids
 
 def main():
-    cs1 = cs_case_ids(4540, 6032, 2)
-    cs2 = cs_case_ids(6049, 6510, 2)
+    cs1, cs2 = cs_switch_cases()
     all_cs = {}
     for t, l in cs1 + cs2:
         all_cs.setdefault(t, l)

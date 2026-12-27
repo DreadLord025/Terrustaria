@@ -277,10 +277,15 @@ pub fn unlock_state_world(entry: &BestiaryEntryDef, bestiary: &WorldBestiary) ->
     // ride the same evaluator so both sight credits are read. The UI and
     // completion use [`unlock_state_gate`]; keep this legacy dispatcher in
     // step.
+    // A10-0047: the cavern-family override (`BestiaryDatabaseNPCsPopulator.
+    // cs:561-564` → `SalamanderShellyDadUICollectionInfoProvider.cs:18-66`)
+    // clamps 494/496/499 to the world's `cavernMonsterType` grid, so those
+    // rows must read the gate evaluator here too.
     if matches!(
         crate::bestiary_data::gate(entry.net_id),
         Gate::Town { .. } | Gate::Highest(_)
-    ) {
+    ) || matches!(entry.net_id, 494 | 496 | 499)
+    {
         return unlock_state_gate(entry, bestiary);
     }
     if let Some((_, peers)) = GOLD_PEER_TABLE
@@ -310,8 +315,9 @@ pub fn unlock_state_world(entry: &BestiaryEntryDef, bestiary: &WorldBestiary) ->
 /// && !friendly && !townNPC)`), the Expert+hardmode bump (`:18195-18198` →
 /// `ScaleStats_ForExpertHardmode`, `:18557-18605`), the difficulty curves +
 /// the per-type `ScaleStats_ByDifficulty_Tweaks` (`:18215-18522`) and the
-/// one-player count scale (`Main.netMode == 0` → `GetActivePlayerCount()` = 1,
-/// `:18540-18555`). `friendly` / `townNPC` read the kind's SetDefaults flags
+/// player-count scale (`:18200-18203` → `GetActivePlayerCount`, `:18540-18555`;
+/// `net_mode` / `player_slots` of [`bestiary_stats_env`]). `friendly` /
+/// `townNPC` read the kind's SetDefaults flags
 /// ([`NpcKind::is_friendly`] / [`NpcKind::is_town_npc_flag`]); the
 /// `getGoodWorld` twin arms (`:18232-18261`) need `Main.getGoodWorld` and
 /// `NPC.AnyNPCs` — [`bestiary_stats_env`] takes both (the live NPC scan);
@@ -340,13 +346,18 @@ pub fn bestiary_stats_with_env(
     downed_plant_boss: bool,
 ) -> crate::npc::EntryStats {
     let no_npcs = |_: i32| false;
-    bestiary_stats_env(entry, difficulty, hard_mode, downed_plant_boss, false, &no_npcs)
+    // A10-0009: the bare overload stays single-player (`Main.netMode == 0`).
+    bestiary_stats_env(entry, difficulty, hard_mode, downed_plant_boss, false, &no_npcs, 0, &[])
 }
 
 /// [`bestiary_stats_with_env`] plus the remaining live `Main` inputs of
 /// `NPC.ScaleStats`: `Main.getGoodWorld` (the twin-boss tweaks,
 /// `NPC.cs:18232-18261`/`:18561-18575`) and `NPC.AnyNPCs(type)`
 /// (`NPC.cs:91133-91143`, the active-NPC scan those arms read).
+/// A10-0009: `net_mode` (`Main.netMode`) and `player_slots` (the `(active,
+/// ghost)` rows of `Main.player`) feed `NPC.GetActivePlayerCount`
+/// (`NPC.cs:18540-18555`) → `ScaleStats_ByPlayerCount` (`:18202`), so the
+/// Expert/Master multiplayer stat card matches the `ByStat` sort keys.
 pub fn bestiary_stats_env(
     entry: &BestiaryEntryDef,
     difficulty: f32,
@@ -354,7 +365,41 @@ pub fn bestiary_stats_env(
     downed_plant_boss: bool,
     get_good_world: bool,
     any_npcs: &dyn Fn(i32) -> bool,
+    net_mode: i32,
+    player_slots: &[(bool, bool)],
 ) -> crate::npc::EntryStats {
+    bestiary_stats_env_seeded(
+        entry,
+        difficulty,
+        hard_mode,
+        downed_plant_boss,
+        crate::npc::SeedAdjust {
+            get_good: get_good_world,
+            ..Default::default()
+        },
+        any_npcs,
+        net_mode,
+        player_slots,
+    )
+}
+
+/// A08-0107 — [`bestiary_stats_env`] with the complete `NPC.SetDefaults` seed
+/// tail (`NPC.cs:17883-17890`: zenith, getGoodWorld, tenthAnniversaryWorld,
+/// remixWorld) applied to the raw stats before `ScaleStats`, exactly as
+/// `NPCStatsReportInfoElement.RefreshStats` → `instance.SetDefaults(NpcId)`
+/// does (`NPCStatsReportInfoElement.cs:44-56`). `seed_adjust.get_good` is the
+/// same `Main.getGoodWorld` flag `ScaleStats`'s twin arms read.
+pub(crate) fn bestiary_stats_env_seeded(
+    entry: &BestiaryEntryDef,
+    difficulty: f32,
+    hard_mode: bool,
+    downed_plant_boss: bool,
+    seed_adjust: crate::npc::SeedAdjust,
+    any_npcs: &dyn Fn(i32) -> bool,
+    net_mode: i32,
+    player_slots: &[(bool, bool)],
+) -> crate::npc::EntryStats {
+    let get_good_world = seed_adjust.get_good;
     let mut stats = scaled_bestiary_stats(
         entry.kind,
         entry.net_id,
@@ -363,7 +408,11 @@ pub fn bestiary_stats_env(
         hard_mode,
         downed_plant_boss,
         get_good_world,
+        seed_adjust,
         any_npcs,
+        net_mode,
+        player_slots,
+        None,
     );
     // `Main.expertMode` (`Main.cs:2899`) for the EoW segment count.
     let expert = difficulty >= 2.0;
@@ -373,7 +422,8 @@ pub fn bestiary_stats_env(
         13 => stats.hp *= if expert { 70 } else { 65 },
         // `AdjustPirateShipStats` (`:674-683`): `4 * NPC(492).lifeMax` — the
         // cannon's `SetDefaults(492, spawnparams)` runs the same difficulty
-        // scaling (`:678-682`), so its scaled HP is the multiplicand.
+        // scaling (`:678-682`) with `playerCountForMultiplayerDifficultyOverride
+        // = 1`, so its scaled HP is the multiplicand in every net mode.
         491 => {
             let cannon = scaled_bestiary_stats(
                 NpcKind::FlyingDutchmanCannon,
@@ -383,7 +433,11 @@ pub fn bestiary_stats_env(
                 hard_mode,
                 downed_plant_boss,
                 get_good_world,
+                seed_adjust,
                 any_npcs,
+                net_mode,
+                player_slots,
+                Some(1),
             );
             stats.hp = 4 * cannon.hp;
         }
@@ -397,7 +451,10 @@ pub fn bestiary_stats_env(
 /// [`crate::npc::entry_stats`] rows. Negative net ids scale on their base type
 /// after the variant overrides (`SetDefaultsFromNetId`, `:7688-8382`: `type`
 /// stays the positive base id), and the gate reads the same `lifeMax` /
-/// `damage` / `friendly` / `townNPC` fields as the C#.
+/// `damage` / `friendly` / `townNPC` fields as the C#. A10-0009: `net_mode` /
+/// `player_slots` reach `ScaleStats_ByPlayerCount` through
+/// `NPC.GetActivePlayerCount` (`:18540-18555`); `active_players_count`
+/// carries the `SetDefaults` spawn-param override (`AdjustPirateShipStats`).
 fn scaled_bestiary_stats(
     kind: NpcKind,
     net_id: i32,
@@ -406,9 +463,22 @@ fn scaled_bestiary_stats(
     hard_mode: bool,
     downed_plant_boss: bool,
     get_good_world: bool,
+    seed_adjust: crate::npc::SeedAdjust,
     any_npcs: &dyn Fn(i32) -> bool,
+    net_mode: i32,
+    player_slots: &[(bool, bool)],
+    active_players_count: Option<i32>,
 ) -> crate::npc::EntryStats {
     let raw = crate::npc::entry_stats(kind, variant.unwrap_or(SlimeVariant::Blue));
+    // A08-0107 — `NPC.SetDefaults`' seed tail (`NPC.cs:17883-17900`) writes
+    // lifeMax/damage/defense before `ScaleStats`.
+    let (hp, damage, defense) = crate::npc::seed_adjusted_stats(
+        kind,
+        raw.hp,
+        raw.damage,
+        raw.defense,
+        seed_adjust,
+    );
     let npc_type = if net_id < 0 {
         kind.cs_id() as i32
     } else {
@@ -416,10 +486,10 @@ fn scaled_bestiary_stats(
     };
     let mut s = crate::npc_scaling::ScalingStats {
         npc_type,
-        life: raw.hp,
-        life_max: raw.hp,
-        damage: raw.damage,
-        defense: raw.defense,
+        life: hp,
+        life_max: hp,
+        damage,
+        defense,
         value: raw.value,
         knockback_resist: raw.kb,
         scale: 1.0,
@@ -437,11 +507,10 @@ fn scaled_bestiary_stats(
         hard_mode,
         get_good_world,
         downed_plant_boss,
-        net_mode: 0,
+        net_mode,
         any_npcs,
     };
-    let players = [(true, false)];
-    crate::npc_scaling::scale_stats(&mut s, &env, None, None, &players);
+    crate::npc_scaling::scale_stats(&mut s, &env, active_players_count, None, player_slots);
     crate::npc::EntryStats {
         hp: s.life_max,
         damage: s.damage,
@@ -1470,6 +1539,133 @@ mod tests {
         let card = bestiary_stats(zombie, 1.0);
         assert_eq!((card.hp, card.damage, card.defense), (raw.hp, raw.damage, raw.defense));
         assert_eq!(card.value, raw.value);
+    }
+
+    /// A10-0009: `NPCStatsReportInfoElement.RefreshStats` → `SetDefaults` →
+    /// `ScaleStats` → `ScaleStats_ByPlayerCount(GetActivePlayerCount())`
+    /// (`NPC.cs:18200-18203`, `:18540-18555`, `:18607+`): the stat card scales
+    /// boss HP by the live multiplayer player count, skipping ghost slots and
+    /// staying single-player when `Main.netMode == 0`.
+    #[test]
+    fn a10_0009_stat_card_scales_by_active_multiplayer_players() {
+        let king = ENTRIES
+            .iter()
+            .find(|e| e.net_id == 50)
+            .expect("King Slime entry");
+        let no_npcs = |_: i32| false;
+        let single = bestiary_stats_env(king, 2.0, false, false, false, &no_npcs, 0, &[]);
+        let two_players = [(true, false), (true, false)];
+        let two = bestiary_stats_env(king, 2.0, false, false, false, &no_npcs, 2, &two_players);
+        // 2 players: balance = 1 + 0.35 = 1.35f32 (`NPC.cs:18769-18786`).
+        assert_eq!(
+            two.hp,
+            tr_core::damage::round_bankers(single.hp as f64 * 1.350000023841858f64) as i32,
+            "Expert King Slime × 2-player balance"
+        );
+        assert!(two.hp > single.hp);
+        // netMode 0 → GetActivePlayerCount() == 1 even with populated slots.
+        let sp = bestiary_stats_env(king, 2.0, false, false, false, &no_npcs, 0, &two_players);
+        assert_eq!(sp.hp, single.hp);
+        // Ghost players are skipped by the active/!ghost sweep.
+        let ghost = bestiary_stats_env(
+            king,
+            2.0,
+            false,
+            false,
+            false,
+            &no_npcs,
+            2,
+            &[(true, false), (true, true)],
+        );
+        assert_eq!(ghost.hp, single.hp);
+        // `AdjustPirateShipStats` forces `playerCountForMultiplayerDifficultyOverride
+        // = 1` (`BestiaryDatabaseNPCsPopulator.cs:678-681`): the cannon keeps
+        // its single-player HP in a multiplayer world.
+        let dutch = ENTRIES
+            .iter()
+            .find(|e| e.net_id == 491)
+            .expect("Flying Dutchman entry");
+        let sp_dutch = bestiary_stats(dutch, 2.0);
+        let mp_dutch =
+            bestiary_stats_env(dutch, 2.0, false, false, false, &no_npcs, 2, &two_players);
+        assert_eq!(mp_dutch.hp, sp_dutch.hp);
+    }
+
+    /// A08-0107 — `NPCStatsReportInfoElement.RefreshStats` → `SetDefaults`
+    /// (`NPC.cs:17883-17900`): the zenith / getGoodWorld / remix seed tail
+    /// adjusts lifeMax/damage/defense before `ScaleStats`.
+    #[test]
+    fn a08_0107_stat_card_applies_seed_defaults_tail() {
+        let no_npcs = |_: i32| false;
+        let adj = |zenith, get_good, remix| crate::npc::SeedAdjust {
+            zenith,
+            get_good,
+            tenth: false,
+            remix,
+        };
+        // Eater of Worlds (13): getGoodAdjustments defense += 2 (`:17986-17990`).
+        let eow = ENTRIES.iter().find(|e| e.net_id == 13).expect("EoW entry");
+        let plain = bestiary_stats_env_seeded(eow, 1.0, false, false, adj(false, false, false), &no_npcs, 0, &[]);
+        let ftw = bestiary_stats_env_seeded(eow, 1.0, false, false, adj(false, true, false), &no_npcs, 0, &[]);
+        assert_eq!(ftw.defense, plain.defense + 2, "EoW getGood defense");
+        assert_eq!(ftw.hp, plain.hp, "getGood leaves EoW lifeMax to ScaleStats");
+        // Retinazer (125): zenith getZenithSeedAdjustmentsBeforeEverything
+        // lifeMax * 0.8 (`:17974-17981`) runs before ScaleStats.
+        let ret = ENTRIES.iter().find(|e| e.net_id == 125).expect("Retinazer entry");
+        let plain = bestiary_stats_env_seeded(ret, 1.0, false, false, adj(false, false, false), &no_npcs, 0, &[]);
+        let zen = bestiary_stats_env_seeded(ret, 1.0, false, false, adj(true, false, false), &no_npcs, 0, &[]);
+        assert_eq!(zen.hp, (plain.hp as f32 * 0.8) as i32, "zenith lifeMax * 0.8");
+        // Bone Serpent (39): FTW +100 life / +4 damage / +2 defense; remix
+        // adds +50 life / +4 defense (`:18001-18013`).
+        let bone = ENTRIES.iter().find(|e| e.net_id == 39).expect("Bone Serpent entry");
+        let raw = crate::npc::entry_stats(bone.kind, SlimeVariant::Blue);
+        let plain = bestiary_stats_env_seeded(bone, 1.0, false, false, adj(false, false, false), &no_npcs, 0, &[]);
+        assert_eq!((plain.hp, plain.damage, plain.defense), (raw.hp, raw.damage, raw.defense));
+        let ftw = bestiary_stats_env_seeded(bone, 1.0, false, false, adj(false, true, false), &no_npcs, 0, &[]);
+        assert_eq!(ftw.hp, raw.hp + 100);
+        assert_eq!(ftw.damage, raw.damage + 4);
+        assert_eq!(ftw.defense, raw.defense + 2);
+        let remix = bestiary_stats_env_seeded(bone, 1.0, false, false, adj(false, true, true), &no_npcs, 0, &[]);
+        assert_eq!(remix.hp, raw.hp + 150);
+        assert_eq!(remix.damage, raw.damage + 4);
+        assert_eq!(remix.defense, raw.defense + 6);
+    }
+
+    /// A10-0047: `BestiaryDatabaseNPCsPopulator.cs:561-564` installs the
+    /// `SalamanderShellyDadUICollectionInfoProvider` on 494/496/499, so
+    /// `unlock_state_world` must clamp those rows to the world's
+    /// `cavernMonsterType` grid like `unlock_state_gate`.
+    #[test]
+    fn a10_0047_unlock_state_world_clamps_salamander_family_to_cavern_grid() {
+        let crawdad = ENTRIES.iter().find(|e| e.net_id == 494).unwrap();
+        let salamander = ENTRIES.iter().find(|e| e.net_id == 499).unwrap();
+        // Grid without Crawdad / Salamander2 credits (GiantShelly only).
+        let mut b = WorldBestiary::new();
+        b.cavern_monster_type = [[496, 497, 496], [496, 496, 496]];
+        b.kills.set_kill_count_directly("Crawdad", 50);
+        assert_eq!(
+            unlock_state_world(crawdad, &b),
+            UnlockState::NotKnownAtAll,
+            "absent credit clamps to the weakest grid ladder (0 kills)"
+        );
+        b.kills.set_kill_count_directly("Salamander2", 50);
+        b.kills.set_kill_count_directly("GiantShelly", 50);
+        assert_eq!(
+            unlock_state_world(salamander, &b),
+            UnlockState::CanShowDropsWithDropRates,
+            "absent credit clamps to the full GiantShelly grid ladder"
+        );
+        // With Salamander2 in the grid the own ladder applies (25 of 50 → tier 3).
+        b.cavern_monster_type = [[498, 500, 501], [502, 503, 506]];
+        b.kills.set_kill_count_directly("Salamander2", 25);
+        assert_eq!(
+            unlock_state_world(salamander, &b),
+            UnlockState::CanShowDropsWithoutDropRates
+        );
+        // The default zero grid clamps like the C# static pre-roll array.
+        let mut b0 = WorldBestiary::new();
+        b0.kills.set_kill_count_directly("Crawdad", 25);
+        assert_eq!(unlock_state_world(crawdad, &b0), UnlockState::NotKnownAtAll);
     }
 
     /// W4-c8 sweep — the critter entries unlock on SIGHT, not kills

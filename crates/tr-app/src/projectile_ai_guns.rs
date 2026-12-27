@@ -59,9 +59,9 @@
 //!
 //! F444 c1938/c1939: `Kill()` runs `Kill_Inner`'s 358/406/1042 arm INLINE
 //! (`velocity = oldVelocity * 0.2f` + the 50/40/50 dust burst,
-//! `:75480-75617`) at every Kill site — the scale death (`:29372`), the NPC
-//! scan (`:29417`), the player scan (`:29430`) and the liquid walk
-//! (`:29457`/`:29489`/`:29521`) — so the remaining arm (gravity
+//! `:75480-75617`) at every implemented Kill site — the scale death (`:29372`),
+//! the NPC scan (`:29417`), the liquid walk (`:29457`/`:29489`/`:29521`)
+//! and the blocked-move fallback (`:19872`) — so the remaining arm (gravity
 //! `:29539-29543`, the dust bodies `:29544-29716`, and the movement) reads
 //! the 0.2× velocity and the burst draws land at the death-time `position`
 //! BEFORE the arm's dust bodies/movement, as in the C#. `gun_kill` emits
@@ -74,10 +74,11 @@
 //! shaped MP tails, `ApplyBuffTo`'s `trap && deadMansSweater` halving
 //! (`:12393-12396` — the rows carry `trap = false`, so the branch is dead
 //! for them anyway), the `NPCID.Sets.ShimmerTownTransform` gate (flag24 is
-//! false for all three kinds — the branch is dead), the player-buff loop's
-//! 255-slot walk folds to the single local player (the local slot; the
-//! `num454 != owner` exclusion keeps the owner unbuffed, so the local
-//! player is never buffed; remote players are not threaded here).
+//! false for all three kinds — the branch is dead), the player-buff scan
+//! (`:29420-29434`): the 255-slot walk folds to the single local player,
+//! which is the owner under the outer gate; the `num454 != owner` exclusion
+//! keeps the owner unbuffed and remote players are not threaded here — the
+//! dead branch was removed (A04-0156).
 //!
 //! CODE-ONLY MODE (W4-d6): the witness tests at the bottom are WRITTEN NOT
 //! RUN; every expected value is hand-derived from the cited C# lines.
@@ -177,7 +178,7 @@ pub(crate) fn gun_stream_dust(
     p: &mut Projectile,
     world: &mut World,
     npcs: &mut [Npc],
-    mut player: Option<&mut crate::player::Player>,
+    player: Option<&mut crate::player::Player>,
     local_owner: u8,
     rng: &mut dyn DropRng,
     dust: &mut tr_core::particles::DustPool,
@@ -206,11 +207,11 @@ pub(crate) fn gun_stream_dust(
     // `:29374-29721` — the arming gate.
     if p.ai[0] > 3.0 {
         // `:29376-29394` — the per-kind constants.
-        let (buff, duration, players_too) = match p.kind {
-            WATER_GUN => (103, 1500, true),
-            SLIME_GUN => (137, 180, true),
-            SHIMMER_GUN_STREAM => (353, 100, false),
-            _ => (103, 1500, true),
+        let (buff, duration) = match p.kind {
+            WATER_GUN => (103, 1500),
+            SLIME_GUN => (137, 180),
+            SHIMMER_GUN_STREAM => (353, 100),
+            _ => (103, 1500),
         };
         // `:29395-29537` — the owner-gated contact + tile block.
         if p.owner == local_owner {
@@ -233,29 +234,14 @@ pub(crate) fn gun_stream_dust(
                     gun_kill(p, base, dust, rng, dust_ctx, &*world);
                 }
             }
-            // `:29420-29434` — the player scan (the 358/406 only): C# loops
-            // every slot and skips `num454 == owner`; the local player's
-            // slot IS the owner under the outer gate, so the local player is
-            // never buffed (remote players are not threaded here).
-            // `ApplyBuffTo`'s trap halving is dead (trap = false). The `&mut`
-            // reborrow is scoped so the Shimmer tile walk below can read the
-            // player immutably.
-            if players_too {
-                if let Some(pl) = player.as_deref_mut() {
-                    if p.owner != local_owner
-                        && !pl.dead
-                        && rects_intersect(
-                            p.pos.x, p.pos.y, p.w, p.h,
-                            pl.x, pl.y, crate::player::WIDTH, pl.height,
-                        )
-                    {
-                        pl.buffs.add_buff(buff, duration);
-                        // `:29430` — `ApplyBuffTo` then `Kill()`.
-                        let base = p.vel;
-                        gun_kill(p, base, dust, rng, dust_ctx, &*world);
-                    }
-                }
-            }
+            // `:29420-29434` — the 358/406 player scan is a deliberate skip
+            // (A04-0156): C# loops every slot and skips `num454 == owner`;
+            // under the outer owner gate the only player threaded here is the
+            // local owner, so the loop has no reachable target. Remote
+            // players are not threaded into `gun_stream_dust`; the dead
+            // `players_too` branch was removed rather than faking the walk.
+            // (`ApplyBuffTo`'s trap halving is dead too — trap = false.)
+            // `player` stays an immutable read for the Shimmer tile walk below.
             // `:29435-29537` — the tile walks. The three share the box
             // decode: `(int)Left.X / 16 ..= (int)Right.X / 16`,
             // `(int)(Top.Y / 16) ..= (int)(Bottom.Y / 16)`; the liquid
@@ -551,6 +537,11 @@ pub(crate) fn gun_stream_dust(
         // gun items' damage is 0 (the cut body is skipped; `:17926`/`:17964`).
         let _ = rng.next_range(0, 3);
         position += velocity;
+        // A04-0084 / `Projectile.cs:19871-19872,75483` — C# mutates the
+        // shared `position` BEFORE `Kill()`, so `Kill_Inner`'s 50/40/50
+        // `Dust.NewDust(new Vector2(position.X, position.Y), ...)` reads
+        // the already-moved position; sync the local before `gun_kill`.
+        p.pos = position;
         // `Kill_Inner` rewrites `velocity = oldVelocity * 0.2f` only when
         // the slot was still active; on an AI-time Kill the `!active` head
         // makes `Kill()` a no-op and the collision-resolved velocity stands.
@@ -1006,6 +997,47 @@ mod tests {
             }
         }
         assert_eq!(found, 50, "the 50×211 Kill burst");
+    }
+
+    /// A04-0084 / `Projectile.cs:19871-19872,75483` — the blocked-move
+    /// fallback runs `position += velocity; Kill();`, so `Kill_Inner`'s
+    /// 50×211 burst is spawned at the ALREADY-MOVED `position`, not the
+    /// pre-move one the Rust local lagged behind.
+    #[test]
+    fn a04_0084_blocked_move_kill_burst_uses_moved_position() {
+        let mut w = world();
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * 16.0, w.height as f32 * 16.0),
+            max_dust_to_draw: 6000,
+        };
+        let mut p = proj(WATER_GUN);
+        p.vel = Vec2::new(2.0, 0.0);
+        p.pos = Vec2::new(1605.5, 800.0);
+        put(&mut w, 101, 50, 1, 0, 0);
+        let _ = gun_stream_dust(&mut p, &mut w, &mut [], None, 0, &mut rng, &mut dust, &ctx);
+        assert!(!p.active, "the blocked move kills (`:19872`)");
+        assert!((p.vel.x - 0.4).abs() < 1e-6, "oldVelocity·0.2 (`:75480`)");
+        // Resolved move 1.0: position 1605.5 → 1606.5 before Kill; the burst
+        // centre is the moved box centre = (1606.5 + 9, 800 + 9).
+        let mut found = 0;
+        for i in 0..50 {
+            let d = dust.slot(i);
+            if d.active && d.dust_type == 211 {
+                assert_eq!(
+                    d.position,
+                    Vec2::new(1615.5, 809.0),
+                    "post-move centre, not the pre-move 1614.5"
+                );
+                found += 1;
+            }
+        }
+        assert_eq!(found, 50, "the 50×211 blocked-move Kill burst");
     }
 
     /// c18205/c18206 — `HandleMovement` parks the objType-4 `SwitchTiles`

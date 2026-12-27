@@ -43,16 +43,27 @@ pub fn enemies_for_wave(wave: i32) -> (&'static [u16], i32) {
 /// CheckProgress caller's step (`dd2_report_kill`). Only the `-1` wave
 /// returns 0 (`:983-984`); wave 0 takes the `default: return 10` arm
 /// (`:1008-1009`).
-pub fn required_wave_kills(wave: &mut i32, current_kills: &mut i32, dark_mage_t1: bool) -> i32 {
+///
+/// A05-0091 / `:991-993`: wave 4 clears the dead-goblin spot list
+/// (`_deadGoblinSpots.Clear()`); `dead_goblin_spots` is the world's
+/// `dd2_dead_goblin_spots`, so every tier-1 `GetInvasionStatus` read at
+/// wave 4 wipes it just like C#.
+pub fn required_wave_kills(
+    wave: &mut i32,
+    current_kills: &mut i32,
+    dark_mage_t1: bool,
+    dead_goblin_spots: &mut Vec<(f32, f32)>,
+) -> i32 {
     match *wave {
         -1 => 0,
         1 => 60,
         2 => 80,
         3 => 100,
-        // `:991-993`: `_deadGoblinSpots.Clear()` clears the world's
-        // `dd2_dead_goblin_spots` in the callers' status path (the tier-1
-        // wave-4 lookup); the budget 120 matches.
-        4 => 120,
+        4 => {
+            // `:992`: `_deadGoblinSpots.Clear(); return 120;`
+            dead_goblin_spots.clear();
+            120
+        }
         5 => {
             if !dark_mage_t1 && *current_kills > 139 {
                 *current_kills = 139;
@@ -266,7 +277,17 @@ pub fn check_progress(
     // clamps the PRE-kill count (`:995-998`).
     let mut current_kills = wave_kills as i32;
     let mut current_wave = wave;
-    let required = required_wave_kills(&mut current_wave, &mut current_kills, dark_mage_t1);
+    // A05-0091: `GetInvasionStatus`'s tier-1 wave-4
+    // `_deadGoblinSpots.Clear()` (`:991-993`) is a world write; this pure
+    // helper models the wave/kill arithmetic only (the live driver
+    // `dd2_report_kill` owns `World::dd2_dead_goblin_spots`).
+    let mut no_spots = Vec::new();
+    let required = required_wave_kills(
+        &mut current_wave,
+        &mut current_kills,
+        dark_mage_t1,
+        &mut no_spots,
+    );
     if wave_kills + worth >= required as f32 && required != 0 {
         // `NPC.totalInvasionPoints += num` (`:373`) is the driver's write
         // (`dd2_report_kill`): this helper owns neither live counter.
@@ -276,7 +297,8 @@ pub fn check_progress(
         let completed_wave = wave;
         let mut started_wave = completed_wave + 1;
         let mut started_kills = 0;
-        let _ = required_wave_kills(&mut started_wave, &mut started_kills, dark_mage_t1);
+        let _ =
+            required_wave_kills(&mut started_wave, &mut started_kills, dark_mage_t1, &mut no_spots);
         // `:383-396`: the sentinel arm rewrote `currentWave` (6 → 5) and
         // latched `WonThisRun` via `StartVictoryScene`; the wave-complete
         // report is skipped and the rewritten pair is what the caller sees.
@@ -361,19 +383,54 @@ mod tests {
         // `Difficulty_1_GetRequiredWaveKills` (`:979-1011`) — the tiers
         // 60/80/100/120/140 with the wave-6 win sentinel.
         let mut kills = 0;
+        let mut spots = Vec::new();
         for (wave, budget) in [(1, 60), (2, 80), (3, 100), (4, 120), (5, 140)] {
             let mut w = wave;
-            assert_eq!(required_wave_kills(&mut w, &mut kills, false), budget);
+            assert_eq!(
+                required_wave_kills(&mut w, &mut kills, false, &mut spots),
+                budget
+            );
         }
         let mut kills = 139;
         let mut w = 5;
-        assert_eq!(required_wave_kills(&mut w, &mut kills, false), 140);
+        assert_eq!(
+            required_wave_kills(&mut w, &mut kills, false, &mut spots),
+            140
+        );
         assert_eq!(kills, WAVE_5_KILL_CAP);
         // `:1000-1007`: wave 6 is the win sentinel — the `ref` writes
         // `waveNumber = 5`, `currentKillCount = 1`, budget 1.
         let (mut w, mut kills) = (6, 42);
-        assert_eq!(required_wave_kills(&mut w, &mut kills, false), 1);
+        assert_eq!(
+            required_wave_kills(&mut w, &mut kills, false, &mut spots),
+            1
+        );
         assert_eq!((w, kills), (5, 1), "the sentinel's ref rewrites");
+    }
+
+    #[test]
+    fn a05_0091_wave4_status_clears_dead_goblin_spots() {
+        // A05-0091 / `DD2Event.cs:991-993`: the tier-1 wave-4
+        // `GetRequiredWaveKills` arm runs `_deadGoblinSpots.Clear()` before
+        // returning 120; every other wave leaves the list alone.
+        let mut spots = vec![(100.0, 200.0), (300.0, 400.0)];
+        let (mut w, mut kills) = (4, 0);
+        assert_eq!(
+            required_wave_kills(&mut w, &mut kills, false, &mut spots),
+            120
+        );
+        assert!(spots.is_empty(), "wave-4 status read clears the spot list");
+        for wave in [1, 2, 3, 5, 6, 0, -1] {
+            let mut spots = vec![(100.0, 200.0)];
+            let mut w = wave;
+            let mut kills = 0;
+            let _ = required_wave_kills(&mut w, &mut kills, false, &mut spots);
+            assert_eq!(
+                spots,
+                vec![(100.0, 200.0)],
+                "wave {wave} keeps the dead-goblin spots"
+            );
+        }
     }
 
     #[test]
@@ -758,8 +815,9 @@ impl LaneSpawn {
 /// concurrent-live caps and the `Main.rand.Next(N)` rolls.
 ///
 /// `count(type)` stands for `NPC.CountNPCS(type)`, `kill`/`required` for
-/// `GetInvasionStatus`'s pair, `rng01` for `Main.rand.NextDouble` (the
-/// port's rolls read `< 1/N` where the C# reads `Next(N) == 0`). The
+/// `GetInvasionStatus`'s pair, `rng01` for `Main.rand.NextDouble` as f64
+/// (A03-0115: the port's rolls read `< 1/N` where the C# reads
+/// `Next(N) == 0`; in f64 the two are identical). The
 /// `ActivePlayersCount` loop (`:1032-1037`) scales the caps by 1.3 per
 /// extra active player (`active_players` = 1 + remote peers).
 pub fn lane_spawn_roll_d1(
@@ -768,7 +826,7 @@ pub fn lane_spawn_roll_d1(
     kill: i32,
     required: i32,
     left_gate: bool,
-    rng01: impl Fn() -> f32,
+    rng01: impl Fn() -> f64,
     active_players: i32,
 ) -> LaneSpawn {
     lane_spawn_roll_d1_with_spawn(
@@ -793,7 +851,7 @@ pub fn lane_spawn_roll_d1_with_spawn(
     kill: i32,
     required: i32,
     left_gate: bool,
-    rng01: impl Fn() -> f32,
+    rng01: impl Fn() -> f64,
     spawn: impl Fn(u16),
     active_players: i32,
 ) -> LaneSpawn {
@@ -916,7 +974,7 @@ pub fn lane_spawn_roll_d2(
     kill: i32,
     required: i32,
     left_gate: bool,
-    rng01: impl Fn() -> f32,
+    rng01: impl Fn() -> f64,
     active_players: i32,
 ) -> LaneSpawn {
     lane_spawn_roll_d2_with_spawn(
@@ -939,7 +997,7 @@ pub fn lane_spawn_roll_d2_with_spawn(
     kill: i32,
     required: i32,
     left_gate: bool,
-    rng01: impl Fn() -> f32,
+    rng01: impl Fn() -> f64,
     spawn: impl Fn(u16),
     active_players: i32,
 ) -> LaneSpawn {
@@ -1138,7 +1196,7 @@ pub fn lane_spawn_roll_d2_with_spawn(
 pub fn lane_spawn_roll_d3(
     wave: i32,
     count: &dyn Fn(u16) -> i32,
-    rng01: impl Fn() -> f32,
+    rng01: impl Fn() -> f64,
     active_players: i32,
 ) -> LaneSpawn {
     lane_spawn_roll_d3_with_spawn(wave, count, rng01, |_| {}, active_players)
@@ -1149,7 +1207,7 @@ pub fn lane_spawn_roll_d3(
 pub fn lane_spawn_roll_d3_with_spawn(
     wave: i32,
     count: &dyn Fn(u16) -> i32,
-    rng01: impl Fn() -> f32,
+    rng01: impl Fn() -> f64,
     spawn: impl Fn(u16),
     active_players: i32,
 ) -> LaneSpawn {
@@ -1379,8 +1437,10 @@ pub fn lane_spawn_roll_d3_with_spawn(
 }
 
 /// `num9`'s `if (Main.rand.Next(N) == 0)` companion body: the roll the C#'s
-/// squire pair spends before it always spawns the squire.
-fn roll_second(rng01: &impl Fn() -> f32, n: f32, kind: u16) -> Option<u16> {
+/// squire pair spends before it always spawns the squire. A03-0115: the
+/// closure yields `NextDouble()` as f64 so `< 1.0` matches C#'s
+/// `(int)(Sample() * N) == 0`.
+fn roll_second(rng01: &impl Fn() -> f64, n: f64, kind: u16) -> Option<u16> {
     if rng01() * n < 1.0 {
         Some(kind)
     } else {
@@ -1391,7 +1451,7 @@ fn roll_second(rng01: &impl Fn() -> f32, n: f32, kind: u16) -> Option<u16> {
 /// The `!= 0` sibling of [`roll_second`]: the tier-2 wave-6 pair's roll
 /// (`:1383`, `if (Main.rand.Next(3) != 0)`) drops the bomber 556 on the
 /// two-in-three branch instead of the one-in-three.
-fn roll_second_not(rng01: &impl Fn() -> f32, n: f32, kind: u16) -> Option<u16> {
+fn roll_second_not(rng01: &impl Fn() -> f64, n: f64, kind: u16) -> Option<u16> {
     if rng01() * n >= 1.0 {
         Some(kind)
     } else {
@@ -1601,13 +1661,20 @@ mod worth_tests {
     #[test]
     fn the_boss_latches_lift_the_caps() {
         // `:993` / `:1181`: the wave-5/-7 clamps read the latches.
+        let mut spots = Vec::new();
         let mut kills = 200;
         let mut w = 5;
-        assert_eq!(required_wave_kills(&mut w, &mut kills, false), 140);
+        assert_eq!(
+            required_wave_kills(&mut w, &mut kills, false, &mut spots),
+            140
+        );
         assert_eq!(kills, 139);
         let mut kills = 200;
         let mut w = 5;
-        assert_eq!(required_wave_kills(&mut w, &mut kills, true), 140);
+        assert_eq!(
+            required_wave_kills(&mut w, &mut kills, true, &mut spots),
+            140
+        );
         assert_eq!(kills, 200, "the latch lifts the cap");
         let mut kills = 260;
         let mut w = 7;
@@ -1706,7 +1773,7 @@ mod lane_d3_tests {
     /// gates miss at `rng01 = 0.9` (`Next(13)`/`Next(7)`/`Next(10)`/`Next(8)`).
     #[test]
     fn d3_wave3_squire_arm_counts_both_554_and_557() {
-        let miss = || 0.9f32;
+        let miss = || 0.9f64;
         // 59 squires, no bombers: under the cap, the squire spawns.
         let only_squire = |t: u16| if t == 554 { 59 } else { 0 };
         assert_eq!(
@@ -1775,5 +1842,33 @@ mod lane_d3_tests {
             let c = |t: u16| if t == 578 { n } else { 0 };
             assert_eq!(lane_spawn_roll_d3(2, &c, || 0.01, 2), want);
         }
+    }
+
+    /// A03-0115 / `DD2Event.cs:1050`: C# `Main.rand.Next(7) != 0` is
+    /// `(int)(NextDouble() * 7) != 0`, compared in f64. Just below 1/7 the
+    /// f32 round-trip crosses 1.0 (`0.142857142f32 * 7.0f32 == 1.0`), where
+    /// the old `next_float()` closure picked 552 instead of 555.
+    #[test]
+    fn a03_0115_lane_spawn_rolls_compare_in_f64() {
+        let empty = |_t: u16| 0i32;
+        let s = 0.142857142f64;
+        assert!(s * 7.0 < 1.0, "f64: Next(7) == 0");
+        assert!((s as f32) * 7.0f32 >= 1.0, "f32: Next(7) != 0");
+        assert_eq!(
+            lane_spawn_roll_d1(2, &empty, 0, 60, false, || s, 1),
+            LaneSpawn::one(555),
+            "the boundary roll picks the bomber 555 as C# Next(7) == 0 does"
+        );
+        assert_eq!(
+            lane_spawn_roll_d1(2, &empty, 0, 60, false, || 0.9, 1),
+            LaneSpawn::one(552),
+            "the != 0 arm still picks the squire 552"
+        );
+        // `roll_second`'s `Next(7) == 0` companion roll uses the same f64 gate.
+        assert_eq!(
+            lane_spawn_roll_d3(1, &empty, || s, 1),
+            LaneSpawn::pair(554, Some(557)),
+            "the squire pair drops the 557 bomber on the f64 boundary roll"
+        );
     }
 }

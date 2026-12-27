@@ -63,10 +63,12 @@
 //!   5-point approximation, ANALYSIS-documented since M4-PROJ-8).
 //! * `Main.myPlayer == owner → netUpdate = true` → no-op (single-player
 //!   port, the pool's standing convention).
-//! * `base.wet` → the slot's `Projectile.wet`, filled by the generic
-//!   `projectile_wet::wet_block` every tick (the same previous-tick state
-//!   the C# reads at AI time), so the 774/1046 frame offsets gate on
-//!   `!p.wet` truthfully.
+//! * `base.wet` → the slot's `p.wet_latch` for the 774/1046 frame offsets
+//!   (`:60708`/`:60726`): the lagged wet value the C# AI reads (the
+//!   previous tick's post-AI `WetCollision` probe, latched at the tail of
+//!   `ai026_a_tick`, the A04-0145 `wet_latch` pattern). The fused
+//!   `UpdatePosition` integrate reads the FRESH post-AI probe
+//!   (`projectile_wet::fresh_wet`, A04-0082; `:16807` → `:20460`).
 //! * `Player.mount.Active && mount.CanFly` → `mount.is_active() &&
 //!   mount.can_fly()` (the port's `CanFly(player)` overload folds to the
 //!   table check, `mount.rs:2450`).
@@ -203,18 +205,24 @@ pub(crate) fn ai026_a_tick(
         TIKI_SPIRIT => tiki_arm(p, world, &owner, rng, dust, dust_ctx),
         _ => flyer_group_arm(p, world, &owner, rng, dust, dust_ctx),
     }
+    // A04-0145 / `:16807`: the C# wet machine probes `WetCollision` AFTER
+    // `AI()` on this pre-movement box; the NEXT tick's AI reads (`:60708`
+    // / `:60726`) see that value. The port's `wet_block` runs post-move
+    // at the tick tail, so latch the post-AI probe here for next tick's AI
+    // read (the p00472 `wet_latch` pattern).
+    let wet_now = crate::projectile_wet::fresh_wet(p, world);
+    p.wet_latch = wet_now;
     // `UpdatePosition` (`:19878` → `:20454-20467`): the `wet ? wetVelocity :
     // velocity` integrate rides every tick — the arms' early returns leave
     // `AI_026`, not `Update`, so the integration still runs (the tiki's
-    // `frameCounter <= 6` return `:61033` included). The wet branch
-    // integrates the `:16775` pre-AI capture (S1-P-i57: the pets keep
-    // `tileCollide = false`), the dry branch the post-AI velocity —
-    // `wet_velocity` still owns the `tileCollide` wet drag / skip cases.
-    let wet_disp = if p.wet && !p.tile_collide {
-        wet_capture
-    } else {
-        crate::projectile_wet::wet_velocity_mut(p, world)
-    };
+    // `frameCounter <= 6` return `:61033` included). A04-0082: the `wet`
+    // gate is the FRESH post-AI probe (`:16807` → `:17025`), not the
+    // tick-tail `p.wet` field. The wet branch integrates the `:16775`
+    // pre-AI capture (every arm clears `tileCollide` — `:60099`/`:60226`/
+    // `:60401`/`:60770`/`:60936` — so `HandleMovement`'s `:17626` drag
+    // never rewrites wetVelocity); the dry branch integrates the post-AI
+    // velocity (`:20466`).
+    let wet_disp = if wet_now { wet_capture } else { p.vel };
     p.pos += wet_disp;
     true
 }
@@ -752,9 +760,9 @@ fn flyer_group_arm(
         }
         rate = 6;
         // `:60708-60712` — the +4 offset applies only when dry
-        // (`if (!base.wet)`); `p.wet` is the same previous-tick state the
-        // C# reads.
-        if !p.wet {
+        // (`if (!base.wet)`); A04-0145: the lagged previous-tick probe
+        // (`p.wet_latch`), the same state the C# AI reads.
+        if !p.wet_latch {
             first += 4;
             last += 4;
         }
@@ -775,8 +783,9 @@ fn flyer_group_arm(
             rate = 6;
         }
         // `:60725-60737` — the +6 offset applies only when dry
-        // (`flag19 = !base.wet`), after the far-range 4/5 override.
-        if !p.wet {
+        // (`flag19 = !base.wet`), after the far-range 4/5 override; the
+        // lagged previous-tick probe (A04-0145).
+        if !p.wet_latch {
             first += 6;
             last += 6;
         }
@@ -1910,19 +1919,34 @@ mod tests {
     /// `wetVelocity` capture, not the steered velocity — the same eater
     /// tick moves by its entry velocity while wet and by the steered one
     /// when dry (`tileCollide = false` closes the `:17490` drag block, so
-    /// the capture is never rewritten).
+    /// the capture is never rewritten). A04-0082: the wet flag is the
+    /// fresh post-AI `Collision.WetCollision` probe (`:16807`), so the
+    /// fixture ponds liquid under the pet instead of writing `p.wet` by
+    /// hand.
     #[test]
     fn the_wet_pet_integrates_the_pre_ai_capture() {
-        let w = world();
-        let mut p = owner(&w);
+        let mut pond = World::new("t".into(), 64, 100);
+        for x in 16..24 {
+            for y in 28..36 {
+                let i = pond.index(x, y);
+                pond.tiles[i] = tr_core::tile::Tile {
+                    kind: 0,
+                    ..Default::default()
+                };
+                pond.tiles[i].liquid = 255;
+                pond.tiles[i].set_liquid_kind(tr_core::tile::LiquidKind::Water);
+            }
+        }
+        let mut p = owner(&pond);
         let mut wet = pet(BABY_EATER, 300.0, 500.0);
         wet.vel = Vec2::new(0.0, 5.0);
-        wet.wet = true;
         let wet_start = wet.pos;
         let mut rng = RecordRng::default();
-        pet_tick(&mut wet, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut wet, &pond, Some(&mut p), &mut rng);
         assert!((wet.vel.x - 0.1).abs() < 1e-6, "X steers: {}", wet.vel.x);
         assert_eq!(wet.pos, wet_start + Vec2::new(0.0, 5.0), "the pre-AI capture");
+        let w = world();
+        let mut p = owner(&w);
         let mut dry = pet(BABY_EATER, 300.0, 500.0);
         dry.vel = Vec2::new(0.0, 5.0);
         let dry_start = dry.pos;

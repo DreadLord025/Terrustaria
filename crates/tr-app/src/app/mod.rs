@@ -101,6 +101,9 @@ pub(crate) struct App {
     pub(crate) noise_tex: Option<wgpu::Texture>,
     /// `Images/NoirNoise` — the `Noir` row's image (`ScreenEffectInitializer.cs:29`).
     pub(crate) noir_noise_tex: Option<wgpu::Texture>,
+    /// `Images/DSTNoise` — the `Sepia` row's image (`ScreenEffectInitializer.cs:28`,
+    /// A07-0269).
+    pub(crate) dst_noise_tex: Option<wgpu::Texture>,
     /// M1.4-BG-18 phase 4: the water coverage mask target (created with `post`;
     /// its texture only exists while WaterDistortion is wanted and water is in
     /// view).
@@ -245,12 +248,16 @@ pub(crate) struct App {
     /// (`:206`). `None` = show the canonical text (a13-world-01-2).
     pub(crate) chat_text_override: Option<String>,
     /// `BigProgressBarSystem._currentBar`'s latched target
-    /// (`BigProgressBarSystem.cs:82-92`): the NPC slot the boss bar follows.
-    /// The C# re-runs `TryFindingNPCToTrack` only while the bar is null, so
-    /// the selection is sticky; the port re-validates this slot each draw and
-    /// re-scans only when it stops validating (a13-draw-05-2). A `Cell`
-    /// because the draw pass holds shared borrows of `App` while it latches.
-    pub(crate) tracked_boss: std::cell::Cell<Option<usize>>,
+    /// (`BigProgressBarSystem.cs:82-92`): the `BossBarLatch` (`_currentBar`
+    /// class + aimed NPC's stable uid, c2383) the boss bar follows. The C#
+    /// re-runs `TryFindingNPCToTrack` only while the bar is null, so the
+    /// selection is sticky; the port re-validates this latch each draw via
+    /// `ui::bars::bar_for_latch` (which runs the class's
+    /// `TryFindingAnother*Piece` when the aimed uid vanished, A08-0089) and
+    /// re-scans only when it stops validating (a13-draw-05-2); local-player
+    /// hits overwrite it through `TryTracking` (A08-0088). A `Cell` because
+    /// the draw pass holds shared borrows of `App` while it latches.
+    pub(crate) tracked_boss: std::cell::Cell<Option<crate::ui::bars::BossBarLatch>>,
     /// `Main.destroyerHB` (`Main.cs:366`): the Destroyer chain's shared
     /// 49:50-smoothed bar anchor, written by the health-bar pass
     /// (`Main.cs:47179-47199`). A `Cell` because the draw holds shared
@@ -265,6 +272,13 @@ pub(crate) struct App {
     /// `CacheCanceledInput(1)` parks it (`:1031-1037`), the restore key
     /// spends it (`RestoreCanceledInput`, `:1039-1047`). W4-f22.
     pub(crate) sign_cancel_cache: String,
+    /// A10-0068 — the inline sign editor state (`Main.InputTextSign`,
+    /// `Main.cs:20062-20079`), live only on short screens where
+    /// `CanShowVirtualKeyboard(1)` is false (`Main.screenHeight <= 700`,
+    /// `UIVirtualKeyboard.cs:1126-1133`): `Some` means `Main.editSign` is
+    /// true with no `UIVirtualKeyboard` state (the `FrontScreen::Keyboard`
+    /// `SignEdit` session is replaced by the dialog's own `npcChatText`).
+    pub(crate) sign_inline: Option<crate::signs::InlineSignEdit>,
     /// `Main.signHover` (`Main.cs:2231`, declared init -1): the hovered
     /// sign's record index — the bubble-latch scan sets it
     /// (`Player.cs:32108-32111`), `MouseOversClear` (`Main.cs:47750`)
@@ -373,6 +387,11 @@ pub(crate) struct App {
     /// the mood captured at the open), re-resolved by `remap_npc_latches`
     /// after the Vec compacts.
     pub(crate) shop_npc: Option<usize>,
+    /// `Main.npcShop`'s shop index (`Main.SetNPCShopIndex`, `Main.cs:41549-41552`;
+    /// `0` = closed) — compared beside [`Self::shop_npc`] so a switch between
+    /// two shops of one NPC (Painter 15 -> Decor 25) clears the sellback memo
+    /// (`Main.UpdateOldNPCShop`, `Main.cs:18484-18491`, A03-0060).
+    pub(crate) shop_index: u32,
     /// The stock captured at the open (`Chest.item[]`) — the rows carry
     /// their per-row price fields (`Item.shopCustomPrice`/`buyOnce`/
     /// `isAShopItem`), priced by `Item.GetStoreValue`. Sold-in rows append
@@ -496,13 +515,8 @@ pub(crate) struct App {
     /// the hovered loadout button index, -1 = none — the 12 cue fires on a
     /// change onto a button (`Main.cs:3249-3259`).
     pub(crate) loadout_mouse_over: i32,
-    /// `Main.clientPlayer`'s loadout item-array snapshot — the
-    /// `clientCloneLoadouts` half of `Player.clientClone`
-    /// (`Player.cs:54522-54531`, the c28 `ClientClone` carries the scalar
-    /// half). `TrySwitchingLoadout`'s tail clones the swapped sets into it
-    /// (`:5670`) so the next `TrySyncingMyPlayer` array diff
-    /// (`Main.cs:17557-17575`) sees them as already-synced.
-    pub(crate) loadout_clone: crate::loadout::LoadoutClone,
+    // A09-0317: the `clientCloneLoadouts` snapshot lives in `net_clone_items`
+    // (the live `5`-diff baseline, re-seeded by `reclone_loadout_items`).
     pub(crate) selected: usize,
     /// `Player.selectedItemState` (`Player.cs:414-568`) — the buffered /
     /// overridden halves of the selection machine (S1-P-i54); the live
@@ -568,6 +582,10 @@ pub(crate) struct App {
     /// `UIScrollbar._isDragging`'s `_dragYOffset` for the emote wheel's bar
     /// (`UIScrollbar.cs:23-27`, `LeftMouseDown` `:131-135`) — W4-g54.
     pub(crate) emote_scroll_drag: Option<f32>,
+    /// A08-0033 — `UserInterface` `LastDown` of the open emote wheel's left
+    /// button: the card or Back panel latched on the press; its `OnLeftClick`
+    /// runs on the release while the pointer is still inside the element.
+    pub(crate) emotes_click_left: Option<ui::emotes::WheelClick>,
     /// `BannerSystem`'s kill tally + claimable counts (M2-BUFF-8, W4-e24).
     pub(crate) banners: banners::BannerSystem,
     /// `FakeCursorItem` (`GameContent/FakeCursorItem.cs`): the pending-claim
@@ -667,6 +685,12 @@ pub(crate) struct App {
     /// `UIWrappedSearchBar.cs:149,167-170`).
     pub(crate) debug_commands_search_button_hover: bool,
     pub(crate) debug_commands_cancel_hover: bool,
+    /// A08-0034 — `UserInterface` `LastDown` for the debug-commands list's
+    /// left/right buttons (`UserInterface.cs:236-256`): the element latched
+    /// on the press; the `OnLeftClick`/`OnRightClick` handlers run on the
+    /// release only while the pointer is still inside it.
+    pub(crate) debug_commands_click_left: Option<ui::debug_commands::Click>,
+    pub(crate) debug_commands_right_down: bool,
     /// `UIDebugLoadoutsList`'s overlay state (W4-d85 row 8) — opened by
     /// `/loadouts` (`ToolkitDebugCommands.cs:884-889`). The entries load
     /// at the open (`PopulateLoadouts`, `UIDebugLoadoutsList.cs:134-145`).
@@ -685,9 +709,17 @@ pub(crate) struct App {
     /// `UIImageButton.cs:58-62` magnifier, `UIWrappedSearchBar.cs:167-170`
     /// cancel button, `UIScrollbar.cs:116-121` handle enter edge).
     pub(crate) debug_loadouts_back_sounded: bool,
+    /// Whether the loadouts Back panel has completed a hover→out cycle
+    /// (`FadedMouseOut` sets its `(63,82,151)*0.8` restore,
+    /// `UIDebugLoadoutsList.cs:128-132`, A08-0321).
+    pub(crate) debug_loadouts_back_faded: bool,
     pub(crate) debug_loadouts_handle_hover: bool,
     pub(crate) debug_loadouts_search_button_hover: bool,
     pub(crate) debug_loadouts_cancel_hover: bool,
+    /// A08-0035 — the loadouts list's `UserInterface` `LastDown` pair, the
+    /// commands twin.
+    pub(crate) debug_loadouts_click_left: Option<ui::debug_loadouts::Click>,
+    pub(crate) debug_loadouts_right_down: bool,
     /// The Advanced tab's Everything-icon glitch walker
     /// (`WorldSeedOption_Everything.ProvideUIElement`'s closure state) —
     /// fresh per `UIWorldCreationAdvanced` ctor, ticked once per UI update
@@ -728,6 +760,11 @@ pub(crate) struct App {
     /// The scrollbar's drag latch (`UIScrollbar._isDragging`/`_dragYOffset`,
     /// `UIScrollbar.cs:126-149`): `Some(offset)` while the handle is held.
     pub(crate) achievements_scroll_drag: Option<f32>,
+    /// A08-0192 — `UserInterface` `LastDown` for the achievements state
+    /// (`UserInterface.cs:236-256`): the element latched on the press; the
+    /// `OnLeftClick` handlers (`GoBackClick` / `FilterList`) run on the release
+    /// only while the pointer is still inside it.
+    pub(crate) achievements_click_left: Option<ui::achievements::Click>,
     /// The Back panel's hover-sound latch (`FadedMouseOver` fires sound 12
     /// once per hover edge, `UIAchievementsMenu.cs:150-155`).
     pub(crate) achievements_back_sounded: bool,
@@ -807,6 +844,11 @@ pub(crate) struct App {
     /// `Main.instance.textBlinkerCount/State` (`Main.cs:2287-2289`) — the
     /// chest-panel name editor's caret blinker (`ui::chest::TextBlinker`).
     pub(crate) text_blinker: ui::chest::TextBlinker,
+    /// `NPCChatPanel.textBlinkerCount/State` (`NPCChatPanel.cs:20-22`,
+    /// `:256-260`) — the NPC/sign dialog panel's own private caret blinker,
+    /// separate from `Main.instance.textBlinkerCount/State` (`text_blinker`).
+    /// A08-0369.
+    pub(crate) npc_chat_blinker: ui::chest::TextBlinker,
     /// The coin cells' display-state machine (`CoinSlot.cs`, S1-H-9): the
     /// entry arrays the vanilla carries as statics, owned by the App.
     pub(crate) coin_slot: crate::ui::coin_slot::CoinSlotState,
@@ -852,6 +894,11 @@ pub(crate) struct App {
     /// fires once per enter (`UICharacterSelect.cs:124`,
     /// `UIWorldSelect.cs:126`).
     pub(crate) front_hover_hit: Option<u32>,
+    /// A08-0209 — `UIWorldListItem._buttonLabel`'s `UI.SeedCopied` latch
+    /// (`SeedButtonClick`, `UIWorldListItem.cs:452-456`): the card whose seed
+    /// button was clicked, cleared on that button's `ButtonMouseOut`
+    /// (`:132-133,321-324`) and on every flow hop. `None` = no label.
+    pub(crate) world_seed_copied: Option<usize>,
     /// `Main.mouseLeft`'s port for the front screens (`Main.cs:51101`'s role):
     /// held between the press and release events while `front` is live — the
     /// creation screen's HSL sliders drag off it, like the menu's value bars.
@@ -884,6 +931,11 @@ pub(crate) struct App {
     /// inside the handle is kept (`:134-135`). `LeftMouseUp` clears it
     /// (`:145-149`).
     pub(crate) front_scroll_drag: Option<f32>,
+    /// `UIScrollbar.DrawSelf`'s `_isHoveringOverHandle` latch for the two select
+    /// list screens (`UIScrollbar.cs:116-121`; A08-0298): the bar's identity is
+    /// its whole 20x546 rect, but sound 12 fires only when this latch goes
+    /// false->true on the handle rectangle.
+    pub(crate) front_scroll_handle_hover: bool,
     /// Which list the `front_scroll_drag` latch belongs to on the two-list
     /// pack-selection screen (`UIResourcePackSelectionMenu`'s
     /// `_availablePacksList`/`_enabledPacksList`): `false` = available (left),
@@ -967,6 +1019,12 @@ pub(crate) struct App {
     pub(crate) remote_players: HashMap<u32, net::PlayerNet>,
     /// Our id assigned by the host (0 while hosting).
     pub(crate) local_id: u32,
+    /// A03-0126 / `Main.player[slot].nearbyActiveNPCs` (`NPC.cs:78852-78880`,
+    /// `Main.cs:18180-18183`): the previous `UpdateWorld_NPCs` `CheckActive`
+    /// census per player slot (`local_id` + `remote_players` keys), zeroed at
+    /// the pass head and read by the NEXT tick's `SpawnNPC` (which runs before
+    /// `UpdateWorld_NPCs`). Absent = 0.0.
+    pub(crate) nearby_active_npcs: HashMap<u32, f32>,
     pub(crate) net_timer: f32,
     /// The client handshake state — `Netplay.Connection.State`
     /// (`Netplay.cs:469-543`); stays at 0 while hosting.
@@ -977,6 +1035,16 @@ pub(crate) struct App {
     pub(crate) net_pending_sections: Vec<net::TileBlock>,
     /// The `7 WorldInfo` header, held until the blob completes the install.
     pub(crate) net_info: Option<net::WorldInfo>,
+    /// A09-0121: `Main.maxNetPlayers` (`MessageBuffer.cs:4605`) — stored from
+    /// the `163 ServerInfo` frame; 255 is the C# default (`Main.cs:1114`).
+    pub(crate) server_max_net_players: u8,
+    /// A09-0121: `Main.ServerHasRemoteIP` + `ServerRemoteIP`/`ServerRemotePort`
+    /// (`MessageBuffer.cs:4607-4612`): `Some((address, port))` when the
+    /// `163 ServerInfo` carried the mapped external endpoint.
+    pub(crate) server_remote_endpoint: Option<(String, i32)>,
+    /// A09-0122: `Main.player[slot].UserData` (`PlatformUser`,
+    /// `MessageBuffer.cs:4633`) — the `164 PlayerPlatformInfo` store.
+    pub(crate) platform_users: HashMap<u8, net::PlayerPlatformInfo>,
     /// The `9 Status` load-progress line (`Netplay.cs:526-540`'s StatusText).
     pub(crate) net_status_text: String,
     pub(crate) net_status_max: i32,
@@ -1090,6 +1158,18 @@ pub(crate) struct App {
     pub(crate) net_items_dirty: bool,
     /// The host's last-sent `21` state per slot — the change-detection diff.
     pub(crate) net_item_last: HashMap<i16, net::ItemState>,
+    /// A03-0130: the host's pending `88 ItemTweaker` tint sends queued by the
+    /// `CommonCode.ModifyItemDropFromNPC` port (`spawn_loot_in_batch`).
+    /// `net_tick` drains it right AFTER the `21 ItemState` diff, so a client's
+    /// slot store exists when the `88` lands (`NetMessage.SendData(88, -1,
+    /// -1, null, itemIndex, 1f)`).
+    pub(crate) net_item_tweaks_outbox: Vec<net::ItemTweaker>,
+    /// A10-0038: the host's pending `90 SpawnInstancedItem` sends queued by
+    /// the `CommonCode.DropItemLocalPerClientAndSetNPCMoneyTo0` port
+    /// (`spawn_loot_in_batch`): `(player slot, body)` per eligible active
+    /// player (`WorldItem.MakeInstanced`, `WorldItem.cs:337-342`). `net_tick`
+    /// drains it with a targeted `server.send` to that player slot.
+    pub(crate) net_instanced_outbox: Vec<(u8, net::ItemState)>,
     /// The client's `22 ItemOwner` reservations: slot → (reserver, hold ticks).
     pub(crate) net_reserved: HashMap<i16, (u8, u32)>,
     /// A09-0020: the host's per-slot `timeSinceTheItemHasBeenReservedForSomeone`
@@ -1152,10 +1232,19 @@ pub(crate) struct App {
     pub(crate) net_rtt_ms: u32,
     /// `Main._lastPingMousePosition` / `_lastPingMouseDownTime`
     /// (`Main.cs:377,379`): the double-click detector for the fullscreen
-    /// map's ping (`:55486-55495` - two presses within 0.5 s and 2 px).
+    /// map's ping (`:57002-57011` - two presses within 0.5 s and 2 px). A08-0183:
+    /// the C# compares `gameTime.TotalGameTime.TotalSeconds` (unwrapped wall
+    /// clock, unaffected by `GlobalTimerPaused`), so the port stores the
+    /// `Instant` of the last press instead of the `% 3600` `anim_time`.
     pub(crate) last_ping_pos: Vec2,
-    pub(crate) last_ping_time: f64,
+    pub(crate) last_ping_at: Option<Instant>,
     pub(crate) join_target: Option<(String, String)>,
+    /// A09-0351 — `Main.autoPass` (`Main.cs:2627`): the launch `-j` + present
+    /// `-pass`/`-password` (even empty) answers `37 PasswordRequest` with `38`
+    /// at once (`MessageBuffer.cs:2282-2285`) instead of opening the password
+    /// page. Cleared by a manual join (`OnSubmitServerPort`, `Main.cs:53449`)
+    /// and the wrong-password retry (`MessageBuffer.cs:241`).
+    pub(crate) auto_pass: bool,
     /// Explored-tile minimap and full map (`M`).
     pub(crate) map: Option<map::WorldMap>,
     /// `Terraria.Map.MapUpdateQueue` (`MapUpdateQueue.cs`): the edit-side map
@@ -1179,6 +1268,11 @@ pub(crate) struct App {
     /// `PlayerInput.cs:877-902`); consumed once per tick by
     /// `App::flush_map_wheel_zoom`.
     pub(crate) map_wheel_pending: f32,
+    /// A09-0229 — the hotbar wheel notches queued since the last player update
+    /// (`PlayerInput.ScrollWheelDelta` sum, `PlayerInput.cs:902`); consumed
+    /// once per tick by `App::flush_hotbar_wheel` so one frame's wheel events
+    /// make ONE `selectedItemState.Select` (`Player.cs:32085-32090`).
+    pub(crate) hotbar_wheel_pending: i32,
     /// `MinimapFrame.Update`'s hovered button (`MinimapFrame.cs:163`),
     /// resolved every frame in `handle_minimap_clicks` and consumed by the
     /// minimap branch's `draw_foreground`; `Some` also mirrors `:164`'s
@@ -1274,6 +1368,12 @@ pub(crate) struct App {
     /// (`TeleportPylonsMapLayer.cs:83`/`:90` — `Main.mouseLeft &&
     /// Main.mouseLeftRelease`), which runs after the cluster.
     pub(crate) map_left_press: bool,
+    /// `Main.unityMouseOver` (`Main.cs:298`): the fullscreen map's unity-potion
+    /// team-hover latch (A07-0036 / `Main.cs:57491-57506`). Armed while the
+    /// cursor rests on an eligible same-team head (`:57494-57498`), cleared
+    /// when no eligible head hovers (`:57539-57542`) or outside the fullscreen
+    /// map (`:63888`).
+    pub(crate) unity_mouse_over: bool,
     /// `Main.mouseLeftRelease` as the capture interface reads it
     /// (`CaptureInterface.cs:984`). The C# sets it to `!Main.mouseLeft` at the
     /// draw tail (`Main.cs:51905-51912`, `:62172-62179`), so it holds LAST
@@ -1325,8 +1425,16 @@ pub(crate) struct App {
     pub(crate) last_mouse_interface: bool,
     /// The chat snippet hover's `Main.LocalPlayer.mouseInterface`
     /// (`RemadeChatMonitor.cs:98-107`), cached once per update so the many
-    /// world-input `mouse_interface_now` reads stay cheap.
+    /// world-input `mouse_interface_now` reads stay cheap. Only LOG-row
+    /// snippets claim it; the input-line snippet does not (A08-0180).
     pub(crate) chat_mouse_interface: bool,
+    /// A08-0184 — `Main.cs:56893`/`:57560` leaves `player.mouseInterface = true`
+    /// on the frame the fullscreen map closes (the `DrawMap` close button or a
+    /// pylon `Teleport`), which blocks `controlUseItem` for the next update
+    /// (`TriggersSet.cs:839-842`, cleared only by the next `DoDraw` head,
+    /// `Main.cs:63516`). The port closes the map in the update phase, so the
+    /// claim is raised here and cleared at the next `update_world_frame` head.
+    pub(crate) fullmap_close_mouse_claim: bool,
     /// W4-g56 — the per-slot `TryInteractingWithVoidLens` answers
     /// (`Main.cs:27924`), computed once per draw at the draw head
     /// (`void_lens::update_selection`) and read by the projectile draw
@@ -1561,6 +1669,11 @@ pub(crate) struct App {
     /// `DebugOptions`'s three shared statics (the `94 DevCommands` sync
     /// state, `Testing/DebugOptions.cs:10-14`; W4-g50 re-probe).
     pub(crate) debug_shared: crate::debug_options::DebugOptionsShared,
+    /// `Main.stopTimeOuts` (`Main.cs:576`, default false): toggled by the
+    /// `/notimeouts-server` / `/notimeouts-client` debug commands
+    /// (`ToolkitDebugCommands.cs:796-810`, A08-0041). The port's timeout
+    /// logic is unported, so the flag stores for parity.
+    pub(crate) stop_timeouts: bool,
     /// W4-c39: the event skies (`LanternSky`/`PartySky`,
     /// `GameContent/Skies/`) — the lantern-night lanterns and the party
     /// balloons, activated/deactivated by the schedulers' UpdateTime edges.
@@ -3148,7 +3261,15 @@ impl App {
         let (sw, sh) = self.screen_size();
         let screen = Vec2::new(sw, sh);
         let half = screen * 0.5;
-        let p = half + (self.mouse_pos - half) / self.render_zoom(screen);
+        // A09-0057 — runs in the update pass: `SetZoom_MouseInWorld` reads
+        // the LAST draw's `GameViewMatrix.RenderZoom` (`Main.cs:63704`,
+        // `PlayerInput.cs:2570`), not this tick's just-changed zoom.
+        // A09-0234 — the transform's input is the int `Main.mouseX/Y`
+        // (`PlayerInput.cs:938`, `:2572`; `Main.cs:47756` `MouseScreen` is
+        // int-valued), so the fractional winit pointer truncates first, as in
+        // `mouse_world_with_zoom`.
+        let mp = Vec2::new((self.mouse_pos.x as i32) as f32, (self.mouse_pos.y as i32) as f32);
+        let p = half + (mp - half) / self.update_render_zoom(screen);
         self.item_icon_cache_pos = Vec2::new((p.x as i32) as f32, (p.y as i32) as f32);
         self.item_icon_cache_kind = kind;
         self.item_icon_cache_time = 10;
@@ -3324,19 +3445,16 @@ impl App {
         };
         if ok {
             // `clientCloneLoadouts(Main.clientPlayer)` (`:5667`): the swapped
-            // sets clone into the client-clone snapshot so the next
+            // sets clone into the `5`-diff baseline so the next
             // `TrySyncingMyPlayer` array diff sees them as already-synced.
-            if let Some(p) = self.player.as_ref() {
-                self.loadout_clone = crate::loadout::LoadoutClone::clone_from(
-                    &self.equip.armor,
-                    &self.equip.dye,
-                    self.equip_share_flags,
-                    &p.loadouts,
-                );
-            }
+            // A09-0317: the snapshot is `net_clone_items` (the live `5` diff
+            // baseline), not a dead side-copy.
+            self.reclone_loadout_items();
             self.ui_left_press = false; // `Main.mouseLeftRelease = false` (`:5668`)
-            // `RecordLoadoutChange` (`:5669`): stamp the visual clock.
-            self.loadout_change_time = (self.anim_time * 60.0) % 216000.0;
+            // `RecordLoadoutChange` (`:5669`): stamp the visual tick clock
+            // `Main.timeForVisualEffects` (`ItemSlot.cs:2800-2803`), not
+            // `anim_time * 60` (seconds ≠ ticks under focus-pause / fps ≠ 60).
+            self.loadout_change_time = (self.time_for_visuals % 216000.0) as f32;
             self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:5670`)
             // `NetMessage.TrySendData(147, -1, -1, null, whoAmI, loadoutIndex)`
             // (`:5671`): the MP push (no-op while `NetRole::Off`).
@@ -3351,7 +3469,11 @@ impl App {
                     position: Vec2::new(cx, cy),
                     movement: Vec2::ZERO,
                     info: index as i32,
-                    invoker: self.local_id as u8,
+                    // A09-0235 — `Main.player[whoAmI]` is the local player; the
+                    // `players` slice below holds only `self.player` at index 0
+                    // (`D54Players` contract), so the invoker is 0, not the
+                    // net slot `local_id`.
+                    invoker: 0,
                 };
                 let ctx = self.spawn_ctx();
                 let disco = self.disco;
@@ -3369,6 +3491,18 @@ impl App {
                     self.settings.flashy_effects_world,
                     self.scene_state.shimmer_alpha,
                     Some(&mut self.audio),
+                );
+                // A09-0208 — the same request's network tail
+                // (`ParticleOrchestrator.cs:60-63`): `clientOnly: false` sends
+                // `NetParticlesModule` with the override invoker `whoAmI`
+                // (`Player.cs:5672-5676`) = the local slot on the wire.
+                let wire = crate::orchestrator_dust::OrchestraSettings {
+                    invoker: self.local_id as u8,
+                    ..settings
+                };
+                self.net_send_particle(
+                    crate::orch_dispatch::d54_kind::LOADOUT_CHANGE,
+                    &wire,
                 );
             }
         }
@@ -3431,7 +3565,10 @@ impl App {
     /// frame beside `resolve_equip_page`; the click handler re-checks the
     /// item arm after its own pickups so the drop is same-frame.
     pub(crate) fn refresh_mouse_npc(&mut self) {
-        if self.mouse_item.count > 0 || !self.inventory_open {
+        // A09-0236 / `Main.cs:3167-3177` `MouseDisplayItem` + `:46349-46352`
+        // `Item inv = MouseDisplayItem; if (!inv.IsAir) SetMouseNPC(-1, -1)`:
+        // the carried stack is the fake cursor item over the mouse item.
+        if self.mouse_item.count > 0 || self.fake_cursor.item_type() != 0 || !self.inventory_open {
             // `SetMouseNPC(-1, -1)` (`Main.cs:3388-3392`).
             self.mouse_npc_index = -1;
             self.mouse_npc_type = -1;
@@ -3479,7 +3616,6 @@ impl App {
     /// original runs it in the per-frame input pass); each movement arm also
     /// cancels the pylon pan target (`PanTargetMapFullscreen = false`).
     pub(crate) fn update_map_input(&mut self) {
-        let (sw, _) = self.screen_size();
         let mouse = self.mouse_held();
         let Some(m) = self.map.as_mut() else { return };
         let step = 16.0 / m.scale;
@@ -3529,13 +3665,26 @@ impl App {
         ) {
             m.scale = map::map_key_scale(m.scale, false);
         }
-        // `Main.cs:56847-56866`: the left button drags the fullscreen map by the
-        // per-frame cursor delta (`Main.grabMapX`/`grabMapY`).
-        // `Main.cs:56849`: `Main.mouseLeft && !CaptureManager.Instance.UsingMap`
-        // — while the capture interface owns the map the whole drag block is
-        // skipped (`CaptureManager.cs:44-54`: false while inactive); the grab
-        // anchor is NOT touched, exactly like the C# leaving grabMapX/Y stale.
-        let cursor = self.mouse_pos;
+        // A09-0389 — the drag and the clamp are the `DrawMap` half
+        // (`Main.cs:56847-56866`/`:56894-56920`), outside the input gate.
+        self.update_map_drag();
+    }
+
+    /// `Main.cs:56847-56866` (left-button drag through `Main.grabMapX/Y`)
+    /// and `:56894-56920` (the `mapFullscreenScale`/`mapFullscreenPos`
+    /// clamp): the `DrawMap` half of the fullscreen map, which the C# runs
+    /// every frame regardless of `Main.drawingPlayerChat` (A09-0389).
+    /// `Main.cs:56849`: `Main.mouseLeft && !CaptureManager.Instance.UsingMap`
+    /// — while the capture interface owns the map the whole drag block is
+    /// skipped (`CaptureManager.cs:44-54`: false while inactive); the grab
+    /// anchor is NOT touched, exactly like the C# leaving grabMapX/Y stale.
+    /// A09-0237/A09-0238: `grabMapX`/`grabMapY` and `Main.mouseX/Y` are ints
+    /// (`PlayerInput.cs:1426-1427` `(int)(MouseInfo.X * RawMouseScale.X)`),
+    /// so the fractional winit pointer truncates before the anchor/delta.
+    pub(crate) fn update_map_drag(&mut self) {
+        let (sw, _) = self.screen_size();
+        let Some(m) = self.map.as_mut() else { return };
+        let cursor = Vec2::new(self.mouse_pos.x.trunc(), self.mouse_pos.y.trunc());
         if self.mine_down {
             if !self.capture.using_map() {
                 if let Some(anchor) = self.map_grab {
@@ -3595,10 +3744,14 @@ impl App {
         let (sw, sh) = self.screen_size();
         let mouse = self.mouse_held();
         let map_binds = self.map_binds.clone();
+        // `PlayerInput.cs:1516-1519`: while `WritingText` (a search bar owns
+        // the keyboard) the pressed keyboard list is cleared before the
+        // triggers are built — only the tracked mouse keys still scan.
+        let key_limit = if self.text_input_active() { 0 } else { usize::MAX };
         let held = |action: crate::input_map::MapAction| {
             crate::input_map::bind_name_held(
                 map_binds[action.index()].as_str(),
-                self.keys.iter(),
+                self.keys.iter().take(key_limit),
                 mouse,
             )
         };
@@ -3674,10 +3827,14 @@ impl App {
         }
         let mouse = self.mouse_held();
         let map_binds = self.map_binds.clone();
+        // `PlayerInput.cs:1516-1519`: `WritingText` clears the pressed
+        // keyboard list; the held Tab then reads false and the else arm
+        // re-arms the release latch exactly like the C#.
+        let key_limit = if self.text_input_active() { 0 } else { usize::MAX };
         let bound = |action: crate::input_map::MapAction| {
             crate::input_map::bind_name_held(
                 map_binds[action.index()].as_str(),
-                self.keys.iter(),
+                self.keys.iter().take(key_limit),
                 mouse,
             )
         };
@@ -3726,30 +3883,49 @@ impl App {
         // `:17433-17441`); the port's keyboard fronts carry both editors.
         // `ingame_options.controls_open` is the port's stand-in for
         // `IngameFancyUI.OpenKeybinds`' `inFancyUI = true`.
+        // A09-0239: `UIDebugCommandsList`/`UIDebugLoadoutsList` open through
+        // `IngameFancyUI.OpenUIState` too (`ToolkitDebugCommands.cs:45`/`:887`),
+        // as does `UIWorldGenDebug.Open` in-world (`UIWorldGenDebug.cs:855`).
         if self.achievements_open
             || self.bestiary_open
             || self.emotes.menu_open
             || self.chest_editing()
             || self.sign_editing()
             || self.ingame_options.controls_open
+            || self.debug_commands_open
+            || self.debug_loadouts_open
+            || self.worldgen_debug_open
         {
             return;
         }
+        // `PlayerInput.cs:1506-1510`: inside the game menu (`Main.gameMenu &&
+        // !WritingText`) the active profile is `KeyboardUI`, whose KeyStatus
+        // carries no `ViewZoomIn`/`ViewZoomOut` rows (`:2128-2145`), so OemPlus/
+        // OemMinus are dead on the title/front/legacy pages. A writing-text
+        // page keeps the `Keyboard` profile, and `WritingText` clears its
+        // pressed-key list (`:1516-1519`), so only mouse binds survive there.
+        // The in-game Manage Controls window (`in_game_keybinds`) is
+        // `IngameFancyUI` (`gameMenu == false`) and keeps the `Keyboard` rows.
+        let game_menu = self.front.is_some()
+            || self.menu.as_ref().is_some_and(|m| !m.in_game_keybinds);
+        let profile_mode = if game_menu && !self.menu_front_writing_text() {
+            crate::input_profiles::InputMode::KeyboardUi
+        } else {
+            crate::input_profiles::InputMode::Keyboard
+        };
         let (zoom_in_binds, zoom_out_binds) = {
             let profile = self.ingame_options.controls.registry.current();
             (
-                profile
-                    .keys(crate::input_profiles::InputMode::Keyboard, "ViewZoomIn")
-                    .to_vec(),
-                profile
-                    .keys(crate::input_profiles::InputMode::Keyboard, "ViewZoomOut")
-                    .to_vec(),
+                profile.keys(profile_mode, "ViewZoomIn").to_vec(),
+                profile.keys(profile_mode, "ViewZoomOut").to_vec(),
             )
         };
+        let writing_text = self.text_input_active() || self.menu_front_writing_text();
+        let key_limit = if writing_text { 0 } else { usize::MAX };
         let held = |binds: &[String]| {
             let mouse = self.mouse_held();
             binds.iter().any(|name| {
-                crate::input_map::bind_name_held(name, self.keys.iter(), mouse)
+                crate::input_map::bind_name_held(name, self.keys.iter().take(key_limit), mouse)
             })
         };
         let zoom_in = held(&zoom_in_binds);
@@ -3809,6 +3985,16 @@ impl App {
         Self::forced_minimum_zoom((screen.x, screen.y)) * self.last_draw_zoom
     }
 
+    /// A09-0057 — the update-half `RenderZoom`: the 1/128-snapped product of
+    /// the LAST draw's `GameViewMatrix.Zoom` (`Main.cs:63704`). The update
+    /// pass (`DoUpdate_HandleInput` → `UpdateViewZoomKeys` → `SetZoom_MouseInWorld`)
+    /// runs before this tick's zoom keys reach the draw, so `Main.GameViewMatrix.RenderZoom`
+    /// is still the previous draw's snapped value (`PlayerInput.cs:2570`).
+    pub(crate) fn update_render_zoom(&self, screen: Vec2) -> f32 {
+        let raw = self.render_zoom_last_draw(screen);
+        (raw / (1.0 / 128.0)).round_ties_even() * (1.0 / 128.0)
+    }
+
     /// `Main.MouseWorld` (`Main.cs:2946-2957`) over `PlayerInput.SetZoom_MouseInWorld`
     /// (`PlayerInput.cs:2563-2577`): the world point under the pointer.
     ///
@@ -3824,12 +4010,32 @@ impl App {
     /// `_originalMouseX/Y` are ints (`CacheOriginalInput`, `PlayerInput.cs:938-939`;
     /// `MouseX = (int)(MouseInfo.X * RawMouseScale.X)`, `:1426-1427`), so the
     /// pointer is truncated to whole pixels BEFORE the zoom divide (`:2566-2573`).
+    /// A09-0057: `SetZoom_MouseInWorld` runs in the update pass before this
+    /// tick's zoom keys reach the draw (`Main.cs:18656-18660`), so it divides
+    /// by the LAST draw's `GameViewMatrix.RenderZoom` (`:63704`), not the
+    /// just-mutated `zoom` (`update_render_zoom`).
     pub(crate) fn mouse_world(&self, screen: Vec2) -> Vec2 {
+        self.mouse_world_with_zoom(screen, self.update_render_zoom(screen))
+    }
+
+    /// [`Self::mouse_world`] over an explicit 1/128-snapped `RenderZoom`: the
+    /// update pass feeds the last draw's zoom, while the draw-phase capture
+    /// interface (`CaptureInterface.cs:956` calls `PlayerInput.SetZoom_World`
+    /// after the draw already rebuilt `GameViewMatrix.Zoom`) feeds the current
+    /// draw's `render_zoom(screen)`.
+    pub(crate) fn mouse_world_with_zoom(&self, screen: Vec2, render_zoom: f32) -> Vec2 {
         let mouse = Vec2::new((self.mouse_pos.x as i32) as f32, (self.mouse_pos.y as i32) as f32);
         let half = screen * 0.5;
-        let scaled = half + (mouse - half) / self.render_zoom(screen);
+        let scaled = half + (mouse - half) / render_zoom;
         let truncated = Vec2::new((scaled.x as i32) as f32, (scaled.y as i32) as f32);
-        self.camera - half + truncated
+        let screen_position = self.camera - half;
+        let mut result = screen_position + truncated;
+        if self.player.as_ref().is_some_and(|p| p.grav_dir == -1.0) {
+            // A09-0240 / `Main.cs:2951-2954`: under reversed gravity
+            // `result.Y = screenPosition.Y + screenHeight - mouseY`.
+            result.y = screen_position.y + screen.y - truncated.y;
+        }
+        result
     }
 
     /// `Main.DoUpdate_AnimateDiscoRGB`: step the shared disco-ball colour cycle.
@@ -4018,6 +4224,48 @@ impl App {
         )
     }
 
+    /// `Main.cs:65727-65762` — the `gameMenu` background-style override.
+    /// `seeds` are the persisted runtime flags (`Main.notTheBeesWorld`,
+    /// `Main.remixWorld`, `Main.dayTime`) for the base day/night/bees arm;
+    /// `gen` / `gen_vampire` are the generation-only `WorldGen` statics
+    /// (`WorldGen.drunkWorldGen`, `onlyShimmerOceanWorldsGeneration`,
+    /// `WorldGen.notTheBees`, `Main.vampireSeed` from the generation options —
+    /// set in `WorldGen.Reset`, cleared in `GenerateWorld`'s `finally`,
+    /// `WorldGen.cs:11123-11150`). Returns
+    /// `(preferredBGStyleForPlayer, bgStyle)`: `preferred` is captured from the
+    /// base arm BEFORE the drunk tail overrides the drawn style
+    /// (`Main.cs:65730-65760`).
+    fn menu_bg_style(
+        day_time: bool,
+        seeds: tr_core::seeds::SeedFlags,
+        gen_flags: tr_core::seeds::SeedFlags,
+        gen_vampire: bool,
+    ) -> (i32, i32) {
+        use tr_core::seeds::SeedFlags;
+        let remix = seeds.contains(SeedFlags::REMIX);
+        let not_the_bees = seeds.contains(SeedFlags::NOT_THE_BEES);
+        let base = if !day_time {
+            1
+        } else if not_the_bees && !remix {
+            3
+        } else {
+            0
+        };
+        if !gen_flags.contains(SeedFlags::DRUNK) {
+            return (base, base);
+        }
+        let drawn = if crate::audio::shimmer_ocean_generation(gen_flags) {
+            6
+        } else if gen_vampire {
+            8
+        } else if gen_flags.contains(SeedFlags::NOT_THE_BEES) {
+            3
+        } else {
+            9
+        };
+        (base, drawn)
+    }
+
     /// `Main.DrawBG` (the cross-fade half): `UpdateBGVisibility_BackLayer` +
     /// `UpdateBGVisibility_FrontLayer`, then the style/delay timers.
     ///
@@ -4039,12 +4287,29 @@ impl App {
         // in-game menu / front end is up (`App` maps `Main.gameMenu` to
         // `menu.is_some() || front.is_some()`, see `spawn_ctx`) that arm is
         // skipped through the `game_menu` parameter and the delay path runs.
-        let menu_open = self.menu.is_some() || self.front.is_some();
+        // A09-0058 / `Main.cs:65726-65740`: the in-world virtual keyboard
+        // (`Main.InGameUI`: sign edit / chest rename / debug search) is not
+        // `Main.gameMenu` — it must not force the menu background.
+        let in_world_keyboard = matches!(
+            self.front.as_ref(),
+            Some(FrontScreen::Keyboard(s))
+                if matches!(
+                    s.tail,
+                    KeyboardTail::ChestRename
+                        | KeyboardTail::SignEdit
+                        | KeyboardTail::DebugCommandSearch
+                        | KeyboardTail::DebugLoadoutSearch
+                )
+        );
+        let menu_open = self.menu.is_some() || (self.front.is_some() && !in_world_keyboard);
         let forest_bgs = self.world.forest_bg_styles.map(i32::from);
         // `Main.cs:63642-63644`: `if (gameMenu || netMode == 2) bgDelay = 1000;`
         // runs in DoDraw BEFORE DrawBG (F568 c3144 — the menu/server pin of
         // the background delay), so the prelude below sees the pinned delay.
-        if menu_open || matches!(self.net, crate::app::NetRole::Host(_)) {
+        // A09-0242: only the `gameMenu` term applies — the port has no
+        // dedicated server process, and `NetRole::Host` is Host & Play, the
+        // C# HostAndPlay client process (`netMode == 1`, A09-0068).
+        if menu_open {
             self.bg_delay = 1000;
         }
         advance_bg_style_with_instant_menu(
@@ -4063,32 +4328,36 @@ impl App {
         // is consumed by the unconditional instant arm below.
         if menu_open {
             use tr_core::seeds::{MicroSeedFlags, SeedFlags};
-            let seeds = self.world.seeds;
-            let remix = seeds.contains(SeedFlags::REMIX);
-            let not_the_bees = seeds.contains(SeedFlags::NOT_THE_BEES);
-            self.bg_style = if !self.world.day_time {
-                1
-            } else if not_the_bees && !remix {
-                3
-            } else {
-                0
+            // A07-0044 / `Main.cs:65743-65761`: the drunk-family tail keys on
+            // the generation-only `WorldGen` statics (`drunkWorldGen`,
+            // `onlyShimmerOceanWorldsGeneration`, `notTheBees`), set by
+            // `WorldGen.Reset` and cleared in `GenerateWorld`'s `finally`
+            // (`WorldGen.cs:11123-11142`). C#'s worldgen runs as a task
+            // (`WorldGen.cs:6567`) while the loading screen draws, so the
+            // port's `FrontScreen::WorldLoad` + running job own those statics
+            // (A07-0018); outside it they are empty and the persisted
+            // `world.seeds` DRUNK/vampirism bits must not drive this block.
+            let (gen_flags, gen_vampire) = match self.front.as_ref() {
+                Some(FrontScreen::WorldLoad(state)) => {
+                    let flags = menu_seed_flags(
+                        &state.flags,
+                        self.world_gen_job.as_ref().map(|j| j.seed_flags),
+                    );
+                    let vampire = self.world_gen_job.as_ref().is_some_and(|j| {
+                        j.micro_flags.contains(MicroSeedFlags::VAMPIRISM)
+                    });
+                    (flags, vampire)
+                }
+                _ => (SeedFlags::default(), false),
             };
-            preferred = self.bg_style;
-            if seeds.contains(SeedFlags::DRUNK) {
-                self.bg_style = if crate::audio::shimmer_ocean_generation(seeds) {
-                    6
-                } else if self
-                    .world
-                    .micro_seeds
-                    .contains(MicroSeedFlags::VAMPIRISM)
-                {
-                    8
-                } else if not_the_bees {
-                    3
-                } else {
-                    9
-                };
-            }
+            let (preferred_style, drawn_style) = Self::menu_bg_style(
+                self.world.day_time,
+                self.world.seeds,
+                gen_flags,
+                gen_vampire,
+            );
+            preferred = preferred_style;
+            self.bg_style = drawn_style;
         }
         let mut speed = if menu_open {
             0.02 // `Main.backgroundLayerTransitionSpeed` (`:65729`)
@@ -4210,10 +4479,11 @@ impl App {
 
     /// `ItemSlot.UpdateInterface` (`ItemSlot.cs:516-521`, per-update at
     /// `Main.cs:17321`): the savings currency latch resets when the inventory
-    /// closes or the talk ends. Update-side, so it also rides the fullscreen
-    /// map / hidden-UI early-return tail of `in_world_click_cluster` (c1819).
+    /// closes or the talk ends (`talkNPC == -1`; A09-0059). Update-side, so it
+    /// also rides the fullscreen map / hidden-UI early-return tail of
+    /// `in_world_click_cluster` (c1819).
     pub(crate) fn update_shop_savings_latch(&mut self) {
-        let talking = self.shop_npc.is_some() || self.talk_npc.is_some();
+        let talking = self.talk_npc.is_some();
         if !self.inventory_open || !talking {
             self.custom_currency_for_savings = crate::custom_currency::CURRENCY_NONE;
         }
@@ -4221,20 +4491,16 @@ impl App {
 
     /// `Main.DrawInventory`'s shop-close rule (`Main.cs:42878-42881`):
     /// `npcShop > 0 && (!playerInventory || talkNPC == -1)` →
-    /// `SetNPCShopIndex(0)`. The port's shop open collapses the talk onto
-    /// `shop_npc` (the #9 deviation — the shop opens with `talk_npc = None`,
-    /// `world_sim/npcs.rs`), so the `talkNPC == -1` half reads the same
-    /// stand-in as the savings latch below (`shop_npc.is_some() ||
-    /// talk_npc.is_some()`); only closing the inventory closes the shop.
-    /// Runs in the click cluster beside the other interface handlers (the
-    /// C# runs it inside `DrawInventory`).
+    /// `SetNPCShopIndex(0)`. A09-0059: the talk term reads `talk_npc` directly —
+    /// when a live talk ends while the shop is still open (`talk_to_npc` /
+    /// `SetTalkNPC(-1)` paths) the shop closes like the C#. Runs in the click
+    /// cluster beside the other interface handlers (the C# runs it inside
+    /// `DrawInventory`).
     pub(crate) fn update_shop_close(&mut self) {
-        // `ItemSlot.UpdateInterface` (`ItemSlot.cs:516-521`, per-update at
-        // `Main.cs:17046`): the savings currency latch resets when the
-        // inventory closes or the talk ends. The port's shop opens
-        // collapse the talk onto `shop_npc` (the same stand-in the close
-        // rule below records); the reforge menu also holds a talk.
-        let talking = self.shop_npc.is_some() || self.talk_npc.is_some();
+        // `Main.cs:42878` + `ItemSlot.UpdateInterface` (`ItemSlot.cs:516-521`):
+        // the shop closes and the savings currency latch resets when the
+        // inventory closes or the talk ends (`talkNPC == -1`, A09-0059).
+        let talking = self.talk_npc.is_some();
         if self.shop_npc.is_some() && (!self.inventory_open || !talking) {
             self.close_shop();
         }
@@ -4381,7 +4647,7 @@ impl App {
     pub(crate) fn sell_item(&mut self, item: &ItemSlot) -> i64 {
         let value = crate::prefix::prefixed_stats(item.kind, item.prefix)
             .map(|s| s.value)
-            .unwrap_or(crate::itemdata::ITEMS[item.kind as usize].value);
+            .unwrap_or(crate::itemdata::ITEMS.get(item.kind as usize).map_or(0, |d| d.value));
         let amount = self.shop_sellback.get_amount(item.kind, item.prefix);
         // W4-g58 final: `Player.SellItem` prices through
         // `GetItemExpectedPrice` (`Player.cs:35170` → `:35383`/`:35388`),
@@ -4488,9 +4754,10 @@ impl App {
     /// kind's defaults, so the reset is the prefix-field write — and the
     /// top-tier 60-tick cooldown (`Main.cs:41907-41910`). The presentation
     /// tail (`Main.cs:41906-41932`) — the `BestReforge`/`Item37` sound and the
-    /// top-tier particle draws — runs AFTER the roll on the same shared
-    /// `Main.rand` (`prefix::reforge_presentation_tail`; the particle visuals
-    /// are the documented skip, the draws are consumed verbatim). Both the
+    /// top-tier particle spawns — runs AFTER the roll on the same shared
+    /// `Main.rand` (`prefix::reforge_presentation_tail_fx` with the live
+    /// `DustPool`; A01-0028/A01-0066: the two `RainbowRodHit` dust bursts and
+    /// three `BestReforge` spawns run through `orchestrator_dust`)). Both the
     /// roll and the tail consume the bare-`Main.rand` stand-in
     /// (`NamedRngs::global`) — the menu path runs outside every swap
     /// (`S1-A-11` §4).
@@ -4547,7 +4814,8 @@ impl App {
             let text_size = [
                 crate::ui::text::ui_font_width(&self.lookups, &display, 1.0)
                     .unwrap_or(display.chars().count() as f32 * 8.0),
-                crate::ui::text::ui_font_height(&self.lookups, 1.0).unwrap_or(8.0),
+                crate::ui::text::ui_font_text_height(&self.lookups, &display, 1.0)
+                    .unwrap_or(8.0),
             ];
             let (cx, cy) = self
                 .player
@@ -4571,9 +4839,35 @@ impl App {
             );
         }
         // The presentation tail (`Main.cs:41906-41932`): the sound + the
-        // top-tier particle draws, in the C#'s order on the same global
-        // stream (the roll's draws are already consumed above).
-        crate::prefix::reforge_presentation_tail(top_tier, self.rngs.global(), &mut self.audio);
+        // top-tier particle spawns, in the C#'s order on the same global
+        // stream (the roll's draws are already consumed above). A01-0028/
+        // A01-0066: the two RainbowRodHit spawns + three BestReforge spawns run
+        // against the live `DustPool` (`orchestrator_dust::rainbow_rod_hit` /
+        // `best_reforge`), anchored at `LocalPlayer.MountedCenter + (0, -16 *
+        // gravDir)` (`Main.cs:43011-43023`), so their dust lands in the world
+        // pool and `Dust.NewDust`'s cull / pressure bands see live occupancy.
+        let (mounted_center, grav_dir) = self
+            .player
+            .as_ref()
+            .map(|p| {
+                let (cx, cy) = p.mounted_center();
+                (Vec2::new(cx, cy), p.grav_dir)
+            })
+            .unwrap_or((Vec2::ZERO, 1.0));
+        let ctx = self.spawn_ctx();
+        let mut fx = crate::prefix::ReforgeTailFx {
+            dust: &mut self.dust,
+            ctx: &ctx,
+            world: &self.world,
+            mounted_center,
+            grav_dir,
+        };
+        crate::prefix::reforge_presentation_tail_fx(
+            top_tier,
+            self.rngs.global(),
+            &mut self.audio,
+            Some(&mut fx),
+        );
     }
 
     /// `StartDayImmediately`/`StartNightImmediately`/`SetNoon`/`SetMidnight`
@@ -4857,7 +5151,8 @@ impl App {
         // !NPCID.Sets.BoundTownNPCs[nPC.type] && !nPC.homeless &&
         // PriceAdjustment <= 0.82f` → HandleSpecialEvent(20). The bound set
         // (`NPCID.cs:10441`: 105/123/106/685-687/354/376/579/589) — the
-        // port ships six of them; the homeless stand-in is `home == None`.
+        // port ships six of them; homelessness is `npc.homeless` alone
+        // (A09-0060, `Player.cs:4379`).
         if let Some(i) = idx {
             let n = &self.npcs[i];
             let bound = matches!(
@@ -4870,7 +5165,7 @@ impl App {
                     | crate::npc::NpcKind::SleepingGolfer
             );
             if !bound
-                && n.home.is_some()
+                && !n.homeless
                 && self.shopping_settings.price_adjustment <= 0.82
             {
                 let _ = self.achievements.complete_row_condition(
@@ -4900,6 +5195,7 @@ impl App {
     /// memo on the index change — the close is one.
     pub(crate) fn close_shop(&mut self) {
         self.shop_npc = None;
+        self.shop_index = 0;
         self.shop_stock.clear();
         self.shop_sellback.clear();
         self.shop_mood = 1.0;
@@ -4914,6 +5210,19 @@ impl App {
     /// `Player.GetItem`'s grid/coin/ammo portion over the port's split carry
     /// storage (G1-7): fills what fits and returns the leftover to drop.
     pub(crate) fn fill_pickup(&mut self, kind: u16, prefix: u16, count: u32) -> u32 {
+        self.fill_pickup_favorited(kind, prefix, count, false)
+    }
+
+    /// A09-0061: `Player.GetItem` with the incoming item's `favorited` flag
+    /// (`Player.cs:39764-39783`, `:39951`): a favorited incoming item scans the
+    /// empty slots forward and records its destination in `favorite_slots`.
+    pub(crate) fn fill_pickup_favorited(
+        &mut self,
+        kind: u16,
+        prefix: u16,
+        count: u32,
+        favorited: bool,
+    ) -> u32 {
         // The occupied-merge arm gates on the DESTINATION slot's favourite
         // (`Player.CanItemSlotAcceptPickup`, `Player.cs:39615-39618`): clone
         // the positional set so the closure does not hold `&self` while the
@@ -4926,7 +5235,7 @@ impl App {
             kind,
             prefix,
             count,
-            false,
+            favorited,
             |i| favorite_slots.contains(&i),
             Some(&mut self.favorite_slots),
         )
@@ -4945,7 +5254,16 @@ impl App {
             let it = self.reforge_slot;
             // G1-7: `GetItem` over the grid/coin/ammo rows; only the
             // leftover goes to the world (the C# `GetOrDropItem` shape).
-            let pending = self.fill_pickup(it.kind, it.prefix, it.count);
+            // A09-0061: `inventory[i] = returnItem` (`Player.cs:39951`)
+            // keeps the reforge slot's favorited bit.
+            let favorited = self.reforge_favorite;
+            // A09-0243: `ReturnItemFromSlot` is NOT NoSound
+            // (`GetItemSettings.cs:17`): every accepted fill site plays the
+            // Grab/Coin chime (`Player.cs:39879-39881`) on the bare-`Main.rand`
+            // global stream (the close runs from click/talk handlers outside
+            // every `SwapRandom`), and `inventory[i] = returnItem` keeps the
+            // favorite bit (`:39951`).
+            let pending = self.fill_pickup_cues_favorited(it.kind, it.prefix, it.count, favorited);
             self.reforge_slot = EMPTY_SLOT;
             self.reforge_favorite = false;
             if pending > 0 {
@@ -4964,12 +5282,12 @@ impl App {
                     .as_ref()
                     .map(|p| p.center())
                     .unwrap_or((0.0, 0.0));
-                let slot = if self.items.len() < 400 {
-                    Some(self.items.len())
-                } else {
-                    None
-                };
-                crate::world_sim::items::spawn_item_drop_centre_prefix(
+                // A09-0062 / `Item.cs:41949-41952`: `ReserveForLocalPlayer`
+                // sets `enemyGrabDelayTime = WorldItem.DefaultGrabDelay` on the
+                // slot `PickAnItemSlotToSpawnItemOn` actually returned — the
+                // shared overflow helper applies it to the returned index
+                // (including the 400-slot pool's overflow slot 400).
+                crate::world_sim::items::spawn_inventory_overflow_drop(
                     &mut self.items,
                     self.rngs.global(),
                     it.kind,
@@ -4977,13 +5295,6 @@ impl App {
                     Vec2::new(cx, cy),
                     it.prefix,
                 );
-                // `Item.cs:41949-41952` — `ReserveForLocalPlayer` sets
-                // `enemyGrabDelayTime = WorldItem.DefaultGrabDelay`.
-                if let Some(slot) = slot {
-                    if let Some(d) = self.items.get_mut(slot) {
-                        d.apply_enemy_grab_delay();
-                    }
-                }
             }
         }
     }
@@ -5000,8 +5311,10 @@ impl App {
     /// +0.02/frame toward 1 while hovered, −0.02 toward 1 while not
     /// (`:42654-42665`), and an unhovered button clears the cooldown
     /// (`:42661`). The force-close (`:42667-42671`) fires when a chest opens,
-    /// the shop closes or the guide crafting menu is open (`in_guide_craft_menu`,
-    /// not `crafting_open`, which is `NewCraftingUI.Visible`).
+    /// the shop is open, the talk latch cleared (`talk_npc.is_none()`, the
+    /// C#'s `talkNPC == -1`) or the guide crafting menu is open
+    /// (`in_guide_craft_menu`, not `crafting_open`, which is
+    /// `NewCraftingUI.Visible`).
     pub(crate) fn update_reforge_menu(&mut self) {
         if !self.in_reforge_menu {
             return;
@@ -5028,11 +5341,17 @@ impl App {
         // opening (`open_container`) also force-closes, the C#'s `chest != -1`.
         // `Main.InGuideCraftMenu` is the Guide's reverse-craft menu (the port's
         // `App.in_guide_craft_menu`, `Main.cs:1941`), which also force-closes
-        // the reforge menu. The modern crafting panel is NOT part of this
+        // the reforge menu. The talk latch clearing (`talkNPC == -1` ->
+        // `talk_npc.is_none()`, A09-0063) also force-closes: the menu opens
+        // from the Tinkerer's chat interaction, so `SetTalkNPC(-1)`
+        // (Escape/ToggleInv, NPC despawn remap, buff-120 reset) must return
+        // the slot item instead of leaving it locked in the open menu. The
+        // modern crafting panel is NOT part of this
         // gate (`NewCraftingUI.Visible` is drawn independently, `Main.cs:42800`,
         // and the port's `crafting_open` is `NewCraftingUI.Visible`).
         let force_close = self.open_container() != crate::bank::CHEST_CLOSED
             || self.shop_npc.is_some()
+            || self.talk_npc.is_none() // `Main.cs:42667` `talkNPC == -1`
             || self.in_guide_craft_menu;
         if force_close {
             self.in_reforge_menu = false;
@@ -5189,6 +5508,18 @@ impl App {
             std::mem::replace(self.rngs.global(), tr_core::UnifiedRandom::default());
         crate::potions::spawn_heal_text_with(self, missing, &mut heal_rng);
         *self.rngs.global() = heal_rng;
+        // A09-0064 — `Player.HealEffect`'s client broadcast (`Player.cs:4514-
+        // 4517`): `broadcast && Main.netMode == 1 && whoAmI == Main.myPlayer`
+        // queues one `35 PlayerHeal` with the missing-life amount (the
+        // netglue outbox drain sends it; SP and the host send nothing).
+        // Mirrors the item pickup's `HealEffect` seam.
+        let net_mode = crate::bug_net::role_net_mode(&self.net);
+        crate::app::net_player_sync::heal_effect(
+            missing,
+            true,
+            net_mode,
+            &mut self.net_player_outbox,
+        );
         self.npc_chat_text = crate::lang::dialog(line);
         true
     }
@@ -5344,10 +5675,14 @@ impl App {
     ///   bestiary overlay is an `InGameUI` state but **not** one of the two
     ///   named ones — it never pauses unconditionally (the review-pass
     ///   correction; see the code comment);
-    /// - the `autoPause` arm adds `playerInventory` ([`App::inventory_open`])
-    ///   and the other visible in-game UIState (`InGameUI.IsVisible` ≈ the
-    ///   achievements + bestiary overlays; `LocalPlayer.sign >= 0` has no sign
-    ///   UI to gate — deviation, Phase-3 ANALYSIS).
+    /// - the `autoPause` arm adds `playerInventory` ([`App::inventory_open`]),
+    ///   the open-sign latch (`LocalPlayer.sign >= 0` -> `Player::sign`), and
+    ///   the other visible `InGameUI` states (`InGameUI.IsVisible`): the
+    ///   achievements + bestiary overlays, the emote wheel
+    ///   (`emotes.menu_open`, `UIEmotesMenu` via `OpenUIState`), the debug
+    ///   commands/loadouts lists (`debug_commands_open`/`debug_loadouts_open`,
+    ///   `ToolkitDebugCommands.cs:45/887`) and the virtual-keyboard editors
+    ///   (`chest_editing`/`sign_editing`).
     ///
     /// Nothing here draws or rolls RNG: the pause removes phases, adds none.
     pub(crate) fn can_pause_game(&self) -> bool {
@@ -5372,12 +5707,22 @@ impl App {
             // | InGameUI.IsVisible`. The chest-rename and sign editors are
             // `Main.InGameUI` states (`IngameFancyUI.cs:137/148` sets
             // `UIVirtualKeyboard`), so `IsVisible` is true and the world
-            // pauses; the port's editors are the keyboard front tails.
+            // pauses; the port's editors are the keyboard front tails. The
+            // emote wheel and the debug command/loadout lists ride
+            // `IngameFancyUI.OpenUIState` (`Main.cs:43537`,
+            // `ToolkitDebugCommands.cs:45/887`) -> `InGameUI.SetState` ->
+            // `IsVisible = _currentState != null` (`UserInterface.cs:306`)
+            // (A09-0065). `LocalPlayer.sign >= 0` is the live open-sign latch
+            // (`player.sign`), not only the keyboard editor (A09-0066).
             flag |= self.inventory_open
                 || self.achievements_open
                 || self.bestiary_open
+                || self.emotes.menu_open
+                || self.debug_commands_open
+                || self.debug_loadouts_open
                 || self.chest_editing()
-                || self.sign_editing();
+                || self.sign_editing()
+                || self.player.as_ref().is_some_and(|p| p.sign >= 0);
         }
         flag
     }
@@ -5471,9 +5816,9 @@ impl App {
     /// `players_phase` latch (`frame/world.rs`) and [`Self::do_update_while_paused`]
     /// (`Main.cs:17643`).
     pub(crate) fn over_ui_hud_slot(&self) -> bool {
-        // S1-W4-g81 residual — the wiring radial's petal hover writes
-        // `player.mouseInterface = true` (`WiresUI.cs:499`); not yet in the
-        // shared set, keep it here.
+        // A08-0024 — the wiring radial's petal hover (`WiresUI.cs:499-502`) is
+        // now part of the shared set (`mouse_interface_now`'s head); the OR
+        // stays as the direct radial gate.
         self.mouse_interface_now() || self.wires_radial.hovering
     }
 
@@ -5483,6 +5828,12 @@ impl App {
     /// (`client_install_world`'s tail is the twin) — exactly one of `front`/`menu`
     /// is ever live (`Review Focus 1`), and in-game neither is.
     pub(crate) fn enter_loaded_world(&mut self) {
+        // A08-0254 / `Main.cs:49719-49722` with `IO/WorldFile.cs:2038`: loading
+        // a NoTraps world sets `Main.noTrapsWorld`, so the menu draw latches
+        // `boulderLogo` (Logo5/Logo6) for the session.
+        if self.world.seeds.contains(tr_core::seeds::SeedFlags::NO_TRAPS) {
+            crate::menu::set_boulder_logo(true);
+        }
         // W4-f39: `WorldFile.LoadWorld`'s season checks (`IO/WorldFile.cs:655-656`
         // — `Main.checkXMas()` then `Main.checkHalloween()` at the load head)
         // followed by `WorldLoaded` (`WorldGen.cs:3260-3261`, `:6869`): the
@@ -5536,6 +5887,7 @@ impl App {
         self.front_backup = None;
         self.front_hint = None;
         self.front_hover_hit = None;
+        self.world_seed_copied = None;
         // Port invariant (c1474): a world never enters paused. 1.4.6.2 has no
         // `gamePaused = false` in `WorldFile.LoadWorld`; the reset mirrors the
         // first in-world frame's `gamePaused = false` (`Main.cs:17476`, and
@@ -5577,6 +5929,20 @@ impl App {
         // counter in `world_sim/liquids.rs:76`). The static ctor default 2
         // (`Main.cs:66738`, `App::new`) is only the pre-entry value (L1-8).
         self.bg_instant = 10;
+        // A09-0245 / `Player.Spawn` (`Player.cs:37909-37924`, the
+        // `whoAmI == Main.myPlayer` block): `Main.cameraX = 0f; cameraY = 0f;
+        // if (mapTime < 5) mapTime = 5; ... maxQ = true;` — the same trio the
+        // teleport fade runs (`main_dust.rs` `raise_map_time(5)`/`arm_max_q()`).
+        // `mapTime` gates the legacy lighting -> map export
+        // (`LegacyLighting.cs:349`), `maxQ` snaps gfxQuality on the next
+        // active second, and the camera zero drops any draw-time camera added
+        // by `DoDraw_UpdateCameraPosition`.
+        self.camera_state.camera_x = 0.0;
+        self.camera_state.camera_y = 0.0;
+        if let Some(m) = self.map.as_mut() {
+            m.raise_map_time(5);
+        }
+        self.gfx_quality.arm_max_q();
         // L1-9: `Main.tileFrame`/`tileFrameCounter` are PROCESS state — the
         // C# zeroes them once in `Initialize_AlmostEverything` (`Main.cs:
         // 8679-8680` inside `:8673-8681`, called from `:6782` / `:54029`),
@@ -5692,6 +6058,41 @@ impl App {
         // vs `:173-176`).
     }
 
+    /// `WorldGen.Hooks.OnWorldLoad`'s state writes (`Main.cs:6763-6771`,
+    /// `:6890`) for the one world-install route that mutates the live `App`
+    /// in place instead of rebuilding through `App::new`: the net client's
+    /// `client_install_world`. The boot (`App::new` + `enter_loaded_world`)
+    /// and `swap_world` (fresh `App::new` + carried-stream ambience re-arm)
+    /// routes already paid these, so this tail is not part of
+    /// [`Self::enter_loaded_world`] — running it there would double the
+    /// ambience constructor's single global `Next(600, 7200)` draw.
+    pub(crate) fn on_world_load_hooks(&mut self) {
+        // `Main.cs:6765` — `AmbienceServer = new AmbienceServer()`: the ctor
+        // pays `ResetSpawnTime()`'s `Main.rand.Next(600, 7200)`
+        // (`AmbienceServer.cs:57-59`, `:131-138`, halved on the
+        // tenth-anniversary world) on the live global stream; the
+        // `AmbientSky` singleton's frame counter survives (A09-0067).
+        let tenth = self
+            .world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
+        let old = std::mem::replace(&mut self.ambience, crate::ambience::Ambience::new());
+        self.ambience = old.rearmed_at_world_load(self.rngs.global(), tenth);
+        // `Main.cs:6766` — `LocalGolfState = new GolfState()`.
+        self.golf_state = tr_core::golf_state::GolfState::new();
+        // `Main.cs:6767-6770` — `if (!dedServ) Lighting.Clear()`: the active
+        // light map, the legacy engine and the per-frame `AddLight` pair
+        // (`world_sim/camera.rs`'s `:64269` shape).
+        self.light.clear();
+        if let Some(engine) = self.legacy_light.as_mut() {
+            engine.clear();
+        }
+        self.entity_lights.clear();
+        // `Main.cs:6725-6728`, `:6890` — `ResetGameCounter`:
+        // `_gameUpdateCount = 65536u`.
+        self.game_update_count = 65536;
+    }
+
     pub(crate) fn is_client(&self) -> bool {
         matches!(self.net, NetRole::Client(_))
     }
@@ -5700,14 +6101,21 @@ impl App {
     /// (`ShouldPVPDraw` = `netMode == 1`, `ShouldTeamSelectDraw`), the local
     /// player's `hostile`/`team` and `Main.teamCooldown`.
     ///
-    /// `Main.netMode` is the port's [`App::is_client`]; `teamBasedSpawnsSeed`
+    /// `Main.netMode` is the port's [`App::is_client`]; the port has no
+    /// dedicated process, so `NetRole::Host` IS Host & Play, which in the C#
+    /// runs the game as a client of its `TerrariaServer.exe` (`netMode == 1`,
+    /// `Netplay.StartTcpClient`) — A09-0068. `teamBasedSpawnsSeed`
     /// (`Main.cs:351`) is the `MicroSeedFlags::TEAM_BASED_SPAWNS` micro seed
     /// (`WorldGen.cs:546-549` → `Main.teamBasedSpawnsSeed`): `ShouldTeamSelectDraw`
     /// (`Main.cs:3123-3133`) is `true` in a client or when the seed is enabled.
     pub(crate) fn pvp_icon_state(&self) -> crate::ui::chrome::PvpIconState {
-        // `TR_PVP=1` opens the vanilla netsplit gates for screenshots (see
+        // `Main.cs:3121` `ShouldPVPDraw => netMode == 1`. `TR_PVP=1` opens
+        // the vanilla netsplit gates for screenshots (see
         // [`crate::env::pvp_icons`]); the game rule stays `Main.netMode == 1`.
-        let pvp_draw = self.is_client() || self.pvp_icons_forced;
+        // A09-0068: Host & Play (listen-host) draws and clicks the icons too.
+        let pvp_draw = self.is_client()
+            || matches!(self.net, NetRole::Host(_))
+            || self.pvp_icons_forced;
         let (hostile, team) = self
             .player
             .as_ref()
@@ -5870,6 +6278,9 @@ impl App {
         // newly-generated latch when the world select is left (K5-10).
         if !matches!(front, FrontScreen::WorldSelect) {
             self.newly_generated_world = None;
+            // A08-0209 — the card's `_buttonLabel` UI.SeedCopied latch lives
+            // on the replaced item; leaving the screen drops it.
+            self.world_seed_copied = None;
         }
         match front {
             FrontScreen::CharSelect => {
@@ -5893,7 +6304,11 @@ impl App {
                 // (`PlayerFileData.CreateAndSave`, `PlayerFileData.cs:50-63`),
                 // so the reopen's disk scan is the created card.
                 let dir = save::default_players_dir();
-                self.players = ui::save_list::list_players(dir.as_deref(), None, fakes);
+                // A01-0059: the listing's `LoadPlayer` draws on `Main.rand`
+                // (`rngs.global()`), not a deterministic `UnifiedRandom(0)`.
+                let players =
+                    ui::save_list::list_players_with_rng(dir.as_deref(), None, fakes, self.rngs.global());
+                self.players = players;
                 ui::char_select::sort_players(&mut self.players);
             }
             FrontScreen::WorldSelect => {
@@ -6035,6 +6450,10 @@ impl App {
                 worlds.retain(|w| w.valid);
                 ui::workshop_publish::sort_publish_worlds(&mut worlds);
                 state.worlds = worlds;
+                // A08-0052 — `PopulateEntries` builds fresh list items
+                // (`UIWorkshopSelectWorldToPublish.cs:147`), so each row's
+                // `UICyclingImage`/`UpdateGlitchAnimation` restarts at 0.
+                state.icon_state.reset(&state.worlds);
                 if !std::mem::take(&mut self.publish_list_keep_scroll) {
                     state.scroll = 0.0;
                 }
@@ -6047,6 +6466,9 @@ impl App {
             FrontScreen::WorkshopImportWorlds(ref mut state) => {
                 state.worlds.clear();
                 ui::workshop_publish::sort_publish_worlds(&mut state.worlds);
+                // A08-0052 — `UpdateWorldsList` builds fresh list items
+                // (`UIWorkshopWorldImport.cs:164`).
+                state.icon_state.reset(&state.worlds);
                 state.scroll = 0.0;
             }
             // `UIWorkshopHub` has no `OnActivate` override — `EnterHub`
@@ -6072,6 +6494,12 @@ impl App {
             _ => 0.0,
         };
         self.front_scroll_drag = None;
+        self.front_scroll_handle_hover = false;
+        // A08-0294 — `SetView` (`UIScrollbar.cs:72-78`) clamps the persistent
+        // `_viewPosition` after the re-list above (`UpdatePlayersList`/
+        // `UpdateWorldsList`), so a Delete's shrunken list leaves the saved
+        // offset clamped instead of resurrecting it when cards are added back.
+        self.clamp_front_scroll();
         // a11-cs-02-5: a fresh screen's first input pass may read the restored
         // `ViewPosition` (the singleton retention above) — the snapshot starts
         // at the same offset the first draw will use.
@@ -6102,11 +6530,29 @@ impl App {
     pub(crate) fn open_keyboard_with_tail(
         &mut self,
         request: ui::keyboard::Request,
-        back: Option<FrontScreen>,
+        mut back: Option<FrontScreen>,
         tail: KeyboardTail,
     ) {
         let state = ui::keyboard::KeyboardState::new(&request);
+        // A08-0409 — `Main.MenuUI.SetState(state)` (`UserInterface.cs:290-299`)
+        // runs the hovered element's `MouseOut` before `ResetState` nulls
+        // `_lastElementHover`: leaving the live Advanced tab for the seed
+        // keyboard executes `ClearOptionDescription`
+        // (`UIWorldCreationAdvanced.cs:397-400`), so the ctor default title
+        // does not stay stuck when the pointer is still over the seed plate.
+        if let Some(FrontScreen::WorldCreationAdvanced(draft)) = back.as_mut() {
+            draft.advanced_hover.on_keyboard_state_change();
+        }
+        // A09-0246 — `UIWorldSelect.OnDeactivate` (`UIWorldSelect.cs:147-151`):
+        // the world card's rename opens the keyboard through `SetState`, which
+        // deactivates the select screen and clears `NewlyGeneratedWorld`.
+        if matches!(self.front, Some(FrontScreen::WorldSelect)) {
+            self.newly_generated_world = None;
+        }
         self.park_menu();
+        // A10-0068 — a front keyboard session supersedes the short-screen
+        // inline sign editor: never let `App::sign_editing` see both.
+        self.sign_inline = None;
         // The keyboard opens over a select screen for the card renames; the
         // singleton's scrollbar keeps its `ViewPosition` across the hop (B3).
         self.save_front_scroll();
@@ -6126,6 +6572,7 @@ impl App {
         // starts at 0 (`UIScrollbar.cs:17`).
         self.front_scroll = 0.0;
         self.front_scroll_drag = None;
+        self.front_scroll_handle_hover = false;
         self.front_scroll_drawn = 0.0;
         self.pointer
             .reset_on_state_change([self.front_mouse_down, self.place_down]);
@@ -6190,20 +6637,28 @@ impl App {
         }
     }
 
-    /// `Main.editSign` (`Main.cs:1745`) — the port's editor is exactly "the
-    /// sign keyboard session is open" (`IngameFancyUI.cs:95` sets it, the
-    /// submit/cancel closures clear it). W4-f22.
+    /// `Main.editSign` (`Main.cs:1745`) — true while the ctx-1 sign editor is
+    /// live: the `KeyboardTail::SignEdit` keyboard session (`screenHeight >
+    /// 700`) OR the short-screen inline `Main.InputTextSign` editor
+    /// (`App::sign_inline`, A10-0068). `IngameFancyUI.cs:95` sets it, the
+    /// submit/cancel closures clear it. W4-f22.
     pub(crate) fn sign_editing(&self) -> bool {
-        matches!(
-            self.front.as_ref(),
-            Some(FrontScreen::Keyboard(s)) if s.tail == KeyboardTail::SignEdit
-        )
+        self.sign_inline.is_some()
+            || matches!(
+                self.front.as_ref(),
+                Some(FrontScreen::Keyboard(s)) if s.tail == KeyboardTail::SignEdit
+            )
     }
 
-    /// `CopyTextToSign` (`UIVirtualKeyboard.cs:1049-1059`) — the live
-    /// keyboard text while the sign editor is open (the per-tick
+    /// `CopyTextToSign` (`UIVirtualKeyboard.cs:1049-1059`) — the live editor
+    /// text while the sign editor is open: the inline editor's
+    /// `Main.npcChatText` directly (`Main.GetInputText(npcChatText, ...)`,
+    /// `Main.cs:20068`), else the keyboard session's text (the per-tick
     /// `Main.npcChatText` sync), "" otherwise.
     pub(crate) fn sign_edit_text(&self) -> &str {
+        if self.sign_inline.is_some() {
+            return self.npc_chat_text.as_str();
+        }
         match self.front.as_ref() {
             Some(FrontScreen::Keyboard(s)) if s.tail == KeyboardTail::SignEdit => {
                 s.state.text.as_str()
@@ -6566,6 +7021,31 @@ impl App {
         (box_rect, box_rect[0])
     }
 
+    /// `UISearchBar.OnActivate` (`UISearchBar.cs:198-201`), reached through
+    /// `UserInterface.SetState` → `state.Activate()` (`UserInterface.cs:303`)
+    /// on every bestiary open: `SetContents(actualContents, forced: true)`
+    /// re-trims the display and fires `OnContentsChanged` →
+    /// `UpdateSearchContents` → `OnSearchContentsChanged`
+    /// (`UIBestiaryTest.cs:311-315`), rebuilding the working set (A08-0165).
+    pub(crate) fn bestiary_search_activate(&mut self) {
+        let (elem_rect, text_x) = self.bestiary_search_geom();
+        let changed = {
+            let renderer = self.renderer.as_ref();
+            let lookups = &self.lookups;
+            let bar = &mut self.bestiary_ui.search;
+            bar.on_activate_trimmed(elem_rect, text_x, 0, |t| {
+                Self::bestiary_search_measure(renderer, lookups, t)
+            })
+        };
+        if changed {
+            let contents = self.bestiary_ui.search.search_string.clone();
+            let (sw, sh) = self.hud_screen_size();
+            self.bestiary_ui
+                .on_search_changed(&contents, &self.bestiary, Vec2::new(sw, sh));
+            self.bestiary_selected = None;
+        }
+    }
+
     /// The bestiary search bar's text input (`UISearchBar.DrawSelf:145-167`):
     /// while `IsWritingText`, `Main.GetInputText` edits `actualContents`
     /// every frame and `SetContents` fires `OnSearchContentsChanged` →
@@ -6787,6 +7267,14 @@ impl App {
         #[cfg(test)]
         order_witness::push("swap_load_world");
         let (mut world, sections) = load_world(path)?;
+        // A09-0252 — the `.wld` chest build's `Item.Prefix(byte)` re-rolls
+        // (`LoadChests:2795`, `Main.rand`) must be replayed on the carried
+        // live `self.rngs.global()` below; `App::new` runs them on a fresh
+        // throwaway registry that the swap discards. Keep the raw records +
+        // version until the carried stream is installed back.
+        let replay_wld_chests = sections
+            .from_wld
+            .then(|| (sections.data.chests.clone(), sections.version));
         // W4-f40 DOC-SWEEP / c2281: the C# `LoadWorld` runs
         // `WorldGen.clearWorld()` (`WorldFile.cs:1977`) BEFORE `LoadWorldFlags`
         // reads the event temps back (`SetOngoingToTemps`, `:173-176`) — the
@@ -6844,6 +7332,7 @@ impl App {
         let post = self.post.take();
         let noise_tex = self.noise_tex.take();
         let noir_noise_tex = self.noir_noise_tex.take();
+        let dst_noise_tex = self.dst_noise_tex.take();
         let water_mask = self.water_mask.take();
         // W4-c24 seal — `Main.ActivePlayerFileData` survives `Main.LoadWorld`
         // (`Main.cs:68049-68057`: `SelectPlayer` → `data.SetAsActive` caches
@@ -6950,6 +7439,22 @@ impl App {
         // (`Main.cs:17120`) and `DiscoR/G/B`/`DiscoStyle`, `masterColor(_Dir)`,
         // `martianLight(_Dir)` are statics initialised once per process
         // (`Main.cs:1042`/`:1330`/`:1334`), never reset by `LoadWorld`.
+        // A09-0069 — process-lifetime clocks/animation state no `LoadWorld`
+        // hook resets: `Main.GlobalTimeWrappedHourly` rides the process
+        // gameTime (`Main.cs:17120`), so its anchor must survive the rebuild
+        // (a fresh `None` anchor would overwrite the carried `anim_time` with
+        // ~0 on the first frame); `Main.timeForVisualEffects` (`Main.cs:1280`,
+        // `:17437-17439`) keeps counting across world loads;
+        // `Main._ambientWindSys` (`Main.cs:2491`, `:18091`) and
+        // `Main.musicPitch` (`Main.cs:778`) are statics never reset by
+        // `WorldFile.LoadWorld`.
+        let carried_anim_clock_anchor = self.anim_clock_anchor;
+        let carried_time_for_visuals = self.time_for_visuals;
+        let carried_ambient_wind = std::mem::replace(
+            &mut self.ambient_wind,
+            crate::world_sim::ambient_wind::AmbientWindSystem::new(0),
+        );
+        let carried_music_pitch = self.music_pitch;
         let carried_anim_time = self.anim_time;
         let carried_disco = self.disco;
         let carried_disco_style = self.disco_style;
@@ -6996,6 +7501,13 @@ impl App {
             self.play_time_started = None;
             self.play_time_base_ticks
         };
+        // A09-0076/A09-0077 — tell the fresh `App::new` this is a `swap_world`
+        // rebuild (boot-only auto-join must not re-arm) and whether the old App
+        // was parked in Host & Play (`menu_server`: the `Main.netMode == 0`
+        // TorchGod load derivation must not fire; `start_hosting` assigns the
+        // Host role right after the swap).
+        let swap_hosting_intent = self.menu_server;
+        SWAP_NEW.with(|c| c.set((true, swap_hosting_intent)));
         #[cfg(test)]
         order_witness::push("swap_app_new");
         *self = App::new(
@@ -7011,6 +7523,7 @@ impl App {
             audio,
             music,
         );
+        SWAP_NEW.with(|c| c.set((false, false)));
         if carried_play_time_owner && self.loaded_player_path.is_some() {
             self.play_time_base_ticks = carried_play_time_ticks;
         }
@@ -7033,6 +7546,10 @@ impl App {
         self.liquid_rand = carried_liquid_rand;
         self.light_rng_seed = carried_light_rng_seed;
         self.anim_time = carried_anim_time;
+        self.anim_clock_anchor = carried_anim_clock_anchor;
+        self.time_for_visuals = carried_time_for_visuals;
+        self.ambient_wind = carried_ambient_wind;
+        self.music_pitch = carried_music_pitch;
         self.disco = carried_disco;
         self.disco_style = carried_disco_style;
         self.master_color = carried_master_color;
@@ -7064,14 +7581,56 @@ impl App {
         // a13-rng-01-2 — the per-process stage streams land back (the C#
         // `Main._rngs` never restarts on a world load).
         self.rngs = carried_rngs;
+        // A09-0155 — live streams keep their positions, but the registry's
+        // seed for streams first created AFTER the swap must be the new
+        // world's seed (the a13-rng-01-1 world-seed rule; a fresh world
+        // re-seeds `Main.rand` at `WorldGen.cs:11170`), not the boot
+        // sentinel world's 0.
+        self.rngs.set_world_seed(self.world.seed as i32);
+        // A09-0072 — same replay discipline as c2336 below: `App::new` drew
+        // `cloud_bg_active` (`WorldFile.cs:2170`, `LoadWorldFlags`) and
+        // `weather_counter` (`:777`, load tail) on `global()` of the fresh
+        // throwaway registry the line above discarded, so replay both on the
+        // carried bare stream in C# order (flags roll, then tail counter)
+        // before `setFireFlyChance` (`:781`).
+        self.cloud_field.cloud_bg_active =
+            -self.rngs.global().next_range(8640, 86400) as f32;
+        // A09-0252 — `LoadChests:2795` `item.Prefix(reader.ReadByte())` runs
+        // inside `LoadWorld_Version2` (`:727` → `:1807`) on the live bare
+        // `Main.rand` (`Item.cs:522`), i.e. after the `LoadWorldFlags` cloud
+        // roll and BEFORE the `:777` weather counter. Replay the chest build
+        // on the carried stream in that order (pre-88 files use the raw old
+        // loader, `:3890-3930`, which still pays `Item.Prefix` at `:3926`).
+        if let Some((records, version)) = replay_wld_chests.as_ref() {
+            let loaded = if *version >= 88 {
+                let mut loaded = crate::chest::from_wld_with_rng(records, self.rngs.global());
+                if *version < 115 {
+                    crate::chest::fix_dresser_chests(&mut loaded, &self.world);
+                }
+                loaded
+            } else {
+                crate::chest::from_wld_v1_with_rng(records, self.rngs.global())
+            };
+            // With `TR_CHEST` off the store is exactly the file's chests, so
+            // the replay replaces `App::new`'s throwaway-stream store wholesale
+            // (the re-rolled prefixes now match the live stream); the
+            // screenshot fixture keeps its `App::new` store untouched.
+            if !crate::env::chest_fixture() {
+                self.world_chests = loaded;
+            }
+        }
+        self.cloud_field.weather_counter = self.rngs.global().next_range(3600, 18000);
         // c2336 — `WorldFile.cs:781` `NPC.setFireFlyChance()` draws from the
-        // LIVE process `Main.rand`. The `App::new` load-tail call ran on the
-        // fresh throwaway registry that the line above discarded, so replay
-        // the roll on the carried stream (same world state, same result):
-        // one advance per load, matching cold boot and the C#.
+        // LIVE process `Main.rand` (`WorldGen.cs:4349` `genRand => Main.rand`;
+        // `LoadWorld` runs outside every `SwapRandom`). The `App::new`
+        // pre-ambience call ran on `global()` of the fresh throwaway registry
+        // that the line above discarded, so replay the roll on the carried
+        // `global()` stream (same world state, same result) — A09-0070/A09-0078:
+        // one bare-stream advance per load, before the carried ambience draw,
+        // matching cold boot and the C#.
         crate::world_sim::clock::set_firefly_chances(
             &mut self.world,
-            self.rngs.stream(crate::app::RngKey::UpdateTime),
+            self.rngs.global(),
         );
         // `Main.cs:6763-6765` (`OnWorldLoad`) reconstructs `AmbienceServer`
         // (ctor draw `ResetSpawnTime` on the carried global stream) while the
@@ -7088,6 +7647,7 @@ impl App {
         self.post = post;
         self.noise_tex = noise_tex;
         self.noir_noise_tex = noir_noise_tex;
+        self.dst_noise_tex = dst_noise_tex;
         self.water_mask = water_mask;
         self.shot_path = shot_path;
         self.session_draft = session_draft;
@@ -7155,6 +7715,17 @@ impl App {
     }
 }
 
+thread_local! {
+    /// A09-0076/A09-0077/A09-0079 — `(in_swap_rebuild, hosting_intent)` set by
+    /// `swap_world` around its `App::new` rebuild. `in_swap_rebuild` keeps the
+    /// launch `-j`/`-join` auto-join a boot-only intent (a world swap must not
+    /// bounce back to the character select); `hosting_intent` is the old App's
+    /// `menu_server` (Host & Play) so the fresh App's constructor skips the
+    /// `Main.netMode == 0` load-time derivations (the hosting role is assigned
+    /// right after the swap in `start_hosting`).
+    static SWAP_NEW: std::cell::Cell<(bool, bool)> = const { std::cell::Cell::new((false, false)) };
+}
+
 impl App {
     /// Assembles the `App` from the loaded world and the built atlas — the
     /// entity/session half of the startup: the render assets, the starting
@@ -7184,25 +7755,32 @@ impl App {
         music: audio::MusicSystem,
     ) -> App {
         let mut world = world;
+        let (swap_rebuild, hosting_swap) = SWAP_NEW.with(|c| c.get());
         // Only a world read from an existing file runs
         // `WorldFile.cs:761-762`/`:2142-2147` (the weather re-arm, the
         // cloudBGActive re-roll, the numClouds/wind restore). A `.trwld` load
         // reports `version = 0`, so the explicit `loaded` flag (not the
         // version) is the discriminator.
         let world_was_loaded = sections.loaded;
+        // A09-0072 — `NamedRngs` is built before the cloud load rolls: both
+        // `WorldFile.cs:2170` (`cloudBGActive`, the `LoadWorldFlags` draw) and
+        // `:777` (`weatherCounter`, the `LoadWorld` tail draw) read
+        // `WorldGen.genRand`, which is the bare `Main.rand` (`WorldGen.cs:4349`)
+        // — the load runs outside every `SwapRandom`, so they draw on the
+        // port's bare-`Main.rand` stand-in `rngs.global()`.
+        let mut rngs = NamedRngs::new(world.seed as i32);
         let mut cloud_field = crate::cloud::CloudField::new(world.seed);
-        // `WorldFile.cs:761` — the weather counter re-arm on every world
-        // load (L1-7); without it frame 1 runs the cloud jump.
-        cloud_field.arm_weather_counter(world.seed);
         // a17-cld-01-2: a FRESH world carries `RandomizeWeather`'s
         // `genRand.Next(10, 200)` roll on `World.num_clouds` (stamped by
         // `worldgen::pipeline::reset_genvars`); seed the deck from it instead
         // of the ctor's 200. A loaded world overwrites it below.
-        cloud_field.num_clouds = world.num_clouds.max(0);
-        if world_was_loaded {
-            // D5-15 — `:2142-2147`: sync numClouds + re-roll the overcast
-            // countdown instead of leaving the ctor's stale 200/0.
-            cloud_field.load_from_world(&world);
+        // A09-0071 — the no-world front-end sentinel (`load_world("")` builds
+        // `World::new("", 8401, 2401)` with the default `num_clouds == 0`) is
+        // not a generated world: copying its 0 emptied the title-screen sky.
+        // Keep the ctor's 200 (`Main.cs:1358`, `:11179` `numClouds =
+        // rand.Next(200)`; docs/ANALYSIS.md:3394).
+        if !is_front_end_world_path(&world_path) {
+            cloud_field.num_clouds = world.num_clouds.max(0);
         }
         // W4-g70: snapshot the forest styles before `world` moves into the
         // struct literal — the live hill ids seed from them.
@@ -7223,11 +7801,11 @@ impl App {
         let mut loaded_character: Option<crate::player_file::PlayerFile> = None;
         // `Main.rand` stand-in for the `.plr` load's `Item.Prefix(byte)`
         // re-rolls (`Item.cs:522`, `:558-568`): the bare `NamedRngs::global`
-        // stream the ambience load-time draw below also uses. Built here
-        // (lazily — `NamedRngs::new` draws nothing) so a rejected saved prefix
-        // consumes its draws in the C# order, BEFORE that ambience draw. An
-        // accepted prefix (every vanilla file) takes no draw.
-        let mut rngs = NamedRngs::new(world.seed as i32);
+        // stream built at the top of this function (lazily — `NamedRngs::new`
+        // draws nothing) so a rejected saved prefix consumes its draws in the
+        // C# order: `SelectPlayer`'s `.plr` load first, then the
+        // `LoadWorldFlags` cloud roll below, then chests, then ambience
+        // (A09-0072). An accepted prefix (every vanilla file) takes no draw.
         if let (Some(path), Some(p)) = (play_player.as_ref(), player.as_mut()) {
             match crate::player_file::read_player_file_with_rng(path, rngs.global()) {
                 Ok(file) => {
@@ -7248,18 +7826,18 @@ impl App {
                     // Seed it from the played `.plr` so a reload keeps the gold
                     // the save wrote (`saveglue.rs`'s `PlayerFileWrite`).
                     world.tax_money = file.tax_money;
-                    // c3652 - `Player.FindSpawn` (`Player.cs:55315-55332`): the active
-                    // world's `.plr` spawn row (`spX/spY/spI/spN`) is the live bed
-                    // spawn; the `.wld` format carries none of its own, so seed
-                    // `World::bed_spawn` from the character file when the native
-                    // `.trwld` v5 tail has none.
-                    if world.bed_spawn.is_none() {
-                        if let Some((x, y, _, _)) = file.spawn_points.iter().find(
-                            |(_, _, id, name)| *id == world.world_id && *name == world.name,
-                        ) {
-                            world.bed_spawn = Some((*x, *y));
-                        }
-                    }
+                    // c3652 / A09-0073 — `Player.FindSpawn` (`Player.cs:55315-55332`):
+                    // the loaded `.plr`'s own spawn rows (`spX/spY/spI/spN`) are the
+                    // ONLY bed-spawn source for this character. Always replace the
+                    // port's world-side `World::bed_spawn` (the `.trwld` v5 tail may
+                    // hold another character's bed) with the matching row, or clear
+                    // it (`SpawnX = SpawnY = -1`) when the character has no row for
+                    // this world — never inherit a stale bed.
+                    world.bed_spawn = file
+                        .spawn_points
+                        .iter()
+                        .find(|(_, _, id, name)| *id == world.world_id && *name == world.name)
+                        .map(|&(x, y, _, _)| (x, y));
                     // The `.plr` LOOK (`Player.cs:55882` hair, `:55937`
                     // skinVariant, `:56003-56009` the seven RGB colours).
                     // `hydrate_from_file` keeps the stat block
@@ -7272,8 +7850,22 @@ impl App {
                     p.under_shirt_color = rgba_from_rgb(file.undershirt_color);
                     loaded_character = Some(file);
                 }
-                Err(e) => log::warn!("character load failed: {e}"),
+                Err(e) => {
+                    // A09-0073 — a failed read leaves the fresh-spawn body with no
+                    // spawn rows (`Player.cs:55315-55332`: `FindSpawn` yields
+                    // SpawnX = -1), so a world-side bed saved into `.trwld` v5 for
+                    // another character must not be inherited.
+                    world.bed_spawn = None;
+                    log::warn!("character load failed: {e}");
+                }
             }
+        }
+        // D5-15 / A09-0072 — `WorldFile.cs:2142-2173` (`LoadWorldFlags`, read
+        // after `SelectPlayer`'s `.plr` load and before `LoadChests`): sync
+        // numClouds and re-roll the overcast countdown (`:2170`) on the bare
+        // `Main.rand` stream `rngs.global()`, in C# stream order.
+        if world_was_loaded {
+            cloud_field.load_from_world(&world, rngs.global());
         }
         // c12990 — `Player.Spawn`'s `teamBasedSpawnsSeed` arm
         // (`Player.cs:37975-37977`): the team (and the world's `.plr` bed row
@@ -7314,7 +7906,9 @@ impl App {
                 // `Spawn_ForceClearArea`, `Player.cs:37969-37973`).
                 let _ = p.take_force_clear();
             } else {
-                p.apply_team_spawn_position(&world);
+                if !p.apply_team_spawn_position(&world) {
+                    p.apply_world_spawn_position(&world);
+                }
             }
         }
         // a15-plr07-3 — `PlayerFileData.GetPlayTime` (`IO/PlayerFileData.cs:
@@ -7388,6 +7982,9 @@ impl App {
         // The live equip set's share word (sidecar v7); older sidecars load 0.
         // The stored sets + index ride the Player directly in the restore below.
         let mut loaded_share_flags = 0u32;
+        // A09-0377 — the v14 sidecar's grid favorite bits for a file-less
+        // restore (`App.favorite_slots`; a played `.plr` owns `inv_favorites`).
+        let mut loaded_favorite_slots: Vec<usize> = Vec::new();
         // `UICharacterCreation.SetupPlayerStatsAndInventoryBasedOnDifficulty`
         // (`UICharacterCreation.cs:1713-1762`) — the canonical fresh kit lives
         // on `Player::starter_inventory` and is difficulty-aware (a4 review
@@ -7552,13 +8149,19 @@ impl App {
                     // above). Only a file-less session (a debug/fake card)
                     // restores the world-side mirror.
                     if loaded_character.is_none() {
-                        for (i, (kind, count)) in saved.inventory.iter().enumerate().take(INV) {
+                        // A09-0377 (`Player.cs:55549-55552`): the v14 rows carry
+                        // `type stack prefix favorited`; a v1-v13 sidecar loads
+                        // prefix 0 / unfavorited (persist.rs).
+                        for (i, slot) in saved.inventory_slots.iter().enumerate().take(INV) {
                             inventory[i] = ItemSlot {
-                                kind: *kind,
-                                name: registry::name(*kind),
-                                count: *count,
-                                prefix: 0, // the M6-SAVE sidecar carries (kind, count)
+                                kind: slot.kind,
+                                name: registry::name(slot.kind),
+                                count: slot.count,
+                                prefix: slot.prefix,
                             };
+                            if slot.favorited {
+                                loaded_favorite_slots.push(i);
+                            }
                         }
                     }
                     // W4-f44 SEAL — the played character's `.plr` owns the
@@ -7717,17 +8320,24 @@ impl App {
                 // `home == None`, so the starter spawns materialise
                 // homeless; the look-for-home tick re-homes them
                 // (`npcs.rs`'s 2 s scan). The ledger's home_x/y stays the
-                // C# fallback but is not a housed anchor. The Old Man (37)
-                // is the one housed worldgen spawn
-                // (`SetOldManSpawnAndSpawnOldManIfDefaultDungeon`,
-                // `DungeonUtils.cs:1676-1679`: `homeless = false`,
-                // homeTile = dungeonX/Y). ponytail: a kind-number special
-                // case; add a per-record flag when a second housed spawn lands.
-                if rec.kind == 37 {
+                // C# fallback but is not a housed anchor. The ledger's
+                // `homeless` bit decides the housed spawn: only the default
+                // dungeon's Old Man (`DungeonUtils.cs:1676-1679`,
+                // `homeless = false`) is housed; the error-world / frozen
+                // rewrites' Old Man/Santa stay homeless (A08-0171).
+                if !rec.homeless {
                     npc.home = Some((rec.home_x, rec.home_y));
                     npc.homeless = false;
                 } else {
                     npc.home = None;
+                    // A03-0022 / `WorldGen.cs:19871-19874`: the starter's raw
+                    // `homeTileX/homeTileY` stays on `home_anchor` so the
+                    // to_wld/saveglue/msg-60 readers persist the C# tiles.
+                    npc.home_anchor = if rec.home_x == -1 && rec.home_y == -1 {
+                        None
+                    } else {
+                        Some((rec.home_x, rec.home_y))
+                    };
                     npc.homeless = true;
                 }
                 npc.given_name = if !rec.given_name_key.is_empty() {
@@ -7797,12 +8407,21 @@ impl App {
                 // record straight into its slot at the stored position — no
                 // surface/collision probe (`Npc::new` ≈ `SetDefaults`).
                 let mut npc = Npc::new(kind, rec.x, rec.y, 1, 0.0);
-                npc.home = if rec.homeless {
+                // A03-0022 / `LoadNPCs:2944-2946`: `homeless` and the raw
+                // `homeTileX/homeTileY` pair are independent fields (a
+                // homeless record keeps its stale tiles, `SaveNPCs:1750-1752`
+                // writes the pair raw), so keep the pair unless it is the
+                // `(-1, -1)` `SetDefaults` sentinel — the same fold as
+                // `npc::from_wld` (c8734-c8736).
+                npc.home = if rec.home_x == -1 && rec.home_y == -1 {
                     None
                 } else {
                     Some((rec.home_x, rec.home_y))
                 };
                 npc.homeless = rec.homeless;
+                // A09-0156: v29 persists the stable uid; a pre-v29 record
+                // reads 0 and takes the next free uid in the restore below.
+                npc.uid = rec.uid;
                 npc.given_name = rec.given_name.clone();
                 // W4-f43b: the v18 per-record variation byte restores the
                 // rolled variant (a pre-v18 record loads 0).
@@ -8253,14 +8872,21 @@ impl App {
             .map(|f| f.name.clone())
             .or_else(crate::env::player_name)
             .unwrap_or_default();
-        // `WorldGen.cs:6779-6782` (`Main.netMode == 0`): after `LoadWorld`, a
-        // world whose `anglerWhoFinishedToday` already names this player has
-        // today's quest marked finished; the port's SP collapse also sets
-        // `angler_quest_turned_in`, which the save uses to rebuild the list, so
-        // the hand-in survives the next save (D5-1).
-        derive_angler_finished_from_list(&mut world, &player_name);
-        let join_target = crate::env::join_target()
-            .map(|addr| (addr, crate::env::join_password().unwrap_or_default()));
+        // A09-0076 — `-j`/`-join` (`LaunchInitializer.cs:43-46`, `Main.cs:5419-5427`):
+        // the launch auto-join is a boot-only intent (a `swap_world` rebuild must not
+        // re-arm it) and in the interactive flow it waits for the character pick
+        // (`Main.SelectPlayer`'s autoJoin arm, `Main.cs:68067-68076`); the
+        // skip-menu harness pins keep the immediate connect.
+        let join_target = if swap_rebuild {
+            None
+        } else {
+            crate::env::join_target()
+                .map(|addr| (addr, crate::env::join_password().unwrap_or_default()))
+        };
+        // A09-0351 — `-j`/`-join` + a present `-pass`/`-password` sets
+        // `Main.autoPass` (`LaunchInitializer.cs:43-52` → `AutoJoin` +
+        // `AutoPass`), so an empty `-pass` still auto-answers `38`.
+        let auto_pass = !swap_rebuild && crate::env::launch_auto_pass();
         let joined_before = crate::env::joined_before();
         let force_menu = crate::env::force_menu();
         // `TR_UI=<screen>` presets the front-end flow state after construction
@@ -8273,11 +8899,16 @@ impl App {
             || crate::env::map_open()
             || joined_before
             || tr_ui.is_some();
+        // A09-0076 — an interactive launch auto-join opens the socket only in
+        // `SelectPlayer` (`Main.cs:68067-68076`); the skip-menu harness pins keep
+        // the old immediate connect so scripted joins don't wait on a card click.
+        let defer_auto_join = join_target.is_some() && !skip_menu;
         let menu_state = if skip_menu {
             None
         } else {
             let mut m = menu::Menu::new(settings.clone(), player_name.clone());
-            m.connecting = join_target.is_some();
+            // A09-0076 — a launch auto-join connects in `SelectPlayer`, not here.
+            m.connecting = false;
             // `if (_needsLanguageSelect) menuMode = 1212;` (`Main.cs:10941-10944`):
             // a config.json without a "Language" key boots into the first-run
             // language picker (a19-settings-load-9).
@@ -8287,13 +8918,15 @@ impl App {
             Some(m)
         };
         let mut net_role = NetRole::Off;
-        if let Some((addr, pw)) = join_target.as_ref() {
-            match net::Client::connect(addr) {
-                Ok(c) => {
-                    log::info!("joining {addr}");
-                    net_role = NetRole::Client(c);
+        if skip_menu {
+            if let Some((addr, pw)) = join_target.as_ref() {
+                match net::Client::connect(addr) {
+                    Ok(c) => {
+                        log::info!("joining {addr}");
+                        net_role = NetRole::Client(c);
+                    }
+                    Err(e) => log::warn!("connect to {addr} failed: {e:#}"),
                 }
-                Err(e) => log::warn!("connect to {addr} failed: {e:#}"),
             }
         }
         let mut world_map = map::WorldMap::new(&world);
@@ -8332,14 +8965,25 @@ impl App {
         // `.trwld` the v18 side section; both re-sparsify here.
         let seeded_claimable: Vec<(i32, u16)> = seeded_banner_claimable(&world, &sections);
         let world_chests = if sections.from_wld {
-            let mut loaded =
-                crate::chest::from_wld_with_rng(&sections.data.chests, rngs.global());
-            // `LoadChests:2801-2804`: the pre-115 dresser pass runs after the
-            // file's records are in the store (`FixDresserChests:3269`), and
-            // only for a file old enough to predate the stored chest list.
-            if sections.version < 115 {
-                crate::chest::fix_dresser_chests(&mut loaded, &world);
-            }
+            // A09-0251 — `WorldFile.cs:727`: files with version <= 87 take
+            // `LoadWorld_Version1_Old_BeforeRelease88` (`:3890-3930`), which
+            // reads the chest records raw — no `LoadChests` duplicate pass
+            // (`:2815-2830`), no pre-115 `FixDresserChests` (`:2835-2838`) and
+            // no `LoadWorld_LastMinuteFixes` → `FixAgainstExploits` (`:1877`),
+            // all Version2-only. Only the Version2 path runs them.
+            let loaded = if sections.version >= 88 {
+                let mut loaded =
+                    crate::chest::from_wld_with_rng(&sections.data.chests, rngs.global());
+                // `LoadChests:2801-2804`: the pre-115 dresser pass runs after
+                // the file's records are in the store (`FixDresserChests:3269`),
+                // and only for a file old enough to predate the stored chest list.
+                if sections.version < 115 {
+                    crate::chest::fix_dresser_chests(&mut loaded, &world);
+                }
+                loaded
+            } else {
+                crate::chest::from_wld_v1_with_rng(&sections.data.chests, rngs.global())
+            };
             // The `TR_CHEST` fixture merges over a `.wld`'s store too (its
             // 2x2 tiles were injected above).
             crate::chest_gen::merge_store(loaded, tr_chest_store)
@@ -8357,6 +9001,13 @@ impl App {
                 p.chest = pos as i32;
             }
         }
+        // `WorldFile.cs:777` — `Main.weatherCounter = WorldGen.genRand.Next(3600,
+        // 18000)`: `genRand` is the bare `Main.rand` (`WorldGen.cs:4349`) and
+        // `LoadWorld` runs outside every `SwapRandom`, so the load-tail draw is
+        // on `rngs.global()` (A09-0072), after `LoadChests`' prefix re-rolls and
+        // before `NPC.setFireFlyChance()` (`:781`) / `AmbienceServer`'s
+        // `Next(600, 7200)`. Without it frame 1 runs the cloud jump.
+        cloud_field.arm_weather_counter(rngs.global());
         // `LoadBestiary:3402` + `LoadCreativePowers:3418` (the last two
         // sections, applied to their state owners). A `.wld`'s bestiary tracker
         // *replaces* the built one — the world file is the `.wld` write target
@@ -8441,7 +9092,22 @@ impl App {
         // `SetDefaults(664)` Torch God kill — `RegisterKill` increments
         // "TorchGod" and `SetKillCountDirectly`'s new-key hook runs the 100%
         // achievement check (`NPCKillsTracker.cs:23-50`).
-        if matches!(net_role, NetRole::Off)
+        // A09-0077 — the `Main.netMode == 0` gate also excludes a Host & Play
+        // load (`swap_world` under `menu_server`; the Host role is assigned right
+        // after the swap in `start_hosting`) and a pending launch auto-join
+        // (`join_target`, netMode 1 in C#), which are not single player.
+        let single_player_world_entry =
+            matches!(net_role, NetRole::Off) && !hosting_swap && join_target.is_none();
+        // A09-0079 — `WorldGen.cs:6779-6782` (`Main.netMode == 0`): after
+        // `LoadWorld`, a world whose `anglerWhoFinishedToday` already names
+        // this player has today's quest marked finished; the port's SP
+        // collapse also sets `angler_quest_turned_in`, which the save uses to
+        // rebuild the list, so the hand-in survives the next save (D5-1). The
+        // derive is single-player only (`single_player_world_entry`): a client
+        // takes the state from message 74, and a Host & Play load is the
+        // dedicated-server stand-in, not `netMode == 0`.
+        derive_angler_on_load(single_player_world_entry, &mut world, &player_name);
+        if single_player_world_entry
             && player.as_ref().is_some_and(|p| p.unlocked_biome_torches)
         {
             app_bestiary.kills.register_kill("TorchGod");
@@ -8455,6 +9121,15 @@ impl App {
         // re-rolls on the same stream) so ambience uses the same world-seeded
         // `NamedRngs` stream (`Main.cs:3212`) and the draw happens before any
         // first-tick consumer.
+        //
+        // A09-0078 — `WorldFile.cs:781` `NPC.setFireFlyChance()` runs during
+        // `LoadWorld`, BEFORE `playWorldCallBack` -> `Spawn` -> `OnWorldLoad`
+        // builds the `AmbienceServer`; `LoadWorld` is outside every
+        // `SwapRandom`, so its `genRand`/`Main.rand` picks all draw on the
+        // bare `Main.rand` (`rngs.global()`). Pay that roll here, in the C#
+        // order, before the ambience ctor draw on the same stream (the
+        // nightly `start_night_prelude` re-roll still uses `UpdateTime`).
+        crate::world_sim::clock::set_firefly_chances(&mut world, rngs.global());
         let mut ambience = crate::ambience::Ambience::new_at_world_load(
             rngs.global(),
             world
@@ -8464,6 +9139,12 @@ impl App {
         if let Some((ty, seed)) = ambience_pin {
             ambience.forced_spawn_for_tests(ty, -1, seed);
         }
+        // A08-0073 — the raw `LastLaunchedVersion` + the 20 legacy `Key*` rows
+        // drive `Main.LoadSettings`'s pre-1.3 input-profile migration at the
+        // registry hydration point below; captured here because `settings`
+        // moves into the `App` literal before `ingame_options`.
+        let legacy_last_launched_version = settings.last_launched_version;
+        let legacy_profile_binds = settings.legacy_pre_1_3_profile_binds();
         let mut app = App {
             window: None,
             // `Player.cs:37648` `SetTalkNPC(-1)` on the Spawn tail: a fresh
@@ -8476,6 +9157,7 @@ impl App {
             destroyer_hb: std::cell::Cell::new(Vec2::ZERO),
             npc_chat_last_hovered: -1,
             sign_cancel_cache: String::new(),
+            sign_inline: None,
             sign_hover: -1, // `Main.cs:2231`
             sign_bubble: false,
             sign_x: 0,
@@ -8488,6 +9170,7 @@ impl App {
             post: None,
             noise_tex: None,
             noir_noise_tex: None,
+            dst_noise_tex: None,
             sand: crate::sand::Sand::new(1),
             dust: {
                 // The `Main.dust[6001]` init (`Main.cs:66985`) with the type-34
@@ -8561,6 +9244,7 @@ impl App {
             next_npc_uid: 1,
             plant_boss_uid: 0,
             shop_npc: None,
+            shop_index: 0,
             shop_stock: Vec::new(),
             shop_sellback: crate::shop::SellbackHelper::default(),
             in_reforge_menu: false,
@@ -8615,12 +9299,16 @@ impl App {
             debug_panel: tr_debug::Panel::new(),
             // The played character's `.plr` favourite bitfield hydrates
             // the live slots (BUG-03's play-side half, `Player.cs:55547-55553`
-            // write / `:56067-56090` read).
-            favorite_slots: loaded_character.as_ref().map_or_else(Vec::new, |f| {
-                (0..crate::inv::INV_SLOTS)
-                    .filter(|&i| f.inv_favorites & (1 << i) != 0)
-                    .collect()
-            }),
+            // write / `:56067-56090` read); a file-less session takes the
+            // v14 sidecar's inventory favorite bits (A09-0377).
+            favorite_slots: loaded_character.as_ref().map_or_else(
+                || loaded_favorite_slots,
+                |f| {
+                    (0..crate::inv::INV_SLOTS)
+                        .filter(|&i| f.inv_favorites & (1 << i) != 0)
+                        .collect()
+                },
+            ),
             play_world: None,
             play_player,
             loaded_player_path,
@@ -8813,7 +9501,6 @@ impl App {
             equip_share_flags: loaded_share_flags,
             loadout_change_time: 0.0,
             loadout_mouse_over: -1,
-            loadout_clone: crate::loadout::LoadoutClone::default(),
             selected: 0,
             selection: crate::hotbar::SelectionState::new(),
             block_mouse: false,
@@ -8887,6 +9574,8 @@ impl App {
             debug_commands_handle_hover: false,
             debug_commands_search_button_hover: false,
             debug_commands_cancel_hover: false,
+            debug_commands_click_left: None,
+            debug_commands_right_down: false,
             debug_loadouts_open: false, // the tail below runs the real opener
             debug_loadouts: Vec::new(),
             debug_loadouts_search: String::new(),
@@ -8894,9 +9583,12 @@ impl App {
             debug_loadouts_scroll: 0.0,
             debug_loadouts_scroll_drag: None,
             debug_loadouts_back_sounded: false,
+            debug_loadouts_back_faded: false,
             debug_loadouts_handle_hover: false,
             debug_loadouts_search_button_hover: false,
             debug_loadouts_cancel_hover: false,
+            debug_loadouts_click_left: None,
+            debug_loadouts_right_down: false,
             world_advanced_glitch: ui::world_creation_advanced::EverythingGlitch::default(),
             world_icon_state: ui::world_select::WorldIconState::default(),
             world_advanced_keep_glitch: false,
@@ -8910,6 +9602,7 @@ impl App {
                 [mask & 1 != 0, mask & 2 != 0, mask & 4 != 0, mask & 8 != 0]
             },
             achievements_scroll_drag: None,
+            achievements_click_left: None,
             achievements_back_sounded: false,
             achievements_back_faded: false,
             achievements_handle_hover: false,
@@ -8928,6 +9621,7 @@ impl App {
                 sys
             },
             emote_scroll_drag: None,
+            emotes_click_left: None,
             banners: {
                 let mut banners = banners::BannerSystem::default();
                 banners.load_pairs(seeded_banners);
@@ -8982,6 +9676,7 @@ impl App {
             cursor_override: -1,
             chest_default_name: String::new(),
             text_blinker: ui::chest::TextBlinker::default(),
+            npc_chat_blinker: ui::chest::TextBlinker::default(),
             coin_slot: crate::ui::coin_slot::CoinSlotState::new(),
         custom_currency_for_savings: crate::custom_currency::CURRENCY_NONE,
             revenge_markers: Vec::new(),
@@ -8998,6 +9693,7 @@ impl App {
             worlds: Vec::new(),
             front_hint: None,
             front_hover_hit: None,
+            world_seed_copied: None,
             front_mouse_down: false,
             front_scroll: 0.0,
             front_scroll_drawn: 0.0,
@@ -9005,6 +9701,7 @@ impl App {
             world_select_scroll: 0.0,
             front_scroll_drag: None,
             front_scroll_drag_enabled: false,
+            front_scroll_handle_hover: false,
             session_draft: None,
             vk_grid: crate::env::vk_grid(),
             settings,
@@ -9012,10 +9709,14 @@ impl App {
             net: net_role,
             remote_players: HashMap::new(),
             local_id: 0,
+            nearby_active_npcs: HashMap::new(),
             net_timer: 0.0,
             net_state: net::client_state::NOT_CONNECTED,
             net_pending_sections: Vec::new(),
             net_info: None,
+            server_max_net_players: 255,
+            server_remote_endpoint: None,
+            platform_users: HashMap::new(),
             net_status_text: String::new(),
             net_status_max: 0,
             net_status_count: 0,
@@ -9045,6 +9746,8 @@ impl App {
             net_items: HashMap::new(),
             net_items_dirty: false,
             net_item_last: HashMap::new(),
+            net_item_tweaks_outbox: Vec::new(),
+            net_instanced_outbox: Vec::new(),
             net_reserved: HashMap::new(),
             net_reserved_age: HashMap::new(),
             counts_as_host: false,
@@ -9063,14 +9766,16 @@ impl App {
             net_ping_waiting: false,
             net_rtt_ms: 0,
             last_ping_pos: Vec2::ZERO,
-            last_ping_time: 0.0,
+            last_ping_at: None,
             join_target,
+            auto_pass,
             map: Some(world_map),
             map_queue: map::MapUpdateQueue::default(),
             section_manager,
             debug_unlock_map: 0,
             map_grab: None,
             map_wheel_pending: 0.0,
+            hotbar_wheel_pending: 0,
             minimap_hover: None,
             minimap_button_flag: None,
             // `Main.mapStyle = 1` (`Main.cs:898`); `TR_MAPSTYLE=<0|1|2>` selects
@@ -9112,6 +9817,7 @@ impl App {
             ui_left_press: false,
             ui_right_press: false,
             map_left_press: false,
+            unity_mouse_over: false,
             capture_left_release: false,
             ui_right_release: false,
             control_throw: false,
@@ -9122,6 +9828,7 @@ impl App {
             block_interaction_with_projectiles: 3,
             last_mouse_interface: false,
             chat_mouse_interface: false,
+            fullmap_close_mouse_claim: false,
             void_lens_selection: Vec::new(),
             slot_glow: crate::ui::glow::GlowState::default(),
             new_and_shiny: [false; crate::inv::INV_SLOTS],
@@ -9184,12 +9891,34 @@ impl App {
                 // at boot so `TR_SHOT` captures the panel.
                 let mut o = crate::ui::ingame_options::IngameOptions::new();
                 o.open = crate::env::ingame_options_open();
+                // A08-0073 — `Main.LoadSettings`'s pre-1.3 block
+                // (`Main.cs:4838-4880`) seeds the 20 keyboard rows of the boot
+                // `CurrentProfile` ("Custom") BEFORE `PlayerInput.Load`
+                // (`:4881`), and `ManageVersion_1_3` (`:4882-4891`,
+                // `PlayerInput.cs:820-856`) copies each present config `Key*`
+                // row into Custom's Keyboard AND KeyboardUI.
+                if legacy_last_launched_version <= 162 {
+                    let keyboard: Vec<(&str, &str)> = legacy_profile_binds
+                        .iter()
+                        .map(|(trigger, key, _)| (*trigger, key.as_str()))
+                        .collect();
+                    o.controls.registry.apply_pre_1_3_keyboard_binds(&keyboard);
+                }
                 // `PlayerInput.Load` (`PlayerInput.cs:780-818`) from
                 // `Main.LoadSettings` (`Main.cs:4881`): the `input
                 // profiles.json` registry hydrates at boot (a missing or
                 // malformed file keeps the `Initialize` seed).
                 if let Some(path) = crate::input_profiles::path() {
                     let _ = o.controls.registry.load_from(&path);
+                }
+                if legacy_last_launched_version < 165 {
+                    let present: Vec<(&str, Option<&str>)> = legacy_profile_binds
+                        .iter()
+                        .map(|(trigger, key, was_present)| {
+                            (*trigger, (*was_present).then_some(key.as_str()))
+                        })
+                        .collect();
+                    o.controls.registry.manage_version_1_3(&present);
                 }
                 o
             },
@@ -9202,6 +9931,7 @@ impl App {
             gfx_quality: Default::default(),
             world_events: Default::default(),
             debug_shared: Default::default(),
+            stop_timeouts: false,
             event_skies: crate::event_skies::EventSkies::new(world_seed),
             event_skies_accumulator: 0.0,
             zoom: 1.0,
@@ -9523,6 +10253,30 @@ impl App {
         // keep their pixels; `TR_NO_SETTLE` is the general A/B escape hatch.
         let staging = crate::env::pool_rect().is_some() || crate::env::spout_xy().is_some();
         if !crate::env::no_settle() && !staging {
+            // A09-0256 / `WorldFile.cs:749-780`: the C# raises
+            // `WorldGen.isGeneratingOrLoadingWorld` right before the load-time
+            // liquid settle and clears it at `:780`, so a panic during the
+            // settle gets the `Creating world - ...` crash prefix
+            // (`Program.cs:253-262`) and the flag is off during file
+            // parse/framing. The guard clears it on every exit (before
+            // `setFireFlyChance` at `:781`).
+            crate::set_world_gen_crash_context(Some(crate::WorldGenCrashContext {
+                seed_text: app.world.seed_text.clone(),
+                width: app.world.width,
+                height: app.world.height,
+                // A09-0255 — `Program.DisplayException` prints the static
+                // `WorldGenParam_Evil` (`WorldGen.cs:4214`, default -1), which
+                // `WorldFileData.SetAsActive` (`WorldFileData.cs:323-330`) /
+                // `LoadWorld` never overwrite with the loaded world's header;
+                // the port's load never sets the world-creation static.
+                evil: -1,
+                expert: matches!(app.world.game_mode, 1 | 2)
+                    || app
+                        .world
+                        .seeds
+                        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+            }));
+            let _load_crash_ctx = crate::WorldGenCrashContextGuard;
             // W4-g83 contract 2: the load settle's framing dispatch draws the
             // caller-pinned frame_rng (the load-context genRand stand-in, the
             // W4-g47 pin above) - dry worlds consume zero draws either way.
@@ -9533,17 +10287,12 @@ impl App {
             let load_kills = app.liquids.drain_edit_kills();
             world_sim::editing::resolve_liquid_edit_kills(&mut app, load_kills);
         }
-        // `WorldFile.cs:781` — `NPC.setFireFlyChance()` runs in the load tail
-        // (after the settle/WaterCheck above, before `Skyblock.ScanTiles()` at
-        // `:782` in the C#): the dusk-style firefly/butterfly roll every world
-        // entry makes, so `World.butterfly_chance` is never left at the ctor's
-        // 0 (which would wedge the Butterflies ambience gate open until dusk).
-        // The `UpdateTime` stream is the port's `Main.rand` stand-in, the same
-        // one `start_night_prelude` uses at each later dusk.
-        crate::world_sim::clock::set_firefly_chances(
-            &mut app.world,
-            app.rngs.stream(crate::app::RngKey::UpdateTime),
-        );
+        // `WorldFile.cs:781` — `NPC.setFireFlyChance()` (the `A09-0070`
+        // bare-`Main.rand` gate, `A09-0078` ordering): the roll was already
+        // paid on `rngs.global()` in `App::new` before the ambience ctor draw
+        // (the C# order: `LoadWorld` ends at `:781` before `playWorldCallBack`
+        // -> `Spawn` -> `OnWorldLoad` constructs `AmbienceServer`); it must
+        // NOT run again here, after the settle.
         // `WorldFile.cs:782` — `WorldGen.Skyblock.ScanTiles()` runs right after
         // `NPC.setFireFlyChance()` (781) and before the slime-rain tail
         // (783-786): the low-tiles flag the scene snow/desert thresholds read
@@ -9638,8 +10387,30 @@ impl App {
             }
             out
         } else {
-            app
-                .world
+            // A09-0156: the v29 native records carry their stable `Npc.uid`,
+            // so the `party_celebrants` uid list still names the same NPCs.
+            // Only when some record actually has a saved uid (a v29 load) do
+            // the records without one take the next free uid and the allocator
+            // resume past the highest restored uid; a pre-v29/fresh roster (all
+            // zero) keeps the first-tick vec-order assignment untouched.
+            if app.npcs.iter().any(|n| n.uid != 0) {
+                let mut next = app
+                    .npcs
+                    .iter()
+                    .map(|n| n.uid)
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_add(1)
+                    .max(1);
+                for n in app.npcs.iter_mut() {
+                    if n.uid == 0 {
+                        n.uid = next;
+                        next = next.saturating_add(1);
+                    }
+                }
+                app.next_npc_uid = next;
+            }
+            app.world
                 .party_celebrants
                 .iter()
                 .map(|&i| i.max(0) as usize)
@@ -9694,6 +10465,13 @@ impl App {
                 );
             }
         }
+        // A09-0076 — `if (autoJoin) { menuMode = 1; menuMultiplayer = true; }`
+        // (`Main.cs:10953-10957`): an interactive launch `-j`/`-join` boots to
+        // the character select; the socket opens on the card pick (`flow.rs`
+        // `CharPlay`, `Main.cs:68067-68076`), not in this constructor.
+        if defer_auto_join {
+            app.enter_front(FrontScreen::CharSelect);
+        }
         app
     }
 }
@@ -9737,6 +10515,34 @@ fn menu_seed_flags(
         bits |= SeedFlags::NO_TRAPS;
     }
     SeedFlags::from(bits)
+}
+
+/// The generation-only `WorldGen` seed statics (`WorldGen.Reset`
+/// `WorldGen.cs:11141-11149`, cleared in `Finish` `:22721` and
+/// `GenerateWorld`'s finally `:11123-11130`): the running job's flags while
+/// the loading screen (`FrontScreen::WorldLoad`) owns generation, empty
+/// outside it (A07-0018 / A07-0044 / A07-0045).
+pub(crate) fn generation_seed_flags(
+    front: Option<&FrontScreen>,
+    job_flags: Option<tr_core::seeds::SeedFlags>,
+) -> tr_core::seeds::SeedFlags {
+    match front {
+        Some(FrontScreen::WorldLoad(state)) => menu_seed_flags(&state.flags, job_flags),
+        _ => tr_core::seeds::SeedFlags::default(),
+    }
+}
+
+/// `Main.starGame` (`WorldGen.cs:11238-11241`, `Main.cs:64613-64616`,
+/// A07-0105): `WorldGen.Reset` sets it only for the Everything seed while
+/// generation runs, and `DrawSunAndMoon` clears it on the first draw outside
+/// generation. The live value is the running generation's ZENITH bit — never
+/// the persisted `world.seeds` flag (a loaded Zenith world has `starGame`
+/// false in C#, so its stars cannot be hit).
+pub(crate) fn star_game_active(
+    front: Option<&FrontScreen>,
+    job_flags: Option<tr_core::seeds::SeedFlags>,
+) -> bool {
+    generation_seed_flags(front, job_flags).contains(tr_core::seeds::SeedFlags::ZENITH)
 }
 
 /// `PlayerInput`'s zoomed HUD pointer (`PlayerInput.cs:1426-1427`, `:2537-2539`,
@@ -9845,6 +10651,15 @@ fn derive_angler_finished_from_list(world: &mut World, player_name: &str) {
     }
 }
 
+/// A09-0079 — the `Main.netMode == 0` gate of `WorldGen.cs:6779-6782`: only
+/// the single-player world load derives the finished flag from the saved
+/// name list (clients take it from message 74).
+fn derive_angler_on_load(single_player: bool, world: &mut World, player_name: &str) {
+    if single_player {
+        derive_angler_finished_from_list(world, player_name);
+    }
+}
+
 /// `BannerSystem.Load`'s claimable half (`BannerSystem.cs:203-211`) — the
 /// sparse `(banner, count)` pairs `App.banners` restores from. A `.wld` reads
 /// the dense `claimableBanners` array the flags block handed the world
@@ -9910,7 +10725,17 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
     // readers decode any item triple.
     crate::prefix::install_te_prefix_validator();
     let (mut world, sections) = if is_native_trwld(world_path) {
-        let (mut world, native, native_version) = save::load_with_version(&world_path)?;
+        // A01-0027: in the defer scope the TE decode keeps the raw wire prefix
+        // for prefixable kinds; the `Item.Prefix(byte)` re-roll runs right
+        // after the load on the load-time stream (`NamedRngs::global`).
+        let (mut world, native, native_version) = {
+            let _defer = crate::prefix::defer_te_prefix_reroll();
+            save::load_with_version(&world_path)?
+        };
+        {
+            let mut rngs = NamedRngs::new(world.seed as i32);
+            crate::prefix::reroll_world_tile_entities(&mut world, rngs.global());
+        }
         // `LoadWorld_LastMinuteFixes` -> `FixAgainstExploits` (`WorldFile.cs:
         // 1890-1902`): the native `.trwld` tile entities run the tr-app half
         // (`maxStack` clamp + unrollable-prefix reset, anchors' `FitsItem`
@@ -9928,7 +10753,22 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
             },
         )
     } else {
-        let mut loaded = wld::load_with_sections(&world_path)?;
+        // A01-0027: `LoadTileEntities` -> `TileEntity.Read` -> `ReadExtraData`
+        // -> `item.Prefix(byte)` (`WorldFile.cs:3377-3392`,
+        // `TEItemFrame.cs:50-51`) re-rolls a rejected prefix on the load-time
+        // stream. The deferred decode keeps the raw wire byte, and the walker
+        // below runs `Item.Prefix(byte)` on the raw section records (file
+        // order, before the validity drop, like the C#) on the same
+        // `NamedRngs::global` stream the old-rack `Item.Prefix` pass uses.
+        let mut loaded = {
+            let _defer = crate::prefix::defer_te_prefix_reroll();
+            wld::load_with_sections(&world_path)?
+        };
+        let mut rngs = NamedRngs::new(loaded.world.seed as i32);
+        crate::prefix::reroll_wld_tile_entities(
+            &mut loaded.sections.tile_entities,
+            rngs.global(),
+        );
         // `LoadWorld_Version2`: `LoadSigns` (`WorldFile.cs:1812`) →
         // `LoadTileEntities` (`:1834`) → `LoadWeightedPressurePlates`
         // (`:1843`): the world-state halves, in that order.
@@ -9958,8 +10798,8 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
         // `Item.SetDefaults` + `Item.Prefix`, which need the item tables and
         // the load-time `Main.rand` (`NamedRngs::global`, `Item.cs:522`: the
         // load runs outside `isGeneratingOrLoadingWorld`). Complete the item
-        // here from the parser's placeholder.
-        let mut rngs = NamedRngs::new(loaded.world.seed as i32);
+        // here from the parser's placeholder, on the same load-time stream the
+        // TE prefix re-roll pass above already advanced.
         crate::chest::apply_old_rack_items(
             &mut loaded.world,
             &loaded.old_rack_items,
@@ -9980,21 +10820,9 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
             },
         )
     };
-    // C# raises `WorldGen.isGeneratingOrLoadingWorld` around the load-time
-    // liquid settle (`WorldFile.cs:749`/`:780`), so a crash during load gets
-    // the `Creating world - ...` prefix (`Program.cs:253-257`). Publish the
-    // loaded header's context for the rest of `LoadWorld` (the loaded world's
-    // evil/expert stand in for the statics `Program.DisplayException` reads);
-    // the guard clears it on every exit: success, error or unwind.
-    crate::set_world_gen_crash_context(Some(crate::WorldGenCrashContext {
-        seed_text: world.seed_text.clone(),
-        width: world.width,
-        height: world.height,
-        evil: if world.crimson { 1 } else { 0 },
-        expert: matches!(world.game_mode, 1 | 2)
-            || world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
-    }));
-    let _crash_ctx = crate::WorldGenCrashContextGuard;
+    // A09-0256: `WorldGen.isGeneratingOrLoadingWorld` is raised only around
+    // the load-time liquid settle in `App::new` (`WorldFile.cs:749-780`), not
+    // here during file parse/framing; see the settle block there.
     // The identity fallbacks the C# runs at load (W4-c43):
     // * `LoadHeader` (`IO/WorldFile.cs:1978`, GUID branch `:1988-1995`): a
     //   pre-181 `.wld` (no GUID field) gets `UniqueId = Guid.NewGuid()`. That
@@ -10034,6 +10862,17 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
     if last_played_absent {
         if let Some(stamp) = tr_core::clock::file_mtime_binary(world_path) {
             world.last_played = stamp;
+        }
+    }
+    // A09-0257 / `WorldFile.cs:729-739`: a pre-141 `.wld` carries no
+    // CreationTime and the loader stamps the file's creation time (the `.wld`
+    // parser already does this). The native `.trwld` carries CreationTime from
+    // v18 (`save.rs` v18 identity block); a pre-v18 file has no such field
+    // (parses 0), so mirror the absent-field gate and stamp the OS creation
+    // time. A v >= 18 `.trwld` keeps its stored value, 0 included.
+    if !sections.from_wld && sections.native_version < 18 {
+        if let Some(stamp) = tr_core::clock::file_created_binary(world_path) {
+            world.creation_time = stamp;
         }
     }
     log::info!(
@@ -10554,6 +11393,12 @@ impl App {
                     .collect::<Vec<_>>(),
             );
             self.renderer = Some(renderer);
+            // A09-0080 — the fresh `SpriteRenderer` starts with an empty world
+            // range; drop the cached `WorldFrameKey` so the next draw cannot
+            // take the `begin_frame_keep_world()` cache hit against it (a
+            // key-equal frame, e.g. paused/frozen clocks, would draw no
+            // terrain).
+            self.world_key = None;
         }
         self.font_atlas = font_atlas;
         self.atlas = Some(atlas);
@@ -11172,13 +12017,11 @@ pub(crate) fn terrstaria_world() -> Result<PathBuf> {
                         },
                         x: rec.x - w * 0.5,
                         y: rec.y - h,
-                        // Every starter spawn is homeless (`NPC.homeless =
-                        // true` on each worldgen write; `home_x`/`home_y` are
-                        // the independent fallback, not a housed anchor),
-                        // except the Old Man (37) the default dungeon's
-                        // `SetOldManSpawnAndSpawnOldManIfDefaultDungeon`
-                        // spawns housed at dungeonX/Y (`DungeonUtils.cs:1677`).
-                        homeless: rec.kind != 37,
+                        // The ledger's `NPC.homeless` bit (A08-0171):
+                        // `SpawnStarterNPCs` and the frozen-finish /
+                        // error-world rewrites set it true; only the default
+                        // dungeon's Old Man is housed (`DungeonUtils.cs:1677`).
+                        homeless: rec.homeless,
                         home_x: rec.home_x,
                         home_y: rec.home_y,
                         // -1 is the "untouched" sentinel; the C# `SaveNPCs`
@@ -11186,6 +12029,8 @@ pub(crate) fn terrstaria_world() -> Result<PathBuf> {
                         variation_index: rec.variation.max(0),
                         // Starter records are never `homelessDespawn`.
                         homeless_despawn: false,
+                        // A09-0156: the gen-time ledger has no assigned uids.
+                        uid: 0,
                     })
                 })
                 .collect(),
@@ -11464,6 +12309,82 @@ pub(crate) mod tr_hooks {
             [0.0; crate::buffs::MAX_BUFFS],
             "Main.cs:1008: buffAlpha = new float[BuffID.Count] boots zeroed"
         );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A09-0377 (`Player.cs:55549-55552`): a file-less session restores the
+    /// v14 sidecar's inventory prefix and favorite bit (`App.inventory[i].prefix`
+    /// and `App.favorite_slots`), not just the `(kind, count)` mirror.
+    #[test]
+    fn a09_0377_sidecar_restores_inventory_prefix_and_favorite() {
+        let dir = crate::test_world_helpers::test_scratch("sidecar-a09-0377");
+        let world_path = dir.join("Inv.trwld");
+        let mut world = World::new("inv".into(), 200, 300);
+        world.world_surface = 200.0;
+        world.rock_layer = 240.0;
+        world.seed = 42;
+        world.compute_column_surface();
+        let p = crate::player::Player::spawn(&world);
+        let (kind, prefix) = {
+            let kind = (1u16..5000)
+                .find(|&k| {
+                    crate::prefix::rollable_prefixes(k)
+                        == Some(crate::prefix::PREFIXES_FOR_ACCESSORIES)
+                })
+                .expect("a prefixable accessory kind");
+            (kind, crate::prefix::PREFIXES_FOR_ACCESSORIES[3])
+        };
+        let mut slots = [crate::persist::InvSlotSave::default(); 50];
+        slots[0] = crate::persist::InvSlotSave {
+            kind,
+            count: 1,
+            prefix,
+            favorited: true,
+        };
+        slots[1] = crate::persist::InvSlotSave {
+            kind: 2,
+            count: 7,
+            prefix: 0,
+            favorited: false,
+        };
+        crate::persist::save_with_inventory(
+            &world_path,
+            &p,
+            &slots,
+            0,
+            [0; 3],
+            &[0; 10],
+            &[],
+            0,
+        )
+        .expect("the sidecar writes");
+        let app = App::new(
+            settings::Settings::default(),
+            world,
+            WorldSections::native(save::WorldSide::default()),
+            world_path,
+            tr_render::Atlas::build(Vec::new(), 8192),
+            None,
+            assets::Lookups::default(),
+            (0, 0, 0, 0),
+            None,
+            audio::Audio::default(),
+            audio::MusicSystem::default(),
+        );
+        assert_eq!(app.inventory[0].kind, kind);
+        assert_eq!(app.inventory[0].count, 1);
+        assert_eq!(
+            app.inventory[0].prefix, prefix,
+            "the reforged prefix is restored"
+        );
+        assert_eq!(app.inventory[1].kind, 2);
+        assert_eq!(app.inventory[1].count, 7);
+        assert_eq!(app.inventory[1].prefix, 0);
+        assert!(
+            app.favorite_slots.contains(&0),
+            "the favorite bit is restored"
+        );
+        assert!(!app.favorite_slots.contains(&1));
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
@@ -11957,6 +12878,198 @@ pub(crate) mod tr_hooks {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
+    /// A09-0073 — `Player.FindSpawn` (`Player.cs:55315-55332`): the loaded
+    /// character's own `.plr` spawn rows are the only bed-spawn source. A world
+    /// loaded with a stale world-side `World::bed_spawn` (the `.trwld` v5 tail
+    /// of another character) must be replaced by the `.plr` row — or cleared
+    /// (`SpawnX = -1`) when the character has no row for this world.
+    #[test]
+    fn a09_0073_world_bed_spawn_never_overrides_the_plr_row() {
+        let dir = crate::test_world_helpers::test_scratch("a09-0073-bedover");
+        std::fs::create_dir_all(&dir).unwrap();
+        let build_world = |bed_spawn: Option<(i32, i32)>| {
+            let mut world = World::new("Bedland".into(), 200, 200);
+            world.world_id = 4242;
+            world.world_surface = 100.0;
+            world.rock_layer = 120.0;
+            world.seed = 42;
+            crate::test_world_helpers::build_furnished_room(&mut world, 60, 100, 12, 9);
+            let bed = world.index(67, 107);
+            world.tiles[bed] = Tile {
+                kind: 79,
+                frame_x: 0,
+                frame_y: 0,
+                ..Default::default()
+            };
+            world.tiles[bed].flags |= FLAG_ACTIVE;
+            world.spawn_x = 100;
+            world.spawn_y = 120;
+            world.bed_spawn = bed_spawn;
+            world.compute_column_surface();
+            world.compute_chunks();
+            world
+        };
+        let open = |world: World, plr: std::path::PathBuf| {
+            App::new(
+                settings::Settings::default(),
+                world,
+                WorldSections::native(save::WorldSide::default()),
+                dir.join("Bedland.trwld"),
+                tr_render::Atlas::build(Vec::new(), 8192),
+                None,
+                assets::Lookups::default(),
+                (0, 0, 0, 0),
+                Some(plr),
+                audio::Audio::default(),
+                audio::MusicSystem::default(),
+            )
+        };
+        // A different character (no row for Bedland) must not inherit the world's
+        // stale bed spawn saved by someone else.
+        let other = dir.join("Other.plr");
+        crate::player_file::write_player_file(
+            &other,
+            &crate::player_file::PlayerFileWrite {
+                name: "Other".into(),
+                spawn_points: vec![(67, 108, 999_999, "Elsewhere".into())],
+                ..Default::default()
+            },
+        )
+        .expect("the .plr writes");
+        let app = open(build_world(Some((67, 108))), other);
+        assert_eq!(
+            app.world.bed_spawn, None,
+            "a character without a Bedland row clears the stale world-side bed"
+        );
+        let p = app.player.as_ref().expect("the player spawns");
+        assert_ne!(
+            (p.x, p.y),
+            (
+                67.0 * TILE_PX + 8.0 - p.width * 0.5,
+                108.0 * TILE_PX - p.height
+            ),
+            "the unrelated character does not land on the stored bed"
+        );
+        // The character's own row always wins over a stale world-side cell.
+        let sleeper = dir.join("Sleeper.plr");
+        crate::player_file::write_player_file(
+            &sleeper,
+            &crate::player_file::PlayerFileWrite {
+                name: "Sleeper".into(),
+                spawn_points: vec![(67, 108, 4242, "Bedland".into())],
+                ..Default::default()
+            },
+        )
+        .expect("the .plr writes");
+        let app = open(build_world(Some((50, 102))), sleeper);
+        assert_eq!(
+            app.world.bed_spawn,
+            Some((67, 108)),
+            "the .plr row overrides the stale world-side bed"
+        );
+        // A failed read leaves a fresh character with no spawn rows.
+        let app = open(build_world(Some((67, 108))), dir.join("Missing.plr"));
+        assert_eq!(
+            app.world.bed_spawn, None,
+            "a failed character read inherits no world-side bed"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// A09-0077 — `Player.cs:37889-37894` (`Main.netMode == 0`): a Host & Play
+    /// load (`start_hosting` → `swap_world` with `menu_server`) must not
+    /// register the single-player TorchGod bestiary kill (nor keep the angler
+    /// single-player collapse); a plain single-player swap still does both.
+    #[test]
+    fn a09_0077_host_and_play_swap_skips_single_player_derivations() {
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(content) = find_content_dir() else {
+            eprintln!("no assets/Content junction: skipping the A09-0077 host-swap check");
+            return;
+        };
+        assets::set_content_dir(content.clone());
+        let dir = std::env::temp_dir().join(format!("tr-a09-0077-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let plr = dir.join("Torch.plr");
+        crate::player_file::write_player_file(
+            &plr,
+            &crate::player_file::PlayerFileWrite {
+                name: "Torch".into(),
+                unlocked_biome_torches: true,
+                ..Default::default()
+            },
+        )
+        .expect("the .plr writes");
+        let mut paths = Vec::new();
+        for name in ["Alpha", "Beta"] {
+            let path = dir.join(format!("{name}.trwld"));
+            let mut w = World::new(name.into(), 64, 64);
+            w.compute_column_surface();
+            if name == "Beta" {
+                w.angler_who_finished_today = vec!["Torch".into()];
+            }
+            save::save(&path, &w, &save::WorldSide::default()).unwrap();
+            paths.push(path);
+        }
+        let (mut world, sections) = load_world(&paths[0]).unwrap();
+        let (atlas, font_atlas, lookups, stats) = build_atlas_reusing_static(
+            &mut world,
+            &content.join("Images"),
+            &mut None,
+            &mut None,
+        )
+        .expect("boot atlas");
+        let mut app = App::new(
+            settings::Settings::default(),
+            world,
+            sections,
+            paths[0].clone(),
+            atlas,
+            font_atlas,
+            lookups,
+            stats,
+            Some(plr.clone()),
+            audio::Audio::default(),
+            audio::MusicSystem::default(),
+        );
+        // Host & Play: the parked world swaps under the menu_server intent, then
+        // `start_hosting` assigns the Host role.
+        app.menu_server = true;
+        app.host_pending = true;
+        app.host_world = Some(paths[1].clone());
+        app.start_hosting(0, String::new());
+        assert!(matches!(app.net, NetRole::Host(_)), "the host role is live");
+        assert_eq!(app.world.name, "Beta");
+        assert!(
+            app.player.as_ref().is_some_and(|p| p.unlocked_biome_torches),
+            "precondition: the character has unlockedBiomeTorches"
+        );
+        assert_eq!(
+            app.bestiary.kills.get_kill_count("TorchGod"),
+            0,
+            "Host & Play (netMode != 0) must not register the TorchGod kill"
+        );
+        assert!(
+            !app.world.angler_quest_finished && !app.world.angler_quest_turned_in,
+            "Host & Play must not collapse the single-player angler hand-in"
+        );
+        // Back to single player: the same world load runs the netMode == 0 arms.
+        app.net = NetRole::Off;
+        app.menu_server = false;
+        app.swap_world(&paths[1]).expect("single-player swap");
+        assert_eq!(
+            app.bestiary.kills.get_kill_count("TorchGod"),
+            1,
+            "single-player world entry registers the TorchGod kill"
+        );
+        assert!(
+            app.world.angler_quest_finished && app.world.angler_quest_turned_in,
+            "single-player derives today's angler hand-in from the world list"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// BUG-05/07: the no-world front end. The production boot is the empty
     /// sentinel path: vanilla boots to the main menu and loads no world until
     /// the player presses Play (`UIWorldListItem.PlayGame`, `:361-377` →
@@ -11993,6 +13106,82 @@ pub(crate) mod tr_hooks {
         crate::test_world_helpers::remove_scratch(&dir);
         assert!(sections.native_version >= 18, "the current writer is v18+");
         assert_eq!(loaded.unique_id, [0u8; 16], "a stored Guid.Empty is kept");
+    }
+
+    /// A09-0257 / `WorldFile.cs:729-739`: a pre-v18 native `.trwld` carries no
+    /// CreationTime field (parses 0), so `load_world` stamps the file's OS
+    /// creation time like the pre-141 `.wld` fallback; a v18+ file keeps its
+    /// stored value, zero included.
+    #[test]
+    fn a09_0257_pre_v18_native_load_stamps_file_creation_time() {
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = crate::test_world_helpers::test_scratch("a09-0257-created");
+        let path = dir.join("pre-v18.trwld");
+        let mut w = World::new("pre-v18".into(), 32, 32);
+        w.creation_time = 1;
+        let mut bytes = save::to_bytes(&w, &save::WorldSide::default()).unwrap();
+        crate::test_world_helpers::downgrade_trwld_to(&mut bytes, 17);
+        std::fs::write(&path, &bytes).unwrap();
+        let created = tr_core::clock::file_created_binary(&path)
+            .expect("scratch file exposes a creation time");
+        let (loaded, sections) = load_world(&path).expect("pre-v18 native world loads");
+        assert!(sections.native_version < 18, "the fixture is pre-v18");
+        assert_eq!(
+            loaded.creation_time, created,
+            "a pre-v18 native load stamps the OS creation time"
+        );
+        let zero_path = dir.join("v18-zero.trwld");
+        save::save(
+            &zero_path,
+            &World::new("zero".into(), 32, 32),
+            &save::WorldSide::default(),
+        )
+        .unwrap();
+        let (zloaded, zsections) = load_world(&zero_path).expect("v18 native world loads");
+        crate::test_world_helpers::remove_scratch(&dir);
+        assert!(zsections.native_version >= 18, "the second fixture is v18+");
+        assert_eq!(zloaded.creation_time, 0, "a v18+ stored zero is kept");
+    }
+
+    /// A09-0256 / `WorldFile.cs:749-780`: `isGeneratingOrLoadingWorld` (the
+    /// crash context) is raised only around the load-time liquid settle in
+    /// `App::new`, not during `load_world`'s file parse/framing.
+    #[test]
+    fn a09_0256_load_crash_context_wraps_the_settle_only() {
+        let src = include_str!("mod.rs");
+        let lw_start = src.find("pub(crate) fn load_world(").expect("load_world");
+        let lw_end = lw_start
+            + src[lw_start..]
+                .find("\nfn tr_rect(")
+                .expect("the function after load_world");
+        let lw = &src[lw_start..lw_end];
+        assert!(
+            !lw.contains("set_world_gen_crash_context"),
+            "load_world must not publish the crash context during parse/framing"
+        );
+        assert!(
+            !lw.contains("WorldGenCrashContextGuard"),
+            "load_world must not hold the crash-context guard"
+        );
+        let app_new = src.find("    pub(crate) fn new(").expect("App::new");
+        let settle = app_new
+            + src[app_new..]
+                .find("settle_loaded_world(")
+                .expect("the load settle call");
+        let gate = app_new
+            + src[app_new..settle]
+                .rfind("if !crate::env::no_settle() && !staging {")
+                .expect("the settle gate");
+        let set = gate
+            + src[gate..settle]
+                .find("set_world_gen_crash_context(Some(crate::WorldGenCrashContext {")
+                .expect("context published inside the settle block");
+        let guard = gate
+            + src[gate..settle]
+                .find("let _load_crash_ctx = crate::WorldGenCrashContextGuard;")
+                .expect("guard held inside the settle block");
+        assert!(set < guard, "context is published before the guard is armed");
+        assert!(guard < settle, "the guard is armed before settle_loaded_world");
     }
 
     /// The core `edit.rs` doorway fixture: stone floor y = 20, ceiling y = 16
@@ -12582,6 +13771,7 @@ mod s1_e_18_tests {
         let mut nurse = crate::npc::Npc::new(crate::npc::NpcKind::Nurse, 32.0, 100.0, 1, 0.0);
         nurse.hp = nurse.max_hp;
         nurse.home = None;
+        nurse.homeless = true; // A08-0068: `homeless` alone drives NoHome
         app.npcs.push(nurse);
         app.set_talk_npc(Some(0)); // the latch (`Player.cs:4377`)
         assert_eq!(app.shopping_settings.price_adjustment, 1.5);
@@ -12591,6 +13781,7 @@ mod s1_e_18_tests {
         // sentinel (LoveSpace ×0.95 → 0.95), but the C# cost reads the
         // latch — unchanged.
         app.npcs[0].home = Some((2, 6));
+        app.npcs[0].homeless = false;
         assert_eq!(
             app.nurse_heal_cost(),
             cost,
@@ -12618,6 +13809,7 @@ mod s1_e_18_tests {
         let mut nurse = crate::npc::Npc::new(crate::npc::NpcKind::Nurse, 32.0, 100.0, 1, 0.0);
         nurse.hp = nurse.max_hp;
         nurse.home = None; // the NoHome sentinel → 1.5
+        nurse.homeless = true; // A08-0068
         app.npcs.push(nurse);
         app.set_talk_npc(Some(0));
         assert_eq!(app.shopping_settings.price_adjustment, 1.5);
@@ -12631,6 +13823,7 @@ mod s1_e_18_tests {
         // ×0.94, `:37-40`): LoveSpace ×0.95 × 0.88 × 0.94 = 0.78584 → 0.79
         // ≤ 0.82 (`ShopHelper.MaxHappinessAchievementPriceMultiplier`).
         app.npcs[0].home = Some((2, 6));
+        app.npcs[0].homeless = false;
         let mut arms = crate::npc::Npc::new(crate::npc::NpcKind::ArmsDealer, 48.0, 100.0, 1, 0.0);
         arms.hp = arms.max_hp;
         arms.home = Some((3, 6));
@@ -12868,6 +14061,8 @@ mod w4_g86_icon_cache_tests {
         let screen = Vec2::new(app.screen_size().0, app.screen_size().1);
         let half = screen * 0.5;
         app.zoom = 2.0;
+        // A09-0057: the update pass divides by the previous draw's RenderZoom.
+        app.last_draw_zoom = 2.0;
         app.mouse_pos = Vec2::new(half.x + 9.0, half.y - 1.0);
         app.item_icon_cache_update(1);
         let p = half + (app.mouse_pos - half) / app.render_zoom(screen);
@@ -13165,6 +14360,7 @@ mod s1_p_i44_tests {
         let mut merchant = crate::npc::Npc::new(crate::npc::NpcKind::Merchant, 32.0, 100.0, 1, 0.0);
         merchant.hp = merchant.max_hp;
         merchant.home = None;
+        merchant.homeless = true; // A08-0068: `homeless` alone drives NoHome
         app.npcs.push(merchant);
         app.player = Some(crate::player::Player::spawn(&app.world));
         app.set_talk_npc(Some(0)); // the latch (`Player.cs:4377`)
@@ -13192,6 +14388,7 @@ mod s1_p_i44_tests {
         // sentinel (LoveSpace ×0.95 → 0.95), but the transactions read the
         // latch — the buy still charges 60000.
         app.npcs[0].home = Some((2, 6));
+        app.npcs[0].homeless = false;
         app.mouse_item = crate::item::EMPTY_SLOT;
         let coins = app.coins;
         assert!(app.buy_shop_item(0));
@@ -13682,6 +14879,7 @@ mod audit4_render_zoom_bg_style_tests {
     fn render_zoom_and_mouse_world_snap_to_128ths() {
         let mut app = flow_app(None, vec![], vec![]);
         app.zoom = 1.02;
+        app.last_draw_zoom = 1.02; // A09-0057: MouseInWorld reads the last draw's zoom
         let screen = Vec2::new(1280.0, 720.0); // ForcedMinimumZoom 1.0
         assert_eq!(app.render_zoom(screen), 131.0 / 128.0, "1.02 -> 131/128");
         app.camera = Vec2::new(100.0, 200.0);
@@ -13870,10 +15068,20 @@ mod f092_audit3_tests {
 
     /// c0208: `Main.cs:65727-65762` — the `gameMenu` background-style override
     /// and the 0.02f transition speed (the camera-order half is cross-file:
-    /// `frame/world.rs`).
+    /// `frame/world.rs`). A07-0044: the drunk-family tail keys on the
+    /// generation-only `WorldGen` statics, so it rides the loading screen's
+    /// generation flags, never the persisted `world.seeds`.
     #[test]
     fn c0208_game_menu_bg_style_override() {
         use tr_core::seeds::{MicroSeedFlags, SeedFlags};
+        use ui::world_load::WorldLoadFlags;
+        fn load_style(app: &mut App, flags: WorldLoadFlags) -> i32 {
+            let mut state = ui::world_load::WorldLoadState::new();
+            state.flags = flags;
+            app.enter_front(FrontScreen::WorldLoad(Box::new(state)));
+            app.update_bg_visibility();
+            app.bg_style
+        }
         let mut app = flow_app(Some(FrontScreen::WorldSelect), vec![], vec![]);
         app.world.day_time = true;
         // The startup instant counter (`Main.cs:816`) overrides the menu
@@ -13897,25 +15105,136 @@ mod f092_audit3_tests {
         app.world.seeds = SeedFlags::from(SeedFlags::NOT_THE_BEES | SeedFlags::REMIX);
         app.update_bg_visibility();
         assert_eq!(app.bg_style, 0, "remix cancels the bees style");
-        app.world.seeds = SeedFlags::from(SeedFlags::DRUNK);
-        app.update_bg_visibility();
-        assert_eq!(app.bg_style, 9, "plain drunk -> 9");
+        // A07-0044: persisted DRUNK/vampirism outside generation leave the
+        // block at the base arm (`WorldGen.drunkWorldGen` is false there).
         app.world.seeds = SeedFlags::from(SeedFlags::DRUNK | SeedFlags::TENTH_ANNIVERSARY);
-        app.update_bg_visibility();
-        assert_eq!(app.bg_style, 6, "onlyShimmerOceanWorldsGeneration -> 6");
-        app.world.seeds = SeedFlags::from(
-            SeedFlags::DRUNK | SeedFlags::TENTH_ANNIVERSARY | SeedFlags::REMIX,
-        );
-        app.update_bg_visibility();
-        assert_eq!(app.bg_style, 9, "remix blocks shimmer ocean -> drunk 9");
-        app.world.seeds = SeedFlags::from(SeedFlags::DRUNK);
         app.world.micro_seeds = MicroSeedFlags::from(MicroSeedFlags::VAMPIRISM);
         app.update_bg_visibility();
-        assert_eq!(app.bg_style, 8, "vampireSeed -> 8");
-        app.world.seeds = SeedFlags::from(SeedFlags::DRUNK | SeedFlags::NOT_THE_BEES);
-        app.world.micro_seeds = MicroSeedFlags::none();
-        app.update_bg_visibility();
-        assert_eq!(app.bg_style, 3, "drunk + WorldGen.notTheBees -> 3");
+        assert_eq!(
+            app.bg_style, 0,
+            "persisted DRUNK does not override the menu bg"
+        );
+        // The loading screen's generation flags (no job -> display booleans).
+        assert_eq!(
+            load_style(
+                &mut app,
+                WorldLoadFlags {
+                    drunk_world_gen: true,
+                    ..Default::default()
+                }
+            ),
+            9,
+            "drunk generation -> 9"
+        );
+        assert_eq!(
+            load_style(
+                &mut app,
+                WorldLoadFlags {
+                    drunk_world_gen: true,
+                    tenth_anniversary_world_gen: true,
+                    ..Default::default()
+                }
+            ),
+            6,
+            "onlyShimmerOceanWorldsGeneration -> 6"
+        );
+        assert_eq!(
+            load_style(
+                &mut app,
+                WorldLoadFlags {
+                    drunk_world_gen: true,
+                    tenth_anniversary_world_gen: true,
+                    not_the_bees: true,
+                    ..Default::default()
+                }
+            ),
+            3,
+            "drunk + WorldGen.notTheBees -> 3"
+        );
+        assert_eq!(
+            load_style(&mut app, WorldLoadFlags::default()),
+            0,
+            "loading screen without generation flags -> base 0"
+        );
+    }
+
+    /// A07-0044 / `Main.cs:65734-65761`: the drunk-family override checks the
+    /// generation-only statics (`WorldGen.drunkWorldGen` + the shimmer getter
+    /// over the WorldGen flags, `SecretSeed.InitializeSecretSeeds`'s
+    /// `Main.vampireSeed`, `WorldGen.notTheBees`); the base arm stays on the
+    /// persisted `notTheBeesWorld && !remixWorld` flags. Returns
+    /// `(preferredBGStyleForPlayer, bgStyle)`.
+    #[test]
+    fn a07_0044_menu_drunk_bg_override_only_from_generation_flags() {
+        use tr_core::seeds::SeedFlags;
+        let s = |bits: u16| SeedFlags::from(bits);
+        let drunk = s(SeedFlags::DRUNK);
+        let drunk_tenth = s(SeedFlags::DRUNK | SeedFlags::TENTH_ANNIVERSARY);
+        // No generation (`gen` empty): even persisted DRUNK/vampire stays base.
+        assert_eq!(App::menu_bg_style(true, drunk_tenth, s(0), true), (0, 0));
+        assert_eq!(App::menu_bg_style(false, drunk, s(0), true), (1, 1));
+        assert_eq!(
+            App::menu_bg_style(true, s(SeedFlags::NOT_THE_BEES), s(0), true),
+            (3, 3)
+        );
+        assert_eq!(
+            App::menu_bg_style(
+                true,
+                s(SeedFlags::NOT_THE_BEES | SeedFlags::REMIX),
+                s(0),
+                true
+            ),
+            (0, 0)
+        );
+        // During generation the WorldGen statics decide the drawn style; the
+        // preferred style stays on the base arm (`Main.cs:65742` before 65743).
+        assert_eq!(App::menu_bg_style(true, s(0), drunk, false), (0, 9));
+        assert_eq!(
+            App::menu_bg_style(false, drunk, drunk, false),
+            (1, 9),
+            "drunk override beats night; preferred stays 1"
+        );
+        assert_eq!(App::menu_bg_style(true, s(0), drunk_tenth, false), (0, 6));
+        assert_eq!(
+            App::menu_bg_style(
+                true,
+                s(0),
+                s(SeedFlags::DRUNK | SeedFlags::TENTH_ANNIVERSARY | SeedFlags::REMIX),
+                false
+            ),
+            (0, 9),
+            "remix blocks shimmer ocean -> drunk 9"
+        );
+        assert_eq!(
+            App::menu_bg_style(
+                true,
+                s(0),
+                s(SeedFlags::DRUNK | SeedFlags::TENTH_ANNIVERSARY | SeedFlags::ZENITH),
+                false
+            ),
+            (0, 9),
+            "everything/zenith blocks shimmer ocean"
+        );
+        assert_eq!(
+            App::menu_bg_style(true, s(0), drunk, true),
+            (0, 8),
+            "vampireSeed -> 8"
+        );
+        assert_eq!(
+            App::menu_bg_style(
+                true,
+                s(0),
+                s(SeedFlags::DRUNK | SeedFlags::NOT_THE_BEES),
+                false
+            ),
+            (0, 3),
+            "drunk + WorldGen.notTheBees -> 3"
+        );
+        assert_eq!(
+            App::menu_bg_style(true, s(SeedFlags::NOT_THE_BEES), drunk, false),
+            (3, 9),
+            "drunk generation overrides the persisted bees base 3"
+        );
     }
 
     /// Audit 4 c2231/c2240: `Main.cs:65763-65768` runs the
@@ -13925,10 +15244,16 @@ mod f092_audit3_tests {
     /// override) and the transition speed is 1f, not 0.02f.
     #[test]
     fn c2240_menu_instant_counter_drains_and_overrides_the_menu_style() {
-        use tr_core::seeds::SeedFlags;
-        let mut app = flow_app(Some(FrontScreen::WorldSelect), vec![], vec![]);
+        // A07-0044: the drunk override is driven by generation flags, i.e. the
+        // loading screen's `WorldLoadFlags` (`WorldGen.drunkWorldGen`).
+        let mut state = ui::world_load::WorldLoadState::new();
+        state.flags.drunk_world_gen = true;
+        let mut app = flow_app(
+            Some(FrontScreen::WorldLoad(Box::new(state))),
+            vec![],
+            vec![],
+        );
         app.world.day_time = true;
-        app.world.seeds = SeedFlags::from(SeedFlags::DRUNK);
         app.bg_alpha_front = [0.0; 16];
         app.bg_alpha_far = [0.0; 16];
         assert_eq!(app.bg_instant, 2, "Main.cs:816");
@@ -14243,6 +15568,9 @@ mod f212_audit3_tests {
         app.shop_npc = None;
         app.inventory_open = true;
         app.in_reforge_menu = true;
+        // A09-0063: the C# reforge gate closes on `talkNPC == -1`
+        // (`Main.cs:42667`); an open menu holds a live talk latch.
+        app.talk_npc = Some(0);
         app.reforge_slot = ItemSlot {
             kind: 1, // the Iron Pickaxe
             name: "Iron Pickaxe",
@@ -14300,6 +15628,7 @@ mod f212_audit3_tests {
         let mut app = flow_app(None, vec![], vec![]);
         app.camera = Vec2::new(100.0, 200.0);
         app.zoom = 1.0;
+        app.last_draw_zoom = 1.0;
         let screen = Vec2::new(1280.0, 720.0); // ForcedMinimumZoom stays 1.0
         app.mouse_pos = Vec2::new(640.0 + 10.7, 360.0 + 5.4);
         // The pointer truncates first: (650.7, 365.4) -> (650, 365); at zoom 1
@@ -14310,6 +15639,7 @@ mod f212_audit3_tests {
         // / 1.5 = (6.67, 3.33) -> (646.67, 363.33) -> int (646, 363).
         // Dividing the fractional pointer first would give 647.
         app.zoom = 1.5;
+        app.last_draw_zoom = 1.5; // A09-0057: the update pass uses the last draw's zoom
         assert_eq!(app.mouse_world(screen), Vec2::new(106.0, 203.0));
     }
 
@@ -14744,6 +16074,204 @@ mod f212_audit3_tests {
     }
 }
 
+/// Audit-09 MED/LOW wave fix6 — package M490 (`A09-0068`..`A09-0072`).
+#[cfg(test)]
+mod a09_m490_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+
+    /// A09-0068 — Host & Play (the port's `NetRole::Host`) is a C# client
+    /// (`Main.netMode == 1`, `Main.cs:3121`): `ShouldPVPDraw` and
+    /// `ShouldTeamSelectDraw` are true, so the PVP/team icons draw and click.
+    #[test]
+    fn a09_0068_host_and_play_draws_and_clicks_pvp_icons() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.pvp_icons_forced = false;
+        assert!(matches!(app.net, NetRole::Off));
+        assert!(!app.pvp_icon_state().pvp_draw, "SP draws no PVP icons");
+        app.net = NetRole::Host(
+            crate::net::Server::start(0, String::new()).expect("ephemeral listen host"),
+        );
+        assert!(!app.is_client(), "Host is not the Client role");
+        let state = app.pvp_icon_state();
+        assert!(
+            state.pvp_draw,
+            "Host & Play draws the PVP icon (`Main.cs:3121`, netMode == 1)"
+        );
+        assert!(
+            state.team_select_draw,
+            "ShouldTeamSelectDraw follows ShouldPVPDraw (`Main.cs:3123-3133`)"
+        );
+    }
+
+    /// A09-0069 — `swap_world` carries the process-lifetime clocks/animation
+    /// state the C# never resets on `LoadWorld`: the `GlobalTimeWrappedHourly`
+    /// wall-clock anchor (`Main.cs:17120`), `timeForVisualEffects`
+    /// (`Main.cs:17437-17439`), `_ambientWindSys` (`Main.cs:2491`) and
+    /// `musicPitch` (`Main.cs:778`).
+    #[test]
+    fn a09_0069_swap_world_carries_process_clocks_wind_and_pitch() {
+        let src = include_str!("mod.rs");
+        let swap_at = src.find("pub(crate) fn swap_world(").expect("swap_world");
+        let new_at = src.find("pub(crate) fn new(").expect("App::new");
+        let body = &src[swap_at..new_at];
+        let assign = body.find("*self = App::new(").expect("the rebuild");
+        let (before, after) = body.split_at(assign);
+        for (name, restore) in [
+            (
+                "carried_anim_clock_anchor",
+                "self.anim_clock_anchor = carried_anim_clock_anchor;",
+            ),
+            (
+                "carried_time_for_visuals",
+                "self.time_for_visuals = carried_time_for_visuals;",
+            ),
+            (
+                "carried_ambient_wind",
+                "self.ambient_wind = carried_ambient_wind;",
+            ),
+            ("carried_music_pitch", "self.music_pitch = carried_music_pitch;"),
+        ] {
+            assert!(
+                before.contains(&format!("let {name} =")),
+                "swap_world takes {name} before App::new"
+            );
+            assert!(
+                after.contains(restore),
+                "swap_world restores {name} after App::new"
+            );
+        }
+    }
+
+    /// A09-0070 — `WorldFile.cs:781` `NPC.setFireFlyChance()` runs outside
+    /// every `SwapRandom`; `WorldGen.genRand` is `Main.rand`
+    /// (`WorldGen.cs:4349`, `NPC.cs:94641-94659`), so the load roll (swap
+    /// replay + `App::new`) draws on the bare `Main.rand` stand-in
+    /// (`rngs.global()`), not on `UpdateTime`. Only the nightly prelude keeps
+    /// the `UpdateTime` stream (`Main.cs:67065`).
+    #[test]
+    fn a09_0070_load_firefly_rolls_draw_on_global_not_update_time() {
+        let src = include_str!("mod.rs");
+        let swap_at = src.find("pub(crate) fn swap_world(").expect("swap_world");
+        let new_at = src.find("pub(crate) fn new(").expect("App::new");
+        let swap_body = &src[swap_at..new_at];
+        let replay_at = swap_body.find("set_firefly_chances(").expect("swap replay");
+        let replay = &swap_body[replay_at..(replay_at + 160).min(swap_body.len())];
+        assert!(
+            replay.contains("self.rngs.global()"),
+            "swap_world replays firefly on the carried bare Main.rand"
+        );
+        assert!(!replay.contains("UpdateTime"), "not the UpdateTime stream");
+        // CRLF-safe: the source file uses `\r\n` line endings.
+        let new_end = new_at
+            + src[new_at..]
+                .find("\n}\r\n")
+                .or_else(|| src[new_at..].find("\n}\n"))
+                .expect("impl end");
+        let new_body = &src[new_at..new_end];
+        let load_at = new_body
+            .find("set_firefly_chances(")
+            .expect("App::new load roll");
+        let load = &new_body[load_at..(load_at + 160).min(new_body.len())];
+        assert!(
+            load.contains("rngs.global()"),
+            "App::new load roll draws on the bare Main.rand"
+        );
+        assert!(!load.contains("UpdateTime"), "not the UpdateTime stream");
+        let clock = include_str!("../world_sim/clock.rs");
+        let night_at = clock
+            .find("fn start_night_prelude(")
+            .expect("start_night_prelude");
+        let night = &clock[night_at..(night_at + 6000).min(clock.len())];
+        assert!(
+            night.contains("set_firefly_chances(&mut app.world, rng)"),
+            "the nightly prelude keeps the UpdateTime stream"
+        );
+    }
+
+    /// A09-0071 — the no-world front-end sentinel (`load_world("")`,
+    /// `World::new("", 8401, 2401)`, default `num_clouds == 0`) is not a
+    /// generated world: `App::new` keeps the ctor's 200 clouds
+    /// (`Main.cs:1358`, `:11179`; docs/ANALYSIS.md:3394) instead of copying 0.
+    #[test]
+    fn a09_0071_front_end_sentinel_keeps_the_200_cloud_deck() {
+        let (world, sections) = load_world(&front_end_world_path()).expect("sentinel loads");
+        assert_eq!(world.num_clouds, 0, "sentinel World::new default");
+        assert!(!sections.loaded, "the sentinel is not a loaded world");
+        assert_eq!(
+            crate::cloud::CloudField::new(world.seed).num_clouds,
+            200,
+            "the ctor default is 200"
+        );
+        let src = include_str!("mod.rs");
+        let gate_at = src
+            .find("if !is_front_end_world_path(&world_path) {")
+            .expect("front-end sentinel gate");
+        let gate = &src[gate_at..(gate_at + 140).min(src.len())];
+        assert!(
+            gate.contains("cloud_field.num_clouds = world.num_clouds.max(0);"),
+            "the world.num_clouds copy is gated off the front-end sentinel"
+        );
+    }
+
+    /// A09-0072 — `NamedRngs` exists before the cloud load rolls: `cloudBGActive`
+    /// (`WorldFile.cs:2170`, `LoadWorldFlags` after the `.plr` load) and
+    /// `weatherCounter` (`:777`, load tail) draw on `rngs.global()` through
+    /// `load_from_world` / `arm_weather_counter`; the private
+    /// `LOAD_WEATHER_SEED` stream is gone.
+    #[test]
+    fn a09_0072_app_new_cloud_load_rolls_use_the_shared_global_stream() {
+        let src = include_str!("mod.rs");
+        let new_at = src.find("pub(crate) fn new(").expect("App::new");
+        // CRLF-safe: the source file uses `\r\n` line endings.
+        let new_end = new_at
+            + src[new_at..]
+                .find("\n}\r\n")
+                .or_else(|| src[new_at..].find("\n}\n"))
+                .expect("impl end");
+        let app_new = &src[new_at..new_end];
+        let rngs_at = app_new
+            .find("let mut rngs = NamedRngs::new(world.seed as i32);")
+            .expect("NamedRngs built in App::new");
+        let cloud_at = app_new
+            .find("let mut cloud_field = crate::cloud::CloudField::new(world.seed);")
+            .expect("CloudField built in App::new");
+        assert_eq!(
+            app_new
+                .matches("let mut rngs = NamedRngs::new(world.seed as i32);")
+                .count(),
+            1,
+            "one NamedRngs in App::new"
+        );
+        assert!(
+            rngs_at < cloud_at,
+            "NamedRngs is built before the cloud load rolls"
+        );
+        assert!(
+            app_new.contains("cloud_field.load_from_world(&world, rngs.global());"),
+            "cloudBGActive (`:2170`) draws on the bare global stream"
+        );
+        assert!(
+            app_new.contains("cloud_field.arm_weather_counter(rngs.global());"),
+            "weatherCounter (`:777`) draws on the bare global stream"
+        );
+        assert!(
+            !app_new.contains("arm_weather_counter(world.seed)"),
+            "no seed-only stand-in call remains"
+        );
+        let cloud_src = include_str!("../cloud.rs");
+        assert!(
+            !cloud_src.contains("LOAD_WEATHER_SEED"),
+            "the private LOAD_WEATHER_SEED stream is removed"
+        );
+        let flow_src = include_str!("flow.rs");
+        assert!(
+            flow_src.contains("cloud_field.arm_weather_counter(rngs.global())"),
+            "flow_app builds NamedRngs before arming the counter"
+        );
+    }
+}
+
 /// Audit 3 F616 tests (`c0200`, `13/a13-163`).
 #[cfg(test)]
 mod f616_audit3_tests {
@@ -14792,6 +16320,1104 @@ mod f616_audit3_tests {
             (ok.kind, ok.count, ok.prefix),
             (3507, 1, 65),
             "Copper Shortsword is prefixable; 65 passes TryGetPrefixStatMultipliers (:558)"
+        );
+    }
+}
+
+/// A09-0053/A09-0055/A09-0056/A09-0057 — audit-09 MED/LOW wave fix6, M487.
+#[cfg(test)]
+mod a09_m487_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+
+    /// A09-0053 — `ItemSlot.RecordLoadoutChange` (`ItemSlot.cs:2800-2803`)
+    /// stamps `Main.timeForVisualEffects` (ticks), not `anim_time * 60`.
+    #[test]
+    fn a09_0053_loadout_change_stamps_time_for_visuals() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(Player::spawn(&app.world));
+        // Focus-pause / fps drift makes the seconds clock and the tick
+        // counter disagree; the flash consumer compares against the ticks.
+        app.anim_time = 12.0;
+        app.time_for_visuals = 700.0;
+        assert!(app.try_switching_loadout(1));
+        assert_eq!(app.loadout_change_time, 700.0, "stamped with time_for_visuals");
+        assert_eq!(
+            ui::inventory::loadout_flash(
+                app.loadout_change_time,
+                app.time_for_visuals as f32,
+                true
+            ),
+            0.125,
+            "the flash starts at its peak on the switch tick"
+        );
+        // The wrapped visual clock (216000 % 216000) stamps 5, not > wrap.
+        app.time_for_visuals = 216000.0 + 5.0;
+        assert!(app.try_switching_loadout(0));
+        assert_eq!(app.loadout_change_time, 5.0);
+    }
+
+    /// A09-0055 — `PlayerInput.WritingText` (`PlayerInput.cs:1516-1519`) clears
+    /// the pressed keyboard list: map zoom/alpha, MapStyle and ViewZoom must
+    /// ignore held keyboard keys while a search bar owns the keyboard.
+    #[test]
+    fn a09_0055_map_and_zoom_keys_ignore_keyboard_while_text_input_active() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = tr_core::World::new("a09_55".into(), 260, 200);
+        app.map = Some(map::WorldMap::new(&app.world));
+        app.settings.map_enabled = true;
+        app.map_style = 1;
+        app.release_map_style = true;
+        app.keys.insert(KeyCode::Tab);
+        app.keys.insert(KeyCode::NumpadAdd);
+        app.keys.insert(KeyCode::Equal); // "OemPlus"
+        crate::ui::crafting::set_search_focused(true);
+        assert!(app.text_input_active(), "a focused search bar is WritingText");
+        let scale0 = app.map.as_ref().unwrap().minimap_scale;
+        app.update_minimap_zoom_keys();
+        app.update_map_style_keys();
+        app.update_view_zoom_keys();
+        let scale_search = app.map.as_ref().unwrap().minimap_scale;
+        let style_search = app.map_style;
+        let zoom_search = app.zoom;
+        crate::ui::crafting::set_search_focused(false);
+        assert_eq!(scale_search, scale0, "MapZoomIn silent while WritingText");
+        assert_eq!(style_search, 1, "Tab MapStyle does not cycle while WritingText");
+        assert_eq!(zoom_search, 1.0, "OemPlus ViewZoomIn ignored while WritingText");
+        // WritingText ends: the same held keys act.
+        app.update_minimap_zoom_keys();
+        app.update_map_style_keys();
+        app.update_view_zoom_keys();
+        assert_eq!(
+            app.map.as_ref().unwrap().minimap_scale,
+            scale0 * ui::minimap::ZOOM_IN_MULTIPLIER
+        );
+        assert_eq!(app.map_style, 2, "Tab cycles 1 -> 2 once text input ends");
+        assert!((app.zoom - 1.02).abs() < 1e-6, "OemPlus zooms in");
+    }
+
+    /// A09-0056 — `PlayerInput.cs:1506-1510`: with `Main.gameMenu &&
+    /// !WritingText` the active profile is `KeyboardUI`, which has no
+    /// `ViewZoomIn`/`ViewZoomOut` rows (`:2128-2145`); the world keeps
+    /// `Keyboard`.
+    #[test]
+    fn a09_0056_view_zoom_uses_keyboard_ui_profile_in_the_game_menu() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.menu = Some(crate::menu::Menu::new(
+            crate::settings::Settings::default(),
+            String::new(),
+        ));
+        app.keys.insert(KeyCode::Equal); // "OemPlus"
+        app.update_view_zoom_keys();
+        assert_eq!(app.zoom, 1.0, "KeyboardUI carries no ViewZoomIn row");
+        // A writing-text legacy page keeps the Keyboard profile, but
+        // WritingText clears the pressed keys (`PlayerInput.cs:1516-1519`).
+        app.menu.as_mut().unwrap().page = crate::menu::Page::JoinIp;
+        app.update_view_zoom_keys();
+        assert_eq!(app.zoom, 1.0, "WritingText clears the pressed keyboard list");
+        // The connecting overlay is not WritingText (`Main.cs:49948-49985`):
+        // still KeyboardUI (no zoom row), so the zoom stays put.
+        app.menu.as_mut().unwrap().connecting = true;
+        app.update_view_zoom_keys();
+        assert_eq!(app.zoom, 1.0, "connecting overlay is KeyboardUI");
+        // Leaving the menu returns to the gameplay Keyboard profile.
+        app.menu = None;
+        app.update_view_zoom_keys();
+        assert!((app.zoom - 1.02).abs() < 1e-6, "in-world OemPlus zooms in");
+    }
+
+    /// A09-0057 — the update pass (`Main.cs:18656-18660`) calls
+    /// `SetZoom_MouseInWorld` (`PlayerInput.cs:2570`) before this tick's zoom
+    /// keys reach the draw: it divides by the LAST draw's RenderZoom, not the
+    /// just-stepped `self.zoom`.
+    #[test]
+    fn a09_0057_mouse_world_and_icon_cache_read_the_last_draws_zoom() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let screen = Vec2::new(1280.0, 720.0); // ForcedMinimumZoom 1.0
+        app.camera = Vec2::ZERO;
+        app.zoom = 1.5; // the zoom key just stepped GameZoomTarget for the draw
+        app.last_draw_zoom = 1.0; // the previous draw's GameViewMatrix zoom
+        app.mouse_pos = Vec2::new(640.0 + 100.0, 360.0);
+        assert_eq!(
+            app.mouse_world(screen),
+            Vec2::new(100.0, 0.0),
+            "update pass divides by the previous draw's RenderZoom 1.0"
+        );
+        app.item_icon_cache_update(1234);
+        assert_eq!(app.item_icon_cache_pos, Vec2::new(740.0, 360.0));
+        // The draw writes the new zoom; the next update reads 1.5.
+        app.last_draw_zoom = 1.5;
+        assert_eq!(
+            app.mouse_world(screen),
+            Vec2::new(66.0, 0.0),
+            "100 / 1.5 = 66.67 -> (int) 66"
+        );
+        app.item_icon_cache_update(1234);
+        assert_eq!(app.item_icon_cache_pos, Vec2::new(706.0, 360.0));
+    }
+}
+
+/// A09-0063/A09-0064/A09-0065/A09-0066 — audit-09 MED/LOW wave fix6, M489.
+#[cfg(test)]
+mod a09_m489_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+
+    /// A09-0063 — `Main.cs:42667` force-closes `InReforgeMenu` on
+    /// `talkNPC == -1` (`dropItemCheck` returns the slot item).
+    #[test]
+    fn a09_0063_reforge_force_closes_when_the_talk_latch_clears() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.coins = 100_000;
+        app.inventory_open = true;
+        app.in_reforge_menu = true;
+        app.talk_npc = Some(0);
+        app.reforge_slot = ItemSlot {
+            kind: 1,
+            name: "Iron Pickaxe",
+            count: 1,
+            prefix: 0,
+        };
+        // Live talk + no shop/chest: the menu stays open and the slot keeps
+        // its item.
+        app.update_reforge_menu();
+        assert!(app.in_reforge_menu, "talkNPC >= 0 keeps the reforge menu open");
+        assert_eq!(app.reforge_slot.count, 1);
+        // `SetTalkNPC(-1)`: the next frame force-closes and returns the item.
+        app.talk_npc = None;
+        app.update_reforge_menu();
+        assert!(
+            !app.in_reforge_menu,
+            "talkNPC == -1 force-closes (Main.cs:42667)"
+        );
+        assert_eq!(app.reforge_slot.count, 0, "the slot item returned");
+        assert!(
+            app.inventory.iter().any(|sl| sl.kind == 1 && sl.count == 1),
+            "the pickaxe returned to the inventory via dropItemCheck"
+        );
+    }
+
+    /// A09-0064 — `Player.HealEffect` (`Player.cs:4514-4517`) sends one
+    /// `35 PlayerHeal` (`PlayerSend::Heal`) on a net client; SP sends none.
+    #[test]
+    fn a09_0064_nurse_heal_queues_player_heal_on_a_client_only() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let heal = |net: NetRole| -> (i32, Vec<crate::app::net_player_sync::PlayerSend>) {
+            let mut app = flow_app(None, vec![], vec![]);
+            let mut player = crate::player::Player::spawn(&app.world);
+            player.hp = player.max_hp / 2;
+            let missing = player.stat_life_max2 - player.hp;
+            app.player = Some(player);
+            app.coins = 100_000;
+            app.net = net;
+            app.net_player_outbox.clear();
+            assert!(app.nurse_heal(), "the paid heal succeeds");
+            (missing, app.net_player_outbox)
+        };
+        let server = crate::net::Server::start(0, String::new()).expect("ephemeral bind");
+        let (missing, out) = heal(NetRole::Client(
+            crate::net::Client::connect(server.addr()).expect("loopback connect"),
+        ));
+        assert_eq!(
+            out,
+            vec![crate::app::net_player_sync::PlayerSend::Heal {
+                amount: missing.clamp(0, i16::MAX as i32) as i16
+            }],
+            "a net client queues one 35 PlayerHeal with the missing amount"
+        );
+        let (_, sp_out) = heal(NetRole::Off);
+        assert!(sp_out.is_empty(), "single-player sends no 35 PlayerHeal");
+    }
+
+    /// A09-0065 — `CanPauseGame`'s autoPause arm `InGameUI.IsVisible`
+    /// (`Main.cs:17601`) catches the emote wheel and the debug
+    /// command/loadout overlays (`IngameFancyUI.OpenUIState`).
+    #[test]
+    fn a09_0065_autopause_pauses_on_the_emote_wheel_and_debug_overlays() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.settings.auto_pause = true;
+        app.emotes.menu_open = true;
+        assert!(app.can_pause_game(), "autoPause + emote wheel pauses");
+        app.settings.auto_pause = false;
+        assert!(
+            !app.can_pause_game(),
+            "without autoPause the emote wheel is not a named pause state"
+        );
+        app.emotes.menu_open = false;
+        app.settings.auto_pause = true;
+        app.debug_commands_open = true;
+        assert!(
+            app.can_pause_game(),
+            "autoPause + debug commands overlay pauses"
+        );
+        app.debug_commands_open = false;
+        app.debug_loadouts_open = true;
+        assert!(
+            app.can_pause_game(),
+            "autoPause + debug loadouts overlay pauses"
+        );
+        app.settings.auto_pause = false;
+        assert!(
+            !app.can_pause_game(),
+            "without autoPause neither debug overlay pauses"
+        );
+        app.debug_loadouts_open = false;
+        assert!(!app.can_pause_game());
+    }
+
+    /// A09-0066 — `Main.cs:17600` `LocalPlayer.sign >= 0` in the autoPause
+    /// arm is the live open-sign latch (`Player::sign`), not only the keyboard
+    /// editor.
+    #[test]
+    fn a09_0066_autopause_pauses_on_an_open_sign() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(Player::spawn(&app.world));
+        app.settings.auto_pause = true;
+        assert!(!app.can_pause_game(), "no open sign never pauses");
+        app.player.as_mut().unwrap().sign = 3;
+        assert!(
+            app.can_pause_game(),
+            "autoPause + open sign (sign >= 0) pauses"
+        );
+        app.settings.auto_pause = false;
+        assert!(!app.can_pause_game(), "the sign is only in the autoPause arm");
+    }
+}
+
+/// A09-0058/A09-0059/A09-0060/A09-0061/A09-0062 — audit-09 MED wave fix6, M488.
+#[cfg(test)]
+mod a09_m488_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+
+    /// A09-0058 — `Main.DrawBG` (`Main.cs:65726-65740`): the in-world virtual
+    /// keyboard (`Main.InGameUI`) is not `Main.gameMenu`; it must keep the
+    /// world background and the normal bgDelay instead of the menu override.
+    #[test]
+    fn a09_0058_in_world_keyboard_is_not_game_menu_in_bg_visibility() {
+        let req = || ui::keyboard::Request {
+            label: String::new(),
+            initial: String::new(),
+            allow_empty: true,
+            max_length: 100,
+            context: ui::keyboard::Context::Text,
+        };
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world.day_time = false;
+        app.scene_metrics.zone_beach = false;
+        app.scene_metrics.zone_glowshroom = false;
+        app.scene_metrics.zone_desert = false;
+        app.scene_metrics.zone_hallow = false;
+        app.scene_metrics.zone_corrupt = false;
+        app.scene_metrics.zone_crimson = false;
+        app.scene_metrics.zone_jungle = false;
+        app.scene_metrics.zone_snow = false;
+        app.bg_style = 3;
+        app.bg_delay = 5;
+        app.bg_instant = 0;
+        app.open_keyboard_with_tail(req(), None, KeyboardTail::SignEdit);
+        app.update_bg_visibility();
+        assert_eq!(app.bg_style, 3, "in-world keyboard keeps the world bg style");
+        assert_eq!(app.bg_delay, 6, "the ordinary delay step ran, not the 1000 pin");
+        // A front-end keyboard (not in-world) is still gameMenu.
+        let mut menu_app = flow_app(None, vec![], vec![]);
+        menu_app.world.day_time = false;
+        menu_app.bg_style = 3;
+        menu_app.bg_instant = 0;
+        menu_app.open_keyboard(req(), FrontScreen::CharSelect);
+        menu_app.update_bg_visibility();
+        assert_eq!(menu_app.bg_style, 1, "night gameMenu forces bgStyle 1");
+    }
+
+    /// A09-0059 — shop and reforge menu close when `talkNPC == -1`
+    /// (`Main.cs:42878`, `Main.cs:42667`), and the savings latch resets
+    /// (`ItemSlot.cs:516-521`).
+    #[test]
+    fn a09_0059_talk_end_closes_shop_and_savings_latch() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.inventory_open = true;
+        app.shop_npc = Some(0);
+        app.talk_npc = Some(0);
+        app.custom_currency_for_savings = 3817;
+        app.update_shop_close();
+        assert_eq!(app.shop_npc, Some(0), "a live talk keeps the shop open");
+        app.talk_npc = None;
+        app.update_shop_close();
+        assert_eq!(app.shop_npc, None, "talkNPC == -1 closes the shop");
+        assert_eq!(
+            app.custom_currency_for_savings,
+            crate::custom_currency::CURRENCY_NONE,
+            "the savings latch resets with the talk"
+        );
+        app.custom_currency_for_savings = 3817;
+        app.update_shop_savings_latch();
+        assert_eq!(
+            app.custom_currency_for_savings,
+            crate::custom_currency::CURRENCY_NONE
+        );
+        // Reforge menu: live talk keeps it, the talk end force-closes and returns.
+        let mut r = flow_app(None, vec![], vec![]);
+        r.inventory_open = true;
+        r.in_reforge_menu = true;
+        r.talk_npc = Some(0);
+        r.reforge_slot = ItemSlot {
+            kind: 1,
+            name: registry::name(1),
+            count: 1,
+            prefix: 0,
+        };
+        r.update_reforge_menu();
+        assert!(r.in_reforge_menu, "live talk keeps the reforge menu open");
+        r.talk_npc = None;
+        r.update_reforge_menu();
+        assert!(!r.in_reforge_menu, "talkNPC == -1 closes the reforge menu");
+        assert_eq!(r.reforge_slot.count, 0, "the slot item returned");
+        assert!(
+            r.inventory.iter().any(|sl| sl.kind == 1 && sl.count == 1),
+            "the item went back to the inventory"
+        );
+    }
+
+    /// A09-0060 — `Player.SetTalkNPC` (`Player.cs:4379`): the max-happiness
+    /// achievement gate reads `npc.homeless`, not `home.is_some()`.
+    #[test]
+    fn a09_0060_talk_happiness_gate_uses_homeless_flag_not_home_coords() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let completed = |app: &App| {
+            app.achievements
+                .list
+                .iter()
+                .any(|a| a.name == "TALK_TO_NPC_AT_MAX_HAPPINESS" && a.completed)
+        };
+        // A homeless NPC with stale home coords never awards it.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(Player::spawn(&app.world));
+        let mut nurse = Npc::new(NpcKind::Nurse, 32.0, 100.0, 1, 0.0);
+        nurse.hp = nurse.max_hp;
+        nurse.home = Some((2, 6));
+        nurse.homeless = true;
+        app.npcs.push(nurse);
+        app.set_talk_npc(Some(0));
+        assert_eq!(app.shopping_settings.price_adjustment, 1.5);
+        assert!(!completed(&app), "homeless NPC refuses the achievement");
+        // Not homeless with home=None: housed per npc.homeless, and the loved
+        // Arms Dealer + Princess beside the (-1,-1) anchor land at 0.79.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(Player::spawn(&app.world));
+        let mut nurse = Npc::new(NpcKind::Nurse, 0.0, 0.0, 1, 0.0);
+        nurse.hp = nurse.max_hp;
+        nurse.home = None;
+        nurse.homeless = false;
+        app.npcs.push(nurse);
+        let mut arms = Npc::new(NpcKind::ArmsDealer, 0.0, 0.0, 1, 0.0);
+        arms.hp = arms.max_hp;
+        arms.home = Some((0, 0));
+        app.npcs.push(arms);
+        let mut princess = Npc::new(NpcKind::Princess, 0.0, 0.0, 1, 0.0);
+        princess.hp = princess.max_hp;
+        princess.home = Some((0, 0));
+        app.npcs.push(princess);
+        app.set_talk_npc(Some(0));
+        assert!(
+            app.shopping_settings.price_adjustment <= 0.82,
+            "mood {} should be <= 0.82",
+            app.shopping_settings.price_adjustment
+        );
+        assert!(
+            completed(&app),
+            "homeless=false with home=None must award the achievement"
+        );
+    }
+
+    /// A09-0061 — `Player.GetItem` (`Player.cs:39764-39783`, `:39951`):
+    /// favorited incoming items scan empty slots forward and keep the bit.
+    #[test]
+    fn a09_0061_return_reforge_keeps_favorite_and_scans_forward() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.inventory[0] = ItemSlot {
+            kind: 3,
+            name: registry::name(3),
+            count: 1,
+            prefix: 0,
+        };
+        app.reforge_slot = ItemSlot {
+            kind: 38,
+            name: registry::name(38),
+            count: 1,
+            prefix: 0,
+        };
+        app.reforge_favorite = true;
+        app.return_reforge_slot();
+        assert_eq!(
+            (app.inventory[1].kind, app.inventory[1].count),
+            (38, 1),
+            "favorited return fills the first empty slot forward"
+        );
+        assert!(
+            app.favorite_slots.contains(&1),
+            "the favorited bit follows the returned item"
+        );
+        // Unfavorited: reverse empty scan (last grid slot), no favorite bit.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.reforge_slot = ItemSlot {
+            kind: 38,
+            name: registry::name(38),
+            count: 1,
+            prefix: 0,
+        };
+        app.reforge_favorite = false;
+        app.return_reforge_slot();
+        assert_eq!(app.inventory[INV - 1].kind, 38, "unfavorited scans reverse");
+        assert!(!app.favorite_slots.contains(&(INV - 1)));
+        // Closed inventory returns the favorited cursor stack the same way.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(Player::spawn(&app.world));
+        app.inventory_open = false;
+        app.mouse_item = ItemSlot {
+            kind: 38,
+            name: registry::name(38),
+            count: 1,
+            prefix: 0,
+        };
+        app.mouse_favorited = true;
+        crate::world_sim::items::drop_item_check(&mut app, false);
+        assert_eq!(app.inventory[0].kind, 38);
+        assert!(app.favorite_slots.contains(&0));
+        assert!(!app.mouse_favorited);
+    }
+
+    /// A09-0062 — `return_reforge_slot`'s overflow keeps the
+    /// `ReserveForLocalPlayer` enemy grab delay at the full 400-slot pool
+    /// (`Item.cs:41949-41952`).
+    #[test]
+    fn a09_0062_return_reforge_overflow_applies_enemy_grab_delay_at_400() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let filler = ItemSlot {
+            kind: 3,
+            name: registry::name(3),
+            count: 1,
+            prefix: 0,
+        };
+        for s in app.inventory.iter_mut() {
+            *s = filler;
+        }
+        for s in app.equip.coins.iter_mut() {
+            *s = filler;
+        }
+        for s in app.equip.ammo.iter_mut() {
+            *s = filler;
+        }
+        app.items = (0..400)
+            .map(|i| ItemDrop::new(3, 1, 0, 100.0 + i as f32, 100.0, 0.0, 0.0, 0.0))
+            .collect();
+        app.reforge_slot = ItemSlot {
+            kind: 38,
+            name: registry::name(38),
+            count: 1,
+            prefix: 0,
+        };
+        app.return_reforge_slot();
+        assert_eq!(app.reforge_slot.count, 0, "the slot item left");
+        assert_eq!(app.items.len(), 401, "the pool overflowed to slot 400");
+        assert_eq!(app.items[400].kind, 38);
+        assert_eq!(
+            app.items[400].enemy_grab_delay_time,
+            crate::item::DEFAULT_GRAB_DELAY,
+            "ReserveForLocalPlayer applies the grab delay to the returned slot"
+        );
+    }
+}
+
+/// A09-0078/A09-0079/A09-0080/A09-0234/A09-0235 — audit-09 MED/LOW wave
+/// fix6, M492.
+#[cfg(test)]
+mod a09_m492_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+
+    /// A09-0078 — `WorldFile.cs:781`'s `NPC.setFireFlyChance()` draws on the
+    /// bare `Main.rand` (`rngs.global()`) and BEFORE `OnWorldLoad` builds the
+    /// `AmbienceServer` (`AmbienceServer.cs:133`), so the global stream sees
+    /// the firefly roll first and then the `Next(600, 7200)`; the load must
+    /// not touch the `UpdateTime` stream (that one is only for the nightly
+    /// `start_night_prelude`).
+    #[test]
+    fn a09_0078_load_firefly_roll_precedes_ambience_on_global() {
+        let _env = crate::app::tr_hooks::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut world = World::new("firefly".into(), 200, 300);
+        world.world_surface = 200.0;
+        world.rock_layer = 240.0;
+        world.seed = 42;
+        world.compute_column_surface();
+        let mut app = App::new(
+            settings::Settings::default(),
+            world,
+            WorldSections::native(save::WorldSide::default()),
+            crate::test_world_helpers::test_scratch("m492-firefly").join("w.trwld"),
+            tr_render::Atlas::build(Vec::new(), 8192),
+            None,
+            assets::Lookups::default(),
+            (0, 0, 0, 0),
+            None,
+            audio::Audio::default(),
+            audio::MusicSystem::default(),
+        );
+        let mut probe_world = World::new("probe".into(), 8, 8);
+        let mut probe_rngs = NamedRngs::new(42);
+        // `WorldFile.cs:777` `Main.weatherCounter = WorldGen.genRand.Next(3600, 18000)`
+        // (A09-0072) draws on the bare `Main.rand` just before `:781`.
+        let _weather_counter = probe_rngs.global().next_range(3600, 18000);
+        crate::world_sim::clock::set_firefly_chances(&mut probe_world, probe_rngs.global());
+        let _amb = crate::ambience::Ambience::new_at_world_load(probe_rngs.global(), false);
+        assert_eq!(
+            app.world.firefly_chance, probe_world.firefly_chance,
+            "fireflyChance from the global roll"
+        );
+        assert_eq!(app.world.butterfly_chance, probe_world.butterfly_chance);
+        assert_eq!(app.world.stink_bug_chance, probe_world.stink_bug_chance);
+        assert_eq!(app.world.firefly_multiple, probe_world.firefly_multiple);
+        assert_eq!(
+            *app.rngs.global(),
+            *probe_rngs.global(),
+            "firefly roll then the ambience Next(600, 7200), both on global"
+        );
+        assert!(
+            !app.rngs.is_created(crate::app::RngKey::UpdateTime),
+            "the load-tail roll must not advance the UpdateTime stream"
+        );
+    }
+
+    /// A09-0079 — `WorldGen.cs:6779-6782` runs the `anglerWhoFinishedToday`
+    /// derive only for `Main.netMode == 0`; the port gates it on the resolved
+    /// `NetRole::Off` (`App::new`) and a host clears the single-player flags
+    /// (`start_hosting`, the in-process dedicated-server stand-in).
+    #[test]
+    fn a09_0079_angler_derive_is_single_player_only() {
+        let mut sp = World::new("sp".into(), 8, 8);
+        sp.angler_who_finished_today = vec!["Steve".into()];
+        derive_angler_on_load(true, &mut sp, "Steve");
+        assert!(sp.angler_quest_finished, "single player derives the flag");
+        assert!(sp.angler_quest_turned_in);
+        let mut mp = World::new("mp".into(), 8, 8);
+        mp.angler_who_finished_today = vec!["Steve".into()];
+        derive_angler_on_load(false, &mut mp, "Steve");
+        assert!(!mp.angler_quest_finished, "client/host skips the derive");
+        assert!(!mp.angler_quest_turned_in);
+        let src = include_str!("mod.rs");
+        let role_at = src
+            .find("let mut net_role = NetRole::Off;")
+            .expect("App::new resolves net_role");
+        let single_at = src
+            .find("let single_player_world_entry =")
+            .expect("App::new computes the single-player world-entry gate");
+        let gate = &src[single_at..single_at + 160];
+        assert!(
+            gate.contains("!hosting_swap") && gate.contains("join_target.is_none()"),
+            "the gate excludes Host & Play (`!hosting_swap`) and a pending auto-join"
+        );
+        let derive_at = src
+            .find("derive_angler_on_load(single_player_world_entry, &mut world, &player_name);")
+            .expect("App::new calls the gated derive");
+        assert!(
+            derive_at > single_at && single_at > role_at,
+            "the derive call must sit after the join connect, gated on single_player_world_entry"
+        );
+        let clicks = include_str!("clicks.rs");
+        let host_at = clicks.find("fn start_hosting(").expect("start_hosting");
+        let reset_at = clicks[host_at..]
+            .find("self.world.angler_quest_finished = false;")
+            .expect("host clears the single-player flag");
+        assert!(reset_at < 8000, "the host reset lives in start_hosting");
+    }
+
+    /// A09-0080 — the lazy atlas repack installs a brand-new `SpriteRenderer`
+    /// (empty world range), so `ensure_world_sheets` must also invalidate the
+    /// cached `WorldFrameKey`; otherwise a key-equal frame takes
+    /// `begin_frame_keep_world()` against the empty renderer and draws no
+    /// world pass.
+    #[test]
+    fn a09_0080_lazy_repack_invalidates_world_frame_cache() {
+        let src = include_str!("mod.rs");
+        let fn_at = src
+            .find("pub(crate) fn ensure_world_sheets(&mut self)")
+            .expect("ensure_world_sheets");
+        let body = &src[fn_at..];
+        let set_at = body
+            .find("self.renderer = Some(renderer);")
+            .expect("renderer install");
+        let invalidate_at = body[set_at..]
+            .find("self.world_key = None;")
+            .expect("world_key must be invalidated after the renderer swap");
+        assert!(
+            invalidate_at < 500,
+            "the world_key reset belongs right after the new renderer is installed"
+        );
+    }
+
+    /// A09-0234 — `ItemIconCacheUpdate` (`Main.cs:47756`) stores `MouseScreen`
+    /// built from the int `Main.mouseX/Y`, and `SetZoom_MouseInWorld`
+    /// (`PlayerInput.cs:2570-2573`) transforms that int; the fractional winit
+    /// pointer must truncate before the zoom divide, not after.
+    #[test]
+    fn a09_0234_item_icon_cache_truncates_pointer_before_zoom() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let (sw, sh) = app.screen_size();
+        let screen = Vec2::new(sw, sh);
+        let half = screen * 0.5;
+        app.last_draw_zoom = 1.5;
+        let zoom = app.update_render_zoom(screen);
+        assert!(zoom > 1.0, "the 1.5 zoom is active for this screen");
+        app.mouse_pos = half + Vec2::new(10.7, 5.4);
+        app.item_icon_cache_update(9);
+        let want = Vec2::new(
+            ((half.x + 10.0 / zoom) as i32) as f32,
+            ((half.y + 5.0 / zoom) as i32) as f32,
+        );
+        assert_eq!(
+            app.item_icon_cache_pos, want,
+            "the zoom transform consumes the truncated int pointer"
+        );
+        let fractional = Vec2::new(
+            ((half.x + 10.7 / zoom) as i32) as f32,
+            ((half.y + 5.4 / zoom) as i32) as f32,
+        );
+        assert_ne!(want, fractional, "this probe separates int-first from float-first");
+    }
+
+    /// A09-0235 — `Spawn_LoadOutChange` (`ParticleOrchestrator.cs:2381-2382`)
+    /// resolves `Main.player[IndexOfPlayerWhoInvokedThis]`; the local spawn's
+    /// `players` slice is `[self.player]` (index 0 = the local player), so a
+    /// client whose net slot `local_id` is non-zero must still emit its 40
+    /// type-16 + 5 type-43 dusts.
+    #[test]
+    fn a09_0235_loadout_change_dust_spawns_with_nonzero_local_id() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(Player::spawn(&app.world));
+        app.local_id = 7;
+        let before = app.dust.slots().iter().filter(|d| d.active).count();
+        let rng_before = app.rngs.global().clone();
+        assert!(app.try_switching_loadout(1));
+        let after = app.dust.slots().iter().filter(|d| d.active).count();
+        assert_eq!(
+            after - before,
+            45,
+            "40 type-16 + 5 type-43 LoadoutChange dusts for slot id 7"
+        );
+        assert_ne!(
+            *app.rngs.global(),
+            rng_before,
+            "the loadout dust roll advanced the global stream"
+        );
+    }
+}
+
+/// A09-0236/A09-0237/A09-0238/A09-0239/A09-0240 — audit-09 MED/LOW wave
+/// fix6, M493.
+#[cfg(test)]
+mod a09_m493_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+
+    /// A09-0236 — `DrawInterface_38_MouseCarriedObject` drops the carried
+    /// head while `MouseDisplayItem` (`Main.cs:3167-3177`: `FakeCursorItem.Item`
+    /// else `mouseItem`) is not air (`Main.cs:46349-46352`).
+    #[test]
+    fn a09_0236_fake_cursor_item_clears_the_mouse_npc_head() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.inventory_open = true;
+        let mut guide = crate::npc::Npc::new(crate::npc::NpcKind::Guide, 80.0, 80.0, 1, 0.0);
+        guide.hp = guide.max_hp;
+        let guide_type = guide.kind.net_id();
+        app.npcs.push(guide);
+        app.mouse_npc_index = 0;
+        app.mouse_npc_type = guide_type;
+        app.refresh_mouse_npc();
+        assert_eq!((app.mouse_npc_index, app.mouse_npc_type), (0, guide_type));
+        // The banner-claim fake cursor makes MouseDisplayItem non-air even
+        // with an empty Main.mouseItem.
+        app.fake_cursor.add(42, 1, 0);
+        app.refresh_mouse_npc();
+        assert_eq!(
+            (app.mouse_npc_index, app.mouse_npc_type),
+            (-1, -1),
+            "MouseDisplayItem fake cursor clears the NPC head"
+        );
+    }
+
+    /// A09-0237 + A09-0238 — the fullscreen-map drag anchor and delta read
+    /// the integer `Main.mouseX/Y` (`PlayerInput.cs:1426-1427`,
+    /// `Main.cs:56853-56864`), so the fractional winit pointer truncates.
+    #[test]
+    fn a09_0237_map_drag_truncates_the_cursor() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = tr_core::World::new("dragint".into(), 260, 200);
+        app.map = Some(map::WorldMap::new(&app.world));
+        app.map.as_mut().unwrap().open = true;
+        app.map.as_mut().unwrap().pos = [50.0, 50.0];
+        app.mine_down = true;
+        app.map_grab = Some([100.0, 100.0]);
+        let scale0 = app.map.as_ref().unwrap().scale;
+        app.mouse_pos = Vec2::new(140.9, 120.9);
+        app.update_map_input();
+        assert_eq!(
+            app.map_grab,
+            Some([140.0, 120.0]),
+            "the anchor stores truncated mouseX/mouseY"
+        );
+        let d0 = map::map_drag_delta([40.0, 20.0], scale0);
+        let pos = app.map.as_ref().unwrap().pos;
+        assert_eq!(pos, [50.0 + d0[0], 50.0 + d0[1]], "integer delta pans");
+        // Sub-pixel drift with the same integer cursor is no drag at all.
+        app.mouse_pos = Vec2::new(140.99, 120.01);
+        app.update_map_input();
+        assert_eq!(
+            app.map.as_ref().unwrap().pos,
+            pos,
+            "fractional sub-pixel drift does not pan"
+        );
+        assert_eq!(app.map_grab, Some([140.0, 120.0]));
+        // The next whole-pixel move uses only the integer delta.
+        let scale = app.map.as_ref().unwrap().scale;
+        app.mouse_pos = Vec2::new(150.2, 121.9);
+        app.update_map_input();
+        let d1 = map::map_drag_delta([10.0, 1.0], scale);
+        assert_eq!(
+            app.map.as_ref().unwrap().pos,
+            [pos[0] + d1[0], pos[1] + d1[1]]
+        );
+        assert_eq!(app.map_grab, Some([150.0, 121.0]));
+    }
+
+    /// A09-0239 — `UpdateViewZoomKeys` is gated on `!inFancyUI`
+    /// (`Main.cs:17078`); the debug commands/loadouts lists
+    /// (`ToolkitDebugCommands.cs:45`/`:887`) and the in-world worldgen debug
+    /// overlay (`UIWorldGenDebug.cs:855`) open via `IngameFancyUI.OpenUIState`.
+    #[test]
+    fn a09_0239_view_zoom_keys_blocked_by_debug_overlays() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.zoom = 1.0;
+        app.keys.insert(KeyCode::Equal); // "OemPlus" ViewZoomIn
+        app.debug_commands_open = true;
+        app.update_view_zoom_keys();
+        assert_eq!(app.zoom, 1.0, "debug commands overlay blocks the zoom keys");
+        app.debug_commands_open = false;
+        app.debug_loadouts_open = true;
+        app.update_view_zoom_keys();
+        assert_eq!(app.zoom, 1.0, "debug loadouts overlay blocks the zoom keys");
+        app.debug_loadouts_open = false;
+        app.worldgen_debug_open = true;
+        app.update_view_zoom_keys();
+        assert_eq!(app.zoom, 1.0, "worldgen debug overlay blocks the zoom keys");
+        app.worldgen_debug_open = false;
+        app.update_view_zoom_keys();
+        assert!((app.zoom - 1.02).abs() < 1e-6, "no overlay: OemPlus zooms in");
+    }
+
+    /// A09-0240 — `Main.MouseWorld` (`Main.cs:2946-2956`) mirrors Y under
+    /// reversed gravity: `result.Y = screenPosition.Y + screenHeight - mouseY`.
+    #[test]
+    fn a09_0240_mouse_world_mirrors_y_under_reversed_gravity() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(Player::spawn(&app.world));
+        assert_eq!(app.player.as_ref().unwrap().grav_dir, 1.0);
+        app.camera = Vec2::new(100.0, 200.0);
+        app.zoom = 1.0;
+        app.last_draw_zoom = 1.0;
+        let screen = Vec2::new(1280.0, 720.0);
+        app.mouse_pos = Vec2::new(640.0 + 10.7, 360.0 + 5.4);
+        assert_eq!(app.mouse_world(screen), Vec2::new(110.0, 205.0));
+        app.player.as_mut().unwrap().grav_dir = -1.0;
+        // screenPosition.Y = 200 - 360 = -160; mouseY = 365;
+        // result.Y = -160 + 720 - 365 = 195; X is unchanged.
+        assert_eq!(
+            app.mouse_world(screen),
+            Vec2::new(110.0, 195.0),
+            "gravDir == -1 mirrors Y around screenPosition + screenHeight"
+        );
+    }
+}
+
+/// A09-0243/A09-0245 — audit-09 MED/LOW wave fix6, M494.
+#[cfg(test)]
+mod a09_m494_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+
+    /// A09-0243 — `GetOrDropItem(reforgeItem, ReturnItemFromSlot)` plays the
+    /// Grab/Coin chime per accepted fill site (`Player.cs:39879-39881`;
+    /// `ReturnItemFromSlot` is NOT NoSound, `GetItemSettings.cs:17`) on the
+    /// bare-`Main.rand` global stream, and keeps the favorite bit (`:39951`).
+    #[test]
+    fn a09_0243_return_reforge_slot_plays_the_pickup_chime_on_the_global_stream() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.inventory = [crate::item::EMPTY_SLOT; crate::item::INV];
+        app.equip.coins = [crate::item::EMPTY_SLOT; crate::inv::COINS];
+        app.equip.ammo = [crate::item::EMPTY_SLOT; crate::inv::AMMO];
+        app.favorite_slots.clear();
+        app.reforge_slot = ItemSlot {
+            kind: 3,
+            name: crate::registry::name(3),
+            count: 1,
+            prefix: 0,
+        };
+        app.reforge_favorite = true;
+        let mut witness = app.rngs.global().clone();
+        let _ = witness.next_range(-10, 11); // case-7 Grab pitch (`LegacySoundPlayer.cs:725`)
+        let before = app.audio.played_count();
+        app.return_reforge_slot();
+        assert_eq!(
+            app.audio.played_count() - before,
+            1,
+            "one accepted fill site, one Grab chime"
+        );
+        assert_eq!(
+            app.rngs.global().peek(),
+            witness.peek(),
+            "the pitch draw rides the bare-Main.rand global stream"
+        );
+        assert!(
+            app.inventory[0].kind == 3 && app.inventory[0].count == 1,
+            "the item returned to the empty slot"
+        );
+        assert!(
+            app.favorite_slots.contains(&0),
+            "inventory[i] = returnItem keeps the favorite bit"
+        );
+        assert_eq!(app.reforge_slot.count, 0, "the slot is cleared");
+    }
+
+    /// A09-0245 — `Player.Spawn` (`Player.cs:37909-37924`) zeroes cameraX/Y,
+    /// raises mapTime to >= 5, sets instantBGTransitionCounter = 10 and arms
+    /// maxQ. `enter_loaded_world` is the port's Spawn tail.
+    #[test]
+    fn a09_0245_enter_loaded_world_runs_the_player_spawn_camera_map_and_maxq_writes() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.map = Some(map::WorldMap::new(&app.world));
+        assert_eq!(app.map.as_ref().unwrap().map_time(), 0, "fresh map starts at 0");
+        app.bg_instant = 0;
+        app.camera_state.camera_x = 5.0;
+        app.camera_state.camera_y = -8.0;
+        app.gfx_quality.max_q = false;
+        app.enter_loaded_world();
+        assert_eq!(app.bg_instant, 10, "instantBGTransitionCounter = 10");
+        assert_eq!(app.camera_state.camera_x, 0.0, "Main.cameraX = 0f");
+        assert_eq!(app.camera_state.camera_y, 0.0, "Main.cameraY = 0f");
+        assert_eq!(
+            app.map.as_ref().unwrap().map_time(),
+            5,
+            "if (mapTime < 5) mapTime = 5"
+        );
+        assert!(app.gfx_quality.max_q_armed(), "Main.maxQ = true");
+    }
+
+    /// A09-0242 — `Main.cs:63642-63644` pins `bgDelay = 1000` only for
+    /// `gameMenu || netMode == 2`; Host & Play is a `netMode == 1` client in
+    /// C# (A09-0068), so hosting must not pin the background delay: the style
+    /// change waits its 30/60 frames like any in-world client.
+    #[test]
+    fn a09_0242_host_does_not_pin_bg_delay() {
+        let server = crate::net::Server::start(0, String::new()).expect("ephemeral bind");
+        let mut app = flow_app(None, vec![], vec![]);
+        app.menu = None;
+        app.front = None;
+        app.net = NetRole::Host(server);
+        app.scene_metrics.zone_glowshroom = true; // preferred style 9
+        app.bg_style = 0; // forest -> not instant-swappable to 9
+        app.bg_delay = 0;
+        app.bg_instant = 0;
+        app.update_bg_visibility();
+        assert_eq!(app.preferred_bg_style(), 9, "glowshroom preferred");
+        assert_eq!(
+            app.bg_delay, 1,
+            "host frame accrues the 30-frame wait, not the pinned 1000"
+        );
+        assert_eq!(app.bg_style, 0, "the style does not snap on the first host frame");
+        // Same frame in single-player: identical delay path.
+        app.net = NetRole::Off;
+        app.bg_delay = 0;
+        app.bg_style = 0;
+        app.update_bg_visibility();
+        assert_eq!(app.bg_delay, 1, "host matches the single-player client delay");
+        assert_eq!(app.bg_style, 0);
+    }
+}
+
+/// A09-0251/A09-0252/A09-0255 — audit-09 MED/LOW wave fix6, M496.
+#[cfg(test)]
+mod a09_m496_tests {
+    use super::*;
+
+    /// A09-0251 — `WorldFile.cs:727`: pre-88 `.wld` files take the old loader
+    /// (`:3890-3930`) and never run the Version2 chest fix-ups; the block now
+    /// gates `from_wld_with_rng` / `fix_dresser_chests` on `version >= 88` and
+    /// sends older files through the raw `from_wld_v1_with_rng`.
+    #[test]
+    fn a09_0251_pre88_wld_uses_raw_chest_loader() {
+        let src = include_str!("mod.rs");
+        let start = src
+            .find("let world_chests = if sections.from_wld {")
+            .expect("chest load block");
+        let rel_end = src[start..]
+            .find("// The `.trwld`/fresh-world path")
+            .expect("end of wld chest arm");
+        let block = &src[start..start + rel_end];
+        let gate = block
+            .find("if sections.version >= 88 {")
+            .expect("version gate");
+        let v2 = block
+            .find("from_wld_with_rng(&sections.data.chests, rngs.global())")
+            .expect("Version2 loader");
+        let dresser = block
+            .find("fix_dresser_chests(&mut loaded, &world)")
+            .expect("dresser pass");
+        let v1 = block
+            .find("from_wld_v1_with_rng(&sections.data.chests, rngs.global())")
+            .expect("old-loader chest read");
+        assert!(
+            gate < v2 && v2 < dresser && dresser < v1,
+            "Version2 fix-ups sit behind the >= 88 gate; pre-88 uses the raw loader"
+        );
+    }
+
+    /// A09-0252 — `LoadChests:2795` prefix re-rolls draw on the live bare
+    /// `Main.rand` (`Item.cs:522`); the swap replays the Version2 chest build
+    /// on the carried `self.rngs.global()` after the cloud_bg_active roll and
+    /// before the `:777` weather counter (`App::new`'s throwaway registry is
+    /// discarded). The replay needs the records captured before `App::new`.
+    #[test]
+    fn a09_0252_swap_replays_wld_chest_prefix_rolls_in_csharp_order() {
+        let src = include_str!("mod.rs");
+        let start = src.find("pub(crate) fn swap_world").expect("swap_world");
+        let body = &src[start..];
+        let pos = |needle: &str| {
+            body.find(needle)
+                .unwrap_or_else(|| panic!("missing replay marker: {needle}"))
+        };
+        let capture = pos("let replay_wld_chests = sections");
+        let rebuild = pos("*self = App::new(");
+        let install = pos("self.rngs = carried_rngs;");
+        let cloud = pos("-self.rngs.global().next_range(8640, 86400) as f32;");
+        let chests = pos("crate::chest::from_wld_with_rng(records, self.rngs.global())");
+        let weather = pos("self.cloud_field.weather_counter = self.rngs.global().next_range(3600, 18000);");
+        assert!(capture < rebuild, "raw records captured before the rebuild");
+        assert!(
+            install < cloud && cloud < chests && chests < weather,
+            "replay on the carried global stream: cloud roll -> chests -> weather counter"
+        );
+
+        // Behaviour: a rejected no-op prefix consumes its re-roll draws from
+        // the passed stream (`Keen` on the Wooden Sword 24).
+        let rec = tr_core::wld::sections::WldChest {
+            x: 10,
+            y: 18,
+            name: String::new(),
+            max_items: 2,
+            slots: vec![tr_core::wld::sections::WldChestSlot {
+                stack: 4,
+                kind: 24,
+                prefix: 3,
+            }],
+        };
+        let mut rng = tr_core::UnifiedRandom::new(11);
+        let before = rng.peek();
+        let chests = crate::chest::from_wld_with_rng(&[rec], &mut rng);
+        assert_ne!(rng.peek(), before, "prefix re-roll advanced the live stream");
+        assert_eq!(chests[0].slots[0].prefix, 2);
+    }
+
+    /// A09-0255 — the crash report's `Evil:` field is the static
+    /// `WorldGenParam_Evil` (`WorldGen.cs:4214`, default -1); `LoadWorld` /
+    /// `SetAsActive` never overwrite it with the loaded header's evil.
+    #[test]
+    fn a09_0255_load_crash_context_reports_static_evil_minus_one() {
+        let src = include_str!("mod.rs");
+        let start = src.find("A09-0255").expect("A09-0255 comment");
+        let block = &src[start..start + 700.min(src.len() - start)];
+        assert!(block.contains("evil: -1,"), "static WorldGenParam_Evil default");
+        assert!(!block.contains("evil: if"), "not the loaded world's header evil");
+    }
+}
+
+/// A09-0246 — audit-09 MED/LOW wave fix6, M495.
+#[cfg(test)]
+mod a09_m495_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+
+    /// A09-0246 — `UIWorldSelect.OnDeactivate` (`UIWorldSelect.cs:147-151`)
+    /// clears `NewlyGeneratedWorld` when the world card's rename opens the
+    /// keyboard (`RenameButtonClick` → `Main.MenuUI.SetState(state)`,
+    /// `UIWorldListItem.cs:407-417`); the cancel round-trip keeps it cleared.
+    #[test]
+    fn a09_0246_keyboard_from_world_select_clears_newly_generated() {
+        let mut app = flow_app(Some(FrontScreen::WorldSelect), vec![], vec![]);
+        app.newly_generated_world = Some(std::path::PathBuf::from("Worlds/New.trwld"));
+        let back = Some(FrontScreen::WorldSelect);
+        app.open_keyboard_with_tail(
+            ui::keyboard::Request {
+                label: ui::keyboard::enter_world_name(),
+                initial: "New".into(),
+                allow_empty: true,
+                max_length: 27,
+                context: ui::keyboard::Context::Text,
+            },
+            back,
+            KeyboardTail::WorldRename,
+        );
+        assert!(
+            matches!(app.front, Some(FrontScreen::Keyboard(_))),
+            "the rename keyboard opens"
+        );
+        assert!(
+            app.newly_generated_world.is_none(),
+            "leaving UIWorldSelect runs OnDeactivate and clears NewlyGeneratedWorld"
+        );
+        assert_eq!(
+            app.front.as_ref().and_then(|f| match f {
+                FrontScreen::Keyboard(s) => s.back.clone(),
+                _ => None,
+            }),
+            Some(FrontScreen::WorldSelect)
+        );
+        app.keyboard_cancel();
+        assert_eq!(app.front, Some(FrontScreen::WorldSelect));
+        assert!(
+            app.newly_generated_world.is_none(),
+            "cancel back to the world select keeps the latch cleared"
+        );
+    }
+}
+
+/// A09-0155 — audit-09 MED/LOW wave fix6, M529.
+#[cfg(test)]
+mod a09_m529_tests {
+    /// `swap_world` restores the carried `NamedRngs` (a13-rng-01-2) and then
+    /// re-points its `world_seed` at the new world BEFORE any carried-stream
+    /// replay draw: otherwise streams first created after the swap (boot
+    /// sentinel world has seed 0) would keep seed 0 instead of the world's
+    /// seed (`Main.cs:6748`, `:3424`; `WorldGen.cs:11170`).
+    #[test]
+    fn a09_0155_swap_world_repoints_carried_rngs_to_new_world_seed() {
+        let src = include_str!("mod.rs");
+        let start = src.find("pub(crate) fn swap_world").expect("swap_world");
+        let body = &src[start..];
+        let install = body
+            .find("self.rngs = carried_rngs;")
+            .expect("carried registry install");
+        let after = &body[install..];
+        let set = after
+            .find("self.rngs.set_world_seed(self.world.seed as i32);")
+            .expect("swap must re-point the carried registry at the new world seed");
+        let cloud = after
+            .find("-self.rngs.global().next_range(8640, 86400) as f32;")
+            .expect("cloud replay on the carried global");
+        assert!(
+            set < cloud,
+            "world_seed is updated right after the registry lands back"
         );
     }
 }

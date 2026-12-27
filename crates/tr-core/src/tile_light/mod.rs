@@ -35,7 +35,7 @@ pub fn apply_wall_light(
     p: &LightParams,
     c: &mut [f32; 3],
 ) {
-    let blocked = light_blocked(tile, inv.block, p.draw_invisible_walls);
+    let blocked = light_blocked(tile, inv.block, p.draw_invisible_walls, p.day_time);
     let mut l = [0.0f32; 3];
     // The C# `flag` (`TileLightScanner.cs:172`): only walls 357 (`:181`) and
     // 175 (`:217`, painted arm) ever set it — every other glowing wall keeps
@@ -125,10 +125,24 @@ pub struct InvisibleBits {
 /// light-blocking tile blocks, except an `invisibleBlock` one — that blocks
 /// only while invisible blocks are being shown (`DrawInvisibleWalls`); hidden,
 /// light passes through it like air.
-pub fn light_blocked(tile: &Tile, invisible_block: bool, draw_invisible: bool) -> bool {
-    tile.active()
-        && crate::tiledata::TILE_BLOCK_LIGHT.has(tile.kind)
-        && (!invisible_block || draw_invisible)
+///
+/// `Main.tileBlockLight` is live, not just the generated table: `UpdateTime`
+/// toggles `tileBlockLight[718]` (StarCloud) every tick — `false` by day,
+/// `true` by night (`Main.cs:66996-67003`, A06-0044). The generator's
+/// `TILE_BLOCK_LIGHT` snapshot picks up the `= true` branch, so 718 is set
+/// there; the day branch must override it back to clear (A05-0102).
+pub fn light_blocked(
+    tile: &Tile,
+    invisible_block: bool,
+    draw_invisible: bool,
+    day_time: bool,
+) -> bool {
+    let blocks = if tile.kind == 718 {
+        !day_time
+    } else {
+        crate::tiledata::TILE_BLOCK_LIGHT.has(tile.kind)
+    };
+    tile.active() && blocks && (!invisible_block || draw_invisible)
 }
 
 /// Effective `Main.tileNoSunLight[kind]` after the static init
@@ -586,5 +600,45 @@ mod tests {
             (c2[2] - c[2] * 0.5).abs() < 1e-6,
             "boost must scale with shimmer_alpha: {c2:?} vs {c:?}"
         );
+    }
+
+    /// A06-0044: `Main.UpdateTime` toggles `tileBlockLight[718]` (StarCloud)
+    /// every tick — `false` by day, `true` by night (`Main.cs:66996-67003`) —
+    /// and `LightIsBlocked` (`TileLightScanner.cs:156`) reads that live value.
+    #[test]
+    fn a06_0044_star_cloud_blocks_light_only_at_night() {
+        let star_cloud = tile(718, 0, 0);
+        assert!(
+            !light_blocked(&star_cloud, false, false, true),
+            "StarCloud must not block light by day"
+        );
+        assert!(
+            light_blocked(&star_cloud, false, false, false),
+            "StarCloud must block light at night"
+        );
+        // Ordinary block-light tiles ignore the day/night flag.
+        let dirt = tile(1, 0, 0);
+        assert!(light_blocked(&dirt, false, false, true));
+        assert!(light_blocked(&dirt, false, false, false));
+        // An inactive StarCloud is air either way.
+        let mut inactive = tile(718, 0, 0);
+        inactive.flags &= !FLAG_ACTIVE;
+        assert!(!light_blocked(&inactive, false, false, false));
+
+        // `ApplyWallLight`'s `LightIsBlocked` gate (`TileLightScanner.cs:176`):
+        // a crystal wall (357) glows through a day StarCloud, while a night
+        // StarCloud blocks the wall glow behind it.
+        let run = |day_time: bool| -> [f32; 3] {
+            let mut t = tile(718, 0, 0);
+            t.wall = 357;
+            let mut p = LightParams::default();
+            p.day_time = day_time;
+            let mut c = [0.0f32; 3];
+            let mut rng = FastRandom::new(0).with_modifier(1, 1);
+            apply_wall_light(&t, 0, InvisibleBits::default(), &mut rng, &p, &mut c);
+            c
+        };
+        assert_eq!(run(true), [0.15, 0.27, 0.3]);
+        assert_eq!(run(false), [0.0; 3]);
     }
 }

@@ -7,8 +7,9 @@
 //! death). The detached head (249) is aiStyle 48, the fists (247/248)
 //! aiStyle 47 — separate arms, separate rounds.
 //!
-//! The machine: the balance factor `num675` (`GetMyBalance` solo 1f,
-//! `NPC.cs:18530-18538`; ftw +3; the temple/jungle/surface enrage ×2,
+//! The machine: the balance factor `num675` (`GetMyBalance` over the
+//! spawn-time player count, 1f solo, `NPC.cs:18530-18538`; ftw +3; the
+//! temple/jungle/surface enrage ×2,
 //! `:31391-31399`), the hard dock tether to the body's centre
 //! `(-3, -57) * scale` (snap inside 100, else normalize to 100 with the
 //! `velocity.X * 0.1` tilt, `:31406-31424`), the 26-tick alpha fade that
@@ -40,9 +41,10 @@
 //!
 //! ## Host-path folds (documented in ANALYSIS "The Golem head's aiStyle-46 machine")
 //!
-//! - `GetMyBalance()` (`:18530-18538`): the port has one session player
-//!   (`statsAreScaledForThisManyPlayers <= 1`) → the 1f base; the
-//!   multiplayer scaling table stays unported (the fists' precedent).
+//! - `GetMyBalance()` (`:18530-18538`): wired to the live spawn-time
+//!   carrier `npc.stats_scaled_for_players` (`:18200-18202`, A02-0056) —
+//!   solo `<= 1` gives the 1f base, multiplayer uses the player-count
+//!   balance ladder (`npc_ai_golem::my_balance`).
 //! - `Main.getGoodWorld` rides the world's FOR_THE_WORTHY seed flag (the
 //!   style30/43 wiring precedent); the +3 row is ported and witnessed.
 //! - `Main.player[target].ZoneLihzhardTemple`/`ZoneJungle` ride the
@@ -110,14 +112,20 @@ pub struct Style46Flags {
 }
 
 /// The balance factor `num675` (`NPC.cs:31391-31399`): `GetMyBalance()`
-/// (solo 1f, `:18532-18535`), `+3f` under `getGoodWorld` (`:31394`),
+/// over the spawn-time carrier (`:18530-18538`, A02-0056), `+3f` under
+/// `getGoodWorld` (`:31394`),
 /// then `*2f` when the target is out of BOTH the temple and the jungle
 /// OR above the surface line — the C# compares
 /// `(double)player.Center.Y < Main.worldSurface * 16.0` (`:31396`), a
 /// DOUBLE comparison against the f64 surface row.
-pub fn balance_factor(flags: Style46Flags, player_center_y: f32, world_surface: f64) -> f32 {
-    // `:31391` — the solo GetMyBalance fold.
-    let mut num675 = 1.0f32;
+pub fn balance_factor(
+    my_balance: f32,
+    flags: Style46Flags,
+    player_center_y: f32,
+    world_surface: f64,
+) -> f32 {
+    // `:31391` — `GetMyBalance()`.
+    let mut num675 = my_balance;
     // `:31392-31395`.
     if flags.get_good_world {
         num675 += 3.0;
@@ -162,8 +170,10 @@ pub fn golem_head_step(
     // branch the session player's zones instead shifts the whole opening
     // (first fireball tick 300 vs 198). After that first scan `this.target`
     // is the live player.
+    let my_balance = crate::npc_ai_golem::my_balance(npc.stats_scaled_for_players);
     let num675 = if npc.target == 255 {
         balance_factor(
+            my_balance,
             Style46Flags {
                 get_good_world: flags.get_good_world,
                 ..Default::default()
@@ -175,7 +185,7 @@ pub fn golem_head_step(
             world.world_surface,
         )
     } else {
-        balance_factor(flags, pcy, world.world_surface)
+        balance_factor(my_balance, flags, pcy, world.world_surface)
     };
     // `:31400` — `noTileCollide = true`: the raw integration at the tail.
     // `:31401-31405` — the body-gone strike: `StrikeNPCNoInteraction(
@@ -459,8 +469,9 @@ pub fn golem_head_step(
     // `integrate_no_tile_collide` shape). Despawn is `CheckActive()`
     // (`NPC.cs:91753`) — the arm itself (`:31389-31611`) kills only on
     // `golemBoss < 0` (`:31401-31405`), never on depth.
-    npc.x += npc.vx;
-    npc.y += npc.vy;
+    // A02-0098 / `NPC.cs:91733-91742` — the noTileCollide tail through the
+    // shared raw integration (dead-band + old latch + water-perishable strip).
+    npc.integrate_no_tile_collide(world);
 }
 
 #[cfg(test)]
@@ -871,34 +882,57 @@ mod tests {
     fn s1_d_3_s46_the_balance_enrage_table() {
         let surface = 50.0; // the line at y = 800
         // Out of both zones, below the surface: x2.
-        assert_eq!(balance_factor(flags(), 900.0, surface), 2.0);
+        assert_eq!(balance_factor(1.0, flags(), 900.0, surface), 2.0);
         // In the temple AND below the surface: no enrage.
         let temple = Style46Flags {
             player_zone_temple: true,
             ..Default::default()
         };
-        assert_eq!(balance_factor(temple, 900.0, surface), 1.0);
+        assert_eq!(balance_factor(1.0, temple, 900.0, surface), 1.0);
         // In the jungle only: still no enrage (the && gate).
         let jungle = Style46Flags {
             player_zone_jungle: true,
             ..Default::default()
         };
-        assert_eq!(balance_factor(jungle, 900.0, surface), 1.0);
+        assert_eq!(balance_factor(1.0, jungle, 900.0, surface), 1.0);
         // In the temple but ABOVE the surface line: the || arm enrages.
-        assert_eq!(balance_factor(temple, 799.0, surface), 2.0);
+        assert_eq!(balance_factor(1.0, temple, 799.0, surface), 2.0);
         // Exactly on the line: the strict < keeps the temple calm.
-        assert_eq!(balance_factor(temple, 800.0, surface), 1.0);
+        assert_eq!(balance_factor(1.0, temple, 800.0, surface), 1.0);
         // ftw: (1 + 3) * 2 = 8 enraged, 4 calm.
         let ftw = Style46Flags {
             get_good_world: true,
             ..Default::default()
         };
-        assert_eq!(balance_factor(ftw, 900.0, surface), 8.0);
+        assert_eq!(balance_factor(1.0, ftw, 900.0, surface), 8.0);
         let ftw_temple = Style46Flags {
             get_good_world: true,
             player_zone_temple: true,
             ..Default::default()
         };
-        assert_eq!(balance_factor(ftw_temple, 900.0, surface), 4.0);
+        assert_eq!(balance_factor(1.0, ftw_temple, 900.0, surface), 4.0);
+    }
+
+    /// A02-0056 (`NPC.cs:31391`): the attached head's `num675` starts
+    /// from `GetMyBalance()` over the head's spawn-time player count, not
+    /// the solo 1. Two players -> 1.35 calm, 2.7 enraged; FTW adds +3
+    /// before the x2.
+    #[test]
+    fn a02_0056_s46_balance_factor_uses_my_balance() {
+        let surface = 50.0;
+        let two = crate::npc_ai_golem::my_balance(2);
+        assert_eq!(two, 1.350000023841858f32);
+        let temple = Style46Flags {
+            player_zone_temple: true,
+            ..Default::default()
+        };
+        assert_eq!(balance_factor(two, temple, 900.0, surface), two);
+        assert_eq!(balance_factor(two, flags(), 900.0, surface), two * 2.0);
+        let ftw_temple = Style46Flags {
+            get_good_world: true,
+            player_zone_temple: true,
+            ..Default::default()
+        };
+        assert_eq!(balance_factor(two, ftw_temple, 900.0, surface), two + 3.0);
     }
 }

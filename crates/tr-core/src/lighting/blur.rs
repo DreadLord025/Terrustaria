@@ -424,19 +424,21 @@ fn blur_line_h(
 }
 
 /// `TileLightScanner.GetTileMask` — `LightIsBlocked` inside it consumes the
-/// tile's `invisibleBlock` bit (`TileLightScanner.cs:66-75,151-162`).
+/// tile's `invisibleBlock` bit (`TileLightScanner.cs:66-75,151-162`) and the
+/// live `day_time` (night-only StarCloud block light, A06-0044).
 pub(super) fn mask_of(
     tile: &Tile,
     x: i32,
     y: i32,
     draw_invisible: bool,
     world: &World,
+    day_time: bool,
 ) -> Mask {
     let invisible_block = world.invisible_block(x, y);
     // `TileLightScanner.cs:68`: `LightIsBlocked(tile) && tile.type != 131 &&
     // !tile.inActive() && tile.slope() == 0` — an actuated block is air to the
     // mask (W4-d66; the legacy `legacy_mask` already kept this conjunct).
-    if light_blocked(tile, invisible_block, draw_invisible)
+    if light_blocked(tile, invisible_block, draw_invisible, day_time)
         && tile.kind != 131
         && !tile.inactive()
         && tile.slope() == 0

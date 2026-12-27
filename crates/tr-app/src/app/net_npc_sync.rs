@@ -47,8 +47,11 @@ pub(crate) const NET_SPAM_PACKET_LIMIT: i32 = 3;
 pub(crate) const NET_SPAM_TICKS_PER_PACKET: i32 = 30;
 /// `NPC.netSpamTicksPerPacketForBosses` (`NPC.cs:6157`).
 pub(crate) const NET_SPAM_TICKS_PER_PACKET_FOR_BOSSES: i32 = 5;
-/// `Main.npcStreamSpeed`'s default (`Main.cs:453`; the config override is
-/// `Main.cs:5355`).
+/// `Main.npcStreamSpeed`'s default (`Main.cs:453`). The `npcstream=` override
+/// (`Main.cs:5350-5356`) only exists in `Main.LoadDedConfig`, reached from
+/// `LaunchInitializer.LoadServerParameters` under `Main.dedServ`
+/// (`LaunchInitializer.cs:15-18, 201-205`); the port has no DedServ
+/// bootstrap (`main.rs`, `settings.rs`), so the in-window host keeps 30.
 pub(crate) const NPC_STREAM_SPEED: i32 = 30;
 
 /// `NPC.PlayerNetSyncState` (`NPC.cs:32-37`): the per-player stream/skip
@@ -232,6 +235,24 @@ fn send_state(
             to: Some(i as u32),
         });
     }
+}
+
+/// A09-0312 — `NetMessage.SendData(23, -1, -1, null, slot)` at a live event
+/// site that does NOT spend the `netSpam` budget (`NPC.cs:80851`, the Mystic
+/// Frog teleport): the same `case 23` fan-out `send_state` runs for the
+/// cadence — the `flag4` priority clear only when the NPC qualifies, else the
+/// per-client `IsSectionActive` skip budget up to 4 (`NetMessage.cs:1824-1855`).
+/// The caller serialises its body BEFORE the call (the C# writer reads
+/// `spawnNeedsSyncing` before the fan-out clears it) and sends it to each
+/// `to: Some(client)` target emitted here.
+pub(crate) fn send_state_now(
+    st: &mut NpcNetState,
+    view: &NpcView,
+    slot: i16,
+    players: &[PlayerView; 256],
+    out: &mut Vec<NpcSend>,
+) {
+    send_state(st, view, slot, None, players, out);
 }
 
 /// `NPC.NetUpdateIgnoreSpamLimit` (`NPC.cs:91807-91815`). The C# calls it from

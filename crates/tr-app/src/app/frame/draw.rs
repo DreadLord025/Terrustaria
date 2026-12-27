@@ -195,10 +195,41 @@ fn menu_drunk_cloud_roll(
 /// precedes `Main.time +=` at `:20243`). Returns `true` when a reroll ran, so
 /// the caller can re-seed the live far-hill ids from the new styles
 /// (`Main.treeMntBGSet*`, a13-draw-01-1).
+/// A07-0018 / `WorldGen.cs:11141-11149`, `:11123-11129`: `Main.UpdateMenu`
+/// reads the `WorldGen` seed statics (`drunkWorldGen`, `remixWorldGen`,
+/// `dontStarveWorldGen`, `drunkWorldGenText`), which `WorldGen.Reset()` writes
+/// when generation starts and `GenerateWorld`'s finally only clears when it
+/// ends. The port's sentinel menu world keeps the default seeds, so while the
+/// loading screen generation job runs (`FrontScreen::WorldLoad`) the live
+/// flags come from that job — the same OR `update_menu_music`'s
+/// `menu_seed_flags` performs.
+fn menu_worldgen_seed_flags(
+    load_flags: Option<&crate::ui::world_load::WorldLoadFlags>,
+    job_flags: Option<tr_core::seeds::SeedFlags>,
+) -> tr_core::seeds::SeedFlags {
+    match load_flags {
+        Some(flags) => crate::app::menu_seed_flags(flags, job_flags),
+        None => tr_core::seeds::SeedFlags::default(),
+    }
+}
+
 fn menu_clock_tick(
     world: &mut tr_core::World,
     cycle: &mut MenuCycle,
     rng: &mut tr_core::UnifiedRandom,
+) -> bool {
+    let seeds = world.seeds;
+    menu_clock_tick_with_seeds(world, cycle, rng, seeds)
+}
+
+/// `seeds` is the effective `WorldGen` seed word for the title clock: the
+/// menu world's seeds OR'd with the running generation job's flags on the
+/// loading screen (A07-0018).
+fn menu_clock_tick_with_seeds(
+    world: &mut tr_core::World,
+    cycle: &mut MenuCycle,
+    rng: &mut tr_core::UnifiedRandom,
+    seeds: tr_core::seeds::SeedFlags,
 ) -> bool {
     let mut rerolled = false;
     if !cycle.started {
@@ -258,13 +289,13 @@ fn menu_clock_tick(
     // `Main.cs:20207-20241`: the drunk world replaces the fast clock with a
     // slow backwards crawl (`time -= 1000` by day, `-= 6` by night; the
     // don't-starve variant chases `seedMoonGoal` by ±200).
-    if world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK)
-        && !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX)
+    if seeds.contains(tr_core::seeds::SeedFlags::DRUNK)
+        && !seeds.contains(tr_core::seeds::SeedFlags::REMIX)
     {
         if world.day_time {
             world.time -= 1000.0;
         }
-        if world.seeds.contains(tr_core::seeds::SeedFlags::DONT_STARVE) {
+        if seeds.contains(tr_core::seeds::SeedFlags::DONT_STARVE) {
             let num2 = 200;
             if rng.next_max(300) == 0 {
                 cycle.seed_moon_goal = rng.next_range(100, 32300);
@@ -299,7 +330,7 @@ fn menu_clock_tick(
             world.blood_moon = false;
             world.time = 0.0;
             world.day_time = true;
-            if world.seeds.contains(tr_core::seeds::SeedFlags::ZENITH) {
+            if seeds.contains(tr_core::seeds::SeedFlags::ZENITH) {
                 world.day_time = false;
             }
             world.moon_phase = (world.moon_phase + 1) % 8;
@@ -374,8 +405,30 @@ impl App {
             crate::app::NetRole::Host(_) => 2,
         };
         let focused = self.window_focused;
-        let drunk = self.world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK);
-        let remix = self.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+        // A07-0018 / `WorldGen.cs:11141-11149`, `WorldGen.cs:11123-11129`:
+        // `Main.UpdateMenu` reads the `WorldGen` seed statics (`drunkWorldGen`,
+        // `remixWorldGen`, `dontStarveWorldGen`, ...), set by `WorldGen.Reset()`
+        // while generation runs. The port's sentinel menu world keeps the
+        // default seeds, so the loading screen's running job supplies them.
+        let load_flags = match self.front.as_ref() {
+            Some(crate::app::flow::FrontScreen::WorldLoad(state)) => Some(&state.flags),
+            _ => None,
+        };
+        let gen_flags = menu_worldgen_seed_flags(
+            load_flags,
+            self.world_gen_job.as_ref().map(|j| j.seed_flags),
+        );
+        let gen_micro_bits = if load_flags.is_some() {
+            self.world_gen_job
+                .as_ref()
+                .map_or(0, |j| j.micro_flags.bits())
+        } else {
+            0
+        };
+        let seeds = self.world.seeds | gen_flags;
+        let drunk = seeds.contains(tr_core::seeds::SeedFlags::DRUNK);
+        let remix = seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+        let dont_starve = seeds.contains(tr_core::seeds::SeedFlags::DONT_STARVE);
         if role == 1 {
             // `Main.cs:20275-20278`: `else if (netMode == 1) { UpdateTime(); }`
             // — the port's `Main.UpdateTime` is `App::time_phase`; it rides the
@@ -387,10 +440,6 @@ impl App {
                     // `Main.cs:20110-20115` — the head arm sits OUTSIDE the
                     // `netMode == 0` fork.
                     if drunk {
-                        let dont_starve = self
-                            .world
-                            .seeds
-                            .contains(tr_core::seeds::SeedFlags::DONT_STARVE);
                         menu_drunk_cloud_roll(
                             &mut self.cloud_field.num_clouds,
                             drunk,
@@ -406,7 +455,8 @@ impl App {
             // `Main.DrawMenu` (`Main.cs:49595-49596`): `Star.UpdateStars()` and
             // `Cloud.UpdateClouds()` run once per drawn menu frame.
             let (day, time) = (self.world.day_time, self.world.time);
-            let star_game = self.world.seeds.contains(tr_core::seeds::SeedFlags::ZENITH);
+            // A07-0105: `Main.starGame` is generation-only.
+            let star_game = gen_flags.contains(tr_core::seeds::SeedFlags::ZENITH);
             self.stars.update_stars(day, time, 1, star_game);
             let menu_vx = self.player.as_ref().map(|p| p.vx).unwrap_or(0.0);
             let mut env = crate::cloud::CloudEnv::gather(
@@ -418,7 +468,10 @@ impl App {
                 self.world.day_rate(),
                 self.rain.raw_alpha(),
                 self.bg_alpha_front[4],
-            );
+            )
+            // A07-0045 / `Cloud.cs:352-392`: the drunk-menu cloud types ride
+            // the generation-only `WorldGen` statics, never persisted seeds.
+            .with_gen_flags(gen_flags);
             env.net_mode = role as i32;
             self.cloud_field.update_clouds(&env, &self.lookups);
             menu_camera_anchor(&mut self.camera, self.world.world_surface, screen);
@@ -439,8 +492,6 @@ impl App {
                 // `Main.cs:20116-20134`: the drunk-world `numClouds` re-roll
                 // sits at the UpdateMenu head, before the netMode fork.
                 if drunk {
-                    let dont_starve =
-                        world.seeds.contains(tr_core::seeds::SeedFlags::DONT_STARVE);
                     menu_drunk_cloud_roll(
                         &mut cloud_field.num_clouds,
                         drunk,
@@ -465,10 +516,11 @@ impl App {
                                     // `Star.Fall` (`Star.cs:160-169`): the
                                     // secret-seed gate, then the two rolls
                                     // (Y first, then X).
-                                    let any_secret_seed = world.micro_seeds.bits() != 0;
-                                    let star_game = world
-                                        .seeds
-                                        .contains(tr_core::seeds::SeedFlags::ZENITH);
+                                    let any_secret_seed =
+                                        world.micro_seeds.bits() != 0 || gen_micro_bits != 0;
+                                    // A07-0105: `Main.starGame` — generation-only.
+                                    let star_game =
+                                        gen_flags.contains(tr_core::seeds::SeedFlags::ZENITH);
                                     if !any_secret_seed || star_game {
                                         s.fall_time = 0;
                                         s.falling = true;
@@ -485,7 +537,7 @@ impl App {
                         let mut cycle = cycle.borrow_mut();
                         cycle.generating = generating;
                         cycle.root_menu = root_menu;
-                        menu_clock_tick(world, &mut cycle, rngs.global())
+                        menu_clock_tick_with_seeds(world, &mut cycle, rngs.global(), seeds)
                     });
                     // `WorldGen.setBG(0/10/11/12, ...)` re-derives
                     // `Main.treeMntBGSetN` from the rolled forest styles
@@ -514,7 +566,7 @@ impl App {
         // `Main.DrawMenu` (`Main.cs:49595`): `Star.UpdateStars()` runs once per
         // drawn menu frame.
         let (day, time) = (world.day_time, world.time);
-        stars.update_stars(day, time, 1, world.seeds.contains(tr_core::seeds::SeedFlags::ZENITH));
+        stars.update_stars(day, time, 1, gen_flags.contains(tr_core::seeds::SeedFlags::ZENITH));
         // `Main.DrawMenu` (`Main.cs:49595-49596`, called once per drawn frame
         // from `DoDraw`) — the `MenuXMovement = 4f` scroll is a per-PRESENT
         // step, NOT a per-60 Hz-tick one (a13-draw-01-2 / audit #186 B4).
@@ -531,7 +583,9 @@ impl App {
             self.world.day_rate(),
             self.rain.raw_alpha(),
             self.bg_alpha_front[4],
-        );
+        )
+        // A07-0045 / `Cloud.cs:352-392`.
+        .with_gen_flags(gen_flags);
         env.net_mode = role as i32;
         self.cloud_field.update_clouds(&env, &self.lookups);
     }
@@ -612,6 +666,19 @@ pub(crate) fn mix_cage_anim_key(base: u64, cage_key: u64) -> u64 {
     h
 }
 
+/// A07-0255: fold the wall-animation tick count (`DrawScratch::wall_anim_ticks`,
+/// `Main.DoUpdate_AnimateWalls`, `Main.cs:19611-19823`) into the `tile_anim`
+/// key slot with one FNV-1a round per byte, so a cached world-range hit does
+/// not freeze the source rows of the animated wall types.
+pub(crate) fn mix_wall_anim_key(base: u64, ticks: i32) -> u64 {
+    let mut h = base;
+    for b in ticks.to_le_bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
 /// W4-g80: the herb-83 maturity sheet-swap weather/clock gates (`cloudAlpha`,
 /// deathweed moon gate, fireblossom time) — 0 when no herb 83 is in view.
 pub(crate) fn herb_weather_key(
@@ -630,6 +697,95 @@ pub(crate) fn herb_weather_key(
     } else {
         0
     }
+}
+
+/// A07-0157 / `TileDrawing.cs:1297-1303`: the 725 NoirMonolith glow overlay
+/// drawn inside the cached tile pass tints by `Filters.Scene["Noir"].Opacity`;
+/// the opacity rides the key only while a lit 725 (`frame_y >= 54`) is in view
+/// (zero otherwise — monolith-free views keep the pre-wiring key bit-for-bit).
+pub(crate) fn noir_opacity_key(any_lit_noir: bool, opacity: f32) -> u32 {
+    if any_lit_noir {
+        opacity.to_bits()
+    } else {
+        0
+    }
+}
+
+/// A07-0160 / `Main.cs:28617-28769` — `DrawProjDirect`'s owner anchor: the
+/// string is anchored on `Main.player[proj.owner]`'s mounted centre / arm, not
+/// the hitbox centre, and tinted by the owner's `stringColor`. Returns
+/// `(hand anchor, gfxOffY add, string colour id)`.
+pub(crate) fn proj_owner_string_anchor(
+    pl: &crate::player::Player,
+    proj_kind: u16,
+) -> (Option<(f32, f32)>, f32, i32) {
+    let (hx, hy) = if crate::projectile_ai_kites::KITE_KINDS.contains(&proj_kind) {
+        // c1653 — `Main.cs:28769`: DrawKite anchors the string on
+        // `player.GetArmPosition()` (+ netOffset, folded into `pl.x/y`).
+        let arm = crate::projectile_ai_kites::get_arm_position(
+            pl,
+            pl.item_animation_active as i32,
+        );
+        (arm.x, arm.y)
+    } else if crate::yoyo_string::is_yoyo_sprite(proj_kind) {
+        // `Main.cs:28645-28654`: MountedCenter + mount-52 nudge +
+        // `ApplyItemPositionOffsetFromMount`.
+        crate::projectile::Projectile::yoyo_hand_anchor(pl)
+    } else {
+        let (mut x, mut y) = pl.mounted_center();
+        if pl.mount.is_active() && pl.mount.kind() == 52 {
+            x += pl.facing as f32 * 14.0;
+            y -= 10.0;
+        }
+        (x, y)
+    };
+    (
+        Some((hx, hy)),
+        pl.gfx_off_y,
+        crate::projectile::Projectile::player_string_color(pl),
+    )
+}
+
+/// A07-0160 — the remote-owner twin of [`proj_owner_string_anchor`]: rebuilds
+/// the peer's draw snapshot from `PlayerNet` (mount-aware hitbox, selected
+/// held item, `itemAnimation > 0`) and returns the same
+/// `(hand, gfxOffY, stringColor)` triple. `gfxOffY` stays 0.0: `PlayerNet`
+/// carries no peer `gfxOffY` (the port does not simulate remote step
+/// smoothing; folding it in needs the net-layer snapshot extension).
+pub(crate) fn remote_proj_owner_string_anchor(
+    rp: &crate::net::PlayerNet,
+    proj_kind: u16,
+    world: &tr_core::World,
+) -> (Option<(f32, f32)>, f32, i32) {
+    let (mut pl, _, _) = crate::render::tiles::remote_draw_player(rp, world);
+    // `MessageBuffer.cs:1073-1080` — the `13 PlayerState` mount body:
+    // `SetMount(type)` while bitsByte27 bit 7 is set. Apply it on the fresh
+    // snapshot BEFORE re-seating the hitbox on the synced position + netOffset
+    // (the C# synced position is already the post-resize one).
+    if rp.control_flags_b.get(7) && rp.mount_type != 0 {
+        pl.set_mount(rp.mount_type as i32, false);
+    }
+    let rx = rp.x + rp.off_x;
+    let ry = rp.y + rp.off_y;
+    pl.x = rx;
+    pl.y = ry;
+    pl.prev_x = rx;
+    pl.prev_y = ry;
+    pl.facing = rp.facing;
+    // `Player.itemAnimation > 0` (`Player.cs:17124`): the swing state the
+    // kite arm's mount-54 nudge and `ApplyItemPositionOffsetFromMount` read.
+    pl.item_animation_active = rp.item_animation > 0;
+    pl.frame_inputs.swing_active = rp.item_animation > 0;
+    // `Player.HeldItem` = `inventory[selectedItem]` (`Player.cs:3158-3176`):
+    // the mount-54 offset reads its use/hold style, so keep items whose
+    // holdStyle is 0 too (`remote_draw_player` filters to holdStyle != 0).
+    pl.held_item_kind = rp
+        .inventory
+        .get(&(rp.selected.min(58) as i16))
+        .filter(|it| it.kind != 0 && it.stack != 0)
+        .map_or(0, |it| it.kind as u16);
+    pl.extra_accessory = rp.extra_accessory;
+    proj_owner_string_anchor(&pl, proj_kind)
 }
 
 /// W4-d70: `GetMoonLordColoring` rides the key only while a Moon Lord part is
@@ -809,6 +965,54 @@ fn draw_cam_for(camera_center: Vec2, screen: Vec2, world_zoom: f32) -> Vec2 {
     screen_position + translation + half / world_zoom
 }
 
+/// A07-0162 / `Main.cs:64096-64100`, `Main.cs:22342-22346`: the `gravDir == -1`
+/// Y mirror is applied in the real world-zoom coordinates *before* the UI
+/// overlay compensation. The callees mirror Y around `screenHeight` using the
+/// `(camera, zoom)` they receive; feeding them the overlay pair mirrors in the
+/// wrong frame. The overlay camera is shifted in Y by `2 * (t_overlay -
+/// t_real)` (`t = round(screen/2 - screen/(2*zoom))`) so that the callee's
+/// mirror with `(shifted overlay_cam, overlay_zoom)`, restored by the `* S` UI
+/// transform, lands on the real world-zoom mirror (`mirrored_real / S`). Only
+/// the Y changes; the non-mirrored branch keeps the plain `overlay_cam`.
+fn overlay_grav_cam(
+    overlay_cam: Vec2,
+    screen_y: f32,
+    world_zoom: f32,
+    overlay_zoom: f32,
+) -> Vec2 {
+    if world_zoom <= 0.0 || overlay_zoom <= 0.0 {
+        return overlay_cam;
+    }
+    let t_real = (screen_y * 0.5 - screen_y * 0.5 / world_zoom).round_ties_even();
+    let t_overlay = (screen_y * 0.5 - screen_y * 0.5 / overlay_zoom).round_ties_even();
+    Vec2::new(
+        overlay_cam.x,
+        overlay_cam.y + 2.0 * (t_overlay - t_real),
+    )
+}
+
+/// One `Lighting.LightTiles` call into the modern `LightingEngine.ProcessArea`
+/// (`Lighting.cs:100-107`, `LightingEngine.cs:79-116`): the Scan state (2)
+/// runs the tile scanner's `Update()` -> `FastRandom.NextSeed`
+/// (`LightingEngine.cs:124`), then `IncrementState` wraps mod 4. Returns
+/// `true` when this call ran Blur (3), the state that recomputes and presents
+/// the active light map (`:103-107`, `:138-142`). Never call this for the
+/// legacy modes: `Lighting.Mode` points `_activeEngine` at LegacyEngine there
+/// (`Lighting.cs:45-56`), so `NewEngine.ProcessArea` does not run at all.
+/// A06-0020.
+fn light_tiles_step(light: &mut tr_core::lighting::LightMap, seed: &mut u64) -> bool {
+    let state = light.engine_state;
+    if state == 2 {
+        // Scan: `_tileScanner.Update()` -> `_random.NextSeed()`.
+        let mut light_rng = tr_core::tile_light::FastRandom::new(*seed);
+        light_rng.next_seed_in_place();
+        *seed = light_rng.seed;
+    }
+    // `IncrementState` (`LightingEngine.cs:113-116`): wraps mod 4.
+    light.engine_state = (state + 1) % 4;
+    state == 3
+}
+
 /// `PlayerInput.SetZoom_Scaled` (`PlayerInput.cs:2581-2586`, through
 /// `SetZoom_UI` at `:2537-2540` with `scale = 1f / Main.UIScale`): the scaled
 /// screen size and pointer are `(int)`-truncated products
@@ -860,6 +1064,49 @@ pub(super) fn screen_draw_area_tiles(
         last_tile_y = max_tiles_y - 4;
     }
     (first_tile_x, last_tile_x, first_tile_y, last_tile_y)
+}
+
+/// A07-0153 — the inclusive tile rect the live `draw_tiles` pass walks:
+/// `TileDrawing.GetScreenDrawArea` (`TileDrawing.cs:6672-6696`, called with
+/// `!drawToScreen` and `Main.offScreenRange = 192`) plus the `Draw` loop's
+/// own padding (`:509-511`, `tile_pass::draw_loop_bounds`). The cache-key
+/// gates scan this rect, not a `screen/zoom ± 1` probe, so animated tiles in
+/// the 192 px offscreen strip still arm their key slots.
+fn key_gate_tile_rect(
+    light_mode: tr_core::lighting::LightMode,
+    camera_center: Vec2,
+    world_zoom: f32,
+    screen: Vec2,
+    world_width: i32,
+    world_height: i32,
+) -> (i32, i32, i32, i32) {
+    // A07-0118: `draw_to_screen` is Retro/Trippy AND zoom <= 1
+    // (`Lighting.cs:77-87`, `Main.cs:2784-2794`) — the same predicate
+    // `draw_tiles`/`draw_foreground_water` use.
+    let draw_to_screen = crate::render::tiles::draw_to_screen_for(light_mode, world_zoom);
+    let area = crate::render::tile_pass::get_screen_draw_area(
+        !draw_to_screen,
+        crate::render::tile_pass::screen_draw_origin(
+            [camera_center.x, camera_center.y],
+            world_zoom,
+            [screen.x, screen.y],
+        ),
+        [screen.x / world_zoom, screen.y / world_zoom],
+        192,
+        world_width,
+        world_height,
+        false,
+        false,
+    );
+    let (lx0, lx1, ly0, ly1) = crate::render::tile_pass::draw_loop_bounds(&area);
+    let max_x = (world_width - 1).max(0);
+    let max_y = (world_height - 1).max(0);
+    (
+        lx0.clamp(0, max_x),
+        (lx1 - 1).clamp(0, max_x),
+        ly0.clamp(0, max_y),
+        (ly1 - 1).clamp(0, max_y),
+    )
 }
 
 /// `Main.cs:57238-57246`/`:57267-57274`: the minimap head/death pins are
@@ -929,6 +1176,65 @@ fn remote_player_health_bar(
     Some((x, y, bar.width as i32))
 }
 
+/// A07-0154 — FNV-1a fold of one remote peer's drawn snapshot into the G6
+/// world key: `render/tiles.rs::remote_draw_player` rebuilds the peer's full
+/// `Player` from the `PlayerNet` fields (`Player.cs:3840` HeldItem,
+/// `:37092` UpdateVisibleAccessories, `4 PlayerInfo` looks, `5 PlayerInventory`
+/// armour/dye rows), so every one of those inputs must invalidate the cached
+/// range. Inventory slots walk a fixed order (HashMap order is random).
+fn mix_remote_player(h: &mut u32, rp: &crate::net::PlayerNet) {
+    let mut mix = |h: &mut u32, v: u32| {
+        for b in v.to_le_bytes() {
+            *h = (*h ^ b as u32).wrapping_mul(0x0100_0193);
+        }
+    };
+    let rgb = |c: crate::net::Rgb| (c.0 as u32) | ((c.1 as u32) << 8) | ((c.2 as u32) << 16);
+    mix(h, rp.id);
+    mix(h, (rp.x + rp.off_x).to_bits());
+    mix(h, (rp.y + rp.off_y).to_bits());
+    mix(h, rp.leg_frame);
+    mix(h, rp.body_frame);
+    mix(h, rp.hp as u32);
+    mix(h, rp.vx.to_bits());
+    mix(h, rp.vy.to_bits());
+    mix(h, rp.facing as u32);
+    mix(h, rp.on_ground as u32);
+    mix(h, rp.immune_alpha as u32);
+    mix(h, rp.dead as u32);
+    mix(h, rp.team as u32);
+    mix(h, rp.skin_variant as u32 | ((rp.voice_variant as u32) << 8));
+    mix(h, rp.hair as u32 | ((rp.hair_dye as u32) << 8));
+    mix(
+        h,
+        rp.hide_visible_accessory as u32 | ((rp.hide_misc as u32) << 16),
+    );
+    mix(h, rgb(rp.hair_color));
+    mix(h, rgb(rp.skin_color));
+    mix(h, rgb(rp.eye_color));
+    mix(h, rgb(rp.shirt_color));
+    mix(h, rgb(rp.under_shirt_color));
+    mix(h, rgb(rp.pants_color));
+    mix(h, rgb(rp.shoe_color));
+    mix(h, rp.brain_of_confusion_dodge_animation_counter as u32);
+    // Functional + vanity armour rows (59..=78) and dyes (79..=88).
+    for slot in 59i16..89 {
+        let (kind, stack, prefix) = rp
+            .inventory
+            .get(&slot)
+            .map_or((0i16, 0i16, 0u8), |it| (it.kind, it.stack, it.prefix));
+        mix(h, kind as u16 as u32);
+        mix(h, (stack != 0) as u32 | ((prefix as u32) << 8));
+    }
+    // Held item (`Player.HeldItem` = inventory[selectedItem], `Player.cs:3840`).
+    let sel = rp.selected.min(58) as i16;
+    let (kind, stack, prefix) = rp
+        .inventory
+        .get(&sel)
+        .map_or((0i16, 0i16, 0u8), |it| (it.kind, it.stack, it.prefix));
+    mix(h, kind as u16 as u32);
+    mix(h, (stack != 0) as u32 | ((prefix as u32) << 8));
+}
+
 /// `Main.DrawInterface_14_EntityHealthBars`'s player loop (`Main.cs:47342-47358`):
 /// each remote peer's bar draws `Main.DrawHealthBar`'s slices
 /// (`combat_text::bar_slices`) at `stealth * Lighting.Brightness` alpha
@@ -984,10 +1290,18 @@ fn draw_remote_player_health_bars(
         ];
         let sx = (wx - camera.x) * zoom + screen.x * 0.5 - 18.0 * zoom;
         let sy_raw = (wy - camera.y) * zoom + screen.y * 0.5;
-        // `Main.DrawHealthBar` (`Main.cs:22342-22346`): with the local
+        // `Main.DrawHealthBar` (`Main.cs:22342-22346`, A07-0162): with the local
         // player's `gravDir == -1` (and `noFlip` false at the remote call
-        // sites) the bar Y mirrors about the screen mid-height.
-        let sy = if reversed_gravity {
+        // sites) the world Y mirrors about `screenHeight` in pre-zoom
+        // coordinates, then the zoom matrix maps it — the same formula as
+        // `entities::health_bar_screen_y` / `combat_text::screen_base_y` /
+        // `popup_text::screen_origin`.
+        let sy = if reversed_gravity && zoom > 0.0 {
+            let raw_y = wy - camera.y;
+            let half_zoom_y = screen.y * 0.5 / zoom;
+            let translation_y = (screen.y * 0.5 - half_zoom_y).round_ties_even();
+            (screen.y - raw_y - 2.0 * translation_y - half_zoom_y) * zoom
+        } else if reversed_gravity {
             screen.y - sy_raw
         } else {
             sy_raw
@@ -1056,6 +1370,53 @@ fn fancy_keyboard_continues_layers(screen_w: f32, using_gamepad: bool) -> bool {
     screen_w >= 1705.0 || !using_gamepad
 }
 
+/// `Player.HasUnityPotion` (`Player.cs:42703-42723`): a Unity Potion (item
+/// 2997, stack > 0) in `inventory[0..58]` — the 50-slot grid plus the coin and
+/// ammo rows — or in the void vault (`bank4`) while `useVoidBag()` holds.
+/// A07-0036.
+pub(crate) fn has_unity_potion(
+    inventory: &[crate::item::ItemSlot],
+    coins: &[crate::item::ItemSlot],
+    ammo: &[crate::item::ItemSlot],
+    vault: Option<&crate::bank::BankStore>,
+) -> bool {
+    inventory
+        .iter()
+        .chain(coins)
+        .chain(ammo)
+        .any(|s| s.kind == 2997 && s.count > 0)
+        || vault.is_some_and(|v| v.iter().any(|s| s.kind == 2997 && s.count > 0))
+}
+
+/// `Player.TakeUnityPotion` (`Player.cs:42725-42755`): decrement the first
+/// Unity Potion in `inventory[0..58]`, else in the void vault (`Some` only
+/// while `useVoidBag()` holds). A07-0036.
+pub(crate) fn take_unity_potion_from(
+    inventory: &mut [crate::item::ItemSlot],
+    coins: &mut [crate::item::ItemSlot],
+    ammo: &mut [crate::item::ItemSlot],
+    vault: Option<&mut crate::bank::BankStore>,
+) {
+    fn take(slots: &mut [crate::item::ItemSlot]) -> bool {
+        for slot in slots.iter_mut() {
+            if slot.kind == 2997 && slot.count > 0 {
+                slot.count -= 1;
+                if slot.count == 0 {
+                    *slot = crate::item::EMPTY_SLOT;
+                }
+                return true;
+            }
+        }
+        false
+    }
+    if take(inventory) || take(coins) || take(ammo) {
+        return;
+    }
+    if let Some(vault) = vault {
+        take(vault);
+    }
+}
+
 impl App {
     /// The buff bar's cancel gate — `Main.mouseRight && Main.mouseRightRelease`
     /// (`Main.cs:44478`) with the vanilla's end-of-draw latch recompute
@@ -1094,6 +1455,47 @@ impl App {
             }
             self.audio.play_menu("Menu_Close"); // `SoundEngine.PlaySound(11)`
         }
+    }
+
+    /// `Player.TakeUnityPotion` (`Player.cs:42725-42755`): decrement the first
+    /// Unity Potion in `inventory[0..58]`, else in the void vault when
+    /// `useVoidBag()` holds. A07-0036.
+    pub(crate) fn take_unity_potion(&mut self) {
+        let void = crate::chest::use_void_bag(self);
+        let vault = if void {
+            self.player.as_mut().map(|p| &mut p.banks[3])
+        } else {
+            None
+        };
+        take_unity_potion_from(
+            &mut self.inventory,
+            &mut self.equip.coins,
+            &mut self.equip.ammo,
+            vault,
+        );
+    }
+
+    /// The fullscreen-map Unity Potion warp (`Main.cs:57530-57537`):
+    /// `mouseLeftRelease = false; mapFullscreen = false;` then
+    /// `Player.UnityTeleport(position + (target.Bottom - Bottom))` and
+    /// `Player.TakeUnityPotion()`. A07-0036.
+    pub(crate) fn unity_map_warp(&mut self, x: f32, y: f32) {
+        self.ui_left_press = false;
+        self.map_left_press = false;
+        if let Some(m) = self.map.as_mut() {
+            m.set_open(false);
+        }
+        // `Player.UnityTeleport` (`Player.cs:42757-42768`): netMode 0 teleports
+        // locally with style 3; otherwise `NetMessage.SendData(65, -1, -1,
+        // null, 2, whoAmI, x, y, 3)` (kind 2 to the server).
+        if matches!(self.net, crate::app::NetRole::Off) {
+            if let Some(p) = self.player.as_mut() {
+                p.teleport_style_with_extra(x, y, 3, 0);
+            }
+        } else {
+            self.send_player_teleport_65(x, y, 3, 2, None);
+        }
+        self.take_unity_potion();
     }
 
     /// The draw region, verbatim from the pre-snapshot locals through the
@@ -1189,9 +1591,18 @@ impl App {
             // the layer-36 cursor suppressed and the tail pass emitted. In
             // normal play the cursor stays at layer 36, under the carried
             // mouse item (layer 38, K10-2).
+            // A07-0175 / A08-0135: the emote wheel opens through
+            // `IngameFancyUI.OpenUIState` (`Main.cs:43537`) -> `Main.inFancyUI`,
+            // so layer 12 (`Main.cs:47386-47389`) returns false under it too.
+            // Its state draws inside `ui::draw_hud` like the bestiary (which
+            // early-returns after the bars / DrawMouseOver / cursor), so
+            // `fancy_ui_open` keeps only the exclusive overlays whose state is
+            // painted by the fancy tail; `in_fancy_ui_stop` is the full
+            // layer-12 stop predicate for the layers after 12.
             let fancy_ui_open = self.achievements_open
                 || self.debug_commands_open
                 || self.debug_loadouts_open;
+            let in_fancy_ui_stop = fancy_ui_open || self.emotes.menu_open;
             // `Main.cs:63515-63516`: `lastMouseInterface = mouseInterface;
             // mouseInterface = false` at the DoDraw head; the layer-13 toast
             // hover re-claims `mouseInterface` (`InGamePopups.cs:124`).
@@ -1206,15 +1617,15 @@ impl App {
             // destructure (same reason as `mouse_interface_now`).
             let ignore_mouse_interface = self.ignore_mouse_interface();
             // S1-G-13: `Main.Draw`'s `EnsureRenderTargetContent` head call
-            // (`Main.cs:61644`, `:58152-58158`) — allocate/refresh the
-            // render-target family (`Main.InitTargets`, `:58160-58216`)
-            // when absent or the backbuffer resized. The port runs HiDef
+            // (`Main.cs:61644`, `:59779-59785`) — allocate/refresh the
+            // render-target family (`Main.InitTargets`, `:59787-59843`)
+            // when absent or stale. The port runs HiDef
             // (the non-XNA default, `Main.cs:67047`) with
             // `SupportWideScreen = false` (`:67046`). Allocation only: no
             // draw pass consumes the layers yet — the frame path below is
             // unchanged (ANALYSIS "The render-target family (S1-G-13)").
             if let Some(gpu) = self.gpu.as_ref() {
-                tr_render::RenderTargetFamily::ensure(
+                if !tr_render::RenderTargetFamily::ensure(
                     &mut self.targets,
                     &gpu.device,
                     gpu.config.format,
@@ -1222,7 +1633,36 @@ impl App {
                     true,
                     false,
                     tr_render::RENDER_TARGET_MAX_HIDEF,
-                );
+                ) {
+                    // A07-0137 / `Main.cs:59830-59842`: the `InitTargets`
+                    // catch arm. The layout does not fit the device's
+                    // `max_texture_dimension_2d`, so `ensure` dropped the
+                    // family instead of letting wgpu abort in `create_texture`:
+                    // fall back to Retro lighting + map off and persist it
+                    // (`SaveSettings`, `:59834`). The guard makes the fallback
+                    // save once instead of every frame. The OOM half of the C#
+                    // catch stays unported (wgpu has no catchable allocation
+                    // error — ANALYSIS "The render-target family").
+                    let retro = tr_core::lighting::LightMode::Retro;
+                    if self.light_mode != retro || self.settings.map_enabled {
+                        self.light_mode = retro;
+                        // `LightMode::ALL` port ordinal: Color 0, White 1,
+                        // Retro 2, Trippy 3 (loop.rs:4846).
+                        self.settings.light_mode = 2;
+                        self.settings.map_enabled = false;
+                        // `Lighting.Mode` setter (`Lighting.cs:29-61`): reset
+                        // the render counts and clear the previous engine
+                        // (same pair as `apply_settings`, settings_ui.rs:236-249).
+                        self.layer_render_count = 0;
+                        self.render_now = false;
+                        if let Some(engine) = self.legacy_light.as_mut() {
+                            engine.set_mode(retro);
+                            engine.clear();
+                        }
+                        self.world_key = None;
+                        let _ = self.settings.save(); // `Main.SaveSettings()` (:59834)
+                    }
+                }
             }
             // fix/player-motion-blur: the draw reads the RAW fixed-step
             // position, exactly like the C#. `Main.DrawPlayers` hands
@@ -1244,8 +1684,9 @@ impl App {
             // step; the render is now the same. `gfxOffY` stays a separate
             // draw offset (`draw_player`'s `gfx_off_y`), not baked into `y`.
             // The dead player renders nothing until the respawn (vanilla draws
-            // no corpse); the hardcore ghost draws its own sheet after the
-            // cached world pass (W4-c46, `draw_ghost` below).
+            // no corpse); the hardcore ghost draws its own sheet in the
+            // post-projectile player pass (W4-c46 + A07-0158,
+            // `draw_post_projectile_players_and_npcs`).
             // W4-d115 wiring round — `LegacyPlayerRenderer.cs:433-448`:
             // `shadowDodgeCount` steps ±1 per DRAW frame (cap 30/floor 0,
             // keyed on the buff-scan `shadowDodge` flag). The C# mutates
@@ -1316,6 +1757,11 @@ impl App {
             // borrows (the keyboard session owns the editor state; the name
             // reads the entity directly so the borrow stays field-scoped).
             let chest_editing = self.chest_editing();
+            // A10-0068 — `Main.editSign`: the in-world keyboard session OR the
+            // short-screen inline `InputTextSign` editor (`App::sign_inline`).
+            // The HUD branch owns the dialog's Save/caret draw for the inline
+            // editor (`front` is `None` there).
+            let sign_editing = self.sign_editing();
             let chest_edit_text = self.chest_edit_text().to_string();
             let chest_open = self.open_container();
             let chest_stored_name = crate::chest::stored_name(&self.world_chests, chest_open).to_string();
@@ -1455,6 +1901,10 @@ impl App {
             // 90-109`): resolved during the map draw, drained after the gpu
             // block releases the field borrows (the popup_goto convention).
             let mut pylon_click: Option<crate::map_layers::PylonClick> = None;
+            // A07-0036 / `Main.cs:57530-57537`: the fullscreen map's Unity
+            // Potion click (`num80`) — destination `position + target.Bottom -
+            // Bottom` parked in the draw, warped after the gpu block.
+            let mut unity_warp: Option<(f32, f32)> = None;
             // `Main.cs:63850` `Lighting.LightTiles` runs BEFORE the world
             // draw (`:63934`) and `DoDraw_Waterfalls` (`:65034`): the waterfall
             // `AddLight` list produced this frame feeds the NEXT frame's light
@@ -1474,6 +1924,12 @@ impl App {
             // `mouse_interface_now()` recompute there made the toggle's write a
             // dead store).
             let mut builder_toggle_hover = false;
+            // A07-0167: `DrawBuilderAccToggles` is layer 31 — between the
+            // hotbar (30) and the mouse text (33). Its UI quads are captured
+            // right after the call below (`renderer.ui.drain`) and handed to
+            // `ui::draw_hud`, which splices them at the layer-31 seam instead
+            // of letting them paint UNDER layers 25-30.
+            let mut builder_acc_quads: Vec<tr_render::SpriteInstance> = Vec::new();
             // The craft RAW-list rebuild (`Recipe.UpdateRecipeList`) and the
             // worldgen-debug feed — computed BEFORE the field destructure
             // below: both read many `self` fields disjointly, and a whole-`self`
@@ -1528,6 +1984,34 @@ impl App {
             let boss_expert = self.expert_mode();
             // `Main.SmartCursorIsUsed` (`Main.cs:2889`): same snapshot rule.
             let smart_cursor_pre = crate::world_sim::smart_cursor::enabled(self);
+            // A07-0036 — `Player.HasUnityPotion` (`Player.cs:42703-42723`):
+            // the fullscreen map's unity-potion team-hover gate reads the
+            // local inventory + coin/ammo rows, plus the void vault while
+            // `useVoidBag()` holds.
+            let unity_potion_pre = {
+                let vault = if crate::chest::use_void_bag(self) {
+                    self.player.as_ref().map(|p| &p.banks[3])
+                } else {
+                    None
+                };
+                has_unity_potion(
+                    &self.inventory,
+                    &self.equip.coins,
+                    &self.equip.ammo,
+                    vault,
+                )
+            };
+            // A08-0082 — `Main.mouseX/mouseY` are re-read from the live logical
+            // pointer every frame before `DrawMenu` (`PlayerInput.cs:2557`/`:2583`);
+            // hand it to `Menu::draw` for this frame's row hit test (`Main.cs:53171`).
+            let menu_live_pointer = self.menu_pointer();
+            // A08-0152 — `NurseHeal.TryAddCoins` (`NPCInteractions.cs:263-268`)
+            // reads `Main.GetNurseHealCost()` and the latched
+            // `currentShoppingSettings.PriceAdjustment` every frame; snapshot
+            // them before the field destructure (a whole-`self` method cannot
+            // run inside the destructure's live borrows).
+            let npc_chat_nurse_cost = self.nurse_heal_cost();
+            let npc_chat_price_adjustment = self.shopping_settings.price_adjustment;
 
             {
                 let App {
@@ -1536,6 +2020,7 @@ impl App {
                     post,
                     noise_tex,
                     noir_noise_tex,
+                    dst_noise_tex,
                     water_mask,
                     filter_driver,
                     world,
@@ -1613,6 +2098,17 @@ impl App {
                     scene_state,
                     ..
                 } = self;
+
+                // A07-0105 / A07-0106 / `WorldGen.cs:11141-11149`,
+                // `:11123-11130`, `:11238-11241`: the generation-only
+                // `WorldGen` statics (`drunkWorldGen`, `Main.starGame`'s
+                // Everything trigger) belong to the running `WorldLoad` job;
+                // outside the loading screen they are empty, so the persisted
+                // `world.seeds` bits must not drive them.
+                let generation_flags = crate::app::generation_seed_flags(
+                    front.as_ref(),
+                    self.world_gen_job.as_ref().map(|j| j.seed_flags),
+                );
 
                 if let (Some(gpu), Some(renderer)) = (gpu.as_ref(), renderer.as_mut()) {
                     // K10-6: the UI/map ranges ride `Main.UIScale` for the
@@ -1698,8 +2194,38 @@ impl App {
                     // never sets `gameMenu`; the hoisted predicate covers all
                     // four in-game tails.
                     let game_menu = menu.is_some() || (front.is_some() && !in_world_keyboard);
-                    let menu_or_server =
-                        game_menu || matches!(self.net, crate::app::NetRole::Host(_));
+                    // A09-0242: `gameMenu || netMode == 2` — the port has no
+                    // dedicated server process, and `NetRole::Host` is Host &
+                    // Play, a `netMode == 1` client in the C# (A09-0068), so
+                    // only `gameMenu` pins bgDelay/EvilTileCount/atmo/menu sky.
+                    let menu_or_server = game_menu;
+                    // A09-0327 / `Main.cs:63713-63725`: in Draw's `gameMenu`
+                    // block `dontStarveWorld && WorldGen.generatingWorld`
+                    // activates the `Sepia` filter directly (and deactivates it
+                    // once generation ends). The port generates on the worker
+                    // job, whose resolved seed flags carry DONT_STARVE; the
+                    // sentinel menu world does not. `apply_visuals` never runs
+                    // on front screens, so the row is driven from Draw here.
+                    if game_menu {
+                        let generating_dont_starve =
+                            self.world_gen_job.as_ref().is_some_and(|j| {
+                                j.seed_flags
+                                    .contains(tr_core::seeds::SeedFlags::DONT_STARVE)
+                            });
+                        filter_driver.manage_menu_sepia(
+                            generating_dont_starve,
+                            camera.y / 16.0,
+                            world.world_surface as f32,
+                            rain_alpha,
+                            world.day_time,
+                            world.time,
+                            world.moon_phase,
+                            world.blood_moon,
+                            // A07-0105: `Main.starGame` is generation-only.
+                            generation_flags.contains(tr_core::seeds::SeedFlags::ZENITH),
+                            stars.stars_hit,
+                        );
+                    }
                     if menu_or_server {
                         self.bg_delay = 1000;
                     }
@@ -1747,6 +2273,11 @@ impl App {
                             world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
                             game_menu,
                             fullscreen_map_now,
+                            // A07-0225: the generation-only WorldGen statics
+                            // (`remixWorldGen`/`drunkWorldGen`) of the running
+                            // `WorldLoad` job (false outside generation).
+                            generation_flags.contains(tr_core::seeds::SeedFlags::REMIX),
+                            generation_flags.contains(tr_core::seeds::SeedFlags::DRUNK),
                         );
                     crate::render::sky::modify_horizon_light(
                         &mut sky_bytes,
@@ -1759,11 +2290,18 @@ impl App {
                         world.eclipse,
                         background_enabled,
                         game_menu,
-                        world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK),
+                        // A07-0106: `WorldGen.drunkWorldGen` is generation-only
+                        // (`NextHorizonRenderer.cs:235-238`), never the
+                        // persisted DRUNK seed bit.
+                        generation_flags.contains(tr_core::seeds::SeedFlags::DRUNK),
                     );
                     // `Main.ApplyColorOfTheSkiesToTiles` (`Main.cs:63686`) —
                     // the integer 7/10 blend BEFORE the atmo dim.
                     let tile_bytes = tr_core::sky_color::apply_sky_to_tiles(sky_bytes);
+                    let tile_bytes = tr_core::sky_color::process_tile_color(
+                        tile_bytes,
+                        &self.event_skies.tile_color_skies(&self.scene_metrics),
+                    );
                     let sky_light = tile_bytes.map(|c| c as f32 / 255.0);
                     // `Main.tileColor.R` feeds `DrawMenu`'s backdrop grey
                     // (`Main.cs:49599-49600`): the paused menu draws over this
@@ -1775,12 +2313,16 @@ impl App {
                         // remix/drunk logo motion (`:49601-49662`) and the
                         // drunk-world version suppression (`:53264-53268`).
                         m.day_time = world.day_time;
-                        m.remix_world =
-                            world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
-                        m.drunk_world =
-                            world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK);
-                        m.not_the_bees =
-                            world.seeds.contains(tr_core::seeds::SeedFlags::NOT_THE_BEES);
+                        // A07-0148 / `Main.cs:49601-49646`, `:49738`, `:53259-53268`:
+                        // `DrawMenu` reads the generation-only `WorldGen.remixWorldGen`/
+                        // `drunkWorldGen`/`notTheBees`, which `WorldGen.GenerateWorld`'s
+                        // `finally` clears (`WorldGen.cs:11123-11130`), so they are
+                        // `false` whenever the menu is drawn (a persisted seed
+                        // flag from a loaded world must not spin/shrink the logo
+                        // or hide the version/social labels).
+                        m.remix_world = false;
+                        m.drunk_world = false;
+                        m.not_the_bees = false;
                     }
                     // `Main.UpdateAtmosphereTransparencyToSkyColor`
                     // (`Main.cs:63687`, `:64901-64926`): input
@@ -1901,7 +2443,23 @@ impl App {
                     // `onlyDrawFancyUI` path (`:63837-63847`), so the tick
                     // must not run on the front end / fullscreen map / fancy
                     // overlays (a13-draw-02-3).
-                    if !is_front && !fullscreen_map_open && !fancy_ui_open {
+                    // A09-0345 / `Main.cs:47418-47427`, `:45990`: an active
+                    // capture returns false at layer 10, before layer 24 runs
+                    // `DrawInterface_24_InterfaceLogic2` (`:46921-46934`), so
+                    // `Main.invAlpha` / `Main.inventoryBack` stays frozen at
+                    // the pre-capture value while the capture overlay is up
+                    // (`CaptureInterface.cs:1198`).
+                    let capture_stops_interface_walk = menu.is_none()
+                        && (front.is_none() || in_world_keyboard)
+                        && !crate::env::no_hud()
+                        && !fullscreen_map_open
+                        && !self.hide_ui
+                        && self.capture.interface.active;
+                    if !is_front
+                        && !fullscreen_map_open
+                        && !in_fancy_ui_stop
+                        && !capture_stops_interface_walk
+                    {
                         self.inv_pulse.tick();
                     }
                     // `Main.mouseColor = Main.selColor` runs every frame the colour
@@ -1932,28 +2490,69 @@ impl App {
                     };
                     self.cursor.tick(cursor_dt);
                     // `Lighting.LightTiles(GetAreaToLight())` (`Main.cs:63850`)
-                    // -> `LightingEngine.ProcessArea` (`LightingEngine.cs:79-111`)
+                    // -> `LightingEngine.ProcessArea` (`LightingEngine.cs:79-116`)
                     // steps a 4-state cycle per call: MinimapUpdate ->
                     // ExportMetrics -> Scan -> Blur. `TileLightScanner.Update()`
                     // (NextSeed, `LightingEngine.cs:124`) runs only in Scan and
-                    // the blur/present only in Blur, so the scanner's FastRandom
-                    // advances once per 4 LightTiles calls (normally every 4
-                    // draw frames), not on every drawn frame. The `gameMenu`
-                    // return (`Main.cs:63822-63835`) precedes `LightTiles`
-                    // (`:63850`), so the front end never steps the cycle.
-                    let light_phase = light.engine_state;
-                    let light_present = !is_front && light_phase == 3;
-                    if !is_front {
-                        if light_phase == 2 {
-                            // Scan: `_tileScanner.Update()` -> `_random.NextSeed()`.
-                            let mut light_rng =
-                                tr_core::tile_light::FastRandom::new(self.light_rng_seed);
-                            light_rng.next_seed_in_place();
-                            self.light_rng_seed = light_rng.seed;
+                    // the blur/present only in Blur. A06-0020: the cycle advances
+                    // once per `LightTiles` call, not once per drawn frame, and
+                    // only while the modern engine is active — in White/Retro/
+                    // Trippy `_activeEngine` is LegacyEngine (`Lighting.cs:45-56`),
+                    // so `NewEngine.ProcessArea` (and its Scan seed) is frozen:
+                    //   * `Main.UpdateWeather`'s lightning arm (`Main.cs:60407-
+                    //     60408`, `:60413-60414`) calls `LightTiles` twice per
+                    //     tick while the flash rises/decays (queued on Rain by
+                    //     the weather tick, consumed here);
+                    //   * `Main.DoDraw`'s renderNow block (`Main.cs:63546-63552`)
+                    //     calls it twice more with `renderCount = 99` around
+                    //     them, ahead of RenderToTargets;
+                    //   * the `:63850` call itself runs only past the `gameMenu`
+                    //     return (`Main.cs:63822-63835`), so the front end only
+                    //     ever takes the UpdateWeather lightning steps.
+                    let modern_light = *light_mode == tr_core::lighting::LightMode::Color;
+                    let light_first_phase = light.engine_state;
+                    // Drain every frame, even in the legacy modes, so a mode
+                    // switch back to Color does not replay stale steps.
+                    let lightning_steps = rain.take_lightning_light_steps();
+                    let mut light_steps_blur = false;
+                    if modern_light {
+                        for _ in 0..lightning_steps {
+                            light_steps_blur |=
+                                light_tiles_step(light, &mut self.light_rng_seed);
                         }
-                        // `IncrementState` (`LightingEngine.cs:110`): wraps mod 4.
-                        light.engine_state = (light_phase + 1) % 4;
                     }
+                    // `Main.cs:63543-63552`: the renderNow block sits under
+                    // `!gameMenu && !onlyDrawFancyUI` — the port's `is_front` /
+                    // `fancy_ui_open` (same gate as the waterfall / legacy
+                    // `LightTiles` sites, A07-0019/0022).
+                    let render_now_frame = !is_front && !fancy_ui_open && *render_now;
+                    if render_now_frame && modern_light {
+                        // `renderCount = 99; LightTiles(); LightTiles();
+                        // renderCount = 99;` — two more `ProcessArea` calls.
+                        light_steps_blur |= light_tiles_step(light, &mut self.light_rng_seed);
+                        light_steps_blur |= light_tiles_step(light, &mut self.light_rng_seed);
+                    }
+                    // State of the `:63850` call (the frame's last `LightTiles`
+                    // call): its Blur presents the map drawn below, and the call
+                    // right before it published `renderCount == 1` when this
+                    // state is 3 (Scan is next, `LightingEngine.cs:99-106`).
+                    let light_phase = light.engine_state;
+                    if !is_front && modern_light {
+                        light_steps_blur |= light_tiles_step(light, &mut self.light_rng_seed);
+                    }
+                    let light_present = !is_front && light_steps_blur;
+                    // A06-0091: the `ProcessArea` states run sequentially mod
+                    // 4, so the call count plus the first state tell whether
+                    // this frame hit the Scan state (2).
+                    let light_calls = if modern_light {
+                        lightning_steps
+                            + if render_now_frame { 2 } else { 0 }
+                            + u32::from(!is_front)
+                    } else {
+                        0
+                    };
+                    let light_had_scan = light_calls > 0
+                        && u32::from((6 - light_first_phase) % 4) < light_calls;
                     // W4-g78 — `Main.ShouldShowInvisibleBlocksAndWalls`
                     // (`Main.cs:59650-59657`) via the landed scene scan
                     // (`SceneMetrics.EchoMonolith`, tile 657 `frameY >= 54`)
@@ -2033,14 +2632,22 @@ impl App {
                     // frame on the drawToScreen path (`Main.cs:64003-64005`,
                     // `Lighting.UpdateEveryFrame`, `Lighting.cs:77-87`).
                     // `Main.renderCount` at `RenderToTargets` is the count the
-                    // PREVIOUS frame's `Lighting.LightTiles` published: the modern
-                    // engine's `engine_state == 3` (Blur is next; Scan published
-                    // 1, `LightingEngine.cs:99-106`), the legacy engine's
-                    // `render_count == 1` (`LegacyLighting.cs:327`). The ramp
-                    // therefore steps once per render phase (not per drawn
-                    // frame), and the write/ramp land BEFORE the params below so
-                    // the light pass reads the post-ramp `liquid_alpha[13]`
-                    // (`Main.cs:63850` runs after `RenderToTargets`).
+                    // last `Lighting.LightTiles` call BEFORE it published: on an
+                    // ordinary frame the previous frame's `:63850` call (the
+                    // modern engine's `engine_state == 3` here means that call
+                    // was Scan and published 1, `LightingEngine.cs:99-106`), on
+                    // a lightning frame the second UpdateWeather call (same
+                    // `light_phase == 3` equivalence, two calls earlier), and on
+                    // a renderNow frame the block's explicit `renderCount = 99`
+                    // (`Main.cs:63551`) where `renderNow || renderCount == 1`
+                    // (`:58892`) still selects the water pass. The legacy engine
+                    // publishes `render_count == 1` (`LegacyLighting.cs:327`)
+                    // and also takes the water pass on `renderNow` (`:58892`).
+                    // The ramp therefore steps once per render phase (not per
+                    // drawn frame), and the write/ramp land BEFORE the params
+                    // below so the light pass reads the post-ramp
+                    // `liquid_alpha[13]` (`Main.cs:63850` runs after
+                    // `RenderToTargets`).
                     let draw_to_screen = matches!(
                         *light_mode,
                         tr_core::lighting::LightMode::Retro
@@ -2049,6 +2656,7 @@ impl App {
                         && world_zoom <= 1.0;
                     let draw_waters = !is_front
                         && (draw_to_screen
+                            || render_now_frame
                             || if *light_mode == tr_core::lighting::LightMode::Color {
                                 light_phase == 3
                             } else {
@@ -2146,7 +2754,14 @@ impl App {
                         // on a `renderCount == 1` frame the `DrawWaters` write
                         // (`Main.cs:59084`) above already landed the current
                         // style (`RenderToTargets` runs before `LightTiles`).
-                        water_style: prev_water_style as u8,
+                        // A07-0149: the tile pass draws the liquids with the
+                        // LIVE `CalculateWaterStyle()` from the same scan /
+                        // `bg_style` (`render/tiles.rs::draw_tiles`), so the
+                        // LightParams/key must carry that same live style —
+                        // otherwise a biome/fountain switch before the next
+                        // `DrawWaters` phase leaves the stored style in the
+                        // key and a cache hit serves the old liquid sheet.
+                        water_style: water_style_now as u8,
                         // `SceneState.UpdateLightDecay` (`:255-281`).
                         air_light_decay: scene_state.air_light_decay,
                         solid_light_decay: scene_state.solid_light_decay,
@@ -2169,6 +2784,27 @@ impl App {
                     // `Main.cs:56727-56732` — the capture tick runs at the
                     // next frame's head, before this region recomputes them).
                     self.capture_light_params = Some(params);
+                    // A06-0091 / `LightingEngine.cs:99-102,118-129`: a Scan
+                    // step this frame seeds with THIS frame's statics and
+                    // `Main.GetAreaToLight` rect; hand the snapshot to the
+                    // engine so the Blur call seeds with them while keeping
+                    // its own frame's decay/buff/waterStyle (`:131-136,144-209`).
+                    if light_had_scan {
+                        let (sx0, sy0, sx1, sy1) = crate::render::tiles::light_area_rect(
+                            draw_cam,
+                            world_zoom,
+                            screen,
+                            world.width,
+                            world.height,
+                        );
+                        light.set_scan_snapshot(tr_core::lighting::ScanSnapshot {
+                            params,
+                            x0: sx0,
+                            y0: sy0,
+                            x1: sx1,
+                            y1: sy1,
+                        });
+                    }
                     // `Main.essScale`'s drift now runs at the C# position
                     // (`Main.cs:63969-63982`, after `DrawCachedNPCs` and
                     // before `DrawItems`): inside the fused `draw_tiles` pass
@@ -2387,33 +3023,13 @@ impl App {
                             }
                             _ => {}
                         }
-                        // W4-d31 style83 wiring — the cultist tablet's
-                        // constant light (`NPC.cs:37320-37323`:
-                        // `AddLight(Center, 0.8, 0.75, 0.55)`). Keyed on the
-                        // vanilla `cs_id` (437), NOT a kind variant — the
-                        // 437 kind rides the roster wave (W4-d40 `7fec14aa`),
-                        // so this arm is dormant until it lands (the
-                        // kind-agnostic gate keeps the wiring compilable
-                        // pre-merge, the style83 axis-arm precedent). The
-                        // `Lighting.AddLight(Vector2, ...)` overload
-                        // truncates the quotient per axis (`Lighting.cs:
-                        // 140-143` — `(int)(v/16f)`, the `XAnchor::Center`
-                        // form). RNG-free; fed only while the tablet lives
-                        // (the `hp <= 0` gate above — the C#'s early-return
-                        // paths skip the tail too).
-                        if n.kind.cs_id() == 437 {
-                            let x = crate::entity_lights::tile_x(
-                                pos,
-                                w,
-                                crate::entity_lights::XAnchor::Center,
-                            );
-                            let y = crate::entity_lights::tile_y(
-                                pos,
-                                h,
-                                crate::entity_lights::XAnchor::Center,
-                            );
-                            self.entity_lights.add(x, y, [0.8, 0.75, 0.55]);
-                        }
+                        // A02-0021 — the Cultist Tablet 437's constant light
+                        // (`NPC.cs:37320-37323`) has ONE owner: the sim's
+                        // style-83 step (`world_sim/npcs.rs`: `out.light` ->
+                        // `cultist_tablet_light`). The old stale draw-side
+                        // `cs_id() == 437` arm double-fed every live tablet
+                        // (once here, once from the sim) and fired on the
+                        // early-return ticks the C# tail skips.
                     }
                     // `Player.UpdateBuffs`' Shine arm (`Player.cs:10068-10071`,
                     // S1-E-7 wave A): the 0.8/0.95/1.0 light at the player's
@@ -2529,16 +3145,12 @@ impl App {
                     // the same `EntityLights` pair. This loop keeps only the
                     // AI-side lights that sit outside `ProjLight`.
                     for p in projectiles.slots().iter().filter(|p| p.active) {
-                        // W4-g5 — the 1092 book's per-tick `Lighting.AddLight
+                        // A04-0094 — the 1092 book's per-tick `Lighting.AddLight
                         // (base.Center, 0.3f, 0.25f, 0.1f)` (`Projectile.cs:
-                        // 25394`): a constant AI-head light, NOT the
-                        // SetDefaults `light` amount (the 1092 row carries
-                        // none). The Centre anchor truncates per axis.
-                        if p.kind == crate::projectile::LIBRARIAN_BOOK {
-                            let cx = ((p.pos.x + p.w * 0.5) / 16.0) as i32;
-                            let cy = ((p.pos.y + p.h * 0.5) / 16.0) as i32;
-                            self.entity_lights.add(cx, cy, [0.3, 0.25, 0.1]);
-                        }
+                        // 25653`) is owned by `proj_lights_a.rs`'s 1092 arm
+                        // (`:25651-25653`), which already feeds both the draw
+                        // pass and the per-sub-step sim capture; the duplicate
+                        // draw-side arm (and its stale `:25394` cite) is gone.
                         // W4-g56 — `AI_154_VoidLens`'s `VoidLensHelper.Update`
                         // (`Projectile.cs:53053` → `VoidLensHelper.cs:34-38`):
                         // `AddLight(Center, 0.4, 0.2, 0.9)` — the Vector2
@@ -2608,18 +3220,13 @@ impl App {
                     }
                     // The projectile AI-arm lights, FIRST wave (S1-E-5,
                     // W4-c19, `proj_lights_a.rs`): sites 1-67 of the 107
-                    // (`Projectile.cs:16655`…`:54071`) — sites 1-2 are the
-                    // `ProjLight` tail above (audit-landed), the rest are
-                    // the AI-arm lights outside it. Like the `ProjLight`
-                    // feed above and the e6 second wave, the port collects
-                    // the sources here after the step in `Main.projectile`
-                    // slot order; an arm whose kind has no `proj_data` row
-                    // is absent wholesale, and a rand-gated light is absent
-                    // wholesale (the e6 RNG rule). No ported arm draws
-                    // `Main.rand`, so the placement leaves the
-                    // UpdateProjectiles stream untouched. `Lighting.AddLight`
-                    // refuses while `Main.gamePaused` (`Lighting.cs:157-162`),
-                    // so the feed is skipped on paused draws too.
+                    // (`Projectile.cs:16655`…`:54071`). A04-0076 — this
+                    // draw-side post-step feed was REMOVED: C# emits these
+                    // lights BEFORE `oldPosition = position; HandleMovement`
+                    // (`:16733-16735`, `:16785`, `:17023-17025`), so the
+                    // per-sub-step capture in `projectile.rs::update_dust`
+                    // (pre-AI/pre-move point) is their single owner; a
+                    // post-step sample here lit the next tile one tick ahead.
                     // `Lighting.NotRetro` (`Lighting.cs:63-73`): the 895/896
                     // pet casts dim their base colour by `0.8` in the
                     // Retro/Trippy modes (`Projectile.cs:35612`/`:35626`).
@@ -2644,59 +3251,12 @@ impl App {
                                 let (mx, my) = pl.mounted_center();
                                 Vec2::new(mx, my)
                             });
-                        // Site 3 (`:17343`) — the Chillet-mount enchantment
-                        // light runs in `Update` BEFORE the AI arms
-                        // (`:16702`), so it feeds first. The owner's active
-                        // mount type resolves for `owner == 0` (the same
-                        // single-player fold); `None` otherwise.
-                        let owner_mount = player
-                            .as_ref()
-                            .filter(|_| p.owner == 0)
-                            .filter(|pl| pl.mount.is_active())
-                            .map(|pl| pl.mount.kind());
-                        for (x, y, rgb) in
-                            crate::proj_lights_a::chillet_mount_light(p, owner_mount)
-                        {
-                            self.entity_lights.add(x, y, rgb);
-                        }
-                        // F585 c1514 + F205 c1511/c1513 — the storm-lightning
-                        // micro-seed flags, the 490 CultistRitual `ai[1]` NPC
-                        // slice and the local player's `miscCounter` for the
-                        // 1101/1102 phaseblades ride `proj_lights_a_ctx`.
-                        let more_lightning = world
-                            .micro_seeds
-                            .contains(tr_core::seeds::MicroSeedFlags::MORE_LIGHTNING);
-                        let no_lightning = world
-                            .micro_seeds
-                            .contains(tr_core::seeds::MicroSeedFlags::NO_LIGHTNING);
-                        let cultist_npc = if p.kind == 490 && p.ai[1] >= 0.0 {
-                            // c1576 — `ai[1]` carries the host NPC's stable
-                            // `uid` (`npc.rs`: `ai1: self.uid as f32`), not a
-                            // `npcs` Vec index, and the C# compares the vanilla
-                            // type (`439 | 454 | 521`, `Projectile.cs:32895`),
-                            // which is `net_id()` (`cs_id` maps AncientCultist
-                            // to 112). Same predicate as `projectile_ai_style89`.
-                            Some(npcs.iter().find(|n| n.uid as f32 == p.ai[1]).map_or(
-                                (false, 0),
-                                |n| (n.hp > 0, n.kind.net_id() as u16),
-                            ))
-                        } else {
-                            None
-                        };
-                        let misc_counter = player.as_ref().map_or(0, |pl| pl.misc_counter);
-                        let light_ctx = crate::proj_lights_a::ProjLightCtx {
-                            mounted_center,
-                            disco: self.disco,
-                            more_lightning,
-                            no_lightning,
-                            cultist_npc,
-                            misc_counter,
-                        };
-                        for (x, y, rgb) in
-                            crate::proj_lights_a::proj_lights_a_ctx(p, light_ctx)
-                        {
-                            self.entity_lights.add(x, y, rgb);
-                        }
+                        // A04-0076 — site 3's Chillet mount light and sites
+                        // 4-67's AI-arm lights (`proj_lights_a.rs`) are owned
+                        // by `projectile.rs::update_dust`'s pre-move capture;
+                        // the post-step `chillet_mount_light` /
+                        // `proj_lights_a_ctx` calls are gone (they sampled the
+                        // next tile, one tick ahead of C#).
                         // W4-c39 (the surviving graft, research/114 §1c) —
                         // `AI_166_Dove`'s lantern light cast
                         // (`Projectile.cs:47568-47569`): `(1, 0.6, 0.1) *
@@ -2871,6 +3431,14 @@ impl App {
                             &mut self.entity_lights,
                         );
                     }
+                    // A05-0115 — the `ParticleOrchestrator.Spawn_LightningSmall`
+                    // `Lighting.AddLight(settings.PositionInWorld, (0.4, 0.8, 1) * 0.7)`
+                    // (`ParticleOrchestrator.cs:3635`): the emitter queued its tile
+                    // coords on the dust pool at spawn time; drain them into the
+                    // one per-frame list pair alongside the dust lights.
+                    for (x, y, rgb) in dust.pending_lights.drain(..) {
+                        self.entity_lights.add(x, y, rgb);
+                    }
                     // `Main.ForcedMinimumZoom` (`Main.cs:63694-63704`, computed per
                     // draw) splits the two view matrices: the background chain
                     // zooms to the bare floor (`BackgroundViewMatrix.Zoom`,
@@ -2904,6 +3472,14 @@ impl App {
                     // therefore also suppresses `Draw`'s `AddLight` feed, the
                     // sparkle drain and the quad collection, while
                     // `FindWaterfalls` (`Main.cs:63545`) keeps running.
+                    // A07-0019 / `Main.cs:63543-63545`, `:63822-63835`,
+                    // `:63850`, `:65028-65038`: `DoDraw_Waterfalls` sits inside
+                    // `DoDraw_WallsTilesNPCs`, after the `gameMenu` return, the
+                    // `onlyDrawFancyUI` return and the `mapFullscreen` return
+                    // (`:63886`), so the waterfall walk (`AddLight`,
+                    // `TrySparkling`'s `Main.rand` roll, quads) never runs on
+                    // those frames.
+                    if !is_front && !fancy_ui_open && !fullscreen_map_open {
                     if !crate::env::no_waterfall() && !crate::debug_options::hide_water() {
                         // `Main.screenPosition` / `screenWidth` / `screenHeight`
                         // for both ambience scans and the rain-arm view cull
@@ -2987,18 +3563,6 @@ impl App {
                         if !self.game_paused {
                             waterfall_lights_next = lights; // c1585
                         }
-                        // `LightingEngine.ApplyPerFrameLights`'s swap
-                        // (`LightingEngine.cs:228-236`) for the entity list: the
-                        // list just filled is the one this same update's light
-                        // pass reads (the C# `_perFrameLights` normal case;
-                        // `_oldPerFrameLights` is only used when a second pass
-                        // runs in one update). While `Main.gamePaused` the
-                        // frozen `Main.GameUpdateCount` keeps the C# on the
-                        // `_oldPerFrameLights` arm — no swap, no clear — so the
-                        // last unpaused update's list stays visible (`c1586`).
-                        if !self.game_paused {
-                            self.entity_lights.end_frame(); // c1586
-                        }
                         // `WaterfallManager.TrySparkling`: drain the walk's spawns
                         // into the rain module's dust particles.
                         rain.spawn_sparkles(waterfall.take_sparkles());
@@ -3008,12 +3572,22 @@ impl App {
                         // frame's list into this frame's light pass; this frame
                         // drew none (`hideWater` skips `waterfallManager.Draw`,
                         // `Main.cs:65030`) and the draw-tail publish clears the
-                        // slot for the next frame. Same paused rule as the
-                        // main arm: a paused frame must not rotate the empty
-                        // list into `visible()` (`c1586`).
-                        if !self.game_paused {
-                            self.entity_lights.end_frame(); // c1586
-                        }
+                        // slot for the next frame.
+                    }
+                    }
+                    // A07-0021 / `LightingEngine.cs:131-136`, `:211-238`:
+                    // `ApplyPerFrameLights`'s swap + clear is the tail of
+                    // `ProcessBlur` — the modern engine's `engine_state == 3`
+                    // `LightTiles` phase — so frames 0..2 only accumulate into
+                    // `current` (`_perFrameLights`); Blur then applies every
+                    // source added since the previous Blur (up to 4 updates).
+                    // The legacy engine owns its `_tempLights` dictionary and
+                    // consumes the frame's sources on every `ProcessArea`, so
+                    // its swap stays per-frame. `end_frame` itself keeps the
+                    // paused (`GameUpdateCount` frozen -> `_oldPerFrameLights`)
+                    // and capture arms (`c1586`, `LightingEngine.cs:229-237`).
+                    if (legacy_active && !is_front && !fancy_ui_open) || light_present {
+                        self.entity_lights.end_frame(); // A07-0021 / c1586
                     }
 
                     // S1-E-19: `Lighting.LightTiles` (`Main.cs:63850`, after
@@ -3024,7 +3598,10 @@ impl App {
                     // the backbuffer, so the unscaled top-left is
                     // `draw_cam - screen/2`. The `AddLight` list is the
                     // same-update union the modern compute reads.
-                    if legacy_active {
+                    // A07-0019 / `Main.cs:63837-63850`: `Lighting.LightTiles`
+                    // is skipped on `gameMenu` and the `onlyDrawFancyUI` early
+                    // return (`fullscreen_map` returns later, after `:63850`).
+                    if legacy_active && !is_front && !fancy_ui_open {
                         scratch.all_lights.clear();
                         scratch.all_lights.extend_from_slice(&scratch.waterfall_lights);
                         scratch.all_lights.extend_from_slice(self.entity_lights.visible());
@@ -3105,6 +3682,40 @@ impl App {
                         // so no new `AddLight` calls arrive and the retained
                         // dictionary is the only dynamic-light source).
                         engine.set_capturing(self.capture.is_capturing());
+                        // A07-0022 / `Main.cs:63546-63552`: on a `renderNow`
+                        // frame the C# sets `Main.renderCount = 99`, runs two
+                        // extra `LightTiles` passes, resets `renderCount = 99`
+                        // again and then runs the regular `:63850` pass. For the
+                        // legacy engine that is a full `PreRenderPhase`
+                        // (count 100 > RenderPhases), a DoColors/shift frame
+                        // (count 1) and a second full `PreRenderPhase`
+                        // (`LegacyLighting.cs:327-367`).
+                        if render_now_frame {
+                            let cam_pos = [
+                                draw_cam.x - screen.x * 0.5,
+                                draw_cam.y - screen.y * 0.5,
+                            ];
+                            engine.set_render_count(99);
+                            engine.process_area(
+                                world,
+                                cam_pos,
+                                [screen.x, screen.y],
+                                &params,
+                                &legacy_inputs,
+                                &scratch.all_lights,
+                                None,
+                            );
+                            engine.process_area(
+                                world,
+                                cam_pos,
+                                [screen.x, screen.y],
+                                &params,
+                                &legacy_inputs,
+                                &scratch.all_lights,
+                                None,
+                            );
+                            engine.set_render_count(99);
+                        }
                         // `Main.renderCount` BEFORE this frame's `ProcessArea`
                         // increment (`LegacyLighting.cs:327`): C#
                         // `RenderToTargets` (`Main.cs:58886-58901`) runs ahead
@@ -3126,7 +3737,9 @@ impl App {
                             *light_mode,
                             tr_core::lighting::LightMode::Retro
                                 | tr_core::lighting::LightMode::Trippy
-                        ) && (prev_render_count == 1 || prev_render_count == 2)
+                        ) && (render_now_frame
+                            || prev_render_count == 1
+                            || prev_render_count == 2)
                         {
                             // Live `Main.offScreenRange` (`InitTargets`,
                             // `Main.cs:59794-59806`): the same pure layout
@@ -3152,8 +3765,10 @@ impl App {
                                     height: screen.y,
                                 },
                                 // `bg`: the previous-renderCount==2 background
-                                // pass (brightness gate bypassed).
-                                prev_render_count == 2,
+                                // pass (brightness gate bypassed); `renderNow`
+                                // always picks `RenderWater`'s foreground scan
+                                // (`Main.cs:58892`, A07-0022).
+                                prev_render_count == 2 && !render_now_frame,
                                 // `Main.drawToScreen = Lighting.UpdateEveryFrame`
                                 // (`Main.cs:63436-63443`, `Lighting.cs:77-87`):
                                 // `!RenderTargetsRequired`, i.e. GameViewMatrix
@@ -3324,10 +3939,19 @@ impl App {
                             // windy one animates the sway tiles every frame.
                             liquid_anim
                                 ^ (if wind.sway_enabled && wind.speed_current.abs() > 0.08 {
+                                    // A07-0150 / `Main.cs:3033` (`WindForVisuals =>
+                                    // windSpeedCurrent`): `GetWindCycle` reads the
+                                    // speed directly (`num += WindForVisuals` plus
+                                    // the 0.08..0.18 amplitude lerp), so the live
+                                    // speed itself rides the anim slot beside the
+                                    // counters — a speed change without a counter
+                                    // tick (DrawBG's `speed_current = speed_target`,
+                                    // `TR_WIND_FORCE`) must rebuild the sway.
                                     (grass_wind_counter.to_bits() as u32)
                                         ^ (tree_wind_counter.to_bits() as u32)
                                         ^ (sunflower_wind_counter.to_bits() as u32)
                                         ^ (vine_wind_counter.to_bits() as u32)
+                                        ^ wind.speed_current.to_bits()
                                 } else {
                                     0
                                 })
@@ -3341,11 +3965,17 @@ impl App {
                                 // consumer), so vine-free worlds keep the
                                 // old cache behaviour bit-for-bit.
                                 ^ (if wind.sway_enabled && {
-                                    let vh = screen * 0.5 / *zoom;
-                                    let vx0 = ((camera.x - vh.x) / TILE_PX).floor() as i32 - 1;
-                                    let vx1 = ((camera.x + vh.x) / TILE_PX).ceil() as i32 + 1;
-                                    let vy0 = ((camera.y - vh.y) / TILE_PX).floor() as i32 - 1;
-                                    let vy1 = ((camera.y + vh.y) / TILE_PX).ceil() as i32 + 1;
+                                    // A07-0153: scan the real draw-loop rect
+                                    // (`GetScreenDrawArea` + `draw_loop_bounds`,
+                                    // 192 px offscreen pad), not screen±1.
+                                    let (vx0, vx1, vy0, vy1) = key_gate_tile_rect(
+                                        *light_mode,
+                                        draw_cam,
+                                        world_zoom,
+                                        screen,
+                                        world.width,
+                                        world.height,
+                                    );
                                     (vy0..=vy1).any(|ty| {
                                         (vx0..=vx1).any(|tx| {
                                             world.tile(tx, ty).is_some_and(|t| {
@@ -3364,14 +3994,58 @@ impl App {
                                     // injective; the liquid alphas hash in slot
                                     // order (`[13]` is the shimmer slice, already
                                     // covered by `light_params`).
+                                    // A07-0151 / `TileDrawing.cs:9746-9757`: the 698
+                                    // jar lid's `jar_rarity_color` reads
+                                    // `params.master_color` (omitted from
+                                    // `LightParams::key`), so the live master pulse
+                                    // rides this anim slot too.
                                     let mut lq: u32 = 0xcbf2_9ce4;
                                     for a in &liquid_alpha[..13] {
                                         lq = (lq ^ a.to_bits()).wrapping_mul(0x0100_0193);
                                     }
+                                    // A07-0157 / `TileDrawing.cs:1297-1303`: the
+                                    // 725 Noir monolith overlay (drawn inside
+                                    // this cached pass) tints by
+                                    // `Filters.Scene["Noir"].Opacity`; gate on
+                                    // a visible lit 725 (`frame_y >= 54`) so
+                                    // monolith-free views keep the key
+                                    // bit-for-bit (A07-0153 draw-loop rect).
+                                    let (vx0, vx1, vy0, vy1) = key_gate_tile_rect(
+                                        *light_mode,
+                                        draw_cam,
+                                        world_zoom,
+                                        screen,
+                                        world.width,
+                                        world.height,
+                                    );
+                                    let any_lit_noir = (vy0..=vy1).any(|ty| {
+                                        (vx0..=vx1).any(|tx| {
+                                            world.tile(tx, ty).is_some_and(|t| {
+                                                t.active()
+                                                    && t.kind == 725
+                                                    && t.frame_y >= 54
+                                            })
+                                        })
+                                    });
+                                    let noir = noir_opacity_key(
+                                        any_lit_noir,
+                                        filter_driver
+                                            .board
+                                            .state_opacity(tr_core::scene::FilterId::Noir),
+                                    );
                                     self.ess_scale.to_bits().rotate_left(3)
                                         ^ self.martian_light.to_bits().rotate_left(9)
+                                        ^ self.master_color.to_bits().rotate_left(17)
                                         ^ lq
-                                },
+                                        ^ noir
+                                }
+                                // A07-0205 / `Main.cs:59076-59079` (+
+                                // `TileDrawing.cs:3890`): `DebugOptions.hideWater`
+                                // gates the liquid passes and masks inside the
+                                // cached world range, so the toggle must ride
+                                // the G6 key — folded into the anim slot (XOR 1;
+                                // 0 when shown keeps the default key unchanged).
+                                ^ (crate::debug_options::hide_water() as u32),
                             // W4-f41 + a13-mod-02-1: the EFFECTIVE armor trio
                             // (`PlayerFrame`'s `GetEffectiveArmor`, `Player.cs:
                             // 35765-35767` → `visible_armor_kinds`,
@@ -3420,6 +4094,89 @@ impl App {
                                         k ^= (p.wings_logic as u32).wrapping_mul(0x85EB_CA77)
                                             ^ (p.wing_frame as u32).rotate_left(11);
                                     }
+                                    // A07-0152 / `Player.cs:37092-37173`
+                                    // (`UpdateVisibleAccessories`) + `UpdateDyes`
+                                    // (`:9674-9826`): the drawn accessory/vanity
+                                    // layers (`visible_accessory_slots`) and every
+                                    // `c*` dye cache/inventory hair dye are pixel
+                                    // inputs of the cached player composite. Gated
+                                    // on a non-default state so a bare default
+                                    // player keeps the old key.
+                                    let acc =
+                                        crate::render::player_layers::visible_accessory_slots(p);
+                                    let dyed = p.c_head != 0
+                                        || p.c_body != 0
+                                        || p.c_legs != 0
+                                        || p.c_neck != 0
+                                        || p.c_wings != 0
+                                        || p.hair_dye != 0
+                                        || p.neck != -1
+                                        || p.face != -1
+                                        || p.face_head != -1;
+                                    if acc
+                                        != crate::render::player_layers::AccessorySlots::default()
+                                        || dyed
+                                    {
+                                        let mut a: u32 = 0xcbf2_9ce4;
+                                        for v in [
+                                            acc.back as u16 as u32,
+                                            acc.backpack as u16 as u32,
+                                            acc.tail as u16 as u32,
+                                            acc.front as u16 as u32,
+                                            acc.waist as u16 as u32,
+                                            acc.shoe as u16 as u32,
+                                            acc.balloon as u16 as u32,
+                                            acc.balloon_front as u16 as u32,
+                                            acc.hand_on as u16 as u32,
+                                            acc.hand_off as u16 as u32,
+                                            acc.face as u16 as u32,
+                                            acc.face_head as u16 as u32,
+                                            acc.face_flower as u16 as u32,
+                                            acc.beard as u16 as u32,
+                                            acc.face_mask as u16 as u32,
+                                            acc.coat as u16 as u32,
+                                            acc.shield as u16 as u32,
+                                            acc.has_floating_tube as u32
+                                                | ((acc.leinfors_hair as u32) << 1)
+                                                | ((acc.has_unicorn_horn as u32) << 2)
+                                                | ((acc.has_angel_halo as u32) << 3),
+                                            acc.c_back,
+                                            acc.c_backpack,
+                                            acc.c_tail,
+                                            acc.c_front,
+                                            acc.c_waist,
+                                            acc.c_shoe,
+                                            acc.c_flame_waker,
+                                            acc.c_balloon,
+                                            acc.c_balloon_front,
+                                            acc.c_floating_tube,
+                                            acc.c_unicorn_horn,
+                                            acc.c_angel_halo,
+                                            acc.c_hand_on,
+                                            acc.c_hand_off,
+                                            acc.c_face,
+                                            acc.c_face_head,
+                                            acc.c_face_flower,
+                                            acc.c_beard,
+                                            acc.c_face_mask,
+                                            acc.c_coat,
+                                            acc.c_shield,
+                                            acc.c_carpet,
+                                            acc.c_portable_stool,
+                                            p.neck as u16 as u32,
+                                            p.face as u16 as u32,
+                                            p.face_head as u16 as u32,
+                                            p.c_head,
+                                            p.c_body,
+                                            p.c_legs,
+                                            p.c_neck,
+                                            p.c_wings,
+                                            p.hair_dye as u32,
+                                        ] {
+                                            a = (a ^ v).wrapping_mul(0x0100_0193);
+                                        }
+                                        k ^= a.rotate_left(15);
+                                    }
                                 }
                                 k
                             },
@@ -3458,11 +4215,16 @@ impl App {
                         // animator-free view keeps the pre-wiring cache
                         // behaviour bit-for-bit.
                         tile_anim: {
-                            let vh = screen * 0.5 / *zoom;
-                            let vx0 = ((camera.x - vh.x) / TILE_PX).floor() as i32 - 1;
-                            let vx1 = ((camera.x + vh.x) / TILE_PX).ceil() as i32 + 1;
-                            let vy0 = ((camera.y - vh.y) / TILE_PX).floor() as i32 - 1;
-                            let vy1 = ((camera.y + vh.y) / TILE_PX).ceil() as i32 + 1;
+                            // A07-0153: the real draw-loop rect (192 px
+                            // offscreen pad included), not screen±1.
+                            let (vx0, vx1, vy0, vy1) = key_gate_tile_rect(
+                                *light_mode,
+                                draw_cam,
+                                world_zoom,
+                                screen,
+                                world.width,
+                                world.height,
+                            );
                             let any_animated = (vy0..=vy1).any(|ty| {
                                 (vx0..=vx1).any(|tx| {
                                     world.tile(tx, ty).is_some_and(|t| {
@@ -3531,6 +4293,50 @@ impl App {
                                     out = out.wrapping_mul(0x0000_0100_0000_01b3);
                                 }
                             }
+                            // A07-0251 / `TileDrawing.cs:5428-5446`: the
+                            // 349/441/468/593/594 cases read
+                            // `Animation.GetTemporaryFrame` (ticked every world
+                            // step via `temporary_animations.update_all`), so
+                            // the registry's frame data must ride the cached
+                            // world range. Gated on one of those kinds being
+                            // active in the view rect (the tile_anim
+                            // convention): a registry-free view keeps the
+                            // pre-wiring key bit-for-bit.
+                            let any_temp_anim = (vy0..=vy1).any(|ty| {
+                                (vx0..=vx1).any(|tx| {
+                                    world.tile(tx, ty).is_some_and(|t| {
+                                        t.active()
+                                            && matches!(t.kind, 349 | 441 | 468 | 593 | 594)
+                                    })
+                                })
+                            });
+                            if any_temp_anim {
+                                let temp = self.temporary_animations.anim_key();
+                                if temp != 0 {
+                                    for b in temp.to_le_bytes() {
+                                        out ^= b as u64;
+                                        out = out.wrapping_mul(0x0000_0100_0000_01b3);
+                                    }
+                                }
+                            }
+                            // A07-0255: the wall pass's `Main.DoUpdate_AnimateWalls`
+                            // counter (`DrawScratch::wall_anim_ticks`) picks the
+                            // source row of the 14 animated wall types
+                            // (`render/tiles.rs::wall_anim_frame`), so the cached
+                            // world range must key it (the `tile_anim` convention)
+                            // whenever one of them is in the draw-loop rect; a
+                            // wall-anim-free view keeps the pre-wiring key
+                            // bit-for-bit.
+                            let any_wall_anim = (vy0..=vy1).any(|ty| {
+                                (vx0..=vx1).any(|tx| {
+                                    world.tile(tx, ty).is_some_and(|t| {
+                                        crate::render::tiles::wall_is_animated(t.wall)
+                                    })
+                                })
+                            });
+                            if any_wall_anim {
+                                out = mix_wall_anim_key(out, scratch.wall_anim_ticks);
+                            }
                             out
                         },
                         // W4-d58: the chest lid frames feed the chest
@@ -3545,11 +4351,16 @@ impl App {
                         // ticks on the world step, so an opening chest
                         // rebuilds the range with the camera still.
                         chest_frames: {
-                            let vh = screen * 0.5 / *zoom;
-                            let vx0 = ((camera.x - vh.x) / TILE_PX).floor() as i32 - 1;
-                            let vx1 = ((camera.x + vh.x) / TILE_PX).ceil() as i32 + 1;
-                            let vy0 = ((camera.y - vh.y) / TILE_PX).floor() as i32 - 1;
-                            let vy1 = ((camera.y + vh.y) / TILE_PX).ceil() as i32 + 1;
+                            // A07-0153: the real draw-loop rect (192 px
+                            // offscreen pad included), not screen±1.
+                            let (vx0, vx1, vy0, vy1) = key_gate_tile_rect(
+                                *light_mode,
+                                draw_cam,
+                                world_zoom,
+                                screen,
+                                world.width,
+                                world.height,
+                            );
                             let any_chest = (vy0..=vy1).any(|ty| {
                                 (vx0..=vx1).any(|tx| {
                                     world.tile(tx, ty).is_some_and(|t| {
@@ -3574,11 +4385,16 @@ impl App {
                         // key's convention): a cage-free view keeps the
                         // pre-wiring cache behaviour bit-for-bit.
                         cage_anim: {
-                            let vh = screen * 0.5 / *zoom;
-                            let vx0 = ((camera.x - vh.x) / TILE_PX).floor() as i32 - 1;
-                            let vx1 = ((camera.x + vh.x) / TILE_PX).ceil() as i32 + 1;
-                            let vy0 = ((camera.y - vh.y) / TILE_PX).floor() as i32 - 1;
-                            let vy1 = ((camera.y + vh.y) / TILE_PX).ceil() as i32 + 1;
+                            // A07-0153: the real draw-loop rect (192 px
+                            // offscreen pad included), not screen±1.
+                            let (vx0, vx1, vy0, vy1) = key_gate_tile_rect(
+                                *light_mode,
+                                draw_cam,
+                                world_zoom,
+                                screen,
+                                world.width,
+                                world.height,
+                            );
                             let any_cage = (vy0..=vy1).any(|ty| {
                                 (vx0..=vx1).any(|tx| {
                                     world.tile(tx, ty).is_some_and(|t| {
@@ -3605,12 +4421,10 @@ impl App {
                                 }
                             };
                             for rp in remote_players.values() {
-                                mix(&mut h, rp.id);
-                                mix(&mut h, (rp.x + rp.off_x).to_bits());
-                                mix(&mut h, (rp.y + rp.off_y).to_bits());
-                                mix(&mut h, rp.leg_frame);
-                                mix(&mut h, rp.body_frame);
-                                mix(&mut h, rp.hp as u32);
+                                // A07-0154: the peer's full drawn snapshot
+                                // (looks, armour, dyes, held item, dead, hide
+                                // flags), not just id/position/frames/hp.
+                                mix_remote_player(&mut h, rp);
                             }
                             for n in npcs.iter() {
                                 mix(&mut h, n.net_offset.x.to_bits());
@@ -3630,11 +4444,16 @@ impl App {
                             // Gated on an herb 83 in the view rect (the
                             // vine-grid key's convention) — herb-free views
                             // keep the pre-wiring cache behaviour bit-for-bit.
-                            let vh = screen * 0.5 / *zoom;
-                            let vx0 = ((camera.x - vh.x) / TILE_PX).floor() as i32 - 1;
-                            let vx1 = ((camera.x + vh.x) / TILE_PX).ceil() as i32 + 1;
-                            let vy0 = ((camera.y - vh.y) / TILE_PX).floor() as i32 - 1;
-                            let vy1 = ((camera.y + vh.y) / TILE_PX).ceil() as i32 + 1;
+                            // A07-0153: the real draw-loop rect (192 px
+                            // offscreen pad included), not screen±1.
+                            let (vx0, vx1, vy0, vy1) = key_gate_tile_rect(
+                                *light_mode,
+                                draw_cam,
+                                world_zoom,
+                                screen,
+                                world.width,
+                                world.height,
+                            );
                             let any_herb = (vy0..=vy1).any(|ty| {
                                 (vx0..=vx1).any(|tx| {
                                     world
@@ -3728,11 +4547,27 @@ impl App {
                     // reuses the cached range instead of rebuilding forever.
                     // `:64260`/`:37819` — `Main.renderNow` (`Main.cs:63546-63558`):
                     // one forced fresh world rebuild + relight, then clear.
-                    if *render_now {
+                    // A07-0022 / `Main.cs:63543-63558`: the flag is consumed
+                    // inside the `!gameMenu && !onlyDrawFancyUI` branch (the two
+                    // extra `LightTiles` steps above, the legacy full relight
+                    // and the forced world-range rebuild); on front screens and
+                    // fancy-UI frames it is NOT cleared — it survives until the
+                    // world draw.
+                    if render_now_frame {
                         *render_now = false;
                         *world_key = None;
                     }
+                    // A07-0023 / `Main.cs:63852-63886`: the fullscreen-map
+                    // branch returns from `DoDraw` before the world/entity
+                    // passes (`:63895-64008`) and before the filter capture
+                    // (`flag3` at `:63727` requires `!mapFullscreen`). Same
+                    // predicate as `frame.rs`'s `map_fullscreen`.
+                    let fullscreen_map_frame = !is_front
+                        && front.is_none()
+                        && settings.map_enabled
+                        && map.as_ref().is_some_and(|m| m.open);
                     let reuse_world = !is_front
+                        && !fullscreen_map_frame
                         && !crate::env::no_cache()
                         && *world_key == Some(key);
                     if reuse_world {
@@ -3813,24 +4648,26 @@ impl App {
                         // unscaled top (`c0133`).
                         let ramp_view_top =
                             cloud_bg_ramp_view_top(draw_cam.y, screen.y, bg_zoom);
-                        // `ShouldDrawSurfaceBackground` (`Main.cs:61306-61318`):
-                        // `(!remixWorld || (gameMenu && !WorldGen.remixWorldGen))
-                        // && (!WorldGen.remixWorldGen || !WorldGen.drunkWorldGen)`,
-                        // false while `mapFullscreen`. `remixWorldGen` is
-                        // cleared when world generation ends (`WorldGen.cs:
-                        // 11129`, `GenerateWorld`'s `finally`), so at draw time
-                        // the gate reduces to `(!remixWorld || is_front)` and
-                        // the fullscreen-map veto (c1619: the old unconditional
-                        // `!REMIX` also blocked the front-end remix draw).
-                        // `Main.cs:61023`: the `!WorldGen.drunkWorldGen` term is
-                        // generation-only (`WorldGen.cs:11123-11130`), false in
-                        // every in-game/menu draw.
-                        let ramp_should_draw = (!world
-                            .seeds
-                            .contains(tr_core::seeds::SeedFlags::REMIX)
-                            || is_front)
-                            && !(settings.map_enabled
-                                && map.as_ref().is_some_and(|m| m.open));
+                        // A07-0225: `Main.cs:61023` `!WorldGen.drunkWorldGen &&
+                        // ShouldDrawSurfaceBackground()` (`Main.cs:61306-61318`:
+                        // `(!remixWorld || (gameMenu && !remixWorldGen)) &&
+                        // (!remixWorldGen || !drunkWorldGen)`, false while
+                        // `mapFullscreen`). Both generation-only terms come from
+                        // the running `WorldLoad` job; outside generation they
+                        // are false (c1619: the old unconditional `!REMIX` also
+                        // blocked the front-end remix draw).
+                        let gen_remix =
+                            generation_flags.contains(tr_core::seeds::SeedFlags::REMIX);
+                        let gen_drunk =
+                            generation_flags.contains(tr_core::seeds::SeedFlags::DRUNK);
+                        let ramp_should_draw = !gen_drunk
+                            && crate::render::sky::should_draw_surface_background(
+                                world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
+                                is_front,
+                                settings.map_enabled && map.as_ref().is_some_and(|m| m.open),
+                                gen_remix,
+                                gen_drunk,
+                            );
                         if ramp_should_draw
                             && ramp_view_top <= surface_px + 10.0 * TILE_PX
                             && settings.background
@@ -3846,7 +4683,15 @@ impl App {
                     // is acquired) and the underground backdrop into the
                     // backgroundTarget via the `RenderBackground` callback;
                     // the fused default keeps both in this pass.
-                    let layer_targets_on = crate::env::layer_targets();
+                    // A07-0037 / `Main.cs:63436-63447` + `:63554-63557`: the
+                    // Retro/Trippy zoom<=1 `drawToScreen` path releases the
+                    // target family (`ReleaseTargets`, `offScreenRange = 0`)
+                    // and draws walls/tiles/water straight to the screen —
+                    // `if (!drawToScreen) RenderToTargets();`. The gated layer
+                    // path is the `RenderToTargets` arm, so it must stand
+                    // down when `draw_to_screen` holds and let the fused
+                    // direct-screen passes run.
+                    let layer_targets_on = crate::env::layer_targets() && !draw_to_screen;
                     // c2019: the gated layer path's `gore::draw` runs early in
                     // this pass (fx range) while C# consumes the previous
                     // frame's `drawBackGore` latch in `DrawBackGore`
@@ -3862,11 +4707,16 @@ impl App {
                     if is_front {
                         crate::render::tiles::advance_sun_circle(&mut scratch.sun_circle);
                     }
-                    // `Main.DoDraw` ticks `magmaBGFrameCounter` once per
-                    // rendered frame (`Main.cs:63923-63931`). The single tick
-                    // runs at the DoDraw head (`capture_driver.rs`,
-                    // `capture_draw_tick`), before this frame's capture chunk
-                    // and the live draw, so both read the same latched frame.
+                    // A07-0139 / `Main.cs:63923-63931`: `magmaBGFrameCounter++`
+                    // runs only for in-world draws — after the `gameMenu`
+                    // (`:63822-63835`) and `mapFullscreen` (`:63852-63886`)
+                    // early returns (`onlyDrawFancyUI`, `:63837-63847`, is
+                    // never set in the port). Latch the frame before `draw_sky`
+                    // reads it; the capture chunk at the DoDraw head still
+                    // reads the previous frame's latch, like the C# static.
+                    if !is_front && !fullscreen_map_open {
+                        crate::render::bg::tick_magma_bg_frame();
+                    }
                     draw_sky(
                         renderer,
                         draw_cam,
@@ -3974,6 +4824,11 @@ impl App {
                         self.window_focused && !self.game_paused,
                         // B09: `Main.gameMenu` — the front-end background layout.
                         is_front,
+                        // A06-0040: `Main.netMode == 2` (`NetRole::Host`) — the
+                        // listen-server host also pins `Main.bgTopY` to 0
+                        // (`Main.cs:63746-63749`), without taking the
+                        // front-end `gameMenu` layout.
+                        matches!(self.net, crate::app::NetRole::Host(_)),
                         // `Lighting.GlobalBrightness` (`Lighting.cs:109-116`):
                         // 1.0 while the local player is blinded, else 1.2 — the
                         // base the underground backdrop's ramp blends toward 1.0
@@ -3995,13 +4850,21 @@ impl App {
                                     (orig[1] * inv_bg) as i32 as f32,
                                 ]
                             },
-                            star_game: world
-                                .seeds
+                            // A07-0105: `Main.starGame` — set only while the
+                            // Everything/ZENITH generation job runs, cleared
+                            // on the first non-generating draw.
+                            star_game: generation_flags
                                 .contains(tr_core::seeds::SeedFlags::ZENITH),
                             stars_hit: &mut stars.stars_hit,
                             audio: &mut self.audio,
                             rng: self.rngs.global(),
                         }),
+                        // A07-0106: `WorldGen.drunkWorldGen` — generation-only
+                        // (the running `WorldLoad` job's DRUNK bit).
+                        generation_flags.contains(tr_core::seeds::SeedFlags::DRUNK),
+                        // A07-0225: `WorldGen.remixWorldGen` — generation-only
+                        // (the running `WorldLoad` job's REMIX bit).
+                        generation_flags.contains(tr_core::seeds::SeedFlags::REMIX),
                     );
                     // `Main.cs:54305`/`:54312`: the drawToScreen arm's
                     // `DrawBackground` (`:63914`, run inside this sky pass)
@@ -4017,12 +4880,12 @@ impl App {
                         style.brightness =
                             crate::render::bg::post_bg_global_brightness();
                     }
-                    // `Main.cs:64698-64699`: `DrawSunAndMoon` decays the sun
-                    // and moon drag offsets by *0.999 once per draw frame,
-                    // after the body + hit rect have read them (`:64659`,
-                    // `:64678`, `:64696`).
-                    world.sun_mod_y = tr_core::sky::celestial_mod_y_decay(world.sun_mod_y);
-                    world.moon_mod_y = tr_core::sky::celestial_mod_y_decay(world.moon_mod_y);
+                    // `Main.cs:64698-64699`: the sun/moon drag-offset decay
+                    // (`* 0.999`, after the body + hit-rect reads at `:64659`,
+                    // `:64678`, `:64696`) lives inside `DrawSunAndMoon` and is
+                    // gated with it (`!mapFullscreen`, view top above the
+                    // surface, remix-day early return). `draw_sky` owns it now
+                    // (`render/sky.rs`, A07-0155).
                     // `Main.cs:63822-63825`: the `gameMenu` branch draws the
                     // sunrise/sunset lens flare right after `DrawBG`
                     // (`DrawLensFlare()`) and before `PreDrawMenu`/`DrawMenu`.
@@ -4057,6 +4920,8 @@ impl App {
                             !map_fullscreen,
                             settings.foreground_sunlight && not_retro,
                             true,
+                            // A06-0040: `Main.netMode == 2` (`NetRole::Host`).
+                            matches!(self.net, crate::app::NetRole::Host(_)),
                         );
                     }
                     // The LanternSky is f40's `render/lantern_sky.rs`
@@ -4070,7 +4935,48 @@ impl App {
                     // world scene (tiles + entity/effect passes) never draws on
                     // a front screen. The sky, parallax and menu backdrop above
                     // stay; the front layout's own background comes from B09.
-                    if !is_front {
+                    // A07-0023: when the fullscreen map is open `DoDraw`
+                    // returns at `Main.cs:63886` before `DrawWaters` /
+                    // `DrawBackground` / `DoDraw_WallsTilesNPCs` /
+                    // `DrawProjectiles` / `DrawPlayers` / `DrawItems` /
+                    // `DrawRain` / `DrawGore` / `DrawDust` / `DrawWires`
+                    // and before the filter capture (`flag3`, `:63727`).
+                    // The `Main.UIScale`-logical pulse snapshot shared by the
+                    // chat bubbles here and the `ui::draw_hud` call below.
+                    let hud_pulse = ui::UiPulse {
+                        // `Main.mouseTextColor / 255` (`Main.cs:20355`).
+                        text: self.mouse_text_color as f32 / 255.0,
+                        cursor_scale: self.cursor.scale(),
+                        // W4-g35: the item-slot glow clocks
+                        // (`ItemSlot.cs:2891-2929`).
+                        misc_counter: player.as_ref().map_or(0, |p| p.misc_counter),
+                        disco: self.disco,
+                        global_time: anim_time % 3600.0,
+                        item_anim_ticks: crate::ui::slot::item_animation_tick(),
+                        // `Main.ThickMouse` + `!Main.mouseItem.IsAir`
+                        // (`Main.cs:20203-20211`, K8-4).
+                        thick_mouse: ui::cursor::is_thick_mouse(settings.mouse_border_color),
+                        holding_item: !self.mouse_item.is_air(),
+                        ess_scale: self.ess_scale,
+                        g_fade: crate::item::main_g_fade(anim_time),
+                        inventory_back: self.inv_pulse.inventory_back(),
+                        inv_alpha: self.inv_pulse.inv_alpha(),
+                        highlight_new_items: settings.highlight_new_items,
+                        new_and_shiny: self.new_and_shiny,
+                        potion_delay: player.as_ref().map_or(0, |p| p.potion_delay),
+                        mana_potion_delay: player
+                            .as_ref()
+                            .map_or(0, |p| p.mana_potion_delay),
+                        expert_mode: player
+                            .as_ref()
+                            .is_some_and(|p| p.buffs.expert_mode),
+                        player_colors: ui::PlayerColors::from_player(player.as_ref()),
+                    };
+                    // A07-0040: the projectile `fx`-range prefix length, set
+                    // by the in-world pass below and read by the layer-target
+                    // render path.
+                    let mut projectile_fx_len = 0usize;
+                    if !is_front && !fullscreen_map_frame {
                     // `Main.cs:63922`: `ScreenDarkness.DrawBack` sits right
                     // after `Overlays.Scene.Draw(Background)` and AFTER the
                     // `gameMenu` return (`:63822-63835`), so the wash belongs
@@ -4132,7 +5038,7 @@ impl App {
                             // fading water style (`liquidAlpha[j] > 0 && j != waterStyle`).
                             let mut drew_lava = false;
                             crate::main_dust::retro_liquid_dust_feed_styled(
-                                world, light, style.brightness, draw_cam, screen,
+                                world, light, style.brightness, *camera, screen,
                                 true, allow_effects, water_style_now, &*liquid_alpha, &mut drew_lava,
                                 self.rngs.global(), dust, &dust_ctx, draw_to_screen,
                             );
@@ -4161,9 +5067,13 @@ impl App {
                         }
                         crate::render::foliage::emit_liquid_drops_area(
                             world,
+                            // A07-0075 / `TileDrawing.cs:501`: `!Main.drawToScreen`
+                            // (the frame's Retro/Trippy-at-1-zoom flag).
+                            draw_to_screen,
                             draw_cam,
                             world_zoom,
                             screen,
+                            192,
                             water_style,
                             self.scene_metrics.zone_corrupt,
                             self.scene_metrics.zone_crimson,
@@ -4412,33 +5322,21 @@ impl App {
                     // `Main.essScale`'s drift (`Main.cs:63969-63982`) now runs
                     // once per draw from the post-projectile tail below (between
                     // the over-player NPCs and `DrawItems`), for cached and
-                    // fresh frames alike; the layer path steps it at its own
-                    // seam (`layer_targets_on` below).
+                    // fresh frames alike; the layer path borrows the live field
+                    // into `LayerFrame` and steps it inside the split `Screen`
+                    // entity tail at that same seam (A07-0172).
 
-                    // W4-c46 — the hardcore ghost (`LegacyPlayerRenderer.
-                    // DrawPlayerFull`'s ghost arm, `:274-281`): the dead
-                    // player renders no body, but the ghost flies and draws
-                    // every frame — OUTSIDE the cached world pass (the cache
-                    // key carries no ghost, so a cached frame still animates
-                    // it). The C# draws it in the player phase; the port's
-                    // post-tiles slot keeps it above the terrain like the
-                    // living body (the item-drop z-order rides the cache).
-                    if let (Some(p), Some(a)) =
-                        (player.as_ref().filter(|p| p.ghost), atlas.as_ref())
-                    {
-                        crate::render::entities::draw_ghost(
-                            renderer,
-                            a,
-                            p,
-                            light,
-                            &style,
-                            anim_time,
-                            draw_cam,
-                            world_zoom,
-                            screen,
-                            self.mouse_text_color,
-                        );
-                    }
+                    // W4-c46 + A07-0158 — the hardcore ghost
+                    // (`LegacyPlayerRenderer.DrawPlayerFull`'s ghost arm,
+                    // `:274-283`): the dead player renders no body, but the
+                    // ghost flies and draws every frame. C# draws it from
+                    // `DrawPlayers_AfterProjectiles` (`Main.cs:63961`), i.e.
+                    // AFTER `DrawProjectiles` (`:63956`) and the tile-entity
+                    // furniture/cracks/pylons, and before the over-player
+                    // NPCs (`:63968`). It now rides the post-projectile player
+                    // pass (`draw_post_projectile_players_and_npcs`' local
+                    // slot) via the ghost-or-body player argument there, not
+                    // this post-tile slot.
                     // J9-2: the tile-entity furniture draws — the item
                     // frames (395), food platters (520), weapon racks (471),
                     // display dolls (470) and hat racks (475) over
@@ -4472,18 +5370,18 @@ impl App {
                         },
                     );
                     // W4-g13 — the Main.cs dust-site draw-call feeds (batch 3,
-                    // sites 17-23). They roll the bare `Main.rand` slot
-                    // (`rngs.global()`) and spawn into the dust pool, so they
-                    // ride the per-frame world-effect range OUTSIDE the G6
-                    // cached world pass (the rain/sand/gore dust precedent) —
-                    // the C# runs them inside DrawNPCDirect / DrawNPCExtras /
-                    // DrawItem / oldDrawWater, but the port fuses those into
-                    // the cached `draw_tiles`, so the spawns are lifted here in
-                    // the C# relative order. `FocusHelper.Allow*` is
+                    // sites 17-19 here; A07-0024 moved sites 20-23 to their
+                    // `DrawItems`/`DrawWaters` slots below). They roll the bare
+                    // `Main.rand` slot (`rngs.global()`) and spawn into the dust
+                    // pool, so they ride the per-frame world-effect range
+                    // OUTSIDE the G6 cached world pass (the rain/sand/gore dust
+                    // precedent) — the C# runs them inside DrawNPCDirect /
+                    // DrawNPCExtras, which the port fuses into the cached
+                    // `draw_tiles`, so the spawns are lifted here in the C#
+                    // relative order. `FocusHelper.Allow*` is
                     // `!DrawnThisUpdate` (the mark now sets AFTER draw_region,
                     // so it reads clear through the draw on a stepping frame).
                     {
-                        let allow_effects = !self.stepper.drawn_this_update;
                         let dust_ctx = crate::app::spawn_ctx_from(
                             is_front,
                             self.game_paused,
@@ -4493,42 +5391,27 @@ impl App {
                             self.gfx_quality.max_dust_to_draw,
                         );
                         let rng = self.rngs.global();
-                        // Retro/Trippy only (`!Lighting.NotRetro`, `:57519`).
-                        let retro = matches!(
-                            *light_mode,
-                            tr_core::lighting::LightMode::Retro
-                                | tr_core::lighting::LightMode::Trippy
-                        );
-                        // `Main.drawToScreen = Lighting.UpdateEveryFrame`
-                        // (`Main.cs:63436-63443`, `Lighting.cs:77-87`): true
-                        // while `!RenderTargetsRequired` (both zooms at 1).
-                        let draw_to_screen = *zoom <= 1.0 && world_zoom <= 1.0;
                         // Site 17 — the Moon Lord core tentacle-tip puff
                         // (`DrawNPCDirect`'s type-398 arm, the dead flag8 latch).
                         crate::main_dust::moon_lord_tentacle_feed(npcs, rng, dust, &dust_ctx, world);
                         // Sites 18/19 — the Tavernkeep ale-toss sparkle
                         // (`DrawNPCExtras`' 550 arm, `!beforeDraw`).
                         crate::main_dust::tavernkeep_ale_feed(
-                            npcs, player.as_ref(), rng, dust, &dust_ctx, world,
-                        );
-                        // Site 20 — the world-item coin/heart sparkle
-                        // (`DrawItems` → `DrawItem`, `Main.cs:62278`).
-                        crate::main_dust::item_sparkle_feed(
-                            items, allow_effects, style.brightness, light, rng, dust, &dust_ctx,
+                            npcs,
+                            player.as_ref(),
+                            self.local_id as i32,
+                            remote_players,
+                            rng,
+                            dust,
+                            &dust_ctx,
                             world,
                         );
-                        // Sites 21-23 (fg pass) — `DrawWaters()` after the
-                        // entities (`Main.cs:62300`); a fresh drewLava reset.
-                        if retro {
-                            let mut drew_lava_fg = false;
-                            // `DrawWaters()` (`Main.cs:59074-59124`), fg pass: the
-                            // `liquidAlpha` cross-fade styles then the current style.
-                            crate::main_dust::retro_liquid_dust_feed_styled(
-                                world, light, style.brightness, draw_cam, screen,
-                                false, allow_effects, water_style_now, &*liquid_alpha, &mut drew_lava_fg,
-                                rng, dust, &dust_ctx, draw_to_screen,
-                            );
-                        }
+                        // A07-0024 / `Main.cs:63956-64005`: site 20
+                        // (`DrawItems` → `DrawItem`, `:63983`/`:39677`) now runs
+                        // right before the items phase below, and sites
+                        // 21-23 (`DrawWaters`, `:64005`) right after the dust
+                        // loop — in the C# `Main.rand` order (projectiles →
+                        // players → items → rain → gore → dust → waters).
                     }
 
                     // S1-G-1 wave C: the tile-crack overlay
@@ -4621,12 +5504,14 @@ impl App {
                     // smart_interact.rs`, the `Player.cs:25447` seam).
                     // The `GetTileDrawData` world corrections' weather inputs
                     // (the fused pass's `WeatherCtx` shape: `Main.raining` +
-                    // the raw cloudAlpha; remix has no port state here).
+                    // the raw cloudAlpha + `Main.remixWorld`, A07-0159 —
+                    // `WorldGen.IsAlchemyPlantHarvestable` `:66797-66805`
+                    // reads it for the fireblossom outline frame).
                     renderer.clear_world_between_tiles_and_entities();
                     let outline_wx = tr_core::growth::WeatherCtx {
                         raining: params.raining,
                         cloud_alpha: rain.visual_alpha(),
-                        remix_world: false,
+                        remix_world: world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
                     };
                     crate::render::tile_outlines::draw_tile_outlines(
                         renderer,
@@ -4807,47 +5692,37 @@ impl App {
                         // adds the mount-52 `(direction * 14, -10)` nudge and
                         // `:28752`/`:28039` take the owner's stringColor.
                         let owner_data = if p.owner == local_owner {
-                            render_player.as_ref().map(|pl| {
-                                let (hx, hy) = if crate::projectile_ai_kites::KITE_KINDS
-                                    .contains(&p.kind)
-                                {
-                                    // c1653 — `Main.cs:28769`: DrawKite anchors
-                                    // the string on `player.GetArmPosition()`
-                                    // (+ netOffset, zero for the local draw),
-                                    // not on MountedCenter.
-                                    let arm = crate::projectile_ai_kites::get_arm_position(
-                                        pl,
-                                        pl.item_animation_active as i32,
-                                    );
-                                    (arm.x, arm.y)
-                                } else if crate::yoyo_string::is_yoyo_sprite(p.kind) {
-                                    // `Main.cs:28645-28654`: MountedCenter +
-                                    // mount-52 nudge + `ApplyItemPositionOffsetFromMount`.
-                                    crate::projectile::Projectile::yoyo_hand_anchor(pl)
-                                } else {
-                                    let (mut x, mut y) = pl.mounted_center();
-                                    if pl.mount.is_active() && pl.mount.kind() == 52 {
-                                        x += pl.facing as f32 * 14.0;
-                                        y -= 10.0;
-                                    }
-                                    (x, y)
-                                };
-                                (
-                                    Some((hx, hy)),
-                                    pl.gfx_off_y,
-                                    crate::projectile::Projectile::player_string_color(pl),
-                                )
-                            })
+                            render_player
+                                .as_ref()
+                                .map(|pl| proj_owner_string_anchor(pl, p.kind))
                         } else {
+                            // A07-0160 / `Main.cs:28618-28769`: a remote owner
+                            // anchors on the peer's player state (MountedCenter
+                            // / GetArmPosition, mount-52 nudge, yoyo mount
+                            // offset) with the peer's stringColor — not on the
+                            // hitbox centre with colour 0. Only the kinds that
+                            // read the owner anchor pay for the peer snapshot
+                            // (string sprites, aiStyle 7 hooks and the
+                            // usesOwnerLight probes); minions and other
+                            // owner-independent projectiles skip it.
                             remote_players.get(&(p.owner as u32)).map(|rp| {
-                                (
-                                    Some((
-                                        rp.x + rp.off_x + crate::player::WIDTH * 0.5,
-                                        rp.y + rp.off_y + crate::player::HEIGHT * 0.5,
-                                    )),
-                                    0.0,
-                                    0,
-                                )
+                                let reads_owner = p.uses_owner_light
+                                    || crate::projectile_ai_kites::KITE_KINDS.contains(&p.kind)
+                                    || crate::yoyo_string::is_yoyo_sprite(p.kind)
+                                    || crate::projectile::proj_data(p.kind)
+                                        .is_some_and(|d| d.ai_style == 7)
+                                    // A09-0162: the Anchor 383 and Flairon
+                                    // 404/1058 chain arms (`Main.cs:29785`).
+                                    || matches!(
+                                        p.kind,
+                                        383 | crate::projectile::FLAIRON
+                                            | crate::projectile::FLAIRON_HEAD
+                                    );
+                                if reads_owner {
+                                    remote_proj_owner_string_anchor(rp, p.kind, world)
+                                } else {
+                                    (None, 0.0, 0)
+                                }
                             })
                         };
                         let (hand, hand_gfx, string_color) = match owner_data {
@@ -4866,6 +5741,19 @@ impl App {
                         // `Main.WindForVisuals` (`Main.cs:28056`) and the
                         // `timeForVisualEffects` tick clock (`:37467`, the
                         // world pass's `anim_time * 60 % 216000` form).
+                        // A07-0049 / `Main.GetProjectileDesiredShader`
+                        // (`Main.cs:22642-22676`): the local owner's pet/light/
+                        // minion/grapple dye caches feed the projectile's
+                        // generic sprite (remote peers' misc-dye caches are
+                        // not reconstructed by `remote_draw_player` → 0).
+                        let proj_dye = if p.owner == local_owner {
+                            crate::player::Player::projectile_desired_shader(
+                                render_player.as_ref(),
+                                p,
+                            )
+                        } else {
+                            0
+                        };
                         p.draw_with_hand(
                             renderer,
                             lookups,
@@ -4891,6 +5779,7 @@ impl App {
                             // `Main.LocalPlayer.miscCounter` for the 1101/1102
                             // phase glow (`Item.cs:41286-41296`, p00535 c15297-c15301).
                             player.as_ref().map_or(0, |pl| pl.misc_counter),
+                            proj_dye,
                         );
                     }
                     }
@@ -4902,6 +5791,12 @@ impl App {
                             renderer.ui.drain(projectile_ui_start..).collect();
                         renderer.fx.extend(moved);
                     }
+                    // A07-0040 / `Main.cs:63956`: the generic projectile pass is
+                    // the FIRST content of this frame's `fx` range (rain/gore/
+                    // dust/wire-kite/screen-fx push after it). The layer path
+                    // splits this prefix out to draw `DrawProjectiles` before
+                    // the entity tail (`Main.cs:63961`-`:63983`).
+                    projectile_fx_len = renderer.fx.len();
 
                     // c1443-c1445/c1447: `Main.DoDraw` draws the after-projectile
                     // tail — `DrawPlayers_AfterProjectiles` (`Main.cs:63961`),
@@ -4963,8 +5858,6 @@ impl App {
                                 .get(2)
                                 .map_or(0, |s| if s.count > 0 { s.kind } else { 0 }),
                         ];
-                        let tail_sparkle_seed =
-                            (*frame_count as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ world.seed;
                         let mut tail_peers: Vec<_> =
                             remote_players.values().cloned().collect();
                         tail_peers.sort_by_key(|rp| rp.id);
@@ -4975,7 +5868,13 @@ impl App {
                             world,
                             lookups,
                             player_assets,
-                            render_player.as_ref(),
+                            // A07-0158: the hardcore ghost (dead, so
+                            // `render_player` is None) rides the LocalPlayer
+                            // slot of `DrawPlayers_AfterProjectiles`
+                            // (`Main.cs:63961`, `LegacyPlayerRenderer.cs:274-283`).
+                            render_player
+                                .as_ref()
+                                .or_else(|| player.as_ref().filter(|p| p.ghost)),
                             tail_held,
                             tail_armor,
                             &*light,
@@ -4984,22 +5883,45 @@ impl App {
                             draw_cam,
                             world_zoom,
                             screen,
-                            tail_sparkle_seed,
+                            // A07-0055: the bare `Main.rand` stand-in — the
+                            // dodge afterimages (8+2 rolls) and the Pumpking's
+                            // 18 face-copy rolls consume it in C# draw order.
+                            self.rngs.global(),
                             &tail_peers,
                             npc_assets,
                             npcs,
                             filter_driver.latest_filter_strength,
                             params.mouse_text_color,
+                            atlas.as_ref(),
+                            // A07-0214 — `Colors.CurrentLiquidColor` for the
+                            // mount 12 glow (`Mount.cs:5853`).
+                            crate::render::player_layers::current_liquid_color(liquid_alpha),
+                            // A07-0274 — `Main.netMode` for Team Dye (1969).
+                            crate::bug_net::role_net_mode(&self.net),
                         );
                         // `LegacyPlayerRenderer.cs:176` — `DrawPlayer_07_LeinforsHairShampoo`
-                        // runs inside the local player's legacy draw, between
-                        // `06_WebbedDebuffBack` and `08_Backpacks`. The local
-                        // player drew last at the call above, so its type-204
-                        // dust feed (the bare `Main.rand` slot,
-                        // `PlayerDrawLayers.cs:398-433`) lands right here.
-                        // (Remote peers are drawn from net snapshots inside
-                        // `draw_post_projectile_players_and_npcs`; their feed
-                        // is not threaded out.)
+                        // runs inside EVERY drawn player's legacy draw, between
+                        // `06_WebbedDebuffBack` and `08_Backpacks` (`PlayerDrawLayers.cs:398-433`).
+                        // `DrawPlayers` draws the remote slots first (ascending
+                        // slot order, `RefreshPlayerDrawOrder`), `LocalPlayer`
+                        // last; the type-204 feed runs in that same order on the
+                        // bare `Main.rand` slot (`A05-0020`).
+                        for rp in &tail_peers {
+                            let (pl, held, armor) =
+                                crate::render::tiles::remote_draw_player(rp, world);
+                            crate::main_dust::leinfors_hair_feed(
+                                &pl,
+                                held,
+                                armor,
+                                light,
+                                &style,
+                                anim_time,
+                                world,
+                                self.rngs.global(),
+                                dust,
+                                &draw_spawn_ctx,
+                            );
+                        }
                         if let Some(pl) = render_player.as_ref() {
                             crate::main_dust::leinfors_hair_feed(
                                 pl,
@@ -5024,6 +5946,21 @@ impl App {
                                 &mut self.ess_dir,
                             );
                         }
+                        // A07-0024 / `Main.cs:63983` → `DrawItem` `:39677`: the
+                        // world-item coin/heart sparkle `Main.rand.Next(500)`
+                        // runs inside `DrawItems`, AFTER the projectile/player
+                        // tail and BEFORE `DrawRain`/`DrawGore`/`DrawDust`/
+                        // `DrawWaters` (`:63984-64005`).
+                        crate::main_dust::item_sparkle_feed(
+                            items,
+                            !self.stepper.drawn_this_update,
+                            style.brightness,
+                            light,
+                            self.rngs.global(),
+                            dust,
+                            &draw_spawn_ctx,
+                            world,
+                        );
                         draw_phase("items");
                         let item_player_colors =
                             crate::ui::PlayerColors::from_player(player.as_ref());
@@ -5082,6 +6019,11 @@ impl App {
                     // snow, generic) that reordered cross-family dust; the
                     // per-slot drawers now share this C# slot walk.
                     draw_phase("dust");
+                    // A07-0134: every quad the dust slot walk and the type-43
+                    // sparkle lane below push is a `Main.DrawDust` draw whose
+                    // batch pins `SamplerState.PointClamp` (`Main.cs:39884`),
+                    // tagged here for the fx-range run split.
+                    let fx_dust_from = renderer.fx_len();
                     let dust_globals = tr_core::dust_table::DustDrawGlobals {
                         mouse_text_color: self.mouse_text_color,
                         day_time: world.day_time,
@@ -5089,10 +6031,10 @@ impl App {
                     };
                     let dust_limit = (self.gfx_quality.max_dust_to_draw.max(0) as usize)
                         .min(tr_core::particles::DUST_SENTINEL);
-                    // The type-76 flake cull reads the integer
-                    // `Main.screenPosition` (`(camera - screen/2).trunc()`,
-                    // `a20-s19-2`); the other families the un-zoomed
-                    // `camera - screen * 0.5`.
+                    // The type-76 flake and type-268 sand culls read the
+                    // integer `Main.screenPosition` (`(camera - screen/2).trunc()`,
+                    // `Main.cs:64357-64358`, a20-s19-2 / A10-0067); the other
+                    // families the un-zoomed `camera - screen * 0.5`.
                     let dust_snow_screen_pos = (*camera - screen * 0.5).trunc();
                     let mut dust_quads: Vec<crate::dust_draw::DustQuad> =
                         Vec::with_capacity(64);
@@ -5113,6 +6055,7 @@ impl App {
                                 draw_cam,
                                 world_zoom,
                                 screen,
+                                dust_snow_screen_pos,
                             );
                         } else if crate::rain::is_splash_type(dtype) {
                             // The `dustWater()` collision splashes (`g67`).
@@ -5173,9 +6116,18 @@ impl App {
                                 &mut dust_quads,
                             );
                             for q in &dust_quads {
-                                renderer.push_fx_sprite_rot(
-                                    q.pos, q.size, q.uv, q.color, q.rotation,
-                                );
+                                // A07-0046 / `Main.cs:39899-39912`: a
+                                // shader-bearing dust goes through the fx dye
+                                // channel, everything else stays plain.
+                                if q.dye != 0 {
+                                    renderer.push_fx_sprite_dye(
+                                        q.pos, q.size, q.uv, q.color, q.rotation, q.dye,
+                                    );
+                                } else {
+                                    renderer.push_fx_sprite_rot(
+                                        q.pos, q.size, q.uv, q.color, q.rotation,
+                                    );
+                                }
                             }
                         }
                     }
@@ -5195,6 +6147,40 @@ impl App {
                         screen,
                         self.gfx_quality.max_dust_to_draw,
                     );
+                    renderer.pin_fx_point_clamp(fx_dust_from);
+                    // A07-0024 / `Main.cs:64005` → `DrawWaters` →
+                    // `oldDrawWater` (`:59372`/`:59400`/`:59404`): the
+                    // foreground retro liquid-dust feed (`Main.rand.Next(20000)`
+                    // per liquid cell plus the lava bubbles) runs inside
+                    // `DrawWaters`, i.e. AFTER `DrawDust` (`:63998`) and BEFORE
+                    // `draw_foreground_water` below. It used to run in the
+                    // lifted site block before `DrawProjectiles`/`DrawDust`,
+                    // which reversed the `Main.rand` order vs C#.
+                    if matches!(
+                        *light_mode,
+                        tr_core::lighting::LightMode::Retro
+                            | tr_core::lighting::LightMode::Trippy
+                    ) {
+                        let allow_effects = !self.stepper.drawn_this_update;
+                        let dust_ctx = crate::app::spawn_ctx_from(
+                            is_front,
+                            self.game_paused,
+                            draw_cam,
+                            screen,
+                            world_zoom,
+                            self.gfx_quality.max_dust_to_draw,
+                        );
+                        // `Main.drawToScreen = Lighting.UpdateEveryFrame`
+                        // (`Main.cs:63436-63443`, `Lighting.cs:77-87`): true
+                        // while `!RenderTargetsRequired` (both zooms at 1).
+                        let draw_to_screen = *zoom <= 1.0 && world_zoom <= 1.0;
+                        let mut drew_lava_fg = false;
+                        crate::main_dust::retro_liquid_dust_feed_styled(
+                            world, light, style.brightness, *camera, screen,
+                            false, allow_effects, water_style_now, &*liquid_alpha, &mut drew_lava_fg,
+                            self.rngs.global(), dust, &dust_ctx, draw_to_screen,
+                        );
+                    }
                     // c1443/c1449: `Main.DrawWaters()` (`Main.cs:64005`) — the
                     // foreground liquid pass draws after `DrawDust` (`:63998`)
                     // and before `DrawWires` (`:64008`); the fused world pass
@@ -5221,6 +6207,14 @@ impl App {
                             render_player.as_ref(),
                             self.time_for_visuals,
                             &*waterfall,
+                            // A07-0250 / `Main.cs:59099-59105`: the per-frame
+                            // `PrepareDraw` bubble drain rides this pass so G6
+                            // cached frames that skip `draw_tiles` still drain.
+                            &mut self.liquid_rand,
+                            self.rngs.global(),
+                            dust,
+                            !self.stepper.drawn_this_update,
+                            &draw_spawn_ctx,
                         );
                         retag_world_range_to_fx(
                             renderer, water_start, draw_cam, world_zoom, screen,
@@ -5418,8 +6412,12 @@ impl App {
                         // peers are the `remote_players` snapshots, whose
                         // team/dead ride the `13`/`12`/`45` wires and whose
                         // shield flag re-derives from the synced inventory
-                        // (`PlayerNet::paladin_shield`). Slot order, like the
-                        // C#'s array walk.
+                        // (`PlayerNet::paladin_shield`, gated by the world's
+                        // expert/master modes for accessory slots 8/9,
+                        // `IsItemSlotUnlockedAndUsable` `Player.cs:12656-12681`).
+                        // Slot order, like the C#'s array walk.
+                        let (expert_mode, master_mode) =
+                            (crate::npc::npc_expert_mode(world), crate::npc::npc_master_mode(world));
                         let mut peers: Vec<_> = remote_players.values().collect();
                         peers.sort_by_key(|rp| rp.id);
                         let peers: Vec<_> = peers
@@ -5430,7 +6428,7 @@ impl App {
                                     rp.y + crate::player::HEIGHT * 0.5,
                                 ],
                                 team: rp.team,
-                                has_paladin_shield: rp.paladin_shield(),
+                                has_paladin_shield: rp.paladin_shield(expert_mode, master_mode),
                                 dead: rp.dead,
                                 hp: rp.hp,
                                 max_hp: rp.max_hp,
@@ -5479,6 +6477,10 @@ impl App {
                             // In-world `Main.DrawLensFlare` (`Main.cs:64220`):
                             // `Main.gameMenu` is false here.
                             false,
+                            // A06-0040: `Main.netMode == 2` (`NetRole::Host`) pins
+                            // `sceneArea.bgTopY` to 0 for `LastCelestialBodyPosition`
+                            // (`Main.cs:63746-63749`).
+                            matches!(self.net, crate::app::NetRole::Host(_)),
                         );
                     }
                     // `Main.cs:62322-62324`: `ScreenDarkness.DrawFront`,
@@ -5487,9 +6489,11 @@ impl App {
                     // the over-wire cached projectiles (`:62315`).
                     crate::render::screen_fx::draw_darkness_front(renderer, screen, scene_state);
                     crate::render::screen_fx::draw_white(renderer, screen, scene_state);
-                    // `Main.cs:64124-64137` — the `BlackFadeIn` overlay
-                    // (armed by `BlackFadeCameraTeleport`, `:64263`).
-                    crate::render::screen_fx::draw_black_fade(renderer, screen, black_fade_in);
+                    // A07-0161 / `Main.cs:64124-64137`: the `BlackFadeIn` overlay
+                    // (armed by `BlackFadeCameraTeleport`, `:64263`) is drawn in
+                    // the `!hideUI` block AFTER the combat/popup text and the
+                    // FPS/stepper HUD, just before `DrawInterface` — the call
+                    // sits at that seam below.
                     // `:55` — `PerspectivePlayer.getRect()` + `ScreenObstruction.cs:55-57`:
                     // C# truncates `position.Y`, `screenPosition.Y` and `gfxOffY`
                     // SEPARATELY (`(int)` casts) before `Inflate`/`Offset`, whereas
@@ -5533,8 +6537,7 @@ impl App {
                     // under the interface. Then `DrawInterface_14_EntityHealthBars`
                     // (`Main.cs:45810`) paints the ordinary mob bars.
                     // `Main.cs:62334`: the `!Main.hideUI` block — the combat
-                    // text (and the player chat bubbles, unported) skip while
-                    // F11 hides the interface.
+                    // text skips while F11 hides the interface.
                     draw_phase("combat_text");
                     // c1667 — these four world-anchored passes compute physical
                     // pixel coordinates from `screen`/`world_zoom` but queue into
@@ -5553,12 +6556,40 @@ impl App {
                     let overlay_zoom = world_zoom / overlay_s;
                     let overlay_cam =
                         draw_cam + screen * ((overlay_s - 1.0) / (2.0 * world_zoom));
+                    // A07-0162: the `gravDir == -1` mirror must use the real
+                    // `draw_cam`/`world_zoom` translation, not the overlay pair.
+                    let grav_dir = player.as_ref().map_or(1.0, |p| p.grav_dir);
+                    let grav_overlay_cam = if grav_dir == -1.0 {
+                        overlay_grav_cam(overlay_cam, screen.y, world_zoom, overlay_zoom)
+                    } else {
+                        overlay_cam
+                    };
+                    // The `Main.UIScale`-logical pulse snapshot shared by the
+                    // chat bubbles here and the `ui::draw_hud` call below.
                     if !self.hide_ui {
+                        // A08-0347 — `Main.cs:64039-64047`: inside `if (!hideUI)`
+                        // `DrawPlayerChatBubbles()` draws under `UIScaleMatrix`
+                        // BEFORE the combat-text loop and
+                        // `PopupText.DrawItemTextPopups` (`:64113`); its old
+                        // site at the head of `ui::draw_hud` painted the
+                        // overhead bubbles over both.
+                        crate::ui::chat_overhead::draw(
+                            renderer,
+                            lookups,
+                            player.as_ref(),
+                            remote_players,
+                            *camera,
+                            *zoom / ui_scale.max(1e-6),
+                            ui_screen,
+                            ui_scale,
+                            hud_pulse,
+                            settings.glyph_style,
+                        );
                         crate::combat_text::draw(
                             renderer,
                             lookups,
                             combat_texts,
-                            overlay_cam,
+                            grav_overlay_cam,
                             overlay_zoom,
                             screen,
                             // `Main.cs:64096`: the local player's `gravDir == -1f`
@@ -5587,7 +6618,7 @@ impl App {
                             renderer,
                             lookups,
                             &self.popup_texts,
-                            overlay_cam,
+                            grav_overlay_cam,
                             overlay_zoom,
                             screen,
                             target_scale,
@@ -5596,8 +6627,49 @@ impl App {
                                 master_color: self.master_color,
                                 mouse_text_color: self.mouse_text_color,
                                 global_time_wrapped_hourly: anim_time % 3600.0,
-                                grav_dir: 1.0,
+                                // A07-0027 / `PopupText.cs:966-969`: the local
+                                // player's `gravDir == -1f` mirrors the popup Y
+                                // (`Main.player[Main.myPlayer].gravDir`), same
+                                // source as the combat text above (`:64096`).
+                                grav_dir: player.as_ref().map_or(1.0, |p| p.grav_dir),
                             },
+                        );
+                    }
+                    // A07-0168 / `Main.cs:45889-45893`, `:46960-46963`:
+                    // `DrawInterface_20_MultiplayerPlayerNames`
+                    // (`ActiveClosePlayersTeamOverlay.Draw()`) is the SECOND
+                    // element of the interface layer list — before the layer-8
+                    // hide stop, the layer-10 capture stop, the layer-12 fancy
+                    // stop and the layers 13-16 (toasts / entity health bars /
+                    // invasion / minimap). The port emits it here, after the
+                    // combat/popup texts and before the house banners (layer 7)
+                    // and the health-bar/invasion/minimap UI quads, instead of
+                    // just before `ui::draw_hud` (where the plates painted OVER
+                    // layers 13-16). Like everything in `DrawInterface` it is
+                    // inside `!hideUI` (`Main.cs:64039` wraps the whole
+                    // `DrawInterface` call), and the world pass already
+                    // excludes `gameMenu` and the fullscreen map (`:64139`).
+                    if !self.hide_ui && !crate::env::no_hud() {
+                        crate::ui::chat_overhead::draw_close_players_overlay(
+                            renderer,
+                            lookups,
+                            player_assets,
+                            world,
+                            remote_players,
+                            player.as_ref(),
+                            // `Main.myPlayer` (`NewMultiplayerClosePlayersOverlay.cs:108,126`):
+                            // the spectating-local-player arm compares against it (A08-0302).
+                            self.local_id,
+                            match self.net {
+                                crate::app::NetRole::Off => 0,
+                                crate::app::NetRole::Client(_) => 1,
+                                crate::app::NetRole::Host(_) => 2,
+                            },
+                            settings.team_nameplate_distance,
+                            self.mouse_text_color,
+                            *camera,
+                            *zoom / ui_scale.max(1e-6),
+                            ui_screen,
                         );
                     }
                     // `DrawInterface_7_TownNPCHouseBanners` (`Main.cs:45929-45933`
@@ -5637,6 +6709,10 @@ impl App {
                             screen,
                             // `Main.cs:41874-41881`: the local player's `gravDir == -1`.
                             player.as_ref().is_some_and(|p| p.grav_dir == -1.0),
+                            // A07-0028: the layer is InterfaceScaleType.Game
+                            // (no UIScaleMatrix); the quads ride the ui range
+                            // (scaled by UIScale), so pre-divide them here.
+                            ui_scale,
                         );
                         if renderer.fx.len() > house_fx_start {
                             let moved: Vec<_> =
@@ -5667,7 +6743,7 @@ impl App {
                         && !self.hide_ui
                         && !fullscreen_map_open
                         && !self.bestiary_open
-                        && !fancy_ui_open
+                        && !in_fancy_ui_stop
                         && !self.ingame_options.open
                     {
                         // The port has no gamepad input (`PlayerInput.UsingGamepad`
@@ -5712,7 +6788,7 @@ impl App {
                     if !self.hide_ui
                         && !fullscreen_map_open
                         && !self.bestiary_open
-                        && !fancy_ui_open
+                        && !in_fancy_ui_stop
                         && !self.ingame_options.open
                     {
                         crate::render::entities::draw_npc_health_bars(
@@ -5722,7 +6798,7 @@ impl App {
                             light,
                             &style,
                             anim_time,
-                            overlay_cam,
+                            grav_overlay_cam,
                             overlay_zoom,
                             screen,
                             crate::npc::npc_expert_mode(world),
@@ -5730,7 +6806,7 @@ impl App {
                             &*world,
                             destroyer_hb,
                             // `Main.cs:22342`: local player's `gravDir == -1f`.
-                            player.as_ref().is_some_and(|p| p.grav_dir == -1.0),
+                            grav_dir == -1.0,
                         );
                         // `Main.cs:47342-47358`: the layer-14 remote-player
                         // health bars (`c0138`).
@@ -5740,10 +6816,10 @@ impl App {
                             remote_players,
                             light,
                             &style,
-                            overlay_cam,
+                            grav_overlay_cam,
                             overlay_zoom,
                             screen,
-                            player.as_ref().is_some_and(|p| p.grav_dir == -1.0),
+                            grav_dir == -1.0,
                         );
                     }
                     } else {
@@ -5754,6 +6830,13 @@ impl App {
                         // The house banners are a world-pass layer: no stale
                         // hover boxes survive the `gameMenu` return.
                         self.house_banners.clear();
+                        // A07-0023: a fullscreen-map frame skipped the world
+                        // block, so drop the cached world key and rebuild the
+                        // world range on the next normal frame (C# runs no
+                        // world pass while `mapFullscreen`, `Main.cs:63852-63886`).
+                        if fullscreen_map_frame {
+                            *world_key = None;
+                        }
                     }
 
                     // The vanilla boss bar (`Main.BossBar` / the
@@ -5786,7 +6869,13 @@ impl App {
                         // (`bars.rs:229-239`). The old `screen / (2 * zoom)` half
                         // mixed a zoom-shrunk top-left with the unzoomed size.
                         let screen_top_left = ui::bars::main_screen_position(*camera, screen);
-                        let screen_size = [screen.x, screen.y];
+                        // A08-0267 — `BigProgressBarSystem.Update` runs from
+                        // `UpdateUIStates` under `PlayerInput.SetZoom_UI()`
+                        // (`Main.cs:17313-17314`): `Main.screenWidth/Height`
+                        // are `(int)(_originalScreen * 1f / Main.UIScale)`
+                        // (`PlayerInput.cs:2537-2540`, `:2579-2586`) — the
+                        // logical `ui_screen`, not the physical backbuffer.
+                        let screen_size = [ui_screen.x, ui_screen.y];
                         let shield_max = crate::world_sim::npcs::tower_shield_max(world);
                         // `Main.getGoodWorld` — the FOR THE WORTHY seed.
                         let get_good_world = world
@@ -5808,43 +6897,53 @@ impl App {
                             ],
                             tower_zones,
                         };
-                        // a13-draw-05-2 + F497 c2383 + c1685 — `BigProgressBarSystem.
-                        // Update` (`BigProgressBarSystem.cs:82-92`): only
-                        // re-scan while the latch is empty; otherwise
-                        // re-validate the latched target. A latched bar that
-                        // fails validation (or whose NPC vanished) is cleared
-                        // and NOTHING is re-selected in the same call — the
-                        // next tick's `_currentBar == null` arm runs
-                        // `TryFindingNPCToTrack`. The `Option<usize>` cell
-                        // carries the stable `Npc.uid` (`NPC.whoAmI`, not a
-                        // `Vec` position, which compaction shifts).
-                        if let Some(u) = tracked_boss.get().filter(|&u| u != 0) {
-                            let uid = u as u32;
-                            let bar = npcs.iter().position(|n| n.uid == uid).and_then(|i| {
-                                ui::bars::bar_for_npc_index_tracked(
+                        // A08-0088 — `Player.OnHit` (`Player.cs:6914-6917`)
+                        // calls `BigBossProgressBar.TryTracking(victim.whoAmI)`
+                        // on every local-player hit. Replay the queued hits in
+                        // order (`BigProgressBarSystem.cs:121-149`): a valid
+                        // target replaces the latch immediately even outside
+                        // the 5000-px rect / nearer boss; a refused one leaves
+                        // the previous latch untouched.
+                        for uid in ui::bars::take_track_requests() {
+                            if let Some(i) = npcs.iter().position(|n| n.uid != 0 && n.uid == uid) {
+                                if let Some((latch, _)) = ui::bars::try_tracking(
                                     npcs,
                                     i,
                                     screen_top_left,
                                     screen_size,
                                     &env,
-                                )
-                            });
-                            return bar.map(|(resolved, bar)| {
-                                let next = npcs.get(resolved).map_or(0, |n| n.uid);
-                                (bar, (next != 0).then_some(next as usize))
-                            });
+                                ) {
+                                    tracked_boss.set(Some(latch));
+                                }
+                            }
                         }
-                        let hit = ui::bars::select_boss_index(
+                        // a13-draw-05-2 + F497 c2383 + c1685 + A08-0089 — `BigProgressBarSystem.
+                        // Update` (`BigProgressBarSystem.cs:82-92`): only
+                        // re-scan while the latch is empty; otherwise
+                        // re-validate the latched target through the latched
+                        // `_currentBar` class. A vanished aimed uid counts as
+                        // the C# inactive aimed NPC, so the class's
+                        // `TryFindingAnother*Piece` redirect still runs
+                        // (`ui::bars::bar_for_latch`); only a refusal clears
+                        // the latch and re-scans on the next tick.
+                        if let Some(latch) = tracked_boss.get().filter(|l| l.uid() != 0) {
+                            return ui::bars::bar_for_latch(
+                                npcs,
+                                &latch,
+                                screen_top_left,
+                                screen_size,
+                                &env,
+                            )
+                            .map(|(next, bar)| (bar, (next.uid() != 0).then_some(next)));
+                        }
+                        let hit = ui::bars::select_boss_latch(
                             npcs,
                             p.center(),
                             screen_top_left,
                             screen_size,
                             &env,
                         );
-                        hit.map(|(i, bar)| {
-                            let uid = npcs.get(i).map_or(0, |n| n.uid);
-                            (bar, (uid != 0).then_some(uid as usize))
-                        })
+                        hit.map(|(latch, bar)| (bar, (latch.uid() != 0).then_some(latch)))
                     })
                     };
                     let (boss_bar, next_track) = match boss_bar {
@@ -5877,7 +6976,7 @@ impl App {
                     if !hide_ui
                         && !fullscreen_map
                         && !self.bestiary_open
-                        && !fancy_ui_open
+                        && !in_fancy_ui_stop
                         && !self.ingame_options.open
                     {
                         // `Main.cs:47030-47034` (`DrawInterface_15_
@@ -5949,7 +7048,7 @@ impl App {
                         // draws DrawInterface_16_MapOrMinimap itself
                         // (`Main.cs:47397`).
                         && !self.bestiary_open
-                        && !fancy_ui_open
+                        && !in_fancy_ui_stop
                         && self.map_style == 1
                     {
                         // K10-6: the minimap is interface layer 16 under
@@ -6283,6 +7382,7 @@ impl App {
                                     // with the peer's own hostile/team state (`c0144`).
                                     if !crate::map_player_icons::player_map_icon_can_be_seen(
                                         false, rp.hostile, rp.team, local_hostile, local_team,
+                                        rp.has_live_buff(10), rp.item_animation,
                                     ) {
                                         continue;
                                     }
@@ -6409,15 +7509,28 @@ impl App {
                                     .or(misc_hover)
                                     .or(layer_hover)
                             };
+                            // `Main.cs:57578-57580`: `if (text != "")
+                            // MouseText(text, 0, 0);` -> `MouseTextInner`
+                            // (`Main.cs:20482-20610`): mouse + 14 (+6
+                            // ThickMouse, +34 held item, 40-px clamp,
+                            // `mouseTextColor` tint, scale 1, four-way
+                            // shadow) — the same draw_mouse_text helper as
+                            // the style-2 arm below (A07-0030).
                             if let Some(t) = mm_text {
-                                crate::ui::text::hud_text(
+                                crate::ui::tooltip::draw_mouse_text(
                                     renderer,
                                     lookups,
-                                    ui_mouse.x + 12.0,
-                                    ui_mouse.y + 12.0,
-                                    0.85,
-                                    [1.0; 4],
+                                    ui_mouse,
                                     &t,
+                                    ui_screen,
+                                    ui::UiPulse {
+                                        text: self.mouse_text_color as f32 / 255.0,
+                                        thick_mouse: ui::cursor::is_thick_mouse(
+                                            settings.mouse_border_color,
+                                        ),
+                                        holding_item: !self.mouse_item.is_air(),
+                                        ..ui::UiPulse::default()
+                                    },
                                 );
                             }
                             // `Main.cs:57301`: no death hover (`num19 == -1`)
@@ -6444,6 +7557,13 @@ impl App {
                             }
                         }
                     }
+                    // A07-0165 / `Main.cs:57578-57580`, `:46103`, `:46185-46198`:
+                    // `DrawMap`'s `MouseText(text, 0, 0)` only fills the pending
+                    // cache; the label paints in `DrawPendingMouseText` at the
+                    // very end of the interface pass (after the HUD layers) and
+                    // `DrawInterface_36_Cursor` re-runs after it. Hold the
+                    // style-2 hover label until that tail.
+                    let mut overlay_hover_text: Option<String> = None;
                     // `Main.cs:63934-63950`: the style-2 overlay's call site
                     // is the in-world draw, right after `DoDraw_WallsTilesNPCs`
                     // (`:63934`) and BEFORE `DrawProjectiles` (`:63956`) and the
@@ -6707,6 +7827,7 @@ impl App {
                                 // (`c0144`).
                                 if !crate::map_player_icons::player_map_icon_can_be_seen(
                                     false, rp.hostile, rp.team, ov_local_hostile, ov_local_team,
+                                    rp.has_live_buff(10), rp.item_animation,
                                 ) {
                                     continue;
                                 }
@@ -6765,37 +7886,15 @@ impl App {
                             } else {
                                 ov_misc_hover.or(layer_hover)
                             };
-                            // The overlay batch is complete; the hover label
-                            // is HUD-space text, so disarm the overlay target
-                            // before pushing it (`Main.cs:20482-20610` draws it
-                            // in the UI-scaled pass).
+                            // The overlay batch is complete; disarm the overlay
+                            // target before the rest of the frame.
                             renderer.set_overlay_target(false);
-                            // `Main.cs:57578-57580` -> `MouseText(text, 0, 0)`
-                            // -> `MouseTextInner` (`Main.cs:20482-20610`):
-                            // mouse + 14 (+6 ThickMouse, +34 held item, 40-px
-                            // clamp), `mouseTextColor` tint, scale 1 with the
-                            // four-way shadow (`ChatManager.cs:333-344`) — the
-                            // shared plain-arm helper (c1720-c1722).
-                            if let Some(t) = ov_text {
-                                crate::ui::tooltip::draw_mouse_text(
-                                    renderer,
-                                    lookups,
-                                    ui_mouse,
-                                    &t,
-                                    ui_screen,
-                                    ui::UiPulse {
-                                        text: self.mouse_text_color as f32 / 255.0,
-                                        // `Main.ThickMouse` +
-                                        // `!Main.mouseItem.IsAir`
-                                        // (`Main.cs:20489-20497`).
-                                        thick_mouse: ui::cursor::is_thick_mouse(
-                                            settings.mouse_border_color,
-                                        ),
-                                        holding_item: !self.mouse_item.is_air(),
-                                        ..ui::UiPulse::default()
-                                    },
-                                );
-                            }
+                            // A07-0165 / `Main.cs:57578-57580`: `MouseText(text,
+                            // 0, 0)` only fills `_mouseTextCache`; the label is
+                            // painted by `DrawPendingMouseText` (`:46185-46198`)
+                            // after the HUD layers, with the layer-36 cursor
+                            // re-drawn after it.
+                            overlay_hover_text = ov_text;
                         }
                     }
                     // The in-world virtual keyboard (`Main.InGameUI`'s
@@ -6865,10 +7964,14 @@ impl App {
                     // `GfxQuality::count_frame` (c1745).
                     let show_fps = self.show_frame_rate || self.draw_diag > 0;
                     let fps_game_menu = menu.is_some() || (front.is_some() && !in_world_keyboard);
+                    // A07-0034 / `Main.cs:49597` + `:21912`: the game-menu
+                    // `DrawMenu` calls `DrawFPS()` unconditionally (it checks
+                    // only `showFrameRate`); `hideUI` gates only the in-world
+                    // `DoDraw` batch (`:64039`), so F11 does not hide the
+                    // menu/front fps line.
                     if show_fps
                         && !crate::env::no_hud()
-                        && !self.hide_ui
-                        && (fps_game_menu || !fullscreen_map)
+                        && (fps_game_menu || (!self.hide_ui && !fullscreen_map))
                     {
                         let text = draw_fps_text(
                             frame_rate_from_history(frame_history),
@@ -6891,7 +7994,22 @@ impl App {
                             &text,
                         );
                     }
-                    if let Some(front) = front.as_mut() {
+                    // A07-0166 / `Main.cs:45940-45942`, `:47418-47427`: the
+                    // Capture Manager layer (10) runs BEFORE the Fancy UI /
+                    // keyboard layer (12), and an active capture returns false
+                    // there (`:47424`), stopping the layer walk — so the
+                    // in-world keyboard (layer 12) must not draw while capture
+                    // is active. The layer-10 gate mirrors layer 9: any
+                    // in-world keyboard keeps the earlier layers (it is not
+                    // tied to `keyboard_keeps_layers`, which is layer 12's
+                    // HUD continuation).
+                    let capture_layer_active = menu.is_none()
+                        && (front.is_none() || in_world_keyboard)
+                        && !crate::env::no_hud()
+                        && !fullscreen_map
+                        && !self.hide_ui
+                        && self.capture.interface.active;
+                    if let Some(front) = front.as_mut().filter(|_| !capture_layer_active) {
                         // `Main.menuMode == 888` (`Main.cs:51059-51064`): the
                         // front-end draws over the world backdrop the frame
                         // already rendered — the draw site picks `front` first,
@@ -6902,12 +8020,16 @@ impl App {
                             screen: ui_screen,
                             players: &self.players,
                             worlds: &self.worlds,
+                            world_seed_copied: self.world_seed_copied,
                             active_difficulty,
                             player_assets: &*player_assets,
                             anim_time,
                             mouse: ui_mouse,
                             front_mouse_down: self.front_mouse_down,
                             scroll: self.front_scroll,
+                            // A08-0300: still the PREVIOUS draw's offset here
+                            // (`frame()` snapshots the new one after this call).
+                            scroll_drawn: self.front_scroll_drawn,
                             scroll_drag: self.front_scroll_drag.is_some(),
                             scroll_drag_enabled: self.front_scroll_drag_enabled,
                             cursor_scale: self.cursor.scale(),
@@ -6933,12 +8055,44 @@ impl App {
                             hint: &mut *front_hint,
                             // `Main.mouseTextColor` (`UICharacterCreation.cs:2017`).
                             mouse_text_color: self.mouse_text_color,
-                            // `Main.tileColor` — the keyboard text tint
-                            // (`UIVirtualKeyboard.cs:875-878`, a12-s22-2).
-                            tile_color: filter_driver.tile_color,
+                            // A08-0206 — `Main.tileColor` (`ApplyColorOfTheSkiesToTiles`
+                            // + `ProcessTileColor`, `Main.cs:64891-64899`): the live
+                            // frame bytes computed above for every draw (menu and
+                            // world), feeding the keyboard text tint
+                            // (`UIVirtualKeyboard.cs:875-878`).
+                            tile_color: tile_bytes,
                             // `Main.keyState.PressingShift()` (`Main.cs:20051`).
                             shift_pressed: self.keys.contains(&winit::keyboard::KeyCode::ShiftLeft)
                                 || self.keys.contains(&winit::keyboard::KeyCode::ShiftRight),
+                            // A08-0375 — the live per-frame `Main.*`/`Main.mouseTextColor`
+                            // pulse the front screens' `UIText` `[i:]`/`[g:]` snippets read
+                            // (the same pulse as the in-world chat draw).
+                            pulse: ui::UiPulse {
+                                text: self.mouse_text_color as f32 / 255.0,
+                                cursor_scale: self.cursor.scale(),
+                                misc_counter: player.as_ref().map_or(0, |p| p.misc_counter),
+                                disco: self.disco,
+                                global_time: anim_time % 3600.0,
+                                item_anim_ticks: crate::ui::slot::item_animation_tick(),
+                                thick_mouse: ui::cursor::is_thick_mouse(settings.mouse_border_color),
+                                holding_item: !self.mouse_item.is_air(),
+                                ess_scale: self.ess_scale,
+                                g_fade: crate::item::main_g_fade(anim_time),
+                                inventory_back: self.inv_pulse.inventory_back(),
+                                inv_alpha: self.inv_pulse.inv_alpha(),
+                                highlight_new_items: settings.highlight_new_items,
+                                new_and_shiny: self.new_and_shiny,
+                                potion_delay: player.as_ref().map_or(0, |p| p.potion_delay),
+                                mana_potion_delay: player
+                                    .as_ref()
+                                    .map_or(0, |p| p.mana_potion_delay),
+                                expert_mode: player
+                                    .as_ref()
+                                    .is_some_and(|p| p.buffs.expert_mode),
+                                player_colors: ui::PlayerColors::from_player(player.as_ref()),
+                            },
+                            // `GlyphTagHandler.GlyphStyle` (`settings.glyph_style`).
+                            glyph_style: settings.glyph_style,
                         };
                         front.draw(&mut d);
                         // `IngameFancyUI.Draw`'s sign-dialog arm
@@ -6989,8 +8143,12 @@ impl App {
                                     ..ui::UiPulse::default()
                                 },
                                 ui_mouse,
-                                &mut self.text_blinker,
+                                // A08-0369 — the panel's own private
+                                // `textBlinkerCount/State` (`NPCChatPanel.cs:20-22`),
+                                // not `Main.instance`'s shared `text_blinker`.
+                                &mut self.npc_chat_blinker,
                                 &sign_ctx,
+                                settings.glyph_style,
                                 &self.chat.ime_composition,
                                 &mut sign_ime_anchor_out,
                             );
@@ -7022,11 +8180,16 @@ impl App {
                                 // wins), so the tile read stays with the HUD.
                                 None,
                             );
-                            // `:154-156`: `Color.White * (1 - (255 -
-                            // mouseTextColor) / 255 * 0.5)`, alpha opaque.
-                            let f =
-                                1.0 - (1.0 - self.mouse_text_color as f32 / 255.0) * 0.5;
-                            let color = [f, f, f, 1.0];
+                            // A08-0310 / `:154-156`: `Color.White * (1 - (255 -
+                            // mouseTextColor) / 255 * 0.5)` in XNA byte space,
+                            // alpha opaque.
+                            let color = ui::chest::text_pulse_color(
+                                ui::UiPulse {
+                                    text: self.mouse_text_color as f32 / 255.0,
+                                    ..Default::default()
+                                },
+                                false,
+                            );
                             let shadow = [0.0, 0.0, 0.0, 1.0];
                             for (dx, dy) in
                                 [(-1.0f32, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)]
@@ -7050,6 +8213,50 @@ impl App {
                                 color,
                                 &text,
                             );
+                            // A08-0309 / `ChestUI.cs:162-169`: the IME panel
+                            // anchor (`vector + (0, 56)`) and the live
+                            // composition string (yellow, 1.5 px four-way
+                            // shadow) follow the name; the composition advances
+                            // the caret x.
+                            let mut cx = 504.0
+                                + hud_text_width(renderer, lookups, &text, 1.0);
+                            self.sign_ime_anchor =
+                                Some((cx, ui::chest::INV_BOTTOM + 56.0));
+                            if !self.chat.ime_composition.is_empty() {
+                                let ime_rgb = ui::IME_COMPOSITION_STRING_COLOR;
+                                let ime_color = [
+                                    ime_rgb[0] as f32 / 255.0,
+                                    ime_rgb[1] as f32 / 255.0,
+                                    ime_rgb[2] as f32 / 255.0,
+                                    1.0,
+                                ];
+                                for (dx, dy) in [(-1.0f32, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+                                    hud_text(
+                                        renderer,
+                                        lookups,
+                                        cx + dx * 1.5,
+                                        ui::chest::INV_BOTTOM + dy * 1.5,
+                                        1.0,
+                                        shadow,
+                                        &self.chat.ime_composition,
+                                    );
+                                }
+                                hud_text(
+                                    renderer,
+                                    lookups,
+                                    cx,
+                                    ui::chest::INV_BOTTOM,
+                                    1.0,
+                                    ime_color,
+                                    &self.chat.ime_composition,
+                                );
+                                cx += hud_text_width(
+                                    renderer,
+                                    lookups,
+                                    &self.chat.ime_composition,
+                                    1.0,
+                                );
+                            }
                             // `:160-179`: the caret after the text; the
                             // blinker advances once per editing draw (`:170-174`)
                             // and the caret draws while `textBlinkerState == 1`
@@ -7061,15 +8268,13 @@ impl App {
                             // (c1723).
                             self.text_blinker.advance();
                             if self.text_blinker.on {
-                                let x = 504.0
-                                    + hud_text_width(renderer, lookups, &text, 1.0);
                                 for (dx, dy) in
                                     [(-1.0f32, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)]
                                 {
                                     hud_text(
                                         renderer,
                                         lookups,
-                                        x + dx * 1.5,
+                                        cx + dx * 1.5,
                                         ui::chest::INV_BOTTOM + dy * 1.5,
                                         1.0,
                                         shadow,
@@ -7079,7 +8284,7 @@ impl App {
                                 hud_text(
                                     renderer,
                                     lookups,
-                                    x,
+                                    cx,
                                     ui::chest::INV_BOTTOM,
                                     1.0,
                                     color,
@@ -7144,6 +8349,30 @@ impl App {
                     {
                         {
                             let held = inventory.get(*selected).copied().unwrap_or(crate::item::EMPTY_SLOT);
+                            // A07-0031 — `DrawInterface_9_WireSelection`
+                            // (`Main.cs:47429-47437`): `!hideUI` (outer gate)
+                            // draws `DrawInterface_Resources_GolfPower()` +
+                            // `DrawInterface_GolfBallIndicator()` (`:44660-44729`)
+                            // BEFORE `WiresUI.HandleWiresUI`.
+                            crate::golf_ui::draw_layer9(
+                                renderer,
+                                lookups,
+                                &crate::golf_ui::GolfLayer9Inputs {
+                                    player: player.as_ref(),
+                                    held_kind: held.kind,
+                                    held_count: held.count,
+                                    projectiles: projectiles.slots(),
+                                    local_id: self.local_id as i32,
+                                    golf_state: &self.golf_state,
+                                    draw_cam,
+                                    world_zoom,
+                                    screen,
+                                    ui_scale,
+                                    ui_screen,
+                                    anim_time,
+                                    mouse_color: self.cursor.mouse_color,
+                                },
+                            );
                             let tool_mode_ui =
                                 ui::wires_ui::draw_tool_mode_ui(held.kind, held.count);
                             let allow_actuators = ui::wires_ui::draw_tool_allow_actuators(
@@ -7211,7 +8440,7 @@ impl App {
                                 // and the in-world keyboard (c1729/c1730).
                                 options_or_fancy: self.ingame_options.open
                                     || self.bestiary_open
-                                    || fancy_ui_open
+                                    || in_fancy_ui_stop
                                     || in_world_keyboard,
                                 right_press: buff_right_click,
                                 // `Main.mouseRight && Main.mouseRightRelease`
@@ -7240,13 +8469,11 @@ impl App {
                     }
                     // `DrawInterface_10_CheckCaptureManager` (`Main.cs:47418-
                     // 47427`): an Active capture draws its own interface and
-                    // stops the HUD layer walk (`return false`).
-                    if menu.is_none()
-                        && (front.is_none() || keyboard_keeps_layers)
-                        && !crate::env::no_hud()
-                        && !fullscreen_map
-                        && !self.hide_ui
-                        && self.capture.interface.active
+                    // stops the HUD layer walk (`return false`). A07-0166: layer
+                    // 10 precedes layer 12 (`:45940` before `:45942`), so its
+                    // gate is layer 9's `in_world_keyboard`, not layer 12's
+                    // `keyboard_keeps_layers`.
+                    if capture_layer_active
                     {
                         let cap_info = crate::capture::CaptureWorldInfo {
                             max_tiles_x: world.width,
@@ -7265,8 +8492,24 @@ impl App {
                             &cap_info,
                             ui_mouse,
                             false,
-                            progress,
                             1.0,
+                            // A07-0032: `Main.cursorScale` + local `gravDir == -1`.
+                            self.cursor.scale(),
+                            player.as_ref().is_some_and(|p| p.grav_dir == -1.0),
+                            // A09-0172: the live `Main.mouseTextColor` pulse the
+                            // capture hover tooltips tint/offset by.
+                            ui::UiPulse {
+                                text: self.mouse_text_color as f32 / 255.0,
+                                cursor_scale: self.cursor.scale(),
+                                thick_mouse: ui::cursor::is_thick_mouse(
+                                    settings.mouse_border_color,
+                                ),
+                                holding_item: !self.mouse_item.is_air(),
+                                // A09-0345: `Main.inventoryBack` for the
+                                // toolbar cell tint (`* 0.8`).
+                                inventory_back: self.inv_pulse.inventory_back(),
+                                ..ui::UiPulse::default()
+                            },
                         );
                         crate::ui::cursor::draw_thick_cursor(
                             renderer,
@@ -7280,6 +8523,16 @@ impl App {
                             ),
                             anim_time % 3600.0,
                             settings.mouse_border_color,
+                        );
+                        // a09-0226 / `CaptureInterface.cs:1047-1049`: C# `Draw`
+                        // runs title -> DrawCursorSingle -> DrawCameraLock, so
+                        // the CameraLock fade/readout sits OVER the cursor.
+                        self.capture.interface.draw_camera_lock(
+                            renderer,
+                            lookups,
+                            &cap_info,
+                            progress,
+                            1.0,
                         );
                     }
                     if menu.is_none()
@@ -7312,6 +8565,24 @@ impl App {
                         // layer-12 equivalent) and then early-returns; gating on it
                         // left the bestiary with no draw site at all.
                     {
+                        // A07-0033 / `Main.cs:47386-47389` + `:47395-47404`:
+                        // the layer-12 fancy stop (bestiary: `inFancyUI &&
+                        // !IngameFancyUI.Draw`) and the layer-11 options stop
+                        // (`ingameOptionsWindow`) return false before layers
+                        // 13..41, so the layer-side effects below — the
+                        // layer-27 recipe refocus/scroll/nearby-toggle
+                        // sounds, the layer-31 builder toggles and the
+                        // layer-35 respawn-skip counter — must not run while
+                        // either screen is up. The screens themselves stay
+                        // drawn by `ui::draw_hud`. (Layer 40's
+                        // `ItemIconCacheVerification` is ALSO called from the
+                        // options arm in C#, `:47402`, so it is gated on the
+                        // bestiary stop only — below.)
+                        // A08-0135 — the emote wheel is `inFancyUI` too: layer
+                        // 12 (`Main.cs:47386-47389`) stops the walk, so the
+                        // layers 27/31/35 side effects must not run under it.
+                        let layers_past_fancy_stop =
+                            !self.bestiary_open && !self.ingame_options.open && !self.emotes.menu_open;
                         let craft_available = craft_raw_pre;
                         // The unified open-container state (`Player.chest`,
                         // `Player.cs:2876`/`:2878`/:2880) — the panel reads the
@@ -7356,10 +8627,13 @@ impl App {
                         // classic pip-list DRAW (`CraftingUI.DrawRecipesList`,
                         // `Main.cs:42809`) stays unported — the modern grid
                         // replaces it (ANALYSIS "Crafting panel").
-                        if self.crafting_open
-                            || (!self.in_reforge_menu
-                                && !tile_entity_anchor_in_use
-                                && !journey_menu_enabled)
+                        // A07-0033: layer 27 does not run past the layer-11/12
+                        // stops, so neither does the refocus update.
+                        if layers_past_fancy_stop
+                            && (self.crafting_open
+                                || (!self.in_reforge_menu
+                                    && !tile_entity_anchor_in_use
+                                    && !journey_menu_enabled))
                         {
                             // `Recipe.UpdateRecipeList`'s refocus tail: the
                             // old `availableRecipe[focusRecipe]` is followed
@@ -7391,14 +8665,22 @@ impl App {
                         // `:48665-48916`): the wire-channel cycle column + the
                         // ruler/actuator/paint on/off rows + the block-replacer/
                         // torch-swap side icons. The layer rides between the
-                        // hotbar (30) and the mouse text (33) — the port draws it
-                        // just before `draw_hud` (which carries 25/27/30/33+);
-                        // the column's own `playerInventory` gate is inside.
+                        // hotbar (30) and the mouse text (33): A07-0167 — the
+                        // call's UI quads are captured right after it and
+                        // spliced into `draw_hud` at that seam (the call used to
+                        // emit just before `draw_hud` and paint UNDER layers
+                        // 25-30); the column's own `playerInventory` gate is
+                        // inside.
                         // The click's sound-12 (`Main.cs:48725` etc.) plays here.
                         // (`builder_toggle_hover` is declared above the field
                         // destructure — the draw tail folds it into the
                         // `last_mouse_interface` latch.)
-                        if let Some(p) = player.as_mut() {
+                        // A07-0033: layer 31 stops at the layer-11/12 stops
+                        // (`Main.cs:47386-47389`, `:47405-47406`): no hidden
+                        // toggle clicks / `Menu_Tick` while the bestiary or
+                        // ingame options cover the HUD.
+                        let builder_ui_start = renderer.ui.len();
+                        if let Some(p) = player.as_mut().filter(|_| layers_past_fancy_stop) {
                             let (hovered, toggled, toggle_tick) =
                                 ui::builder_toggles::draw_builder_acc_toggles_with_latch(
                                 renderer,
@@ -7453,6 +8735,10 @@ impl App {
                                 self.audio.play_menu("Menu_Tick");
                             }
                         }
+                        // A07-0167: park the layer-31 column quads for
+                        // `draw_hud` (the call pushes only into `ui`: toggle
+                        // icons, hover rings and the hover MouseText).
+                        builder_acc_quads.extend(renderer.ui.drain(builder_ui_start..));
                         // `Main.cs:48718` et al. — a builder-toggle hover sets
                         // `mouseInterface`; the tail folds it into the
                         // `lastMouseInterface` latch (`:63515-63516`), where an
@@ -7472,6 +8758,12 @@ impl App {
                         // and detail to another recipe when the selected one
                         // lapsed (A08-0015 / NewCraftingUI.cs:242-251).
                         let craft_selected = self.selected_recipe;
+                        // A08-0139 — `Main.availableRecipe[Main.focusRecipe]` (the raw
+                        // `recipe[]` index): the classic Guide slot's requirement line
+                        // reads it (`Main.cs:42788` → `:43322`).
+                        let craft_focus_recipe = craft_available
+                            .get(self.focus_recipe.max(0) as usize)
+                            .copied();
                         // The craft grid's scrollbar frame, in
                         // `UIScrollbar.DrawSelf`'s order (`:103-124`):
                         // `SetView`'s clamp rides every rebuild
@@ -7484,7 +8776,9 @@ impl App {
                         // cannot scroll the hover latch is left untouched
                         // (C# only updates `_isHoveringOverHandle` inside the
                         // gate, `:105-121`).
-                        if self.crafting_open {
+                        // A07-0033: layer 27 scrollbar drag/hover/sound stops
+                        // with the layer walk.
+                        if layers_past_fancy_stop && self.crafting_open {
                             let cl = ui::crafting::layout_with_guide(
                                 ui_screen,
                                 ui::crafting::title_width_for(lookups, self.craft_filter.as_ref()),
@@ -7542,11 +8836,12 @@ impl App {
                         // toggle is not drawn (no reset path; only the
                         // world-load clear at `Main.cs:3437`), so the latch
                         // is NOT cleared here either.
-                        let inventory_toggles_visible = self.inventory_open
+                        let inventory_toggles_visible = layers_past_fancy_stop
+                            && self.inventory_open
                             && !self.in_reforge_menu
                             && !tile_entity_anchor_in_use
                             && !journey_menu_enabled;
-                        if self.crafting_open {
+                        if layers_past_fancy_stop && self.crafting_open {
                             // `CraftingUI.cs:339`: the hover flag ends
                             // `&& !PlayerInput.IgnoreMouseInterface`; the
                             // guide menu never draws the nearby toggle
@@ -7599,7 +8894,12 @@ impl App {
                         // `Main._framesWithRespawnSkipAvailable` (`Main.cs:
                         // 46513-46548`): ticks inside `DrawDeathText` — up while
                         // the skip is allowed, zeroed otherwise. K10-12.
-                        if player.as_ref().is_some_and(|p| p.hp <= 0 && !self.hide_ui) {
+                        // A07-0033: layer 35 stops at the layer-11/12 stops,
+                        // so the counter must not ripen behind the bestiary or
+                        // the ingame options window.
+                        if layers_past_fancy_stop
+                            && player.as_ref().is_some_and(|p| p.hp <= 0 && !self.hide_ui)
+                        {
                             if self.respawn_skip_available {
                                 self.respawn_skip_frames =
                                     self.respawn_skip_frames.saturating_add(1);
@@ -7619,6 +8919,9 @@ impl App {
                                 respawn_timer: p.respawn_timer,
                                 skip_frames: self.respawn_skip_frames,
                                 immune_alpha: p.immune_alpha,
+                                // A08-0132: the local `Player` carries no
+                                // `spectating` field (spectate camera unported).
+                                spectating: false,
                             });
                         // `Main.Difficulty` (`Main.cs:2905-2925`):
                         // `GameDifficultyLevel.Classic` 1, Expert 2, Master 3,
@@ -7647,13 +8950,20 @@ impl App {
                         // `Main.cs:47765` reads `MouseScreen` under
                         // `SetZoom_UI` — the logical `ui_mouse`, not the raw
                         // winit position (a13-mod-03-3).
-                        crate::app::item_icon_cache_verify(
-                            &mut self.item_icon_cache_time,
-                            self.item_icon_cache_pos,
-                            self.item_icon_cache_kind,
-                            ui_mouse,
-                            inventory[*selected].kind,
-                        );
+                        // A07-0033 / `Main.cs:47386-47389`: the bestiary stop
+                        // returns at layer 12, so layer 40 never runs and the
+                        // linger does not decay. The options arm DOES call
+                        // `DrawInterface_40_InteractItemIcon` explicitly
+                        // (`:47402`) — keep it running under options.
+                        if !self.bestiary_open {
+                            crate::app::item_icon_cache_verify(
+                                &mut self.item_icon_cache_time,
+                                self.item_icon_cache_pos,
+                                self.item_icon_cache_kind,
+                                ui_mouse,
+                                inventory[*selected].kind,
+                            );
+                        }
                         // `ChatManager.WaveColor` reads the live
                         // `Main.mouseTextColor` (`ChatManager.cs:37-42`); the
                         // monitor carries it into the pure draw.
@@ -7717,6 +9027,20 @@ impl App {
                                 );
                             }
                         }
+                        // A07-0161 / `Main.cs:64124-64137`: the `BlackFadeIn`
+                        // overlay sits inside `if (!hideUI)` (`:64039`) after
+                        // the combat/popup text (`:64045-64113`) and the
+                        // net/FPS/stepper HUD (`:64117-64120`), right before
+                        // `DrawInterface` (`:64143`). `draw_black_fade` also
+                        // does the `BlackFadeIn -= 25` decrement, so F11
+                        // freezes the fade instead of advancing it unseen.
+                        if !self.hide_ui {
+                            crate::render::screen_fx::draw_black_fade(
+                                renderer,
+                                screen,
+                                black_fade_in,
+                            );
+                        }
                         // a13-world-01-2 — `PrepareText`'s local
                         // `chatTextToShow` (`NPCChatPanel.cs:191-206`): the
                         // Dryad cola reminder is display-only. Hoisted so the
@@ -7738,27 +9062,9 @@ impl App {
                         // the smart-select cursor and its `Cursors[12]` ring.
                         let smart_cursor = smart_cursor_pre;
                         // `DrawInterface_20_MultiplayerPlayerNames`
-                        // (`Main.cs:46960-46963`): `ActiveClosePlayersTeamOverlay.Draw()`
-                        // — the multiplayer team name plates (c20959/c20960),
-                        // layer 20 before the HUD chrome.
-                        crate::ui::chat_overhead::draw_close_players_overlay(
-                            renderer,
-                            lookups,
-                            player_assets,
-                            world,
-                            remote_players,
-                            player.as_ref(),
-                            match self.net {
-                                crate::app::NetRole::Off => 0,
-                                crate::app::NetRole::Client(_) => 1,
-                                crate::app::NetRole::Host(_) => 2,
-                            },
-                            settings.team_nameplate_distance,
-                            self.mouse_text_color,
-                            *camera,
-                            *zoom / ui_scale.max(1e-6),
-                            ui_screen,
-                        );
+                        // (`Main.cs:46960-46963`, layer 1): the multiplayer team
+                        // name plates now draw in the pre-HUD pass above (before
+                        // the house banners / layers 13-16), A07-0168.
                         ui::draw_hud(
                             renderer,
                             *camera,
@@ -7779,6 +9085,10 @@ impl App {
                             &self.hotbar_scales,
                             &npcs[..],
                             &self.house_banners,
+                            // A07-0029: `banner_at` (right-click) hit-tests the
+                            // physical pointer against the physical banner boxes;
+                            // hand the same pointer to the hover-tip pass.
+                            self.mouse_pos,
                             player.as_ref(),
                             boss,
                             // `BigProgressBarSystem.ShowText` (`ShowBossBarHealthText`,
@@ -7808,6 +9118,7 @@ impl App {
                             &self.guide_item,
                             craft_env_pre.as_ref(),
                             craft_selected,
+                            craft_focus_recipe,
                             // `Main.inventoryBack` when the crafting grid
                             // draws: Interface Logic 2 pulses `invAlpha`
                             // 180..240 by 0.2/tick (`Main.cs:46921-46934`,
@@ -7820,38 +9131,7 @@ impl App {
                             // stored latch is pure hover (c1733-c1735).
                             self.craft_scroll_hover || self.craft_scroll_drag.is_some(),
                             settings.craft_from_nearby_chests,
-                            ui::UiPulse {
-                                // `Main.mouseTextColor / 255` (`Main.cs:20355`).
-                                text: self.mouse_text_color as f32 / 255.0,
-                                cursor_scale: self.cursor.scale(),
-                                // W4-g35: the item-slot glow clocks
-                                // (`ItemSlot.cs:2891-2929`).
-                                misc_counter: player
-                                    .as_ref()
-                                    .map_or(0, |p| p.misc_counter),
-                                disco: self.disco,
-                                global_time: anim_time % 3600.0,
-                                item_anim_ticks: crate::ui::slot::item_animation_tick(),
-                                // `Main.ThickMouse` + `!Main.mouseItem.IsAir`
-                                // (`Main.cs:20203-20211`, K8-4).
-                                thick_mouse: ui::cursor::is_thick_mouse(settings.mouse_border_color),
-                                holding_item: !self.mouse_item.is_air(),
-                                ess_scale: self.ess_scale,
-                                g_fade: crate::item::main_g_fade(anim_time),
-                                inventory_back: self.inv_pulse.inventory_back(), inv_alpha: self.inv_pulse.inv_alpha(),
-                                    highlight_new_items: settings.highlight_new_items,
-                                    new_and_shiny: self.new_and_shiny,
-                                potion_delay: player
-                                    .as_ref()
-                                    .map_or(0, |p| p.potion_delay),
-                                mana_potion_delay: player
-                                    .as_ref()
-                                    .map_or(0, |p| p.mana_potion_delay),
-                                expert_mode: player
-                                    .as_ref()
-                                    .is_some_and(|p| p.buffs.expert_mode),
-                                player_colors: ui::PlayerColors::from_player(player.as_ref()),
-                            },
+                            hud_pulse,
                             m_h,
                             self.map_style,
                             // `Main.mapEnabled` (`Main.cs:41056`): the map-style
@@ -7924,6 +9204,10 @@ impl App {
                                 audio: &mut self.audio,
                                 coin_slot: &mut self.coin_slot,
                             },
+                            // A08-0369 — `NPCChatPanel`'s own private
+                            // `textBlinkerCount/State` (`NPCChatPanel.cs:20-22`,
+                            // `:256-260`), disjoint from `App::text_blinker`.
+                            &mut self.npc_chat_blinker,
                             self.in_reforge_menu.then(|| {
                                 let cost = self
                                     .reforge_slot
@@ -7953,6 +9237,8 @@ impl App {
                                     cost,
                                     self.reforge_scale,
                                     self.mouse_reforge,
+                                    // A08-0157 — `Main.reforgeItem.favorited`.
+                                    self.reforge_favorite,
                                 )
                             }),
                             // W4-d122: the savings coin machine rides
@@ -8039,7 +9325,7 @@ impl App {
                             // blinker (`Main.cs:46713`, `NPCChatPanel.cs:
                             // 254-261`).
                             player.as_ref().is_some_and(|p| p.sign >= 0),
-                            matches!(front.as_ref(), Some(crate::app::flow::FrontScreen::Keyboard(s)) if s.tail == crate::app::flow::KeyboardTail::SignEdit),
+                            sign_editing,
                             chest_editing,
                             &mut sign_ime_anchor,
                             // `Main.signBubble`/`signX`/`signY` — the
@@ -8098,6 +9384,9 @@ impl App {
                                             crate::bug_net::role_net_mode(&self.net),
                                             self.counts_as_host,
                                         ),
+                                        // A08-0057: `PlayerInput.IgnoreMouseInterface`
+                                        // (snapshotted above the field destructure).
+                                        ignore_mouse_interface,
                                     )
                                 }),
                             // `Player.CurrentLoadoutIndex` (`Player.cs:3207`) +
@@ -8280,6 +9569,23 @@ impl App {
                                 discount_available: self.discount_available,
                                 price_adjustment: self.shopping_settings.price_adjustment,
                             },
+                            // A07-0167: layer-31 builder-toggle quads, spliced
+                            // between the hotbar (30) and the mouse text (33).
+                            builder_acc_quads,
+                            // A08-0118 — `BirthdayParty.PartyIsUp`: the
+                            // CloseUp/FullBodyRetro portrait dummy's party hat
+                            // (`Main.DrawNPCExtras` `:27601` via
+                            // `DrawNPCDirect` `:26897-26900`).
+                            crate::world_events::party_is_up(&self.world_events),
+                            // A08-0152 — `TryAddCoins` (`NPCInteractions.cs:238-243`,
+                            // `:263-268`): `Main.GetNurseHealCost()` and the latched
+                            // `currentShoppingSettings.PriceAdjustment`.
+                            npc_chat_nurse_cost,
+                            npc_chat_price_adjustment,
+                            // A08-0356 — the layer-31 builder-toggle hover
+                            // (`Main.cs:48718-48720` et al.): raises
+                            // `mouseText` and `mouseInterface` in `draw_hud`.
+                            builder_toggle_hover,
                         );
                         self.sign_ime_anchor = sign_ime_anchor;
                         // c22830 — `NPCChatPanel.Close` (`NPCChatPanel.cs:54-57`,
@@ -8310,7 +9616,21 @@ impl App {
                         // K10-11: the invasion bar draws at layer 15, before the
                         // minimap and the HUD (moved above, next to the boss bar).
                     } else if let Some(menu) = menu.as_mut() {
-                        menu.draw(renderer, lookups, ui_screen, dt, ui_scale, bg_zoom);
+                        // A07-0035 / `Main.cs:50242` + `:52438-52444`: with
+                        // the achievements screen open in the menu
+                        // (`menuMode == 888`) the legacy `menuMode == 0` rows
+                        // are not drawn — only the logo/version chrome below
+                        // and the overlay after this branch.
+                        menu.draw(
+                            renderer,
+                            lookups,
+                            ui_screen,
+                            menu_live_pointer,
+                            dt,
+                            ui_scale,
+                            bg_zoom,
+                            !self.achievements_open,
+                        );
                         // W4-g23 — the chrome-pass cue drain: `DrawMenu`'s
                         // draw-time slider-block `PlaySound`s (the colour-
                         // focus tick `Main.cs:51276`, the volume-bar hover
@@ -8342,40 +9662,31 @@ impl App {
                                 ui_mouse,
                             );
                         }
-                        // `Main.DrawMenu`'s cursor tail (`Main.cs:53273`): the
-                        // game draws its own cursor on the menu screens too
-                        // (`FocusHelper.cs:153-163` hides the OS pointer on
-                        // every focused screen).
-                        ui::cursor::draw_thick_cursor(
-                            renderer,
-                            lookups,
-                            &self.cursor,
-                            ui_mouse,
-                            ui::has_rainbow_cursor(
-                                player.as_ref(),
-                                &self.equip,
-                                &hide_visible_accessory,
-                            ),
-                            anim_time % 3600.0,
-                            settings.mouse_border_color,
-                        );
+                        // A07-0035: the menu cursor moved to the `DrawMenu`
+                        // tail below, AFTER the `menuMode == 888`
+                        // `MenuUI.Draw` overlays (`Main.cs:53273`).
                     }
                     // c0152 — `CoinSlot.UpdateSlotAnims()` (`Main.cs:46100`,
                     // S1-H-9) runs right after the layer walk unconditionally:
                     // even when the walk stops at layer 12 (`Main.cs:47386-47389`)
-                    // the coin cells' clocks still step. The HUD branch above
-                    // ticks them for every in-world frame it draws (the bestiary
-                    // included now that it flows through `ui::draw_hud`, c1728);
-                    // this arm covers only the frames that skip that branch: the
-                    // achievements/debug overlays (`c1724`) and an in-world
-                    // keyboard whose `IngameFancyUI.Draw` returns false (`c1726`),
-                    // inside `DrawInterface`'s `!hideUI` (`Main.cs:64039`) and
+                    // or at layer 10 with an active capture
+                    // (`DrawInterface_10_CheckCaptureManager`, `Main.cs:47418-47427`,
+                    // returns false) the coin cells' clocks still step
+                    // (A07-0169). The HUD branch above ticks them for every
+                    // in-world frame it draws (the bestiary included now that
+                    // it flows through `ui::draw_hud`, c1728); this arm covers
+                    // only the frames that skip that branch: the
+                    // achievements/debug overlays (`c1724`), an active capture
+                    // interface, and an in-world keyboard whose
+                    // `IngameFancyUI.Draw` returns false (`c1726`), inside
+                    // `DrawInterface`'s `!hideUI` (`Main.cs:64039`) and
                     // `!mapFullscreen` (`Main.cs:64139`) gates.
                     if menu.is_none()
                         && !crate::env::no_hud()
                         && !fullscreen_map
                         && !self.hide_ui
                         && (fancy_ui_open
+                            || self.capture.interface.active
                             || (in_world_keyboard && !keyboard_keeps_layers))
                     {
                         self.coin_slot.update_slot_anims();
@@ -8390,7 +9701,15 @@ impl App {
                     // included) sits inside `if (!hideUI)` (`Main.cs:64039`)
                     // and is skipped for the fullscreen map (`Main.cs:64139`),
                     // so all three overlays share both gates.
-                    if self.achievements_open && !self.hide_ui && !fullscreen_map {
+                    // A07-0034 / `Main.cs:52438-52444`: in the game menu
+                    // (`menuMode == 888`, `MenuUI.SetState(AchievementsMenu)`)
+                    // `DrawMenu` never checks `hideUI` — F11 gates only the
+                    // in-world `DrawInterface`, so the menu's achievements
+                    // screen stays visible under `hideUI`.
+                    if self.achievements_open
+                        && (menu.is_some() || !self.hide_ui)
+                        && !fullscreen_map
+                    {
                         ui::achievements::draw_screen(
                             renderer,
                             lookups,
@@ -8422,6 +9741,13 @@ impl App {
                             multiplayer,
                             self.debug_commands_scroll_drag.is_some(),
                             self.debug_commands_back_faded,
+                            // A08-0421: the hovered row's fake-item tooltip
+                            // pulses with the live `Main.mouseTextColor`/`ThickMouse`.
+                            ui::UiPulse {
+                                text: self.mouse_text_color as f32 / 255.0,
+                                thick_mouse: ui::cursor::is_thick_mouse(settings.mouse_border_color),
+                                ..ui::UiPulse::default()
+                            },
                         );
                     }
                     // `UIDebugLoadoutsList` (W4-d85 row 8) — the twin overlay.
@@ -8458,6 +9784,7 @@ impl App {
                                 Some(crate::app::flow::FrontScreen::Keyboard(s))
                                     if s.tail == crate::app::flow::KeyboardTail::DebugLoadoutSearch
                             ),
+                            self.debug_loadouts_back_faded,
                         );
                     }
                     // `Main.IssueReporterIndicator.Draw` (`Main.cs:51886`,
@@ -8509,6 +9836,28 @@ impl App {
                             },
                         );
                     }
+                    // `Main.DrawMenu`'s cursor tail (`Main.cs:53273`): the
+                    // game draws its own cursor on the menu screens too
+                    // (`FocusHelper.cs:153-163` hides the OS pointer on every
+                    // focused screen) — AFTER the `menuMode == 888`
+                    // `MenuUI.Draw` (`:52438-52444`: the achievements overlay
+                    // above) and `IssueReporterIndicator.Draw` (`:53272`).
+                    // A07-0035.
+                    if menu.is_some() {
+                        ui::cursor::draw_thick_cursor(
+                            renderer,
+                            lookups,
+                            &self.cursor,
+                            ui_mouse,
+                            ui::has_rainbow_cursor(
+                                player.as_ref(),
+                                &self.equip,
+                                &hide_visible_accessory,
+                            ),
+                            anim_time % 3600.0,
+                            settings.mouse_border_color,
+                        );
+                    }
                     // K10-7 / c0155: vanilla draws the cursor after the fancy
                     // state inside `IngameFancyUI.Draw` (`IngameFancyUI.cs:224-227`,
                     // `DrawMouseOver` then `DrawCursor(DrawThickCursor())`),
@@ -8530,9 +9879,19 @@ impl App {
                     // order (`!mapFullscreen` is the enclosing `!fullscreen_map`
                     // branch). In normal play the layer-36 cursor stays under
                     // the carried item (K10-2).
+                    // A07-0170 / `IngameFancyUI.cs:190-229`: the layer-12
+                    // `IngameFancyUI.Draw` tail (GUIBarsDraw / DrawMouseOver /
+                    // DrawCursor) runs for ANY in-world state, including the
+                    // context-0 search keyboard behind the debug-commands /
+                    // debug-loadouts overlays (`UIVirtualKeyboard` with
+                    // `KeyboardContext == 0`: `result = false` only stops the
+                    // layer walk AFTER that tail). The HUD branch is skipped
+                    // for those keyboard fronts (`keyboard_keeps_layers` is
+                    // false), so they ride this tail too.
                     if fancy_ui_open
                         && menu.is_none()
-                        && front.is_none()
+                        && (front.is_none()
+                            || (in_world_keyboard && !keyboard_keeps_layers))
                         && !fullscreen_map
                         && !self.hide_ui
                         && !crate::env::no_hud()
@@ -8600,6 +9959,32 @@ impl App {
                         // `MouseTextHackZoom` (`_mouseTextCache.isValid = true`)
                         // and the text only paints later in
                         // `DrawPendingMouseText`.
+                        // A07-0171 / `Main.cs:20955-20964`, `:44032-44042`: the
+                        // drop hover's name colour reads the live
+                        // `Main.masterColor` / `Main.DiscoR/G/B` through the
+                        // same `TooltipWorld` the HUD call passes (not STOCK).
+                        let fancy_tooltip_world = ui::tooltip_lines2::TooltipWorld {
+                            expert_mode: player
+                                .as_ref()
+                                .is_some_and(|p| p.buffs.expert_mode),
+                            downed_plant_boss: world.downed_plant_boss,
+                            downed_dd2_any: player
+                                .as_ref()
+                                .is_some_and(|p| p.downed_dd2_any_difficulty),
+                            tenth_anniversary: world
+                                .seeds
+                                .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY),
+                            get_good_world: world
+                                .seeds
+                                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+                            mechdusa: world.seeds.contains(tr_core::seeds::SeedFlags::REMIX)
+                                && world
+                                    .seeds
+                                    .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+                            npc_shop: false,
+                            master_color: self.master_color,
+                            disco: self.disco,
+                        };
                         let mut fancy_mouse_text: Option<(String, [f32; 4])> = None;
                         if !over_overlay && !player.as_ref().is_some_and(|p| p.ghost) {
                             let mouse_world = ui::world_hover::mouse_world_point(
@@ -8607,6 +9992,7 @@ impl App {
                                 *camera,
                                 *zoom / ui_scale.max(1e-6),
                                 ui_screen,
+                                player.as_ref().map_or(1.0, |p| p.grav_dir),
                             );
                             if let Some(drop) =
                                 ui::world_hover::hovered_drop(&items[..], lookups, mouse_world)
@@ -8614,7 +10000,7 @@ impl App {
                                 fancy_mouse_text = Some(
                                     ui::world_hover::drop_hover_text_with_world(
                                         drop,
-                                        &ui::tooltip_lines2::TooltipWorld::STOCK,
+                                        &fancy_tooltip_world,
                                     ),
                                 );
                             } else if let Some(rp) = ui::world_hover::hovered_remote_player(
@@ -8690,6 +10076,59 @@ impl App {
                                     &self.cursor,
                                     ui_mouse,
                                     rainbow_cursor,
+                                    anim_time % 3600.0,
+                                    settings.mouse_border_color,
+                                );
+                            }
+                        }
+                    }
+                    // A07-0165 / `Main.cs:46103`, `:46185-46198`: the pending
+                    // `MouseText` cache (`MouseTextInner` -> `:20482-20610`:
+                    // mouse + 14 (+6 ThickMouse, +34 held item, 40-px clamp),
+                    // `mouseTextColor`, scale 1 with the four-way shadow,
+                    // `ChatManager.cs:333-344`) paints in `DrawPendingMouseText`
+                    // AFTER the interface layers, followed by
+                    // `DrawInterface_36_Cursor` (`:46195`). `DrawInterface` runs
+                    // only inside `!hideUI` (`:64039`) and `!mapFullscreen`
+                    // (`:64139`).
+                    if let Some(t) = overlay_hover_text.as_deref() {
+                        if !fullscreen_map && !self.hide_ui && !crate::env::no_hud() {
+                            crate::ui::tooltip::draw_mouse_text(
+                                renderer,
+                                lookups,
+                                ui_mouse,
+                                t,
+                                ui_screen,
+                                ui::UiPulse {
+                                    text: self.mouse_text_color as f32 / 255.0,
+                                    // `Main.ThickMouse` + `!Main.mouseItem.IsAir`
+                                    // (`Main.cs:20489-20497`).
+                                    thick_mouse: ui::cursor::is_thick_mouse(
+                                        settings.mouse_border_color,
+                                    ),
+                                    holding_item: !self.mouse_item.is_air(),
+                                    ..ui::UiPulse::default()
+                                },
+                            );
+                            // `Main.cs:46195`: `DrawInterface_36_Cursor` re-runs
+                            // after the pending text.
+                            if !ui::cursor::draw_override(
+                                renderer,
+                                lookups,
+                                &self.cursor,
+                                ui_mouse,
+                                self.cursor_override,
+                            ) {
+                                ui::cursor::draw_thick_cursor(
+                                    renderer,
+                                    lookups,
+                                    &self.cursor,
+                                    ui_mouse,
+                                    ui::has_rainbow_cursor(
+                                        player.as_ref(),
+                                        &self.equip,
+                                        &hide_visible_accessory,
+                                    ),
                                     anim_time % 3600.0,
                                     settings.mouse_border_color,
                                 );
@@ -8920,6 +10359,11 @@ impl App {
                                 let local_hostile = player.as_ref().is_some_and(|p| p.hostile);
                                 let fs_origin = map::map_origin(map.pos, map.scale, screen);
                                 let mut pin_hover: Option<String> = None;
+                                // A07-0036 / `Main.cs:57457-57506`: `flag3` (an
+                                // eligible same-team Unity Potion head hovered
+                                // this frame) and `num80` (the clicked target,
+                                // parked as the outer `unity_warp` destination).
+                                let mut unity_flag3 = false;
                                 // c1767-c1769: C# walks `k = 0..254` in slot
                                 // order; the HashMap iteration order was
                                 // randomized. Merge the local slot (`local_id`)
@@ -8956,9 +10400,9 @@ impl App {
                                                     renderer, player_assets, p, icon_pos, num77, border, 1.0,
                                                 );
                                                 // `:57486-57491`: the local head's
-                                                // hover writes the name too (the
-                                                // wormhole branch is MP-only and
-                                                // unported — HasUnityPotion).
+                                                // hover writes the name too; the
+                                                // wormhole branch is `k != myPlayer`
+                                                // only (`:57491`) — remote arm below.
                                                 let hr = crate::map_player_icons::head_hover_rect(icon_pos, num77);
                                                 if crate::map_player_icons::hover_inclusive(hr, ui_mouse) {
                                                     pin_hover = Some(self.player_name.clone());
@@ -8976,6 +10420,7 @@ impl App {
                                     if rp.dead
                                         || !crate::map_player_icons::player_map_icon_can_be_seen(
                                             false, rp.hostile, rp.team, local_hostile, local_team,
+                                            rp.has_live_buff(10), rp.item_animation,
                                         )
                                     {
                                         continue;
@@ -8995,6 +10440,66 @@ impl App {
                                     let hr = crate::map_player_icons::head_hover_rect(pin, num77);
                                     if crate::map_player_icons::hover_inclusive(hr, ui_mouse) {
                                         pin_hover = Some(rp.name.clone());
+                                        // A07-0036 / `Main.cs:57491-57506`: the
+                                        // MP-client Unity Potion branch — a
+                                        // same-team head (`k != myPlayer`,
+                                        // local team > 0, team match), client
+                                        // `netMode == 1`, `HasUnityPotion()`,
+                                        // not already claimed this frame, and
+                                        // the pylon hover did not cancel the
+                                        // wormhole.
+                                        let unity_eligible = slot != fs_pin_local_slot
+                                            && local_team > 0
+                                            && local_team == rp.team
+                                            && net_mode == 1
+                                            && unity_potion_pre
+                                            && !unity_flag3
+                                            && !map.cancel_wormhole;
+                                        if unity_eligible {
+                                            unity_flag3 = true;
+                                            // `:57494-57498`: `if (!unityMouseOver)
+                                            // PlaySound(12); unityMouseOver = true`.
+                                            if crate::main_sounds_batch3::unity_map_hover_tick(
+                                                true,
+                                                self.unity_mouse_over,
+                                            ) {
+                                                self.audio.play_menu("Menu_Tick");
+                                            }
+                                            self.unity_mouse_over = true;
+                                            // `:57499-57500`: the highlighted head
+                                            // (OurFavoriteColor border, scale
+                                            // `num79 + 0.5`) paints over the base
+                                            // head.
+                                            draw_player_map_icon(
+                                                renderer,
+                                                player_assets,
+                                                &pp,
+                                                pin,
+                                                num77 + 0.5,
+                                                crate::map_player_icons::OUR_FAVORITE_COLOR,
+                                                1.0,
+                                            );
+                                            // `:57501`: `Game.TeleportTo`.
+                                            pin_hover = Some(crate::lang::text_args(
+                                                "Game.TeleportTo",
+                                                &[rp.name.clone()],
+                                            ));
+                                            // `:57502-57505`: `mouseLeft &&
+                                            // mouseLeftRelease` → `num80 = k`;
+                                            // destination `position +
+                                            // (target.Bottom - Bottom)`.
+                                            if self.map_left_press {
+                                                if let Some(p) = player.as_ref() {
+                                                    let (lx, ly) = (p.x, p.y);
+                                                    let (lbx, lby) = p.bottom();
+                                                    let (tbx, tby) = pp.bottom();
+                                                    unity_warp = Some((
+                                                        lx + (tbx - lbx),
+                                                        ly + (tby - lby),
+                                                    ));
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                                 // `Main.cs:57508-57514`: the 255-slot death
@@ -9037,6 +10542,7 @@ impl App {
                                         };
                                         if !crate::map_player_icons::player_map_icon_can_be_seen(
                                             false, rp.hostile, rp.team, local_hostile, local_team,
+                                            rp.has_live_buff(10), rp.item_animation,
                                         ) {
                                             continue;
                                         }
@@ -9135,6 +10641,27 @@ impl App {
                                 if pylon_hovered {
                                     map.cancel_wormhole = true;
                                 }
+                                // A07-0036 / `Main.cs:57530-57542`:
+                                // `if (!cancelWormHole && num80 > -1) {
+                                // mouseLeftRelease = false; mapFullscreen = false;
+                                // ... UnityTeleport(...); TakeUnityPotion(); }`
+                                // — the warp itself drains after the gpu block
+                                // (`unity_map_warp`); the press is consumed and
+                                // the map closes now, like the pylon click.
+                                // `cancelWormHole = false;` follows every frame
+                                // (`:57538`), then the failed hover clears
+                                // `unityMouseOver` (`:57539-57542`).
+                                if map.cancel_wormhole {
+                                    unity_warp = None;
+                                } else if unity_warp.is_some() {
+                                    self.ui_left_press = false;
+                                    self.map_left_press = false;
+                                    map.set_open(false);
+                                }
+                                map.cancel_wormhole = false;
+                                if !unity_flag3 {
+                                    self.unity_mouse_over = false;
+                                }
                                 // `Main.cs:57452-57528`: the hover text is the
                                 // C#'s `ref text` write order — the tile name
                                 // (`:57441`), the revenge/misc icons
@@ -9222,10 +10749,13 @@ impl App {
                                 // `draw_fullmap_close_button` uses).
                                 // `Main.cs:63864`: `DrawFPS` (`:21910-21945`),
                                 // `(4, screenHeight - 24)` logical.
+                                // A07-0023 / `Main.cs:63864` → `DrawFPS`
+                                // (`:21912`): the map arm sits BEFORE the
+                                // `if (!hideUI)` block (`:64039`), so the F11
+                                // hide does not suppress the map FPS readout
+                                // (`DrawFPS` checks only `showFrameRate`).
                                 let show_fps = self.show_frame_rate || self.draw_diag > 0;
-                                if show_fps
-                                    && !crate::env::no_hud()
-                                    && !self.hide_ui
+                                if show_fps && !crate::env::no_hud()
                                 {
                                     let text = draw_fps_text(
                                         frame_rate_from_history(frame_history),
@@ -9363,6 +10893,31 @@ impl App {
                                         &cap_info,
                                         close_mouse,
                                         true,
+                                        close_scale,
+                                        // A07-0032: `Main.cursorScale` + local `gravDir == -1`.
+                                        self.cursor.scale(),
+                                        player.as_ref().is_some_and(|p| p.grav_dir == -1.0),
+                                        // A09-0172: `Main.mouseTextColor` pulse.
+                                        ui::UiPulse {
+                                            text: self.mouse_text_color as f32 / 255.0,
+                                            cursor_scale: self.cursor.scale(),
+                                            thick_mouse: ui::cursor::is_thick_mouse(
+                                                settings.mouse_border_color,
+                                            ),
+                                            holding_item: !self.mouse_item.is_air(),
+                                            // A09-0345: `Main.inventoryBack`
+                                            // for the toolbar cell tint.
+                                            inventory_back: self.inv_pulse.inventory_back(),
+                                            ..ui::UiPulse::default()
+                                        },
+                                    );
+                                    // a09-0226: `DrawCameraLock`
+                                    // (`CaptureInterface.cs:1049`) is a
+                                    // separate pass after the UI/title.
+                                    self.capture.interface.draw_camera_lock(
+                                        renderer,
+                                        lookups,
+                                        &cap_info,
                                         progress,
                                         close_scale,
                                     );
@@ -9414,17 +10969,11 @@ impl App {
                     // (`Main.cs:57277-57327`, `:62021-62027`, `:62196-63447`).
                     // The fused default below is untouched.
                     if layer_targets_on {
-                        // `Main.essScale`'s drift (`Main.cs:63969-63982`): the
-                        // layer path splits `draw_tiles` into several filtered
-                        // callbacks (no single fused items seam), so step the
-                        // shared field once here (behind `!Main.gamePaused`),
-                        // matching the old pre-drift value for the layers.
-                        if !game_paused_for_specials {
-                            crate::item_lights::update_ess_scale(
-                                &mut self.ess_scale,
-                                &mut self.ess_dir,
-                            );
-                        }
+                        // A07-0172 / `Main.cs:63969-63982`: the layer path no
+                        // longer drifts `Main.essScale` here (before the layer
+                        // callbacks). `LayerFrame` borrows the live pair and
+                        // the split `Screen` entity tail steps it between the
+                        // players/NPCs and `DrawItems`, exactly as in C#.
                         let now_secs = now.elapsed().as_secs_f32();
                         if let Some(family) = targets_parked.as_mut() {
                             let compositor = compositor_parked
@@ -9477,7 +11026,8 @@ impl App {
                                 light,
                                 scratch,
                                 params: &params,
-                                ess_scale: self.ess_scale,
+                                ess_scale: &mut self.ess_scale,
+                                ess_dir: &mut self.ess_dir,
                                 style: &style,
                                 entity_lights: &self.entity_lights,
                                 anim_time,
@@ -9555,7 +11105,12 @@ impl App {
                                 // `filters[...]`: the local player's center for
                                 // the 579 eye row (`TileDrawing.cs:5194`, c5263).
                                 local_player_center_x: player.as_ref().map(|p| p.center().0),
-                                player: render_player.as_ref(),
+                                // A07-0158: the split `Screen` layer tail also
+                                // draws the hardcore ghost in the LocalPlayer
+                                // slot (`draw_post_projectile_players_and_npcs`).
+                                player: render_player
+                                    .as_ref()
+                                    .or_else(|| player.as_ref().filter(|p| p.ghost)),
                                 player_assets,
                                 held,
                                 armor,
@@ -9616,12 +11171,32 @@ impl App {
                                 false,
                                 not_retro,
                             );
+                            // A07-0041 / `Main.cs:63805`, `FilterManager.cs:146-199`:
+                            // when `flag3` (`sky_active`) holds and the post pipeline is
+                            // present, `BeginCapture(screenTarget)` routes the whole world
+                            // (skyTarget + layers + direct-screen blocks + fx + water) into
+                            // `screenTarget`; `EndCapture` then composites it and runs the
+                            // active `Filters.Scene` chain onto the backbuffer before the
+                            // map/interface. Without the post pipeline (or with `flag3`
+                            // false) the old direct-to-view path stays.
+                            let capture = sky_active
+                                && post.is_some()
+                                && !fullscreen_map_frame;
+                            let capture_view = if capture {
+                                family.screen.clear_transparent(&gpu.device, &gpu.queue);
+                                Some(family.screen.view().clone())
+                            } else {
+                                None
+                            };
+                            let world_dst: &wgpu::TextureView =
+                                capture_view.as_ref().unwrap_or(&view);
                             crate::app::layer_targets::render_sky_target(
-                                gpu, renderer, family, &lf, compositor, &view, sky_active, now_secs,
+                                gpu, renderer, family, &lf, compositor, world_dst, sky_active, now_secs,
                             );
                             tile_stats = crate::app::layer_targets::render_layer_targets(
                                 gpu, renderer, family, &mut lf, compositor,
-                                &mut self.layer_render_count, &view, now_secs,
+                                &mut self.layer_render_count, render_now_frame, projectile_fx_len,
+                                world_dst, now_secs,
                             );
                             // c2019: the behind pass consumed the previous
                             // frame's latch; publish this frame's re-latch for
@@ -9635,7 +11210,7 @@ impl App {
                             // them over the tile composite, under the water
                             // (`Main.cs:62279-62315`'s entity section).
                             let fx_stats = renderer.render_fx_only(
-                                gpu, &view, draw_cam.to_array(), world_zoom, now_secs,
+                                gpu, world_dst, draw_cam.to_array(), world_zoom, now_secs,
                             );
                             stats.instances += fx_stats.instances;
                             stats.draw_calls += fx_stats.draw_calls;
@@ -9643,8 +11218,78 @@ impl App {
                             // The waterTarget composite after the entity
                             // passes (`Main.cs:62308`).
                             crate::app::layer_targets::composite_water(
-                                gpu, renderer, family, &lf, compositor, &view, now_secs,
+                                gpu, renderer, family, &lf, compositor, world_dst, now_secs,
                             );
+                            if capture {
+                                if let Some(post) = post.as_mut() {
+                                    // A07-0041 / `FilterManager.cs:146-199`:
+                                    // EndCapture clears the final target, draws the
+                                    // captured screenTarget into it, then runs the active
+                                    // `Filters.Scene` chain (with the `ColorOfTheSkies`
+                                    // tint) onto the backbuffer. `post.scene_view` is the
+                                    // port's `screenTargetSwap` / filter source texture.
+                                    let scene = post.scene_view(gpu).clone();
+                                    let size = family.screen.texture().size();
+                                    renderer.draw_target_with(
+                                        compositor,
+                                        gpu,
+                                        &scene,
+                                        family.screen.view(),
+                                        (size.width, size.height),
+                                        [0.0, 0.0],
+                                        [screen.x * 0.5, screen.y * 0.5],
+                                        1.0,
+                                        screen.to_array(),
+                                        now_secs,
+                                        wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                    );
+                                    let noise = noise_tex.as_ref();
+                                    let water_in_view = filter_driver.water_wanted()
+                                        && !scratch.water_rects.is_empty();
+                                    if let Some(mask) = water_mask.as_mut() {
+                                        if water_in_view {
+                                            mask.render(
+                                                &gpu.device,
+                                                &gpu.queue,
+                                                (gpu.config.width, gpu.config.height),
+                                                draw_cam.to_array(),
+                                                world_zoom,
+                                                &scratch.water_rects,
+                                            );
+                                        } else {
+                                            mask.release();
+                                        }
+                                    }
+                                    let mut chain = filter_driver.chain(water_in_view);
+                                    if chain.is_empty() {
+                                        // No filter: the `Color.White` passthrough
+                                        // (`FilterManager.cs:198`).
+                                        chain.push(tr_render::FilterPass {
+                                            params: tr_render::FilterParams::NEUTRAL,
+                                            pass: tr_render::PassId::PASSTHROUGH,
+                                        });
+                                    } else {
+                                        let tint =
+                                            [sky_tint[0], sky_tint[1], sky_tint[2], 1.0];
+                                        for pass in chain.iter_mut() {
+                                            pass.params.tint = tint;
+                                        }
+                                    }
+                                    post.apply_filters(
+                                        gpu,
+                                        &view,
+                                        &chain,
+                                        tr_render::FilterImages {
+                                            noise,
+                                            noir_noise: noir_noise_tex.as_ref(),
+                                            dst_noise: dst_noise_tex.as_ref(),
+                                            water_mask: water_mask
+                                                .as_ref()
+                                                .and_then(|m| m.texture()),
+                                        },
+                                    );
+                                }
+                            }
                             // The map batches + the interface over the
                             // composited world (the fx range holds the
                             // rain/gore/projectile passes pushed above).
@@ -9668,7 +11313,11 @@ impl App {
                         if let Some(on) = deferred_back_gore.take() {
                             crate::render::gore::set_draw_back_gore(on);
                         }
-                    } else if let Some(post) = post.as_mut() {
+                    } else if let Some(post) = post.as_mut().filter(|_| !fullscreen_map_frame) {
+                        // A07-0023 / `Main.cs:63727`: `flag3` requires
+                        // `!mapFullscreen`, so a fullscreen-map frame takes the
+                        // direct renderer arm below (no filter capture or
+                        // filter composite).
                         let scene = post.scene_view(gpu);
                         // The vanilla order puts the filters between the world draw
                         // and `DrawMap`/`DrawInterface` (`Main.DoDraw`): the world
@@ -9738,6 +11387,7 @@ impl App {
                             tr_render::FilterImages {
                                 noise,
                                 noir_noise: noir_noise_tex.as_ref(),
+                                dst_noise: dst_noise_tex.as_ref(),
                                 water_mask: water_mask.as_ref().and_then(|m| m.texture()),
                             },
                         );
@@ -9818,7 +11468,14 @@ impl App {
                     // NEXT frame's light compute (`c0128`/a13-051) — empty when
                     // `DoDraw_Waterfalls` was skipped (`hideWater`,
                     // `Main.cs:65030`, or no waterfall).
-                    scratch.waterfall_lights = waterfall_lights_next;
+                    // A07-0020 / `LightingEngine.cs:211-237`: while
+                    // `Main.gamePaused` the frozen `Main.GameUpdateCount` keeps
+                    // the engine on the `_oldPerFrameLights` arm, so a paused
+                    // frame keeps the previous waterfall rows instead of
+                    // replacing them with the empty pause-gated list (`c1585`).
+                    if !self.game_paused {
+                        scratch.waterfall_lights = waterfall_lights_next;
+                    }
                 }
             }
             // S1-G-13 consumers: put the parked family + compositor back.
@@ -9835,12 +11492,22 @@ impl App {
         if let Some(click) = pylon_click {
             self.handle_pylon_map_click(click);
         }
+        // A07-0036 / `Main.cs:57530-57537`: the fullscreen Unity Potion warp
+        // (close the map, UnityTeleport, TakeUnityPotion) — drained here, the
+        // field borrows released (the pylon-click convention).
+        if let Some((x, y)) = unity_warp {
+            self.unity_map_warp(x, y);
+        }
         // `Main.cs:56006`: the fullscreen tail clears `cancelWormHole` every
         // frame (the pylon hover re-arms it on the next draw).
         if self.map.as_ref().is_some_and(|m| m.open) {
             if let Some(m) = self.map.as_mut() {
                 m.cancel_wormhole = false;
             }
+        } else {
+            // `Main.cs:63888`: `unityMouseOver = false` outside the fullscreen
+            // map.
+            self.unity_mouse_over = false;
         }
         // W4-g56 — `Main.cs:61811-61812`: `lastMouseInterface =
         // mouseInterface; mouseInterface = false` at the update tail. The
@@ -10822,21 +12489,25 @@ mod fix15_order_tests {
     /// tail cursor runs only inside `if (instance._mouseTextCache.isValid)`
     /// and `if (!mapFullscreen)` (valid set by `MouseText`, `:20451-20454`,
     /// cleared every update by `MouseOversClear`, `:47742-47745`). The port
-    /// gates the tail on its pending-mouse-text latch (`mouse_text_drawn ||
-    /// cursor_icon_text_drawn`) and calls `draw_hud` only inside the
+    /// gates the tail on its pending-mouse-text latch (`pending_text_queued ||
+    /// cursor_icon_text_drawn`; A08-0149 — carried item/head `mouseText`-only
+    /// claims stay out of `pending_text_queued`) and calls `draw_hud` only inside the
     /// `!fullscreen_map` branch. The F11 hide is not an arm here: `Main.cs:64039-64155`
     /// wraps the whole `DrawInterface` call in `if (!hideUI)` (and
     /// `DrawInterface_8_CheckF11UIHideToggle`, `:47408-47416`, returns
     /// false), so no cursor draws under `hideUI` (c2530, F296).
     #[test]
     fn the_hud_draws_the_cursor_at_layer_36_and_at_the_pending_tail() {
-        let ui_src = include_str!("../../ui/mod.rs");
+        let ui_src = include_str!("../../ui/mod.rs").replace("\r\n", "\n");
         let override_sites = ui_src.matches("if !cursor::draw_override(").count();
         assert_eq!(
             override_sites, 2,
             "expected the layer-36 cursor and the pending tail"
         );
-        let latch = ["let pending_mouse_text = ", "mouse_text_drawn || cursor_icon_text_drawn;"].concat();
+        // A08-0149 — updated from `mouse_text_drawn || cursor_icon_text_drawn`:
+        // the tail gate now reads the `_mouseTextCache.isValid`-equivalent
+        // `pending_text_queued` (no carried item / housing head).
+        let latch = ["let pending_mouse_text = ", "pending_text_queued || cursor_icon_text_drawn;"].concat();
         assert!(
             ui_src.contains(latch.as_str()),
             "the tail latch tracks this draw's pending mouse text"
@@ -10857,16 +12528,19 @@ mod fix15_order_tests {
             draw_src[branch..hud_call].contains("!fullscreen_map"),
             "the HUD branch is gated on !fullscreen_map"
         );
-        let layer36 = ui_src
+        let ui_prod = &ui_src[..ui_src
+            .find("\n#[cfg(test)]\nmod tests {")
+            .unwrap_or(ui_src.len())];
+        let layer36 = ui_prod
             .find("K10-2: the cursor is interface layer 36")
             .expect("the layer-36 cursor");
-        let pending = ui_src
+        let pending = ui_prod
             .rfind("Main.DrawPendingMouseText")
             .expect("the pending mouse text");
-        let tail_cursor = ui_src
+        let tail_cursor = ui_prod
             .rfind("cursor::draw_thick_cursor_smart(")
             .expect("the pending tail cursor");
-        let tooltip = ui_src
+        let tooltip = ui_prod
             .rfind("tooltip::draw_mouse_text(")
             .expect("the pending mouse text draw");
         assert!(pending > layer36, "the pending-text tail follows layer 36");
@@ -11057,6 +12731,37 @@ mod fix15_order_tests {
         assert!(
             !ui_src.contains("draw_defense_counter(r, lookups, dx, dy, 0,"),
             "the literal 0 is still passed"
+        );
+    }
+
+    /// A07-0139 / `Main.cs:63923-63931`: `magmaBGFrameCounter++` is reached
+    /// only for in-world draws — after the `gameMenu` (`:63822-63835`),
+    /// `onlyDrawFancyUI` (`:63837-63847`) and `mapFullscreen` (`:63852-63886`)
+    /// early returns. The tick lives in the gated world draw path before
+    /// `draw_sky`, not at the unconditional capture/DrawTick head.
+    #[test]
+    fn a07_0139_magma_bg_tick_only_in_world_draw_path() {
+        let draw_src = include_str!("draw.rs");
+        let cap_src = include_str!("../capture_driver.rs");
+        // Runtime-assembled needles: `draw_src` contains this test's own text.
+        let call = ["crate::render::bg::", "tick_magma_bg_frame();"].concat();
+        let gate = ["if !is_front && ", "!fullscreen_map_open {"].concat();
+        let sky = ["draw_sky", "("].concat();
+        assert!(
+            !cap_src.contains(call.as_str()),
+            "the capture DrawTick head must not tick the magma counter unconditionally"
+        );
+        let gate_at = draw_src.find(gate.as_str()).expect("the in-world gate");
+        let call_at = draw_src.find(call.as_str()).expect("the gated magma tick");
+        let sky_at = draw_src.find(sky.as_str()).expect("draw_sky");
+        assert!(
+            gate_at < call_at && call_at < sky_at,
+            "magma tick sits behind the gameMenu/mapFullscreen gate, before draw_sky"
+        );
+        let between = &draw_src[gate_at + gate.len()..call_at];
+        assert!(
+            between.trim().is_empty(),
+            "the tick must be the first statement inside the in-world gate"
         );
     }
 }
@@ -11674,6 +13379,47 @@ mod audit3_f210_tests {
             "draw_hud still receives the hide_ui seam argument"
         );
     }
+
+    /// A08-0347 — `Main.cs:64039-64047`, `:64113`: inside `!hideUI`,
+    /// `DrawPlayerChatBubbles` draws BEFORE the combat text and
+    /// `PopupText.DrawItemTextPopups`; the HUD layers come after.
+    #[test]
+    fn a08_0347_chat_bubbles_draw_before_combat_and_popup_text() {
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("#[cfg(test)]").expect("test modules")];
+        let bubbles = code
+            .find("crate::ui::chat_overhead::draw(")
+            .expect("overhead chat draw");
+        let combat = code
+            .find("crate::combat_text::draw(")
+            .expect("combat text draw");
+        let popup = code
+            .find("crate::popup_text::draw(")
+            .expect("popup text draw");
+        let hud = code.find("ui::draw_hud(").expect("HUD call");
+        assert!(
+            bubbles < combat && combat < popup && popup < hud,
+            "overhead chat bubbles precede combat text, popup text and the HUD"
+        );
+        let gate = code[..bubbles]
+            .rfind("if !self.hide_ui {")
+            .expect("the !hideUI gate");
+        let between = &code[gate + "if !self.hide_ui {".len()..bubbles];
+        assert!(
+            between
+                .lines()
+                .all(|l| {
+                    let t = l.trim();
+                    t.is_empty() || t.starts_with("//")
+                }),
+            "the bubble draw sits directly inside the !hideUI block (Main.cs:64039)"
+        );
+        let ui_src = include_str!("../../ui/mod.rs");
+        assert!(
+            !ui_src.contains("chat_overhead::draw("),
+            "the old HUD-head bubble draw is gone"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -11687,8 +13433,9 @@ mod audit3_f500_tests {
     fn c0134_screen_darkness_draw_back_is_inside_the_world_gate() {
         let src = include_str!("draw.rs");
         let worlds = src.find("draw_phase(\"world\")").expect("world phase");
+        // A07-0023: the world gate also carries the fullscreen-map shut-off.
         let gate = src[..worlds]
-            .rfind("if !is_front {")
+            .rfind("if !is_front && !fullscreen_map_frame {")
             .expect("the !is_front world gate");
         let darkness = src
             .find("draw_darkness_back(")
@@ -11776,6 +13523,41 @@ mod audit3_f500_tests {
         let to_ui = ["renderer.ui.extend(", "moved);"].concat();
         assert!(src.contains(drain.as_str()), "the banner fx quads are drained");
         assert!(src.contains(to_ui.as_str()), "the banner quads join the ui range");
+    }
+
+    /// A07-0030 — `Main.cs:57578-57580`: the minimap hover label flushes via
+    /// `MouseText(text, 0, 0)` → `MouseTextInner` (`Main.cs:20482-20610`):
+    /// mouse + 14 (+6 ThickMouse, +34 held item, 40 px clamp), `mouseTextColor`
+    /// tint, scale 1 and the four-way shadow — the same `draw_mouse_text`
+    /// helper the style-2 overlay arm already uses. The old `hud_text` (+12,
+    /// scale 0.85, plain white, no shadow) is gone.
+    #[test]
+    fn a07_0030_minimap_tooltip_uses_draw_mouse_text() {
+        let src = include_str!("draw.rs");
+        let src = &src[..src.find("#[cfg(test)]").expect("test modules")];
+        let at = src
+            .find("if let Some(t) = mm_text {")
+            .expect("minimap hover text flush");
+        let end = src[at..]
+            .find("if !death_hovered")
+            .expect("minimap hover text block end")
+            + at;
+        let block = &src[at..end];
+        assert!(
+            block.contains("crate::ui::tooltip::draw_mouse_text("),
+            "the minimap hover text must flush through draw_mouse_text"
+        );
+        assert!(
+            !block.contains("crate::ui::text::hud_text("),
+            "the old hud_text (+12, scale 0.85, white, no shadow) is replaced"
+        );
+        assert!(block.contains("text: self.mouse_text_color as f32 / 255.0,"));
+        assert!(block.contains("thick_mouse: ui::cursor::is_thick_mouse("));
+        assert!(block.contains("holding_item: !self.mouse_item.is_air(),"));
+        assert!(
+            !src.contains("ui_mouse.x + 12.0"),
+            "no minimap tooltip path keeps the +12/0.85 hud_text arm"
+        );
     }
 
     /// c0146 — the style-2 overlay never converts `num19` to text
@@ -11874,10 +13656,11 @@ mod audit3_f500_tests {
         assert!(!src.contains(old.as_str()), "the update-count stand-in is gone");
     }
 
-    /// F497 follow-up (c2382/c2383) — the tracking rect uses the unzoomed
-    /// `Main.screenPosition` helper and the latch carries the stable NPC uid
-    /// (not a positional index) with the `TryFindingAnother*Piece` rewrite
-    /// propagated through `bar_for_npc_index_tracked`.
+    /// F497 follow-up (c2382/c2383) + A08-0088/A08-0089/A08-0267 — the
+    /// tracking rect uses the unzoomed `Main.screenPosition` helper with the
+    /// `SetZoom_UI` logical size, the latch is a `BossBarLatch` re-validated
+    /// through `bar_for_latch` (keeping `TryFindingAnother*Piece` on a vanished
+    /// aimed uid), and hit `TryTracking` requests are replayed before it.
     #[test]
     fn f497_boss_bar_uses_main_screen_position_and_stable_uid_latch() {
         let src = include_str!("draw.rs");
@@ -11889,8 +13672,24 @@ mod audit3_f500_tests {
         assert!(src.contains(helper.as_str()));
         let zoom_half = ["screen.x / (2.0 * ", "*zoom)"].concat();
         assert!(!src.contains(zoom_half.as_str()), "no zoom-shrunk top-left");
-        let tracked = ["ui::bars::bar_for_npc_index_tracked", "("].concat();
-        assert!(src.contains(tracked.as_str()));
+        let ui_size = [
+            "let screen_size = [ui_screen.x, ",
+            "ui_screen.y];",
+        ]
+        .concat();
+        assert!(src.contains(ui_size.as_str()), "A08-0267: UI-scaled size");
+        let phys_size = ["let screen_size = [screen.x, ", "screen.y];"].concat();
+        assert!(!src.contains(phys_size.as_str()), "physical size removed");
+        let latch = ["ui::bars::bar_for_", "latch("].concat();
+        assert!(src.contains(latch.as_str()), "A08-0089: latch re-validation");
+        let select = ["ui::bars::select_boss_", "latch("].concat();
+        assert!(src.contains(select.as_str()), "latch stored on selection");
+        let requests = ["ui::bars::", "take_track_requests()"].concat();
+        assert!(src.contains(requests.as_str()), "A08-0088: TryTracking requests");
+        let notified = ["ui::bars::try_", "tracking("].concat();
+        assert!(src.contains(notified.as_str()));
+        let tracked = ["ui::bars::bar_for_npc_index_", "tracked("].concat();
+        assert!(!src.contains(tracked.as_str()), "positional latch path removed");
         let old = ["ui::bars::", "bar_for_npc_index("].concat();
         assert!(!src.contains(old.as_str()), "positional latch path removed");
     }
@@ -11988,14 +13787,17 @@ mod audit3_f551_tests {
 
     /// c0154 — the whole `DrawInterface` (layer 12 Fancy UI included) sits
     /// inside `if (!hideUI)` (`Main.cs:64039`) and is skipped for the
-    /// fullscreen map (`Main.cs:64139`), so all three overlays share both
-    /// gates.
+    /// fullscreen map (`Main.cs:64139`), so all three in-world overlays share
+    /// both gates. A07-0034: the menu's achievements state (`menuMode == 888`,
+    /// `Main.cs:52438-52444`) is NOT gated on `hideUI` in C#.
     #[test]
     fn c0154_fancy_overlays_respect_hide_ui_and_fullscreen_map() {
-        let src = include_str!("draw.rs");
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
         let ach = [
-            "if self.achievements_open && !self.hide_ui && !",
-            "fullscreen_map {",
+            "if self.achievements_open\n",
+            "                        && (menu.is_some() || !self.hide_ui)\n",
+            "                        && !fullscreen_map\n",
+            "                    {",
         ]
         .concat();
         let dbg = [
@@ -12115,6 +13917,247 @@ mod audit3_f551_tests {
         assert!(
             cached.contains(tick.as_str()),
             "cached frames tick sun_circle once"
+        );
+    }
+}
+
+#[cfg(test)]
+mod a07_m293_tests {
+    use super::*;
+
+    /// A07-0152 — `Player.cs:37092-37173` (`UpdateVisibleAccessories`) +
+    /// `UpdateDyes` (`:9674-9826`): the `player_key` slot of the G6 key must
+    /// fold the visible accessory/vanity slot ids and the dye caches
+    /// (`visible_accessory_slots(player)`, `c_head/c_body/c_legs/...`).
+    #[test]
+    fn a07_0152_player_key_covers_visible_accessories_and_dyes() {
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("#[cfg(test)]").expect("test modules")];
+        let at = code.find("player_key: {").expect("player_key slot");
+        let end = at + code[at..].find("npc_key,").expect("end of player_key slot");
+        let body = &code[at..end];
+        assert!(body.contains("visible_accessory_slots(p)"));
+        for field in [
+            "acc.back",
+            "acc.backpack",
+            "acc.tail",
+            "acc.front",
+            "acc.waist",
+            "acc.shoe",
+            "acc.balloon",
+            "acc.balloon_front",
+            "acc.hand_on",
+            "acc.hand_off",
+            "acc.face",
+            "acc.face_head",
+            "acc.face_flower",
+            "acc.beard",
+            "acc.face_mask",
+            "acc.coat",
+            "acc.shield",
+            "acc.c_back",
+            "acc.c_backpack",
+            "acc.c_tail",
+            "acc.c_front",
+            "acc.c_waist",
+            "acc.c_shoe",
+            "acc.c_flame_waker",
+            "acc.c_balloon",
+            "acc.c_floating_tube",
+            "acc.c_unicorn_horn",
+            "acc.c_angel_halo",
+            "acc.c_hand_on",
+            "acc.c_hand_off",
+            "acc.c_face",
+            "acc.c_face_head",
+            "acc.c_face_flower",
+            "acc.c_beard",
+            "acc.c_face_mask",
+            "acc.c_coat",
+            "acc.c_shield",
+            "acc.c_carpet",
+            "acc.c_portable_stool",
+            "p.c_head",
+            "p.c_body",
+            "p.c_legs",
+            "p.c_neck",
+            "p.c_wings",
+            "p.hair_dye",
+        ] {
+            assert!(body.contains(field), "player_key must fold {field}");
+        }
+        assert!(
+            body.contains("AccessorySlots::default()"),
+            "the accessory/dye term is gated on a non-default state"
+        );
+    }
+
+    /// A07-0153 — the G6 key gates scan the real `draw_tiles` rect
+    /// (`TileDrawing.GetScreenDrawArea` + `draw_loop_bounds`, `TileDrawing.cs:
+    /// 6676-6678`/`:509-511`), not the old `screen/zoom ± 1` probe.
+    #[test]
+    fn a07_0153_key_gates_scan_the_draw_loop_rect() {
+        use tr_core::lighting::LightMode;
+        let screen = Vec2::new(1600.0, 800.0);
+        let camera = Vec2::new(1600.0, 800.0);
+        let rect = key_gate_tile_rect(LightMode::Color, camera, 1.0, screen, 4200, 1200);
+        assert_eq!(rect, (35, 165, 12, 95));
+        // The old probe spanned x 49..=151 / y 24..=76; a tile in the 192 px
+        // offscreen strip (e.g. 40,50) lies outside it and inside the draw loop.
+        assert!(rect.0 <= 40 && 40 <= rect.1 && rect.2 <= 50 && 50 <= rect.3);
+        // Retro/Trippy draw to screen: `!drawToScreen` false drops the pad.
+        let retro = key_gate_tile_rect(LightMode::Retro, camera, 1.0, screen, 4200, 1200);
+        assert_eq!(retro, (47, 153, 24, 83));
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("#[cfg(test)]").expect("test modules")];
+        assert!(
+            !code.contains("screen * 0.5 / *zoom"),
+            "the screen±1 gate probe is gone"
+        );
+        assert_eq!(
+            code.matches("key_gate_tile_rect(").count(),
+            7,
+            "six key gates (incl. A07-0157 noir opacity) + the helper definition"
+        );
+    }
+
+    /// A07-0154 — `net_key` hashes the peer's full drawn snapshot
+    /// (`render/tiles.rs::remote_draw_player`): armour, dyes, held item +
+    /// prefix, looks, dead, hide flags, fixed slot order.
+    #[test]
+    fn a07_0154_net_key_covers_remote_peer_appearance() {
+        use crate::net::{NetItem, PlayerNet, Rgb};
+        fn hash(rp: &PlayerNet) -> u32 {
+            let mut h = 0xcbf2_9ce4u32;
+            mix_remote_player(&mut h, rp);
+            h
+        }
+        let mut base = PlayerNet::default();
+        base.id = 3;
+        let h0 = hash(&base);
+        let mut armor = base.clone();
+        armor.inventory.insert(
+            59,
+            NetItem { kind: 7, stack: 1, prefix: 2, ..Default::default() },
+        );
+        assert_ne!(hash(&armor), h0, "armour kind/prefix must ride the key");
+        let mut dye = base.clone();
+        dye.inventory.insert(
+            79,
+            NetItem { kind: 1007, stack: 1, ..Default::default() },
+        );
+        assert_ne!(hash(&dye), h0, "dye kind must ride the key");
+        let mut held = base.clone();
+        held.selected = 3;
+        held.inventory.insert(
+            3,
+            NetItem { kind: 42, stack: 1, ..Default::default() },
+        );
+        let h_held = hash(&held);
+        assert_ne!(h_held, h0, "held item must ride the key");
+        held.inventory.insert(
+            3,
+            NetItem { kind: 42, stack: 1, prefix: 5, ..Default::default() },
+        );
+        assert_ne!(hash(&held), h_held, "held prefix must ride the key");
+        let mut look = base.clone();
+        look.shirt_color = Rgb(1, 2, 3);
+        assert_ne!(hash(&look), h0, "shirt colour must ride the key");
+        let mut dead = base.clone();
+        dead.dead = true;
+        assert_ne!(hash(&dead), h0, "dead must ride the key");
+        let mut hide = base.clone();
+        hide.hide_visible_accessory = 1;
+        assert_ne!(hash(&hide), h0, "hide flags must ride the key");
+        // Slot-order independence: the same inventory inserted in reverse
+        // order hashes identically (fixed slot walk, not HashMap order).
+        let mut a = base.clone();
+        let mut b = base.clone();
+        a.inventory.insert(59, NetItem { kind: 7, stack: 1, ..Default::default() });
+        a.inventory.insert(79, NetItem { kind: 1007, stack: 1, ..Default::default() });
+        b.inventory.insert(79, NetItem { kind: 1007, stack: 1, ..Default::default() });
+        b.inventory.insert(59, NetItem { kind: 7, stack: 1, ..Default::default() });
+        assert_eq!(hash(&a), hash(&b));
+    }
+
+    /// A07-0155 — `Main.cs:64698-64699`: the `sunModY`/`moonModY` decay sits
+    /// inside `DrawSunAndMoon`, under the call-site gates (`!mapFullscreen`,
+    /// view top above the surface) and the remix-day early return.
+    #[test]
+    fn a07_0155_celestial_decay_gated_inside_draw_sky() {
+        let draw = include_str!("draw.rs").replace("\r\n", "\n");
+        let code = &draw[..draw.find("#[cfg(test)]").expect("test modules")];
+        assert!(
+            !code.contains("world.sun_mod_y = tr_core::sky::celestial_mod_y_decay("),
+            "the unconditional draw.rs decay is gone"
+        );
+        let sky = include_str!("../../render/sky.rs").replace("\r\n", "\n");
+        let sig = sky.find("pub(crate) fn draw_sky(").expect("draw_sky");
+        let sig_tail = &sky[sig..];
+        let sig_end = sig_tail.find(") {").expect("draw_sky signature end");
+        assert!(
+            sig_tail[..sig_end].contains("world: &mut World"),
+            "draw_sky takes &mut World for the decay"
+        );
+        let gate = sky
+            .find("if !map_fullscreen && view_top / TILE_PX < world.world_surface as f32 + 2.0 {")
+            .expect("sun/moon call-site gate");
+        // A07-0225: the decay gate also honours the generation-only
+        // `WorldGen.remixWorldGen` early return (`Main.cs:64624`).
+        let remix_gate = sky
+            .find("if !(is_day && ((remix && !game_menu) || remix_world_gen)) {")
+            .expect("remix-day early-return gate");
+        let decay = sky
+            .find("world.sun_mod_y = tr_core::sky::celestial_mod_y_decay(world.sun_mod_y);")
+            .expect("sun decay");
+        let decay_moon = sky
+            .find("world.moon_mod_y = tr_core::sky::celestial_mod_y_decay(world.moon_mod_y);")
+            .expect("moon decay");
+        assert!(
+            decay < decay_moon,
+            "both decay lines sit under the gates"
+        );
+        assert!(decay_moon - gate < 40_000, "decay sits inside the sun/moon block");
+        // A rough position check on the gate ordering: the gate precedes the
+        // decay (the remix gate is defined right before the decay lines).
+        let remix_line = sky[..decay]
+            .rfind("if !(is_day && ((remix && !game_menu) || remix_world_gen)) {");
+        assert!(remix_line.is_some(), "decay is guarded by the remix-day gate");
+        assert!(gate < decay);
+        assert!(remix_gate < decay);
+        assert_eq!(tr_core::sky::celestial_mod_y_decay(0), 0);
+        assert!(tr_core::sky::celestial_mod_y_decay(1000).abs() < 1000);
+        assert!(tr_core::sky::celestial_mod_y_decay(-1000).abs() < 1000);
+    }
+
+    /// A07-0156 — witness of the refutation: on every G6-cached frame
+    /// `WorldUpdateStepper.DrawnThisUpdate` is true (the `emit_effects` input
+    /// is `!drawn_this_update`), so C# `_isActiveAndNotPaused` is false and
+    /// the per-frame emissions would not run either; and the WoF clock tick
+    /// advances the pre-tick index packed into `wof_key`, so the next frame's
+    /// key differs whenever the C# tick would have advanced the clock.
+    #[test]
+    fn a07_0156_reuse_frame_emit_and_wof_invariants() {
+        let draw = include_str!("draw.rs").replace("\r\n", "\n");
+        let code = &draw[..draw.find("#[cfg(test)]").expect("test modules")];
+        assert!(
+            code.contains("!self.stepper.drawn_this_update && !crate::env::no_wind(),"),
+            "the emit_effects input handed to draw_tiles"
+        );
+        let tiles = include_str!("../../render/tiles.rs").replace("\r\n", "\n");
+        let tcode = &tiles[..tiles.find("\n#[cfg(test)]\nmod tests {").unwrap_or(tiles.len())];
+        assert!(
+            tcode.contains("crate::render::wof::tick_wof_frame_index("),
+            "the tile pass ticks the WoF clock after the body draws"
+        );
+        let frame = include_str!("../frame.rs").replace("\r\n", "\n");
+        let fcode = &frame[..frame.find("\n#[cfg(test)]\nmod tests {").unwrap_or(frame.len())];
+        assert!(fcode.contains("self.stepper.drawn_this_update = true;"));
+        assert!(fcode.contains("self.time_for_visuals += 1.0;"));
+        assert_ne!(
+            pack_wof_key(0, 100, 200, false),
+            pack_wof_key(1, 100, 200, false),
+            "an advanced WoF clock changes the packed key"
         );
     }
 }
@@ -12330,5 +14373,1598 @@ mod a07_p075_tests {
         );
         assert!(!include_str!("../capture_render.rs").contains(orb_main.as_str()));
         assert!(!include_str!("../layer_targets.rs").contains(orb_main.as_str()));
+    }
+}
+
+#[cfg(test)]
+mod a09_0226_tests {
+    /// A09-0226 — `CaptureInterface.cs:1047-1049`: C# `Draw` runs
+    /// `DrawBorderStringBig` -> `DrawCursorSingle` -> `DrawCameraLock`, so the
+    /// CameraLock fade/readout paints OVER the world cursor. The port keeps
+    /// `DrawCameraLock` in a separate `draw_camera_lock` pass called after
+    /// `draw_thick_cursor` in the in-world capture block (and no longer inside
+    /// `CaptureInterface::draw`).
+    #[test]
+    fn a09_0226_world_cursor_precedes_camera_lock() {
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let draw_call = ["self.capture.interface.", "draw("].concat();
+        let world_at = src.find(draw_call.as_str()).expect("world capture draw");
+        let block_end = src[world_at..]
+            .find("&& !self.capture.interface.active")
+            .expect("non-capture HUD gate")
+            + world_at;
+        let block = &src[world_at..block_end];
+        let cursor_at = block
+            .find("crate::ui::cursor::draw_thick_cursor(")
+            .expect("world cursor pass");
+        let lock_at = block
+            .find("self.capture.interface.draw_camera_lock(")
+            .expect("camera-lock pass after the cursor");
+        assert!(
+            cursor_at < lock_at,
+            "a09-0226: the CameraLock fade must follow the cursor"
+        );
+        let capture = include_str!("../../capture.rs").replace("\r\n", "\n");
+        let draw_fn = capture
+            .find("pub(crate) fn draw(")
+            .expect("CaptureInterface::draw");
+        let lock_fn = capture
+            .find("pub(crate) fn draw_camera_lock(")
+            .expect("CaptureInterface::draw_camera_lock");
+        assert!(draw_fn < lock_fn);
+        assert!(
+            !capture[draw_fn..lock_fn].contains("camera_lock_overlay("),
+            "a09-0226: DrawCameraLock is split out of CaptureInterface::draw"
+        );
+    }
+}
+
+#[cfg(test)]
+mod a04_0094_tests {
+    /// A04-0094 — the 1092 book's single `Lighting.AddLight(Center, 0.3f,
+    /// 0.25f, 0.1f)` (`Projectile.cs:25653`) has one owner: `proj_lights_a.rs`'s
+    /// 1092 arm (fed both draw-side and per Update sub-step). The duplicate
+    /// draw-side arm (stale `:25394` cite) is gone.
+    #[test]
+    fn a04_0094_kind_1092_light_has_one_owner() {
+        let draw_src = include_str!("draw.rs");
+        let dup = ["p.kind == crate::projectile::", "LIBRARIAN_BOOK"].concat();
+        assert!(
+            !draw_src.contains(&dup),
+            "draw.rs must not duplicate the 1092 light arm"
+        );
+        let first = include_str!("../../proj_lights_a.rs");
+        assert!(
+            first.contains("p.kind == 1092"),
+            "proj_lights_a owns the 1092 arm"
+        );
+    }
+}
+
+#[cfg(test)]
+mod a06_0020_light_cycle_tests {
+    use super::light_tiles_step;
+    use tr_core::lighting::LightMap;
+    use tr_core::tile_light::FastRandom;
+
+    /// A06-0020 — one `Lighting.LightTiles` call is one
+    /// `LightingEngine.ProcessArea` step (`LightingEngine.cs:79-116`): the
+    /// 4-state cycle wraps mod 4, the Scan state (2) advances the tile
+    /// scanner's FastRandom seed (`_tileScanner.Update()` -> `NextSeed`,
+    /// `:124`), the other states do not, and only Blur (3) reports the
+    /// presenting step.
+    #[test]
+    fn a06_0020_one_light_tiles_call_is_one_process_area_step() {
+        let mut light = LightMap::new();
+        let mut seed = 12345u64;
+        let seed_before = seed;
+        // MinimapUpdate (0) -> ExportMetrics (1): no Blur, no seed draw.
+        assert!(!light_tiles_step(&mut light, &mut seed));
+        assert_eq!(light.engine_state, 1);
+        assert_eq!(seed, seed_before);
+        assert!(!light_tiles_step(&mut light, &mut seed));
+        assert_eq!(light.engine_state, 2);
+        assert_eq!(seed, seed_before);
+        // Scan (2): `_tileScanner.Update()` consumes one NextSeed draw.
+        assert!(!light_tiles_step(&mut light, &mut seed));
+        assert_eq!(light.engine_state, 3);
+        let mut expected = FastRandom::new(seed_before);
+        expected.next_seed_in_place();
+        assert_eq!(seed, expected.seed);
+        // Blur (3): the presenting step, no extra seed draw, wraps to 0.
+        assert!(light_tiles_step(&mut light, &mut seed));
+        assert_eq!(light.engine_state, 0);
+        assert_eq!(seed, expected.seed);
+        // A second lap advances the scanner seed exactly once more.
+        for _ in 0..4 {
+            light_tiles_step(&mut light, &mut seed);
+        }
+        expected.next_seed_in_place();
+        assert_eq!(light.engine_state, 0);
+        assert_eq!(seed, expected.seed);
+    }
+
+    /// A06-0020 — the draw wires the cycle per `LightTiles` call: the
+    /// lightning queue and the renderNow pair feed the modern engine only in
+    /// Color mode (the legacy modes freeze `NewEngine`), any Blur step this
+    /// frame presents the drawn map, and a renderNow frame still takes the
+    /// `renderNow || renderCount == 1` water pass (`Main.cs:58892`).
+    #[test]
+    fn a06_0020_draw_cycle_is_color_only_and_per_call() {
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let gate = [
+            "let modern_light = ",
+            "*light_mode == tr_core::lighting::LightMode::Color;",
+        ]
+        .concat();
+        let at = src.find(gate.as_str()).expect("modern-light gate");
+        let body = &src[at..at + 2600];
+        let drain = ["rain.", "take_lightning_light_steps();"].concat();
+        assert!(body.contains(drain.as_str()), "lightning steps drained");
+        let rn_gate = ["if render_now_frame ", "&& modern_light {"].concat();
+        assert!(body.contains(rn_gate.as_str()), "renderNow pair is Color-only");
+        let main_gate = ["if !is_front ", "&& modern_light {"].concat();
+        assert!(
+            body.contains(main_gate.as_str()),
+            "the :63850 step is Color-only"
+        );
+        let calls = body.matches("light_tiles_step(light").count();
+        assert_eq!(
+            calls, 4,
+            "lightning loop + renderNow pair + main step call light_tiles_step: {calls}"
+        );
+        let present = ["let light_present = !is_front ", "&& light_steps_blur;"].concat();
+        assert!(
+            body.contains(present.as_str()),
+            "any Blur step this frame presents the drawn map"
+        );
+        let waters = [
+            "|| render_now_frame",
+            "\n                            || if *light_mode == tr_core::lighting::LightMode::Color {",
+        ]
+        .concat();
+        assert!(
+            src.contains(waters.as_str()),
+            "renderNow takes the water pass (Main.cs:58892)"
+        );
+    }
+}
+
+#[cfg(test)]
+mod a02_0021_tests {
+    /// A02-0021 — the Cultist Tablet 437's constant light (`NPC.cs:37320-
+    /// 37323`) has ONE owner: the sim's style-83 `out.light` feed
+    /// (`world_sim/npcs.rs` -> `npc_lights_a::cultist_tablet_light`). The
+    /// stale draw.rs `cs_id() == 437` arm is gone (it double-fed every live
+    /// tablet and fired on the early-return ticks the C# tail skips).
+    #[test]
+    fn a02_0021_tablet_light_is_not_also_fed_from_draw() {
+        let draw_src = include_str!("draw.rs");
+        // Runtime-assembled needles: the test file itself is part of
+        // `draw_src`, so plain literals would match this test's own source.
+        let dup_gate = ["if n.kind.cs_id() == ", "437 {"].concat();
+        assert!(
+            !draw_src.contains(dup_gate.as_str()),
+            "draw.rs must not duplicate the 437 style-83 light arm"
+        );
+        let rgb = ["[0.8, 0.75, ", "0.55]"].concat();
+        assert!(
+            !draw_src.contains(rgb.as_str()),
+            "the tablet's (0.8, 0.75, 0.55) light is sim-fed only"
+        );
+        let sim = include_str!("../../world_sim/npcs.rs");
+        assert!(
+            sim.contains("out.light.take().is_some()")
+                && sim.contains("npc_lights_a::cultist_tablet_light("),
+            "the sim style-83 step is the single tablet-light emitter"
+        );
+    }
+}
+
+/// M289 (audit-07, fix6) — A07-0023 / A07-0024 / A07-0027 source pins.
+#[cfg(test)]
+mod a07_m289_tests {
+    fn src() -> String {
+        include_str!("draw.rs").replace("\r\n", "\n")
+    }
+
+    /// A07-0023 — `Main.cs:63852-63886` (`if (mapFullscreen) { ... return; }`)
+    /// and `flag3` (`:63727`, `!mapFullscreen`): a fullscreen-map frame skips
+    /// the world/entity/water/wire passes and the filter capture.
+    #[test]
+    fn a07_0023_fullscreen_map_skips_world_and_filter_passes() {
+        let s = src();
+        let gate = [
+            "let fullscreen_map_frame = !is_front\n",
+            "                        && front.is_none()\n",
+            "                        && settings.map_enabled\n",
+            "                        && map.as_ref().is_some_and(|m| m.open);",
+        ]
+        .concat();
+        let gate_at = s.find(gate.as_str()).expect("fullscreen-map frame predicate");
+        let reuse = [
+            "let reuse_world = !is_front\n",
+            "                        && !fullscreen_map_frame\n",
+        ]
+        .concat();
+        let reuse_at = s
+            .find(reuse.as_str())
+            .expect("cached world range off on map frames");
+        assert!(gate_at < reuse_at, "predicate precedes reuse_world");
+
+        let world_gate = "if !is_front && !fullscreen_map_frame {";
+        let world_gate_at = s.find(world_gate).expect("world block gated on map shut");
+        let sky_phase = s.find("draw_phase(\"sky\");").expect("sky phase");
+        let world_phase = s.find("draw_phase(\"world\");").expect("world phase");
+        assert!(
+            sky_phase < world_gate_at && world_gate_at < world_phase,
+            "the sky stays, the world block is gated on the fullscreen map"
+        );
+        // The world block's else arm drops the cached world key for map frames
+        // so the next normal frame rebuilds the world range.
+        let else_at = s[world_gate_at..]
+            .find("if fullscreen_map_frame {\n")
+            .expect("map-frame else arm")
+            + world_gate_at;
+        let else_tail = &s[else_at..];
+        assert!(
+            else_tail.starts_with("if fullscreen_map_frame {\n")
+                && else_tail
+                    .find("*world_key = None;")
+                    .is_some_and(|at| at < 100),
+            "the next normal frame rebuilds the world range"
+        );
+        // flag3 / post-filters off on map frames.
+        let post_gate =
+            "} else if let Some(post) = post.as_mut().filter(|_| !fullscreen_map_frame) {";
+        let post_at = s.find(post_gate).expect("filter capture gated on map shut");
+        assert!(post_at > world_phase);
+        assert_eq!(
+            s.matches("if fullscreen_map_frame {\n").count(),
+            1,
+            "a single map-frame world_key drop"
+        );
+        // `Main.cs:63864` → `DrawFPS` (`:21912`): the map FPS readout sits
+        // before the `if (!hideUI)` block (`:64039`) and checks only
+        // `showFrameRate`, so F11 must not gate it.
+        let fps_needle =
+            ["let show_fps = self.show_frame_rate || ", "self.draw_diag > 0;"].concat();
+        let first_fps = s.find(fps_needle.as_str()).expect("menu DrawFPS gate");
+        let fps_at = s[first_fps + 1..]
+            .find(fps_needle.as_str())
+            .expect("map DrawFPS gate")
+            + first_fps
+            + 1;
+        let fps_end = s[fps_at..]
+            .find("draw_fps_text(")
+            .expect("map FPS draw")
+            + fps_at;
+        let fps_gate = &s[fps_at..fps_end];
+        assert!(
+            !fps_gate.contains("hide_ui"),
+            "the map FPS readout is not suppressed by the F11 hideUI toggle"
+        );
+    }
+
+    /// A07-0024 — `Main.cs:63956-64005`: `Main.rand` draw-call order is
+    /// `DrawProjectiles` → `DrawItems` (item sparkle `:39677`) → `DrawRain` →
+    /// `DrawGore` → `DrawDust` → `DrawWaters` (retro liquid feed `:59372`...).
+    #[test]
+    fn a07_0024_sparkle_and_fg_liquid_feeds_run_at_their_dodraw_slots() {
+        let s = src();
+        // Runtime-assembled needles: the test module is part of `draw.rs`
+        // (`include_str!`), so plain literals would match this test's source.
+        let sparkle_needle = ["crate::main_dust::", "item_sparkle_feed("].concat();
+        let liquid_needle = ["retro_liquid_dust_feed_", "styled("].concat();
+        assert_eq!(
+            s.matches(sparkle_needle.as_str()).count(),
+            1,
+            "one item sparkle feed site"
+        );
+        assert_eq!(
+            s.matches(liquid_needle.as_str()).count(),
+            2,
+            "bg + fg liquid feeds only"
+        );
+        let projectiles = s
+            .find("draw_phase(\"projectiles\");")
+            .expect("projectiles phase");
+        let sparkle = s
+            .find(sparkle_needle.as_str())
+            .expect("sparkle feed");
+        let items = s.find("draw_phase(\"items\");").expect("items phase");
+        let rain = s.find("draw_phase(\"rain\");").expect("rain phase");
+        let dust = s.find("draw_phase(\"dust\");").expect("dust phase");
+        let fg_feed = s
+            .find("false, allow_effects, water_style_now, &*liquid_alpha, &mut drew_lava_fg,")
+            .expect("fg liquid feed");
+        let water_draw = s
+            .find("crate::render::tiles::draw_foreground_water(")
+            .expect("fg water draw");
+        assert!(
+            projectiles < sparkle && sparkle < items,
+            "item sparkle runs after DrawProjectiles and before DrawItems"
+        );
+        assert!(items < rain && rain < dust, "items before rain/dust");
+        assert!(
+            dust < fg_feed && fg_feed < water_draw,
+            "fg retro liquid feed runs after the dust loop, before DrawWaters"
+        );
+        let feed_block = &s[sparkle..items];
+        assert!(
+            feed_block.contains("self.rngs.global()")
+                && feed_block.contains("!self.stepper.drawn_this_update"),
+            "sparkle feed uses the bare Main.rand slot and !DrawnThisUpdate"
+        );
+        let fg_block = &s[fg_feed..water_draw];
+        assert!(
+            fg_block.contains("self.rngs.global()"),
+            "fg liquid feed uses the bare Main.rand slot"
+        );
+    }
+
+    /// A07-0027 — `PopupText.cs:966-969`: the popup Y mirrors when
+    /// `Main.player[Main.myPlayer].gravDir == -1f`; the Env must receive the
+    /// local player's live `grav_dir`, not a hard-coded 1.0.
+    #[test]
+    fn a07_0027_popup_text_uses_the_local_player_grav_dir() {
+        let s = src();
+        let env_at = s.find("crate::popup_text::Env {").expect("popup Env");
+        let env_end = s[env_at..]
+            .find("                            },")
+            .expect("popup Env close")
+            + env_at;
+        let env = &s[env_at..env_end];
+        assert!(
+            env.contains("grav_dir: player.as_ref().map_or(1.0, |p| p.grav_dir),"),
+            "popup text reads the local player's grav_dir"
+        );
+        assert!(
+            !env.contains("grav_dir: 1.0"),
+            "the hard-coded grav_dir 1.0 is gone"
+        );
+        // Same source as the combat text (`Main.cs:64096`).
+        let combat = s
+            .find("player.as_ref().map_or(1.0, |p| p.grav_dir),")
+            .expect("combat text grav_dir");
+        assert!(combat < env_at, "combat text precedes the popup text");
+    }
+}
+
+#[cfg(test)]
+mod a07_m288_tests {
+    use super::*;
+
+    /// A07-0018 — `WorldGen.cs:11141-11149`, `:11123-11129`,
+    /// `Main.cs:20110-20135`, `:20207-20242`: `Main.UpdateMenu` reads the
+    /// `WorldGen` seed statics, which the running generation job owns while
+    /// the loading screen is up; the port's sentinel menu world keeps default
+    /// seeds, so the loading screen's flags must come from `FrontScreen::
+    /// WorldLoad` + `world_gen_job`.
+    #[test]
+    fn a07_0018_menu_load_reads_running_generation_seed_flags() {
+        use crate::ui::world_load::WorldLoadFlags;
+        use tr_core::seeds::SeedFlags;
+
+        let load = WorldLoadFlags {
+            drunk_world_gen: true,
+            ..Default::default()
+        };
+        let job = SeedFlags::from(SeedFlags::DRUNK | SeedFlags::REMIX);
+        let flags = menu_worldgen_seed_flags(Some(&load), Some(job));
+        assert!(flags.contains(SeedFlags::DRUNK) && flags.contains(SeedFlags::REMIX));
+        assert_eq!(menu_worldgen_seed_flags(None, Some(job)), SeedFlags::default());
+        let only_load = menu_worldgen_seed_flags(Some(&load), None);
+        assert!(only_load.contains(SeedFlags::DRUNK));
+        assert!(!only_load.contains(SeedFlags::REMIX));
+        let only_job = menu_worldgen_seed_flags(
+            Some(&WorldLoadFlags::default()),
+            Some(SeedFlags::from(SeedFlags::DONT_STARVE)),
+        );
+        assert!(only_job.contains(SeedFlags::DONT_STARVE));
+
+        // The closing clock: the sentinel world has no seeds; the job's DRUNK
+        // flag runs the backwards crawl (`time -= 1000` by day, then `-= 6`,
+        // `Main.cs:20207-20242`).
+        let mut world = tr_core::World::new(String::new(), 4200, 1200);
+        let mut cycle = MenuCycle::default();
+        cycle.started = true;
+        world.day_time = true;
+        world.time = 20000.0;
+        let mut rng = tr_core::UnifiedRandom::new(1);
+        let seeds = world.seeds | SeedFlags::from(SeedFlags::DRUNK);
+        menu_clock_tick_with_seeds(&mut world, &mut cycle, &mut rng, seeds);
+        assert!(
+            (world.time - 18994.0).abs() < 1e-9,
+            "drunk day clock walks back 1000 + 6, got {}",
+            world.time
+        );
+        // REMIX replaces the drunk crawl with the fast forward clock.
+        world.time = 20000.0;
+        let remix_seeds = seeds | SeedFlags::from(SeedFlags::REMIX);
+        menu_clock_tick_with_seeds(&mut world, &mut cycle, &mut rng, remix_seeds);
+        assert!(world.time > 20000.0, "remix keeps the forward title clock");
+
+        // Wiring: menu_background_update derives the effective seed word from
+        // the loading screen's generation flags before reading drunk/remix and
+        // passes it to the clock.
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let start = src
+            .find("fn menu_background_update(&mut self")
+            .expect("menu_background_update");
+        let end = start
+            + src[start..]
+                .find("fn bounce_oscillator(")
+                .expect("end of menu_background_update");
+        let body = &src[start..end];
+        let derive = ["let seeds = self.world.seeds | ", "gen_flags;"].concat();
+        let drunk = ["let drunk = seeds.contains(", "tr_core::seeds::SeedFlags::DRUNK);"].concat();
+        let clock = [
+            "menu_clock_tick_with_seeds(world, &mut cycle, ",
+            "rngs.global(), seeds)",
+        ]
+        .concat();
+        let derive_at = body.find(derive.as_str()).expect("effective seed word");
+        let drunk_at = body.find(drunk.as_str()).expect("drunk from effective seeds");
+        assert!(derive_at < drunk_at);
+        assert!(body.contains(clock.as_str()), "clock reads effective seeds");
+        assert!(
+            !body.contains(["let drunk = self.world.seeds", ".contains("].concat().as_str()),
+            "the sentinel-world drunk read is gone"
+        );
+    }
+
+    /// A07-0019 — `Main.cs:63543-63545`, `:63822-63850`, `:64999-65034`:
+    /// `gameMenu` returns before the waterfall walk, before `LightTiles` and
+    /// before `DoDraw_Waterfalls`; `onlyDrawFancyUI` and `mapFullscreen` also
+    /// skip the waterfall draw. The port's waterfall block and legacy
+    /// `ProcessArea` must carry those gates.
+    #[test]
+    fn a07_0019_waterfall_and_legacy_draw_are_world_only() {
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let wf_gate = ["if !is_front && !fancy_ui_open && ", "!fullscreen_map_open {"].concat();
+        let wf = src
+            .find("waterfall.draw_with_rng(")
+            .expect("waterfall walk");
+        let gate_at = src[..wf]
+            .rfind(wf_gate.as_str())
+            .expect("waterfall walk sits under the world/fancy/map gate");
+        assert_eq!(
+            src.matches(wf_gate.as_str()).count(),
+            1,
+            "the waterfall world gate is unique"
+        );
+        assert!(
+            wf - gate_at < 4000,
+            "the waterfall walk is inside the gated block"
+        );
+
+        let legacy_gate = ["if legacy_active && !is_front && ", "!fancy_ui_open {"].concat();
+        let legacy = src.find("engine.process_area(").expect("legacy ProcessArea");
+        let lg = src[..legacy]
+            .rfind(legacy_gate.as_str())
+            .expect("legacy ProcessArea sits under the world/fancy gate");
+        assert!(legacy - lg < 9000, "the legacy block is inside the gate");
+        let old_legacy = ["if legacy_active {", "\n                        scratch.all_lights.clear();"].concat();
+        assert!(
+            !src.contains(old_legacy.as_str()),
+            "the ungated legacy block is gone"
+        );
+        // Entities still swap only on the gated modern/legacy world frames.
+        let swap = ["self.entity_lights.", "end_frame()"].concat();
+        assert_eq!(src.matches(swap.as_str()).count(), 1);
+    }
+
+    /// A07-0020 — `LightingEngine.cs:211-237`: a paused frame keeps the
+    /// previous waterfall `AddLight` rows (`_oldPerFrameLights` arm) instead of
+    /// publishing the empty pause-gated list (`c1585`).
+    #[test]
+    fn a07_0020_paused_frame_keeps_previous_waterfall_lights() {
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let publish = ["scratch.waterfall_lights = ", "waterfall_lights_next;"].concat();
+        let at = src.find(publish.as_str()).expect("waterfall lights publish");
+        let before = &src[..at];
+        let gate = before
+            .rfind("if !self.game_paused {")
+            .expect("paused frame must skip the publish");
+        assert!(
+            before[gate..].trim_end().ends_with("if !self.game_paused {"),
+            "the publish is the direct body of the !game_paused gate"
+        );
+    }
+
+    /// A07-0021 — `LightingEngine.cs:131-136`, `:211-238`: the entity light
+    /// swap is `ApplyPerFrameLights`'s tail inside `ProcessBlur` (state 3), so
+    /// frames 0..2 only accumulate `current` and Blur applies every source
+    /// since the previous Blur.
+    #[test]
+    fn a07_0021_entity_lights_swap_on_blur_only() {
+        use tr_core::lighting::LightMap;
+
+        let mut light = LightMap::new(); // MinimapUpdate (0)
+        let mut seed = 42u64;
+        let mut lights = crate::entity_lights::EntityLights::default();
+        for i in 0..3u32 {
+            lights.set_frame(false, i + 1, false);
+            lights.add(10 + i as i32, 20, [1.0, 0.0, 0.0]);
+            assert!(
+                !light_tiles_step(&mut light, &mut seed),
+                "frames 0..2 are not Blur"
+            );
+            assert!(
+                lights.visible().is_empty(),
+                "no swap before Blur: sources only accumulate"
+            );
+        }
+        lights.set_frame(false, 4, false);
+        lights.add(13, 20, [1.0, 0.0, 0.0]);
+        assert!(light_tiles_step(&mut light, &mut seed), "the 4th call is Blur");
+        lights.end_frame();
+        assert_eq!(
+            lights.visible().len(),
+            4,
+            "Blur applies all sources since the previous Blur"
+        );
+        assert_eq!(light.engine_state, 0);
+        // The next three frames accumulate without publishing: visible() stays
+        // the presented batch until the next Blur.
+        for i in 0..3u32 {
+            lights.set_frame(false, 5 + i, false);
+            lights.add(20 + i as i32, 20, [0.5, 0.0, 0.0]);
+            assert!(!light_tiles_step(&mut light, &mut seed));
+            assert_eq!(lights.visible().len(), 4);
+        }
+        lights.set_frame(false, 8, false);
+        lights.add(23, 20, [0.5, 0.0, 0.0]);
+        assert!(light_tiles_step(&mut light, &mut seed));
+        lights.end_frame();
+        assert_eq!(lights.visible().len(), 4);
+        assert_eq!(
+            lights.visible()[0].x,
+            20,
+            "the second Blur presents the new batch"
+        );
+
+        // Wiring: the swap site is the Blur/legacy world gate, not the
+        // waterfall block.
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let gate = ["if (legacy_active && !is_front && !fancy_ui_open) ", "|| light_present {"].concat();
+        assert!(src.contains(gate.as_str()), "swap gated on Blur/legacy world");
+        let swap = ["self.entity_lights.", "end_frame()"].concat();
+        assert_eq!(src.matches(swap.as_str()).count(), 1, "one swap site");
+    }
+
+    /// A07-0022 — `Main.cs:63543-63558`: `renderNow` runs two extra
+    /// `LightTiles` passes (`renderCount = 99`) and is consumed only inside
+    /// `!gameMenu && !onlyDrawFancyUI`; the legacy engine takes full
+    /// `PreRenderPhase` passes for the pinned count
+    /// (`LegacyLighting.cs:327-367`).
+    #[test]
+    fn a07_0022_render_now_world_gate_and_legacy_relight() {
+        use tr_core::lighting::legacy::{LegacyInputs, LegacyLighting};
+        use tr_core::lighting::LightMode;
+
+        let mut w = tr_core::World::new("legacy".into(), 96, 96);
+        w.world_surface = 70.0;
+        let params = tr_core::lighting::LightParams::default();
+        let inputs = LegacyInputs::default();
+        let pos = [48.0 * 16.0 - 160.0, 48.0 * 16.0 - 120.0];
+        let size = [320.0, 240.0];
+        let mut engine = LegacyLighting::new(LightMode::Retro);
+        engine.set_mode(LightMode::Retro);
+        assert_eq!(engine.render_count(), 0);
+        engine.set_render_count(99);
+        assert_eq!(engine.render_count(), 99);
+        // `renderCount = 99; LightTiles();` → count++ 100 > RenderPhases →
+        // PreRenderPhase resets the count to 0 (`LegacyLighting.cs:327,364,847`).
+        engine.process_area(&w, pos, size, &params, &inputs, &[], None);
+        assert_eq!(
+            engine.render_count(),
+            0,
+            "pinned 99 takes the full PreRenderPhase"
+        );
+        // The second extra pass is a plain DoColors/shift frame (count 1);
+        // the regular `:63850` pass is pinned again before it.
+        engine.process_area(&w, pos, size, &params, &inputs, &[], None);
+        assert_eq!(engine.render_count(), 1);
+
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let gate = ["let render_now_frame = !is_front && ", "!fancy_ui_open && *render_now;"].concat();
+        assert!(src.contains(gate.as_str()), "renderNow gate matches C#");
+        let reset = ["*render_now = ", "false;"].concat();
+        let reset_at = src.find(reset.as_str()).expect("render_now reset");
+        let reset_gate = src[..reset_at]
+            .rfind("if render_now_frame {")
+            .expect("reset sits under render_now_frame");
+        assert!(
+            src[reset_gate..reset_at]
+                .trim_end()
+                .ends_with("if render_now_frame {"),
+            "front screens keep the renderNow flag until the world draw"
+        );
+        let old = ["if *render_now {", "\n                        *render_now = false;"].concat();
+        assert!(
+            !src.contains(old.as_str()),
+            "the unconditional renderNow reset is gone"
+        );
+        let code = &src[..src.find("#[cfg(test)]").expect("test modules")];
+        let pin = ["engine.set_render_count(", "99);"].concat();
+        assert_eq!(
+            code.matches(pin.as_str()).count(),
+            2,
+            "legacy renderNow pins renderCount twice (before the extra pair and before :63850)"
+        );
+    }
+}
+
+#[cfg(test)]
+mod a07_m292_draw_tests {
+    /// A07-0148 — `Main.cs:49601-49646`, `:49738`, `:53259-53268`: `DrawMenu`
+    /// reads the generation-only `WorldGen.remixWorldGen` / `drunkWorldGen` /
+    /// `notTheBees` (cleared in `WorldGen.cs:11123-11130`), so the menu
+    /// hand-off feeds `false` instead of the persisted world seed flags.
+    #[test]
+    fn a07_0148_menu_logo_flags_are_generation_only_false() {
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("#[cfg(test)]").expect("test modules")];
+        let at = code
+            .find("m.backdrop_r = tile_bytes[0];")
+            .expect("the menu hand-off block");
+        let close = "\n                    }";
+        let end = at + code[at..].find(close).expect("end of the menu hand-off block");
+        let block = &code[at..end];
+        for (field, seed) in [
+            ("m.remix_world", "REMIX"),
+            ("m.drunk_world", "DRUNK"),
+            ("m.not_the_bees", "NOT_THE_BEES"),
+        ] {
+            let false_arm = [field, " = false;"].concat();
+            assert!(
+                block.contains(false_arm.as_str()),
+                "{field} must be the generation-only false (WorldGen.{seed} is cleared after GenerateWorld)"
+            );
+        }
+        assert!(
+            !block.contains("world.seeds"),
+            "the persisted seed flags must not feed DrawMenu's generation-only flags"
+        );
+    }
+
+    /// A07-0149 — `Main.cs:59084`: the tile pass draws liquids with the LIVE
+    /// `CalculateWaterStyle()` (`render/tiles.rs::draw_tiles`), so
+    /// `LightParams.water_style` (and the G6 key through `params.identity()`)
+    /// must carry that same live style, not the stored `Main.waterStyle` that
+    /// only advances on `DrawWaters` phases.
+    #[test]
+    fn a07_0149_light_params_water_style_is_the_live_tile_pass_style() {
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("#[cfg(test)]").expect("test modules")];
+        let at = code
+            .find("let params = LightParams {")
+            .expect("the LightParams build");
+        let end = at
+            + code[at..]
+                .find("self.capture_light_params = Some(params);")
+                .expect("the LightParams build tail");
+        let block = &code[at..end];
+        let live = ["water_style: ", "water_style_now as u8,"].concat();
+        let stored = ["water_style: ", "prev_water_style as u8,"].concat();
+        assert!(
+            block.contains(live.as_str()),
+            "LightParams.water_style carries the live tile-pass style"
+        );
+        assert!(
+            !block.contains(stored.as_str()),
+            "the stored DrawWaters-phase style must not key the world range"
+        );
+        // The stored `Main.waterStyle` write itself stays (TeleportEffect/dust
+        // consumers read it) and the legacy engine keeps its stored input.
+        let stored_write = ["*water_style = ", "water_style_now as i32;"].concat();
+        assert!(code.contains(stored_write.as_str()), "the DrawWaters write stays");
+    }
+
+    /// A07-0150 — `Main.cs:3033` (`WindForVisuals => windSpeedCurrent`): the
+    /// sway reads `wind.speed_current` directly (additive term + the
+    /// 0.08..0.18 amplitude lerp), so the live speed must ride the G6 key's
+    /// anim slot beside the sway counters.
+    #[test]
+    fn a07_0150_world_key_anim_slot_hashes_wind_speed_current() {
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("#[cfg(test)]").expect("test modules")];
+        let anim = anim_slot_src(code);
+        let needle = ["^ wind.", "speed_current.to_bits()"].concat();
+        assert!(
+            anim.contains(needle.as_str()),
+            "the anim slot must hash wind.speed_current.to_bits()"
+        );
+        let sway = ["wind.sway_enabled", " && wind.speed_current.abs() > 0.08"].concat();
+        let sway_at = anim.find(sway.as_str()).expect("the sway-counter branch");
+        let needle_at = anim.find(needle.as_str()).expect("the speed hash");
+        assert!(
+            sway_at < needle_at,
+            "the speed hash sits inside/after the sway branch"
+        );
+    }
+
+    /// A07-0151 — `TileDrawing.cs:9746-9757`: the 698 jar lid's
+    /// `jar_rarity_color` reads `params.master_color`, which is deliberately
+    /// omitted from `LightParams::key`, so `self.master_color` must ride the
+    /// G6 key's anim slot (beside `ess_scale`/`martian_light`/`liquid_alpha`).
+    #[test]
+    fn a07_0151_world_key_anim_slot_hashes_master_color() {
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("#[cfg(test)]").expect("test modules")];
+        let anim = anim_slot_src(code);
+        let needle = ["self.master_color.", "to_bits().rotate_left(17)"].concat();
+        assert!(
+            anim.contains(needle.as_str()),
+            "the anim slot must hash self.master_color.to_bits()"
+        );
+        // The light key intentionally omits master_color (params.rs doc); the
+        // world-range identity (`params.identity()`) therefore rides `anim`.
+        let identity = ["light_params: ", "params.identity(),"].concat();
+        assert!(code.contains(identity.as_str()), "G6 key uses params.identity()");
+    }
+
+    /// A07-0205 — `Main.cs:59076-59079` + `TileDrawing.cs:3890`: the
+    /// `DebugOptions.hideWater` toggle switches the liquid passes and the
+    /// behind-tile masks inside the cached world range, so it must ride the
+    /// G6 `WorldFrameKey`'s anim slot (XOR 1; 0 when shown keeps the default
+    /// key bit-for-bit).
+    #[test]
+    fn a07_0205_world_key_anim_slot_carries_hide_water() {
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("#[cfg(test)]").expect("test modules")];
+        let anim = anim_slot_src(code);
+        assert!(
+            anim.contains("^ (crate::debug_options::hide_water() as u32),"),
+            "the anim slot must fold DebugOptions.hideWater into the key"
+        );
+        // The two consumers inside the cached range stay gated on the flag.
+        let liquids = include_str!("../../render/liquids.rs").replace("\r\n", "\n");
+        assert!(liquids.contains("if crate::debug_options::hide_water() {"));
+        assert!(liquids.contains(
+            "crate::env::no_liqbehind() || crate::debug_options::hide_water()"
+        ));
+    }
+
+    /// The `anim` field expression of the `WorldFrameKey` literal, up to the
+    /// next named field (`player_key`).
+    fn anim_slot_src(code: &str) -> &str {
+        let at = code
+            .find("anim: (if style.perturb > 0.0 || legacy_active {")
+            .expect("the WorldFrameKey anim slot");
+        let end = at
+            + code[at..]
+                .find("// W4-f41 + a13-mod-02-1")
+                .expect("the anim slot tail");
+        &code[at..end]
+    }
+}
+
+#[cfg(test)]
+mod a07_m295_tests {
+    use super::{draw_cam_for, overlay_grav_cam};
+    use glam::Vec2;
+
+    /// A07-0162 — `Main.cs:64096-64100`, `Main.cs:22342-22346`: the
+    /// `gravDir == -1` Y mirror is computed in the real world-zoom frame; the
+    /// UI-overlay compensation (`overlay_cam`, `overlay_zoom`) must not change
+    /// the final pixel. The callee mirror formulas (`combat_text::screen_base_y`,
+    /// `popup_text::screen_origin`, `entities::health_bar_screen_y` and the
+    /// remote-bar `screen.y - sy_raw`) all produce the same real mirror once
+    /// the overlay camera goes through `overlay_grav_cam`.
+    #[test]
+    fn a07_0162_grav_mirror_uses_real_world_zoom_under_ui_overlay() {
+        let screen = Vec2::new(1600.0, 900.0);
+        let cam_center = Vec2::new(3200.5, 1700.25);
+        for &world_zoom in &[1.0f32, 1.5, 0.8, 2.0] {
+            for &ui_scale in &[1.0f32, 1.1, 1.464_843_8, 2.0] {
+                let draw_cam = draw_cam_for(cam_center, screen, world_zoom);
+                let overlay_zoom = world_zoom / ui_scale;
+                let overlay_cam =
+                    draw_cam + screen * ((ui_scale - 1.0) / (2.0 * world_zoom));
+                let fixed =
+                    overlay_grav_cam(overlay_cam, screen.y, world_zoom, overlay_zoom);
+                let mirror = |cam_y: f32, zoom: f32, wy: f32| {
+                    let raw = wy - cam_y;
+                    let half = screen.y * 0.5 / zoom;
+                    let trans = (screen.y * 0.5 - half).round_ties_even();
+                    (screen.y - raw - 2.0 * trans - half) * zoom
+                };
+                let remote = |cam_y: f32, zoom: f32, wy: f32| {
+                    // A07-0162: the remote bar now uses the same pre-zoom
+                    // mirror as `health_bar_screen_y` (`DrawHealthBar`).
+                    let raw_y = wy - cam_y;
+                    let half_zoom_y = screen.y * 0.5 / zoom;
+                    let translation_y = (screen.y * 0.5 - half_zoom_y).round_ties_even();
+                    (screen.y - raw_y - 2.0 * translation_y - half_zoom_y) * zoom
+                };
+                for &dy in &[-137.0f32, 0.0, 400.0] {
+                    let wy = draw_cam.y + dy;
+                    let real = mirror(draw_cam.y, world_zoom, wy);
+                    let got = mirror(fixed.y, overlay_zoom, wy) * ui_scale;
+                    assert!(
+                        (got - real).abs() < 0.05,
+                        "world_zoom={world_zoom} ui_scale={ui_scale} wy={wy}: got {got}, want {real}"
+                    );
+                    let got_remote = remote(fixed.y, overlay_zoom, wy) * ui_scale;
+                    assert!(
+                        (got_remote - real).abs() < 0.05,
+                        "remote bar world_zoom={world_zoom} ui_scale={ui_scale}: got {got_remote}, want {real}"
+                    );
+                    // The plain overlay camera (no grav compensation) is the bug.
+                    if ui_scale != 1.0 {
+                        let bug = mirror(overlay_cam.y, overlay_zoom, wy) * ui_scale;
+                        assert!((bug - real).abs() > 1.0, "the old pair was wrong");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A07-0163 — `BigProgressBarSystem.cs:82-92`: the boss latch stores the
+    /// bar class + spawn params (`BossBarLatch`) and re-validates through
+    /// `bar_for_latch` (TryFindingAnother*Piece on a vanished aimed NPC).
+    /// Landed by A08-0088/A08-0089; this pins the draw.rs wiring.
+    #[test]
+    fn a07_0163_boss_latch_revalidates_through_bar_for_latch() {
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("#[cfg(test)]").expect("test modules")];
+        assert!(code.contains("ui::bars::bar_for_latch("));
+        assert!(code.contains("ui::bars::select_boss_latch("));
+        assert!(code.contains("tracked_boss.set(next_track);"));
+        let app = include_str!("../mod.rs");
+        let cell = ["std::cell::Cell<Option<crate::ui::bars::", "BossBarLatch>>"].concat();
+        assert!(app.contains(cell.as_str()), "latch type in App");
+    }
+
+    /// A07-0165 — `Main.cs:57578-57580`, `:46103`, `:46185-46198`: the style-2
+    /// map hover label is held in `overlay_hover_text` and painted in the
+    /// pending-mouse-text tail after the HUD layers, with the layer-36 cursor
+    /// re-drawn after the text.
+    #[test]
+    fn a07_0165_style2_hover_text_defers_to_the_pending_tail() {
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("#[cfg(test)]").expect("test modules")];
+        assert!(code.contains("let mut overlay_hover_text: Option<String> = None;"));
+        let assign = code
+            .find("overlay_hover_text = ov_text;")
+            .expect("style-2 label is held");
+        let hud = code.find("ui::draw_hud(").expect("the HUD call");
+        assert!(assign < hud);
+        assert!(
+            !code[assign..hud].contains("crate::ui::tooltip::draw_mouse_text("),
+            "no inline label draw between the overlay and the HUD"
+        );
+        let deferred = code[assign..]
+            .find("if let Some(t) = overlay_hover_text.as_deref()")
+            .map(|i| i + assign)
+            .expect("the deferred pending-text tail");
+        let draw = code[deferred..]
+            .find("crate::ui::tooltip::draw_mouse_text(")
+            .map(|i| i + deferred)
+            .expect("deferred text draw");
+        let cursor = code[draw..]
+            .find("ui::cursor::draw_thick_cursor(")
+            .map(|i| i + draw)
+            .expect("cursor pass after the text");
+        assert!(hud < deferred && deferred < draw && draw < cursor);
+        // The fancy tail (fancy_mouse_text) precedes the pending tail.
+        let fancy = code.find("let mut fancy_mouse_text").expect("fancy tail");
+        assert!(fancy < deferred, "pending tail runs after the fancy tail");
+        assert!(
+            code[deferred..draw].contains("!fullscreen_map && !self.hide_ui"),
+            "DrawPendingMouseText's !hideUI / !mapFullscreen gates"
+        );
+    }
+
+    /// A07-0166 — `Main.cs:45940-45942`, `:47418-47427`: layer 10 (Capture
+    /// Manager) runs before layer 12 (Fancy UI / keyboard) and returns false
+    /// when capture is active: its gate uses layer 9's `in_world_keyboard`
+    /// (not `keyboard_keeps_layers`), and the front keyboard layer is not drawn
+    /// while the capture interface is active.
+    #[test]
+    fn a07_0166_capture_layer_precedes_the_in_world_keyboard_layer() {
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("#[cfg(test)]").expect("test modules")];
+        let def = code
+            .find("let capture_layer_active = menu.is_none()")
+            .expect("layer-10 gate");
+        let def_end = def + code[def..].find(';').expect("gate end");
+        let gate = &code[def..def_end];
+        assert!(gate.contains("(front.is_none() || in_world_keyboard)"));
+        assert!(gate.contains("self.capture.interface.active"));
+        assert!(!gate.contains("keyboard_keeps_layers"));
+        let front_gate = code
+            .find("if let Some(front) = front.as_mut().filter(|_| !capture_layer_active) {")
+            .expect("front layer skipped under active capture");
+        let capture = code[def..]
+            .find("if capture_layer_active\n")
+            .map(|i| i + def)
+            .expect("layer-10 block uses the shared gate");
+        assert!(def < front_gate && front_gate < capture);
+        let old = [
+            "&& (front.is_none() || keyboard_keeps_layers)",
+            "&& !crate::env::no_hud()",
+            "&& !fullscreen_map",
+            "&& !self.hide_ui",
+            "&& self.capture.interface.active",
+        ]
+        .join("\n                        ");
+        assert!(
+            !code.contains(old.as_str()),
+            "layer 10 is no longer tied to layer 12's keyboard_keeps_layers"
+        );
+    }
+}
+
+#[cfg(test)]
+mod a07_m294_tests {
+    use super::noir_opacity_key;
+
+    fn draw_code() -> String {
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let end = src.find("#[cfg(test)]").expect("test modules");
+        src[..end].to_string()
+    }
+
+    fn tiles_code() -> String {
+        let src = include_str!("../../render/tiles.rs").replace("\r\n", "\n");
+        let end = src.find("\n#[cfg(test)]\nmod tests {").unwrap_or(src.len());
+        src[..end].to_string()
+    }
+
+    /// A07-0157 — `TileDrawing.cs:1297-1303`: the 725 Noir monolith overlay
+    /// inside the cached tile pass tints by `Filters.Scene["Noir"].Opacity`,
+    /// so the opacity is gated into the G6 key while a lit 725 (`frame_y >= 54`)
+    /// is in view; monolith-free views keep the key bit-for-bit.
+    #[test]
+    fn a07_0157_noir_opacity_rides_the_world_frame_key() {
+        assert_eq!(noir_opacity_key(false, 0.75), 0, "no lit 725 → no key bits");
+        assert_eq!(noir_opacity_key(true, 0.0), 0.0f32.to_bits());
+        assert_ne!(
+            noir_opacity_key(true, 0.5),
+            noir_opacity_key(true, 1.0),
+            "the fade value must change the key"
+        );
+        let code = draw_code();
+        assert!(code.contains("let noir = noir_opacity_key("));
+        assert!(code.contains(".state_opacity(tr_core::scene::FilterId::Noir),"));
+        assert!(code.contains("t.kind == 725"));
+        assert!(code.contains("t.frame_y >= 54"));
+        assert!(code.contains("^ noir"), "the gated opacity rides the anim slot");
+        let tiles = tiles_code();
+        assert!(
+            tiles.contains("noir_opacity,"),
+            "the tile pass consumes the same opacity value"
+        );
+    }
+
+    /// A07-0158 — `LegacyPlayerRenderer.cs:274-283` + `Main.cs:63961`: the
+    /// hardcore ghost draws in the LocalPlayer slot of
+    /// `DrawPlayers_AfterProjectiles` (after the projectiles, before the
+    /// over-player NPCs), not in the post-tile slot.
+    #[test]
+    fn a07_0158_hardcore_ghost_draws_in_the_post_projectile_player_pass() {
+        let draw = draw_code();
+        assert!(
+            !draw.contains("crate::render::entities::draw_ghost("),
+            "the post-tile ghost call is gone from draw.rs"
+        );
+        let call = draw
+            .find("crate::render::tiles::draw_post_projectile_players_and_npcs(")
+            .expect("post-projectile player pass call");
+        let call_end = call + draw[call..].find(");").expect("call end") + 2;
+        let call_block = &draw[call..call_end];
+        assert!(
+            call_block.contains(".or_else(|| player.as_ref().filter(|p| p.ghost))")
+                || call_block.contains("player.as_ref().filter(|p| p.ghost)"),
+            "the ghost feeds the post-projectile player pass"
+        );
+        let tiles = tiles_code();
+        let fn_at = tiles
+            .find("pub(crate) fn draw_post_projectile_players_and_npcs(")
+            .expect("player pass fn");
+        let body = &tiles[fn_at..];
+        let body = &body[..body.find("pub(crate) fn draw_foreground_water").expect("fn end")];
+        let ghost_at = body
+            .find("crate::render::entities::draw_ghost(")
+            .expect("ghost drawn by the player pass");
+        let ghost_arm = body[..ghost_at]
+            .rfind("if p.ghost {")
+            .expect("ghost arm");
+        let remote_loop = body.find("for rp in remote {").expect("peer loop");
+        let over_players = body[..body
+            .find("NpcDrawPass::OverPlayers")
+            .expect("over-player NPCs")]
+            .rfind("draw_npcs(")
+            .expect("over-player NPC call");
+        assert!(
+            remote_loop < ghost_arm && ghost_arm < ghost_at && ghost_at < over_players,
+            "ghost draws after the peers and before the over-player NPCs"
+        );
+    }
+
+    /// A07-0159 — `WorldGen.cs:66797-66805`: the smart-cursor tile outline's
+    /// WeatherCtx carries the real `Main.remixWorld` seed bit like the fused
+    /// tile pass.
+    #[test]
+    fn a07_0159_outline_weather_ctx_uses_remix_seed() {
+        let code = draw_code();
+        let at = code
+            .find("let outline_wx = tr_core::growth::WeatherCtx {")
+            .expect("outline WeatherCtx");
+        let block = &code[at..at + code[at..].find("};").expect("block end")];
+        assert!(
+            block.contains("remix_world: world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),"),
+            "outline WeatherCtx uses the remix seed"
+        );
+        assert!(!block.contains("remix_world: false"), "no hard-coded false");
+    }
+
+    /// A07-0160 — `Main.cs:28618-28769`: a remote-owned projectile's string
+    /// anchor reads the peer player state (MountedCenter/GetArmPosition, mount
+    /// nudge, stringColor), not the hitbox centre with colour 0.
+    #[test]
+    fn a07_0160_remote_projectile_string_anchor_uses_owner_state() {
+        let code = draw_code();
+        assert!(
+            !code.contains("rp.y + rp.off_y + crate::player::HEIGHT * 0.5"),
+            "the hitbox-centre fallback is gone"
+        );
+        assert!(code.contains("remote_proj_owner_string_anchor(rp, p.kind, world)"));
+        assert!(code.contains("crate::projectile::proj_data(p.kind)"));
+        let remote_at = code
+            .find("pub(crate) fn remote_proj_owner_string_anchor(")
+            .expect("remote helper");
+        let helper_end = code
+            .find("pub(crate) fn is_moon_lord_kind(")
+            .expect("helper end");
+        let helper = &code[remote_at..helper_end];
+        assert!(helper.contains("crate::render::tiles::remote_draw_player(rp, world)"));
+        assert!(helper.contains("pl.set_mount(rp.mount_type as i32, false)"));
+        assert!(helper.contains("pl.item_animation_active = rp.item_animation > 0;"));
+        assert!(helper.contains("proj_owner_string_anchor(&pl, proj_kind)"));
+        let local_at = code
+            .find("pub(crate) fn proj_owner_string_anchor(")
+            .expect("shared anchor helper");
+        let local = &code[local_at..remote_at];
+        for needle in [
+            "crate::projectile_ai_kites::get_arm_position(",
+            "crate::projectile::Projectile::yoyo_hand_anchor(pl)",
+            "pl.mounted_center()",
+            "crate::projectile::Projectile::player_string_color(pl)",
+        ] {
+            assert!(local.contains(needle), "anchor helper keeps {needle}");
+        }
+    }
+
+    /// A07-0161 — `Main.cs:64039`/`:64124-64137`: the BlackFadeIn overlay
+    /// draws (and decrements) inside `!hideUI`, after the combat/popup text
+    /// and the FPS/stepper HUD, just before the interface pass.
+    #[test]
+    fn a07_0161_black_fade_is_hide_ui_gated_and_after_text_and_hud() {
+        let code = draw_code();
+        let calls: Vec<usize> = code.match_indices("draw_black_fade(").map(|(i, _)| i).collect();
+        assert_eq!(calls.len(), 1, "one BlackFadeIn call site");
+        let fade = calls[0];
+        let gate = code[..fade]
+            .rfind("if !self.hide_ui {")
+            .expect("hide_ui gate");
+        let fade_line = code[..fade].rfind('\n').expect("fade line start") + 1;
+        let between = &code[gate + "if !self.hide_ui {".len()..fade_line];
+        assert!(
+            between
+                .lines()
+                .all(|l| {
+                    let t = l.trim();
+                    t.is_empty() || t.starts_with("//")
+                }),
+            "the fade call sits inside an explicit !self.hide_ui block"
+        );
+        let before = [
+            "draw_phase(\"combat_text\")",
+            "crate::combat_text::draw(",
+            "crate::popup_text::draw(",
+            "draw_fps_text(",
+            "self.stepper.hud_text(",
+        ];
+        for needle in before {
+            let at = code.find(needle).unwrap_or_else(|| panic!("{needle} present"));
+            assert!(at < fade, "BlackFadeIn draws after {needle}");
+        }
+        let hud = code.find("ui::draw_hud(").expect("interface pass");
+        assert!(fade < hud, "BlackFadeIn draws before the interface pass");
+        let obsolete = code.find("draw_white(renderer, screen, scene_state);").expect("draw white");
+        assert!(
+            fade > obsolete + 500,
+            "the world-pass BlackFadeIn site is gone"
+        );
+    }
+}
+
+/// M296 (audit-07, fix6) — A07-0167..A07-0171 source pins.
+#[cfg(test)]
+mod a07_m296_tests {
+    fn draw_code() -> String {
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let end = src.find("#[cfg(test)]").expect("test modules");
+        src[..end].to_string()
+    }
+
+    fn ui_code() -> String {
+        let src = include_str!("../../ui/mod.rs").replace("\r\n", "\n");
+        // ui/mod.rs has an early inline `#[cfg(test)] mod chat_portrait_tests;`
+        // declaration; the production code ends at the trailing `mod tests`.
+        let end = src
+            .find("\n#[cfg(test)]\nmod tests {")
+            .expect("ui tests module");
+        src[..end].to_string()
+    }
+
+    /// UTF-8-safe slice ends (the source has multi-byte comment glyphs).
+    fn floor_boundary(s: &str, mut i: usize) -> usize {
+        i = i.min(s.len());
+        while i > 0 && !s.is_char_boundary(i) {
+            i -= 1;
+        }
+        i
+    }
+
+    fn ceil_boundary(s: &str, mut i: usize) -> usize {
+        i = i.min(s.len());
+        while i < s.len() && !s.is_char_boundary(i) {
+            i += 1;
+        }
+        i
+    }
+
+    /// A07-0167 — `Main.cs:46023-46042`: `DrawInterface_31_BuilderAccToggles`
+    /// sits between the hotbar (30) and the mouse text (33). The column call
+    /// pushes its quads into `renderer.ui`; they are drained and handed to
+    /// `ui::draw_hud`, which splices them at the layer-31 seam (after the
+    /// inventory/hotbar/settings button, before chat/mouse text).
+    #[test]
+    fn a07_0167_builder_toggles_splice_after_hotbar_before_mouse_text() {
+        let draw = draw_code();
+        let call = draw
+            .find("draw_builder_acc_toggles_with_latch(")
+            .expect("layer-31 call");
+        let start = draw
+            .find("let builder_ui_start = renderer.ui.len();")
+            .expect("capture start");
+        let drain = draw
+            .find("builder_acc_quads.extend(renderer.ui.drain(builder_ui_start..));")
+            .expect("capture drain");
+        let hud = draw.find("ui::draw_hud(").expect("draw_hud call");
+        let arg = draw[hud..]
+            .find("builder_acc_quads,")
+            .expect("builder quads handed to draw_hud");
+        assert!(
+            start < call && call < drain && drain < hud && arg > 0,
+            "builder quads are captured after the call and passed to draw_hud"
+        );
+        let ui = ui_code();
+        let sig_start = ui.find("pub fn draw_hud(").expect("draw_hud signature");
+        let body_rel = ui[sig_start..]
+            .find(") {\n    let zoom = ")
+            .expect("draw_hud body");
+        let sig = &ui[sig_start..sig_start + body_rel];
+        assert!(
+            sig.contains("builder_acc_quads: Vec<tr_render::SpriteInstance>,"),
+            "draw_hud takes the captured layer-31 quads"
+        );
+        let splice = ui
+            .find("r.ui.extend(builder_acc_quads);")
+            .expect("layer-31 splice");
+        let hotbar = ui[..splice]
+            .rfind("draw_closed_hotbar_slot_notify(")
+            .expect("hotbar (30) above the splice");
+        let settings = ui[..splice]
+            .rfind("ingame_options::draw_settings_button(")
+            .expect("settings button (29) above the splice");
+        let chat = ui[splice..]
+            .find("draw_chat(")
+            .expect("chat (34) below the splice")
+            + splice;
+        let mouse_text = ui[splice..]
+            .find("let pvp_cell = ")
+            .expect("pending mouse text below the splice")
+            + splice;
+        assert!(
+            hotbar < splice && settings < splice && splice < chat && splice < mouse_text,
+            "layer 31 composites over hotbar (30), under mouse text (33) / chat (34)"
+        );
+    }
+
+    /// A07-0168 — `Main.cs:45889-45893`, `:46960-46963`, `:64039`: MP Player
+    /// Names is layer 1 — before the house banners (7), health bars (14),
+    /// invasion (15) and minimap (16) — and inside the outer `!hideUI` gate.
+    /// The overlay draws once, in the pre-HUD pass before the house banners.
+    #[test]
+    fn a07_0168_multiplayer_names_draw_before_layers_13_16() {
+        let draw = draw_code();
+        assert_eq!(
+            draw.matches("draw_close_players_overlay(").count(),
+            1,
+            "one overlay call site"
+        );
+        let overlay = draw
+            .find("draw_close_players_overlay(")
+            .expect("MP player names call");
+        let gate = &draw[floor_boundary(&draw, overlay.saturating_sub(400))..overlay];
+        assert!(
+            gate.contains("if !self.hide_ui && !crate::env::no_hud() {"),
+            "the overlay stays inside the !hideUI interface gate"
+        );
+        for (needle, what) in [
+            ("crate::house_banners::draw_house_banners(", "house banners (7)"),
+            ("crate::render::entities::draw_npc_health_bars(", "entity health bars (14)"),
+            ("ui::draw_invasion_progress(", "invasion (15)"),
+            ("ui::draw_hud(", "HUD layers"),
+        ] {
+            let at = draw.find(needle).unwrap_or_else(|| panic!("{what} present"));
+            assert!(overlay < at, "MP player names draw before {what}");
+        }
+    }
+
+    /// A07-0169 — `Main.cs:46100-46103`, `:47418-47427`: `CoinSlot.
+    /// UpdateSlotAnims()` runs after the layer walk even when the active
+    /// capture check stops it at layer 10.
+    #[test]
+    fn a07_0169_capture_interface_still_ticks_coin_slot_anims() {
+        let draw = draw_code();
+        let call = ["self.coin_slot.", "update_slot_anims();"].concat();
+        let menu_branch = "} else if let Some(menu) = menu.as_mut() {";
+        let menu_at = draw.find(menu_branch).expect("menu branch");
+        let post = &draw[menu_at..];
+        let tick_rel = post.find(call.as_str()).expect("post-branch coin tick");
+        let pre = &post[..tick_rel];
+        let gate_at = pre.rfind("if menu.is_none()").expect("post-arm gate");
+        let gate = &pre[gate_at..];
+        assert!(
+            gate.contains("|| self.capture.interface.active"),
+            "the post-branch coin tick covers an active capture interface"
+        );
+        assert!(gate.contains("fancy_ui_open"));
+        assert!(gate.contains("in_world_keyboard && !keyboard_keeps_layers"));
+    }
+
+    /// A07-0170 — `IngameFancyUI.cs:190-229`: layer 12's tail (GUIBarsDraw /
+    /// DrawMouseOver / DrawCursor) runs in-world for the context-0 search
+    /// keyboard behind the debug lists too (`result = false` stops the walk
+    /// AFTER the tail). The fancy tail gate admits those keyboard fronts.
+    #[test]
+    fn a07_0170_search_keyboard_keeps_fancy_bars_and_hover_tail() {
+        let draw = draw_code();
+        let gate_at = draw.find("if fancy_ui_open\n").expect("fancy tail gate");
+        let brace = draw[gate_at..].find("{\n").expect("gate body") + gate_at;
+        let gate = &draw[gate_at..brace];
+        assert!(gate.contains("&& menu.is_none()"));
+        assert!(
+            gate.contains("(front.is_none()")
+                && gate.contains("|| (in_world_keyboard && !keyboard_keeps_layers))"),
+            "the context-0 in-world keyboard fronts ride the fancy tail: {gate}"
+        );
+        let tail_end = ceil_boundary(&draw, brace + 16000);
+        let tail = &draw[brace..tail_end];
+        let bars = tail.find("ui::resources::draw(").expect("GUIBarsDraw tail");
+        let hover = tail
+            .find("ui::world_hover::hovered_drop(")
+            .expect("DrawMouseOver tail");
+        assert!(bars < hover, "bars then DrawMouseOver in the tail");
+    }
+
+    /// A07-0171 — `Main.cs:20955-20964`, `:44032-44042`: the fancy-overlay drop
+    /// hover colour reads the live masterColor/Disco clocks through the same
+    /// `TooltipWorld` the HUD call passes, not the stock constants.
+    #[test]
+    fn a07_0171_fancy_drop_hover_uses_live_tooltip_world() {
+        let draw = draw_code();
+        assert!(
+            !draw.contains("&ui::tooltip_lines2::TooltipWorld::STOCK"),
+            "the stock TooltipWorld is no longer passed to the hover text"
+        );
+        let world_at = draw
+            .find("let fancy_tooltip_world = ui::tooltip_lines2::TooltipWorld {")
+            .expect("live fancy TooltipWorld");
+        let world_end = draw[world_at..].find("};").expect("world literal end") + world_at;
+        let world = &draw[world_at..world_end];
+        assert!(world.contains("master_color: self.master_color,"));
+        assert!(world.contains("disco: self.disco,"));
+        assert!(world.contains("downed_dd2_any: player"));
+        let call = draw
+            .find("ui::world_hover::drop_hover_text_with_world(")
+            .expect("drop hover call");
+        let call_block = &draw[call..ceil_boundary(&draw, call + 220)];
+        assert!(call_block.contains("&fancy_tooltip_world,"));
+        assert!(world_at < call);
+    }
+}
+
+#[cfg(test)]
+mod a07_m291_tests {
+    use super::{has_unity_potion, take_unity_potion_from};
+    use crate::item::{EMPTY_SLOT, ItemSlot};
+
+    fn slot(kind: u16, count: u32) -> ItemSlot {
+        ItemSlot { kind, name: "", count, prefix: 0 }
+    }
+
+    fn draw_code() -> String {
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        src[..src.find("#[cfg(test)]").expect("test modules")].to_string()
+    }
+
+    /// A07-0033 — `Main.cs:47386-47389` (layer-12 `inFancyUI` stop: bestiary)
+    /// and `:47395-47404` (layer-11 `ingameOptionsWindow` stop): the pre-HUD
+    /// side effects of layers 27/31/35 stop with the walk, while layer 40's
+    /// `ItemIconCacheVerification` is skipped for the bestiary only (the
+    /// options arm calls `DrawInterface_40_InteractItemIcon` explicitly at
+    /// `:47402`).
+    #[test]
+    fn a07_0033_hud_side_effects_stop_at_bestiary_and_options() {
+        let code = draw_code();
+        let decl = [
+            "let layers_past_fancy_stop =\n",
+            "                            !self.bestiary_open && !self.ingame_options.open && !self.emotes.menu_open;",
+        ]
+        .concat();
+        assert!(code.contains(decl.as_str()), "the layer-stop predicate exists");
+        let gate_at = code.find(decl.as_str()).unwrap();
+        // Layer 31 builder toggles.
+        let builder = "if let Some(p) = player.as_mut().filter(|_| layers_past_fancy_stop) {";
+        let builder_at = code
+            .find("ui::builder_toggles::draw_builder_acc_toggles_with_latch(")
+            .expect("builder toggles call");
+        let head = &code[gate_at..builder_at];
+        assert!(
+            head.contains(builder),
+            "builder toggles gated on layers_past_fancy_stop"
+        );
+        // Layer 27 recipe refocus, scrollbar and nearby-toggle sound.
+        assert!(code.contains("if layers_past_fancy_stop\n                            && (self.crafting_open"));
+        assert!(code.contains("if layers_past_fancy_stop && self.crafting_open {"));
+        assert!(code.contains("let inventory_toggles_visible = layers_past_fancy_stop"));
+        // Layer 35 respawn-skip counter.
+        let respawn = [
+            "if layers_past_fancy_stop\n",
+            "                            && player.as_ref().is_some_and(|p| p.hp <= 0 && !self.hide_ui)",
+        ]
+        .concat();
+        assert!(code.contains(respawn.as_str()), "respawn-skip counter gated");
+        // Layer 40: skipped under the bestiary, kept under the options window.
+        let cache = ["if !self.bestiary_open {\n", "                            crate::app::item_icon_cache_verify("].concat();
+        assert!(code.contains(cache.as_str()), "cache verify gated on the bestiary stop");
+        let old_cache = ["// winit position (a13-mod-03-3).\n", "                        crate::app::item_icon_cache_verify("].concat();
+        assert!(!code.contains(old_cache.as_str()), "unconditional cache verify is gone");
+    }
+
+    /// A07-0034 — `Main.cs:49597` + `:52438-52444` + `:64039`: `hideUI` gates
+    /// only the in-world `DoDraw`/`DrawInterface` path; `DrawFPS` in `DrawMenu`
+    /// (checks only `showFrameRate`) and the menu `MenuUI.Draw` achievements
+    /// state ignore it.
+    #[test]
+    fn a07_0034_hide_ui_does_not_gate_menu_fps_or_achievements() {
+        let code = draw_code();
+        let fps_new = "(fps_game_menu || (!self.hide_ui && !fullscreen_map))";
+        assert!(code.contains(fps_new), "menu fps ignores hide_ui");
+        let fps_old = ["&& !self.hide_ui\n", "                        && (fps_game_menu || !fullscreen_map)"].concat();
+        assert!(!code.contains(fps_old.as_str()), "old hide_ui-fps gate is gone");
+        let ach_new = ["if self.achievements_open\n", "                        && (menu.is_some() || !self.hide_ui)\n", "                        && !fullscreen_map\n", "                    {"].concat();
+        assert!(code.contains(ach_new.as_str()), "menu achievements ignore hide_ui");
+        let ach_old = ["if self.achievements_open && !self.hide_ui && !", "fullscreen_map {"].concat();
+        assert!(!code.contains(ach_old.as_str()), "old hide_ui-achievements gate is gone");
+        // In-world overlays keep the hide_ui gate.
+        assert!(code.contains("if self.debug_commands_open && !self.hide_ui && !fullscreen_map {"));
+        assert!(code.contains("if self.debug_loadouts_open && !self.hide_ui && !fullscreen_map {"));
+    }
+
+    /// A07-0035 — `Main.cs:50242` (legacy rows only under `menuMode == 0`),
+    /// `:52438-52444` (`menuMode == 888` → `MenuUI.Draw`) and `:53273`
+    /// (`DrawCursor` at the `DrawMenu` tail, after `MenuUI.Draw`): the menu's
+    /// achievements screen suppresses the legacy rows and paints the cursor
+    /// after the overlay.
+    #[test]
+    fn a07_0035_menu_888_skips_legacy_rows_and_cursor_after_overlay() {
+        let code = draw_code();
+        let menu_branch = ["} else if let Some(menu) = menu.as_mut() {", "\n"].concat();
+        let branch_at = code.find(menu_branch.as_str()).expect("menu branch");
+        let branch_tail = &code[branch_at..];
+        let branch_end = branch_tail.find("// c0152").unwrap_or(branch_tail.len());
+        let branch = &branch_tail[..branch_end];
+        assert!(
+            branch.contains("!self.achievements_open,"),
+            "menu.draw receives legacy_rows = !achievements_open"
+        );
+        assert!(
+            !branch.contains("draw_thick_cursor"),
+            "the cursor is no longer drawn inside the menu branch (before the overlays)"
+        );
+        // Runtime-assembled needle so this test's own source does not satisfy
+        // the scan of other tests.
+        let ach_needle = ["ui::achievements::", "draw_screen("].concat();
+        let ach_at = code.find(ach_needle.as_str()).expect("achievements overlay");
+        let tail = &code[ach_at..];
+        let cursor_gate = tail.find("if menu.is_some() {").expect("menu cursor tail");
+        let cursor_needle = ["ui::cursor::", "draw_thick_cursor("].concat();
+        let cursor_draw = tail[cursor_gate..]
+            .find(cursor_needle.as_str())
+            .expect("cursor draw in the menu tail");
+        assert!(
+            tail[cursor_gate.saturating_sub(500)..cursor_gate].contains("Main.cs:53273"),
+            "the menu cursor tail cites Main.cs:53273"
+        );
+        assert!(cursor_draw > 0);
+        // menu/mod.rs skips the legacy rows when legacy_rows is false.
+        let menu_src = include_str!("../../menu/mod.rs").replace("\r\n", "\n");
+        assert!(menu_src.contains("legacy_rows: bool,"), "Menu::draw takes legacy_rows");
+        assert!(menu_src.contains("if !legacy_rows {\n                break;"), "row loop breaks without legacy rows");
+        let row_loop = menu_src
+            .find("        self.boxes.clear();\n        let cx = screen.x * 0.5;")
+            .expect("row loop head");
+        let guard = menu_src[row_loop..].find("if !legacy_rows {").expect("legacy_rows guard");
+        let guard_code = &menu_src[row_loop + guard..row_loop + guard + 60];
+        assert!(
+            guard_code.contains("break;"),
+            "no legacy rows are pushed/measured when legacy_rows is false: {guard_code}"
+        );
+    }
+
+    /// A07-0036 — `Main.cs:57491-57506` + `:57530-57537` + `Player.cs:42703-42755`:
+    /// `HasUnityPotion`/`TakeUnityPotion` scan `inventory[0..58]` (grid + coin
+    /// + ammo rows) then the void vault; the fullscreen map wires the
+    /// same-team hover highlight, `Game.TeleportTo`, `unity_map_hover_tick`
+    /// sound 12, click destination and `UnityTeleport`/`TakeUnityPotion`.
+    #[test]
+    fn a07_0036_fullscreen_map_unity_teleport_port() {
+        let mut inv = [EMPTY_SLOT; 50];
+        let mut coins = [EMPTY_SLOT; 4];
+        let mut ammo = [EMPTY_SLOT; 4];
+        let mut vault = [EMPTY_SLOT; 40];
+        assert!(!has_unity_potion(&inv, &coins, &ammo, None));
+        // A potion in the main grid.
+        inv[7] = slot(2997, 2);
+        assert!(has_unity_potion(&inv, &coins, &ammo, None));
+        // A potion only in a coin/ammo row (inventory[50..58]).
+        inv[7] = EMPTY_SLOT;
+        assert!(!has_unity_potion(&inv, &coins, &ammo, None));
+        ammo[3] = slot(2997, 1);
+        assert!(has_unity_potion(&inv, &coins, &ammo, None));
+        // A potion only in the void vault needs `useVoidBag` (Some).
+        ammo[3] = EMPTY_SLOT;
+        vault[5] = slot(2997, 1);
+        assert!(!has_unity_potion(&inv, &coins, &ammo, None));
+        assert!(has_unity_potion(&inv, &coins, &ammo, Some(&vault)));
+        // `TakeUnityPotion`: inventory first, then bank4; an emptied stack
+        // resets to the empty slot.
+        inv[2] = slot(2997, 1);
+        take_unity_potion_from(&mut inv, &mut coins, &mut ammo, Some(&mut vault));
+        assert_eq!(inv[2], EMPTY_SLOT, "stack of 1 empties the slot");
+        assert_eq!(vault[5].count, 1, "vault untouched while the inventory has one");
+        inv[4] = slot(2997, 2);
+        take_unity_potion_from(&mut inv, &mut coins, &mut ammo, Some(&mut vault));
+        assert_eq!(inv[4].count, 1, "stack of 2 decrements");
+        assert_eq!(inv[4].kind, 2997);
+        take_unity_potion_from(&mut inv, &mut coins, &mut ammo, Some(&mut vault));
+        assert_eq!(inv[4], EMPTY_SLOT);
+        take_unity_potion_from(&mut inv, &mut coins, &mut ammo, Some(&mut vault));
+        assert_eq!(vault[5], EMPTY_SLOT, "vault potion consumed once inventory is empty");
+        // Without the void bag the vault potion neither reports nor is taken.
+        vault[6] = slot(2997, 1);
+        assert!(!has_unity_potion(&inv, &coins, &ammo, None));
+        take_unity_potion_from(&mut inv, &mut coins, &mut ammo, None);
+        assert_eq!(vault[6].count, 1, "no void bag → vault untouched");
+
+        let code = draw_code();
+        for needle in [
+            "crate::map_player_icons::OUR_FAVORITE_COLOR",
+            "\"Game.TeleportTo\"",
+            "unity_map_hover_tick(",
+            "self.unity_mouse_over,",
+            "if map.cancel_wormhole {",
+            "unity_warp = None;",
+            "} else if unity_warp.is_some() {",
+            "map.set_open(false);",
+            "map.cancel_wormhole = false;",
+            "self.unity_map_warp(x, y);",
+            "p.teleport_style_with_extra(x, y, 3, 0);",
+            "self.send_player_teleport_65(x, y, 3, 2, None);",
+            "self.take_unity_potion();",
+            "let unity_eligible = slot != fs_pin_local_slot",
+            "&& net_mode == 1",
+            "&& unity_potion_pre",
+            "unity_map_hover_tick",
+        ] {
+            assert!(code.contains(needle), "missing A07-0036 wiring: {needle}");
+        }
+        let old = ["wormhole branch is MP-only and", " unported"].concat();
+        assert!(!code.contains(old.as_str()), "the unported wormhole note is gone");
+    }
+
+    /// A07-0037 — `Main.cs:63436-63447` + `:63554-63557`: on the Retro/Trippy
+    /// `drawToScreen` path (`Lighting.UpdateEveryFrame`) the target family is
+    /// released and the direct-screen passes run; the gated layer-target path
+    /// is the `RenderToTargets` arm and stands down when `draw_to_screen`.
+    #[test]
+    fn a07_0037_layer_targets_stand_down_for_draw_to_screen() {
+        let code = draw_code();
+        let gate = "let layer_targets_on = crate::env::layer_targets() && !draw_to_screen;";
+        assert!(code.contains(gate), "layer path gated on !draw_to_screen");
+        let old = "let layer_targets_on = crate::env::layer_targets();";
+        assert!(!code.contains(old), "unconditional layer-target gate is gone");
+        let dts_at = code.find("let draw_to_screen = matches!(").expect("draw_to_screen");
+        let layer_at = code.find(gate).expect("layer gate");
+        assert!(dts_at < layer_at, "draw_to_screen is in scope before the gate");
+        // The fused direct-screen tile pass still runs when layer_targets_on is false.
+        assert!(code.contains("if !reuse_world && !layer_targets_on {"));
+    }
+}
+
+#[cfg(test)]
+mod a07_m347_tests {
+    use super::*;
+
+    /// A07-0255 — `Main.DoUpdate_AnimateWalls` (`Main.cs:19611-19823`) ticks
+    /// the source rows of the 14 animated wall ids (`render/tiles.rs::
+    /// wall_anim_frame`); the cached world-range key must change with
+    /// `DrawScratch::wall_anim_ticks` whenever one is in the draw-loop rect.
+    #[test]
+    fn a07_0255_wall_anim_ticks_ride_the_tile_anim_key() {
+        let k0 = mix_wall_anim_key(0, 0);
+        let k1 = mix_wall_anim_key(0, 1);
+        assert_ne!(k0, k1, "a wall-animation tick must rebuild the cached range");
+        assert_eq!(mix_wall_anim_key(k0, 5), mix_wall_anim_key(k0, 5));
+        assert_ne!(mix_wall_anim_key(0, 0), mix_wall_anim_key(123, 0));
+        for w in [136u16, 137, 144, 168, 169, 172, 225, 226, 227, 242, 243, 347, 357, 365] {
+            assert!(crate::render::tiles::wall_is_animated(w), "wall {w} animates");
+        }
+        for w in [0u16, 1, 44, 346, 349, 350] {
+            assert!(!crate::render::tiles::wall_is_animated(w), "wall {w} is static");
+        }
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("#[cfg(test)]").expect("test modules")];
+        let at = code.find("tile_anim: {").expect("tile_anim slot");
+        let end = at + code[at..].find("chest_frames: {").expect("end of tile_anim slot");
+        let body = &code[at..end];
+        for needle in [
+            "let any_wall_anim = (vy0..=vy1).any(|ty| {",
+            "crate::render::tiles::wall_is_animated(t.wall)",
+            "if any_wall_anim {",
+            "out = mix_wall_anim_key(out, scratch.wall_anim_ticks);",
+        ] {
+            assert!(body.contains(needle), "tile_anim slot must carry {needle}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod a07_m361_tests {
+    /// A07-0137 — `Main.InitTargets`' catch arm (`Main.cs:59830-59842`): the
+    /// `EnsureRenderTargetContent` head call consumes `ensure`'s failure and
+    /// degrades to Retro lighting + map off + `SaveSettings` (persisted
+    /// `settings.light_mode` ordinal 2, guarded so it saves once). Source-scan:
+    /// the targets-level behaviour is covered by the GPU tests in
+    /// `tr-render::targets`.
+    #[test]
+    fn a07_0137_target_init_failure_falls_back_to_retro_map_off_save() {
+        let src = include_str!("draw.rs").replace("\r\n", "\n");
+        let code = &src[..src.find("#[cfg(test)]").expect("test modules")];
+        let at = code
+            .find("if !tr_render::RenderTargetFamily::ensure(")
+            .expect("ensure call");
+        let body = &code[at..(at + 3000).min(code.len())];
+        for needle in [
+            "let retro = tr_core::lighting::LightMode::Retro;",
+            "if self.light_mode != retro || self.settings.map_enabled {",
+            "self.light_mode = retro;",
+            "self.settings.light_mode = 2;",
+            "self.settings.map_enabled = false;",
+            "engine.set_mode(retro);",
+            "let _ = self.settings.save();",
+        ] {
+            assert!(body.contains(needle), "catch arm must carry {needle}");
+        }
     }
 }

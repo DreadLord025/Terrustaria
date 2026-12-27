@@ -130,16 +130,16 @@ pub const CRIMSON_AXE: WeaponDefaults = WeaponDefaults {
     value: 1000.0,
 };
 
-/// The target slot's candidate — the `npc_ai_style17.rs::target_of`
-/// fallback (the C# indexes `Main.player[this.target]`; an unset/stale
-/// slot reads slot 0, the documented session-player stand-in).
+/// The target slot's candidate (`NPC.cs:25427-25428`): `Main.player[target]`
+/// indexes the fixed 256-slot C# array (`Main.cs:1834`), so a sentinel/stale
+/// slot (e.g. `target = 255` or a slot beyond the port's slice) reads the
+/// inactive dummy (`npc_target::NO_TARGET`), never slot 0 or an unchecked
+/// index — the `npc_ai_style17.rs::target_of` shape (A02-0120).
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
-    let i = if npc.target >= 0 && (npc.target as usize) < players.len() {
-        npc.target as usize
-    } else {
-        0
-    };
-    &players[i]
+    usize::try_from(npc.target)
+        .ok()
+        .and_then(|i| players.get(i))
+        .unwrap_or(&crate::npc_target::NO_TARGET)
 }
 
 /// The aiStyle-23 arm (`NPC.cs:25403-25482`), one fixed step, for one
@@ -435,5 +435,24 @@ mod tests {
         n.just_hit = true;
         ai_style23(83, &mut n, &w, &[p], 0);
         assert_eq!(rng, probe, "the arm never touches the stream");
+    }
+
+    /// A02-0120 (`NPC.cs:25419-25427`) — `Main.player` is a fixed 256-slot
+    /// array; an empty `players` slice must not panic and the target read
+    /// falls back to the inactive dummy `NO_TARGET` at (0,0), 20×42.
+    #[test]
+    fn a02_0120_empty_players_uses_no_target_without_panic() {
+        let w = air();
+        let mut n = weapon(100.0, 100.0);
+        let light = ai_style23(84, &mut n, &w, &[], 0);
+        assert_eq!(light, (120 / 16, 120 / 16, [0.05, 0.2, 0.3]));
+        // Own centre (120, 120); NO_TARGET centre (10, 21).
+        let (mut dx, mut dy) = (10.0f32 - 120.0, 21.0f32 - 120.0);
+        let k = 9.0f32 / ((dx * dx + dy * dy) as f64).sqrt() as f32;
+        dx *= k;
+        dy *= k;
+        assert_eq!(n.vx, dx);
+        assert_eq!(n.vy, dy);
+        assert_eq!((n.ai[0], n.ai[1]), (1.0, 0.0));
     }
 }

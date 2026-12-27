@@ -39,6 +39,14 @@ use crate::npc::Npc;
 /// NPC asking for the home (the C#'s `ignoreNPC` — `QuickFindHome` passes
 /// its own index). `unlocked_truffle_spawn` is `NPC.unlockedTruffleSpawn`
 /// for the special-conditions gate.
+///
+/// A03-0044 / `WorldGen.canSpawn` (`WorldGen.cs:5647-5701`): `wg_can_spawn`
+/// is the `TownSpawnStatics::wg_can_spawn` static the C# QuickFindHome writes
+/// itself (read by `SpawnTownNPC`, `:5321-5326`): untouched on the `:5645`
+/// out-of-range guard, false on every failure up to and including `RoomNeeds`
+/// (`:5630-5637`) and on success (`:5690`), true when the furniture passed but
+/// `ScoreRoom` ended with `hiScore <= 0` (`:5692-5695` sets only `homeless`).
+#[allow(clippy::too_many_arguments)]
 pub fn quick_find_home(
     world: &World,
     npcs: &[Npc],
@@ -47,9 +55,10 @@ pub fn quick_find_home(
     ignore: Option<usize>,
     asking_net_id: i32,
     unlocked_truffle_spawn: bool,
+    wg_can_spawn: &mut bool,
 ) -> Option<(i32, i32)> {
     if tile_x <= 10 || tile_y <= 10 || tile_x >= world.width - 10 || tile_y >= world.height {
-        return None; // `:5645`
+        return None; // `:5645` — outside the guard `canSpawn` is not written
     }
     // Every `StartRoomCheck` call writes `WorldGen.canSpawn` (`:5996` true
     // at entry, false on failure), so a later failing check in the same
@@ -95,6 +104,9 @@ pub fn quick_find_home(
             }
         }
     }
+    // A03-0044 / `:5647` + `StartRoomCheck:5996/6001`: the static carries the
+    // LAST scan's verdict (`canSpawn = false` at entry, each check overwrites).
+    *wg_can_spawn = can_spawn;
     if !can_spawn {
         return None; // `:5694`/`:5699`: `homeless = true`
     }
@@ -106,12 +118,18 @@ pub fn quick_find_home(
         asking_net_id,
         unlocked_truffle_spawn,
     ) {
+        *wg_can_spawn = false; // `:5670`
         return None;
     }
     // `:5674-5675`: the furniture needs.
     if !room_needs(&scan.house_tiles) {
+        *wg_can_spawn = false; // `RoomNeeds:5630-5637` writes the flag
         return None;
     }
+    // `:5632`: RoomNeeds passed — `canSpawn` stays true; a `hiScore <= 0`
+    // below falls into the `:5692-5695` else (homeless only) with the static
+    // still true, exactly like C#.
+    *wg_can_spawn = true;
     // `:5677`: `ScoreRoom(npc, type)` — the occupancy half runs first.
     let (occupied, shared_room_x) = room_occupancy(&scan, npcs, ignore, asking_net_id);
     let report = tr_core::housing::score_room_report(world, &scan, occupied, shared_room_x);
@@ -119,6 +137,9 @@ pub fn quick_find_home(
     if report.hi_score <= 0 {
         return None;
     }
+    // `:5681-5690`: past the hiScore gate both exits clear the static — the
+    // occupancy refusal (`:5681` = false) and the success arm (`:5690`).
+    *wg_can_spawn = false;
     let (bx, by) = report.best?;
     if !is_room_considered_occupied_for_npc_index(npcs, ignore, bx, by, asking_net_id) {
         return None;
@@ -611,8 +632,9 @@ pub fn fix_town_npc_homes(world: &World, npcs: &mut [Npc], rooms: &mut TownRooms
             if !fits {
                 // `KickOut(nPC)` + `homeless = true` (`:1921-1922`) — the NPC
                 // overload drops the pair *and* clears the fast table.
+                // A03-0098: the C# writes no `homeTileX/Y` here — the raw
+                // home tiles survive beside `homeless = true` (`:1922`).
                 rooms.kick_out_npc(npc.kind.net_id());
-                npc.home = None;
                 npc.homeless = true;
             }
         }
@@ -623,8 +645,11 @@ pub fn fix_town_npc_homes(world: &World, npcs: &mut [Npc], rooms: &mut TownRooms
 /// barred from looking for a room for `NPC.KickOutLookForHomeTimeout` ticks
 /// (3600 — `NPC.cs:6563`), and its registered room is dropped. The net-mode
 /// arm (`:4778-4782`) is the dedicated server's; the port runs single-player.
+/// A03-0098: `:4783-4785` writes neither `homeTileX` nor `homeTileY` — the
+/// old home tiles stay on the (now homeless) NPC like every C# `homeTile`
+/// reader expects (resting spot `:53409-53413`, shimmer landing `:56237`,
+/// the `homeTileX == -1` stamp gate `:53909-53911`).
 pub fn kick_out(rooms: &mut TownRooms, npc: &mut Npc) {
-    npc.home = None;
     npc.homeless = true;
     npc.look_for_home_timeout = KICK_OUT_LOOK_FOR_HOME_TIMEOUT;
     // `KickOut(NPC)` does both halves; `rooms.kick_out` is the int overload
@@ -923,8 +948,8 @@ pub fn try_moving_npc(
     let old_home = npcs[n].home.unwrap_or((-1, -1));
     // `moveRoom:4757-4758`: homeless first — the re-check's occupancy scan
     // skips homeless NPCs (`ScoreRoom_IsThisRoomOccupiedBySomeone:5728`),
-    // so the NPC's own old home no longer occupies the target room.
-    npcs[n].home = None;
+    // so the NPC's own old home no longer occupies the target room. A03-0098:
+    // the C# `moveRoom` leaves `homeTileX/Y` untouched (no `home = None`).
     npcs[n].homeless = true;
     npcs[n].look_for_home_timeout = 0;
     // `SpawnTownNPC(x, y)` (`:4759`): the scored spot at the click point,
@@ -992,7 +1017,7 @@ mod tests {
         // later failures clear the flag, `WorldGen.cs:5648-5667`.)
         let mut w = ground();
         build_furnished_room(&mut w, 60, 100, 12, 9);
-        let home = quick_find_home(&w, &[], 65, 108, None, GUIDE_ID, false);
+        let home = quick_find_home(&w, &[], 65, 108, None, GUIDE_ID, false, &mut false);
         assert!(home.is_some(), "the scan finds the room");
         let (hx, hy) = home.unwrap();
         assert!((60..=71).contains(&hx), "hx {hx}");
@@ -1013,12 +1038,12 @@ mod tests {
             Some((65, 106)),
         );
         assert!(
-            quick_find_home(&w, &[resident], 65, 108, None, GUIDE_ID, false).is_none(),
+            quick_find_home(&w, &[resident], 65, 108, None, GUIDE_ID, false, &mut false).is_none(),
             "the occupied room is refused"
         );
         // The asking NPC itself does not block its own room (`ignoreNPC`).
         assert!(
-            quick_find_home(&w, &[], 65, 108, None, GUIDE_ID, false).is_some(),
+            quick_find_home(&w, &[], 65, 108, None, GUIDE_ID, false, &mut false).is_some(),
             "the empty room still answers"
         );
     }
@@ -1071,7 +1096,7 @@ mod tests {
         );
         // The furnished room is offered to a Guide despite the stale record.
         assert!(
-            quick_find_home(&w, std::slice::from_ref(&stale), 65, 108, None, GUIDE_ID, false)
+            quick_find_home(&w, std::slice::from_ref(&stale), 65, 108, None, GUIDE_ID, false, &mut false)
                 .is_some(),
             "QuickFindHome accepts the room"
         );
@@ -1164,7 +1189,7 @@ mod tests {
             Some((65, 106)),
         );
         assert!(
-            quick_find_home(&w, &[resident], 65, 108, None, TOWN_CAT_ID, false).is_some(),
+            quick_find_home(&w, &[resident], 65, 108, None, TOWN_CAT_ID, false, &mut false).is_some(),
             "a different-category tenant may share the room"
         );
     }
@@ -1174,7 +1199,7 @@ mod tests {
         // A room without furniture: the scan fails everywhere.
         let mut w = ground();
         build_furnished_room_with(&mut w, 60, 100, 12, 9, &[]);
-        assert!(quick_find_home(&w, &[], 65, 108, None, GUIDE_ID, false).is_none());
+        assert!(quick_find_home(&w, &[], 65, 108, None, GUIDE_ID, false, &mut false).is_none());
     }
 
     #[test]
@@ -1187,10 +1212,12 @@ mod tests {
         assert_eq!(rooms.household_status(false, GUIDE_ID), 2, "has a room");
         assert_eq!(rooms.household_status(true, GUIDE_ID), 1, "homeless overrides");
 
-        // `kickOut` (`WorldGen.cs:4776-4786`): homeless, timer armed, room gone.
+        // `kickOut` (`WorldGen.cs:4776-4786`): homeless, timer armed, room gone;
+        // A03-0098: the raw home tiles survive (`:4783-4785` writes no homeTile).
         let mut npc = town_npc(crate::npc::NpcKind::Guide, 0.0, 0.0, Some((65, 105)));
         kick_out(&mut rooms, &mut npc);
-        assert_eq!(npc.home, None);
+        assert_eq!(npc.home, Some((65, 105)), "homeTileX/Y survive kickOut");
+        assert!(npc.homeless);
         assert_eq!(npc.look_for_home_timeout, KICK_OUT_LOOK_FOR_HOME_TIMEOUT);
         assert!(!rooms.has_room_quick(GUIDE_ID));
 
@@ -1368,7 +1395,8 @@ mod tests {
         let mut npcs = vec![town_npc(crate::npc::NpcKind::Merchant, 65.0 * 16.0, 105.0 * 16.0, Some((30, 130)))];
         let mut rooms = TownRooms::new();
         fix_town_npc_homes(&w, &mut npcs, &mut rooms);
-        assert_eq!(npcs[0].home, None, "kicked out and made homeless");
+        assert_eq!(npcs[0].home, Some((30, 130)), "A03-0098: home tiles survive the kick-out");
+        assert!(npcs[0].homeless, "kicked out and made homeless");
         assert!(!npcs[0].homeless_despawn, "the despawn flag is not this path");
         assert!(!rooms.has_room_quick(17));
     }
@@ -1396,7 +1424,8 @@ mod tests {
         let mut rooms = TownRooms::new();
         rooms.set_room(17, 30, 130); // solid stone
         fix_town_npc_homes(&w, &mut npcs, &mut rooms);
-        assert_eq!(npcs[0].home, None);
+        assert_eq!(npcs[0].home, Some((30, 130)), "A03-0098: home tiles survive");
+        assert!(npcs[0].homeless, "kicked out");
         assert!(!rooms.has_room_quick(17), "the bust room is released");
     }
 
@@ -1438,7 +1467,8 @@ mod tests {
         let mut npcs = vec![town_npc(crate::npc::NpcKind::Painter, 100.0 * 16.0, 100.0 * 16.0, Some((5000, 5000)))];
         let mut rooms = TownRooms::new();
         fix_town_npc_homes(&w, &mut npcs, &mut rooms);
-        assert_eq!(npcs[0].home, None);
+        assert_eq!(npcs[0].home, Some((5000, 5000)), "A03-0098: home tiles survive");
+        assert!(npcs[0].homeless);
     }
 
     #[test]
@@ -1664,7 +1694,7 @@ mod tests {
             assert_eq!(rooms.has_room(GUIDE_ID), Some((hx, hy)));
             assert!(chat.messages.is_empty(), "a successful move prints nothing");
             // The old room is free again: another Guide may take it.
-            assert!(quick_find_home(&w, &npcs, 65, 108, None, GUIDE_ID, false).is_some());
+            assert!(quick_find_home(&w, &npcs, 65, 108, None, GUIDE_ID, false, &mut false).is_some());
 
             // A failed move changes nothing (`Main.cs:46339-46344` only
             // acts on `true`): solid stone refuses with the reason text.
@@ -1707,8 +1737,12 @@ mod tests {
             assert!((91..=100).contains(&hx), "hx {hx}");
             assert!((101..=108).contains(&hy), "hy {hy}");
             assert!(!npcs[0].homeless && !npcs[0].homeless_despawn);
-            assert_eq!(npcs[1].home, None, "the clicked Guide stays homeless");
-            assert!(npcs[1].homeless);
+            assert_eq!(
+                npcs[1].home,
+                Some((65, 106)),
+                "A03-0098: moveRoom leaves the clicked Guide's home tiles untouched"
+            );
+            assert!(npcs[1].homeless, "the clicked Guide stays homeless");
             assert_eq!(npcs[1].look_for_home_timeout, 0, "moveRoom clears the timer");
             assert_eq!(rooms.has_room(GUIDE_ID), Some((65, 106)), "old home registered");
         });
@@ -1917,5 +1951,93 @@ mod tests {
         app.town_arrival.check_for_spawns = 7199;
         crate::world_sim::npcs::update_time_spawn_town_npcs_day_branch(&mut app, true);
         assert_eq!(app.npcs[0].home, Some((5, 106)), "the out-of-range home survives");
+    }
+
+    /// A03-0044 / `WorldGen.QuickFindHome` (`WorldGen.cs:5641-5703`): the
+    /// static `WorldGen.canSpawn` is written by the scan itself and read by
+    /// `SpawnTownNPC`'s `:5321-5326` gate. The port threads it as
+    /// `wg_can_spawn`: false on a failed scan / special gate / RoomNeeds and on
+    /// success (`:5690`), TRUE when the room needs passed and `ScoreRoom`
+    /// returned `hiScore <= 0` (`:5692-5695` clears only `homeless`), and
+    /// untouched by the out-of-range guard (`:5645`).
+    #[test]
+    fn a03_0044_quick_find_home_mirrors_the_can_spawn_static() {
+        let mut w = ground();
+        build_furnished_room(&mut w, 60, 100, 12, 9);
+        // Success: `:5690` sets `canSpawn = false`.
+        let mut can_spawn = true;
+        assert!(quick_find_home(&w, &[], 65, 108, None, GUIDE_ID, false, &mut can_spawn).is_some());
+        assert!(!can_spawn, "a successful home search clears canSpawn (`:5690`)");
+        // Out-of-range guard: `:5645` wraps the whole body, canSpawn untouched.
+        let mut can_spawn = true;
+        assert!(quick_find_home(&w, &[], 5, 108, None, GUIDE_ID, false, &mut can_spawn).is_none());
+        assert!(can_spawn, "the `:5645` guard leaves canSpawn untouched");
+        // Special spawning conditions fail (Truffle in a room without 100
+        // glowing mushrooms): `:5668-5671` sets `canSpawn = false`.
+        let mut can_spawn = true;
+        assert!(quick_find_home(&w, &[], 65, 108, None, 160, false, &mut can_spawn).is_none());
+        assert!(!can_spawn, "CheckSpecialTownNPCSpawningConditions failure clears canSpawn (`:5670`)");
+        // RoomNeeds fails (enclosed but unfurnished room): `:5630-5637` false.
+        let mut bare = ground();
+        build_furnished_room_with(&mut bare, 60, 100, 12, 9, &[]);
+        let mut can_spawn = true;
+        assert!(quick_find_home(&bare, &[], 65, 108, None, GUIDE_ID, false, &mut can_spawn).is_none());
+        assert!(!can_spawn, "RoomNeeds failure clears canSpawn (`:5636`)");
+        // No room at all (every scan starts in solid stone): every
+        // StartRoomCheck fails (`:5647`/`:5996-6001`).
+        let mut can_spawn = true;
+        assert!(quick_find_home(&w, &[], 100, 150, None, GUIDE_ID, false, &mut can_spawn).is_none());
+        assert!(!can_spawn, "an all-failed scan leaves canSpawn false (`:5647`)");
+        // RoomNeeds passed but ScoreRoom returns hiScore <= 0 (the furnished
+        // room is occupied): `:5692-5695` only sets homeless, so the C# static
+        // stays TRUE (`:5632`).
+        let resident = town_npc(
+            crate::npc::NpcKind::Guide,
+            65.0 * 16.0,
+            106.0 * 16.0,
+            Some((65, 106)),
+        );
+        let mut can_spawn = false;
+        assert!(
+            quick_find_home(&w, &[resident], 65, 108, None, GUIDE_ID, false, &mut can_spawn)
+                .is_none()
+        );
+        assert!(
+            can_spawn,
+            "hiScore <= 0 after RoomNeeds leaves canSpawn true (`:5679-5695`)"
+        );
+    }
+
+    /// A03-0098 / `WorldGen.kickOut` (`WorldGen.cs:4783-4785`): the NPC goes
+    /// homeless with the 3600-tick look-for-home timeout and the room is
+    /// dropped, but `homeTileX/Y` are NOT cleared — the kept pair beside
+    /// `homeless = true` must not count the NPC as an occupant (`:5728`).
+    #[test]
+    fn a03_0098_kick_out_keeps_the_home_tiles() {
+        let mut rooms = TownRooms::new();
+        rooms.set_room(GUIDE_ID, 65, 106);
+        let mut npc = town_npc(
+            crate::npc::NpcKind::Guide,
+            65.0 * 16.0,
+            106.0 * 16.0,
+            Some((65, 106)),
+        );
+        kick_out(&mut rooms, &mut npc);
+        assert_eq!(npc.home, Some((65, 106)), "kickOut keeps homeTileX/Y (`:4783-4785`)");
+        assert!(npc.homeless, "homeless = true (`:4783`)");
+        assert_eq!(
+            npc.look_for_home_timeout,
+            KICK_OUT_LOOK_FOR_HOME_TIMEOUT,
+            "lookForHomeTimeout = 3600 (`:4784`)"
+        );
+        assert!(!rooms.has_room_quick(GUIDE_ID), "TownManager.KickOut(npc) drops the room");
+        // The kept pair beside `homeless = true` is not an occupant.
+        let mut w = ground();
+        build_furnished_room(&mut w, 60, 100, 12, 9);
+        assert!(
+            quick_find_home(&w, std::slice::from_ref(&npc), 65, 108, None, GUIDE_ID, false, &mut false)
+                .is_some(),
+            "a kicked NPC's kept home tiles do not occupy the room (`:5728` `!homeless`)"
+        );
     }
 }

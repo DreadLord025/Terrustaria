@@ -2448,6 +2448,10 @@ impl MountState {
     /// and frameCounter). The C# mutates the payload inside Draw while
     /// `shadow == 0`; the port runs the same step once per tick with the
     /// tick's velocity.
+    pub(crate) fn pirate_extra_frame(&self) -> i32 {
+        self.extra_frame
+    }
+
     pub(crate) fn update_extra_frame(&mut self, vx: f32) {
         if self.kind != 35 {
             return;
@@ -3829,6 +3833,7 @@ impl MountState {
             control_jump,
             control_down,
             gravity,
+            1.0, // legacy wrapper: normal gravity; the live caller passes `Player.grav_dir`
             slow_fall,
             fishron_special,
             tile_blocked,
@@ -3854,6 +3859,7 @@ impl MountState {
         control_jump: bool,
         control_down: bool,
         gravity: f32,
+        grav_dir: f32,
         slow_fall: bool,
         fishron_special: bool,
         tile_blocked: bool,
@@ -3951,7 +3957,8 @@ impl MountState {
                 // `:3463-3468` — the Book's idle drift (fuel exhausted only):
                 // gravity with the flat 4 px/tick descent target. The other
                 // hover rows take the no-op arm (`:3469-3472`).
-                vy += gravity;
+                // A01-0011 / `Mount.cs:3465-3466`: `num7 = gravity * gravDir`.
+                vy += gravity * grav_dir;
                 num5 = 4.0;
             }
             // `:3473-3480` — the vertical clamp toward num4 / num5. The snap
@@ -3991,7 +3998,8 @@ impl MountState {
         // The returned sentinel flag is always false here (`:3493` is inside
         // the active-hover arm only).
         if !flag {
-            return (vy + gravity, false);
+            // A01-0011 / `Mount.cs:3502`: `velocity.Y += gravity * gravDir`.
+            return (vy + gravity * grav_dir, false);
         }
         if vy == 0.0 {
             // `:3507` — `TileCollision(...).Y != 0f || controlDown`.
@@ -5374,6 +5382,48 @@ mod tests {
         // player caller passes the probe (cross-file).
         assert_eq!(m.hover_integrate_ex(0.0, false, false, false, 0.4, false, false), 0.0);
         assert_eq!(m.hover_integrate_ex(0.0, false, false, true, 0.4, false, false), 0.001);
+    }
+
+    /// A01-0011 — `Mount.Hover` integration scales gravity by `gravDir`
+    /// (`Mount.cs:3465-3466`, `:3502`), while the fatigue rate (`:3380`) keeps
+    /// the unsigned `gravity / defaultGravity`.
+    #[test]
+    fn a01_0011_hover_gravity_is_signed_by_grav_dir() {
+        // DarkMageBook (48) is a hover mount outside `DoesHoverIgnoresFatigue`:
+        // its non-hover arm adds `gravity * gravDir` (`:3502`).
+        let non_hover = |grav_dir: f32| {
+            let mut m = MountState::default();
+            assert!(m.set_mount(48, false).is_some());
+            m.test_set_frame_state(0);
+            m.hover_integrate_ex_state(
+                0.0, false, false, false, 0.4, grav_dir, false, false, false,
+            )
+        };
+        assert_eq!(non_hover(1.0), (0.4, false));
+        assert_eq!(non_hover(-1.0), (-0.4, false));
+        // The Book's fuel-exhausted idle drift arm (`:3465-3466`): reversed
+        // gravity drifts upward (then the clamp moves toward the -0.001 floor).
+        let drift = |grav_dir: f32| {
+            let mut m = MountState::default();
+            assert!(m.set_mount(48, false).is_some());
+            m.test_set_frame_state(2);
+            m.hover_integrate_ex_state(
+                0.0, false, false, false, 0.4, grav_dir, false, false, false,
+            )
+            .0
+        };
+        assert!((drift(1.0) - 0.4).abs() < 1e-6, "normal gravity drifts down");
+        let down = drift(-1.0);
+        assert!(down < 0.0 && (down + 0.2).abs() < 1e-5, "reversed gravity drifts up: {down}");
+        // The fatigue rate stays on unsigned gravity (`:3380`): the Bee (5,
+        // fatigued set) with gravDir -1 still gains +gravity/DEFAULT_GRAVITY.
+        let mut bee = MountState::default();
+        assert!(bee.set_mount(5, false).is_some());
+        bee.test_set_frame_state(2);
+        let _ = bee.hover_integrate_ex_state(
+            0.0, false, false, false, 0.4, -1.0, false, false, false,
+        );
+        assert_eq!(bee.fatigue, 1.0);
     }
 
     use super::*;

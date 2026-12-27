@@ -59,6 +59,14 @@ pub(crate) struct CameraState {
     /// `Player.hasClickPanOn` (`Player.cs:2838`): the Click-mode pan toggle.
     /// Single-player, so the camera state is the port seam.
     pub has_click_pan_on: bool,
+    /// `Player.netCameraTarget` (`Player.cs:1608`, `Main.cs:64393/64407`):
+    /// the object-tracking camera target published on the `13` body
+    /// (`NetMessage.cs:492,511-514`), cleared at every `UpdateCameraPan`
+    /// entry and set to the tracked point on the tracking arm (A05-0121).
+    pub net_camera_target: Option<Vec2>,
+    /// `Player.lastSyncedNetCameraTarget` (`Player.cs:1610`, latched by
+    /// `OnControlsSynced` `:55160`): the target carried by the last sent `13`.
+    pub last_synced_net_camera_target: Option<Vec2>,
 }
 
 impl CameraState {
@@ -292,13 +300,29 @@ fn get_object_tracking_camera_pan(app: &App) -> Option<(Vec2, f32, f32)> {
     Some((tracked, 0.13, f32::MAX))
 }
 
+/// `Main.cs:64428` — `netCameraTarget.HasValue != lastSyncedNetCameraTarget.HasValue
+/// || (HasValue && Distance(lastSynced, netCameraTarget) > 160f)`.
+fn camera_target_needs_sync(now: Option<Vec2>, last: Option<Vec2>) -> bool {
+    if now.is_some() != last.is_some() {
+        return true;
+    }
+    match (now, last) {
+        (Some(a), Some(b)) => a.distance(b) > 160.0,
+        _ => false,
+    }
+}
+
 /// `Main.UpdateCameraPan` (`Main.cs:64391-64432`, the update tail `:18094`):
 /// the NaN guards, then the pan walks toward its target — the object-tracking
 /// arm (`GetObjectTrackingCameraPan`: the golf-ball source) first, else
 /// `GetPlayerControlledCameraPan` (hold RMB / Click-mode pan), with
 /// `maxPanSpeed` 36 desktop / 48 gamepad. The `BlackFadeDist` snap arm
 /// (`:64419-64423`) uses the same distance the teleport transition reads.
+/// The tracked point rides `netCameraTarget` and re-sends `13` on a presence
+/// change or > 160 px drift (`:64428-64431`, A05-0121).
 pub(crate) fn update_camera_pan(app: &mut App, state: &mut CameraState) {
+    // `:64393` — `LocalPlayer.netCameraTarget = null;`.
+    state.net_camera_target = None;
     if state.current_pan.x.is_nan() {
         state.current_pan.x = 0.0;
     }
@@ -308,11 +332,13 @@ pub(crate) fn update_camera_pan(app: &mut App, state: &mut CameraState) {
     let mut target_pan = Vec2::ZERO;
     let mut max_pan_speed = 36.0;
     // `:64405-64418`: `GetObjectTrackingCameraPan` first, else
-    // `GetPlayerControlledCameraPan`. `LocalPlayer.netCameraTarget` (+ packet
-    // 13) and `disableDontStarveDarknessDamage` have no ported state.
+    // `GetPlayerControlledCameraPan`. `disableDontStarveDarknessDamage` has
+    // no ported state.
     if let Some((tracked_position, mut pan_rate, double_rate_dist)) =
         get_object_tracking_camera_pan(app)
     {
+        // `:64407` — `LocalPlayer.netCameraTarget = trackedPosition;`.
+        state.net_camera_target = Some(tracked_position);
         if let Some(player) = app.player.as_ref() {
             let (px, py) = player.center();
             target_pan = tracked_position - Vec2::new(px, py);
@@ -337,6 +363,49 @@ pub(crate) fn update_camera_pan(app: &mut App, state: &mut CameraState) {
             state.current_pan += (target_pan - state.current_pan).normalize() * max_pan_speed;
         }
     }
+    // `:64428-64431` — `NetMessage.SendData(13, -1, -1, null, myPlayer)` when
+    // `netCameraTarget` presence changed or drifted > 160 px from the last
+    // synced value. `SendData` is netMode != 0 only (`NetMessage.cs:85-88`),
+    // and its writer runs `OnControlsSynced` (`Player.cs:55160`), which
+    // latches `lastSyncedNetCameraTarget = netCameraTarget`.
+    if camera_target_needs_sync(state.net_camera_target, state.last_synced_net_camera_target)
+        && !matches!(app.net, crate::app::NetRole::Off)
+    {
+        state.last_synced_net_camera_target = state.net_camera_target;
+        // `camera_scene_tail` takes `camera_state` out of `App`; the `13`
+        // body builder reads the slot on `App`, so mirror the live value.
+        app.camera_state.net_camera_target = state.net_camera_target;
+        app.camera_state.last_synced_net_camera_target = state.last_synced_net_camera_target;
+        app.send_player_state_13_now();
+    }
+}
+
+/// `Main.UpdateSceneMetrics` (`Main.cs:64227-64256`) scan inputs: the centre
+/// is `GetObjectTrackingCameraPan`'s tracked point when it returns true
+/// (`:64234-64242`), else `LocalPlayer.Center` (`:64245`, the live
+/// `width`/`height` fields — `Entity.cs:50-55`, A05-0122); the tile rect is
+/// `GetAreaToLight()` (`:65645-65659`, unscaled view in the legacy light
+/// modes) built from the last draw's `GameViewMatrix.Zoom` (A05-0123) and
+/// inflated by 28 (`:64248`).
+fn scene_metrics_scan_inputs(app: &App, screen: Vec2) -> ([f32; 2], (i32, i32, i32, i32)) {
+    let center = if let Some((tracked, _, _)) = get_object_tracking_camera_pan(app) {
+        [tracked.x, tracked.y]
+    } else {
+        app.player
+            .as_ref()
+            .map(|p| {
+                let (cx, cy) = p.center();
+                [cx, cy]
+            })
+            .unwrap_or([app.camera.x, app.camera.y])
+    };
+    let (l, t, r, b) = crate::world_sim::scene_scan::get_area_to_light(
+        app.light_mode,
+        app.camera,
+        screen,
+        app.last_draw_zoom,
+    );
+    (center, (l - 28, t - 28, r + 28, b + 28))
 }
 
 /// `Main.BlackFadeCameraTeleport` (`Main.cs:64258-64276`): the scene reset both
@@ -376,27 +445,15 @@ pub(crate) fn black_fade_camera_teleport(app: &mut App) {
     app.entity_lights.clear();
     // `:64270` — `instantBGTransitionCounter = 10`.
     app.bg_instant = 10;
-    // `:64271` — `UpdateSceneMetrics()` (`:64227-64256`): rescan at the local
-    // player's centre, skipped while capturing (`:64229-64232`).
+    // `:64271` — `UpdateSceneMetrics()` (`:64227-64256`), skipped while
+    // capturing (`:64229-64232`): the scan centre is the object-tracking
+    // point when `GetObjectTrackingCameraPan` is live, else the local
+    // player's live `Center` (`:64245`); the area is `GetAreaToLight()`
+    // inflated by 28 (`:64247-64248`).
     if !app.capture.is_capturing() {
-        let center = app
-            .player
-            .as_ref()
-            .map(|p| [p.x + crate::player::WIDTH * 0.5, p.y + crate::player::HEIGHT * 0.5])
-            .unwrap_or([app.camera.x, app.camera.y]);
         let shimmering = app.player.as_ref().is_some_and(|p| p.shimmering);
         let (sw, sh) = screen_size(app);
-        let screen = Vec2::new(sw, sh);
-        let (scaled_position, scaled_size) =
-            crate::world_sim::scene_scan::camera_scaled_rect(app.camera, screen, app.zoom);
-        let view_min = scaled_position;
-        let view_max = scaled_position + scaled_size;
-        let visual_area = (
-            (view_min.x / 16.0).floor() as i32 - 1 - 28,
-            (view_min.y / 16.0).floor() as i32 - 1 - 28,
-            (view_max.x / 16.0).floor() as i32 + 2 + 28,
-            (view_max.y / 16.0).floor() as i32 + 2 + 28,
-        );
+        let (center, visual_area) = scene_metrics_scan_inputs(app, Vec2::new(sw, sh));
         app.scene_metrics = crate::world_sim::scene_scan::scan_scene_full(
             &app.world,
             center,
@@ -568,11 +625,13 @@ pub(crate) fn update_camera_at_draw(app: &mut App, state: &mut CameraState) {
 
 /// `Main.StartCameraTransitionForPlayerTeleport` (`Main.cs:64283-64299`,
 /// the C# call site `Player.cs:37463` — `Player.Teleport`, the potion-recall
-/// `lerpSpeedupDelay = 10`): the tracking-arm's pan compensation has no
-/// ported tracking consumers, so the live pan is folded into the old position
-/// and cleared. Under `BlackFadeDist` the lerp is armed; beyond it the vanilla
-/// runs `BlackFadeCameraTeleport` (`:64297`) and snaps to
-/// `PlayerFocusedScreenPosition` (`:64298`).
+/// `lerpSpeedupDelay = 10`): while the object-tracking camera is active
+/// (`IsCameraTrackingObject` = `GetObjectTrackingCameraPan`, the golf ball)
+/// the pan is shifted by `oldPosition - LocalPlayer.position` and the
+/// transition returns early (`:64285-64289`, A05-0124); otherwise the live pan
+/// is folded into the old position and cleared. Under `BlackFadeDist` the
+/// lerp is armed; beyond it the vanilla runs `BlackFadeCameraTeleport`
+/// (`:64297`) and snaps to `PlayerFocusedScreenPosition` (`:64298`).
 pub(crate) fn start_camera_transition_for_player_teleport(
     app: &mut App,
     state: &mut CameraState,
@@ -585,7 +644,14 @@ pub(crate) fn start_camera_transition_for_player_teleport(
     lerp: f32,
     lerp_speedup_delay: i32,
 ) {
-    // `:62576-62579`: `oldPosition += CurrentPan; CurrentPan = Zero`.
+    // `:64285-64289` — `if (IsCameraTrackingObject) { CurrentPan +=
+    // oldPosition - LocalPlayer.position; return; }`: the camera keeps
+    // tracking the object (no pan fold/clear, no lerp, no black-fade snap).
+    if get_object_tracking_camera_pan(app).is_some() {
+        state.current_pan += old_position - player_position;
+        return;
+    }
+    // `:64290-64291`: `oldPosition += CurrentPan; CurrentPan = Zero`.
     let old_position = old_position + state.current_pan;
     state.current_pan = Vec2::ZERO;
     if old_position.distance(player_position) < black_fade_dist {
@@ -1366,5 +1432,201 @@ mod tests {
             - Vec2::ONE;
         let (_, scaled2) = view_frame(screen, app.render_zoom(screen));
         assert_eq!(target_pan2, vector2 * scaled2 * 0.5 * (2.0 / 3.0));
+    }
+
+    /// Spawns a live golf ball (721) into `app.projectiles` and records its
+    /// swing so `get_object_tracking_camera_pan` reports its centre.
+    fn record_golf_tracking(app: &mut crate::app::App) -> Vec2 {
+        let slot = app
+            .projectiles
+            .spawn_with_data(721, 1584.0, 1584.0, 0.0, 0.0, 0, 0.0)
+            .expect("golf ball projectile data");
+        let q = &app.projectiles.slots()[slot];
+        let (cx, cy) = q.center();
+        let center = Vec2::new(cx, cy);
+        let ball = tr_core::golf_state::GolfBall {
+            who_am_i: slot,
+            kind: q.kind as i32,
+            owner: q.owner as i32,
+            active: true,
+            position: q.pos,
+            center,
+            ai1: q.ai[1],
+            local_ai1: 1.0,
+        };
+        app.golf_state.record_swing(&ball);
+        center
+    }
+
+    /// A05-0121 — `UpdateCameraPan` publishes the tracked point on
+    /// `netCameraTarget` (`Main.cs:64393/64407`), clears it at the next entry
+    /// outside tracking, and the `13` resend predicate matches `:64428`
+    /// (presence change or > 160 px drift).
+    #[test]
+    fn a05_0121_update_camera_pan_publishes_and_clears_net_camera_target() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = crate::test_world_helpers::ground();
+        let player = crate::player::Player::spawn(&app.world);
+        app.player = Some(player);
+        let center = record_golf_tracking(&mut app);
+        let mut state = CameraState::default();
+        update_camera_pan(&mut app, &mut state);
+        assert_eq!(
+            state.net_camera_target,
+            Some(center),
+            "the tracked golf ball is stored on netCameraTarget"
+        );
+        // Leaving the tracked object clears `netCameraTarget` at entry.
+        app.golf_state.cancel_ball_tracking();
+        update_camera_pan(&mut app, &mut state);
+        assert_eq!(state.net_camera_target, None, "cleared at :64393");
+        // `Main.cs:64428` resend predicate.
+        assert!(camera_target_needs_sync(Some(Vec2::ZERO), None));
+        assert!(camera_target_needs_sync(None, Some(Vec2::ZERO)));
+        assert!(!camera_target_needs_sync(None, None));
+        assert!(!camera_target_needs_sync(
+            Some(Vec2::new(160.0, 0.0)),
+            Some(Vec2::ZERO)
+        ));
+        assert!(camera_target_needs_sync(
+            Some(Vec2::new(160.5, 0.0)),
+            Some(Vec2::ZERO)
+        ));
+    }
+
+    /// A05-0122 — `BlackFadeCameraTeleport`'s inline `UpdateSceneMetrics`
+    /// centres the scan on the live `LocalPlayer.Center` (the live
+    /// `width`/`height` fields, `Entity.cs:50-55`), not the WIDTH/HEIGHT
+    /// constants.
+    #[test]
+    fn a05_0122_black_fade_scan_center_uses_live_player_size() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = crate::test_world_helpers::ground();
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.x = 1600.0;
+        player.y = 1500.0;
+        player.width = crate::player::WIDTH + 4.0;
+        player.height = crate::player::HEIGHT + 8.0;
+        app.player = Some(player);
+        black_fade_camera_teleport(&mut app);
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(
+            app.scene_metrics.center,
+            [p.x + p.width * 0.5, p.y + p.height * 0.5]
+        );
+        assert_ne!(
+            app.scene_metrics.center,
+            [
+                p.x + crate::player::WIDTH * 0.5,
+                p.y + crate::player::HEIGHT * 0.5
+            ]
+        );
+    }
+
+    /// A05-0123 — `BlackFadeCameraTeleport`'s inline `UpdateSceneMetrics`
+    /// scans at the tracked object while `GetObjectTrackingCameraPan` is
+    /// live (`Main.cs:64234-64242`), and `GetAreaToLight` scans the unscaled
+    /// rect in the legacy light modes and uses the last draw's zoom.
+    #[test]
+    fn a05_0123_black_fade_scan_tracks_object_and_honors_light_mode_and_last_draw_zoom() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = crate::test_world_helpers::ground();
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.x = 1500.0;
+        player.y = 1500.0;
+        app.player = Some(player);
+        app.camera = Vec2::new(4800.0, 800.0);
+        let screen = Vec2::new(1280.0, 720.0);
+        app.zoom = 2.0;
+        app.last_draw_zoom = 1.0;
+        app.light_mode = tr_core::lighting::LightMode::Color;
+        // Last-draw zoom 1.0 (not this tick's target; 2.0): 1280x720 has
+        // ForcedMinimumZoom 1, so the scaled rect is the full screen:
+        // (4160, 440)..(5440, 1160) -> tiles (259, 26, 342, 74) + 28.
+        let (center, area) = scene_metrics_scan_inputs(&app, screen);
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(center, [p.x + p.width * 0.5, p.y + p.height * 0.5]);
+        assert_eq!(area, (231, -2, 370, 102), "last-draw zoom 1 scaled rect");
+        // Legacy light modes scan the unscaled rect regardless of zoom.
+        app.last_draw_zoom = 2.0;
+        app.light_mode = tr_core::lighting::LightMode::White;
+        let (_, area) = scene_metrics_scan_inputs(&app, screen);
+        assert_eq!(area, (231, -2, 370, 102), "legacy light unscaled rect");
+        // New lighting at last-draw zoom 2: ScaledPosition (4480, 620),
+        // ScaledSize (640, 360) -> tiles (279, 37, 322, 63) + 28.
+        app.light_mode = tr_core::lighting::LightMode::Color;
+        let (_, area) = scene_metrics_scan_inputs(&app, screen);
+        assert_eq!(area, (251, 9, 350, 91), "color light scaled rect at zoom 2");
+        // With the golf ball tracked the centre is the ball, not the player.
+        let ball_center = record_golf_tracking(&mut app);
+        black_fade_camera_teleport(&mut app);
+        assert_eq!(app.scene_metrics.center, [ball_center.x, ball_center.y]);
+        app.golf_state.cancel_ball_tracking();
+        black_fade_camera_teleport(&mut app);
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(
+            app.scene_metrics.center,
+            [p.x + p.width * 0.5, p.y + p.height * 0.5]
+        );
+    }
+
+    /// A05-0124 — `StartCameraTransitionForPlayerTeleport`'s
+    /// `IsCameraTrackingObject` arm (`Main.cs:64285-64289`): while the object
+    /// tracking camera (golf ball) is active, the pan is shifted by
+    /// `oldPosition - LocalPlayer.position` and the transition returns before
+    /// folding/clearing the pan or arming the lerp / black fade.
+    #[test]
+    fn a05_0124_teleport_transition_keeps_pan_while_tracking_object() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = crate::test_world_helpers::ground();
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.x = 1600.0;
+        player.y = 1500.0;
+        app.player = Some(player);
+        let _ = record_golf_tracking(&mut app);
+        let mut state = CameraState::default();
+        state.current_pan = Vec2::new(10.0, 20.0);
+        let mut camera = Vec2::new(123.0, 456.0);
+        let old_position = Vec2::new(1600.0, 1500.0);
+        let player_position = Vec2::new(9000.0, 9000.0);
+        let bfd = black_fade_dist(&app);
+        app.bg_instant = 0;
+        start_camera_transition_for_player_teleport(
+            &mut app,
+            &mut state,
+            &mut camera,
+            old_position,
+            player_position,
+            player_position,
+            0.0,
+            bfd,
+            0.1,
+            0,
+        );
+        assert_eq!(
+            state.current_pan,
+            Vec2::new(10.0, 20.0) + old_position - player_position,
+            "CurrentPan += oldPosition - LocalPlayer.position"
+        );
+        assert_eq!(state.camera_lerp, 0.0, "no lerp armed while tracking");
+        assert_eq!(camera, Vec2::new(123.0, 456.0), "camera untouched");
+        assert_eq!(app.bg_instant, 0, "no BlackFadeCameraTeleport while tracking");
+        // Without tracking the pan is folded into the old position and the far
+        // jump runs the black-fade reset.
+        app.golf_state.cancel_ball_tracking();
+        start_camera_transition_for_player_teleport(
+            &mut app,
+            &mut state,
+            &mut camera,
+            old_position,
+            player_position,
+            player_position,
+            0.0,
+            bfd,
+            0.1,
+            0,
+        );
+        assert_eq!(state.current_pan, Vec2::ZERO);
+        assert_eq!(app.bg_instant, 10, "the far arm ran BlackFadeCameraTeleport");
     }
 }

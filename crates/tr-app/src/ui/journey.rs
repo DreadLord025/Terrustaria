@@ -109,11 +109,19 @@ pub struct JourneyMenu {
     /// `ModifyTimeRate._sliderCurrentValueCache` (`CreativePowers.cs:873`):
     /// the raw [0,1] slider value; the derived 1..24 rate lives in
     /// `CreativePowers` (`PowerId::TimeRate`). The `-1.0` default marks "not
-    /// dragged yet": the draw reconstructs the cache from the loaded derived
-    /// rate until the first drag (I10-5), then tracks the pointer value here.
+    /// dragged yet": the draw reads the exact persisted/network raw cache
+    /// (`CreativePowers::slider_cache`) until the first drag (I10-5/A08-0131),
+    /// then tracks the pointer value here.
     pub time_rate_cache: f32,
+    /// `ModifyWindDirectionAndStrength._currentTargetValue`
+    /// (`CreativePowers.cs:554,614-620`): the raw [0,1] slider cache the wind
+    /// slider last committed via `SetValueKeyboard`/`SetValueKeyboardForced`
+    /// (starts at 0 like the C# field; net broadcasts do not touch it). The
+    /// drag guard compares the pointer cache against this, not the live
+    /// `Wind.speed_target` that the natural target walk drifts. A08-0223.
+    pub wind_cache: f32,
     /// `ModifyWindDirectionAndStrength._sliderCurrentValueCache` — the port
-    /// keeps no cache: `GetSliderValueInner` reads the LIVE wind target
+    /// keeps no draw cache: `GetSliderValueInner` reads the LIVE wind target
     /// (`CreativePowers.cs:1193-1196`), so the draw derives the position
     /// from `Wind.speed_target` per frame (the walk moves it under the
     /// slider, exactly like the C#).
@@ -124,8 +132,9 @@ pub struct JourneyMenu {
     /// [0,1] cache; the derived strength lives in `CreativePowers`
     /// (`PowerId::Difficulty`). The C# reads the cache back (`GetSliderValue
     /// Inner` is not overridden); the `-1.0` default marks "not dragged yet",
-    /// so the draw reconstructs it from the loaded strength until the first
-    /// drag, then tracks the pointer value here.
+    /// so the draw reads the exact persisted/network raw cache
+    /// (`CreativePowers::slider_cache`) until the first drag (A08-0131), then
+    /// tracks the pointer value here.
     pub difficulty_cache: f32,
     /// `SpawnRateSliderPerPlayerPower._sliderCurrentValueCache` (`:1580`'s
     /// default 0.5): the raw [0,1] cache, mirrored in `CreativePowers`
@@ -206,6 +215,7 @@ impl Default for JourneyMenu {
             toggle_hovered: false,
             hovered_button: -1,
             time_rate_cache: -1.0,
+            wind_cache: 0.0,
             difficulty_cache: -1.0,
             spawn_rate_cache: 0.5,
             search: String::new(),
@@ -538,73 +548,47 @@ pub fn toggle_category(current: u8, option: u8) -> u8 {
 /// `descriptionText_OnUpdate` (`UICreativeInfiniteItemsDisplay.cs:404-434`):
 /// the progress label. The remembered-number arms read the state AFTER the
 /// non-air-cursor forget (`:409-412`); the caller applies that forget first.
+/// A08-0318: delegates to `creative_display::description_text` (the caller
+/// already did the forget, so the carried-cursor flag is `true` and the
+/// memory copy is only read).
 pub fn progress_text(
     sacrifice: &ItemSlot,
     remembered: (u16, i32, i32),
     tracker: &ResearchTracker,
 ) -> String {
-    if sacrifice.kind == 0 {
-        // `:413-423`: the empty slot (`itemIdChecked == 0`, set from
-        // `item.IsAir`'s type only — not the stack) shows the remembered
-        // partial numbers, else "???".
-        let (id, had, needed) = remembered;
-        if id != 0 && needed != had {
-            return format!("({had}/{needed})");
+    let mut mem = super::creative_display::SacrificeMemory {
+        item_id: remembered.0 as i32,
+        had: remembered.1,
+        needed: remembered.2,
+    };
+    let (checked_id, numbers_ok, have, needed) = if sacrifice.kind == 0 {
+        (0, false, 0, 0)
+    } else {
+        match tracker.sacrifice_numbers_raw(sacrifice.kind) {
+            Some((have, needed)) => (sacrifice.kind as i32, true, have, needed as i32),
+            None => (sacrifice.kind as i32, false, 0, 0),
         }
-        return "???".to_string();
-    }
-    // `:425-433`: a filled slot forgets the memory and prints its numbers,
-    // "X" for the capless kinds.
-    match tracker.sacrifice_numbers_raw(sacrifice.kind) {
-        None => "X".to_string(),
-        Some((have, needed)) => format!("({have}/{needed})"),
-    }
+    };
+    super::creative_display::description_text(true, checked_id, numbers_ok, have, needed, &mut mem)
 }
 
 /// `GetSacrificeAnimationProgress` (`UICreativeInfiniteItemsDisplay.cs:495-498`):
 /// `Utils.GetLerpValue(60, 0, timeLeft, clamped)` (`Utils.cs:315-343`).
 pub fn anim_progress(time_left: i32) -> f32 {
-    ((time_left as f32 - 60.0) / (0.0 - 60.0)).clamp(0.0, 1.0)
+    super::creative_display::sacrifice_progress(time_left)
 }
 
 /// `UpdateVisualFrame`'s piston frame pick (`UICreativeInfiniteItemsDisplay.cs:341-346`):
 /// 0 at rest, else the 8-step ladder over the progress.
 pub fn piston_frame(time_left: i32) -> usize {
-    if time_left == 0 {
-        return 0;
-    }
-    let p = anim_progress(time_left);
-    let num4 = 0.1f32;
-    let num5 = 1.0f32 / 15.0;
-    if p >= 1.0 - num4 {
-        8
-    } else if p >= 1.0 - num4 * 2.0 {
-        7
-    } else if p >= 1.0 - num4 * 3.0 {
-        6
-    } else if p >= num5 * 4.0 {
-        5
-    } else if p >= num5 * 3.0 {
-        4
-    } else if p >= num5 * 2.0 {
-        3
-    } else if p >= num5 {
-        2
-    } else {
-        1
-    }
+    super::creative_display::piston_frame_y(anim_progress(time_left), time_left != 0) as usize
 }
 
 /// `UpdateVisualFrame`'s cog step (`UICreativeInfiniteItemsDisplay.cs:330-340`):
 /// `num = 0.05 * (1 + lerp^2 * 2)` with `lerp = GetLerpValue(1, 0.7, progress,
 /// clamped)`; small += 2*num, medium += 1.1428572*num, big -= num.
 pub fn cog_step(time_left: i32) -> [f32; 3] {
-    let p = anim_progress(time_left);
-    // `GetLerpValue(1f, 0.7f, p, clamped)` — from > to, so the clamp arms
-    // invert (`Utils.cs:330-340`).
-    let lerp = ((p - 1.0) / (0.7 - 1.0)).clamp(0.0, 1.0);
-    let num = 0.05 * (1.0 + lerp * lerp * 2.0);
-    [2.0 * num, 1.1428572 * num, -num]
+    super::creative_display::cog_rotation_offsets(anim_progress(time_left))
 }
 
 /// One UI update of the research animation, the
@@ -633,8 +617,8 @@ pub fn tick_animation(
     // (1) and research (2) categories; every other category removes it, so the
     // timer freezes off-page and resumes when you return (B10).
     let display_in_tree = m.category == CATEGORY_DUPLICATION || m.category == CATEGORY_RESEARCH;
-    if display_in_tree && m.anim_left > 0 {
-        m.anim_left -= 1;
+    if display_in_tree {
+        super::creative_display::tick_sacrifice_animation(&mut m.anim_left);
     }
     if research_page {
         // The cog rotations (`:332-340`).
@@ -643,7 +627,13 @@ pub fn tick_animation(
             m.cog_rot[i] += step[i];
         }
         if m.anim_left != 0 {
-            if m.anim_left == 56 {
+            // A08-0318: the 63@56 / 64@40 schedule + the latch clear ride the
+            // `creative_display` helper (`:375-398`).
+            let (play_63, _, play_64) = super::creative_display::sacrifice_sound_events(
+                m.anim_left,
+                &mut m.research_complete,
+            );
+            if play_63 {
                 // `SoundEngine.PlaySound(63)` (`:349`) — the bank pick first.
                 let k = rng.next_range(1, 4);
                 play(&format!("Research_{k}"));
@@ -652,7 +642,7 @@ pub fn tick_animation(
                 // angle draws first, `NextVector2Unit` `:1261-1264`), the
                 // positive Y flipped, then -2; accel (0, 0.1635), scale
                 // offset -1/60.
-                for _ in 0..15 {
+                for _ in 0..super::creative_display::BURST_COUNT {
                     let angle = std::f32::consts::TAU * rng.next_float();
                     let radius = rng.next_float();
                     let (s, c) = angle.sin_cos();
@@ -669,8 +659,7 @@ pub fn tick_animation(
                     });
                 }
             }
-            if m.anim_left == 40 && m.research_complete {
-                m.research_complete = false;
+            if play_64 {
                 play("Research_0"); // `:366-370`, `SoundResearch[0]`
             }
         }
@@ -678,10 +667,10 @@ pub fn tick_animation(
         // `:41-50`): velocity += accel, position += velocity, scale -= 1/60,
         // removed at scale <= 0.
         for p in m.sparks.iter_mut() {
-            p.vel[1] += 0.16350001;
+            p.vel[1] += super::creative_display::BURST_ACCELERATION[1];
             p.pos[0] += p.vel[0];
             p.pos[1] += p.vel[1];
-            p.scale -= 1.0 / 60.0;
+            p.scale += super::creative_display::BURST_SCALE_OFFSET;
         }
         m.sparks.retain(|p| p.scale > 0.0);
     }
@@ -729,26 +718,58 @@ pub fn sacrifice_amounts(
 /// plays here (none — the thunk/chime ride the animation) and whether an
 /// excess stack remains for the caller to return.
 pub fn sacrifice_confirm(m: &mut JourneyMenu, tracker: &mut ResearchTracker) -> bool {
+    sacrifice_confirm_report(m, tracker, true).0
+}
+
+/// A09-0151 — [`sacrifice_confirm`] with `CreativeUI.SacrificeItem`'s
+/// `!Main.ServerSideCharacter` local-register gate (`CreativeUI.cs:310-313`)
+/// and the `(itemId, num2)` pair the App reports to the server through
+/// `NetCreativeUnlocksPlayerReportModule` (`:308-309`). Returns
+/// `(excess_remains, Some((taken_item_id, amount)))` when the sacrifice was
+/// accepted (`register_local = false` skips the local tracker write under
+/// ServerSideCharacter; the report still goes out).
+pub fn sacrifice_confirm_report(
+    m: &mut JourneyMenu,
+    tracker: &mut ResearchTracker,
+    register_local: bool,
+) -> (bool, Option<(u16, u32)>) {
     let kind = m.sacrifice.kind;
     if m.sacrifice.count == 0 {
-        return false;
+        return (false, None);
     }
     let Some((take, done)) = sacrifice_amounts(kind, m.sacrifice.count, tracker) else {
-        return false;
+        return (false, None);
     };
     let (have, cap) = tracker.sacrifice_numbers_raw(kind).unwrap_or((0, 0));
-    // `:308-313`: the net report is single-player inert; the local register
-    // runs (`Main.ServerSideCharacter` false).
-    tracker.register_sacrifice(kind, take);
+    // `:308-313`: the net report is the caller's (`:308-309`); the local
+    // register runs only outside `Main.ServerSideCharacter`.
+    if register_local {
+        tracker.register_sacrifice(kind, take);
+    }
     m.sacrifice.count -= take;
     if m.sacrifice.count == 0 {
         m.sacrifice = EMPTY_SLOT; // `TurnToAir` (`:315-318`)
     }
-    // `:447-456`: both success arms animate + remember.
-    m.research_complete = done;
-    m.anim_left = 60; // `BeginSacrificeAnimation` (`:482-485`)
-    m.remembered = (kind, have + take as i32, cap as i32);
-    m.sacrifice.count > 0
+    // `:447-456`: both success arms animate + remember (A08-0318: via the
+    // `creative_display::sacrifice_outcome` helper).
+    let result = if done {
+        super::creative_display::SacrificeResult::SacrificedAndDone
+    } else {
+        super::creative_display::SacrificeResult::SacrificedButNotDone
+    };
+    let (_, complete, remembered) = super::creative_display::sacrifice_outcome(
+        result,
+        kind as i32,
+        have,
+        take as i32,
+        cap as i32,
+    );
+    m.research_complete = complete.unwrap_or(done);
+    m.anim_left = super::creative_display::SACRIFICE_ANIMATION_FRAMES;
+    if let Some((id, had, needed)) = remembered {
+        m.remembered = (id as u16, had, needed);
+    }
+    (m.sacrifice.count > 0, Some((kind, take)))
 }
 
 // ---- the duplication grid (Phase 2) ------------------------------------------
@@ -2223,10 +2244,22 @@ pub fn draw(
     // c22664: the live world/session gates (`Main.expertMode`, the downed
     // latches, the seed flags) the duplication search's tooltip scan reads.
     tooltip_world: &super::tooltip_lines2::TooltipWorld,
+    // A08-0057 — `PlayerInput.IgnoreMouseInterface` (`UserInterface.cs:200-206`):
+    // while an item is in use the UI has no hovered element at all.
+    ignore_mouse_interface: bool,
 ) -> Hover {
     let (toggle_size, plate_size, piston_size) = sheet_sizes(lookups);
     let l = layout(screen, m.enabled, toggle_size, plate_size, piston_size);
     let mut hover = Hover { item: None, context: 34, text_drawn: false };
+    // A08-0057 — `GetElementAt` returns null under `IgnoreMouseInterface`
+    // (`UserInterface.cs:200-206`), so no Journey hover frame, tooltip, slot
+    // tooltip or toggle hint may read the pointer; a far-off sentinel keeps
+    // every `in_rect` test below false.
+    let mouse = if ignore_mouse_interface {
+        Vec2::new(-1.0e6, -1.0e6)
+    } else {
+        mouse
+    };
     let toggle_hover = in_rect(mouse, l.toggle);
     draw_toggle(r, lookups, &l, toggle_hover);
     if toggle_hover {
@@ -2338,7 +2371,7 @@ pub fn draw(
                     lookups,
                     &l,
                     m.difficulty_cache,
-                    powers.difficulty_strength(),
+                    powers,
                     tooltip_world.get_good_world,
                     mouse,
                 );
@@ -2548,6 +2581,32 @@ pub fn difficulty_cache_from_strength(strength: f32) -> f32 {
         0.33 + 0.67 * ((strength - 1.0) / 2.0).clamp(0.0, 1.0)
     };
     cache.clamp(0.0, 1.0)
+}
+
+/// `CreativePowers.GetSliderValue`/`GetSliderValueInner` (`CreativePowers.cs:
+/// 600-612`) for the time slider: the tracked pointer value once dragged
+/// (`tracked >= 0`), otherwise the exact raw `_sliderCurrentValueCache` the
+/// load/net seams carry (`CreativePowers::slider_cache`), falling back to the
+/// derived-rate inverse only when that sidecar is absent. A08-0131.
+fn time_rate_fill_cache(tracked: f32, powers: &CreativePowers) -> f32 {
+    if tracked >= 0.0 {
+        return tracked;
+    }
+    powers
+        .slider_cache(PowerId::TimeRate)
+        .unwrap_or_else(|| time_rate_cache_from_rate(powers.slider(PowerId::TimeRate)))
+}
+
+/// The difficulty slider's twin of [`time_rate_fill_cache`]: the base
+/// `GetSliderValueInner` reads `_sliderCurrentValueCache` verbatim
+/// (`CreativePowers.cs:609-612`, `:1186-1190`; not overridden). A08-0131.
+fn difficulty_fill_cache(tracked: f32, powers: &CreativePowers) -> f32 {
+    if tracked >= 0.0 {
+        return tracked;
+    }
+    powers
+        .slider_cache(PowerId::Difficulty)
+        .unwrap_or_else(|| difficulty_cache_from_strength(powers.difficulty_strength()))
 }
 
 /// `value.ToString("F2")` (`CreativePowers.cs:1152`, `:1725`) under the
@@ -2880,25 +2939,22 @@ fn difficulty_fill_color(strength: f32, get_good_world: bool) -> [u8; 4] {
 /// Normal/Journey, top to bottom) and the cache fill. The fill colour is the
 /// difficulty colour (`UpdateSliderColorAndShowMultiplierMouseOver`,
 /// `:1159-1172`, [`difficulty_fill_color`]); the EmptyColor is Black
-/// (`:1158`). `cache` is the tracked raw `_sliderCurrentValueCache`; the -1
-/// sentinel means "not dragged yet" and falls back to the inverse of the
-/// loaded strength (I10-5).
+/// (`:1158`). `cache` is the tracked raw `_sliderCurrentValueCache`: its -1
+/// sentinel reads the exact saved cache via [`difficulty_fill_cache`]
+/// (A08-0131 / I10-5).
 fn draw_difficulty_slider(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     l: &Layout,
     cache: f32,
-    strength: f32,
+    powers: &CreativePowers,
     get_good_world: bool,
     mouse: Vec2,
 ) {
     let panel = difficulty_slider_panel(l);
+    let strength = powers.difficulty_strength();
     let filled = difficulty_fill_color(strength, get_good_world);
-    let fill_cache = if cache < 0.0 {
-        difficulty_cache_from_strength(strength)
-    } else {
-        cache
-    };
+    let fill_cache = difficulty_fill_cache(cache, powers);
     draw_slider_chrome(r, lookups, panel, fill_cache, [0, 0, 0, 255], filled);
     // The indication icons (`AddIndication`, `CreativePowers.cs:1079-1100`):
     // the world-creation difficulty sheets, top to bottom Master/Expert/
@@ -3007,16 +3063,12 @@ fn draw_time_strip(
         }
     }
     if m.time_sub == 1 {
-        // I10-5: a loaded x12/x2 world has no persisted raw cache, so before
-        // the first drag (`time_rate_cache` still at the -1 sentinel) the fill
-        // is reconstructed from the loaded derived rate. After a drag the
-        // tracked raw cache follows the pointer (F2), instead of the quantised
-        // inverse that snapped to the 24 rate steps.
-        let cache = if m.time_rate_cache < 0.0 {
-            time_rate_cache_from_rate(powers.slider(crate::creative::PowerId::TimeRate))
-        } else {
-            m.time_rate_cache
-        };
+        // I10-5/A08-0131: before the first drag (`time_rate_cache` at the -1
+        // sentinel) the fill reads the exact persisted/network raw cache
+        // (`CreativePowers::slider_cache`) like `GetSliderValueInner`, and
+        // only reconstructs from the derived rate if that sidecar is absent.
+        // After a drag the tracked raw cache follows the pointer (F2).
+        let cache = time_rate_fill_cache(m.time_rate_cache, powers);
         draw_time_slider(r, lookups, l, cache, mouse);
         // The rate bar's hover text (`UpdateSliderAndShowMultiplierMouseOver`,
         // `CreativePowers.cs:991-998`): "x" + TargetTimeRate. The tooltip's
@@ -3410,6 +3462,34 @@ mod tests {
         assert_eq!(sacrifice_amounts(8, 15, &t), None);
     }
 
+    /// A09-0151 — `CreativeUI.SacrificeItem`'s `!Main.ServerSideCharacter`
+    /// local-register gate (`CreativeUI.cs:308-313`): `sacrifice_confirm_report`
+    /// yields the `(itemId, amount)` pair the App reports via module 7 and,
+    /// with `register_local = false`, leaves the local tracker untouched.
+    #[test]
+    fn a09_0151_sacrifice_confirm_report_returns_taken_pair_and_honors_local_gate() {
+        let mut t = ResearchTracker::default();
+        let mut m = JourneyMenu::default();
+        m.sacrifice = ItemSlot { kind: 8, name: "Torch", count: 25, prefix: 0 };
+        let (excess, report) = sacrifice_confirm_report(&mut m, &mut t, false);
+        assert!(!excess, "the whole stack drained (25 <= needed 100)");
+        assert_eq!(report, Some((8, 25)));
+        assert_eq!(m.sacrifice.count, 0);
+        assert_eq!(t.sacrificed(8), 0, "SSC skips the local RegisterItemSacrifice");
+        let mut m = JourneyMenu::default();
+        m.sacrifice = ItemSlot { kind: 8, name: "Torch", count: 10, prefix: 0 };
+        let (excess, report) = sacrifice_confirm_report(&mut m, &mut t, true);
+        assert!(!excess);
+        assert_eq!(report, Some((8, 10)));
+        assert_eq!(t.sacrificed(8), 10);
+        let mut empty = JourneyMenu::default();
+        assert_eq!(
+            sacrifice_confirm_report(&mut empty, &mut t, true),
+            (false, None),
+            "nothing offered → no report"
+        );
+    }
+
     #[test]
     fn a_fresh_menu_holds_no_slider_lock() {
         // a13-jour-01-2 — `UISliderBase.CurrentLockedSlider` (`UISliderBase.cs:13`)
@@ -3655,6 +3735,35 @@ mod tests {
                 "strength {strength}"
             );
         }
+    }
+
+    /// A08-0131 — `CreativePowers.cs:600-612` (`GetSliderValue`/
+    /// `GetSliderValueInner`): while the menu keeps its -1 "not dragged yet"
+    /// sentinel after a world load / net sync, the slider fill reads the
+    /// exact raw `_sliderCurrentValueCache` (`CreativePowers::slider_cache`,
+    /// `:977-981`/`:1186-1190`), not the quantised inverse of the derived
+    /// rate/strength.
+    #[test]
+    fn a08_0131_slider_fill_reads_the_exact_raw_cache() {
+        let menu = JourneyMenu::default();
+        assert_eq!(menu.time_rate_cache, -1.0);
+        assert_eq!(menu.difficulty_cache, -1.0);
+        let mut powers = CreativePowers::new();
+        for (cache, rate) in [(0.5f32, 12.0f32), (0.37, 10.0)] {
+            powers.set_slider_from_cache(PowerId::TimeRate, cache);
+            assert_eq!(powers.slider(PowerId::TimeRate), rate);
+            assert_eq!(time_rate_fill_cache(menu.time_rate_cache, &powers), cache);
+            assert!(
+                (time_rate_cache_from_rate(rate) - cache).abs() > 1e-4,
+                "the quantised inverse would differ"
+            );
+        }
+        assert_eq!(time_rate_fill_cache(0.75, &powers), 0.75, "a drag tracks the pointer");
+        // 0.75 -> strength 2.25, whose canonical inverse is 0.74875.
+        powers.set_slider_from_cache(PowerId::Difficulty, 0.75);
+        assert!((powers.difficulty_strength() - 2.25).abs() < 1e-6);
+        assert_eq!(difficulty_fill_cache(menu.difficulty_cache, &powers), 0.75);
+        assert_eq!(difficulty_fill_cache(0.2, &powers), 0.2, "a drag tracks the pointer");
     }
 
     #[test]

@@ -13,7 +13,8 @@ const picked = JSON.parse(fs.readFileSync(path.join(__dirname, '_d40_picked_fina
 // npcFrameCount from Main.cs:67082 (verbatim, already verified == NPC_FRAME_COUNT)
 const cs = fs.readFileSync(path.join(__dirname, '..', 'decompiled', 'Terraria', 'Main.cs'), 'utf8').split('\n');
 let s = -1;
-for (let k = 0; k < cs.length; k++) { if (cs[k].includes('Main.npcFrameCount = new int[697]')) { s = k; break; } }
+for (let k = 0; k < cs.length; k++) { if (cs[k].includes('npcFrameCount = new int[697]')) { s = k; break; } }
+if (s < 0) throw new Error('npcFrameCount anchor not found in Main.cs');
 const fc = [];
 for (let k = s + 2; k < cs.length; k++) { const l = cs[k]; if (/^\s*\};/.test(l)) break; fc.push(...[...l.matchAll(/\d+/g)].map(x => +x[0])); }
 

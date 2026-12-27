@@ -408,12 +408,15 @@ pub fn scrollbar_press(l: &Layout, cards: usize, mouse: Vec2) -> Option<(f32, Op
     if !scrollbar_attaches(l.list[3], content_h) || !in_rect(mouse, l.scrollbar) {
         return None;
     }
-    // `UIScrollbar.DrawSelf` updates `ViewPosition` during the draw, so the
-    // handle the input pass tests is the last drawn one (`a11-cs-02-5`).
-    let handle = panel::scrollbar_handle_at(l.scrollbar, l.list[3], content_h, l.input_scroll());
+    // A08-0295 — `LeftMouseDown` calls `GetHandleRectangle()` at the LIVE
+    // `_viewPosition` (`UIScrollbar.cs:132`; the wheel writes it immediately,
+    // `UIList.cs:112-114`), not at the row snapshot `a11-cs-02-5` keeps.
+    let handle = panel::scrollbar_handle_at(l.scrollbar, l.list[3], content_h, l.scroll);
     if in_rect(mouse, handle) {
-        // `:134-135` — the grab keeps the pointer's offset inside the handle.
-        return Some((l.input_scroll(), Some(mouse.y - handle[1])));
+        // `:134-135` — the grab keeps the pointer's offset inside the handle
+        // and leaves `_viewPosition` untouched: keep the live (clamped) value,
+        // never the stale drawn `input_scroll()`.
+        return Some((l.scroll, Some(mouse.y - handle[1])));
     }
     // `:140` — a track press centres the handle under the pointer.
     Some((
@@ -460,6 +463,18 @@ pub fn attach_scrollbar(mut l: Layout, attached: bool) -> Layout {
 pub fn resolved_layout(screen: Vec2, header_w: f32, cards: usize) -> Layout {
     let l = layout(screen, header_w, detached_list_width(screen));
     attach_scrollbar(l, scrollbar_attaches(l.list[3], list_content_height(cards)))
+}
+
+/// A08-0294 — `UIScrollbar.SetView`'s PERSISTENT clamp (`UIScrollbar.cs:72-78`
+/// via `UIList.UpdateScrollbar`, `UIList.cs:130-137`): the stored
+/// `_viewPosition` (`App.front_scroll`) is pinned into `[0, maxViewSize -
+/// viewSize]` on every `Recalculate`, so a shrunken list (Delete) or a taller
+/// window does not leave a stale deep offset that reappears when it grows.
+/// The `UIList`'s view height is the panel's inner height, which never depends
+/// on `header_w` (the header is a sibling element).
+pub fn clamp_persisted_scroll(scroll: f32, screen: Vec2, cards: usize) -> f32 {
+    let l = resolved_layout(screen, 0.0, cards);
+    clamp_scroll(scroll, l.list[3], list_content_height(cards))
 }
 
 // --- Card geometry -------------------------------------------------------------
@@ -1054,26 +1069,48 @@ fn elements(l: &Layout, favorites: &[bool]) -> Vec<super::framework::Element> {
 /// The element under the pointer — `UIElement.GetElementAt` (`:324-352`).
 pub fn hit_element(l: &Layout, favorites: &[bool], mouse: Vec2) -> Option<u32> {
     // The attached `UIScrollbar` is appended after the list (`Recalculate`,
-    // `UICharacterSelect.cs:92-106`), so its handle owns the hover identity
-    // and the `UIScrollbar.DrawSelf` sound-12 edge (`UIScrollbar.cs:113-120`).
-    if let Some(handle) = scrollbar_hit(l, favorites.len(), mouse) {
-        return Some(handle);
+    // `UICharacterSelect.cs:92-106`); `UIElement.ContainsPoint` is its whole
+    // 20x546 rect (`UIElement.cs:360-363`), so the track is the bar's target
+    // too (A08-0298). The handle-only sound/alpha probe stays [`scrollbar_hit`].
+    if let Some(bar) = scrollbar_element_hit(l, favorites.len(), mouse) {
+        return Some(bar);
     }
     super::framework::get_element_at(&elements(l, favorites), mouse)
 }
 
-/// The attached scrollbar handle's hit id (`select_hit::SCROLLBAR`) when the
-/// pointer is inside it — the C# `GetHandleRectangle().Contains((int)mouse)`
-/// (`UIScrollbar.cs:113-120`).
-pub fn scrollbar_hit(l: &Layout, cards: usize, mouse: Vec2) -> Option<u32> {
+/// The attached scrollbar's `GetElementAt` identity (`select_hit::SCROLLBAR`)
+/// anywhere on its rect — `UIScrollbar` does not override `ContainsPoint`
+/// (`UIElement.cs:360-363`), so C# returns the bar on the track as well as on
+/// the handle (A08-0298).
+pub fn scrollbar_element_hit(l: &Layout, cards: usize, mouse: Vec2) -> Option<u32> {
     let content_h = list_content_height(cards);
     if !scrollbar_attaches(l.list[3], content_h) {
         return None;
     }
-    // `UIScrollbar.DrawSelf` updates `ViewPosition` during the draw, so the
-    // handle the input pass tests is the last drawn one (`a11-cs-02-5`).
-    let handle = panel::scrollbar_handle_at(l.scrollbar, l.list[3], content_h, l.input_scroll());
-    in_rect(mouse, handle).then_some(select_hit::SCROLLBAR)
+    in_rect(mouse, l.scrollbar).then_some(select_hit::SCROLLBAR)
+}
+
+/// Whether `mouse` is over the attached bar's handle at the explicit `scroll`
+/// — `UIScrollbar.GetHandleRectangle()` (`UIScrollbar.cs:85-94`) at the live
+/// `_viewPosition` for `DrawSelf`'s `_isHoveringOverHandle` latch and handle
+/// tint (`:114-123`), or at the drawn snapshot for the input pass. `false`
+/// when the bar is detached (`Recalculate`, `UICharacterSelect.cs:88-106`).
+pub fn scrollbar_handle_hovered_at(l: &Layout, cards: usize, scroll: f32, mouse: Vec2) -> bool {
+    let content_h = list_content_height(cards);
+    if !scrollbar_attaches(l.list[3], content_h) {
+        return false;
+    }
+    let handle = panel::scrollbar_handle_at(l.scrollbar, l.list[3], content_h, scroll);
+    in_rect(mouse, handle)
+}
+
+/// The attached scrollbar handle's hit id (`select_hit::SCROLLBAR`) when the
+/// pointer is inside it — the input pass's handle probe at the drawn offset
+/// (`a11-cs-02-5`; `UIScrollbar.cs:113-120`). The bar's GetElementAt identity
+/// is wider ([`scrollbar_element_hit`]); this handle-only form drives the
+/// handle sound-12 edge and the `scrollbar_handle_tint` alpha.
+pub fn scrollbar_hit(l: &Layout, cards: usize, mouse: Vec2) -> Option<u32> {
+    scrollbar_handle_hovered_at(l, cards, l.input_scroll(), mouse).then_some(select_hit::SCROLLBAR)
 }
 
 /// The rect of the element `id` in the live hit table — the press-time
@@ -1331,6 +1368,8 @@ fn draw_card(
         } else {
             0
         },
+        // `UICharacter.DrawSelf`'s `UpdateMiscCounter` (`UICharacter.cs:106`).
+        crate::ui::char_creation::preview_misc_counter(time),
         hair,
         female,
     );
@@ -1405,6 +1444,24 @@ fn draw_card(
     }
 }
 
+/// The draw pass's layout: the live `scroll` lifts the painted rows and the
+/// handle (`UIList.DrawSelf`, `UIList.cs:179-186`), while `drawn_scroll` is the
+/// offset the PREVIOUS draw used — the one `UserInterface.Update`'s hover pass
+/// resolved the element under the pointer at (`UserInterface.cs:206-215`), so
+/// `hover_state` reads it through [`Layout::input_list`] even on the frame a
+/// wheel/drag write moved the live offset (A08-0300).
+fn draw_layout(
+    screen: Vec2,
+    header_w: f32,
+    cards: usize,
+    scroll: f32,
+    drawn_scroll: f32,
+) -> Layout {
+    resolved_layout(screen, header_w, cards)
+        .with_scroll(scroll, cards)
+        .with_drawn_scroll(drawn_scroll, cards)
+}
+
 /// The whole screen in the source's z-order: the container panel's `UIPanel`
 /// slice, the cards (the list's children), the attached scrollbar, then the
 /// root's header / Back / New. `header_w` is the measured `Select Player` width
@@ -1420,12 +1477,16 @@ pub fn draw(
     header_w: f32,
     players: &[save_list::PlayerEntry],
     scroll: f32,
+    // `App.front_scroll_drawn` BEFORE this draw's snapshot: the offset the
+    // previous draw used, which `UserInterface.Update`'s hover pass read
+    // (`UserInterface.cs:206-215`; A08-0300).
+    drawn_scroll: f32,
     mouse: Vec2,
     time: f32,
     // `App.front_scroll_drag`: `UIScrollbar._isDragging` (`UIScrollbar.cs:109-122`).
     scroll_drag: bool,
 ) {
-    let l = resolved_layout(screen, header_w, players.len()).with_scroll(scroll, players.len());
+    let l = draw_layout(screen, header_w, players.len(), scroll, drawn_scroll);
     // `_containerPanel`: bg `(33, 43, 79) * 0.8` (`:46`), border the `UIPanel`
     // default black (`UIPanel.cs:18`).
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, l.panel, color::tint(CONTAINER_PANEL_BG));
@@ -1452,9 +1513,10 @@ pub fn draw(
         // `UICharacterSelect.cs:54` is a default `new UIScrollbar()` (Blue
         // `"Images/UI/Scrollbar"`, `UIScrollbar.cs:56-66`), not Scrollbar2.
         // The handle tint is `White * ((_isDragging || _isHoveringOverHandle)
-        // ? 1f : 0.85f)` (`:122`), so the live drag latch and the handle hit
-        // raise it to full white.
-        let handle_hover = scrollbar_hit(&l, players.len(), mouse).is_some();
+        // ? 1f : 0.85f)` (`:122`); `DrawSelf` tests the handle rectangle at the
+        // LIVE `_viewPosition` (`:114-117`), not the hover snapshot, so the bar
+        // identity on the track (`scrollbar_element_hit`) never brightens it.
+        let handle_hover = scrollbar_handle_hovered_at(&l, players.len(), l.scroll, mouse);
         let handle_alpha = if scroll_drag || handle_hover { 1.0 } else { 0.85 };
         panel::draw_scrollbar_themed(
             r,
@@ -2348,6 +2410,106 @@ mod tests {
         let p = Vec2::new(drawn.input_list()[0] + 300.0, 280.0);
         assert_eq!(card_hit(&drawn, &[false; 8], p, false), (Some(0), None));
         assert_eq!(card_hit(&live, &[false; 8], p, false), (Some(1), None));
+    }
+
+    #[test]
+    fn a08_0294_setview_clamp_persists_in_the_saved_scroll() {
+        // `UIScrollbar.SetView` (`UIScrollbar.cs:72-78`) clamps the persistent
+        // `_viewPosition`; after the list shrinks the deep offset must not
+        // reappear when cards are added again.
+        // 8 cards: content 808 - view 546 = 262; 7 cards: 707 - 546 = 161.
+        assert_eq!(clamp_persisted_scroll(262.0, SCREEN, 8), 262.0);
+        let shrunk = clamp_persisted_scroll(262.0, SCREEN, 7);
+        assert_eq!(shrunk, 161.0);
+        assert_eq!(
+            clamp_persisted_scroll(shrunk, SCREEN, 8),
+            161.0,
+            "the clamped value stays put when the list grows back"
+        );
+        // A short list detaches the bar (`max_scroll` 0) and a negative offset
+        // pins to 0 through the `ViewPosition` setter (`UIScrollbar.cs:45`).
+        assert_eq!(clamp_persisted_scroll(120.0, SCREEN, 2), 0.0);
+        assert_eq!(clamp_persisted_scroll(-5.0, SCREEN, 8), 0.0);
+    }
+
+    #[test]
+    fn a08_0295_scrollbar_grab_keeps_the_live_wheel_scroll() {
+        // `UIList.ScrollWheel` writes the live `ViewPosition` (`UIList.cs:112`)
+        // and `LeftMouseDown` tests `GetHandleRectangle()` there
+        // (`UIScrollbar.cs:132-136`) without touching it.
+        let l = resolved_layout(SCREEN, 100.0, 8); // view 546, content 808, max 262
+        let live = l.with_scroll(120.0, 8).with_drawn_scroll(0.0, 8);
+        assert_eq!((live.scroll, live.input_scroll()), (120.0, 0.0));
+        // Live handle top = trunc(237 + 536*120/808) - 3 = 313; y 330 grabs
+        // with offset 17 and KEEPS 120 (the old drawn read returned 0).
+        assert_eq!(
+            scrollbar_press(&live, 8, Vec2::new(1103.0, 330.0)),
+            Some((120.0, Some(17.0)))
+        );
+        // y 250 was on the DRAWN handle (234..603) but is track at the live
+        // handle (313..682), so the press is a track jump, not a grab.
+        assert_eq!(
+            scrollbar_press(&live, 8, Vec2::new(1103.0, 250.0)),
+            Some((0.0, None))
+        );
+    }
+
+    #[test]
+    fn a08_0298_hit_element_covers_the_whole_bar_but_sound_stays_on_the_handle() {
+        // `UIScrollbar` has no `ContainsPoint` override (`UIElement.cs:360-363`),
+        // so `GetElementAt` returns the bar across its 20x546 rect; the handle
+        // probe (`DrawSelf`, `UIScrollbar.cs:114-121`) stays handle-only.
+        let l = resolved_layout(SCREEN, 100.0, 8);
+        assert_eq!(l.scrollbar, [1093.0, 232.0, 20.0, 546.0]);
+        let on_track = Vec2::new(1103.0, 700.0);
+        assert_eq!(
+            hit_element(&l, &[false; 8], on_track),
+            Some(select_hit::SCROLLBAR)
+        );
+        assert_eq!(
+            scrollbar_hit(&l, 8, on_track),
+            None,
+            "the sound/alpha probe stays handle-only"
+        );
+        assert!(!scrollbar_handle_hovered_at(&l, 8, 0.0, on_track));
+        // Handle at scroll 0: y 234..603.
+        let on_handle = Vec2::new(1103.0, 400.0);
+        assert_eq!(
+            hit_element(&l, &[false; 8], on_handle),
+            Some(select_hit::SCROLLBAR)
+        );
+        assert_eq!(scrollbar_hit(&l, 8, on_handle), Some(select_hit::SCROLLBAR));
+        assert!(scrollbar_handle_hovered_at(&l, 8, 0.0, on_handle));
+        // The live-scroll probe follows the handle: at scroll 120 it spans
+        // y 313..682, so y 300 is track there.
+        assert!(!scrollbar_handle_hovered_at(
+            &l,
+            8,
+            120.0,
+            Vec2::new(1103.0, 300.0)
+        ));
+        // Detached bar (2 cards): no bar element in the tree.
+        let short = resolved_layout(SCREEN, 100.0, 2);
+        assert_eq!(hit_element(&short, &[false; 2], on_track), None);
+    }
+
+    #[test]
+    fn a08_0300_draw_layout_hovers_at_the_last_drawn_scroll() {
+        // `UIList.DrawSelf` lifts the rows only in the draw (`UIList.cs:179-186`);
+        // the hover pass in `UserInterface.Update` (`UserInterface.cs:206-215`)
+        // resolved the pointer at the PREVIOUS draw's offset. On the wheel frame
+        // the card paints at the live 120 but hovers at the drawn 40.
+        let l = draw_layout(SCREEN, 100.0, 8, 120.0, 40.0);
+        assert_eq!((l.scroll, l.input_scroll()), (120.0, 40.0));
+        assert_eq!(l.inner_list()[1], 232.0 - 120.0);
+        assert_eq!(l.input_list()[1], 232.0 - 40.0);
+        // y 280: card 0's drawn box (192..288) but card 1's live box (213..309).
+        let p = Vec2::new(l.input_list()[0] + 300.0, 280.0);
+        assert_eq!(hover_state(&l, 8, 0, p).0, true);
+        assert_eq!(hover_state(&l, 8, 1, p).0, false);
+        // The card itself paints at the live row (y 112..208 for card 0).
+        let c0 = card_layout(l.inner_list(), 0);
+        assert_eq!(c0.card[1], 112.0);
     }
 
     // --- W4-d81 batch 7: UICharacterListItem (census row 17) --------------------

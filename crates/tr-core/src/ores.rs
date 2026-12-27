@@ -341,6 +341,15 @@ pub fn smash_altar_with_kills(
     altar_count: i32,
     rng: &mut UnifiedRandom,
 ) -> (u16, Vec<crate::torch::TorchKill>) {
+    // A05-0185 / `WorldGen.cs:49418-49421`: `if (Main.netMode == 1 ||
+    // !Main.hardMode || generatingWorld || isGeneratingOrLoadingWorld)
+    // return;` — the core is single-process and the net-role / generating
+    // arms sit at the app seam (`edit/kill.rs`, A06-0001/A06-0075); the
+    // hardmode arm is here so a pre-hardmode smash is a pure no-op (no tier
+    // roll, no ore blobs, no RNG draw).
+    if !world.hard_mode {
+        return (0, Vec::new());
+    }
     let scale = world.width as f64 / 4200.0;
     let tier = (altar_count % 3) as i32;
     let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
@@ -447,6 +456,8 @@ mod tests {
         let mut w = World::new("t".into(), 1200, 800);
         w.world_surface = 200.0;
         w.rock_layer = 400.0;
+        // A05-0185: `smash_altar` is a no-op outside hardmode (`:49418`).
+        w.hard_mode = true;
         // The stone field.
         for x in 0..1200 {
             for y in 200..800 {
@@ -510,6 +521,7 @@ mod tests {
         let mut w = World::new("t".into(), 4200, 800);
         w.world_surface = 200.0;
         w.rock_layer = 400.0;
+        w.hard_mode = true; // A05-0185: `:49418` hardmode guard
         for x in 0..4200 {
             for y in 200..800 {
                 let i = w.index(x, y);
@@ -558,6 +570,38 @@ mod tests {
         // hammer hurts the player instead of smashing the altar.
         assert!(!can_smash_altar(&w, true, 79), "hammer 79 refuses");
         assert!(can_smash_altar(&w, true, 100), "hammer 100 allows");
+    }
+
+    /// A05-0185 / `WorldGen.cs:49418-49421`: `if (Main.netMode == 1 ||
+    /// !Main.hardMode || generatingWorld || isGeneratingOrLoadingWorld)
+    /// return;` — a pre-hardmode smash is a pure no-op: no tier roll, no ore
+    /// blobs, no RNG draw, `altar_count` untouched.
+    #[test]
+    fn a05_0185_smash_altar_noops_outside_hardmode() {
+        let mut w = world();
+        w.hard_mode = false;
+        let mut tiers = SavedOreTiers::new();
+        let mut rng = UnifiedRandom::new(21);
+        let rng_before = rng.clone();
+        let (ore, kills) = smash_altar_with_kills(&mut w, &mut tiers, 0, &mut rng);
+        assert_eq!(ore, 0, "no ore placed outside hardmode");
+        assert!(kills.is_empty(), "no torch kills outside hardmode");
+        assert_eq!(smash_altar(&mut w, &mut tiers, 0, &mut rng), 0);
+        assert_eq!(tiers, SavedOreTiers::new(), "the saved tiers stay -1");
+        assert_eq!(rng, rng_before, "the guard spends no RNG draws");
+        assert!(
+            !w.tiles.iter().any(|t| {
+                t.active() && matches!(t.kind, 107 | 221 | 108 | 222 | 111 | 223)
+            }),
+            "no hardmode ore tile placed"
+        );
+        // Hardmode opens the same smash.
+        w.hard_mode = true;
+        let ore = smash_altar(&mut w, &mut tiers, 0, &mut rng);
+        assert!(
+            matches!(ore, 107 | 221),
+            "hardmode rolls cobalt/palladium: {ore}"
+        );
     }
 
     /// `:49422-49428`/`:49534`: the denominator is the smash generation

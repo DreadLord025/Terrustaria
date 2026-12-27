@@ -160,8 +160,10 @@ pub fn find_frame_kind_for_cs_id(cs_id: u16) -> Option<FindFrameMid2Kind> {
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter`.
-    pub counter: f32,
+    /// `NPC.frameCounter` (C# `double`, `NPC.cs:6499`; A02-0033 — the
+    /// velocity-driven arms accumulate in f64, mirrored through
+    /// `Npc::frame_counter_f64`).
+    pub counter: f64,
     /// `NPC.spriteDirection` (+/-1).
     pub sprite_dir: i32,
     /// `NPC.rotation` — untouched by every slice-2 arm.
@@ -218,8 +220,9 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
                     }
                 } else {
                     // `:76595-76610` — the |vx| add THEN the ++; both
-                    // clamps run.
-                    s.counter += i.vx.abs();
+                    // clamps run. A02-0033: the f32 |vx| product promotes
+                    // into the double `frameCounter`.
+                    s.counter += i.vx.abs() as f64;
                     s.counter += 1.0;
                     if s.counter > 9.0 {
                         s.row += 1;
@@ -270,8 +273,9 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
                     s.counter = 0.0;
                 } else {
                     // `:77379-77396` — the band breaks; the tail
-                    // zeroes the counter and holds row 2.
-                    s.counter += i.vx.abs();
+                    // zeroes the counter and holds row 2. A02-0033: f64
+                    // accumulator.
+                    s.counter += i.vx.abs() as f64;
                     if s.counter < 6.0 {
                         s.row = bank;
                     } else if s.counter < 12.0 {
@@ -444,8 +448,9 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
                     s.counter = 0.0;
                 } else {
                     // `:70438-70458` — num108 = 6 (not town slime /
-                    // 632 / 534 / 638 / 656 / 462).
-                    s.counter += i.vx.abs() * 2.0;
+                    // 632 / 534 / 638 / 656 / 462). A02-0033: the f32
+                    // `|vx| * 2` product promotes into the double.
+                    s.counter += (i.vx.abs() * 2.0f32) as f64;
                     s.counter += 1.0;
                     // `:70474-70490` — num109 = row 2.
                     if s.row < 2 {

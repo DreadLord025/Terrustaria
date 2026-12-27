@@ -410,7 +410,9 @@ class Gen:
                     items += locals_[x]
                 else:
                     items.append(int(x))
-            bad = [i for i in items if not self.check_item(i, where, warn=False)]
+            # A10-0087: `check_item` is warn-only and always returns None;
+            # test membership directly (negative ids stay exempt like there).
+            bad = [i for i in items if i >= 0 and i not in self.item_ids]
             if bad:
                 self.warn(f"{where}: OneFromOptions unknown items {bad}")
             return f"one_from_options({inta[0]}, &[{', '.join(map(str, items))}])"
@@ -536,7 +538,10 @@ class Gen:
             )
         if cls == "DropBasedOnMasterAndExpertMode":
             # `new DropBasedOnMasterAndExpertMode(normal, expert, master)` -
-            # the master side takes precedence over the expert side.
+            # the master side takes precedence over the expert side. Emit the
+            # real 3-way class (A10-0075): the old nested
+            # `DropBasedOnMasterMode(DropBasedOnExpertMode(..))` emulation
+            # called the leaf `CanDrop` 3x instead of the C# 2x.
             a = split_args(args)
             normal = self.parse_rule(a[0], where, locals_)
             expert = self.parse_rule(a[1], where, locals_)
@@ -545,8 +550,8 @@ class Gen:
                 self.warn(f"{where}: DropBasedOnMasterAndExpertMode with a skipped side")
                 return None
             return (
-                f"DropBasedOnMasterMode::new("
-                f"DropBasedOnExpertMode::new({normal}, {expert}), {master})"
+                f"DropBasedOnMasterAndExpertMode::new("
+                f"{normal}, {expert}, {master})"
             )
         if cls == "CommonDropNotScalingWithLuck":
             a = split_args(args)
@@ -582,7 +587,8 @@ class Gen:
             # options variadic.
             a = split_args(args)
             options = [int(x) for x in a[1:]]
-            bad = [i for i in options if not self.check_item(i, where, warn=False)]
+            # A10-0087: membership check, not check_item (always None).
+            bad = [i for i in options if i >= 0 and i not in self.item_ids]
             if bad:
                 self.warn(f"{where}: FromOptionsWithoutRepeats unknown items {bad}")
             return f"FromOptionsWithoutRepeatsDropRule::new({a[0]}, &[{', '.join(map(str, options))}])"
@@ -596,6 +602,10 @@ class Gen:
         return None
 
     def check_item(self, item, where, warn=True):
+        """Warn on an item id absent from `itemdata.rs`; always returns None.
+
+        The `check_item(..) or <rule>` call sites rely on the falsy return to
+        still emit the rule (A10-0087); test `item_ids` directly for a bool."""
         if item is None or item < 0:
             return None
         if item not in self.item_ids:
@@ -1171,7 +1181,7 @@ def main():
         "    scaling_with_only_bad_luck, status_immunity_item, with_rerolls, Cond,",
         "    chain_on_failed_conditions, chain_on_failed_conditions_hidden, chain_on_failed_roll,",
         "    chain_on_failed_roll_hidden, chain_on_success, chain_on_success_hidden, CommonDrop,",
-        "    DropBasedOnExpertMode, DropBasedOnMasterMode, DropOneByOne, DropOneByOneParams,",
+        "    DropBasedOnExpertMode, DropBasedOnMasterAndExpertMode, DropBasedOnMasterMode, DropOneByOne, DropOneByOneParams,",
         "    FromOptionsWithoutRepeatsDropRule,",
         "    ItemDropDatabase, ItemDropWithCondition, MechBossSpawnersDropRule, NamedNPC,",
         "    OneFromRulesRule, SlimeBodyItemDropRule, StatueMimicItemDropRule,",

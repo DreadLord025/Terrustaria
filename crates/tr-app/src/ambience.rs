@@ -13,8 +13,9 @@
 //!
 //! Draw-side state is consumed by `render::sky` (the depth sandwich); sounds
 //! are `M1.4-BG-20`'s scope. `SkyEntityType.BoneSerpent` is carried in the
-//! enum but `AmbientSky.Spawn` has no case for it
-//! (`AmbientSky.cs:1425-1537`) — the dead path is preserved, not "fixed".
+//! enum but `AmbientSky.Spawn` has no entity case for it
+//! (`AmbientSky.cs:1425-1537`) — it creates nothing yet still runs the
+//! activation tail (`:1533-1536`).
 
 use glam::Vec2;
 use tr_core::tile_light::FastRandom;
@@ -100,6 +101,12 @@ pub(crate) struct AmbienceCtx<'a> {
     /// `FindPlayerThatCanSeeBackgroundAmbience` pick, or the relayed packet's
     /// player on a client (`NetAmbienceModule.cs:34`).
     pub player_id: u8,
+    /// `AnActiveSkyConflictsWithAmbience()` (`AmbientSky.cs:1362-1369`): a
+    /// `MoonLord` or `MonolithMoonLord` sky is active (`IsActive` =
+    /// `_isActive || _fadeOpacity > 0.001`, `MoonLordSky.cs:105-112`). While
+    /// set, `AmbientSky.Update` deactivates the sky (`:1383-1386`) and
+    /// `Spawn`'s tail skips `Activate` (`:1533-1536`, A09-0039).
+    pub ambience_conflict: bool,
 }
 
 /// One ambient sky entity: the `SkyEntity` base fields (`AmbientSky.cs:19-33`)
@@ -380,10 +387,13 @@ impl SkyEntity {
                     return;
                 };
                 if state == 1 {
-                    // `ZigzagMove` (`:1274-1277`).
+                    // `ZigzagMove` (`:1299-1302`): the argument is f32, the
+                    // cosine runs in `double` (`Math.Cos(double)`), then the
+                    // result is cast to float before `* _waviness` (A09-0223).
+                    let arg = (frame_count as f32 / 1200.0 * std::f32::consts::TAU) as f64;
                     self.velocity = Vec2::new(
                         direction as f32 * 3.0,
-                        (frame_count as f32 / 1200.0 * std::f32::consts::TAU).cos() * waviness,
+                        (arg.cos() as f32) * waviness,
                     );
                 } else {
                     // `ChasePlayerTop` (`:1279-1288`).
@@ -480,10 +490,11 @@ impl SkyEntity {
 
 /// One `Main.player[]` entry the `AmbienceServer` scheduler reads
 /// (`AmbienceServer.cs:87-187`): the active flag, `player.Center` (the
-/// `VirtualCamera` spawn anchor) and `position.Y` (the height gates). `local`
-/// marks the port's local player — its `Zone*` flags are the scene-metrics
-/// fields on [`AmbienceCtx`]; a remote peer snapshot (`PlayerNet`) carries no
-/// zone flags, so the per-player secondary conditions read `false` for it.
+/// `VirtualCamera` spawn anchor), `position.Y` (the height gates) and the
+/// six `Zone*` flags read by the secondary spawn conditions
+/// (`AmbienceServer.cs:77-84`): the local slot's come from the scene
+/// metrics, a remote peer's from its `36 SyncPlayerZone` state
+/// (`PlayerNet.zone`, a09-0037).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AmbiencePlayer {
     /// `Player.whoAmI` (host slot id; the local fallback uses 0).
@@ -494,8 +505,18 @@ pub(crate) struct AmbiencePlayer {
     pub center: Vec2,
     /// `Player.position.Y` (hitbox top, `AmbienceServer.cs:191`).
     pub y: f32,
-    /// This entry is the port's local player (its zones live on the ctx).
-    pub local: bool,
+    /// `Player.ZoneDesert` (`zone2[5]`), `AmbienceServer.cs:77`.
+    pub zone_desert: bool,
+    /// `Player.ZoneHallow` (`zone1[2]`), `AmbienceServer.cs:78,80,81`.
+    pub zone_hallow: bool,
+    /// `Player.ZoneBeach` (`zone3[5]`), `AmbienceServer.cs:79`.
+    pub zone_beach: bool,
+    /// `Player.ZoneCorrupt` (`zone1[1]`), `AmbienceServer.cs:82`.
+    pub zone_corrupt: bool,
+    /// `Player.ZoneCrimson` (`zone1[6]`), `AmbienceServer.cs:83`.
+    pub zone_crimson: bool,
+    /// `Player.ZoneJungle` (`zone1[4]`), `AmbienceServer.cs:84`.
+    pub zone_jungle: bool,
 }
 
 /// The `AmbientSky : CustomSky` manager (`AmbientSky.cs:16-1538`) plus the
@@ -771,28 +792,38 @@ impl Ambience {
 
     /// `Main._mainThreadActions` consume (`Main.cs:17040-17047`,
     /// `:17063-17065`): `NetAmbienceModule.Deserialize` queues
-    /// `AmbientSky.Spawn(player, type, seed)` and it runs AFTER `DoUpdate`, so
-    /// the constructors read the end-of-tick player/wind/time state
-    /// (c0111). The queued player id resolves its spawn anchor
-    /// (`Main.player[playerId]` `Center`/`position.Y`); the fallback keeps
-    /// the ctx fields (local-only tests).
+    /// `AmbientSky.Spawn(Main.player[playerId], type, seed)` and it runs AFTER
+    /// `DoUpdate`, so the constructors read the end-of-tick player/wind/time
+    /// state (c0111). The queued player id resolves its spawn anchor
+    /// (`Main.player[playerId]` `Center`/`position.Y`). A slot missing from
+    /// the snapshot is the C# inactive/never-synced `Main.player[playerId]`
+    /// body at `position (0,0)` (`Center = width/2, height/2`) and keeps the
+    /// packet's `whoAmI` — never the local player (A09-0224).
     pub(crate) fn drain_pending_spawns(&mut self, ctx: &AmbienceCtx) {
         if self.pending_spawns.is_empty() {
             return;
         }
         for (ty, seed, player_id) in std::mem::take(&mut self.pending_spawns) {
-            let chosen = player_id.and_then(|id| self.players.iter().find(|p| p.id == id).copied());
-            let (spawn_ctx, who) = match chosen {
-                Some(p) => (
-                    AmbienceCtx {
-                        player_center: p.center,
-                        player_y: p.y,
-                        player_id: p.id as u8,
-                        ..*ctx
-                    },
-                    p.id as u8,
-                ),
-                None => (*ctx, ctx.player_id),
+            let who = player_id.unwrap_or(ctx.player_id as u32) as u8;
+            let anchor = player_id
+                .and_then(|id| self.players.iter().find(|p| p.id == id).copied())
+                .unwrap_or(AmbiencePlayer {
+                    id: who as u32,
+                    active: false,
+                    center: Vec2::new(crate::player::WIDTH * 0.5, crate::player::HEIGHT * 0.5),
+                    y: 0.0,
+                    zone_desert: false,
+                    zone_hallow: false,
+                    zone_beach: false,
+                    zone_corrupt: false,
+                    zone_crimson: false,
+                    zone_jungle: false,
+                });
+            let spawn_ctx = AmbienceCtx {
+                player_center: anchor.center,
+                player_y: anchor.y,
+                player_id: who,
+                ..*ctx
             };
             self.spawn_for(&spawn_ctx, ty, seed, who);
         }
@@ -806,13 +837,21 @@ impl Ambience {
     /// `_frameCounter++` does not run for the remaining `dayRate` iterations
     /// nor for later ticks until the next `Spawn`.
     fn tick_entities(&mut self, ctx: &AmbienceCtx) {
-        // The `MoonLord`/`MonolithMoonLord` conflict (`:1350-1353`) has no
-        // ported counterpart sky yet — those skies cannot run in M1.
+        // `AmbientSky.cs:1378-1399`: `_frameCounter++` runs first, then a
+        // conflicting `MoonLord`/`MonolithMoonLord` sky deactivates Ambience
+        // (`:1383-1386`) WITHOUT skipping this call's entity walk — the
+        // C# `foreach` over `_entities` runs regardless of `_isActive`, and
+        // `SkyManager.Update` removes the sky from `_activeSkies` only after
+        // the call (`SkyManager.cs:38-42`), so later `dayRate` iterations
+        // and later ticks are frozen until a new `Spawn` activates it.
         for _ in 0..ctx.day_rate.max(1) {
             if !self.sky_active {
                 break;
             }
             self.frame_counter += 1;
+            if ctx.ambience_conflict {
+                self.sky_active = false;
+            }
             let frame_count = self.frame_counter;
             for entity in &mut self.entities {
                 // The Lost Kite's storm frame rate (`:268-271`).
@@ -833,9 +872,11 @@ impl Ambience {
                     entity.start_fading_out(frame_count);
                 }
             }
+            let before = self.entities.len();
             self.entities.retain(|e| e.is_active);
-            if self.entities.is_empty() {
-                // `:1394-1397`: an empty entity list deactivates the sky.
+            if before > 0 && self.entities.is_empty() {
+                // `:1391-1397`: only removing an inactive entity can empty the
+                // list; an already-empty active sky has no removal branch.
                 self.sky_active = false;
             }
         }
@@ -897,7 +938,7 @@ impl Ambience {
             .iter()
             .copied()
             .filter(|ty| {
-                secondary_zone(*ty).is_some_and(|zone| self.secondary_holds(zone, ctx, &player))
+                secondary_zone(*ty).is_some_and(|zone| self.secondary_holds(zone, &player))
                     && self.height_gate_at(*ty, ctx, player.y)
             })
             .collect();
@@ -909,8 +950,7 @@ impl Ambience {
                 .copied()
                 .filter(|ty| {
                     self.height_gate_at(*ty, ctx, player.y)
-                        && secondary_zone(*ty)
-                            .map_or(true, |zone| self.secondary_holds(zone, ctx, &player))
+                        && secondary_zone(*ty).map_or(true, |zone| self.secondary_holds(zone, &player))
                 })
                 .collect()
         };
@@ -1001,7 +1041,12 @@ impl Ambience {
                 active: true,
                 center: ctx.player_center,
                 y: ctx.player_y,
-                local: true,
+                zone_desert: ctx.zone_desert,
+                zone_hallow: ctx.zone_hallow,
+                zone_beach: ctx.zone_beach,
+                zone_corrupt: ctx.zone_corrupt,
+                zone_crimson: ctx.zone_crimson,
+                zone_jungle: ctx.zone_jungle,
             }]
         } else {
             self.players.clone()
@@ -1017,20 +1062,11 @@ impl Ambience {
     }
 
     /// `_secondarySpawnConditionsPerPlayer[type](player)` (`:77-84`, `:117`,
-    /// `:121`): the chosen player's `Zone*` flags. The local player's zones
-    /// are the scene-metrics fields on the ctx; a remote peer snapshot carries
-    /// no zone flags, so its secondary conditions read `false`.
-    fn secondary_holds(
-        &self,
-        zone: fn(&AmbienceCtx) -> bool,
-        ctx: &AmbienceCtx,
-        player: &AmbiencePlayer,
-    ) -> bool {
-        if player.local {
-            zone(ctx)
-        } else {
-            false
-        }
+    /// `:121`): the chosen player's own `Zone*` flags — the local slot's come
+    /// from the scene metrics, a remote peer's from its `36 SyncPlayerZone`
+    /// state (`PlayerNet.zone`, a09-0037/a09-0038).
+    fn secondary_holds(&self, zone: fn(&AmbiencePlayer) -> bool, player: &AmbiencePlayer) -> bool {
+        zone(player)
     }
 
     /// `IsPlayerInAPlaceWhereTheyCanSeeAmbience` (`:181-188`): the sky band or
@@ -1104,11 +1140,6 @@ impl Ambience {
         seed: i32,
         player: u8,
     ) {
-        if ty == BoneSerpent {
-            // No case in `AmbientSky.Spawn` (`:1425-1537`): the packet is
-            // silently ignored, exactly as the original does.
-            return;
-        }
         // `NetAmbienceModule.Deserialize` (`:27-37`): a Remix world ignores
         // the packet before `AmbientSky.Spawn`. The scheduler already consumed
         // the seed, so only the entity is dropped.
@@ -1150,6 +1181,8 @@ impl Ambience {
                 .entities
                 .push(spawn_eoc(&mut random, ctx, EocVariant::Crimera)),
             Hellbats => append_group(&mut self.entities, &mut random, ctx, GroupKind::HellBats),
+            // No `Spawn` case (`:1425-1537`): create nothing, then fall
+            // through to the activation tail (`:1533-1536`).
             BoneSerpent => {}
         }
         // `AmbienceServer.SpawnForPlayer` -> `BroadcastOrLoopback`
@@ -1172,8 +1205,11 @@ impl Ambience {
         self.entities.truncate(500);
         // `AmbientSky.Spawn`'s tail (`:1533-1536`): `SkyManager.Instance.Activate("Ambience")`
         // sets `_isActive`, so the next `SkyManager.Update` walks the sky and
-        // advances `_frameCounter` (`AmbientSky.cs:1371-1382`).
-        self.sky_active = true;
+        // advances `_frameCounter` (`AmbientSky.cs:1371-1382`) — only while no
+        // conflicting `MoonLord`/`MonolithMoonLord` sky is active (A09-0039).
+        if !ctx.ambience_conflict {
+            self.sky_active = true;
+        }
     }
 }
 
@@ -1203,15 +1239,16 @@ pub(crate) fn parse_sky_entity_type(name: &str) -> Option<SkyEntityType> {
     })
 }
 
-/// The `_secondarySpawnConditionsPerPlayer` table (`:77-84`) as zone lookups.
-fn secondary_zone(ty: SkyEntityType) -> Option<fn(&AmbienceCtx) -> bool> {
+/// The `_secondarySpawnConditionsPerPlayer` table (`:77-84`) as zone lookups
+/// on the chosen player's own entry (a09-0037).
+fn secondary_zone(ty: SkyEntityType) -> Option<fn(&AmbiencePlayer) -> bool> {
     match ty {
-        Vulture => Some(|c: &AmbienceCtx| c.zone_desert),
-        PixiePosse | Gastropods | Pegasus => Some(|c: &AmbienceCtx| c.zone_hallow),
-        Seagulls => Some(|c: &AmbienceCtx| c.zone_beach),
-        EaterOfSouls => Some(|c: &AmbienceCtx| c.zone_corrupt),
-        Crimera => Some(|c: &AmbienceCtx| c.zone_crimson),
-        Bats => Some(|c: &AmbienceCtx| c.zone_jungle),
+        Vulture => Some(|p: &AmbiencePlayer| p.zone_desert),
+        PixiePosse | Gastropods | Pegasus => Some(|p: &AmbiencePlayer| p.zone_hallow),
+        Seagulls => Some(|p: &AmbiencePlayer| p.zone_beach),
+        EaterOfSouls => Some(|p: &AmbiencePlayer| p.zone_corrupt),
+        Crimera => Some(|p: &AmbiencePlayer| p.zone_crimson),
+        Bats => Some(|p: &AmbiencePlayer| p.zone_jungle),
         _ => None,
     }
 }
@@ -1299,6 +1336,15 @@ fn base_fading(fade_in: f32, fade_out: f32, brightness: f32, framing_speed: i32)
         net_player: 0,
         net_sent: false,
     }
+}
+
+/// A09-0314 test hook: one fresh relayable entity (`net_sent == false`) for
+/// the ambience spawn relay assertions in `netglue.rs`.
+#[cfg(test)]
+pub(crate) fn test_entity(kind: SkyKind) -> SkyEntity {
+    let mut e = base_fading(60.0, 60.0, 1.0, 0);
+    e.kind = kind;
+    e
 }
 
 /// The shared screen-space spawn prologue for the single-flier family
@@ -1583,9 +1629,12 @@ fn spawn_meteor(random: &mut FastRandom, ctx: &AmbienceCtx) -> SkyEntity {
     // `angle = PI/4 + NextFloat() * PI/2`; `num = (worldSurface*16) / dir.y`
     // and the velocity is `dir * (num / 1200)` (`:1300-1303`) — the vertical
     // leg always covers the surface column in 1200 ticks.
+    // `ToRotationVector2` (`Utils.cs`): `(float)Math.Cos(f)`, `(float)Math.Sin(f)`
+    // — f64 trig rounded to f32 (A09-0223).
     let angle = std::f32::consts::FRAC_PI_4 + random.next_float() * std::f32::consts::FRAC_PI_2;
     let surface_px = ctx.world.world_surface as f32 * 16.0;
-    let dir = Vec2::from_angle(angle);
+    let (sin_a, cos_a) = (angle as f64).sin_cos();
+    let dir = Vec2::new(cos_a as f32, sin_a as f32);
     e.velocity = dir * (surface_px / dir.y / 1200.0);
     const RANGE: i32 = 100;
     e.position = ctx.player_center
@@ -1877,6 +1926,7 @@ mod tests {
             player_y,
             day_rate: 1,
             player_id: 0,
+            ambience_conflict: false,
         }
     }
 
@@ -2193,6 +2243,26 @@ mod tests {
         let mut amb = Ambience::new();
         amb.spawn(&ctx(&world, true, SURFACE_Y), BoneSerpent, 1);
         assert!(amb.entities.is_empty());
+    }
+
+    /// A09-0225: `AmbientSky.Spawn` has no switch case for BoneSerpent, but
+    /// the activation tail (`:1533-1536`) still runs; the empty active sky
+    /// keeps incrementing `_frameCounter` because `:1394-1397` only fires
+    /// when an inactive entity is removed from a non-empty list.
+    #[test]
+    fn a09_0225_bone_serpent_spawn_activates_the_sky_tail() {
+        let world = test_world();
+        let c = ctx(&world, true, SURFACE_Y);
+        let mut amb = Ambience::new();
+        amb.updates_until_next_attempt = i32::MAX;
+        amb.spawn(&c, BoneSerpent, 1);
+        assert!(amb.entities.is_empty());
+        assert!(amb.is_active(), "tail activates AmbientSky (`:1533-1536`)");
+        for _ in 0..5 {
+            amb.update_entities(1.0 / 60.0, &c);
+        }
+        assert!(amb.is_active(), "empty list has no removal branch");
+        assert_eq!(amb.frame_counter, 5, "_frameCounter advances while active");
     }
 
     #[test]
@@ -2604,8 +2674,30 @@ mod tests {
         // Two visible players: local at the surface, a remote peer in the
         // underworld band (sees ambience, but fails the sky height gate).
         amb.set_players(vec![
-            AmbiencePlayer { id: 0, active: true, center: c.player_center, y: SURFACE_Y, local: true },
-            AmbiencePlayer { id: 1, active: true, center: Vec2::new(500.0, HELL_Y), y: HELL_Y, local: false },
+            AmbiencePlayer {
+                id: 0,
+                active: true,
+                center: c.player_center,
+                y: SURFACE_Y,
+                zone_desert: false,
+                zone_hallow: false,
+                zone_beach: false,
+                zone_corrupt: false,
+                zone_crimson: false,
+                zone_jungle: false,
+            },
+            AmbiencePlayer {
+                id: 1,
+                active: true,
+                center: Vec2::new(500.0, HELL_Y),
+                y: HELL_Y,
+                zone_desert: false,
+                zone_hallow: false,
+                zone_beach: false,
+                zone_corrupt: false,
+                zone_crimson: false,
+                zone_jungle: false,
+            },
         ]);
         // The visible-player pick draws Next(2), not Next(1).
         let mut rng = UnifiedRandom::new(21);
@@ -3044,6 +3136,279 @@ mod tests {
             amb.updates_until_next_attempt, 1234,
             "the scheduler countdown is untouched by the entity-only path"
         );
+    }
+
+    /// A09-0037: `_secondarySpawnConditionsPerPlayer[type](player)`
+    /// (`AmbienceServer.cs:77-84,117,121`) reads the CHOSEN player's own
+    /// `Zone*` flags. A remote peer's flags now come from its synced
+    /// `36 SyncPlayerZone` state (`PlayerNet.zone`) instead of `false`.
+    #[test]
+    fn a09_0037_remote_player_zone_flags_drive_the_secondary_pool() {
+        let world = test_world();
+        let mut amb = Ambience::new();
+        let c = ctx(&world, true, SURFACE_Y);
+        // The local player sits between the bands (not visible); the remote
+        // desert peer is the only visible player, so the pick is forced to it.
+        let between = (SURFACE_Y + 1600.0 + 100.0).min(HELL_Y - 100.0);
+        amb.set_players(vec![
+            AmbiencePlayer {
+                id: 0,
+                active: true,
+                center: c.player_center,
+                y: between,
+                zone_desert: false,
+                zone_hallow: false,
+                zone_beach: false,
+                zone_corrupt: false,
+                zone_crimson: false,
+                zone_jungle: false,
+            },
+            AmbiencePlayer {
+                id: 1,
+                active: true,
+                center: Vec2::new(500.0, SURFACE_Y),
+                y: SURFACE_Y,
+                zone_desert: true,
+                zone_hallow: false,
+                zone_beach: false,
+                zone_corrupt: false,
+                zone_crimson: false,
+                zone_jungle: false,
+            },
+        ]);
+        // A seed whose priority arm wins (`Next(5) >= 3`).
+        let seed = (1..)
+            .find(|&s| {
+                let mut r = UnifiedRandom::new(s);
+                let _ = r.next_range(600, 7200);
+                let _ = r.next_max(1);
+                r.next_max(5) >= 3
+            })
+            .expect("a priority-arm seed exists");
+        amb.updates_until_next_attempt = 0;
+        let mut rng = UnifiedRandom::new(seed);
+        amb.update(1.0 / 60.0, &c, &mut rng);
+        // Census twin: reset, visible pick Next(1), Next(5), pool Next(1),
+        // relay seed Next() — the secondary pool was non-empty, so `Next(5)`
+        // was paid exactly as in C#.
+        let mut twin = UnifiedRandom::new(seed);
+        let _ = twin.next_range(600, 7200);
+        let _ = twin.next_max(1);
+        let _ = twin.next_max(5);
+        let _ = twin.next_max(1);
+        let _ = twin.next();
+        assert_eq!(
+            rng, twin,
+            "the remote ZoneDesert keeps the secondary pool non-empty (Next(5) paid)"
+        );
+        assert_eq!(amb.entities.len(), 1);
+        assert!(
+            matches!(amb.entities[0].kind, SkyKind::Vulture),
+            "the remote player's ZoneDesert selects Vulture: {:?}",
+            amb.entities[0].kind
+        );
+        assert_eq!(amb.entities[0].net_player, 1, "anchored to the remote slot");
+    }
+
+    /// A09-0038: the six `Player.Zone*` bits (`Player.cs:3426-3676`) gate
+    /// their own secondary type; for a remote entry they are its synced
+    /// `36 SyncPlayerZone` bits and the local ctx's scene-metric zones do not
+    /// leak into them.
+    #[test]
+    fn a09_0038_remote_player_zone_bits_gate_each_secondary_type() {
+        let world = test_world();
+        let amb = Ambience::new();
+        let mut c = ctx(&world, true, SURFACE_Y);
+        // All local ctx zones are ON: they must not leak into a remote entry.
+        c.zone_desert = true;
+        c.zone_hallow = true;
+        c.zone_beach = true;
+        c.zone_corrupt = true;
+        c.zone_crimson = true;
+        c.zone_jungle = true;
+        let remote = |zone_desert,
+                      zone_hallow,
+                      zone_beach,
+                      zone_corrupt,
+                      zone_crimson,
+                      zone_jungle| AmbiencePlayer {
+            id: 1,
+            active: true,
+            center: Vec2::ZERO,
+            y: SURFACE_Y,
+            zone_desert,
+            zone_hallow,
+            zone_beach,
+            zone_corrupt,
+            zone_crimson,
+            zone_jungle,
+        };
+        let none = remote(false, false, false, false, false, false);
+        for ty in [
+            Vulture,
+            PixiePosse,
+            Gastropods,
+            Pegasus,
+            Seagulls,
+            EaterOfSouls,
+            Crimera,
+            Bats,
+        ] {
+            let zone = secondary_zone(ty).expect("secondary type");
+            assert!(
+                !amb.secondary_holds(zone, &none),
+                "{ty:?} must not read the local ctx zones"
+            );
+        }
+        let cases = [
+            (Vulture, remote(true, false, false, false, false, false)),
+            (PixiePosse, remote(false, true, false, false, false, false)),
+            (Gastropods, remote(false, true, false, false, false, false)),
+            (Pegasus, remote(false, true, false, false, false, false)),
+            (Seagulls, remote(false, false, true, false, false, false)),
+            (EaterOfSouls, remote(false, false, false, true, false, false)),
+            (Crimera, remote(false, false, false, false, true, false)),
+            (Bats, remote(false, false, false, false, false, true)),
+        ];
+        for (ty, p) in cases {
+            let zone = secondary_zone(ty).expect("secondary type");
+            assert!(
+                amb.secondary_holds(zone, &p),
+                "{ty:?} must read the remote zone bit"
+            );
+        }
+        for ty in [BirdsV, Eyeball, Hellbats, Meteor] {
+            assert!(secondary_zone(ty).is_none(), "{ty:?} has no secondary condition");
+        }
+    }
+
+    /// A09-0039: `AnActiveSkyConflictsWithAmbience` (`AmbientSky.cs:1362-1369`)
+    /// — while `MoonLord` or `MonolithMoonLord` is active, `AmbientSky.Update`
+    /// deactivates the sky (`:1383-1386`) but still walks `_entities` once in
+    /// that call, and `Spawn`'s tail (`:1533-1536`) skips `Activate`.
+    #[test]
+    fn a09_0039_conflicting_sky_deactivates_ambience_and_blocks_activate() {
+        let world = test_world();
+        let mut amb = Ambience::new();
+        let c = ctx(&world, true, SURFACE_Y);
+        amb.updates_until_next_attempt = i32::MAX;
+        amb.spawn(&c, BirdsV, 5);
+        assert!(amb.is_active(), "no conflict: Spawn activates");
+        // First tick initialises `spawned_at` (opacity stays 0); a warm-up tick
+        // makes the opacity ramp observable on the conflict tick.
+        amb.update_entities(1.0 / 60.0, &c);
+        let before_frame = amb.frame_counter;
+        let before_opacity = amb.entities[0].opacity;
+        let mut conflict = c;
+        conflict.ambience_conflict = true;
+        // The conflict tick still ticks `_frameCounter` and walks the entity
+        // (opacity ramps), then the sky is inactive and undrawn.
+        amb.update_entities(1.0 / 60.0, &conflict);
+        assert!(!amb.is_active(), "conflict calls Deactivate (`:1385`)");
+        assert_eq!(amb.frame_counter, before_frame + 1, "the conflict tick still ticks");
+        assert!(
+            amb.entities[0].opacity > before_opacity,
+            "the entity walk still ran this call"
+        );
+        assert!(amb.draw_entities().is_empty(), "a deactivated sky is not drawn");
+        // Later ticks freeze while the sky is out of `_activeSkies`.
+        amb.update_entities(5.0 / 60.0, &conflict);
+        assert_eq!(
+            amb.frame_counter,
+            before_frame + 1,
+            "inactive sky freezes _frameCounter"
+        );
+        assert_eq!(amb.entities.len(), 1, "Deactivate keeps _entities");
+        // A spawn during the conflict constructs the entity but does not
+        // activate the sky (`:1533` `!AnActiveSkyConflictsWithAmbience()`).
+        amb.spawn(&conflict, BirdsV, 9);
+        assert!(!amb.is_active(), "conflict skips the Spawn Activate tail");
+        assert_eq!(amb.entities.len(), 2);
+        // Once the conflict clears, the next Spawn re-activates the sky and
+        // the frozen entities resume from the old frame counter.
+        amb.spawn(&c, BirdsV, 5);
+        assert!(amb.is_active(), "conflict cleared: Spawn activates");
+        amb.update_entities(1.0 / 60.0, &c);
+        assert_eq!(amb.frame_counter, before_frame + 2);
+    }
+
+    /// A09-0223: `AmbientSky.cs:1301` (`ZigzagMove`) and `:1325`
+    /// (`MeteorSkyEntity` `ToRotationVector2`) compute `Math.Cos`/`Math.Sin`
+    /// in double and cast the result to float; f32 trig differs by 1 ulp.
+    #[test]
+    fn a09_0223_sky_trig_rounds_f64_math_to_f32() {
+        let world = test_world();
+        let c = ctx(&world, true, SURFACE_Y);
+        // Frame 155: f32 cosf = 0x3f303802, (float)Math.Cos = 0x3f303801.
+        let mut e = spawn_eoc(&mut FastRandom::new(1), &c, EocVariant::Eyeball);
+        e.state = EntityState::Eoc {
+            state: 1,
+            direction: 1,
+            waviness: 1.0,
+        };
+        e.update_velocity(155, &c);
+        let arg = (155.0f32 / 1200.0 * std::f32::consts::TAU) as f64;
+        assert_eq!(e.velocity.y.to_bits(), (arg.cos() as f32).to_bits());
+        assert_eq!(
+            e.velocity.y.to_bits(),
+            0x3f30_3801,
+            "f64 cos rounded to f32, not the f32 cosf result"
+        );
+
+        // Meteor seed 118: `(float)Math.Cos(f)` / `(float)Math.Sin(f)`.
+        let seed = 118u64;
+        let e = spawn_meteor(&mut FastRandom::new(seed), &c);
+        let mut r = FastRandom::new(seed);
+        let _flip = r.next(2);
+        let _depth = r.next_float();
+        let angle = std::f32::consts::FRAC_PI_4 + r.next_float() * std::f32::consts::FRAC_PI_2;
+        let (sin_a, cos_a) = (angle as f64).sin_cos();
+        let dir = Vec2::new(cos_a as f32, sin_a as f32);
+        assert_eq!(dir.x.to_bits(), 0x3f2a_ae67, "f64 cos rounded to f32");
+        let surface_px = world.world_surface as f32 * 16.0;
+        let expected = dir * (surface_px / dir.y / 1200.0);
+        assert_eq!(e.velocity.x.to_bits(), expected.x.to_bits());
+        assert_eq!(e.velocity.y.to_bits(), expected.y.to_bits());
+    }
+
+    /// A09-0224: a relayed `82` ambience packet names its
+    /// `Main.player[playerId]` anchor (`NetAmbienceModule.cs:34-37`). When
+    /// that slot is missing from the snapshot the port uses the inactive
+    /// `new Player()` body at `(0,0)` (`Center = width/2, height/2`) with the
+    /// packet's `whoAmI` — never the local player.
+    #[test]
+    fn a09_0224_missing_spawn_slot_keeps_packet_player_and_neutral_anchor() {
+        let world = test_world();
+        let mut c = ctx(&world, true, SURFACE_Y);
+        c.player_id = 0;
+        let mut amb = Ambience::new();
+        amb.set_players(vec![AmbiencePlayer {
+            id: 0,
+            active: true,
+            center: c.player_center,
+            y: SURFACE_Y,
+            zone_desert: false,
+            zone_hallow: false,
+            zone_beach: false,
+            zone_corrupt: false,
+            zone_crimson: false,
+            zone_jungle: false,
+        }]);
+        // Player 7 is not in the snapshot (e.g. its `14 PlayerActive false`
+        // raced the packet): the spawn must not anchor to local player 0.
+        amb.queue_spawn(BirdsV, 5, 7);
+        amb.drain_pending_spawns(&c);
+        assert_eq!(amb.entities.len(), 1);
+        let e = &amb.entities[0];
+        assert_eq!(e.net_player, 7, "the packet's player id is kept");
+        let mut neutral = c;
+        neutral.player_center = Vec2::new(crate::player::WIDTH * 0.5, crate::player::HEIGHT * 0.5);
+        neutral.player_y = 0.0;
+        let expected = spawn_birds_pack(&mut FastRandom::new(5), &neutral);
+        assert_eq!(e.position, expected.position, "anchored to the zeroed slot body");
+        assert_eq!(e.depth, expected.depth);
+        let local = spawn_birds_pack(&mut FastRandom::new(5), &c);
+        assert_ne!(e.position, local.position, "not anchored to the local player");
     }
 }
 

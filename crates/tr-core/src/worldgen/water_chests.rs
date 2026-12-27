@@ -90,12 +90,13 @@ pub(crate) fn pass_water_chests<'p, 'h>(
                     gv.desert_hive_high, gv.desert_hive_low,
                     &mut gv.hell_chest, &gv.hell_chest_item, rng,
                 ) {
-                    super::chest_stock::stock_placed_chest_plain_flag12(
+                    super::chest_stock::stock_placed_chest_resolved(
                         // A10-0006 / WorldGen.cs:36545,36647: pass the core's resolved
                         // main (getGood 52 override), not the caller's preset only.
+                        // A10-0040: carry the core-resolved flag2 too.
                         world, stock.as_deref_mut(), rng, p.x, p.y, p.style, p.style, p.kind,
                         p.main_item,
-                        false, Some(p.plain_wood), p.flag12,
+                        false, Some(p.plain_wood), p.flag12, p.flag2,
                     );
                     flag = true;
                 }
@@ -168,9 +169,9 @@ pub(crate) fn pass_water_chests<'p, 'h>(
                 gv.desert_hive_high, gv.desert_hive_low,
                 &mut gv.hell_chest, &gv.hell_chest_item, rng,
             ) {
-                super::chest_stock::stock_placed_chest_plain_flag12(
+                super::chest_stock::stock_placed_chest_resolved(
                     world, stock.as_deref_mut(), rng, p.x, p.y, p.style, p.style, p.kind, p.main_item,
-                    false, Some(p.plain_wood), p.flag12,
+                    false, Some(p.plain_wood), p.flag12, p.flag2,
                 );
                 flag2 = true;
             }
@@ -204,9 +205,9 @@ pub(crate) fn pass_water_chests<'p, 'h>(
                 gv.desert_hive_high, gv.desert_hive_low,
                 &mut gv.hell_chest, &gv.hell_chest_item, rng,
             ) {
-                super::chest_stock::stock_placed_chest_plain_flag12(
+                super::chest_stock::stock_placed_chest_resolved(
                     world, stock.as_deref_mut(), rng, p.x, p.y, p.style, p.style, p.kind, p.main_item,
-                    false, Some(p.plain_wood), p.flag12,
+                    false, Some(p.plain_wood), p.flag12, p.flag2,
                 );
                 flag2 = true;
             }

@@ -71,9 +71,10 @@
 //! `!flag2` term.
 //! PORTED (drain a04-s043-1): the type-1 paint tint (`NPC.cs:61272-61388`) —
 //! the solid-tile-under-`Bottom+1` scan + the 24 content-slime arms lerp the
-//! live `Npc::color` (the draw's `GetColor` overlay). STILL DEFERRED
-//! (crossfile seams): the `_givenName` rows, the dust/gore/minion BODIES
-//! (`DustRng`/`NewNPC`) and the web/herb world edits.
+//! live `Npc::color` (the draw's `GetColor` overlay). PORTED (A02-0117): the
+//! `_givenName` rows (`NPC.cs:61459-61704`) write `Npc::given_name` through
+//! `lang::text("SpecialNPCName.*")`. STILL DEFERRED (crossfile seams): the
+//! dust/gore/minion BODIES (`DustRng`/`NewNPC`) and the web/herb world edits.
 //!
 //! PORTED (tier1-crithigh-02): the four spike shooters 535/658/659/204
 //! (`NPC.cs:61916-62156`) — 605/920/921/176 with their cooldowns, the expert
@@ -1295,8 +1296,9 @@ fn ai_001_slimes_impl(
     // block. The STAT/EFFECT rows are ported here; the rows that spawn dust /
     // gore / minions need the `npc.rs` fx seams and stay deferred — their
     // primary `Main.rand` GATE draw is still consumed in-arm (the 81/147/184
-    // "gate kept, body skipped" convention). `_givenName` is the
-    // localization seam (deferred).
+    // "gate kept, body skipped" convention). The `_givenName` rows
+    // (`NPC.cs:61459-61704`, A02-0117) write `npc.given_name` via
+    // `lang::text("SpecialNPCName.*")` in the matching arm.
     let no_traps = world.seeds.contains(tr_core::seeds::SeedFlags::NO_TRAPS);
     let get_good = world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
     // The C# rows read `NPC.gravity` (the field `UpdateNPC_UpdateGravity`
@@ -1434,25 +1436,38 @@ fn ai_001_slimes_impl(
                     ],
                 ));
                 npc.extra_value = 0;
+                // A02-0117 / :61458-61480 — the ore slimes' `_givenName` rows.
+                npc.given_name = crate::lang::text(match item {
+                    364 => "SpecialNPCName.CobaltSlime",
+                    1104 => "SpecialNPCName.PalladiumSlime",
+                    365 => "SpecialNPCName.MythrilSlime",
+                    1105 => "SpecialNPCName.OrichalcumSlime",
+                    366 => "SpecialNPCName.AdamantiteSlime",
+                    _ => "SpecialNPCName.TitaniumSlime", // 1106
+                });
             }
             2 => {
                 // :61482-61489 — the Dirt Slime's +9 cadence on the ground.
+                npc.given_name = crate::lang::text("SpecialNPCName.DirtSlime"); // `:61484`
                 if npc.vy == 0.0 {
                     npc.ai[0] += 9.0;
                 }
             }
             9 => {
                 // :61490-61494 — the Wood Slime's defense row.
+                npc.given_name = crate::lang::text("SpecialNPCName.WoodSlime"); // `:61492`
                 npc.defense_override = Some(def_defense + 16);
             }
             3 if npc.vy != 0.0 => {
                 // :61495-61502 — the Stone Slime's faster fall.
+                npc.given_name = crate::lang::text("SpecialNPCName.StoneSlime"); // `:61497`
                 if npc.vy > 0.0 {
                     npc.vy += gravity * 2.0;
                 }
             }
             751 if npc.vy != 0.0 => {
                 // :61503-61507 — the Cloud Slime's lift.
+                npc.given_name = crate::lang::text("SpecialNPCName.CloudSlime"); // `:61505`
                 npc.vy -= gravity * 0.6;
             }
             150 => {
@@ -1466,6 +1481,7 @@ fn ai_001_slimes_impl(
                 // port's net_mode is 0). The AI holds `&World`, so the write
                 // queues on `Npc::wants_slime_web` for the sim's slot-turn
                 // drain (audit 4 c10317).
+                npc.given_name = crate::lang::text("SpecialNPCName.WebSlime"); // `:61510`
                 if ctx.net_mode != 1 && rng.next_max(120) == 0 {
                     let num12 = rng.next_range(
                         (npc.x / 16.0) as i32,
@@ -1482,20 +1498,24 @@ fn ai_001_slimes_impl(
             }
             3086 => {
                 // :61525-61530 — the Granite Slime.
+                npc.given_name = crate::lang::text("SpecialNPCName.GraniteSlime"); // `:61527`
                 npc.defense_override = Some(def_defense + 16);
                 npc.kb_resist_override = Some(0.0);
             }
             3081 => {
                 // :61531-61536 — the Marble Slime.
+                npc.given_name = crate::lang::text("SpecialNPCName.MarbleSlime"); // `:61533`
                 npc.defense_override = Some(def_defense + 16);
                 npc.kb_resist_override = Some(0.0);
             }
             147 => {
                 // :61537-61541 — the Spike Slime's double contact damage.
+                npc.given_name = crate::lang::text("SpecialNPCName.SpikeSlime"); // `:61539`
                 npc.damage_override = Some(def_damage * 2);
             }
             8 if get_good => {
                 // :61542-61550 — the Torch Slime.
+                npc.given_name = crate::lang::text("SpecialNPCName.TorchSlime"); // `:61544`
                 npc.buffs.add_buff(24, 216000);
                 npc.buffs.buff_immune[323] = true;
                 npc.buffs.buff_immune[44] = true;
@@ -1507,19 +1527,23 @@ fn ai_001_slimes_impl(
                 // `NextVector2FromRectangle(Hitbox)` = 2 `NextFloat`
                 // (Utils.cs:1283-1285, the integer-truncated top-left). The
                 // PooFly particle request (:61557-61560) has no seam here.
+                npc.given_name = crate::lang::text("SpecialNPCName.PooSlime"); // `:61553`
                 if rng.next_max(30) == 0 {
                     let _px = (npc.x as i32) as f32 + rng.next_float() * wi as f32;
                     let _py = (npc.y as i32) as f32 + rng.next_float() * hi as f32;
                 }
             }
-            1124 if ctx.net_mode != 1 => {
-                // :61563-61580 — the Hive Slime: `Next(60) == 7` AND
-                // `target >= 0 && Collision.CanHit(this, Main.player[target])`;
+            1124 => {
+                // :61563-61580 — the Hive Slime: the `_givenName` row is
+                // unconditional (`:61565`); `Next(60) == 7` AND
+                // `target >= 0 && Collision.CanHit(this, Main.player[target])`
+                // are server-side only (`Main.netMode != 1`, `:61567`);
                 // on a hit `Next(210, 212)` (210/211 = Bee/BeeSmall), the
                 // `NewNPC` (bottom-centre `(int)Center`), then
                 // `Next(-20, 21)` for `velocity.X * 0.1` before `Normalize()*3`,
                 // `localAI[0] = ai[1] = 60`, `CanBeReplacedByOtherNPCs`.
-                if rng.next_max(60) == 7 {
+                npc.given_name = crate::lang::text("SpecialNPCName.HiveSlime");
+                if ctx.net_mode != 1 && rng.next_max(60) == 7 {
                     if let Some(p) = target_of(npc, ctx.players) {
                         if slime_can_hit(world, npc.x, npc.y, w, h, p) {
                             let num14 = rng.next_range(210, 212);
@@ -1550,6 +1574,7 @@ fn ai_001_slimes_impl(
             }
             1125 => {
                 // :61581-61584 — the Honey Slime is name-only.
+                npc.given_name = crate::lang::text("SpecialNPCName.HoneySlime"); // `:61583`
             }
             314 => {
                 // :61585-61610 — the Herb Slime: the `Next(60)` gate then
@@ -1558,6 +1583,7 @@ fn ai_001_slimes_impl(
                 // the same stream at the `fx.dust` drain), the light, then the
                 // `Next(180)` herb-placement gate (`PlaceSuitableHerbHere` +
                 // `localAI[3]++` is a world edit — deferred, cross-file).
+                npc.given_name = crate::lang::text("SpecialNPCName.HerbSlime"); // `:61587`
                 if rng.next_max(60) == 0 {
                     if let Some((pool, dust_ctx)) = dust.as_mut() {
                         // audit 4 c10301 — inline `Dust.NewDust(41)` at the
@@ -1622,6 +1648,7 @@ fn ai_001_slimes_impl(
             }
             3736 | 3737 | 3738 => {
                 // :61611-61618 — the Balloon Slime's bounce.
+                npc.given_name = crate::lang::text("SpecialNPCName.BalloonSlime"); // `:61613`
                 if npc.collide_y && npc.old_vy > 4.0 {
                     npc.vy = -npc.old_vy * 0.7;
                 }
@@ -1637,6 +1664,7 @@ fn ai_001_slimes_impl(
                 // jitters. With a gore pool (the live wrapper) the arm spawns
                 // through `npc_hit_effect_e::confetti_slime_ambient_gore`;
                 // the dust-only callers consume the identical draws inline.
+                npc.given_name = crate::lang::text("SpecialNPCName.ConfettiSlime"); // `:61621`
                 if rng.next_max(30) == 0 {
                     let num18 = rng.next_range(139, 143);
                     if let Some((pool, dust_ctx)) = dust.as_mut() {
@@ -1705,6 +1733,7 @@ fn ai_001_slimes_impl(
                 // noGravity=false / `scale *= 0.5` post-writes are
                 // `SlimeDustSpawn` field gaps — cross-file drain), then
                 // `Next(4) == 0`.
+                npc.given_name = crate::lang::text("SpecialNPCName.SlushSlime"); // `:61639`
                 if rng.next_max(3) == 0 {
                     let px = npc.x + npc.net_offset.x - 2.0;
                     let py = npc.y + npc.net_offset.y - 2.0;
@@ -1760,6 +1789,7 @@ fn ai_001_slimes_impl(
             }
             593 => {
                 // :61655-61672 — the Snow Slime (the Slush twin, type 135).
+                npc.given_name = crate::lang::text("SpecialNPCName.SnowSlime"); // `:61657`
                 if rng.next_max(3) == 0 {
                     let px = npc.x + npc.net_offset.x - 2.0;
                     let py = npc.y + npc.net_offset.y - 2.0;
@@ -1815,12 +1845,14 @@ fn ai_001_slimes_impl(
             }
             3347 => {
                 // :61673-61679 — the Fossil Slime.
+                npc.given_name = crate::lang::text("SpecialNPCName.FossilSlime"); // `:61675`
                 npc.alpha = 125;
                 npc.ai[0] += 1.0;
                 npc.damage_override = Some(def_damage + 10);
             }
             29 => {
                 // :61680-61692 — the Heart Slime.
+                npc.given_name = crate::lang::text("SpecialNPCName.HeartSlime"); // `:61682`
                 npc.defense_override = Some(def_defense + 4);
                 if npc.max_hp == def_life_max {
                     if npc.hp == npc.max_hp {
@@ -1831,12 +1863,14 @@ fn ai_001_slimes_impl(
             }
             3609 => {
                 // :61693-61698 — the Conveyor Slime.
+                npc.given_name = crate::lang::text("SpecialNPCName.ConveyorSlime"); // `:61695`
                 npc.defense_override = Some(def_defense + 8);
                 npc.damage_override = Some(def_damage + 6);
             }
             174 => {
                 // :61699-61729 — the Hell Slime (the two `Dust.NewDust`
                 // bodies at :61719/:61724 are the DustRng seam).
+                npc.given_name = crate::lang::text("SpecialNPCName.HellSlime"); // `:61701`
                 npc.defense_override = Some(def_defense + 14);
                 npc.damage_override = Some(def_damage + 20);
                 if npc.max_hp == def_life_max {
@@ -1852,6 +1886,14 @@ fn ai_001_slimes_impl(
                     npc.size_override = Some((nw as f32, nh as f32));
                     npc.x -= (nw / 2) as f32;
                     npc.y -= nh as f32;
+                    // A02-0118 / :61713-61714 updates width/height in place:
+                    // the grounded (:62237) and air-steer (:62429)
+                    // SolidCollision probes read the rescaled 31x22 box this
+                    // same tick (the ore-slime arm at :61423-61424 does the
+                    // same refresh).
+                    (w, h) = npc.size();
+                    wi = w as i32;
+                    hi = h as i32;
                 }
                 // :61718-61728 — the two UNCONDITIONAL `Dust.NewDust` bodies
                 // (every tick): type 6 (vx*0.2, vy*0.2, alpha 100, scale 1.7,
@@ -1945,11 +1987,13 @@ fn ai_001_slimes_impl(
                     });
                 }
             }
-            215 | 5484 | 5485 | 5499..=5509 => {
+            215 | 5484 | 5485 | 5534 | 5499..=5509 => {
                 // :61730-61737 — the voice-change item's HP row
                 // (`ItemID.Sets.IsAVoiceChangeItem`, `ItemID.cs:1088`:
                 // 5507, 5502, 5485, 5484, 5506, 5503, 5534, 5499, 5500,
                 // 5505, 5501, 5504, 5508, 5509, 215 — all < ItemID.Count).
+                // A02-0058: 5534 (`GetRandomVoiceItem` case 13) sits in the
+                // C# set between 5503 and 5499.
                 if npc.max_hp == def_life_max {
                     if npc.hp == npc.max_hp {
                         npc.hp = def_life_max * 3;
@@ -4358,5 +4402,192 @@ mod tests {
         assert_eq!(classic.damage_override, Some(21), "7 × 3");
         assert_eq!(classic.defense_override, Some(32), "2 + 30");
         assert_eq!(classic.max_hp, 75, "25 × 3");
+    }
+
+    /// A02-0058 (`ItemID.cs:1088`, `NPC.cs:61730-61737`) —
+    /// `ItemID.Sets.IsAVoiceChangeItem` includes 5534 (`GetRandomVoiceItem`
+    /// case 13, `npc_ai_slime.rs:410`): a base slime carrying it gets the
+    /// triple-HP row like 5484/5485/5499..5509; a non-member neighbour
+    /// (5533) does not.
+    #[test]
+    fn a02_0058_voice_change_5534_triples_hp() {
+        let w = day_world();
+        let players = [cand(10000.0, 16.0)];
+        let ctx = ctx_classic(&players);
+
+        let mut n = slime(NpcKind::Slime);
+        n.ai[0] = -50.0;
+        n.ai[1] = 5534.0;
+        let mut rng = UnifiedRandom::new(42);
+        let _ = ai_001_slimes(&mut n, &w, &ctx, &mut rng);
+        assert_eq!(n.max_hp, 75, "defLifeMax 25 × 3 (:61736)");
+        assert_eq!(n.hp, 75, "full life × 3 (:61734)");
+
+        let mut control = slime(NpcKind::Slime);
+        control.ai[0] = -50.0;
+        control.ai[1] = 5484.0;
+        let mut rng = UnifiedRandom::new(42);
+        let _ = ai_001_slimes(&mut control, &w, &ctx, &mut rng);
+        assert_eq!((control.max_hp, control.hp), (75, 75), "5484 already in the set");
+
+        let mut outsider = slime(NpcKind::Slime);
+        outsider.ai[0] = -50.0;
+        outsider.ai[1] = 5533.0;
+        let mut rng = UnifiedRandom::new(42);
+        let _ = ai_001_slimes(&mut outsider, &w, &ctx, &mut rng);
+        assert_eq!(
+            (outsider.max_hp, outsider.hp),
+            (25, 25),
+            "5533 is not in ItemID.Sets.IsAVoiceChangeItem"
+        );
+    }
+
+    /// A02-0117 (`NPC.cs:61459-61704`) — every content-slime arm writes its
+    /// `_givenName` (`SpecialNPCName.*`) into `Npc::given_name`; the
+    /// name-free rows (539 dart trap, 5484 voice item) leave it empty, and
+    /// the conditional rows (3/751 only while `velocity.Y != 0`, 8 only in
+    /// getGoodWorld, 1124 even on a net client) follow the C# conditions.
+    #[test]
+    fn a02_0117_content_slime_given_names() {
+        let _lang = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let w = day_world();
+        let players = [cand(10000.0, 16.0)];
+        let ctx = ctx_classic(&players);
+        let named: &[(i32, &str)] = &[
+            (364, "SpecialNPCName.CobaltSlime"),
+            (1104, "SpecialNPCName.PalladiumSlime"),
+            (365, "SpecialNPCName.MythrilSlime"),
+            (1105, "SpecialNPCName.OrichalcumSlime"),
+            (366, "SpecialNPCName.AdamantiteSlime"),
+            (1106, "SpecialNPCName.TitaniumSlime"),
+            (2, "SpecialNPCName.DirtSlime"),
+            (9, "SpecialNPCName.WoodSlime"),
+            (3, "SpecialNPCName.StoneSlime"),
+            (751, "SpecialNPCName.CloudSlime"),
+            (150, "SpecialNPCName.WebSlime"),
+            (3086, "SpecialNPCName.GraniteSlime"),
+            (3081, "SpecialNPCName.MarbleSlime"),
+            (147, "SpecialNPCName.SpikeSlime"),
+            (8, "SpecialNPCName.TorchSlime"),
+            (5395, "SpecialNPCName.PooSlime"),
+            (1124, "SpecialNPCName.HiveSlime"),
+            (1125, "SpecialNPCName.HoneySlime"),
+            (314, "SpecialNPCName.HerbSlime"),
+            (3736, "SpecialNPCName.BalloonSlime"),
+            (3737, "SpecialNPCName.BalloonSlime"),
+            (3738, "SpecialNPCName.BalloonSlime"),
+            (1345, "SpecialNPCName.ConfettiSlime"),
+            (1103, "SpecialNPCName.SlushSlime"),
+            (593, "SpecialNPCName.SnowSlime"),
+            (3347, "SpecialNPCName.FossilSlime"),
+            (29, "SpecialNPCName.HeartSlime"),
+            (3609, "SpecialNPCName.ConveyorSlime"),
+            (174, "SpecialNPCName.HellSlime"),
+        ];
+        for &(item, key) in named {
+            let mut n = slime(NpcKind::Slime);
+            n.ai[0] = -50.0;
+            n.ai[1] = item as f32;
+            let mut gw = day_world();
+            if item == 3 || item == 751 {
+                n.vy = 1.5; // `velocity.Y != 0f` (:61495/:61503)
+            }
+            if item == 8 {
+                gw.seeds = tr_core::seeds::SeedFlags::from(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+            }
+            let mut rng = UnifiedRandom::new(7);
+            let _ = ai_001_slimes(&mut n, &gw, &ctx, &mut rng);
+            assert_eq!(n.given_name, crate::lang::text(key), "item {item} → {key}");
+        }
+        // 3/751 with velocity.Y == 0 fall through to `_ => {}`: no name.
+        for item in [3, 751] {
+            let mut n = slime(NpcKind::Slime);
+            n.ai[0] = -50.0;
+            n.ai[1] = item as f32;
+            n.vy = 0.0;
+            let mut rng = UnifiedRandom::new(7);
+            let _ = ai_001_slimes(&mut n, &w, &ctx, &mut rng);
+            assert!(n.given_name.is_empty(), "item {item} with vy == 0 sets no name");
+        }
+        // 8 outside getGoodWorld: the arm does not match at all.
+        let mut torch = slime(NpcKind::Slime);
+        torch.ai[0] = -50.0;
+        torch.ai[1] = 8.0;
+        let mut rng = UnifiedRandom::new(7);
+        let _ = ai_001_slimes(&mut torch, &w, &ctx, &mut rng);
+        assert!(torch.given_name.is_empty(), "item 8 outside getGoodWorld sets no name");
+        // Name-free rows: 539 (dart trap) and 5484 (voice item).
+        for item in [539, 5484] {
+            let mut n = slime(NpcKind::Slime);
+            n.ai[0] = -50.0;
+            n.ai[1] = item as f32;
+            let mut rng = UnifiedRandom::new(7);
+            let _ = ai_001_slimes(&mut n, &w, &ctx, &mut rng);
+            assert!(n.given_name.is_empty(), "item {item} has no _givenName row");
+        }
+        // 1124 on a net client: the name still lands (`:61565` is before the
+        // `Main.netMode != 1` spawn gate), while the Next(60) draw is skipped.
+        let mut client = ctx_classic(&players);
+        client.net_mode = 1;
+        let mut hive = slime(NpcKind::Slime);
+        hive.ai[0] = -50.0;
+        hive.ai[1] = 1124.0;
+        let mut rng = UnifiedRandom::new(7);
+        let mirror = rng.clone();
+        let _ = ai_001_slimes(&mut hive, &w, &client, &mut rng);
+        assert_eq!(hive.given_name, crate::lang::text("SpecialNPCName.HiveSlime"));
+        assert_eq!(rng, mirror, "netMode 1 draws nothing for 1124");
+    }
+
+    /// A02-0118 (`NPC.cs:61713-61714`, `:62237`, `:62429`) — the Hell Slime
+    /// (ai[1] == 174) resize rewrites width/height in place, so the SAME-tick
+    /// grounded landing nudge probes SolidCollision with the rescaled 31x22
+    /// box, not the stale 26x19 one. x = 164: after the +13/-15 shift the box
+    /// spans [162, 193) — the new right edge overlaps the solid tile at
+    /// column 12 (192..208); the stale 26-px box ends at 188 and does not.
+    #[test]
+    fn a02_0118_hell_slime_rescale_refreshes_same_tick_solid_collision_box() {
+        let players = [cand(10000.0, 16.0)];
+        let ctx = ctx_classic(&players);
+
+        let mut gw = day_world();
+        let ti = gw.index(12, 2);
+        gw.tiles[ti] = tr_core::tile::Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        gw.tiles[ti].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut n = slime(NpcKind::LavaSlime);
+        n.x = 164.0;
+        n.y = 28.0;
+        n.ai[1] = 174.0;
+        n.ai[0] = -50.0;
+        n.vx = 0.0;
+        n.vy = 0.0;
+        n.collide_y = true;
+        n.old_vy = -4.0;
+        n.facing = 1;
+        let mut rng = UnifiedRandom::new(42);
+        let _ = ai_001_slimes(&mut n, &gw, &ctx, &mut rng);
+        assert_eq!(n.size_override, Some((31.0, 22.0)), "26x19 × 1.2");
+        // x: 164 + 26/2 = 177, then 177 - 31/2 = 162; the landing nudge
+        // `x -= vx + direction` (:62237) fires only when SolidCollision hits.
+        assert_eq!(n.x, 161.0, "the rescaled 31-px box overlaps column 12");
+
+        // Control: without the tile the grounded nudge does not fire.
+        let w = day_world();
+        let mut clean = slime(NpcKind::LavaSlime);
+        clean.x = 164.0;
+        clean.y = 28.0;
+        clean.ai[1] = 174.0;
+        clean.ai[0] = -50.0;
+        clean.vx = 0.0;
+        clean.vy = 0.0;
+        clean.collide_y = true;
+        clean.old_vy = -4.0;
+        clean.facing = 1;
+        let mut rng = UnifiedRandom::new(42);
+        let _ = ai_001_slimes(&mut clean, &w, &ctx, &mut rng);
+        assert_eq!(clean.x, 162.0, "air: no SolidCollision hit, no nudge");
     }
 }

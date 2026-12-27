@@ -440,13 +440,14 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
         unique_id = new_identity_guid(&mut identity_rng());
     }
     let world_id = r.i32()?;
-    // `WorldFile.cs:1997-2000`: the four bounds are read off the header and
-    // kept verbatim (the C# writes them back from the loaded floats,
-    // `:1245-1248`); a generated world has none.
+    // `WorldFile.cs:1997-2003`: the four bounds are read off the header, then
+    // `WorldGen.clearWorld()` calls `setWorldSize` (`WorldGen.cs:6497-6503`),
+    // which overwrites right/bottom with `maxTilesX * 16` / `maxTilesY * 16`.
+    // Left/top stay verbatim (A05-0199).
     let left = r.i32()?;
-    let right = r.i32()?;
+    let _right = r.i32()?;
     let top = r.i32()?;
-    let bottom = r.i32()?;
+    let _bottom = r.i32()?;
     let height = r.i32()?;
     let width = r.i32()?; // yes: Y before X in the file
     // `LoadHeader:2001-2003`: the C# stores `Main.maxTilesY`/`Main.maxTilesX`
@@ -465,7 +466,11 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
     world.ore_tiers.iron = -1;
     world.ore_tiers.silver = -1;
     world.ore_tiers.gold = -1;
-    world.bounds = Some([left, right, top, bottom]);
+    world.bounds = Some([left, width * 16, top, height * 16]);
+    // `LoadFileFormatHeader:1936/1947`: `Main.WorldFileMetadata` is the
+    // file's metadata (or `FromCurrentSettings` for a pre-135 file) and is
+    // kept in memory across saves (A05-0201).
+    world.wld_metadata = Some(table.metadata());
     world.seed = seed;
     // `LoadWorld:729-739`: a pre-141 file carries no CreationTime in its
     // header — the loader stamps the file's OS creation time (the port's Utc
@@ -576,9 +581,9 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
     let world_name = r.string()?;
     let world_id = r.i32()?;
     let left = r.i32()?;
-    let right = r.i32()?;
+    let _right = r.i32()?;
     let top = r.i32()?;
-    let bottom = r.i32()?;
+    let _bottom = r.i32()?;
     let height = r.i32()?; // maxTilesY
     let width = r.i32()?; // maxTilesX
     // `:3499-3500`: stored verbatim, then `WorldGen.clearWorld()` — same
@@ -608,7 +613,10 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
     world.ore_tiers.silver = -1;
     world.ore_tiers.gold = -1;
     world.world_id = world_id;
-    world.bounds = Some([left, right, top, bottom]);
+    // `WorldGen.clearWorld` → `setWorldSize` (`WorldGen.cs:6497-6503`, called
+    // at `WorldFile.cs:3517`) normalizes right/bottom; left/top stay as read
+    // (A05-0199).
+    world.bounds = Some([left, width * 16, top, height * 16]);
     world.game_mode = game_mode;
     world.moon_type = moon_type;
     // `WorldFile.cs:729-739`: a pre-141 file takes the OS creation time (Utc
@@ -980,9 +988,16 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
 
     // `:3885-3930`: 1000 chest slots. C# reads only the first 20 items below
     // v58 (`num6`); the rest of the 40-slot chest stays air.
+    //
+    // A05-0200: `Chest.CreateWorldChest(l, x, y)` writes `Main.chest[l]`
+    // (`:3899`), so the record index IS the array slot. Absent records below a
+    // present one materialize as the app's tombstone shape (`(i32::MIN,
+    // i32::MIN)`, `max_items == 0`) — `chest::from_wld_v1_with_rng` maps them
+    // to `WorldChest` removed slots, and `to_wld` compacts on save like
+    // `SaveChests`. Trailing tombstones are never pushed (no slot exists).
     let chest_cap = sections::chests::DEFAULT_MAX_ITEMS as usize;
     let mut chests: Vec<sections::WldChest> = Vec::new();
-    for _ in 0..1000 {
+    for slot in 0..1000usize {
         if !r.bool()? {
             continue;
         }
@@ -1020,6 +1035,14 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
                 prefix,
             };
         }
+        while chests.len() < slot {
+            chests.push(sections::WldChest {
+                x: i32::MIN,
+                y: i32::MIN,
+                max_items: 0,
+                ..Default::default()
+            });
+        }
         chests.push(sections::WldChest {
             x,
             y,
@@ -1031,8 +1054,14 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
 
     // `:3931-3946`: 1000 sign slots; a record survives only on an active
     // 55/85 tile (the C# writes `Main.sign[n]` only in that arm).
+    //
+    // A05-0200: `Main.sign[n]` (`:3940-3943`) keeps the record index `n`;
+    // skipped records and invalid-tile records leave null holes. Fill the
+    // lower silent slots with an out-of-world sentinel (`x = y = i32::MIN`)
+    // so `signs::apply_loaded` rebuilds the same slot-for-slot store (it
+    // drops the sentinel to `None`). Trailing holes are never pushed.
     let mut signs: Vec<sections::WldSign> = Vec::new();
-    for _ in 0..1000 {
+    for slot in 0..1000usize {
         if !r.bool()? {
             continue;
         }
@@ -1046,6 +1075,13 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
             None => bail!("old-format sign at ({x}, {y}) is outside the world"),
         };
         if is_sign {
+            while signs.len() < slot {
+                signs.push(sections::WldSign {
+                    text: String::new(),
+                    x: i32::MIN,
+                    y: i32::MIN,
+                });
+            }
             signs.push(sections::WldSign { text, x, y });
         }
     }
@@ -1573,7 +1609,7 @@ fn kill_tile_reset(world: &mut World, idx: usize) {
 /// `MagicalIceBlock` (127) and `MysticSnakeRope` (504) tiles are killed after a
 /// load (D1-17). `WorldGen.KillTile` removes only the block — the wall, the
 /// liquid and the wall paint/coatings behind it stay (`WorldGen.cs:64514-64548`).
-fn clear_temp_tiles(world: &mut World) {
+pub(crate) fn clear_temp_tiles(world: &mut World) {
     for i in 0..world.tiles.len() {
         let t = world.tiles[i];
         if t.active() && (t.kind == 127 || t.kind == 504) {
@@ -1739,22 +1775,32 @@ fn skip_sections(r: &Reader, table: &SectionTable<'_>) -> Result<()> {
 /// Sections whose codec has not landed yet write their empty encoding; a
 /// section that carries data without a codec is refused rather than written
 /// corrupt.
-pub fn save(path: &Path, world: &World, data: &SectionData) -> Result<()> {
-    // `FileMetadata.IncrementAndWrite` (`IO/FileMetadata.cs:29-33`): the
-    // previous file's revision + 1; a first save starts at 1. The C# `uint++`
-    // is unchecked, so `u32::MAX` wraps to 0 (`num-overflow-explicit`). `Write`
-    // (not `FromCurrentSettings`) also keeps the favourite bit (D1-11).
-    let previous = std::fs::read(path)
-        .ok()
-        .and_then(|d| SectionTable::open(&d).ok().map(|t| t.metadata));
-    let revision = previous.map_or(1, |m| m.revision.wrapping_add(1));
-    let favorite = previous.is_some_and(|m| m.favorite);
-    let buf = to_bytes_with_metadata(world, data, revision, favorite)?;
+pub fn save(path: &Path, world: &mut World, data: &SectionData) -> Result<()> {
+    // `FileMetadata.IncrementAndWrite` (`IO/FileMetadata.cs:29-33`,
+    // `WorldFile.cs:1192`): bumps the IN-MEMORY `Main.WorldFileMetadata` and
+    // writes it back. `None` is the `FromCurrentSettings` state (revision 0,
+    // not favourite: a generated world or an old-format/pre-135 load, so the
+    // first save is 1); a v2 load stored the file's metadata on the world.
+    // The C# `uint++` is unchecked, so `u32::MAX` wraps to 0
+    // (`num-overflow-explicit`); the favourite bit rides along (D1-11).
+    // A05-0201: the previous file on disk is never consulted (a new world
+    // saved over an old path starts at 1 / not favourite, like the C#).
+    let current = world.wld_metadata.unwrap_or_else(|| FileMetadata::world(0));
+    let metadata = FileMetadata::world_with_favorite(
+        current.revision.wrapping_add(1),
+        current.favorite,
+    );
+    world.wld_metadata = Some(metadata);
+    let buf = to_bytes_with_metadata(world, data, metadata.revision, metadata.favorite)?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
     let tmp = path.with_extension("wld.tmp");
     std::fs::write(&tmp, &buf).with_context(|| format!("writing {}", tmp.display()))?;
+    // A09-0158 / `FileUtilities.cs:145-146`: `FileUtilities.Write` clears the
+    // destination's ReadOnly attribute before `File.Open(FileMode.Create)`;
+    // Windows refuses the rename over a read-only target.
+    crate::save::remove_read_only(path);
     std::fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))?;
     Ok(())
 }
@@ -3124,6 +3170,17 @@ mod tests {
     /// `WorldFile.cs:3485-4018`): a 2x2 air grid, no chests, no signs, no NPCs,
     /// every header/flags gate written for `version` (v87 or v1).
     fn old_world_fixture(version: i32) -> Vec<u8> {
+        old_world_fixture_custom(version, false, None, None)
+    }
+
+    /// [`old_world_fixture`] (v87) with a sign tile 55 at (0, 0) and
+    /// caller-supplied 1000-slot chest/sign record blocks (A05-0200 test).
+    fn old_world_fixture_custom(
+        version: i32,
+        sign_tile_at_origin: bool,
+        chest_block: Option<&[u8]>,
+        sign_block: Option<&[u8]>,
+    ) -> Vec<u8> {
         let mut b = Vec::new();
         b.extend_from_slice(&version.to_le_bytes());
         b.extend_from_slice(&cs_string("OldWorld"));
@@ -3243,7 +3300,26 @@ mod tests {
         }
         // 4 air tiles (2x2): active, the <=25 spare bool, wall, liquid, and the
         // version-gated wire/slope/actuator/run bytes (`:3727-3875`).
-        for _ in 0..4 {
+        for k in 0..4 {
+            if k == 0 && sign_tile_at_origin {
+                debug_assert_eq!(version, 87);
+                // Active sign tile (kind 55, frame-important): kind u16, the
+                // frameX/frameY pair, no color/wall/liquid/wire, zero run.
+                b.push(1);
+                b.extend_from_slice(&55u16.to_le_bytes());
+                b.extend_from_slice(&0i16.to_le_bytes()); // frameX
+                b.extend_from_slice(&0i16.to_le_bytes()); // frameY
+                b.push(0); // color bool
+                b.push(0); // wall
+                b.push(0); // liquid
+                b.push(0); // wire red
+                b.extend_from_slice(&[0, 0]); // wire2, wire3
+                b.push(0); // halfBrick
+                b.push(0); // slope
+                b.extend_from_slice(&[0, 0]); // actuator, inActive
+                b.extend_from_slice(&0i16.to_le_bytes()); // run
+                continue;
+            }
             b.push(0); // active
             if version <= 25 {
                 b.push(0);
@@ -3269,8 +3345,14 @@ mod tests {
                 b.extend_from_slice(&0i16.to_le_bytes()); // run
             }
         }
-        b.extend_from_slice(&vec![0u8; 1000]); // 1000 chest slots, absent
-        b.extend_from_slice(&vec![0u8; 1000]); // 1000 sign slots, absent
+        match chest_block {
+            Some(block) => b.extend_from_slice(block),
+            None => b.extend_from_slice(&vec![0u8; 1000]), // 1000 chest slots, absent
+        }
+        match sign_block {
+            Some(block) => b.extend_from_slice(block),
+            None => b.extend_from_slice(&vec![0u8; 1000]), // 1000 sign slots, absent
+        }
         b.push(0); // NPC list terminator
         if (31..=83).contains(&version) {
             let mut names = 9usize;
@@ -3309,7 +3391,9 @@ mod tests {
         assert_eq!(loaded.version, 87);
         assert_eq!(w.name, "OldWorld");
         assert_eq!(w.world_id, 424242);
-        assert_eq!(w.bounds, Some([-10, 100, -20, 80]));
+        // A05-0199: the stored right/bottom (100/80) are overwritten by
+        // `setWorldSize` (2*16); left/top stay as read.
+        assert_eq!(w.bounds, Some([-10, 32, -20, 32]));
         assert_eq!((w.width, w.height), (2, 2));
         assert_eq!(w.game_mode, 0, "v87 < 112: GameMode is classic");
         assert_eq!(w.moon_type, 2);
@@ -3403,6 +3487,88 @@ mod tests {
         assert_eq!(w.moon_phase, 3);
         assert!(w.blood_moon);
         assert!(w.tiles.iter().all(|t| !t.active()));
+    }
+
+    /// A05-0200 — the pre-88 loader keeps the 0..999 record index for chests
+    /// (`Chest.CreateWorldChest(l, x, y)` → `Main.chest[l]`) and signs
+    /// (`Main.sign[n] = new Sign()`); skipped/invalid records leave holes.
+    #[test]
+    fn a05_0200_old_format_loader_keeps_chest_and_sign_record_slots() {
+        // Chest block: slot 0 absent, slot 1 present with one item, 2..999
+        // absent. Sign block: slot 0 present but on an air tile (dropped by
+        // the C#), slot 1 absent, slot 2 present on the sign tile (0, 0).
+        let mut chest_block = vec![0u8, 1];
+        chest_block.extend_from_slice(&0i32.to_le_bytes()); // x
+        chest_block.extend_from_slice(&0i32.to_le_bytes()); // y
+        chest_block.extend_from_slice(&cs_string("Slot")); // name (>= 85)
+        chest_block.extend_from_slice(&5i16.to_le_bytes()); // slot 0 stack
+        chest_block.extend_from_slice(&2i32.to_le_bytes()); // slot 0 type
+        chest_block.push(0); // slot 0 prefix
+        for _ in 1..40 {
+            chest_block.extend_from_slice(&0i16.to_le_bytes()); // empty air
+        }
+        chest_block.extend_from_slice(&vec![0u8; 998]); // slots 2..999 absent
+
+        let mut sign_block = vec![1u8];
+        sign_block.extend_from_slice(&cs_string("gone"));
+        sign_block.extend_from_slice(&1i32.to_le_bytes()); // x
+        sign_block.extend_from_slice(&1i32.to_le_bytes()); // y (air tile)
+        sign_block.push(0); // slot 1 absent
+        sign_block.push(1); // slot 2 present
+        sign_block.extend_from_slice(&cs_string("here"));
+        sign_block.extend_from_slice(&0i32.to_le_bytes());
+        sign_block.extend_from_slice(&0i32.to_le_bytes());
+        sign_block.extend_from_slice(&vec![0u8; 997]); // slots 3..999 absent
+
+        let data = old_world_fixture_custom(
+            87,
+            true,
+            Some(&chest_block),
+            Some(&sign_block),
+        );
+        let loaded = parse_with_sections(&data).expect("v87 world loads");
+        // Chest record 1 rides slot 1; slot 0 is the tombstone sentinel.
+        assert_eq!(loaded.sections.chests.len(), 2);
+        assert_eq!(
+            (loaded.sections.chests[0].x, loaded.sections.chests[0].y),
+            (i32::MIN, i32::MIN)
+        );
+        assert_eq!(loaded.sections.chests[0].max_items, 0);
+        assert_eq!(
+            (loaded.sections.chests[1].x, loaded.sections.chests[1].y),
+            (0, 0)
+        );
+        assert_eq!(loaded.sections.chests[1].name, "Slot");
+        assert_eq!(loaded.sections.chests[1].slots[0].stack, 5);
+        // Signs: the invalid slot 0 and the absent slot 1 are sentinels; the
+        // valid record stays at index 2.
+        let sentinel = sections::WldSign {
+            text: String::new(),
+            x: i32::MIN,
+            y: i32::MIN,
+        };
+        assert_eq!(loaded.sections.signs.len(), 3);
+        assert_eq!(loaded.sections.signs[0], sentinel);
+        assert_eq!(loaded.sections.signs[1], sentinel);
+        assert_eq!(
+            loaded.sections.signs[2],
+            sections::WldSign {
+                text: "here".into(),
+                x: 0,
+                y: 0
+            }
+        );
+        // `apply_loaded` turns the sentinels into `None` holes at the same
+        // slot ids (`Main.sign[2]` lives, `Main.sign[0..2]` stay null).
+        let mut world = loaded.world;
+        sections::signs::apply_loaded(&mut world, &loaded.sections.signs);
+        assert_eq!(world.signs.len(), 3);
+        assert!(world.signs[0].is_none());
+        assert!(world.signs[1].is_none());
+        assert_eq!(
+            world.signs[2].as_ref().map(|s| s.text.as_str()),
+            Some("here")
+        );
     }
 
     // --- DW-1.1: the split changed no behavior ------------------------------
@@ -3643,10 +3809,14 @@ mod tests {
 
     #[test]
     fn test_DW_1_4_the_revision_reads_the_previous_file() {
+        // A05-0201: the revision now lives on the world (`wld_metadata`) and
+        // increments per save like `Main.WorldFileMetadata.IncrementAndWrite`;
+        // a fresh world starts at `FromCurrentSettings` (rev 0), so save 1
+        // writes 1 and save 2 writes 2.
         let dir = scratch("revision");
         let path = dir.join("rev.wld");
-        let world = World::new("R".into(), 8, 6);
-        save(&path, &world, &SectionData::default()).expect("first save");
+        let mut world = World::new("R".into(), 8, 6);
+        save(&path, &mut world, &SectionData::default()).expect("first save");
         let saved = std::fs::read(&path).unwrap();
         let table = SectionTable::open(&saved).unwrap();
         assert_eq!(
@@ -3656,7 +3826,7 @@ mod tests {
         );
         assert_eq!(table.metadata().ty, 2);
         assert!(!table.metadata().favorite);
-        save(&path, &world, &SectionData::default()).expect("second save");
+        save(&path, &mut world, &SectionData::default()).expect("second save");
         let saved = std::fs::read(&path).unwrap();
         let table = SectionTable::open(&saved).unwrap();
         assert_eq!(table.metadata().revision, 2, "increments per save");
@@ -3815,11 +3985,100 @@ mod tests {
         let path = dir.join("old.wld");
         let data = synthetic_file(100, &[2, 144], 160, 11);
         std::fs::write(&path, data).expect("write the old file");
-        let world = World::new("O".into(), 8, 6);
-        save(&path, &world, &SectionData::default()).expect("save over an old file");
+        let mut world = World::new("O".into(), 8, 6);
+        save(&path, &mut world, &SectionData::default()).expect("save over an old file");
         let saved = std::fs::read(&path).expect("read back");
         let table = SectionTable::open(&saved).expect("opens");
         assert_eq!(table.metadata().revision, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A09-0158 / `FileUtilities.cs:145-146`: `FileUtilities.Write` clears the
+    /// destination's ReadOnly attribute before overwriting; `wld::save`'s
+    /// tmp+rename must clear it too or Windows rejects the rename.
+    #[test]
+    fn a09_0158_wld_save_clears_read_only_on_the_target() {
+        let dir = scratch("readonly-target");
+        let path = dir.join("world.wld");
+        std::fs::write(&path, b"old bytes").expect("seed file");
+        let mut perms = std::fs::metadata(&path).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&path, perms).unwrap();
+        let mut world = World::new("ReadOnly".into(), 8, 6);
+        save(&path, &mut world, &SectionData::default()).expect("save replaces a read-only target");
+        assert!(
+            !std::fs::metadata(&path).unwrap().permissions().readonly(),
+            "the replaced .wld is writable again"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A05-0199 — `WorldFile.LoadHeader:2001-2003` calls `WorldGen.clearWorld`
+    /// → `setWorldSize` (`WorldGen.cs:6497-6503`): the stored right/bottom are
+    /// overwritten with `maxTilesX * 16` / `maxTilesY * 16`; left/top stay.
+    #[test]
+    fn a05_0199_loaded_bounds_normalize_right_bottom_to_world_size() {
+        // The synthetic v326 header stores right=1000, bottom=900 for an 8x6
+        // world.
+        let world = parse(&fixture()).expect("synthetic world parses");
+        assert_eq!(world.bounds, Some([-10, 8 * 16, -20, 6 * 16]));
+        // Save → reload keeps the normalized values (the writer emits the
+        // world's bounds, not the stale header ints).
+        let buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
+        let reparsed = parse(&buf).expect("re-parses");
+        assert_eq!(reparsed.bounds, Some([-10, 128, -20, 96]));
+    }
+
+    /// A05-0201 — `Main.WorldFileMetadata.IncrementAndWrite` (`WorldFile.cs:1192`)
+    /// increments the in-memory metadata (loaded at `:1936`, `FromCurrentSettings`
+    /// for generated / pre-135 / pre-88 worlds); `save()` must not re-read the
+    /// stale file on disk.
+    #[test]
+    fn a05_0201_save_uses_in_memory_metadata_not_the_previous_file() {
+        let dir = scratch("in-memory-metadata");
+        let path = dir.join("existing.wld");
+        let seed_world = World::new("Old".into(), 8, 6);
+        std::fs::write(
+            &path,
+            to_bytes_with_metadata(&seed_world, &SectionData::default(), 7, true).unwrap(),
+        )
+        .unwrap();
+        // A new world (in-memory FromCurrentSettings: rev 0, not favourite)
+        // saved over that revision-7 favourite file writes rev 1 / false.
+        let mut world = World::new("New".into(), 8, 6);
+        save(&path, &mut world, &SectionData::default()).expect("save new");
+        let path_bytes = std::fs::read(&path).unwrap();
+        let table = SectionTable::open(&path_bytes).unwrap();
+        assert_eq!(table.metadata().revision, 1);
+        assert!(!table.metadata().favorite);
+
+        // A loaded v2 world carries the file's metadata in memory and bumps it
+        // in place; the destination file's previous state is irrelevant.
+        let bytes =
+            to_bytes_with_metadata(&seed_world, &SectionData::default(), 7, true).unwrap();
+        let mut loaded = parse(&bytes).expect("metadata fixture parses");
+        assert_eq!(
+            loaded.wld_metadata,
+            Some(FileMetadata {
+                ty: FILE_TYPE_WORLD,
+                revision: 7,
+                favorite: true
+            })
+        );
+        let other = dir.join("loaded-copy.wld");
+        save(&other, &mut loaded, &SectionData::default()).expect("first save");
+        let other_bytes = std::fs::read(&other).unwrap();
+        let table = SectionTable::open(&other_bytes).unwrap();
+        assert_eq!(table.metadata().revision, 8, "loaded revision + 1");
+        assert!(table.metadata().favorite, "favourite bit rides in memory");
+        save(&other, &mut loaded, &SectionData::default()).expect("second save");
+        let other_bytes2 = std::fs::read(&other).unwrap();
+        let table = SectionTable::open(&other_bytes2).unwrap();
+        assert_eq!(table.metadata().revision, 9, "in-memory revision bumps again");
+
+        // Old-format loads are `FromCurrentSettings`: no stored metadata.
+        let old = parse_with_sections(&old_world_fixture(87)).expect("old loads");
+        assert_eq!(old.world.wld_metadata, None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -185,6 +185,9 @@ fn open_door_at(app: &mut App, x: i32, y: i32, direction: i32) -> bool {
         None,
         app.rngs.stream(RngKey::UpdatePlayers),
     );
+    // A05-0062 / `WorldGen.cs:38130-38143`: the cleanup `KillTile` drops spawn
+    // before `PlaySound(8)`'s pitch draw.
+    spawn_door_drops(app, &drops);
     if opened {
         app.audio.play_door_sound(
             true,
@@ -197,7 +200,6 @@ fn open_door_at(app: &mut App, x: i32, y: i32, direction: i32) -> bool {
         app.send_door_toggle(0, x, y, direction);
         app.world_key = None;
     }
-    spawn_door_drops(app, &drops);
     opened
 }
 
@@ -216,6 +218,9 @@ fn close_door_at(app: &mut App, p: &Player, x: i32, y: i32) -> bool {
         None,
         app.rngs.stream(RngKey::UpdatePlayers),
     );
+    // A05-0062 / `WorldGen.cs:32178-32218`: the validate-kill drops spawn
+    // before `PlaySound(9)`'s pitch draw.
+    spawn_door_drops(app, &drops);
     if closed {
         app.audio.play_door_sound(
             false,
@@ -229,7 +234,6 @@ fn close_door_at(app: &mut App, p: &Player, x: i32, y: i32) -> bool {
         app.send_door_toggle(1, x, y, 1);
         app.world_key = None;
     }
-    spawn_door_drops(app, &drops);
     closed
 }
 
@@ -238,7 +242,7 @@ fn close_door_at(app: &mut App, p: &Player, x: i32, y: i32) -> bool {
 fn shift_tall_gate_at(app: &mut App, p: &Player, x: i32, y: i32, closing: bool) -> bool {
     let (npcs, peers) = (&app.npcs, &app.remote_players);
     let blocked = |bx: i32, by: i32| cell_blocked_by_entity_pub(Some(p), peers, npcs, bx, by);
-    let (res, cue) = edit::shift_tall_gate(
+    let (mut res, cue) = edit::shift_tall_gate(
         &mut app.world,
         x,
         y,
@@ -247,6 +251,9 @@ fn shift_tall_gate_at(app: &mut App, p: &Player, x: i32, y: i32, closing: bool) 
         &blocked,
         app.rngs.stream(RngKey::UpdatePlayers),
     );
+    // A05-0062 / `WorldGen.cs:52275-52293`: the validation drops spawn
+    // before `PlaySound(8)`'s pitch draw.
+    spawn_door_drops(app, &res.object_drops);
     if let Some((cx, cy)) = cue {
         app.audio.play_door_sound(
             true,
@@ -256,6 +263,19 @@ fn shift_tall_gate_at(app: &mut App, p: &Player, x: i32, y: i32, closing: bool) 
         );
         app.world_key = None;
     }
+    // A06-0032 — the trailing `TileFrame` loop (`:52299-52305`) nested
+    // `KillTile` channels: per-cell `cell_kills` and the remaining record
+    // (`events`, `liquid_wakes`, hit-cell cues) on the UpdatePlayers stream.
+    crate::world_sim::editing::spawn_cell_kills(
+        app,
+        &res.cell_kills,
+        Some(RngKey::UpdatePlayers),
+    );
+    crate::world_sim::editing::resolve_edit_kills_on_stream(
+        app,
+        vec![std::mem::take(&mut res.tail)],
+        Some(RngKey::UpdatePlayers),
+    );
     if res.shifted {
         // A05-0003 / `DoorOpeningHelper.cs:181-184,206-210`: the tall-gate
         // shift sends `19` action `4 + flag` (4 open / 5 close, dir 0); the
@@ -265,7 +285,6 @@ fn shift_tall_gate_at(app: &mut App, p: &Player, x: i32, y: i32, closing: bool) 
         }
         app.send_door_toggle(if closing { 5 } else { 4 }, x, y, 0);
     }
-    spawn_door_drops(app, &res.object_drops);
     res.shifted
 }
 
@@ -454,7 +473,10 @@ fn look_for_doors_to_open(app: &mut App, p: &mut Player) {
     }
     let mut hitbox2 = base;
     hitbox2.x += num3;
-    let r = Rect::union(hitbox, hitbox2);
+    // A05-0129 / `DoorOpeningHelper.cs:337-340`: `Rectangle.Union(value2,
+    // hitbox2)` where `value2 = player.Hitbox` (the original, pre-shift box),
+    // not the Y-trimmed/shifted `hitbox`.
+    let r = Rect::union(base, hitbox2);
     // `ToTileCoordinates` (`Utils.cs`): `(int)(position.X / 16f)`.
     let point = ((r.x as f32 / 16.0) as i32, (r.y as f32 / 16.0) as i32);
     let point2 = (
@@ -650,6 +672,34 @@ mod tests {
         assert!(
             gate[..g13].contains("if closing"),
             "13 only on the tall-gate closing half"
+        );
+    }
+
+    /// A05-0129: `GetPlayerInfoForOpeningDoor` unions the original
+    /// `player.Hitbox` with its `num3`-shifted copy (`DoorOpeningHelper.cs:337-340`),
+    /// not the Y-trimmed, already-shifted `hitbox`, so the scan rect keeps the
+    /// trailing `|num3|` strip behind the shift. Source-scan: the strip's extra
+    /// tiles all fail `TryOpenDoor`'s `Intersects(hitboxToOpenDoor)`, so there is
+    /// no behavioural witness to assert — only the union operands.
+    #[test]
+    fn a05_0129_open_scan_unions_original_hitbox_with_shifted_copy() {
+        let src = include_str!("door_helper.rs");
+        let start = src
+            .find("fn look_for_doors_to_open(")
+            .expect("signature present");
+        let rest = &src[start..];
+        let cut = rest[3..]
+            .find("\nfn ")
+            .map(|i| i + 3)
+            .unwrap_or(rest.len());
+        let body = &rest[..cut];
+        assert!(
+            body.contains("let r = Rect::union(base, hitbox2);"),
+            "scan rect must union the original player.Hitbox with the shifted copy"
+        );
+        assert!(
+            !body.contains("Rect::union(hitbox, hitbox2)"),
+            "must not union the already-shifted hitbox"
         );
     }
 }

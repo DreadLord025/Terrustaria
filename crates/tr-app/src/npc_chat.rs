@@ -1965,10 +1965,12 @@ mod tests {
         // (`Item.cs:41941-41942`: Next(-30,31) then Next(-40,-15)); the cake
         // is not prefixable — `roll_prefix` draws nothing — THEN the text's
         // Next(1, 4) — all on the same global stream. The stream is NOT at its
-        // seed-0 start: `flow_app` already paid the world-load `AmbienceServer`
-        // ctor draw `Main.rand.Next(600, 7200)` (`Main.cs:6763-6765`,
+        // seed-0 start: `flow_app` already paid the world-load `weatherCounter`
+        // draw (`WorldFile.cs:777`, A09-0072) and the `AmbienceServer` ctor
+        // draw `Main.rand.Next(600, 7200)` (`Main.cs:6763-6765`,
         // `AmbienceServer.cs:133` → `Ambience::new_at_world_load`).
         let mut expect = tr_core::UnifiedRandom::new(0);
+        expect.next_range(3600, 18000); // the world-load weatherCounter arm
         expect.next_range(600, 7200); // the world-load ambience re-arm
         expect.next_range(-30, 31);
         expect.next_range(-40, -15);
@@ -2557,10 +2559,12 @@ mod tests {
         // (`Item.cs:41941-41942`: Next(-30,31) then Next(-40,-15)); the cake
         // is not prefixable — `roll_prefix` draws nothing — THEN the text's
         // Next(1, 4) — all on the same global stream. The stream is NOT at its
-        // seed-0 start: `flow_app` already paid the world-load `AmbienceServer`
-        // ctor draw `Main.rand.Next(600, 7200)` (`Main.cs:6763-6765`,
+        // seed-0 start: `flow_app` already paid the world-load `weatherCounter`
+        // draw (`WorldFile.cs:777`, A09-0072) and the `AmbienceServer` ctor
+        // draw `Main.rand.Next(600, 7200)` (`Main.cs:6763-6765`,
         // `AmbienceServer.cs:133` → `Ambience::new_at_world_load`).
         let mut expect = tr_core::UnifiedRandom::new(0);
+        expect.next_range(3600, 18000); // the world-load weatherCounter arm
         expect.next_range(600, 7200); // the world-load ambience re-arm
         expect.next_range(-30, 31);
         expect.next_range(-40, -15);

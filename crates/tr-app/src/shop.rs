@@ -3380,7 +3380,7 @@ pub fn get_store_value(instance_value: i32, shop_custom_price: Option<i32>) -> i
 pub fn prefixed_instance_value(kind: u16, prefix: u16) -> i32 {
     crate::prefix::prefixed_stats(kind, prefix)
         .map(|s| s.value)
-        .unwrap_or(ITEMS[kind as usize].value)
+        .unwrap_or_else(|| ITEMS.get(kind as usize).map_or(0, |d| d.value))
 }
 
 /// The stock row's stored `Item.value` — `ShopEntry.value` (the `104`
@@ -3393,7 +3393,7 @@ pub fn prefixed_instance_value(kind: u16, prefix: u16) -> i32 {
 /// hover (a09-SH08-1 — the wired tooltip still passes the hover's prefixed
 /// kind default, `ui/tooltip.rs` / `ui/mod.rs`).
 pub fn stock_row_value(entry: &ShopEntry) -> i32 {
-    entry.value.unwrap_or(ITEMS[entry.item as usize].value)
+    entry.value.unwrap_or_else(|| ITEMS.get(entry.item as usize).map_or(0, |d| d.value))
 }
 
 /// `Player.GetItemExpectedPrice` (`Player.cs:35696-35735`) — the

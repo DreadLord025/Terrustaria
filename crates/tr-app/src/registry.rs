@@ -475,6 +475,47 @@ pub fn tile_drop(tile: u16, frame_y: i16) -> Option<u16> {
         // the `by_tile` fallback never leaks Gold Bar 19 for every metal-bar
         // style (239) or the Cattail/MushroomVines items for 519/528.
         239 | 519 | 528 => None,
+        // A10-0024 — `case 171` (`WorldGen.cs:65900-65908`): only the top-left
+        // cell (`frameX >= 10`) drops ornaments/stars/lights through
+        // `dropXmasTree` (`:39736-39821`); the other 31 cells drop nothing.
+        // This frame_y-only accessor cannot read `frameX`, and the per-cell
+        // `cell_drops` arm (`xmas_tree_drops`, editing.rs) carries the table;
+        // refuse so the `by_tile` fallback does not leak the Christmas Tree
+        // 1873 for every broken cell.
+        171 => None,
+        // A10-0025 — `case 420` (`WorldGen.cs:65961-65983`): the Logic Gate
+        // drops by `frameY / 18`: 0-5 → 3603-3608; any other row drops nothing.
+        420 => match i32::from(frame_y) / 18 {
+            0 => Some(3603),
+            1 => Some(3604),
+            2 => Some(3605),
+            3 => Some(3606),
+            4 => Some(3607),
+            5 => Some(3608),
+            _ => None,
+        },
+        // A10-0026 — `case 423` (`WorldGen.cs:66071-66097`): the Logic Sensor
+        // drops by `frameY / 18`: 0 Sun 3613, 1 Moon 3614, 2 Above 3615,
+        // 3 Water 3726, 4 Lava 3727, 5 Honey 3728, 6 Liquid 3729.
+        423 => match i32::from(frame_y) / 18 {
+            0 => Some(3613),
+            1 => Some(3614),
+            2 => Some(3615),
+            3 => Some(3726),
+            4 => Some(3727),
+            5 => Some(3728),
+            6 => Some(3729),
+            _ => None,
+        },
+        // A10-0027 — `case 668: dropItem = 5400;` (`WorldGen.cs:64621-64623`):
+        // the Dirtiest Block tile drops the Dirtiest Block item 5400 (no item
+        // places tile 668, so the `by_tile` fallback returned None).
+        668 => Some(5400),
+        // A10-0028 — `case 255..=261: dropItem = 1970 + tileCache.type - 255;`
+        // (`WorldGen.cs:65549-65557`): the unlit Gemspark blocks drop the
+        // Amethyst..Amber Gemspark Block items 1970-1976 (the placing items
+        // 1970-1976 create the lit tiles 262-268, so `by_tile` returned None).
+        255..=261 => Some(tile - 255 + 1970),
         _ => by_tile(tile),
     }
 }
@@ -891,17 +932,20 @@ const DEPRECATED_IDS: &[u16] = &[
 /// `Item.netDefaults(type)` (`Item.cs:1206-1362`): a negative id runs the
 /// legacy remap switch (−1..−48 map to coins/picks/axes; anything else falls
 /// back to 0), while a non-negative id takes the `else` arm and calls
-/// `SetDefaults(type)` (`:1358-1361`) — the item stays `type`, except one past
-/// `ItemID.Count`, which `SetDefaults` clamps to air 0 (`:40861-40864`), and
-/// the `ItemID.Sets.Deprecated` ids, which `TurnToAir()` turns to air 0
-/// (`Item.cs:41112-41115`, `:42076-42082`).
+/// `SetDefaults(type)` (`:1358-1361`) — one past `ItemID.Count` clamps to air
+/// 0 (`:40861-40864`), the `SetDefaults` epilogue re-points 226→227
+/// (`:3747-3749`) and 1803-1807→1533-1537 (`:41107-41110`), and the
+/// `ItemID.Sets.Deprecated` ids `TurnToAir()` to air 0 (`:41112-41115`,
+/// `:42076-42082`). A10-0029.
 pub fn net_default(id: i16) -> u16 {
     if id >= 0 {
         let id = id as u16;
         if DEPRECATED_IDS.contains(&id) {
             return 0;
         }
-        return base_item(id).map_or(0, |d| d.id);
+        // A10-0029 / `Item.cs:3747-3749`, `:41107-41110`: `SetDefaults`'s
+        // case body / epilogue re-points `this.type` through the shared table.
+        return base_item(id).map_or(0, |d| crate::itemdata::canonical_type(d.id));
     }
     crate::itemdata::NEGATIVE_DEFAULTS
         .iter()
@@ -943,39 +987,44 @@ pub fn migrate_kind(old: u16) -> u16 {
     }
 }
 
+/// A10-0017 — serialises the tests that read or write the process-wide
+/// variant mask (registry, item_sorting, chat, crafting) and restores the
+/// previous mask on drop. Also forces the variant mask to 0 for the guard's
+/// lifetime and restores it: base-row tests assert `item(id)` serves
+/// `ITEMS[id]` verbatim, which only holds while no world's variant flags
+/// are installed; a seeded `enter_loaded_world` elsewhere in the same test
+/// binary must not leak in (c2060).
+#[cfg(test)]
+pub(crate) struct TestVariantGuard {
+    previous: u8,
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(test)]
+impl TestVariantGuard {
+    pub(crate) fn new() -> Self {
+        static VARIANT_MASK_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let lock = VARIANT_MASK_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let previous = INSTALLED_VARIANT_MASK.swap(0, Ordering::AcqRel);
+        Self { previous, _lock: lock }
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestVariantGuard {
+    fn drop(&mut self) {
+        INSTALLED_VARIANT_MASK.store(self.previous, Ordering::Release);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(non_snake_case)] // DW-IDs are part of the test names (traceability)
     use super::*;
 
-    /// Serialises the tests that read or write the process-wide variant mask.
-    static VARIANT_MASK_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    /// Forces the variant mask to 0 for the guard's lifetime and restores the
-    /// previous mask on drop. Base-row tests assert `item(id)` serves
-    /// `ITEMS[id]` verbatim, which only holds while no world's variant flags
-    /// are installed; a seeded `enter_loaded_world` elsewhere in the same test
-    /// binary must not leak in (c2060).
-    struct BaseVariantMask {
-        previous: u8,
-        _lock: std::sync::MutexGuard<'static, ()>,
-    }
-
-    impl BaseVariantMask {
-        fn new() -> Self {
-            let lock = VARIANT_MASK_TEST_LOCK
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let previous = INSTALLED_VARIANT_MASK.swap(0, Ordering::AcqRel);
-            Self { previous, _lock: lock }
-        }
-    }
-
-    impl Drop for BaseVariantMask {
-        fn drop(&mut self) {
-            INSTALLED_VARIANT_MASK.store(self.previous, Ordering::Release);
-        }
-    }
+    type BaseVariantMask = TestVariantGuard;
 
     /// W4-g35 — the item glowMask census (`Item.cs` SetDefaults writes +
     /// the `ResetStats` −1 stock `:41196`). The generated table carries the
@@ -1228,6 +1277,31 @@ mod tests {
         assert_eq!(on_created(42), None);
     }
 
+    /// A10-0029 — `Item.netDefaults`'s non-negative arm calls `SetDefaults(type)`
+    /// (`Item.cs:1358-1361`), whose case body / epilogue re-point `this.type`:
+    /// 226 → 227 (`:3747-3749`) and 1803-1807 → 1533-1537 (`:41107-41110`).
+    #[test]
+    fn a10_0029_net_default_applies_set_defaults_redirects() {
+        assert_eq!(net_default(226), 227, "Restoration Potion 226 -> 227");
+        assert_eq!(net_default(227), 227);
+        for k in 0..5u16 {
+            assert_eq!(
+                net_default((1803 + k) as i16),
+                1533 + k,
+                "old key mould {k} redirects to 1533+k"
+            );
+        }
+        // Neighbours stay: the redirect is exactly the six ids (`Item.cs:41107`).
+        assert_eq!(net_default(225), 225);
+        assert_eq!(net_default(1802), 1802);
+        assert_eq!(net_default(1808), 1808);
+        // Clamp, deprecated fold and the negative legacy switch still apply.
+        assert_eq!(net_default(6196), 0);
+        assert_eq!(net_default(2773), 0);
+        assert_eq!(net_default(-1), 3521);
+        assert_eq!(net_default(-49), 0);
+    }
+
     #[test]
     fn test_dw_2_3_out_of_range_fallbacks_unchanged() {
         // Ids beyond ItemID.Count (6196) clamp to air 0 in SetDefaults
@@ -1442,6 +1516,68 @@ mod tests {
         // The `by_tile` fallback would leak the Sapphire 177 for every style.
         assert_eq!(tile_drop(178, 0), None);
         assert_eq!(by_tile(178), Some(177), "the fallback itself is intact");
+    }
+
+    // A10-0024 — `KillTile_GetItemDrops` `case 171` (`WorldGen.cs:65900-65908`):
+    // the per-cell ornament drops are resolved by the app's `cell_drops`
+    // (`xmas_tree_drops`); the frame_y-only accessor refuses so the `by_tile`
+    // fallback (Christmas Tree 1873) never drops one item per broken cell.
+    #[test]
+    fn a10_0024_tile_drop_xmas_tree_refuses_the_1873_fallback() {
+        assert_eq!(by_tile(171), Some(1873), "the fallback itself is the tree item");
+        assert_eq!(tile_drop(171, 0), None);
+        assert_eq!(tile_drop(171, 0x7FFF), None);
+    }
+
+    // A10-0025 — `case 420` (`WorldGen.cs:65961-65983`): the Logic Gate drops
+    // by `frameY / 18` (3603-3608), not always 3603.
+    #[test]
+    fn a10_0025_tile_drop_logic_gate_by_frame_y() {
+        for style in 0..6i16 {
+            assert_eq!(
+                tile_drop(420, style * 18),
+                Some(3603 + style as u16),
+                "420 style {style}"
+            );
+        }
+        assert_eq!(tile_drop(420, 6 * 18), None, "420 row 6 drops nothing");
+        assert_eq!(tile_drop(420, 17), Some(3603), "integer division frameY / 18");
+    }
+
+    // A10-0026 — `case 423` (`WorldGen.cs:66071-66097`): the Logic Sensor drops
+    // by `frameY / 18`: 3613/3614/3615/3726/3727/3728/3729.
+    #[test]
+    fn a10_0026_tile_drop_logic_sensor_by_frame_y() {
+        let items = [3613u16, 3614, 3615, 3726, 3727, 3728, 3729];
+        for (style, &item) in items.iter().enumerate() {
+            assert_eq!(
+                tile_drop(423, style as i16 * 18),
+                Some(item),
+                "423 style {style}"
+            );
+        }
+        assert_eq!(tile_drop(423, 7 * 18), None, "423 row 7 drops nothing");
+    }
+
+    // A10-0027 — `case 668: dropItem = 5400;` (`WorldGen.cs:64621-64623`).
+    #[test]
+    fn a10_0027_tile_drop_dirtiest_block_drops_5400() {
+        assert_eq!(by_tile(668), None, "no item places tile 668");
+        assert_eq!(tile_drop(668, 0), Some(5400));
+    }
+
+    // A10-0028 — `case 255..=261: dropItem = 1970 + tileCache.type - 255;`
+    // (`WorldGen.cs:65549-65557`): the unlit Gemspark blocks.
+    #[test]
+    fn a10_0028_tile_drop_unlit_gemspark_drops_1970_to_1976() {
+        for tile in 255..=261u16 {
+            assert_eq!(by_tile(tile), None, "no item places unlit gemspark {tile}");
+            assert_eq!(
+                tile_drop(tile, 0),
+                Some(tile - 255 + 1970),
+                "gemspark {tile}"
+            );
+        }
     }
 
     /// c19600 — `has_projectile` is `Item.shoot != 0`, not a weapon class:

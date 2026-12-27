@@ -676,7 +676,10 @@ impl ManageControlsState {
         // `PlayerInput.cs:1662`/`:1680`: the keyboard path has no gamepad
         // branch — a gamepad-mode listener is not completed by a keyboard key
         // (`CheckRebindingProcessGamepad`, `:1610-1653`, owns those rows).
+        // A08-0340 / `PlayerInput.cs:1698`: `FixDerpedRebinds` still runs on
+        // that mode mismatch before the function returns.
         if !matches!(mode, InputMode::Keyboard | InputMode::KeyboardUi) {
+            self.fix_derped_rebinds_recording_keyboard();
             return false;
         }
         self.listening = None;
@@ -703,12 +706,13 @@ impl ManageControlsState {
         // `FixDerpedRebinds` (`PlayerInput.cs:1562-1580`) edits the trio rows
         // in place; in the C# the live table IS the profile, so record every
         // Keyboard trio row it changed for the live-table push.
-        self.changed_binds.clear();
         self.resync_actions = false;
         self.resync_maps = false;
         if mode == InputMode::Keyboard {
             for (i, trigger) in TRIO.into_iter().enumerate() {
-                if before_trio[i] != self.registry.current().keys(InputMode::Keyboard, trigger) {
+                if before_trio[i] != self.registry.current().keys(InputMode::Keyboard, trigger)
+                    && !self.changed_binds.contains(&trigger)
+                {
                     self.changed_binds.push(trigger);
                 }
             }
@@ -728,7 +732,10 @@ impl ManageControlsState {
         let Some((bind, mode)) = self.listening else {
             return false;
         };
+        // A08-0340 / `PlayerInput.cs:1647`: a non-gamepad listener still runs
+        // `FixDerpedRebinds` before the early return.
         if !matches!(mode, InputMode::XBoxGamepad | InputMode::XBoxGamepadUi) {
+            self.fix_derped_rebinds_recording_keyboard();
             return false;
         }
         let Some(slot) = mode.slot() else {
@@ -745,8 +752,9 @@ impl ManageControlsState {
             *list = vec![button.to_string()]; // `:1628`/`:1643`
         }
         self.last_bound = Some((bind, mode));
-        self.fix_derped_rebinds();
-        self.changed_binds.clear();
+        // `FixDerpedRebinds` (`:1647`) also edits the Keyboard trio in C#'s
+        // live profile; record those side edits for the live-table push.
+        self.fix_derped_rebinds_recording_keyboard();
         self.resync_actions = false;
         self.resync_maps = false;
         true
@@ -782,10 +790,10 @@ impl ManageControlsState {
         // table feeds the live gameplay keybinds.
         if let Some((bind, InputMode::Keyboard)) = self.last_bound {
             binds.push(bind);
-            binds.extend(self.changed_binds.drain(..));
-        } else {
-            self.changed_binds.clear();
         }
+        // `FixDerpedRebinds` Keyboard side edits — including the mode-mismatch
+        // path (`PlayerInput.cs:1647`/`:1698`) — reach the live table too.
+        binds.extend(self.changed_binds.drain(..));
         let cur = self.registry.current();
         let mut changed = false;
         for bind in binds {
@@ -869,22 +877,30 @@ impl ManageControlsState {
                     let shared: Vec<String> = cur.input_modes[slot]
                         .get(TRIO[i])
                         .map(|a| {
-                            a.iter()
-                                .filter(|k| {
-                                    cur.input_modes[slot]
+                            // `Enumerable.Intersect` yields each shared key
+                            // once (A08-0341).
+                            let mut shared: Vec<String> = Vec::new();
+                            for k in a {
+                                if !shared.contains(k)
+                                    && cur.input_modes[slot]
                                         .get(TRIO[j])
-                                        .is_some_and(|b| b.iter().any(|x| x == *k))
-                                })
-                                .cloned()
-                                .collect()
+                                        .is_some_and(|b| b.iter().any(|x| x == k))
+                                {
+                                    shared.push(k.clone());
+                                }
+                            }
+                            shared
                         })
                         .unwrap_or_default();
                     for key in shared {
-                        if let Some(a) = cur.input_modes[slot].get_mut(TRIO[i]) {
-                            a.retain(|k| *k != key);
-                        }
-                        if let Some(b) = cur.input_modes[slot].get_mut(TRIO[j]) {
-                            b.retain(|k| *k != key);
+                        // `List.Remove` removes the FIRST occurrence only
+                        // (A08-0341 / `PlayerInput.cs:1590-1594`).
+                        for trigger in [TRIO[i], TRIO[j]] {
+                            if let Some(list) = cur.input_modes[slot].get_mut(trigger) {
+                                if let Some(pos) = list.iter().position(|k| *k == key) {
+                                    list.remove(pos);
+                                }
+                            }
                         }
                     }
                 }
@@ -897,6 +913,25 @@ impl ManageControlsState {
                     let restored = original.keys(mode, trigger).to_vec();
                     cur.input_modes[slot].insert(trigger.to_string(), restored);
                 }
+            }
+        }
+    }
+
+    /// `FixDerpedRebinds` on the non-matching listener paths
+    /// (`PlayerInput.cs:1647`/`:1698`) and on a gamepad bind (`:1647`): the C#
+    /// repairs the profile even when the pressed input did not complete the
+    /// listener, and its live table IS the profile. Records the Keyboard trio
+    /// rows it changed so [`Self::sync_action_binds`] pushes them live.
+    fn fix_derped_rebinds_recording_keyboard(&mut self) {
+        const TRIO: [&str; 3] = ["MouseLeft", "MouseRight", "Inventory"];
+        let before =
+            TRIO.map(|t| self.registry.current().keys(InputMode::Keyboard, t).to_vec());
+        self.fix_derped_rebinds();
+        for (i, trigger) in TRIO.into_iter().enumerate() {
+            if before[i] != self.registry.current().keys(InputMode::Keyboard, trigger)
+                && !self.changed_binds.contains(&trigger)
+            {
+                self.changed_binds.push(trigger);
             }
         }
     }
@@ -3880,5 +3915,83 @@ mod tests {
         let after = s.registry.current().triggers_deadzone;
         s.slide_gamepad_hovered(screen, Vec2::new(l.back[0] + 2.0, l.back[1] + 2.0), 1.0);
         assert_eq!(s.registry.current().triggers_deadzone, after);
+    }
+
+    /// A08-0340 (`PlayerInput.cs:1647`/`:1698`): a listener mode mismatch
+    /// still runs `FixDerpedRebinds` in C# before returning false. A loaded
+    /// profile with a conflicted trio is repaired in both directions (a key
+    /// while a gamepad row listens, a button while a keyboard row listens)
+    /// and the Keyboard repair reaches the live table.
+    #[test]
+    fn a08_0340_mode_mismatch_still_runs_fix_derped_rebinds() {
+        // Keyboard key while a gamepad row listens.
+        let mut s = ManageControlsState::new();
+        s.registry.current_mut().input_modes[0]
+            .insert("MouseLeft".into(), vec!["Q".into()]);
+        s.registry.current_mut().input_modes[0]
+            .insert("Inventory".into(), vec!["Q".into()]);
+        assert!(s.begin_bind("Jump", InputMode::XBoxGamepad));
+        assert!(!s.bind_key("X"));
+        assert_eq!(
+            s.listening,
+            Some(("Jump", InputMode::XBoxGamepad)),
+            "the listener stays armed"
+        );
+        assert_eq!(
+            s.registry.current().keys(InputMode::Keyboard, "MouseLeft"),
+            ["Mouse1"],
+            "the conflicted trio is restored even on a mode mismatch"
+        );
+        assert_eq!(
+            s.registry.current().keys(InputMode::Keyboard, "Inventory"),
+            ["Escape"]
+        );
+        let mut out = crate::input_map::default_binds();
+        out[crate::input_map::Action::Inventory.index()] = "Q".into();
+        assert!(s.sync_action_binds(&mut out));
+        assert_eq!(out[crate::input_map::Action::Inventory.index()], "Escape");
+
+        // Gamepad button while a keyboard row listens.
+        let mut s = ManageControlsState::new();
+        s.registry.current_mut().input_modes[0]
+            .insert("MouseLeft".into(), vec!["Q".into()]);
+        s.registry.current_mut().input_modes[0]
+            .insert("Inventory".into(), vec!["Q".into()]);
+        assert!(s.begin_bind("Jump", InputMode::Keyboard));
+        assert!(!s.bind_pad("DPadUp"));
+        assert_eq!(s.listening, Some(("Jump", InputMode::Keyboard)));
+        assert_eq!(
+            s.registry.current().keys(InputMode::Keyboard, "Inventory"),
+            ["Escape"]
+        );
+        let mut out = crate::input_map::default_binds();
+        out[crate::input_map::Action::Inventory.index()] = "Q".into();
+        assert!(s.sync_action_binds(&mut out));
+        assert_eq!(out[crate::input_map::Action::Inventory.index()], "Escape");
+    }
+
+    /// A08-0341 (`PlayerInput.cs:1590-1594`): `FixKeysConflict` removes only
+    /// the FIRST occurrence of each shared key from both lists (`List.Remove`)
+    /// and iterates over `Intersect`'s distinct keys. A duplicated key that
+    /// collides with another trio row keeps its second occurrence, so the row
+    /// is not empty and is not restored from the original.
+    #[test]
+    fn a08_0341_fix_keys_conflict_removes_only_first_occurrence() {
+        let mut s = ManageControlsState::new();
+        s.registry.current_mut().input_modes[0]
+            .insert("MouseLeft".into(), vec!["Q".into(), "Q".into()]);
+        s.registry.current_mut().input_modes[0]
+            .insert("MouseRight".into(), vec!["Q".into()]);
+        s.fix_derped_rebinds();
+        assert_eq!(
+            s.registry.current().keys(InputMode::Keyboard, "MouseLeft"),
+            ["Q"],
+            "only the first `Q` is removed (List.Remove), the duplicate stays"
+        );
+        assert_eq!(
+            s.registry.current().keys(InputMode::Keyboard, "MouseRight"),
+            ["Mouse2"],
+            "the emptied row is restored from the original"
+        );
     }
 }

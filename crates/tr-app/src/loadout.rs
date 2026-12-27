@@ -67,7 +67,10 @@ pub struct MinionRecord {
 pub struct ScenarioTestLoadout {
     pub day_time: bool,
     pub time_of_day: i32,
-    pub selected_item: usize,
+    /// `ScenarioTestLoadout.SelectedItem` (`ScenarioTestLoadout.cs:46`) is a
+    /// C# `int` handed to `Select(int)` (`Player.cs:470-502`): a negative
+    /// value is valid JSON and must not reject the file (`A01-0039`).
+    pub selected_item: i32,
     pub life: i32,
     pub life_max: i32,
     pub mana: i32,
@@ -344,7 +347,7 @@ pub fn deserialize(json: &str) -> Option<ScenarioTestLoadout> {
     Some(ScenarioTestLoadout {
         day_time: bool_value(&v, "DayTime").unwrap_or(false),
         time_of_day: int_value(&v, "TimeOfDay").unwrap_or(0),
-        selected_item: usize::try_from(int_value(&v, "SelectedItem").unwrap_or(0)).ok()?,
+        selected_item: int_value(&v, "SelectedItem").unwrap_or(0),
         life: int_value(&v, "Life").unwrap_or(0),
         life_max: int_value(&v, "LifeMax").unwrap_or(0),
         mana: int_value(&v, "Mana").unwrap_or(0),
@@ -565,21 +568,31 @@ pub fn apply_items(
 /// `equip.ammo` (`inv::INV_SLOTS`), and the 59th slot `58` →
 /// `equip.trash` (`inventory[58]`). `Prepare` only fills 0..10 and 54..58
 /// (`:87-88`), but `Apply` honours whatever a file carries.
+/// `Apply(Item[] items, List<ItemRecord>)` (`ScenarioTestLoadout.cs:185-198`)
+/// walks the list ONCE in JSON record order and writes `items[record.Index]`,
+/// so the `Item.Prefix` rerolls (`record_slot`) draw from the caller's
+/// `Main.rand` stream in list order, not in index-range order (`A01-0040`).
 fn apply_inventory_records(
     records: &[ItemRecord],
     inventory: &mut [ItemSlot; crate::item::INV],
     equip: &mut inv::EquipSlots,
     rng: &mut tr_core::UnifiedRandom,
 ) {
-    apply_items(inventory, records, 0, rng);
-    apply_items(&mut equip.coins, records, crate::item::INV, rng);
-    apply_items(&mut equip.ammo, records, crate::item::INV + inv::COINS, rng);
-    apply_items(
-        std::slice::from_mut(&mut equip.trash),
-        records,
-        inv::INV_SLOTS,
-        rng,
-    );
+    for record in records {
+        let Some(id) = item_id_for_name(&record.kind_name) else {
+            continue; // `TryGetId` false (`:190`)
+        };
+        let slot = record_slot(id, record, rng);
+        match record.index {
+            i if i < crate::item::INV => inventory[i] = slot,
+            i if i < crate::item::INV + inv::COINS => equip.coins[i - crate::item::INV] = slot,
+            i if i < inv::INV_SLOTS => {
+                equip.ammo[i - crate::item::INV - inv::COINS] = slot
+            }
+            i if i == inv::INV_SLOTS => equip.trash = slot,
+            _ => {}
+        }
+    }
 }
 
 /// The row-preview twin of [`apply_items`] over a sparse `Option` array —
@@ -660,26 +673,30 @@ pub fn apply(
         world.day_time = loadout.day_time;
         world.time = loadout.time_of_day as f64;
     }
-    // `:101-104`: the C# writes the PERMANENT `statLifeMax`/`statManaMax`
-    // (the port's `life_max_base`/`mana_max_base`); the effective `max_hp`
-    // (base of `statLifeMax2`, `player.rs` ResetEffects) and `mana_max`
-    // (`statManaMax2`, rebased from `mana_max_base` each tick) are seeded in
-    // the same tick so the change is live before the next ResetEffects.
+    // `:101-104`: the C# writes `statLife`/`statLifeMax`/`statMana`/
+    // `statManaMax` — the PERMANENT caps only. The port's `life_max_base`
+    // and `max_hp` both mirror `statLifeMax`; `stat_life_max2` (the effective
+    // `statLifeMax2`) and `mana_max` (the effective `statManaMax2`) are NOT
+    // written: they keep their equipment/buff-adjusted values until the next
+    // `ResetEffects` rebases them (`Player.cs:18489-18490`; `player.rs`).
     player.hp = loadout.life;
     player.life_max_base = loadout.life_max;
     player.max_hp = loadout.life_max;
     player.mana = loadout.mana;
     player.mana_max_base = loadout.mana_max;
-    player.mana_max = loadout.mana_max;
-    // `selectedItemState.Select(SelectedItem)` (`:99`).
-    let air = is_air_at(loadout.selected_item, inventory, equip);
+    // `selectedItemState.Select(SelectedItem)` (`:99`): `SelectedItem` is a
+    // C# `int`; a negative item has no air gate (`item >= 10` false), is
+    // stored raw in `buffered` (so `HasBufferedChange` stays false) and
+    // resets the afk counters (`Player.cs:470-502`; `A01-0039`).
+    let item = loadout.selected_item;
+    let air = item >= 0 && is_air_at(item as usize, inventory, equip);
     // `:506` — the answer is the `Menu_Tick` cue (`SoundEngine.PlaySound(12)`).
     // Returned to the caller (`App::apply_loadout`), which owns the audio handle.
-    let plays_cue = selection.select(selected, loadout.selected_item, air);
+    let plays_cue = selection.select(selected, item, air);
     // `:515-516` — an air slot at 10+ returns at `:498` before the reset;
     // anything else zeroes both counters (`hotbar::select` leaves the resets
     // to its caller).
-    if loadout.selected_item < 10 || !air {
+    if item < 10 || !air {
         player.afk_counter = 0;
         player.afk_counter_for_kiting = 0;
     }
@@ -2062,5 +2079,152 @@ mod tests {
             &mut rng,
         );
         assert_eq!(player.facing, -1, "the aim-facing ChangeDir flips toward the cursor");
+    }
+
+    /// A01-0039 / `ScenarioTestLoadout.cs:46,105` + `Player.cs:470-502`:
+    /// `SelectedItem` is a C# `int`; a negative value must deserialize and
+    /// apply everything. `Select(-1)` matches the `-1` overridden/buffered
+    /// sentinels (no cue), `Select(-2)` chimes, neither buffers a change
+    /// (`buffered >= 0` is `HasBufferedChange`), both zero the afk counters.
+    #[test]
+    fn a01_0039_negative_selected_item_deserializes_and_applies() {
+        let json = r#"{ "SelectedItem": -1, "Life": 90, "LifeMax": 120, "Mana": 30, "ManaMax": 60,
+            "Items_Inventory": [ { "Index": 3, "Type": "CopperShortsword", "Stack": 1 } ],
+            "Buffs": [ { "Index": 0, "Type": "WellFed", "Time": 120 } ] }"#;
+        let loadout = deserialize(json).expect("a negative SelectedItem is a valid C# int");
+        assert_eq!(loadout.selected_item, -1);
+        let w = tr_core::World::new("loadout".into(), 64, 800);
+        let mut player = Player::spawn(&w);
+        player.afk_counter = 77;
+        player.afk_counter_for_kiting = 5;
+        let mut inventory = [crate::item::EMPTY_SLOT; crate::item::INV];
+        let mut equip = inv::EquipSlots::empty();
+        let mut world = w;
+        let mut projectiles = crate::projectile::ProjectilePool::new();
+        let mut selection = crate::hotbar::SelectionState::new();
+        selection.hotbar = 4;
+        let mut rng = tr_core::UnifiedRandom::new(1);
+        let cue = apply(
+            &loadout,
+            &mut player,
+            &mut inventory,
+            &mut equip,
+            &mut world,
+            &mut projectiles,
+            0,
+            &mut selection,
+            2,
+            false,
+            glam::Vec2::ZERO,
+            &mut rng,
+        );
+        assert!(!cue, "-1 equals the -1 overridden/buffered sentinels: no Menu_Tick");
+        assert_eq!(selection.hotbar, 0, "C# hotbar = -1; the port's usize latch clamps to 0");
+        assert_eq!(selection.buffered, -1, "buffered stores the raw -1 sentinel");
+        assert!(!selection.has_buffered_change());
+        assert_eq!((player.afk_counter, player.afk_counter_for_kiting), (0, 0));
+        assert_eq!(inventory[3].kind, item_id_for_name("CopperShortsword").unwrap());
+        assert_eq!(player.buffs.buff_type[0], 26, "WellFed applied");
+        assert_eq!((player.hp, player.max_hp), (90, 120));
+        // `-2`: not a sentinel, so the cue plays; still no buffered change.
+        let json2 = json
+            .replace("\"SelectedItem\": -1", "\"SelectedItem\": -2")
+            .replace("\"Index\": 3", "\"Index\": 4");
+        let l2 = deserialize(&json2).unwrap();
+        let cue2 = apply(
+            &l2,
+            &mut player,
+            &mut inventory,
+            &mut equip,
+            &mut world,
+            &mut projectiles,
+            0,
+            &mut selection,
+            2,
+            false,
+            glam::Vec2::ZERO,
+            &mut rng,
+        );
+        assert!(cue2, "-2 differs from the -1 sentinels: Menu_Tick plays");
+        assert_eq!(selection.buffered, -2);
+        assert!(!selection.has_buffered_change());
+        assert_eq!(player.afk_counter, 0);
+        assert_eq!(inventory[4].kind, item_id_for_name("CopperShortsword").unwrap());
+        // The negative buffer is inert on the next update: selected stays 2.
+        assert!(selection.update(2, true, &inventory, None).is_none());
+    }
+
+    /// A01-0040 / `ScenarioTestLoadout.cs:185-198`: `Apply(Item[], records)`
+    /// walks the list once in JSON order over the whole 59-slot inventory;
+    /// each record's `Item.Prefix` reroll draws from `Main.rand` at that
+    /// moment. A descending-index list must therefore assign the first roll
+    /// to the first record (index 55, ammo), not to the lower index.
+    #[test]
+    fn a01_0040_inventory_records_apply_in_list_order_for_prefix_rng() {
+        let sword = item_id_for_name("CopperShortsword").unwrap();
+        let arrow = item_id_for_name("WoodenArrow").unwrap();
+        let mut twin = tr_core::UnifiedRandom::new(7);
+        let want_sword = crate::prefix::roll_prefix(sword, -1, &mut twin) as u8 as u16;
+        let want_arrow = crate::prefix::roll_prefix(arrow, -1, &mut twin) as u8 as u16;
+        let records = vec![
+            ItemRecord { index: 55, kind_name: "CopperShortsword".into(), prefix: -1, stack: 1 },
+            ItemRecord { index: 0, kind_name: "WoodenArrow".into(), prefix: -1, stack: 1 },
+        ];
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        let mut inv = [crate::item::EMPTY_SLOT; crate::item::INV];
+        let mut equip = inv::EquipSlots::empty();
+        apply_inventory_records(&records, &mut inv, &mut equip, &mut rng);
+        assert_eq!(equip.ammo[1].prefix, want_sword, "the first list record (index 55) draws first");
+        assert_eq!(inv[0].prefix, want_arrow, "the second list record (index 0) draws second");
+        assert_eq!(equip.ammo[1].kind, sword);
+        assert_eq!(inv[0].kind, arrow);
+        assert_eq!(rng.peek(), twin.peek(), "the Main.rand stream ends in C# order");
+    }
+
+    /// A01-0041 / `ScenarioTestLoadout.cs:101-104`: `Apply` writes only the
+    /// permanent `statLifeMax`/`statManaMax` (`life_max_base`+`max_hp` /
+    /// `mana_max_base`); the effective `statLifeMax2` (`stat_life_max2`) and
+    /// `statManaMax2` (`mana_max`) keep their old bonus-adjusted values until
+    /// the next `ResetEffects` (`Player.cs:18489-18490`).
+    #[test]
+    fn a01_0041_apply_keeps_the_effective_life_and_mana_caps() {
+        let w = tr_core::World::new("loadout".into(), 64, 800);
+        let mut player = Player::spawn(&w);
+        player.life_max_base = 100;
+        player.max_hp = 100;
+        player.stat_life_max2 = 120; // old effective statLifeMax2 (bonus +20)
+        player.mana_max_base = 20;
+        player.mana_max = 60; // old effective statManaMax2 (Arcane +20 etc.)
+        let loadout = ScenarioTestLoadout {
+            life: 90,
+            life_max: 200,
+            mana: 40,
+            mana_max: 100,
+            ..Default::default()
+        };
+        let mut inventory = [crate::item::EMPTY_SLOT; crate::item::INV];
+        let mut equip = inv::EquipSlots::empty();
+        let mut world = w;
+        let mut projectiles = crate::projectile::ProjectilePool::new();
+        let mut selection = crate::hotbar::SelectionState::new();
+        let mut rng = tr_core::UnifiedRandom::new(1);
+        apply(
+            &loadout,
+            &mut player,
+            &mut inventory,
+            &mut equip,
+            &mut world,
+            &mut projectiles,
+            0,
+            &mut selection,
+            0,
+            false,
+            glam::Vec2::ZERO,
+            &mut rng,
+        );
+        assert_eq!((player.hp, player.life_max_base, player.max_hp), (90, 200, 200));
+        assert_eq!(player.stat_life_max2, 120, "statLifeMax2 is not written by Apply");
+        assert_eq!((player.mana, player.mana_max_base), (40, 100));
+        assert_eq!(player.mana_max, 60, "statManaMax2 is not written by Apply");
     }
 }

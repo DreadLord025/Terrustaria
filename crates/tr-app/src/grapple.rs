@@ -121,6 +121,11 @@ pub(crate) struct HookTick {
     /// `WorldGen.KillTile(i, j, fail: true, effectOnly: true)` dust there
     /// (`Projectile.cs:53668`, the effect-only fail puff).
     pub latch_tile: Option<(i32, i32)>,
+    /// A01-0038 / `Projectile.cs:53615-53623` — the Fly scan hit a latchable
+    /// tile on a NON-owner machine: the C# registers the slot in the owner's
+    /// `grappling[]`/`grapCount` (`< 10`) before `Main.myPlayer != owner`
+    /// continues, so the pool records it without any attach write.
+    pub register_remote: bool,
 }
 
 impl HookTick {
@@ -131,6 +136,7 @@ impl HookTick {
             latched: false,
             crack: None,
             latch_tile: None,
+            register_remote: false,
         }
     }
     fn attached_at(center: Vec2, fresh: bool, crack: Option<(i32, i32)>) -> Self {
@@ -140,6 +146,7 @@ impl HookTick {
             latched: fresh,
             crack,
             latch_tile: None,
+            register_remote: false,
         }
     }
 }
@@ -577,6 +584,7 @@ pub(crate) fn ai_hook(
             latched: false,
             crack: None,
             latch_tile: None,
+            register_remote: false,
         };
     }
     let delta = player_center - center;
@@ -647,6 +655,7 @@ pub(crate) fn ai_hook(
         }
     }
     let spec = hook_spec_id(slot.kind);
+    let mut remote_latch = false;
     match slot.ai[0] as i32 {
         0 => {
             // `:53550-53569` — past the per-type distance the hook retracts.
@@ -689,13 +698,15 @@ pub(crate) fn ai_hook(
                     if !can_latch(slot.kind, world, i, j, blacklisted) {
                         continue;
                     }
-                    // `:53620` — the tile-attach body is the local owner's
-                    // only: the C# registers the slot in `grapCount` and then
-                    // `if (Main.myPlayer != this.owner) { continue; }` before
-                    // the recycle / dig cue / attach writes. A remote-owned
-                    // hook keeps flying and does NOT latch, sound, recycle,
-                    // rebuild a blacklist or teleport on this machine (F2).
+                    // A01-0038 / `Projectile.cs:53615-53623` — the C#
+                    // registers the slot in its owner's `grappling[]`/
+                    // `grapCount` (`< 10`) on every machine, then gates only
+                    // the attach body on `Main.myPlayer == owner` (`:53620`).
+                    // A remote-owned latch hit reports `register_remote` for
+                    // the pool to record, keeps flying and does NOT latch,
+                    // sound, recycle, rebuild a blacklist or teleport here.
                     if !local_owner {
+                        remote_latch = true;
                         continue;
                     }
                     // `:53670-53680` — latch: the velocity zeroes, the state
@@ -740,6 +751,7 @@ pub(crate) fn ai_hook(
                     latched: false,
                     crack,
                     latch_tile: None,
+                    register_remote: false,
                 };
             }
             slot.vel = delta * (spec.retract_speed / dist);
@@ -776,6 +788,7 @@ pub(crate) fn ai_hook(
     let mut tick = HookTick::alive();
     tick.crack = crack;
     tick.dead = killed;
+    tick.register_remote = remote_latch;
     tick
 }
 
@@ -1449,6 +1462,33 @@ mod hook_multi_tests {
         pool.remove_all_grappling_hooks(0);
         assert_eq!(pool.hook_counts(0).1, 0, "the owner's hooks are gone");
         assert_eq!(pool.active_count(), 1, "the arrow survives");
+    }
+
+    /// A01-0038 / `Projectile.cs:53615-53623` — on a non-owner machine the Fly
+    /// latch hit registers the remote player's hook in its owner's
+    /// `grappling[]`/`grapCount` (`< 10`) BEFORE `Main.myPlayer != owner`
+    /// continues: the hook stays flying (no attach writes, no dig cue) and
+    /// the owner's registry carries it.
+    #[test]
+    fn a01_0038_remote_owned_latch_hit_registers_without_attaching() {
+        let mut w = crate::test_world_helpers::ground();
+        // Hook (owner 3, not the local player 0) whose 10x10 latch box
+        // overlaps only the solid ground tile (40, 120).
+        let center = Vec2::new(40.0 * 16.0 + 8.0, 120.0 * 16.0 - 1.0);
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_hook(HOOK, center, center, 0.0, 0, 0.0, 3, 1)
+            .expect("the hook row spawns");
+        for _ in 0..2 {
+            tick(&mut pool, &mut w, center);
+            let (reg, n) = pool.hook_reg(3);
+            assert_eq!(n, 1, "the remote owner's grapCount holds the hook");
+            assert_eq!(reg[0], slot as i16, "registered as the owner's grappling[0]");
+            let h = &pool.slots()[slot];
+            assert_eq!(h.ai[0], 0.0, "the non-owner machine does not attach it");
+            assert!(h.wants_sound.is_none(), "no latch dig cue on the non-owner machine");
+            assert_eq!(pool.hook_reg(0).1, 0, "the local player's registry is untouched");
+        }
     }
 }
 

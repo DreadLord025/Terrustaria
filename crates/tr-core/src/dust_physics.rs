@@ -442,6 +442,13 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
     // PRE-`fadeIn` branch the C# takes at `:2158` even on the ramp-crossing
     // tick (206/174 re-stamp after their pre-light decrement below).
     d.arm_light_scale = Some(d.scale);
+    // AddLight-time position snapshot (`Dust.cs:514`, `:574`, `:635`, `:706`,
+    // `:724`, `:1516`, `:2291-2303`, `:2331`, `:2389`): those lights precede
+    // the arm's Player/Projectile/NPC follower (`:516-528`, `:576-591`,
+    // `:637-647`, `:708-713`, `:736-740`, `:1518-1522`, `:2316-2320`,
+    // `:2342-2346`, `:2400-2409`), so the light feeds anchor on this stamp
+    // instead of the post-follower record.
+    d.arm_light_pos = Some(d.position);
 
     // ---- FIRST ladder: the standalone ifs `:486-887` (post-move) ----
 
@@ -513,6 +520,9 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
                 }
             }
         }
+        // A05-0107 / `Dust.cs:609-628`: the damp above precedes the
+        // torch-family light (`:925`), so the light reads the post-damp scale.
+        d.arm_light_scale = Some(d.scale);
     }
     // `:630-648` — PortalBolt/Trail 263/264: AddLight (`:635`, S1-E-5) + the
     // Player / Projectile customData follower (`:637-647`); the Player tag is

@@ -181,8 +181,10 @@ impl WorldChest {
 /// in `_chestsByCoords`, or `None` for the C# `-1`. The C#'s O(1) dictionary
 /// becomes a linear scan (code-shape-free; at most [`MAX_CHESTS`] entries on a
 /// cold path); a removed slot (null `Main.chest[]` entry) and a survivor whose
-/// dictionary key was deleted by a duplicate's `RemoveChest` ([`WorldChest::
-/// unfindable`]) both miss, like the C# map's absent key.
+/// own tile key was deleted by a duplicate's `RemoveChest` ([`WorldChest::
+/// unfindable`]) both miss, like the C# map's absent key. A10-0049: `unfindable`
+/// hides only that own tile key; stale alias keys pointing at the same slot
+/// keep resolving (the C# dictionary removes one key at a time).
 pub(crate) fn find_chest(chests: &[WorldChest], x: i32, y: i32) -> Option<usize> {
     if let Some(i) = chests
         .iter()
@@ -194,7 +196,7 @@ pub(crate) fn find_chest(chests: &[WorldChest], x: i32, y: i32) -> Option<usize>
     // the overwritten slot (`Assign`, `Chest.cs:108-112`).
     chests
         .iter()
-        .position(|c| !is_removed(c) && !c.unfindable && c.stale_coords.contains(&(x, y)))
+        .position(|c| !is_removed(c) && c.stale_coords.contains(&(x, y)))
 }
 
 /// W4-d58: the draw-side `_chestPositions` lookup
@@ -301,29 +303,33 @@ pub(crate) fn try_create_chest(chests: &mut Vec<WorldChest>, x: i32, y: i32) -> 
     } else {
         chests[idx] = fresh;
     }
+    // A10-0049: `Chest.Assign` (`Chest.cs:108-112`) writes
+    // `_chestsByCoords[(x, y)] = newChest`, rebinding the key: any stale alias
+    // for (x, y) another chest carried is overwritten.
+    for (j, c) in chests.iter_mut().enumerate() {
+        if j != idx && !is_removed(c) {
+            c.stale_coords.retain(|&k| k != (x, y));
+        }
+    }
     Some(idx)
 }
 
 /// `Chest.FindEmptyChest` as the `HookCheckIfCanPlace` gate for tile 21/88/467
 /// (`TileObjectData.cs:3202/:3465/:3475`, `bad_return -1`, `processedCoordinates
-/// true`): resolve the style's origin to the object's top-left and report
-/// whether the store has a free slot at those coords. The `World`-only hook
-/// signature cannot see `App.world_chests`; the app placement seams call this
-/// before writing any tile so a full/taken store refuses like C# `CanPlace`.
+/// true`): `TileObject.CanPlace` calls the hook with the raw cursor/anchor cell
+/// `(x, y)` (`TileObject.cs:728`), NOT the origin-adjusted top-left, so the
+/// store answers `FindEmptyChest(x, y)` at those same coordinates (A10-0048).
+/// The `World`-only hook signature cannot see `App.world_chests`; the app
+/// placement seams call this before writing any tile so a full/taken store
+/// refuses like C# `CanPlace`.
 pub(crate) fn placement_free(
     chests: &[WorldChest],
-    kind: u16,
-    style: i32,
+    _kind: u16,
+    _style: i32,
     x: i32,
     y: i32,
 ) -> bool {
-    let Some(def) = tr_core::tileobject::def_for_tile(kind) else {
-        return true;
-    };
-    let Some(def) = tr_core::tileobject::get_tile_data(def, style, 0) else {
-        return true;
-    };
-    find_empty_chest(chests, x - def.origin.x, y - def.origin.y).is_some()
+    find_empty_chest(chests, x, y).is_some()
 }
 
 /// `WorldGen.GetItemDrop_Chests(style, secondType)` (`WorldGen.cs:41989`):
@@ -403,15 +409,30 @@ pub(crate) fn get_item_drop_dressers(style: i32) -> u16 {
 /// stable — the C# array slot is nulled, not compacted, so held indices
 /// (`Player.chest`) stay valid.
 pub(crate) fn remove_chest(chests: &mut Vec<WorldChest>, idx: usize) {
-    if let Some(slot) = chests.get_mut(idx) {
-        if !is_removed(slot) {
-            *slot = WorldChest {
-                tile: REMOVED_TILE,
-                slots: Vec::new(),
-                name: String::new(),
-                max_items: DEFAULT_MAX_ITEMS as usize,
-                ..Default::default()
-            };
+    let Some(slot) = chests.get_mut(idx) else {
+        return;
+    };
+    if is_removed(slot) {
+        return;
+    }
+    // `Chest.RemoveChest` (`Chest.cs:128-136`): `_chestsByCoords.Remove(
+    // new Point(chest.x, chest.y))` deletes the removed chest's tile key from
+    // the dictionary — whichever chest/alias currently carries that coord key
+    // loses the lookup too (A10-0049).
+    let tile = slot.tile;
+    *slot = WorldChest {
+        tile: REMOVED_TILE,
+        slots: Vec::new(),
+        name: String::new(),
+        max_items: DEFAULT_MAX_ITEMS as usize,
+        ..Default::default()
+    };
+    for (j, c) in chests.iter_mut().enumerate() {
+        if j != idx && !is_removed(c) {
+            c.stale_coords.retain(|&k| k != tile);
+            if c.tile == tile {
+                c.unfindable = true;
+            }
         }
     }
 }
@@ -537,20 +558,29 @@ fn create_chest_at(app: &mut App, x: i32, y: i32, id: i32) {
         ..Default::default()
     };
     if let Some(p) = prev {
-        if !is_removed(&p) && !p.unfindable {
+        if !is_removed(&p) {
+            // A10-0049: the old object's stale keys still map to its `index`
+            // == idx, so they ride the slot; its own tile key is an alias only
+            // while that key was still attached to it (not stolen/unfindable).
             fresh.stale_coords = p.stale_coords.clone();
-            if p.tile != (x, y) {
+            if !p.unfindable && p.tile != (x, y) {
                 fresh.stale_coords.push(p.tile);
             }
         }
     }
+    // `_chestsByCoords[(x, y)] = newChest` rebinds (x, y) to the fresh chest.
+    fresh.stale_coords.retain(|&k| k != (x, y));
     app.world_chests[idx] = fresh;
     // c4649: `_chestsByCoords[(x, y)] = newChest` rebinds the key, so any other
     // live chest at the same coords loses the lookup (`FindChest` returns only
-    // the newly assigned index).
+    // the newly assigned index). A10-0049: stale aliases naming (x, y) on any
+    // other chest are overwritten by the same rebind.
     for (j, c) in app.world_chests.iter_mut().enumerate() {
-        if j != idx && !is_removed(c) && c.tile == (x, y) {
-            c.unfindable = true;
+        if j != idx && !is_removed(c) {
+            c.stale_coords.retain(|&k| k != (x, y));
+            if c.tile == (x, y) {
+                c.unfindable = true;
+            }
         }
     }
 }
@@ -789,6 +819,30 @@ pub fn from_wld_with_rng<T: crate::prefix::PrefixRandom + ?Sized>(
     records: &[WldChest],
     rng: &mut T,
 ) -> Vec<WorldChest> {
+    let mut chests = from_wld_v1_with_rng(records, rng);
+    drop_duplicate_positions(&mut chests);
+    fix_loaded_data(&mut chests);
+    chests
+}
+
+/// A09-0251 — `LoadWorld_Version1_Old_BeforeRelease88` (`WorldFile.cs:3890-
+/// 3930`): the pre-88 loader builds the 1000 `Chest.CreateWorldChest(l, x, y)`
+/// records inline and never runs `LoadChests` (no duplicate `(x, y)` removal,
+/// `:2815-2830`), `FixDresserChests` (`:2835-2838`) or `LoadWorld_LastMinute-
+/// Fixes` → `FixAgainstExploits` (`:1877`, Version2 only). The raw stack /
+/// kind / prefix of the file survive as read; only `Item.Prefix(byte)`
+/// (`:3926`) pays its RNG re-roll on the load-time stream.
+///
+/// A09-0250 — because every record runs `Chest.CreateWorldChest(l, x, y)`,
+/// two records at one `(x, y)` both stay in `Main.chest`, and the later
+/// `Chest.Assign` (`Chest.cs:108-112`) leaves `_chestsByCoords[(x,y)]`
+/// pointing at the LAST chest (`Chest.FindChest`). The earlier same-tile
+/// copies are marked [`WorldChest::unfindable`] so [`find_chest`] resolves to
+/// the last one, like the overwritten dictionary key.
+pub fn from_wld_v1_with_rng<T: crate::prefix::PrefixRandom + ?Sized>(
+    records: &[WldChest],
+    rng: &mut T,
+) -> Vec<WorldChest> {
     let mut chests: Vec<WorldChest> = records
         .iter()
         .map(|r| WorldChest {
@@ -799,8 +853,16 @@ pub fn from_wld_with_rng<T: crate::prefix::PrefixRandom + ?Sized>(
             ..Default::default()
         })
         .collect();
-    drop_duplicate_positions(&mut chests);
-    fix_loaded_data(&mut chests);
+    let mut last_at: std::collections::HashMap<(i32, i32), usize> =
+        std::collections::HashMap::new();
+    for (i, c) in chests.iter().enumerate() {
+        last_at.insert(c.tile, i);
+    }
+    for (i, c) in chests.iter_mut().enumerate() {
+        if last_at.get(&c.tile).is_some_and(|&last| last != i) {
+            c.unfindable = true;
+        }
+    }
     chests
 }
 
@@ -865,10 +927,18 @@ fn slot_from_wld<T: crate::prefix::PrefixRandom + ?Sized>(
     } else {
         // `SetDefaults` folds `type >= ItemID.Count` to 0 (`Item.cs:40861-
         // 40864`); the generated registry is contiguous 0..ITEMS.len(), so a
-        // missing row is the out-of-range fold too.
+        // missing row is the out-of-range fold too. A10-0010: the `SetDefaults`
+        // epilogue also `TurnToAir()`s `ItemID.Sets.Deprecated` ids
+        // (`Item.cs:41112-41115`), so those fold to air 0 as well (the
+        // generated row keeps its own id but carries the air values).
+        // A10-0029: the same epilogue re-points 226→227 (`Item.cs:3747-3749`)
+        // and 1803-1807→1533-1537 (`:41107-41110`).
         u16::try_from(rec.kind)
             .ok()
-            .filter(|k| registry::get(*k).is_some())
+            .filter(|k| {
+                registry::get(*k).is_some() && !crate::item_sorting::DEPRECATED_ITEMS.contains(k)
+            })
+            .map(crate::itemdata::canonical_type)
             .unwrap_or(0)
     };
     ItemSlot {
@@ -951,6 +1021,17 @@ fn can_roll_prefix(kind: u16, prefix: u16) -> bool {
 /// and the prefix reset are this app-side seam. Air (the tr-core `None`) and
 /// an unregistered kind short-circuit like the C#'s `TurnToAir` + `return`.
 pub(crate) fn fix_against_exploit_te(slot: &mut Option<TeItem>) {
+    if let Some(item) = slot.as_mut() {
+        // A10-0010: `ReadExtraData`'s `item.netDefaults(type)` (`Item.cs:1358-
+        // 1361`) runs the `SetDefaults` epilogue, which `TurnToAir()`s a
+        // deprecated type (`Item.cs:41112-41115`): type 0, prefix 0, and the
+        // stack read after it stays (`FixAgainstExploit` keeps a type-0 stack
+        // inside `maxStack` 9999).
+        if crate::item_sorting::DEPRECATED_ITEMS.contains(&item.kind) {
+            item.kind = 0;
+            item.prefix = 0;
+        }
+    }
     let dead = slot
         .as_ref()
         .is_some_and(|item| registry::get(item.kind).is_none() || banned_in_inventory(item.kind));
@@ -961,9 +1042,13 @@ pub(crate) fn fix_against_exploit_te(slot: &mut Option<TeItem>) {
     let Some(item) = slot.as_mut() else {
         return;
     };
-    let max = registry::max_stack(item.kind).min(u32::from(u16::MAX)) as u16;
-    if item.stack > max {
-        item.stack = max; // `if (stack > maxStack) { stack = maxStack; }`
+    // A09-0174: `Item.stack` is an `int` and `ReadExtraData` reads the wire
+    // `short` signed (`TEItemFrame.cs:52`), so a negative stack (-1 stored as
+    // 0xFFFF in the `u16` field) is never `> maxStack` and stays negative/air
+    // (`Item.IsAir`, `Item.cs:379-389`) instead of clamping to `maxStack`.
+    let max = registry::max_stack(item.kind).min(u32::from(u16::MAX));
+    if i32::from(item.stack as i16) > max as i32 {
+        item.stack = max as u16; // `if (stack > maxStack) { stack = maxStack; }`
     }
     if item.prefix != 0 && !can_roll_prefix(item.kind, u16::from(item.prefix)) {
         item.prefix = 0; // `ResetPrefix()`
@@ -990,9 +1075,18 @@ pub(crate) fn apply_old_rack_items<T: crate::prefix::PrefixRandom + ?Sized>(
         let kind = if item_type < 0 {
             i16::try_from(item_type).map_or(0, registry::net_default)
         } else {
+            // A10-0010: `TEWeaponsRack.TryPlacing`'s `SetDefaults(type)`
+            // (`TEWeaponsRack.cs:149`) ends in `TurnToAir()` for deprecated ids
+            // (`Item.cs:41112-41115`), so they fold to air 0 here too.
+            // A10-0029: `SetDefaults` also re-points 226→227 and 1803-1807→1533-1537
+            // (`Item.cs:3747-3749`, `:41107-41110`).
             u16::try_from(item_type)
                 .ok()
-                .filter(|k| registry::get(*k).is_some())
+                .filter(|k| {
+                    registry::get(*k).is_some()
+                        && !crate::item_sorting::DEPRECATED_ITEMS.contains(k)
+                })
+                .map(crate::itemdata::canonical_type)
                 .unwrap_or(0)
         };
         let prefix = if kind == 0 {
@@ -1568,7 +1662,17 @@ fn lock_progression(kind: u16, style: i16) -> Option<u32> {
 /// their own, so they take this wrapper — the pre-shift style is read before
 /// the frames move, and the event fires only when the unlock actually ran
 /// (the Plantera-gate refusals return false before the C# event).
-pub(crate) fn unlock_chest_and_notify(app: &mut App, x: i32, y: i32, plant_boss: bool) -> bool {
+/// A09-0143: [`unlock_chest_and_notify`] with the dispatch server role
+/// (`Some(server)` inside `host_event`, where `app.net` is swapped to `Off`):
+/// the progression `98` then fans out through `server` instead of firing the
+/// host's local listener (`AchievementsHelper.cs:227-236`).
+pub(crate) fn unlock_chest_and_notify_on(
+    app: &mut App,
+    x: i32,
+    y: i32,
+    plant_boss: bool,
+    server: Option<&crate::net::Server>,
+) -> bool {
     let progression = app
         .world
         .tile(x, y)
@@ -1576,7 +1680,7 @@ pub(crate) fn unlock_chest_and_notify(app: &mut App, x: i32, y: i32, plant_boss:
     let unlocked = unlock_chest(&mut app.world, x, y, plant_boss);
     if unlocked {
         if let Some(id) = progression {
-            let _ = app.notify_progression_net(id);
+            let _ = app.notify_progression_net_on(server, id);
         }
         // `Chest.cs:404` — `SoundEngine.PlaySound(22, X * 16, Y * 16)`.
         app.audio
@@ -1588,10 +1692,26 @@ pub(crate) fn unlock_chest_and_notify(app: &mut App, x: i32, y: i32, plant_boss:
     unlocked
 }
 
+pub(crate) fn unlock_chest_and_notify(app: &mut App, x: i32, y: i32, plant_boss: bool) -> bool {
+    unlock_chest_and_notify_on(app, x, y, plant_boss, None)
+}
+
 /// [`lock_chest`] plus `Chest.Lock`'s progression event and cue
 /// (`Chest.cs:473`/`:478`) — the net `52` apply callers' wrapper, the
 /// [`unlock_chest_and_notify`] twin.
 pub(crate) fn lock_chest_and_notify(app: &mut App, x: i32, y: i32, plant_boss: bool) -> bool {
+    lock_chest_and_notify_on(app, x, y, plant_boss, None)
+}
+
+/// A09-0143: the [`lock_chest_and_notify`] twin of
+/// [`unlock_chest_and_notify_on`].
+pub(crate) fn lock_chest_and_notify_on(
+    app: &mut App,
+    x: i32,
+    y: i32,
+    plant_boss: bool,
+    server: Option<&crate::net::Server>,
+) -> bool {
     let progression = app
         .world
         .tile(x, y)
@@ -1599,7 +1719,7 @@ pub(crate) fn lock_chest_and_notify(app: &mut App, x: i32, y: i32, plant_boss: b
     let locked = lock_chest(&mut app.world, x, y, plant_boss);
     if locked {
         if let Some(id) = progression {
-            let _ = app.notify_progression_net(id);
+            let _ = app.notify_progression_net_on(server, id);
         }
         // `Chest.cs:478` — `SoundEngine.PlaySound(22, X * 16, Y * 16)` (Lock
         // has no dust loop).
@@ -2751,14 +2871,19 @@ pub(crate) fn big_mimic_summon_check(app: &mut App, x: i32, y: i32) -> bool {
     // (`netMode == 2`) the C# sends `51` with `(whoAmI, 4)` and RETURNS
     // without drawing (`:78449-78453`); the burst runs on every client's
     // `MessageBuffer.cs:2586-2588` arm (`S2c::MiscDataSync` kind 4, handled in
-    // `app/netglue.rs`). Only single-player runs the local 20× type-54 smoke +
-    // 3×2 gore-99 grid (`:78454-78467`), on the `UpdatePlayers` stream (the
-    // summon runs inside `Player.Update`'s `ChestChangeEvents`, `Main.cs:17754`).
-    if let crate::app::NetRole::Host(server) = &app.net {
-        server.broadcast(&crate::net::S2c::MiscDataSync(crate::net::MiscDataSync {
-            player_id: npc_slot as u8,
-            kind: 4,
-        }));
+    // `app/netglue.rs`), including the listen-host local client (A09-0102):
+    // the loopback `51` draws on the bare `Main.rand` stream. Only single-player
+    // runs the local 20× type-54 smoke + 3×2 gore-99 grid (`:78454-78467`), on
+    // the `UpdatePlayers` stream (the summon runs inside `Player.Update`'s
+    // `ChestChangeEvents`, `Main.cs:17754`).
+    if matches!(app.net, crate::app::NetRole::Host(_)) {
+        if let crate::app::NetRole::Host(server) = &app.net {
+            server.broadcast(&crate::net::S2c::MiscDataSync(crate::net::MiscDataSync {
+                player_id: npc_slot as u8,
+                kind: 4,
+            }));
+        }
+        app.big_mimic_smoke_slot(npc_slot);
     } else {
         let ctx = app.spawn_ctx();
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
@@ -3398,7 +3523,16 @@ pub(crate) fn quick_transfer_from_bank(app: &mut App, bi: usize, bank_slot_idx: 
     if src.kind == 0 || src.count == 0 {
         return;
     }
-    let remainder = quick_transfer_into_player(app, src, false);
+    // `ItemSlot.cs:772-784` passes the bank cell's `Item` (favorited included)
+    // to `Player.GetItem`: a starred bank4 cell (ctx 32, `canFavoriteAt[32]`)
+    // scans the empty slots forward and keeps the star on the destination
+    // (`Player.cs:39764-39773`, `:39951`).
+    let favorited = bi == 3
+        && app
+            .player
+            .as_ref()
+            .is_some_and(|p| p.vault_favorites[bank_slot_idx]);
+    let remainder = quick_transfer_into_player(app, src, favorited);
     let remainder = if remainder.count == 0 {
         EMPTY_SLOT
     } else {
@@ -3940,20 +4074,41 @@ mod tests {
     }
 
     /// c29295 — the `Chest.FindEmptyChest` can-place hook (`TileObjectData.cs:
-    /// 3202/:3465/:3475`, `processedCoordinates: true`) resolves the target
-    /// cell through the style's origin to the top-left before asking the store.
+    /// 3202/:3465/:3475`, `processedCoordinates: true`) is called by
+    /// `TileObject.CanPlace` with the raw cursor cell `(x, y)`
+    /// (`TileObject.cs:728`), so it asks the store at those anchor coordinates,
+    /// not at the origin-adjusted top-left (A10-0048).
     #[test]
-    fn c29295_placement_free_resolves_origin_and_refuses_taken_coords() {
+    fn c29295_placement_free_checks_anchor_coords_and_refuses_taken_coords() {
         let mut chests: Vec<WorldChest> = Vec::new();
-        // Chest 21 origin (0,1): clicked (10,19) -> top-left (10,18).
+        // Chest 21 origin (0,1): clicked/anchor cell (10,19).
         assert!(placement_free(&chests, 21, 0, 10, 19));
-        create_chest(&mut chests, 10, 18);
+        create_chest(&mut chests, 10, 19);
         assert!(!placement_free(&chests, 21, 0, 10, 19));
         assert!(placement_free(&chests, 21, 0, 30, 20));
-        // Dresser 88 origin (1,1): clicked (20,20) -> top-left (19,19).
-        create_chest(&mut chests, 19, 19);
+        // Dresser 88: anchor cell (20,20) is the hook coordinate.
+        create_chest(&mut chests, 20, 20);
         assert!(!placement_free(&chests, 88, 0, 20, 20));
         assert!(placement_free(&chests, 88, 0, 20, 19));
+    }
+
+    /// A10-0048 — `HookCheckIfCanPlace` (`Chest.FindEmptyChest`) compared the
+    /// anchor cell `(x, y)` in C# (`TileObject.cs:728`): a top-left record
+    /// (10,18) does not block the anchor (10,19) hook call, a record at the
+    /// anchor does; `TileObjectData.cs:3463-3465` tile 21 origin (0,1).
+    #[test]
+    fn a10_0048_placement_free_uses_the_anchor_cell_not_top_left() {
+        let mut chests: Vec<WorldChest> = Vec::new();
+        create_chest(&mut chests, 10, 18);
+        assert!(placement_free(&chests, 21, 0, 10, 19));
+        assert!(!placement_free(&chests, 21, 0, 10, 18));
+        // The un-framed 467 shares the same origin (0,1).
+        assert!(placement_free(&chests, 467, 0, 10, 19));
+        assert!(!placement_free(&chests, 467, 0, 10, 18));
+        // 88 origin (1,1): top-left (20,20) does not block anchor (21,21).
+        create_chest(&mut chests, 20, 20);
+        assert!(placement_free(&chests, 88, 0, 21, 21));
+        assert!(!placement_free(&chests, 88, 0, 20, 20));
     }
 
     /// DW-1.1 — `CreateChest`/`FindChest`/`FindEmptyChest`/`RemoveChest`
@@ -4195,11 +4350,12 @@ mod tests {
         // row — style 13 of tile 467 is `LegacyChestType2.13` = "Locked
         // {$ItemName.DungeonDesertChest}" → "Locked Desert Chest".
         assert_eq!(default_chest_name(467, 468), "Locked Desert Chest");
-        // The resource-less fallback keeps the generated names (the twin
-        // rule + the apostrophe-less identifier split).
+        // The resource-less fallback keeps the generated names: the v30
+        // itemdata regen carries the localization spelling (`Dead Man's
+        // Chest`) for the twin rule.
         assert_eq!(chest_type_name(0, 21), "Chest");
         assert_eq!(chest_type_name(2, 21), "Locked Gold Chest");
-        assert_eq!(chest_type_name(4, 467), "Dead Mans Chest");
+        assert_eq!(chest_type_name(4, 467), "Dead Man's Chest");
         assert_eq!(chest_type_name(13, 467), "");
     }
 
@@ -5433,6 +5589,44 @@ mod tests {
         assert!(app.world_chests[0].is_empty());
     }
 
+    /// A08-0046 — the cursor-8 void-vault shift-take (`ItemSlot.cs:772-784`,
+    /// `Player.cs:39764-39773`/`:39951`): a starred bank4 stack scans the empty
+    /// slots forward and keeps its star on the destination; an unstarred vault
+    /// stack scans backward with no star (and nothing is left on the bank cell).
+    #[test]
+    fn a08_0046_vault_shift_take_keeps_favorite_and_scans_forward() {
+        // Gel (23): max_stack 9999, useStyle 0 (no hotbar-first arm), not ammo.
+        let mut app = transfer_app(vec![]);
+        for s in app.inventory.iter_mut() {
+            *s = EMPTY_SLOT;
+        }
+        {
+            let p = app.player.as_mut().unwrap();
+            p.banks[3][0] = slot(23, 5);
+            p.vault_favorites[0] = true;
+        }
+        quick_transfer_from_bank(&mut app, 3, 0);
+        assert_eq!(app.inventory[0], slot(23, 5), "starred: first forward empty slot");
+        assert!(app.favorite_slots.contains(&0), "the star moved with the stack");
+        assert!(app.player.as_ref().unwrap().banks[3][0].is_air());
+        assert!(
+            !app.player.as_ref().unwrap().vault_favorites[0],
+            "emptied cell clears its star"
+        );
+
+        let mut app = transfer_app(vec![]);
+        for s in app.inventory.iter_mut() {
+            *s = EMPTY_SLOT;
+        }
+        app.player.as_mut().unwrap().banks[3][0] = slot(23, 5);
+        quick_transfer_from_bank(&mut app, 3, 0);
+        assert_eq!(app.inventory[49], slot(23, 5), "unstarred: last empty slot");
+        assert!(
+            !app.favorite_slots.contains(&49),
+            "no star on an unstarred take"
+        );
+    }
+
     /// DW-2.3 — the plan contract: `bank::loot_all` takes a `WorldChest`
     /// directly (`fn(&mut world_chest.slots, ...)`, no bridge) — the drain,
     /// the coin-row routing and the overflow-stays rule all hold against the
@@ -5982,6 +6176,46 @@ mod tests {
         );
     }
 
+    /// A09-0250 — the pre-release-88 loader (`WorldFile.cs:3890-3930`) calls
+    /// `Chest.CreateWorldChest(l, x, y)` for every record (no
+    /// `LoadChests:2815-2830` duplicate pass): both chests at one `(x, y)` stay
+    /// in `Main.chest`, and the later `Chest.Assign` (`Chest.cs:108-112`)
+    /// leaves `FindChest` pointing at the LAST chest.
+    #[test]
+    fn a09_0250_old_wld_duplicate_chests_resolve_to_last() {
+        let records = vec![
+            wld_chest(10, 18, "First", 2, vec![wld_slot(9, 1, 0)]),
+            wld_chest(10, 18, "Second", 2, vec![wld_slot(9, 2, 0)]),
+            wld_chest(10, 18, "Third", 2, vec![wld_slot(9, 3, 0)]),
+            wld_chest(50, 60, "", 2, vec![wld_slot(9, 4, 0)]),
+        ];
+        let mut rng = tr_core::UnifiedRandom::new(0);
+        let chests = from_wld_v1_with_rng(&records, &mut rng);
+        assert_eq!(chests.len(), 4, "no duplicate chest is removed or tombstoned");
+        assert_eq!(chests[0].name, "First");
+        assert_eq!(chests[2].name, "Third");
+        assert_eq!(
+            find_chest(&chests, 10, 18),
+            Some(2),
+            "Chest.Assign leaves _chestsByCoords[(10,18)] on the last chest"
+        );
+        assert_eq!(find_chest(&chests, 50, 60), Some(3));
+        assert!(
+            chests[0].unfindable && chests[1].unfindable && !chests[2].unfindable,
+            "only the earlier same-tile copies lose their own tile lookup"
+        );
+        // `Chest.RemoveChest` deletes the shared coords key (`Chest.cs:128-136`):
+        // after removing either an earlier copy or the last chest the lookup misses.
+        let mut after_first = chests.clone();
+        remove_chest(&mut after_first, 0);
+        assert_eq!(find_chest(&after_first, 10, 18), None);
+        let mut after_last = chests.clone();
+        remove_chest(&mut after_last, 2);
+        assert_eq!(find_chest(&after_last, 10, 18), None);
+        // Every record stays live and is saved (`SaveChests` writes Main.chest).
+        assert_eq!(to_wld(&chests).len(), 4);
+    }
+
     /// DW-3.2 — `Chest.FixLoadedData:3698-3705` → `Item.FixAgainstExploit:41680-41695`
     /// in the C# order: banned -> air (the stack/prefix arms are skipped),
     /// stack clamp to `maxStack`, unrollable prefix reset. One item per rule,
@@ -6017,6 +6251,53 @@ mod tests {
         );
     }
 
+    /// A09-0251 — `LoadWorld_Version1_Old_BeforeRelease88` (`WorldFile.cs:3890-
+    /// 3930`) reads the pre-88 chests raw: no `FixAgainstExploit` (banned item
+    /// kept, over-stack kept), no `LoadChests` duplicate removal and no
+    /// pre-115 dresser pass; only `Item.Prefix(byte)` still re-rolls on the
+    /// load stream (`:3926`).
+    #[test]
+    fn a09_0251_from_wld_v1_keeps_raw_stack_banned_and_duplicates() {
+        let records = vec![
+            wld_chest(
+                10,
+                18,
+                "",
+                4,
+                vec![
+                    wld_slot(58, 99, 0), // banned in inventory — kept raw (count 99)
+                    wld_slot(71, 999, 0), // over maxStack 100 — kept raw
+                    wld_slot(24, 4, 3),  // Keen no-op on Wooden Sword — still re-rolled
+                ],
+            ),
+            wld_chest(10, 18, "Dup", 1, vec![wld_slot(9, 1, 0)]),
+        ];
+        let chests = from_wld_v1_with_rng(&records, &mut tr_core::UnifiedRandom::new(0));
+        assert_eq!(chests.len(), 2);
+        assert_eq!(
+            chests[0].slots[0],
+            ItemSlot {
+                kind: 58,
+                name: registry::name(58),
+                count: 99,
+                prefix: 0,
+            },
+            "banned item is not turned to air on the old loader"
+        );
+        assert_eq!(chests[0].slots[1].count, 999, "over-stack is not clamped");
+        assert_eq!(
+            chests[0].slots[2],
+            prefixed_slot(24, 4, 48),
+            "Item.Prefix still re-rolls a rejected prefix"
+        );
+        assert_eq!(chests[1].tile, (10, 18), "duplicate kept, not tombstoned");
+        assert_eq!(chests[0].tile, (10, 18), "the first record stays live too");
+        assert!(
+            !chests[1].slots.is_empty(),
+            "no LoadChests duplicate removal on the old loader"
+        );
+    }
+
     /// DW-3.2 / a20-104 — `SetDefaults`'s type-range fold (`Item.cs:40861-
     /// 40864`: `if (type >= ItemID.Count) type = 0;` then `:40875-40878`
     /// `if (type == 0) stack = 0;`), followed by `LoadChests:2793-2795`'s
@@ -6037,6 +6318,127 @@ mod tests {
             to_wld(&chests),
             vec![wld_chest(10, 18, "", 2, vec![wld_slot(0, 5, 0)])],
             "SaveChests writes stack + type 0 + prefix (`:1693-1698`)"
+        );
+    }
+
+    /// A10-0010 — `LoadChests:2793`'s `item.netDefaults(type)` runs the
+    /// `SetDefaults` epilogue (`Item.cs:41112-41115`), which `TurnToAir()`s
+    /// `ItemID.Sets.Deprecated` ids; the stack written after it stays (type 0,
+    /// prefix 0). Same fold for the old-rack `SetDefaults(type)`
+    /// (`TEWeaponsRack.cs:149`) and the TE `ReadExtraData` load triple.
+    #[test]
+    fn a10_0010_deprecated_items_fold_to_air_on_chest_and_te_loads() {
+        // .wld chest: deprecated Vortex Chainsaw 2773 -> air 0, stack kept.
+        let records = vec![wld_chest(
+            10,
+            18,
+            "",
+            3,
+            vec![wld_slot(2773, 5, 7), wld_slot(24, 2, 0), wld_slot(6171, 1, 0)],
+        )];
+        let chests = from_wld(&records);
+        let s = chests[0].slots[0];
+        assert_eq!((s.kind, s.count, s.prefix), (0, 5, 0), "deprecated 2773 -> air");
+        assert!(s.is_air());
+        assert_eq!(chests[0].slots[1], slot(24, 2), "live item untouched");
+        assert_eq!(
+            (chests[0].slots[2].kind, chests[0].slots[2].count),
+            (0, 1),
+            "deprecated Bejeweled Staff 6171 -> air"
+        );
+        assert_eq!(
+            to_wld(&chests),
+            vec![wld_chest(
+                10,
+                18,
+                "",
+                3,
+                vec![wld_slot(0, 5, 0), wld_slot(24, 2, 0), wld_slot(0, 1, 0)]
+            )],
+            "re-save writes type 0 with the loaded stack"
+        );
+
+        // Old weapon rack (`ConvertOldTileEntities` -> TEWeaponsRack.TryPlacing):
+        // deprecated 2773 -> type 0 stack 1; live 24 stays a weapon-rack item.
+        let mut w = world();
+        let mut rng = tr_core::UnifiedRandom::new(0);
+        apply_old_rack_items(&mut w, &[(10, 18, 2773, 0), (12, 18, 24, 0)], &mut rng);
+        assert_eq!(
+            w.tile_entities.get_at(10, 18).map(|e| e.data.clone()),
+            Some(TeData::Item(Some(TeItem { kind: 0, prefix: 0, stack: 1 }))),
+            "old rack deprecated id folds to air 0 (`TEWeaponsRack.cs:149`)"
+        );
+        assert_eq!(
+            w.tile_entities.get_at(12, 18).map(|e| e.data.clone()),
+            Some(TeData::Item(Some(TeItem { kind: 24, prefix: 0, stack: 1 }))),
+            "old rack live item stays"
+        );
+
+        // TE ReadExtraData-style triple: type 0, prefix 0, stack kept.
+        let mut te = Some(TeItem { kind: 4010, prefix: 12, stack: 3 });
+        fix_against_exploit_te(&mut te);
+        assert_eq!(te, Some(TeItem { kind: 0, prefix: 0, stack: 3 }));
+    }
+
+    /// A09-0174 — `TEItemFrame.ReadExtraData` reads the stack as a signed
+    /// `short` (`TEItemFrame.cs:52`) into `int Item.stack`, so `-1` stays `-1`
+    /// and `FixAgainstExploit`'s `stack > maxStack` arm (`Item.cs:41687-41690`)
+    /// leaves it untouched: the item stays air (`Item.IsAir`, `Item.cs:379-389`)
+    /// and re-saves as `(short)-1` instead of clamping to `maxStack`.
+    #[test]
+    fn a09_0174_negative_te_stack_stays_air_through_fix_against_exploit() {
+        let mut te = Some(TeItem { kind: 71, prefix: 0, stack: u16::MAX }); // (short)-1
+        fix_against_exploit_te(&mut te);
+        assert_eq!(
+            te,
+            Some(TeItem { kind: 71, prefix: 0, stack: u16::MAX }),
+            "`-1 > maxStack(71)=100` is false, the negative stack is kept"
+        );
+        assert!(te.unwrap().is_air(), "stack -1 is air");
+        let mut w = tr_core::binio::Writer::new();
+        te.unwrap().write(&mut w);
+        let bytes = w.into_inner();
+        assert_eq!(&bytes[3..5], &[0xFF, 0xFF], "WriteExtraData writes (short)-1");
+
+        // A positive over-stack still clamps to maxStack (Copper Coin 71 -> 100).
+        let mut over = Some(TeItem { kind: 71, prefix: 0, stack: 999 });
+        fix_against_exploit_te(&mut over);
+        assert_eq!(over, Some(TeItem { kind: 71, prefix: 0, stack: 100 }));
+    }
+
+    /// A10-0029 — `LoadChests`'s `item.netDefaults(type)` (`WorldFile.cs:3916`)
+    /// and the old-rack `SetDefaults(type)` (`TEWeaponsRack.cs:149`) run the
+    /// `SetDefaults` redirects: 226 → 227 (`Item.cs:3747-3749`) and
+    /// 1803-1807 → 1533-1537 (`:41107-41110`).
+    #[test]
+    fn a10_0029_chest_and_old_rack_loads_canonicalize_redirects() {
+        let records = vec![wld_chest(
+            10,
+            18,
+            "",
+            4,
+            vec![wld_slot(226, 5, 0), wld_slot(1803, 1, 0), wld_slot(1807, 1, 0)],
+        )];
+        let chests = from_wld(&records);
+        let slots = &chests[0].slots;
+        assert_eq!((slots[0].kind, slots[0].count), (227, 5), "226 -> 227, stack kept");
+        assert_eq!(slots[0].name, registry::name(227));
+        assert_eq!(slots[1].kind, 1533, "1803 -> 1533");
+        assert_eq!(slots[2].kind, 1537, "1807 -> 1537");
+
+        // Old weapon rack (`ConvertOldTileEntities` -> TEWeaponsRack.TryPlacing):
+        let mut w = world();
+        let mut rng = tr_core::UnifiedRandom::new(0);
+        apply_old_rack_items(&mut w, &[(10, 18, 1803, 0), (12, 18, 226, 0)], &mut rng);
+        assert_eq!(
+            w.tile_entities.get_at(10, 18).map(|e| e.data.clone()),
+            Some(TeData::Item(Some(TeItem { kind: 1533, prefix: 0, stack: 1 }))),
+            "old rack 1803 -> 1533"
+        );
+        assert_eq!(
+            w.tile_entities.get_at(12, 18).map(|e| e.data.clone()),
+            Some(TeData::Item(Some(TeItem { kind: 227, prefix: 0, stack: 1 }))),
+            "old rack 226 -> 227"
         );
     }
 
@@ -7330,6 +7732,56 @@ mod tests {
             Some(0),
             "the stale old-coords key keeps the overwritten slot's index"
         );
+    }
+
+    /// A10-0049 — `_chestsByCoords` per-key semantics (`Chest.cs:108-136`):
+    /// `Assign` rebinds key `(x,y)` (clearing old stale aliases for it), a
+    /// removed chest deletes its tile key (from whichever chest/alias carries
+    /// it), and `unfindable` hides only the chest's own tile key while its
+    /// stale aliases keep resolving.
+    #[test]
+    fn a10_0049_stale_coords_alias_rebinds_on_assign_and_survives_unfindable() {
+        // (1) Rebind K then remove the new chest: the old stale alias for K
+        // must not resurface (C# FindChest(K) == -1).
+        let mut app = interact_app(world());
+        app.world_chests.push(WorldChest {
+            tile: (10, 18),
+            ..Default::default()
+        });
+        place_chest_direct(&mut app, 30, 40, 21, 0, 0); // slot 0 -> (30,39), alias (10,18)
+        assert_eq!(find_chest(&app.world_chests, 10, 18), Some(0));
+        place_chest_direct(&mut app, 10, 19, 21, 0, 1); // explicit id 1 at (10,18)
+        assert_eq!(find_chest(&app.world_chests, 10, 18), Some(1));
+        assert!(
+            !app.world_chests[0].stale_coords.contains(&(10, 18)),
+            "Assign rebinds (10,18): slot 0 loses the stale alias"
+        );
+        remove_chest(&mut app.world_chests, 1);
+        assert_eq!(
+            find_chest(&app.world_chests, 10, 18),
+            None,
+            "RemoveChest deletes key (10,18); the stale alias must not resurrect slot 0"
+        );
+
+        // (2) A chest that lost its own tile key (`unfindable`) keeps its
+        // stale alias; RemoveChest deletes the key named by the removed tile.
+        let mut app = interact_app(world());
+        app.world_chests.push(WorldChest {
+            tile: (10, 18),
+            ..Default::default()
+        });
+        place_chest_direct(&mut app, 30, 40, 21, 0, 0); // slot 0 -> (30,39), alias (10,18)
+        place_chest_direct(&mut app, 30, 40, 21, 0, 1); // slot 1 steals key (30,39)
+        assert_eq!(find_chest(&app.world_chests, 30, 39), Some(1));
+        assert!(app.world_chests[0].unfindable);
+        assert_eq!(
+            find_chest(&app.world_chests, 10, 18),
+            Some(0),
+            "the stale key (10,18) still maps to slot 0"
+        );
+        remove_chest(&mut app.world_chests, 0); // removes key (30,39) the removed chest names
+        assert_eq!(find_chest(&app.world_chests, 30, 39), None);
+        assert_eq!(find_chest(&app.world_chests, 10, 18), None);
     }
 
     /// c4652 - the occupied-chest set: a chest browsed by ANY player counts as

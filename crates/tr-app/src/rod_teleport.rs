@@ -331,11 +331,12 @@ pub(crate) fn rod_item_check(app: &mut App, press_edge: bool) -> bool {
         run_rod_arm(app, held);
         return false;
     }
-    // A10-0004 / `TriggersSet.cs:837-843`: `controlUseItem` is cleared by
-    // `Main.blockMouse` and `p.mouseInterface` (hovered hotbar/HUD/chat), so
-    // the press start must not read the raw physical button alone.
+    // A10-0004 / A10-0023 / `TriggersSet.cs:837-843`: `controlUseItem` is
+    // cleared by `Main.blockMouse` and `p.mouseInterface` (hovered
+    // hotbar/HUD/chat), never by `playerInventory` itself (`Player.cs:43143`
+    // has no inventory term either), so the press start reads only those
+    // gates — an open inventory with the pointer off its panels still starts.
     if app.mine_down
-        && !app.inventory_open
         && !app.mouse_interface_now()
         && !app.block_mouse
         && press_edge
@@ -343,14 +344,19 @@ pub(crate) fn rod_item_check(app: &mut App, press_edge: bool) -> bool {
         // `ItemCheck_StartActualUse` → ApplyItemAnimation (`:52404`): the
         // swing lasts useAnimation (20 ticks, no melee/summon scaling —
         // the rows are class None); the Item8 UseSound plays at the start.
+        // A10-0030: the same ItemCheck's `itemAnimation--` (`:43224`) leaves
+        // max - 1 on the press tick (the `start_use_timers` /
+        // `recall_item_check` fold); `attackCD = 0` (`:52402`), not a
+        // swing-length lock — the last-animation-tick refusal is the
+        // `pendingItemReuse` latch (`:43229-43232`, A10-0062).
         app.swing_max = crate::item::use_animation_secs_of(held.kind, held.prefix);
-        app.swing = app.swing_max;
+        app.swing = (app.swing_max - ONE_TICK_SECS).max(0.0);
         crate::world_sim::editing::start_swing_extras(app, held.kind);
-        app.attack_cd = app.swing_max;
-        // StartActualUse leaves itemTime at 0 → the arm's ItemTimeIsZero
-        // leg fires THIS tick (the recall precedent).
-        app.item_time = 0.0;
-        app.item_time_max = app.item_time;
+        app.attack_cd = 0.0;
+        // A10-0066: `ItemCheck_StartActualUse` (`:52381-52423`) never writes
+        // `itemTime`; a residual timer keeps decrementing (`:43244-43246`)
+        // and `ItemCheck_UseTeleportRod` (`:45952`) gates on
+        // `ItemTimeIsZero` — `run_rod_arm` waits for the residual to drain.
         run_rod_arm(app, held);
         app.mine_target = None;
         app.mine_timer = 0.0;
@@ -835,6 +841,152 @@ mod tests {
         let p = app.player.as_ref().unwrap();
         assert_ne!((p.x, p.y), start, "teleport landed");
         assert!(p.buffs.find_buff_index(88).is_some(), "chaos state armed");
+    }
+
+    /// A10-0023 / `TriggersSet.cs:837-843` + `Player.cs:43143`: `controlUseItem`
+    /// has no `playerInventory` term — an open inventory with the pointer off
+    /// its panels still starts the Rod of Discord; a UI-claimed pointer does not.
+    #[test]
+    fn a10_0023_rod_start_ignores_inventory_open_off_ui() {
+        let mut app = rig(ROD_OF_DISCORD);
+        let start = {
+            let p = app.player.as_ref().unwrap();
+            (p.x, p.y)
+        };
+        let (sw, sh) = app.screen_size();
+        app.mouse_pos = Vec2::new(sw * 0.5, sh * 0.5);
+        app.inventory_open = true;
+        assert!(!app.mouse_interface_now(), "the pointer is off the inventory panels");
+        press(&mut app);
+        assert!(
+            rod_item_check(&mut app, true),
+            "an open inventory off-UI does not veto the rod start"
+        );
+        let p = app.player.as_ref().unwrap();
+        assert_ne!((p.x, p.y), start, "teleport landed");
+        assert!(p.buffs.find_buff_index(88).is_some(), "chaos state armed");
+
+        // The inventory grid still claims the pointer → no start.
+        let mut app = rig(ROD_OF_DISCORD);
+        let start = {
+            let p = app.player.as_ref().unwrap();
+            (p.x, p.y)
+        };
+        app.inventory_open = true;
+        app.mouse_pos = Vec2::new(100.0, 100.0);
+        assert!(app.mouse_interface_now(), "the inventory grid claims the pointer");
+        press(&mut app);
+        assert!(
+            !rod_item_check(&mut app, true),
+            "a UI-claimed pointer still vetoes the rod start"
+        );
+        assert_eq!(app.swing, 0.0, "no swing started");
+        let p = app.player.as_ref().unwrap();
+        assert_eq!((p.x, p.y), start, "no teleport over the panel");
+    }
+
+    /// A10-0030 / `Player.cs:43224`, `:52402`, `:43143`: the press tick
+    /// starts the swing at `useAnimation - 1` (19, the same-tick
+    /// `itemAnimation--`), `attackCD = 0` at StartActualUse (NOT a
+    /// swing-length lock), and the next press is still refused on the last
+    /// animation tick (T+19, via `pendingItemReuse` `:43229-43232`) and
+    /// accepted at T+20 — the C# 20-tick cadence. Driven through
+    /// `update_editing` so the head decay and reuse latch run.
+    #[test]
+    fn a10_0030_rod_press_tick_animation_is_max_minus_one_and_cadence_holds() {
+        let step = |app: &mut App, screen: Vec2, down: bool| {
+            app.mine_down = down;
+            crate::world_sim::editing::update_editing(app, ONE_TICK_SECS, screen);
+        };
+        let screen = Vec2::from(rig(ROD_OF_HARMONY).screen_size());
+
+        // Press at T+19 (pre-decrement animation 1): refused.
+        let mut app = rig(ROD_OF_HARMONY);
+        step(&mut app, screen, true); // T: press
+        assert_eq!(ticks_of(app.swing), 19, "press tick sees max - 1 (:43224)");
+        assert_eq!(ticks_of(app.swing_max), 20, "ApplyItemAnimation(20)");
+        assert_eq!(app.attack_cd, 0.0, "StartActualUse resets attackCD (:52402)");
+        assert_eq!(ticks_of(app.item_time), 20, "ApplyItemTime(20) (:45956)");
+        for _ in 0..18 {
+            step(&mut app, screen, false); // T+1..T+18
+        }
+        assert_eq!(ticks_of(app.swing), 1, "one animation tick left at T+18");
+        step(&mut app, screen, true); // T+19 fresh press
+        assert_eq!(
+            ticks_of(app.swing),
+            0,
+            "T+19 press is refused (pre-decrement animation 1)"
+        );
+        step(&mut app, screen, false); // T+20 release
+        step(&mut app, screen, true); // T+21 fresh press starts
+        assert_eq!(ticks_of(app.swing), 19, "the next use starts after T+20");
+
+        // Press at T+20 (released through T+19): accepted at once — the
+        // press-to-press period is 20 ticks (T -> T+20), not 19.
+        let mut app = rig(ROD_OF_HARMONY);
+        step(&mut app, screen, true); // T: press
+        assert_eq!(ticks_of(app.swing), 19);
+        for _ in 0..19 {
+            step(&mut app, screen, false); // T+1..T+19
+        }
+        assert_eq!(ticks_of(app.swing), 0, "animation over at T+19");
+        step(&mut app, screen, true); // T+20 fresh press
+        assert_eq!(
+            ticks_of(app.swing),
+            19,
+            "T+20 starts the next use (20-tick period)"
+        );
+    }
+
+    /// A10-0066 / `Player.cs:43194`, `:43244-43246`, `:45952`: the rod start
+    /// does NOT zero a residual `itemTime` (StartActualUse/ApplyItemAnimation
+    /// never write it); the timer keeps draining and the teleport waits for
+    /// `ItemTimeIsZero` inside the live swing (the `recall_item_check`
+    /// precedent).
+    #[test]
+    fn a10_0066_rod_start_keeps_residual_item_time_until_it_drains() {
+        let mut app = rig(ROD_OF_HARMONY);
+        let start = {
+            let p = app.player.as_ref().unwrap();
+            (p.x, p.y)
+        };
+        // Residual from a prior item (useTime > useAnimation). The head
+        // decay of the press tick already ran (2 -> 1).
+        app.item_time = 2.0 * ONE_TICK_SECS;
+        app.item_time_max = app.item_time;
+        app.swing = (app.swing - ONE_TICK_SECS).max(0.0);
+        app.item_time = (app.item_time - ONE_TICK_SECS).max(0.0);
+        assert_eq!(ticks_of(app.item_time), 1);
+        press(&mut app);
+        assert!(rod_item_check(&mut app, true), "the press still starts the use");
+        {
+            let p = app.player.as_ref().unwrap();
+            assert_eq!((p.x, p.y), start, "residual itemTime holds the teleport (:45952)");
+            assert!(p.buffs.find_buff_index(88).is_none(), "no chaos state yet");
+        }
+        assert_eq!(ticks_of(app.item_time), 1, "start leaves itemTime alone");
+        assert_eq!(ticks_of(app.swing), 19, "the swing is live (max - 1)");
+
+        // Next tick: the head decay drains itemTime 1 -> 0; the arm fires
+        // ApplyItemTime(20) + teleport inside the still-live swing.
+        app.swing = (app.swing - ONE_TICK_SECS).max(0.0);
+        app.item_time = (app.item_time - ONE_TICK_SECS).max(0.0);
+        assert!(!rod_item_check(&mut app, false), "mid-swing arm tick");
+        let p = app.player.as_ref().unwrap();
+        assert_ne!((p.x, p.y), start, "teleport lands once ItemTimeIsZero (:45952)");
+        assert_eq!(ticks_of(app.item_time), 20, "ApplyItemTime re-armed 20 (:45956)");
+        assert!(p.buffs.find_buff_index(88).is_none(), "Harmony never arms 88");
+
+        // Control: a fresh itemTime 0 teleports on the press tick itself.
+        let mut app = rig(ROD_OF_HARMONY);
+        let start = {
+            let p = app.player.as_ref().unwrap();
+            (p.x, p.y)
+        };
+        press(&mut app);
+        assert!(rod_item_check(&mut app, true));
+        let p = app.player.as_ref().unwrap();
+        assert_ne!((p.x, p.y), start, "no residual -> teleport on the press tick");
     }
 }
 

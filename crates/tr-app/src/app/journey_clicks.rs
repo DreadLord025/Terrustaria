@@ -142,8 +142,14 @@ impl App {
     pub(crate) fn journey_toggle_menu(&mut self) {
         self.journey.enabled = !self.journey.enabled;
         // `_powersUI.EscapeElements()` (`CreativeUI.cs:201` →
-        // `UserInterface.cs:136-139`): the powers-UI hover state restarts
-        // (`toggle_hovered` stays: the toggle button sits outside `_powersUI`).
+        // `UserInterface.cs:136-139`): `ResetLasts` only calls `MouseOut` on the
+        // last hovered element, so only the event-driven hover latches clear
+        // (`toggle_hovered` stays: the toggle sits outside `_powersUI`).
+        // A08-0221 — the DrawSelf-driven latches (`GroupOptionButton.
+        // _soundedHover` `hovered_button`, `UIVerticalSlider._alreadyHovered`
+        // `slider_hovered`, `UIScrollbar._isHoveringOverHandle`
+        // `scroll_hover`) persist while the powers UI is not drawn; resetting
+        // them would replay Menu_Tick on reopen over the same control.
         // `UISliderBase.EscapeElements()` (`:202`, `UISliderBase.cs:31-35`)
         // clears the locked slider.
         // `UserInterface.EscapeElements` → `ResetLasts` →
@@ -156,16 +162,13 @@ impl App {
             self.audio.play_menu("Menu_Tick");
         }
         self.journey.slider_lock = false;
-        self.journey.slider_hovered = false;
         self.journey.slider_sounded_usage = false;
-        self.journey.hovered_button = -1;
         self.journey.hovered_slider_label = -1;
         self.journey.confirm_hovered = false;
         self.journey.hovered_difficulty_icon = -1;
         self.journey.hovered_filter = -1;
         self.journey.search_button_hovered = false;
         self.journey.search_cancel_hovered = false;
-        self.journey.scroll_hover = false;
         self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:203`)
         if self.journey.enabled {
             // `:204-210`: `NewCraftingUI.Close(quiet, returnToInventory)`,
@@ -200,30 +203,45 @@ impl App {
     }
 
     /// `Player.GetItem`'s pickup cues (`Player.cs:39879-39882,39947-39950`):
-    /// one `PlaySound(newItem.IsACoin ? 38 : 7)` for every inventory slot the
-    /// fill touches (`ReturnItemFromSlot` leaves `NoSound` false,
-    /// `GetItemSettings.cs:17`). `fill_pickup` reports only the leftover, so
-    /// count the carry slots that changed and play the cue once per fill.
+    /// one `PlaySound(newItem.IsACoin ? 38 : 7)` for every fill site
+    /// (`GetItem_FillIntoOccupiedSlot` / `GetItem_FillEmptyInventorySlot`,
+    /// `ReturnItemFromSlot` leaves `NoSound` false, `GetItemSettings.cs:17`).
+    /// A08-0056 — drive the cue from the fill sites themselves so the silent
+    /// `DoCoins` cascade (`Player.cs:39641-39649`) cannot add extra chimes or
+    /// `Main.rand` draws.
     pub(crate) fn fill_pickup_cues(&mut self, kind: u16, prefix: u16, count: u32) -> u32 {
-        let inv_before = self.inventory;
-        let coins_before = self.equip.coins;
-        let ammo_before = self.equip.ammo;
-        let left = self.fill_pickup(kind, prefix, count);
-        let changed = |a: &ItemSlot, b: &ItemSlot| a.kind != b.kind || a.count != b.count;
-        let fills = (0..crate::item::INV)
-            .filter(|&i| changed(&inv_before[i], &self.inventory[i]))
-            .count()
-            + (0..crate::inv::COINS)
-                .filter(|&i| changed(&coins_before[i], &self.equip.coins[i]))
-                .count()
-            + (0..crate::inv::AMMO)
-                .filter(|&i| changed(&ammo_before[i], &self.equip.ammo[i]))
-                .count();
-        let coin = crate::registry::is_coin(kind);
-        for _ in 0..fills {
-            self.audio.play_pickup_sound(coin, self.rngs.global());
-        }
-        left
+        self.fill_pickup_cues_favorited(kind, prefix, count, false)
+    }
+
+    /// [`Self::fill_pickup_cues`] with the incoming item's `favorited` bit
+    /// (`inventory[i] = returnItem`, `Player.cs:39951`): A09-0243 — the
+    /// reforge slot return (`return_reforge_slot`) keeps the favorite flag
+    /// AND plays the Grab/Coin chime (`ReturnItemFromSlot` is NOT NoSound,
+    /// `GetItemSettings.cs:17`; `Player.cs:39879-39881`).
+    pub(crate) fn fill_pickup_cues_favorited(
+        &mut self,
+        kind: u16,
+        prefix: u16,
+        count: u32,
+        favorited: bool,
+    ) -> u32 {
+        let favorite_slots = self.favorite_slots.clone();
+        let audio = &mut self.audio;
+        let rngs = &mut self.rngs;
+        crate::item::fill_pickup_with_sound(
+            &mut self.inventory,
+            &mut self.equip.coins,
+            &mut self.equip.ammo,
+            kind,
+            prefix,
+            count,
+            favorited,
+            |i| favorite_slots.contains(&i),
+            Some(&mut self.favorite_slots),
+            |is_coin| {
+                audio.play_pickup_sound(is_coin, rngs.global());
+            },
+        )
     }
 
     /// `Player.GetOrDropItem(sacrifice, ReturnItemFromSlot)`
@@ -306,14 +324,10 @@ impl App {
         if !alive || self.active_player_difficulty() != 3 {
             return;
         }
-        if self.inventory_open
-            && !j::blocked(
-                self.talk_npc.is_some(),
-                self.open_container() != crate::bank::CHEST_CLOSED,
-                self.crafting_open,
-            )
-            && !self.net_te_anchors.contains_key(&(self.local_id as u8))
-        {
+        // `CreativeMenu.Blocked` (`CreativeUI.cs:47-65`): a visible crafting
+        // panel unblocks before the tile-entity-anchor arm, so reuse the same
+        // gate as `journey_available()` (A08-0222).
+        if self.inventory_open && self.journey_available() {
             self.journey_toggle_menu();
             return;
         }
@@ -345,6 +359,7 @@ impl App {
         // `Main.inFancyUI` (`:28-31`) → `IngameFancyUI.Close(quiet)`: the
         // port's fancy overlay is the bestiary.
         if self.bestiary_open {
+            self.bestiary_ui.search.on_deactivate(); // A08-0165: `Deactivate` → `OnDeactivate`
             self.bestiary_open = false;
             close_cue(&mut self.audio);
         }
@@ -401,11 +416,16 @@ impl App {
         if self.active_player_difficulty() != 3 {
             self.journey.enabled = false;
         }
+        // `PlayerInput.IgnoreMouseInterface` (`UserInterface.cs:200-206`):
+        // while an item is in use the UI sees `GetElementAt == null` — every
+        // hover latch below reads "not hovered" (leave-edge ticks included).
+        // A08-0057.
+        let ignore_pointer = self.ignoring_mouse_interface();
         // `UISliderBase.CurrentLockedSlider` dies with the physical button or
         // an ignored interface (`UIVerticalSlider.cs:42-45`). Cleared here,
         // ahead of every early return, so a closed menu cannot keep a stale
         // drag lock alive into the next open.
-        if !self.mine_down || self.ignoring_mouse_interface() {
+        if !self.mine_down || ignore_pointer {
             self.journey.slider_lock = false;
             self.journey.slider_sounded_usage = false;
         }
@@ -432,7 +452,7 @@ impl App {
         // cleared here (only the `IgnoreMouseInterface` frame writes false,
         // `:152-153`). W6-UI-CRAFT.
         if self.inventory_open && self.journey_available() {
-            let hovered = !self.ignoring_mouse_interface()
+            let hovered = !ignore_pointer
                 && crate::ui::in_rect(self.hud_pointer(), l.toggle);
             if hovered && !self.journey.toggle_hovered {
                 self.audio.play_menu("Menu_Tick");
@@ -515,8 +535,14 @@ impl App {
         let drawn = self.journey_available();
         if drawn {
             // `GroupOptionButton.DrawSelf`'s hover cue (`:212-223`): one latch —
-            // the hovered button id changes → sound 12.
-            let button = self.journey_button_at(&l, self.hud_pointer());
+            // the hovered button id changes → sound 12. A08-0057 — while
+            // `IgnoreMouseInterface` holds the element's MouseOut clears
+            // `_hovered`, DrawSelf resets `_soundedHover`, and no tick plays.
+            let button = if ignore_pointer {
+                -1
+            } else {
+                self.journey_button_at(&l, self.hud_pointer())
+            };
             if button != self.journey.hovered_button {
                 if button >= 0 {
                     self.audio.play_menu("Menu_Tick");
@@ -527,7 +553,11 @@ impl App {
         // The slider labels' `Button_OnMouseOver/Out` edges
         // (`CreativePowers.cs:944-960`): sound 12 on both the enter and the
         // leave edge, so a direct move between two labels ticks twice.
-        let label = self.journey_slider_label_at(&l);
+        let label = if ignore_pointer {
+            -1
+        } else {
+            self.journey_slider_label_at(&l)
+        };
         if label != self.journey.hovered_slider_label {
             let ticks = i32::from(self.journey.hovered_slider_label >= 0)
                 + i32::from(label >= 0);
@@ -540,7 +570,7 @@ impl App {
         // the research confirm panel ticks sound 12 on the ENTER edge only
         // (`FadedMouseOut` is silent). W6-UI-CRAFT.
         if self.journey.category == j::CATEGORY_RESEARCH {
-            let hovered = crate::ui::in_rect(self.hud_pointer(), l.confirm);
+            let hovered = !ignore_pointer && crate::ui::in_rect(self.hud_pointer(), l.confirm);
             if hovered && !self.journey.confirm_hovered {
                 self.audio.play_menu("Menu_Tick");
             }
@@ -556,10 +586,14 @@ impl App {
                 j::difficulty_slider_panel(&l),
                 j::difficulty_icon_size(&self.lookups),
             );
-            let icon = rects
-                .iter()
-                .position(|r| crate::ui::in_rect(self.hud_pointer(), *r))
-                .map_or(-1, |i| i as i32);
+            let icon = if ignore_pointer {
+                -1
+            } else {
+                rects
+                    .iter()
+                    .position(|r| crate::ui::in_rect(self.hud_pointer(), *r))
+                    .map_or(-1, |i| i as i32)
+            };
             if icon != self.journey.hovered_difficulty_icon {
                 let ticks = i32::from(self.journey.hovered_difficulty_icon >= 0)
                     + i32::from(icon >= 0);
@@ -639,9 +673,13 @@ impl App {
             // `button_OnMouseOver` (`UICreativeItemsInfiniteFilteringOptions.cs:
             // 75-78`) and the two `UIImageButton.MouseOver` overrides
             // (`UIImageButton.cs:58-62`): sound 12 on each hover-enter edge.
-            let filter = j::filter_hit(&l, self.hud_pointer())
-                .map(|i| i as i32)
-                .unwrap_or(-1);
+            let filter = if ignore_pointer {
+                -1
+            } else {
+                j::filter_hit(&l, self.hud_pointer())
+                    .map(|i| i as i32)
+                    .unwrap_or(-1)
+            };
             if filter != self.journey.hovered_filter {
                 // The filter tabs only hook `button_OnMouseOver`
                 // (`UICreativeItemsInfiniteFilteringOptions.cs:59,75-78`):
@@ -653,7 +691,8 @@ impl App {
             }
             // `UIImageButton.MouseOver` only (`UIImageButton.cs:58-62`; its
             // `MouseOut` at `:64-67` plays no sound).
-            let button = crate::ui::in_rect(self.hud_pointer(), j::search_button_rect(&l));
+            let button = !ignore_pointer
+                && crate::ui::in_rect(self.hud_pointer(), j::search_button_rect(&l));
             if button && !self.journey.search_button_hovered {
                 self.audio.play_menu("Menu_Tick");
             }
@@ -662,7 +701,8 @@ impl App {
             // `UIImageButton.MouseOver` (`UIImageButton.cs:58-62`) plus the
             // `searchCancelButton_OnMouseOver` hook (`UIWrappedSearchBar.cs:
             // 148,166-169`); leaving is silent.
-            let cancel = crate::ui::in_rect(self.hud_pointer(), j::search_cancel_rect(&l));
+            let cancel = !ignore_pointer
+                && crate::ui::in_rect(self.hud_pointer(), j::search_cancel_rect(&l));
             if cancel && !self.journey.search_cancel_hovered {
                 self.audio.play_menu("Menu_Tick");
                 self.audio.play_menu("Menu_Tick");
@@ -731,27 +771,32 @@ impl App {
                                 // `ModifyWindDirectionAndStrength.UpdateInfoFromSliderValueCache`
                                 // (`CreativePowers.cs:1207-1210`): `Main.windSpeedCurrent =
                                 // Main.windSpeedTarget = Lerp(-0.8, 0.8, cache)`.
-                                let target = crate::creative::wind_target_from_cache(v);
-                                if self.is_client() {
-                                    // A08-0011 / `ASharedSliderPower.AttemptPushingChange`
-                                    // (`CreativePowers.cs:664-675`): netMode == 1 sends
-                                    // the raw cache; wind moves on the server's
-                                    // module-6 broadcast (`:568-582`, `:1207-1210`).
-                                    if target != self.wind.speed_target {
+                                // A08-0223: `SetValueKeyboard` (`:614-620`) compares the
+                                // raw slider cache against `_currentTargetValue` (the last
+                                // slider commit), not the live wind target, which the
+                                // natural target walk drifts.
+                                if v != self.journey.wind_cache {
+                                    self.journey.wind_cache = v;
+                                    let target = crate::creative::wind_target_from_cache(v);
+                                    if self.is_client() {
+                                        // A08-0011 / `ASharedSliderPower.AttemptPushingChange`
+                                        // (`CreativePowers.cs:664-675`): netMode == 1 sends
+                                        // the raw cache; wind moves on the server's
+                                        // module-6 broadcast (`:568-582`, `:1207-1210`).
+                                        self.journey_send_power(&shared_slider_body(
+                                            PowerId::WindStrength,
+                                            v,
+                                        ));
+                                    } else {
+                                        self.wind.speed_current = target;
+                                        self.wind.speed_target = target;
+                                        self.creative_powers
+                                            .set(PowerId::WindStrength, PowerState::Slider(target));
                                         self.journey_send_power(&shared_slider_body(
                                             PowerId::WindStrength,
                                             v,
                                         ));
                                     }
-                                } else if target != self.wind.speed_target {
-                                    self.wind.speed_current = target;
-                                    self.wind.speed_target = target;
-                                    self.creative_powers
-                                        .set(PowerId::WindStrength, PowerState::Slider(target));
-                                    self.journey_send_power(&shared_slider_body(
-                                        PowerId::WindStrength,
-                                        v,
-                                    ));
                                 }
                             } else if v != self.creative_powers.slider(PowerId::RainStrength) {
                                 if self.is_client() {
@@ -870,7 +915,8 @@ impl App {
         let sizes: [[f32; 2]; 3] = std::array::from_fn(|k| {
             let w = crate::ui::text::ui_font_width(&self.lookups, &labels[k], 1.0)
                 .unwrap_or(8.0 * labels[k].len() as f32);
-            let h = crate::ui::text::ui_font_height(&self.lookups, 1.0).unwrap_or(8.0);
+            let h = crate::ui::text::ui_font_text_height(&self.lookups, &labels[k], 1.0)
+                .unwrap_or(8.0);
             [w, h]
         });
         let rects = j::slider_label_rects(panel, sizes);
@@ -996,7 +1042,14 @@ impl App {
             self.ui_left_press = false;
             // `SacrificeWhatYouCan` (`:441-458`): the confirm plays no cue
             // of its own — the thunk/chime ride the animation.
-            let excess = j::sacrifice_confirm(&mut self.journey, &mut self.research);
+            let (excess, report) = j::sacrifice_confirm_report(
+                &mut self.journey,
+                &mut self.research,
+                !self.world.server_side_character,
+            );
+            if let Some((kind, take)) = report {
+                self.send_creative_sacrifice_report(kind, take);
+            }
             if excess {
                 // `CreativeUI.cs:320-323`: the leftover stack returns through
                 // `Player.GetItem(ReturnItemFromSlot)` — what does not fit
@@ -1022,6 +1075,18 @@ impl App {
             // `player.itemTime` countdown.
             if left {
                 self.ui_left_press = false;
+                // `OverrideLeftClick`'s cursor-2 arm (`ItemSlot.cs:709-715`):
+                // the Alt+chat share (`canShareAt[30]`, `:405`; cursor 2 lit
+                // by `evaluate_cursor_override` for context 30) appends the
+                // slot item's tag (`GenerateTag(item)`, stack/prefix kept) and
+                // consumes the press before the swap (A08-0058).
+                if self.cursor_override == crate::app::clicks::CURSOR_CHAT
+                    && self.journey.sacrifice.count > 0
+                {
+                    let item = self.journey.sacrifice;
+                    self.share_item_to_chat(&item);
+                    return true;
+                }
                 if self.swing > 0.0 || self.item_time > 0.0 {
                     return true;
                 }
@@ -1451,7 +1516,8 @@ impl App {
                 let label = ["x24", "x12", "x1"][k];
                 let w = crate::ui::text::ui_font_width(&self.lookups, label, 1.0)
                     .unwrap_or(8.0 * label.len() as f32);
-                let h = crate::ui::text::ui_font_height(&self.lookups, 1.0).unwrap_or(8.0);
+                let h = crate::ui::text::ui_font_text_height(&self.lookups, label, 1.0)
+                    .unwrap_or(8.0);
                 [w, h]
             });
             let rects = j::time_label_rects(panel, sizes);
@@ -1535,7 +1601,8 @@ impl App {
             let sizes: [[f32; 2]; 3] = std::array::from_fn(|k| {
                 let w = crate::ui::text::ui_font_width(&self.lookups, &labels[k], 1.0)
                     .unwrap_or(8.0 * labels[k].len() as f32);
-                let h = crate::ui::text::ui_font_height(&self.lookups, 1.0).unwrap_or(8.0);
+                let h = crate::ui::text::ui_font_text_height(&self.lookups, &labels[k], 1.0)
+                    .unwrap_or(8.0);
                 [w, h]
             });
             let rects = j::slider_label_rects(panel, sizes);
@@ -1568,6 +1635,10 @@ impl App {
     /// applies locally (a host also broadcasts the raw cache).
     fn journey_set_weather_slider(&mut self, wind: bool, v: f32) {
         if wind {
+            // A08-0223: the label clicks call `SetValueKeyboardForced`
+            // (`CreativePowers.cs:622-629,1266-1282`), which writes
+            // `_currentTargetValue` unconditionally.
+            self.journey.wind_cache = v;
             if self.is_client() {
                 self.journey_send_power(&shared_slider_body(PowerId::WindStrength, v));
                 return;
@@ -1642,7 +1713,8 @@ impl App {
                 let label = ["x10", "x1", "x0"][k];
                 let w = crate::ui::text::ui_font_width(&self.lookups, label, 1.0)
                     .unwrap_or(8.0 * label.len() as f32);
-                let h = crate::ui::text::ui_font_height(&self.lookups, 1.0).unwrap_or(8.0);
+                let h = crate::ui::text::ui_font_text_height(&self.lookups, label, 1.0)
+                    .unwrap_or(8.0);
                 [w, h]
             });
             let rects = j::slider_label_rects(panel, sizes);
@@ -1797,7 +1869,14 @@ impl App {
         std::mem::swap(&mut self.inventory[slot], &mut self.journey.sacrifice);
         // `SoundEngine.PlaySound(7)` (`:790`).
         self.audio.play_grab_sound(-1.0, -1.0, self.rngs.global());
-        let excess = j::sacrifice_confirm(&mut self.journey, &mut self.research);
+        let (excess, report) = j::sacrifice_confirm_report(
+            &mut self.journey,
+            &mut self.research,
+            !self.world.server_side_character,
+        );
+        if let Some((kind, take)) = report {
+            self.send_creative_sacrifice_report(kind, take);
+        }
         if excess {
             self.return_sacrifice_to_inventory();
         }
@@ -2376,6 +2455,65 @@ mod tests {
         assert!(app.wind.speed_target.abs() < 1e-6);
     }
 
+    /// A08-0223 — `ASharedSliderPower.SetValueKeyboard` (`CreativePowers.cs:
+    /// 614-620`) guards the wind drag on `_currentTargetValue` (the last raw
+    /// slider cache the slider committed), not on the live
+    /// `Main.windSpeedTarget` that the natural target walk drifts
+    /// (`Main.cs:60517-60560`).
+    #[test]
+    fn a08_0223_wind_drag_guard_tracks_slider_cache_not_live_wind() {
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_WEATHER;
+        app.journey.weather_sub = 1;
+        let l = lay(&app);
+        let bar = j::slider_bar(j::weather_slider_panel(&l));
+        let hit = j::slider_hit_rect(bar);
+        let x = hit[0] + hit[2] * 0.5;
+        // First drag: the press frame only arms the lock; the first locked
+        // frame commits the pointer cache (~0.5). `_currentTargetValue` starts
+        // at 0 like the C# field, so the commit happens even though its target
+        // (~0) matches the initial `creative_powers.slider(WindStrength)`.
+        app.mine_down = true;
+        app.mouse_pos = Vec2::new(x, hit[1] + hit[3] * 0.5);
+        app.journey_tick();
+        assert!(app.journey.slider_lock, "the press arms the lock");
+        app.wind.speed_target = 0.3;
+        app.wind.speed_current = 0.1;
+        app.journey_tick();
+        let v = app.journey.wind_cache;
+        assert!((v - 0.5).abs() < 0.01, "the pointer cache is tracked: {v}");
+        let target = crate::creative::wind_target_from_cache(v);
+        assert!((app.wind.speed_target - target).abs() < 1e-6, "commit writes the target");
+        assert!((app.wind.speed_current - target).abs() < 1e-6, "both at once (:1209)");
+        // Held at the same pointer position while the wind target drifts on
+        // its own (Main.cs:60517-60560): C# sees value == _currentTargetValue
+        // and does nothing, so the drift must survive untouched.
+        app.wind.speed_target = target + 0.2;
+        app.wind.speed_current = target + 0.1;
+        app.journey_tick();
+        assert!((app.wind.speed_target - (target + 0.2)).abs() < 1e-6, "the drift survives");
+        assert!((app.wind.speed_current - (target + 0.1)).abs() < 1e-6, "no snap while held");
+        // Moving the pointer to a new cache v2 whose lerp equals the live
+        // target still commits: C# compares against _currentTargetValue, and
+        // UpdateInfoFromSliderValueCache snaps windSpeedCurrent = windSpeedTarget.
+        let fill = j::slider_fill_rect(bar);
+        app.mouse_pos = Vec2::new(x, fill[1] + fill[3] * (1.0 - 0.25));
+        // `Main.mouseY` is integer-valued (`Main.cs:2944`): the slider sees the
+        // truncated pointer, so derive the expected cache from that same value.
+        let v2 = j::slider_value_at(bar, app.hud_pointer().y);
+        let target2 = crate::creative::wind_target_from_cache(v2);
+        app.wind.speed_target = target2;
+        app.wind.speed_current = target2 - 0.3;
+        app.journey_tick();
+        assert!((app.journey.wind_cache - v2).abs() < 1e-4, "the new cache is recorded");
+        assert!((app.wind.speed_target - target2).abs() < 1e-4);
+        assert!((app.wind.speed_current - target2).abs() < 1e-4, "current snaps to the target");
+        // A label click (`SetValueKeyboardForced`) writes `_currentTargetValue`
+        // unconditionally, even when the value repeats.
+        app.journey_set_weather_slider(true, 1.0);
+        assert_eq!(app.journey.wind_cache, 1.0);
+    }
+
     /// The rain slider's Monsoon click starts the rain at the override
     /// strength (`ModifyRainPower.UpdateInfoFromSliderValueCache`,
     /// `CreativePowers.cs:1339-1349` → `Main.StartRain(instant, override)`).
@@ -2758,12 +2896,15 @@ mod tests {
     /// c0172 — `CreativeUI.ToggleMenu` calls `_powersUI.EscapeElements()` and
     /// `UISliderBase.EscapeElements()` (`CreativeUI.cs:200-202` →
     /// `UserInterface.cs:136-139`, `UISliderBase.cs:31-35`): the slider lock
-    /// and the powers-UI hover latches reset on both arms.
+    /// and the event-driven powers-UI hover latches reset on both arms. The
+    /// DrawSelf-driven latches (`GroupOptionButton._soundedHover`,
+    /// `UIVerticalSlider._alreadyHovered`) survive — A08-0221.
     #[test]
     fn the_toggle_menu_clears_the_slider_lock_and_hover_latches() {
         let mut app = journey_app();
         app.journey.slider_lock = true;
         app.journey.hovered_button = 3;
+        app.journey.slider_hovered = true;
         app.journey.hovered_slider_label = 1;
         app.journey.confirm_hovered = true;
         app.journey.hovered_difficulty_icon = 2;
@@ -2774,21 +2915,25 @@ mod tests {
         app.journey_toggle_menu();
         assert!(!app.journey.enabled);
         assert!(!app.journey.slider_lock, "UISliderBase.EscapeElements");
-        assert_eq!(app.journey.hovered_button, -1);
+        assert_eq!(app.journey.hovered_button, 3, "DrawSelf latch survives (A08-0221)");
+        assert!(app.journey.slider_hovered, "DrawSelf latch survives (A08-0221)");
+        assert!(app.journey.scroll_hover, "UIScrollbar latch survives (A08-0221)");
         assert_eq!(app.journey.hovered_slider_label, -1);
         assert!(!app.journey.confirm_hovered);
         assert_eq!(app.journey.hovered_difficulty_icon, -1);
         assert_eq!(app.journey.hovered_filter, -1);
         assert!(!app.journey.search_button_hovered);
         assert!(!app.journey.search_cancel_hovered);
-        assert!(!app.journey.scroll_hover);
         // The open arm repeats the reset.
         app.journey.slider_lock = true;
-        app.journey.hovered_button = 1;
+        app.journey.hovered_slider_label = 2;
         app.journey_toggle_menu();
         assert!(app.journey.enabled);
         assert!(!app.journey.slider_lock);
-        assert_eq!(app.journey.hovered_button, -1);
+        assert_eq!(app.journey.hovered_button, 3);
+        assert!(app.journey.slider_hovered);
+        assert!(app.journey.scroll_hover);
+        assert_eq!(app.journey.hovered_slider_label, -1);
     }
 
     /// c0172 — `ToggleMenu`'s open arm clears the tile-entity anchor
@@ -3234,5 +3379,236 @@ mod tests {
         assert_eq!(body, want);
         client_app.client_module(module_id::CREATIVE_POWERS, &body);
         assert_eq!(client_app.creative_powers.slider(PowerId::TimeRate), 24.0, "client applies the broadcast");
+    }
+
+    /// A08-0056 — `Player.GetItem` plays the pickup chime once per fill site
+    /// (`Player.cs:39881`/`:39949`) before the merge; the DoCoins cascade
+    /// (`Player.cs:39641-39649`) is silent. A copper stack at 99 merging to
+    /// 100 converts into a silver coin that merges into a neighbouring silver
+    /// stack: two slots change, one fill site, one chime and one case-38 draw
+    /// pair (`Next(5)`, `Next(-40, 41)`).
+    #[test]
+    fn a08_0056_coin_cascade_plays_one_pickup_chime() {
+        let mut app = journey_app();
+        app.inventory = [EMPTY_SLOT; crate::item::INV];
+        app.equip.coins = [EMPTY_SLOT; crate::inv::COINS];
+        app.equip.ammo = [EMPTY_SLOT; crate::inv::AMMO];
+        let copper_max = crate::registry::max_stack(71);
+        assert_eq!(copper_max, 100, "copper coins stack to 100");
+        app.inventory[0] = ItemSlot {
+            kind: 71,
+            name: crate::registry::name(71),
+            count: 99,
+            prefix: 0,
+        };
+        app.inventory[1] = ItemSlot {
+            kind: 72,
+            name: crate::registry::name(72),
+            count: 1,
+            prefix: 0,
+        };
+        let mut witness = app.rngs.global().clone();
+        let _ = witness.next_range(0, 5);
+        let _ = witness.next_range(-40, 41);
+        let before = app.audio.played_count();
+        let left = app.fill_pickup_cues(71, 0, 1);
+        assert_eq!(left, 0, "the single coin fit");
+        assert_eq!(app.audio.played_count() - before, 1, "one fill site, one chime");
+        assert_eq!(app.rngs.global().peek(), witness.peek(), "one case-38 draw pair");
+        assert_eq!(app.inventory[0].kind, 0, "DoCoins converted then aired the copper slot");
+        assert_eq!(app.inventory[1].kind, 72);
+        assert_eq!(app.inventory[1].count, 2, "DoCoins merged into the silver stack");
+    }
+
+    /// A08-0057 — `UserInterface.Update` (`UserInterface.cs:200-206`) returns
+    /// no hovered element while `PlayerInput.IgnoreMouseInterface` holds: the
+    /// GroupOptionButton draw latch clears silently, while the event-hook
+    /// labels fire one leave-edge tick and then one re-enter tick.
+    #[test]
+    fn a08_0057_hover_is_suppressed_while_an_item_is_in_use() {
+        let mut app = journey_app();
+        let l = lay(&app);
+        app.mouse_pos = centre(j::strip_button(l.main_strip, 1));
+        let before = app.audio.played_count();
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 1, "strip button enter ticks");
+        assert_eq!(app.journey.hovered_button, 1);
+        app.swing = 1.0; // UsingOrReusingItem
+        let before = app.audio.played_count();
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 0, "GroupOptionButton MouseOut is silent");
+        assert_eq!(app.journey.hovered_button, -1);
+        app.swing = 0.0;
+        let before = app.audio.played_count();
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 1, "re-enter ticks after the swing");
+        assert_eq!(app.journey.hovered_button, 1);
+
+        // Slider label: Button_OnMouseOut tick on entering Ignore, then re-enter.
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_TIME;
+        app.journey.time_sub = 1;
+        let l = lay(&app);
+        let labels = ["x24", "x12", "x1"];
+        let sizes: [[f32; 2]; 3] = std::array::from_fn(|i| {
+            [
+                crate::ui::text::ui_font_width(&app.lookups, labels[i], 1.0)
+                    .unwrap_or(8.0 * labels[i].len() as f32),
+                crate::ui::text::ui_font_height(&app.lookups, 1.0).unwrap_or(8.0),
+            ]
+        });
+        let rects = j::time_label_rects(j::time_slider_panel(&l), sizes);
+        app.mouse_pos = Vec2::new(0.0, 0.0);
+        app.journey_tick();
+        let before = app.audio.played_count();
+        app.mouse_pos = centre(rects[0]);
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 1, "label enter ticks once");
+        app.swing = 1.0;
+        let before = app.audio.played_count();
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 1, "leave-edge tick on entering Ignore");
+        assert_eq!(app.journey.hovered_slider_label, -1);
+        app.swing = 0.0;
+        let before = app.audio.played_count();
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 1, "re-enter tick after the swing");
+
+        // Confirm panel: FadedMouseOut is silent.
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_RESEARCH;
+        let l = lay(&app);
+        app.mouse_pos = Vec2::new(0.0, 0.0);
+        app.journey_tick();
+        let before = app.audio.played_count();
+        app.mouse_pos = centre(l.confirm);
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 1, "confirm enter ticks");
+        app.swing = 1.0;
+        let before = app.audio.played_count();
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 0, "confirm leave is silent");
+        assert!(!app.journey.confirm_hovered);
+    }
+
+    /// A08-0058 — the research sacrifice slot (context 30) is in
+    /// `canShareAt` (`ItemSlot.cs:405`): Alt+hover with the chat open lights
+    /// cursor 2 (`:583-586`) and the left press appends the stack's tag
+    /// (`OverrideLeftClick`, `:709-715`) instead of swapping the slot.
+    #[test]
+    fn a08_0058_research_sacrifice_slot_shares_to_chat_on_alt_click() {
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_RESEARCH;
+        app.journey.sacrifice = ItemSlot { kind: 8, name: "Torch", count: 5, prefix: 0 };
+        let l = lay(&app);
+        app.mouse_pos = centre(l.slot);
+        app.chat.open = true;
+        app.chat.text.clear();
+        app.keys.insert(winit::keyboard::KeyCode::AltLeft);
+        app.handle_chest_clicks();
+        assert_eq!(
+            app.cursor_override,
+            crate::app::clicks::CURSOR_CHAT,
+            "context 30 lights the chat-share cursor"
+        );
+        app.ui_left_press = true;
+        assert!(app.handle_journey_clicks(), "the share consumes the press");
+        assert!(!app.ui_left_press);
+        assert_eq!(app.journey.sacrifice.kind, 8, "slot untouched");
+        assert_eq!(app.journey.sacrifice.count, 5);
+        assert_eq!(app.mouse_item.count, 0, "nothing swapped onto the cursor");
+        assert_eq!(app.chat.text, "[i/s5:8]", "the stack's tag was appended");
+    }
+
+    /// A08-0221 — `GroupOptionButton._soundedHover` and
+    /// `UIVerticalSlider._alreadyHovered` persist while the powers UI is not
+    /// drawn: toggling the menu closed and open over the same control plays no
+    /// second hover tick.
+    #[test]
+    fn a08_0221_toggle_keeps_draw_hover_latches() {
+        let mut app = journey_app();
+        let l = lay(&app);
+        app.mouse_pos = centre(j::strip_button(l.main_strip, 1));
+        let before = app.audio.played_count();
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 1, "strip button enter ticks");
+        assert_eq!(app.journey.hovered_button, 1);
+        app.journey_toggle_menu();
+        assert!(!app.journey.enabled);
+        assert_eq!(app.journey.hovered_button, 1, "DrawSelf latch survives the close");
+        app.journey_toggle_menu();
+        assert!(app.journey.enabled);
+        let before = app.audio.played_count();
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 0, "no Menu_Tick on reopen over the same button");
+
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_TIME;
+        app.journey.time_sub = 1;
+        let l = lay(&app);
+        let bar = j::time_slider_bar(j::time_slider_panel(&l));
+        let hit = j::slider_hit_rect(bar);
+        app.mouse_pos = Vec2::new(hit[0] + hit[2] * 0.5, hit[1] + hit[3] * 0.5);
+        app.journey_tick();
+        assert!(app.journey.slider_hovered, "bar enter latches");
+        app.journey_toggle_menu();
+        assert!(app.journey.slider_hovered, "slider latch survives the close");
+        app.journey_toggle_menu();
+        let before = app.audio.played_count();
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 0, "no hover tick on reopen over the same bar");
+    }
+
+    /// A08-0222 — `Player.ToggleCreativeMenu` (`Player.cs:5090-5093`) tests
+    /// `!Main.CreativeMenu.Blocked`: a visible crafting panel unblocks before
+    /// the tile-entity-anchor arm (`CreativeUI.cs:55-61`), so the C key
+    /// toggles directly even with an in-use anchor.
+    #[test]
+    fn a08_0222_c_key_direct_toggle_with_visible_crafting_and_anchor() {
+        let mut app = journey_app();
+        app.crafting_open = true;
+        app.net_te_anchors.insert(app.local_id as u8, (7, 10, 20));
+        assert!(app.journey_available(), "visible crafting unblocks before the anchor arm");
+        let before = app.audio.played_count();
+        app.toggle_creative_menu_key();
+        assert!(!app.journey.enabled, "the direct arm closes the menu");
+        assert!(app.crafting_open, "the direct arm does not CloseAll");
+        assert_eq!(app.audio.played_count() - before, 1, "only ToggleMenu's sound 12");
+        assert!(
+            app.net_te_anchors.contains_key(&(app.local_id as u8)),
+            "the direct arm leaves the anchor alone"
+        );
+    }
+}
+
+#[cfg(test)]
+mod a08_0165_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+    use crate::ui::char_creation::NewPlayerDraft;
+
+    /// A08-0165 — `Player.ToggleCreativeMenu`'s else arm
+    /// (`Player.cs:5091-5105`) runs `IngameUIWindows.CloseAll` →
+    /// `IngameFancyUI.Close` → `SetState(null)` → `Deactivate`:
+    /// the bestiary search's writing latch ends and the theme border returns.
+    #[test]
+    fn a08_0165_creative_menu_close_all_deactivates_the_bestiary_search() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.session_draft = Some(NewPlayerDraft { difficulty: 3, ..Default::default() });
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app.bestiary_open = true;
+        assert!(app.bestiary_ui.search.search_area_click(false));
+        assert!(app.bestiary_ui.search.bar.is_writing_text);
+        app.toggle_creative_menu_key();
+        assert!(!app.bestiary_open, "CloseAll closed the bestiary");
+        assert!(
+            !app.bestiary_ui.search.bar.is_writing_text,
+            "OnDeactivate ended the writing latch"
+        );
+        assert_eq!(
+            app.bestiary_ui.search.border_color,
+            crate::ui::search_bar::search_box_color(crate::ui::search_bar::SearchTheme::Blue),
+            "OnEndTakingInput restored the theme border"
+        );
     }
 }

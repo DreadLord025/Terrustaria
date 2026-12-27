@@ -318,7 +318,9 @@ pub fn select_equip_page(kind: u16, count: u32, selected: i32) -> i32 {
     if count == 0 || kind == 0 {
         return -1; // `item.IsAir` (`:4660`)
     }
-    let d = &crate::itemdata::ITEMS[kind as usize];
+    let Some(d) = crate::itemdata::ITEMS.get(kind as usize) else {
+        return -1; // out of range: C# clamps `type >= ItemID.Count` to air (`Item.SetDefaults`)
+    };
     if let Some(shoot) = d.projectile {
         if crate::projectile_id::is_hook_projectile(shoot as i32) {
             return 2; // `Main.projHook[item.shoot]` (`:4662`)
@@ -370,6 +372,41 @@ fn legendary_defense_bytes(t: f32) -> [u8; 4] {
     let lime = [50, 205, 50, 255]; // `Color.LimeGreen`
     let dim = [40, 164, 40, 204]; // `lime * 0.8f` (every channel truncated)
     super::color::lerp(lime, dim, t.clamp(0.0, 1.0))
+}
+
+/// `Main.cs:43285` (`DrawDefenseCounter`): `Utils.CenteredRectangle(vector,
+/// rectangle.Size()).Contains(new Point(mouseX, mouseY))` gated on
+/// `!PlayerInput.IgnoreMouseInterface`. `vector` is the shield anchor
+/// [`defense_shield_pos`]; the box is the UNSCALED `Frame(3, 2)` cell around
+/// it and `Rectangle.Contains` is half-open on the far edges over the integer
+/// pointer. Shared by the draw's hover text and `App::mouse_interface_now`'s
+/// `mouseInterface` claim (A08-0022). Missing sheet: nothing to hover.
+pub fn defense_shield_hit(
+    lookups: &assets::Lookups,
+    x: f32,
+    y: f32,
+    mouse: Vec2,
+    ignore_mouse_interface: bool,
+) -> bool {
+    if ignore_mouse_interface {
+        return false;
+    }
+    let Some(rect) = lookups.ui_defense_shield.as_ref() else {
+        return false;
+    };
+    let back_h = lookups
+        .ui_back
+        .as_ref()
+        .map(|s| s.height as f32)
+        .unwrap_or(52.0);
+    let pos = defense_shield_pos(x, y, back_h);
+    let fw = (rect.width / 3) as i32;
+    let fh = (rect.height / 2) as i32;
+    let rx = (pos.x - fw as f32 * 0.5) as i32;
+    let ry = (pos.y - fh as f32 * 0.5) as i32;
+    let mx = mouse.x as i32;
+    let my = mouse.y as i32;
+    mx >= rx && mx < rx + fw && my >= ry && my < ry + fh
 }
 
 /// `Main.DrawDefenseCounter` (`Main.cs:43233`): the `Extra_58` shield
@@ -499,26 +536,9 @@ pub fn draw_defense_counter(
     }
     hud_text(r, lookups, tx, ty, scale, WHITE, &text);
     // `Main.cs:43285-43306`: the hover text, gated `!PlayerInput.IgnoreMouseInterface`
-    // (`:43285`). `Utils.CenteredRectangle(vector, rectangle.Size())` is the
-    // UNSCALED `Frame(3, 2)` cell around the shield origin;
-    // `Rectangle.Contains(new Point(Main.mouseX, Main.mouseY))` is half-open on
-    // the far edges and reads the integer pointer.
-    let Some(rect) = lookups.ui_defense_shield.as_ref() else {
-        return None; // missing sheet: nothing to hover (the C# asset always exists)
-    };
-    let fw = (rect.width / 3) as i32;
-    let fh = (rect.height / 2) as i32;
-    let rx = (pos.x - fw as f32 * 0.5) as i32;
-    let ry = (pos.y - fh as f32 * 0.5) as i32;
-    let mx = mouse.x as i32;
-    let my = mouse.y as i32;
-    let inside = !ignore_mouse_interface
-        && mx >= rx
-        && mx < rx + fw
-        && my >= ry
-        && my < ry + fh;
-    if !inside {
-        return None;
+    // (`:43285`) through the shared `defense_shield_hit` geometry.
+    if !defense_shield_hit(lookups, x, y, mouse, ignore_mouse_interface) {
+        return None; // missing sheet / outside the box: nothing to hover
     }
     // `text + " " + Lang.inter[10] + "\n" + UI.DefenseDamageReduction(num4)`
     // (`:43289`), then the difficulty line (`:43290-43301`).
@@ -1564,6 +1584,14 @@ mod tests {
         assert_eq!(select_equip_page(armour, 1, 2), 0);
         assert_eq!(select_equip_page(acc, 1, 2), 0);
         assert_eq!(select_equip_page(1, 1, 2), -1, "a pickaxe forces nothing");
+    }
+
+    // A08-0311: a carried item with kind >= ITEMS.len() must not panic; C#
+    // clamps invalid `type` to air, which yields no page opinion (`-1`).
+    #[test]
+    fn a08_0311_select_equip_page_out_of_range_kind_is_air() {
+        assert_eq!(select_equip_page(6196, 1, 0), -1);
+        assert_eq!(select_equip_page(u16::MAX, 5, 1), -1);
     }
 
     #[test]

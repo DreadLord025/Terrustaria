@@ -176,36 +176,6 @@ fn chest_floor(t: &Tile) -> bool {
         && !invalid_anchor
 }
 
-/// The resolved chest style — `AddBuriedChest`'s `num9` arm
-/// (`WorldGen.cs:36383-36393`): `1` (the gold chest) once the anchor sits
-/// below `worldSurface + 25` (`flag15`; set `:36385`), else `0`. The remix
-/// seed flips the predicate to `y < maxTilesY - 400` (`:36386-36389`). The
-/// C#`flag15 || num10 > 0` disjunct is dead: `num10` is still 0 at that
-/// read (`:36384`) and `mainItemInChest` is only copied into it afterwards
-/// (`:36398-36401`), so the caller's item must not influence the style.
-pub(crate) fn resolved_chest_style(
-    chest_style: i32,
-    _main_item: u16,
-    y: i32,
-    world_surface: f64,
-    remix: bool,
-    height: i32,
-) -> i32 {
-    if chest_style >= 0 {
-        return chest_style;
-    }
-    let flag15 = if remix {
-        y < height - 400
-    } else {
-        y as f64 >= world_surface + super::chest_stock::SURFACE_BAND_PAD as f64
-    };
-    if flag15 {
-        1
-    } else {
-        0
-    }
-}
-
 /// `GetNextJungleChestItem` (`WorldGen.cs:10144-10171`): the jungle chests'
 /// main item — the `JungleItemCount % 4` cycle over the living-wood family
 /// {211, 212, 213, 964} with the two rare overrides (`Next(15) == 0` →
@@ -481,6 +451,8 @@ pub(crate) fn pass_chests(
     jungle_cycle: &mut u32,
     rng: &mut super::Rng,
     mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
+    hell_chest: &mut usize,
+    hell_items: &[u16],
 ) -> u32 {
     let mut placed = 0u32;
     for (x, y) in shrine_spots {
@@ -503,6 +475,8 @@ pub(crate) fn pass_chests(
             true,
             stock.as_deref_mut(),
             rng,
+            hell_chest,
+            hell_items,
         ) {
             placed += 1;
         } else {
@@ -535,6 +509,8 @@ pub(crate) fn pass_chests(
                 true,
                 stock.as_deref_mut(),
                 rng,
+                hell_chest,
+                hell_items,
             ) {
                 placed += 1;
             }
@@ -849,6 +825,8 @@ pub(crate) fn pass_pyramids(
     shimmer_position: Option<(i32, i32)>,
     rng: &mut super::Rng,
     stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
+    hell_chest: &mut usize,
+    hell_items: &[u16],
 ) -> u32 {
     let mut stock = stock;
     let mut placed = 0u32;
@@ -873,7 +851,7 @@ pub(crate) fn pass_pyramids(
         if let Some(rect) = underground_desert {
             let x = rect.center_x();
             let j = rect.top() - 10;
-            if pyramid(world, x, j, 75, 125, false, rng, stock.as_deref_mut()) {
+            if pyramid(world, x, j, 75, 125, false, rng, stock.as_deref_mut(), hell_chest, hell_items) {
                 placed += 1;
             }
         }
@@ -952,6 +930,8 @@ pub(crate) fn pass_pyramids(
                 no_tunnel,
                 rng,
                 stock.as_deref_mut(),
+                hell_chest,
+                hell_items,
             ) {
                 placed += 1;
             }
@@ -983,7 +963,7 @@ pub(crate) fn pass_pyramids(
                     .is_some_and(|t| t.kind == super::TILE_SAND)
             {
                 n -= 1;
-                if pyramid(world, num7, n, 75, 125, false, rng, stock.as_deref_mut()) {
+                if pyramid(world, num7, n, 75, 125, false, rng, stock.as_deref_mut(), hell_chest, hell_items) {
                     placed += 1;
                 }
             }
@@ -1026,7 +1006,7 @@ pub(crate) fn pass_pyramids(
                 num11 += 1;
             }
             num11 -= 1;
-            if pyramid(world, num10, num11, 75, 125, false, rng, stock.as_deref_mut()) {
+            if pyramid(world, num10, num11, 75, 125, false, rng, stock.as_deref_mut(), hell_chest, hell_items) {
                 placed += 1;
             }
         }
@@ -1058,6 +1038,8 @@ fn pyramid(
     no_tunnel: bool,
     rng: &mut super::Rng,
     stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
+    hell_chest: &mut usize,
+    hell_items: &[u16],
 ) -> bool {
     let mut stock = stock;
     // `:27951`: the already-a-pyramid guard (the wall-151 disjunct is
@@ -1276,6 +1258,8 @@ fn pyramid(
                     true,
                     stock.as_deref_mut(),
                     rng,
+                    hell_chest,
+                    hell_items,
                 );
                 // `:28153-28159`: the small piles (the x draw first, then
                 // the style — the C# argument order).
@@ -1389,20 +1373,13 @@ fn pyramid(
     true
 }
 
-/// `WorldGen.AddBuriedChest`'s placement half (`WorldGen.cs:36293-37984` +
-/// the slope-restore tail `:37970-37981`), generalised from the temple's
-/// private port (W4-c33): the downward floor scan with the shimmer/larva
-/// rejections, the `trySlope` top-slope flatten (the style-17 ±30 chest
-/// exclusion box) and the ±2 boulder/altar veto, then the 2×2 place one
-/// row above the floor and the S1-A-4 stocking hook. The placement itself
-/// draws no rng on the classic path — the loot rolls ride the hook on the
-/// pass's stream. The early rejections return WITHOUT restoring the
-/// flattened slopes (the C#'s own quirk — the restore only runs after a
-/// failed `PlaceChest`). `ice_solid`/`spike_solid` carry the pass's
-/// `Main.tileSolid[162]`/`[232]` window (the Pyramids slot: both solid;
-/// the JungleShrines slot: 162 non-solid from `:17234-17237` until the
-/// `:17535` restore, 232 solid; the Water Chests slot: 162 non-solid after
-/// `Ice` `:16694`, 232 solid until the temple `:17708`).
+/// `WorldGen.AddBuriedChest` (`WorldGen.cs:36293-37984`) — the shared
+/// placement core is [`super::buried_chest::add_buried_chest`] (A06-0065):
+/// the pass window bits (`Main.tileSolid[162]/[232]`) ride the live `World`
+/// slots (the caller's `ice_solid`/`spike_solid`), and the stocking hook
+/// takes the caller's `chest_style` argument and the resolved `num9`
+/// separately (A06-0066, `:36542-36613`). `hell_chest`/`hell_items` are
+/// `GenVars.hellChest`/`hellChestItem` (`:36534`, advanced `:36626-36633`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn add_buried_chest(
     world: &mut World,
@@ -1416,457 +1393,76 @@ pub(crate) fn add_buried_chest(
     spike_solid: bool,
     mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
     rng: &mut super::Rng,
+    hell_chest: &mut usize,
+    hell_items: &[u16],
 ) -> bool {
-    for k in y..(world.height - 10) {
-        // `:36320-36321`: the saved slopes reset every row (the C# declares
-        // them inside the loop).
-        let mut saved_left: i32 = -1;
-        let mut saved_here: i32 = -1;
-        // `:36322-36329`: the shimmer / larva rejections.
-        if world
-            .tile(x, k)
-            .is_some_and(|t| t.liquid > 0 && t.liquid_kind() == crate::tile::LiquidKind::Shimmer)
-        {
-            return false;
-        }
-        if world
-            .tile(x, k)
-            .is_some_and(|t| t.active() && t.kind == 231)
-        {
-            return false;
-        }
-        // `:36330-36360`: the trySlope flatten + the style-17 exclusion.
-        // The gate reads the live `tileSolid` table — the caller's window
-        // bits ride it (the Water Chests slot has 162 non-solid).
-        if try_slope
-            && world.tile(x, k).is_some_and(|t| {
-                t.active()
-                    && crate::tiledata::TILE_SOLID.has(t.kind)
-                    && (t.kind != 162 || ice_solid)
-                    && (t.kind != 232 || spike_solid)
-                    && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
-            })
-        {
-            if chest_style == 17 {
-                for l in (x - 30)..=(x + 30) {
-                    for m in (k - 30)..=(k + 30) {
-                        if !super::temple::in_world(world, l, m, 5) {
-                            return false;
-                        }
-                        if world
-                            .tile(l, m)
-                            .is_some_and(|t| t.active() && (t.kind == 21 || t.kind == 467))
-                        {
-                            return false;
-                        }
-                    }
-                }
-            }
-            if world.tile(x - 1, k).is_some_and(|t| t.top_slope()) {
-                saved_left = world.tile(x - 1, k).unwrap().slope() as i32;
-                world.tile_mut(x - 1, k).unwrap().set_slope(0);
-            }
-            if world.tile(x, k).is_some_and(|t| t.top_slope()) {
-                saved_here = world.tile(x, k).unwrap().slope() as i32;
-                world.tile_mut(x, k).unwrap().set_slope(0);
-            }
-        }
-        // `:36361-36364`: the remix centre-bottom band refuses the scan (the
-        // temple's restored anchor — the buried chest never spawns in the
-        // central deep band on a remix world). C# checks it AFTER the
-        // trySlope flatten, so the flattened slopes stay flattened.
-        if world.seeds.contains(SeedFlags::REMIX)
-            && (x as f64) > world.width as f64 * 0.37
-            && (x as f64) < world.width as f64 * 0.63
-            && k > world.height - 250
-        {
-            return false;
-        }
-        // `:36365-36375`: the ±2 boulder/altar veto.
-        for n in (x - 2)..=(x + 2) {
-            for m in (k - 2)..=(k + 2) {
-                if super::temple::in_world(world, n, m, 100)
-                    && world.tile(n, m).is_some_and(|t| {
-                        t.active()
-                            && (crate::tiledata::SET_BOULDERS.has(t.kind)
-                                || t.kind == 26
-                                || t.kind == 237)
-                    })
-                {
-                    return false;
-                }
-            }
-        }
-        // `:36376-36379`: the floor scan.
-        if !solid_tile_window(world, x, k, ice_solid, spike_solid) {
-            continue;
-        }
-        // `:36380-36622`: the resolved style / chest-kind dispatch. The
-        // seed-conditioned arms run in C# order on the pass stream before
-        // `PlaceChest`: the errorWorld shuffle (`:36402-36430`), the desert
-        // (`:36439-36464`), notTheBees beach band (`:36465-36479`), ice
-        // (`:36480-36504`), jungle (`:36505-36530`), hell style half
-        // (`:36531-36541`), living-tree wall probe (`:36550-36557`), remix
-        // evil swap (`:36592-36611`), 939 water override (`:36613-36616`)
-        // and the noTraps gold→mahogany swap (`:36617-36621`).
-        let remix = world.seeds.contains(SeedFlags::REMIX);
-        let error_world = world.micro_seeds.contains(MicroSeedFlags::ERROR_WORLD);
-        let no_traps = world.seeds.contains(SeedFlags::NO_TRAPS);
-        let get_good = world.seeds.contains(SeedFlags::FOR_THE_WORTHY);
-        let drunk = world.seeds.contains(SeedFlags::DRUNK);
-        let anniversary = world.seeds.contains(SeedFlags::TENTH_ANNIVERSARY);
-        let not_the_bees = world.seeds.contains(SeedFlags::NOT_THE_BEES);
-        let dont_starve = world.seeds.contains(SeedFlags::DONT_STARVE);
-        let world_surface = world.world_surface;
-        let rock_layer = world.rock_layer;
-        let mut style = resolved_chest_style(
-            chest_style,
-            main_item,
-            k,
-            world_surface,
-            remix,
-            world.height,
-        );
-        let mut chest_kind = TILE_CHEST;
-        let mut main = main_item as i32;
-        // `:36402-36430`: the errorWorld style shuffle (Next(2), then Next(3)
-        // and the Next(52) redraw skipping 18..=27).
-        if error_world && chest_kind == TILE_CHEST && rng.range(0, 2) == 0 {
-            let mut num11: i32 = match style {
-                1 | 11 | 12 | 13 | 15 => 6,
-                0 => 5,
-                _ => -1,
-            };
-            if num11 > -1 {
-                if rng.range(0, 3) == 0 {
-                    num11 = rng.range(0, 52);
-                    while (18..=27).contains(&num11) {
-                        num11 = rng.range(0, 52);
-                    }
-                }
-                style = num11;
-            }
-        }
-        // `:36431-36434`: the seed combo flags.
-        let flag16 = remix && get_good;
-        let flag17 = drunk && anniversary;
-        let flag18 = not_the_bees && anniversary;
-        let flag19 = chest_kind == TILE_CHEST;
-        // `:36439-36464`: the desert arm (flag3).
-        if (chest_kind == 467 && chest_style == 10)
-            || ((chest_kind == TILE_CHEST && chest_style == 42) & flag16)
-            || (main == 0
-                && k <= world.height - 205
-                && is_underground_desert(world, x, k, world_surface, rock_layer, remix))
-        {
-            style = 10;
-            chest_kind = 467;
-            if (flag16 && chest_style == 42) & flag19 {
-                style = 42;
-                chest_kind = TILE_CHEST;
-            }
-            // `:36449-36458`: flag20 — the dualDungeons alternation, else the
-            // hive-depth split.
-            let flag20 = if world.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS) {
-                let state = world.desert_chest_loot_state;
-                world.desert_chest_loot_state = !state;
-                state
-            } else {
-                k > (world.desert_hive_high * 3 + world.desert_hive_low * 4) / 7
-            };
-            let table: &[u16] = if flag20 {
-                &DESERT_CHEST_DEEP
-            } else {
-                &DESERT_CHEST_SHALLOW
-            };
-            main = table[rng.range(0, table.len() as i32) as usize] as i32;
-            // `:36460-36463`: the getGoodWorld override.
-            let num = if anniversary { 45 } else { 15 };
-            if get_good && rng.range(0, num) == 0 {
-                main = 52;
-            }
-        }
-        // `:36465-36479`: the notTheBees beach band (flag21).
-        let mut flag21 = false;
-        if not_the_bees && !remix && !dont_starve {
-            let num12 = world.lava_line + rng.range(0, 5);
-            let num13 = world.world_surface as i32 + rng.range(-2, 3) + 35;
-            if k > num13
-                && k <= num12
-                && (x < 560 - rng.range(-2, 3) || x > world.width - 560 + rng.range(-2, 3))
-            {
-                flag21 = true;
-            }
-        }
-        // `:36480-36504`: the ice arm (flag2).
-        let floor_kind = world.tile(x, k).map_or(0, |t| t.kind);
-        if (chest_kind == TILE_CHEST && chest_style == 11)
-            || (chest_kind == 467 && chest_style == 24)
-            || (main == 0
-                && (k as f64) >= world.world_surface + 25.0
-                && k <= world.height - 205
-                && ((matches!(floor_kind, 147 | 161 | 162 | 197)) | flag21))
-        {
-            if chest_kind == TILE_CHEST {
-                style = 11;
-            }
-            if flag17 && chest_kind == TILE_CHEST && chest_style == 34 {
-                style = 34;
-            }
-            main = ICE_CHEST[rng.range(0, ICE_CHEST.len() as i32) as usize] as i32;
-            if remix && main == 1319 {
-                main = 725;
-            }
-            if rng.range(0, 20) == 0 {
-                main = 997;
-            }
-            let num = if anniversary { 45 } else { 15 };
-            if get_good && rng.range(0, num) == 0 {
-                main = 52;
-            }
-        }
-        // `:36505-36530`: the jungle arm (flag4).
-        if (chest_kind == TILE_CHEST
-            && (chest_style == 10
-                || ((chest_style == 8 || chest_style == 29)
-                    && world.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS))
-                || ((chest_style == 29) & flag18)))
-            || ((chest_kind == 467 && chest_style == 11) & flag18)
-            || matches!(main, 211 | 212 | 213 | 753)
-        {
-            style = 10;
-            chest_kind = TILE_CHEST;
-            if flag18 {
-                if (chest_style == 29) & flag19 {
-                    style = 29;
-                    chest_kind = TILE_CHEST;
-                } else if chest_style == 11 && !flag19 {
-                    style = 11;
-                    chest_kind = 467;
-                }
-            }
-        }
-        // `:36531-36541`: the hell arm's style/kind half (the hellChestItem
-        // main pick rides the stocking hook's table).
-        if chest_kind == TILE_CHEST && (chest_style == 4 || (k > world.height - 205 && main == 0)) {
-            style = 4;
-        }
-        // `:36550-36557`: the living-tree arm reset on a non-244 wall.
-        if chest_kind == TILE_CHEST && style == 12 {
-            if world.tile(x - 1, k - 1).map_or(0, |t| t.wall) != 244 {
-                style = 0;
-                main = 0;
-            }
-        }
-        // `:36592-36611`: the remix evil swap (flag12).
-        if chest_kind == TILE_CHEST
-            && (style == 13 || matches!(main, 159 | 65 | 158 | 2219))
-            && remix
-            && !get_good
-            && !anniversary
-        {
-            let mut flag22 = world.crimson;
-            if drunk {
-                flag22 = (world.crimson_left && x < world.width / 2)
-                    || (!world.crimson_left && x > world.width / 2);
-            }
-            if flag22 {
-                style = 43;
-            } else {
-                chest_kind = 467;
-                style = 3;
-            }
-        }
-        // `:36613-36616`: the 939 water override (num10 == 0 only).
-        if (main == 939
-            || (chest_kind == TILE_CHEST && style == 15)
-            || (chest_kind == 467 && style == 2))
-            && main == 0
-        {
-            main = 939;
-        }
-        // `:36617-36621`: the noTraps gold→mahogany swap.
-        if no_traps && style == 1 && chest_kind == TILE_CHEST && (!remix || rng.range(0, 3) == 0) {
-            style = 4;
-            chest_kind = 467;
-        }
-        // `:36622-36625`: the place one row above the floor.
-        if place_buried_chest_kind(
-            world,
-            x - 1,
-            k - 1,
-            not_near,
-            style,
-            chest_kind,
-            ice_solid,
-            spike_solid,
-        ) {
-            super::chest_stock::stock_placed_chest(
-                world,
-                stock.as_deref_mut(),
-                rng,
-                x - 1,
-                k - 2,
-                style,
-                chest_kind,
-                main as u16,
-                not_near,
-            );
-            return true;
-        }
-        // `:37970-37981`: the slope restore after a failed place.
-        if try_slope {
-            if saved_left > -1 {
-                if let Some(t) = world.tile_mut(x - 1, k) {
-                    t.set_slope(saved_left as u8);
-                }
-            }
-            if saved_here > -1 {
-                if let Some(t) = world.tile_mut(x, k) {
-                    t.set_slope(saved_here as u8);
-                }
-            }
-        }
-        return false;
-    }
-    false
-}
-
-/// `WorldGen.SolidTile` (`WorldGen.cs:70872-70889`) under the caller's
-/// `tileSolid[162]`/`[232]` window — the shared `add_buried_chest`'s floor
-/// test (the temple's `solid_p2` generalised with the ice bit).
-fn solid_tile_window(world: &World, x: i32, y: i32, ice_solid: bool, spike_solid: bool) -> bool {
-    let Some(t) = world.tile(x, y) else {
-        // The C#'s null tile reads solid (`:70876`).
-        return true;
-    };
-    if t.kind == 162 && !ice_solid {
-        return false;
-    }
-    if t.kind == 232 && !spike_solid {
-        return false;
-    }
-    t.active()
-        && crate::tiledata::TILE_SOLID.has(t.kind)
-        && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
-        && !t.half_brick()
-        && t.slope() == 0
-        && (t.flags & crate::tile::FLAG_INACTIVE) == 0
-}
-
-/// `AddBuriedChest`'s desert main tables (`WorldGen.cs:36459`):
-/// `Utils.SelectRandom(genRand, …)` over the shallow four or the deep three.
-const DESERT_CHEST_SHALLOW: [u16; 4] = [4056, 4055, 4262, 4263];
-const DESERT_CHEST_DEEP: [u16; 3] = [4061, 4062, 4276];
-/// The ice-arm main table (`WorldGen.cs:36491`).
-const ICE_CHEST: [u16; 7] = [670, 724, 950, 1319, 987, 1579, 6153];
-
-/// `WorldGen.IsUndergroundDesert` (`WorldGen.cs:36171-36197`): the
-/// surface/15-85 % band gates, then the ±15 wall-187/216 probe.
-fn is_underground_desert(
-    world: &World,
-    x: i32,
-    y: i32,
-    world_surface: f64,
-    rock_layer: f64,
-    remix: bool,
-) -> bool {
-    if (y as f64) < world_surface {
-        return false;
-    }
-    if (x as f64) < world.width as f64 * 0.15 || (x as f64) > world.width as f64 * 0.85 {
-        return false;
-    }
-    if remix && (y as f64) > rock_layer {
-        return false;
-    }
-    for i in x - 15..=x + 15 {
-        for j in y - 15..=y + 15 {
-            if world.tile(i, j).is_some_and(|t| t.wall == 187 || t.wall == 216) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// `Chest.NearOtherChests` (`Chest.cs:539-553`): the 50×16 BasicChest scan.
-fn near_other_chests_window(world: &World, x: i32, y: i32) -> bool {
-    for i in (x - 25)..(x + 25) {
-        for j in (y - 8)..(y + 8) {
-            if world
-                .tile(i, j)
-                .is_some_and(|t| t.active() && td::SET_BASIC_CHEST.has(t.kind))
-            {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// `WorldGen.PlaceChest(x, y, kind, notNearOtherChests, style)`
-/// (`WorldGen.cs:58401-58434`) for both chest kinds: the kind-21 arm rides
-/// `temple::place_buried_chest`, the 467 arm repeats it against the 467 def.
-fn place_buried_chest_kind(
-    world: &mut World,
-    x: i32,
-    y: i32,
-    not_near: bool,
-    style: i32,
-    kind: u16,
-    ice_solid: bool,
-    spike_solid: bool,
-) -> bool {
-    if kind == TILE_CHEST {
-        return super::temple::place_buried_chest_window(
-            world,
-            x,
-            y,
-            not_near,
-            style,
-            ice_solid,
-            spike_solid,
-        );
-    }
-    let Some(def) = crate::tileobject::def_for_tile(kind) else {
-        return false;
-    };
-    if world.tile(x, y + 1).is_some_and(|t| td::SET_BOULDERS.has(t.kind))
-        || world
-            .tile(x + 1, y + 1)
-            .is_some_and(|t| td::SET_BOULDERS.has(t.kind))
-    {
-        return false;
-    }
-    if world.tile(x, y + 1).is_some_and(|t| {
-        (t.kind == 162 && !ice_solid) || (t.kind == 232 && !spike_solid)
-    }) || world.tile(x + 1, y + 1).is_some_and(|t| {
-        (t.kind == 162 && !ice_solid) || (t.kind == 232 && !spike_solid)
-    })
-    {
-        return false;
-    }
-    if not_near && near_other_chests_window(world, x - 1, y - 1) {
-        return false;
-    }
-    let mut rand = std::mem::take(&mut world.place_rng);
-    let instance = crate::tileobject::can_place(
+    let saved_162 = world.tile_solid_162;
+    let saved_232 = world.tile_solid_232;
+    world.tile_solid_162 = ice_solid;
+    world.tile_solid_232 = spike_solid;
+    let flags = buried_chest_flags(world);
+    let world_surface = world.world_surface;
+    let rock_layer = world.rock_layer;
+    let hive_high = world.desert_hive_high;
+    let hive_low = world.desert_hive_low;
+    let placed = super::buried_chest::add_buried_chest(
         world,
         x,
         y,
-        def,
-        style,
-        1,
-        None,
-        &mut rand,
-        world.tile_object_random_cache,
+        main_item,
+        not_near,
+        chest_style,
+        try_slope,
+        TILE_CHEST,
+        world_surface,
+        rock_layer,
+        flags,
+        hive_high,
+        hive_low,
+        hell_chest,
+        hell_items,
+        rng,
     );
-    world.place_rng = rand;
-    let Some(instance) = instance else {
-        return false;
-    };
-    crate::tileobject::place(world, &instance)
+    let mut out = false;
+    if let Some(p) = placed {
+        super::chest_stock::stock_placed_chest_resolved(
+            world,
+            stock.as_deref_mut(),
+            rng,
+            p.x,
+            p.y,
+            chest_style,
+            p.style,
+            p.kind,
+            p.main_item,
+            not_near,
+            Some(p.plain_wood),
+            p.flag12,
+            p.flag2,
+        );
+        out = true;
+    }
+    world.tile_solid_162 = saved_162;
+    world.tile_solid_232 = saved_232;
+    out
+}
+
+/// The seed flags `AddBuriedChest`'s dispatch reads, from the world's stamped
+/// `SeedFlags`/`MicroSeedFlags`.
+fn buried_chest_flags(world: &World) -> super::buried_chest::ChestSeedFlags {
+    super::buried_chest::ChestSeedFlags {
+        remix: world.seeds.contains(SeedFlags::REMIX),
+        get_good: world.seeds.contains(SeedFlags::FOR_THE_WORTHY),
+        drunk: world.seeds.contains(SeedFlags::DRUNK),
+        anniversary: world.seeds.contains(SeedFlags::TENTH_ANNIVERSARY),
+        not_the_bees: world.seeds.contains(SeedFlags::NOT_THE_BEES),
+        dont_starve: world.seeds.contains(SeedFlags::DONT_STARVE),
+        no_traps: world.seeds.contains(SeedFlags::NO_TRAPS),
+        error_world: world.micro_seeds.contains(MicroSeedFlags::ERROR_WORLD),
+        crimson: world.crimson,
+        crimson_left: world.crimson_left,
+        dual_dungeons: world.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS),
+    }
 }
 
 /// `IsDungeonPlatformOrShelf` (`WorldGen.cs:11518-11531`): an active
@@ -1879,21 +1475,159 @@ fn pot_dungeon_platform_or_shelf(tile: &Tile) -> bool {
     matches!(row, 6 | 7 | 8) || (9..=12).contains(&row)
 }
 
+/// `WorldGen.SpawnGraveyardBiomesEverywhere` (`WorldGen.cs:25117-25139`):
+/// the DST+drunk/getGood and `graveyardBloodmoonStart` graveyard scatter
+/// (`:18134-18137`). `num = maxTilesX / 4200` is the C#'s integer division
+/// (`int / int` widened to float). One `Next(47)` epitaph draw rides every
+/// placed tombstone (`Language.RandomFromCategory("Epitaph", genRand)`; 47
+/// keys in `Terraria.Localization.Content.en-US.Game.json`); the sign record's
+/// text is left empty here (tr-core worldgen has no active language table).
+fn spawn_graveyard_biomes_everywhere(world: &mut World, rng: &mut super::Rng) {
+    let num = world.width / 4200;
+    if world.world_surface > 150.0 {
+        for _ in 0..(10 * num) {
+            let mut x = rng.range(480, world.width - 480);
+            while (x as f64) > world.width as f64 * 0.48
+                && (x as f64) < world.width as f64 * 0.52
+            {
+                x = rng.range(480, world.width - 480);
+            }
+            let y = rng.range(150, world.world_surface as i32);
+            spawn_graveyard_biome(world, rng, x, y);
+        }
+    }
+    for _ in 0..(30 * num) {
+        let x = rng.range(480, world.width - 480);
+        let y = rng.range(world.world_surface as i32 + 50, world.height - 300);
+        spawn_graveyard_biome(world, rng, x, y);
+    }
+}
+
+/// `Language.RandomFromCategory("Epitaph")` category size (Game.json 1..47).
+const EPITAPH_COUNT: i32 = 47;
+
+/// `WorldGen.SpawnGraveyardBiome` (`WorldGen.cs:25141-25208`): the 81×81
+/// shimmer/dungeon/biome veto, then 5000 tries at a two-column flat floor
+/// for a 2×2 tombstone 85 (`Place2x2Horizontal`, style `genRand.Next(6)`)
+/// with the `Sign.ReadSign`/`TextSign` epitaph record at the object origin.
+fn spawn_graveyard_biome(world: &mut World, rng: &mut super::Rng, x: i32, y: i32) {
+    let num = 40;
+    let distance = 3;
+    let num2 = 5000;
+    let mut y = y;
+    while world.tile(x, y).is_some_and(|t| t.active()) {
+        y -= 1;
+        if y < 100 {
+            return;
+        }
+    }
+    y += 1;
+    while !world.tile(x, y).is_some_and(|t| t.active()) {
+        y += 1;
+        if y > world.height - 200 - 100 {
+            return;
+        }
+    }
+    for i in (x - num)..=(x + num) {
+        for j in (y - num)..=(y + num) {
+            if world.tile(i, j).is_some_and(|t| {
+                t.active()
+                    && ((t.liquid > 0 && t.liquid_kind() == LiquidKind::Shimmer)
+                        || matches!(
+                            t.kind,
+                            25 | 203 | 53 | 191 | 383 | 226 | 225 | 367 | 368 | 57 | 70 | 189
+                        )
+                        || TRAP_DUNGEON_TILES.contains(&t.kind))
+            }) {
+                return;
+            }
+        }
+    }
+    for _ in 0..num2 {
+        let num3 = x + rng.range(-num, num + 1);
+        let mut num4 = y + rng.range(-num, num + 1);
+        if !super::temple::in_world(world, num3, num4, 50)
+            || world.tile(num3, num4).is_some_and(|t| t.active())
+        {
+            continue;
+        }
+        while !world.tile(num3, num4).is_some_and(|t| t.active()) {
+            num4 += 1;
+            if !super::temple::in_world(world, num3, num4, 55) {
+                num4 = world.height - 50;
+                break;
+            }
+        }
+        num4 -= 1;
+        if world.tile(num3 + 1, num4).is_some_and(|t| t.active())
+            || trap_is_tile_nearby(world, num3, num4, 85, distance)
+            || world.tile(num3, num4).is_some_and(|t| t.liquid != 0)
+            || !world
+                .tile(num3, num4 + 1)
+                .is_some_and(|t| t.active() && world.tile_solid_live(t.kind))
+            || !world
+                .tile(num3 + 1, num4 + 1)
+                .is_some_and(|t| t.active() && world.tile_solid_live(t.kind))
+        {
+            continue;
+        }
+        for px in [num3, num3 + 1] {
+            if let Some(t) = world.tile_mut(px, num4 + 1) {
+                t.set_slope(0);
+                t.flags &= !FLAG_HALF_BRICK;
+            }
+        }
+        let style = rng.range(0, 6);
+        if super::place_helpers::place_2x2_horizontal(world, num3, num4, 85, style) {
+            // `Sign.ReadSign(num3, num4)` decodes frameY/18 = 1 → origin
+            // `(num3, num4 - 1)`, claims the first null slot, then
+            // `Sign.TextSign` resolves the Epitaph pick (`:25201-25205`).
+            if let Some(slot) = crate::wld::sections::signs::alloc_slot(&mut world.signs) {
+                let _ = rng.range(0, EPITAPH_COUNT);
+                world.signs[slot] = Some(crate::wld::sections::signs::WldSign {
+                    text: String::new(),
+                    x: num3,
+                    y: num4 - 1,
+                });
+            }
+        }
+    }
+}
+
 /// `PotsGraveyardsAndBoulderPiles` (`WorldGen.cs:18122-18314`, the body
-/// `:18203-18312`): the noTraps/errorWorld boulder scatter (`:18138-18202`)
-/// then the pot 28 arm — the pot scattered on the cave floors across the
-/// underground, at `area * 0.0008` (`ceil` loop) with a 10 000-try budget per
-/// pot, the full-column fall scan from `worldSurfaceHigh` (with the
-/// progress-band y overrides), the `oceanDepths`/shimmer/lava vetoes, and the
-/// floor-type style cascade (`Next(0,4)` default, then the floor/wall arms).
-/// The `Main.starGame` `0.2×` count is the runtime joke seed, not a worldgen
-/// option, and stays out. The graveyard arm (`SpawnGraveyardBiomesEverywhere`,
-/// `:18134-18137`) and the teleporter arm (`:18127-18133`) stay out (neither
-/// spawner is ported yet).
+/// `:18203-18312`): the `addTeleporters` arm (`:18127-18133`, A06-0068),
+/// the graveyard arm (`:18134-18137`, A06-0067), the noTraps/errorWorld
+/// boulder scatter (`:18138-18202`) then the pot 28 arm — the pot scattered
+/// on the cave floors across the underground, at `area * 0.0008` (`ceil`
+/// loop) with a 10 000-try budget per pot, the full-column fall scan from
+/// `worldSurfaceHigh` (with the progress-band y overrides), the
+/// `oceanDepths`/shimmer/lava vetoes, and the floor-type style cascade
+/// (`Next(0,4)` default, then the floor/wall arms). The `Main.starGame`
+/// `0.2×` count is the runtime joke seed, not a worldgen option, and stays out.
 pub(crate) fn pass_pots(world: &mut World, layers: &Layers, rng: &mut super::Rng) -> u32 {
     let area = world.width as f64 * world.height as f64;
     let remix = world.seeds.contains(SeedFlags::REMIX);
     let error_world = world.micro_seeds.contains(MicroSeedFlags::ERROR_WORLD);
+    let dont_starve = world.seeds.contains(SeedFlags::DONT_STARVE);
+    let tenth = world.seeds.contains(SeedFlags::TENTH_ANNIVERSARY);
+    // `:18127-18133`: the `addTeleporters` arm outside the SmoothWorld
+    // skyblock gate (the SmoothWorld arm runs only when `denySomeGeneration`
+    // holds, so the two arms are complementary and run at most once).
+    if world.micro_seeds.contains(MicroSeedFlags::ADD_TELEPORTERS)
+        && !super::skyblock::deny_some_generation(world.seeds, world.micro_seeds)
+    {
+        super::surface::teleporters_pass_arm(world, rng);
+    }
+    // `:18134-18137`: the graveyard arm — DST + drunk/getGood without tenth,
+    // or the graveyardBloodmoonStart micro-seed.
+    if (dont_starve
+        && (world.seeds.contains(SeedFlags::DRUNK)
+            || world.seeds.contains(SeedFlags::FOR_THE_WORTHY))
+        && !tenth)
+        || world.micro_seeds.contains(MicroSeedFlags::GRAVEYARD_BLOODMOON_START)
+    {
+        spawn_graveyard_biomes_everywhere(world, rng);
+    }
     // `:18138`: the boulder-scatter gate — `(noTrapsWorldGen ||
     // errorWorld.Enabled) && !actuallyNoTrapsForRealIMeanIt`.
     let boulder_scatter = (world.seeds.contains(SeedFlags::NO_TRAPS) || error_world)
@@ -1906,8 +1640,6 @@ pub(crate) fn pass_pots(world: &mut World, layers: &Layers, rng: &mut super::Rng
         if remix {
             num2 /= 2;
         }
-        let dont_starve = world.seeds.contains(SeedFlags::DONT_STARVE);
-        let tenth = world.seeds.contains(SeedFlags::TENTH_ANNIVERSARY);
         for i in 0..num2 {
             // `:18148-18149`: the anchor draw.
             let mut num3 = rng.range(50, world.width - 50);
@@ -3744,6 +3476,11 @@ fn trap_place_tile(
     forced: bool,
     rng: &mut super::Rng,
 ) -> bool {
+    // A06-0117 / `WorldGen.cs:59942-59945`: during generation an active
+    // fallen log (488) refuses `PlaceTile` before the forced/non-solid gate.
+    if world.tile(x, y).is_some_and(|t| t.active() && t.kind == 488) {
+        return false;
+    }
     if !trap_in_world(world, x, y, 0) {
         return false;
     }
@@ -4022,9 +3759,10 @@ impl TrapSeeds {
 /// (`DungeonGlobalTraps.cs:46`) and the No-Traps + Tenth-Anniversary roll
 /// (`WorldGen.cs:8959-8962`) is NOT gated on `type == -1`, so it promotes the
 /// call to the boulder trap. The seed flags come from the world, the dungeon
-/// side from `Main.dungeonX` and the pet counter starts empty (only boulder
-/// traps on the same seed-family advance it; the dungeon pass runs after the
-/// cave passes, `WorldGen.cs:14757`).
+/// side from `Main.dungeonX`, and the pet counter is the ONE world-wide
+/// `GenVars.boulderPetsPlaced` budget shared with the later Traps pass
+/// (`:9312-9316`; A06-0069) — mirrored on `World.boulder_pets_placed` for the
+/// dungeon generator and synced with `GenVars` by `pipeline::step_dungeon`.
 pub(crate) fn place_trap_boulder_dungeon(
     world: &mut World,
     x2: i32,
@@ -4034,8 +3772,8 @@ pub(crate) fn place_trap_boulder_dungeon(
     let seeds = TrapSeeds::from_world(world);
     let world_surface = world.world_surface;
     let dungeon_side = if world.dungeon_x > world.width / 2 { 1 } else { -1 };
-    let mut boulder_pets = 0i32;
-    place_trap_boulder(
+    let mut boulder_pets = world.boulder_pets_placed;
+    let placed = place_trap_boulder(
         world,
         x2,
         num,
@@ -4044,7 +3782,9 @@ pub(crate) fn place_trap_boulder_dungeon(
         world_surface,
         dungeon_side,
         &mut boulder_pets,
-    )
+    );
+    world.boulder_pets_placed = boulder_pets;
+    placed
 }
 
 /// `WorldGen.placeTrap(x2, y2, type)` (`WorldGen.cs:8870-9465`): the
@@ -6451,6 +6191,47 @@ mod trap_tests {
         wall.tiles[i].wall = 350;
         assert!(!trap_can_continue(&wall, ix, iy), "wall 350 refuses");
     }
+
+    /// A06-0117 / `WorldGen.cs:59942-59945`: during generation `PlaceTile`
+    /// refuses an active fallen log (488) even when forced; an inactive 488
+    /// cell does not veto and the placement proceeds normally.
+    #[test]
+    fn a06_0117_trap_place_tile_vetoes_active_fallen_log() {
+        let mut w = floor_world();
+        let (x, y) = (60i32, 39i32);
+        let i = w.index(x, y);
+        w.tiles[i] = Tile {
+            kind: 488,
+            flags: FLAG_ACTIVE,
+            frame_x: 7,
+            frame_y: 8,
+            ..Default::default()
+        };
+        let mut rng = super::super::Rng(1);
+        assert!(
+            !trap_place_tile(&mut w, x, y, 137, 0, true, &mut rng),
+            "active 488 vetoes even a forced placement"
+        );
+        let t = w.tile(x, y).unwrap();
+        assert!(t.active() && t.kind == 488, "the log stays");
+        assert_eq!((t.frame_x, t.frame_y), (7, 8), "the log is untouched");
+
+        // Inactive 488 is not an active log: the guard passes and 137 lands.
+        let mut w2 = floor_world();
+        let i = w2.index(x, y);
+        w2.tiles[i] = Tile {
+            kind: 488,
+            flags: 0,
+            ..Default::default()
+        };
+        let mut rng2 = super::super::Rng(1);
+        assert!(
+            trap_place_tile(&mut w2, x, y, 137, 0, true, &mut rng2),
+            "only an ACTIVE 488 vetoes"
+        );
+        let t2 = w2.tile(x, y).unwrap();
+        assert!(t2.active() && t2.kind == 137, "the dart trap lands");
+    }
 }
 
 
@@ -6680,6 +6461,8 @@ mod tests {
             None,
             &mut rng,
             None,
+            &mut 0,
+            &[],
         );
         assert_eq!(placed, 1, "only the clear anchor builds");
         let brick = world
@@ -6723,6 +6506,8 @@ mod tests {
             None,
             &mut rng,
             None,
+            &mut 0,
+            &[],
         );
         assert_eq!(placed, 1, "the clear anchor builds a pyramid");
         let mut numbers = [0usize; 3];
@@ -6770,6 +6555,8 @@ mod tests {
             None,
             &mut rng,
             None,
+            &mut 0,
+            &[],
         );
         assert_eq!(placed, 1, "150 < 220 — the second slot skips");
         let mut world = sand_world(1200, 600);
@@ -6786,6 +6573,8 @@ mod tests {
             None,
             &mut rng,
             None,
+            &mut 0,
+            &[],
         );
         assert_eq!(placed, 2, "drunk: 150 >= 110 — both slots build");
     }
@@ -6797,7 +6586,7 @@ mod tests {
     fn the_pyramid_chamber_carries_its_furniture() {
         let mut world = sand_world(1200, 600);
         let mut rng = super::super::Rng(0xC33);
-        let placed = pass_pyramids(&mut world, &[500], &[100], 1, 1100, false, false, None, None, &mut rng, None);
+        let placed = pass_pyramids(&mut world, &[500], &[100], 1, 1100, false, false, None, None, &mut rng, None, &mut 0, &[]);
         assert_eq!(placed, 1);
         let count = |kind: u16| {
             world
@@ -7066,6 +6855,8 @@ mod tests {
             None,
             &mut rng,
             None,
+            &mut 0,
+            &[],
         );
         assert_eq!(placed, 0, "still in bounds after the shift -> continue");
         assert!(!dual_skip
@@ -7098,6 +6889,8 @@ mod tests {
             None,
             &mut rng,
             None,
+            &mut 0,
+            &[],
         );
         assert_eq!(placed, 1, "the 50-tile lift + num2=100 clears the bounds");
         assert!(dual_shift
@@ -7120,8 +6913,255 @@ mod tests {
             None,
             &mut rng,
             None,
+            &mut 0,
+            &[],
         );
         assert_eq!(placed, 1, "classic has no dual dungeon bounds veto");
+    }
+
+    /// A06-0065: the structures `AddBuriedChest` wrapper runs the shared
+    /// `buried_chest` core — a `chestStyle == 4` call takes the hell arm
+    /// (`WorldGen.cs:36531-36541`): style 4, `hellChestItem[hellChest]` main
+    /// and the wrapped counter advance (`:36626-36633`).
+    #[test]
+    fn a06_0065_buried_chest_wrapper_runs_the_hell_arm() {
+        let mut world = World::new("a06_0065".into(), 800, 500);
+        world.world_surface = 100.0;
+        world.rock_layer = 200.0;
+        for y in 0..500 {
+            for x in 0..800 {
+                let i = world.index(x, y);
+                world.tiles[i].kind = 1;
+                world.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        for y in 60..64 {
+            for x in 47..54 {
+                let i = world.index(x, y);
+                world.tiles[i].flags &= !FLAG_ACTIVE;
+            }
+        }
+        let mut events: Vec<(u16, i32, i32)> = Vec::new();
+        let mut hell = 0usize;
+        let items = [274u16, 220, 112, 218, 3019];
+        let mut placed = false;
+        {
+            let mut hook =
+                |ev: &super::super::chest_stock::ChestSiteEvent,
+                 _rng: &mut dyn super::super::chest_stock::WorldGenRand|
+                 -> Vec<crate::save::ChestItem> {
+                    events.push((ev.main_item, ev.chest_style, ev.resolved_style));
+                    Vec::new()
+                };
+            let mut stock: Option<&mut super::super::chest_stock::ChestStockHook<'_>> =
+                Some(&mut hook);
+            placed = add_buried_chest(
+                &mut world,
+                50,
+                60,
+                0,
+                false,
+                4,
+                false,
+                false,
+                true,
+                stock,
+                &mut Rng(42),
+                &mut hell,
+                &items,
+            );
+        }
+        assert!(placed, "the pocket floor takes the hell chest");
+        let chest = world.tile(49, 62).copied().unwrap();
+        assert!(chest.active() && chest.kind == TILE_CHEST);
+        assert_eq!(
+            chest.frame_x,
+            36 * 4,
+            "the hell arm forces style 4 (`:36535`)"
+        );
+        assert_eq!(hell, 1, "flag14 advances GenVars.hellChest (`:36626-36633`)");
+        assert_eq!(
+            events,
+            vec![(274, 4, 4)],
+            "main is hellChestItem[0] (`:36534`), the hook sees chest_style 4"
+        );
+    }
+
+    /// A06-0066: on an errorWorld pyramid chest the shuffle changes only the
+    /// RESOLVED num9 (`:36402-36430`); the stocking event keeps the caller's
+    /// `chestStyle` argument 1 (`:28152`) and the preset main (`:36643`
+    /// flag11), not the shuffled style's family.
+    #[test]
+    fn a06_0066_error_world_pyramid_stock_keeps_argument_style() {
+        let mut events: Vec<(i32, i32, u16)> = Vec::new();
+        let mut saw_shift = false;
+        for seed in 1u64..=24 {
+            let mut world = sand_world(1200, 600);
+            world.micro_seeds.insert(MicroSeedFlags::ERROR_WORLD);
+            let mut rng = Rng(seed);
+            {
+                let mut hook =
+                    |ev: &super::super::chest_stock::ChestSiteEvent,
+                     _rng: &mut dyn super::super::chest_stock::WorldGenRand|
+                     -> Vec<crate::save::ChestItem> {
+                        events.push((ev.chest_style, ev.resolved_style, ev.main_item));
+                        Vec::new()
+                    };
+                let mut stock: Option<&mut super::super::chest_stock::ChestStockHook<'_>> =
+                    Some(&mut hook);
+                let _ = pass_pyramids(
+                    &mut world,
+                    &[500],
+                    &[100],
+                    1,
+                    1100,
+                    false,
+                    false,
+                    None,
+                    None,
+                    &mut rng,
+                    stock,
+                    &mut 0,
+                    &[],
+                );
+            }
+            if events
+                .iter()
+                .any(|&(raw, resolved, _)| raw == 1 && resolved != 1)
+            {
+                saw_shift = true;
+                break;
+            }
+        }
+        assert!(!events.is_empty(), "the pyramid places a chest");
+        assert!(
+            events.iter().all(|&(raw, _, _)| raw == 1),
+            "the event chest_style stays the chestStyle argument 1 (`:28152`)"
+        );
+        assert!(
+            saw_shift,
+            "the errorWorld shuffle changed the resolved num9 (`:36402-36430`)"
+        );
+        assert!(
+            events
+                .iter()
+                .all(|&(_, _, main)| matches!(main, 848 | 857 | 934)),
+            "the preset pyramid main survives the shuffled style (`:36643` flag11)"
+        );
+    }
+
+    /// A06-0067: `SpawnGraveyardBiomesEverywhere` (`WorldGen.cs:25117`) runs
+    /// the `graveyardBloodmoonStart` / DST+drunk/getGood arm: 2x2 tombstones
+    /// 85 land on the surface floor and each gets a `Sign.ReadSign` record at
+    /// the object origin.
+    #[test]
+    fn a06_0067_graveyard_spawner_places_tombstones_and_signs() {
+        let mut world = World::new("a06_0067".into(), 4200, 600);
+        world.world_surface = 200.0;
+        world.frame_important = vec![true; crate::tiledata::TILE_COUNT];
+        for x in 0..4200 {
+            for y in 200..600 {
+                let i = world.index(x, y);
+                world.tiles[i].kind = 1;
+                world.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        let mut rng = Rng(0xA06);
+        spawn_graveyard_biomes_everywhere(&mut world, &mut rng);
+        let tombstones = world
+            .tiles
+            .iter()
+            .filter(|t| t.active() && t.kind == 85)
+            .count();
+        assert!(
+            tombstones >= 4,
+            "at least one 2x2 tombstone was placed (got {tombstones} cells)"
+        );
+        assert_eq!(tombstones % 4, 0, "each tombstone is a 2x2 object");
+        assert!(
+            !world.signs.is_empty(),
+            "each placed tombstone ReadSign/TextSign'd a sign record"
+        );
+        for sign in world.signs.iter().flatten() {
+            assert_eq!(
+                sign.y, 198,
+                "the sign origin is the top-left tombstone row (floor 200)"
+            );
+            assert!(
+                world
+                    .tile(sign.x, sign.y)
+                    .is_some_and(|t| t.active() && t.kind == 85),
+                "the sign sits on a tombstone origin"
+            );
+        }
+    }
+
+    /// A06-0068: the `addTeleporters` arm of `PotsGraveyardsAndBoulderPiles`
+    /// (`WorldGen.cs:18127-18133`) runs outside the SmoothWorld skyblock
+    /// gate; the two arms together run the generator exactly once.
+    #[test]
+    fn a06_0068_pots_pass_runs_teleporters_outside_the_skyblock_gate() {
+        let build = |seeds: SeedFlags| {
+            let mut world = World::new("a06_0068".into(), 800, 380);
+            world.seeds = seeds;
+            world.micro_seeds = MicroSeedFlags::from(MicroSeedFlags::ADD_TELEPORTERS);
+            world.world_surface = 20.0;
+            world.rock_layer = 200.0;
+            world.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+            world.frame_important[235] = true;
+            for y in 0..380i32 {
+                if y >= 120 && (y - 120) % 4 == 0 {
+                    for x in 0..800 {
+                        let i = world.index(x, y);
+                        world.tiles[i].kind = 1;
+                        world.tiles[i].flags |= FLAG_ACTIVE;
+                    }
+                }
+            }
+            world
+        };
+        let layers = Layers {
+            avg_surface: 20.0,
+            world_surface: 20.0,
+            rock_layer: 200.0,
+            hell_top: 180,
+            surface_low: 20.0,
+            surface_high: 121.0,
+            rock_low: 180.0,
+            rock_high: 220.0,
+        };
+        let mut classic = build(SeedFlags::none());
+        pass_pots(&mut classic, &layers, &mut Rng(3));
+        let classic_235 = classic
+            .tiles
+            .iter()
+            .filter(|t| t.active() && t.kind == 235)
+            .count();
+        assert!(
+            classic_235 >= 3,
+            "the non-skyblock Pots pass runs the teleporter generator (got {classic_235} cells)"
+        );
+        let mut sky = build(SeedFlags::from(SeedFlags::SKYBLOCK));
+        pass_pots(&mut sky, &layers, &mut Rng(3));
+        assert!(
+            !sky.tiles.iter().any(|t| t.active() && t.kind == 235),
+            "the Pots arm is skipped while denySomeGeneration holds"
+        );
+    }
+
+    /// A06-0069: the dungeon trap pass reads/writes the one world-wide
+    /// `GenVars.boulderPetsPlaced` budget through `World.boulder_pets_placed`,
+    /// and `step_dungeon` syncs it with `GenVars` around the dungeon pass.
+    #[test]
+    fn a06_0069_dungeon_boulder_pets_share_the_world_counter() {
+        let src = include_str!("structures.rs");
+        assert!(src.contains("let mut boulder_pets = world.boulder_pets_placed;"));
+        assert!(src.contains("world.boulder_pets_placed = boulder_pets;"));
+        let pipe = include_str!("pipeline.rs");
+        assert!(pipe.contains("world.boulder_pets_placed = gv.boulder_pets_placed;"));
+        assert!(pipe.contains("gv.boulder_pets_placed = world.boulder_pets_placed;"));
+        let world = World::new("a06_0069".into(), 800, 400);
+        assert_eq!(world.boulder_pets_placed, 0, "ResetGenerator starts the budget at 0");
     }
 }
 
@@ -8245,7 +8285,7 @@ mod hell_fort_tests {
         world.set_invisible_block(px, py, true);
         let mut cycle = 0u32;
         let mut rng = super::super::Rng(0x5EED);
-        let placed = pass_chests(&mut world, &[(px, py)], &mut cycle, &mut rng, None);
+        let placed = pass_chests(&mut world, &[(px, py)], &mut cycle, &mut rng, None, &mut 0, &[]);
         assert_eq!(placed, 0, "no floor -> both AddBuriedChest calls fail");
         let t = world.tile(px, py).unwrap();
         assert!(!t.active(), "active(false)");

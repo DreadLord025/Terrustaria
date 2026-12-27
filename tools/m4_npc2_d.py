@@ -1,4 +1,8 @@
-"""M4-NPC-2 part D: assets, ui/bestiary, bestiary ENTRIES, the spawner arms."""
+"""M4-NPC-2 part D: assets, ui/bestiary, bestiary ENTRIES, the spawner arms.
+
+Historical one-off patch — DO NOT RUN (A10-0088): its targets in
+crates/tr-app/src/ have since been corrected; kept for history only.
+"""
 import io
 import os
 
@@ -196,10 +200,14 @@ s = s.replace(old, '''    // The Devourer: the corruption-cavern roll (`NPC.cs:3
     if ctx.flags.zone_evil && rng.next(65) == 0 {
         return Some(Npc::spawn_worm_head(ctx.world, x, y / 16, NpcKind::DevourerHead));
     }
-    // The Giant Worm: the cavern roll (`NPC.cs:4815-4832`:
-    // `underGround && !noWorms && Next(50) == 0 && !ZoneSnow` — the port
-    // approximates the snow gate with the snow-floor tiles 147/161).
-    if !matches!(tile_kind, 147 | 161) && rng.next(50) == 0 {
+    // The Giant Worm: the cavern roll (`NPC.cs:4827-4843`:
+    // `!noWorms && Next(50) == 0 && !ZoneSnow`; hardMode `Next(3) != 0` →
+    // Digger (95) else Giant Worm (10) — A10-0088).
+    let worm_rolled = !no_worms && rng.next_max(50) == 0;
+    if worm_rolled && !ctx.flags.zone_snow {
+        if ctx.flags.hard_mode && rng.next_max(3) != 0 {
+            return Some(Npc::spawn_worm_head(ctx.world, x, y / 16, NpcKind::DiggerHead));
+        }
         return Some(Npc::spawn_worm_head(ctx.world, x, y / 16, NpcKind::GiantWormHead));
     }
     // The Tim: the deep-cavern roll''')

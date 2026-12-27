@@ -552,7 +552,7 @@ fn humanoid_frame_extra1(
             i.ai[1],
             i.ai[2],
             s.row,
-            s.counter as f32,
+            s.counter,
             count,
             attack,
             attack_time,
@@ -560,7 +560,7 @@ fn humanoid_frame_extra1(
             &i.env,
         ) {
             s.row = row;
-            s.counter = counter as f64;
+            s.counter = counter;
             return;
         }
         if i.vx == 0.0 {

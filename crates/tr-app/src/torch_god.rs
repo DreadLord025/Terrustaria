@@ -130,6 +130,13 @@ pub struct TorchGodPending {
     /// The survival grant (`:17973`): (drop center, velocity X, velocity
     /// Y) — the two `Item.NewItem` draws already consumed in-tick.
     pub favor_drop: Option<((f32, f32), f32, f32)>,
+    /// `NetMessage.SendData(4, -1, -1, null, whoAmI)` under `netMode == 1`
+    /// (`:18182-18185` trigger, `:17967-17970` event end, `:17825-17828`
+    /// `EndOngoingTorchGodEvent` → `:39236` death): re-push the identity
+    /// packet carrying `happyFunTorchTime` (`NetMessage.cs:185`). The
+    /// world_sim drain hands it to `App::send_player_identity_push`
+    /// (A01-0029).
+    pub identity_push: bool,
 }
 
 /// `GameDifficultyData.HostileProjectileDamageMultiplier`
@@ -164,10 +171,12 @@ pub fn torch_attack_damage(difficulty: f32) -> i32 {
 
 /// `Player.EndOngoingTorchGodEvent` (`Player.cs:17819-17830`): while the
 /// event runs, relight every snuffed torch, drop the flag. The
-/// `NetMessage.SendData(4)` tail is net-only. Callers: `TorchAttack`'s
-/// surface abort (`:17922`) and `KillMe` (`:39236`). The tile loop defers
-/// (the return value feeds [`TorchGodPending::relight`]); the cooldown
-/// arms here, in C# order (`RelightTorches` sets it FIRST, `:17900`).
+/// `NetMessage.SendData(4)` tail (`:17825-17828`) is net-only: the true
+/// return tells the caller to raise [`TorchGodPending::identity_push`]
+/// (A01-0029). Callers: `TorchAttack`'s surface abort (`:17922`) and
+/// `KillMe` (`:39236`). The tile loop defers (the return value feeds
+/// [`TorchGodPending::relight`]); the cooldown arms here, in C# order
+/// (`RelightTorches` sets it FIRST, `:17900`).
 pub fn end_ongoing_torch_god_event(state: &mut TorchGodState) -> bool {
     if state.happy_fun_torch_time {
         state.torch_god_cooldown = TORCH_GOD_COOLDOWN;
@@ -227,9 +236,12 @@ pub fn torch_attack_step(
     rng: &mut dyn DropRng,
 ) -> TorchGodPending {
     let mut out = TorchGodPending::default();
-    // `:17920-17924` — surfacing ends the event (relight + cooldown).
+    // `:17920-17924` — surfacing ends the event (relight + cooldown), and
+    // `EndOngoingTorchGodEvent`'s `netMode == 1` SendData(4) tail
+    // (`:17825-17828`) raises the pending identity push (A01-0029).
     if (pos_y as f64) < world.world_surface * 16.0 {
         out.relight = end_ongoing_torch_god_event(state);
+        out.identity_push = out.relight;
         return out;
     }
     // `:17925` — `AddBuff(80, 2)`: the Blackout indicator (`BuffID.cs:313`),
@@ -268,12 +280,14 @@ pub fn torch_attack_step(
         }
     }
     // `:17963-17975` — no candidates OR the 200-attack cap: the event ends
-    // (relight + flag clear; NO SendData in single-player), and surviving
-    // ≥ 95 attacks grants the favor at the player center.
+    // (relight + flag clear + the `netMode == 1` SendData(4) identity push,
+    // `:17967-17970`), and surviving ≥ 95 attacks grants the favor at the
+    // player center.
     if num == 0 || state.number_of_torch_attacks_made >= MAX_TORCH_ATTACKS as i32 {
         state.torch_god_cooldown = TORCH_GOD_COOLDOWN;
         out.relight = true;
         state.happy_fun_torch_time = false;
+        out.identity_push = true;
         if state.number_of_torch_attacks_made >= FAVOR_SURVIVAL_ATTACKS {
             // `Item.RequestNewItem(..., base.Center, 5043, 1, 0,
             // ReserveForLocalPlayer)` (`:17973` → `Item.cs:41831-41838` →
@@ -392,8 +406,14 @@ pub fn try_recalculating_torch_luck_head(
 
 /// `UpdateTorchLuck_ConsumeCountersAndCalculate`'s trigger tail
 /// (`Player.cs:18167-18188`) — the seam `luck.rs`'s consume calls AFTER the
-/// luck clamp, BEFORE `nearbyTorches = 0`.
-pub fn torch_god_trigger_check(ctx: &mut TorchGodEventCtx<'_>, luck: &LuckState, world_surface: f64) {
+/// luck clamp, BEFORE `nearbyTorches = 0`. Returns true when the event
+/// armed: the C# then runs the `netMode == 1` SendData(4) (`:18182-18185`),
+/// so the caller raises [`TorchGodPending::identity_push`] (A01-0029).
+pub fn torch_god_trigger_check(
+    ctx: &mut TorchGodEventCtx<'_>,
+    luck: &LuckState,
+    world_surface: f64,
+) -> bool {
     if ctx.state.torch_god_cooldown <= 0
         && !ctx.unlocked_biome_torches
         && luck.nearby_torches > 100
@@ -403,8 +423,11 @@ pub fn torch_god_trigger_check(ctx: &mut TorchGodEventCtx<'_>, luck: &LuckState,
     {
         ctx.state.happy_fun_torch_time = true;
         ctx.state.number_of_torch_attacks_made = 0;
-        // The `netMode == 1` SendData(4) tail (`:18182-18185`) is net-only.
+        // The `netMode == 1` SendData(4) tail (`:18182-18185`) is net-only →
+        // the pending identity push, drained by `world_sim` (A01-0029).
+        return true;
     }
+    false
 }
 
 /// The favor drop's push half — the drain calls it with the in-tick draws
@@ -460,17 +483,20 @@ pub fn push_favor_drop(
 /// then the favor drop (`:17973`). ZERO RNG here — every draw already ran
 /// in-tick on the `UpdatePlayers` stream. The field-wise signature keeps
 /// the closure's `p` borrow apart from the app fields (the
-/// `spawn_item_drop_fields` convention).
+/// `spawn_item_drop_fields` convention). Returns true when the tick raised
+/// [`TorchGodPending::identity_push`] — the caller then re-pushes the `4`
+/// identity packet via `App::send_player_identity_push` (`:18182-18185`,
+/// `:17967-17970`, `:17825-17828`; A01-0029).
 pub fn drain_pending(
     p: &mut crate::player::Player,
     world: &mut World,
     projectiles: &mut crate::projectile::ProjectilePool,
     items: &mut Vec<crate::item::ItemDrop>,
     local_owner: u8,
-) {
+) -> bool {
     let pending = std::mem::take(&mut p.pending_torch_god);
     if pending == TorchGodPending::default() {
-        return;
+        return false;
     }
     // The tile writes: `Main.tile[x,y].frameX += 66` (`Player.cs:17991`) /
     // the relight's `-= 66` (`:17908`). The `SendTileSquare` calls are
@@ -518,6 +544,7 @@ pub fn drain_pending(
     if let Some((center, vx, vy)) = pending.favor_drop {
         push_favor_drop(items, world, center, vx, vy);
     }
+    pending.identity_push
 }
 
 /// W4-f33 witnesses — WRITTEN NOT RUN (code-only mode, no compiler
@@ -1019,5 +1046,126 @@ mod tests {
         assert!(!s.happy_fun_torch_time);
         assert_eq!(s.torch_god_cooldown, TORCH_GOD_COOLDOWN);
         assert!(!end_ongoing_torch_god_event(&mut s), "idempotent");
+    }
+
+    /// A01-0029 — the `Main.netMode == 1` `NetMessage.SendData(4, -1, -1,
+    /// null, whoAmI)` tails (`Player.cs:18182-18185` trigger, `:17967-17970`
+    /// `TorchAttack` end, `:17825-17828` `EndOngoingTorchGodEvent`, reached
+    /// from the surfacing abort `:17922` and `KillMe` `:39236`): the packet
+    /// carries `happyFunTorchTime` (`NetMessage.cs:185`), so each transition
+    /// raises the pending identity push the world_sim drain forwards to
+    /// `App::send_player_identity_push`.
+    #[test]
+    fn a01_0029_torch_god_identity_push_on_start_and_end() {
+        // 1) Trigger (`:18180-18185`): the check reports the arm so the
+        //    consume tick's pending struct carries the push.
+        let luck = LuckState { nearby_torches: 101, ..Default::default() };
+        let mut state = TorchGodState::default();
+        let mut buffs = crate::buffs::BuffSlots::default();
+        let mut ctx = TorchGodEventCtx {
+            state: &mut state,
+            buffs: &mut buffs,
+            unlocked_biome_torches: false,
+            pos_y: POS_Y,
+            has_favor: false,
+            difficulty: 1.0,
+        };
+        assert!(
+            torch_god_trigger_check(&mut ctx, &luck, 200.0),
+            "the trigger armed → SendData(4) due"
+        );
+        assert!(state.happy_fun_torch_time);
+
+        // 2) Surfacing abort (`:17920-17924` → `:17825-17828`): relight +
+        //    identity push.
+        let w = world();
+        let mut b = crate::buffs::BuffSlots::default();
+        let mut rng = UnifiedRandom::new(1);
+        let out = torch_attack_step(&mut state, &mut b, &w, 100.0, CENTER, 1.0, &mut rng);
+        assert!(out.relight, "the abort relights");
+        assert!(out.identity_push, "the surfacing abort sends the identity push");
+        assert!(!state.happy_fun_torch_time);
+
+        // 3) Inside the event the cadence waits push nothing; the num == 0
+        //    end (`:17963-17970`) pushes the cleared flag.
+        let mut s = TorchGodState { happy_fun_torch_time: true, ..Default::default() };
+        let mut rng = UnifiedRandom::new(2);
+        for _ in 0..20 {
+            let out = step(&mut s, &mut b, &w, &mut rng);
+            assert!(!out.identity_push, "a cadence wait tick sends no SendData(4)");
+        }
+        let out = step(&mut s, &mut b, &w, &mut rng);
+        assert!(out.relight);
+        assert!(out.identity_push, "the no-candidate end sends the identity push");
+        assert!(!s.happy_fun_torch_time);
+
+        // 4) The 200-attack cap end (`:17963` + `:17967-17970`) also pushes.
+        let mut w2 = world();
+        place_torch(&mut w2, 110, 400, 0, 0);
+        let mut s = TorchGodState {
+            happy_fun_torch_time: true,
+            number_of_torch_attacks_made: 200,
+            ..Default::default()
+        };
+        let mut rng = UnifiedRandom::new(11);
+        for _ in 0..20 {
+            step(&mut s, &mut b, &w2, &mut rng);
+        }
+        let out = step(&mut s, &mut b, &w2, &mut rng);
+        assert!(out.relight);
+        assert!(out.identity_push, "the cap end sends the identity push");
+        assert!(!s.happy_fun_torch_time);
+    }
+
+    /// A01-0029 — the trigger push rides the real `luck.rs` consume seam
+    /// (`torch_scan_step_event` → `TorchGodPending::identity_push`), and
+    /// `drain_pending` surfaces it exactly once to the world_sim caller.
+    #[test]
+    fn a01_0029_torch_god_scan_seam_trigger_raises_pending_identity_push_once() {
+        let mut w = world();
+        // 101 torches in the 81-row window around tile (110, 400).
+        for i in 0..101 {
+            place_torch(&mut w, 70 + i % 80, 360 + i / 80, 0, 0);
+        }
+        let mut luck = LuckState::default();
+        let mut state = TorchGodState::default();
+        let mut buffs = crate::buffs::BuffSlots::default();
+        let mut rng = UnifiedRandom::new(2024);
+        let mut trigger_pending = None;
+        // Call 1 anchors the window at CENTER, the next 81 rows walk it; the
+        // last row consumes and fires the trigger tail.
+        for _ in 0..82 {
+            let mut ctx = TorchGodEventCtx {
+                state: &mut state,
+                buffs: &mut buffs,
+                unlocked_biome_torches: false,
+                pos_y: POS_Y,
+                has_favor: false,
+                difficulty: 1.0,
+            };
+            let out = crate::luck::torch_scan_step_event(
+                &mut luck, &w, CENTER, false, None, Default::default(), &mut ctx, &mut rng,
+            );
+            if out.identity_push {
+                trigger_pending = Some(out);
+                break;
+            }
+        }
+        assert!(state.happy_fun_torch_time, "101 torches armed the event");
+        let pending = trigger_pending.expect("the trigger consume tick raises identity_push");
+        assert!(!pending.relight, "arming the event is not the end arm");
+
+        let mut p = crate::player::Player::spawn(&w);
+        p.pending_torch_god = pending;
+        let mut pool = crate::projectile::ProjectilePool::default();
+        let mut items = Vec::new();
+        assert!(
+            drain_pending(&mut p, &mut w, &mut pool, &mut items, 0),
+            "the drain hands the push to App::send_player_identity_push"
+        );
+        assert!(
+            !drain_pending(&mut p, &mut w, &mut pool, &mut items, 0),
+            "the pending push is consumed once"
+        );
     }
 }

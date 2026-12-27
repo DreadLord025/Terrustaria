@@ -476,7 +476,7 @@ pub fn find_frame_extra11_with_env(
                     s.counter += 1.0;
                     bartender_pose_guard(s, num60);
                     s.row = crate::npc_findframe_extra3::humanoid_wave_row(
-                        s.counter as f32,
+                        s.counter,
                         num60,
                     );
                     if s.counter >= 300.0 {
@@ -636,7 +636,7 @@ pub fn find_frame_extra11_with_env(
                     s.counter += 1.0;
                     bartender_pose_guard(s, num60);
                     s.row = crate::npc_findframe_extra3::humanoid_talk_row(
-                        s.counter as f32,
+                        s.counter,
                         num60,
                         i.ai0 == 3.0,
                         env.net_mode == 1,
@@ -651,7 +651,7 @@ pub fn find_frame_extra11_with_env(
                     s.counter += 1.0;
                     bartender_pose_guard(s, num60);
                     s.row = crate::npc_findframe_extra3::humanoid_nod_row(
-                        s.counter as f32,
+                        s.counter,
                         num60,
                         env.net_mode == 1,
                     );

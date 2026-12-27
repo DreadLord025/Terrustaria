@@ -202,6 +202,10 @@ pub struct Style75Ctx {
     /// `None` is a headless caller without the audio state (solo tests):
     /// its roll is taken unconditionally (audit 4 p00372 c11333/c11334).
     pub listener: Option<crate::sound::Listener>,
+    /// `Main.netMode` (0 SP / 1 client / 2 host). A03-0076: the arm's three
+    /// `Main.netMode != 1` gates — the 390 carrier spawn (`NPC.cs:35884`),
+    /// the 416 carrier spawn (`:35901`) and the 392 phase bridge (`:35928`).
+    pub net_mode: i32,
 }
 
 /// The arm's side effects beyond the NPC pool state.
@@ -228,7 +232,8 @@ pub struct Style75Out {
     pub transform: Option<i32>,
     /// The orphan death (`:36456-36458`): `hp` is already 0 and the
     /// `HitEffect()` draws ran in-arm (`Npc::hit_effect_inline_done`);
-    /// the caller owes the deactivation.
+    /// `active = false` also sets `Npc::moon_despawn_kill` so the death
+    /// pass skips the checkDead suite.
     pub died: bool,
 }
 
@@ -425,9 +430,9 @@ pub fn style75_step(
     // the 416 chain below).
     if ty == 390 {
         let mut spawn_requested = false;
-        if npcs[me].local_ai[0] == 0.0 {
-            // `:35884-35897` — the one-time carrier spawn (netMode != 1
-            // is the single-player constant). The caller pre-spawns the
+        // A03-0076 / `NPC.cs:35884`: `if (localAI[0] == 0f && Main.netMode != 1)`.
+        if npcs[me].local_ai[0] == 0.0 && ctx.net_mode != 1 {
+            // `:35884-35897` — the one-time carrier spawn. The caller
             // 391 and writes `ai[0]` synchronously (the C# `NewNPC`
             // fall-through), so the host check below rides the fresh
             // carrier THIS tick (audit 4 p00371 c11326-c11331); when the
@@ -451,7 +456,8 @@ pub fn style75_step(
     // `:35523-35658` — the 416/392/393/394/492 else-if chain.
     if ty == 416 {
         let mut spawn_requested = false;
-        if npcs[me].local_ai[0] == 0.0 {
+        // A03-0076 / `NPC.cs:35901`: `if (localAI[0] == 0f && Main.netMode != 1)`.
+        if npcs[me].local_ai[0] == 0.0 && ctx.net_mode != 1 {
             // `:35901-35914` — the Drakomire spawn; the caller's
             // synchronous `ai[0] = NewNPC(...)` lets the host check and
             // ride block run this same tick (audit 4 p00371
@@ -484,49 +490,52 @@ pub fn style75_step(
             let rot = core.rotation;
             vector132 = rotated_by(vector132, rot as f64);
             npcs[me].rotation = rot;
-            // `:35552-35613` — the PHASE BRIDGE (netMode != 1).
-            // flag80: the core is in [0, 1) AND no crew member lives.
-            let core = &npcs[num1061 as usize];
-            let mut flag80 = !(core.ai[0] >= 1.0 || core.ai[0] < 0.0);
-            if flag80 {
-                for k in 0..2 {
-                    let slot = npcs[me].local_ai[k] as i32;
-                    if host_is(npcs, slot, 393) {
-                        flag80 = false;
+            // `:35552-35613` — the PHASE BRIDGE (`Main.netMode != 1`,
+            // A03-0076 / `NPC.cs:35928`: a client skips the whole block).
+            if ctx.net_mode != 1 {
+                // flag80: the core is in [0, 1) AND no crew member lives.
+                let core = &npcs[num1061 as usize];
+                let mut flag80 = !(core.ai[0] >= 1.0 || core.ai[0] < 0.0);
+                if flag80 {
+                    for k in 0..2 {
+                        let slot = npcs[me].local_ai[k] as i32;
+                        if host_is(npcs, slot, 393) {
+                            flag80 = false;
+                        }
+                    }
+                    for k in 2..4 {
+                        let slot = npcs[me].local_ai[k] as i32;
+                        if host_is(npcs, slot, 394) {
+                            flag80 = false;
+                        }
                     }
                 }
-                for k in 2..4 {
-                    let slot = npcs[me].local_ai[k] as i32;
-                    if host_is(npcs, slot, 394) {
-                        flag80 = false;
+                // `:35576-35593` — the %200 crew netUpdate marks.
+                let core = &npcs[num1061 as usize];
+                if core.ai[3] % 200.0 == 0.0 && core.ai[0] != 1.0 {
+                    for k in 0..2 {
+                        let slot = npcs[me].local_ai[k] as i32;
+                        if host_is(npcs, slot, 393) {
+                            npcs[slot as usize].net_update = true;
+                        }
                     }
-                }
-            }
-            // `:35576-35593` — the %200 crew netUpdate marks.
-            let core = &npcs[num1061 as usize];
-            if core.ai[3] % 200.0 == 0.0 && core.ai[0] != 1.0 {
-                for k in 0..2 {
-                    let slot = npcs[me].local_ai[k] as i32;
-                    if host_is(npcs, slot, 393) {
-                        npcs[slot as usize].net_update = true;
+                    for k in 2..4 {
+                        let slot = npcs[me].local_ai[k] as i32;
+                        if host_is(npcs, slot, 394) {
+                            npcs[slot as usize].net_update = true;
+                        }
                     }
+                    npcs[me].net_update = true;
                 }
-                for k in 2..4 {
-                    let slot = npcs[me].local_ai[k] as i32;
-                    if host_is(npcs, slot, 394) {
-                        npcs[slot as usize].net_update = true;
-                    }
+                // `:35594-35612` — crew all dead → the core opens.
+                if flag80 {
+                    let core = &mut npcs[num1061 as usize];
+                    core.ai[0] = if ctx.expert { 1.0 } else { 3.0 };
+                    core.ai[1] = 0.0;
+                    core.ai[2] = 0.0;
+                    core.ai[3] = 0.0;
+                    core.net_update = true;
                 }
-                npcs[me].net_update = true;
-            }
-            // `:35594-35612` — crew all dead → the core opens.
-            if flag80 {
-                let core = &mut npcs[num1061 as usize];
-                core.ai[0] = if ctx.expert { 1.0 } else { 3.0 };
-                core.ai[1] = 0.0;
-                core.ai[2] = 0.0;
-                core.ai[3] = 0.0;
-                core.net_update = true;
             }
         }
     } else if ty == 393 {
@@ -652,6 +661,12 @@ pub fn style75_step(
             // replaying the dust/gore lane (`npc_death_dust::death_dust_feed`
             // gates 392-395, `npc_hit_effect_c` gates 392-395/492).
             npcs[me].hit_effect_inline_done = true;
+            // A02-0063 / `NPC.cs:36456-36458` — `life = 0; HitEffect();
+            // active = false;`: `active = false` bypasses checkDead, so the
+            // `moon_despawn_kill` flag keeps the death pass from playing
+            // the DeathSound, latching noSpawnCycle, rolling loot or
+            // reporting an invasion kill (the style92 spelling).
+            npcs[me].moon_despawn_kill = true;
             out.died = true;
         }
         return out;
@@ -1206,6 +1221,7 @@ mod tests {
             just_hit: false,
             ticker: 0,
             listener: None,
+            net_mode: 0,
         }
     }
 
@@ -1353,6 +1369,32 @@ mod tests {
             assert_eq!((pool[0].hp, pool[0].ai[0]), (1000, 0.0), "{kind:?}");
         }
         assert_eq!(pool_type(&member(NpcKind::Zombie, 0.0, 0.0)), None);
+    }
+
+    /// A03-0076 / `NPC.cs:35884` & `:35901`: a netMode 1 client skips the
+    /// 390/416 carrier spawn (`localAI[0]` stays 0, no `spawn_carrier`).
+    #[test]
+    fn a03_0076_rider_carrier_spawn_is_netmode_gated() {
+        let w = air();
+        for kind in [NpcKind::ScutlixRider, NpcKind::SolarDrakomireRider] {
+            let mut pool = vec![member(kind, 1000.5, 900.9)];
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(1);
+            let mut c = ctx();
+            c.net_mode = 1;
+            let out = style75_step(
+                &mut pool, 0, &w, &[cand(1200.0, 900.0)], &c, &mut dust, &dust_ctx(), &mut rng,
+            );
+            assert!(out.spawn_carrier.is_none(), "{kind:?}: no client-side spawn");
+            assert_eq!(pool[0].local_ai[0], 0.0, "{kind:?}: localAI[0] stays 0 on a client");
+            let mut pool = vec![member(kind, 1000.5, 900.9)];
+            let out = style75_step(
+                &mut pool, 0, &w, &[cand(1200.0, 900.0)], &ctx(), &mut dust, &dust_ctx(), &mut rng,
+            );
+            let want = if kind == NpcKind::ScutlixRider { 391 } else { 415 };
+            assert_eq!(out.spawn_carrier.map(|s| s.0), Some(want), "{kind:?}: SP spawns");
+            assert_eq!(pool[0].local_ai[0], 1.0);
+        }
     }
 
     /// `NPC.cs:35884-35897` — the 390 first tick latches localAI[0] and
@@ -2225,6 +2267,10 @@ mod tests {
             pool[0].hit_effect_inline_done,
             "the orphan HitEffect ran inline"
         );
+        assert!(
+            pool[0].moon_despawn_kill,
+            "active = false bypasses checkDead (A02-0063)"
+        );
         // Replay the C# draws: 30 × Dust.NewDust(position, w, h, 228, 0, -1.5)
         // + scale 0.5, then the 393 gore 616's two NewGore kicks.
         for _ in 0..30 {
@@ -2249,6 +2295,35 @@ mod tests {
         assert_eq!(rng, oracle_rng, "the orphan HitEffect draws replay exactly");
         assert!(dust.slot(0).active, "the fresh pool spawns the first dust slot");
         assert_eq!(dust.slot(0).scale, 0.5);
+    }
+
+    /// A02-0063 — `NPC.cs:36456-36458` (`life = 0; HitEffect(); active =
+    /// false;`): the orphan rider death is the C# `active = false` bypass
+    /// (no checkDead), so 392/393/394/492 set `moon_despawn_kill` in-step.
+    #[test]
+    fn a02_0063_orphan_death_sets_moon_despawn_kill_bypass() {
+        let w = air();
+        for kind in [
+            NpcKind::MartianSaucer,
+            NpcKind::MartianSaucerTurret,
+            NpcKind::MartianSaucerCannon,
+            NpcKind::FlyingDutchmanCannon,
+        ] {
+            let mut pool = vec![member(kind, 1000.0, 1000.0)];
+            pool[0].ai[0] = 9.0; // no host behind the slot
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(1);
+            let out = style75_step(
+                &mut pool, 0, &w, &[cand(2000.0, 2000.0)], &ctx(), &mut dust, &dust_ctx(),
+                &mut rng,
+            );
+            assert!(out.died, "{kind:?}: the orphan dies");
+            assert_eq!(pool[0].hp, 0);
+            assert!(
+                pool[0].moon_despawn_kill,
+                "{kind:?}: active = false bypasses checkDead"
+            );
+        }
     }
 
     /// `NPC.cs:7086-7089` — the difficulty ladder: the clamped

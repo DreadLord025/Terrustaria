@@ -34,8 +34,9 @@
 //! behaviour — no draws, no shift.
 //!
 //! Documented drops (each at its site below): the `Main.rand == null` re-seed
-//! (`Gore.cs:1374-1377`; streams are caller-owned and never null), the
-//! `Main.netMode == 2` server guard (`:1362-1365`; single-player port).
+//! (`Gore.cs:1374-1377`; streams are caller-owned and never null). The
+//! `Main.netMode == 2` server guard (`:1362-1365`) is mirrored onto
+//! [`GorePool::net_mode`] (the App copies its role netMode onto the pool; A05-0093).
 //! The texture-dependent arms are WIRED (W4-g68): the `Width`/`Height`
 //! asset seam ([`GorePool::set_texture_sizes`]: an id in the map is the C#'s
 //! `IsLoaded == true` branch, an absent id keeps the `1f` fallback) and the
@@ -482,6 +483,11 @@ pub struct GorePool {
     /// running App (the port generates before the frame loop); kept on the
     /// pool so worldgen-side consumers can raise it.
     pub generating: bool,
+    /// `Main.netMode` (`0` single-player, `1` client, `2` server/host):
+    /// `NewGore` refuses every spawn on a server (`Gore.cs:1362-1365`; A05-0093).
+    /// Mirrored onto the pool by the App's frame gate (`in_world_pause_gates`)
+    /// alongside `game_paused`, so every call site keeps its signature.
+    pub net_mode: u8,
     /// The blood gate; `disabled` defaults `true` (`ChildSafety.cs:15`).
     pub child_safety: ChildSafety,
     /// The `TextureAssets.Gore[type]` sizes (W4-g68 asset seam): the App
@@ -511,6 +517,7 @@ impl GorePool {
             gore_time,
             game_paused: false,
             generating: false,
+            net_mode: 0,
             child_safety: ChildSafety::default(),
             texture_sizes: std::collections::HashMap::new(),
         }
@@ -629,13 +636,19 @@ impl GorePool {
         gore_type: i32,
         scale: f32,
     ) -> usize {
-        // `Main.netMode == 2` (`Gore.cs:1362-1365`): server-only, dropped
-        // (single-player port). `Main.gamePaused` (`:1366-1369`) and
+        // `Main.netMode == 2` (`Gore.cs:1362-1365`, A05-0093): a server/host
+        // refuses every spawn before the slot scan, the velocity kicks and
+        // every per-type roll; the App mirrors its role netMode onto
+        // `net_mode`. `Main.gamePaused` (`:1366-1369`) and
         // `WorldGen.isGeneratingOrLoadingWorld` (`:1370-1373`) read the
-        // C# statics; the port mirrors both onto the pool (`game_paused` /
+        // C# statics; the port mirrors those onto the pool (`game_paused` /
         // `generating`) so every call site keeps its signature. The
         // `Main.rand == null` re-seed (`:1374-1377`) has no port equivalent:
         // streams are caller-owned and never null.
+        if self.net_mode == 2 {
+            // `Gore.cs:1362-1365`.
+            return GORE_SENTINEL;
+        }
         if self.game_paused {
             // `Gore.cs:1366-1369`.
             return GORE_SENTINEL;
@@ -3730,6 +3743,46 @@ mod tests {
         assert_eq!(full_rng.idx, 0, "the full-pool refusal draws nothing");
         assert_eq!(full.slot(0).position, Vec2::new(7.0, 7.0), "no field writes");
         assert_eq!(full.slot(0).gore_type, 0);
+    }
+
+    /// A05-0093 — `Gore.cs:1362-1365`: `NewGore` returns 600 on a server
+    /// (`Main.netMode == 2`) before the slot scan, the two velocity kicks and
+    /// any per-type roll. Mirrored via `GorePool::net_mode`; single-player
+    /// (`0`) and client (`1`) still allocate.
+    #[test]
+    fn a05_0093_new_gore_refuses_server_net_mode() {
+        let world = world();
+        let pos = Vec2::new(100.0, 100.0);
+        let mut pool = GorePool::new();
+        pool.net_mode = 2;
+        let mut rng = VecRng::new(vec![10, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            pool.new_gore(&mut rng, &world, pos, Vec2::ZERO, 1225, 1.0),
+            GORE_SENTINEL,
+            "netMode == 2 refuses the spawn (Gore.cs:1362-1365)"
+        );
+        assert_eq!(rng.idx, 0, "the server guard draws no random numbers");
+        assert!(!pool.slot(0).active, "the refused spawn writes no slot");
+        // NewGorePerfect still writes the sentinel slot 600 after the refusal
+        // (`Main.gore[600]`), but allocates no real slot.
+        let n = pool.new_gore_perfect(&mut rng, &world, pos, Vec2::new(1.0, 2.0), 1, 1.0);
+        assert_eq!(n, GORE_SENTINEL);
+        assert_eq!(pool.slot(GORE_SENTINEL).position, pos);
+        assert_eq!(rng.idx, 0);
+        assert!(!pool.slot(0).active);
+        // Client (1) and single-player (0) keep the allocator.
+        for mode in [0u8, 1u8] {
+            pool.net_mode = mode;
+            let mut ok_rng = VecRng::new(vec![10, 0, 0, 0, 0, 0, 0]);
+            assert_eq!(
+                pool.new_gore(&mut ok_rng, &world, pos, Vec2::ZERO, 1, 1.0),
+                0,
+                "netMode {mode} still allocates"
+            );
+            assert!(pool.slot(0).active);
+            assert_eq!(ok_rng.idx, 2, "Next(10,31) then Next(-20,21)");
+            pool.slot_mut(0).active = false;
+        }
     }
 
     /// A collision probe that records the width each arm passes

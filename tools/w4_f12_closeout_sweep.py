@@ -2,7 +2,7 @@
 """W4-f12 closeout item 4 — the FINAL UpdateBuffs keep-one re-sweep.
 
 Script-diffs the C# `Player.UpdateBuffs` slot-loop case-list
-(`decompiled/Terraria/Player.cs:9875-12044`) against EVERY ported
+(`decompiled/Terraria/Player.cs:9930-12144`) against EVERY ported
 ownership set + the wave-E dispatch surface, then checks pairwise
 disjointness (one live grant path per id). Re-run of the sweep-phase
 census against the landed d73/f50/d115/f49 tips — the question is whether
@@ -27,14 +27,24 @@ def cs_heads():
     """The 270-id case-list: == heads (incl. the fairy trio's one line)
     plus the six 3-id range heads."""
     text = read(CS).splitlines()
-    region = text[9874:12044]  # :9875-12044
+    # A10-0089: locate UpdateBuffs by signature and stop at the next member
+    # (Player.cs:9930-12144) instead of a hardcoded, stale line slice.
+    start = next(
+        i for i, line in enumerate(text)
+        if re.search(r"public\s+void\s+UpdateBuffs\s*\(\s*int\s+i\s*\)", line)
+    )
+    end = next(
+        i for i in range(start + 1, len(text))
+        if re.match(r"\t(?:public|private|protected|internal)\s", text[i])
+    )
+    region = text[start:end]
     ids = set()
     ranges = []
     for line in region:
         for m in re.finditer(r"buffType\[j\]\s*==\s*(\d+)", line):
             ids.add(int(m.group(1)))
         m = re.search(
-            r"buffType\[j\]\s*>=\s*(\d+)\s*&&\s*this\.buffType\[j\]\s*<=\s*(\d+)", line
+            r"buffType\[j\]\s*>=\s*(\d+)\s*&&\s*(?:this\.)?buffType\[j\]\s*<=\s*(\d+)", line
         )
         if m:
             lo, hi = int(m.group(1)), int(m.group(2))
@@ -47,7 +57,10 @@ def const_set(name):
     text = read(SRC / "buff_frame_wiring.rs")
     m = re.search(name + r":\s*&\[i32\]\s*=\s*&\[(.*?)\];", text, re.S)
     assert m, name
-    return {int(x) for x in re.findall(r"\d+", m.group(1))}
+    # Strip comments: e.g. ACCESSORY_OWNED's A01-0031 note would otherwise
+    # leak 0/1/2/31 into the set.
+    body = re.sub(r"//[^\n]*", "", m.group(1))
+    return {int(x) for x in re.findall(r"\d+", body)}
 
 
 def inline_owned():

@@ -703,10 +703,9 @@ fn draw_category_name(category: &str, rng: &mut UnifiedRandom) -> String {
 ///    (ZERO draws) — then `GivenName = profile.GetNameForVariant(npc)`,
 ///    a SECOND genRand draw on the rolled variant's category.
 /// 3. `ShimmeredTownNPCs[Type]` forces variation 1 (`:81829-81832`).
-/// 4. `nPC.needsUniqueInfoUpdate = true` (`:81833`) — not ported: the crate
-///    has no Npc unique-info cache yet and the only C# consumer is the MP
-///    client path (`NPC.cs:91800`, `netMode == 1`); set it at the end of the
-///    shimmer branch when that cache lands (C# order).
+/// 4. `nPC.needsUniqueInfoUpdate = true` (`:81833`) — the client's `56`
+///    request gate (`TrySyncingUniqueTownNPCData`, `NPC.cs:91798-91805`,
+///    A02-0022); the send itself lives in `netglue`'s `23` recreate arm.
 ///
 /// `rng` is the ACTIVE stage stream at the spawn site — the C#
 /// `UpdateTime_SpawnTownNPCs` → `SpawnTownNPC` → `NewNPC` chain runs under
@@ -756,6 +755,8 @@ pub(crate) fn spawn_town_tail_unique_data(
         // `:81829-81832`.
         npc.variation_index = 1;
     }
+    // `:81833` — `nPC.needsUniqueInfoUpdate = true` (A02-0022).
+    npc.needs_unique_info_update = true;
 }
 
 /// The live-Npc [`PetVariationSlot`] adapter — the scan/roll split the

@@ -29,6 +29,7 @@ use super::text;
 use super::uistate::{self, Style};
 use crate::achievements::{Achievement, AchievementManager, Category, CondKind, Tracker};
 use crate::assets::Lookups;
+use crate::chat::{self, ChatSnippetKind, ChatSpan};
 use crate::lang;
 
 /// `UI.Achievements` — the title panel's key (`UIAchievementsMenu.cs`'s
@@ -538,6 +539,31 @@ pub fn category_at(panel: &[f32; 4], mouse: Vec2) -> Option<usize> {
 /// no font metrics and keep the hint box.
 pub fn back_hit(panel: &[f32; 4], mouse: Vec2) -> bool {
     in_rect(back_rect(panel), mouse)
+}
+
+/// A08-0192 — the element a press latches as `UserInterface`'s `LastDown`
+/// (`UserInterface.cs:236-256`): the `OnLeftClick` handlers are the category
+/// toggles (`UIToggleImage.LeftClick` → `FilterList`,
+/// `UIToggleImage.cs:57-61`) and the Back panel (`GoBackClick`,
+/// `UIAchievementsMenu.cs:144-148`). The scrollbar acts on the press
+/// (`LeftMouseDown`) and the list rows carry no click handler.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Click {
+    Back,
+    Category(usize),
+}
+
+/// The topmost `OnLeftClick` element under the pointer (`GetElementAt`
+/// order: the toggle container is appended after the Back panel,
+/// `UIAchievementsMenu.cs:57-102`).
+pub fn left_latch_at(panel: &[f32; 4], mouse: Vec2) -> Option<Click> {
+    if let Some(j) = category_at(panel, mouse) {
+        return Some(Click::Category(j));
+    }
+    if back_hit(panel, mouse) {
+        return Some(Click::Back);
+    }
+    None
 }
 
 /// `UIElement.ContainsPoint` → `Rectangle.Contains(point.ToPoint())`
@@ -1079,19 +1105,13 @@ fn draw_row(
     let name_color = lerp(if locked { SILVER } else { GOLD }, [1.0; 4], if hover { 0.5 } else { 0.0 });
     // `DrawColorCodedStringWithShadow(..., maxWidth = num2)` (`:99,124`): the
     // FULL panel width, even though the name is drawn at `vector4` (already
-    // +21 px past `vector2`). A non-negative `maxWidth` selects the snippet
-    // path (`ChatManager.cs:336-352`), whose `LayoutSnippets` word-wraps the
-    // text through `CreateWrappedText(text, scale.X, maxWidth, …)`
-    // (`DynamicSpriteFont.cs:320-341`) — i.e. at `num2 / 0.85` in font space —
-    // so an over-long (localized) name wraps onto a second line at the name
-    // origin instead of being shrunk. W6-UI-CRAFT.
-    let wrapped = super::text_wrap::create_wrapped_text(
-        lookups.item_font.as_ref(),
-        &name,
-        text_w / 0.85,
-        lang::active_culture(),
-    );
-    hud_item_text_shadow(r, lookups, name_x, cat_y, 0.85, name_color, &wrapped);
+    // +21 px past `vector2`). A non-negative `maxWidth` always takes the
+    // snippet path (`ChatManager.cs:338-354`): `ParseMessage(name, value)` →
+    // `LayoutSnippets(font, snippets, scale=(0.85,0.85), maxWidth=num2)` wraps
+    // each parsed span at `num2 / 0.85` in font space (markup is not counted
+    // in the wrap) and draws it in its `GetVisibleColor()`. A08-0266.
+    let name_rows = name_layout(lookups, &name, name_color, text_w);
+    draw_coded_rows(r, lookups, name_x, cat_y, 0.85, 0.85, name_color[3], &name_rows);
 
     // The description row — `position = vector2 + UnitY*27 + vector`
     // (`:126`), the bottom splice at that origin, then the text at +8/+4
@@ -1434,14 +1454,16 @@ pub fn description_layout(lookups: &Lookups, desc: &str, text_w: f32) -> (String
     (wrapped, scale_y)
 }
 
-/// The wrapped description's draw (`UIAchievementListItem.cs:130`'s
+/// The wrapped description's draw (`UIAchievementListItem.cs:133`'s
 /// `DrawColorCodedStringWithShadow(ItemStack, text, position, baseColor2,
-/// …, vector3)`): the '\n'-separated rows at X scale 0.92, Y scale the
-/// clamp, stepping `LineSpacing * scale.Y` per row (`DynamicSpriteFont.
-/// DrawString`'s newline arm). The shadow is the four ±2 px black passes
-/// (`ChatManager.ShadowDirections`, `ChatManager.cs:376-382` — the port's
-/// existing bordered-string convention stands in for the parse-free fast
-/// path's ±2 ring).
+/// 0f, Vector2.Zero, vector3)`): `maxWidth < 0` takes the parse-free fast
+/// path only when `!MayNeedParsing(text)` (`ChatManager.cs:338-346`) — the
+/// '\n'-separated rows at X scale 0.92, Y scale the clamp, stepping
+/// `LineSpacing * scale.Y` per row (`DynamicSpriteFont.DrawString`'s newline
+/// arm), shadowed by the four ±2 px black passes (`ChatManager.ShadowDirections`,
+/// `ChatManager.cs:30-36`). A markup-bearing wrapped description takes the
+/// `ParseMessage` → `LayoutSnippets(maxWidth = -1)` → per-span colour arm
+/// (`:349-353`). A08-0266.
 fn draw_description(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
@@ -1451,6 +1473,20 @@ fn draw_description(
     color: [f32; 4],
     wrapped: &str,
 ) {
+    // `maxWidth < 0f && !MayNeedParsing(text)` (`ChatManager.cs:338`): parse
+    // the wrapped text and lay its spans out without re-wrapping.
+    if chat::may_need_parsing(wrapped) {
+        let spans = chat::parse_message(wrapped, rgb_bytes(color));
+        let rows = chat::layout_snippets(
+            lookups.item_font.as_ref(),
+            &spans,
+            -1.0,
+            usize::MAX,
+            lang::active_culture(),
+        );
+        draw_coded_rows(r, lookups, x, y, 0.92, scale_y, color[3], &rows);
+        return;
+    }
     match lookups.item_font.as_ref() {
         Some(f) => {
             // The shadow passes (`ChatManager.cs:338-342`).
@@ -1490,6 +1526,146 @@ fn draw_description(
             for (i, line) in wrapped.split('\n').enumerate() {
                 text::hud_item_text(r, lookups, x, y + i as f32 * step, 0.92, color, line);
             }
+        }
+    }
+}
+
+/// The XNA byte channels of a unit-float colour (`Color.Lerp` stores bytes;
+/// [`lerp`] above snapped its inputs to exact `k / 255` values).
+fn rgb_bytes(c: [f32; 4]) -> [u8; 3] {
+    let ch = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
+    [ch(c[0]), ch(c[1]), ch(c[2])]
+}
+
+/// A parsed span's `GetVisibleColor()` as the renderer's RGBA colour: the
+/// tag/base RGB from `ChatManager.ParseMessage` with the caller's alpha.
+fn span_rgba(rgb: [u8; 3], alpha: f32) -> [f32; 4] {
+    [
+        rgb[0] as f32 / 255.0,
+        rgb[1] as f32 / 255.0,
+        rgb[2] as f32 / 255.0,
+        alpha,
+    ]
+}
+
+/// The row name's `ParseMessage` → `LayoutSnippets` rows
+/// (`UIAchievementListItem.cs:127` → `ChatManager.cs:338-354`): the name is
+/// parsed first (`baseColor = value`), then every span wraps at `num2 / 0.85`
+/// in font space (`CreateWrappedText(snippet.Text, scale.X, num2, pos.X)`),
+/// so `[c/HEX:…]`/`[a:…]`/`[n:…]` markup is tinted/stripped instead of
+/// counting toward the line width. A08-0266.
+fn name_layout(lookups: &Lookups, name: &str, color: [f32; 4], text_w: f32) -> Vec<Vec<ChatSpan>> {
+    let spans = chat::parse_message(name, rgb_bytes(color));
+    chat::layout_snippets(
+        lookups.item_font.as_ref(),
+        &spans,
+        text_w / 0.85,
+        usize::MAX,
+        lang::active_culture(),
+    )
+}
+
+/// `ChatManager.DrawColorCodedStringShadow` + `DrawColorCodedString`
+/// (`ChatManager.cs:202-208`, `:220-239`) over `LayoutSnippets` rows at
+/// `(x, y)`: four black shadow passes at `ShadowDirections * 2`
+/// (`spread = 2`) then every span in its `GetVisibleColor()` — plain spans
+/// keep the colour given to `ParseMessage`, `[c/HEX:…]`/`[a:…]`/`[n:…]`
+/// take the tag tint. Rows step `LineSpacing * scale_y` (`:171`); `[i:…]`
+/// and `[g:…]` are the 24/26 px `UniqueDraw` boxes (`ItemTagHandler.cs:41-49`,
+/// `GlyphTagHandler.cs:120-145`), skipped in the shadow pass (`color ==
+/// Color.Black`, `ItemTagHandler.cs:42`). A08-0266.
+#[allow(clippy::too_many_arguments)]
+fn draw_coded_rows(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    x: f32,
+    y: f32,
+    scale_x: f32,
+    scale_y: f32,
+    alpha: f32,
+    rows: &[Vec<ChatSpan>],
+) {
+    let step = match lookups.item_font.as_ref() {
+        Some(f) => f.line_spacing * scale_y,
+        None => 8.0 * scale_y,
+    };
+    let unique_scale = scale_x.min(scale_y);
+    for (i, row) in rows.iter().enumerate() {
+        let row_y = y + i as f32 * step;
+        for [dx, dy] in [[-2.0f32, 0.0f32], [2.0, 0.0], [0.0, -2.0], [0.0, 2.0]] {
+            let mut pen = x + dx;
+            for span in row {
+                match span.kind {
+                    ChatSnippetKind::Item => pen += 24.0 * unique_scale,
+                    ChatSnippetKind::Glyph { .. } => pen += 26.0 * unique_scale,
+                    _ => {
+                        draw_coded_span(
+                            r,
+                            lookups,
+                            span,
+                            pen,
+                            row_y + dy,
+                            scale_x,
+                            scale_y,
+                            [0.0, 0.0, 0.0, alpha],
+                        );
+                        pen += text::hud_item_text_width(r, lookups, &span.text, scale_x);
+                    }
+                }
+            }
+        }
+        let mut pen = x;
+        for span in row {
+            let c = span_rgba(span.color, alpha);
+            match span.kind {
+                ChatSnippetKind::Item => {
+                    super::draw_chat_item_icon(
+                        r,
+                        lookups,
+                        span,
+                        pen,
+                        row_y,
+                        unique_scale,
+                        super::UiPulse::default(),
+                    );
+                    pen += 24.0 * unique_scale;
+                }
+                ChatSnippetKind::Glyph { index, style } => {
+                    super::draw_chat_glyph(
+                        r, lookups, index, style, pen, row_y, unique_scale, -1, 0.0, c,
+                    );
+                    pen += 26.0 * unique_scale;
+                }
+                _ => {
+                    draw_coded_span(r, lookups, span, pen, row_y, scale_x, scale_y, c);
+                    pen += text::hud_item_text_width(r, lookups, &span.text, scale_x);
+                }
+            }
+        }
+    }
+}
+
+/// One span's `DynamicSpriteFont.DrawString` (`ChatManager.cs:232`): the
+/// uniform `scale_x == scale_y` arm (the name) rides [`text::hud_item_text`];
+/// the description's `(0.92, clampedY)` arm rides [`text::push_font_text_xy`]
+/// with the item font (bitmap fallback: the 8 px stand-in at `scale_x`).
+#[allow(clippy::too_many_arguments)]
+fn draw_coded_span(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    span: &ChatSpan,
+    x: f32,
+    y: f32,
+    scale_x: f32,
+    scale_y: f32,
+    color: [f32; 4],
+) {
+    if scale_x == scale_y {
+        text::hud_item_text(r, lookups, x, y, scale_x, color, &span.text);
+    } else {
+        match lookups.item_font.as_ref() {
+            Some(f) => text::push_font_text_xy(r, f, x, y, scale_x, scale_y, color, &span.text),
+            None => text::hud_item_text(r, lookups, x, y, scale_x, color, &span.text),
         }
     }
 }
@@ -2080,5 +2256,70 @@ mod tests {
             icon as f32 % ICONS_PER_ROW,
             (icon as f32 / ICONS_PER_ROW).floor(),
         )
+    }
+
+    /// A08-0266: the row name always takes the `ParseMessage` →
+    /// `LayoutSnippets` path (`UIAchievementListItem.cs:127`, `maxWidth = num2
+    /// >= 0` → `ChatManager.cs:338-354`): `[c/HEX:…]` is stripped from the
+    /// drawn text and tints its span, and the wrap is measured over the parsed
+    /// spans (markup does not eat the name width). Plain names stay one
+    /// base-coloured span wrapped at `num2 / 0.85`.
+    #[test]
+    fn a08_0266_name_layout_parses_color_tags() {
+        let lookups = Lookups::default();
+        let base = [192.0 / 255.0, 192.0 / 255.0, 192.0 / 255.0, 1.0];
+        // At text_w 85 the wrap limit is 85 / 0.85 = 100 font px: the visible
+        // "hi ok" is 40 px (one row), the raw 19-char markup would be 152 px
+        // (two rows) — parsing before wrapping keeps the line whole.
+        let rows = name_layout(&lookups, "[c/FF0000:hi] ok", base, 85.0);
+        assert_eq!(rows.len(), 1);
+        let texts: Vec<&str> = rows[0].iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(texts, vec!["hi", " ok"]);
+        assert_eq!(rows[0][0].color, [255, 0, 0]);
+        assert_eq!(rows[0][1].color, [192, 192, 192]);
+        // A plain name keeps the historic wrap (`num2 / 0.85` font px): at
+        // text_w 60 -> 70.6 px, "aaaa " (40) + "bbbb" (32) wraps.
+        let plain = name_layout(&lookups, "aaaa bbbb", base, 60.0);
+        assert_eq!(plain.len(), 2);
+        assert!(plain.iter().flatten().all(|s| s.color == [192, 192, 192]));
+        let joined: String = plain.iter().flatten().map(|s| s.text.as_str()).collect();
+        assert_eq!(joined, "aaaa bbbb");
+    }
+
+    /// A08-0266: a markup-bearing wrapped description takes the same snippet
+    /// path in `DrawColorCodedStringWithShadow(..., maxWidth = -1)`
+    /// (`ChatManager.cs:338-354` via `MayNeedParsing`, `:77-84`): the
+    /// `[c/HEX:…]` span keeps its tint, plain runs keep the base colour, and
+    /// the '\n' row split survives the no-rewrap layout; a plain description
+    /// stays on the parse-free fast path.
+    #[test]
+    fn a08_0266_description_markup_uses_parsed_spans() {
+        assert!(!chat::may_need_parsing("plain description"));
+        assert!(chat::may_need_parsing("[c/FF0000:red] text"));
+        assert!(chat::may_need_parsing("a\rb"));
+        let lookups = Lookups::default();
+        let (wrapped, scale_y) =
+            description_layout(&lookups, "[c/FF0000:hi] there\nnext", 400.0);
+        assert_eq!(wrapped, "[c/FF0000:hi] there\nnext");
+        assert!(chat::may_need_parsing(&wrapped));
+        assert_eq!(scale_y, 0.92);
+        let spans = chat::parse_message(&wrapped, rgb_bytes(DESCRIPTION_OPEN));
+        let rows = chat::layout_snippets(
+            lookups.item_font.as_ref(),
+            &spans,
+            -1.0,
+            usize::MAX,
+            lang::active_culture(),
+        );
+        assert_eq!(rows.len(), 2);
+        let row0: Vec<&str> = rows[0].iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(row0, vec!["hi", " there"]);
+        assert_eq!(rows[0][0].color, [255, 0, 0]);
+        assert_eq!(rows[0][1].color, rgb_bytes(DESCRIPTION_OPEN));
+        let row1: Vec<&str> = rows[1].iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(row1, vec!["next"]);
+        assert_eq!(rows[1][0].color, rgb_bytes(DESCRIPTION_OPEN));
+        // No tag survives into any drawn span.
+        assert!(rows.iter().flatten().all(|s| !s.text.contains("[c/")));
     }
 }

@@ -51,11 +51,13 @@
 
 use glam::Vec2;
 
+use crate::render::special_points::is_tile_draw_layer_solid;
 use tr_core::hit_tile::{HitTile, MAX_HITTILES};
 use tr_core::lighting::{LightMap, LightStyle};
 use tr_core::tiledata::{SET_IS_A_TREE_TRUNK, TILE_SOLID, TILE_SOLID_TOP};
 use tr_core::{TILE_PX, UnifiedRandom, World};
 use tr_render::sprite::SpriteRenderer;
+use tr_render::tile_visibility::is_visible;
 
 /// `HitTile.TILE` (`HitTile.cs:70`).
 pub(crate) const CRACK_TILE: i32 = 1;
@@ -180,15 +182,30 @@ pub(crate) fn crack_draw_plan(
     let visible = match crack_type {
         CRACK_TILE => tile.active() && (show_invisible || !world.invisible_block(x, y)),
         // C# draws the wall cracks at the end of the wall pass
-        // (`WallDrawing.cs:206-207`), BEFORE the solid tile pass draws the
-        // active blocks (`TileDrawing.cs:737-738`), so an active block
-        // covers the wall crack. This port runs both crack pairs after the
-        // fused cached wall+tile pass, so skip the wall crack when the cell
-        // holds a drawing active block — the same final z-order.
+        // (`WallDrawing.cs:206-207`), BEFORE the tile pass draws the blocks
+        // (`TileDrawing.cs:737-738`), so only a tile that pass really draws
+        // as a full block over the cell hides the wall crack (A07-0114):
+        // active, solid draw layer (`IsTileDrawLayerSolid`,
+        // `TileDrawing.cs:4509-4516`), not sloped/half-brick (`:63284`) and
+        // visible (`IsVisible`, `:1431-1452` — echo coating + the
+        // always-hidden 541/631 and platform row 48). This port runs both
+        // crack pairs after the fused cached wall+tile pass, so a tree trunk,
+        // torch/furniture or echo-hidden block still leaves the wall crack
+        // drawn instead of dropping it for ANY active tile.
         CRACK_WALL => {
+            let covered = tile.active()
+                && is_tile_draw_layer_solid(tile.kind)
+                && tile.slope() == 0
+                && !tile.half_brick()
+                && is_visible(
+                    tile.kind,
+                    tile.frame_y,
+                    world.invisible_block(x, y),
+                    show_invisible,
+                );
             tile.wall != 0
                 && (show_invisible || !world.invisible_wall(x, y))
-                && !(tile.active() && (show_invisible || !world.invisible_block(x, y)))
+                && !covered
         }
         _ => false,
     };
@@ -1349,6 +1366,66 @@ mod tests {
         assert_eq!(
             crack_quads(&w, &lm, &style, Vec2::ZERO, 0.0, CRACK_TILE, &recs, false).len(),
             1
+        );
+    }
+
+    /// A07-0114 — `Main.cs:63248-63251`/`:63284` + `WallDrawing.cs:206-207`:
+    /// C# draws wall cracks at the end of the wall pass, BEFORE the tile pass,
+    /// so only a tile the tile pass actually draws as a full block over the
+    /// cell hides the wall crack. A tree trunk, an echo-hidden block or the
+    /// always-invisible 541 EchoBlock leaves it visible.
+    #[test]
+    fn a07_0114_wall_crack_hidden_only_by_a_full_visible_block() {
+        let wall_rec = rec(3, 3, 85, CRACK_WALL, 1);
+        // Full stone block (solid draw layer, flat, visible) covers the crack.
+        let mut w = world_with(1, 3, 3);
+        w.tile_mut(3, 3).unwrap().wall = 4;
+        assert_eq!(crack_draw_plan(&w, &wall_rec, CRACK_WALL, false), None);
+        assert_eq!(crack_draw_plan(&w, &wall_rec, CRACK_WALL, true), None);
+        // Echo-coated stone: hidden without sight (`IsVisible` false) → it
+        // does not draw, so the wall crack stays; with sight it covers.
+        w.set_invisible_block(3, 3, true);
+        assert!(
+            crack_draw_plan(&w, &wall_rec, CRACK_WALL, false).is_some(),
+            "an echo-hidden block does not cover the wall crack"
+        );
+        assert_eq!(crack_draw_plan(&w, &wall_rec, CRACK_WALL, true), None);
+        w.set_invisible_block(3, 3, false);
+        // 541 EchoBlock is solid (`TILE_SOLID`, not `TILE_SOLID_TOP`) but
+        // `IsVisible` gates it on the sight flag regardless of coating.
+        w.tile_mut(3, 3).unwrap().kind = 541;
+        assert!(
+            crack_draw_plan(&w, &wall_rec, CRACK_WALL, false).is_some(),
+            "541 EchoBlock is not drawn without sight, so the wall crack shows"
+        );
+        assert_eq!(
+            crack_draw_plan(&w, &wall_rec, CRACK_WALL, true),
+            None,
+            "with sight the 541 block is drawn and covers the wall crack"
+        );
+        // A tree trunk (kind 5, frame 0/0) cracks its wall cell in C#, but it
+        // is not a solid draw-layer block: the wall crack stays visible.
+        w.tile_mut(3, 3).unwrap().kind = 5;
+        assert!(
+            crack_draw_plan(&w, &wall_rec, CRACK_WALL, false).is_some(),
+            "a tree trunk does not cover the wall crack"
+        );
+        // A torch (non-solid kind): no wall crack in C# either — `flag3`
+        // (`:63284`) is false for the cell's tile type.
+        w.tile_mut(3, 3).unwrap().kind = 4;
+        assert_eq!(crack_draw_plan(&w, &wall_rec, CRACK_WALL, false), None);
+        // A sloped stone block: `:63284` rejects the wall crack for slopes
+        // as well (so it is not drawn before the tile either).
+        w.tile_mut(3, 3).unwrap().kind = 1;
+        w.tile_mut(3, 3).unwrap().meta = 1;
+        assert_eq!(crack_draw_plan(&w, &wall_rec, CRACK_WALL, false), None);
+        // An inactive solid still cracks its wall (`:63250` has no active
+        // gate) — sanity for the uncovered arm.
+        w.tile_mut(3, 3).unwrap().meta = 0;
+        w.tile_mut(3, 3).unwrap().flags &= !FLAG_ACTIVE;
+        assert_eq!(
+            crack_draw_plan(&w, &wall_rec, CRACK_WALL, false),
+            Some([18.0, 54.0, 16.0, 16.0])
         );
     }
 

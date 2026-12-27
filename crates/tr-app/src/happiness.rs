@@ -370,20 +370,28 @@ pub fn process_mood(
         };
     }
 
-    // The home anchor (`:293-297`): the homeless judge from their centre.
-    let (home_x, home_y, homeless) = match npc.home {
-        Some((hx, hy)) if !npc.homeless => (hx as f32, hy as f32, false),
-        _ => (
+    // The home anchor (`:298-302`): a homeless NPC judges from its centre,
+    // otherwise from its home tile (`home == None` is the `(-1,-1)` default).
+    // A08-0068: homelessness is `npc.homeless` alone, NOT `home == None`.
+    let (home_x, home_y) = if npc.homeless {
+        (
             (npc.x + npc.size().0 * 0.5) / 16.0,
             (npc.y + npc.size().1 * 0.5) / 16.0,
-            true,
-        ),
+        )
+    } else {
+        match npc.home {
+            Some((hx, hy)) => (hx as f32, hy as f32),
+            None => (-1.0, -1.0),
+        }
     };
 
-    // `:107-114`: the homelessness and the 120-tile distance both push the
-    // sentinel 1000 (the clamp floor at `:178` lands it on the 1.5
-    // ceiling — the vanilla's "crazy" prices ARE the ceiling).
-    if homeless {
+    // `:107-114`: `RuinMoodIfHomeless` reads `npc.homeless` alone; a fresh /
+    // sentinel-loaded NPC with `home == None` and `homeless == false` is NOT
+    // homeless — `IsFarFromHome` then measures its `(-1,-1)` home tile. The
+    // broken/distant home both push the sentinel 1000 (the clamp floor at
+    // `:178` lands it on the 1.5 ceiling — the vanilla's "crazy" prices ARE
+    // the ceiling).
+    if npc.homeless {
         flags.push(MoodFlag::NoHome);
         adjustment = 1000.0;
     } else {
@@ -451,12 +459,16 @@ pub fn process_mood(
         if !crowd_neighbor_counts(net_id, oid) {
             continue;
         }
-        let (ox, oy) = match other.home {
-            Some((hx, hy)) => (hx as f32, hy as f32),
-            None => (
-                (other.x + other.size().0 * 0.5) / 16.0,
-                (other.y + other.size().1 * 0.5) / 16.0,
-            ),
+        // `:312-316`: a homeless neighbor measures from its centre, else its
+        // home tile (`home == None` is the `(-1,-1)` default) — A08-0069.
+        let (ox, oy) = if other.homeless {
+            let c = other.center();
+            (c.0 / 16.0, c.1 / 16.0)
+        } else {
+            match other.home {
+                Some((hx, hy)) => (hx as f32, hy as f32),
+                None => (-1.0, -1.0),
+            }
         };
         let dist = ((home_x - ox).powi(2) + (home_y - oy).powi(2)).sqrt();
         if dist < 25.0 {
@@ -687,11 +699,11 @@ fn npc_full_name_by_id(all_npcs: &[crate::npc::Npc], id: i32) -> String {
 
 /// `NPC.CanShowHomelessText` (`NPC.cs:96415-96428`): the homeless NPC
 /// that is not the Old Man (37) / Travelling Merchant (368) / Skeleton
-/// Merchant (453). The port's homeless stand-in is `home == None` (the
-/// `Npc.homeless` field); the exclusion set rides the vanilla net ids.
+/// Merchant (453), read from `Npc.homeless` alone (A08-0068); the
+/// exclusion set rides the vanilla net ids.
 pub fn can_show_homeless_text(npc: Option<&crate::npc::Npc>) -> bool {
     match npc {
-        Some(n) => (n.homeless || n.home.is_none()) && !matches!(n.kind.net_id(), 37 | 368 | 453),
+        Some(n) => n.homeless && !matches!(n.kind.net_id(), 37 | 368 | 453),
         None => false,
     }
 }
@@ -1025,6 +1037,7 @@ mod tests {
         let w = forest_world();
         let mut guide = Npc::spawn_guide(&w, 500).expect("the guide spawns");
         guide.home = None;
+        guide.homeless = true; // A08-0068: homelessness is `npc.homeless` alone
         guide.hp = guide.max_hp;
         let mood = process_mood(
             &w,
@@ -1036,6 +1049,32 @@ mod tests {
         );
         assert!((mood.multiplier - 1.5).abs() < 0.001);
         assert!(mood.flags.contains(&MoodFlag::NoHome));
+    }
+
+    /// A08-0068 — `ShopHelper.RuinMoodIfHomeless` (`:332-339`) /
+    /// `IsFarFromHome` (`:341-351`): `home == None` (a fresh or sentinel
+    /// `(-1,-1)` record) with `homeless == false` is NOT homeless; it gets
+    /// `FarFromHome` (the `(-1,-1)` home tile is > 120 tiles away), still the
+    /// 1.5 ceiling — and `CanShowHomelessText` is false (no Housing button).
+    #[test]
+    fn a08_0068_home_none_not_homeless_is_far_from_home() {
+        let w = forest_world();
+        let mut guide = Npc::spawn_guide(&w, 500).expect("the guide spawns");
+        guide.home = None;
+        guide.homeless = false;
+        guide.hp = guide.max_hp;
+        let mood = process_mood(
+            &w,
+            std::slice::from_ref(&guide),
+            &guide,
+            (500.0 * 16.0, 110.0 * 16.0),
+            false,
+            &mut tr_core::UnifiedRandom::new(0),
+        );
+        assert!((mood.multiplier - 1.5).abs() < 0.001);
+        assert!(mood.flags.contains(&MoodFlag::FarFromHome));
+        assert!(!mood.flags.contains(&MoodFlag::NoHome));
+        assert!(!can_show_homeless_text(Some(&guide)));
     }
 
     #[test]
@@ -1227,6 +1266,7 @@ mod tests {
         w.seeds.insert(tr_core::seeds::SeedFlags::REMIX);
         let mut guide = Npc::spawn_guide(&w, 500).expect("the guide spawns");
         guide.home = None; // homeless — would be the 1.5 ceiling on classic
+        guide.homeless = true;
         guide.hp = guide.max_hp;
         let mood = process_mood(
             &w,
@@ -1538,6 +1578,7 @@ mod tests {
         let w = forest_world();
         let mut guide = Npc::spawn_guide(&w, 500).expect("the guide spawns");
         guide.home = None;
+        guide.homeless = true; // A08-0068: the NoHome sentinel
         guide.hp = guide.max_hp;
         let mood = process_mood(
             &w,
@@ -1554,6 +1595,44 @@ mod tests {
             AffectionLevel::Like,
             BiomeKind::Forest
         )));
+    }
+
+    /// A08-0069 — `GetNearbyResidentNPCs` (`ShopHelper.cs:312-316`): a
+    /// neighbor with `homeless == true` measures from its CENTRE even when a
+    /// stale `home = Some(...)` pair survives. Here three housed neighbors
+    /// sit at home (within_house = 3), and the fourth is homeless with a
+    /// stale home 100 tiles away but its centre 1 tile from the talker:
+    /// C# counts 4 in the house → DislikeCrowded; the old `other.home` anchor
+    /// counted 3 house + 1 village → no crowd flag.
+    #[test]
+    fn a08_0069_homeless_neighbor_measured_from_center() {
+        let w = forest_world();
+        let mut all = vec![housed_guide(&w, (500, 120))];
+        for kind in [NpcKind::Merchant, NpcKind::Nurse, NpcKind::Clothier] {
+            let mut n = Npc::new(kind, 500.0 * 16.0, 120.0 * 16.0, 1, 0.0);
+            n.hp = n.max_hp;
+            n.home = Some((500, 120));
+            n.homeless = false;
+            all.push(n);
+        }
+        let mut stray = Npc::new(NpcKind::Guide, 501.0 * 16.0, 120.0 * 16.0, 1, 0.0);
+        stray.hp = stray.max_hp;
+        stray.home = Some((600, 120)); // stale home, 100 tiles away
+        stray.homeless = true; // ... but homeless: anchor = centre (501, 120)
+        all.push(stray);
+        let mood = process_mood(
+            &w,
+            &all,
+            &all[0],
+            (500.0 * 16.0, 110.0 * 16.0),
+            false,
+            &mut tr_core::UnifiedRandom::new(0),
+        );
+        assert!(
+            mood.flags.contains(&MoodFlag::DislikeCrowded),
+            "the homeless neighbor counts near its centre: {:?}",
+            mood.flags
+        );
     }
 
     /// W4-g58 witnesses — the DATA tables against the C# source rows.
@@ -2212,17 +2291,25 @@ mod tests {
             assert_eq!(report, format!("{expected} "));
         }
 
-        /// `CanShowHomelessText` (`NPC.cs:96415-96428`): homeless + not
-        /// 37/368/453; a housed NPC never shows it.
+        /// `CanShowHomelessText` (`NPC.cs:96415-96428`): `NPC.homeless` +
+        /// not 37/368/453; `home == None` alone is NOT homeless (A08-0068).
         #[test]
         fn the_homeless_text_gate() {
             let mut g = crate::npc::Npc::new(NpcKind::Guide, 0.0, 0.0, 1, 0.0);
             g.home = None;
+            g.homeless = false;
+            assert!(!can_show_homeless_text(Some(&g)));
+            g.homeless = true;
             assert!(can_show_homeless_text(Some(&g)));
+            // A stale home pair does not clear the flag (`NPC.homeless` alone).
             g.home = Some((10, 10));
+            assert!(can_show_homeless_text(Some(&g)));
+            g.home = None;
+            g.homeless = false;
             assert!(!can_show_homeless_text(Some(&g)));
             let mut tm = crate::npc::Npc::new(NpcKind::TravellingMerchant, 0.0, 0.0, 1, 0.0);
             tm.home = None;
+            tm.homeless = true;
             assert!(!can_show_homeless_text(Some(&tm)), "368 excluded (`:96423`)");
             assert!(!can_show_homeless_text(None), "npcIndex < 0 (`:96418`)");
         }

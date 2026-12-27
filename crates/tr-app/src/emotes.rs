@@ -407,6 +407,42 @@ pub fn build_groups(gates: &EmoteGates) -> Vec<EmoteGroup> {
     groups
 }
 
+/// A08-0323 — `UIEmotesMenu`'s scrollbar attach latch
+/// (`UIEmotesMenu.cs:28,285-303`): `_isScrollbarAttached` starts false while
+/// `InitializePage` leaves the list at `Width(-25, 1)` (`:63`); `Recalculate`
+/// attaches when the scrollbar can scroll (width stays `-25`), and on the
+/// attached -> not-scrollable edge removes the bar and sets the list to
+/// `Width(0, 1)` (`:289-294`) until a later re-attach restores `-25`
+/// (`:295-300`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollbarState {
+    /// `_isScrollbarAttached == false` before any attach: list width `-25`.
+    #[default]
+    NeverAttached,
+    /// `_isScrollbarAttached == true`: list width `-25`.
+    Attached,
+    /// Attached, then `!CanScroll`: list width `0` (widened by 25 px).
+    Detached,
+}
+
+impl ScrollbarState {
+    /// One `UIEmotesMenu.Recalculate` pass (`UIEmotesMenu.cs:287-301`).
+    pub fn recalc(self, can_scroll: bool) -> Self {
+        match (self, can_scroll) {
+            (ScrollbarState::Attached, false) => ScrollbarState::Detached,
+            (ScrollbarState::NeverAttached | ScrollbarState::Detached, true) => {
+                ScrollbarState::Attached
+            }
+            (state, _) => state,
+        }
+    }
+
+    /// The list's `Width(0, 1)` detach latch (`UIEmotesMenu.cs:293`).
+    pub fn detached(self) -> bool {
+        matches!(self, ScrollbarState::Detached)
+    }
+}
+
 /// The bubble state — one `EmoteBubble` instance (the by-ID map folds to a
 /// list; the cap mirrors `byID`'s unbounded growth bounded by the
 /// lifetimes).
@@ -452,12 +488,17 @@ pub struct EmoteSystem {
     /// (`UIEmotesMenu.cs:90-97`), rebuilt on every open from the downed
     /// flags — the page the draw/hit/scroll all read.
     pub groups: Vec<EmoteGroup>,
+    /// A08-0323 — `UIEmotesMenu._isScrollbarAttached` and its list-width
+    /// latch (`UIEmotesMenu.cs:28,63,285-303`), advanced each tick by
+    /// `App::clamp_emote_scroll`; starts un-attached on every open.
+    pub scrollbar_state: ScrollbarState,
     /// The shared `EmoteButton._frameCounter` (`EmoteButton.cs:20`,
     /// `UpdateFrame` `:38-44`): every button on the page ticks the same
     /// 0..19 counter (the page is rebuilt on open, so they all start at 0
-    /// together — `UIEmotesMenu.OnActivate` `:30-44`). The port rides the
-    /// world step (`update_all`) instead of the UI update; the wheel is
-    /// only reachable in-game where the world keeps stepping.
+    /// together — `UIEmotesMenu.OnActivate` `:30-44`). A08-0238: ticked by
+    /// [`Self::update_buttons`] from the UI update (`Main.UpdateUIStates`
+    /// `:17314` -> `EmoteButton.Update` `:46-50`), not by the world-step
+    /// `EmoteBubble.UpdateAll` — so the blink keeps running on a paused frame.
     pub button_tick: i32,
     /// The hovered cell (`EmoteButton._hovered`, `MouseOver`/`MouseOut`
     /// `:78-89`) - the port's hover-edge tracker for the sound-12 cue
@@ -552,6 +593,7 @@ impl EmoteSystem {
         self.back_faded = false;
         self.scroll_handle_hover = false;
         self.scroll_dragging = false;
+        self.scrollbar_state = ScrollbarState::NeverAttached;
     }
 
     /// [`open_with`](Self::open_with) with every gate closed — the fresh
@@ -571,6 +613,7 @@ impl EmoteSystem {
         self.back_faded = false;
         self.scroll_handle_hover = false;
         self.scroll_dragging = false;
+        self.scrollbar_state = ScrollbarState::NeverAttached;
     }
 
     /// The wheel scroll (`UIList.ScrollWheel`, `UIList.cs:109-114`:
@@ -715,8 +758,10 @@ impl EmoteSystem {
     /// state. `OnBubbleChange` fires either way (`:3531`). `local_id` is
     /// the receiving client's slot — a kind-1 anchor on it is the local
     /// player (the anchor rebuild is `MessageBuffer.cs:3488-3514`). The C#
-    /// `byID` keys the raw signed int, so a negative wire id is ignored here
-    /// instead of aliasing bubble 0.
+    /// `byID` (`Dictionary<int, EmoteBubble>`) keys the raw signed int and
+    /// would store a negative wire id under its own key; the port's bubble
+    /// ids are `u32`, so a negative id is dropped as a deliberate hardening
+    /// deviation for malformed/overflowed `91` ids (A08-0236).
     pub fn upsert_net(&mut self, b: &crate::net::EmoteBubble, local_id: u16) {
         if b.id < 0 {
             return;
@@ -747,8 +792,10 @@ impl EmoteSystem {
     }
 
     /// The `91` removal arm (`MessageBuffer.cs:3490-3495`): the id leaves
-    /// the by-ID map. `byID` keys the raw signed int, so a negative id is
-    /// ignored instead of aliasing bubble 0 (`Remove(-1)` is a no-op in C#).
+    /// the by-ID map. C# removes `byID[num244]` verbatim (a negative key
+    /// would remove a negative-keyed entry); the port drops negative ids as
+    /// a deliberate hardening deviation for malformed/overflowed `91` ids
+    /// (A08-0236).
     pub fn remove_net(&mut self, id: i32) {
         if id < 0 {
             return;
@@ -759,8 +806,9 @@ impl EmoteSystem {
     /// `EmoteBubble.UpdateAll` (`:43-62`) over `Update` (`:139-149`): the
     /// lifetime tick with the short-circuit frame advance (`--lifeTime > 0
     /// && ++frameCounter >= 8`, `frameSpeed = 8` `:29`) and the expired
-    /// cleanup. Also drives the wheel buttons' shared 20-tick frame counter
-    /// (`EmoteButton.UpdateFrame` `:38-44`).
+    /// cleanup. A08-0238: does NOT tick the wheel buttons — their
+    /// `EmoteButton.Update` (`EmoteButton.cs:46-50`) belongs to the UI update
+    /// (`Self::update_buttons`), above the pause gate.
     pub fn update_all(&mut self) {
         for b in &mut self.bubbles {
             b.life_time -= 1;
@@ -776,6 +824,18 @@ impl EmoteSystem {
             }
         }
         self.bubbles.retain(|b| b.life_time > 0);
+    }
+
+    /// `EmoteButton.Update` -> `UpdateFrame` (`EmoteButton.cs:38-50`), called
+    /// from `Main.UpdateUIStates` (`Main.cs:17314`) -> `InGameUI.Update`
+    /// (`:17775`) on every accepted non-capturing update, above the
+    /// focus/pause returns — so the wheel buttons keep blinking while the
+    /// world is paused (`A08-0238`). Buttons exist only while the wheel is
+    /// open (`open_with` rebuilds them at 0, `UIEmotesMenu.OnActivate`).
+    pub fn update_buttons(&mut self) {
+        if !self.menu_open {
+            return;
+        }
         self.button_tick += 1;
         if self.button_tick >= 20 {
             self.button_tick = 0;
@@ -834,8 +894,11 @@ pub fn bubble_unflips(emote: i32, flip: bool) -> bool {
 /// argument and compares `Value`/`EnglishValue`).
 pub fn resolve(arg: &str) -> Option<i32> {
     // `int.TryParse` (`EmojiCommand.cs:54`) uses `NumberStyles.Integer`,
-    // which allows leading/trailing whitespace: `" 4"` resolves to 4.
-    if let Ok(id) = arg.trim().parse::<i32>() {
+    // whose leading/trailing whitespace is only the ASCII set U+0009..U+000D
+    // and U+0020 (NOT Unicode whitespace: `str::trim` would also accept an
+    // NBSP/ideographic space and play an emote C# rejects) — A08-0239.
+    let trimmed = arg.trim_matches(|c: char| matches!(c, '\u{0009}'..='\u{000D}' | ' '));
+    if let Ok(id) = trimmed.parse::<i32>() {
         return (0..EMOTE_COUNT).contains(&id).then_some(id);
     }
     // `LocalizedText.EqualsCommand` (`LocalizedText.cs:176-184`):
@@ -921,18 +984,155 @@ pub fn seasonal_help_text_gate(w: &tr_core::World, help_text: i32) -> Option<&'s
     None
 }
 
+/// The per-player values `EmoteBubble.PickNPCEmote`'s probes read from
+/// `Player plr = Main.player[Player.FindClosest(anchor.Center, 0, 0)]`
+/// (`EmoteBubble.cs:241`), resolved once from either the local session
+/// player + `SceneMetrics` or a `remote_players` snapshot (zones from
+/// `36 SyncPlayerZone`, buffs from `50 PlayerBuffs`, held item from
+/// `5 SyncEquipment`). A08-0065.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NpcEmotePlayer {
+    pub x: f32,
+    pub y: f32,
+    pub center_x: f32,
+    pub center_y: f32,
+    pub hp: i32,
+    pub stat_life_max2: i32,
+    pub on_fire: bool,
+    pub on_fire2: bool,
+    pub poisoned: bool,
+    pub held_item_kind: i32,
+    pub zone_hallow: bool,
+    pub zone_corrupt: bool,
+    pub zone_crimson: bool,
+    pub zone_jungle: bool,
+    pub zone_snow: bool,
+    pub zone_desert: bool,
+}
+
+impl NpcEmotePlayer {
+    /// The local session player: `Player.Center` + the live `SceneMetrics`
+    /// zone flags (the per-tick `Player.cs:16803-16809` copy).
+    pub fn from_local(
+        p: &crate::player::Player,
+        scene: &tr_core::scene::SceneMetrics,
+    ) -> Self {
+        let (center_x, center_y) = p.center();
+        Self {
+            x: p.x,
+            y: p.y,
+            center_x,
+            center_y,
+            hp: p.hp,
+            stat_life_max2: p.stat_life_max2,
+            on_fire: p.on_fire,
+            on_fire2: p.on_fire2,
+            poisoned: p.poisoned,
+            held_item_kind: p.held_item_kind as i32,
+            zone_hallow: scene.zone_hallow,
+            zone_corrupt: scene.zone_corrupt,
+            zone_crimson: scene.zone_crimson,
+            zone_jungle: scene.zone_jungle,
+            zone_snow: scene.zone_snow,
+            zone_desert: scene.zone_desert,
+        }
+    }
+
+    /// A synced remote peer (`PlayerNet`). `onFire`/`onFire2`/`poisoned`
+    /// mirror `Player.UpdateBuffs`' buff ids 24/39/20 (`Player.cs:11790-
+    /// 11845`); the zone bits are the `Player.cs:3426-3575` getters
+    /// (`zone1[1]` Corrupt, `[2]` Hallow, `[4]` Jungle, `[5]` Snow,
+    /// `[6]` Crimson, `zone2[5]` Desert).
+    pub fn from_peer(peer: &crate::net::PlayerNet) -> Self {
+        let (_, _, w, h) = peer.hitbox();
+        let held_slot = (peer.selected as u8).min(58);
+        let held = peer
+            .inventory
+            .get(&(held_slot as i16))
+            .filter(|it| it.kind > 0 && it.stack > 0)
+            .map_or(0, |it| it.kind as i32);
+        Self {
+            x: peer.x,
+            y: peer.y,
+            center_x: peer.x + (w / 2) as f32,
+            center_y: peer.y + (h / 2) as f32,
+            hp: peer.hp,
+            stat_life_max2: peer.stat_life_max2,
+            on_fire: peer.buffs.contains(&24),
+            on_fire2: peer.buffs.contains(&39),
+            poisoned: peer.buffs.contains(&20),
+            held_item_kind: held,
+            zone_hallow: peer.zone.zone1.get(2),
+            zone_corrupt: peer.zone.zone1.get(1),
+            zone_crimson: peer.zone.zone1.get(6),
+            zone_jungle: peer.zone.zone1.get(4),
+            zone_snow: peer.zone.zone1.get(5),
+            zone_desert: peer.zone.zone2.get(5),
+        }
+    }
+}
+
+/// `Player.FindClosest(anchor.Center, 0, 0)` (`Player.cs:4937-4962`) over
+/// the local session slot and the synced `remote_players` peers: the first
+/// active slot is the fallback, then the nearest `active && !dead` player
+/// by Manhattan centre distance (strict `<` in ascending slot order wins
+/// ties). A08-0065.
+pub fn nearest_npc_emote_player(
+    local: &crate::player::Player,
+    scene: &tr_core::scene::SceneMetrics,
+    remote_players: &std::collections::HashMap<u32, crate::net::PlayerNet>,
+    local_id: u32,
+    anchor_center: (f32, f32),
+) -> NpcEmotePlayer {
+    // Single-player fast path: the local slot is the only active player, so
+    // `FindClosest` returns it (even when dead: the first-active fallback).
+    if remote_players
+        .keys()
+        .all(|&id| id == local_id || id >= 255)
+    {
+        return NpcEmotePlayer::from_local(local, scene);
+    }
+    let mut slots: Vec<(u32, NpcEmotePlayer, bool)> =
+        Vec::with_capacity(1 + remote_players.len());
+    if local_id < 255 {
+        slots.push((local_id, NpcEmotePlayer::from_local(local, scene), local.dead));
+    }
+    for (&id, peer) in remote_players {
+        if id == local_id || id >= 255 {
+            continue;
+        }
+        slots.push((id, NpcEmotePlayer::from_peer(peer), peer.dead || peer.hp <= 0));
+    }
+    slots.sort_unstable_by_key(|s| s.0);
+    let mut best_i = 0usize;
+    let mut best = -1.0f32;
+    for (i, (_, view, dead)) in slots.iter().enumerate() {
+        if *dead {
+            continue;
+        }
+        let d = (view.center_x - anchor_center.0).abs()
+            + (view.center_y - anchor_center.1).abs();
+        if best == -1.0 || d < best {
+            best = d;
+            best_i = i;
+        }
+    }
+    slots.get(best_i).map(|s| s.1).unwrap_or_default()
+}
+
 /// The live-world snapshot `EmoteBubble.PickNPCEmote` (`EmoteBubble.cs:239-1009`)
-/// probes read. `player` stands in for `Main.player[Player.FindClosest(anchor.Center,
-/// 0, 0)]` (the port's single session player, the world_sim slot-0 convention).
+/// probes read. `player` is the `Player.FindClosest(anchor.Center, 0, 0)`
+/// result (see [`nearest_npc_emote_player`], A08-0065); `expert_mode` is
+/// `Main.expertMode` (`Main.cs:2899`, the emote-59 gate, A08-0066).
 pub struct NpcEmoteProbe<'a> {
     pub world: &'a tr_core::World,
-    pub player: &'a crate::player::Player,
+    pub player: NpcEmotePlayer,
     pub npcs: &'a [crate::npc::Npc],
-    pub scene: &'a tr_core::scene::SceneMetrics,
     /// `BirthdayParty.PartyIsUp` (`world_events::party_is_up`).
     pub party_is_up: bool,
     /// `Main.cloudBGActive` (the live cloud-field mirror).
     pub cloud_bg_active: f32,
+    pub expert_mode: bool,
 }
 
 /// `EmoteBubble.PickNPCEmote` (`EmoteBubble.cs:239-299`): the probe list order
@@ -1065,21 +1265,21 @@ fn probe_biomes(list: &mut Vec<i32>, p: &NpcEmoteProbe) {
         list.push(31);
     } else if py16 > w.rock_layer {
         list.push(30);
-    } else if p.scene.zone_hallow {
+    } else if p.player.zone_hallow {
         list.push(27);
-    } else if p.scene.zone_corrupt {
+    } else if p.player.zone_corrupt {
         list.push(26);
-    } else if p.scene.zone_crimson {
+    } else if p.player.zone_crimson {
         list.push(25);
-    } else if p.scene.zone_jungle {
+    } else if p.player.zone_jungle {
         list.push(24);
-    } else if p.scene.zone_snow {
+    } else if p.player.zone_snow {
         list.push(32);
     } else if py16 < w.world_surface
         && (p.player.x < 4000.0 || p.player.x > (16 * (w.width - 250)) as f32)
     {
         list.push(29);
-    } else if p.scene.zone_desert {
+    } else if p.player.zone_desert {
         list.push(28);
     } else {
         list.push(23);
@@ -1217,7 +1417,10 @@ fn probe_bosses(list: &mut Vec<i32>, p: &NpcEmoteProbe, rng: &mut tr_core::Unifi
         list.push(52);
         list.push(53);
     }
-    if w.downed_pirates && w.game_mode >= 1 {
+    // A08-0066 / `EmoteBubble.cs:662-665`: `NPC.downedPirates &&
+    // Main.expertMode` (`Main.cs:2899`: `Difficulty >= Expert`, which
+    // includes the For-the-Worthy +1 and the Journey slider override).
+    if w.downed_pirates && p.expert_mode {
         list.push(59);
     }
     if w.downed_martians {
@@ -1257,7 +1460,7 @@ fn probe_debuffs(
     rng: &mut tr_core::UnifiedRandom,
 ) {
     let w = p.world;
-    let center_y = p.player.center().1;
+    let center_y = p.player.center_y;
     if center_y > (w.height as f32 * 16.0 - 3200.0)
         || p.player.on_fire
         || anchor.buffs.has_buff(24)
@@ -1268,7 +1471,7 @@ fn probe_debuffs(
     if rng.next_max(2) == 0 {
         list.push(11);
     }
-    if p.player.poisoned || anchor.buffs.has_buff(20) || p.scene.zone_jungle {
+    if p.player.poisoned || anchor.buffs.has_buff(20) || p.player.zone_jungle {
         list.push(8);
     }
     if p.player.held_item_kind == 215 || rng.next_max(3) == 0 {
@@ -1321,7 +1524,7 @@ fn probe_weather(list: &mut Vec<i32>, p: &NpcEmoteProbe) {
             list.push(5);
         }
         list.push(4);
-        if p.scene.zone_snow {
+        if p.player.zone_snow {
             list.push(98);
         }
         if p.player.x < 4000.0
@@ -1333,7 +1536,7 @@ fn probe_weather(list: &mut Vec<i32>, p: &NpcEmoteProbe) {
     } else {
         list.push(95);
     }
-    if p.scene.zone_hallow {
+    if p.player.zone_hallow {
         list.push(6);
     }
 }
@@ -1562,24 +1765,52 @@ mod tests {
         // `EmoteButton.UpdateFrame` (`:38-44`) + `GetFrame` (`:32-36`):
         // `++_frameCounter >= 20` wraps; frame 1 while `>= 10`. The wheel's
         // buttons share the counter (the page rebuild starts them all at 0).
+        // A08-0238: the tick belongs to `EmoteButton.Update` (UI update),
+        // not to `EmoteBubble.UpdateAll`, so drive `update_buttons`.
         let mut sys = EmoteSystem::default();
         sys.open();
         assert_eq!(sys.button_frame(), 0);
         for _ in 0..10 {
-            sys.update_all();
+            sys.update_buttons();
         }
         assert_eq!(sys.button_frame(), 1);
         for _ in 0..10 {
-            sys.update_all();
+            sys.update_buttons();
         }
         assert_eq!(sys.button_tick, 0);
         assert_eq!(sys.button_frame(), 0);
         // Each open rebuilds the page (`UIEmotesMenu.OnActivate` `:30-44`).
         for _ in 0..12 {
-            sys.update_all();
+            sys.update_buttons();
         }
         sys.open();
         assert_eq!(sys.button_frame(), 0);
+    }
+
+    /// A08-0238 — `EmoteButton.Update` (`EmoteButton.cs:38-50`) runs from the
+    /// UI update (`Main.UpdateUIStates` `Main.cs:17314`), independent of
+    /// `EmoteBubble.UpdateAll` (`:17415-17418`, gated by `!gamePaused`).
+    #[test]
+    fn a08_0238_button_tick_is_independent_of_bubble_update() {
+        let mut sys = EmoteSystem::default();
+        // Closed wheel: no buttons exist, `update_buttons` leaves the counter.
+        sys.update_buttons();
+        assert_eq!(sys.button_tick, 0);
+        sys.open();
+        // World-step bubble updates never move the button counter any more.
+        for _ in 0..25 {
+            sys.update_all();
+        }
+        assert_eq!(sys.button_tick, 0, "update_all no longer ticks buttons");
+        // UI updates move it (10 -> frame 1, 20 -> wraps to 0).
+        for _ in 0..10 {
+            sys.update_buttons();
+        }
+        assert_eq!(sys.button_frame(), 1);
+        for _ in 0..10 {
+            sys.update_buttons();
+        }
+        assert_eq!(sys.button_tick, 0);
     }
 
     #[test]
@@ -1608,6 +1839,31 @@ mod tests {
         // case-sensitive comparison rejects the key form either way.
         assert_eq!(resolve("EmojiName.EmotionLove"), None);
         assert_eq!(resolve("emojiname.emotionlove"), None);
+    }
+
+    /// A08-0239 — `int.TryParse(message.Text, out result)`
+    /// (`EmojiCommand.cs:54`) uses `NumberStyles.Integer`, which trims only
+    /// the ASCII whitespace U+0009..U+000D and U+0020; a Unicode-space-padded
+    /// number (NBSP U+00A0, ideographic U+3000) fails TryParse and then the
+    /// name table, so C# resolves nothing.
+    #[test]
+    fn a08_0239_resolve_numeric_trims_only_ascii_integer_whitespace() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        assert_eq!(resolve("4"), Some(4));
+        assert_eq!(resolve(" 4 "), Some(4));
+        assert_eq!(resolve("\t\r\n\x0b\x0c4"), Some(4), "U+0009..U+000D allowed");
+        assert_eq!(resolve("+4"), Some(4), "optional sign");
+        assert_eq!(resolve("4\u{00A0}"), None, "NBSP is not NumberStyles.Integer white");
+        assert_eq!(resolve("\u{00A0}4"), None);
+        assert_eq!(resolve("\u{3000}4"), None, "ideographic space rejected");
+        assert_eq!(resolve("\u{2003}4"), None, "em space rejected");
+        // The name branch still compares the untrimmed argument.
+        let love = crate::lang::text("EmojiName.EmotionLove");
+        assert_eq!(resolve(&love), Some(0));
+        assert_eq!(resolve(&format!(" {love} ")), None);
     }
 
     #[test]
@@ -1885,5 +2141,77 @@ mod tests {
         assert_eq!(resolve("HEART"), Some(0), "argument lower-cased");
         assert_eq!(resolve("сердце"), Some(0), "localized Value");
         crate::lang::set_language(tr_core::localization::GameCulture::English);
+    }
+
+    #[test]
+    fn a08_0066_probe_bosses_pirate_emote_requires_expert_mode() {
+        // `EmoteBubble.cs:662-665`: `NPC.downedPirates && Main.expertMode`
+        // (not `game_mode >= 1`: FTW adds +1 to Difficulty, Journey reads
+        // the slider override).
+        let mut w = tr_core::World::new("t".into(), 10, 10);
+        w.downed_pirates = true;
+        let npcs: [crate::npc::Npc; 0] = [];
+        let mut probe = NpcEmoteProbe {
+            world: &w,
+            player: NpcEmotePlayer::default(),
+            npcs: &npcs[..],
+            party_is_up: false,
+            cloud_bg_active: 0.0,
+            expert_mode: false,
+        };
+        let mut rng = tr_core::UnifiedRandom::new(0);
+        let mut list = Vec::new();
+        probe_bosses(&mut list, &probe, &mut rng);
+        assert!(!list.contains(&59), "non-expert: no pirate-ship emote");
+        probe.expert_mode = true;
+        let mut rng = tr_core::UnifiedRandom::new(0);
+        let mut list = Vec::new();
+        probe_bosses(&mut list, &probe, &mut rng);
+        assert!(list.contains(&59), "expert: pirate-ship emote joins the list");
+    }
+
+    #[test]
+    fn a08_0065_nearest_emote_player_matches_find_closest() {
+        // `Player.cs:4937-4962`: first active slot fallback, then the
+        // nearest `active && !dead` player by Manhattan centre distance
+        // (ascending slot order wins ties).
+        let w = tr_core::World::new("t".into(), 10, 10);
+        let mut local = crate::player::Player::spawn(&w);
+        local.x = 0.0;
+        local.y = 0.0;
+        local.dead = false;
+        let mut scene = tr_core::scene::SceneMetrics::new();
+        scene.zone_snow = true;
+        let mut peer = crate::net::PlayerNet::default();
+        peer.id = 5;
+        peer.x = 900.0;
+        peer.y = 900.0;
+        peer.hp = 100;
+        peer.stat_life_max2 = 100;
+        peer.dead = false;
+        peer.zone.zone1.set(2, true); // ZoneHallow
+        peer.buffs.push(20); // poisoned
+        let mut remotes = std::collections::HashMap::new();
+        remotes.insert(5u32, peer);
+
+        // Anchor next to the peer: the peer is the FindClosest winner and
+        // its synced flags feed the probes.
+        let view = nearest_npc_emote_player(&local, &scene, &remotes, 0, (910.0, 921.0));
+        assert_eq!(view.x, 900.0, "peer position");
+        assert!(view.zone_hallow, "peer zone1[2] = ZoneHallow");
+        assert!(view.poisoned, "peer buff 20 = poisoned");
+
+        // Anchor next to the local player: the session player wins and
+        // carries the live SceneMetrics zones.
+        let view = nearest_npc_emote_player(&local, &scene, &remotes, 0, (10.0, 21.0));
+        assert_eq!(view.x, 0.0);
+        assert!(view.zone_snow);
+        assert!(!view.zone_hallow);
+
+        // A dead peer is skipped by the scan (the active local player wins
+        // even next to the dead peer).
+        remotes.get_mut(&5).unwrap().dead = true;
+        let view = nearest_npc_emote_player(&local, &scene, &remotes, 0, (910.0, 921.0));
+        assert_eq!(view.x, 0.0);
     }
 }

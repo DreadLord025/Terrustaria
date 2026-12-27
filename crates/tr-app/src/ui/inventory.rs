@@ -25,7 +25,7 @@ use crate::item::{ItemSlot, INV};
 // ---------------------------------------------------------------------------
 
 /// `Main.cs:42103`: `Main.inventoryScale = 0.85f` for the grid and equipment.
-const INVENTORY_SCALE: f32 = 0.85;
+pub(crate) const INVENTORY_SCALE: f32 = 0.85;
 /// `Main.cs:42846`: `Main.inventoryScale = 0.6f` for the coin column.
 const COIN_SCALE: f32 = 0.6;
 /// `Main.cs:42864`: `Main.inventoryScale = 0.6f` for the ammo column.
@@ -75,9 +75,11 @@ fn label_width_ratio(
 }
 
 /// `Main.cs:42845,42863`: `y = 84 + (v2.Y - v2.Y * num66) / 2`, where `v2`
-/// is the English label's measured height.
-fn label_fit_y(lookups: &assets::Lookups, ratio: f32) -> f32 {
-    let h = text::line_height(lookups);
+/// is the English label's measured height (`MeasureString(english).Y`, with
+/// the glyph `Padding.Height` floor — A08-0390).
+fn label_fit_y(lookups: &assets::Lookups, english: &str, ratio: f32) -> f32 {
+    let h = text::ui_font_text_height(lookups, english, 1.0)
+        .unwrap_or_else(|| text::line_height(lookups));
     84.0 + (h - h * ratio) * 0.5
 }
 
@@ -88,11 +90,12 @@ pub(crate) fn label_color(pulse: super::UiPulse) -> [f32; 4] {
 }
 
 /// `UI/ChestUI.cs:154-156`: the chest/bank title is
-/// `White * (1 - (255 - mouseTextColor)/255 * 0.5)` with `A = 255` — RGB
-/// 222..255, opaque (unlike the inventory labels). K1-16 review fix.
+/// `White * (1 - (255 - mouseTextColor)/255 * 0.5)` in XNA byte space (each
+/// `Color * float` truncates the channel to a byte) with `A = 255` — RGB
+/// 222..255, opaque (unlike the inventory labels). K1-16 review fix;
+/// A08-0310 byte truncation.
 pub(crate) fn chest_label_color(pulse: super::UiPulse) -> [f32; 4] {
-    let factor = 1.0 - (1.0 - pulse.text) * 0.5;
-    [factor, factor, factor, 1.0]
+    chest::text_pulse_color(pulse, false)
 }
 
 /// `Main.ChestOrShopUIVisible` (`Main.cs:3151-3165`): the modern crafting UI
@@ -263,19 +266,19 @@ fn equip_tint(context: i32, inv_back: [f32; 4], loadout: usize, flash: f32) -> [
     let c = LOADOUT_SLOT_COLORS
         .get(loadout)
         .map_or([1.0, 1.0, 1.0], |row| row[idx]);
-    let base = [
-        c[0] * inv_back[0],
-        c[1] * inv_back[1],
-        c[2] * inv_back[2],
-        inv_back[3],
+    // A08-0334 / `ItemSlot.cs:2791`: `new Color(color.ToVector4() *
+    // Main.inventoryBack.ToVector4())` — the `Color(Vector4)` ctor quantises
+    // the product to bytes (clamp 0..1, `* 255` truncation), not a raw float.
+    let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
+    let base: [u8; 4] = [
+        q(c[0] * inv_back[0]),
+        q(c[1] * inv_back[1]),
+        q(c[2] * inv_back[2]),
+        q(inv_back[3]),
     ];
-    // `Color.Lerp(value, Color.White, num * num * num)` (`:2791`).
-    [
-        base[0] + (1.0 - base[0]) * flash,
-        base[1] + (1.0 - base[1]) * flash,
-        base[2] + (1.0 - base[2]) * flash,
-        base[3] + (1.0 - base[3]) * flash,
-    ]
+    // `Color.Lerp(value, Color.White, num * num * num)` (`:2791`) in XNA's
+    // byte space (`ui::color::lerp`).
+    super::color::tint(super::color::lerp(base, [255; 4], flash))
 }
 
 /// `ItemSlot.TryGetSlotColor` (`ItemSlot.cs:2805-2833`) raw RGB for the
@@ -356,7 +359,7 @@ pub enum HoverRef {
 }
 
 /// What the pointer is over after the panels were laid out.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct InventoryHit {
     pub hovered: Option<HoverRef>,
     /// `(x, y)` to pass to `chrome::draw_defense_counter`, i.e. the armour column
@@ -389,6 +392,23 @@ pub struct InventoryHit {
     /// `Main.cs:43033-43089`), -1 = none. Drives the `DoStatefulTickSound` 12
     /// cue and the `UI.LoadoutN` mouse text.
     pub loadout_hover: i32,
+}
+
+impl Default for InventoryHit {
+    fn default() -> Self {
+        Self {
+            hovered: None,
+            defense_anchor: None,
+            housing: None,
+            hide_pvp_icons: false,
+            buff_hover: None,
+            hover_ticks: 0,
+            // A08-0129 / `Main.cs:43054`: `int state = -1`. `DrawLoadoutButtons`
+            // only runs on the equipment page (`:42483`), so the housing/misc
+            // pages must leave this at -1 instead of claiming "Loadout 1".
+            loadout_hover: -1,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -552,6 +572,36 @@ pub fn equip_page_base_y(screen_h: f32, m_h: f32, extra: ExtraAccessoryShow) -> 
         BASE_ACCESSORY_SLOTS + extra.count(),
         INVENTORY_SCALE,
     )
+}
+
+/// `Main.DrawDefenseCounter`'s `(inventoryX, inventoryY)` anchor
+/// (`Main.cs:43235`, called at `:42510-42513` with `num42 = screenWidth - 64 -
+/// 28` and `num43 = (int)(num20 + lastRow*56*inventoryScale)` plus the 4 px
+/// lower-block shift): the armour column x and the defence counter's row,
+/// including the `_settingsButtonIsPushedToSide` row drop (`:42468-42475`).
+/// Shared by the inventory draw (`InventoryHit::defense_anchor`) and
+/// `App::mouse_interface_now`'s shield-hover claim (A08-0022).
+pub(crate) fn defense_anchor(
+    screen: Vec2,
+    m_h: f32,
+    player_dead: bool,
+    extra: ExtraAccessoryShow,
+) -> (f32, f32) {
+    let base_y = equip_page_base_y(screen.y, m_h, extra);
+    let armor_x = equip_column_x(EquipColumn::Armor, screen.x);
+    let mut last_row = (BASE_ACCESSORY_SLOTS + extra.count() - 1) as usize;
+    let (_pos, settings_pushed_to_side) = super::ingame_options::settings_button_pos(
+        screen,
+        m_h,
+        player_dead,
+        false,
+        extra.count(),
+        false,
+    );
+    if settings_pushed_to_side {
+        last_row = last_row.saturating_sub(1);
+    }
+    (armor_x, equip_row_y(base_y, last_row, true, INVENTORY_SCALE))
 }
 
 /// Every accessory tick of the equipment page as `(Player.armor index, rect)`,
@@ -966,8 +1016,11 @@ pub fn draw(
     // `Main.mapStyle` — the grid's rows-per-column thresholds add
     // `260 * (mapStyle == 1)` (`Main.cs:42402-42414`).
     map_style: i32,
-    // `PlayerInput.IgnoreMouseInterface` (`Main.cs:44474`): the misc page's
-    // `DrawBuffIcon` hover/cancel block is gated on it.
+    // `PlayerInput.IgnoreMouseInterface`: every `DrawInventory` slot probe
+    // (`Main.cs:42116` grid, `:42853` coins, `:42871` ammo, `:42320/:42353`
+    // misc ticks, `:42525/:42539/:42580/:42608` equipment, `:43494` trash,
+    // `ChestUI.cs:378` bank) and the misc page's `DrawBuffIcon` hover/cancel
+    // block (`Main.cs:44474`) are gated on it (A08-0130).
     ignore_mouse_interface: bool,
     // `Main.LocalPlayerHasPendingInventoryActions()` (`Main.cs:43731-43738`):
     // the quick-stack/sort buttons' hover gate (`:41842`/`:41878`) reads this,
@@ -980,7 +1033,15 @@ pub fn draw(
     // button lives here — its draw call was missing entirely until §14
     // (`BUG_REPORT.md`: the button had a hitbox and a click handler but no
     // sprite, so it was invisible).
-    bestiary::draw_emote_button(r, lookups, mouse, trash_shifted, edit_chest);
+    bestiary::draw_emote_button(
+        r,
+        lookups,
+        mouse,
+        trash_shifted,
+        edit_chest,
+        ignore_mouse_interface,
+        pending_inventory_actions,
+    );
 
     // `ItemSlot.cs:2499`: cell = `InventoryBack.Size() * inventoryScale`.
     let cell = lookups
@@ -988,6 +1049,11 @@ pub fn draw(
         .map(|b| b.width as f32)
         .unwrap_or(SLOT_FALLBACK_PX);
     let mut hit = InventoryHit::default();
+    // A08-0130 / `Main.cs:42116` (+ `:42853`, `:42871`, `:42320`, `:42353`,
+    // `:42525`, `:43494`, `ChestUI.cs:378`): while
+    // `PlayerInput.IgnoreMouseInterface` is set (using/reusing an item), none
+    // of the slot/tick hover probes runs — no tooltip, no `mouseInterface`.
+    let slot_hover = !ignore_mouse_interface;
     // K1-16: `new Color(Main.mouseTextColor, ...)` (`Main.cs:42102,42845,
     // 42863`) — the inventory labels pulse with `mouseTextColor` (190..255).
     let labels = label_color(pulse);
@@ -1053,7 +1119,7 @@ pub fn draw(
                     glow.and_then(|g| g.blocked_pulse(0, slot_idx as i32)),
                 );
             }
-            if hit.hovered.is_none() && hit_test(mouse, p.x, p.y, INVENTORY_SCALE, cell) {
+            if slot_hover && hit.hovered.is_none() && hit_test(mouse, p.x, p.y, INVENTORY_SCALE, cell) {
                 hit.hovered = Some(HoverRef::Grid(slot_idx));
             }
         }
@@ -1064,7 +1130,7 @@ pub fn draw(
     // Lang.inter[26])`; the localized label is width-fitted like the C# (K1-17).
     let coins_label = crate::lang::inter(26);
     let coins_ratio = label_width_ratio(r, lookups, "Coins", &coins_label);
-    let coins_y = label_fit_y(lookups, coins_ratio);
+    let coins_y = label_fit_y(lookups, "Coins", coins_ratio);
     text::hud_text(r, lookups, 496.0, coins_y, 0.75 * coins_ratio, labels, &coins_label);
     // `Main.cs:42847-42859`: coins at x 497, context 1, scale 0.6, index -1.
     for k in 0..crate::inv::COINS {
@@ -1094,7 +1160,7 @@ pub fn draw(
             mouse_is_dye,
             glow.and_then(|g| g.blocked_pulse(1, k as i32)),
         );
-        if hit.hovered.is_none() && coin_ammo_hit(mouse, cell) == Some((1, k)) {
+        if slot_hover && hit.hovered.is_none() && coin_ammo_hit(mouse, cell) == Some((1, k)) {
             hit.hovered = Some(HoverRef::Coin(k));
         }
     }
@@ -1104,7 +1170,7 @@ pub fn draw(
     // Lang.inter[27])` (K1-17).
     let ammo_label = crate::lang::inter(27);
     let ammo_ratio = label_width_ratio(r, lookups, "Ammo", &ammo_label);
-    let ammo_y = label_fit_y(lookups, ammo_ratio);
+    let ammo_y = label_fit_y(lookups, "Ammo", ammo_ratio);
     text::hud_text(r, lookups, 532.0, ammo_y, 0.75 * ammo_ratio, labels, &ammo_label);
     // `Main.cs:42865-42877`: ammo at x 534, context 2, scale 0.6, index -1.
     for k in 0..crate::inv::AMMO {
@@ -1135,7 +1201,7 @@ pub fn draw(
             mouse_is_dye,
             glow.and_then(|g| g.blocked_pulse(2, k as i32)),
         );
-        if hit.hovered.is_none() && coin_ammo_hit(mouse, cell) == Some((2, k)) {
+        if slot_hover && hit.hovered.is_none() && coin_ammo_hit(mouse, cell) == Some((2, k)) {
             hit.hovered = Some(HoverRef::Ammo(k));
         }
     }
@@ -1189,7 +1255,7 @@ pub fn draw(
                         highlight,
                         None,
                     );
-                    if hit.hovered.is_none() && misc_hit(mouse, x, y, cell) {
+                    if slot_hover && hit.hovered.is_none() && misc_hit(mouse, x, y, cell) {
                         hit.hovered = Some(HoverRef::MiscEquip(m));
                     }
                 } else {
@@ -1222,7 +1288,7 @@ pub fn draw(
                         highlight,
                         None,
                     );
-                    if hit.hovered.is_none() && misc_hit(mouse, x, y, cell) {
+                    if slot_hover && hit.hovered.is_none() && misc_hit(mouse, x, y, cell) {
                         hit.hovered = Some(HoverRef::MiscDye(m));
                     }
                 }
@@ -1254,7 +1320,7 @@ pub fn draw(
                     // `InventoryTickOn`'s size BEFORE the OFF sprite swap, so
                     // it stays the ON sheet's box even while the OFF one is
                     // drawn.
-                    if in_tick(mouse, tick_rect(pos, tick)) {
+                    if slot_hover && in_tick(mouse, tick_rect(pos, tick)) {
                         hit.hovered = Some(HoverRef::HideMisc(m));
                     }
                 }
@@ -1272,7 +1338,7 @@ pub fn draw(
                     // c2504 (`Main.cs:42351-42353`): the hit box stays the
                     // `InventoryTickOn`-sized `r2` (`:42312`); the `Extra`
                     // sheet size only controls the drawn sprite.
-                    if super_cart_tick_hit(mouse, pos, tick) {
+                    if slot_hover && super_cart_tick_hit(mouse, pos, tick) {
                         hit.hovered = Some(HoverRef::SuperCart);
                     }
                 }
@@ -1460,7 +1526,7 @@ pub fn draw(
                     1.0,
                 );
             }
-            if hit.hovered.is_none() && hit_test(mouse, armor_x, y, INVENTORY_SCALE, cell) {
+            if slot_hover && hit.hovered.is_none() && hit_test(mouse, armor_x, y, INVENTORY_SCALE, cell) {
                 hit.hovered = Some(HoverRef::Armor(idx));
             }
             // `Main.cs:41425-41460`: the "hide the visuals" tick beside every
@@ -1482,7 +1548,7 @@ pub fn draw(
                     // `rectangle.Contains(mouse)` (`:41428`) — the tick wins the
                     // hover over the slot under it and swaps the tooltip for the
                     // "Visible" / "Hidden" mouse text (`:41444`).
-                    if in_tick(mouse, tick_rect(pos, (tw, th))) {
+                    if slot_hover && in_tick(mouse, tick_rect(pos, (tw, th))) {
                         hit.hovered = Some(HoverRef::HideAccessory(idx));
                     }
                 }
@@ -1564,7 +1630,7 @@ pub fn draw(
                     1.0,
                 );
             }
-            if hit.hovered.is_none() && hit_test(mouse, vanity_x, y, INVENTORY_SCALE, cell) {
+            if slot_hover && hit.hovered.is_none() && hit_test(mouse, vanity_x, y, INVENTORY_SCALE, cell) {
                 hit.hovered = Some(HoverRef::Armor(idx));
             }
             row += 1;
@@ -1641,7 +1707,7 @@ pub fn draw(
                     1.0,
                 );
             }
-            if hit.hovered.is_none() && hit_test(mouse, dye_x, y, INVENTORY_SCALE, cell) {
+            if slot_hover && hit.hovered.is_none() && hit_test(mouse, dye_x, y, INVENTORY_SCALE, cell) {
                 hit.hovered = Some(HoverRef::Dye(idx));
             }
             row += 1;
@@ -1655,23 +1721,17 @@ pub fn draw(
         // The port latches the same flag in `ingame_options::refresh_button`
         // from `hud_screen_size`/`main_m_h`/the row count; the inventory draw
         // does not receive it, so re-derive it here from this frame's identical
-        // `screen`/`m_h`/`extra`/`dead` inputs. Opening the options window
-        // closes the inventory (`IngameOptions::open` clears `inventory_open`),
-        // and `PushEquipmentAreaUp` is unmodelled = `false`; both match the
-        // frame pass, so this mirrors it exactly.
-        let mut last_row = (BASE_ACCESSORY_SLOTS + extra.count() - 1) as usize;
-        let (_pos, settings_pushed_to_side) = super::ingame_options::settings_button_pos(
+        // `screen`/`m_h`/`extra`/`dead` inputs (`defense_anchor`, shared with
+        // `App::mouse_interface_now`). Opening the options window closes the
+        // inventory (`IngameOptions::open` clears `inventory_open`), and
+        // `PushEquipmentAreaUp` is unmodelled = `false`; both match the frame
+        // pass, so this mirrors it exactly.
+        hit.defense_anchor = Some(defense_anchor(
             screen,
             m_h,
             player.is_some_and(|p| p.dead),
-            false,
-            extra.count(),
-            false,
-        );
-        if settings_pushed_to_side {
-            last_row = last_row.saturating_sub(1);
-        }
-        hit.defense_anchor = Some((armor_x, equip_row_y(base_y, last_row, true, INVENTORY_SCALE)));
+            extra,
+        ));
     }
 
     // `Main.cs:42349-42366`: the trash slot at (448, 258), context 6, scale
@@ -1694,7 +1754,7 @@ pub fn draw(
         mouse_air,
         mouse_is_dye,
     );
-    if hit.hovered.is_none() && hit_test(mouse, trash_x, trash_y, trash_scale, cell) {
+    if slot_hover && hit.hovered.is_none() && hit_test(mouse, trash_x, trash_y, trash_scale, cell) {
         hit.hovered = Some(HoverRef::Trash);
     }
 
@@ -1753,11 +1813,12 @@ pub fn draw(
         ] {
             let label = crate::lang::inter(key);
             let p = bank_button_pos(id);
-            // `ChestUI.cs:230`: `MeasureString(text)` feeds both the width and
-            // the vertical centring; `text::line_height` is its Y (the bitmap
-            // fallback's 8 px cell, `ui/text.rs:160-167`).
+            // `ChestUI.cs:225,230`: `MeasureString(text)` feeds both the width
+            // and the vertical centring (Y floors with the glyph
+            // `Padding.Height`, `DynamicSpriteFont.cs:311`, A08-0390).
             let w = text::hud_text_width(r, lookups, &label, 1.0);
-            let h = text::line_height(lookups);
+            let h = text::ui_font_text_height(lookups, &label, 1.0)
+                .unwrap_or_else(|| text::line_height(lookups));
             // `ChestUI.cs:199`: `float num = ButtonScale[ID]` — the CURRENT
             // frame's scale (the `UpdateHover` ramp runs at `:266-271`, after
             // the draw). `ChestUI.ButtonScale` is one static array shared by
@@ -1776,8 +1837,9 @@ pub fn draw(
             let tint = if hovering {
                 BANK_BUTTON_HOVER_COLOR // `ChestUI.cs:243` = `Main.OurFavoriteColor`
             } else {
-                let c = chest_label_color(pulse);
-                [c[0] * 0.97, c[1] * 0.97, c[2] * 0.97, 1.0]
+                // A08-0310 / `ChestUI.cs:227`: `Color.White * 0.97f * factor`
+                // in XNA byte space (`White * 0.97` = 247 first), alpha opaque.
+                chest::text_pulse_color(pulse, true)
             };
             hud_text_shadowed(
                 r,
@@ -1813,8 +1875,10 @@ pub fn draw(
             // 2314-2326`): the bank/vault contexts (4/32) glow when the Sort
             // feedback armed them; the favorite arm still wins.
             let slot_glow = glow.map(|g| (g.chest_time_at(idx), g.chest_hue_at(idx)));
-            // `ItemSlot.cs:2358`: context 32 pulses by `slot + Bank4_0`; the
-            // port keys the map by `(context, local slot)`.
+            // A08-0337 / `ItemSlot.cs:2340-2344`: the blocked pulse is drawn
+            // only for contexts 0/1/2/32 (context 4 = piggy/safe/forge has
+            // none); context 32 keys by `slot + Bank4_0`, the port keys the
+            // map by `(context, local slot)`, so pass the actual context.
             slot::draw_slot_glow(
                 r,
                 lookups,
@@ -1833,9 +1897,9 @@ pub fn draw(
                 idx as i32,
                 mouse_air,
                 mouse_is_dye,
-                glow.and_then(|g| g.blocked_pulse(32, idx as i32)),
+                glow.and_then(|g| g.blocked_pulse(context, idx as i32)),
             );
-            if hit.hovered.is_none() && hit_test(mouse, p.x, p.y, chest::CHEST_SCALE, cell) {
+            if slot_hover && hit.hovered.is_none() && hit_test(mouse, p.x, p.y, chest::CHEST_SCALE, cell) {
                 hit.hovered = Some(HoverRef::Bank(idx));
             }
         }
@@ -2275,7 +2339,9 @@ mod tests {
         // `Main.inventoryBack` (`ItemSlot.cs:2785`). No flash (loadout 0).
         let back = INVENTORY_BACK;
         let armor = equip_tint(10, back, 0, 0.0);
-        assert!((armor[0] - 50.0 / 255.0 * back[0]).abs() < 1e-6);
+        // A08-0334 / `new Color(Vector4)` (`ItemSlot.cs:2791`) truncates the
+        // product to a byte: (50,106,64) * 220/255 = (43.14, 91.45, 55.22).
+        assert!((armor[0] - 43.0 / 255.0).abs() < 1e-6);
         assert!(armor[1] > armor[0] && armor[1] > armor[2], "armour slot is green");
         let vanity = equip_tint(11, back, 0, 0.0);
         assert!(vanity[2] > vanity[0], "vanity slot is teal");
@@ -2306,6 +2372,74 @@ mod tests {
         assert_eq!(loadout_flash(0.0, 30.0, true), 0.0);
         assert_eq!(loadout_flash(0.0, 0.0, false), 0.0);
         assert_eq!(loadout_flash(f32::NEG_INFINITY, 100.0, true), 0.0);
+    }
+
+    /// A08-0129 / `Main.cs:43054`: `int state = -1` — `DrawLoadoutButtons`
+    /// only runs on the equipment page (`:42483`), so the default hit must not
+    /// claim loadout 0 ("Loadout 1") on the housing/misc pages.
+    #[test]
+    fn a08_0129_default_loadout_hover_is_minus_one() {
+        let hit = InventoryHit::default();
+        assert_eq!(hit.loadout_hover, -1);
+        assert!(hit.hovered.is_none());
+        assert_eq!(hit.hover_ticks, 0);
+    }
+
+    /// A08-0130 / `Main.cs:42116` (+ `:42853`, `:42871`, `:42320`, `:42353`,
+    /// `:42525`, `:43494`, `ChestUI.cs:378`): every slot/tick hover probe in
+    /// `draw` is gated on `!PlayerInput.IgnoreMouseInterface`.
+    #[test]
+    fn a08_0130_slot_hover_probes_gate_on_ignore_mouse_interface() {
+        let src = include_str!("inventory.rs");
+        let start = src.find("pub fn draw(").expect("draw");
+        let end = src[start..].find("fn bank_button_pos").expect("bank_button_pos") + start;
+        let body = &src[start..end];
+        assert!(body.contains("let slot_hover = !ignore_mouse_interface;"));
+        // Grid, coins, ammo, misc equip/dye, three ticks, armour/vanity/dye,
+        // trash and the bank grid.
+        assert_eq!(body.matches("if slot_hover &&").count(), 13);
+        // No slot probe is left ungated.
+        assert!(!body.contains("if hit.hovered.is_none() && hit_test("));
+        assert!(!body.contains("if hit.hovered.is_none() && misc_hit("));
+        assert!(!body.contains("if hit.hovered.is_none() && coin_ammo_hit("));
+    }
+
+    /// A08-0337 / `ItemSlot.cs:2340-2353`: the blocked pulse is drawn only for
+    /// contexts 0/1/2/32; the bank panel (context 4 = piggy/safe/forge) must
+    /// query its own context, so a (32, idx) pulse never leaks into it.
+    #[test]
+    fn a08_0337_bank_pulse_uses_slot_context() {
+        let src = include_str!("inventory.rs");
+        let start = src.find("pub fn draw(").expect("draw");
+        let end = src[start..].find("fn bank_button_pos").expect("bank_button_pos") + start;
+        let body = &src[start..end];
+        assert!(body.contains("glow.and_then(|g| g.blocked_pulse(context, idx as i32))"));
+        assert!(!body.contains("g.blocked_pulse(32,"));
+        // The pulse map distinguishes the vault key from the bank context.
+        let mut g = crate::ui::glow::GlowState::default();
+        g.add_blocked_pulse(32, 5);
+        assert!(g.blocked_pulse(32, 5).is_some());
+        assert!(g.blocked_pulse(4, 5).is_none());
+    }
+
+    /// A08-0334 / `ItemSlot.cs:2791-2797`: `GetColorByLoadout` quantises
+    /// `color * inventoryBack` through `Color(Vector4)` to bytes and lerps to
+    /// white in XNA byte space, not in raw float.
+    #[test]
+    fn a08_0334_equip_tint_matches_byte_space_color_lerp() {
+        let back = [220.0 / 255.0; 4];
+        // Base bytes: 50*220/255=43.14->43, 106*220/255=91.45->91,
+        // 64*220/255=55.22->55, alpha 220.
+        assert_eq!(
+            equip_tint(10, back, 0, 0.0),
+            super::super::color::tint([43, 91, 55, 220])
+        );
+        // Half flash: byte-space lerp (43,91,55,220) -> white by 0.5
+        // = (149, 173, 155, 237).
+        assert_eq!(
+            equip_tint(10, back, 0, 0.5),
+            super::super::color::tint([149, 173, 155, 237])
+        );
     }
 
     #[test]
@@ -2689,6 +2823,8 @@ mod tests {
 
     /// K1-16 — the inventory labels pulse all four channels with
     /// `mouseTextColor`; the chest/bank title keeps `A = 255` (`ChestUI.cs:159-161`).
+    /// A08-0310: the title arrives in XNA byte space (`(int)(255 * factor)` —
+    /// `m = 200` → 227.5 → 227), not as the continuous float.
     #[test]
     fn k1_16_labels_and_the_chest_title_use_the_right_pulse() {
         let pulse = super::super::UiPulse {
@@ -2698,9 +2834,8 @@ mod tests {
         assert_eq!(label_color(pulse), [200.0 / 255.0; 4]);
         let c = chest_label_color(pulse);
         assert_eq!(c[3], 1.0, "the chest title stays opaque");
-        let f = 1.0 - (1.0 - 200.0 / 255.0) * 0.5;
-        assert!((c[0] - f).abs() < 1e-6);
-        assert_eq!((c[0], c[1], c[2]), (c[0], c[0], c[0]));
+        let byte = 227.0 / 255.0;
+        assert_eq!(c, [byte, byte, byte, 1.0]);
     }
 
     /// c2505 — `ChestUI.cs:184-197`: while the bank panel is open,

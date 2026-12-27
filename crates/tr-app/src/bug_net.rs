@@ -537,6 +537,30 @@ pub(crate) fn can_release_npcs(
     (live_npcs as f32) < 200.0 * num && owned_by_who < per_player
 }
 
+/// The active-player divisor of `NPC.CanReleaseNPCs` (`NPC.cs:81059-81066`):
+/// `Main.player[j].active` is the local player plus every server slot that
+/// reached `IN_WORLD` (`Player.Spawn`, `Player.cs:37965-37966`;
+/// `MessageBuffer.cs:967-975`). `remote_players` also carries pre-spawn rows
+/// (PlayerInfo/Inventory/12 before the state gate, `16`, `50`), so counting
+/// it under a host lowers the per-player share (A09-0339). A client has no
+/// server slot table — its synced peers are the active players.
+fn active_player_count(app: &App, host_server: Option<&crate::net::Server>) -> i32 {
+    let local = i32::from(app.player.is_some());
+    let server = host_server.or_else(|| match &app.net {
+        crate::app::NetRole::Host(server) => Some(server),
+        _ => None,
+    });
+    let Some(server) = server else {
+        return local + app.remote_players.len() as i32;
+    };
+    let in_world = server
+        .slot_ids()
+        .into_iter()
+        .filter(|&slot| server.state(slot) >= crate::net::slot_state::IN_WORLD)
+        .count() as i32;
+    local + in_world
+}
+
 /// `NPC.ReleaseNPC`'s spawn-type roll (`NPC.cs:81087-81139`): the switch
 /// over the released type. Returns the type to spawn (the 148 penguin
 /// variant draws ONE `Next(2)` — `NPC.cs:81106`) and the post-spawn writes
@@ -713,6 +737,10 @@ pub(crate) fn update_bug_net(app: &mut App) -> bool {
     let (pcx, _pcy) = p.center();
     let dir = p.facing;
     let (px, py) = (p.x, p.y);
+    // A09-0169: `ItemCheck_GetTileCutIgnoreList` (`Player.cs:44120-44124`
+    // → `GetTileCutIgnorance`, `:45090-45102`) reads the player's
+    // `dontHurtNature` (5309/5323, `:12912-12915`).
+    let dont_hurt_nature = p.dont_hurt_nature;
     let (_, rx, ry, rw, rh) = net_swing_rect(
         row,
         scale,
@@ -822,7 +850,7 @@ pub(crate) fn update_bug_net(app: &mut App) -> bool {
     // `Player.cs:44075-44080`: the golden/fireproof pair cuts tiles with
     // `cutExtraTiles: true` on every swing tick, AFTER the catch pass.
     if row.cuts_tiles {
-        cut_tiles(app, rx, ry, rw, rh);
+        cut_tiles(app, rx, ry, rw, rh, dont_hurt_nature);
     }
     true
 }
@@ -929,10 +957,12 @@ fn catch_npc_with_host(
                     let (nw, nh) = app.npcs.get(i).map_or((0.0, 0.0), |n| n.size());
                     let new_x = tx as f32 * 16.0 - ((nw as i32) / 2) as f32;
                     let new_y = ty as f32 * 16.0 - nh;
-                    // `:80851` — `SendData(23, -1, -1, null, whoAmI)` before
-                    // the move (the host's full state broadcast).
+                    // A09-0312 / `:80851` — `SendData(23, -1, -1, null, whoAmI)`
+                    // before the move: a live non-priority `case 23` (section
+                    // filter + 4-skip budget, priority only when `flag4`),
+                    // `NetMessage.cs:1824-1855`.
                     with_host_server(app, host, |app, server| {
-                        app.send_npc_state_broadcast(server, i);
+                        app.send_npc_state_23_now(server, i);
                     });
                     // `:80852` — `Teleport(newPos, 13)` (`NPC.cs:82015-82038`):
                     // Entry/Exit style-13 effects + the position write +
@@ -975,22 +1005,37 @@ fn catch_npc_with_host(
                 }
             }
             let poof_at = Vec2::new(cx - 20.0, cy - 20.0);
-            let ctx = app.spawn_ctx();
-            let rng = if net_mode == 2 {
-                app.rngs.global()
+            if net_mode == 2 {
+                // A09-0103 — the C# server pass (`Main.netMode == 2`):
+                // `Gore.NewGore`/`Dust.NewDust` return 600/6000 before their
+                // internals (`Gore.cs:1362-1365`, `Dust.cs:94-97`), so only
+                // `Utils.PoofOfSmoke`'s argument draws run on the bare
+                // `Main.rand`: `Next(3,7)`, per gore `NextFloat` +
+                // `Next(11,14)`, then 10 × 2 `NextFloat`; nothing spawns.
+                let rng = app.rngs.global();
+                let num = rng.next_range(3, 7);
+                for _ in 0..num {
+                    let _ = rng.next_float();
+                    let _ = rng.next_range(11, 14);
+                }
+                for _ in 0..10 {
+                    let _ = rng.next_float();
+                    let _ = rng.next_float();
+                }
             } else {
-                app.rngs.stream(crate::app::RngKey::UpdatePlayers)
-            };
-            let mut env = crate::npc_spawn_visuals::SpawnVisualsEnv {
-                world: &app.world,
-                dust: &mut app.dust,
-                dust_ctx: &ctx,
-                gore: &mut app.gore,
-                rng,
-                // The poof plays no sound (`Utils.cs:1105-1120`).
-                play_sound: &mut |_, _, _, _, _| {},
-            };
-            crate::npc_spawn_visuals::poof_of_smoke(&mut env, poof_at);
+                let ctx = app.spawn_ctx();
+                let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                let mut env = crate::npc_spawn_visuals::SpawnVisualsEnv {
+                    world: &app.world,
+                    dust: &mut app.dust,
+                    dust_ctx: &ctx,
+                    gore: &mut app.gore,
+                    rng,
+                    // The poof plays no sound (`Utils.cs:1105-1120`).
+                    play_sound: &mut |_, _, _, _, _| {},
+                };
+                crate::npc_spawn_visuals::poof_of_smoke(&mut env, poof_at);
+            }
             // `NPC.cs:80888` (statue arm; the frog poof `:80858` is the
             // same `SendData(106)`): the host re-broadcasts the poof at
             // the same anchor so the remote clients replay
@@ -1117,7 +1162,7 @@ fn catch_npc_with_host(
 /// (A09-0025 / A09-0026: the host's `NPC.Teleport` from `CatchNPC` runs on
 /// the C# server's bare `Main.rand`, `Main.cs:17170` `GetData` outside
 /// every `SwapRandom`).
-fn npc_teleport_bare(app: &mut App, req: crate::main_dust::NpcTeleportReq) {
+pub(crate) fn npc_teleport_bare(app: &mut App, req: crate::main_dust::NpcTeleportReq) {
     let key = req.key;
     let global = app.rngs.global().clone();
     let saved = std::mem::replace(app.rngs.stream(key), global);
@@ -1171,10 +1216,12 @@ pub(crate) fn role_net_mode(net: &crate::app::NetRole) -> u8 {
 }
 
 /// `Player.ItemCheck_CutTiles` (`Player.cs:45104-45168`) for the nets:
-/// `shouldIgnore` is `TileCutIgnore.None` (the nets are not the Staff of
-/// Regrowth 213/5295, and `dontHurtNature` — the Guide to Plant Fiber
-/// Cordage 5309/5323 grant, `Player.cs:12829-12832` — has no ported
-/// granter, so the flag is always false today; ANALYSIS). The cell walk
+/// `shouldIgnore` is `TileCutIgnore.IgnoreDontHurtNature` while the
+/// player's `dontHurtNature` is set (`GetTileCutIgnorance`,
+/// `Player.cs:45090-45102`; granted by the DontHurtNatureBook 5309 /
+/// Guide to Critter Companions' upgrade 5323, `:12912-12915`) and `None`
+/// otherwise (the nets are not the Staff of Regrowth 213/5295, so the
+/// regrowth arm never applies). The cell walk
 /// is `X / 16 .. (X + W) / 16 + 1` clamped to the world
 /// (`Utils.ClampWithinWorld`, `Utils.cs:431-438`), the cut gate is
 /// `Main.tileCut[type] || (cutExtraTiles && bonusCutTiles[type])`
@@ -1182,7 +1229,7 @@ pub(crate) fn role_net_mode(net: &crate::app::NetRole) -> u8 {
 /// (`WorldGen.cs:88424-88435`). The 1786 dart arm never fires for the
 /// nets. Each cut cell rides the port's full `break_tile` kill (the C#
 /// `WorldGen.KillTile(i, j)` — drops, sounds, the `17` net send).
-fn cut_tiles(app: &mut App, rx: i32, ry: i32, rw: i32, rh: i32) {
+fn cut_tiles(app: &mut App, rx: i32, ry: i32, rw: i32, rh: i32, dont_hurt_nature: bool) {
     let min_x = (rx / 16).clamp(0, app.world.width);
     let max_x = ((rx + rw) / 16 + 1).clamp(0, app.world.width);
     let min_y = (ry / 16).clamp(0, app.world.height);
@@ -1196,6 +1243,12 @@ fn cut_tiles(app: &mut App, rx: i32, ry: i32, rw: i32, rh: i32) {
             }
             let cuttable = tr_core::tileobject::tile_cut(t.kind) || t.kind == 233;
             if !cuttable {
+                continue;
+            }
+            // A09-0169: `shouldIgnore[type]` (`Player.cs:45119`).
+            if dont_hurt_nature
+                && tr_core::tiledata::SET_IGNORE_DONT_HURT_NATURE.has(t.kind)
+            {
                 continue;
             }
             if !tr_core::tileobject::can_cut_tile(&app.world, i, j) {
@@ -1297,7 +1350,7 @@ pub(crate) fn update_critter_release(app: &mut App, world_pos: Vec2) -> bool {
             .iter()
             .filter(|n| n.hp > 0 && n.release_owner == who)
             .count() as i32;
-        let active_players = 1 + app.remote_players.len() as i32;
+        let active_players = active_player_count(app, None);
         let net_mode = app_net_mode(app);
         if !can_release_npcs(net_mode, live, owned, active_players) {
             // The C# refuses the whole use (`CanUseItem` false) — no swing.
@@ -1404,17 +1457,26 @@ fn solid_tile(world: &tr_core::World, x: i32, y: i32) -> bool {
 /// The kind resolves through the bestiary NET id (the C# `NPC.type`
 /// space), not the port's internal protocol ids.
 pub(crate) fn release_npc(app: &mut App, x: i32, y: i32, ty: i32, style: i32, who: u8) {
-    release_npc_impl(app, x, y, ty, style, who, false, false);
+    release_npc_impl(app, x, y, ty, style, who, false, false, None);
 }
 
 /// [`release_npc`] for the host's `71` `ReleaseNPC` dispatch
 /// (`MessageBuffer.cs:3194-3203`): `host_event` runs while `poll_net` has
 /// swapped `app.net` to `NetRole::Off` (`netglue.rs:778`), so the C#
 /// `Main.netMode == 2` arm is threaded in explicitly (the `catch_npc_host`
-/// precedent). Its 148 variant roll and `NewNPC` FTW roll draw on bare
+/// precedent: the server also feeds the active-player census, A09-0339).
+/// Its 148 variant roll and `NewNPC` FTW roll draw on bare
 /// `Main.rand` (`Main.cs:17170`, A09-0026).
-pub(crate) fn release_npc_host(app: &mut App, x: i32, y: i32, ty: i32, style: i32, who: u8) {
-    release_npc_impl(app, x, y, ty, style, who, false, true);
+pub(crate) fn release_npc_host(
+    app: &mut App,
+    server: &crate::net::Server,
+    x: i32,
+    y: i32,
+    ty: i32,
+    style: i32,
+    who: u8,
+) {
+    release_npc_impl(app, x, y, ty, style, who, false, true, Some(server));
 }
 
 /// `NPC.ReleaseNPC`'s host/SP body for the shimmer release (the
@@ -1429,7 +1491,7 @@ pub(crate) fn release_npc_resolved(
     style: i32,
     who: u8,
 ) {
-    release_npc_impl(app, x, y, ty, style, who, true, false);
+    release_npc_impl(app, x, y, ty, style, who, true, false, None);
 }
 
 fn release_npc_impl(
@@ -1441,6 +1503,7 @@ fn release_npc_impl(
     who: u8,
     already_resolved: bool,
     host_dispatch: bool,
+    host_server: Option<&crate::net::Server>,
 ) {
     // `NPC.cs:81085` — `Type >= 0 && Type < NPCID.Count &&
     // (npcCatchable[Type] || who == Main.myPlayer)`: the local player
@@ -1459,7 +1522,7 @@ fn release_npc_impl(
         .iter()
         .filter(|n| n.hp > 0 && n.release_owner == who)
         .count() as i32;
-    let active_players = 1 + app.remote_players.len() as i32;
+    let active_players = active_player_count(app, host_server);
     // The `71` dispatch sees `app.net == NetRole::Off` (poll_net's swap)
     // while C# has `Main.netMode == 2`; `host_dispatch` carries that role.
     let net_mode = if host_dispatch { 2 } else { app_net_mode(app) };
@@ -3031,7 +3094,7 @@ mod tests {
         // 71 ReleaseNPC (148) from a remote player: Next(2) + FTW Next(3) on global.
         let up_before = app.rngs.stream(RngKey::UpdatePlayers).clone();
         let g_before = app.rngs.global().clone();
-        release_npc_host(&mut app, 1000, 1000, 148, 0, 1);
+        release_npc_host(&mut app, &server, 1000, 1000, 148, 0, 1);
         assert_eq!(
             *app.rngs.stream(RngKey::UpdatePlayers),
             up_before,
@@ -3045,6 +3108,177 @@ mod tests {
             expected,
             "71 Next(2) and FTW Next(3) draw on global"
         );
+    }
+
+    /// A09-0103 — the host `70` statue-poof (`catch_npc_host`, `netMode == 2`)
+    /// runs only `Utils.PoofOfSmoke`'s argument draws on the bare `Main.rand`:
+    /// `Gore.NewGore`/`Dust.NewDust` return before their internals
+    /// (`Gore.cs:1362-1365`, `Dust.cs:94-97`), so nothing spawns and
+    /// `UpdatePlayers` stays untouched.
+    #[test]
+    fn a09_0103_host_statue_poof_rolls_arguments_only() {
+        use crate::app::flow::front_flow_tests::flow_app;
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = tr_core::World::new("poof".into(), 40, 40);
+        app.world.compute_column_surface();
+        app.gfx_quality.max_dust_to_draw = 6000;
+        let server = crate::net::Server::start(0, String::new()).unwrap();
+        let mut n = Npc::new(crate::npc::NpcKind::Goldfish, 100.0, 100.0, 1, 0.0);
+        n.spawned_from_statue = true;
+        n.hp = n.max_hp;
+        app.npcs.push(n);
+        let dust_before = app.dust.slots().iter().filter(|d| d.active).count();
+        let gore_before = app.gore.slots().iter().filter(|g| g.active).count();
+        let up_before = app.rngs.stream(crate::app::RngKey::UpdatePlayers).clone();
+        let g_before = app.rngs.global().clone();
+        let mut expected = g_before.clone();
+        assert!(catch_npc_host(&mut app, 0, 1, &server), "statue arm deactivates");
+        assert_eq!(
+            app.dust.slots().iter().filter(|d| d.active).count(),
+            dust_before,
+            "A09-0103: the server poof spawns no dust"
+        );
+        assert_eq!(
+            app.gore.slots().iter().filter(|g| g.active).count(),
+            gore_before,
+            "A09-0103: the server poof spawns no gore"
+        );
+        assert_eq!(
+            *app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            up_before,
+            "the host poof draws on the bare Main.rand, not UpdatePlayers"
+        );
+        // `Utils.PoofOfSmoke` (`Utils.cs:1078-1093`): Next(3,7), per gore
+        // NextFloat + Next(11,14), then 10 × (2 NextFloat).
+        let num = expected.next_range(3, 7);
+        for _ in 0..num {
+            let _ = expected.next_float();
+            let _ = expected.next_range(11, 14);
+        }
+        for _ in 0..10 {
+            let _ = expected.next_float();
+            let _ = expected.next_float();
+        }
+        assert_eq!(
+            *app.rngs.global(),
+            expected,
+            "A09-0103: the host poof spends only the argument rolls"
+        );
+    }
+
+    /// A09-0169 — `Player.ItemCheck_GetTileCutIgnoreList` /
+    /// `GetTileCutIgnorance` (`Player.cs:44120-44124`, `:45090-45102`):
+    /// with `dontHurtNature` (DontHurtNatureBook 5309 / the Guide to Critter
+    /// Companions' upgrade 5323, `:12912-12915`) the golden/fireproof nets
+    /// skip `TileCutIgnore.IgnoreDontHurtNature`
+    /// (`Factory.CreateBoolSet(true, 654, 444, 485, 231, 484, 32, 352, 655,
+    /// 69, 51, 481, 482, 483)` — all cut tiles except those false entries).
+    /// The lawn mower's `ItemCheck_CutTiles` copy (`Player.cs:20479-20481`)
+    /// reads the same ignore list.
+    #[test]
+    fn a09_0169_bug_net_cut_tiles_honours_dont_hurt_nature() {
+        use crate::app::flow::front_flow_tests::flow_app;
+        let new_app = || {
+            let mut app = flow_app(None, vec![], vec![]);
+            app.world = tr_core::World::new("a09_0169".into(), 64, 64);
+            for (x, y, kind) in [(10i32, 10i32, 3u16), (12, 10, 32), (14, 10, 231)] {
+                let idx = app.world.index(x, y);
+                app.world.tiles[idx].kind = kind;
+                app.world.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+            app
+        };
+        // Without dontHurtNature every tileCut cell is cut.
+        let mut app = new_app();
+        cut_tiles(&mut app, 0, 0, 20 * 16, 20 * 16, false);
+        for (x, y) in [(10, 10), (12, 10), (14, 10)] {
+            assert!(
+                !app.world.tile(x, y).unwrap().active(),
+                "({x},{y}) cut without the accessory"
+            );
+        }
+        // With dontHurtNature grass 3 is ignored; the listed 32 / 231 stay cut.
+        let mut app = new_app();
+        cut_tiles(&mut app, 0, 0, 20 * 16, 20 * 16, true);
+        assert!(
+            app.world.tile(10, 10).unwrap().active(),
+            "grass 3 is ignored under dontHurtNature"
+        );
+        assert!(!app.world.tile(12, 10).unwrap().active(), "32 is a listed exception");
+        assert!(!app.world.tile(14, 10).unwrap().active(), "231 is a listed exception");
+        assert!(tr_core::tiledata::SET_IGNORE_DONT_HURT_NATURE.has(3));
+        for k in [32u16, 231, 484, 481, 482, 483, 654, 444, 485, 352, 655, 69, 51] {
+            assert!(
+                !tr_core::tiledata::SET_IGNORE_DONT_HURT_NATURE.has(k),
+                "{k} is a listed false entry"
+            );
+        }
+        // The lawn mower's inlined cut copy reads the same set.
+        assert!(include_str!("world_sim/player.rs")
+            .contains("SET_IGNORE_DONT_HURT_NATURE.has(t.kind)"));
+    }
+
+    /// A09-0339 — `NPC.CanReleaseNPCs` divides by `Main.player[j].active`
+    /// (`NPC.cs:81059-81066`): the local player plus server slots in
+    /// `IN_WORLD` (`Player.Spawn`, `Player.cs:37965-37966`; the `12` state
+    /// gate, `MessageBuffer.cs:967-975`). `remote_players` also carries
+    /// pre-spawn rows (PlayerInfo/Inventory/12 before the state gate, `16`,
+    /// `50`), so a connected-but-not-spawned slot must not lower the
+    /// per-player critter cap (50 < 50 vs 50 < 75).
+    #[test]
+    fn a09_0339_active_players_counts_in_world_slots_only() {
+        use crate::app::flow::front_flow_tests::flow_app;
+        use crate::app::NetRole;
+        use crate::npc::NpcKind;
+
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = tr_core::World::new("a09_0339".into(), 64, 64);
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 160.0;
+        p.y = 160.0;
+        app.player = Some(p);
+        let server = crate::net::Server::start(0, String::new()).unwrap();
+        let mut peers = Vec::new();
+        for _ in 0..2 {
+            peers.push(std::net::TcpStream::connect(server.addr()).unwrap());
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while server.client_count() < 2 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(server.client_count(), 2, "both loopback peers registered");
+        let mut slots = server.slot_ids();
+        slots.sort_unstable();
+        assert_eq!(slots.len(), 2, "two server slots");
+        let (pending, in_world) = (slots[0], slots[1]);
+        server.set_state(pending, crate::net::slot_state::SPAWN_REQUESTED);
+        server.set_state(in_world, crate::net::slot_state::IN_WORLD);
+        // A pre-spawn `12` (or `4`/`5`/`16`/`50`) already wrote a
+        // remote_players row before the state gate.
+        app.remote_players.entry(pending).or_default().id = pending;
+        app.remote_players.entry(in_world).or_default().id = in_world;
+
+        // 1 (local) + 1 (IN_WORLD) = 2, not 3: the per-player share is 75.
+        assert_eq!(active_player_count(&app, Some(&server)), 2);
+        // The `71` dispatch runs under the Off swap (host_event), server
+        // threaded in: 50 critters owned by `in_world` pass (50 < 75); the
+        // old 1 + remote_players.len() == 3 share (50 < 50 false) refused.
+        let who = in_world as u8;
+        for i in 0..50 {
+            let mut n = Npc::new(NpcKind::Bunny, 20.0 * (i + 1) as f32, 20.0, 1, 0.0);
+            n.hp = n.max_hp;
+            n.release_owner = who;
+            app.npcs.push(n);
+        }
+        let before = app.npcs.len();
+        release_npc_host(&mut app, &server, 1000, 1000, 46, 0, who);
+        assert_eq!(app.npcs.len(), before + 1, "71 release passes at 50 < 75");
+        assert_eq!(app.npcs.last().unwrap().release_owner, who);
+
+        // The local use gate reads the same census from NetRole::Host.
+        app.net = NetRole::Host(server);
+        assert_eq!(active_player_count(&app, None), 2);
+        drop(peers);
     }
 }
 

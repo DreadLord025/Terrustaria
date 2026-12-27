@@ -105,6 +105,14 @@ pub struct Appearance {
     /// `Player.cs:1712`): the hidden functional accessory flags (indices
     /// `3..10` gate the visible slots in `UpdateVisibleAccessories`).
     pub hide_visible_accessory: [bool; 10],
+    /// `Player.Loadouts[0..3].Armor` for the six visual armor slots, in slot
+    /// order `[0, 1, 2, 10, 11, 12]` as `(item kind, favorited)`
+    /// (`player_file::LoadoutData` carries the full row; the preview only
+    /// needs the kind and the favorite flag). `Player.GetEffectiveArmor`
+    /// (`Player.cs:5687-5707`) lends a non-air, `favorited` loadout piece to
+    /// an empty current slot, and `PlayerFrame` reads that effective piece for
+    /// the head/body/legs override (`:36103-36105`, A08-0377).
+    pub loadout_armor: [[(i32, bool); 6]; 3],
 }
 
 impl Default for Appearance {
@@ -131,6 +139,7 @@ impl Default for Appearance {
             hide_misc: 0,
             hair_dye: 0,
             hide_visible_accessory: [false; 10],
+            loadout_armor: [[(0, false); 6]; 3],
         }
     }
 }
@@ -150,14 +159,72 @@ impl Appearance {
         super::char_creation::preview_pet_shoot(self.hide_misc & 1 != 0, is_air, shoot)
     }
 
+    /// `Player.GetEffectiveArmor(slot)` (`Player.cs:5687-5707`) for a visual
+    /// armor slot (`0..3` functional, `10..12` vanity), as the item kind:
+    /// an empty current slot borrows the first loadout piece that is non-air,
+    /// `favorited` and passes `CanShareArmor` (`:5709-5737`); an unshareable
+    /// first candidate stops the walk (`:5698`) and leaves the slot empty.
+    fn effective_armor_kind(&self, slot: usize) -> i32 {
+        let current = self.armor[slot];
+        if current > 0 {
+            return current;
+        }
+        let row = slot % 10;
+        // `CanShareArmor`: for the head/body/leg rows (`slot % 10 <= 3`) the
+        // accessory loop is skipped and `ItemSlot.CanEquipInArmorSlot`
+        // (`ItemSlot.cs:1399-1457`) remains: the piece must fit the row,
+        // `DualEquipArmor` bypasses the duplicate check, otherwise the
+        // opposite column must not already wear the same kind (the
+        // `AccessoryIncompatibilityType` class is -1 for armor; only the
+        // 6168-family accessories carry one).
+        let can_share = |kind: i32| -> bool {
+            let k = u16::try_from(kind).unwrap_or(0);
+            let Some(d) = crate::registry::get(k) else {
+                return false;
+            };
+            let fits = match row {
+                0 => d.head_slot >= 0,
+                1 => d.body_slot >= 0,
+                _ => d.leg_slot >= 0,
+            };
+            if !fits {
+                return false;
+            }
+            if crate::sortdata::DUAL_EQUIP_ARMOR.get(k) {
+                return true;
+            }
+            let opposite = if slot < 10 {
+                &self.armor[10..13]
+            } else {
+                &self.armor[0..3]
+            };
+            !opposite.iter().any(|&other| other == kind)
+        };
+        // Slot order in `loadout_armor`: `0..3` then `10..13`.
+        let index = if slot >= 10 { slot - 7 } else { slot };
+        for loadout in &self.loadout_armor {
+            let (kind, favorited) = loadout[index];
+            if kind > 0 && favorited {
+                if !can_share(kind) {
+                    break; // `Player.cs:5696-5699`
+                }
+                return kind;
+            }
+        }
+        current
+    }
+
     /// `Player.armor[0..3]`'s head/body/legs item ids as the preview's
     /// [`crate::render::entities::ArmorKinds`] (`0` = empty), after
     /// `PlayerFrame`'s social override (`Player.cs:36103-36105`):
     /// `head = GetEffectiveArmor(10).headSlot >= 0 ? slot 10 : slot 0`, and
     /// likewise body 11/1 and legs 12/2 — the vanity column wins the visual
     /// layer per part, exactly like `render::player_layers::visible_armor_kinds`.
+    /// Both columns go through [`Self::effective_armor_kind`], so a shared
+    /// favorited loadout piece shows up where the current slot is empty
+    /// (A08-0377).
     pub fn armor_kinds(&self) -> [u16; 3] {
-        let k = |i: usize| u16::try_from(self.armor[i]).unwrap_or(0);
+        let k = |i: usize| u16::try_from(self.effective_armor_kind(i)).unwrap_or(0);
         let social = [
             crate::registry::get(k(10)).map_or(-1, |d| d.head_slot),
             crate::registry::get(k(11)).map_or(-1, |d| d.body_slot),
@@ -235,12 +302,12 @@ pub struct WorldEntry {
     /// `WorldFileData.SeedText` (`WorldFileData.cs:83`, `_seedText`). The
     /// `.trwld` fixed prefix stores only the u64 generation seed
     /// (`save.rs:941`); the literal text seed rides the post-tile v23 tail
-    /// (`save.rs:1793-1802`), past the listing's header slice. This is the
-    /// decimal seed `save::parse` installs before that tail can override it
-    /// (`save.rs:1808-1810`), and `""` for an invalid entry
-    /// (`FromInvalidWorld`'s `SetSeedToEmpty`, `WorldFileData.cs:357`). The
-    /// decimal stand-in is a documented deviation (`docs/ANALYSIS.md`,
-    /// "World metadata stand-ins").
+    /// (`save.rs:1795-1808`), which [`read_seed_text_tail`] reads from the
+    /// length-footered EOF without loading the tile body (A08-0176). A
+    /// pre-v23 or tail-less file keeps the decimal u64 seed fallback
+    /// (`save::parse`'s pre-tail value, `save.rs:1808-1810`), and an invalid
+    /// entry is `""` (`FromInvalidWorld`'s `SetSeedToEmpty`,
+    /// `WorldFileData.cs:357`).
     pub seed_text: String,
     /// v22 header: `WorldFileData.IsHardMode` (`AWorldListItem.cs:190`).
     pub hard_mode: bool,
@@ -283,10 +350,6 @@ pub struct WorldEntry {
     pub path: Option<PathBuf>,
 }
 
-/// The header prefix the listing reads (magic, version, seed, name, size)
-/// before the plausibility guard; names are short, so a small slice suffices.
-/// The magic itself is `tr_core::binio::TRWLD_MAGIC` (`save.rs:16`'s constant).
-const HEADER_READ_CAP: u64 = 8192;
 /// `Main.maxLoadPlayer`/`maxLoadWorld` (`Main.cs:1979-1981`), the
 /// `Directory.GetFiles` cap (`Main.cs:4180`, `:4222`).
 const MAX_LOAD: usize = 1000;
@@ -341,12 +404,18 @@ pub fn list_worlds(
             // the extension case-insensitively; a byte-exact `== "trwld"` also
             // dropped `MyWorld.TRWLD` (a11-save-01-3).
             .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("trwld")))
+            // `Directory.GetFiles` yields files only, never a directory named
+            // `Foo.trwld` (A08-0381 / `Main.cs:4179`).
+            .filter(|p| p.is_file())
             .collect();
         // `Directory.GetFiles` is alphabetical on Windows; sorting keeps the
         // name-sort ties deterministic regardless of host order.
         paths.sort();
+        // A08-0378: `FavoritesFile.Load` once for the whole listing, not once
+        // per card (`FileData.cs:35` reads the in-memory store).
+        let favorites = crate::player_file::FavoritesSnapshot::load_for_dir(worlds_dir);
         for path in paths.into_iter().take(MAX_LOAD) {
-            reals.push(world_entry(&path, active_player));
+            reals.push(world_entry(&path, active_player, &favorites));
         }
         // `Main.WorldList.Sort(Main.WorldListSortMethod)` (`Main.cs:4194`):
         // `data1.Name.CompareTo(data2.Name)` (`Main.cs:4211`). `.CompareTo` is
@@ -387,7 +456,11 @@ pub fn list_worlds(
 
 /// One directory entry: the header reader decides `valid`; the sidecars decide
 /// the played/favourite flags.
-fn world_entry(path: &Path, active_player: Option<&Path>) -> WorldEntry {
+fn world_entry(
+    path: &Path,
+    active_player: Option<&Path>,
+    favorites: &crate::player_file::FavoritesSnapshot,
+) -> WorldEntry {
     let (header, load_status, extras) = read_header(path);
     let stem = path
         .file_stem()
@@ -436,7 +509,7 @@ fn world_entry(path: &Path, active_player: Option<&Path>) -> WorldEntry {
         size_id: size_bucket(header.width),
         width: extras.width,
         height: extras.height,
-        is_favorite: crate::player_file::is_favorite_marker(path),
+        is_favorite: favorites.is_favorite(path),
         valid: header.valid,
         load_status,
         // K5-7: `HasWorldBeenPlayedByActivePlayer` -> `WorldMap.TryGetMapPath`
@@ -459,12 +532,18 @@ fn world_entry(path: &Path, active_player: Option<&Path>) -> WorldEntry {
             None => persist::map_path(path).exists(),
         },
         seeds: header.seeds,
-        // `WorldFileData.SeedText` (`WorldFileData.cs:83`): the fixed prefix
-        // carries only the u64 seed, so the decimal fallback `save::parse`
-        // installs before the v23 tail (`save.rs:1808-1810`) stands in; an
-        // invalid entry is `FromInvalidWorld`'s `SetSeedToEmpty` (`:357`).
+        // `WorldFileData.SeedText` (`WorldFileData.cs:83`): the literal text
+        // rides the v23 trailer (A08-0176, `read_seed_text_tail`); a pre-v23
+        // or tail-less file keeps the decimal u64 seed fallback `save::parse`
+        // installs before the tail (`save.rs:1808-1810`); an invalid entry is
+        // `FromInvalidWorld`'s `SetSeedToEmpty` (`:357`).
         seed_text: if header.valid {
-            extras.seed.to_string()
+            if header.version >= 23 {
+                read_seed_text_tail(path, header.version)
+                    .unwrap_or_else(|| extras.seed.to_string())
+            } else {
+                extras.seed.to_string()
+            }
         } else {
             String::new()
         },
@@ -556,11 +635,134 @@ fn read_trwld_extras(raw: &[u8]) -> Option<PrefixExtras> {
     })
 }
 
+/// A08-0176 — the literal `WorldFileData.SeedText` from the `.trwld` v23
+/// trailer (`write_flags_v23`'s appended seed-text section, `save.rs:1795-1808`;
+/// `WorldFile.cs:1241`). The trailer is length-footered by its u32 total at
+/// EOF, so only that tail is read — never the tile body, keeping the listing's
+/// header-only contract. `None` on a pre-v23 file or a missing/malformed
+/// trailer: the caller keeps the decimal u64 seed fallback.
+fn read_seed_text_tail(path: &Path, version: u32) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    if version < 23 {
+        return None;
+    }
+    let mut f = std::fs::File::open(path).ok()?;
+    let file_len = f.metadata().ok()?.len();
+    // The smallest v23 trailer is 153 bytes (`save.rs::V23_MIN_LEN`); the
+    // cap keeps a corrupt footer from buffering a whole world.
+    if file_len < 153 {
+        return None;
+    }
+    f.seek(SeekFrom::End(-4)).ok()?;
+    let mut foot = [0u8; 4];
+    f.read_exact(&mut foot).ok()?;
+    let total = u32::from_le_bytes(foot) as u64;
+    if total < 153 || total > file_len || total > (16 << 20) {
+        return None;
+    }
+    f.seek(SeekFrom::Start(file_len - total)).ok()?;
+    let mut block = vec![0u8; (total - 4) as usize];
+    f.read_exact(&mut block).ok()?;
+    tr_core::save::seed_text_from_v23_block(&block, version)
+}
+
+/// magic(8) + version(4) + seed(8) + u32 name length (4): the leading bytes a
+/// `.trwld` fixed header always starts with (`save.rs:939-953`).
+const HEADER_LEAD_LEN: usize = 24;
+/// Bound on the name bytes the listing buffers from an untrusted header — a
+/// corrupt u32 length must not allocate unbounded memory (the creation UI
+/// caps names at 27 characters). A larger promise keeps the lead only, and
+/// the shared parser rejects the truncated name like any failed `take`.
+const MAX_HEADER_NAME: u64 = 1 << 20;
+/// `save::parse`'s importance-table cap (`imp_len > 1 << 16` bails,
+/// `save.rs:2092`); `read_trwld_header` rejects it the same way (A08-0380).
+const MAX_IMPORTANCE: usize = 1 << 16;
+
+/// Reads the `.trwld` fixed header: magic/version/seed, the name whole
+/// (`BinaryReader.ReadString` reads from the full stream,
+/// `WorldFile.cs:195-196,216` — no fixed 8-KiB slice, A08-0379) and the fixed
+/// metadata through the importance table that `read_trwld_header` validates
+/// (A08-0380, `save.rs:2081-2095`). The tile body is still never read.
+/// `None` when the file cannot be opened or a read fails (the caller's
+/// unreadable-file arm).
+fn read_header_prefix(path: &Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut raw = Vec::new();
+    let mut lead = [0u8; HEADER_LEAD_LEN];
+    let mut got = 0;
+    while got < lead.len() {
+        match f.read(&mut lead[got..]) {
+            Ok(0) => break,
+            Ok(n) => got += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+    }
+    raw.extend_from_slice(&lead[..got]);
+    // Too short for the lead, a foreign magic or a version the shared parser
+    // refuses before the name: it rejects the prefix from these bytes.
+    if got < lead.len() || lead[..8] != tr_core::binio::TRWLD_MAGIC[..] {
+        return Some(raw);
+    }
+    let version = u32::from_le_bytes([lead[8], lead[9], lead[10], lead[11]]);
+    if version == 0 || version > tr_core::save::VERSION {
+        return Some(raw);
+    }
+    let name_len = u32::from_le_bytes([lead[20], lead[21], lead[22], lead[23]]) as u64;
+    if name_len > MAX_HEADER_NAME {
+        return Some(raw);
+    }
+    let mut name = vec![0u8; name_len as usize];
+    f.read_exact(&mut name).ok()?;
+    raw.extend_from_slice(&name);
+    // `save.rs:2081-2095`'s fixed scalars after the name, per version as
+    // `read_trwld_header`/`save::parse` read them: width+height (8),
+    // [v19+] game_mode (4), [v22+] seeds+flags (5), [v23+] dates (16),
+    // spawn_x/spawn_y/world_surface/rock_layer/time/day_time (33),
+    // [v2+] moon_type+moon_phase (2), then the u32 importance length.
+    let fixed_tail = 8
+        + if version >= 19 { 4 } else { 0 }
+        + if version >= 22 { 5 } else { 0 }
+        + if version >= 23 { 16 } else { 0 }
+        + 33
+        + if version >= 2 { 2 } else { 0 };
+    let mut window = vec![0u8; fixed_tail + 4];
+    let mut got = 0;
+    while got < window.len() {
+        match f.read(&mut window[got..]) {
+            Ok(0) => break,
+            Ok(n) => got += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+    }
+    raw.extend_from_slice(&window[..got]);
+    if got == window.len() {
+        let imp_len = u32::from_le_bytes([
+            window[fixed_tail],
+            window[fixed_tail + 1],
+            window[fixed_tail + 2],
+            window[fixed_tail + 3],
+        ]) as usize;
+        if imp_len <= MAX_IMPORTANCE {
+            let mut imp = vec![0u8; imp_len];
+            // A truncated table stays out of `raw`, so the shared parser
+            // rejects the short take like `save::parse` would.
+            if f.read_exact(&mut imp).is_ok() {
+                raw.extend_from_slice(&imp);
+            }
+        }
+    }
+    Some(raw)
+}
+
 /// Reads the `tr_core::save` header prefix. The whole tile body is never read —
-/// only the first [`HEADER_READ_CAP`] bytes — and the parse itself is the shared
-/// `binio::read_trwld_header` reader (one implementation of the guards, next to
-/// the [`Reader`] it uses; the version ceiling is the current writer's
-/// `save::VERSION` — BG-21's v4 cooldown tail included).
+/// only the fixed header through the importance table ([`read_header_prefix`])
+/// — and the parse itself is the shared `binio::read_trwld_header` reader
+/// (one implementation of the guards, next to the [`Reader`] it uses; the
+/// version ceiling is the current writer's `save::VERSION` — BG-21's v4
+/// cooldown tail included).
 ///
 /// The second value is `WorldFileData.LoadStatus` (`WorldFileData.cs:34`):
 /// `GetAllMetadata` reads the version word first, so a version past the
@@ -578,14 +780,10 @@ fn read_header(path: &Path) -> (tr_core::binio::TrwldHeader, i32, PrefixExtras) 
         valid: false,
         ..Default::default()
     };
-    use std::io::Read;
-    let mut raw = Vec::new();
-    let read =
-        std::fs::File::open(path).and_then(|f| f.take(HEADER_READ_CAP).read_to_end(&mut raw));
-    if read.is_err() {
+    let Some(raw) = read_header_prefix(path) else {
         // An unreadable file is `FromInvalidWorld` (`WorldFileData.cs:352-360`).
         return (invalid, 2, PrefixExtras::default()); // StatusID.UnknownError
-    }
+    };
     // `WorldFile.cs:197-200`: the version word follows the 8-byte magic; a
     // version past the writer's is `LaterVersion`, anything else the catch's
     // `UnknownError`.
@@ -623,8 +821,24 @@ fn read_header(path: &Path) -> (tr_core::binio::TrwldHeader, i32, PrefixExtras) 
 /// are screenshotable.
 pub fn list_players(
     dir: Option<&Path>,
+    session: Option<PlayerEntry>,
+    fake_count: usize,
+) -> Vec<PlayerEntry> {
+    // A01-0059: caller-less wrapper — a deterministic `UnifiedRandom(0)`
+    // stand-in for the bare `Main.rand`; the app passes `rngs.global()` via
+    // [`list_players_with_rng`].
+    let mut rng = tr_core::UnifiedRandom::new(0);
+    list_players_with_rng(dir, session, fake_count, &mut rng)
+}
+
+/// [`list_players`] with the listing's `Main.rand` stream (`Main.cs:4225-4229`
+/// → `Player.LoadPlayer`): a saved prefix the item rejects re-rolls on the
+/// shared stream (A01-0059).
+pub fn list_players_with_rng(
+    dir: Option<&Path>,
     mut session: Option<PlayerEntry>,
     fake_count: usize,
+    rng: &mut tr_core::UnifiedRandom,
 ) -> Vec<PlayerEntry> {
     let mut out = Vec::new();
     // The fakes rebuild on every re-list: a Yes-deleted one returns in memory
@@ -653,19 +867,24 @@ pub fn list_players(
         // The `Directory.GetFiles(PlayerPath, "*.plr")` scan (`Main.cs:4007`),
         // each through `Player.GetFileData` (`Main.cs:4010-4017`) →
         // `Player.LoadPlayer` — the port's own `player_file` reader.
+        // A08-0378: one `favorites.json` snapshot for the whole listing.
+        let favorites = crate::player_file::FavoritesSnapshot::load_for_dir(dir);
         if let Ok(entries) = std::fs::read_dir(dir) {
             let mut paths: Vec<PathBuf> = entries
                 .filter_map(|e| e.ok().map(|e| e.path()))
                 // `Directory.GetFiles(PlayerPath, "*.plr")` (`Main.cs:4221`) is
                 // the same case-insensitive wildcard (a11-save-01-3).
                 .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("plr")))
+                // `Directory.GetFiles` yields files only, never a directory
+                // named `Foo.plr` (A08-0381 / `Main.cs:4221`).
+                .filter(|p| p.is_file())
                 .collect();
             paths.sort();
             for path in paths.into_iter().take(MAX_LOAD) {
                 // `GetFileData` (`Player.cs:55862-55884`): the `.bak`
                 // promotion runs inside the reader; whatever still fails
                 // lists as the gray `UnknownError` card below.
-                let file = match crate::player_file::read_player_file(&path) {
+                let file = match crate::player_file::read_player_file_with_rng(&path, rng) {
                     Ok(file) => file,
                     // `LoadPlayer:55088-55094`: a later-version file still
                     // yields the name; the C# lists it as a gray
@@ -683,7 +902,7 @@ pub fn list_players(
                             difficulty: 0,
                             life_max: 100, // the Player ctor (`Player.cs:1924`)
                             mana_max: 20,  // `Player.cs:56075`
-                            is_favorite: crate::player_file::is_favorite_marker(&path),
+                            is_favorite: favorites.is_favorite(&path),
                             playable: false,
                             load_status, // 1 = LaterVersion, 2 = UnknownError
                             deletable: true,
@@ -717,7 +936,7 @@ pub fn list_players(
                             difficulty: 0,
                             life_max: 100, // the Player ctor (`Player.cs:1924`)
                             mana_max: 20,  // `Player.cs:56075`
-                            is_favorite: crate::player_file::is_favorite_marker(&path),
+                            is_favorite: favorites.is_favorite(&path),
                             playable: false,
                             load_status: 2, // StatusID.UnknownError
                             deletable: true,
@@ -739,7 +958,7 @@ pub fn list_players(
                 // it would leave a foreign `.plr` permanently starred
                 // (a11-save-02-2). The port's `<stem>.trfav` sidecar is the
                 // stand-in for the central store.
-                let is_favorite = crate::player_file::is_favorite_marker(&path);
+                let is_favorite = favorites.is_favorite(&path);
                 disk.push(PlayerEntry {
                     name: file.name,
                     difficulty: file.difficulty,
@@ -768,6 +987,18 @@ pub fn list_players(
                         hide_misc: file.hide_misc,
                         hair_dye: file.hair_dye,
                         hide_visible_accessory: file.hide_visible_accessory,
+                        // A08-0377: the loadout rows' visual armor slots.
+                        loadout_armor: std::array::from_fn(|i| {
+                            let a = &file.loadouts[i].armor;
+                            [
+                                (a[0].0, a[0].3),
+                                (a[1].0, a[1].3),
+                                (a[2].0, a[2].3),
+                                (a[10].0, a[10].3),
+                                (a[11].0, a[11].3),
+                                (a[12].0, a[12].3),
+                            ]
+                        }),
                     },
                     inv_favorites: file.inv_favorites,
                     // `Player.playTime` ticks and `LastPlayed`
@@ -780,12 +1011,13 @@ pub fn list_players(
         }
     }
     // `Main.LoadPlayers` ends with `PlayerList.Sort(PlayerListSortMethod)`
-    // (`Main.cs:4244`), `data1.Name.CompareTo(data2.Name)` (`:4247-4250`). The
-    // port's fakes/session stand-ins have no source counterpart and stay
-    // prepended; the disk cards take the source's name key (a11-save-02-9).
-    // The stable sort stands in for `List.Sort`'s unstable introsort on
-    // duplicate names.
-    disk.sort_by(|a, b| a.name.cmp(&b.name));
+    // (`Main.cs:4244`), `data1.Name.CompareTo(data2.Name)` (`:4247-4250`) — the
+    // culture-sensitive string compare; [`compare_names`] is the case-folded
+    // stand-in (A08-0160), the same key `list_worlds` uses. The port's
+    // fakes/session stand-ins have no source counterpart and stay prepended;
+    // the disk cards take the source's name key (a11-save-02-9). The stable
+    // sort stands in for `List.Sort`'s unstable introsort on duplicate names.
+    disk.sort_by(|a, b| compare_names(&a.name, &b.name));
     if session
         .as_ref()
         .is_some_and(|s| disk.iter().any(|d| d.name == s.name))
@@ -830,6 +1062,12 @@ pub fn list_players(
 ///   * `<path>.map` is the orphan shared map (vanilla keys `.map` per player,
 ///     `WorldMap.cs:234-243`; the plan-ordered drop recorded in
 ///     `docs/ANALYSIS.md`'s world-metadata deviations bullet).
+///   * the per-character K5-7 carriers `<Players>/<plr-folder>/<world-stem>.map`
+///     and `<world-stem>.trplayer` (`persist::map_path_for_player` /
+///     `player_path_for_player`, A08-0161/A08-0162) are dropped too: vanilla
+///     keys the map by the world id / keeps the live state in the `.plr`, so
+///     an orphan can never match a same-named replacement; the stem-keyed port
+///     files would otherwise be inherited by it for that character.
 ///   * `<path>.trfav` is the per-file replacement for the central
 ///     `LocalFavoriteData`, so dropping it with the world prevents a
 ///     same-named replacement from inheriting the star and the blocked delete
@@ -861,9 +1099,50 @@ pub fn erase_world(path: &Path) -> std::io::Result<()> {
     // part of the vanilla series.
     let _ = delete_if_exists(&persist::player_path(path));
     let _ = delete_if_exists(&persist::map_path(path));
+    // A08-0161/A08-0162: the live per-character K5-7 carriers
+    // (`<Players>/<plr-folder>/<world-stem>.{trplayer,map}`) go with the world
+    // too, so a same-named replacement cannot inherit them.
+    delete_per_player_sidecars(path);
     crate::player_file::clear_favorite_entry(path);
     let _ = delete_if_exists(&path.with_extension("trfav"));
     Ok(())
+}
+
+/// A08-0161/A08-0162: drops the per-character sidecars
+/// `<Players>/<plr-folder>/<world-stem>.trplayer` (`persist::player_path_for_player`,
+/// the live-session player state) and `<world-stem>.map`
+/// (`persist::map_path_for_player`, the K5-7 explored-map carrier) for every
+/// character folder when the world lives in the standard `Worlds` directory —
+/// `Players` is its sibling (`tr_core::save::default_players_dir`,
+/// `Main.cs:1997`). Best-effort, like the legacy world-adjacent deletes above.
+fn delete_per_player_sidecars(world: &Path) {
+    let Some(worlds_dir) = world.parent() else {
+        return;
+    };
+    if !worlds_dir
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("Worlds"))
+    {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(worlds_dir.with_file_name("Players")) else {
+        return;
+    };
+    let stem = world
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if stem.is_empty() {
+        return;
+    }
+    for entry in entries.filter_map(|e| e.ok()) {
+        let folder = entry.path();
+        if folder.is_dir() {
+            for ext in ["trplayer", "map"] {
+                let _ = delete_if_exists(&folder.join(format!("{stem}.{ext}")));
+            }
+        }
+    }
 }
 
 /// `IPathService.MoveToRecycleBin` (`Main.cs:5062-5066`,
@@ -1028,13 +1307,15 @@ fn splice_trwld_name(raw: &[u8], new_name: &str) -> Option<Vec<u8>> {
 }
 
 /// `Main.ErasePlayer` (`Main.cs:5032-5054`) for a sidecar-backed entry:
-/// deletes the file and its `.bak` (`:5034-5041`) and the sibling directory
-/// named by the extensionless path (`:5042-5053`) in TWO independent
-/// `try { ... } catch { }` blocks, so a locked `.plr` never stops the other
-/// deletes; the caller re-lists (`Main.LoadPlayers`, `:5049`). The port also
-/// drops its `<stem>.trfav` star stand-in (K5-13, as `erase_world` does), or a
-/// same-named replacement would inherit the star. The session/fake entries
-/// have nothing on disk — `None` drops them from the list in memory only.
+/// recycles the file and its `.bak` (`:5034-5041` ->
+/// `FileUtilities.Delete` -> `MoveToRecycleBin`, `FileUtilities.cs:23-37`,
+/// A08-0164) and deletes the sibling directory named by the extensionless
+/// path (`:5042-5053`) in TWO independent `try { ... } catch { }` blocks, so a
+/// locked `.plr` never stops the other deletes; the caller re-lists
+/// (`Main.LoadPlayers`, `:5049`). The port also drops its `<stem>.trfav`
+/// star stand-in (K5-13, as `erase_world` does), or a same-named replacement
+/// would inherit the star. The session/fake entries have nothing on disk —
+/// `None` drops them from the list in memory only.
 pub fn erase_player(path: Option<&Path>) -> std::io::Result<()> {
     let Some(path) = path else {
         return Ok(());
@@ -1047,10 +1328,12 @@ pub fn erase_player(path: Option<&Path>) -> std::io::Result<()> {
     // `Main.cs:5034-5041`'s first `try { ... } catch { }`: the `.plr` delete
     // decides the outcome — a throw on it skips the `.bak` delete in the C#
     // block too, while a `.bak` throw is caught and swallowed, so a `.plr`
-    // that is gone still drops the card (`a11-save-01-2`).
-    let primary = delete_if_exists(path);
+    // that is gone still drops the card (`a11-save-01-2`). `FileUtilities.Delete`
+    // sends both to the OS Recycle Bin, the same helper `erase_world` uses
+    // (A08-0164).
+    let primary = move_to_recycle_bin(path);
     if primary.is_ok() {
-        let _ = delete_if_exists(&bak);
+        let _ = move_to_recycle_bin(&bak);
     }
     // `Main.cs:5042-5053`'s second, independent `try { ... } catch { }`.
     // `text = Path.Substring(0, Path.Length - 4)` — the path minus its
@@ -1105,19 +1388,19 @@ fn delete_if_exists(path: &Path) -> std::io::Result<()> {
 /// x.GetFileName()` (`:149-151`). `LastPlayed` is live from the `.plr` tail
 /// (`PlayerFileData.cs:38`), so the recency key sorts between favourite and
 /// name; the last key is the path's file name (`FileData.GetFileName`,
-/// `FileData.cs:32-34`), `None` (the session/fake entry) sorting first. The
-/// name key compares ordinal `str` order where the C# `orderby` uses
-/// culture-sensitive `CompareTo` — a deliberate deviation (no locale collation
-/// is available here; recorded in `docs/ANALYSIS.md`'s
-/// "`Alphabetical` uses ordinal `str` order" note, `:23072-23074`, and the
-/// "`string.CompareTo` is culture-aware" entry, `:64107-64110`).
+/// `FileData.cs:32-34`), `None` (the session/fake entry) sorting first.
+/// The `Name` and `GetFileName` keys go through the C# culture-sensitive
+/// `String.CompareTo`; [`compare_names`] / [`compare_file_names`] are the
+/// case-folded stand-in (A08-0160), the same key `list_worlds` uses;
+/// non-ASCII collation stays unmodelled (`docs/ANALYSIS.md`'s "World metadata
+/// stand-ins").
 pub fn sort_players(players: &mut [PlayerEntry]) {
     players.sort_by(|a, b| {
         b.is_favorite
             .cmp(&a.is_favorite)
             .then_with(|| b.last_played.cmp(&a.last_played))
-            .then_with(|| a.name.cmp(&b.name))
-            .then_with(|| file_name(&a.path).cmp(&file_name(&b.path)))
+            .then_with(|| compare_names(&a.name, &b.name))
+            .then_with(|| compare_file_names(&a.path, &b.path))
     });
 }
 
@@ -1132,12 +1415,11 @@ pub fn sort_players(players: &mut [PlayerEntry]) {
 /// fallback from `world_entry`), so the chain matches the source exactly.
 /// The filename tie-break compares the path's file name (`FileData.GetFileName`,
 /// `FileData.cs:32-34`); `None` (a fake entry) sorts first, keeping the
-/// prepend order on ties. The `ThenBy(x => x.Name)` key compares ordinal `str`
-/// order where the C# `ThenBy` uses culture-sensitive `CompareTo` — a
-/// deliberate deviation (no locale collation is available here; recorded in
-/// `docs/ANALYSIS.md`'s "`Alphabetical` uses ordinal `str` order" note,
-/// `:23072-23074`, and the "`string.CompareTo` is culture-aware" entry,
-/// `:64107-64110`).
+/// prepend order on ties. The `Name` and `GetFileName` keys use
+/// [`compare_names`] / [`compare_file_names`] — the case-folded stand-in for
+/// the C# culture-sensitive `String.CompareTo` (A08-0160); non-ASCII
+/// collation stays unmodelled (`docs/ANALYSIS.md`'s "World metadata
+/// stand-ins").
 pub fn sort_worlds(worlds: &mut [WorldEntry], active_is_creative: bool) {
     worlds.sort_by(|a, b| {
         joinable_by_creative(active_is_creative, b.difficulty)
@@ -1146,8 +1428,8 @@ pub fn sort_worlds(worlds: &mut [WorldEntry], active_is_creative: bool) {
             .then_with(|| b.is_favorite.cmp(&a.is_favorite))
             .then_with(|| b.has_been_played.cmp(&a.has_been_played))
             .then_with(|| b.last_played.cmp(&a.last_played))
-            .then_with(|| a.name.cmp(&b.name))
-            .then_with(|| file_name(&a.path).cmp(&file_name(&b.path)))
+            .then_with(|| compare_names(&a.name, &b.name))
+            .then_with(|| compare_file_names(&a.path, &b.path))
     });
 }
 
@@ -1164,6 +1446,16 @@ fn joinable_by_creative(active_is_creative: bool, world_game_mode: u8) -> bool {
 /// `None` for the port's disk-less entries.
 fn file_name(path: &Option<PathBuf>) -> Option<&OsStr> {
     path.as_deref().and_then(Path::file_name)
+}
+
+/// A08-0160: the `GetFileName()` tie-break under the C# culture-sensitive
+/// `ThenBy(x => x.GetFileName())` string compare — [`compare_names`] over the
+/// lossy UTF-8 final component, `None` (disk-less entries) still first.
+fn compare_file_names(a: &Option<PathBuf>, b: &Option<PathBuf>) -> std::cmp::Ordering {
+    match (file_name(a), file_name(b)) {
+        (Some(a), Some(b)) => compare_names(&a.to_string_lossy(), &b.to_string_lossy()),
+        (a, b) => a.cmp(&b),
+    }
 }
 
 /// The damaged-file fallback name of `Player.LoadPlayer`'s catch
@@ -1224,8 +1516,9 @@ mod tests {
     }
 
     /// Hand-writes a `tr_core::save` header (magic, version, seed, name,
-    /// width, height) followed by junk, without building the tile body —
-    /// exactly what the listing reads.
+    /// width, height and the fixed v2 metadata through the importance length)
+    /// followed by junk, without building the tile body — exactly what the
+    /// listing reads.
     fn write_header_only(path: &Path, name: &str, width: i32, height: i32) {
         write_header_only_with_seed(path, name, width, height, 0);
     }
@@ -1247,6 +1540,17 @@ mod tests {
         buf.extend_from_slice(name.as_bytes());
         buf.extend_from_slice(&width.to_le_bytes());
         buf.extend_from_slice(&height.to_le_bytes());
+        // A08-0380: the rest of the v2 fixed header `read_trwld_header` now
+        // validates (`save.rs:2081-2095`): spawn_x/spawn_y, world_surface,
+        // rock_layer, time, day_time, v2 moon pair, u32 importance length.
+        buf.extend_from_slice(&0i32.to_le_bytes()); // spawn_x
+        buf.extend_from_slice(&0i32.to_le_bytes()); // spawn_y
+        buf.extend_from_slice(&0f64.to_le_bytes()); // world_surface
+        buf.extend_from_slice(&0f64.to_le_bytes()); // rock_layer
+        buf.extend_from_slice(&0f64.to_le_bytes()); // time
+        buf.push(0); // day_time
+        buf.extend_from_slice(&[0, 0]); // moon_type, moon_phase (v2)
+        buf.extend_from_slice(&0u32.to_le_bytes()); // imp_len
         buf.extend_from_slice(b"junk tail");
         std::fs::write(path, buf).unwrap();
     }
@@ -1464,6 +1768,35 @@ mod tests {
         let large = worlds.iter().find(|w| w.name == "Large").expect("card");
         assert_eq!((large.width, large.height), (8400, 2400));
         assert_eq!(large.size_id, 2, "Large (`WorldFileData.cs:338-340`)");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A08-0176 — the literal `WorldFileData.SeedText` (`WorldFile.cs:1241`)
+    /// rides the v23 trailer of a saved `.trwld`; the listing reads just that
+    /// length-footered tail (no tile body) so a literal seed such as
+    /// `getfixedboi` reaches the card hover/clipboard instead of the decimal
+    /// u64 seed. A pre-v23/tail-less file keeps the decimal fallback.
+    #[test]
+    fn a08_0176_list_worlds_reads_the_literal_seed_text_from_the_v23_tail() {
+        let dir = temp_dir("a08-0176-seed-tail");
+        let path = dir.join("literal.trwld");
+        let mut w = World::new("Literal".into(), 64, 48);
+        w.set_seed_text("getfixedboi");
+        tr_core::save::save(&path, &w, &tr_core::save::WorldSide::default()).unwrap();
+        let listed = list_worlds(&dir, 0, None);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].seed_text, "getfixedboi");
+        // A saved world with no literal seed text (v23 tail without the
+        // appended section) still falls back to the u64 seed's decimal text.
+        let plain_path = dir.join("plain.trwld");
+        write_world(&plain_path, "Plain", 64, 48);
+        // A header-only pre-v23 fixture (version 2 + junk tail): decimal too.
+        write_header_only_with_seed(&dir.join("old.trwld"), "Old", 4200, 1200, 12345);
+        let listed = list_worlds(&dir, 0, None);
+        let plain = listed.iter().find(|e| e.name == "Plain").expect("plain card");
+        assert_eq!(plain.seed_text, "0");
+        let old = listed.iter().find(|e| e.name == "Old").expect("old card");
+        assert_eq!(old.seed_text, "12345");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -2120,6 +2453,66 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A08-0161: `erase_world` also drops the live per-character
+    /// `<Players>/<plr-folder>/<world-stem>.trplayer` sidecar for every
+    /// character folder (not only the legacy world-adjacent one), so a
+    /// same-named replacement world cannot inherit the erased world's saved
+    /// player state.
+    #[test]
+    fn a08_0161_erase_world_drops_per_player_trplayer_sidecars() {
+        let root = temp_dir("a08-0161-erase-perplayer-trplayer");
+        let worlds = root.join("Worlds");
+        let alice = root.join("Players").join("Alice");
+        let bob = root.join("Players").join("Bob");
+        std::fs::create_dir_all(&worlds).unwrap();
+        std::fs::create_dir_all(&alice).unwrap();
+        std::fs::create_dir_all(&bob).unwrap();
+        let world = worlds.join("gone.trwld");
+        write_world(&world, "Gone", 64, 48);
+        std::fs::write(alice.join("gone.trplayer"), b"state").unwrap();
+        std::fs::write(bob.join("gone.trplayer"), b"state").unwrap();
+        std::fs::write(bob.join("other.trplayer"), b"keep").unwrap();
+
+        erase_world(&world).unwrap();
+        assert!(!world.exists());
+        assert!(
+            !alice.join("gone.trplayer").exists(),
+            "Alice's live sidecar of the erased world goes"
+        );
+        assert!(!bob.join("gone.trplayer").exists(), "Bob's too");
+        assert!(
+            bob.join("other.trplayer").exists(),
+            "another world's sidecar stays"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A08-0162: `erase_world` also drops the K5-7 per-character
+    /// `<Players>/<plr-folder>/<world-stem>.map` carrier, so `has_been_played`
+    /// and `load_map` do not hand the erased world's explored map to a
+    /// same-named replacement.
+    #[test]
+    fn a08_0162_erase_world_drops_per_player_map_sidecars() {
+        let root = temp_dir("a08-0162-erase-perplayer-map");
+        let worlds = root.join("Worlds");
+        let alice = root.join("Players").join("Alice");
+        std::fs::create_dir_all(&worlds).unwrap();
+        std::fs::create_dir_all(&alice).unwrap();
+        let world = worlds.join("gone.trwld");
+        write_world(&world, "Gone", 64, 48);
+        std::fs::write(alice.join("gone.map"), b"map").unwrap();
+        std::fs::write(alice.join("other.map"), b"keep").unwrap();
+
+        erase_world(&world).unwrap();
+        assert!(!world.exists());
+        assert!(
+            !alice.join("gone.map").exists(),
+            "the erased world's per-character map goes"
+        );
+        assert!(alice.join("other.map").exists(), "another world's map stays");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn erase_player_removes_the_file_bak_and_sibling_dir() {
         let dir = temp_dir("tr-savelist-eraseplayer");
@@ -2247,6 +2640,34 @@ mod tests {
         assert_eq!(worlds[2].path.as_deref(), Some(Path::new("saves/z.trwld")));
     }
 
+    /// A08-0160: the listing name sorts use `compare_names`
+    /// (`String.CompareTo` stand-in), not ordinal `str::cmp`: "apple" sorts
+    /// before "Banana" in `list_players`, `sort_players` and `sort_worlds`.
+    #[test]
+    fn a08_0160_name_sorts_use_compare_names() {
+        // `sort_players` (`UICharacterSelect.cs:150`).
+        let mut players = vec![player("Banana", false, 100), player("apple", false, 100)];
+        sort_players(&mut players);
+        let names: Vec<&str> = players.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["apple", "Banana"]);
+        // `sort_worlds` (`UIWorldSelect.cs:159`).
+        let mut worlds = vec![
+            world("Banana", 0, false, false),
+            world("apple", 0, false, false),
+        ];
+        sort_worlds(&mut worlds, false);
+        let names: Vec<&str> = worlds.iter().map(|w| w.name.as_str()).collect();
+        assert_eq!(names, vec!["apple", "Banana"]);
+        // `list_players` disk sort (`Main.cs:4244-4249`).
+        let dir = temp_dir("a08-0160-name-sort");
+        write_plr(&dir.join("lower.plr"), "apple");
+        write_plr(&dir.join("upper.plr"), "Banana");
+        let listed = list_players(Some(&dir), None, 0);
+        let names: Vec<&str> = listed.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["apple", "Banana"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// `new Player()`'s colour initializers (`Player.cs:2538-2550`) — the
     /// appearance a session/fake card carries until a `.plr` says otherwise.
     #[test]
@@ -2363,5 +2784,179 @@ mod tests {
             "the saved stars ride the card (BUG-03)"
         );
         assert_eq!(entries[0].difficulty, 2, "the difficulty still rides");
+    }
+
+    /// A08-0164 — `Main.ErasePlayer` calls `FileUtilities.Delete`
+    /// (`Main.cs:5036-5037`), which routes to `IPathService.MoveToRecycleBin`
+    /// (`FileUtilities.cs:35`): `erase_player` recycles the `.plr` and `.bak`
+    /// through `move_to_recycle_bin`, like `erase_world`, instead of
+    /// `remove_file`-ing them outright. Source-scan: the shell call itself is
+    /// the shared helper exercised by the `erase_world` tests.
+    #[test]
+    fn a08_0164_erase_player_recycles_the_plr_and_bak_like_erase_world() {
+        let src = include_str!("save_list.rs").replace("\r\n", "\n");
+        let start = src.find("pub fn erase_player(").expect("erase_player");
+        let end = src[start..].find("\n}\n").map(|i| start + i).expect("end");
+        let body = &src[start..end];
+        assert!(body.contains("let primary = move_to_recycle_bin(path);"));
+        assert!(body.contains("let _ = move_to_recycle_bin(&bak);"));
+        assert!(!body.contains("delete_if_exists(path)"));
+        assert!(!body.contains("delete_if_exists(&bak)"));
+    }
+
+    /// A08-0377 — `PlayerFrame` reads `GetEffectiveArmor(10..12)` / `(0..2)`
+    /// (`Player.cs:36103-36105`): an empty current slot borrows the first
+    /// loadout armor piece that is non-air, `favorited` and shareable
+    /// (`GetEffectiveArmor` `:5687-5707`, `CanShareArmor` `:5709-5737`).
+    /// The `.plr` loadout rows reach `Appearance::loadout_armor`, and an
+    /// unshareable first candidate stops the walk.
+    #[test]
+    fn a08_0377_armor_kinds_share_favorited_loadout_pieces() {
+        let mut a = Appearance::default();
+        a.loadout_armor[0][0] = (89, false); // copper helmet, NOT favorited
+        assert_eq!(a.armor_kinds(), [0, 0, 0], "only favorited loadout armor is shared");
+        a.loadout_armor[0][0] = (89, true);
+        assert_eq!(a.armor_kinds(), [89, 0, 0], "shared favorited head, slot 10 empty");
+        a.armor[10] = 730; // ebonwood head vanity fills the slot
+        assert_eq!(a.armor_kinds(), [730, 0, 0], "own vanity piece wins over the loadout");
+        // Body via vanity slot 11 (`loadout_armor` index 4).
+        a.armor[11] = 0;
+        a.loadout_armor[1][4] = (80, true);
+        assert_eq!(a.armor_kinds(), [730, 80, 0], "shared vanity body from loadout 1");
+        // An unshareable first candidate (same kind already in the opposite
+        // column, not DualEquipArmor) breaks the walk: a later shareable
+        // loadout piece is not tried (`Player.cs:5696-5699`).
+        let mut b = Appearance::default();
+        b.armor[0] = 730;
+        b.loadout_armor[0][3] = (730, true); // slot 10 duplicates armor[0]
+        b.loadout_armor[1][3] = (89, true);
+        assert_eq!(b.armor_kinds(), [730, 0, 0], "duplicate blocks the later loadout");
+
+        // Disk half: the `.plr` loadout rows map into `loadout_armor`.
+        let dir = temp_dir("a08-0377-loadout-share");
+        let path = dir.join("Shared.plr");
+        let mut l0 = crate::player_file::LoadoutData::default();
+        l0.armor[0] = (89, 1, 0, true); // copper helmet
+        l0.armor[11] = (80, 1, 0, true); // copper chainmail, vanity body
+        crate::player_file::write_player_file(
+            &path,
+            &crate::player_file::PlayerFileWrite {
+                name: "Shared".into(),
+                life: 100,
+                life_max: 100,
+                mana: 20,
+                mana_max: 20,
+                loadouts: std::array::from_fn(|i| {
+                    if i == 0 {
+                        l0.clone()
+                    } else {
+                        crate::player_file::LoadoutData::default()
+                    }
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let entries = list_players(Some(&dir), None, 0);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0].appearance.armor_kinds(),
+            [89, 80, 0],
+            "the saved loadout's favorited armor is the preview's effective armor"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A08-0378 — both listings snapshot `favorites.json` once per directory
+    /// (`FavoritesSnapshot::load_for_dir`) instead of re-reading and
+    /// re-parsing it inside every card (`is_favorite_marker` per file).
+    #[test]
+    fn a08_0378_world_and_player_listings_snapshot_favorites_once() {
+        let src = include_str!("save_list.rs");
+        for (name, next) in [
+            ("pub fn list_worlds(", "fn read_trwld_extras"),
+            ("pub fn list_players_with_rng(", "pub fn erase_world("),
+        ] {
+            let start = src.find(name).expect(name);
+            let end = src[start..].find(next).map(|i| start + i).expect("section end");
+            let section = &src[start..end];
+            assert!(
+                section.contains("FavoritesSnapshot::load_for_dir("),
+                "{name} loads the favorites store once"
+            );
+            assert!(
+                !section.contains("is_favorite_marker("),
+                "{name} does not re-read favorites.json per card"
+            );
+        }
+    }
+
+    /// A08-0379 — the listing reads the `.trwld` name whole instead of from a
+    /// fixed 8-KiB slice (`WorldFile.cs:195-196,216` reads from the full
+    /// stream): a valid world whose header name passes 8 KiB lists as valid
+    /// and the loader parses it.
+    #[test]
+    fn a08_0379_long_world_name_lists_valid_past_the_old_8k_slice() {
+        let dir = temp_dir("a08-0379-long-name");
+        let long = "N".repeat(10_000);
+        let path = dir.join("long.trwld");
+        write_world(&path, &long, 64, 48);
+        assert!(std::fs::read(&path).unwrap().len() > 8192);
+        let worlds = list_worlds(&dir, 0, None);
+        assert_eq!(worlds.len(), 1);
+        assert!(worlds[0].valid, "the old 8-KiB cap no longer cuts the name");
+        assert_eq!(worlds[0].load_status, 0, "StatusID.Ok");
+        assert_eq!(worlds[0].name, long);
+        let raw = std::fs::read(&path).unwrap();
+        assert!(tr_core::save::parse(&raw).is_ok(), "the loader accepts it too");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A08-0380 — `read_header` marks a `.trwld` valid only when the whole
+    /// fixed header through the importance table parses (`save.rs:2081-2095`),
+    /// so a file cut after the size block lists as `UnknownError`, not `Ok`.
+    #[test]
+    fn a08_0380_truncated_world_fixed_header_lists_unknown_error() {
+        let dir = temp_dir("a08-0380-truncated-fixed");
+        let full = dir.join("full.trwld");
+        write_header_only(&full, "Cut", 6400, 1800);
+        let bytes = std::fs::read(&full).unwrap();
+        // magic+version+seed+nameLen(24) + "Cut"(3) + width+height(8) = 35;
+        // cutting at 37 leaves spawn_x truncated.
+        std::fs::write(dir.join("cut.trwld"), &bytes[..37]).unwrap();
+        let worlds = list_worlds(&dir, 0, None);
+        let full_card = worlds.iter().find(|w| w.name == "Cut").expect("full card");
+        assert!(full_card.valid);
+        assert_eq!(full_card.load_status, 0);
+        let cut_card = worlds.iter().find(|w| w.name == "cut").expect("cut card");
+        assert!(
+            !cut_card.valid,
+            "the missing spawn/surface/importance block fails the header"
+        );
+        assert_eq!(
+            cut_card.load_status, 2,
+            "StatusID.UnknownError (`WorldFile.cs:588-590`)"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A08-0381 — `Directory.GetFiles(..., "*.plr")` /
+    /// `Directory.GetFiles(..., "*.wld")` (`Main.cs:4221`, `:4179`) return files
+    /// only: a directory whose name ends in `.plr` / `.trwld` must not become a
+    /// gray `UnknownError` card.
+    #[test]
+    fn a08_0381_directories_named_like_saves_are_not_listed() {
+        let dir = temp_dir("a08-0381-dir-suffix");
+        std::fs::create_dir(dir.join("Fake.plr")).unwrap();
+        std::fs::create_dir(dir.join("Fake.trwld")).unwrap();
+        std::fs::write(dir.join("real.plr"), b"garbage").unwrap();
+        std::fs::write(dir.join("real.trwld"), b"garbage").unwrap();
+        let players = list_players(Some(&dir), None, 0);
+        assert_eq!(players.len(), 1, "only the real .plr file");
+        assert_eq!(players[0].name, "real");
+        let worlds = list_worlds(&dir, 0, None);
+        assert_eq!(worlds.len(), 1, "only the real .trwld file");
+        assert_eq!(worlds[0].path.as_deref(), Some(dir.join("real.trwld").as_path()));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

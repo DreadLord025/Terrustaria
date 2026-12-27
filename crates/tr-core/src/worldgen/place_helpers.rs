@@ -886,6 +886,48 @@ pub(crate) fn place_4x2(world: &mut World, x: i32, y: i32, kind: u16, direction:
     }
 }
 
+/// `WorldGen.Place2x2Horizontal` (`WorldGen.cs:44300-44356`): the 2-wide,
+/// 2-tall horizontal object (85/376/457) at `(x..=x+1, y-1..=y)` — the
+/// `x-2..x+3` / `y-2..y+3` border guard, `SolidTile2(x, y+1) &&
+/// SolidTile2(x+1, y+1)`, a 2x2 empty body, `frameX = 36 * style + 18 * k`,
+/// `frameY = 18 * l`. `false` = refused, nothing written (A06-0080).
+pub(crate) fn place_2x2_horizontal(world: &mut World, x: i32, y: i32, kind: u16, style: i32) -> bool {
+    // `:44302-44321` — `num = x-2, num2 = x+3, num3 = y-2, num4 = y+3` guard.
+    if x < 2 || x + 3 > world.width || y < 2 || y + 3 > world.height {
+        return false;
+    }
+    // `:44334` — both floor cells must be `SolidTile2(int, int)`.
+    if !(solid_tile2(world, x, y + 1) && solid_tile2(world, x + 1, y + 1)) {
+        return false;
+    }
+    // `:44336-44341` — `num5 = y - 1`; the 2x2 body at (x..=x+1, y-1..=y) must
+    // be inactive.
+    let top = y - 1;
+    for k in 0..2 {
+        for l in 0..2 {
+            if world
+                .tile(x + k, top + l)
+                .is_some_and(|t| t.active())
+            {
+                return false;
+            }
+        }
+    }
+    // `:44342-44353` — the 2x2 write, row-major (k outer, l inner).
+    let base = (36 * style) as i16;
+    for k in 0..2 {
+        for l in 0..2 {
+            let i = world.index(x + k, top + l);
+            let t = &mut world.tiles[i];
+            t.flags |= FLAG_ACTIVE;
+            t.kind = kind;
+            t.frame_x = base + 18 * k as i16;
+            t.frame_y = 18 * l as i16;
+        }
+    }
+    true
+}
+
 /// `WorldGen.Place3x4` (`WorldGen.cs:52450-52499`): the 3-wide, 4-tall
 /// object — body `(x-1..=x+1, y-3..=y)` empty, `SolidTile2` under all
 /// three columns; the 5-tile bounds gate. `frameX = 54 * style + col*18`,

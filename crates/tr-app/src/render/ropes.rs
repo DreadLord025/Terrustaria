@@ -209,7 +209,9 @@ pub(crate) fn draw_back_rope(
 
 /// XNA origin-centred link quad in screen pixels (`Main.cs:29969`): size is
 /// `sheet * zoom` (scale 1f under the zooming world batch) and the instance
-/// top-left is `p - R(rot) * (size * 0.5)`.
+/// top-left is `p - R(rot) * (size * 0.5)`. Kept as the pure-geometry witness
+/// of [`push_hook_link`]'s centre-origin case.
+#[cfg(test)]
 fn hook_link_quad(p: [f32; 2], sheet: [f32; 2], zoom: f32, rot: f32) -> ([f32; 2], [f32; 2]) {
     let sz = [sheet[0] * zoom, sheet[1] * zoom];
     let os = [sz[0] * 0.5, sz[1] * 0.5];
@@ -223,120 +225,477 @@ fn hook_link_quad(p: [f32; 2], sheet: [f32; 2], zoom: f32, rot: f32) -> ([f32; 2
     )
 }
 
-/// The chain sheet for one hook — `Main.DrawProj`'s per-type arms run BEFORE
-/// the generic `aiStyle == 7` fallback: type 73 draws `TextureAssets.Chain8`
-/// (`Main.cs:29149-29179`), type 74 draws `TextureAssets.Chain9` with the
-/// `Chain8` source rect/origin (`Main.cs:29191-29221`), and every other hook
-/// draws `TextureAssets.Chain` (the `aiStyle == 7` arm, `Main.cs:29941-29971`).
-/// Returns `(texture sheet, sizing sheet)`.
-fn hook_chain_sheets(kind: u16) -> (&'static str, &'static str) {
+/// Pixel size of a packed atlas sheet from its normalised UV quad.
+fn hook_sheet_px(uv: [f32; 4], atlas: (u32, u32)) -> [f32; 2] {
+    [
+        ((uv[2] - uv[0]) * atlas.0 as f32).round(),
+        ((uv[3] - uv[1]) * atlas.1 as f32).round(),
+    ]
+}
+
+/// Look a chain sheet up by name in the renderer's atlas: `(full uv, pixel size)`.
+fn hook_sheet(r: &SpriteRenderer, name: &str) -> Option<([f32; 4], [f32; 2])> {
+    let uv = *r.sheets.get(name)?;
+    Some((uv, hook_sheet_px(uv, r.atlas_size)))
+}
+
+/// The primary chain texture of a hook / chain-projectile kind
+/// (`Main.DrawProj`'s per-type arms, `Main.cs:29103-29971` — the arms run
+/// before the generic `aiStyle == 7` `Chain` fallback). Type 74 draws `Chain9`
+/// cropped to the `Chain8` rect; 646..649 add the `Chains_{type-646+12}` glow
+/// overlay on top of `Chains_8..11`; every other hook uses the listed sheet.
+fn hook_chain_primary(kind: u16) -> String {
     match kind {
-        73 => ("Chain8", "Chain8"),
-        74 => ("Chain9", "Chain8"),
-        _ => ("Chain", "Chain"),
+        32 => "Chain5".into(),                     // Ivy Whip (Main.cs:29103)
+        73 => "Chain8".into(),                     // Dual Hook blue (:29149)
+        74 => "Chain9".into(),                     // Dual Hook red, Chain8 rect (:29191)
+        165 => "Chain15".into(),                   // Web Slinger (:29395)
+        186 => "Chain17".into(),                   // Spear Trap (:29180)
+        230..=235 => format!("GemChain_{}", kind - 229), // Gem Hooks (:29467)
+        256 => "Chain20".into(),                   // Skeletron Hand (:29605)
+        315 => "Chain28".into(),                   // Bat Hook (:29667)
+        322 => "Chain29".into(),                   // Wood Hook (:29636)
+        331 => "Chain30".into(),                   // Candy Cane Hook (:29698)
+        332 => "Chain31".into(),                   // Christmas Hook (+ Chain32, :29729)
+        372 => "Chain33".into(),                   // Fish Hook (:29785)
+        383 => "Chain34".into(),                   // Anchor (:29785)
+        396 => "Chain35".into(),                   // Slime Hook (:29785)
+        403 => "Chain36".into(),                   // Track Hook (:29785)
+        404 | 1058 => "Chain37".into(),            // Flairon (:29785)
+        446 => "Extra_3".into(),                   // Anti-Gravity Hook (:29785)
+        486..=489 => format!("Chains_{}", kind - 486), // Tendon/Thorn/Illuminant/Worm
+        646..=649 => format!("Chains_{}", kind - 646 + 8), // Lunar Hooks
+        652 => "Chains_16".into(),                 // Static Hook
+        753 => "Extra_95".into(),                  // Amber Hook (:29499)
+        865 => "Extra_154".into(),                 // Squirrel Hook (:29531)
+        935 => "Extra_208".into(),                 // Queen Slime Hook (:29568)
+        _ => "Chain".into(),                       // aiStyle-7 fallback (:29941)
     }
 }
 
-/// The `Main.DrawProj` hook-chain arms (`Main.cs:29191-29221` type 74,
-/// `Main.cs:29941-29971` aiStyle 7; type 73 at `Main.cs:29149-29179`): the
-/// grappling hook's chain links. Starting at the hook CENTER, the walk steps
-/// 12 px toward `mounted_center` (the player's `MountedCenter`,
-/// `Main.cs:28645`) until the remaining distance drops below 25 px, drawing
-/// one chain copy per step at the stepped centre, rotated
-/// `atan2(dy, dx) - 1.57` and tinted `Lighting.GetColor((int)v.X / 16,
-/// (int)(v.Y / 16))`. Type 74 uses the `Chain9` sheet cropped to the `Chain8`
-/// rectangle, type 73 the `Chain8` sheet, the rest the `Chain` sheet.
+/// One `EntitySpriteDraw` chain link under the world zoom: `p` is the link
+/// anchor in screen pixels, `src_px` the source rect in sheet pixels,
+/// `origin_px` the origin in sheet pixels. The destination size is `src_px`'
+/// width/height (`scale = 1f`); a source rect reaching past the packed sheet
+/// crops its UV instead of reading a neighbouring atlas sprite.
+#[allow(clippy::too_many_arguments)]
+fn push_hook_link(
+    r: &mut SpriteRenderer,
+    full: ([f32; 4], [f32; 2]),
+    src_px: [f32; 4],
+    origin_px: [f32; 2],
+    p: [f32; 2],
+    zoom: f32,
+    rot: f32,
+    color: [f32; 4],
+) -> bool {
+    let (uv, px) = full;
+    let (sw, sh) = (src_px[2], src_px[3]);
+    if px[0] <= 0.0 || px[1] <= 0.0 || sw <= 0.0 || sh <= 0.0 {
+        return false;
+    }
+    let sx = src_px[0].clamp(0.0, (px[0] - sw).max(0.0));
+    let sy = src_px[1].clamp(0.0, (px[1] - sh).max(0.0));
+    let du = uv[2] - uv[0];
+    let dv = uv[3] - uv[1];
+    let fu = (sw / px[0]).min(1.0);
+    let fv = (sh / px[1]).min(1.0);
+    let sub_uv = [
+        uv[0] + du * (sx / px[0]),
+        uv[1] + dv * (sy / px[1]),
+        uv[0] + du * (sx / px[0] + fu),
+        uv[1] + dv * (sy / px[1] + fv),
+    ];
+    let size = [sw * zoom, sh * zoom];
+    let os = [origin_px[0] * zoom, origin_px[1] * zoom];
+    let (sr, cr) = rot.sin_cos();
+    let tl = [
+        p[0] - (os[0] * cr - os[1] * sr),
+        p[1] - (os[0] * sr + os[1] * cr),
+    ];
+    r.push_ui_sprite_rot(tl, size, sub_uv, color, rot);
+    true
+}
+
+/// `Lighting.GetColor((int)v.X / 16, (int)(v.Y / 16f))`: the light sample at a
+/// world point through the active light style.
+fn hook_light_at(light: &LightMap, style: &LightStyle, anim_time: f32, v: Vec2) -> [f32; 3] {
+    let tx = (v.x / TILE_PX) as i32;
+    let ty = (v.y / TILE_PX) as i32;
+    let raw = if light.w > 0 && light.h > 0 {
+        light.get(
+            tx.clamp(light.x0, light.x0 + light.w - 1),
+            ty.clamp(light.y0, light.y0 + light.h - 1),
+        )
+    } else {
+        [1.0; 3]
+    };
+    style.shade(raw, tx, ty, anim_time)
+}
+
+/// World point to screen pixels under the projectile draw pass's camera.
+fn hook_world_to_screen(v: Vec2, camera: Vec2, zoom: f32, screen: Vec2) -> [f32; 2] {
+    [
+        (v.x - camera.x) * zoom + screen.x * 0.5,
+        (v.y - camera.y) * zoom + screen.y * 0.5,
+    ]
+}
+
+/// The `Main.DrawProj` hook-chain arms (`Main.cs:29103-29971`): one chain walk
+/// per projectile type, ported from the per-type arms that run before the
+/// generic `aiStyle == 7` `Chain` fallback:
+/// - 32 Ivy Whip: `Chain5`, start 8 px further from the hand, step 28 / < 28;
+/// - 73 Dual Hook blue: `Chain8`, step 12 / < 25;
+/// - 74 Dual Hook red: `Chain9` with the `Chain8` rect, step 12 / < 25;
+/// - 165 Web Slinger: `Chain15`, step 24 / < 25;
+/// - 230..235 Gem Hooks: `GemChain_{type-229}`, step = sheet height / < 25;
+/// - 256 Skeletron Hand: `Chain20`, step 26 / < 26, rotation − 0.785,
+///   target = player centre (`Main.cs:29630`);
+/// - 315 Bat Hook: `Chain28`, step 40 / < 50;
+/// - 322 Wood Hook: `Chain29`, step 22 / < 22;
+/// - 331 Candy Cane Hook: `Chain30`, step 24 / < 30;
+/// - 332 Christmas Hook: `Chain31` (4-segment strip) + `Chain32` overlay,
+///   step 16 / < 30, origin from the `Chain30` size (`Main.cs:29776`);
+/// - 753 Amber (`Extra_95`), 865 Squirrel (`Extra_154`), 935 Queen Slime
+///   (`Extra_208`, < 8): step = sheet height, the first stepped link skipped;
+/// - 372/383/396/403/404/1058/446/486..489/646..652: Fish/Anchor/Slime/Track/
+///   Flairon/Anti-Gravity/1.4.4 quartet/Lunar/Static group arm
+///   (`Main.cs:29785-29939`) with its offsets, 383 velocity blending,
+///   396 alpha fade, 446/646..649 `GetAlpha`, 488 White, 646..649 overlay;
+/// - every other kind: generic `Chain`, step 12 / < 25 (`Main.cs:29941-29971`).
 ///
-/// `camera`/`zoom`/`screen` are the projectile draw pass's world-to-screen
-/// projection (the same one `Projectile::draw_with_hand` uses); the chain
-/// quads push before the generic claw sprite, matching the C#'s chain-then-
-/// emit order. Returns the number of links pushed.
+/// `mounted_center` is the owner's `MountedCenter` (`owner_hand` at the call
+/// site); `player_center` is the owner's body centre for type 256 (the call
+/// site has no owner position, so it passes `mounted_center` — equal while
+/// unmounted). The C# draw-time `Lighting.AddLight` calls (332, 488) and the
+/// `localAI` write-back of type 383 (`:29876-29882`) are omitted: the draw
+/// pass has no light-map mutation and takes `&self`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_hook_chain(
     r: &mut SpriteRenderer,
+    proj: &crate::projectile::Projectile,
     light: &LightMap,
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
-    hook_center: Vec2,
     mounted_center: Vec2,
+    player_center: Vec2,
     style: &LightStyle,
     anim_time: f32,
-    kind: u16,
+    string_color: i32,
 ) -> u32 {
-    let (tex_name, size_name) = hook_chain_sheets(kind);
-    let Some(full) = r.sheets.get(tex_name).copied() else {
+    let kind = proj.kind;
+    let hook_center = Vec2::new(proj.pos.x + proj.w * 0.5, proj.pos.y + proj.h * 0.5);
+    let mut pushed = 0u32;
+
+    // A09-0162 / `Main.cs:29729-29784`: the Christmas Hook's 4-frame
+    // `Chain31` strip with the `Chain32` grey overlay on every link.
+    if kind == 332 {
+        let Some(c31) = hook_sheet(r, "Chain31") else {
+            return 0;
+        };
+        let c32 = hook_sheet(r, "Chain32");
+        // `origin = (Chain30.Width * 0.5, Chain30.Height / 8)` — the C# reads
+        // the Chain30 size for the Chain31 origin (`Main.cs:29776`).
+        let c30 = hook_sheet(r, "Chain30").unwrap_or(c31);
+        let origin = [c30.1[0] * 0.5, c30.1[1] / 8.0];
+        let seg_h = c31.1[1] / 4.0;
+        let (mut v, mut dx, mut dy) = (hook_center, mounted_center.x - hook_center.x, mounted_center.y - hook_center.y);
+        let rot = dy.atan2(dx) - 1.57;
+        let mut counter = 0u32;
+        loop {
+            let len = (dx * dx + dy * dy).sqrt();
+            if len < 30.0 || len.is_nan() {
+                break;
+            }
+            let f = 16.0 / len;
+            dx *= f;
+            dy *= f;
+            v.x += dx;
+            v.y += dy;
+            dx = mounted_center.x - v.x;
+            dy = mounted_center.y - v.y;
+            let c = hook_light_at(light, style, anim_time, v);
+            let src = [0.0, seg_h * counter as f32, c31.1[0], seg_h];
+            let anchor = hook_world_to_screen(v, camera, zoom, screen);
+            if push_hook_link(r, c31, src, origin, anchor, zoom, rot, [c[0], c[1], c[2], 1.0]) {
+                pushed += 1;
+            }
+            if let Some(over) = c32 {
+                if push_hook_link(
+                    r,
+                    over,
+                    src,
+                    origin,
+                    anchor,
+                    zoom,
+                    rot,
+                    [200.0 / 255.0, 200.0 / 255.0, 200.0 / 255.0, 0.0],
+                ) {
+                    pushed += 1;
+                }
+            }
+            counter = (counter + 1) % 4;
+        }
+        return pushed;
+    }
+
+    // A09-0162 / `Main.cs:29785-29939`: the shared chain arm of the Fish (372),
+    // Anchor (383), Slime (396), Track (403), Flairon (404/1058), Anti-Gravity
+    // (446), 1.4.4 quartet (486..489), Lunar (646..649) and Static (652) hooks.
+    if matches!(kind, 372 | 383 | 396 | 403 | 404 | 1058 | 446 | 486..=489 | 646..=649 | 652) {
+        let name = hook_chain_primary(kind);
+        let Some(full) = hook_sheet(r, &name) else {
+            return 0;
+        };
+        let overlay = if (646..=649).contains(&kind) {
+            Some(hook_sheet(r, &format!("Chains_{}", kind - 646 + 12)))
+        } else {
+            None
+        };
+        // `sourceRectangle = null; origin5 = (W/2, H/2); num115 = H`.
+        let mut src = [0.0, 0.0, full.1[0], full.1[1]];
+        let mut origin = [full.1[0] * 0.5, full.1[1] * 0.5];
+        let mut num115 = full.1[1];
+        if kind == 446 {
+            // `int num118 = (int)proj.localAI[0] / 7` — the 4-frame strip row.
+            let num118 = ((proj.local_ai[0] as i32) / 7) as f32;
+            src = [0.0, full.1[1] / 4.0 * num118, full.1[0], full.1[1] / 4.0];
+            origin[1] /= 4.0;
+            num115 /= 4.0;
+        }
+        // `switch (proj.type)` offset along `proj.rotation - 1.57`.
+        let num116 = match kind {
+            383 => 14.0,
+            446 => 20.0,
+            489 => 10.0,
+            487 => 8.0,
+            _ => 0.0,
+        };
+        let mut center2 = hook_center;
+        if num116 != 0.0 {
+            let a = proj.rot + -1.57;
+            let v20 = Vec2::new(a.cos(), a.sin());
+            center2 -= v20 * num116;
+            let mut v20 = mounted_center - center2;
+            v20 = v20.normalize();
+            center2 -= v20 * num115 / 2.0;
+        }
+        let mut vector21 = mounted_center - center2;
+        let mut rotation16 = vector21.y.atan2(vector21.x) - 1.57;
+        let mut flag22 = true;
+        if center2.x.is_nan() && center2.y.is_nan() {
+            flag22 = false;
+        }
+        if vector21.x.is_nan() && vector21.y.is_nan() {
+            flag22 = false;
+        }
+        // Track Hook (383) velocity blend. C# writes the smoothed values back
+        // into `proj.localAI[1..2]` inside the draw pass (`Main.cs:29876-29882`);
+        // this draw takes `&self`, so the smoothing lives in locals.
+        let (mut la1, mut la2) = (proj.local_ai[1], proj.local_ai[2]);
+        if kind == 383 {
+            if proj.ai[0] == 0.0 {
+                la1 = (-proj.vel.x + la1) / 2.0;
+                la2 = (-proj.vel.y + la2) / 2.0;
+            } else {
+                la1 = (proj.vel.x + la1 * 4.0) / 5.0;
+                la2 = (proj.vel.y + la2 * 4.0) / 5.0;
+            }
+        }
+        while flag22 {
+            let len = vector21.length();
+            // `vector21.Length() < num115 + 1f` (the NaN guard keeps a NaN
+            // localAI smoothing from spinning this loop forever).
+            if len < num115 + 1.0 || len.is_nan() {
+                break;
+            }
+            let mut vector22 = vector21.normalize();
+            if kind == 383 && len > 12.0 {
+                let mut num121 = len / 1000.0;
+                if num121 > 0.4 {
+                    num121 = 0.4;
+                }
+                let v23 = (mounted_center - center2).normalize();
+                let v24 = Vec2::new(la1, la2).normalize();
+                vector22.x = v23.x * (1.0 - num121) + v24.x * num121;
+                vector22.y = v23.y * (1.0 - num121) + v24.y * num121;
+                rotation16 = vector22.y.atan2(vector22.x) - 1.57;
+            }
+            center2 += vector22 * num115;
+            vector21 = mounted_center - center2;
+            let c3 = hook_light_at(light, style, anim_time, center2);
+            let mut color = [c3[0], c3[1], c3[2], 1.0];
+            if kind == 396 {
+                // `color30 *= (255 - proj.alpha) / 255f` (all channels).
+                let f = ((255 - proj.alpha).clamp(0, 255)) as f32 / 255.0;
+                color = [color[0] * f, color[1] * f, color[2] * f, f];
+            }
+            if kind == 446 || (646..=649).contains(&kind) {
+                color = proj.get_alpha(c3, string_color);
+            }
+            if kind == 488 {
+                // `Lighting.AddLight(center2, 0.2, 0, 0.175)` is draw-only in
+                // C# and not ported; the colour is literal White.
+                color = [1.0, 1.0, 1.0, 1.0];
+            }
+            let anchor = hook_world_to_screen(center2, camera, zoom, screen);
+            if push_hook_link(r, full, src, origin, anchor, zoom, rotation16, color) {
+                pushed += 1;
+            }
+            // `color29 = new Color(255, 255, 255, 127)` — not GetAlpha'd.
+            if let Some(Some(ov)) = overlay {
+                if push_hook_link(
+                    r,
+                    ov,
+                    src,
+                    origin,
+                    anchor,
+                    zoom,
+                    rotation16,
+                    [1.0, 1.0, 1.0, 127.0 / 255.0],
+                ) {
+                    pushed += 1;
+                }
+            }
+        }
+        return pushed;
+    }
+
+    // The uniform rope-walk arms: (sheet, sizing sheet for type 74, step px
+    // [0 = sheet height], stop distance, skip the first stepped link,
+    // rotation offset, target, pre-step away from the target).
+    let (sheet_name, size_name, step_px, cutoff, skip_first, rot_offset, target, pre_away) = match kind {
+        32 => ("Chain5".to_string(), None, 28.0, 28.0, false, 0.0, mounted_center, 8.0),
+        73 => ("Chain8".to_string(), None, 12.0, 25.0, false, 0.0, mounted_center, 0.0),
+        74 => ("Chain9".to_string(), Some("Chain8"), 12.0, 25.0, false, 0.0, mounted_center, 0.0),
+        165 => ("Chain15".to_string(), None, 24.0, 25.0, false, 0.0, mounted_center, 0.0),
+        230..=235 => (format!("GemChain_{}", kind - 229), None, 0.0, 25.0, false, 0.0, mounted_center, 0.0),
+        256 => ("Chain20".to_string(), None, 26.0, 26.0, false, 0.785, player_center, 0.0),
+        315 => ("Chain28".to_string(), None, 40.0, 50.0, false, 0.0, mounted_center, 0.0),
+        322 => ("Chain29".to_string(), None, 22.0, 22.0, false, 0.0, mounted_center, 0.0),
+        331 => ("Chain30".to_string(), None, 24.0, 30.0, false, 0.0, mounted_center, 0.0),
+        753 => ("Extra_95".to_string(), None, 0.0, 25.0, true, 0.0, mounted_center, 0.0),
+        865 => ("Extra_154".to_string(), None, 0.0, 25.0, true, 0.0, mounted_center, 0.0),
+        935 => ("Extra_208".to_string(), None, 0.0, 8.0, true, 0.0, mounted_center, 0.0),
+        _ => ("Chain".to_string(), None, 12.0, 25.0, false, 0.0, mounted_center, 0.0),
+    };
+    let Some(full) = hook_sheet(r, &sheet_name) else {
         return 0;
     };
-    let size_uv = r.sheets.get(size_name).copied().unwrap_or(full);
-    let atlas_size = r.atlas_size;
-    let dims = |uv: [f32; 4]| -> [f32; 2] {
-        [
-            ((uv[2] - uv[0]) * atlas_size.0 as f32).round(),
-            ((uv[3] - uv[1]) * atlas_size.1 as f32).round(),
-        ]
-    };
-    let sheet = dims(size_uv);
-    // Type 74 samples `Rectangle(0, 0, Chain8.Width, Chain8.Height)` of the
-    // `Chain9` sheet (`Main.cs:29219`): crop the texture uv to that extent.
-    let tex = dims(full);
-    let uv = if tex_name != size_name && tex[0] > 0.0 && tex[1] > 0.0 {
-        let fu = (sheet[0] / tex[0]).min(1.0);
-        let fv = (sheet[1] / tex[1]).min(1.0);
-        [
-            full[0],
-            full[1],
-            full[0] + (full[2] - full[0]) * fu,
-            full[1] + (full[3] - full[1]) * fv,
-        ]
-    } else {
-        full
-    };
-    let to_screen = |v: Vec2| {
-        [
-            (v.x - camera.x) * zoom + screen.x * 0.5,
-            (v.y - camera.y) * zoom + screen.y * 0.5,
-        ]
-    };
+    let size_full = size_name.and_then(|n| hook_sheet(r, n)).unwrap_or(full);
+    // Destination / origin sheet: type 74 draws Chain9 with the Chain8 rect and
+    // origin; every other arm uses its own sheet full rect (centre origin).
+    let dest = size_full.1;
+    let origin = [dest[0] * 0.5, dest[1] * 0.5];
+    let step = if step_px > 0.0 { step_px } else { full.1[1] };
     let mut v = hook_center;
-    let mut dx = mounted_center.x - v.x;
-    let mut dy = mounted_center.y - v.y;
-    let rot = dy.atan2(dx) - 1.57;
-    let mut pushed = 0;
+    let mut dx = target.x - v.x;
+    let mut dy = target.y - v.y;
+    let rot = dy.atan2(dx) - 1.57 - rot_offset;
+    if pre_away > 0.0 && !(dx == 0.0 && dy == 0.0) {
+        let len = (dx * dx + dy * dy).sqrt();
+        let f = pre_away / len;
+        dx *= f;
+        dy *= f;
+        v.x -= dx;
+        v.y -= dy;
+        dx = target.x - v.x;
+        dy = target.y - v.y;
+    }
+    let mut first = true;
     loop {
-        let mut len = (dx * dx + dy * dy).sqrt();
-        // `:29950-29966` — the < 25 px end and the NaN guard.
-        if len < 25.0 || len.is_nan() {
+        let len = (dx * dx + dy * dy).sqrt();
+        // `:29950-29966` — the cutoff and the NaN guard (32 uses 28, 935 uses 8).
+        if len < cutoff || len.is_nan() {
             break;
         }
-        len = 12.0 / len;
-        dx *= len;
-        dy *= len;
+        let f = step / len;
+        dx *= f;
+        dy *= f;
         v.x += dx;
         v.y += dy;
-        dx = mounted_center.x - v.x;
-        dy = mounted_center.y - v.y;
-        let tx = (v.x / TILE_PX) as i32;
-        let ty = (v.y / TILE_PX) as i32;
-        let raw = if light.w > 0 && light.h > 0 {
-            light.get(
-                tx.clamp(light.x0, light.x0 + light.w - 1),
-                ty.clamp(light.y0, light.y0 + light.h - 1),
-            )
-        } else {
-            [1.0; 3]
-        };
-        // `Lighting.GetColor` (`Lighting.cs:222-250`): GlobalBrightness x1.2
-        // plus the engine transforms, not the raw pre-transform sample.
-        let c = style.shade(raw, tx, ty, anim_time);
-        // `EntitySpriteDraw(..., origin = sheet * 0.5, scale = 1f)` in the
-        // zooming world batch (`Main.cs:29969`): quad = sheet * zoom and the
-        // instance top-left is `p - R(rot) * (size * 0.5)`.
-        let p = to_screen(v);
-        let (tl, sz) = hook_link_quad(p, sheet, zoom, rot);
-        r.push_ui_sprite_rot(tl, sz, uv, [c[0], c[1], c[2], 1.0], rot);
-        pushed += 1;
+        dx = target.x - v.x;
+        dy = target.y - v.y;
+        if skip_first && first {
+            first = false;
+            continue;
+        }
+        first = false;
+        let c = hook_light_at(light, style, anim_time, v);
+        let anchor = hook_world_to_screen(v, camera, zoom, screen);
+        if push_hook_link(
+            r,
+            full,
+            [0.0, 0.0, dest[0], dest[1]],
+            origin,
+            anchor,
+            zoom,
+            rot,
+            [c[0], c[1], c[2], 1.0],
+        ) {
+            pushed += 1;
+        }
     }
     pushed
+}
+
+/// `Main.DrawProj`'s Spear Trap chain (`proj.type == 186`, `Main.cs:29180-29190`):
+/// one `Chain17` segment anchored at `(localAI[0], localAI[1])`, cropped from
+/// the sheet bottom to `distance(Center, anchor) - velocity.Length()` and drawn
+/// only while `localAI` length > 0 and `ai[1] > 0`, origin `(W/2, 0)`.
+pub(crate) fn draw_spear_trap_chain(
+    r: &mut SpriteRenderer,
+    proj: &crate::projectile::Projectile,
+    light: &LightMap,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    style: &LightStyle,
+    anim_time: f32,
+) -> u32 {
+    if proj.ai[1] <= 0.0 {
+        return 0;
+    }
+    let Some(full) = hook_sheet(r, "Chain17") else {
+        return 0;
+    };
+    let anchor = Vec2::new(proj.local_ai[0], proj.local_ai[1]);
+    let center = Vec2::new(proj.pos.x + proj.w * 0.5, proj.pos.y + proj.h * 0.5);
+    let num39 = center.distance(anchor) - proj.vel.length();
+    if !(num39 > 0.0) {
+        return 0;
+    }
+    let num40 = full.1[1] - num39;
+    // `Lighting.GetColor((int)proj.position.X / 16, (int)proj.position.Y / 16)`.
+    let tx = (proj.pos.x / TILE_PX) as i32;
+    let ty = (proj.pos.y / TILE_PX) as i32;
+    let raw = if light.w > 0 && light.h > 0 {
+        light.get(
+            tx.clamp(light.x0, light.x0 + light.w - 1),
+            ty.clamp(light.y0, light.y0 + light.h - 1),
+        )
+    } else {
+        [1.0; 3]
+    };
+    let c = style.shade(raw, tx, ty, anim_time);
+    let src = [0.0, (num40 as i32) as f32, full.1[0], (num39 as i32) as f32];
+    let origin = [full.1[0] * 0.5, 0.0];
+    let p = hook_world_to_screen(anchor, camera, zoom, screen);
+    if push_hook_link(
+        r,
+        full,
+        src,
+        origin,
+        p,
+        zoom,
+        proj.rot,
+        [c[0], c[1], c[2], 1.0],
+    ) {
+        1
+    } else {
+        0
+    }
 }
 
 // ---------------------------------------------------------------- W4-g82
@@ -798,13 +1157,63 @@ mod tests {
         }
     }
 
+    /// A09-0162 — the `Main.DrawProj` hook-chain table (`Main.cs:29103-29971`):
+    /// per-type primary sheets before the generic `aiStyle == 7` `Chain`
+    /// fallback, and every primary sheet packed in `STATIC_SHEET_NAMES`.
     #[test]
-    fn the_hook_chain_sheet_follows_the_main_drawproj_type_arms() {
-        // Main.cs:29149-29179 (73 -> Chain8), :29191-29221 (74 -> Chain9
-        // sized by Chain8), :29941-29971 (other aiStyle-7 hooks -> Chain).
-        assert_eq!(hook_chain_sheets(73), ("Chain8", "Chain8"));
-        assert_eq!(hook_chain_sheets(74), ("Chain9", "Chain8"));
-        assert_eq!(hook_chain_sheets(13), ("Chain", "Chain"));
-        assert_eq!(hook_chain_sheets(85), ("Chain", "Chain"));
+    fn a09_0162_hook_chain_sheet_table_matches_drawproj_arms() {
+        for (kind, want) in [
+            (32u16, "Chain5"),
+            (73, "Chain8"),
+            (74, "Chain9"),
+            (165, "Chain15"),
+            (186, "Chain17"),
+            (256, "Chain20"),
+            (315, "Chain28"),
+            (322, "Chain29"),
+            (331, "Chain30"),
+            (332, "Chain31"),
+            (372, "Chain33"),
+            (383, "Chain34"),
+            (396, "Chain35"),
+            (403, "Chain36"),
+            (404, "Chain37"),
+            (1058, "Chain37"),
+            (446, "Extra_3"),
+            (652, "Chains_16"),
+            (753, "Extra_95"),
+            (865, "Extra_154"),
+            (935, "Extra_208"),
+            (13, "Chain"),
+            (85, "Chain"),
+        ] {
+            assert_eq!(hook_chain_primary(kind), want, "kind {kind}");
+        }
+        for kind in 230u16..=235 {
+            assert_eq!(hook_chain_primary(kind), format!("GemChain_{}", kind - 229));
+        }
+        for kind in 486u16..=489 {
+            assert_eq!(hook_chain_primary(kind), format!("Chains_{}", kind - 486));
+        }
+        for kind in 646u16..=649 {
+            assert_eq!(hook_chain_primary(kind), format!("Chains_{}", kind - 646 + 8));
+        }
+        let static_names: &[&str] = crate::assets::STATIC_SHEET_NAMES;
+        for kind in [
+            32u16, 73, 74, 165, 186, 230, 231, 232, 233, 234, 235, 256, 315, 322, 331, 332,
+            372, 383, 396, 403, 404, 1058, 446, 486, 487, 488, 489, 646, 647, 648, 649, 652,
+            753, 865, 935, 13,
+        ] {
+            let name = hook_chain_primary(kind);
+            assert!(
+                static_names.contains(&name.as_str()),
+                "unpacked chain sheet {name}"
+            );
+        }
+        // Chain32 (the 332 overlay) and the Lunar glow overlays Chains_12..15
+        // are packed too.
+        for name in ["Chain32", "Chains_12", "Chains_13", "Chains_14", "Chains_15"] {
+            assert!(static_names.contains(&name), "unpacked overlay {name}");
+        }
     }
 }

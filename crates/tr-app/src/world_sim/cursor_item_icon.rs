@@ -880,12 +880,24 @@ pub(crate) fn hover_icon_extra(
         455 => Some((3747, None)), // `:34338-34343`
         212 => Some((949, None)), // `:34351-34356`
         314 => Some((2343, None)), // `:34357-34362` (gravDir == 1 in the port)
-        // `:34363-34405` — the campfire 215 (`GetCampfireItemDrop`,
-        // `WorldGen.cs:50560-50596`), keyed on `frameX / 54`.
-        215 => Some((
-            crate::registry::object_drop(215, fx / 54).unwrap_or(966),
-            None,
-        )),
+        // `:34363-34405` — the campfire 215, `frameX / 54` switch.
+        // A05-0127: the hover switch is NOT `GetCampfireItemDrop` (which
+        // defaults to 966, `object_drop` 215): the C# default arm is
+        // `3046 + num13 - 1` (`:34400`), so a style >= 16 draws 3061+.
+        215 => {
+            let n = fx / 54;
+            let id = match n {
+                0 => 966,
+                14 => 5299,
+                15 => 5357,
+                8..=13 => (4689 + n - 8) as u16,
+                7 => 3724,
+                6 => 3723,
+                5 => 3050,
+                _ => (3046 + n - 1) as u16,
+            };
+            Some((id, None))
+        }
         // `:34406-34468` — the torches 4, keyed on `frameY / 22`.
         4 => {
             let n = fy / 22;
@@ -978,6 +990,250 @@ pub(crate) fn hover_icon_extra(
             };
             Some((id, None))
         }
+        _ => None,
+    }
+}
+
+/// `ItemID.Sets.CanBeExtractinated` (`ID/ItemID.cs:74`): the nine kinds the
+/// Extractinator 219 / Chlorophyte Extractinator 642 hover accepts. Narrower
+/// than `ExtractinatorMode` (no 3347 and no mosses).
+fn can_be_extractinated(item: u16) -> bool {
+    matches!(
+        item,
+        424 | 1103 | 2339 | 2338 | 2337 | 1124 | 5395 | 4090 | 173
+    )
+}
+
+/// `TileEntity.TryGetAt<T>` (`DataStructures/TileEntity.cs:149-157`) + the
+/// entity's held item type (0 for an empty slot).
+fn te_hover_item(
+    world: &tr_core::World,
+    x: i32,
+    y: i32,
+    want: tr_core::tile_entities::TeKind,
+) -> u16 {
+    match world.tile_entities.get_at(x as i16, y as i16) {
+        Some(e) if e.kind == want => match &e.data {
+            tr_core::tile_entities::TeData::Item(Some(it)) => it.kind,
+            _ => 0,
+        },
+        _ => 0,
+    }
+}
+
+/// A05-0031 — the remaining `Player.TileInteractionsMouseOver` arms
+/// (`Player.cs:34344-35066`, 43 tile kinds) that neither
+/// [`hover_icon_simple`], [`hover_icon_extra`], [`hover_icon_constants`],
+/// [`cannon_hover`], [`door_hover_icon`], [`dresser_hover`] nor
+/// [`altar_hover_icon`] cover. Same `(id, rev)` contract as
+/// [`hover_icon_extra`]: the caller writes `noThrow = 2`, then `rev`, then
+/// `enabled = true` + the ID when `id != 0`. `None` = the kind has no arm
+/// here (or the 440 HasItem gate failed).
+///
+/// Deviation: the extractinator arm's `extractinateHover = true`
+/// (`:34346`) has no port Player field (`player.rs` CanUseStressBall note).
+pub(crate) fn hover_icon_rest(
+    kind: u16,
+    frame_x: i16,
+    frame_y: i16,
+    selected_kind: u16,
+    has_item: &dyn Fn(u16) -> bool,
+    world: &tr_core::World,
+    x: i32,
+    y: i32,
+) -> Option<(u16, Option<bool>)> {
+    let fx = frame_x as i32;
+    let fy = frame_y as i32;
+    match kind {
+        // `:34344-34350` — 219/642 extractinator, only with a CanBeExtractinated
+        // held item; the icon is the held item itself.
+        219 | 642 if can_be_extractinated(selected_kind) => Some((selected_kind, None)),
+        // `:34690-34724` — 440: style = frameX/54 → 1526/1524/1525/1523/1522/
+        // 1527/3643; shown on the lower half (frameY/54 == 1) or when carried.
+        440 => {
+            let style = fx / 54;
+            let id = match style {
+                0 => 1526,
+                1 => 1524,
+                2 => 1525,
+                3 => 1523,
+                4 => 1522,
+                5 => 1527,
+                6 => 3643,
+                _ => return None,
+            };
+            if fy / 54 == 1 || has_item(id) {
+                Some((id, None))
+            } else {
+                None
+            }
+        }
+        // `:34726-34740` — 470: noThrow always; `frameX % 136 / 34` < 2 → 498,
+        // < 4 → 1989, else no enabled/ID (id 0).
+        470 => {
+            let n = fx % 136 / 34;
+            Some((
+                if n < 2 {
+                    498
+                } else if n < 4 {
+                    1989
+                } else {
+                    0
+                },
+                None,
+            ))
+        }
+        475 => Some((3977, None)), // `:34741-34746`
+        // `:34747-34755` — 520 food platter: TEFoodPlatter at (x, y).
+        520 => Some((
+            te_hover_item(
+                world,
+                x,
+                y,
+                tr_core::tile_entities::TeKind::FoodPlatter,
+            ),
+            None,
+        )),
+        // `:34756-34782` — 395 item frame: frameY/18 rows up, frameX subtract
+        // 36 while >= 36, then 18 while > 0 (one column left each step).
+        395 => {
+            let mut nfx = fx;
+            let mut nfy = fy;
+            let (mut ox, mut oy) = (x, y);
+            while nfy > 0 {
+                nfy -= 18;
+                oy -= 1;
+            }
+            while nfx >= 36 {
+                nfx -= 36;
+            }
+            while nfx > 0 {
+                nfx -= 18;
+                ox -= 1;
+            }
+            Some((
+                te_hover_item(world, ox, oy, tr_core::tile_entities::TeKind::ItemFrame),
+                None,
+            ))
+        }
+        // `:34783-34799` — 698 Dead Cells display jar: frameY/18 rows up.
+        698 => {
+            let mut nfy = fy;
+            let mut oy = y;
+            while nfy > 0 {
+                nfy -= 18;
+                oy -= 1;
+            }
+            Some((
+                te_hover_item(
+                    world,
+                    x,
+                    oy,
+                    tr_core::tile_entities::TeKind::DeadCellsDisplayJar,
+                ),
+                None,
+            ))
+        }
+        // `:34800-34826` — 471 weapons rack: frameY/18 rows up, frameX
+        // subtract 54 while >= 54, then 18 while > 0.
+        471 => {
+            let mut nfx = fx;
+            let mut nfy = fy;
+            let (mut ox, mut oy) = (x, y);
+            while nfy > 0 {
+                nfy -= 18;
+                oy -= 1;
+            }
+            while nfx >= 54 {
+                nfx -= 54;
+            }
+            while nfx > 0 {
+                nfx -= 18;
+                ox -= 1;
+            }
+            Some((
+                te_hover_item(world, ox, oy, tr_core::tile_entities::TeKind::WeaponsRack),
+                None,
+            ))
+        }
+        334 => Some((0, None)), // `:34827-34830` — noThrow = 2 only
+        // `:34831-34837` — 16 sawmill: `(frameX/18) >> 1`, 0 → 35 else 716.
+        16 => {
+            let style = (fx / 18) >> 1;
+            Some((if style == 0 { 35 } else { 716 }, None))
+        }
+        17 => Some((33, None)), // `:34838-34843`
+        // `:34844-34850` — 18 workbenches: `(frameX/18) >> 1`.
+        18 => {
+            let style = (fx / 18) >> 1;
+            Some((crate::registry::object_drop(18, style).unwrap_or(0), None))
+        }
+        77 => Some((221, None)), // `:34864-34869`
+        86 => Some((332, None)), // `:34870-34875`
+        94 => Some((352, None)), // `:34876-34881`
+        // `:34882-34894` — 96: frameX/18 subtract-2 loop; 0 → 345 else 1791.
+        96 => {
+            let mut n = fx / 18;
+            let mut k = 0;
+            while n > 1 {
+                n -= 2;
+                k += 1;
+            }
+            Some((if k == 0 { 345 } else { 1791 }, None))
+        }
+        // `:34895-34907` — 101 bookcases: frameX/18 subtract-3 loop (>= 3).
+        101 => {
+            let mut n = fx / 18;
+            let mut k = 0;
+            while n >= 3 {
+                n -= 3;
+                k += 1;
+            }
+            Some((crate::registry::object_drop(101, k).unwrap_or(0), None))
+        }
+        106 => Some((363, None)), // `:34908-34913`
+        114 => Some((398, None)), // `:34914-34919`
+        // `:34920-34932` — 133: frameX/18 subtract-3 loop while > 2;
+        // 0 → 524 else 1221.
+        133 => {
+            let mut n = fx / 18;
+            let mut k = 0;
+            while n > 2 {
+                n -= 3;
+                k += 1;
+            }
+            Some((if k == 0 { 524 } else { 1221 }, None))
+        }
+        // `:34933-34939` — 134: `(frameX/18) >> 1`, 0 → 525 else 1220.
+        134 => {
+            let style = (fx / 18) >> 1;
+            Some((if style == 0 { 525 } else { 1220 }, None))
+        }
+        217 => Some((995, None)),  // `:34940-34945`
+        218 => Some((996, None)),  // `:34946-34951`
+        220 => Some((998, None)),  // `:34952-34957`
+        228 => Some((1120, None)), // `:34958-34963`
+        243 => Some((1430, None)), // `:34964-34969`
+        247 => Some((1551, None)), // `:34970-34975`
+        283 => Some((2172, None)), // `:34976-34981`
+        300 => Some((2192, None)), // `:34982-34987`
+        301 => Some((2193, None)), // `:34988-34993`
+        302 => Some((2194, None)), // `:34994-34999`
+        303 => Some((2195, None)), // `:35000-35005`
+        304 => Some((2196, None)), // `:35006-35011`
+        305 => Some((2197, None)), // `:35012-35017`
+        306 => Some((2198, None)), // `:35018-35023`
+        307 => Some((2203, None)), // `:35024-35029`
+        308 => Some((2204, None)), // `:35030-35035`
+        412 => Some((3549, None)), // `:35036-35041`
+        499 => Some((4142, None)), // `:35042-35047`
+        622 => Some((5008, None)), // `:35048-35053`
+        // `:35054-35060` — 172 sinks: GetItemDrop_Sinks(frameY / 38).
+        172 => Some((
+            crate::registry::object_drop(172, fy / 38).unwrap_or(0),
+            None,
+        )),
+        355 => Some((3000, None)), // `:35061-35066`
         _ => None,
     }
 }
@@ -1513,6 +1769,148 @@ mod tests {
         assert_eq!(get_item_drop_music_boxes(12), 574);
         assert_eq!(get_item_drop_music_boxes(13), 1596);
         assert_eq!(get_item_drop_music_boxes(101), 576);
+    }
+
+    /// A05-0127 — the campfire 215 hover is the `Player.cs:34368-34404`
+    /// switch, not `GetCampfireItemDrop` (`object_drop` 215): the C# default
+    /// arm is `3046 + style - 1`, so a style >= 16 draws 3061, not 966.
+    #[test]
+    fn a05_0127_campfire_215_hover_uses_the_csharp_switch() {
+        let app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        let p = crate::player::Player::spawn(&app.world);
+        let hover = |style: i32| hover_icon_extra(215, (style * 54) as i16, 0, &p, 0, 0);
+        assert_eq!(hover(0), Some((966, None)));
+        assert_eq!(hover(1), Some((3046, None)));
+        assert_eq!(hover(4), Some((3049, None)));
+        assert_eq!(hover(5), Some((3050, None)));
+        assert_eq!(hover(6), Some((3723, None)));
+        assert_eq!(hover(7), Some((3724, None)));
+        assert_eq!(hover(8), Some((4689, None)));
+        assert_eq!(hover(13), Some((4694, None)));
+        assert_eq!(hover(14), Some((5299, None)));
+        assert_eq!(hover(15), Some((5357, None)));
+        assert_eq!(hover(16), Some((3061, None)));
+        assert_eq!(hover(20), Some((3065, None)));
+    }
+
+    /// A05-0031 — the 43 missing `TileInteractionsMouseOver` arms
+    /// (`Player.cs:34344-35066`): frame-decoded furniture, fixed ids, the
+    /// extractinator gate, 440's HasItem gate and the four TE holders.
+    #[test]
+    fn a05_0031_hover_rest_covers_the_missing_tile_arms() {
+        use tr_core::tile_entities::{TeItem, TeKind};
+        let mut world = tr_core::World::new("a05_0031".into(), 64, 32);
+        let none = |_: u16| false;
+        let h = |kind: u16, fx: i16, fy: i16| {
+            hover_icon_rest(kind, fx, fy, 0, &none, &world, 5, 5)
+        };
+        // 16/17/18 sawmill/table/workbench: `(frameX/18) >> 1`.
+        assert_eq!(h(16, 0, 0), Some((35, None)));
+        assert_eq!(h(16, 18, 0), Some((35, None)));
+        assert_eq!(h(16, 36, 0), Some((716, None)));
+        assert_eq!(h(17, 0, 0), Some((33, None)));
+        assert_eq!(h(18, 0, 0), Some((36, None)));
+        assert_eq!(h(18, 36, 0), Some((635, None)));
+        // Fixed ids.
+        for (kind, id) in [
+            (77u16, 221u16), (86, 332), (94, 352), (106, 363), (114, 398),
+            (217, 995), (218, 996), (220, 998), (228, 1120), (243, 1430),
+            (247, 1551), (283, 2172), (300, 2192), (301, 2193), (302, 2194),
+            (303, 2195), (304, 2196), (305, 2197), (306, 2198), (307, 2203),
+            (308, 2204), (355, 3000), (412, 3549), (475, 3977), (499, 4142),
+            (622, 5008),
+        ] {
+            assert_eq!(h(kind, 0, 0), Some((id, None)), "kind {kind}");
+        }
+        // 96/101/133/134 frame loops + 172 sinks.
+        assert_eq!(h(96, 0, 0), Some((345, None)));
+        assert_eq!(h(96, 36, 0), Some((1791, None)));
+        assert_eq!(h(101, 0, 0), Some((354, None)));
+        assert_eq!(h(101, 54, 0), Some((1414, None)));
+        assert_eq!(h(133, 0, 0), Some((524, None)));
+        assert_eq!(h(133, 36, 0), Some((524, None)));
+        assert_eq!(h(133, 54, 0), Some((1221, None)));
+        assert_eq!(h(134, 0, 0), Some((525, None)));
+        assert_eq!(h(134, 36, 0), Some((1220, None)));
+        assert_eq!(h(172, 0, 0), Some((2827, None)));
+        assert_eq!(h(172, 0, 38), Some((2828, None)));
+        // 334: noThrow = 2 only (id 0).
+        assert_eq!(h(334, 0, 0), Some((0, None)));
+        // 470: `frameX % 136 / 34` < 2 → 498, < 4 → 1989 (negative also < 2).
+        assert_eq!(h(470, 0, 0), Some((498, None)));
+        assert_eq!(h(470, 34, 0), Some((498, None)));
+        assert_eq!(h(470, 68, 0), Some((1989, None)));
+        assert_eq!(h(470, 102, 0), Some((1989, None)));
+        assert_eq!(h(470, 136, 0), Some((498, None)));
+        assert_eq!(h(470, -34, 0), Some((498, None)));
+        // 440: style = frameX/54; lower half (frameY/54 == 1) or HasItem.
+        assert_eq!(h(440, 0, 54), Some((1526, None)));
+        assert_eq!(h(440, 54, 0), None);
+        assert_eq!(h(440, 54 * 6, 0), None);
+        assert_eq!(
+            hover_icon_rest(440, 54 * 6, 0, 0, &|k: u16| k == 3643, &world, 5, 5),
+            Some((3643, None))
+        );
+        assert_eq!(
+            hover_icon_rest(440, 54 * 7, 0, 0, &|_: u16| true, &world, 5, 5),
+            None,
+            "style > 6 stays unmapped even with the item carried"
+        );
+        // 219/642 extractinator: CanBeExtractinated only (no 3347/mosses).
+        let ext = |sel: u16| hover_icon_rest(219, 0, 0, sel, &none, &world, 5, 5);
+        assert_eq!(ext(424), Some((424, None)));
+        assert_eq!(ext(5395), Some((5395, None)));
+        assert_eq!(ext(3347), None);
+        assert_eq!(ext(4354), None);
+        assert_eq!(
+            hover_icon_rest(642, 0, 0, 173, &none, &world, 5, 5),
+            Some((173, None))
+        );
+        // TE holders 520/395/698/471.
+        let f = world.tile_entities.place_unchecked(TeKind::FoodPlatter, 20, 10);
+        world.tile_entities.set_item(f, Some(TeItem { kind: 42, prefix: 0, stack: 1 }));
+        let fr = world.tile_entities.place_unchecked(TeKind::ItemFrame, 10, 8);
+        world.tile_entities.set_item(fr, Some(TeItem { kind: 500, prefix: 0, stack: 1 }));
+        let wr = world.tile_entities.place_unchecked(TeKind::WeaponsRack, 15, 12);
+        world.tile_entities.set_item(wr, Some(TeItem { kind: 501, prefix: 0, stack: 1 }));
+        let jar = world.tile_entities.place_unchecked(TeKind::DeadCellsDisplayJar, 25, 10);
+        world.tile_entities.set_item(jar, Some(TeItem { kind: 502, prefix: 0, stack: 1 }));
+        assert_eq!(
+            hover_icon_rest(520, 0, 0, 0, &none, &world, 20, 10),
+            Some((42, None))
+        );
+        assert_eq!(
+            hover_icon_rest(520, 0, 0, 0, &none, &world, 21, 10),
+            Some((0, None)),
+            "no TEFoodPlatter at that cell: noThrow only"
+        );
+        // Item frame hovered on its lower-middle cell (frameX 18, frameY 18).
+        assert_eq!(
+            hover_icon_rest(395, 18, 18, 0, &none, &world, 11, 9),
+            Some((500, None))
+        );
+        assert_eq!(
+            hover_icon_rest(395, 0, 0, 0, &none, &world, 11, 9),
+            Some((0, None))
+        );
+        assert_eq!(
+            hover_icon_rest(471, 18, 18, 0, &none, &world, 16, 13),
+            Some((501, None))
+        );
+        assert_eq!(
+            hover_icon_rest(698, 0, 36, 0, &none, &world, 25, 12),
+            Some((502, None))
+        );
+        // Empty TE slot → id 0; unknown kind stays None.
+        world.tile_entities.set_item(jar, Some(TeItem { kind: 0, prefix: 0, stack: 0 }));
+        assert_eq!(
+            hover_icon_rest(698, 0, 0, 0, &none, &world, 25, 10),
+            Some((0, None))
+        );
+        assert_eq!(
+            hover_icon_rest(1, 0, 0, 0, &none, &world, 5, 5),
+            None
+        );
     }
 }
 

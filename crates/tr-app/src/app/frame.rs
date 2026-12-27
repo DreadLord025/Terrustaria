@@ -242,6 +242,45 @@ impl App {
         // `MouseOversClear` every accepted non-capturing update, in
         // `frame()` ahead of the focus/menu returns (`:17402`/`:17441`).
         self.cursor_item_icon_reversed = false;
+        // A07-0176 / `Main.cs:17122-17127`: `UpdateCreativeGameModeOverride()`
+        // and the `Player.BlockInteractionWithProjectiles--` run in the
+        // DoUpdate head on EVERY accepted update, ahead of the capture gate
+        // (`:17161-17165`), the focus-pause return (`:17402-17413`) and the
+        // `gameMenu` return (`:17441-17447`). `UpdateCreativeGameModeOverride`
+        // (`:17569-17580`) resets `_gameModeDifficultyOverride` and reads the
+        // Journey slider only while `!gameMenu && IsJourneyMode` (`:2833`).
+        let in_world_keyboard = matches!(
+            self.front.as_ref(),
+            Some(crate::app::flow::FrontScreen::Keyboard(s))
+                if matches!(
+                    s.tail,
+                    crate::app::flow::KeyboardTail::ChestRename
+                        | crate::app::flow::KeyboardTail::SignEdit
+                        | crate::app::flow::KeyboardTail::DebugCommandSearch
+                        | crate::app::flow::KeyboardTail::DebugLoadoutSearch
+                )
+        );
+        let game_menu = self.menu.is_some() || (self.front.is_some() && !in_world_keyboard);
+        self.game_mode_difficulty_override = if game_menu {
+            None
+        } else {
+            self.creative_powers
+                .game_mode_difficulty_override(self.world.game_mode == 3)
+        };
+        // Mirror `Main._gameModeDifficultyOverride` (`Main.cs:2908-2911`) onto
+        // the World each frame so `Main.Difficulty` consumers see the Journey
+        // slider value.
+        self.world.difficulty_override = self.game_mode_difficulty_override;
+        // `Main.cs:17124-17127`: `if (Player.BlockInteractionWithProjectiles > 0
+        // && !mouseRight && mouseRightRelease) ...--`. The port's `place_down`
+        // is `Main.mouseRight` and `ui_right_release_latch` is
+        // `Main.mouseRightRelease` (`Main.cs:62458-62465`).
+        if self.block_interaction_with_projectiles > 0
+            && !self.place_down
+            && self.ui_right_release_latch
+        {
+            self.block_interaction_with_projectiles -= 1;
+        }
         // `Lang.InitGlobalSubstitutions` (S1-L-12b): refresh live `{Name}` values
         // before any UI/text resolves them this frame (`Lang.cs:100-167`).
         crate::lang::refresh_global_substitutions(self);
@@ -362,12 +401,48 @@ impl App {
         // `MenuUI.Update` hover pass, so a capturing frame must not fire the
         // hover edge (it plays `Menu_Tick`).
         if !self.capture.is_capturing() {
+            // A08-0238 — `EmoteButton.Update` -> `UpdateFrame`
+            // (`EmoteButton.cs:38-50`) runs from `Main.UpdateUIStates`
+            // (`Main.cs:17314` -> `InGameUI.Update` `:17775`) on every
+            // accepted update, ABOVE the focus return (`:17402-17413`) and
+            // the pause gate (`:17469`), independent of
+            // `EmoteBubble.UpdateAll` (`:17415-17418`, `!gamePaused`).
+            self.emotes.update_buttons();
             if self.front.is_some() {
                 let hit = self.front_hit();
                 self.front_hover_tick(hit);
             } else {
                 self.front_hover_hit = None;
             }
+            // A08-0294 — `UIList.DrawSelf`'s `Recalculate` -> `SetView`
+            // (`UIList.cs:179-186,130-137`; `UIScrollbar.cs:72-78`) pins the
+            // persistent view position every frame; the hover pass above read
+            // the previous clamped offset, like the C# Update before Draw.
+            self.clamp_front_scroll();
+            // A08-0296 — `UIScrollbar.DrawSelf`'s drag arm
+            // (`UIScrollbar.cs:109-112`) runs every draw, not only on
+            // `CursorMoved`: a handle grab with a stationary pointer still
+            // re-derives the view from the `-3`-shifted, `(int)`-truncated
+            // handle, and a layout change mid-hold follows.
+            if self.front_scroll_drag.is_some() {
+                self.front_scrollbar_drag();
+            }
+        }
+        // A07-0039 / `Main.cs:17316-17317`: `Filters.Scene.Update(gameTime);
+        // Overlays.Scene.Update(gameTime);` run in the DoUpdate head on every
+        // accepted non-capturing update — above the focus-pause return
+        // (`:17402-17413`), the gameMenu return (`:17441-17447`) and the
+        // `ShouldUpdateEntities() && WorldUpdateStepper.ShouldUpdateWorld()`
+        // gate (`:17553`) — while only `SceneState.Update` (`:18096`) stays on
+        // the step-gated tail (`camera_scene_tail`). The graphics gates follow
+        // the live menu toggles (`TR_*` pins override).
+        if !self.capture.is_capturing() {
+            self.filter_driver.sync_settings(&self.settings);
+            self.filter_driver.update_filters_head(
+                dt,
+                self.wind.speed_current,
+                self.window_focused && !self.game_paused,
+            );
         }
         // `Main.cs:17323-17326`: the PVP/team-change lockout counts down once per
         // update, beside the UI-state tick (`UpdateAudio`/`ItemSlot.UpdateInterface`
@@ -619,9 +694,10 @@ impl App {
             let dead = self.player.as_ref().is_some_and(|p| p.dead);
             // `Main.cs:46821` `&& !LocalPlayer.mouseInterface`: the options
             // panel's `_GUIHover` rect (`IngameOptions.cs:143-148`) and the
-            // port's HUD hover claims (`App::mouse_interface_now`) suppress
-            // the button's hover latch.
-            let mouse_claimed = self.mouse_interface_now()
+            // port's HUD hover claims (before the button's own claim, A08-0127)
+            // suppress the button's hover latch; `IgnoreMouseInterface` is the
+            // separate `:46823` arm (`refresh_button` keeps the latch then).
+            let mouse_claimed = self.mouse_interface_before_settings_button()
                 || (self.ingame_options.open
                     && crate::ui::ingame_options::contains(
                         mouse,
@@ -630,6 +706,7 @@ impl App {
             // W4-g22 — the previous frame's `Main.mouseExit` latch: the C#'s
             // `ref mouseOver` reads last frame's value at `:45599`.
             let was_over = self.ingame_options.button_mouse_over;
+            let ignore_mouse = self.ignore_mouse_interface();
             crate::ui::ingame_options::refresh_button(
                 &mut self.ingame_options,
                 &self.lookups,
@@ -642,6 +719,7 @@ impl App {
                 crate::ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()).count(),
                 false,
                 mouse_claimed,
+                ignore_mouse,
             );
             // W4-g22 — `Main.DrawSettingButton`'s hover-enter cue
             // (`Main.cs:46825-46828`): ONE sound 12 on the `!mouseOver` edge.
@@ -775,6 +853,19 @@ impl App {
                 w.request_user_attention(Some(winit::window::UserAttentionType::Informational));
             }
         }
+        // `Main.NotifyOfEvent(GameNotificationType.SpawnOrDeath)` (`Player.cs:
+        // 37907` Spawn / `:39211` KillMe, `Main.cs:17092-17101`): the same
+        // unfocused taskbar flash as the `Damage` bit. A10-0061.
+        if self
+            .player
+            .as_mut()
+            .is_some_and(|p| p.take_spawn_or_death_notification())
+            && !self.window_focused
+        {
+            if let Some(w) = &self.window {
+                w.request_user_attention(Some(winit::window::UserAttentionType::Informational));
+            }
+        }
 
         // a13-mod-05-2 / c1416: the in-game chest/sign rename is a `Main.InGameUI`
         // overlay (`IngameFancyUI.OpenVirtualKeyboard`, `IngameFancyUI.cs:86-160`)
@@ -844,12 +935,16 @@ impl App {
             // `Main.musicVolume` — the tracked `SoundType.Music` slider
             // (`ActiveSound.cs:160-162`), mirrored next to the listener.
             self.audio.set_music_volume(self.settings.music_volume);
-            // `Main.starGame` — the Everything seed (`WorldGen.cs:11238-11241`,
-            // the port's `SeedFlags::ZENITH`, same derivation as
-            // `world_sim/weather.rs`), read by the case-37/38 volume arms
-            // (`LegacySoundPlayer.cs:1340`/`:1350-1353`). AUDIT-4 c3938-c3940.
-            self.audio
-                .set_star_game(self.world.seeds.contains(tr_core::seeds::SeedFlags::ZENITH));
+            // A07-0105 / `Main.starGame` — the Everything/ZENITH trigger
+            // (`WorldGen.cs:11238-11241`) is generation-only: on the first
+            // non-generating draw `DrawSunAndMoon` clears it (`Main.cs:64615`),
+            // so only the running `WorldLoad` job's ZENITH bit counts, never
+            // the persisted world seed. AUDIT-4 c3938-c3940.
+            let star_game = crate::app::star_game_active(
+                self.front.as_ref(),
+                self.world_gen_job.as_ref().map(|j| j.seed_flags),
+            );
+            self.audio.set_star_game(star_game);
 
             // `SoundEngine.Update` (`SoundEngine.cs:48-68`, S1-E-23): the pause
             // edge (`FocusHelper.PauseSounds` = `!GameplayActive && netMode == 0`,
@@ -1009,6 +1104,27 @@ impl App {
                 .tick(&self.worlds, self.rngs.global());
         }
 
+        // A08-0052 — the workshop publish/import world lists build fresh
+        // `UIWorkshopPublishWorldListItem`/`UIWorkshopImportWorldListItem`
+        // rows on `OnActivate` (`UIWorkshopSelectWorldToPublish.cs:125-149`,
+        // `UIWorkshopWorldImport.cs:131-166`): their `GetIconElement`
+        // (`AWorldListItem.cs:171-185`) `UICyclingImage` frame counters and
+        // Zenith `UpdateGlitchAnimation` walkers tick once per `MenuUI.Update`
+        // while the screen is live (same capture gate as the WorldSelect
+        // cards above).
+        if !self.capture.is_capturing() {
+            let App { front, rngs, .. } = self;
+            match front.as_mut() {
+                Some(crate::app::flow::FrontScreen::WorkshopPublishWorlds(state)) => {
+                    state.icon_state.tick(&state.worlds, rngs.global());
+                }
+                Some(crate::app::flow::FrontScreen::WorkshopImportWorlds(state)) => {
+                    state.icon_state.tick(&state.worlds, rngs.global());
+                }
+                _ => {}
+            }
+        }
+
         // The front end's Play tail (`UIWorldListItem.PlayGame` →
         // `Main.LoadWorld`, BUG-04): the pending world is swapped at a frame
         // boundary — after the front screens' clicks parked it and before the
@@ -1149,6 +1265,11 @@ impl App {
         let seeds = self.world.seeds;
         let skyblock = self.world.skyblock_low_tiles;
         let ui = &mut self.bestiary_ui;
+        // A08-0107 — the rest of the `NPC.SetDefaults` seed tail
+        // (`NPC.cs:17883-17890`) for the stat card and ByStat sort.
+        ui.zenith_world = seeds.contains(tr_core::seeds::SeedFlags::ZENITH);
+        ui.remix_world = seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+        ui.tenth_anniversary = seeds.contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
         ui.net_mode = net_mode;
         ui.player_slots.clear();
         if let Some(slot) = local_slot {
@@ -1189,6 +1310,8 @@ impl App {
             // inputs (`NPC.cs:18190-18213`, `:18232-18261`, `:18557-18605`).
             self.sync_bestiary_ui_flags();
             if !self.bestiary_ui.opened {
+                // `SetState` → `state.Activate()` → `OnActivate` (`A08-0165`).
+                self.bestiary_search_activate();
                 self.bestiary_ui.on_open(&self.bestiary, screen);
             } else if self.bestiary_ui.on_resize(&self.bestiary, screen) {
                 // `UIBestiaryTest.Recalculate` → `FillBestiarySpaceWithEntries`
@@ -1220,66 +1343,72 @@ impl App {
         // orchestrator takes it and hands it down.
         let now = Instant::now();
         let wall_step = now.duration_since(self.last_frame).as_secs_f32();
-        // `Main.DoUpdate_AutoSave` (`Main.cs:17220`): every refresh after the
-        // capture gate (`:17161-17165`) and BEFORE the update accumulator's
-        // sub-step return (`:17281-17289`), on a wall-clock Stopwatch
-        // (`Main.cs:20017-20051`, [`App::autosave_tick`]).
-        if !self.capture.is_capturing() {
-            self.autosave_tick();
-        }
-        let (dt, banked) = if self.shot_path.is_some() {
-            // The `TR_SHOT` pin: the fixed 1/60 step whatever the wall clock says.
-            (TARGET_FRAME_TIME, 0.0)
-        } else if FIXED_STEP_CLOCK_LIVE
-            && !IMPROVED_SUBTLE_FRAME_SKIP
-            && self.bench_frames.is_none()
-        {
-            match banked_update_step(wall_step) {
-                Some(accepted) => accepted,
-                // Non-default frame-skip mode only: less than a whole tick
-                // banked. `Main.cs:17282-17289` returns from *Update* AFTER
-                // the `DoUpdate` head (`:17103-17278`): the once-per-frame
-                // `cursorItemIconReversed` clear (`:17117`), the capture gate
-                // (`:17161-17165`), `autosave_tick`/`DoUpdate_AutoSave`
-                // (`:17220`, above), `Netplay.UpdateInMainThread` (`:17170`)
-                // and the fps/gfx counter (`:17237-17278`) all still run —
-                // only the body from `MouseOversClear` (`:17310`) on (world
-                // tick + draw, `SuppressDraw`) is suppressed. `net_interp_tick`
-                // decays per 60 Hz simulation tick, so it stays on the
-                // accepted path with the world body.
-                None => {
-                    self.cursor_item_icon_reversed = false;
-                    crate::lang::refresh_global_substitutions(self);
-                    if !self.capture.is_capturing() {
-                        self.poll_net();
-                        self.gfx_quality.count_frame(wall_step);
-                    }
-                    return;
-                }
-            }
-        } else {
-            // `improvedSubtleFrameSkip = true` default (and the headless /
-            // `TR_BENCH` harnesses): the real elapsed wall step is the update
-            // dt; clamp a hitch like the FNA frame limit.
-            (wall_step.clamp(0.0, 0.1), 0.0)
-        };
-        // The stamp the clock consumed: `now` minus the banked backlog (the
-        // `UpdateTimeAccumulator` left after `:17294-17295`); a short bank is
-        // carried into the next refresh.
-        self.last_frame = now - Duration::from_secs_f32(banked);
         // `Netplay.UpdateInMainThread` (`Main.cs:17170`) sits in the DoUpdate
         // head — after the capture gate (`:17161-17165`) and BEFORE autosave
         // (`:17220`), the accumulator gate (`:17279-17290`) and all UI/audio
         // work (`MouseOversClear` `:17310`, `UpdateUIStates` `:17314`,
         // `UpdateAudio` `:17319`) — and runs on every update (menu/front
         // frames included, per the `gameMenu` return at `:17441-17447`;
-        // `:17180-17183` is only the `mapFullscreen = false` reset). The
-        // net-offset decay (`UpdateNetOffset`, `Player.cs:28721-28749`)
-        // follows the applied snapshots.
+        // `:17180-17183` is only the `mapFullscreen = false` reset).
+        // A07-0017: drain the queued packets BEFORE the save so an autosave
+        // frame sees this frame's edits (host world / client toon).
         if !self.capture.is_capturing() {
             self.poll_net();
-            self.net_interp_tick(dt);
         }
+        let step = if self.shot_path.is_some() {
+            // The `TR_SHOT` pin: the fixed 1/60 step whatever the wall clock says.
+            Some((TARGET_FRAME_TIME, 0.0))
+        } else if FIXED_STEP_CLOCK_LIVE
+            && !IMPROVED_SUBTLE_FRAME_SKIP
+            && self.bench_frames.is_none()
+        {
+            banked_update_step(wall_step)
+        } else {
+            // `improvedSubtleFrameSkip = true` default (and the headless /
+            // `TR_BENCH` harnesses): the real elapsed wall step is the update
+            // dt; clamp a hitch at FNA's `Game.MaxElapsedTime` (0.5 s), the
+            // framework limit on `ElapsedGameTime` (`A07-0146`).
+            Some((wall_step.clamp(0.0, 0.5), 0.0))
+        };
+        // The net-offset decay (`UpdateNetOffset`, `Player.cs:28721-28749`)
+        // follows the applied snapshots; it decays per 60 Hz simulation tick,
+        // so it stays on the accepted path with the world body.
+        if let Some((dt, _)) = step {
+            if !self.capture.is_capturing() {
+                self.net_interp_tick(dt);
+            }
+        }
+        // `Main.DoUpdate_AutoSave` (`Main.cs:17220`): every refresh after the
+        // capture gate (`:17161-17165`), Netplay (`:17170`) and BEFORE the
+        // update accumulator's sub-step return (`:17281-17289`), on a
+        // wall-clock Stopwatch (`Main.cs:20017-20051`, [`App::autosave_tick`]).
+        if !self.capture.is_capturing() {
+            self.autosave_tick();
+        }
+        let (dt, banked) = match step {
+            Some(accepted) => accepted,
+            // Non-default frame-skip mode only: less than a whole tick
+            // banked. `Main.cs:17282-17289` returns from *Update* AFTER
+            // the `DoUpdate` head (`:17103-17278`): the once-per-frame
+            // `cursorItemIconReversed` clear (`:17117`), the capture gate
+            // (`:17161-17165`), `Netplay.UpdateInMainThread` (`:17170`, above),
+            // `autosave_tick`/`DoUpdate_AutoSave` (`:17220`, above) and the
+            // fps/gfx counter (`:17237-17278`) all still run — only the body
+            // from `MouseOversClear` (`:17310`) on (world tick + draw,
+            // `SuppressDraw`) is suppressed.
+            None => {
+                self.cursor_item_icon_reversed = false;
+                crate::lang::refresh_global_substitutions(self);
+                if !self.capture.is_capturing() {
+                    self.gfx_quality.count_frame(wall_step);
+                }
+                return;
+            }
+        };
+        // The stamp the clock consumed: `now` minus the banked backlog (the
+        // `UpdateTimeAccumulator` left after `:17294-17295`); a short bank is
+        // carried into the next refresh.
+        self.last_frame = now - Duration::from_secs_f32(banked);
         let (dt, anim_time) = self.frame_head(dt);
         let (screen, m_h) = self.frame_shared_setup(dt);
         // W4-g86 research/244 phase 1 — `Main.MouseOversClear` (called at
@@ -1336,6 +1465,9 @@ impl App {
         // advances once per accepted non-paused update (menus included) and
         // freezes while focus-paused.
         if !self.capture.is_capturing() && !focus_paused {
+            // A09-0233 — `Main.DoUpdate` polls F10/F9/F8/F7 once per accepted
+            // update before the `gameMenu` return (`Main.cs:17427-17431`).
+            self.poll_diag_key_latches();
             self.time_for_visuals += 1.0;
             if self.time_for_visuals >= 216000.0 {
                 self.time_for_visuals = 0.0;
@@ -1430,14 +1562,17 @@ impl App {
 
         // c0121/a13-038: under `gameMenu` the C# runs
         // `SkyManager.Instance.Update` (`Main.cs:17414`),
-        // `DoUpdate_AnimateWaterfalls` (`:17423`) and `AnimateTiles`
-        // (`:17425`) above the `UpdateMenu` / `gameMenu` return
-        // (`:17441-17447`); the focus-paused arm returns earlier at
-        // `:17402-17413` and the capture gate at `:17161-17165`.
+        // `DoUpdate_AnimateWaterfalls` (`:17423`), `AnimateTiles` (`:17425`)
+        // and `DoUpdate_AnimateItemIcons` (`:17426`) above the `UpdateMenu` /
+        // `gameMenu` return (`:17441-17447`); the focus-paused arm returns
+        // earlier at `:17402-17413` and the capture gate at `:17161-17165`.
+        // A07-0147: `animate_item_icons_phase` ticks Main.itemAnimations on
+        // menu/front frames too, like the world branch's copy.
         if !in_world_branch && !focus_paused && !self.capture.is_capturing() {
             self.event_skies_phase(dt);
             self.waterfalls_phase(dt);
             self.animate_tiles_phase(dt);
+            self.animate_item_icons_phase();
         }
 
         if in_world_branch {
@@ -1552,12 +1687,15 @@ impl App {
         // locals, the destructure and the gpu block live in
         // `frame/draw.rs::draw_region`, verbatim; it yields the frame's stats.
         //
-        // a11-cs-02-5: snapshot the list offset this Draw is about to use. The
-        // C# lifts the rows only in `UIList.DrawSelf` (`UIList.cs:179-186`), so
-        // next frame's `UserInterface.Update` hit-test (`:206`) must read THIS
-        // value, not a wheel/drag write that lands after the input pass.
-        self.front_scroll_drawn = self.front_scroll;
+        // a11-cs-02-5 / A08-0300: `front_scroll_drawn` is updated AFTER the
+        // draw. Inside `draw_region` it still carries the offset the PREVIOUS
+        // draw used — the one `UserInterface.Update`'s GetElementAt/MouseOver
+        // resolved the hover at (`UserInterface.cs:206-215`), while
+        // `UIList.DrawSelf` (`UIList.cs:179-186`) already lifts the painted
+        // rows by the live `front_scroll`. After the draw the snapshot becomes
+        // this Draw's offset for next frame's input pass.
         let drawn = self.draw_region(now, dt, anim_time, screen, m_h);
+        self.front_scroll_drawn = self.front_scroll;
         // `WorldUpdateStepper.DrawnThisUpdate = true` (`Main.cs:64189`: the
         // END-of-Draw mark, after the passes ran). c1430/c1431/c1432: C#
         // DoDraw returns early for gameMenu (`:63822-63835`), the
@@ -2103,9 +2241,10 @@ mod tests {
         // screens included — runs `DoUpdate_AnimateBackgrounds` (`Main.cs:17327`),
         // the gfx-quality budgets (`:17329-17388`), `reforgeCooldown--`
         // (`:17396-17399`), then the pre-menu cluster `SkyManager.Update`
-        // (`:17414`), `DoUpdate_AnimateWaterfalls` (`:17423`) and
-        // `AnimateTiles` (`:17425`) above the `gameMenu` return
-        // (`:17441-17447`); the world branch still never runs.
+        // (`:17414`), `DoUpdate_AnimateWaterfalls` (`:17423`), `AnimateTiles`
+        // (`:17425`) and `DoUpdate_AnimateItemIcons` (`:17426`) above the
+        // `gameMenu` return (`:17441-17447`); the world branch still never
+        // runs.
         assert_eq!(
             phase_trace::take(),
             [
@@ -2115,6 +2254,7 @@ mod tests {
                 "event_skies",
                 "waterfalls",
                 "animate_tiles",
+                "animate_item_icons",
                 // c1472: the DoDraw map block (`Main.cs:63522-63529`, `:63566`)
                 // runs on a front-end frame too (it sits above the `gameMenu`
                 // return at `:63822-63835`).
@@ -2125,6 +2265,7 @@ mod tests {
                 "event_skies",
                 "waterfalls",
                 "animate_tiles",
+                "animate_item_icons",
                 "map",
                 "animate_backgrounds",
                 "gfx_quality",
@@ -2132,6 +2273,7 @@ mod tests {
                 "event_skies",
                 "waterfalls",
                 "animate_tiles",
+                "animate_item_icons",
                 "map",
             ],
             "the world branch did not run on the front end, only the pre-menu work + DoDraw map"
@@ -3152,6 +3294,32 @@ mod tests {
         );
     }
 
+    /// A08-0238 — `EmoteButton.Update` (`EmoteButton.cs:38-50`) runs from
+    /// `Main.UpdateUIStates` (`Main.cs:17314`), which sits ABOVE the focus
+    /// return (`:17402-17413`) and the pause gate (`:17469`). The frame head
+    /// therefore ticks the wheel's button counter every accepted update, even
+    /// while `game_paused` is set from the previous frame, and the world-step
+    /// `EmoteBubble.UpdateAll` leaves it alone.
+    #[test]
+    fn a08_0238_emote_button_tick_runs_in_the_ui_update_head() {
+        let mut app = in_world_app();
+        app.emotes.open();
+        app.game_paused = true;
+        let before = app.emotes.button_tick;
+        app.frame_head(super::TARGET_FRAME_TIME);
+        assert_eq!(
+            app.emotes.button_tick,
+            before + 1,
+            "UpdateUIStates ticks EmoteButton.Update on a paused frame"
+        );
+        app.emotes.update_all();
+        assert_eq!(
+            app.emotes.button_tick,
+            before + 1,
+            "EmoteBubble.UpdateAll does not tick the wheel buttons"
+        );
+    }
+
     /// W4-d10 — the frame head's `UpdateMainMouse` snapshot
     /// (`PlayerInput.cs:915-921`): `mouse_tick_prev` takes the pre-shift
     /// position, `mouse_tick_delta` is the raw screen delta divided by
@@ -3171,6 +3339,62 @@ mod tests {
         app.frame_head(super::TARGET_FRAME_TIME);
         assert_eq!(app.mouse_tick_delta, Vec2::ZERO, "a still pointer");
         assert_eq!(app.mouse_tick_prev, Vec2::new(100.0, 50.0));
+    }
+
+    /// A08-0296 — `UIScrollbar.DrawSelf`'s drag arm (`UIScrollbar.cs:109-112`)
+    /// runs on every draw, not only on `CursorMoved`: the grabbed handle's
+    /// `-3`-shifted, `(int)`-truncated rectangle moves the view on the first
+    /// frame even with a stationary pointer.
+    #[test]
+    fn a08_0296_front_scrollbar_drag_runs_every_frame() {
+        let players: Vec<crate::ui::save_list::PlayerEntry> = (0..8)
+            .map(|i| crate::ui::save_list::PlayerEntry {
+                name: format!("P{i}"),
+                difficulty: 0,
+                life_max: 100,
+                mana_max: 20,
+                is_favorite: false,
+                playable: true,
+                load_status: 0,
+                deletable: true,
+                path: None,
+                appearance: Default::default(),
+                inv_favorites: 0,
+                play_time_ticks: 0,
+                last_played: 0,
+            })
+            .collect();
+        let mut app = crate::app::flow::front_flow_tests::flow_app(
+            Some(FrontScreen::CharSelect),
+            players,
+            vec![],
+        );
+        // 1280x720: bar [933,232,20,366], inner y 237 / h 356, content 808,
+        // view 366 -> max 442. Handle at 120: top trunc(237 + 356*120/808) -
+        // 3 = 286, so a press at y 300 grabs it with offset 14.
+        app.front_scroll = 120.0;
+        app.front_scroll_drawn = 120.0;
+        app.mouse_pos = Vec2::new(943.0, 300.0);
+        assert!(app.front_scrollbar_press(), "the handle takes the press");
+        assert_eq!(app.front_scroll, 120.0, "the grab leaves the live view");
+        assert_eq!(app.front_scroll_drag, Some(14.0), "latched drag offset");
+        // No mouse motion: the per-frame DrawSelf pass still re-derives the
+        // view from the truncated handle: (300 - 237 - 14) / 356 * 808.
+        app.frame_head(super::TARGET_FRAME_TIME);
+        assert!(
+            (app.front_scroll - 111.2135).abs() < 0.01,
+            "the stationary drag frame moved the view: {}",
+            app.front_scroll
+        );
+        // A track press (y 500 is below the handle) jumps and latches no drag,
+        // so the frame head leaves the jumped value alone.
+        app.mouse_pos = Vec2::new(943.0, 500.0);
+        assert!(app.front_scrollbar_press(), "the track takes the press");
+        assert_eq!(app.front_scroll_drag, None, "a track press does not drag");
+        let jumped = app.front_scroll;
+        assert!(jumped > 111.0, "the track jump moved the view: {jumped}");
+        app.frame_head(super::TARGET_FRAME_TIME);
+        assert_eq!(app.front_scroll, jumped, "no drag latch, no per-frame write");
     }
 
     /// S1-B-8 DW-1.1 (behavioural half) — `frame_head` runs on the accepted
@@ -3456,11 +3680,12 @@ mod tests {
                 "event_skies",
                 "waterfalls",
                 "animate_tiles",
+                "animate_item_icons",
                 // c1472: the DoDraw map block (`Main.cs:63522-63529`, `:63566`)
                 // runs on a front-end frame too.
                 "map",
             ],
-            "a front-end frame runs the pre-menu work + the DoDraw map block, never the world branch (Main.cs:17327-17425)"
+            "a front-end frame runs the pre-menu work + the DoDraw map block, never the world branch (Main.cs:17327-17426)"
         );
     }
 
@@ -3566,10 +3791,11 @@ mod tests {
                 "event_skies",
                 "waterfalls",
                 "animate_tiles",
+                "animate_item_icons",
                 // c1472: the DoDraw map block runs above the gameMenu return.
                 "map",
             ],
-            "the front-end frame runs the pre-menu work + the DoDraw map block (Main.cs:17327-17425, :63522-63566), never the world branch"
+            "the front-end frame runs the pre-menu work + the DoDraw map block (Main.cs:17327-17426, :63522-63566), never the world branch"
         );
     }
 
@@ -4139,11 +4365,12 @@ mod tests {
                 "event_skies",
                 "waterfalls",
                 "animate_tiles",
+                "animate_item_icons",
                 // c1472: the DoDraw map block (`Main.cs:63522-63529`, `:63566`)
                 // runs on a menu frame too.
                 "map",
             ],
-            "the menu frame runs the pre-return and pre-menu work + the DoDraw map block (Main.cs:17327-17425, :63522-63566)"
+            "the menu frame runs the pre-return and pre-menu work + the DoDraw map block (Main.cs:17327-17426, :63522-63566)"
         );
         assert_eq!(app.gfx_quality.render_phases, 4, "gfx budgets applied (quality 1.0)");
         assert_eq!(app.gfx_quality.gore_time, 600, "Gore.goreTime (Main.cs:17350)");
@@ -4282,7 +4509,8 @@ mod tests {
 
     /// c0121/a13-038 - under `gameMenu` C# `DoUpdate` runs the pre-menu
     /// cluster (`SkyManager.Update` `Main.cs:17414`, `DoUpdate_AnimateWaterfalls`
-    /// `:17423`, `AnimateTiles` `:17425`) above the `gameMenu` return
+    /// `:17423`, `AnimateTiles` `:17425`, `DoUpdate_AnimateItemIcons` `:17426`)
+    /// above the `gameMenu` return
     /// (`:17441-17447`), while the focus return (`:17402-17413`) and the capture
     /// gate (`:17161-17165`) precede it.
     #[test]
@@ -4301,11 +4529,12 @@ mod tests {
                 "event_skies",
                 "waterfalls",
                 "animate_tiles",
+                "animate_item_icons",
                 // c1472: the DoDraw map block (`Main.cs:63522-63529`, `:63566`)
                 // runs on every front frame too.
                 "map",
             ],
-            "SkyManager.Update/waterfalls/AnimateTiles run before the gameMenu return + the DoDraw map block"
+            "SkyManager.Update/waterfalls/AnimateTiles/AnimateItemIcons run before the gameMenu return + the DoDraw map block"
         );
         // Focus-paused front frame: the focus arm returns at :17412 BEFORE
         // SkyManager (`:17414`), so only the pre-return work + the DoDraw map
@@ -4372,6 +4601,137 @@ mod tests {
         assert!(
             crate::sound::play_sound(0, 8.0, 8.0, headless, 1.0).is_none(),
             "the headless netMode-2 host stays silent for positioned cues"
+        );
+    }
+
+    /// A07-0017 — `Netplay.UpdateInMainThread` (`Main.cs:17170`) runs before
+    /// `DoUpdate_AutoSave` (`:17220`) on every refresh after the capture gate
+    /// (`:17161-17165`): frame() drains `poll_net` (and the accepted-tick
+    /// `net_interp_tick`) ahead of `autosave_tick`, exactly once; the
+    /// accumulator's sub-tick return arm no longer polls after the save.
+    #[test]
+    fn a07_0017_netplay_poll_precedes_autosave_in_frame() {
+        let src = include_str!("frame.rs");
+        let at = src.find("pub(crate) fn frame(&mut self)").expect("frame");
+        let body = method_src(src, at);
+        let gate = body
+            .find("self.capture.is_capturing()")
+            .expect("the head capture gate");
+        let poll = body.find("self.poll_net();").expect("poll_net");
+        let interp = body
+            .find("self.net_interp_tick(dt);")
+            .expect("net_interp_tick");
+        let save = body.find("self.autosave_tick();").expect("autosave_tick");
+        assert!(
+            gate < poll && poll < save,
+            "poll_net (Main.cs:17170) is gated by the capture gate and precedes autosave (:17220)"
+        );
+        assert!(
+            poll < interp && interp < save,
+            "net_interp_tick rides the accepted path ahead of the save"
+        );
+        assert_eq!(
+            body.matches("self.poll_net();").count(),
+            1,
+            "the sub-tick return arm does not poll after the save (Netplay runs once, before autosave)"
+        );
+    }
+
+    /// A07-0146 — the default `Subtle` + `improvedSubtleFrameSkip` path passes
+    /// the real `gameTime.ElapsedGameTime` (`Main.cs:17279` gate skipped);
+    /// FNA's `Game.MaxElapsedTime` (0.5 s) is the only clamp, so a hitch past
+    /// 100 ms is no longer truncated to 0.1 s.
+    #[test]
+    fn a07_0146_default_step_keeps_the_real_elapsed_time_up_to_the_fna_clamp() {
+        let mut app = in_world_app();
+        // A 300 ms hitch: the old 0.1 s clamp would have yielded 0.1 s.
+        app.last_frame = std::time::Instant::now() - std::time::Duration::from_millis(300);
+        let anim0 = app.anim_time;
+        app.frame();
+        let dt = app.anim_time - anim0;
+        assert!(
+            dt > 0.25 && dt <= 0.5,
+            "a 300 ms hitch advances dt by the real elapsed time, not 0.1 s ({dt})"
+        );
+        phase_trace::take();
+        // A 2 s stall clamps at FNA's MaxElapsedTime (0.5 s).
+        let mut app = in_world_app();
+        app.last_frame = std::time::Instant::now() - std::time::Duration::from_secs(2);
+        let anim0 = app.anim_time;
+        app.frame();
+        let dt = app.anim_time - anim0;
+        assert!(
+            dt > 0.45 && dt <= 0.5,
+            "a long stall clamps at FNA's MaxElapsedTime = 0.5 s ({dt})"
+        );
+        phase_trace::take();
+    }
+
+    /// A07-0147 — `DoUpdate_AnimateItemIcons` (`Main.cs:17426`) runs before the
+    /// `gameMenu` return (`:17441-17447`), so a menu/front frame ticks the item
+    /// animation registry too; the focus return (`:17402-17413`) still
+    /// precedes it.
+    #[test]
+    fn a07_0147_front_frame_ticks_the_item_animation_registry() {
+        // Front screen (`!in_world_branch`, gameMenu): the phase trace carries
+        // `animate_item_icons` between `animate_tiles` and the map block, and
+        // the monotonic tick advances.
+        let mut app = in_world_app();
+        app.front = Some(FrontScreen::CharSelect);
+        let t0 = crate::ui::slot::item_animation_tick();
+        app.frame();
+        let trace = phase_trace::take();
+        assert!(
+            crate::ui::slot::item_animation_tick() > t0,
+            "a front frame ticks Main.itemAnimations (Main.cs:17426)"
+        );
+        let tiles = trace
+            .iter()
+            .position(|n| *n == "animate_tiles")
+            .expect("animate_tiles on the front frame");
+        assert_eq!(
+            trace.get(tiles + 1).copied(),
+            Some("animate_item_icons"),
+            "DoUpdate_AnimateItemIcons follows AnimateTiles before the gameMenu return: {trace:?}"
+        );
+        assert_eq!(
+            trace.iter().filter(|n| **n == "animate_item_icons").count(),
+            1,
+            "one animate_item_icons record per front frame: {trace:?}"
+        );
+        // Menu arm (`app.menu`): same pre-return cluster.
+        let mut app = in_world_app();
+        app.menu = Some(crate::menu::Menu::new(app.settings.clone(), "flow".into()));
+        let t0 = crate::ui::slot::item_animation_tick();
+        app.frame();
+        assert!(
+            crate::ui::slot::item_animation_tick() > t0,
+            "a menu frame ticks Main.itemAnimations (Main.cs:17426)"
+        );
+        assert_eq!(
+            phase_trace::take(),
+            [
+                "animate_backgrounds",
+                "gfx_quality",
+                "reforge_cooldown",
+                "event_skies",
+                "waterfalls",
+                "animate_tiles",
+                "animate_item_icons",
+                "map",
+            ],
+            "the menu frame's pre-return cluster ends at DoUpdate_AnimateItemIcons before the DoDraw map block"
+        );
+        // Focus-paused front frame: the focus return (:17402-17413) sits
+        // ahead of DoUpdate_AnimateItemIcons (:17426), so the phase stays off.
+        let mut app = in_world_app();
+        app.front = Some(FrontScreen::CharSelect);
+        app.window_focused = false;
+        app.frame();
+        let trace = phase_trace::take();
+        assert!(
+            !trace.contains(&"animate_item_icons"),
+            "a focus-paused frame never reaches DoUpdate_AnimateItemIcons: {trace:?}"
         );
     }
 }

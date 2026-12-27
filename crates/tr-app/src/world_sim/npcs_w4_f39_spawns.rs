@@ -158,6 +158,15 @@ fn w4_f39_the_crowd_gate_is_nearby_gt_15_with_the_slime_discount() {
             app.npcs
                 .push(Npc::spawn_slime_sky(pcx, pcy, SlimeVariant::Blue));
         }
+        // A03-0126: SlimeRainSpawns reads the previous tick's CheckActive
+        // snapshot (`nearbyActiveNPCs`), whose slime-rain weight carries the
+        // 0.65 discount (`NPC.cs:78872-78875`).
+        let nearby = super::nearby_active_npcs(&app.npcs, true, app.player.as_ref().unwrap());
+        assert!(
+            (nearby - count as f32 * 0.65).abs() < 1e-4,
+            "{count} slimes: the snapshot applies the 0.65 discount ({nearby})"
+        );
+        app.nearby_active_npcs.insert(app.local_id, nearby);
         let pristine = UnifiedRandom::new(app.world.seed as i32);
         super::slime_rain_spawns(&mut app);
         if passes {

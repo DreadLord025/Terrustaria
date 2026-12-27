@@ -229,12 +229,15 @@ pub fn style90_step(
     }
     // `:38829-38846` — the sibling repulsion (states 0/1 only).
     if npcs[me].ai[0] == 0.0 || npcs[me].ai[0] == 1.0 {
-        let ty = types[me];
+        // The type table is a caller-supplied parallel slice; read it
+        // totally so a short table skips (C# reads `Main.npc[num].type`
+        // off the same record, `NPC.cs:38833`; the style86 seam).
+        let ty = *types.get(me).unwrap_or(&-1);
         let (w, h) = npcs[me].size();
         let reach = w + h;
         let (cx, cy) = npcs[me].center();
         for j in 0..npcs.len() {
-            if j == me || npcs[j].hp <= 0 || types[j] != ty {
+            if j == me || npcs[j].hp <= 0 || types.get(j).copied() != Some(ty) {
                 continue;
             }
             let (jx, jy) = npcs[j].center();
@@ -522,6 +525,32 @@ mod tests {
         npcs2[0].ai[0] = 2.0;
         let _ = style90_step(&mut npcs2, 0, &[479, 479], &e);
         assert_eq!(npcs2[1].vx, 0.0, "state 2 skips the repulsion");
+    }
+
+    /// `NPC.cs:38833` — a short/empty parallel `types` table skips
+    /// the sibling repulsion instead of panicking (the style86 seam).
+    #[test]
+    fn a02_0125_short_type_table_skips_without_panic() {
+        let w = air();
+        let players = [cand(2000.0, 2000.0)];
+        let e = env(&w, &players);
+        // Empty table: `types.get(me)` misses → ty = -1, no sibling matches.
+        let mut npcs = [spawn(100.0, 100.0), spawn(130.0, 100.0)];
+        let out = style90_step(&mut npcs, 0, &[], &e);
+        assert_eq!(out.encourage_despawn, None);
+        assert_eq!((npcs[0].vx, npcs[1].vx), (0.0, 0.0));
+        // Short table for a covered `me`: the uncovered sibling is skipped.
+        let mut npcs = [spawn(100.0, 100.0), spawn(130.0, 100.0)];
+        let _ = style90_step(&mut npcs, 0, &[479], &e);
+        assert_eq!((npcs[0].vx, npcs[1].vx), (0.0, 0.0));
+        // `me` past the end of the table: ty = -1, no panic.
+        let mut npcs = [spawn(100.0, 100.0), spawn(130.0, 100.0)];
+        let _ = style90_step(&mut npcs, 1, &[479], &e);
+        assert_eq!((npcs[0].vx, npcs[1].vx), (0.0, 0.0));
+        // Control: a full same-type table still repels symmetrically.
+        let mut npcs = [spawn(100.0, 100.0), spawn(130.0, 100.0)];
+        let _ = style90_step(&mut npcs, 0, &[479, 479], &e);
+        assert_eq!((npcs[0].vx, npcs[1].vx), (-0.1, 0.1));
     }
 
     /// `:38871-38929` — the hover's 90-tick timer flips to the

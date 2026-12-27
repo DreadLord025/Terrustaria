@@ -103,6 +103,12 @@ pub(crate) struct WorldGenJob {
     queued_abort: Arc<AtomicBool>,
     /// The task's result slot — `None` while the worker runs.
     result: Arc<Mutex<Option<JobResult>>>,
+    /// A09-0326 / `WorldGenerator.cs:463`: `CurrentGenerationProgress =
+    /// null` at the end of `GenerateWorld`, before `worldGenCallback`'s
+    /// `WorldFile.SaveNewWorld()` (`WorldGen.cs:6541-6544`). True while the
+    /// worker is in the save tail; `UIWorldLoad.Draw` then skips the progress
+    /// screen (`UIWorldLoad.cs:69-73`).
+    saving: Arc<AtomicBool>,
     /// The `WorldGen` seed statics the loading screen's message overrides
     /// read (`UIWorldLoad.cs:93-116`) — resolved from the draft's seed at
     /// start (`WorldGen.Reset`, `WorldGen.cs:11135-11164`).
@@ -347,6 +353,7 @@ impl WorldGenJob {
         let progress = Arc::new(Mutex::new(GenerationProgress::new()));
         let queued_abort = Arc::new(AtomicBool::new(pre_abort));
         let result = Arc::new(Mutex::new(None));
+        let saving = Arc::new(AtomicBool::new(false));
         let current_step = Arc::new(Mutex::new(String::new()));
         let completed_steps = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let pass_overrides = Arc::new(Mutex::new(std::collections::HashMap::new()));
@@ -384,6 +391,7 @@ impl WorldGenJob {
             progress: progress.clone(),
             queued_abort: queued_abort.clone(),
             result: result.clone(),
+            saving: saving.clone(),
             flags,
             seed_flags: opts.flags,
             crimson,
@@ -425,6 +433,13 @@ impl WorldGenJob {
                     Some(crate::registry::item_rare),
                     &mut hook,
                 );
+                // A09-0326 / `WorldGenerator.cs:463`: `GenerateWorld`'s tail
+                // nulls `CurrentGenerationProgress` (`:461-464`), so the
+                // loading screen stops drawing before `worldGenCallback` runs
+                // `WorldFile.SaveNewWorld()` (`WorldGen.cs:6541-6544`). The
+                // flag stays false through the pass loop; both the Completed
+                // and Aborted arms reach the clear, like the C# `return !flag`.
+                saving.store(true, Ordering::Relaxed);
                 // `GenerateWorld`'s finally clears `isGeneratingOrLoadingWorld`
                 // (`WorldGen.cs:11121`) before `worldGenCallback` runs
                 // `SaveNewWorld` (`:6597`): the Completed-arm save below runs
@@ -503,13 +518,12 @@ impl WorldGenJob {
                                     },
                                     x: rec.x - w * 0.5,
                                     y: rec.y - h,
-                                    // Every starter spawn is homeless
-                                    // (`NPC.homeless = true` on each worldgen
-                                    // write; `home_x`/`home_y` are the independent
-                                    // fallback, not a housed anchor), except the
-                                    // Old Man (37) spawned housed at dungeonX/Y
-                                    // (`DungeonUtils.cs:1677`).
-                                    homeless: rec.kind != 37,
+                                    // The ledger's `NPC.homeless` bit
+                                    // (A08-0171): `SpawnStarterNPCs` and the
+                                    // frozen-finish / error-world rewrites set
+                                    // it true; only the default dungeon's Old
+                                    // Man is housed (`DungeonUtils.cs:1677`).
+                                    homeless: rec.homeless,
                                     home_x: rec.home_x,
                                     home_y: rec.home_y,
                                     // -1 is the "untouched" sentinel; the C#
@@ -518,6 +532,9 @@ impl WorldGenJob {
                                     variation_index: rec.variation.max(0),
                                     // Starter records are never `homelessDespawn`.
                                     homeless_despawn: false,
+                                    // A09-0156: a generated world has no
+                                    // assigned uids yet (first tick assigns).
+                                    uid: 0,
                                 })
                             })
                             .collect();
@@ -586,6 +603,14 @@ impl WorldGenJob {
     /// `Controller.QueuedAbort`'s read (`UIWorldLoad.cs:54`, `:86`).
     pub(crate) fn queued_abort(&self) -> bool {
         self.queued_abort.load(Ordering::Relaxed)
+    }
+
+    /// A09-0326 / `WorldGenerator.cs:463`: `CurrentGenerationProgress = null`
+    /// — the pass loop is over and the worker is in its `SaveNewWorld` tail
+    /// (`WorldGen.cs:6541-6544`), so `UIWorldLoad.Draw` renders nothing
+    /// (`UIWorldLoad.cs:69-73`).
+    pub(crate) fn saving(&self) -> bool {
+        self.saving.load(Ordering::Relaxed)
     }
 
     /// `GenPass.Enable()` / `GenPass.Disable()` (`UIWorldGenDebug.cs:690-713`)
@@ -809,5 +834,99 @@ mod tests {
             run_worker_guarded(|| JobResult::Aborted),
             JobResult::Aborted
         ));
+    }
+
+    /// A09-0326 / `WorldGenerator.cs:463`, `WorldGen.cs:6541-6544`,
+    /// `UIWorldLoad.cs:69-73`: once the pass loop is over the worker nulls
+    /// `CurrentGenerationProgress` (the port's `saving` flag) before
+    /// `SaveNewWorld`; the loading screen must stop drawing the 100% bar and
+    /// message while the save runs (a `None` latch, not the last pass's
+    /// snapshot), and a real worker reaching its result has the flag up.
+    #[test]
+    fn a09_0326_saving_phase_hides_the_loading_screen() {
+        use crate::app::flow::front_flow_tests::flow_app;
+        use crate::app::flow::FrontScreen;
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        // A live job before its worker has finished the passes (no thread:
+        // the test walks update_world_load by hand).
+        let job = WorldGenJob {
+            progress: Arc::new(Mutex::new(GenerationProgress::new())),
+            queued_abort: Arc::new(AtomicBool::new(false)),
+            result: Arc::new(Mutex::new(None)),
+            saving: Arc::new(AtomicBool::new(false)),
+            flags: WorldLoadFlags::default(),
+            seed_flags: tr_core::seeds::SeedFlags::default(),
+            crimson: false,
+            random_evil: false,
+            current_step: Arc::new(Mutex::new(String::new())),
+            completed_steps: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            micro_flags: tr_core::seeds::MicroSeedFlags::default(),
+            pass_overrides: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            created: CreatedIdentity {
+                creation_time: 0,
+                generator_version: 0,
+                unique_id: [0u8; 16],
+            },
+        };
+        let mut app = flow_app(None, vec![], vec![]);
+        app.enter_front(FrontScreen::WorldLoad(Box::new(
+            crate::ui::world_load::WorldLoadState::new(),
+        )));
+        app.world_gen_job = Some(job);
+        // Generating: the snapshot latches and the screen draws.
+        assert!(!app.world_gen_job.as_ref().unwrap().saving());
+        app.update_world_load();
+        let Some(FrontScreen::WorldLoad(state)) = app.front.as_ref() else {
+            panic!("the loading screen is live");
+        };
+        assert!(state.draws(), "progress is latched while the passes run");
+        // Save tail: `CurrentGenerationProgress = null` -> `_progress == null`.
+        app.world_gen_job
+            .as_ref()
+            .unwrap()
+            .saving
+            .store(true, Ordering::Relaxed);
+        assert!(app.world_gen_job.as_ref().unwrap().saving());
+        app.update_world_load();
+        let Some(FrontScreen::WorldLoad(state)) = app.front.as_ref() else {
+            panic!("the loading screen stays until the result lands");
+        };
+        assert!(
+            !state.draws(),
+            "UIWorldLoad.Draw skips the bar and header while saving (`:70-73`)"
+        );
+        // A real worker reaching its result has the flag up: the store sits
+        // ahead of the result slot write on both arms.
+        let dir = std::env::temp_dir().join(format!("tr-a09-0326-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let opts = tr_core::worldgen::GenOptions {
+            name: "saving".into(),
+            width: 512,
+            height: 512,
+            seed: 3,
+            ..Default::default()
+        };
+        let path = dir.join("saving.trwld");
+        let seed_text = opts.seed.to_string();
+        let real = WorldGenJob::spawn_with_abort(
+            opts,
+            path,
+            WorldLoadFlags::default(),
+            false,
+            false,
+            seed_text,
+            true,
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while real.take_result().is_none() {
+            assert!(std::time::Instant::now() < deadline, "the worker must finish");
+            std::thread::yield_now();
+        }
+        assert!(
+            real.saving(),
+            "the worker cleared the progress after GenerateWorld (`WorldGenerator.cs:463`)"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

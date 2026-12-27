@@ -33,7 +33,8 @@
 //!   lane — identity outside the unported vision potions + Glow coating;
 //! - the `_rand.Next(4)` flag5 roll + dust (`:9684-9691`) runs per cell in
 //!   the walk's row-major order rather than the C# bucket's x-outer /
-//!   y-inner order;
+//!   y-inner order (A07-0078 — pinned by `a07_0078_*`, recorded in
+//!   `docs/ANALYSIS.md`; no `_rand` draw happens at the deferred seam);
 //! - the shared flame seed (`:9656`/`:9794-9798`) latches the object's
 //!   first VISIBLE cell with a non-zero seed in the C#'s x-outer/y-inner
 //!   walk; the recording pass scans the same cells at the walk's seed base
@@ -1331,5 +1332,135 @@ mod tests {
         // No UI-range push and only the world `push_sprite` base/tail passes.
         assert!(!body.contains("push_ui_sprite"));
         assert!(body.matches("r.push_sprite(").count() >= 4);
+    }
+
+    // A07-0078 — recorded deviation (docs/ANALYSIS.md "Audit 7 MultiTileVine
+    // per-cell `_rand.Next(4)` order"): C# rolls `flag5 = _rand.Next(4) == 0`
+    // inside the per-object bucket loop of `DrawMultiTileVinesInWind`
+    // (`TileDrawing.cs:9657-9691`: `for (int i = topLeftX; i < topLeftX +
+    // sizeX; i++)` outer, `for (int j = topLeftY; j < topLeftY + sizeY; j++)`
+    // inner) during `PostDrawTiles(false)` (`:426`), while the live port rolls
+    // in the row-major tile walk's `special_chain` (`render/tiles.rs`) and
+    // only replays the sprites at the deferred seam. This pin ASSERTS the
+    // current deviation so the RNG stream is not claimed to match C#; if it
+    // fails, the roll moved (hopefully into the bucket-ordered replay).
+    #[test]
+    fn a07_0078_vine_rand4_roll_stays_in_walk_row_major_order() {
+        // Walk row-major (y outer, x inner) vs C# bucket (x outer, y inner)
+        // disagree for every 2D object (2x2 / 3x3 / 4x3 / 2x3); the 1-wide
+        // (1x2 / 1x3) and 1x1 kinds have identical orders by shape.
+        let walk = |tlx: i32, tly: i32, sx: i32, sy: i32| -> Vec<(i32, i32)> {
+            let mut v = Vec::new();
+            for y in tly..tly + sy {
+                for x in tlx..tlx + sx {
+                    v.push((x, y));
+                }
+            }
+            v
+        };
+        let bucket = |tlx: i32, tly: i32, sx: i32, sy: i32| -> Vec<(i32, i32)> {
+            let mut v = Vec::new();
+            for x in tlx..tlx + sx {
+                for y in tly..tly + sy {
+                    v.push((x, y));
+                }
+            }
+            v
+        };
+        for (kind, (sx, sy)) in [(34u16, (3, 3)), (454, (4, 3)), (95, (2, 2)), (465, (2, 3))] {
+            assert_eq!(multi_tile_vine_size(kind), (sx, sy), "kind {kind} size");
+            assert_ne!(
+                walk(10, 20, sx, sy),
+                bucket(10, 20, sx, sy),
+                "kind {kind}: the row-major walk order differs from the C# x-outer/y-inner \
+                 bucket order for {sx}x{sy}"
+            );
+        }
+        // Source pin: the production `_rand.Next(4)` roll lives inside the
+        // walk's `special_chain` (predicate includes the MultiTileVine kinds),
+        // before the vine dispatch arm, and the arm burns no roll of its own.
+        let raw: &'static str = include_str!("tiles.rs");
+        let src = raw.replace("\r\n", "\n");
+        let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
+        let body = &body[..body.find("#[cfg(test)]").unwrap()];
+        let chain = body
+            .find("let special_chain: Option<[u8; 4]> = if tile.kind == 27")
+            .expect("special_chain");
+        let pred = &body[chain..chain + body[chain..].find("{\n").expect("if body brace")];
+        assert!(
+            pred.contains("|| crate::render::multi_tile_vines::is_multi_tile_vine(tile.kind)")
+                && pred.contains("|| windy_grass"),
+            "special_chain still includes the MultiTileVine kinds (walk roll)"
+        );
+        let roll = body
+            .find("let hit_s = tile_draw_rand.next_max(4) == 0;")
+            .expect("walk _rand.Next(4) roll");
+        let arm = body
+            .find("} else if crate::render::multi_tile_vines::is_multi_tile_vine(tile.kind) {")
+            .expect("MultiTileVine dispatch arm");
+        let push = body
+            .find("deferred_vines.push(VineCellDeferred")
+            .expect("deferred vine record");
+        assert!(
+            chain < roll && roll < arm && arm < push,
+            "A07-0078 deviation: the vine Next(4) roll is consumed in the row-major \
+             walk's special_chain, not in the deferred bucket replay"
+        );
+        let arm_end = arm + body[arm..].find("} else if windy_grass {").expect("windy arm");
+        assert!(
+            !body[arm..arm_end].contains("next_max"),
+            "the vine arm itself burns no roll (it reads special_chain's light)"
+        );
+        // Both deferred replay sites draw only — no `_rand` draw at the
+        // PostDrawTiles(false) seam (fused `All` seam and split ScreenExtras).
+        let replay = body
+            .find("for v in deferred_vines.drain(..) {")
+            .expect("fused PostDrawTiles(false) vine replay");
+        let replay_end = replay
+            + body[replay..]
+                .find("for g in deferred_grass.drain(..) {")
+                .expect("deferred grass replay");
+        let replay_src = &body[replay..replay_end];
+        assert!(
+            replay_src.contains("draw_vine_cell(")
+                && !replay_src.contains("tile_draw_rand")
+                && !replay_src.contains("next_max"),
+            "the fused seam replays vine cells without rolling"
+        );
+        let split = body
+            .find("for v in std::mem::take(&mut scratch.multi_tile_vines) {")
+            .expect("split ScreenExtras vine replay");
+        let split_end = split
+            + body[split..]
+                .find("if tile_filter == TileFilter::ScreenExtras && !scratch.multi_tile_grass.is_empty()")
+                .expect("split grass replay");
+        let split_src = &body[split..split_end];
+        assert!(
+            split_src.contains("draw_vine_cell(")
+                && !split_src.contains("tile_draw_rand")
+                && !split_src.contains("next_max"),
+            "the ScreenExtras seam replays vine cells without rolling"
+        );
+        // The C#-ordered body already exists in the unwired g31 drains
+        // (`tile_drains::multi_tile_vines_in_wind`: x-outer / y-inner loop,
+        // `rng.next_max(4)` at `:9684`) and is the merge target.
+        let drains: &'static str = include_str!("tile_drains.rs");
+        let f = drains
+            .find("pub(crate) fn multi_tile_vines_in_wind(")
+            .expect("g31 drain body");
+        let seg = &drains[f..];
+        let ix = seg
+            .find("for i in top_left_x..top_left_x + size_x {")
+            .expect("x-outer loop");
+        let jy = seg
+            .find("for j in top_left_y..top_left_y + size_y {")
+            .expect("y-inner loop");
+        let drain_roll = seg
+            .find("let can_do_dust = rng.next_max(4) == 0;")
+            .expect("drain Next(4) roll");
+        assert!(
+            ix < jy && jy < drain_roll,
+            "the unwired drain uses the C# x-outer/y-inner order with the roll inside"
+        );
     }
 }

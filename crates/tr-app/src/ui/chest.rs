@@ -133,6 +133,26 @@ pub(crate) struct PanelState<'a> {
     pub(crate) coin_slot: &'a mut super::coin_slot::CoinSlotState,
 }
 
+/// `ChestUI.cs:154-156`/`:222-224`: `Color.White * factor` — and
+/// `Color.White * 0.97f * factor` for the buttons (`dim`) — in XNA byte space:
+/// every `Color * float` truncates the channel to a byte (`White * 0.97` =
+/// 247 first), then `color.A = byte.MaxValue` restores the opaque alpha.
+/// A08-0310.
+pub(crate) fn text_pulse_color(pulse: super::UiPulse, dim: bool) -> [f32; 4] {
+    // `(255f - (float)(int)Main.mouseTextColor) / 255f * 0.5f` — recover the
+    // integer `mouseTextColor` from `pulse.text` to keep the C# float order.
+    let m = (pulse.text * 255.0).round().clamp(0.0, 255.0);
+    let factor = 1.0 - (255.0 - m) / 255.0 * 0.5;
+    let white = [255u8, 255, 255, 255];
+    let mut rgb = if dim {
+        super::color::mul(super::color::mul(white, 0.97), factor)
+    } else {
+        super::color::mul(white, factor)
+    };
+    rgb[3] = 255;
+    super::color::tint(rgb)
+}
+
 /// `ChestUI.Draw` (`ChestUI.cs:79-100`): the whole panel runs while a chest
 /// is open and the crafting panel is closed (`!NewCraftingUI.Visible`; the
 /// gamepad `PipsUseGrid` arm is unported). Closed — or covered — every
@@ -156,9 +176,14 @@ pub(crate) fn draw(
     mut p: PanelState<'_>,
     pulse: super::UiPulse,
     mouse: Vec2,
+    // A08-0309: the chest-rename IME pair — `Platform.Get<IImeService>().CompositionString`
+    // (`ChatMonitor::ime_composition`) and the `SetIMEPanelAnchor(vector + (0, 56), 0)`
+    // target (`ChestUI.cs:163-169`), recorded for the window layer's `set_ime_cursor_area`.
+    ime_composition: &str,
+    ime_anchor: &mut Option<(f32, f32)>,
 ) {
     if panel_visible(p.chest, p.crafting_open) {
-        draw_name(r, lookups, &mut p, pulse);
+        draw_name(r, lookups, &mut p, pulse, ime_composition, ime_anchor);
         draw_buttons(r, lookups, &mut p, pulse, mouse);
         draw_slots(r, lookups, &mut p, pulse);
     } else if p.chest == crate::bank::CHEST_CLOSED || p.crafting_open {
@@ -180,12 +205,14 @@ pub(crate) fn draw(
 /// (`ChestUI.cs:170-174`).
 ///
 /// In the C# those two ints are **one** instance-wide pair: this chest rename,
-/// the chat input (`Main.cs:42019-42030`), the NPC chat (`:49900-49911`,
-/// `:50023-50034`) and sign text (`:52192-52203`) all advance and read the
+/// the chat input (`Main.cs:42019-42030`) and the menu text prompts
+/// (`:49900-49911`, `:50023-50034`, `:52192-52204`) all advance and read the
 /// same counter, so the blink phase carries across editors. The port keeps
-/// that one pair in `App::text_blinker` (c22228): the chest rename, the
-/// chat draw (`ui::draw_chat`), the NPC chat/sign panel (`ui::npc_chat::
-/// draw_panel`) and the sign keyboard's inline name line all advance/read it.
+/// that one pair in `App::text_blinker` (c22228): the chest rename, the chat
+/// draw (`ui::draw_chat`), the chat-input hit test and the sign keyboard's
+/// inline line all advance/read it. `NPCChatPanel`'s private
+/// `textBlinkerCount/State` (`NPCChatPanel.cs:20-22`, `:256-260`) is a
+/// separate pair kept in `App::npc_chat_blinker` (A08-0369).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct TextBlinker {
     /// `textBlinkerCount`.
@@ -236,25 +263,37 @@ fn draw_name(
     lookups: &assets::Lookups,
     p: &mut PanelState<'_>,
     pulse: super::UiPulse,
+    ime_composition: &str,
+    ime_anchor: &mut Option<(f32, f32)>,
 ) {
     let text = draw_name_text(p.editing, p.edit_text, p.name, p.tile);
-    // `ChestUI.cs:154-156`: `Color.White * (1f - (255f - mouseTextColor) / 255f
-    // * 0.5f)` with the alpha forced back to opaque — `pulse.text` is
-    // `Main.mouseTextColor / 255`.
-    let f = 1.0 - (1.0 - pulse.text) * 0.5;
+    // A08-0310 / `ChestUI.cs:154-156`: `Color.White * (1f - (255f -
+    // mouseTextColor) / 255f * 0.5f)` in XNA byte space, alpha forced opaque.
+    let color = text_pulse_color(pulse, false);
     // `ChestUI.cs:158-159`: `DrawColorCodedStringWithShadow(..., (504, invBottom),
     // origin zero, scale one, spread 1.5)`.
-    hud_text_shadowed(r, lookups, 504.0, INV_BOTTOM, 1.0, [f, f, f, 1.0], &text);
+    hud_text_shadowed(r, lookups, 504.0, INV_BOTTOM, 1.0, color, &text);
     if p.editing {
         // `ChestUI.cs:160-179` — the caret after the text (`vector.X +=
-        // MeasureString(text).X`); the IME panel/composition arms (:163-169)
-        // are out per plan. The blinker advances once per editing draw
-        // (:170-174) and the caret draws while `textBlinkerState == 1`
-        // (:175-178) in the text's own colour.
+        // MeasureString(text).X`); the IME panel anchor (:163) and live
+        // composition (:164-169) precede the blinker (:170-174) and the
+        // composition advances the caret x (:168). A08-0309.
+        let mut x = 504.0 + text::hud_text_width(r, lookups, &text, 1.0);
+        *ime_anchor = Some((x, INV_BOTTOM + 56.0)); // `:163` vector + (0, 56)
+        if !ime_composition.is_empty() {
+            let ime_rgb = super::IME_COMPOSITION_STRING_COLOR;
+            let ime_color = [
+                ime_rgb[0] as f32 / 255.0,
+                ime_rgb[1] as f32 / 255.0,
+                ime_rgb[2] as f32 / 255.0,
+                1.0,
+            ];
+            hud_text_shadowed(r, lookups, x, INV_BOTTOM, 1.0, ime_color, ime_composition);
+            x += text::hud_text_width(r, lookups, ime_composition, 1.0);
+        }
         p.blinker.advance();
         if p.blinker.on {
-            let x = 504.0 + text::hud_text_width(r, lookups, &text, 1.0);
-            hud_text_shadowed(r, lookups, x, INV_BOTTOM, 1.0, [f, f, f, 1.0], "|");
+            hud_text_shadowed(r, lookups, x, INV_BOTTOM, 1.0, color, "|");
         }
     }
 }
@@ -308,10 +347,9 @@ fn draw_button(
     // `ChestUI.cs:225`: `MeasureString(text)`.
     let w = text::hud_text_width(r, lookups, &label, 1.0);
     let h = font_height(lookups);
-    // `ChestUI.cs:226-228`: `Color.White * 0.97f * (1 - (255 - mouseTextColor)
-    // / 255 * 0.5)`, alpha forced opaque.
-    let f = 0.97 * (1.0 - (1.0 - pulse.text) * 0.5);
-    let mut color = [f, f, f, 1.0];
+    // A08-0310 / `ChestUI.cs:226-228`: `Color.White * 0.97f * (1 - (255 -
+    // mouseTextColor) / 255 * 0.5)` in XNA byte space, alpha forced opaque.
+    let mut color = text_pulse_color(pulse, true);
     // `ChestUI.cs:229-230`: `num2 = (int)(vector.X * num / 2)` — the X advance
     // and the `origin = vector / 2` draw cancel, so the label's left edge sits
     // on x=506 and it is vertically centred on the row anchor.
@@ -1036,5 +1074,62 @@ mod tests {
         b.advance(); // the 40th: state flips back
         assert!(!b.on);
         assert_eq!(b.count, 0);
+    }
+
+    /// A08-0310 — `ChestUI.cs:154-156`/`:226-228`: the title and button
+    /// tints are `Color.White * factor` / `Color.White * 0.97f * factor` in
+    /// XNA byte space: every multiply truncates the channel to a byte
+    /// (`White * 0.97` = 247 first) and the alpha is forced back to 255.
+    #[test]
+    fn a08_0310_chest_tints_truncate_in_byte_space() {
+        let at = |m: u8| super::super::UiPulse {
+            text: m as f32 / 255.0,
+            ..Default::default()
+        };
+        // Title: `(int)(255 * (255 + m) / 510)`; even m → (255 + m) / 2 floor.
+        for (m, byte) in [(190u8, 222u8), (200, 227), (254, 254), (255, 255)] {
+            let c = text_pulse_color(at(m), false);
+            let t = byte as f32 / 255.0;
+            assert_eq!(c, [t, t, t, 1.0], "title byte for mouseTextColor {m}");
+        }
+        // Buttons: `White * 0.97` = 247 first, then `(int)(247 * factor)`.
+        for (m, byte) in [(190u8, 215u8), (200, 220), (254, 246), (255, 247)] {
+            let c = text_pulse_color(at(m), true);
+            let t = byte as f32 / 255.0;
+            assert_eq!(c, [t, t, t, 1.0], "button byte for mouseTextColor {m}");
+        }
+    }
+
+    /// A08-0309 — `ChestUI.cs:162-169`: the chest-rename branch records the
+    /// IME panel anchor `vector + (0, 56)` and draws the live composition
+    /// string (`imeCompositionStringColor`, 1.5 px shadow) before the caret,
+    /// advancing the caret x by its measured width — in `ui::chest::draw_name`
+    /// and the front-keyboard name line (`app/frame/draw.rs`); the anchor is
+    /// pushed to the window while `chest_editing()` (`app/loop.rs`).
+    #[test]
+    fn a08_0309_chest_rename_draws_ime_composition_and_sets_anchor() {
+        let chest_src = include_str!("chest.rs").replace("\r\n", "\n");
+        let draw_src = include_str!("../app/frame/draw.rs").replace("\r\n", "\n");
+        let loop_src = include_str!("../app/loop.rs").replace("\r\n", "\n");
+        let anchor = ["*ime_anchor = Some((x, INV_BOTTOM + ", "56.0));"].concat();
+        let comp = [
+            "hud_text_shadowed(r, lookups, x, INV_BOTTOM, 1.0, ime_color, ",
+            "ime_composition);",
+        ]
+        .concat();
+        let adv = [
+            "x += text::hud_text_width(r, lookups, ",
+            "ime_composition, 1.0);",
+        ]
+        .concat();
+        assert!(chest_src.contains(anchor.as_str()), "draw_name sets the IME anchor");
+        assert!(chest_src.contains(comp.as_str()), "draw_name draws the composition");
+        assert!(chest_src.contains(adv.as_str()), "the composition advances the caret");
+        let front_anchor = ["Some((cx, ui::chest::INV_BOTTOM + ", "56.0))"].concat();
+        let front_adv = ["cx += hud_text_width(", "\n"].concat();
+        assert!(draw_src.contains(front_anchor.as_str()), "front name line sets the anchor");
+        assert!(draw_src.contains(front_adv.as_str()), "front name line advances the caret");
+        let gate = ["else if self.sign_editing() || ", "self.chest_editing()"].concat();
+        assert!(loop_src.contains(gate.as_str()), "sync_chat_ime pushes the chest anchor");
     }
 }

@@ -166,7 +166,9 @@ pub fn pound_tile(
 /// the `CanPoundTile` gate then `halfBrick(false); slope(slope)`. The player
 /// pound cycle runs the C# order fail-dust -> Dig 0 cue -> `SquareTileFrame`
 /// (`WorldGen.cs:82285-82292`) app-side, so the reframe is deferred there.
-fn slope_tile_write(
+/// A06-0021: also the `17` kind 14 host arm writes the slope here and runs
+/// the effect-only/dust/reframe tail app-side in C# order.
+pub fn slope_tile_write(
     world: &mut World,
     x: i32,
     y: i32,
@@ -183,8 +185,10 @@ fn slope_tile_write(
 }
 
 /// The write half of `PoundTile` WITHOUT the `SquareTileFrame` tail (c23951):
-/// the `CanPoundTile` gate then the half-brick toggle.
-fn pound_tile_write(
+/// the `CanPoundTile` gate then the half-brick toggle. A06-0021: also the
+/// `17` kind 7/23 host arms write the toggle here and run the effect-only/
+/// dust/reframe tail app-side in C# order.
+pub fn pound_tile_write(
     world: &mut World,
     x: i32,
     y: i32,

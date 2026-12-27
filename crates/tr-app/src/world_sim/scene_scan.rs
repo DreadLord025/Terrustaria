@@ -34,7 +34,7 @@ const MUSIC_BOX_IDS: [u16; 73] = [
 /// `Player.ApplyMusicBox` (`Player.cs:16097-16402`): a worn music-box accessory
 /// item kind → the `musicBox` track index (0..=99), or `None` for any other
 /// item (6146 is the separate silence box). Shared by `Player`'s
-/// `apply_music_box_kind` and the held-item mirror below. AUDIT-4 c4052.
+/// `apply_music_box_kind`. AUDIT-4 c4052.
 pub(crate) fn music_box_of_kind(kind: u16) -> Option<i32> {
     match kind {
         // `:16099-16106`: the two music-box id ranges.
@@ -440,8 +440,9 @@ pub(crate) fn camera_scaled_rect(camera: Vec2, screen: Vec2, zoom: f32) -> (Vec2
 /// (`Mode == LightMode.Color`, `Lighting.cs:75`) and the truncated unscaled
 /// screen rect (`Camera.UnscaledPosition`/`UnscaledSize`) in the legacy modes
 /// (White/Retro/Trippy). `floor(v / 16) - 1` on the leading edges, `+ 2` on
-/// the trailing ones.
-fn get_area_to_light(
+/// the trailing ones. Shared with `camera::scene_metrics_scan_inputs`
+/// (`BlackFadeCameraTeleport` -> `UpdateSceneMetrics`, A05-0123).
+pub(crate) fn get_area_to_light(
     light_mode: tr_core::lighting::LightMode,
     camera: Vec2,
     screen: Vec2,
@@ -573,14 +574,59 @@ pub(crate) fn emit_weather_dust(app: &mut App, screen: Vec2) {
     );
 }
 
+/// `Player.DoUnbreakableWallScan` (`Player.cs:28837-28855`) on the server
+/// (`Main.netMode == 2`): `Player.Update` runs it for every active player
+/// (`Player.cs:25816`), and a flip broadcasts `(byte)player.whoAmI`
+/// (`UnbreakableWallScan.cs:21-27`). The port's host already scans the local
+/// player in [`update_scene_inner`]; this returns the module-14 flips for the
+/// `remote_players` snapshots (A09-0209), keyed by their own wire slot so the
+/// client's `local_id` lookup matches. `latch` is the host's last-broadcast
+/// value per slot (`Player.insideUnbreakableWalls` defaults to false);
+/// departed peers are dropped from it so a reused slot starts from false.
+pub(crate) fn host_remote_unbreakable_wall_flips(
+    world: &World,
+    remotes: &std::collections::HashMap<u32, crate::net::PlayerNet>,
+    latch: &mut std::collections::HashMap<u8, bool>,
+) -> Vec<crate::app::netmodules::UnbreakableWall> {
+    latch.retain(|slot, _| remotes.contains_key(&(*slot as u32)));
+    let dual = world
+        .micro_seeds
+        .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS);
+    let mut flips = Vec::new();
+    for (&slot, peer) in remotes {
+        let Ok(slot8) = u8::try_from(slot) else {
+            continue;
+        };
+        let cx = peer.x + player::WIDTH * 0.5;
+        let cy = peer.y + player::HEIGHT * 0.5;
+        let inside = dual
+            && tr_core::scene::inside_unbreakable_walls(
+                world,
+                (cx / tr_core::TILE_PX) as i32,
+                (cy / tr_core::TILE_PX) as i32,
+            );
+        if latch.get(&slot8).copied().unwrap_or(false) != inside {
+            latch.insert(slot8, inside);
+            flips.push(crate::app::netmodules::UnbreakableWall {
+                player: slot8,
+                inside,
+            });
+        }
+    }
+    flips
+}
+
 /// The per-frame scene update, fused from the TR_ pins; the
 /// `SceneMetrics.Scan` (`Main.cs:64227` / `UpdateSceneMetrics`, vanilla
 /// draw-side from the lighting engines) + `SceneState.Update` (`:18096`) +
 /// the `ApplyVisuals` driver. The emitters (`snowing` / `Sandstorm.EmitDust`,
 /// `Main.cs:17513`/`:17522`) run in their C# pre-step slot
 /// ([`emit_weather_dust`], `app/frame/world.rs::update_world_frame`); only
-/// the scan + fades + visuals stay on the step-gated tail
-/// (`world.rs`'s `camera_scene_tail`). Runs while a world is live,
+/// the scan + `SceneState.Update` + `ApplyVisuals` stay on the step-gated tail
+/// (`world.rs`'s `camera_scene_tail`, which calls
+/// [`update_scene_after_filters_head`] — A07-0039: the `Filters.Scene.Update`
+/// step runs in `App::frame_head`). This fused entry keeps the head step for
+/// direct callers/tests. Runs while a world is live,
 /// regardless of `TR_POST` — the C# update runs unconditionally and the
 /// driver output is simply unconsumed without the post pipeline.
 ///
@@ -590,6 +636,19 @@ pub(crate) fn emit_weather_dust(app: &mut App, screen: Vec2) {
 /// sandstorm state read here are same-frame fresh, no longer the one-draw-frame
 /// lag the old draw-block wind tick produced.
 pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
+    update_scene_inner(app, dt, screen, true);
+}
+
+/// The production tail entry (A07-0039): `SceneState.Update` (`Main.cs:18096`)
+/// + `ApplyVisuals` only. The `Filters.Scene.Update(gameTime)` /
+/// `Overlays.Scene.Update(gameTime)` step (`Main.cs:17316-17317`) already ran
+/// in the DoUpdate head (`app/frame.rs::frame_head` →
+/// `FilterDriver::update_filters_head`), above the focus/menu/stepper gates.
+pub(crate) fn update_scene_after_filters_head(app: &mut App, dt: f32, screen: Vec2) {
+    update_scene_inner(app, dt, screen, false);
+}
+
+fn update_scene_inner(app: &mut App, dt: f32, screen: Vec2, advance_filters: bool) {
     let App {
         world,
         player,
@@ -732,6 +791,26 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
                 world.downed_slime_king || world.downed_eoc,
             );
         }
+        // A09-0209: the host scans every remote player too (`Player.Update`
+        // runs `DoUnbreakableWallScan` for every active player on the server,
+        // `Player.cs:25816`) and broadcasts each flip with the peer's own slot
+        // (`UnbreakableWallScan.cs:21-27`) so the client's `local_id` lookup
+        // above sees its own flag.
+        if let crate::app::NetRole::Host(server) = &app.net {
+            let flips = host_remote_unbreakable_wall_flips(
+                world,
+                &app.remote_players,
+                &mut app.net_stores.unbreakable_walls,
+            );
+            for msg in flips {
+                server.broadcast(&crate::net::S2c::NetModule {
+                    module: crate::app::netmodules::module_id::UNBREAKABLE_WALL,
+                    body: <crate::app::netmodules::UnbreakableWall as crate::app::netmodules::ModuleBody>::encode(
+                        &msg,
+                    ),
+                });
+            }
+        }
         // `SceneMetrics.AddPlayerEffects`' held-item arms (`SceneMetrics.cs:757-768`):
         // holding a Water (148) / Peace (3117) / Shadow (5322) Candle raises
         // the matching zone even with no candle tile in the window. The
@@ -742,29 +821,13 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
             Some(5322) => metrics.zone_shadow_candle = true,
             _ => {}
         }
-        // `SceneMetrics.AddPlayerEffects`' held music box (`:769-776`): the
-        // `Player.ApplyMusicBox` map (`Player.cs:16099-16401`) used as the
-        // pre-first-tick fallback; the WORN box (`Player.music_box`, AUDIT-4
-        // c4052) overrides it just below.
-        if let Some(kind) = app.inventory.get(app.selected).map(|slot| slot.kind) {
-            match kind {
-                // `:16099-16106`: the two music-box id ranges.
-                562..=574 => metrics.active_music_box = (kind - 562) as i32,
-                1596..=1609 => metrics.active_music_box = (kind - 1596 + 13) as i32,
-                // `:16399-16401`: the silence box mutes the ladder.
-                6146 => metrics.music_box_silence = true,
-                // `:16107-16398`: the explicit one-id table, 27..=99 in order.
-                _ => {
-                    if let Some(i) = MUSIC_BOX_IDS.iter().position(|&id| id == kind) {
-                        metrics.active_music_box = 27 + i as i32;
-                    }
-                }
-            }
-        }
-        // `SceneMetrics.AddPlayerEffects` `:769-776`: the WORN box
+        // `SceneMetrics.AddPlayerEffects` `:769-776`: ONLY the WORN box
         // (`Player.musicBox`/`musicBoxSilence`, set by `ApplyMusicBox` from the
-        // functional/vanity passes, `Player.cs:16097-16402`) overrides the
-        // held-item mirror above. AUDIT-4 c4052.
+        // functional/vanity passes, `Player.cs:14322`, `:16072`,
+        // `:16097-16402`) feeds these flags. The selected hotbar item is not
+        // read: `AddPlayerEffects` checks only 148/3117/5322 by held type
+        // (`SceneMetrics.cs:757-768`), so a held music box changes nothing
+        // (A09-0210).
         if let Some(p) = player.as_ref() {
             if p.music_box >= 0 {
                 metrics.active_music_box = p.music_box;
@@ -955,8 +1018,17 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
     // `SetBackColor` (F568 c3144). `Main.gameMenu` excludes the in-world
     // virtual keyboard (`IngameFancyUI.OpenVirtualKeyboard` never sets it).
     let menu_now = game_menu(app.menu.is_some(), app.front.as_ref());
-    let in_game_menu_or_server =
-        menu_now || matches!(app.net, crate::app::NetRole::Host(_));
+    // A07-0105 / A07-0106: the generation-only `WorldGen` statics
+    // (`drunkWorldGen`, `Main.starGame`) belong to the running `WorldLoad`
+    // job; outside the loading screen they are empty.
+    let generation_flags = crate::app::generation_seed_flags(
+        app.front.as_ref(),
+        app.world_gen_job.as_ref().map(|j| j.seed_flags),
+    );
+    // A09-0242: only the `gameMenu` term (`netMode == 2` is the dedicated
+    // server, which never draws; `NetRole::Host` is the C# Host & Play
+    // `netMode == 1` client, A09-0068).
+    let in_game_menu_or_server = menu_now;
     if in_game_menu_or_server {
         *bg_delay = 1000;
     }
@@ -993,10 +1065,14 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
     // `Main.ShouldDrawSurfaceBackground()` (`Main.cs:61306-61318`): a remix
     // world's front end (`game_menu`) still applies it. `GetVisibilities`'
     // `gameMenu && drunkWorldGen` kill zeroes the visibilities (`:235-238`).
+    // A07-0225: the generation-only `remixWorldGen`/`drunkWorldGen` terms of
+    // the running `WorldLoad` job (empty outside generation) feed the gate.
     let background_enabled = crate::render::sky::should_draw_surface_background(
         world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
         menu_now,
         app.map.as_ref().is_some_and(|m| m.open),
+        generation_flags.contains(tr_core::seeds::SeedFlags::REMIX),
+        generation_flags.contains(tr_core::seeds::SeedFlags::DRUNK),
     );
     crate::render::sky::modify_horizon_light(
         &mut c,
@@ -1009,9 +1085,14 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
         world.eclipse,
         background_enabled,
         menu_now,
-        world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK),
+        // A07-0106: `WorldGen.drunkWorldGen`, generation-only.
+        generation_flags.contains(tr_core::seeds::SeedFlags::DRUNK),
     );
-    let tile_color = tr_core::sky_color::apply_sky_to_tiles(c).map(|b| b as f32 / 255.0);
+    let tile_color = tr_core::sky_color::process_tile_color(
+        tr_core::sky_color::apply_sky_to_tiles(c),
+        &app.event_skies.tile_color_skies(&app.scene_metrics),
+    )
+    .map(|b| b as f32 / 255.0);
     // W4-d70: the NPC rows `MoonLordScreenShaderData.UpdateMoonLordIndex`
     // reads (`MoonLordScreenShaderData.cs:30-68`) — the core (398) and the
     // deathray eyes (400). Only active NPCs (`hp > 0`, the standing-active
@@ -1029,6 +1110,26 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
             }
         })
         .collect();
+    // A07-0016: the 672 defeat-scene marker's filter state
+    // (`Projectile.cs:36955-37022`) and the winning Eternia crystal's
+    // `CrystalWin` draw state (`Main.cs:24501-24515`).
+    let crystal_destruction = app
+        .projectiles
+        .slots()
+        .iter()
+        .find(|p| p.active && p.kind == crate::projectile::DD2_ELDER_WINS)
+        .map(|p| crate::app::filters::CrystalDestructionInput {
+            state: p.local_ai[1] as i32,
+            local_ai0: p.local_ai[0],
+            center: [p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5],
+        });
+    let crystal_win = npcs
+        .iter()
+        .find(|n| n.kind == NpcKind::DD2EterniaCrystal && n.hp > 0 && n.ai[1] == 2.0)
+        .map(|n| {
+            let (cx, cy) = n.center();
+            ((n.ai[0] / 450.0).clamp(0.0, 1.0), [cx, cy])
+        });
     let inputs = crate::app::filters::SceneVisualInputs {
         storm: &*sandstorm,
         wind_speed_current: wind.speed_current,
@@ -1094,13 +1195,31 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
         day_time: world.day_time,
         world_time: raw_time,
         moon_phase: world.moon_phase,
+        // `Main.starGame` (`WorldGen.cs:11238-11241`, the Everything/ZENITH
+        // trigger, A07-0105: generation-only, same derivation as `frame.rs` /
+        // `weather.rs`) and `Main.starsHit` (`star_field.rs`).
+        star_game: generation_flags.contains(tr_core::seeds::SeedFlags::ZENITH),
+        stars_hit: app.stars.stars_hit,
         // `FocusHelper.GameplayActive` (`FocusHelper.cs:11-17`): gates the
         // WaterDistortion progress and the storm shaders' texture scroll.
         update_visual_effects: app.window_focused && !app.game_paused,
+        // `DD2Event.Ongoing` (`DD2Event.cs:197-202`): deactivates the three
+        // crystal filters while the event is not running.
+        dd2_ongoing: world.dd2_event_ongoing,
+        crystal_destruction,
+        crystal_win,
     };
     // The graphics gates follow the live menu toggles (`TR_*` pins override).
     filter_driver.sync_settings(settings);
-    filter_driver.apply_visuals(&metrics, scene_state, &inputs);
+    if advance_filters {
+        // Fused single-call form (direct callers / tests): step the filter
+        // board and manage the visuals in one pass.
+        filter_driver.apply_visuals(&metrics, scene_state, &inputs);
+    } else {
+        // A07-0039: production tail — the `Filters.Scene.Update` /
+        // `Overlays.Scene.Update` step ran in `App::frame_head`.
+        filter_driver.apply_visuals_tail(&metrics, scene_state, &inputs);
+    }
     // W4-c40: the SkyManager half of `ManageSpecialBiomeVisuals("Sandstorm",
     // ...)` (`SceneState.cs:313-321`): `inZone != IsActive()` flips the sky.
     // The condition is the filter driver's `sandstorm_visuals_on` (the same
@@ -2007,5 +2126,94 @@ mod tests {
                 "{mode:?} scans the unscaled rect"
             );
         }
+    }
+
+    /// A09-0210 / `SceneMetrics.AddPlayerEffects` (`SceneMetrics.cs:757-776`):
+    /// only the WORN `player.musicBox`/`musicBoxSilence` feed ActiveMusicBox /
+    /// MusicBoxSilence; the held hotbar item is never read, so selecting a
+    /// music box (or the 6146 silence box) must not change the scene metrics.
+    #[test]
+    fn a09_0210_held_music_box_does_not_feed_scene_music_box() {
+        let mut app = graveyard_app();
+        for kind in [562u16, 1596, 1610, 6146] {
+            app.inventory[app.selected] = crate::item::ItemSlot {
+                kind,
+                name: "",
+                count: 1,
+                prefix: 0,
+            };
+            update_scene(&mut app, 1.0 / 60.0, SCREEN);
+            assert_eq!(
+                app.scene_metrics.active_music_box, -1,
+                "held {kind} is not a worn music box"
+            );
+            assert!(
+                !app.scene_metrics.music_box_silence,
+                "held {kind} is not a worn silence box"
+            );
+        }
+        // The worn box still feeds the metrics (`:769-776`).
+        let mut worn = player_at(&app.world, 300, 50);
+        worn.music_box = 7;
+        worn.music_box_silence = true;
+        app.player = Some(worn);
+        update_scene(&mut app, 1.0 / 60.0, SCREEN);
+        assert_eq!(app.scene_metrics.active_music_box, 7);
+        assert!(app.scene_metrics.music_box_silence);
+    }
+
+    /// A09-0209 / `Player.DoUnbreakableWallScan` (`Player.cs:25816`,
+    /// `:28837-28855`) + `UnbreakableWallScan.NetModule` (`:21-27`): the host
+    /// scans every remote player at its own center and broadcasts module 14
+    /// with that peer's slot (not the host's `local_id = 0`), once per flip.
+    #[test]
+    fn a09_0209_host_scans_remote_players_by_their_own_slot() {
+        let mut world = World::new("unbreakable".into(), 400, 400);
+        // Ring of wall 350 painted 16 at radius 6 around tile (100, 100).
+        for d in 0..360 {
+            let a = (d as f32).to_radians();
+            let x = 100 + (6.0 * a.cos()).round() as i32;
+            let y = 100 + (6.0 * a.sin()).round() as i32;
+            if let Some(t) = world.tile_mut(x, y) {
+                t.wall = 350;
+            }
+            world.set_wall_paint(x, y, 16);
+        }
+        let peer_at = |tx: i32, ty: i32, id: u32| crate::net::PlayerNet {
+            id,
+            x: tx as f32 * 16.0 - player::WIDTH * 0.5,
+            y: ty as f32 * 16.0 - player::HEIGHT * 0.5,
+            ..Default::default()
+        };
+        let mut remotes = std::collections::HashMap::new();
+        remotes.insert(3u32, peer_at(100, 100, 3)); // inside the ring
+        remotes.insert(1u32, peer_at(200, 200, 1)); // outside
+        let mut latch = std::collections::HashMap::new();
+        // `Main.dualDungeonsSeed` gate (`Player.cs:28839`): no seed, no flip.
+        assert!(host_remote_unbreakable_wall_flips(&world, &remotes, &mut latch).is_empty());
+        world
+            .micro_seeds
+            .insert(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS);
+        let flips = host_remote_unbreakable_wall_flips(&world, &remotes, &mut latch);
+        let got: Vec<(u8, bool)> = flips.iter().map(|f| (f.player, f.inside)).collect();
+        assert_eq!(got, vec![(3, true)], "slot 3's own flag, not slot 0");
+        // Unchanged next tick: no repeated broadcast.
+        assert!(host_remote_unbreakable_wall_flips(&world, &remotes, &mut latch).is_empty());
+        // Peer 3 walks out: a false flip is broadcast for slot 3.
+        remotes.insert(3u32, peer_at(200, 200, 3));
+        let flips = host_remote_unbreakable_wall_flips(&world, &remotes, &mut latch);
+        let got: Vec<(u8, bool)> = flips.iter().map(|f| (f.player, f.inside)).collect();
+        assert_eq!(got, vec![(3, false)]);
+        // Disconnect drops the latch, so a reused slot starts from false and
+        // broadcasts true again when the new peer is inside.
+        remotes.remove(&3);
+        assert!(host_remote_unbreakable_wall_flips(&world, &remotes, &mut latch).is_empty());
+        assert!(!latch.contains_key(&3));
+        remotes.insert(3u32, peer_at(100, 100, 3));
+        let flips = host_remote_unbreakable_wall_flips(&world, &remotes, &mut latch);
+        assert_eq!(
+            flips.iter().map(|f| (f.player, f.inside)).collect::<Vec<_>>(),
+            vec![(3, true)]
+        );
     }
 }

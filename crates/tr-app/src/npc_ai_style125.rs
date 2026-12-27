@@ -251,8 +251,11 @@ pub fn style125_step(npc: &mut Npc, env: &mut Style125Env<'_>) -> Style125Outcom
     if npc.target >= 0 && (npc.target as usize) < env.players.len() {
         let p = &env.players[npc.target as usize];
         if p.active && !p.dead && !p.ghost {
+            // `A02-0119 / NPC.cs:44198`: `targetData.Center` is
+            // `Position + (Width, Height) / 2f` (`NPCAimedTarget.cs:22-24`),
+            // i.e. float halves — odd sizes (21x67 mount) differ by 0.5 px.
             let to_target =
-                Vec2::new(p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32) - bottom;
+                Vec2::new(p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0) - bottom;
             if to_target.y < 0.0 {
                 extra_depth = to_target.y as i32 / -16;
             }
@@ -623,5 +626,39 @@ mod tests {
             assert_eq!(a.vx.to_bits(), b.vx.to_bits(), "vx @{tick}");
             assert_eq!(a.vy.to_bits(), b.vy.to_bits(), "vy @{tick}");
         }
+    }
+
+    /// `A02-0119` (`NPC.cs:44198`, `NPCAimedTarget.cs:22-24`) — the target
+    /// centre is `Position + (Width, Height) / 2f` (float halves). With an
+    /// odd 21x67 target the float centre reads `dist` 399.5 (< 400 → hover,
+    /// vy -0.035) while the integer `w/2, h/2` spell reads 400.0003
+    /// (ladder, vy +0.05).
+    #[test]
+    fn a02_0119_target_center_uses_float_halves() {
+        let w = air();
+        let mut gore = GorePool::new();
+        let players = [TargetCandidate {
+            width: 21,
+            height: 67,
+            ..cand(99.5, -313.0)
+        }];
+        let mut rng = UnifiedRandom::new(125);
+        let mut n = balloon(100.0, 100.0);
+        n.vy = 0.0;
+        let mut env = Style125Env {
+            world: &w,
+            gore: &mut gore,
+            rng: &mut rng,
+            players: &players,
+            wind_speed_target: 0.0,
+            net_mode: 0,
+            ticker: 7,
+        };
+        let _ = style125_step(&mut n, &mut env);
+        assert!(
+            (n.vy - (-0.035)).abs() < 1e-6,
+            "float centre -> dist 399.5 < 400 -> hover accel, vy {}",
+            n.vy
+        );
     }
 }

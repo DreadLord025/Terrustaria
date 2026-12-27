@@ -20,7 +20,7 @@ use tr_core::loot::{
     scaling_with_only_bad_luck, status_immunity_item, with_rerolls, Cond,
     chain_on_failed_conditions, chain_on_failed_conditions_hidden, chain_on_failed_roll,
     chain_on_failed_roll_hidden, chain_on_success, chain_on_success_hidden, CommonDrop,
-    DropBasedOnExpertMode, DropBasedOnMasterMode, DropOneByOne, DropOneByOneParams,
+    DropBasedOnExpertMode, DropBasedOnMasterAndExpertMode, DropBasedOnMasterMode, DropOneByOne, DropOneByOneParams,
     FromOptionsWithoutRepeatsDropRule,
     ItemDropDatabase, ItemDropWithCondition, MechBossSpawnersDropRule, NamedNPC,
     OneFromRulesRule, SlimeBodyItemDropRule, StatueMimicItemDropRule,
@@ -1342,14 +1342,14 @@ pub fn populate(db: &mut ItemDropDatabase) {
     db.register_to_npc(266, by_condition(Cond::NotExpert, 880, 1, 40, 90, 1));
     db.register_to_npc(266, by_condition(Cond::NotExpert, 2104, 7, 1, 1, 1));
     db.register_to_npc(266, by_condition(Cond::NotExpert, 3060, 20, 1, 1, 1));
-    db.register_to_npc(267, DropBasedOnMasterMode::new(DropBasedOnExpertMode::new(CommonDrop::with_numerator(1329, 3, 2, 5, 2), CommonDrop::with_numerator(1329, 3, 1, 3, 2)), CommonDrop::with_numerator(1329, 4, 1, 2, 2)));
-    db.register_to_npc(267, DropBasedOnMasterMode::new(DropBasedOnExpertMode::new(CommonDrop::with_numerator(880, 3, 5, 12, 2), CommonDrop::with_numerator(880, 3, 5, 7, 2)), CommonDrop::with_numerator(880, 3, 2, 4, 2)));
-    db.register_to_npc(13, DropBasedOnMasterMode::new(DropBasedOnExpertMode::new(common(86, 2, 1, 2), common(86, 5, 1, 2)), common(86, 10, 1, 2)));
-    db.register_to_npc(14, DropBasedOnMasterMode::new(DropBasedOnExpertMode::new(common(86, 2, 1, 2), common(86, 5, 1, 2)), common(86, 10, 1, 2)));
-    db.register_to_npc(15, DropBasedOnMasterMode::new(DropBasedOnExpertMode::new(common(86, 2, 1, 2), common(86, 5, 1, 2)), common(86, 10, 1, 2)));
-    db.register_to_npc(13, DropBasedOnMasterMode::new(DropBasedOnExpertMode::new(common(56, 2, 2, 5), common(56, 2, 1, 3)), common(56, 3, 1, 2)));
-    db.register_to_npc(14, DropBasedOnMasterMode::new(DropBasedOnExpertMode::new(common(56, 2, 2, 5), common(56, 2, 1, 3)), common(56, 3, 1, 2)));
-    db.register_to_npc(15, DropBasedOnMasterMode::new(DropBasedOnExpertMode::new(common(56, 2, 2, 5), common(56, 2, 1, 3)), common(56, 3, 1, 2)));
+    db.register_to_npc(267, DropBasedOnMasterAndExpertMode::new(CommonDrop::with_numerator(1329, 3, 2, 5, 2), CommonDrop::with_numerator(1329, 3, 1, 3, 2), CommonDrop::with_numerator(1329, 4, 1, 2, 2)));
+    db.register_to_npc(267, DropBasedOnMasterAndExpertMode::new(CommonDrop::with_numerator(880, 3, 5, 12, 2), CommonDrop::with_numerator(880, 3, 5, 7, 2), CommonDrop::with_numerator(880, 3, 2, 4, 2)));
+    db.register_to_npc(13, DropBasedOnMasterAndExpertMode::new(common(86, 2, 1, 2), common(86, 5, 1, 2), common(86, 10, 1, 2)));
+    db.register_to_npc(14, DropBasedOnMasterAndExpertMode::new(common(86, 2, 1, 2), common(86, 5, 1, 2), common(86, 10, 1, 2)));
+    db.register_to_npc(15, DropBasedOnMasterAndExpertMode::new(common(86, 2, 1, 2), common(86, 5, 1, 2), common(86, 10, 1, 2)));
+    db.register_to_npc(13, DropBasedOnMasterAndExpertMode::new(common(56, 2, 2, 5), common(56, 2, 1, 3), common(56, 3, 1, 2)));
+    db.register_to_npc(14, DropBasedOnMasterAndExpertMode::new(common(56, 2, 2, 5), common(56, 2, 1, 3), common(56, 3, 1, 2)));
+    db.register_to_npc(15, DropBasedOnMasterAndExpertMode::new(common(56, 2, 2, 5), common(56, 2, 1, 3), common(56, 3, 1, 2)));
     db.register_to_npc(13, boss_bag_by_condition(Cond::LegacyHack_IsBossAndExpert, 3320));
     db.register_to_npc(14, boss_bag_by_condition(Cond::LegacyHack_IsBossAndExpert, 3320));
     db.register_to_npc(15, boss_bag_by_condition(Cond::LegacyHack_IsBossAndExpert, 3320));
@@ -1477,8 +1477,8 @@ pub fn populate(db: &mut ItemDropDatabase) {
     db.register_to_npc(314, chain_on_success(leading_condition(Cond::PumpkinMoonDropGatingChance), one_from_options(10, &[1788, 1789, 1790])));
     db.register_to_npc(325, chain_on_success(chain_on_success(chain_on_success(chain_on_success(chain_on_success(leading_condition(Cond::PumpkinMoonDropGatingChance), OneFromRulesRule::new(1, vec![common(1829, 1, 1, 1), common(1831, 1, 1, 1), chain_on_success_hidden(common(1835, 1, 1, 1), common(1836, 1, 30, 60)), common(1837, 1, 1, 1), common(1845, 1, 1, 1)])), by_condition(Cond::PumpkinMoonDropGateForTrophies, 1855, 1, 1, 1, 1)), by_condition(Cond::IsExpert, 4444, 5, 1, 1, 1)), master_mode_common_drop(4941)), master_mode_drop_on_all_players(4793, 4)));
     db.register_to_npc(327, chain_on_success(chain_on_success(chain_on_success(chain_on_success(leading_condition(Cond::PumpkinMoonDropGatingChance), OneFromRulesRule::new(1, vec![chain_on_success_hidden(common(1782, 1, 1, 1), common(1783, 1, 50, 100)), chain_on_success_hidden(common(1784, 1, 1, 1), common(1785, 1, 25, 50)), common(1811, 1, 1, 1), common(1826, 1, 1, 1), common(1801, 1, 1, 1), common(1802, 1, 1, 1), common(4680, 1, 1, 1), common(1798, 1, 1, 1)])), by_condition(Cond::PumpkinMoonDropGateForTrophies, 1856, 1, 1, 1, 1)), master_mode_common_drop(4942)), master_mode_drop_on_all_players(4812, 4)));
-    db.register_to_npc(326, DropBasedOnMasterMode::new(DropBasedOnExpertMode::new(common(1729, 1, 1, 3), common(1729, 1, 1, 4)), common(1729, 1, 2, 4)));
-    db.register_to_npc(325, DropBasedOnMasterMode::new(DropBasedOnExpertMode::new(common(1729, 1, 15, 30), common(1729, 1, 25, 40)), common(1729, 1, 30, 50)));
+    db.register_to_npc(326, DropBasedOnMasterAndExpertMode::new(common(1729, 1, 1, 3), common(1729, 1, 1, 4), common(1729, 1, 2, 4)));
+    db.register_to_npc(325, DropBasedOnMasterAndExpertMode::new(common(1729, 1, 15, 30), common(1729, 1, 25, 40), common(1729, 1, 30, 50)));
     db.register_to_npc(636, boss_bag(4782));
     db.register_to_npc(636, master_mode_common_drop(4949));
     db.register_to_npc(636, master_mode_drop_on_all_players(4811, 4));

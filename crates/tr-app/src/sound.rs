@@ -54,8 +54,11 @@ pub struct Listener {
     /// world coordinates during generation/loading returns `null`. The port
     /// is always `false` outside the worldgen worker, which never plays.
     pub generating_or_loading: bool,
-    /// `Main.netMode == 2` — the server's second guard
-    /// (`LegacySoundPlayer.cs:386`).
+    /// The dedicated-server process (`Main.dedServ`,
+    /// `LegacySoundPlayer.cs:365-368`; the port's headless host — `NetRole::Host`
+    /// with no local player, where `Main.netMode == 2` also holds): `PlaySound`
+    /// returns null before the volume check, the `-1` sentinel arm and the
+    /// positioned-walk `netMode == 2` guard (`:386-389`).
     pub server: bool,
 }
 
@@ -154,6 +157,13 @@ pub fn play_sound(
     listener: Listener,
     volume_scale: f32,
 ) -> Option<Playback> {
+    // `if (Main.dedServ) return null;` (`LegacySoundPlayer.cs:365-368`): the
+    // dedicated-server guard runs BEFORE the soundVolume check (`:369`) and
+    // BEFORE the `x == -1 || y == -1` sentinel arm (`:376`), so the server
+    // returns nothing for every cue (A09-0385).
+    if listener.server {
+        return None;
+    }
     // `if (Main.soundVolume == 0f && (type < 30 || type > 35)) return null;`
     if listener.sound_volume == 0.0 && !(30..=35).contains(&sound_type) {
         return None;
@@ -163,7 +173,7 @@ pub fn play_sound(
     // both guards sit INSIDE the `else` of `if (x == -1 || y == -1)`
     // (`:376-390`), so they gate only the fully positioned walk — a call with
     // the -1 sentinel in either axis takes the `flag = true` arm first and
-    // bypasses them.
+    // bypasses them (the dedicated-server guard above is not bypassed).
     if x != -1.0 && y != -1.0 && (listener.generating_or_loading || listener.server) {
         return None;
     }
@@ -382,6 +392,29 @@ pub fn item_case2_playing_guard(style: i32, playing: bool) -> bool {
 /// function stays the pure volume/pitch decision; the slot read lives in the
 /// facade (the caller owns the audio device).
 pub fn item_use_case2(style: i32, music_pitch: f32, rng: &mut dyn FnMut(i32, i32) -> i32) -> (i32, f32, f32) {
+    item_use_case2_inner(style, music_pitch, None, rng)
+}
+
+/// A09-0166 — the same case-2 decision (`LegacySoundPlayer.cs:516-644`) when
+/// the default arm's `Main.rand.Next(-6, 7)` pitch roll was ALREADY drawn at
+/// the call site (`roll`): all per-style volume tweaks, the style-1 remap,
+/// the pitch windows, `Main.musicPitch` for 26/35/47 and the `-0.8` drop for
+/// 169 still apply — only the default pitch draw is replaced by `roll`.
+pub fn item_use_case2_prepitched(
+    style: i32,
+    music_pitch: f32,
+    roll: i32,
+    rng: &mut dyn FnMut(i32, i32) -> i32,
+) -> (i32, f32, f32) {
+    item_use_case2_inner(style, music_pitch, Some(roll), rng)
+}
+
+fn item_use_case2_inner(
+    style: i32,
+    music_pitch: f32,
+    prepitched: Option<i32>,
+    rng: &mut dyn FnMut(i32, i32) -> i32,
+) -> (i32, f32, f32) {
     let mut num = style;
     let mut tweak = 1.0f32; // the num2 multipliers
     // `:517-535` — the per-style volume ifs.
@@ -437,7 +470,12 @@ pub fn item_use_case2(style: i32, music_pitch: f32, rng: &mut dyn FnMut(i32, i32
         // `:628-630` — the kite reel: `Pitch = Projectile.kiteSoundPitch`,
         // no `Main.rand` draw (the caller's `pitchOffset` carries it).
         192 => 0.0,
-        _ => rng(-6, 7) as f32 * 0.01,
+        // A09-0166 — a pre-rolled default draw replays here without a second
+        // `rng(-6, 7)` pull; every other arm still draws like the C#.
+        _ => match prepitched {
+            Some(roll) => roll as f32 * 0.01,
+            None => rng(-6, 7) as f32 * 0.01,
+        },
     };
     // `:635-639` — the music-box styles play at the music pitch; `:640-643`
     // — style 169 drops 0.8. W4-g49: `Main.musicPitch` now has a port field
@@ -844,14 +882,42 @@ fn s1_e_24_the_worldgen_and_server_guards_mute_the_positioned_walk() {
         None,
         "the server guard"
     );
-    // The unpositioned arm (`x == -1`) passes the guards in the C#'s order —
-    // it sets `flag` before reaching them.
+    // The unpositioned arm (`x == -1`) passes the position-walk guards in the
+    // C#'s order — it sets `flag` before reaching them. The dedicated-server
+    // `dedServ` guard (`:365-368`) is NOT bypassed (A09-0385): see below.
     l.generating_or_loading = true;
-    l.server = true;
+    l.server = false;
     assert!(
         play_sound(12, -1.0, -1.0, l.clone(), 1.0).is_some(),
-        "the unpositioned arm precedes the guards"
+        "the unpositioned arm precedes the position-walk guards"
     );
+}
+
+/// A09-0385 / `LegacySoundPlayer.cs:365-368`: `if (Main.dedServ) return null;`
+/// is the FIRST guard, before `soundVolume` (`:369`) and before the `-1`
+/// sentinel arm (`:376`), so the dedicated-server listener (`server: true`,
+/// the port's headless host) returns `None` for every cue — including 2D
+/// sentinel calls and ambient types exempt from the volume check.
+#[test]
+fn a09_0385_ded_serv_guard_precedes_the_volume_and_sentinel_checks() {
+    let mut l = listener();
+    l.server = true;
+    l.sound_volume = 0.0;
+    assert_eq!(play_sound(0, -1.0, -1.0, l, 1.0), None, "dedServ: 2D cue");
+    assert_eq!(play_sound(30, -1.0, -1.0, l, 1.0), None, "dedServ: ambient cue");
+    l.sound_volume = 1.0;
+    assert_eq!(play_sound(0, -1.0, -1.0, l, 1.0), None, "dedServ: sentinel -1,-1");
+    assert_eq!(play_sound(3, 100.0, -1.0, l, 1.0), None, "dedServ: y sentinel");
+    assert_eq!(play_sound(3, 100.0, 100.0, l, 1.0), None, "dedServ: positioned cue");
+    assert!(
+        !sound_pitch_gate(2, -1.0, -1.0, Some(l)),
+        "dedServ: the gate refuses before any pitch draw"
+    );
+    // A non-server listener still takes the sentinel arm ahead of the
+    // positioned-only worldgen guard (`:376-385`).
+    let mut sp = listener();
+    sp.generating_or_loading = true;
+    assert!(play_sound(3, -1.0, -1.0, sp, 1.0).is_some());
 }
 
 #[test]
@@ -1122,6 +1188,58 @@ fn s1_e_21a_item_use_case2_remaps_style1_and_tweaks_the_volume() {
         let (_, tweak, _) = item_use_case2(style, 0.0, &mut roll);
         assert!((tweak - want).abs() < 1e-6, "style {style}");
     }
+}
+
+/// A09-0166 — the prepitched case-2 entry (`LegacySoundPlayer.cs:516-644`):
+/// the default `Next(-6, 7)` was already rolled at the call site, but the
+/// per-style volume tweaks / pitch overrides still apply (Item129 ×0.6,
+/// Item176 ×0.9, 169 −0.8, 26/35/47 musicPitch ×0.75).
+#[test]
+fn a09_0166_prepitched_item_case2_keeps_the_per_style_tweaks() {
+    // No rng draw at all for the ordinary prepitched styles.
+    let mut no_draw = |lo: i32, hi: i32| panic!("prepitched draws nothing (asked {lo}..{hi})");
+    // Item129 (golf cup explosion): ×0.6 volume, default pitch arm replayed.
+    let (num, tweak, pitch) = item_use_case2_prepitched(129, 0.0, 3, &mut no_draw);
+    assert_eq!(num, 129);
+    assert!((tweak - 0.6).abs() < 1e-6, "C# :521-524 num2 *= 0.6f");
+    assert!((pitch - 0.03).abs() < 1e-6, "pre-rolled 3 * 0.01");
+    // Item176: ×0.9.
+    let (_, tweak, pitch) = item_use_case2_prepitched(176, 0.0, -5, &mut no_draw);
+    assert!((tweak - 0.9).abs() < 1e-6, "C# :517-520");
+    assert!((pitch - (-0.05)).abs() < 1e-6);
+    // Item37/52/157/158/210/123/116/124/125 tweaks survive the prepitched path.
+    for (style, want) in [
+        (123, 0.5f32),
+        (116, 0.5),
+        (124, 0.65),
+        (125, 0.65),
+        (37, 0.5),
+        (52, 0.35),
+        (157, 0.7),
+        (158, 0.8),
+        (210, 0.35),
+    ] {
+        let (_, tweak, _) = item_use_case2_prepitched(style, 0.0, 0, &mut no_draw);
+        assert!((tweak - want).abs() < 1e-6, "style {style}");
+    }
+    // Style 169 drops 0.8 from the pitch (`:640-643`).
+    let (_, tweak, pitch) = item_use_case2_prepitched(169, 0.0, 2, &mut no_draw);
+    assert_eq!(tweak, 1.0);
+    assert!((pitch - (0.02 - 0.8)).abs() < 1e-6);
+    // 26/35/47 play at Main.musicPitch with ×0.75 (`:635-639`).
+    for style in [26, 35, 47] {
+        let (_, tweak, pitch) = item_use_case2_prepitched(style, 0.45, 4, &mut no_draw);
+        assert!((tweak - 0.75).abs() < 1e-6, "style {style}");
+        assert_eq!(pitch, 0.45, "musicPitch overrides the pre-rolled draw");
+    }
+    // A prepitched pitch-window style still reaches its own arm (draws rng).
+    let mut roll = |lo: i32, hi: i32| {
+        assert_eq!((lo, hi), (-20, -11), "style 53 keeps its own window");
+        -20
+    };
+    let (_, tweak, pitch) = item_use_case2_prepitched(53, 0.0, 0, &mut roll);
+    assert!((tweak - 0.75).abs() < 1e-6);
+    assert!((pitch - (-0.4)).abs() < 1e-6);
 }
 
 /// W4-g49 `58 InstrumentSound`'s music-pitch fold

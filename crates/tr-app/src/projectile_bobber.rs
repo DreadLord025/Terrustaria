@@ -16,10 +16,13 @@
 //! splash ride back out as pool drains (`wants_mark_spawn` intent pattern).
 //!
 //! Deviations (ANALYSIS "Fishing rod (S1-P-i35)"):
-//! - The wet/lava/honey/shimmer flags are probed at the arm head from the
-//!   world tiles; the C# `Update` sets them AFTER the AI (`:16790-17007`), so
-//!   the port reads a one-tick-lagged state (the standing projectile-liquid
-//!   deviation, `projectile.rs`'s slot doc).
+//! - A04-0161: the arm head probes the liquid flags as a read-only SHADOW
+//!   for the AI's physics reads (the C# `Update` wet machine sets them AFTER
+//!   the AI, `:16790-17007`, on the pre-move box). The authoritative slot
+//!   flags stay the previous tick's `wet_block` result so the post-AI
+//!   `wet_block` fires the entry/exit edge on the pre-move box, and
+//!   `bobber_movement` is deferred (`DeferredHandleMove::BobberMovement`) to
+//!   run after wet/`Shimmer()` like `HandleMovement` (`:17023-17025`).
 //! - `SpawnFakeFishInWater` (`:20498-20606`): the particle bodies are skipped
 //!   (the dust/particle-skip convention) but its full `Main.rand` draw census
 //!   (`Next(5)`/`Next(10)`/... — ported in p00725) runs from
@@ -190,9 +193,13 @@ pub(crate) fn bobber_step(
     if p.owner != inputs.local_owner {
         return true;
     }
-    // The wet-flag probe (the C# `Update` tail `:16790-17007`, read here at
-    // the head — the one-tick-lag deviation, module doc).
-    probe_wet(p, world);
+    // A04-0161 / `Projectile.cs:16785-17025` — the head probe is a READ-ONLY
+    // shadow for the AI's liquid reads (the documented fresh read); the
+    // slot's authoritative wet flags stay the previous tick's `wet_block`
+    // result, which the post-AI `wet_block` compares against the fresh probe
+    // on the PRE-move box (`:16806-16851`; `bobber_movement` is deferred to
+    // run after it, the `HandleMovement` position `:17025`).
+    let (wet_now, honey_now, shimmer_now, lava_now) = peek_wet(p, world);
     // `:54587-54607` — the kill gates.
     let kill = inputs.held_pole_power == 0
         || inputs.cced
@@ -213,7 +220,7 @@ pub(crate) fn bobber_step(
     // `:54609-54616` — a reeled catch clears localAI[1] + splashes.
     if p.ai[1] > 0.0 && p.local_ai[1] != 0.0 {
         p.local_ai[1] = 0.0;
-        if !p.lava_wet && !p.honey_wet {
+        if !lava_now && !honey_now {
             do_a_splash(p);
         }
     }
@@ -223,7 +230,7 @@ pub(crate) fn bobber_step(
             p.ai[0] += 1.0;
             // `SoundID.Item17` (`:54622`) — the reel cue.
             p.wants_sound = Some((2, 17, p.pos.x, p.pos.y, 0.0, 1.0));
-            if !p.lava_wet && !p.honey_wet {
+            if !lava_now && !honey_now {
                 do_a_splash(p);
             }
         }
@@ -291,14 +298,14 @@ pub(crate) fn bobber_step(
     }
     // `:54668-54736` — the wet/dry physics.
     let mut settled = false;
-    if p.wet {
+    if wet_now {
         // `:54668-54681` — the shimmer arm: `shimmerWet` grants the owner
         // buff 353 (Shimmered) for 60 ticks EVERY wet+shimmer tick while
         // `Main.myPlayer == owner` (`:54672-54675`), then the `localAI[2]`
         // latch + sound 19 style 2 (`:54676-54680`). The arm cannot reach
         // the player, so the grant rides the `wants_shimmered_buff` intent
         // to the world-sim drain (`player.buffs.add_buff(353, 60)`).
-        if p.shimmer_wet {
+        if shimmer_now {
             if p.owner == inputs.local_owner {
                 p.wants_shimmered_buff = true;
             }
@@ -374,7 +381,7 @@ pub(crate) fn bobber_step(
     } else if p.ai[1] < 0.0 {
         // `:53843-53860` — the negative-countdown kick + advance.
         let (ai1, la1, kick, net) =
-            fishing::bite_kick(p.ai[1], p.local_ai[1], p.vel.y, p.honey_wet, rng);
+            fishing::bite_kick(p.ai[1], p.local_ai[1], p.vel.y, honey_now, rng);
         if let Some((vx, vy)) = kick {
             p.vel.x = vx;
             p.vel.y = vy;
@@ -680,16 +687,12 @@ pub(crate) fn kill_hook(p: &mut Projectile, level: i32, rng: &mut dyn DropRng) -
 }
 
 /// `Collision.WetCollision` (`Collision.cs:1572-1651`) + `LavaCollision`
-/// (`:1653-1684`) folded into one probe: the inset rectangle for wet/honey/
-/// shimmer, the FULL box for lava. Writes the slot's four flags.
-/// `pub(crate)`: the aiStyle-25 boulder arm probes at its head the same way
-/// (the bobber's tick-head probe convention, W4-d3).
-/// `pub(crate)` since W4-d4: the beach-ball arm (aiStyle 32) reads the same
-/// probe at its tick head (the one-tick-lag convention, ANALYSIS "Fishing
-/// rod (S1-P-i35)").
-/// W4-d17: `pub(crate)` — the chum arm (aiStyle 163) probes at its tick head
-/// (the same one-tick-lag stand-in the bobber records, ANALYSIS).
-pub(crate) fn probe_wet(p: &mut Projectile, world: &World) {
+/// (`:1653-1684`) folded into one pure probe: `(wet, honey, shimmer, lava)`
+/// for the slot's current box — the inset rectangle for wet/honey/shimmer,
+/// the FULL box for lava. A04-0161 — the bobber arm reads this as a shadow
+/// at the AI head without clobbering the authoritative previous-tick flags
+/// the post-AI `wet_block` compares against (`Projectile.cs:16806-16851`).
+fn peek_wet(p: &Projectile, world: &World) -> (bool, bool, bool, bool) {
     // `WetCollision` returns on the FIRST overlapping cell: the honey/shimmer
     // out-flags come from that one cell (`:1613-1624`) and a dry sloped tile
     // with liquid directly above it still counts as wet (`:1626-1646`). The
@@ -697,12 +700,27 @@ pub(crate) fn probe_wet(p: &mut Projectile, world: &World) {
     // that lived here dropped both branches (F1/F2, audit 486).
     let (wet, honey, shimmer) =
         crate::player::wet_collision_flags(world, p.pos.x, p.pos.y, p.w, p.h);
+    // `LavaCollision` (`:1653-1684`) is a separate scan over the FULL box
+    // (no inset, unlike `WetCollision`); its lava flag is independent of wet.
+    let lava = crate::player::lava_collision(world, p.pos.x, p.pos.y, p.w, p.h);
+    (wet, honey, shimmer, lava)
+}
+
+/// [`peek_wet`] written into the slot's four flags (`Collision.WetCollision`
+/// + `LavaCollision` of the slot's current box).
+/// `pub(crate)`: the aiStyle-25 boulder arm probes at its head the same way
+/// (W4-d3).
+/// `pub(crate)` since W4-d4: the beach-ball arm (aiStyle 32) reads the same
+/// probe at its tick head (the one-tick-lag convention, ANALYSIS "Fishing
+/// rod (S1-P-i35)").
+/// W4-d17: `pub(crate)` — the chum arm (aiStyle 163) probes at its tick head
+/// (the same one-tick-lag stand-in the bobber records, ANALYSIS).
+pub(crate) fn probe_wet(p: &mut Projectile, world: &World) {
+    let (wet, honey, shimmer, lava) = peek_wet(p, world);
     p.wet = wet;
     p.honey_wet = honey;
     p.shimmer_wet = shimmer;
-    // `LavaCollision` (`:1653-1684`) is a separate scan over the FULL box
-    // (no inset, unlike `WetCollision`); its lava flag is independent of wet.
-    p.lava_wet = crate::player::lava_collision(world, p.pos.x, p.pos.y, p.w, p.h);
+    p.lava_wet = lava;
 }
 
 /// `Rectangle.Intersects` — the axis-aligned box overlap over the C#
@@ -953,6 +971,9 @@ mod tests {
         let ins = inputs();
         let mut p = bobber(100.0, 100.0);
         bobber_step(&mut p, &w, Some((100.0, 100.0)), &ins, &mut rng, &|_, _| 0);
+        // A04-0161 — the AI head probe is a shadow; the authoritative flags
+        // are written by the post-AI wet machine on the same pre-move box.
+        crate::projectile_wet::wet_block(&mut p, &w);
         assert!(p.shimmer_wet, "the wet probe saw shimmer");
         assert!(p.wants_shimmered_buff, "the Shimmered grant intent is set");
         // Foreign owner: the local snapshot must not kill or fish it.
@@ -1083,6 +1104,134 @@ mod tests {
         assert!(
             args.contains("inputs.sonar_potion"),
             "the sonar flag must reach set_fishing_check_results"
+        );
+    }
+
+    /// A04-0161 — `Projectile.cs:16785-17025`: the AI head probe is a shadow
+    /// read; the authoritative wet flags stay the previous tick's `wet_block`
+    /// result so `wet_block` fires the entry/exit edge on the pre-move box
+    /// (a world-driven change under a stationary bobber now splashes).
+    #[test]
+    fn a04_0161_wet_edge_uses_previous_tick_flags_on_the_pre_move_box() {
+        let mut w = World::new("a04".into(), 200, 200);
+        for x in 20..30 {
+            for y in 100..104 {
+                let i = w.index(x, y);
+                w.tiles[i].liquid = 255;
+            }
+        }
+        let mut rng = FastRandom::new(1);
+        let ins = inputs();
+        let owner = Some((25.0 * 16.0, 60.0 * 16.0));
+        let mut p = bobber(25.0 * 16.0, 100.0 * 16.0); // probe box inside the pond
+        // Tick 1 (in water): the shadow probe feeds the AI, the slot flag stays false.
+        assert!(bobber_step(&mut p, &w, owner, &ins, &mut rng, &|_, _| 0));
+        assert!(!p.wet, "the head probe must not clobber the previous-tick wet flag");
+        assert!(!crate::projectile_wet::wet_block(&mut p, &w));
+        assert!(p.wet, "wet_block writes the fresh probe flag");
+        assert_eq!(
+            p.wants_wet_splash.take(),
+            Some((true, crate::projectile_wet::SplashKind::Water))
+        );
+        // Same world, same box: no edge on the next tick.
+        assert!(bobber_step(&mut p, &w, owner, &ins, &mut rng, &|_, _| 0));
+        assert!(!crate::projectile_wet::wet_block(&mut p, &w));
+        assert!(p.wants_wet_splash.is_none());
+        // The world drains under the stationary bobber: the exit edge fires.
+        for x in 20..30 {
+            for y in 100..104 {
+                let i = w.index(x, y);
+                w.tiles[i].liquid = 0;
+            }
+        }
+        assert!(bobber_step(&mut p, &w, owner, &ins, &mut rng, &|_, _| 0));
+        assert!(!crate::projectile_wet::wet_block(&mut p, &w));
+        assert!(!p.wet);
+        assert_eq!(
+            p.wants_wet_splash.take(),
+            Some((false, crate::projectile_wet::SplashKind::Water))
+        );
+        assert_eq!(p.wet_count, 9, "10 armed at :16936, tail decrements");
+    }
+
+    /// A04-0161 — `Projectile.cs:16785-17025`: the pool runs AI → wet machine
+    /// → HandleMovement. The bobber arm defers `bobber_movement`
+    /// (`DeferredHandleMove::BobberMovement`), so the tick that moves the
+    /// bobber into water does NOT splash; the next tick's pre-move
+    /// `wet_block` fires the entry edge.
+    #[test]
+    fn a04_0161_bobber_entry_splash_fires_on_the_tick_after_the_move() {
+        fn tick(
+            pool: &mut crate::projectile::ProjectilePool,
+            w: &mut World,
+            rng: &mut FastRandom,
+        ) {
+            use crate::projectile::{FlailInputs, YoyoInputs};
+            let mut npcs: [crate::npc::Npc; 0] = [];
+            pool.update(
+                w,
+                &mut npcs,
+                Some((407.0, 1400.0)),
+                None,
+                None,
+                YoyoInputs::default(),
+                FlailInputs::default(),
+                rng,
+                0,
+                false,
+            );
+        }
+        let mut w = World::new("a04pool".into(), 200, 200);
+        for x in 20..30 {
+            for y in 100..104 {
+                let i = w.index(x, y);
+                w.tiles[i].liquid = 255;
+            }
+        }
+        let mut pool = crate::projectile::ProjectilePool::new();
+        let mut rng = FastRandom::new(1);
+        // pos.y 1585: dry probe (probe rows 1589..1596 < 1600.06); vel.y 5 →
+        // dry AI 5.2 → moves to 1590.2 (probe 1594.2..1601.2 overlaps row
+        // 100), so the move crosses the water line on tick 1.
+        let slot = pool
+            .spawn_with_data_ai_owned(BOBBER_WOODEN, 0, 400.0, 1585.0, 0.0, 5.0, 0, 0.0, 0.0, 0.0)
+            .expect("bobber slot");
+        pool.set_bobber_inputs(Some(BobberInputs {
+            held_pole_power: 5,
+            held_shoot: BOBBER_WOODEN,
+            final_level: 100,
+            bait_type: 2674,
+            pole_type: 2289,
+            ..Default::default()
+        }));
+        tick(&mut pool, &mut w, &mut rng);
+        let s = &pool.slots()[slot];
+        assert!(
+            s.pos.y > 1589.06,
+            "the dry move crossed into the pond: {}",
+            s.pos.y
+        );
+        assert!(!s.wet, "wet_block ran on the pre-move (dry) box");
+        assert!(
+            !pool.drain_dust_bursts().iter().any(|b| matches!(
+                b,
+                crate::projectile_dust::DustBurst::WetSplash { entry: true, .. }
+            )),
+            "no entry splash on the move tick (C# fires it on the next AI tick)"
+        );
+        tick(&mut pool, &mut w, &mut rng);
+        let s = &pool.slots()[slot];
+        assert!(s.wet, "the pre-move probe is now wet");
+        assert!(
+            pool.drain_dust_bursts().iter().any(|b| matches!(
+                b,
+                crate::projectile_dust::DustBurst::WetSplash {
+                    entry: true,
+                    kind: crate::projectile_wet::SplashKind::Water,
+                    ..
+                }
+            )),
+            "the entry splash fires from the pre-move wet_block"
         );
     }
 }

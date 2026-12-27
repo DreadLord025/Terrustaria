@@ -713,7 +713,7 @@ impl PlayerHitFlags {
 /// gate is read from the row (the C# `this.aiStyle`). Draw-free.
 /// Then [`status_npc`]'s per-type chain runs in the C# order.
 pub(crate) fn status_npc_projectile(p: &Projectile, npc: &mut Npc, rng: &mut dyn DropRng) {
-    status_npc_projectile_flags(p, npc, rng, PlayerHitFlags::NONE);
+    status_npc_projectile_flags(p, npc, rng, PlayerHitFlags::NONE, false, None);
 }
 
 /// [`status_npc_projectile`] with the owner's flags threaded (the C#
@@ -726,11 +726,19 @@ pub(crate) fn status_npc_projectile(p: &Projectile, npc: &mut Npc, rng: &mut dyn
 ///
 /// RNG: the poison `Next(100)` is drawn FIRST (`:11118`), before the 495
 /// `Next(120, 300)` and the `frostBurn` `Next(5, 15)` — the C# order.
+///
+/// A04-0091/A04-0092: `remix_world` is `Main.remixWorld` (the 15/954/979
+/// arms pick 323/323/324 off it) and `whip_tip` is the 1104 Slime Whip's
+/// collision tip (`WhipPointsForCollision[^1]` from `FillWhipControlPoints(..,
+/// getActualCollisionPoints: true)`), both supplied by the live callers.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn status_npc_projectile_flags(
     p: &Projectile,
     npc: &mut Npc,
     rng: &mut dyn DropRng,
     flags: PlayerHitFlags,
+    remix_world: bool,
+    whip_tip: Option<Vec2>,
 ) {
     if crate::projectile::proj_data(p.kind).map_or(0, |d| d.ai_style) == 1 && phoenix_quivered(p) {
         npc.buffs.add_buff(323, 300);
@@ -760,6 +768,8 @@ pub(crate) fn status_npc_projectile_flags(
         npc,
         rng,
         if enchant_ok { flags } else { PlayerHitFlags::NONE },
+        remix_world,
+        whip_tip,
     );
 }
 
@@ -790,25 +800,32 @@ pub(crate) fn status_npc_projectile_flags(
 /// the `accPoisonBarb` `Next(100)` BEFORE the 495 arm (`:11118`) and the
 /// `frostBurn` `Next(5, 15)` between the 495 and flame arms (`:11458`).
 pub(crate) fn status_npc(kind: u16, npc: &mut Npc, rng: &mut dyn DropRng) {
-    status_npc_flags(None, kind, npc, rng, PlayerHitFlags::NONE);
+    status_npc_flags(None, kind, npc, rng, PlayerHitFlags::NONE, false, None);
 }
 
 /// [`status_npc`] with the projectile (`p`, when a live shot drives the hit)
 /// and the owner flags: arms the full `StatusNPC` per-type chain
 /// (`Projectile.cs:11128-11664`) in the C#'s statement order, keeping every
 /// `Next` draw on the caller's stream. Kinds whose arms live in sibling
-/// helpers (`669`/`54`/`399-402`/`598`/`636`/`971`/`975`/`614` in
-/// `thrown_on_hit`, `287`/`285`/`104`/`279`/`283` in
+/// helpers (`54`/`598`/`636`/`971`/`975`/`614` in `thrown_on_hit`,
+/// `287`/`285`/`104`/`279`/`283` in
 /// `bullet_on_hit_debuffs`, `476`/`379`/`390-392`/`611`/`612`/`953`/`978` in
 /// `special_bullet_status_npc`, `482` in `clinger_staff_status_npc`,
-/// `267`/`478`/`479`/`480` in the dart match, the flares, and the whip
-/// `ApplyWhipDebuffs`) are skipped here so each arm fires once.
+/// `267` in the dart match, the flares, and the whip `ApplyWhipDebuffs`)
+/// are skipped here so each arm fires once. A04-0059: the 669 Ale, 478-480
+/// darts and 399-402 Molotov rolls now run here at their C# positions above
+/// the frostBurn arm (`:11251-11254`, `:11420-11427`, `:11444-11447`).
+/// A04-0091/A04-0092: `remix_world` switches the 15/954/979 arms to
+/// 323/323/324 (`Main.remixWorld`); `whip_tip` is the 1104 tip point.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn status_npc_flags(
     p: Option<&Projectile>,
     kind: u16,
     npc: &mut Npc,
     rng: &mut dyn DropRng,
     flags: PlayerHitFlags,
+    remix_world: bool,
+    whip_tip: Option<Vec2>,
 ) {
     let melee = p.is_some_and(|p| p.melee);
     let ranged = p.is_some_and(|p| p.ranged);
@@ -863,9 +880,38 @@ pub(crate) fn status_npc_flags(
         npc.buffs.add_buff(20, rng.next_range(300, 600));
     }
     if kind == 1104 {
-        // `:11186-11201` — `AddBuff(137, 180)`; the whip-tip OnFire 24 roll
-        // needs `FillWhipControlPoints`' arm anchor (not threaded here).
+        // `:11186-11201` — AddBuff(137, 180), then the whip-tip OnFire window
+        // (A04-0091): `GetWhipSettings` → `num2 = (int)(timeToFlyOut / 3f) * 2`,
+        // `num3 = 1`; when `!wet && ai[0] ∈ [num2-1, num2+1]` the collision
+        // curve's last point's 50×50 centred rect (`Utils.CenteredRectangle`)
+        // meets `nPC.Hitbox` → `AddBuff(24, 60 * Next(3, 6))`.
         npc.buffs.add_buff(137, 180);
+        if let Some(p) = p {
+            if let Some(settings) = p.whip_settings {
+                let num2 = ((settings.time_fly_out / 3.0) as i32 * 2) as f32;
+                if !p.wet && p.ai[0] >= num2 - 1.0 && p.ai[0] <= num2 + 1.0 {
+                    if let Some(tip) = whip_tip {
+                        // `Utils.CenteredRectangle(tip, (50, 50))` (`Utils.cs:961-964`).
+                        let tip_rect = tr_core::whip::Rect::new(
+                            (tip.x - 25.0) as i32,
+                            (tip.y - 25.0) as i32,
+                            50,
+                            50,
+                        );
+                        let (nw, nh) = npc.size();
+                        let hitbox = tr_core::whip::Rect::new(
+                            npc.x as i32,
+                            npc.y as i32,
+                            nw as i32,
+                            nh as i32,
+                        );
+                        if tip_rect.intersects(hitbox) {
+                            npc.buffs.add_buff(24, 60 * rng.next_range(3, 6));
+                        }
+                    }
+                }
+            }
+        }
     }
     if kind == 182 {
         npc.buffs.add_buff(375, 60 * rng.next_range(2, 5));
@@ -913,6 +959,12 @@ pub(crate) fn status_npc_flags(
         let buff = if p.is_some_and(|p| p.ai[1] > 0.0) { 323 } else { 24 };
         npc.buffs.add_buff(buff, rng.next_range(300, 600));
     }
+    // `:11251-11254` — 669 Ale: 1/20 Confused (31) for `60 * Next(2, 6)`
+    // (the Next(20) gate draws first, the duration only on a hit). A04-0059:
+    // the C# arm sits above `ApplyWhipDebuffs` and the frostBurn arm.
+    if kind == 669 && rng.next_range(0, 20) == 0 {
+        npc.buffs.add_buff(31, 60 * rng.next_range(2, 6));
+    }
     if kind == 664 && rng.next_range(0, 3) == 0 {
         npc.buffs.add_buff(24, 60 * rng.next_range(3, 6));
     }
@@ -941,11 +993,12 @@ pub(crate) fn status_npc_flags(
         npc.buffs.add_buff(69, 60 * rng.next_range(3, 8));
     }
     if kind == 954 && rng.next_range(0, 2) == 0 {
-        // `:11328-11343` — `num5 = 24` (`Main.remixWorld` would pick 323).
+        // `:11328-11343` — `num5 = 24`, `Main.remixWorld` → 323 (A04-0092).
+        let num5 = if remix_world { 323 } else { 24 };
         if rng.next_range(0, 3) == 0 {
-            npc.buffs.add_buff(24, rng.next_range(60, 240));
+            npc.buffs.add_buff(num5, rng.next_range(60, 240));
         } else {
-            npc.buffs.add_buff(24, rng.next_range(60, 120));
+            npc.buffs.add_buff(num5, rng.next_range(60, 120));
         }
     }
     if kind == 504 && rng.next_range(0, 2) == 0 {
@@ -956,11 +1009,12 @@ pub(crate) fn status_npc_flags(
         }
     }
     if kind == 979 && rng.next_range(0, 2) == 0 {
-        // `:11355-11370` — `num6 = 44` (`Main.remixWorld` would pick 324).
+        // `:11355-11370` — `num6 = 44`, `Main.remixWorld` → 324 (A04-0092).
+        let num6 = if remix_world { 324 } else { 44 };
         if rng.next_range(0, 3) == 0 {
-            npc.buffs.add_buff(44, rng.next_range(60, 240));
+            npc.buffs.add_buff(num6, rng.next_range(60, 240));
         } else {
-            npc.buffs.add_buff(44, rng.next_range(60, 120));
+            npc.buffs.add_buff(num6, rng.next_range(60, 120));
         }
     }
     if matches!(kind, 694 | 695 | 696) && flags.set_huntress_t2 {
@@ -1008,6 +1062,22 @@ pub(crate) fn status_npc_flags(
     if kind == 376 {
         npc.buffs.add_buff(24, 60 * rng.next_range(3, 7));
     }
+    // `:11420-11427` — 478/480 Cursed Flames (39) `60 * Next(3, 7)` and
+    // 479 Ichor (69) `60 * Next(7, 15)`. A04-0059: the C# arms sit above the
+    // frostBurn arm (`:11456-11458`).
+    if kind == 478 || kind == 480 {
+        let t = 60 * rng.next_range(3, 7);
+        npc.buffs.add_buff(39, t);
+    }
+    if kind == 479 {
+        let t = 60 * rng.next_range(7, 15);
+        npc.buffs.add_buff(69, t);
+    }
+    // `:11444-11447` — 399 Molotov + 400-402 Greek fires: OnFire (24)
+    // `60 * Next(3, 7)`, also above frostBurn (A04-0059).
+    if kind == 399 || (400..=402).contains(&kind) {
+        npc.buffs.add_buff(24, 60 * rng.next_range(3, 7));
+    }
     if (1107..=1109).contains(&kind) {
         npc.buffs.add_buff(323, 60 * rng.next_range(3, 7));
     }
@@ -1044,9 +1114,10 @@ pub(crate) fn status_npc_flags(
             npc.buffs.add_buff(44, 180);
         }
     } else if kind == 15 {
-        // `:11501-11512` — `num7 = 24` (`Main.remixWorld` would pick 323).
+        // `:11501-11512` — `num7 = 24`, `Main.remixWorld` → 323 (A04-0092).
+        let num7 = if remix_world { 323 } else { 24 };
         if rng.next_range(0, 2) == 0 {
-            npc.buffs.add_buff(24, 300);
+            npc.buffs.add_buff(num7, 300);
         }
     } else if kind == 253 {
         npc.buffs.add_buff(324, 480);
@@ -1886,7 +1957,7 @@ mod tests {
             let mut r = ScriptRng::new(vec![]);
             let mut p = shot(kind);
             p.ranged = true; // the ranged row alone must not arm any head
-            status_npc_projectile_flags(&p, &mut n, &mut r, PlayerHitFlags::NONE);
+            status_npc_projectile_flags(&p, &mut n, &mut r, PlayerHitFlags::NONE, false, None);
             assert!(r.ranges.is_empty(), "kind {kind} draws nothing");
             assert!(n.buffs.find_buff_index(20).is_none(), "kind {kind}: no barb");
             assert!(n.buffs.find_buff_index(324).is_none(), "kind {kind}: no frost");
@@ -1907,7 +1978,7 @@ mod tests {
         let mut r = ScriptRng::new(vec![50, 200, 5]);
         let mut p = shot(SHADOWFLAME_ARROW);
         p.ranged = true;
-        status_npc_projectile_flags(&p, &mut n, &mut r, flags);
+        status_npc_projectile_flags(&p, &mut n, &mut r, flags, false, None);
         assert_eq!(r.ranges, vec![(0, 100), (120, 300), (5, 15)]);
         let i = n.buffs.find_buff_index(20).expect("poisoned");
         assert_eq!(n.buffs.buff_time[i], 90);
@@ -1924,7 +1995,7 @@ mod tests {
         let mut r = ScriptRng::new(vec![]);
         let mut p = shot(WOODEN_ARROW);
         p.arrow = false;
-        status_npc_projectile_flags(&p, &mut n, &mut r, flags);
+        status_npc_projectile_flags(&p, &mut n, &mut r, flags, false, None);
         assert!(r.ranges.is_empty(), "neither gate armed → no draws");
         let i = n.buffs.find_buff_index(398).expect("catalyst still lands");
         assert_eq!(n.buffs.buff_time[i], 300);
@@ -1951,6 +2022,203 @@ mod tests {
         let i = n.buffs.find_buff_index(69).expect("ichor");
         assert_eq!(n.buffs.buff_time[i], 600);
         assert!(n.buffs.find_buff_index(39).is_none(), "280 is not CursedInferno");
+    }
+
+    /// A04-0059 — StatusNPC's pre-frostBurn delegated arms stay above the
+    /// frostBurn draw (`Projectile.cs:11420-11427` darts, `:11444-11447`
+    /// Molotov/Greek fires, `:11251-11254` Ale, `:11456-11458` frostBurn):
+    /// with the Frost armor flag active the type-arm Next runs FIRST.
+    #[test]
+    fn a04_0059_pre_frostburn_dart_and_thrown_rolls_come_first() {
+        let flags = PlayerHitFlags {
+            frost_burn: true,
+            ..PlayerHitFlags::NONE
+        };
+        // 478 Cursed Dart: Next(3,7) [39] → frostBurn Next(5,15) [324].
+        let mut n = npc_at(0.0, 0.0);
+        let mut r = ScriptRng::new(vec![4, 7]);
+        let mut p = shot(478);
+        p.ranged = true;
+        status_npc_projectile_flags(&p, &mut n, &mut r, flags, false, None);
+        assert_eq!(r.ranges, vec![(3, 7), (5, 15)]);
+        let i = n.buffs.find_buff_index(39).expect("cursed flames");
+        assert_eq!(n.buffs.buff_time[i], 240);
+        let i = n.buffs.find_buff_index(324).expect("frostburn");
+        assert_eq!(n.buffs.buff_time[i], 420);
+        // 479 Ichor Dart: Next(7,15) [69] → frostBurn Next(5,15) [324].
+        let mut n = npc_at(0.0, 0.0);
+        let mut r = ScriptRng::new(vec![9, 6]);
+        let mut p = shot(479);
+        p.ranged = true;
+        status_npc_projectile_flags(&p, &mut n, &mut r, flags, false, None);
+        assert_eq!(r.ranges, vec![(7, 15), (5, 15)]);
+        let i = n.buffs.find_buff_index(69).expect("ichor");
+        assert_eq!(n.buffs.buff_time[i], 540);
+        // 399 Molotov: Next(3,7) [24] → frostBurn Next(5,15) [324].
+        let mut n = npc_at(0.0, 0.0);
+        let mut r = ScriptRng::new(vec![5, 8]);
+        let mut p = shot(399);
+        p.ranged = true;
+        status_npc_projectile_flags(&p, &mut n, &mut r, flags, false, None);
+        assert_eq!(r.ranges, vec![(3, 7), (5, 15)]);
+        // 669 Ale: Next(20) [31] (+ Next(2,6) on a hit) → frostBurn Next(5,15).
+        let mut n = npc_at(0.0, 0.0);
+        let mut r = ScriptRng::new(vec![0, 3, 8]);
+        let mut p = shot(669);
+        p.ranged = true;
+        status_npc_projectile_flags(&p, &mut n, &mut r, flags, false, None);
+        assert_eq!(r.ranges, vec![(0, 20), (2, 6), (5, 15)]);
+    }
+
+    /// A04-0091 — 1104 Slime Whip `StatusNPC` (`Projectile.cs:11186-11201`):
+    /// always Slimed (137, 180); inside the `ai[0]` window
+    /// `[(int)(timeToFlyOut / 3f) * 2 - 1, +1]`, dry, a 50×50 centred rect at
+    /// the collision curve's last point that overlaps `NPC.Hitbox` rolls
+    /// OnFire (24) for `60 * Next(3, 6)`; a miss, wet, or closed window draws
+    /// nothing.
+    #[test]
+    fn a04_0091_slime_whip_tip_window_onfire() {
+        let settings = tr_core::whip::get_whip_settings(1104, 45.0, 1.0, 0.0, false);
+        let num2 = ((settings.time_fly_out / 3.0) as i32 * 2) as f32; // 30
+        let mut p = shot(1104);
+        p.whip_settings = Some(settings);
+        p.ai[0] = num2 + 1.0; // inclusive upper edge of the window
+        p.wet = false;
+        let base_n = npc_at(100.0, 100.0);
+        let (nw, nh) = base_n.size();
+        let nw_i = nw as i32;
+        let cx = 100.0 + nw * 0.5;
+        let cy = 100.0 + nh * 0.5;
+        // Hit at the tip: one Next(3, 6) draw → 60 * 4 = 240 ticks.
+        let mut n = npc_at(100.0, 100.0);
+        let mut r = ScriptRng::new(vec![4]);
+        status_npc_projectile_flags(
+            &p, &mut n, &mut r, PlayerHitFlags::NONE, false, Some(Vec2::new(cx, cy)),
+        );
+        assert_eq!(r.ranges, vec![(3, 6)]);
+        let i = n.buffs.find_buff_index(137).expect("Slimed 137/180");
+        assert_eq!(n.buffs.buff_time[i], 180);
+        let i = n.buffs.find_buff_index(24).expect("tip OnFire 24");
+        assert_eq!(n.buffs.buff_time[i], 240);
+        // A 1-px overlap still intersects; touching edges do not.
+        let mut n = npc_at(100.0, 100.0);
+        let mut r = ScriptRng::new(vec![3]);
+        let inside = Vec2::new(100.0 + nw_i as f32 + 24.0, cy);
+        status_npc_projectile_flags(&p, &mut n, &mut r, PlayerHitFlags::NONE, false, Some(inside));
+        assert_eq!(r.ranges, vec![(3, 6)]);
+        assert!(n.buffs.find_buff_index(24).is_some());
+        let mut n = npc_at(100.0, 100.0);
+        let mut r = ScriptRng::new(vec![]);
+        let touching = Vec2::new(100.0 + nw_i as f32 + 25.0, cy);
+        status_npc_projectile_flags(&p, &mut n, &mut r, PlayerHitFlags::NONE, false, Some(touching));
+        assert!(r.ranges.is_empty(), "edge-touching tip rect does not hit");
+        assert!(n.buffs.find_buff_index(24).is_none());
+        // Far tip: no intersect → Slimed only, no draw.
+        let mut n = npc_at(100.0, 100.0);
+        let mut r = ScriptRng::new(vec![]);
+        status_npc_projectile_flags(
+            &p, &mut n, &mut r, PlayerHitFlags::NONE, false, Some(Vec2::new(10.0, 10.0)),
+        );
+        assert!(r.ranges.is_empty());
+        let i = n.buffs.find_buff_index(137).expect("Slimed still lands");
+        assert_eq!(n.buffs.buff_time[i], 180);
+        assert!(n.buffs.find_buff_index(24).is_none());
+        // Wet: the `!wet` gate closes the arm.
+        let mut wet = shot(1104);
+        wet.whip_settings = Some(settings);
+        wet.ai[0] = num2;
+        wet.wet = true;
+        let mut n = npc_at(100.0, 100.0);
+        let mut r = ScriptRng::new(vec![]);
+        status_npc_projectile_flags(
+            &wet, &mut n, &mut r, PlayerHitFlags::NONE, false, Some(Vec2::new(cx, cy)),
+        );
+        assert!(r.ranges.is_empty(), "wet whip draws nothing");
+        assert!(n.buffs.find_buff_index(24).is_none());
+        // Closed window: ai[0] one past the edge (and below the lower edge).
+        for ai0 in [num2 - 1.5, num2 + 1.5] {
+            let mut out = shot(1104);
+            out.whip_settings = Some(settings);
+            out.ai[0] = ai0;
+            let mut n = npc_at(100.0, 100.0);
+            let mut r = ScriptRng::new(vec![]);
+            status_npc_projectile_flags(
+                &out, &mut n, &mut r, PlayerHitFlags::NONE, false, Some(Vec2::new(cx, cy)),
+            );
+            assert!(r.ranges.is_empty(), "ai[0] = {ai0} is outside the window");
+            assert!(n.buffs.find_buff_index(24).is_none());
+        }
+        // Lower edge inclusive: ai[0] = num2 - 1 still rolls.
+        let mut low = shot(1104);
+        low.whip_settings = Some(settings);
+        low.ai[0] = num2 - 1.0;
+        let mut n = npc_at(100.0, 100.0);
+        let mut r = ScriptRng::new(vec![5]);
+        status_npc_projectile_flags(
+            &low, &mut n, &mut r, PlayerHitFlags::NONE, false, Some(Vec2::new(cx, cy)),
+        );
+        assert_eq!(r.ranges, vec![(3, 6)]);
+        let i = n.buffs.find_buff_index(24).expect("lower edge OnFire");
+        assert_eq!(n.buffs.buff_time[i], 300);
+    }
+
+    /// A04-0092 — `Main.remixWorld` picks Hellfire (323/323/324) for the
+    /// 15/954/979 StatusNPC arms (`Projectile.cs:11503-11507,11330-11334,
+    /// 11357-11361`); the plain world keeps 24/24/44. Draw order unchanged.
+    #[test]
+    fn a04_0092_remix_world_status_picks_hellfire_and_324() {
+        let bare = |kind: u16| {
+            let mut p = Projectile::default();
+            p.active = true;
+            p.kind = kind;
+            p.owner = 0;
+            p
+        };
+        // 15: Next(2) == 0 → num7 (24 | 323), 300 ticks.
+        for (remix, want, other) in [(false, 24i32, 323i32), (true, 323, 24)] {
+            let mut n = npc_at(0.0, 0.0);
+            let mut r = ScriptRng::new(vec![0]);
+            let p = bare(15);
+            status_npc_projectile_flags(&p, &mut n, &mut r, PlayerHitFlags::NONE, remix, None);
+            assert_eq!(r.ranges, vec![(0, 2)]);
+            let i = n.buffs.find_buff_index(want).expect("15 buff");
+            assert_eq!(n.buffs.buff_time[i], 300);
+            assert!(n.buffs.find_buff_index(other).is_none());
+            // Gate fail: Next(2) != 0 → nothing.
+            let mut n = npc_at(0.0, 0.0);
+            let mut r = ScriptRng::new(vec![1]);
+            status_npc_projectile_flags(&p, &mut n, &mut r, PlayerHitFlags::NONE, remix, None);
+            assert_eq!(r.ranges, vec![(0, 2)]);
+            assert!(n.buffs.find_buff_index(want).is_none());
+        }
+        // 954: Next(2)==0 → Next(3)==0 → num5 (24 | 323), Next(60, 240).
+        for (remix, want) in [(false, 24i32), (true, 323)] {
+            let mut n = npc_at(0.0, 0.0);
+            let mut r = ScriptRng::new(vec![0, 0, 180]);
+            let p = bare(954);
+            status_npc_projectile_flags(&p, &mut n, &mut r, PlayerHitFlags::NONE, remix, None);
+            assert_eq!(r.ranges, vec![(0, 2), (0, 3), (60, 240)]);
+            let i = n.buffs.find_buff_index(want).expect("954 buff");
+            assert_eq!(n.buffs.buff_time[i], 180);
+            // Next(3) != 0 → Next(60, 120).
+            let mut n = npc_at(0.0, 0.0);
+            let mut r = ScriptRng::new(vec![0, 1, 90]);
+            status_npc_projectile_flags(&p, &mut n, &mut r, PlayerHitFlags::NONE, remix, None);
+            assert_eq!(r.ranges, vec![(0, 2), (0, 3), (60, 120)]);
+            let i = n.buffs.find_buff_index(want).expect("954 buff short");
+            assert_eq!(n.buffs.buff_time[i], 90);
+        }
+        // 979: Next(2)==0 → Next(3)!=0 → num6 (44 | 324), Next(60, 120).
+        for (remix, want, other) in [(false, 44i32, 324i32), (true, 324, 44)] {
+            let mut n = npc_at(0.0, 0.0);
+            let mut r = ScriptRng::new(vec![0, 1, 90]);
+            let p = bare(979);
+            status_npc_projectile_flags(&p, &mut n, &mut r, PlayerHitFlags::NONE, remix, None);
+            assert_eq!(r.ranges, vec![(0, 2), (0, 3), (60, 120)]);
+            let i = n.buffs.find_buff_index(want).expect("979 buff");
+            assert_eq!(n.buffs.buff_time[i], 90);
+            assert!(n.buffs.find_buff_index(other).is_none());
+        }
     }
 
     /// The Hellfire clamp (`:13213-13216`): the first hit pins timeLeft

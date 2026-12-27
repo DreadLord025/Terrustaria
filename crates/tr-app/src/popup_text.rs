@@ -1113,10 +1113,11 @@ pub fn draw(
         if !t.active {
             continue; // `:783-786`
         }
-        // `:787-789` — the measured size and its half (the draw origin).
+        // `:796-797` — `MeasureString(displayText)`: the Y floors the line
+        // with the glyph `Padding.Height` (`DynamicSpriteFont.cs:311`, A08-0390).
         let w = text::ui_font_width(lookups, &t.display_text, 1.0)
             .unwrap_or_else(|| r.text_width(&t.display_text, 1.0));
-        let h = text::ui_font_height(lookups, 1.0).unwrap_or(8.0);
+        let h = text::ui_font_text_height(lookups, &t.display_text, 1.0).unwrap_or(8.0);
         let half = [w * 0.5, h * 0.5];
         // `:790-800` — the scale ratio, the shadow byte and the alpha.
         let mut num = target_scale;

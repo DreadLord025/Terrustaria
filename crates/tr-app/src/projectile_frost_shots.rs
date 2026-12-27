@@ -155,13 +155,46 @@ fn finish_style1(p: &mut Projectile, world: &World, count_flight: bool) {
 /// `projectile.rs`; `HandleMovement`'s dry default arm `:17863-17910`).
 fn move_tile_collide(p: &mut Projectile, world: &World) {
     if p.tile_collide {
-        let nx = p.pos.x + p.vel.x;
-        let ny = p.pos.y + p.vel.y;
-        let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
-        let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
+        // A04-0079 / `:17602-17603` + `:17865` — the dry TileCollision probes
+        // the GetCollisionParams box (slices A/B/C/D/E's probe shape).
+        let (cw, ch, ox, oy) = p.collision_params();
+        let bx = p.pos.x + ox;
+        let by = p.pos.y + oy;
+        let nx = bx + p.vel.x;
+        let ny = by + p.vel.y;
+        let hit_x = crate::player::collides_rect(world, nx, by, cw, ch);
+        let hit_y = crate::player::collides_rect(world, bx, ny, cw, ch);
         if hit_x || hit_y {
+            // A04-0079 / `:19869-19873` + `:19878` → `:20460-20467` — the
+            // blocked move takes the chain default `position += velocity;
+            // Kill();` with the collision-clipped velocity (`:17865`
+            // `TileCollision` + `:17904-17906` `SlopeCollision`) and the
+            // trailing `UpdatePosition` adds that clipped velocity again
+            // (`if (!active) return;` at `:17037` is only after HandleMovement).
+            // Mirror slice A/B.
+            let tc = crate::collision::tile_collision(
+                world,
+                [bx, by],
+                [p.vel.x, p.vel.y],
+                cw,
+                ch,
+                true,
+                true,
+            );
+            let sc = crate::collision::slope_collision(
+                world,
+                [bx, by],
+                tc.vel,
+                cw,
+                ch,
+                true,
+            );
+            p.pos.x += sc.vel[0];
+            p.pos.y += sc.vel[1];
             p.active = false;
             p.time_left = 0;
+            p.pos.x += sc.vel[0];
+            p.pos.y += sc.vel[1];
         } else {
             // S1-P-i57 — the `ai_style1_flight` swap (`:17626-17669`'s wet arm +
             // `:20460-20463`'s integrate via `wet_velocity`; dry byte-identical).
@@ -849,6 +882,28 @@ mod tests {
         assert!(
             (p.pos.x - 158.0).abs() < 1e-4,
             "wetVelocity.x = the blocked axis restored to 2 (not -1)"
+        );
+    }
+
+    /// A04-0079 / `Projectile.cs:19869-19873` + `:19878` → `:20460-20467` — a
+    /// frost aiStyle-1 tile-hit kill adds the collision-clipped delta twice
+    /// (the HandleMovement default arm + the trailing UpdatePosition).
+    #[test]
+    fn a04_0079_frost_shot_tile_hit_death_adds_the_clipped_step_twice() {
+        let mut w = world();
+        // Tile (11, 10) spans px 176..192 x 160..176. The 3x3 PineNeedle at
+        // (160,160), vel 20 → the probe lands at 180..183 (hit) and
+        // TileCollision clips X to 176-163 = 13: 160 + 13 (`:19871`) + 13
+        // (`:20466`) = 186.
+        put(&mut w, 11, 10, 1);
+        let mut p = proj(PINE_NEEDLE_HOSTILE, 20.0, 0.0);
+        frost_shot_step(&mut p, &w);
+        assert!(!p.active, "the blocked move kills (`:19872`)");
+        assert_eq!(p.time_left, 0);
+        assert_eq!(
+            p.pos,
+            Vec2::new(186.0, 160.0),
+            "clipped step (`:19871`) + UpdatePosition (`:20466`)"
         );
     }
 }

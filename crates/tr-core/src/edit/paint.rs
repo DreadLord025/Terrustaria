@@ -63,40 +63,55 @@ pub fn paint_coat_tile_drops(
     id: u8,
     rng: &mut crate::UnifiedRandom,
 ) -> (bool, Vec<super::ObjectDrop>) {
+    let (applied, kill) = paint_coat_tile_kill(world, x, y, id, rng);
+    (applied, kill.object_drops)
+}
+
+/// A06-0032 — [`paint_coat_tile_drops`] returning the WHOLE `TileKill` of the
+/// 0/2 arm's 3×3 `SquareTileFrame` cascade (`cell_kills`, check-level
+/// `events`, `liquid_wakes`, ... — the nested `Check*` → `KillTile` channels
+/// C# spawns inline, `WorldGen.cs:64489-64492`, `:82853-82856`).
+pub fn paint_coat_tile_kill(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    id: u8,
+    rng: &mut crate::UnifiedRandom,
+) -> (bool, super::TileKill) {
     let Some(t) = world.tile(x, y) else {
-        return (false, Vec::new());
+        return (false, super::TileKill::default());
     };
     if !t.active() {
-        return (false, Vec::new());
+        return (false, super::TileKill::default());
     }
-    let mut drops = Vec::new();
+    let mut kill = super::TileKill::default();
     match id {
         0 => {
             if !t.fullbright_block() && !world.invisible_block(x, y) {
-                return (false, drops);
+                return (false, kill);
             }
             let i = world.index(x, y);
             world.tiles[i].flags &= !FLAG_FULLBRIGHT;
             world.set_invisible_block(x, y, false);
-            drops = super::actuation_square_frame_3x3(world, x, y, rng);
+            kill = super::actuation_square_frame_3x3_record(world, x, y, rng);
         }
         1 => {
             if t.fullbright_block() {
-                return (false, drops);
+                return (false, kill);
             }
             let i = world.index(x, y);
             world.tiles[i].flags |= FLAG_FULLBRIGHT;
         }
         2 => {
             if world.invisible_block(x, y) {
-                return (false, drops);
+                return (false, kill);
             }
             world.set_invisible_block(x, y, true);
-            drops = super::actuation_square_frame_3x3(world, x, y, rng);
+            kill = super::actuation_square_frame_3x3_record(world, x, y, rng);
         }
-        _ => return (false, drops),
+        _ => return (false, kill),
     }
-    (true, drops)
+    (true, kill)
 }
 
 /// Bool-only [`paint_coat_tile_drops`] facade (the worldgen `paintCoatTile(0)`

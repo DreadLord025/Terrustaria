@@ -1155,6 +1155,12 @@ pub struct TownOutputs {
     /// latch. `(x, y, style)`; the drain runs `main_dust::npc_teleport` on the
     /// NPC's own slot index.
     pub shimmer_teleport: Option<(f32, f32, i32)>,
+    /// A02-0064 / `:53878` — `NetMessage.SendData(56, -1, -1, null, whoAmI)`
+    /// after the state-25 variation flip: the host pushes
+    /// `(GivenName, townNpcVariationIndex)` to the clients. The drain
+    /// broadcasts `S2c::UniqueTownNpcInfo` only when host (`netMode == 2`;
+    /// SP `SendData` returns at once, `NetMessage.cs:83-86`).
+    pub unique_town_npc_info: bool,
     /// `:53950-53960` — the despawn's `HitEffect()` (the generic death gore
     /// dispatcher). The caller replays it on the corpse before the retain.
     pub despawn_effect: bool,
@@ -1717,9 +1723,10 @@ pub fn find_good_resting_spot(
     day_time: bool,
 ) -> (i32, i32) {
     let net_id = npc.kind.net_id();
-    let Some((mut floor_x, mut floor_y)) = npc.home else {
-        // `homeTileX == -1 || homeTileY == -1` (`:53411-53414`) — the
-        // port models homeless as `home == None`.
+    // A02-0065 / `:53411-53414` — the raw `homeTileX/Y` pair: a homeless NPC
+    // (the Travelling Merchant's `bestX/bestY`, `WorldGen.cs:5302-5303`)
+    // keeps it in `home_anchor`.
+    let Some((mut floor_x, mut floor_y)) = npc.home.or(npc.home_anchor) else {
         return (-1, -1);
     };
     // `:53415-53418` — drop to the first solid/sloped/platform tile.
@@ -2265,7 +2272,7 @@ fn shimmer_teleport_to_landing_spot(
 /// box must be solid-free, the 100-px column below it must HIT solid
 /// (allowSolidTop widens the support test), and the body+100 box must not
 /// touch shimmer liquid. `Collision.SolidCollision` (`Collision.cs:2748-2790`).
-fn shimmer_spot_free(world: &World, x: f32, y: f32, w: i32, h: i32, allow_top: bool) -> bool {
+pub(crate) fn shimmer_spot_free(world: &World, x: f32, y: f32, w: i32, h: i32, allow_top: bool) -> bool {
     if solid_collision_box(world, x, y, w, h, false) {
         return false;
     }
@@ -2501,6 +2508,7 @@ fn town_shimmer_state25(
         npc.local_ai = [0.0; 4];
         npc.net_update = true;
         npc.variation_index = if npc.variation_index != 1 { 1 } else { 0 }; // :53877
+        out.unique_town_npc_info = true; // A02-0064 / :53878 SendData(56, -1, -1, null, whoAmI)
         // `:53879` — Teleport(position, 12): the position is UNCHANGED (the
         // C# teleports to where it already stands), but the Entry/Exit
         // `Main.TeleportEffect` pair and the `teleportTime = 1f;
@@ -2527,6 +2535,80 @@ fn town_shimmer_state25(
 fn shimmer_remap(v: f32, from_min: f32, from_max: f32, to_min: f32, to_max: f32) -> f32 {
     let t = ((v - from_min) / (from_max - from_min)).clamp(0.0, 1.0);
     to_min + (to_max - to_min) * t
+}
+
+/// `NPC.cs:53580-53799` — the `AI_007_TownEntities` head that precedes the
+/// `ai[0] == 25` arm: the `ShimmeredTownNPCs[type]` write, the
+/// Andrew/Slimefors `defDefense` rows, the Santa outside-xMas strike, the
+/// firefly/lightning-bug `localAI[0]` roll, `UpdateSavedStates` and
+/// `dontTakeDamage = false`. A02-0126: the live state-25 tick
+/// (`town_shimmer_step`) runs this head before `town_shimmer_state25`;
+/// `town_npc_ai` runs it ahead of its stat ladder (the ladder draws
+/// nothing, so the draw order is identical). The ladder itself is not here:
+/// the sim's aiStyle-7 feeder runs `town_stat_bonuses` for every live
+/// style-7 NPC ahead of the slot loop (`world_sim/npcs.rs`).
+fn town_npc_ai_head(
+    npc: &mut Npc,
+    env: &TownEnv<'_>,
+    rng: &mut UnifiedRandom,
+    out: &mut TownOutputs,
+    who_am_i: usize,
+) {
+    let net_id = npc.kind.net_id();
+    // `:53580` — ShimmeredTownNPCs[type] = IsShimmerVariant: the array's ONLY
+    // runtime writer. `IsShimmerVariant` (`NPC.cs:6744-6754`) is
+    // `townNpcVariationIndex == 1 && NPCID.Sets.ShimmerTownTransform[type]`;
+    // the caller writes `App.shimmered_npcs` so every later spawn of that
+    // type takes the ornamented variant (`NPC.cs:81829`). No draw.
+    out.shimmered_write = Some((
+        net_id,
+        npc.variation_index == 1 && shimmer_town_transform(net_id),
+    ));
+    // `:53581-53589` — the Andrew/Slimefors easter eggs write the persistent
+    // `defDefense` field (`Npc::def_defense_override`), which the stat ladder
+    // reads as its base (`:53613-53624`); both writes precede the ladder
+    // in the C#, so they are live on the same tick.
+    if net_id == 441 && npc.given_name == "Andrew" {
+        npc.def_defense_override = Some(200);
+    }
+    // `Main.onlyShimmerOceanWorlds` (`Main.cs:2873-2883`) is a live
+    // world-seed flag test; the `World.seeds` read is the canonical
+    // source and the env mirror is ORed in for synthetic envs.
+    if (env.only_shimmer_ocean || crate::audio::shimmer_ocean_generation(env.world.seeds))
+        && net_id == 680
+        && npc.given_name == "Slimefors"
+    {
+        npc.hp = npc.max_hp;
+        npc.def_defense_override = Some(99999);
+    }
+    // `:53771-53774` — Santa outside xMas dies (the strike seam).
+    if net_id == 142 && env.net_mode != 1 && !env.x_mas {
+        out.strikes.push(TownStrike {
+            slot: who_am_i,
+            damage: 9999,
+            knockback: 0.0,
+            direction: 0,
+            immune_ticks: 0,
+        });
+    }
+    // `:53775-53778` — the firefly/lightning-bug localAI[0] roll.
+    if (net_id == 148 || net_id == 149) && npc.local_ai[0] == 0.0 {
+        npc.local_ai[0] = rng.next_range(1, 5) as f32;
+    }
+    // `:53798` — UpdateSavedStates.
+    out.saved_state = match net_id {
+        588 => Some(SavedState::Golfer),
+        441 => Some(SavedState::TaxCollector),
+        107 => Some(SavedState::Goblin),
+        108 => Some(SavedState::Wizard),
+        124 => Some(SavedState::Mech),
+        353 => Some(SavedState::Stylist),
+        369 => Some(SavedState::Angler),
+        550 => Some(SavedState::Bartender),
+        _ => None,
+    };
+    // `:53799` — dontTakeDamage = false every tick.
+    npc.dont_take_damage = false;
 }
 
 /// The state-25 emergence SEAM (doc-sweep lane 36, W4-f47): the world-sim
@@ -2596,7 +2678,8 @@ pub fn town_shimmer_step(
         eclipse: world.eclipse,
         slime_rain: world.slime_rain,
         storming: false, // the wind/storm scan unported (the b3 fold)
-        net_mode: 0,
+        // A02-0034: the live `Main.netMode` mirror (was the 0 literal).
+        net_mode: npc.buffs.net_mode as i32,
         // Audit-4 p00304 c8766 — the per-tick override-aware mirror
         // (`Player.buffs.master_mode`/`expert_mode` are stamped from
         // `Main.Difficulty` in `update_style_ai_gore_inner`).
@@ -2642,6 +2725,14 @@ pub fn town_shimmer_step(
         time_for_visual_effects,
     };
     let mut out = TownOutputs::default();
+    // A02-0126 / `NPC.cs:53580-53799` — the live state-25 tick still runs
+    // the `AI_007_TownEntities` head before the `:53800` arm: the
+    // ShimmeredTownNPCs[type] write, the Andrew/Slimefors rows, the Santa
+    // strike, the firefly roll, the saved states and `dontTakeDamage = false`
+    // (the stat ladder already rides the sim's aiStyle-7 feeder ahead of the
+    // slot loop). The slot is the one the sim stamps at the slot turn.
+    let who_am_i = npc.slot;
+    town_npc_ai_head(npc, &env, rng, &mut out, who_am_i);
     town_shimmer_state25(npc, &env, rng, &mut out, Some((&mut *dust, dust_ctx)));
     // The visual drain: the 309 dust spawns IN-ARM (its six NewDust
     // allocator draws land at the C# `:53848` position — after the gate
@@ -2709,9 +2800,24 @@ pub fn town_shimmer_step(
     // the post-tick `drain_town_outputs` (`main_dust::npc_teleport`), which
     // emits the Entry/Exit pair and sets `teleport_time`/`teleport_style_id`
     // after reading the OLD `teleport_time` (C# `:82022`/`:82032-82033`).
-    if out.shimmer_teleport.is_some() {
+    // A02-0064 / A02-0126 — the head's requests (the `56` unique-info push,
+    // the ShimmeredTownNPCs write, the saved-state flags, the Santa strike)
+    // and the teleport replay ride `npc.town_out` for the post-tick
+    // `drain_town_outputs`.
+    if out.shimmer_teleport.is_some()
+        || out.unique_town_npc_info
+        || out.shimmered_write.is_some()
+        || out.saved_state.is_some()
+        || !out.strikes.is_empty()
+    {
         let stash = npc.town_out.get_or_insert_with(TownOutputs::default);
         stash.shimmer_teleport = out.shimmer_teleport;
+        stash.unique_town_npc_info |= out.unique_town_npc_info;
+        stash.shimmered_write = out.shimmered_write;
+        if out.saved_state.is_some() {
+            stash.saved_state = out.saved_state;
+        }
+        stash.strikes.extend(out.strikes);
     }
     out.shimmer_town_progression
 }
@@ -2750,33 +2856,11 @@ pub fn town_npc_ai(
     // shadows cx/cy there (the pre-teleport reads above keep the
     // entry values, verbatim).
 
-    // `:53580` — ShimmeredTownNPCs[type] = IsShimmerVariant: the array's ONLY
-    // runtime writer. `IsShimmerVariant` (`NPC.cs:6744-6754`) is
-    // `townNpcVariationIndex == 1 && NPCID.Sets.ShimmerTownTransform[type]`;
-    // the caller writes `App.shimmered_npcs` so every later spawn of that
-    // type takes the ornamented variant (`NPC.cs:81829`). No draw.
-    out.shimmered_write = Some((
-        net_id,
-        npc.variation_index == 1 && shimmer_town_transform(net_id),
-    ));
-
-    // `:53581-53589` — the Andrew/Slimefors easter eggs write the persistent
-    // `defDefense` field (`Npc::def_defense_override`), which the stat ladder
-    // below reads as its base (`:53613-53624`); both writes precede the ladder
-    // in the C#, so they are live on the same tick.
-    if net_id == 441 && npc.given_name == "Andrew" {
-        npc.def_defense_override = Some(200);
-    }
-    // `Main.onlyShimmerOceanWorlds` (`Main.cs:2873-2883`) is a live
-    // world-seed flag test; the `World.seeds` read is the canonical
-    // source and the env mirror is ORed in for synthetic envs.
-    if (env.only_shimmer_ocean || crate::audio::shimmer_ocean_generation(env.world.seeds))
-        && net_id == 680
-        && npc.given_name == "Slimefors"
-    {
-        npc.hp = npc.max_hp;
-        npc.def_defense_override = Some(99999);
-    }
+    // `:53580-53799` — the AI_007_TownEntities head (the ShimmeredTownNPCs
+    // write, the Andrew/Slimefors rows, the Santa strike, the firefly roll,
+    // UpdateSavedStates and dontTakeDamage = false); shared with
+    // `town_shimmer_step` (A02-0126).
+    town_npc_ai_head(npc, env, rng, out, who_am_i);
 
     // `:53590-53594` — the sit-gate chance: 300, pets 0.
     let mut num = 300;
@@ -2812,20 +2896,6 @@ pub fn town_npc_ai(
     }
     let flag2 = env.infected_seed && net_id == 20; // the flee-TOWARD marker
 
-    // `:53771-53774` — Santa outside xMas dies (the strike seam).
-    if net_id == 142 && env.net_mode != 1 && !env.x_mas {
-        out.strikes.push(TownStrike {
-            slot: who_am_i,
-            damage: 9999,
-            knockback: 0.0,
-            direction: 0,
-            immune_ticks: 0,
-        });
-    }
-    // `:53775-53778` — the firefly/lightning-bug localAI[0] roll.
-    if (net_id == 148 || net_id == 149) && npc.local_ai[0] == 0.0 {
-        npc.local_ai[0] = rng.next_range(1, 5) as f32;
-    }
     // `:53779-53792` — the Mechanic's owned-projectile latch: W4-d11
     // DOC-SWEEP ported the seam — the pool's
     // `lazyNPCOwnedProjectileSearchArray` cache (the 582's `:34050`
@@ -2852,21 +2922,6 @@ pub fn town_npc_ai(
         return;
     }
 
-    // `:53798` — UpdateSavedStates.
-    out.saved_state = match net_id {
-        588 => Some(SavedState::Golfer),
-        441 => Some(SavedState::TaxCollector),
-        107 => Some(SavedState::Goblin),
-        108 => Some(SavedState::Wizard),
-        124 => Some(SavedState::Mech),
-        353 => Some(SavedState::Stylist),
-        369 => Some(SavedState::Angler),
-        550 => Some(SavedState::Bartender),
-        _ => None,
-    };
-    // `:53799` — dontTakeDamage = false every tick.
-    npc.dont_take_damage = false;
-
     // `:53800-53890` — the shimmer state 25 (W4-f47): the emergence
     // machine. The visuals ride the `shimmer_fx` seam (the draws spend
     // `rng` in-arm); this arm lends no dust pool, so the 309 dust is
@@ -2885,10 +2940,13 @@ pub fn town_npc_ai(
     if town_critter(net_id) && npc.target == 255 {
         // Ported by `Npc::town_critter_head_prepass` (`npc.rs`): the
         // `NPC.cs:53891-53908` TargetClosest + facing + home stamp.
-    } else if npc.home.is_none() && npc.vy == 0.0 && !env.shimmering {
+    } else if npc.home.or(npc.home_anchor).is_none() && npc.vy == 0.0 && !env.shimmering {
         // `:53909-53911` — `UpdateHomeTileState(homeless, Center.X/16, ...)`:
         // forwards the live `NPC.homeless` flag (false for a fresh spawn, so
         // the home tile is stamped without marking it homeless).
+        // A03-0024: the C# gate is the raw `homeTileX == -1 && homeTileY == -1`
+        // pair; a homeless NPC's stale pair lives in `home_anchor` (c21856),
+        // so only a true (-1,-1) home is stamped.
         out.home_updates.push(HomeTileUpdate {
             homeless: npc.homeless,
             x: cx as i32 / 16,
@@ -3085,12 +3143,13 @@ pub fn town_npc_ai(
         && (flag || (net_id == 37 && dungeon_tile))
         && !is_in_a_good_resting_spot(net_id, npc.ai[0], npc.wet, env.day_time, num6, num7, floor_x, floor_y)
     {
-        // The safe-area rect: sWidth/sHeight 1920×1200, safeRange 62/39
-        // (`NPC.cs:935-936`, the spawner's S_WIDTH/S_HEIGHT seam).
+        // The safe-area rect: sWidth/sHeight 1920×1200 and the LIVE
+        // `NPC.safeRangeX/Y` statics (`NPC.cs:54045-54048`) — the last pair
+        // `GetSpawnArea` computed (`NPC.cs:936-960`: base 62/39, inflated by
+        // Sniper 1254 / Binoculars 1299 / `player.scope`). A02-0127.
         let s_width = crate::spawner::S_WIDTH;
         let s_height = crate::spawner::S_HEIGHT;
-        let safe_x = (s_width / 16 * 52) / 100;
-        let safe_y = (s_height / 16 * 52) / 100;
+        let (safe_x, safe_y) = crate::spawner::last_safe_range();
         let mut flag7 = true;
         for k in 0..2 {
             if !flag7 {
@@ -3413,8 +3472,11 @@ pub fn town_npc_ai(
     } else if npc.ai[0] == 13.0 {
         // `:55430-55459` — the Nurse's heal bolt (projectile 584).
         npc.vx *= 0.8;
+        // A02-0066 / `:55433-55436` — frameCounter = 0 (no localAI[3] reset in
+        // the Nurse arm).
         if attack_time(net_id) as f32 == npc.ai[1] {
-            // frameCounter = 0 — the frame seam's, no draw.
+            npc.frame_counter = 0.0;
+            npc.frame_counter_f64 = 0.0;
         }
         npc.ai[1] -= 1.0;
         npc.local_ai[3] += 1.0;
@@ -4109,7 +4171,7 @@ fn town_state_walk(
     // `:54576-54591` — the step helpers. flag23: the home tile's row
     // minus 32 px is NOT above the NPC (the C# `homeTileY * 16 - 32 >
     // position.Y` → false).
-    let home_tile_y = npc.home.map(|(_, y)| y).unwrap_or(-1);
+    let home_tile_y = npc.home.or(npc.home_anchor).map(|(_, y)| y).unwrap_or(-1); // A02-0065
     let flag23 = !((home_tile_y * 16 - 32) as f32 > npc.y);
     if !flag23 && npc.vy == 0.0 {
         step_down(world, npc);
@@ -4764,8 +4826,11 @@ fn town_attack_ranged_arc(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRan
         _ => {}
     }
     let dmg = town_attack_damage(dmg as f32 * c.num2, env.town_damage_multiplier);
+    // A02-0066 / `:54967-54971` — frameCounter = 0; localAI[3] = 0.
     if attack_time(net_id) as f32 == npc.ai[1] {
-        npc.local_ai[3] = 0.0; // frameCounter = 0 rides the frame seam
+        npc.frame_counter = 0.0;
+        npc.frame_counter_f64 = 0.0;
+        npc.local_ai[3] = 0.0;
     }
     npc.vx *= 0.8;
     npc.ai[1] -= 1.0;
@@ -4944,7 +5009,10 @@ fn town_attack_straight(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRando
         _ => {}
     }
     let dmg = town_attack_damage(dmg as f32 * c.num2, env.town_damage_multiplier);
+    // A02-0066 / `:55170-55174` — frameCounter = 0; localAI[3] = 0.
     if attack_time(net_id) as f32 == npc.ai[1] {
+        npc.frame_counter = 0.0;
+        npc.frame_counter_f64 = 0.0;
         npc.local_ai[3] = 0.0;
     }
     npc.vx *= 0.8;
@@ -5031,7 +5099,10 @@ fn town_attack_magic(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRandom, 
         _ => {}
     }
     let dmg = town_attack_damage(dmg as f32 * c.num2, env.town_damage_multiplier);
+    // A02-0066 / `:55473-55477` — frameCounter = 0; localAI[3] = 0.
     if attack_time(net_id) as f32 == npc.ai[1] {
+        npc.frame_counter = 0.0;
+        npc.frame_counter_f64 = 0.0;
         npc.local_ai[3] = 0.0;
     }
     npc.vx *= 0.8;
@@ -7110,5 +7181,292 @@ mod tests {
         // A never-used slot: Center (0,0) — the real distance to it.
         assert_eq!(target_center(&e, 7), (0.0, 0.0));
         assert_eq!(target_distance(&e, 3.0, 4.0, 7), 5.0, "missing slot reads Center (0,0), not MAX");
+    }
+
+    /// A03-0024 — `NPC.cs:53909`: the non-critter home stamp is gated on the
+    /// raw `homeTileX == -1 && homeTileY == -1` pair. A homeless town NPC
+    /// whose stale pair survived a failed QuickFindHome in `home_anchor`
+    /// (c21856) must not have it overwritten with its current position; a
+    /// fresh (-1,-1) home still stamps on a grounded tick.
+    #[test]
+    fn a03_0024_home_stamp_skips_a_homeless_anchor() {
+        let w = ground();
+        let players = vec![player(60.0 * 16.0, 120.0 * 16.0 - 42.0)];
+        let npcs: Vec<(usize, TownNpcView)> = Vec::new();
+        let e = env(&w, &players, &npcs);
+        let mut door = TownDoorLatch::default();
+        let mut doors = FakeDoors { attempts: Vec::new(), succeed: false };
+
+        // Homeless record with a stale anchor: no UpdateHomeTileState.
+        let mut stale = guide(60.0 * 16.0, 120.0 * 16.0 - 40.0, None);
+        stale.home_anchor = Some((62, 120));
+        stale.homeless = true;
+        stale.ai[1] = 500.0;
+        let mut out = TownOutputs::default();
+        let mut rng = UnifiedRandom::new(3);
+        town_npc_ai(&mut stale, &e, stats(), &mut door, &mut doors, 0, &mut rng, &mut out);
+        assert!(out.home_updates.is_empty(), "stale anchor keeps its home tiles");
+        assert_eq!(stale.home, None);
+        assert_eq!(stale.home_anchor, Some((62, 120)));
+
+        // True (-1,-1) home (None, no anchor): the grounded tick stamps.
+        let mut fresh = guide(60.0 * 16.0, 120.0 * 16.0 - 40.0, None);
+        fresh.ai[1] = 500.0;
+        let (fw, fh) = fresh.size();
+        let want_x = (fresh.x + fw / 2.0) as i32 / 16;
+        let want_y = (fresh.y + fh + 4.0) as i32 / 16;
+        let mut out2 = TownOutputs::default();
+        let mut rng2 = UnifiedRandom::new(4);
+        town_npc_ai(&mut fresh, &e, stats(), &mut door, &mut doors, 0, &mut rng2, &mut out2);
+        assert_eq!(
+            out2.home_updates,
+            vec![HomeTileUpdate { homeless: false, x: want_x, y: want_y }]
+        );
+    }
+
+    /// A02-0064 / `NPC.cs:53876-53878` — the state-25 completion flips
+    /// `townNpcVariationIndex` and calls `NetMessage.SendData(56, -1, -1,
+    /// null, whoAmI)`; the arm records the host broadcast request
+    /// (`unique_town_npc_info`), which `drain_town_outputs` turns into
+    /// `S2c::UniqueTownNpcInfo` when host. Clients (netMode 1) skip the
+    /// completion and never request it.
+    #[test]
+    fn a02_0064_state25_completion_requests_unique_town_npc_info() {
+        let w = ground();
+        let players = vec![player(60.0 * 16.0, 120.0 * 16.0 - 42.0)];
+        let npcs: Vec<(usize, TownNpcView)> = Vec::new();
+        let e = env(&w, &players, &npcs);
+        let mut n = guide(60.0 * 16.0, 100.0 * 16.0, Some((60, 120)));
+        n.ai = [25.0, 74.0, 0.0, 0.0];
+        n.shimmer_transparency = 1.0 / 60.0;
+        n.variation_index = 0;
+        let mut rng = UnifiedRandom::new(41);
+        let mut out = TownOutputs::default();
+        town_shimmer_state25(&mut n, &e, &mut rng, &mut out, None);
+        assert_eq!(n.variation_index, 1);
+        assert!(out.unique_town_npc_info, "the host requests msg 56 after the flip");
+        // Client (netMode 1): the completion is skipped, no request.
+        let mut e_client = env(&w, &players, &npcs);
+        e_client.net_mode = 1;
+        let mut c = guide(60.0 * 16.0, 100.0 * 16.0, Some((60, 120)));
+        c.ai = [25.0, 80.0, 0.0, 0.0];
+        c.shimmer_transparency = 0.0;
+        c.variation_index = 0;
+        let mut out_c = TownOutputs::default();
+        town_shimmer_state25(&mut c, &e_client, &mut rng, &mut out_c, None);
+        assert!(!out_c.unique_town_npc_info, "the client never sends 56");
+    }
+
+    /// A02-0065 / `NPC.cs:53411-53414` + `:53909` — a homeless Travelling
+    /// Merchant keeps `homeTileX/Y = bestX/bestY` (`WorldGen.cs:5302-5303`)
+    /// in `home_anchor` while `home == None`: the resting-spot scan drops
+    /// from that anchor instead of returning (-1,-1), and the grounded
+    /// `:53909` stamp gate sees the pair and does not re-stamp the home.
+    #[test]
+    fn a02_0065_home_anchor_feeds_find_good_resting_spot() {
+        let w = ground();
+        let players = vec![player(60.0 * 16.0, 120.0 * 16.0 - 42.0)];
+        let npcs: Vec<(usize, TownNpcView)> = Vec::new();
+        let e = env(&w, &players, &npcs);
+        let mut m = Npc::new(
+            NpcKind::TravellingMerchant,
+            40.0 * 16.0,
+            120.0 * 16.0 - 40.0,
+            1,
+            0.0,
+        );
+        m.hp = m.max_hp;
+        m.home = None;
+        m.home_anchor = Some((60, 100));
+        m.homeless = true;
+        assert_eq!(
+            find_good_resting_spot(&w, &m, &[], 40, 120, true),
+            (60, 120),
+            "the floor drop starts at the anchored home tile"
+        );
+        // Grounded spawn tick: the :53909 gate (homeTileX == -1 &&
+        // homeTileY == -1) is false — no home stamp.
+        m.vy = 0.0;
+        m.ai[1] = 500.0;
+        let mut door = TownDoorLatch::default();
+        let mut doors = FakeDoors { attempts: Vec::new(), succeed: false };
+        let mut out = TownOutputs::default();
+        let mut rng = UnifiedRandom::new(9);
+        town_npc_ai(&mut m, &e, stats(), &mut door, &mut doors, 3, &mut rng, &mut out);
+        assert!(out.home_updates.is_empty(), "no UpdateHomeTileState for a kept anchor");
+        assert_eq!(m.home_anchor, Some((60, 100)));
+    }
+
+    /// A02-0066 / `NPC.cs:54967-54971`, `:55170-55174`, `:55433-55436`,
+    /// `:55473-55477` — the town attack states reset `frameCounter` at
+    /// `AttackTime == ai[1]` (ranged/straight/magic also `localAI[3] = 0`;
+    /// the Nurse's state 13 resets only `frameCounter`), so the attack pose
+    /// starts from zero instead of a stale walk counter.
+    #[test]
+    fn a02_0066_attack_states_reset_frame_counter_at_attack_time() {
+        let w = ground();
+        let players: Vec<TownPlayer> = Vec::new();
+        let npcs: Vec<(usize, TownNpcView)> = Vec::new();
+        let e = env(&w, &players, &npcs);
+        // State 10 - ranged arc (Guide 22, AttackTime 30; `NPC.cs:54967-54971`).
+        let mut n = guide(60.0 * 16.0, 120.0 * 16.0 - 40.0, Some((60, 120)));
+        n.ai = [10.0, attack_time(22) as f32, 0.0, 0.0];
+        n.frame_counter = 17.0;
+        n.frame_counter_f64 = 17.0;
+        n.local_ai[3] = 17.0;
+        let mut out = TownOutputs::default();
+        let mut rng = UnifiedRandom::new(31);
+        town_attack_ranged_arc(
+            &mut n,
+            &e,
+            &mut rng,
+            &mut out,
+            AttackCtx { num2: 1.0, num14: 0, num15: -1, num16: -1, flag17: false, who_am_i: 0 },
+        );
+        assert_eq!((n.frame_counter, n.frame_counter_f64), (0.0, 0.0), "state 10 frameCounter = 0");
+        assert_eq!(
+            (n.ai[1], n.local_ai[3]),
+            (attack_time(22) as f32 - 1.0, 1.0),
+            "state 10 localAI[3] reset then ++"
+        );
+        // State 12 - straight shot (Merchant 17, AttackTime 34; `NPC.cs:55170-55174`).
+        let mut s = Npc::new(NpcKind::Merchant, 60.0 * 16.0, 120.0 * 16.0 - 40.0, 1, 0.0);
+        s.ai = [12.0, attack_time(17) as f32, 0.0, 0.0];
+        s.frame_counter = 17.0;
+        s.frame_counter_f64 = 17.0;
+        s.local_ai[3] = 17.0;
+        let mut out_s = TownOutputs::default();
+        town_attack_straight(
+            &mut s,
+            &e,
+            &mut rng,
+            &mut out_s,
+            AttackCtx { num2: 1.0, num14: 0, num15: -1, num16: -1, flag17: false, who_am_i: 0 },
+        );
+        assert_eq!((s.frame_counter, s.frame_counter_f64), (0.0, 0.0), "state 12 frameCounter = 0");
+        assert_eq!((s.ai[1], s.local_ai[3]), (attack_time(17) as f32 - 1.0, 1.0));
+        // State 14 — magic shot (Dryad 20, AttackTime 600).
+        let mut m = Npc::new(NpcKind::Dryad, 60.0 * 16.0, 120.0 * 16.0 - 40.0, 1, 0.0);
+        m.ai = [14.0, attack_time(20) as f32, 0.0, 0.0];
+        m.frame_counter = 17.0;
+        m.frame_counter_f64 = 17.0;
+        m.local_ai[3] = 17.0;
+        let mut out_m = TownOutputs::default();
+        town_attack_magic(
+            &mut m,
+            &e,
+            &mut rng,
+            &mut out_m,
+            AttackCtx { num2: 1.0, num14: 0, num15: -1, num16: -1, flag17: false, who_am_i: 0 },
+        );
+        assert_eq!((m.frame_counter, m.frame_counter_f64), (0.0, 0.0), "state 14 frameCounter = 0");
+        assert_eq!((m.ai[1], m.local_ai[3]), (attack_time(20) as f32 - 1.0, 1.0));
+        // State 13 — Nurse heal (18, AttackTime 34): frameCounter only; run
+        // on the client fold (netMode 1) so the social ladder is skipped.
+        let mut e_client = env(&w, &players, &npcs);
+        e_client.net_mode = 1;
+        let mut h = Npc::new(NpcKind::Nurse, 60.0 * 16.0, 120.0 * 16.0 - 40.0, 1, 0.0);
+        h.ai = [13.0, attack_time(18) as f32, 0.0, 0.0];
+        h.frame_counter = 17.0;
+        h.frame_counter_f64 = 17.0;
+        h.local_ai[3] = 0.0;
+        let mut door = TownDoorLatch::default();
+        let mut doors = FakeDoors { attempts: Vec::new(), succeed: false };
+        let mut out_h = TownOutputs::default();
+        town_npc_ai(&mut h, &e_client, stats(), &mut door, &mut doors, 0, &mut rng, &mut out_h);
+        assert_eq!((h.frame_counter, h.frame_counter_f64), (0.0, 0.0), "state 13 frameCounter = 0");
+        assert_eq!((h.ai[1], h.local_ai[3]), (attack_time(18) as f32 - 1.0, 1.0));
+    }
+
+    /// A02-0126 / `NPC.cs:53580-53799` — the live state-25 tick
+    /// (`town_shimmer_step`) runs the `AI_007_TownEntities` head before the
+    /// `:53800` arm: `town_npc_ai_head` emits the ShimmeredTownNPCs write,
+    /// the saved-state flags, the Santa outside-xMas strike and the firefly
+    /// roll; `dontTakeDamage` is cleared then set by the state-25 arm.
+    #[test]
+    fn a02_0126_state25_head_emits_shimmered_saved_state_and_santa() {
+        let w = ground();
+        let players: Vec<TownPlayer> = Vec::new();
+        let npcs: Vec<(usize, TownNpcView)> = Vec::new();
+        let e = env(&w, &players, &npcs);
+        // Guide at variation 1 → ShimmeredTownNPCs[22] = true (Guide type 22).
+        let mut g = guide(60.0 * 16.0, 120.0 * 16.0 - 40.0, Some((60, 120)));
+        g.variation_index = 1;
+        g.dont_take_damage = true;
+        let mut out = TownOutputs::default();
+        let mut rng = UnifiedRandom::new(3);
+        town_npc_ai_head(&mut g, &e, &mut rng, &mut out, 0);
+        assert_eq!(out.shimmered_write, Some((22, true)), ":53580 ShimmeredTownNPCs write");
+        assert!(!g.dont_take_damage, ":53799 dontTakeDamage = false");
+        assert_eq!(out.saved_state, None);
+        assert!(out.strikes.is_empty());
+        // Golfer (588) → the saved-state flag.
+        let mut golfer = Npc::new(NpcKind::Golfer, 60.0 * 16.0, 120.0 * 16.0 - 40.0, 1, 0.0);
+        let mut out_g = TownOutputs::default();
+        town_npc_ai_head(&mut golfer, &e, &mut rng, &mut out_g, 0);
+        assert_eq!(out_g.saved_state, Some(SavedState::Golfer), ":53798 UpdateSavedStates");
+        // Santa (142) outside xMas → the 9999 strike at the passed slot.
+        let mut santa = Npc::new(NpcKind::SantaClaus, 60.0 * 16.0, 120.0 * 16.0 - 40.0, 1, 0.0);
+        let mut out_s = TownOutputs::default();
+        town_npc_ai_head(&mut santa, &e, &mut rng, &mut out_s, 7);
+        assert_eq!(out_s.strikes.len(), 1, ":53771-53774 Santa strike");
+        assert_eq!((out_s.strikes[0].slot, out_s.strikes[0].damage), (7, 9999));
+        // The live seam calls the head before the state-25 arm.
+        let src = include_str!("npc_ai_town.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or("");
+        let step = prod
+            .split("pub fn town_shimmer_step(")
+            .nth(1)
+            .expect("town_shimmer_step present");
+        let head = step.find("town_npc_ai_head(").expect("head call");
+        let arm = step.find("town_shimmer_state25(").expect("state25 call");
+        assert!(head < arm, "town_shimmer_step runs the head before town_shimmer_state25");
+    }
+
+    /// A02-0127 / `NPC.cs:54045-54048` — the night/rain teleport-home safe
+    /// rects read the live `NPC.safeRangeX/Y` statics (`spawner::
+    /// last_safe_range`), not the hardcoded base 62/39. A player inside the
+    /// inflated (Sniper 1254 / Binoculars 1299 / scope) rect but outside both
+    /// base rects suppresses the teleport; with the base pair the same player
+    /// does not, and the NPC teleports to its home floor.
+    #[test]
+    fn a02_0127_teleport_home_safe_rect_uses_live_safe_range() {
+        let w = ground();
+        // Guide at (40*16, 120*16-40), home (60, 120): tile 40 != 60 → not
+        // resting. Player at (1680, 1235): inside the inflated k=0 rect
+        // ([-413,1711] x [1236,2564]) but outside both base rects
+        // (k=0 [-373,1671] x [1261,2539]; k=1 [-54,1990] x [1289,2567]).
+        let players = vec![player(1680.0, 1235.0)];
+        let npcs: Vec<(usize, TownNpcView)> = Vec::new();
+        let mut e = env(&w, &players, &npcs);
+        e.raining = true; // flag = true → the teleport-home block is live
+        let mut door = TownDoorLatch::default();
+        let mut doors = FakeDoors { attempts: Vec::new(), succeed: false };
+        let prev = crate::spawner::last_safe_range();
+
+        // Inflated statics (Sniper alone: 62+40=102, 39+25=64): the player is
+        // in the safe rect → flag7 = false → no teleport.
+        crate::spawner::note_safe_range((102, 64));
+        let mut n = guide(40.0 * 16.0, 120.0 * 16.0 - 40.0, Some((60, 120)));
+        n.ai[1] = 500.0;
+        let mut out = TownOutputs::default();
+        let mut rng = UnifiedRandom::new(5);
+        town_npc_ai(&mut n, &e, stats(), &mut door, &mut doors, 0, &mut rng, &mut out);
+        assert_eq!(n.x, 40.0 * 16.0, "player inside the inflated rect → no teleport home");
+
+        // Base statics (62, 39): the same player is outside both rects →
+        // teleport_to_home moves the NPC to its home floor at (60, 120).
+        crate::spawner::note_safe_range((62, 39));
+        let mut t = guide(40.0 * 16.0, 120.0 * 16.0 - 40.0, Some((60, 120)));
+        t.ai[1] = 500.0;
+        let mut out_t = TownOutputs::default();
+        let mut rng_t = UnifiedRandom::new(5);
+        town_npc_ai(&mut t, &e, stats(), &mut door, &mut doors, 0, &mut rng_t, &mut out_t);
+        crate::spawner::note_safe_range(prev);
+        assert!(
+            t.x > 55.0 * 16.0,
+            "base rect: no player nearby → teleport_to_home to (60, 120), got x={}",
+            t.x
+        );
     }
 }

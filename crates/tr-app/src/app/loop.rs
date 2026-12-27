@@ -53,7 +53,9 @@ fn fallback_window_title() -> String {
 /// `Main.SetTitle` (`Main.cs:6675-6681`) follows the title pick with
 /// `rand.Next(200) == 0` -> `boulderLogo = true`; the flag rides into the menu
 /// logo draw (`TextureAssets.Logo5`/`Logo6`, `:49728-49731`).
-fn window_title() -> String {
+///
+/// `apply_menu_action` reuses this for `Main.changeTheTitle` (A08-0247).
+pub(super) fn window_title() -> String {
     const CATEGORY: &str = "GameTitle";
     let unix_nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -75,8 +77,12 @@ fn window_title() -> String {
             title
         }
     };
-    // `Main.SetTitle` (`Main.cs:6678-6681`): `if (rand.Next(200) == 0) boulderLogo = true`.
-    crate::menu::set_boulder_logo(rng.next_max(200) == 0);
+    // `Main.SetTitle` (`Main.cs:6678-6681`): `if (rand.Next(200) == 0) boulderLogo = true`
+    // — one-way set, so a re-roll on `changeTheTitle` (A08-0247) never clears
+    // an already-lit boulder logo.
+    if rng.next_max(200) == 0 {
+        crate::menu::set_boulder_logo(true);
+    }
     title
 }
 
@@ -121,10 +127,9 @@ const MAX_WORLD_VIEW_H: i32 = 1200;
 const HIDEF_MAX_SCREEN_W: i32 = 4096;
 const HIDEF_MAX_SCREEN_H: i32 = 4096;
 
-/// `Main.Support4K` (`Main.cs:1923`): the static/config default is true
-/// (`Main.cs:4793` reads an optional `Support4K` key the port does not
-/// persist).
-const SUPPORT_4K: bool = true;
+// A08-0331 — `Main.Support4K` (`Main.cs:1923`, `:4435` Put / `:4793` Get) is
+// read from the persisted config via `Settings::support_4k()` (default true),
+// not a fixed constant.
 
 /// The port's `_selectedGraphicsProfile` (`Main.cs:1929`): the XNA build
 /// starts on Reach (the static default `maxScreenW/H = 1920x1200`,
@@ -168,6 +173,49 @@ fn selected_graphics_profile(
     } else {
         GraphicsProfile::Reach
     }
+}
+
+/// A09-0232 — `PlayerInput.MouseInput`'s polled `Mouse.GetState()`
+/// (`PlayerInput.cs:1418-1427`): winit 0.30 has no cursor-position getter and
+/// sends no `CursorMoved` when focus returns without pointer motion, so the
+/// OS cursor is read on Windows (`GetCursorPos` minus the client origin from
+/// `Window::inner_position`). `None` when the platform/query is unavailable.
+#[cfg(windows)]
+fn cursor_client_position(window: &Window) -> Option<(i64, i64)> {
+    #[repr(C)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetCursorPos(lp_point: *mut Point) -> i32;
+    }
+    let mut pt = Point { x: 0, y: 0 };
+    // SAFETY: `pt` is a live, mutable `POINT` (two `i32`s, `#[repr(C)]`) and
+    // `GetCursorPos` stores the cursor position into it; no pointer is kept.
+    if unsafe { GetCursorPos(&mut pt) } == 0 {
+        return None;
+    }
+    let origin = window.inner_position().ok()?;
+    Some((pt.x as i64 - origin.x as i64, pt.y as i64 - origin.y as i64))
+}
+
+#[cfg(not(windows))]
+fn cursor_client_position(_window: &Window) -> Option<(i64, i64)> {
+    None
+}
+
+/// The `PlayerInput.RawMouseScale` conversion (`Main.cs:66323`): OS cursor
+/// pixels in the client area scaled to the internal backbuffer, identity
+/// while the client size is unknown.
+fn cursor_to_backbuffer(cursor: (i64, i64), client: (u32, u32), backbuffer: (u32, u32)) -> Vec2 {
+    let mut p = Vec2::new(cursor.0 as f32, cursor.1 as f32);
+    if client.0 > 0 && client.1 > 0 {
+        p.x *= backbuffer.0 as f32 / client.0 as f32;
+        p.y *= backbuffer.1 as f32 / client.1 as f32;
+    }
+    p
 }
 
 /// `Main.SetDisplayMode`'s width derivation (`Main.cs:68160-68171`, the
@@ -349,6 +397,7 @@ fn boot_window_mode(
     maximized: bool,
     deterministic: bool,
     monitor: PhysicalSize<u32>,
+    support_4k: bool,
 ) -> BootWindowMode {
     // QA harness: `TR_FORCE_FULLSCREEN=1` takes the fullscreen arm even under
     // `TR_SHOT`, so the internal-resolution stretch can be captured
@@ -371,7 +420,7 @@ fn boot_window_mode(
     // created after the window in `resumed`; desktop wgpu adapters clear the
     // 4096 texture limit and `sync_surface_size` re-checks the live adapter.
     let max_screen =
-        selected_graphics_profile(SUPPORT_4K, true, (monitor.width, monitor.height)).max_screen();
+        selected_graphics_profile(support_4k, true, (monitor.width, monitor.height)).max_screen();
     if display.borderless {
         if maximized {
             // `screenBorderless` + `screenMaximized`: the borderless form is
@@ -403,6 +452,22 @@ fn boot_window_mode(
         // to `maxScreenW/H`, even mask, 800x600 floor.
         let (width, height) = boot_window_size(width, height, max_screen, false);
         BootWindowMode::Windowed { width, height }
+    }
+}
+
+/// `Main.LoadSettings`'s boot `screenBorderlessPendingResizes` (A09-0045 /
+/// `Main.cs:4552-4553`, `:4577-4582`): `screenBorderless ? 6 : 0`, then a
+/// non-fullscreen borderless boot arms `1` so the first `SetDisplayMode`
+/// takes the monitor bounds; a borderless+fullscreen boot keeps the `6` so
+/// leaving fullscreen still runs `ApplyBorderlessResolution` on the monitor
+/// bounds.
+fn boot_borderless_pending_resizes(
+    display: &crate::ui::ingame_options::DisplayState,
+) -> i32 {
+    if display.borderless {
+        if display.fullscreen { 6 } else { 1 }
+    } else {
+        0
     }
 }
 
@@ -572,6 +637,15 @@ fn input_text_shortcut(
         || (!ctrl_arm && shift && edge && matches!(code, KeyCode::Insert | KeyCode::Delete))
 }
 
+/// Appends an IME `Commit` string to a `UISearchBar` buffer (`Main.GetInputText`'s
+/// typed-char queue through `UISearchBar.SetContents`'s 50-UTF-16-unit cap,
+/// `UISearchBar.cs:63,155`; A09-0048). Control characters are dropped like the
+/// `GetInputText` key queue (`Main.cs:20359`).
+fn search_ime_commit(current: &str, text: &str) -> String {
+    let sanitized: String = text.chars().filter(|ch| !ch.is_control()).collect();
+    crate::ui::keyboard::trim_user_string(&format!("{current}{sanitized}"), 50)
+}
+
 /// One `Main.GetInputText` pass over a `UISearchBar`'s `actualContents`
 /// (`UISearchBar.cs:155`, `Main.cs:20309-20392`): the Ctrl arm (Z/X/C/V/
 /// Insert), else the Shift arm (Delete/Insert) and the typed queue, the
@@ -682,6 +756,7 @@ impl ApplicationHandler for App {
             self.settings.window_maximized,
             deterministic_windowed(),
             monitor_size,
+            self.settings.support_4k(),
         );
         // `Main.LoadSettings` seeds the pending display block
         // (`Main.cs:4548-4553`, `:4572-4576`): the chosen internal resolution
@@ -689,11 +764,10 @@ impl ApplicationHandler for App {
         // boot would render at `DisplayState::default` instead of the saved
         // `DisplayWidth/Height`.
         self.ingame_options.display = display;
-        // `Main.LoadSettings`'s borderless arm (`Main.cs:4579-4582`): a
-        // borderless windowed boot arms `screenBorderlessPendingResizes = 1` so
-        // the first `SetDisplayMode` takes the monitor bounds (c22502).
+        // `Main.LoadSettings`'s borderless arms (`Main.cs:4552-4553`,
+        // `:4577-4582`): see `boot_borderless_pending_resizes` (A09-0045).
         self.ingame_options.borderless_pending_resizes =
-            if display.borderless && !display.fullscreen { 1 } else { 0 };
+            boot_borderless_pending_resizes(&display);
         // `Main.SetTitle` (`Main.cs:6382-6399`, deferred to the menu by
         // `Main.changeTheTitle` at `:16896-16900`) replaces the sprite-batch
         // splash title with `Lang.GetRandomGameTitle()`; the port has no
@@ -834,6 +908,12 @@ impl ApplicationHandler for App {
                 gpu,
                 "Images/NoirNoise.xnb",
             );
+            // A07-0269 / `ScreenEffectInitializer.cs:28`: `Sepia` binds
+            // `Images/DSTNoise`, not `Images/Misc/noise`.
+            self.dst_noise_tex = crate::app::frame::load_noise_texture_at(
+                gpu,
+                "Images/DSTNoise.xnb",
+            );
             self.water_mask = Some(tr_render::WaterMask::new(&gpu.device));
             self.post = Some(post);
         }
@@ -950,12 +1030,22 @@ impl ApplicationHandler for App {
                 // drawn frames here (K8-21). The pressed keys feed the same
                 // pass on the event path.
                 self.front_keyboard_tick();
+                // A10-0068 — the short-screen inline sign editor's
+                // `Main.InputTextSign` pass (`Main.cs:20062-20079`) polls its
+                // held-Backspace machine the same way.
+                self.sign_inline_tick();
                 // The focused search bar / legacy-menu text field runs
                 // `Main.GetInputText` every frame too (`UISearchBar.cs:145-
                 // 167`, `Main.cs:49894`/`:50017`/`:52114`/`:52277`): its
                 // held-Backspace machine counts drawn frames here
                 // (c2099/c2100).
                 self.text_field_tick();
+                // A08-0121 — `Main.cs:68272` `UserInterface.Recalculate` ->
+                // `UIList.Recalculate` -> `SetView` (`UIList.cs:132-138`,
+                // `UIScrollbar.cs:72-78`) runs every frame before the draw:
+                // re-clamp the wheel's live view so a resize cannot leave
+                // `emotes.scroll` above the shrunk range.
+                self.clamp_emote_scroll();
                 self.frame();
                 // `SetIMEPanelAnchor` (`Main.cs:42061-42062`): the chat draw
                 // records the caret anchor; push it (and the IME-allowed
@@ -1033,6 +1123,10 @@ impl ApplicationHandler for App {
                                 self.keys.remove(&code);
                                 return;
                             }
+                            // A08-0340 / `PlayerInput.cs:1698`: a mode mismatch
+                            // still ran `FixDerpedRebinds`; push any Keyboard
+                            // trio repair to the live table.
+                            self.sync_controls_binds();
                         }
                         // `DoUpdate_AltEnter_ToggleFullscreen`
                         // (`Main.cs:18665-18680`): the Alt+Enter chord toggles
@@ -1089,6 +1183,9 @@ impl ApplicationHandler for App {
                                 KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape
                             ) {
                                 self.journey.search_writing = false;
+                            } else if code == KeyCode::Backspace && self.ime_composition {
+                                // A09-0048 / `Main.cs:20388`: the IME owns
+                                // Backspace while a composition is live.
                             } else {
                                 // `UISearchBar.DrawSelf:155` — `Main.GetInputText`
                                 // over `actualContents`: clipboard/undo chords,
@@ -1116,6 +1213,8 @@ impl ApplicationHandler for App {
                                 KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape
                             ) {
                                 crate::ui::crafting::set_search_focused(false);
+                            } else if code == KeyCode::Backspace && self.ime_composition {
+                                // A09-0048 / `Main.cs:20388`: IME Backspace.
                             } else {
                                 // `UISearchBar.DrawSelf:155` — `Main.GetInputText`
                                 // over the crafting bar's `actualContents`
@@ -1145,6 +1244,8 @@ impl ApplicationHandler for App {
                                 KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape
                             ) {
                                 self.bestiary_search_end_input();
+                            } else if code == KeyCode::Backspace && self.ime_composition {
+                                // A09-0048 / `Main.cs:20388`: IME Backspace.
                             } else {
                                 // `UISearchBar.DrawSelf:155` — `Main.GetInputText`
                                 // over the bestiary bar's `actualContents`
@@ -1225,18 +1326,30 @@ impl ApplicationHandler for App {
                             // input screens read the live key state (AUDIT 4 c6568).
                             let (pressing_control, pressing_shift, pressing_alt) =
                                 self.text_modifiers();
-                            let action = self
-                                .menu
-                                .as_mut()
-                                .map(|m| {
-                                    m.key_with_modifiers(
-                                        code,
-                                        pressing_control,
-                                        pressing_shift,
-                                        pressing_alt,
-                                    )
-                                })
-                                .unwrap_or(menu::Action::None);
+                            // A08-0252 — `flag5`: the rebound Inventory Back key.
+                            let menu_back = self.menu_back(code);
+                            let action = if code == KeyCode::Backspace
+                                && self.ime_composition
+                                && self.menu.as_ref().is_some_and(|m| m.editing_text())
+                            {
+                                // A09-0048 / `Main.cs:20388`: an active IME
+                                // composition keeps Backspace away from the
+                                // legacy text-entry pages.
+                                menu::Action::None
+                            } else {
+                                self.menu
+                                    .as_mut()
+                                    .map(|m| {
+                                        m.key_with_modifiers(
+                                            code,
+                                            pressing_control,
+                                            pressing_shift,
+                                            pressing_alt,
+                                            menu_back,
+                                        )
+                                    })
+                                    .unwrap_or(menu::Action::None)
+                            };
                             // W4-g22 — the per-site cue the key arm queued
                             // (the Back rows' 11, the confirm No's 11, the
                             // backspace change-diff 12). The old blanket
@@ -1268,6 +1381,16 @@ impl ApplicationHandler for App {
                             // behaviours; the keyboard session is the one
                             // text box.
                             front.key(self, &event);
+                            return;
+                        }
+                        // A10-0068 — `Main.InputTextSign` (`Main.cs:20062-20079`):
+                        // the short-screen inline sign editor (`App::sign_inline`,
+                        // `CanShowVirtualKeyboard(1)` false) owns the whole
+                        // keyboard — `GetInputText(npcChatText, true)` with the
+                        // Enter -> '\n' / Escape -> `InputTextSignCancel` arms.
+                        if self.sign_inline.is_some() {
+                            self.keys.remove(&code);
+                            self.sign_inline_key(code, event.text.as_deref(), false);
                             return;
                         }
                         // `DoUpdate_Enter_ToggleChat` (`Main.cs:18544-18560`):
@@ -1372,6 +1495,16 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                // A09-0228 — `PlayerInput.MouseInput` (`PlayerInput.cs:1412-
+                // 1416, 898-903`): while `!FocusHelper.AllowInputProcessing`
+                // the wheel value re-bases onto itself (`ScrollWheelValue =
+                // ScrollWheelValueOld = Mouse.GetState().ScrollWheelValue`),
+                // so `ScrollWheelDelta` and `ScrollWheelDeltaForUI` are 0. An
+                // unfocused window ignores wheel events (Windows delivers
+                // WM_MOUSEWHEEL to the hovered inactive window).
+                if !self.cursor_motion_allowed() {
+                    return;
+                }
                 // Vanilla: the wheel scrolls the hotbar (`HotbarPlus`/`HotbarMinus`);
                 // zoom is only changed by the View Zoom keys or the settings screen.
                 // c2058 — `PlayerInput.ScrollWheelDelta` (`PlayerInput.cs:898-
@@ -1660,7 +1793,17 @@ impl ApplicationHandler for App {
                     // slot. The request buffers (`Select`); the apply runs
                     // on the player tick (`selectedItemState.Update`). The
                     // 12 cue plays at the request (`Select`, `:506`).
-                    self.apply_hotbar_wheel(step);
+                    // A09-0229 — `Player.cs:32085-32090`: `Select` runs ONCE
+                    // per player update from the summed `ScrollWheelDelta`
+                    // (`PlayerInput.cs:902`), so several notches in one frame
+                    // queue here and flush as one selection at the tick
+                    // (`flush_hotbar_wheel`): one sound 12, one AFK reset.
+                    // Only queue while the hotbar gate allows it (`:32083`),
+                    // so a paused/closed-gate frame cannot leave a stale notch
+                    // for the update after it reopens.
+                    if self.hotbar_wheel_allowed() {
+                        self.hotbar_wheel_pending += step;
+                    }
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
@@ -1956,24 +2099,10 @@ impl ApplicationHandler for App {
                     self.achievements_scrollbar_drag();
                     self.achievements_hover_tick();
                 }
-                // `UIDebugCommandsList`'s hover edges: the Back panel
-                // `FadedMouseOver` (`UIDebugCommandsList.cs:127-131`), the
-                // scrollbar handle (`UIScrollbar.cs:116-121`) and the two
-                // search-bar `UIImageButton`s (`UIImageButton.cs:58-62`,
-                // `UIWrappedSearchBar.cs:149,167-170`) each tick sound 12 once
-                // per hover-enter edge.
-                if self.debug_commands_open {
-                    self.debug_commands_hover_tick();
-                }
-                // `UIDebugLoadoutsList`'s hover edges — the commands twin: Back
-                // panel `FadedMouseOver` (`UIDebugLoadoutsList.cs:121-126`), the
-                // scrollbar handle (`UIScrollbar.cs:116-121`) and the two
-                // search-bar `UIImageButton`s (`UIImageButton.cs:58-62`,
-                // `UIWrappedSearchBar.cs:149,167-170`) each tick sound 12 once
-                // per hover-enter edge.
-                if self.debug_loadouts_open {
-                    self.debug_loadouts_hover_tick();
-                }
+                // A08-0186: the debug overlays' hover edges tick per frame in
+                // `frame/world.rs`'s `in_world_click_cluster` (like the
+                // bestiary), not only on `CursorMoved` (`UserInterface.Update`
+                // re-evaluates the hovered element every frame).
                 // Bug 17: the front-end hover edge — `FadedMouseOver`'s
                 // menu tick (`UICharacterSelect.cs:124`, `UIWorldSelect.cs:126`)
                 // fires once when the pointer enters an element. W4-g22
@@ -1993,11 +2122,12 @@ impl ApplicationHandler for App {
                     let (sw, sh) = self.hud_screen_size();
                     let screen = Vec2::new(sw, sh);
                     let pointer = self.hud_pointer();
-                    let hit = crate::ui::emotes::card_at(
+                    let hit = crate::ui::emotes::card_at_detached(
                         screen,
                         pointer,
                         &self.emotes.groups,
                         self.emotes.scroll,
+                        self.emotes.scrollbar_state.detached(),
                     );
                     if hit != self.emotes.hover {
                         if hit.is_some() {
@@ -2006,6 +2136,11 @@ impl ApplicationHandler for App {
                         self.emotes.hover = hit;
                     }
                     let panel = crate::ui::emotes::panel_rect(screen, true);
+                    // A08-0121: `UIList.Recalculate` -> `SetView`
+                    // (`UIList.cs:132-138`, `UIScrollbar.cs:72-78`) re-clamps
+                    // the live view every frame; keep the wheel's own field in
+                    // sync before the hover/drag/click paths read it.
+                    self.clamp_emote_scroll();
                     // `UIEmotesMenu.FadedMouseOver`/`FadedMouseOut`
                     // (`UIEmotesMenu.cs:311-322`): the Back panel plays sound 12
                     // on its hover-enter edge, and the `*0.8` restore sticks
@@ -2149,6 +2284,25 @@ impl App {
             .any(|k| crate::input_map::parse_key(k) == Some(code))
     }
 
+    /// Legacy-menu Back (`flag5` = `UILinkPointNavigator.Shortcuts.
+    /// BackButtonInUse`, `Main.cs:49785`): the rebindable `Inventory` trigger.
+    /// The `KeyboardUI` profile is active while `Main.gameMenu &&
+    /// !WritingText` (`PlayerInput.cs:1506-1510`); on the four text-entry
+    /// pages (`Menu::editing_text`) `WritingText` clears the pressed-key list
+    /// (`:1516-1519`), so the literal Escape remains the Back key there via
+    /// `inputTextEscape` (`Main.cs:20357`). The in-world keybinds screen is
+    /// `IngameFancyUI` (`Main.gameMenu == false`) and keeps the gameplay
+    /// `Keyboard` row. A08-0252.
+    pub(crate) fn menu_back(&self, code: KeyCode) -> bool {
+        if self.menu.as_ref().is_some_and(|m| m.editing_text()) {
+            return code == KeyCode::Escape;
+        }
+        if self.menu.as_ref().is_some_and(|m| m.in_game_keybinds) {
+            return self.is_bound(crate::input_map::Action::Inventory, code);
+        }
+        self.is_bound_ui(crate::input_map::Action::Inventory, code)
+    }
+
     /// The mouse half of [`Self::is_bound`]: is `button` the row's bind?
     /// `PlayerInput.KeyboardInput` joins `MouseKeys` into the scanned list
     /// (`PlayerInput.cs:1511-1539`), so `Mouse1`-`Mouse5` match a row like a key.
@@ -2187,13 +2341,67 @@ impl App {
 
     /// `UIElement.LeftMouseDown`: the controls subscribed to
     /// `OnLeftMouseDown` activate on the PRESS edge, not the release
-    /// `ClickEvent`. Only the Workshop publish-info form has such controls
-    /// outside the scrollbar (`AWorkshopPublishInfoState.cs:172` Preview,
-    /// `:396` Publicity, `:428` Tag, `:216` Disclaimer).
+    /// `ClickEvent`. The Workshop publish-info form has such controls
+    /// (`AWorkshopPublishInfoState.cs:172` Preview, `:396` Publicity, `:428`
+    /// Tag, `:216` Disclaimer), and so do the two workshop list screens'
+    /// Publish buttons (`UIIconTextButton.LeftMouseDown`, `UIIconTextButton.cs:
+    /// 103-107`, A08-0211).
     fn front_press_click(&mut self) {
         let (sw, sh) = self.front_screen_size();
         let screen = Vec2::new(sw, sh);
         let mouse = self.front_pointer();
+        // A08-0211 — the Publish buttons of the two workshop list screens are
+        // `UIIconTextButton`s: their `LeftMouseDown` plays 12 on the PRESS edge
+        // (`UIIconTextButton.cs:103-107`), while the `OnLeftClick` handlers
+        // (`PublishButtonClick_Import*`, `UIWorkshopPublish*ListItem.cs`)
+        // play nothing. The body double-click (`OnLeftDoubleClick`) hits
+        // `PART_BODY`/`PART_ICON`, never `PART_ACTION`, so it stays silent.
+        let publish_button_pressed = match self.front.as_ref() {
+            Some(crate::app::flow::FrontScreen::WorkshopPublishPacks(state)) => {
+                use crate::ui::workshop_publish;
+                let rows = state.rows().len();
+                let l = workshop_publish::list_layout(screen, rows, 82.0);
+                let lookups = &self.lookups;
+                workshop_publish::hit_element(
+                    &l,
+                    lookups,
+                    "UI.WorkshopSelectResourcePackToPublishMenuTitle",
+                    rows,
+                    82.0,
+                    state.scroll,
+                    |rr, i| workshop_publish::pack_action_rect(lookups, rr, i),
+                    |rr, i| workshop_publish::pack_icon_rect(lookups, rr, i),
+                    mouse,
+                )
+            }
+            Some(crate::app::flow::FrontScreen::WorkshopPublishWorlds(state)) => {
+                use crate::ui::workshop_publish;
+                let rows = state.worlds.len();
+                let l = workshop_publish::list_layout(screen, rows, 82.0);
+                let lookups = &self.lookups;
+                workshop_publish::hit_element(
+                    &l,
+                    lookups,
+                    "UI.WorkshopSelectWorldToPublishMenuTitle",
+                    rows,
+                    82.0,
+                    state.scroll,
+                    |rr, i| workshop_publish::world_action_rect(lookups, rr, i),
+                    |rr, i| workshop_publish::world_icon_rect(lookups, rr, i),
+                    mouse,
+                )
+            }
+            _ => None,
+        };
+        if publish_button_pressed.is_some_and(|id| {
+            id >= crate::ui::workshop_publish::ROW_BASE
+                && (id - crate::ui::workshop_publish::ROW_BASE)
+                    % crate::ui::workshop_publish::ROW_PARTS
+                    == crate::ui::workshop_publish::PART_ACTION
+        }) {
+            self.audio.play_menu("Menu_Tick");
+            return;
+        }
         let click = match self.front.as_ref() {
             Some(crate::app::flow::FrontScreen::WorkshopPublishInfo { state, .. }) => {
                 let tag_count = state.tags.len();
@@ -2390,7 +2598,7 @@ impl App {
     /// `WritingText = true`; the connecting overlay branch `:49948-49985` does
     /// not) keep the Keyboard profile, so Space stays text instead of
     /// `MouseLeft`.
-    fn menu_front_writing_text(&self) -> bool {
+    pub(crate) fn menu_front_writing_text(&self) -> bool {
         if let Some(front) = self.front.as_ref() {
             return matches!(front, crate::app::flow::FrontScreen::Keyboard(_));
         }
@@ -2452,6 +2660,9 @@ impl App {
                     self.sync_controls_binds();
                     return true;
                 }
+                // A08-0340 / `PlayerInput.cs:1698`: a mode mismatch still ran
+                // `FixDerpedRebinds`; push any Keyboard trio repair live.
+                self.sync_controls_binds();
             }
         }
         false
@@ -2487,6 +2698,28 @@ impl App {
                 // The manage-controls panel's scrollbar/slider drag latches
                 // (the world arm's twin).
                 self.ingame_options.controls.release_drag();
+                // A08-0034/A08-0035 — the debug overlays' `OnLeftClick` arms
+                // fire on the release (`UserInterface.cs:247-255`); the world
+                // arm's `ui_left_release` is set in the MouseInput handler,
+                // which this menu branch bypasses.
+                if self.debug_commands_open {
+                    self.ui_left_release = true;
+                    self.handle_debug_commands_clicks();
+                    self.ui_left_release = false;
+                }
+                if self.debug_loadouts_open {
+                    self.ui_left_release = true;
+                    self.handle_debug_loadouts_clicks();
+                    self.ui_left_release = false;
+                }
+                // A08-0192 — the achievements overlay's `OnLeftClick` arms
+                // (`GoBackClick`/`FilterList`) also fire on the release
+                // (`UserInterface.cs:247-255`) while the legacy menu is live.
+                if self.achievements_open {
+                    self.ui_left_release = true;
+                    self.handle_achievements_clicks();
+                    self.ui_left_release = false;
+                }
             }
             if pressed {
                 // `UIManageControls` opened from the Controls page (`Main.cs:
@@ -2676,12 +2909,16 @@ impl App {
                     live_rect,
                 );
                 // Press-driven screens have no `ClickEvent` subscriber in
-                // C# (`OnLeftMouseDown` only): the release never activates
-                // them a second time (c1153).
-                if !front_activates_on_press(self.front.as_ref())
-                    && front_release_should_click(self.pointer_event)
-                {
-                    self.handle_front_click();
+                // C# (`OnLeftMouseDown` only) except the Advanced tab's
+                // secret-seeds cell (`OnLeftClick`, A08-0210): the release
+                // never re-runs the press table, but a release Click over the
+                // pressed cell still reaches `release_click`.
+                if front_release_should_click(self.pointer_event) {
+                    if !front_activates_on_press(self.front.as_ref()) {
+                        self.handle_front_click();
+                    } else {
+                        self.handle_front_release_click();
+                    }
                 }
             }
             return true;
@@ -2755,8 +2992,13 @@ impl App {
         // `MaxWorldViewSize` (`:11117-11125`). The port has no XNA/FNA switch;
         // a wgpu adapter whose 2D texture limit reaches 4096 stands in for
         // `IsProfileSupported(HiDef)`.
+        // A09-0230 — `GraphicsAdapter.DefaultAdapter.CurrentDisplayMode`
+        // (`Main.cs:11118`) is the primary display, not the monitor the
+        // window currently sits on (same source as `ingame_options::
+        // max_screen_size`).
         let monitor = window
-            .current_monitor()
+            .primary_monitor()
+            .or_else(|| window.current_monitor())
             .map(|m| {
                 let s = m.size();
                 (s.width, s.height)
@@ -2766,8 +3008,12 @@ impl App {
             .gpu
             .as_ref()
             .is_some_and(|g| g.adapter.limits().max_texture_dimension_2d >= 4096);
-        let max_screen =
-            selected_graphics_profile(SUPPORT_4K, adapter_supports_hidef, monitor).max_screen();
+        let max_screen = selected_graphics_profile(
+            self.settings.support_4k(),
+            adapter_supports_hidef,
+            monitor,
+        )
+        .max_screen();
         // `Main.SetDisplayMode` (`Main.cs:68160-68171`): BOTH axes are masked
         // even (`width &= 0x7FFFFFFE`, `height &= 0x7FFFFFFE`) around the max
         // clamp (`maxScreenW/H`), the proportional over-cap pre-clamp and the
@@ -2821,8 +3067,19 @@ impl App {
         if gpu.size != size {
             gpu.resize(size);
         }
+        // A06-0090 / `Main.SetDisplayMode` (`Main.cs:68230-68265`): when the
+        // display size/shape actually changes, C# finishes with
+        // `Lighting.Initialize()` (`Lighting.cs:89-98`) -> `NewEngine.Rebuild()`
+        // (`LightingEngine.cs:240-247`): the processed areas are emptied, the
+        // 4-state cycle restarts at MinimapUpdate and both light maps are
+        // replaced (fresh default water-decay slots / blur RNG).
+        let resolution_changed =
+            gpu.config.width != target.width || gpu.config.height != target.height;
         gpu.config.width = target.width;
         gpu.config.height = target.height;
+        if resolution_changed {
+            self.light.rebuild();
+        }
     }
 
     /// `Player.cs:25190-25197`: `Main.mapFullscreenScale *= 1 + (delta/120) *
@@ -2850,6 +3107,19 @@ impl App {
         let pending = std::mem::take(&mut self.map_wheel_pending);
         if pending != 0.0 && self.map.as_ref().is_some_and(|m| m.open) {
             self.map_wheel_zoom(pending / crate::ui::char_select::WHEEL_STEP);
+        }
+    }
+
+    /// A09-0229 — the per-update half of the hotbar wheel arm
+    /// (`Player.cs:32085-32090`, `:25384-25391`): `Select` runs once per
+    /// `Player.Update` from the summed `PlayerInput.ScrollWheelDelta`
+    /// (`PlayerInput.cs:902`). The queued frame total flushes here as ONE
+    /// selection (one sound 12, one AFK reset); a closed gate
+    /// (`hotbar_wheel_allowed`) consumes the queue without selecting.
+    pub(crate) fn flush_hotbar_wheel(&mut self) {
+        let pending = std::mem::take(&mut self.hotbar_wheel_pending);
+        if pending != 0 {
+            self.apply_hotbar_wheel(pending);
         }
     }
 
@@ -2911,7 +3181,7 @@ impl App {
         // `Player.cs:482`: `player.inventory[item].IsAir` — the REAL flag
         // (a12-s34-4), not `false`.
         let item_is_air = self.inventory.get(target).is_some_and(|s| s.is_air());
-        if self.selection.select(self.selected, target, item_is_air) {
+        if self.selection.select(self.selected, target as i32, item_is_air) {
             self.audio.play_menu("Menu_Tick");
         }
         // `Select`'s afk resets (`Player.cs:499-500`) sit PAST the `:482-485`
@@ -2922,6 +3192,29 @@ impl App {
                 p.afk_counter_for_kiting = 0;
             }
         }
+    }
+
+    /// A08-0121 — `UIList.DrawSelf`/`Recalculate` -> `SetView`
+    /// (`UIList.cs:132-138`, `UIScrollbar.cs:72-78`): clamp the wheel's
+    /// `emotes.scroll` to the live `[0, maxScroll]` (a no-op when closed).
+    fn clamp_emote_scroll(&mut self) {
+        if !self.emotes.menu_open {
+            return;
+        }
+        let (sw, sh) = self.hud_screen_size();
+        let panel = crate::ui::emotes::panel_rect(Vec2::new(sw, sh), true);
+        let can_scroll = crate::ui::emotes::scrollbar_attaches(&self.emotes.groups, &panel);
+        // A08-0323: `UIEmotesMenu.Recalculate`'s attach machine
+        // (`UIEmotesMenu.cs:285-303`): attached -> !CanScroll detaches and
+        // widens the list to `Width(0, 1)` until a later re-attach.
+        self.emotes.scrollbar_state = self.emotes.scrollbar_state.recalc(can_scroll);
+        let list = crate::ui::emotes::list_rect_detached(
+            &panel,
+            self.emotes.scrollbar_state.detached(),
+        );
+        let max = crate::ui::emotes::max_scroll(&self.emotes.groups, &list);
+        let scroll = self.emotes.scroll;
+        self.emotes.scroll_to(scroll, max);
     }
 
     /// The emote wheel's `UIList` rect when the pointer is over it, else
@@ -2940,7 +3233,11 @@ impl App {
         let (sw, sh) = self.hud_screen_size();
         let panel = crate::ui::emotes::panel_rect(Vec2::new(sw, sh), true);
         let attached = crate::ui::emotes::scrollbar_attaches(&self.emotes.groups, &panel);
-        let list = crate::ui::emotes::list_rect(&panel, attached);
+        // A08-0323: the detached `Width(0, 1)` list is the wheel's target too.
+        let list = crate::ui::emotes::list_rect_detached(
+            &panel,
+            self.emotes.scrollbar_state.detached(),
+        );
         let mouse = self.hud_pointer();
         let over_bar = attached
             && crate::ui::in_rect(mouse, crate::ui::emotes::scrollbar_rect(&panel));
@@ -2972,7 +3269,7 @@ impl App {
         // `Player.cs:482`: `player.inventory[item].IsAir` — the real flag
         // (a12-s34-4), read from the grid the digit resolves into.
         let item_is_air = self.inventory.get(slot).is_some_and(|s| s.is_air());
-        if self.selection.select(self.selected, slot, item_is_air) {
+        if self.selection.select(self.selected, slot as i32, item_is_air) {
             self.audio.play_menu("Menu_Tick");
         }
         // `SelectedItemState.Select`'s local arm (`Player.cs:499-500`): every
@@ -3099,7 +3396,13 @@ impl App {
             let (ctrl_held, _, alt_held) = self.text_modifiers();
             let edit_chord = ctrl_held && !alt_held;
             match code {
-                KeyCode::Enter | KeyCode::NumpadEnter if !edit_chord => {
+                // A09-0046/0047 / `Main.cs:18599-18615`, `:20347-20363`: Enter,
+                // Escape and Backspace belong to the IME while a composition is
+                // active (`imeCompositionActive` consumes them in the key
+                // queue, and the escape/backspace arms carry
+                // `!imeCompositionActive`); the chat stays open and the keys
+                // fall through as inert.
+                KeyCode::Enter | KeyCode::NumpadEnter if !edit_chord && !self.ime_composition => {
                     // `DoUpdate_HandleChat` (`Main.cs:18616-18630`): the
                     // width trim runs BEFORE the Enter branch; sound 12 plays
                     // only when the trimmed line differs from the old text.
@@ -3222,42 +3525,63 @@ impl App {
                                         .push((server.slot_name(slot), pve, pvp));
                                 }
                             }
-                            // Audit 4 c25349 — the `/bossdamage` report
-                            // (`BossDamageCommand.cs:11-25`) reads
-                            // `NPCDamageTracker.RecentAttempts()`.
-                            let reports = self
-                                .npc_damage_trackers
-                                .recent_reports(&self.player_name);
-                            self.chat.boss_damage_reports = reports;
-                            // The chat commands draw the bare `Main.rand`
-                            // stand-in (the C# chat path runs outside every
-                            // swap); they also read the player state
-                            // (`DeathCommand`'s counters).
-                            self.chat.send_with(
-                                &text,
-                                &name,
-                                self.rngs.global(),
-                                &mut self.emotes,
-                                self.player.as_ref(),
-                            );
-                            // `ChatHelper.DisplayMessage`'s author arm
-                            // (`ChatHelper.cs:86-87`): the Say path's bare
-                            // text arms the local player's overhead.
-                            if let Some((msg, color)) = self.chat.pending_overhead.take() {
-                                if let Some(p) = self.player.as_mut() {
-                                    crate::ui::chat_overhead::arm_overhead(p, &msg, color);
+                            // A09-0149 — the host's own `/bossdamage` runs on
+                            // the server (`BossDamageCommand.cs:11-25`): each
+                            // finished attempt's report goes to every ACTIVE
+                            // player slot (`SendChatMessageToClient`), rendered
+                            // for that recipient, not broadcast once with the
+                            // host's own name.
+                            let host_boss_damage = matches!(
+                                &self.net,
+                                crate::app::NetRole::Host(_)
+                            ) && crate::chat::outgoing_command(&text).0 == "BossDamage";
+                            if host_boss_damage {
+                                let role = std::mem::replace(
+                                    &mut self.net,
+                                    crate::app::NetRole::Off,
+                                );
+                                if let crate::app::NetRole::Host(server) = &role {
+                                    self.host_broadcast_boss_damage(server);
                                 }
-                            }
-                            // `RockPaperScissorsCommand`/`EmojiCommand`
-                            // (`:23`/`:81`):
-                            // `EmoteBubble.CheckForNPCsToReactToEmoteBubble`
-                            // runs right after the local bubble; the monitor
-                            // recorded the bubble's emote id for this drain.
-                            // A host's `91` fan-out is queued by
-                            // `EmoteSystem::new_bubble` (`EmoteBubble.cs:89-92`,
-                            // A08-0012).
-                            if self.chat.pending_npc_emote_react.take().is_some() {
-                                self.check_npcs_react_to_emote(self.local_id as u8);
+                                self.net = role;
+                            } else {
+                                // Audit 4 c25349 — the `/bossdamage` report
+                                // (`BossDamageCommand.cs:11-25`) reads
+                                // `NPCDamageTracker.RecentAttempts()`.
+                                let reports = self
+                                    .npc_damage_trackers
+                                    .recent_reports(&self.player_name);
+                                self.chat.boss_damage_reports = reports;
+                                // The chat commands draw the bare `Main.rand`
+                                // stand-in (the C# chat path runs outside every
+                                // swap); they also read the player state
+                                // (`DeathCommand`'s counters).
+                                self.chat.send_with(
+                                    &text,
+                                    &name,
+                                    self.rngs.global(),
+                                    &mut self.emotes,
+                                    self.player.as_ref(),
+                                );
+                                // `ChatHelper.DisplayMessage`'s author arm
+                                // (`ChatHelper.cs:86-87`): the Say path's bare
+                                // text arms the local player's overhead.
+                                if let Some((msg, color)) = self.chat.pending_overhead.take() {
+                                    if let Some(p) = self.player.as_mut() {
+                                        crate::ui::chat_overhead::arm_overhead(p, &msg, color);
+                                    }
+                                }
+                                // `RockPaperScissorsCommand`/`EmojiCommand`
+                                // (`:23`/`:81`):
+                                // `EmoteBubble.CheckForNPCsToReactToEmoteBubble`
+                                // runs right after the local bubble; the monitor
+                                // recorded the bubble's emote id for this drain.
+                                // A host's `91` fan-out is queued by
+                                // `EmoteSystem::new_bubble` (`EmoteBubble.cs:89-92`,
+                                // A08-0012).
+                                if self.chat.pending_npc_emote_react.take().is_some() {
+                                    self.check_npcs_react_to_emote(self.local_id as u8);
+                                }
                             }
                         }
                     }
@@ -3361,10 +3685,11 @@ impl App {
                     // `ClosePlayerChat` + `chatRelease = false`.
                     self.audio.play_menu("Menu_Close");
                 }
-                KeyCode::Escape if !edit_chord => {
+                KeyCode::Escape if !edit_chord && !self.ime_composition => {
                     // `Main.cs:18612-18615`: Escape only clears
                     // `drawingPlayerChat`; `Main.chatText` keeps its contents
-                    // (a later `OpenPlayerChat` calls `clrInput`).
+                    // (a later `OpenPlayerChat` calls `clrInput`), and an
+                    // active IME composition keeps the chat open (A09-0046).
                     self.chat.open = false;
                     self.chat.reset_offset();
                 }
@@ -3374,9 +3699,10 @@ impl App {
                 // advances the offset (K8-13b).
                 KeyCode::ArrowUp | KeyCode::ArrowDown => {}
                 KeyCode::Backspace => {
-                    // `Main.GetInputText`'s press edge (`:20108`): one pop,
-                    // then the per-update repeat machine (K8-21).
-                    if self.chat.backspace_press() {
+                    // `Main.GetInputText`'s press edge (`:20388`): one pop, then
+                    // the per-update repeat machine (K8-21) — both gated on
+                    // `!imeCompositionActive` (A09-0047).
+                    if !self.ime_composition && self.chat.backspace_press() {
                         self.audio.play_menu("Menu_Tick");
                     }
                 }
@@ -3480,7 +3806,7 @@ impl App {
     /// `imeCompositionStringColor` after the parsed chat text / at the sign
     /// caret; `Commit` inserts the committed text into `Main.chatText` (or the
     /// open sign keyboard session) and clears the preedit; `Disabled` drops it.
-    fn chat_ime_event(&mut self, ime: Ime) {
+    pub(crate) fn chat_ime_event(&mut self, ime: Ime) {
         match ime {
             Ime::Preedit(text, _) => {
                 self.chat.ime_composition = text;
@@ -3491,10 +3817,56 @@ impl App {
                     return;
                 }
                 if self.chat.open {
+                    // A09-0231 — `Main.DoUpdate_HandleChat` (`Main.cs:18616-
+                    // 18630`): the width trim runs before the change check and
+                    // sound 12 plays only when the post-trim line differs from
+                    // the pre-edit text (same tail as `chat_input_key`).
+                    let before = self.chat.text.clone();
                     self.chat.text.push_str(&text);
                     self.chat.text_dirty = true;
-                } else if self.sign_editing() {
+                    self.trim_chat_input_now();
+                    if self.chat.text != before {
+                        self.audio.play_menu("Menu_Tick");
+                    }
+                } else if matches!(
+                    self.front,
+                    Some(crate::app::flow::FrontScreen::Keyboard(_))
+                ) {
+                    // A09-0048 / `UIVirtualKeyboard.cs:823-824`: every virtual
+                    // keyboard session (sign, chest rename, names, seeds)
+                    // handles IME through `PlayerInput.WritingText = true`.
                     self.sign_ime_commit(&text);
+                } else if self.sign_inline.is_some() {
+                    // A10-0068 — the inline sign editor's `GetInputText`
+                    // (`Main.cs:20068`): committed glyphs append to `npcChatText`.
+                    let clean: String =
+                        text.chars().filter(|ch| !ch.is_control()).collect();
+                    self.npc_chat_text.push_str(&clean);
+                } else if self.journey.search_writing && self.journey_search_drawn() {
+                    // A09-0048 / `UISearchBar.cs:150-151`: the focused search
+                    // bars enable IME and route the committed glyphs into
+                    // `actualContents` (`Main.GetInputText`, `UISearchBar.cs:155`).
+                    self.journey.search = search_ime_commit(&self.journey.search, &text);
+                } else if crate::ui::crafting::search_focused() {
+                    let current = crate::ui::crafting::search_actual_contents();
+                    crate::ui::crafting::set_search_text(&search_ime_commit(&current, &text));
+                } else if self.bestiary_open && self.bestiary_ui.search.bar.is_writing_text {
+                    let current = self.bestiary_ui.search.bar.actual_contents.clone();
+                    self.bestiary_search_set_text(&search_ime_commit(&current, &text));
+                } else if self.menu.as_ref().is_some_and(|m| m.editing_text()) {
+                    // A09-0048 / `Main.cs:49892-49893`, `:50015-50016`,
+                    // `:52112-52113`, `:52274-52275`: the legacy IP/port/password
+                    // pages run `GetInputText` with `WritingText = true`.
+                    if let Some(m) = self.menu.as_mut() {
+                        for ch in text.chars() {
+                            if !ch.is_control() {
+                                m.character(ch);
+                            }
+                        }
+                    }
+                    if let Some(cue) = self.menu.as_mut().and_then(|m| m.take_cue()) {
+                        self.audio.play_menu(cue);
+                    }
                 }
             }
             Ime::Enabled => {}
@@ -3504,12 +3876,13 @@ impl App {
         }
     }
 
-    /// Inserts a committed IME string into the open sign keyboard session —
-    /// `Main.GetInputText`'s typed-char queue (`Main.cs:20067-20083`,
-    /// `UIVirtualKeyboard.cs:827`) — then syncs it into `Main.npcChatText`
-    /// (`CopyTextToSign`, `UIVirtualKeyboard.cs:1049-1059`). Only the sign
-    /// editor parks its textbox off-screen (`KeyboardTail::SignEdit`), so the
-    /// committed glyphs land in the dialog text the panel draws.
+    /// Inserts a committed IME string into the open virtual-keyboard session
+    /// (sign, chest rename, names, seeds) — `Main.GetInputText`'s typed-char
+    /// queue (`Main.cs:20067-20083`, `UIVirtualKeyboard.cs:827`) — then syncs
+    /// it into `Main.npcChatText` (`CopyTextToSign`/`CopyTextToChest`,
+    /// `UIVirtualKeyboard.cs:1049-1067`). A09-0048: every `FrontScreen::Keyboard`
+    /// sets `PlayerInput.WritingText = true` and runs `HandleIME`
+    /// (`UIVirtualKeyboard.cs:823-824`), not only the sign editor.
     fn sign_ime_commit(&mut self, text: &str) {
         let typed: Vec<u32> = text
             .chars()
@@ -3530,28 +3903,44 @@ impl App {
         self.keyboard_sync_chat_text();
     }
 
-    /// Pushes the live chat / sign IME state to the window:
-    /// `set_ime_allowed(true)` while either input is open (so winit delivers
-    /// `Ime::Preedit`/`Commit`), the `SetIMEPanelAnchor` position through
-    /// `set_ime_cursor_area` — the chat input's (`Main.cs:42061-42062`:
-    /// `(88 + x, screenHeight - 36)`, logical × HUD `UIScale`) or the sign
-    /// editor's (`NPCChatPanel.cs:253`: `vector2 + (0, 54)`, recorded by
-    /// `ui::npc_chat::draw_panel` on `App::sign_ime_anchor`) — and the
-    /// release when both close.
+    /// `Main.HandleIME`'s `PlayerInput.WritingText` source (`Main.cs:41994`):
+    /// any live text editor enables the IME — the chat, a virtual-keyboard
+    /// session (sign/chest/name/seed), a focused search bar or a legacy
+    /// IP/port/password page (A09-0048).
+    fn ime_text_active(&self) -> bool {
+        self.text_input_active()
+            || self.sign_inline.is_some() // A10-0068 — `Main.InputTextSign` (`Main.cs:20066-20067`)
+            || matches!(
+                self.front,
+                Some(crate::app::flow::FrontScreen::Keyboard(_))
+            )
+            || self.menu.as_ref().is_some_and(|m| m.editing_text())
+    }
+
+    /// Pushes the live IME state to the window: `set_ime_allowed(true)` while
+    /// any text editor is open (so winit delivers `Ime::Preedit`/`Commit`),
+    /// the `SetIMEPanelAnchor` position through `set_ime_cursor_area` — the
+    /// chat input's (`Main.cs:42061-42062`: `(88 + x, screenHeight - 36)`,
+    /// logical × HUD `UIScale`) or the in-world keyboard editor's
+    /// (`NPCChatPanel.cs:253`: `vector2 + (0, 54)`, recorded by
+    /// `ui::npc_chat::draw_panel`; A08-0309 / `ChestUI.cs:163`: chest rename
+    /// `vector + (0, 56)`, recorded by `ui::chest::draw` — both on
+    /// `App::sign_ime_anchor`) — and the release when every editor closes.
     fn sync_chat_ime(&mut self) {
         let Some(window) = self.window.as_ref() else {
             return;
         };
-        let sign_editing = self.sign_editing();
-        if self.chat.open || sign_editing {
+        if self.ime_text_active() {
             if !self.chat.ime_allowed {
                 self.chat.ime_allowed = true;
                 window.set_ime_allowed(true);
             }
             let anchor = if self.chat.open {
                 self.chat.ime_anchor
-            } else {
+            } else if self.sign_editing() || self.chest_editing() {
                 self.sign_ime_anchor
+            } else {
+                None
             };
             if let Some((x, y)) = anchor {
                 let s = self.hud_ui_scale();
@@ -3584,6 +3973,7 @@ impl App {
     fn chat_can_open(&self) -> bool {
         self.menu.is_none()
             && self.front.is_none()
+            && self.sign_inline.is_none() // `!editSign` (`Main.cs:18548`), A10-0068
             && !self.ingame_options.open
             && !self.capture.interface.active
             && !self.achievements_open
@@ -3861,12 +4251,141 @@ impl App {
         }
     }
 
+    /// A10-0068 — the short-screen inline sign editor's per-frame
+    /// `Main.GetInputText(npcChatText, allowMultiLine: true)` pass
+    /// (`Main.InputTextSign`, `Main.cs:20062-20079`): the held-Backspace /
+    /// press-edge machine (`Main.cs:20369-20392`) over `App::npc_chat_text`
+    /// while `App::sign_inline` is live. The twin of [`Self::front_keyboard_tick`].
+    pub(crate) fn sign_inline_tick(&mut self) {
+        if self.sign_inline.is_none() || !self.window_focused {
+            return;
+        }
+        let held = self.physical_keys.contains(&KeyCode::Backspace);
+        let old = self.sign_inline.as_ref().is_some_and(|s| s.held);
+        if !held && !old {
+            return;
+        }
+        let ime = self.ime_composition;
+        let keys = crate::ui::keyboard::InputKeys {
+            backspace: held,
+            backspace_old: old,
+            ime_composition: ime,
+            ..Default::default()
+        };
+        let mut field = crate::ui::keyboard::TextField::new(&self.npc_chat_text, usize::MAX);
+        let Some(inline) = self.sign_inline.as_mut() else {
+            return;
+        };
+        let (result, _) = crate::ui::keyboard::get_input_text_with_ime(
+            &mut field,
+            &keys,
+            &mut inline.repeat,
+            "",
+            true, // `allowMultiLine: true` (`Main.cs:20068`)
+            ime,
+        );
+        inline.held = held;
+        self.npc_chat_text = result.text;
+    }
+
+    /// A10-0068 — one winit key event over the short-screen inline sign
+    /// editor (`Main.InputTextSign`, `Main.cs:20062-20079`): the
+    /// `Main.GetInputText(npcChatText, allowMultiLine: true)` edit pass
+    /// (`Main.cs:20068`, the Ctrl/Shift clipboard chords + typed queue), then
+    /// Enter appends `'\n'` (`:20069-20073`, the byte-10 append) and Escape
+    /// cancels through `InputTextSignCancel` (`:20074-20077`). Backspace is
+    /// owned by [`Self::sign_inline_tick`]; `repeat` events only feed typed
+    /// characters.
+    pub(crate) fn sign_inline_key(&mut self, code: KeyCode, text: Option<&str>, repeat: bool) {
+        if code == KeyCode::Backspace {
+            return;
+        }
+        let (control, shift, alt) = self.text_modifiers();
+        let edge = !repeat;
+        let mut typed = Vec::new();
+        if !control || alt {
+            if let Some(text) = text {
+                for ch in text.chars() {
+                    if !ch.is_control() {
+                        typed.push(ch as u32);
+                    }
+                }
+            }
+        }
+        let shortcut = input_text_shortcut(control, alt, shift, edge, code);
+        if !typed.is_empty() || shortcut {
+            let keys = crate::ui::keyboard::InputKeys {
+                control,
+                alt,
+                shift,
+                backspace: false,
+                backspace_old: false,
+                z_pressed: control && !alt && edge && code == KeyCode::KeyZ,
+                x_pressed: control && !alt && edge && code == KeyCode::KeyX,
+                c_pressed: control && !alt && edge && code == KeyCode::KeyC,
+                v_pressed: control && !alt && edge && code == KeyCode::KeyV,
+                insert_pressed: edge && code == KeyCode::Insert,
+                delete_pressed: edge && code == KeyCode::Delete,
+                typed,
+                ime_composition: self.ime_composition,
+            };
+            let paste = (control && !alt && edge && code == KeyCode::KeyV)
+                || (shift && edge && code == KeyCode::Insert);
+            let clipboard = if paste {
+                crate::ui::clipboard::get_text().unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let mut field =
+                crate::ui::keyboard::TextField::new(&self.npc_chat_text, usize::MAX);
+            // A scratch repeat: the held-Backspace machine belongs solely to
+            // `sign_inline_tick` (the event pass must not reset it).
+            let mut scratch_repeat = crate::ui::keyboard::BackspaceRepeat::default();
+            let (result, copy) = crate::ui::keyboard::get_input_text_with_ime(
+                &mut field,
+                &keys,
+                &mut scratch_repeat,
+                &clipboard,
+                true,
+                self.ime_composition,
+            );
+            if let Some(copy) = copy {
+                crate::ui::clipboard::set_text(&copy);
+            }
+            self.npc_chat_text = result.text;
+        }
+        if repeat {
+            return;
+        }
+        let (ctrl_held, _, alt_held) = self.text_modifiers();
+        if (ctrl_held && !alt_held) || self.ime_composition {
+            // `Main.cs:20309` skips the typed queue under Ctrl; the IME owns
+            // Enter/Escape while a composition is live (`imeCompositionActive`).
+            return;
+        }
+        if matches!(code, KeyCode::Enter | KeyCode::NumpadEnter) {
+            // `Main.cs:20069-20073`: `npcChatText += Encoding.ASCII.GetString(new byte[1] { 10 })`.
+            self.npc_chat_text.push('\n');
+        } else if code == KeyCode::Escape {
+            // `Main.cs:20074-20077`: `else if (inputTextEscape) InputTextSignCancel();`
+            let live = self.npc_chat_text.clone();
+            crate::signs::input_text_sign_cancel(self, &live);
+        }
+    }
+
     /// Winit auto-repeat routing (K8/L3-3): a repeated `Pressed` is still the
     /// held key, so it never runs a one-shot action (`Escape`/`M`/`Tab`/digits/
     /// `C`/smart). It only feeds the surfaces the C# counts every update — the
     /// text editors (`Main.GetInputText`/`keyString`, `Main.cs:20067-20083`)
     /// and the chat scrollback (`Main.cs:18322-18330`, polled per update).
     fn handle_repeat(&mut self, code: KeyCode, text: Option<&str>) {
+        if self.sign_inline.is_some() {
+            // A10-0068 — the inline sign editor's repeats feed the typed queue
+            // (`Main.GetInputText`, `Main.cs:20067-20083`); the held Backspace
+            // machine stays per-frame (`sign_inline_tick`), never OS repeat.
+            self.sign_inline_key(code, text, true);
+            return;
+        }
         if self.chat.open {
             // Winit repeats feed the same `GetInputText` typed queue; the
             // arrows and Backspace are per-update polls in
@@ -4044,12 +4563,71 @@ impl App {
         self.window_focused = focused;
         if !focused {
             self.reset_held_input();
+            // A09-0049 — `UserInterface.HandleClick` runs with `isDown = false`
+            // on the unfocused frame (`UserInterface.cs:247-258`,
+            // `PlayerInput.cs:1412-1416`): release the front pointer machine
+            // with the frozen pointer position and run the same release-click
+            // handler as `menu_front_mouse_left`'s release arm.
+            let pressed_id = self
+                .pointer
+                .last_down(crate::ui::pointer::PointerButton::Left);
+            let mouse = self.front_pointer();
+            let hit = self.front_hit();
+            let live_rect = self.front_press_rect(pressed_id);
+            let event = self
+                .pointer
+                .release_on_focus_loss(mouse, hit, live_rect);
+            self.pointer_event = None;
+            if self.front.is_some() && front_release_should_click(event) {
+                self.pointer_event = event;
+                // A08-0210: the press-activated Advanced tab's secret-seeds
+                // cell still receives the release `ClickEvent`.
+                if front_activates_on_press(self.front.as_ref()) {
+                    self.handle_front_release_click();
+                } else {
+                    self.handle_front_click();
+                }
+            }
             // The IME session dies with the window focus: drop the live
             // composition (`Main.imeCompositionActive` reads the now-empty
             // `CompositionString`, `Main.cs:20393`).
             self.ime_composition = false;
             self.chat.ime_composition.clear();
+        } else {
+            // A09-0232 — `PlayerInput.ResetInputsOnActiveStateChange` resets
+            // `MouseInfo`/`MouseInfoOld` (`PlayerInput.cs:512-513`) and the
+            // next `MouseInput` re-reads the real cursor (`:1418-1427`).
+            self.refresh_pointer_on_focus();
         }
+    }
+
+    /// A09-0232 — re-sample the real cursor on focus regain like
+    /// `PlayerInput.MouseInput` (`PlayerInput.cs:1418-1427`) so `mouse_pos`
+    /// does not stay at the pre-Alt-Tab point until winit sends a
+    /// `CursorMoved`. Keeps the deterministic-capture pointer guard of the
+    /// `CursorMoved` route.
+    fn refresh_pointer_on_focus(&mut self) {
+        if crate::env::mouse_pin().is_some() || crate::env::deterministic_pointer_park() {
+            return;
+        }
+        let p = {
+            let Some(window) = self.window.as_ref() else {
+                return;
+            };
+            let Some(cursor) = cursor_client_position(window) else {
+                return;
+            };
+            let client = window.inner_size();
+            let Some(gpu) = self.gpu.as_ref() else {
+                return;
+            };
+            cursor_to_backbuffer(
+                cursor,
+                (client.width, client.height),
+                (gpu.config.width, gpu.config.height),
+            )
+        };
+        self.mouse_pos = p;
     }
 
     /// `PlayerInput.MouseInput`'s focus gate (`PlayerInput.cs:1412-1416`):
@@ -4097,7 +4675,11 @@ impl App {
         }
         let held = self.physical_keys.contains(&KeyCode::Backspace);
         let old = self.text_backspace_old;
-        let fire = self.text_backspace_repeat.step(held, old);
+        // A09-0048 / `Main.cs:20369,20388`: `!imeCompositionActive` gates the
+        // held-Backspace repeat machine (reset arm while composing).
+        let fire = self
+            .text_backspace_repeat
+            .step_ime(held, old, self.ime_composition);
         self.text_backspace_old = held;
         if !fire {
             return;
@@ -4180,22 +4762,50 @@ impl App {
     /// card bodies are colour-only (`front_hit_sounds`) and stay silent. The
     /// old loop played a raw voice plus the single-voice pool on every hit.
     pub(crate) fn front_hover_tick(&mut self, hit: Option<u32>) {
+        // A08-0209 — `UIWorldListItem` wires every card button's `OnMouseOut`
+        // to `ButtonMouseOut` (`UIWorldListItem.cs:102/:110/:133/:143/:153`,
+        // `:321-324`), which clears `_buttonLabel` (`SetText("")`): the
+        // `UI.SeedCopied` latch is dropped when the pointer leaves the seed
+        // button (or the WorldSelect screen is no longer live).
+        if let Some(card) = self.world_seed_copied {
+            let on_seed_button = matches!(self.front, Some(crate::app::flow::FrontScreen::WorldSelect))
+                && hit
+                    == Some(crate::ui::world_select::seed_button_id(
+                        card,
+                        self.worlds.len(),
+                    ));
+            if !on_seed_button {
+                self.world_seed_copied = None;
+            }
+        }
         if hit != self.front_hover_hit {
             if let Some(h) = hit.filter(|&h| self.front_hit_sounds(h)) {
                 // c22138: CharCreation hover ids carry the +1000 base; the
                 // hair grid's 20..232 range ticks twice on enter
                 // (`UIHairStyleButton.cs:43-49` + `UIImageButton.cs:58-62`).
+                let disclaimer = |id: u32| {
+                    id == crate::ui::workshop_publish_info::HIT_DISCLAIMER
+                        || id == crate::ui::workshop_publish_info::HIT_DISCLAIMER_BODY
+                };
                 let ticks = if (1000..2000).contains(&h) {
                     crate::ui::char_creation::hover_tick_count(h - 1000)
-                } else if h == crate::ui::workshop_publish_info::HIT_DISCLAIMER {
-                    // c23484: the disclaimer's `OnMouseOver` handler plays 12
-                    // unconditionally (`AWorkshopPublishInfoState.cs:263-268`) and
-                    // the same GroupOptionButton's DrawSelf latch adds the hover
-                    // 12 again on the first drawn frame (`GroupOptionButton.cs:
-                    // 212-218`, `_hovered` set after the handler at `:259-263`):
-                    // entering HIT_DISCLAIMER plays TWO ticks; every other HIT_*
-                    // id keeps its single tick.
-                    2
+                } else if disclaimer(h) {
+                    // c23484 / A08-0398: the disclaimer's `OnMouseOver` handler
+                    // plays 12 unconditionally (`AWorkshopPublishInfoState.cs:
+                    // 263-268`) and the same GroupOptionButton's DrawSelf latch
+                    // adds the hover 12 again on the first drawn frame
+                    // (`GroupOptionButton.cs:212-218`, `_hovered` set after the
+                    // handler at `:259-263`): entering from outside plays TWO
+                    // ticks. The button and its bottom-aligned 60-px child
+                    // (`:226-233`) are two GetElementAt targets, so crossing
+                    // `button.y+4` re-bubbles MouseOver (handler 12) while
+                    // `_soundedHover` stays latched: ONE tick on that internal
+                    // boundary. Every other HIT_* id keeps its single tick.
+                    if self.front_hover_hit.is_some_and(disclaimer) {
+                        1
+                    } else {
+                        2
+                    }
                 } else {
                     1
                 };
@@ -4212,6 +4822,16 @@ impl App {
             self.secret_seeds_hover_reclick(hit);
             self.front_hover_hit = hit;
         }
+        // A08-0298 — `UIScrollbar.DrawSelf`'s handle-hover latch
+        // (`UIScrollbar.cs:115-121`): the attached bar's `GetElementAt` identity
+        // is the whole 20x546 rect (`UIElement.cs:360-363`), so `hit` stays
+        // `SCROLLBAR` while crossing the track; sound 12 fires only on the
+        // handle's false->true edge (`:117-120`), independent of the bar id.
+        let handle_hover = self.front_select_scrollbar_handle_hovered();
+        if handle_hover && !self.front_scroll_handle_hover {
+            self.audio.play_menu("Menu_Tick");
+        }
+        self.front_scroll_handle_hover = handle_hover;
     }
 
     /// `DoUpdate_F9_ToggleLighting` (`Main.cs:18755-18770`): the Shift+F9
@@ -4244,6 +4864,91 @@ impl App {
         log::info!("light mode: {}", self.light_mode.label());
     }
 
+    /// `DoUpdate_F7_ToggleGraphicsDiagnostics` body (`Main.cs:18712-18724`):
+    /// sound 12 first, then Alt+TimeLogger (unported no-op) or the
+    /// `(drawDiag + 1) % 3` cycle clearing the net flag when non-zero.
+    fn f7_diagnostic_toggle(&mut self) {
+        self.audio.play_menu("Menu_Tick"); // `:18712` — BEFORE the state
+        // C# reads the LIVE `keyState` (`Main.cs:18713`); the
+        // raw physical set is the port's equivalent (`keys`
+        // prunes keys pressed while the chat is open).
+        let alt = self.physical_keys.contains(&KeyCode::AltLeft)
+            || self.physical_keys.contains(&KeyCode::AltRight);
+        if alt {
+            // `:18715` — `TimeLogger.ToggleLogging()`: the
+            // TimeLogger is unported (the render-target family
+            // deviation); the cue plays, the logging toggle
+            // is a no-op (ANALYSIS, W4-g21 batch 2).
+        } else {
+            self.draw_diag = (self.draw_diag + 1) % 3; // `:18719`
+            if self.draw_diag > 0 {
+                self.net_diag = false; // `:18720-18723`
+            }
+        }
+    }
+
+    /// `DoUpdate_F8_ToggleNetDiagnostics` body (`Main.cs:18740-18745`).
+    fn f8_diagnostic_toggle(&mut self) {
+        self.audio.play_menu("Menu_Tick"); // `:18740`
+        self.net_diag = !self.net_diag; // `:18741`
+        if self.net_diag {
+            self.draw_diag = 0; // `:18742-18745`
+        }
+    }
+
+    /// `DoUpdate_F10_ToggleFPS` body (`Main.cs:18778-18786`).
+    fn f10_diagnostic_toggle(&mut self) {
+        self.audio.play_menu("Menu_Tick"); // `:18778`
+        self.show_frame_rate = !self.show_frame_rate; // `:18779-18786`
+    }
+
+    /// A09-0233 — `Main.DoUpdate` polls F10/F9/F8/F7 once per accepted update
+    /// (`Main.cs:17427-17431`) against the live key state behind the release
+    /// latches (`:18706-18794`). The press/release edges in `diag_key` only
+    /// advance the latches when winit delivers a key event, so holding
+    /// F7/F8/F9/F10 across a chat/sign/chest gate reopening never fired in the
+    /// port; this per-tick pass re-arms on the gated frame and toggles on the
+    /// first ungated update, exactly like the C# else-arm.
+    pub(crate) fn poll_diag_key_latches(&mut self) {
+        let gated = !self.chat.open && !self.chest_editing() && !self.sign_editing();
+        // C# order (`Main.cs:17427-17431`): F10, F9, F8, F7.
+        if self.physical_keys.contains(&KeyCode::F10) && gated {
+            if self.frame_release {
+                self.f10_diagnostic_toggle();
+            }
+            self.frame_release = false;
+        } else {
+            self.frame_release = true;
+        }
+        let shift = self.physical_keys.contains(&KeyCode::ShiftLeft)
+            || self.physical_keys.contains(&KeyCode::ShiftRight);
+        let f9 = self.physical_keys.contains(&KeyCode::F9);
+        if shift && f9 && gated {
+            if self.rgb_release {
+                self.toggle_lighting_chord();
+            }
+            self.rgb_release = false;
+        } else {
+            self.rgb_release = true;
+        }
+        if self.physical_keys.contains(&KeyCode::F8) && gated {
+            if self.net_release {
+                self.f8_diagnostic_toggle();
+            }
+            self.net_release = false;
+        } else {
+            self.net_release = true;
+        }
+        if self.physical_keys.contains(&KeyCode::F7) && gated {
+            if self.draw_release {
+                self.f7_diagnostic_toggle();
+            }
+            self.draw_release = false;
+        } else {
+            self.draw_release = true;
+        }
+    }
+
     pub(crate) fn diag_key(&mut self, code: KeyCode, pressed: bool) {
         // `!drawingPlayerChat && !editSign && !editChest` (`:18708/:18736/:18774`):
         // the sign editor is the `KeyboardTail::SignEdit` front session
@@ -4268,23 +4973,7 @@ impl App {
             KeyCode::F7 => {
                 if pressed && gated {
                     if self.draw_release {
-                        self.audio.play_menu("Menu_Tick"); // `:18712` — BEFORE the state
-                        // C# reads the LIVE `keyState` (`Main.cs:18713`); the
-                        // raw physical set is the port's equivalent (`keys`
-                        // prunes keys pressed while the chat is open).
-                        let alt = self.physical_keys.contains(&KeyCode::AltLeft)
-                            || self.physical_keys.contains(&KeyCode::AltRight);
-                        if alt {
-                            // `:18715` — `TimeLogger.ToggleLogging()`: the
-                            // TimeLogger is unported (the render-target family
-                            // deviation); the cue plays, the logging toggle
-                            // is a no-op (ANALYSIS, W4-g21 batch 2).
-                        } else {
-                            self.draw_diag = (self.draw_diag + 1) % 3; // `:18719`
-                            if self.draw_diag > 0 {
-                                self.net_diag = false; // `:18720-18723`
-                            }
-                        }
+                        self.f7_diagnostic_toggle();
                     }
                     self.draw_release = false; // `:18726`
                 } else {
@@ -4295,11 +4984,7 @@ impl App {
             KeyCode::F8 => {
                 if pressed && gated {
                     if self.net_release {
-                        self.audio.play_menu("Menu_Tick"); // `:18740`
-                        self.net_diag = !self.net_diag; // `:18741`
-                        if self.net_diag {
-                            self.draw_diag = 0; // `:18742-18745`
-                        }
+                        self.f8_diagnostic_toggle();
                     }
                     self.net_release = false; // `:18747`
                 } else {
@@ -4310,8 +4995,7 @@ impl App {
             KeyCode::F10 => {
                 if pressed && gated {
                     if self.frame_release {
-                        self.audio.play_menu("Menu_Tick"); // `:18778`
-                        self.show_frame_rate = !self.show_frame_rate; // `:18779-18786`
+                        self.f10_diagnostic_toggle();
                     }
                     self.frame_release = false; // `:18788`
                 } else {
@@ -4419,6 +5103,66 @@ impl App {
             if debug_consumed {
                 return;
             }
+            // `Main.DoUpdate_F11_ToggleUI` (`Main.cs:18682-18704`): runs in
+            // `DoUpdate` BEFORE `DoUpdate_HandleInput` / `Player.Update`
+            // (`Main.cs:17431` precedes the pause gate `:17469`), so the
+            // options window does not pause it. The press latch flips
+            // `Main.hideUI` + plays sound 12.
+            if code == KeyCode::F11 {
+                self.toggle_hide_ui(true);
+            }
+            if self.can_pause_game() {
+                // A09-0050 — `Main.CanPauseGame` (`Main.cs:17469-17475,
+                // 17590-17605`): while paused `Main.Update` returns after
+                // `DoUpdate_WhilePaused` (`:17613-17642`), which reads ONLY
+                // `controlInv` and `controlCreativeMenu`; the loadout, smart,
+                // map-full and hotbar-digit arms of `Player.Update` never run
+                // (single-player: in-game options window, achievements, or
+                // autoPause + inventory/overlays).
+                self.release_inventory = true;
+                if self.creative_menu_bound(code) {
+                    self.toggle_creative_menu_key();
+                }
+                if self.is_bound(crate::input_map::Action::Inventory, code)
+                    && self.release_inventory
+                {
+                    self.inventory_press();
+                    self.release_inventory = false;
+                }
+                return;
+            }
+            // `TriggersSet.CopyInto` (`TriggersSet.cs:805-824`): the profile's
+            // `Loadout1`..`Loadout3`/`NextLoadout`/`PreviousLoadout` rows call
+            // `TrySwitchingLoadout(0..2)` / next / previous on the press edge
+            // (`JustBecameTrue`; repeats are filtered at the loop entry). The
+            // debug overlay moved to F12 so F1/F2/F3 reach these rows (c2118).
+            // A09-0051 — CopyInto (`Player.cs:24948`) runs before every other
+            // arm of `Player.Update`.
+            if self.profile_row_bound("Loadout1", code) {
+                let _ = self.try_switching_loadout(0);
+            }
+            if self.profile_row_bound("Loadout2", code) {
+                let _ = self.try_switching_loadout(1);
+            }
+            if self.profile_row_bound("Loadout3", code) {
+                let _ = self.try_switching_loadout(2);
+            }
+            if self.profile_row_bound("NextLoadout", code) {
+                if let Some(i) = self
+                    .player
+                    .as_ref()
+                    .map(|p| (p.current_loadout_index + 1) % p.loadouts.len())
+                {
+                    let _ = self.try_switching_loadout(i);
+                }
+            }
+            if self.profile_row_bound("PreviousLoadout", code) {
+                if let Some(i) = self.player.as_ref().map(|p| {
+                    (p.current_loadout_index + p.loadouts.len() - 1) % p.loadouts.len()
+                }) {
+                    let _ = self.try_switching_loadout(i);
+                }
+            }
             // `ToggleCreativeMenu` (`PlayerInput.cs:2087`, default `C`) →
             // `Player.ToggleCreativeMenu` (`Player.cs:5091-5105`). The trigger
             // is rebindable in the vanilla profile (it lives in the extended
@@ -4427,10 +5171,11 @@ impl App {
             if self.creative_menu_bound(code) {
                 self.toggle_creative_menu_key();
             }
-            if code == KeyCode::F11 {
-                // `Main.DoUpdate_F11_ToggleUI` (`Main.cs:18682-18704`): the
-                // press latch flips `Main.hideUI` + plays sound 12.
-                self.toggle_hide_ui(true);
+            // A09-0051 — `Player.cs:25041-25054` (`TryToToggleSmartCursor`)
+            // precedes the `mapFullScreen` block (`:25145-25164`), so a key
+            // bound to both toggles smart first, then opens the map.
+            if self.is_bound(crate::input_map::Action::Smart, code) {
+                self.smart_press();
             }
             if self.is_map_bound(crate::input_map::MapAction::Full, code) {
                 // `Player.cs:24967-24986` (`cMapFull`, default `M`,
@@ -4459,36 +5204,7 @@ impl App {
                 self.inventory_press();
                 self.release_inventory = false; // `:25259`
             }
-            // `TriggersSet.CopyInto` (`TriggersSet.cs:805-824`): the profile's
-            // `Loadout1`..`Loadout3`/`NextLoadout`/`PreviousLoadout` rows call
-            // `TrySwitchingLoadout(0..2)` / next / previous on the press edge
-            // (`JustBecameTrue`; repeats are filtered at the loop entry). The
-            // debug overlay moved to F12 so F1/F2/F3 reach these rows (c2118).
-            if self.profile_row_bound("Loadout1", code) {
-                let _ = self.try_switching_loadout(0);
-            }
-            if self.profile_row_bound("Loadout2", code) {
-                let _ = self.try_switching_loadout(1);
-            }
-            if self.profile_row_bound("Loadout3", code) {
-                let _ = self.try_switching_loadout(2);
-            }
-            if self.profile_row_bound("NextLoadout", code) {
-                if let Some(i) = self
-                    .player
-                    .as_ref()
-                    .map(|p| (p.current_loadout_index + 1) % p.loadouts.len())
-                {
-                    let _ = self.try_switching_loadout(i);
-                }
-            }
-            if self.profile_row_bound("PreviousLoadout", code) {
-                if let Some(i) = self.player.as_ref().map(|p| {
-                    (p.current_loadout_index + p.loadouts.len() - 1) % p.loadouts.len()
-                }) {
-                    let _ = self.try_switching_loadout(i);
-                }
-            }
+            // `TriggersSet.CopyInto`'s loadout rows ran first, above (A09-0051).
             // `MapAction::Style` is deliberately NOT handled here:
             // `update_map_style_keys` (`app/mod.rs:3025-3049`, called from the
             // player tick) owns the `releaseMapStyle` latch
@@ -4496,9 +5212,6 @@ impl App {
             // `map_style` a second time per Tab press (F2). The old press edge
             // was `_ if self.is_map_bound(crate::input_map::MapAction::Style, code) =>`
             // — its anchors.txt canary marker is kept in this comment.
-            if self.is_bound(crate::input_map::Action::Smart, code) {
-                self.smart_press();
-            }
             // S1-P-i54 — `Main.KeyStatus`' digit arms (`Player.cs:25273-25312`):
             // the `PlayerInput.Triggers.Current.Hotbar1..10` rows overwrite
             // `num7` 0→9 in order, so the last bound Hotbar row wins. The rows
@@ -4578,15 +5291,30 @@ impl App {
         if self.menu.is_some() || self.front.is_some() || self.chat.open {
             return;
         }
+        if self.can_pause_game() {
+            // A09-0050 — `Main.CanPauseGame` (`Main.cs:17469-17475`) +
+            // `DoUpdate_WhilePaused` (`:17613-17642`): while paused only the
+            // `controlInv` / `controlCreativeMenu` rows act (mouse binds
+            // included — `MouseKeys` feeds the triggers, `PlayerInput.cs:1435-
+            // 1459`); every other world arm is skipped.
+            self.release_inventory = true;
+            if self.profile_row_bound_mouse("ToggleCreativeMenu", button) {
+                self.toggle_creative_menu_key();
+            }
+            if crate::input_map::is_bound_mouse(&self.keybinds, Action::Inventory, button)
+                && self.release_inventory
+            {
+                self.inventory_press();
+                self.release_inventory = false;
+            }
+            return;
+        }
         // Fresh press edge: arm the `releaseInventory` latch like the C#
         // released `controlInv` tick (`Player.cs:25261-25264`).
         self.release_inventory = true;
-        // `Player.ToggleCreativeMenu` on its `MouseKeys` bind (c2112).
-        if self.profile_row_bound_mouse("ToggleCreativeMenu", button) {
-            self.toggle_creative_menu_key();
-        }
         // `TriggersSet.CopyInto`'s loadout rows (`TriggersSet.cs:805-824`) on a
-        // mouse-button bind (c2118).
+        // mouse-button bind (c2118). A09-0051 — CopyInto (`Player.cs:24948`)
+        // runs before every other arm of `Player.Update`.
         if self.profile_row_bound_mouse("Loadout1", button) {
             let _ = self.try_switching_loadout(0);
         }
@@ -4612,6 +5340,16 @@ impl App {
                 let _ = self.try_switching_loadout(i);
             }
         }
+        // `Player.ToggleCreativeMenu` on its `MouseKeys` bind (c2112).
+        // A09-0051 — `Player.cs:25024-25035` follows CopyInto.
+        if self.profile_row_bound_mouse("ToggleCreativeMenu", button) {
+            self.toggle_creative_menu_key();
+        }
+        // A09-0051 — `Player.cs:25041-25054` (smart) precedes the map-full
+        // block (`:25145-25164`).
+        if crate::input_map::is_bound_mouse(&self.keybinds, Action::Smart, button) {
+            self.smart_press();
+        }
         // `mapFullScreen` (`Player.cs:25145-25164`) runs BEFORE `controlInv`
         // (`:25253-25264`), and its open arm clears `releaseInventory`.
         if crate::input_map::mouse_key_name(button).is_some_and(|name| {
@@ -4631,9 +5369,6 @@ impl App {
         {
             self.inventory_press();
             self.release_inventory = false; // `:25259`
-        }
-        if crate::input_map::is_bound_mouse(&self.keybinds, Action::Smart, button) {
-            self.smart_press();
         }
     }
 
@@ -4670,6 +5405,8 @@ impl App {
             self.inventory_open = true; // `:98`
             let _ = self.settings.save(); // `:99`
         } else if self.bestiary_open {
+            // `SetState(null)` → `Deactivate` → `OnDeactivate` (A08-0165).
+            self.bestiary_ui.search.on_deactivate();
             self.bestiary_open = false;
             self.bestiary_selected = None;
             // `Player.ToggleInv`'s fancy arm (`Player.cs:4997-4999`)
@@ -4696,15 +5433,22 @@ impl App {
             self.close_debug_loadouts();
         } else if self.emotes.menu_open {
             self.emotes.close();
+            self.emotes_click_left = None;
             // `IngameFancyUI.Close` (`:162-188`) plays sound 11 for
             // every non-quiet close; UIEmotesMenu leaves
             // `Main.playerInventory` untouched (`:176-179`).
             self.audio.play_menu("Menu_Close");
         } else if self.capture.interface.active {
-            // `Player.ToggleInv`'s capture arm (`Player.cs:5001-5004`):
-            // `CaptureManager.Instance.Active = false` — no sound, no
-            // inventory toggle.
-            self.capture.interface.active = false;
+            // `Player.ToggleInv`'s capture arm (`Player.cs:4996-4999`):
+            // `CaptureManager.Instance.Active = false` goes through the
+            // setter (`CaptureManager.cs:29-42` → `CaptureInterface.ToggleCamera`,
+            // `CaptureInterface.cs:1054-1074`): the CameraLock early return,
+            // sound 11 on the change edge, and the per-mode ToggleActive
+            // (DragBounds clears `current_aim`, ChangeSettings clears
+            // `hovered_button`) — the same path as `hotbar_digit` (A09-0052).
+            if let Some(cue) = self.capture.set_active(false) {
+                self.audio.play_menu(cue);
+            }
         } else if self.talk_npc.is_some() {
             // W4-e10 — `ToggleInv`'s talk arm (`Player.cs:5005-
             // 5015`): `SetTalkNPC(-1)`, the chat text clears,
@@ -4769,6 +5513,8 @@ impl App {
         self.bestiary_button_mouse_over = false;
         self.hotbar_lock_hover = false;
         self.nearby_crafting_mouse_over = false;
+        // A08-0314 — `Main.cs:3438` `GridToggleMouseOverCrafting = false`.
+        crate::ui::crafting::reset_grid_toggle_latch();
         self.toggle_acc_hover = -1;
         self.loadout_mouse_over = -1;
         self.equip_page_selected = 0;
@@ -4784,6 +5530,7 @@ impl App {
         self.achievements_categories = [true; 4];
         self.achievements_scroll = 0.0;
         self.achievements_scroll_drag = None;
+        self.achievements_click_left = None;
         self.achievements_back_sounded = false;
         self.achievements_back_faded = false;
         self.achievements_handle_hover = false;
@@ -5043,7 +5790,7 @@ mod tests {
 
     /// A headless App with the map live and open (`M` while `mapEnabled`),
     /// ready for the world-key chain.
-    fn map_app() -> App {
+    pub(super) fn map_app() -> App {
         let mut app = flow_app(None, vec![], vec![]);
         app.map = Some(WorldMap::new(&app.world));
         if let Some(m) = app.map.as_mut() {
@@ -5484,6 +6231,38 @@ mod tests {
         assert!(!app.is_bound(crate::input_map::Action::Inventory, KeyCode::Escape));
     }
 
+    /// A08-0252 — `Main.cs:49785` (`flag5` = `BackButtonInUse` =
+    /// `PlayerInput.Triggers.JustPressed.Inventory`): the legacy menu's Back
+    /// key follows the rebindable `KeyboardUI` Inventory row while
+    /// `Main.gameMenu && !WritingText` (`PlayerInput.cs:1506-1510`); on the
+    /// four text-entry pages (`WritingText`) it stays the literal Escape
+    /// (`inputTextEscape`, `Main.cs:20357`).
+    #[test]
+    fn a08_0252_menu_back_follows_the_ui_inventory_rebind() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.menu = Some(crate::menu::Menu::new(
+            crate::settings::Settings::default(),
+            String::new(),
+        ));
+        assert!(
+            app.menu_back(KeyCode::Escape),
+            "the default KeyboardUI Inventory row is Escape"
+        );
+        assert!(!app.menu_back(KeyCode::KeyI));
+        // Rebind the KeyboardUI Inventory row to I (Manage Controls UI profile).
+        app.ingame_options.controls.listening = Some((
+            "Inventory",
+            crate::input_profiles::InputMode::KeyboardUi,
+        ));
+        assert!(app.ingame_options.controls.bind_key("I"));
+        assert!(app.menu_back(KeyCode::KeyI), "the rebound Back key backs out");
+        assert!(!app.menu_back(KeyCode::Escape), "Escape is no longer Back");
+        // Text-entry pages (WritingText) keep the literal Escape as Back.
+        app.menu.as_mut().unwrap().page = crate::menu::Page::JoinPort;
+        assert!(app.menu_back(KeyCode::Escape));
+        assert!(!app.menu_back(KeyCode::KeyI));
+    }
+
     /// a13-159 — `MouseKeys` carries all five buttons (`Mouse1`-`Mouse5`,
     /// `PlayerInput.cs:1435-1459`: Left `Mouse1`, Right `Mouse2`, Middle
     /// `Mouse3`, XButton1 `Mouse4`, XButton2 `Mouse5`) and `KeyboardInput`
@@ -5919,6 +6698,61 @@ mod tests {
         assert_eq!(app.audio.played_count(), before + 1, "card bodies are silent");
     }
 
+    /// A08-0298 — the attached scrollbar's track is the bar's `GetElementAt`
+    /// identity (`UIElement.cs:360-363`) but silent; sound 12 is the handle's
+    /// false->true edge only (`UIScrollbar.cs:115-121`).
+    #[test]
+    fn a08_0298_scrollbar_track_is_silent_and_the_handle_ticks_once() {
+        use crate::app::flow::FrontScreen;
+        let players = (0..8)
+            .map(|i| crate::ui::save_list::PlayerEntry {
+                name: format!("P{i}"),
+                difficulty: 0,
+                life_max: 100,
+                mana_max: 20,
+                is_favorite: false,
+                playable: true,
+                load_status: 0,
+                deletable: false,
+                path: None,
+                appearance: crate::ui::save_list::Appearance::default(),
+                inv_favorites: 0,
+                play_time_ticks: 0,
+                last_played: 0,
+            })
+            .collect();
+        let mut app = flow_app(Some(FrontScreen::CharSelect), players, vec![]);
+        let (sw, sh) = app.front_screen_size();
+        let header = crate::ui::char_select::select_player();
+        let l = crate::ui::char_select::resolved_layout(
+            Vec2::new(sw, sh),
+            app.front_header_w(&header),
+            8,
+        );
+        assert_eq!(l.scrollbar, [933.0, 232.0, 20.0, 366.0]);
+        assert!(!app.front_hit_sounds(crate::ui::select_hit::SCROLLBAR));
+        // Track (y 500 is below the y 234..402 handle): identity yes, sound no.
+        app.mouse_pos = Vec2::new(943.0, 500.0);
+        assert_eq!(app.front_hit(), Some(crate::ui::select_hit::SCROLLBAR));
+        let before = app.audio.played_count();
+        app.front_hover_tick(Some(crate::ui::select_hit::SCROLLBAR));
+        assert_eq!(app.audio.played_count(), before, "track entry is silent");
+        // Moving onto the handle (same bar id) still ticks once on the edge.
+        app.mouse_pos = Vec2::new(943.0, 300.0);
+        assert_eq!(app.front_hit(), Some(crate::ui::select_hit::SCROLLBAR));
+        app.front_hover_tick(Some(crate::ui::select_hit::SCROLLBAR));
+        assert_eq!(app.audio.played_count(), before + 1, "handle enter ticks");
+        app.front_hover_tick(Some(crate::ui::select_hit::SCROLLBAR));
+        assert_eq!(app.audio.played_count(), before + 1, "latched, no re-tick");
+        // Back to the track and onto the handle again: another edge.
+        app.mouse_pos = Vec2::new(943.0, 500.0);
+        app.front_hover_tick(Some(crate::ui::select_hit::SCROLLBAR));
+        assert_eq!(app.audio.played_count(), before + 1, "leaving the handle is silent");
+        app.mouse_pos = Vec2::new(943.0, 300.0);
+        app.front_hover_tick(Some(crate::ui::select_hit::SCROLLBAR));
+        assert_eq!(app.audio.played_count(), before + 2, "second handle enter ticks");
+    }
+
     /// L3-17 / a13-151 — `Main.SetDisplayMode` forces an even backbuffer
     /// width AND height (`Main.cs:68160-68171`, `:68200-68201`,
     /// `:68219-68222`) and clamps to the profile's `maxScreenW/H`
@@ -5975,6 +6809,27 @@ mod tests {
             GraphicsProfile::Reach,
             "adapter without HiDef keeps Reach"
         );
+    }
+
+    /// A08-0331 — the profile pick reads the persisted `Support4K`
+    /// (`Main.cs:11117`, `:4793`): with `Support4K=false` the boot cap stays
+    /// Reach (1920x1200) even on a 4K monitor.
+    #[test]
+    fn a08_0331_boot_cap_honours_support_4k_false() {
+        let mut d = crate::ui::ingame_options::DisplayState::default();
+        d.fullscreen = false;
+        d.borderless = false;
+        d.width = 5000;
+        d.height = 3000;
+        assert_eq!(
+            boot_window_mode(&d, false, false, PhysicalSize::new(5120, 2880), false),
+            BootWindowMode::Windowed {
+                width: 1920,
+                height: 1200
+            },
+            "Support4K=false keeps the Reach ceiling"
+        );
+        assert!(crate::settings::Settings::default().support_4k());
     }
 
     /// L3-8/L3-11 source witnesses: the middle-button pan is gone and the F-key
@@ -6513,7 +7368,7 @@ mod tests {
         // Vanilla's first-run defaults (`Main.cs:1756-1758`).
         assert!(!d.fullscreen && d.borderless);
         assert_eq!(
-            boot_window_mode(&d, true, false, monitor),
+            boot_window_mode(&d, true, false, monitor, true),
             BootWindowMode::BorderlessFullscreen {
                 width: 2560,
                 height: 1440
@@ -6525,7 +7380,7 @@ mod tests {
         d.width = 1920;
         d.height = 1080;
         assert_eq!(
-            boot_window_mode(&d, false, false, monitor),
+            boot_window_mode(&d, false, false, monitor, true),
             BootWindowMode::BorderlessWindow {
                 width: 2560,
                 height: 1440
@@ -6534,21 +7389,21 @@ mod tests {
         // `startFullscreen` takes the fullscreen arm regardless of maximize.
         d.fullscreen = true;
         assert_eq!(
-            boot_window_mode(&d, true, false, monitor),
+            boot_window_mode(&d, true, false, monitor, true),
             BootWindowMode::Fullscreen
         );
         // Decorated: the plain and maximized arms (`Main.cs:4549-4565`).
         d.fullscreen = false;
         d.borderless = false;
         assert_eq!(
-            boot_window_mode(&d, false, false, monitor),
+            boot_window_mode(&d, false, false, monitor, true),
             BootWindowMode::Windowed {
                 width: 1920,
                 height: 1080
             }
         );
         assert_eq!(
-            boot_window_mode(&d, true, false, monitor),
+            boot_window_mode(&d, true, false, monitor, true),
             BootWindowMode::MaximizedWindow {
                 width: 1920,
                 height: 1080
@@ -6558,7 +7413,7 @@ mod tests {
         d.fullscreen = true;
         d.borderless = true;
         assert_eq!(
-            boot_window_mode(&d, true, true, monitor),
+            boot_window_mode(&d, true, true, monitor, true),
             BootWindowMode::DeterministicWindowed
         );
     }
@@ -6582,7 +7437,7 @@ mod tests {
         // 1920x1080 monitor: Reach cap 1920x1200; the logical
         // `CurrentDisplayMode` clamp does not shrink the window (c2151).
         assert_eq!(
-            boot_window_mode(&d, false, false, PhysicalSize::new(1920, 1080)),
+            boot_window_mode(&d, false, false, PhysicalSize::new(1920, 1080), true),
             BootWindowMode::Windowed {
                 width: 1920,
                 height: 1200
@@ -6591,7 +7446,7 @@ mod tests {
         );
         // 2560x1440 monitor: HiDef (4096) ceiling -> 4096x3000.
         assert_eq!(
-            boot_window_mode(&d, false, false, PhysicalSize::new(2560, 1440)),
+            boot_window_mode(&d, false, false, PhysicalSize::new(2560, 1440), true),
             BootWindowMode::Windowed {
                 width: 4096,
                 height: 3000
@@ -6601,14 +7456,14 @@ mod tests {
         // (`Math.Min`, :68200-68201) -> 4096x3000; the maximized arm
         // proportionally scales 5000x3000 -> 4096x2456 (:68160-68171).
         assert_eq!(
-            boot_window_mode(&d, false, false, PhysicalSize::new(5120, 2880)),
+            boot_window_mode(&d, false, false, PhysicalSize::new(5120, 2880), true),
             BootWindowMode::Windowed {
                 width: 4096,
                 height: 3000
             }
         );
         assert_eq!(
-            boot_window_mode(&d, true, false, PhysicalSize::new(5120, 2880)),
+            boot_window_mode(&d, true, false, PhysicalSize::new(5120, 2880), true),
             BootWindowMode::MaximizedWindow {
                 width: 4096,
                 height: 2456
@@ -6618,7 +7473,7 @@ mod tests {
         d.width = 801;
         d.height = 601;
         assert_eq!(
-            boot_window_mode(&d, false, false, PhysicalSize::new(1920, 1080)),
+            boot_window_mode(&d, false, false, PhysicalSize::new(1920, 1080), true),
             BootWindowMode::Windowed {
                 width: 800,
                 height: 600
@@ -6627,7 +7482,7 @@ mod tests {
         d.width = 799;
         d.height = 599;
         assert_eq!(
-            boot_window_mode(&d, false, false, PhysicalSize::new(1920, 1080)),
+            boot_window_mode(&d, false, false, PhysicalSize::new(1920, 1080), true),
             BootWindowMode::Windowed {
                 width: 800,
                 height: 600
@@ -6895,6 +7750,89 @@ mod tests {
         assert!(!front_has_double_click_cards(Some(&world)));
     }
 
+    /// A08-0211 — the workshop list screens' Publish buttons are
+    /// `UIIconTextButton`s: `LeftMouseDown` (`UIIconTextButton.cs:103-107`)
+    /// plays 12 on the PRESS edge; the release handler
+    /// (`PublishButtonClick_ImportWorldToLocalFiles`, `:73-79`) and the body
+    /// double-click play nothing. Press on the button ticks once, release
+    /// opens the form silently; a press on the row BODY ticks nothing.
+    #[test]
+    fn a08_0211_workshop_publish_button_ticks_on_press_not_release() {
+        use crate::app::flow::FrontScreen;
+        use crate::ui::workshop_publish;
+        let mut state = workshop_publish::PublishWorldsState::default();
+        state.worlds.push(crate::ui::save_list::WorldEntry {
+            name: "World".into(),
+            valid: true,
+            ..Default::default()
+        });
+        let mut app = flow_app(
+            Some(FrontScreen::WorkshopPublishWorlds(Box::new(state.clone()))),
+            vec![],
+            vec![],
+        );
+        let (sw, sh) = app.front_screen_size();
+        let screen = Vec2::new(sw, sh);
+        let l = workshop_publish::list_layout(screen, 1, 82.0);
+        let row_rect = [l.list[0], l.list[1], l.list[2], l.list[3]];
+        let action = workshop_publish::world_action_rect(&app.lookups, row_rect, 0);
+        app.mouse_pos = Vec2::new(action[0] + action[2] * 0.5, action[1] + action[3] * 0.5);
+        let before = app.audio.played_count();
+        app.pointer_event = None;
+        app.front_press_click();
+        assert_eq!(
+            app.audio.played_count(),
+            before + 1,
+            "`UIIconTextButton.LeftMouseDown` tick 12 on the press edge"
+        );
+        app.handle_front_click();
+        assert!(
+            matches!(app.front, Some(FrontScreen::WorkshopPublishInfo { .. })),
+            "the release `OnLeftClick` opens the publish-info form"
+        );
+        assert_eq!(
+            app.audio.played_count(),
+            before + 1,
+            "the release handler and the hop are silent (no second 12, no 10)"
+        );
+        // A press on the row body (double-click publish path) ticks nothing.
+        let mut body_app = flow_app(
+            Some(FrontScreen::WorkshopPublishWorlds(Box::new(state))),
+            vec![],
+            vec![],
+        );
+        body_app.mouse_pos = Vec2::new(
+            row_rect[0] + row_rect[2] * 0.5,
+            row_rect[1] + 10.0,
+        );
+        let body_hit = workshop_publish::hit_element(
+            &l,
+            &body_app.lookups,
+            "UI.WorkshopSelectWorldToPublishMenuTitle",
+            1,
+            82.0,
+            0.0,
+            |rr, i| workshop_publish::world_action_rect(&body_app.lookups, rr, i),
+            |rr, i| workshop_publish::world_icon_rect(&body_app.lookups, rr, i),
+            body_app.mouse_pos,
+        );
+        assert!(
+            body_hit.is_some_and(|id| {
+                id >= workshop_publish::ROW_BASE
+                    && (id - workshop_publish::ROW_BASE) % workshop_publish::ROW_PARTS
+                        == workshop_publish::PART_BODY
+            }),
+            "the probe point is the row body"
+        );
+        let before = body_app.audio.played_count();
+        body_app.front_press_click();
+        assert_eq!(
+            body_app.audio.played_count(),
+            before,
+            "the card body is not a `UIIconTextButton` — no press tick"
+        );
+    }
+
     /// c0195 — `Main.GetInputText`'s `Ctrl && !Alt` arm includes `Insert` as
     /// the copy alias of `C` (`Main.cs:20320`): the early return in the chat
     /// and virtual-keyboard passes must let Ctrl+Insert through with an empty
@@ -7040,6 +7978,7 @@ mod tests {
 #[cfg(test)]
 mod display_surface_tests {
     use super::*;
+    use super::tests::map_app;
     use crate::app::flow::front_flow_tests::flow_app;
     use crate::ui::ingame_options::DisplayState;
 
@@ -7127,7 +8066,7 @@ mod display_surface_tests {
             height: 900,
         };
         assert_eq!(
-            boot_window_mode(&d, false, false, PhysicalSize::new(1920, 1080)),
+            boot_window_mode(&d, false, false, PhysicalSize::new(1920, 1080), true),
             BootWindowMode::BorderlessWindow {
                 width: 1920,
                 height: 1080
@@ -7207,6 +8146,45 @@ mod display_surface_tests {
             app.audio.played_count(),
             before + 3,
             "other hits stay at one tick"
+        );
+    }
+
+    /// A08-0398 — `CreateSteamDisclaimer` (`AWorkshopPublishInfoState.cs:
+    /// 212-255`): the nested 60-px `UIElement` (`:226-233`) is a separate
+    /// `GetElementAt` target from the group button (top 4 px). Entering
+    /// either from outside still plays the handler 12 + the DrawSelf latch
+    /// 12 (two ticks), but crossing `button.y+4` inside the disclaimer
+    /// re-bubbles `MouseOver` (handler 12 once; `_soundedHover` stays
+    /// latched), so it plays exactly one tick.
+    #[test]
+    fn a08_0398_disclaimer_inner_boundary_reticks_once() {
+        use crate::ui::workshop_publish_info::{HIT_DISCLAIMER, HIT_DISCLAIMER_BODY};
+        let mut app = flow_app(None, vec![], vec![]);
+        let before = app.audio.played_count();
+        app.front_hover_tick(Some(HIT_DISCLAIMER_BODY));
+        assert_eq!(
+            app.audio.played_count(),
+            before + 2,
+            "entering the nested body from outside plays two ticks"
+        );
+        app.front_hover_tick(Some(HIT_DISCLAIMER));
+        assert_eq!(
+            app.audio.played_count(),
+            before + 3,
+            "crossing to the button's top 4 px replays the handler tick once"
+        );
+        app.front_hover_tick(Some(HIT_DISCLAIMER_BODY));
+        assert_eq!(
+            app.audio.played_count(),
+            before + 4,
+            "crossing back to the nested body ticks once"
+        );
+        app.front_hover_tick(None);
+        app.front_hover_tick(Some(HIT_DISCLAIMER));
+        assert_eq!(
+            app.audio.played_count(),
+            before + 6,
+            "re-entering from outside plays two ticks again"
         );
     }
 
@@ -7294,5 +8272,542 @@ mod display_surface_tests {
         assert_eq!(app.menu.as_ref().unwrap().server_password, "secret");
         app.text_field_tick();
         assert_eq!(app.menu.as_ref().unwrap().server_password, "secre");
+    }
+
+    /// A09-0230 — `GraphicsAdapter.DefaultAdapter.CurrentDisplayMode`
+    /// (`Main.cs:11118`) is the primary display: `sync_surface_size` takes
+    /// `primary_monitor().or_else(current_monitor)` like
+    /// `ingame_options::max_screen_size`, not the window's current monitor.
+    #[test]
+    fn a09_0230_sync_surface_size_profile_reads_primary_monitor() {
+        let src = include_str!("loop.rs");
+        let start = src
+            .find("pub(crate) fn sync_surface_size")
+            .expect("sync_surface_size");
+        let body = &src[start..];
+        let end = body
+            .find("selected_graphics_profile")
+            .expect("the profile selection");
+        let slice = &body[..end];
+        assert!(
+            slice.contains(".primary_monitor()"),
+            "A09-0230: the profile ceiling reads the primary monitor"
+        );
+        assert!(
+            slice.contains(".or_else(|| window.current_monitor())"),
+            "A09-0230: fall back to the current monitor only when none is primary"
+        );
+    }
+
+    /// A09-0231 — `Main.DoUpdate_HandleChat` (`Main.cs:18616-18630`): an IME
+    /// commit into the open chat runs the width trim and plays `Menu_Tick`
+    /// only when the post-trim line changed, like typed characters.
+    #[test]
+    fn a09_0231_ime_commit_trims_chat_and_plays_the_tick() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.chat.open = true;
+        app.chat.text.clear();
+        let before = app.audio.played_count();
+        app.chat_ime_event(Ime::Commit("你好".into()));
+        assert_eq!(app.chat.text, "你好");
+        assert_eq!(
+            app.audio.played_count(),
+            before + 1,
+            "Menu_Tick on a changed committed chat line"
+        );
+        app.chat_ime_event(Ime::Commit(String::new()));
+        assert_eq!(
+            app.audio.played_count(),
+            before + 1,
+            "an empty commit is not a change"
+        );
+    }
+
+    /// A09-0232 — `PlayerInput.MouseInput` (`PlayerInput.cs:1418-1427`):
+    /// on focus regain the real cursor is re-read and converted with the
+    /// `RawMouseScale` ratio (client pixels -> internal backbuffer) instead of
+    /// staying at the pre-Alt-Tab point.
+    #[test]
+    fn a09_0232_focus_regain_resamples_pointer_with_raw_mouse_scale() {
+        assert_eq!(
+            cursor_to_backbuffer((120, 60), (1920, 1080), (3840, 2160)),
+            Vec2::new(240.0, 120.0),
+            "fullscreen internal backbuffer scales the OS cursor pixels"
+        );
+        assert_eq!(
+            cursor_to_backbuffer((-10, 5), (0, 0), (3840, 2160)),
+            Vec2::new(-10.0, 5.0),
+            "unknown client rect stays identity"
+        );
+        let src = include_str!("loop.rs");
+        let start = src
+            .find("fn focus_changed(&mut self, focused: bool)")
+            .expect("focus_changed");
+        let end = src[start..]
+            .find("fn cursor_motion_allowed")
+            .expect("cursor_motion_allowed")
+            + start;
+        let slice = &src[start..end];
+        assert!(
+            slice.contains("self.refresh_pointer_on_focus();"),
+            "A09-0232: regain re-reads the cursor"
+        );
+        assert!(
+            slice.contains("cursor_client_position(window)"),
+            "A09-0232: the OS cursor is queried for the focused window"
+        );
+    }
+
+    /// A09-0233 — `Main.DoUpdate` polls F10/F9/F8/F7 every accepted update
+    /// (`Main.cs:17427-17431`): holding the key through a chat gate re-arms
+    /// the latch and toggles on the first ungated update without a new key
+    /// event.
+    #[test]
+    fn a09_0233_polled_f_key_latches_fire_after_the_chat_gate_opens() {
+        let mut app = flow_app(None, vec![], vec![]);
+
+        // F7 held across the chat gate.
+        let before = app.audio.played_count();
+        app.physical_keys.insert(KeyCode::F7);
+        app.chat.open = true;
+        app.poll_diag_key_latches();
+        assert_eq!(app.draw_diag, 0, "gated out while the chat is open");
+        assert!(app.draw_release, "the gated frame re-arms the latch");
+        assert_eq!(app.audio.played_count(), before);
+        app.chat.open = false;
+        app.poll_diag_key_latches();
+        assert_eq!(app.draw_diag, 1, "held F7 fires on the first ungated update");
+        assert_eq!(app.audio.played_count(), before + 1, "one Menu_Tick");
+        app.poll_diag_key_latches();
+        assert_eq!(app.draw_diag, 1, "a held key does not repeat");
+        app.physical_keys.remove(&KeyCode::F7);
+
+        // F8.
+        let before = app.audio.played_count();
+        app.physical_keys.insert(KeyCode::F8);
+        app.chat.open = true;
+        app.poll_diag_key_latches();
+        app.chat.open = false;
+        app.poll_diag_key_latches();
+        assert!(app.net_diag);
+        assert_eq!(app.draw_diag, 0, "F8 clears drawDiag (`:18742-18745`)");
+        assert_eq!(app.audio.played_count(), before + 1);
+        app.physical_keys.remove(&KeyCode::F8);
+
+        // F10.
+        let before = app.audio.played_count();
+        app.physical_keys.insert(KeyCode::F10);
+        app.chat.open = true;
+        app.poll_diag_key_latches();
+        app.chat.open = false;
+        app.poll_diag_key_latches();
+        assert!(app.show_frame_rate);
+        assert_eq!(app.audio.played_count(), before + 1);
+        app.physical_keys.remove(&KeyCode::F10);
+
+        // Shift+F9 chord.
+        let before = app.audio.played_count();
+        let mode = app.light_mode;
+        app.physical_keys.insert(KeyCode::ShiftLeft);
+        app.physical_keys.insert(KeyCode::F9);
+        app.chat.open = true;
+        app.poll_diag_key_latches();
+        assert!(app.rgb_release, "the gated chord re-arms RGBRelease");
+        app.chat.open = false;
+        app.poll_diag_key_latches();
+        assert_eq!(app.light_mode, mode.next());
+        assert_eq!(app.audio.played_count(), before + 1);
+        app.poll_diag_key_latches();
+        assert_eq!(app.light_mode, mode.next(), "a held chord does not repeat");
+    }
+
+    /// A09-0050 — `Main.CanPauseGame` (`Main.cs:17469-17475, 17590-17605`):
+    /// with the in-game options window open in single-player the world is
+    /// paused and `DoUpdate_WhilePaused` (`:17613-17642`) only reads the
+    /// Inventory / Creative rows; the map, loadout, smart-cursor and
+    /// hotbar-digit arms of `Player.Update` are ignored. F11 runs in
+    /// `DoUpdate` before the pause gate (`Main.cs:17431`).
+    #[test]
+    fn a09_0050_ingame_options_pause_keeps_only_inventory_and_creative() {
+        let mut app = map_app();
+        if let Some(m) = app.map.as_mut() {
+            m.set_open(false);
+        }
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app.ingame_options.open = true;
+        app.settings.smart_cursor_toggle = true;
+        app.selection.hotbar = 4;
+        app.selection.buffered = -1;
+        let before = app.audio.played_count();
+        app.world_key(KeyCode::KeyM);
+        assert!(
+            !app.map.as_ref().unwrap().open,
+            "A09-0050: M is ignored while the options window pauses the world"
+        );
+        app.world_key(KeyCode::F2);
+        assert_eq!(
+            app.player.as_ref().unwrap().current_loadout_index,
+            0,
+            "A09-0050: F2 loadout is ignored while paused"
+        );
+        app.world_key(KeyCode::Digit2);
+        assert_eq!(app.selection.buffered, -1, "A09-0050: hotbar digit ignored");
+        app.world_key(KeyCode::ControlLeft);
+        assert!(!app.smart_cursor_used, "A09-0050: smart cursor ignored");
+        assert_eq!(app.audio.played_count(), before, "no cues while paused");
+        // F11 is `DoUpdate_F11_ToggleUI`, before the pause gate.
+        app.world_key(KeyCode::F11);
+        assert!(app.hide_ui, "F11 still toggles hideUI while paused");
+        // The Inventory row still closes the options window (`ToggleInv`).
+        app.world_key(KeyCode::Escape);
+        assert!(!app.ingame_options.open, "Escape still closes the options window");
+        assert!(app.inventory_open, "and re-opens the inventory");
+    }
+
+    /// A09-0051 — `Player.Update` arm order (`Player.cs:24948` CopyInto
+    /// loadouts → `:25024-25035` creative → `:25041-25054` smart → `:25145-
+    /// 25164` map-full → `:25253-25264` inventory): one key bound to both
+    /// Smart and MapFull toggles smart first and then opens the map, on the
+    /// keyboard and mouse halves alike.
+    #[test]
+    fn a09_0051_world_key_arms_run_in_player_update_order() {
+        let mut app = map_app();
+        if let Some(m) = app.map.as_mut() {
+            m.set_open(false);
+        }
+        app.settings.smart_cursor_toggle = true;
+        app.settings.keybinds[crate::input_map::Action::Smart.index()] = "M".into();
+        app.apply_settings();
+        app.world_key(KeyCode::KeyM);
+        assert!(
+            app.smart_cursor_used,
+            "A09-0051: smart toggles BEFORE the map opens"
+        );
+        assert!(app.map.as_ref().unwrap().open, "and the map still opens");
+
+        let mut app = map_app();
+        if let Some(m) = app.map.as_mut() {
+            m.set_open(false);
+        }
+        app.settings.smart_cursor_toggle = true;
+        app.settings.keybinds[crate::input_map::Action::Smart.index()] = "Mouse1".into();
+        app.settings.map_binds[crate::input_map::MapAction::Full.index()] = "Mouse1".into();
+        app.apply_settings();
+        app.world_mouse_press(MouseButton::Left);
+        assert!(
+            app.smart_cursor_used,
+            "A09-0051: mouse half — smart toggles before the map opens"
+        );
+        assert!(app.map.as_ref().unwrap().open, "mouse half — the map opens");
+    }
+
+    /// A09-0052 — `Player.ToggleInv` (`Player.cs:4996-4999`):
+    /// `CaptureManager.Instance.Active = false` goes through the setter,
+    /// which runs `ToggleCamera`: sound 11 on the change edge, the per-mode
+    /// `ToggleActive` side effects, and the CameraLock early return.
+    #[test]
+    fn a09_0052_inventory_capture_close_uses_set_active() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.capture.interface.active = true;
+        app.capture.interface.selected_mode = 1;
+        app.capture.interface.drag_bounds.current_aim = 2;
+        let before = app.audio.played_count();
+        app.inventory_press();
+        assert!(!app.capture.interface.active, "Inventory closes the camera mode");
+        assert_eq!(
+            app.capture.interface.drag_bounds.current_aim, -1,
+            "ToggleActive's DragBounds arm clears the drag aim"
+        );
+        assert!(!app.inventory_open, "the capture arm does not toggle the inventory");
+        assert_eq!(app.audio.played_count(), before + 1, "one sound 11 cue");
+        assert_eq!(
+            app.audio.played_cues().last().map(String::as_str),
+            Some("Menu_Close"),
+            "CaptureInterface.ToggleCamera's PlaySound(11)"
+        );
+        // CameraLock: `ToggleCamera` returns before writing `active`.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.capture.interface.active = true;
+        app.capture.interface.camera_lock = true;
+        let before = app.audio.played_count();
+        app.inventory_press();
+        assert!(app.capture.interface.active, "CameraLock keeps the camera active");
+        assert_eq!(app.audio.played_count(), before, "no cue on the locked early return");
+        assert!(!app.inventory_open, "the press is consumed by the capture arm");
+    }
+
+    /// A09-0228 — `PlayerInput.MouseInput` (`PlayerInput.cs:1412-1416, 898-
+    /// 903`): while `!FocusHelper.AllowInputProcessing` the wheel value
+    /// re-bases onto itself, so `ScrollWheelDelta`/`ScrollWheelDeltaForUI`
+    /// are 0; the winit `MouseWheel` arm returns before `world_wheel_step`
+    /// when the window is unfocused (`cursor_motion_allowed`).
+    #[test]
+    fn a09_0228_unfocused_window_ignores_mouse_wheel() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.focus_changed(false);
+        assert!(!app.cursor_motion_allowed(), "unfocused window");
+        app.focus_changed(true);
+        assert!(app.cursor_motion_allowed(), "focused window");
+        // Needles are split so this test's own literals never match the scan.
+        let arm_needle = ["WindowEvent::MouseWheel { delta,", ".. } => {"].join(" ");
+        let gate_needle = ["if !self.cursor_motion_allowed()", "{"].join(" ");
+        let step_needle = ["world_wheel_step(", "delta)"].join("");
+        let src = include_str!("loop.rs");
+        let start = src.find(&arm_needle).expect("the MouseWheel arm");
+        let rest = &src[start..];
+        let gate = rest
+            .find(&gate_needle)
+            .expect("A09-0228: the unfocused-wheel gate is missing");
+        let step = rest.find(&step_needle).expect("the wheel step call");
+        assert!(
+            gate < step,
+            "A09-0228: the focus gate precedes world_wheel_step in the MouseWheel arm"
+        );
+    }
+
+    /// A09-0229 — `Player.cs:32085-32090` + `PlayerInput.cs:902`: the hotbar
+    /// wheel `Select` runs once per player update from the summed
+    /// `ScrollWheelDelta`; two notches in one update flush as ONE selection
+    /// (one sound 12, one AFK reset) and a closed gate consumes the queue.
+    #[test]
+    fn a09_0229_hotbar_wheel_flushes_once_per_update() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app.selected = 5;
+        app.selection.hotbar = 5;
+        let before = app.audio.played_count();
+        // Two wheel notches queued in the same frame (the event arm only
+        // accumulates; it never calls Select).
+        app.hotbar_wheel_pending += 1;
+        app.hotbar_wheel_pending += 1;
+        assert_eq!(app.audio.played_count(), before, "no Select before the tick");
+        if let Some(p) = app.player.as_mut() {
+            p.afk_counter = 7;
+            p.afk_counter_for_kiting = 9;
+        }
+        app.flush_hotbar_wheel();
+        assert_eq!(app.selection.hotbar, 3, "5 - 2 wraps to the latched hotbar slot");
+        assert_eq!(app.selection.buffered, 3, "one buffered selection");
+        assert_eq!(app.audio.played_count(), before + 1, "ONE sound 12");
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.afk_counter, 0, "AFK reset once");
+        assert_eq!(p.afk_counter_for_kiting, 0);
+        // A closed gate consumes the pending step without selecting.
+        app.inventory_open = true;
+        app.selection.hotbar = 5;
+        app.selection.buffered = -1;
+        app.hotbar_wheel_pending = 2;
+        let before = app.audio.played_count();
+        app.flush_hotbar_wheel();
+        assert_eq!(app.selection.hotbar, 5, "inventory open: no hotbar Select");
+        assert_eq!(app.selection.buffered, -1);
+        assert_eq!(app.audio.played_count(), before, "no cue");
+        assert_eq!(app.hotbar_wheel_pending, 0, "the queue is drained either way");
+    }
+
+    /// A09-0045 — `Main.LoadSettings` (`Main.cs:4552-4553`, `:4577-4582`):
+    /// the boot borderless pending-resize counter is 6 for borderless (also
+    /// when fullscreen, so leaving fullscreen still restores the monitor
+    /// bounds via `ApplyBorderlessResolution`) and 1 for borderless windowed.
+    #[test]
+    fn a09_0045_boot_borderless_pending_resizes_follows_load_settings() {
+        let mut d = DisplayState::from_settings(&crate::settings::Settings::default());
+        d.borderless = true;
+        d.fullscreen = true;
+        assert_eq!(boot_borderless_pending_resizes(&d), 6, "Main.cs:4553 keeps 6");
+        d.fullscreen = false;
+        assert_eq!(
+            boot_borderless_pending_resizes(&d),
+            1,
+            "Main.cs:4579-4582 drops to 1 on a windowed boot"
+        );
+        d.borderless = false;
+        d.fullscreen = true;
+        assert_eq!(boot_borderless_pending_resizes(&d), 0);
+        d.fullscreen = false;
+        assert_eq!(boot_borderless_pending_resizes(&d), 0, "decorated window");
+    }
+
+    /// A09-0046/0047 — `Main.DoUpdate_HandleChat` (`Main.cs:18599-18615`) and
+    /// `Main.GetInputText` (`Main.cs:20369`, `:20388`): while an IME
+    /// composition is active, Escape/Enter do not close or submit the chat and
+    /// Backspace/arrow keys do not touch the line or scroll the log.
+    #[test]
+    fn a09_0046_0047_chat_ime_composition_owns_escape_enter_backspace_and_scroll() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.chat.open = true;
+        app.chat.text = "abc".into();
+        for i in 0..15 {
+            app.chat.new_text(format!("line {i}"), crate::chat::COLOR_DEATH);
+        }
+        app.ime_composition = true;
+        app.chat.ime_composition = "にほ".into();
+        assert!(app.chat_key(KeyCode::Escape, None));
+        assert!(app.chat.open, "Escape belongs to the IME (`Main.cs:18612`)");
+        assert!(app.chat_key(KeyCode::Enter, None));
+        assert!(app.chat.open, "Enter does not submit during composition");
+        assert_eq!(app.chat.text, "abc");
+        let before = app.audio.played_count();
+        let _ = app.chat_key(KeyCode::Backspace, None);
+        assert_eq!(app.chat.text, "abc", "press edge is gated (`Main.cs:20388`)");
+        assert_eq!(app.audio.played_count(), before);
+        // Held scroll + Backspace repeat poll (`ChatMonitor::input_tick`).
+        app.chat.scroll_up_held = true;
+        app.chat.backspace_held = true;
+        app.chat.backspace_held_old = true;
+        for _ in 0..20 {
+            app.chat.input_tick();
+        }
+        assert_eq!(app.chat.start_line, 0, "scroll poll skipped (`Main.cs:18599`)");
+        assert_eq!(app.chat.text, "abc", "repeat is reset while composing");
+        // Composition ends: the same keys act again.
+        app.ime_composition = false;
+        app.chat.ime_composition.clear();
+        app.chat.input_tick();
+        assert_eq!(app.chat.start_line, 1, "scroll resumes");
+        app.chat.scroll_up_held = false;
+        assert!(app.chat.backspace_press());
+        app.chat.backspace_held = false;
+        assert!(app.chat_key(KeyCode::Escape, None));
+        assert!(!app.chat.open, "Escape closes once the IME is idle");
+    }
+
+    /// A09-0048 — `Main.HandleIME` (`Main.cs:41992-42006`) enables the IME
+    /// for every `WritingText` surface: the chat, virtual keyboards
+    /// (`UIVirtualKeyboard.cs:823-824`), search bars (`UISearchBar.cs:150-151`)
+    /// and the legacy text-entry pages (`Main.cs:49893` etc.). Committed text
+    /// lands in the active field's buffer.
+    #[test]
+    fn a09_0048_ime_is_enabled_for_all_text_fields_and_commit_routes_to_them() {
+        let mut app = flow_app(None, vec![], vec![]);
+        assert!(!app.ime_text_active(), "plain world: no text field");
+        assert!(!app.text_input_active());
+        // Bestiary search bar.
+        app.bestiary_open = true;
+        app.bestiary_ui.search.bar.is_writing_text = true;
+        assert!(app.ime_text_active(), "focused search bar enables IME");
+        app.chat_ime_event(Ime::Commit("日本".into()));
+        assert_eq!(app.bestiary_ui.search.bar.actual_contents, "日本");
+        app.bestiary_ui.search.bar.is_writing_text = false;
+        app.bestiary_open = false;
+        // Legacy IP page.
+        let mut menu = crate::menu::Menu::new(
+            crate::settings::Settings::default(),
+            String::new(),
+        );
+        menu.page = crate::menu::Page::JoinIp;
+        assert!(menu.editing_text());
+        app.menu = Some(menu);
+        assert!(app.ime_text_active(), "legacy text page enables IME");
+        let before = app.audio.played_count();
+        app.chat_ime_event(Ime::Commit("abc".into()));
+        assert_eq!(app.menu.as_ref().unwrap().get_ip, "abc");
+        assert_eq!(app.audio.played_count(), before + 1, "Menu_Tick on commit");
+        app.menu = None;
+        // A virtual keyboard session (world/player name, seed, chest rename).
+        let request = crate::ui::keyboard::Request {
+            label: crate::ui::keyboard::enter_world_name(),
+            initial: "A".into(),
+            allow_empty: true,
+            max_length: 27,
+            context: crate::ui::keyboard::Context::Text,
+        };
+        let state = crate::ui::keyboard::KeyboardState::new(&request);
+        app.front = Some(crate::app::flow::FrontScreen::Keyboard(Box::new(
+            crate::app::flow::KeyboardSession {
+                request,
+                state,
+                back: None,
+                tail: crate::app::flow::KeyboardTail::WorldName,
+                rename_index: None,
+                text_tint: [1.0; 4],
+            },
+        )));
+        assert!(app.ime_text_active(), "every virtual keyboard enables IME");
+        app.chat_ime_event(Ime::Commit("B".into()));
+        match app.front.as_ref() {
+            Some(crate::app::flow::FrontScreen::Keyboard(session)) => {
+                assert_eq!(session.state.text, "AB")
+            }
+            other => panic!("the keyboard session is live, got {other:?}"),
+        }
+        app.front = None;
+        assert!(!app.ime_text_active());
+        // Chat still routes through its own buffer.
+        app.chat.open = true;
+        assert!(app.ime_text_active());
+        app.chat_ime_event(Ime::Commit("hi".into()));
+        assert_eq!(app.chat.text, "hi");
+        app.chat.open = false;
+        // Search-bar text append helper caps at 50 UTF-16 units.
+        let mut long = "x".repeat(49);
+        long.push('y');
+        assert_eq!(search_ime_commit(&long, "z").encode_utf16().count(), 50);
+    }
+
+    /// A09-0049 — a focus loss releases the front `PointerState` caches like
+    /// `UserInterface.HandleClick` with `isDown = false`
+    /// (`UserInterface.cs:247-258`): the next press after Alt-Tab is a fresh
+    /// edge instead of being swallowed by a stale `WasDown`.
+    #[test]
+    fn a09_0049_focus_loss_releases_the_front_pointer_cache() {
+        use crate::ui::pointer::{PointerButton, PointerEvent};
+        let mut app = flow_app(None, vec![], vec![]);
+        // Cursor outside the pressed rect: the release is a bare Up (no click).
+        app.mouse_pos = Vec2::new(500.0, 500.0);
+        assert_eq!(
+            app.pointer.press_at(
+                1000.0,
+                PointerButton::Left,
+                Some(7),
+                Some([0.0, 0.0, 10.0, 10.0]),
+            ),
+            Some(PointerEvent::Down)
+        );
+        assert!(app.pointer.mouse_captured());
+        app.focus_changed(false);
+        assert_eq!(app.pointer.last_down(PointerButton::Left), None);
+        assert!(!app.pointer.mouse_captured(), "WasDown cleared on focus loss");
+        assert!(app.pointer_event.is_none());
+        assert_eq!(
+            app.pointer.press_at(
+                1001.0,
+                PointerButton::Left,
+                Some(7),
+                Some([0.0, 0.0, 10.0, 10.0]),
+            ),
+            Some(PointerEvent::Down),
+            "the first click after Alt-Tab is not swallowed"
+        );
+    }
+}
+
+#[cfg(test)]
+mod a08_0165_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+
+    /// A08-0165 — `Player.ToggleInv`'s fancy arm (`Player.cs:4997-4999`) →
+    /// `IngameFancyUI.Close` → `SetState(null)` → `Deactivate` →
+    /// `UISearchBar.OnDeactivate` (`UISearchBar.cs:190-196`): closing the
+    /// bestiary from the inventory key ends the search's writing latch and
+    /// restores the theme border.
+    #[test]
+    fn a08_0165_toggle_inv_close_deactivates_the_bestiary_search() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.bestiary_open = true;
+        assert!(app.bestiary_ui.search.search_area_click(false));
+        assert!(app.bestiary_ui.search.bar.is_writing_text);
+        app.inventory_press();
+        assert!(!app.bestiary_open, "ToggleInv closed the bestiary");
+        assert!(
+            !app.bestiary_ui.search.bar.is_writing_text,
+            "OnDeactivate ended the writing latch"
+        );
+        assert_eq!(
+            app.bestiary_ui.search.border_color,
+            crate::ui::search_bar::search_box_color(crate::ui::search_bar::SearchTheme::Blue),
+            "OnEndTakingInput restored the theme border"
+        );
     }
 }

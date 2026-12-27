@@ -1458,13 +1458,15 @@ fn world_click(app: &mut App, row: usize) {
             // item path's gates (`Player.cs:43923-43932`): `CanStartInvasion`
             // then the delay clear + the start. No hand-written size — the
             // C# derives `80 + 40 x players` from the live roster.
-            let life_max = app.player.as_ref().map(|p| p.max_hp).unwrap_or(0);
-            if crate::world_sim::npcs::can_start_invasion(&app.world, life_max) {
+            // A03-0054: the full 200-life census (`Main.cs:66244-66251`) over
+            // the local slot and the connected peers, not the local one alone.
+            let qualifying = crate::world_sim::npcs::invasion_qualifying_players(app);
+            if app.world.invasion_type == 0 && qualifying > 0 {
                 app.world.invasion_delay = 0;
                 // The debug console is the chat command dispatcher's stand-in
                 // (S1-E-29's recorded deviation): `Main.rand` at that point is
                 // the bare stream, not a `SwapRandom` stage.
-                crate::world_sim::npcs::start_invasion_in(app, 1, 1, None);
+                crate::world_sim::npcs::start_invasion_in(app, qualifying, 1, None);
             } else {
                 // Clicking an active invasion calls it off — the port's
                 // `invasionSize = 0`, which the next `UpdateInvasion`

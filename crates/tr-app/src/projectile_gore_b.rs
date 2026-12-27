@@ -52,6 +52,7 @@ use crate::projectile::Projectile;
 use crate::projectile_gore_a::tombstone_landing_gore;
 use glam::Vec2;
 use tr_core::gore::GorePool;
+use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::World;
 use tr_core::loot::DropRng;
 #[cfg(test)]
@@ -118,8 +119,9 @@ fn next_vector2_circular(rng: &mut dyn DropRng, hw: f32, hh: f32) -> Vec2 {
 /// of `maxDustToDraw` (`:110-159`) — each can return 6000 before any of the
 /// six draws, or spend one extra gate roll. Exact parity needs
 /// `tr_core::particles::DustPool::new_dust` (which mirrors the prologue)
-/// plus the live pool and `SpawnCtx`; `pirate_jump_gore` does not carry them
-/// yet. Assumes an on-screen spawn with the pool below 50% full.
+/// plus the live pool and `SpawnCtx`; `pirate_jump_gore` now takes both (and
+/// goes through `new_dust`), so this fallback is only for pool-less callers.
+/// Assumes an on-screen spawn with the pool below 50% full.
 fn dust_new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
     let w = width.max(5);
     let h = height.max(5);
@@ -340,28 +342,51 @@ pub fn fire_explosion_gores(
 /// Site 20 — `AI_067_FreakingPirates`' jump gore (`Projectile.cs:51028-
 /// 51040`): the `Next(4)` branch gate; the taken branch's 14-dust burst
 /// (`:51030-51035`, `NewDust(..., 3, 6, 216, -direction, 1f)` at
-/// `Center + UnitX * -direction * 8 - (5,5) + UnitY * 8`) keeps its six
-/// `Main.rand` draws per call (the dust bodies are the dust lane's) BEFORE
-/// ONE gore `Next(580, 583)` at `Center + UnitX * -direction * 8`, post
-/// `velocity /= 2`, `velocity.Y = abs`, `velocity.X = -abs * direction`.
-/// Returns whether the 1-in-4 branch ran (the else-branch's `:51041-51055`
-/// pair is wave C). The `velocity.X += NextFloatDirection * NextFloat * 5`
-/// (`:51027`) is the AI arm's movement.
+/// `Center + UnitX * -direction * 8 - (5,5) + UnitY * 8`) BEFORE ONE gore
+/// `Next(580, 583)` at `Center + UnitX * -direction * 8`, post `velocity /=
+/// 2`, `velocity.Y = abs`, `velocity.X = -abs * direction`.
+/// A04-0053 — dust bodies go through `DustPool::new_dust` when the pool +
+/// ctx are handed in (post `velocity *= 2`, `scale = 0.8`); `None` keeps
+/// the six-draw fallback per dust. Returns whether the 1-in-4 branch ran
+/// (the else-branch's `:51041-51055` pair is wave C). The `velocity.X +=
+/// NextFloatDirection * NextFloat * 5` (`:51027`) is the AI arm's movement.
 pub fn pirate_jump_gore(
     p: &Projectile,
     gore: &mut GorePool,
     rng: &mut dyn DropRng,
     world: &World,
+    mut dust: Option<&mut DustPool>,
+    dust_ctx: Option<&SpawnCtx>,
 ) -> bool {
     if rng.next_max(4) != 0 {
         return false;
     }
     // `:51030-51035` — the 14 `Dust.NewDust(..., 3, 6, 216, -direction, 1f)`
     // calls sit between the gate and the gore type; each consumes six
-    // `Main.rand` draws (`Dust.cs:160-197`, Width/Height clamp to 5). The
-    // dust bodies stay the dust lane's; the draws stay on the stream here.
+    // `Main.rand` draws (`Dust.cs:160-197`, Width/Height clamp to 5).
+    let burst_pos = center(p) + Vec2::new(-p.direction as f32 * 8.0 - 5.0, 3.0);
     for _ in 0..14 {
-        dust_new_dust_draws(rng, 3, 6);
+        if let (Some(d), Some(ctx)) = (dust.as_deref_mut(), dust_ctx) {
+            let idx = d.new_dust(
+                &mut crate::projectile_trail_dust::DustDraw(rng),
+                ctx,
+                world,
+                burst_pos,
+                3,
+                6,
+                216,
+                -p.direction as f32,
+                1.0,
+                0,
+                Color::default(),
+                1.0,
+            );
+            let ds = d.slot_mut(idx);
+            ds.velocity *= 2.0;
+            ds.scale = 0.8;
+        } else {
+            dust_new_dust_draws(rng, 3, 6);
+        }
     }
     let ty = rng.next_range(580, 583);
     let pos = center(p) + Vec2::new(-p.direction as f32 * 8.0, 0.0);
@@ -573,7 +598,7 @@ mod tests {
         }
         let mut gore = GorePool::new();
         let mut rng = UnifiedRandom::new(seed);
-        assert!(pirate_jump_gore(&p, &mut gore, &mut rng, &w));
+        assert!(pirate_jump_gore(&p, &mut gore, &mut rng, &w, None, None));
         let mut twin = UnifiedRandom::new(seed);
         let _ = twin.next_max(4);
         // `:51030-51035` — 14 × the NewDust internals: width 3/height 6
@@ -599,7 +624,7 @@ mod tests {
         }
         let mut gore2 = GorePool::new();
         let mut rng2 = UnifiedRandom::new(miss);
-        assert!(!pirate_jump_gore(&p, &mut gore2, &mut rng2, &w));
+        assert!(!pirate_jump_gore(&p, &mut gore2, &mut rng2, &w, None, None));
         let mut twin2 = UnifiedRandom::new(miss);
         let _ = twin2.next_max(4);
         assert_eq!(rng2.peek(), twin2.peek());

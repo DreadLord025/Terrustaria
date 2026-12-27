@@ -475,8 +475,9 @@ pub(crate) fn cache_tree_point(
 }
 
 /// The `Draw` loop's classification walk (`TileDrawing.cs:509-732`) over the
-/// screen area `[x0..=x1] × [y0..=y1]` for ONE layer. Row-major, y outer /
-/// x inner (`:509-511`). Per cell: inactive or layer-mismatched cells skip
+/// half-open screen area `[x0..x1) × [y0..y1)` for ONE layer. Row-major, y
+/// outer / x inner (`:509-511`: `i < lastTileY + 4`, `j < lastTileX + 2`).
+/// Per cell: inactive or layer-mismatched cells skip
 /// (`:522`), then the switch classifies and the registry collects. The
 /// `solid_layer` flag selects the layer gate — C# calls `Draw` twice per
 /// frame (`Main.cs:58570-58601`), and the registry is cleared at the start of
@@ -484,8 +485,9 @@ pub(crate) fn cache_tree_point(
 ///
 /// The C# screen-area margins (`+4` rows below, `-2/+2` columns) are applied
 /// inside `Draw` (`:509-511`); `GetScreenDrawArea` (`:6672-6696`) outputs
-/// unpadded bounds. `tile_pass::draw_loop_bounds` applies the same padding,
-/// so the caller passes that loop rect and this driver walks exactly it.
+/// unpadded bounds. `tile_pass::draw_loop_bounds` applies the same padding
+/// and returns `(x0, x1_exclusive, y0, y1_exclusive)`, so the caller passes
+/// that loop rect directly and this driver walks exactly it (A07-0227).
 pub(crate) fn collect_special_points(
     world: &World,
     x0: i32,
@@ -496,8 +498,8 @@ pub(crate) fn collect_special_points(
     sway_enabled: bool,
     reg: &mut SpecialPoints,
 ) {
-    for y in y0..=y1 {
-        for x in x0..=x1 {
+    for y in y0..y1 {
+        for x in x0..x1 {
             // `Main.tile[j, i]` (`:513`); the null-tile arm (`:514-519`)
             // lazily allocates + bumps mapTime — the dense port array has no
             // null cells, an out-of-bounds read is simply skipped.
@@ -888,7 +890,7 @@ mod tests {
             put(&mut w, 12, y, 52, 0, 0);
         }
         let mut reg = SpecialPoints::new();
-        collect_special_points(&w, 0, 0, 39, 39, false, true, &mut reg);
+        collect_special_points(&w, 0, 0, 40, 40, false, true, &mut reg);
         assert_eq!(reg.single_tiles, 1); // the torch only
         assert_eq!(reg.buckets[2], vec![(7, 5)]); // the sunflower anchor
         assert_eq!(reg.buckets[4], vec![(12, 5)]); // one deduped vine root
@@ -897,7 +899,7 @@ mod tests {
         // non-solid Draw and drains via PostDrawTiles(false) before the
         // solid pass; the port clears once per frame before the non-solid
         // walk).
-        collect_special_points(&w, 0, 0, 39, 39, true, true, &mut reg);
+        collect_special_points(&w, 0, 0, 40, 40, true, true, &mut reg);
         assert_eq!(reg.single_tiles, 3);
         assert_eq!(reg.buckets[2], vec![(7, 5)]);
         // Row-major order: two anchors on one row collect left-to-right.
@@ -906,7 +908,29 @@ mod tests {
         put(&mut w2, 3, 5, 27, 0, 0);
         put(&mut w2, 6, 4, 27, 0, 0);
         let mut reg2 = SpecialPoints::new();
-        collect_special_points(&w2, 0, 0, 39, 39, false, true, &mut reg2);
+        collect_special_points(&w2, 0, 0, 40, 40, false, true, &mut reg2);
         assert_eq!(reg2.buckets[2], vec![(6, 4), (3, 5), (9, 5)]);
+    }
+
+    /// Witness: `collect_special_points` walks the half-open rect
+    /// `[x0..x1) × [y0..y1)` — `TileDrawing.cs:509-511` uses
+    /// `i < lastTileY + 4` / `j < lastTileX + 2` and
+    /// `tile_pass::draw_loop_bounds` returns exclusive ends (A07-0227).
+    /// A cell on the trailing upper edge must not be visited.
+    #[test]
+    fn a07_0227_collect_special_points_upper_bounds_are_exclusive() {
+        let mut w = world(40, 40);
+        put(&mut w, 10, 10, 4, 0, 0); // torch — non-solid, counts as single tile
+        let mut reg = SpecialPoints::new();
+        collect_special_points(&w, 0, 0, 10, 10, false, true, &mut reg);
+        assert_eq!(reg.single_tiles, 0, "x1/y1 are exclusive");
+        collect_special_points(&w, 0, 0, 11, 11, false, true, &mut reg);
+        assert_eq!(reg.single_tiles, 1);
+        // The lower corner (0, 0) is inside `[x0..x1) × [y0..y1)`.
+        let mut w2 = world(40, 40);
+        put(&mut w2, 0, 0, 4, 0, 0);
+        let mut reg2 = SpecialPoints::new();
+        collect_special_points(&w2, 0, 0, 1, 1, false, true, &mut reg2);
+        assert_eq!(reg2.single_tiles, 1);
     }
 }

@@ -74,8 +74,8 @@ pub use trees::{
     attempt_grow_tree_from_sapling, attempt_grow_tree_from_sapling_ext, empty_tile_check,
     grow_palm_tree, grow_shroom, grow_tree, grow_tree_profile_from_item,
     grow_tree_with_settings, grown_tree_tile_square, is_common_sapling, is_tile_type_fit_for_tree,
-    try_growing_tree_by_type, GrowTreeSettings, GroundTestKind, WallTestKind, COMMON_SAPLINGS,
-    TREE_SOILS,
+    try_growing_tree_by_type, try_growing_tree_by_type_ext, GrowTreeSettings, GroundTestKind,
+    WallTestKind, COMMON_SAPLINGS, TREE_SOILS,
 };
 
 // S1-K-3b: the grass/spread family lives in `growth/grass.rs`; the public
@@ -116,6 +116,9 @@ pub(crate) use trees::ALLOWS_PLANTS_TO_GROW;
 // seams stay on `growth` (verbatim move, behaviour frozen).
 pub use decorations::{check_cat_tail, grow_cat_tail, grow_check_seaweed, place_dye, plant_dye};
 pub(crate) use decorations::place_underwater_plant_runtime;
+// A06-0043 — the full `SquareTileFrame` → `TileFrame` dispatcher (Check*
+// arms, incl. `PlantCheck`), shared with the Convert arms in `spread.rs`.
+pub(crate) use decorations::square_tile_frame_runtime;
 
 /// `WorldGen.PlaceCatTail` (`WorldGen.cs:59221-59335`) on the caller's live
 /// `genRand` stream — the `PlaceTile` 519 arm and the 71 mushroom-grass arm.
@@ -125,7 +128,7 @@ pub(crate) fn place_cat_tail_runtime(
     y: i32,
     rng: &mut UnifiedRandom,
 ) -> (i32, i32) {
-    underground_tail::place_cat_tail_with_rng(world, x, y, rng)
+    underground_tail::place_cat_tail_with_rng(world, x, y, rng, None)
 }
 
 /// `WorldGen.PlaceJunglePlant` (`WorldGen.cs:48245-48410`) on the caller's
@@ -142,7 +145,7 @@ pub(crate) fn place_jungle_plant_runtime(
 ) {
     jungle::place_jungle_plant(world, x, y, kind, style_x, style_y, inherit_paint, rng);
 }
-use decorations::{grow_web, try_growing_abigails_flower};
+use decorations::{grow_web, plant_dye_sink, try_growing_abigails_flower};
 
 // S1-K-3d: the herbs family lives in `growth/herbs.rs`; the public seams
 // stay on `growth` (verbatim move, behaviour frozen).
@@ -278,6 +281,28 @@ fn reborrow_sink<'a, 'b: 'a>(
     }
 }
 
+/// `WorldGen.SquareTileFrame` at a growth write tail (`WorldGen.cs:59033`
+/// PlaceBamboo, `:57219`/`:57282`/`:57309`/`:57320`/`:57331`/`:57343`
+/// GrowCactus, `:59333` PlaceCatTail): the runtime `square_tile_frame_gen`
+/// body, but the accumulated `TileKill` record (the nested `Check*` → `KillTile`
+/// drops/events/liquid wakes, e.g. `CheckBamboo` `:59048`/`CheckCatTail`
+/// `:59483`/`CheckCactus`) goes to the caller's growth-kill sink instead of
+/// being discarded (A05-0098).
+pub(super) fn square_tile_frame_growth(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut UnifiedRandom,
+    sink: &mut Option<&mut dyn GrowthSink>,
+) {
+    let kill = crate::edit::square_tile_frame_record(world, x, y, rng);
+    if !kill.is_blank() {
+        if let Some(s) = sink.as_mut() {
+            s.kill(world, rng, kill);
+        }
+    }
+}
+
 /// [`try_spawning_town_npc`] with the inline sink: when the gate fires, the
 /// accepted `(x, y)` goes to `sink.town_spawn` at the C# call point
 /// (`WorldGen.cs:73303`/`:74628`); a sink that declines leaves it on the
@@ -356,6 +381,19 @@ pub fn world_update_rate(day_rate: i32, freeze_time: bool) -> i32 {
 /// one with the 11-height budget and the `Next(11,13)` cap (the fork/lean
 /// arms ride the same rolls).
 pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
+    grow_cactus_sink(world, i, j, rng, None);
+}
+
+/// [`grow_cactus`] with the growth-kill sink threaded (A05-0098): the six
+/// `SquareTileFrame` tails (`:57219`/`:57282`/`:57309`/`:57320`/`:57331`/
+/// `:57343`) hand their `Check*` kill records to the caller's sink.
+fn grow_cactus_sink(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    rng: &mut UnifiedRandom,
+    mut sink: Option<&mut dyn GrowthSink>,
+) {
     if j <= 0 {
         return;
     }
@@ -456,7 +494,7 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
             // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:57219`, num=i,
             // num2=j) — the 3×3 reframe around the new cactus cell on the
             // caller's genRand stream (`rng`).
-            crate::edit::square_tile_frame_gen(world, i, j - 1, rng);
+            square_tile_frame_growth(world, i, j - 1, rng, &mut sink);
         }
         return;
     }
@@ -542,7 +580,7 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
             world.tiles[idx].flags |= FLAG_ACTIVE;
             copy_paint_and_coating(world, idx, src_idx);
             // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:57343`).
-            crate::edit::square_tile_frame_gen(world, num, num2 - 1, rng);
+            square_tile_frame_growth(world, num, num2 - 1, rng, &mut sink);
         }
         return;
     }
@@ -554,7 +592,7 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
             world.tiles[idx].flags |= FLAG_ACTIVE;
             copy_paint_and_coating(world, idx, src_idx);
             // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:57282`).
-            crate::edit::square_tile_frame_gen(world, num, num2 - 1, rng);
+            square_tile_frame_growth(world, num, num2 - 1, rng, &mut sink);
         }
         return;
     }
@@ -590,7 +628,7 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
         world.tiles[idx].flags |= FLAG_ACTIVE;
         copy_paint_and_coating(world, idx, src_idx);
         // `WorldGen.SquareTileFrame(num - 1, num2)` (`:57309`).
-        crate::edit::square_tile_frame_gen(world, num - 1, num2, rng);
+        square_tile_frame_growth(world, num - 1, num2, rng, &mut sink);
     } else if num12 == 1 && flag2 {
         let idx = world.index(num + 1, num2);
         // `:57316-57320` — merge the active bit + type (B7).
@@ -598,7 +636,7 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
         world.tiles[idx].flags |= FLAG_ACTIVE;
         copy_paint_and_coating(world, idx, src_idx);
         // `WorldGen.SquareTileFrame(num + 1, num2)` (`:57320`).
-        crate::edit::square_tile_frame_gen(world, num + 1, num2, rng);
+        square_tile_frame_growth(world, num + 1, num2, rng, &mut sink);
     } else if num6 < rng.next_range(2, 8)
         && world
             .tile(num - 1, num2 - 1)
@@ -614,7 +652,7 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
         world.tiles[idx].flags |= FLAG_ACTIVE;
         copy_paint_and_coating(world, idx, src_idx);
         // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:57331`).
-        crate::edit::square_tile_frame_gen(world, num, num2 - 1, rng);
+        square_tile_frame_growth(world, num, num2 - 1, rng, &mut sink);
     }
 }
 
@@ -708,6 +746,19 @@ pub(crate) fn copy_paint_and_coating(world: &mut World, dst: usize, src: usize) 
 /// window (2..5), the density gates and the write. Returns whether a stalk
 /// landed.
 pub(crate) fn place_bamboo(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) -> bool {
+    place_bamboo_sink(world, x, y, rng, None)
+}
+
+/// [`place_bamboo`] with the growth-kill sink threaded (A05-0098): the
+/// `PlaceBamboo` tail `SquareTileFrame(x, y)` (`:59033`) hands its `CheckBamboo`
+/// kill record to the caller's sink instead of discarding the drops.
+fn place_bamboo_sink(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut UnifiedRandom,
+    mut sink: Option<&mut dyn GrowthSink>,
+) -> bool {
     let min_depth = 2;
     let max_depth = 5;
     let num3 = rng.next_range(1, 21);
@@ -769,7 +820,7 @@ pub(crate) fn place_bamboo(world: &mut World, x: i32, y: i32, rng: &mut UnifiedR
             t.set_slope(0);
         }
         grass::use_block_colors(world, x, y, color);
-        crate::edit::square_tile_frame_default(world, x, y, rng);
+        square_tile_frame_growth(world, x, y, rng, &mut sink);
         return true;
     }
     false
@@ -1341,17 +1392,21 @@ fn grow_sandstone_485_arm(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRa
         // `:60792-60794` — `PlaceTile(i, j - 1, 751)` routes to `Place2x2`.
         crate::worldgen::place_2x2(world, i, j - 1, 751, 0);
     } else {
-        let _ = crate::edit::place_object(world, i, j - 1, 485, style, -1, -1);
+        // A06-0046 — `PlaceObject` draws its CanPlace roll and Place's
+        // KillTile/SlopeTile records on the active `Main.rand` (`rng`).
+        let _ = crate::edit::place_object_with_landed_rng(
+            world, i, j - 1, 485, style, -1, -1, rng,
+        );
     }
     if world
         .tile(i, j - 1)
         .is_some_and(|t| t.active() && t.kind == num24)
     {
-        if num24 == 751 {
-            // `:60858` — the `PlaceTile` tail `SquareTileFrame(i, j - 1)`
-            // (485's `place_object` runs the same tail itself).
-            let _ = crate::edit::square_tile_frame_default(world, i, j - 1, rng);
-        }
+        // `:60858` — the `PlaceTile` common tail `SquareTileFrame(i, j - 1)`:
+        // for 485 `PlaceObject` already ran its own frame (`:51967`), so this
+        // is the SECOND call (A05-0097); for 751 `Place2x2` never frames and
+        // this is the only call.
+        let _ = crate::edit::square_tile_frame_default(world, i, j - 1, rng);
         let si = world.index(i, j);
         for num25 in 0..3 {
             for num26 in [0i32, -1] {
@@ -1472,6 +1527,7 @@ fn overworld_mushroom_growth(
     max_j: i32,
     rng: &mut UnifiedRandom,
     mut sink: Option<&mut dyn GrowthSink>,
+    players: &[(bool, f32, f32, f32, f32)],
 ) {
     // `:74271`: the entry guard binds the overworld switch too.
     if !overworld::in_world_10(world, i, j) {
@@ -1481,8 +1537,23 @@ fn overworld_mushroom_growth(
     if !world.tile(i, j).is_some_and(|t| t.inactive()) {
         // The plant-71 roll (`:75540-75551`): the free cell above, Next(10).
         if !world.tile(i, min_j).is_some_and(|t| t.active()) && rng.next_max(10) == 0 {
-            // `PlaceTile(i, minJ, 71, mute: true)` — the below-gate (active,
-            // flat, type 70) then `frameX = Next(5) * 18` (`:60248-60276`).
+            // `PlaceTile(i, minJ, 71, mute: true)`'s prologue
+            // `Clear(Tile | TilePaint | Slope)` (`:60070-60073`): the target
+            // is inactive, so the stale kind/frames/paint/Glow/Echo/slope/
+            // half-brick are wiped BEFORE the arm's support gate — a refused
+            // placement still clears (A05-0173; wall, liquid and wiring
+            // survive).
+            if let Some(t) = world.tile_mut(i, min_j) {
+                t.kind = 0;
+                t.frame_x = 0;
+                t.frame_y = 0;
+                t.set_paint(0);
+                t.set_slope(0);
+                t.flags &= !(FLAG_HALF_BRICK | FLAG_FULLBRIGHT);
+            }
+            world.set_invisible_block(i, min_j, false);
+            // The below-gate (active, flat, type 70) then
+            // `frameX = Next(5) * 18` (`:60248-60276`).
             let below_ok = min_j + 1 < world.height
                 && world.tile(i, min_j + 1).is_some_and(|t| {
                     t.active() && t.slope() == 0 && !t.half_brick() && t.kind == 70
@@ -1494,7 +1565,9 @@ fn overworld_mushroom_growth(
                 // through to the `Next(5)*18` mushroom write (G/G3-3).
                 let mut point = (-1i32, -1i32);
                 if (min_j as f64) > world.world_surface {
-                    point = underground_tail::place_cat_tail_with_rng(world, i, min_j, rng);
+                    point = underground_tail::place_cat_tail_with_rng(
+                        world, i, min_j, rng, reborrow_sink(&mut sink),
+                    );
                 }
                 let in_world_point = point.0 >= 0
                     && point.1 >= 0
@@ -1502,39 +1575,41 @@ fn overworld_mushroom_growth(
                     && point.1 < world.height;
                 if !in_world_point {
                     let fx = (rng.next_max(5) * 18) as i16;
+                    let di = world.index(i, min_j);
+                    // `:60271-60273` — the Clear above already reset the
+                    // target; the arm writes active/type/frameX.
+                    let t = &mut world.tiles[di];
+                    t.flags |= FLAG_ACTIVE;
+                    t.flags &= !FLAG_HALF_BRICK;
+                    t.kind = 71;
+                    t.frame_x = fx;
+                    t.frame_y = 0;
+                    t.set_slope(0);
+                }
+                // `PlaceTile`'s active tail (`:60852-60858`): whenever
+                // `(i, min_j)` is active after the arm — the 71 written above
+                // OR the 519 `PlaceCatTail` can land on the same cell — it
+                // runs `SquareTileFrame(i, min_j)` (71 → PlantCheck
+                // `:86743-86751`; 519 → CheckCatTail) BEFORE the growth-level
+                // paint copy (`:75545`) — audit 4 c28111 / A05-0095.
+                if world.tile(i, min_j).is_some_and(|t| t.active()) {
+                    let _ = crate::edit::square_tile_frame_default(world, i, min_j, rng);
+                }
+                if world.tile(i, min_j).is_some_and(|t| t.active()) {
+                    // `CopyPaintAndCoating(Main.tile[i, j])` (`:75545`).
                     let si = world.index(i, j);
                     let di = world.index(i, min_j);
-                    // `PlaceTile(i, minJ, 71)` (`:75542`): the inactive target is
-                    // `Clear(Tile | TilePaint | Slope)` first (`:60070-60073`), so
-                    // the stale frameY/slope/halfBrick are reset and the type +
-                    // frameX then written (`:60271-60273`).
-                    {
-                        let t = &mut world.tiles[di];
-                        t.flags |= FLAG_ACTIVE;
-                        t.flags &= !FLAG_HALF_BRICK;
-                        t.kind = 71;
-                        t.frame_x = fx;
-                        t.frame_y = 0;
-                        t.set_slope(0);
-                    }
-                    // `PlaceTile`'s active tail (`:60852-60858`): the landed 71
-                    // runs `SquareTileFrame(i, min_j)` (the 3×3 reframe; 71 →
-                    // PlantCheck `:86743-86751`) BEFORE the growth-level paint
-                    // copy (`:75545`) — audit 4 c28111.
-                    let _ = crate::edit::square_tile_frame_default(world, i, min_j, rng);
-                    if world.tile(i, min_j).is_some_and(|t| t.active()) {
-                        // `CopyPaintAndCoating(Main.tile[i, j])` (`:75545`).
-                        copy_paint_and_coating(world, di, si);
-                    }
+                    copy_paint_and_coating(world, di, si);
                 }
                 // `Main.tileFrameImportant[71]` is a boot static (`Main.cs:7380`)
                 // — the C# growth arm never writes it (F5); the port's
                 // `boot_statics` already marks 71.
             }
         }
-        // The tree roll (`:75552-75559`): Next(300), then TryGrowingTreeByType(5).
-        // The `& flag10` (PlayerLOS) evaluates the grow regardless — the FX
-        // gate only suppresses the cosmetic shake (unported).
+        // The tree roll (`:75552-75559`): Next(300), then `PlayerLOS(i, j)`
+        // and `TryGrowingTreeByType(5, i, j)` (non-short-circuit `&`: the grow
+        // runs regardless of LOS; the gate only suppresses
+        // `TreeGrowFXCheck(i, j - 1)`).
         if rng.next_max(300) == 0
             && crate::growth::trees::try_growing_tree_by_type_runtime(world, 5, i, j, rng)
         {
@@ -1543,6 +1618,14 @@ fn overworld_mushroom_growth(
             if let Some((sx, sy, sw, sh)) = trees::grown_tree_tile_square(world, i, j) {
                 if let Some(sink) = sink.as_deref_mut() {
                     sink.tile_square(world, rng, sx, sy, sw, sh);
+                }
+            }
+            // `TreeGrowFXCheck(i, j - 1)` (`:75557`, A05-0174).
+            if crate::tree::player_los(i, j, players)
+                && crate::tree::tree_grow_fx_check(world, i, j - 1).is_some()
+            {
+                if let Some(sink) = sink.as_deref_mut() {
+                    sink.tree_grow_fx(world, rng, i, j - 1);
                 }
             }
         }
@@ -1563,7 +1646,9 @@ fn overworld_mushroom_growth(
                 grass::spread_grass_colored(world, num23, num24, 59, 70, color, rng, reborrow_sink(&mut sink));
                 // `:75570-75574`: caller-side reframe + flag latch (A05-0014).
                 if world.tile(num23, num24).is_some_and(|t| t.kind == 70) {
-                    decorations::square_tile_frame_runtime(world, num23, num24, true, rng);
+                    decorations::square_tile_frame_runtime(
+                        world, num23, num24, true, rng, reborrow_sink(&mut sink),
+                    );
                     flag11 = true;
                 }
             }
@@ -1682,7 +1767,7 @@ pub fn update_world_overground_tile_ts_players(
     };
     if kind == 85 {
         // `:72868-72871`: the tombstone `TryGrowingAbigailsFlower`.
-        try_growing_abigails_flower(world, x, y, rng);
+        try_growing_abigails_flower(world, x, y, rng, reborrow_sink(&mut kills));
     } else if TILE_ALCH.contains(&kind) {
         // `:72872-72875`: `GrowAlch`; the walk continues (the tile is
         // `nactive`, so the nactive block below still runs — the C#
@@ -1743,7 +1828,7 @@ pub fn update_world_overground_tile_ts_players(
         // free" clause passes (C# short-circuit); drawing it first consumed an
         // extra roll on an occupied cell (B4).
         if above_free && (kind != 60 || rng.next_max(30) == 0) {
-            place_bamboo(world, x, y - 1, rng);
+            place_bamboo_sink(world, x, y - 1, rng, reborrow_sink(&mut kills));
         }
     }
 
@@ -1813,7 +1898,7 @@ pub fn update_world_overground_tile_ts_players(
                     world, x, y, min_i, max_i, min_j, max_j, rng, reborrow_sink(&mut kills), players,
                 );
             } else if kind_now == 226 {
-                overworld::overworld_jungle_plant_growth(world, x, y, min_j, rng);
+                overworld::overworld_jungle_plant_growth(world, x, y, min_j, rng, reborrow_sink(&mut kills));
             }
         } else if rng.next_max(600) == 0 {
             // `:73004-73010`: `PlaceTile(i, j, 518)` → `PlaceLilyPad`
@@ -1825,7 +1910,9 @@ pub fn update_world_overground_tile_ts_players(
             // `:73012-73019`: `PlaceTile(i, j, 519)` → `PlaceCatTail`
             // (`:59221-59336`): the column/depth/wall validation and the
             // stalk on the ground cell.
-            let _ = underground_tail::place_cat_tail_with_rng(world, x, y, rng);
+            let _ = underground_tail::place_cat_tail_with_rng(
+                world, x, y, rng, reborrow_sink(&mut kills),
+            );
         }
     } else if active_now && !inactive {
         // ---- The `nactive` block (`:73021-73296`) ----
@@ -1844,12 +1931,12 @@ pub fn update_world_overground_tile_ts_players(
         // `:73024-73031`: the dye-plant head — one `Main.rand.Next(3000)` on
         // every `nactive` pick, the exotic arm at `Next(15000)`.
         if rng.next_max(3000) == 0 {
-            plant_dye(world, x, y, false, rng);
+            plant_dye_sink(world, x, y, false, rng, reborrow_sink(&mut kills));
         } else if world.hard_mode
             && ((x as f64) < world.width as f64 * 0.4 || (x as f64) > world.width as f64 * 0.6)
             && rng.next_max(15000) == 0
         {
-            plant_dye(world, x, y, true, rng);
+            plant_dye_sink(world, x, y, true, rng, reborrow_sink(&mut kills));
         }
         // C# re-reads `Main.tile[i, j].type` live after `hardUpdateWorld` and
         // `plantDye` (`:73032`, `:73039`, `:73046`, `:73094`, `:73105`,
@@ -1862,7 +1949,7 @@ pub fn update_world_overground_tile_ts_players(
         if kind_now == 80 {
             // `:73032-73038`.
             if rng.next_max(15) == 0 {
-                grow_cactus(world, x, y, rng);
+                grow_cactus_sink(world, x, y, rng, reborrow_sink(&mut kills));
             }
         } else if kind_now == 529 {
             // `:73039-73045`: the sea-oat water check + `Next(20)`. The
@@ -1958,7 +2045,7 @@ pub fn update_world_overground_tile_ts_players(
                         && x < world.width - BEACH_DISTANCE - 20
                         && rng.next_max(300) == 0
                     {
-                        grow_cactus(world, x, y, rng);
+                        grow_cactus_sink(world, x, y, rng, reborrow_sink(&mut kills));
                     }
                 }
             }
@@ -2009,7 +2096,18 @@ pub fn update_world_overground_tile_ts_players(
             // (+`Next(3)` multiples) and `frameX = style*18`.
             let above = (y - 1).max(10);
             if !world.tile(x, above).is_some_and(|t| t.active()) && rng.next_max(2) == 0 {
-                overworld::place_flower_tile(world, x, above, 3, rng);
+                overworld::place_flower_tile_sink(world, x, above, 3, rng, reborrow_sink(&mut kills));
+                // `:60852-60858` — `PlaceTile`'s active tail
+                // `SquareTileFrame(i, num3)` (A05-0096), then the host
+                // `SendTileSquare(-1, i, num3)` (`:73154-73157`).
+                if world.tile(x, above).is_some_and(|t| t.active()) {
+                    decorations::square_tile_frame_runtime(
+                        world, x, above, true, rng, reborrow_sink(&mut kills),
+                    );
+                    if let Some(sink) = reborrow_sink(&mut kills) {
+                        sink.tile_square(world, rng, x, above, 1, 1);
+                    }
+                }
             }
         }
         // The grass-growth pass (`:73160-73175`) — `TileID.Sets.SpreadOverground`.
@@ -2021,14 +2119,14 @@ pub fn update_world_overground_tile_ts_players(
             let allowed = world.allowed_to_spread_infections;
             match kind_now {
                 70 => overworld_mushroom_growth(
-                    world, x, y, min_i, max_i, min_j, max_j, rng, reborrow_sink(&mut kills),
+                    world, x, y, min_i, max_i, min_j, max_j, rng, reborrow_sink(&mut kills), players,
                 ),
                 60 => {
                     overworld::overworld_jungle_growth(
                         world, x, y, min_i, max_i, min_j, max_j, rng, reborrow_sink(&mut kills), players,
                     )
                 }
-                226 => overworld::overworld_jungle_plant_growth(world, x, y, min_j, rng),
+                226 => overworld::overworld_jungle_plant_growth(world, x, y, min_j, rng, reborrow_sink(&mut kills)),
                 633 => overworld::overworld_ash_growth(
                     world, x, y, min_i, max_i, min_j, max_j, rng, reborrow_sink(&mut kills),
                 ),
@@ -2109,7 +2207,7 @@ pub fn update_world_overground_tile_ts_players(
         // dry) then `TrySpawningTownNPC`. The C# calls the walker for BOTH
         // arms (an actuated pick too), not just the inactive one (C2-17).
         if world.tile(x, y).is_some_and(|t| t.wall == 62 && t.liquid == 0) {
-            grow_web(world, x, y, rng);
+            grow_web(world, x, y, rng, reborrow_sink(&mut kills));
         }
         try_spawning_town_npc_inline(
             world,
@@ -2122,8 +2220,8 @@ pub fn update_world_overground_tile_ts_players(
     }
     // `:73305-73309`: the infection wall arms run for EVERY pick (C2-6).
     if world.allowed_to_spread_infections {
-        spread_grass_walls(world, 3, x, y, rng);
-        spread_desert_walls(world, 3, x, y, rng);
+        spread_grass_walls(world, 3, x, y, rng, reborrow_sink(&mut kills));
+        spread_desert_walls(world, 3, x, y, rng, reborrow_sink(&mut kills));
     }
     // `:73310-73610`: the overground vine chain — `nactive`-only, on the live
     // cell (a prior arm may have killed or replaced it).
@@ -3163,8 +3261,11 @@ fn grow_shell_pile_outcome(
         t.frame_y = (22 * style) as i16;
         t.set_slope(0);
     }
-    // `:72934` + `:60736` — `PlaceTile`'s tail runs `SquareTileFrame(i, k)`
+    // `:72934` + `:60736` — the 324 arm's own `SquareTileFrame(i, k)`
     // before the caller's `CopyPaintAndCoating`.
+    let _ = crate::edit::square_tile_frame_default(world, i, k, rng);
+    // `:60852-60858` — the common `PlaceTile` tail `SquareTileFrame(i, k)`:
+    // for 324 this is the SECOND call (A05-0097); 81 has only the tail.
     let _ = crate::edit::square_tile_frame_default(world, i, k, rng);
     // `:72939` — `CopyPaintAndCoating(other)` with `other` = the sand.
     copy_paint_and_coating(world, idx, sand_idx);
@@ -4586,10 +4687,14 @@ pub(super) mod tests {
         }
         assert!(tight, "the 147 arm placed a tight stalactite");
 
-        // (3) 78 -> PlaceTile(3) one row above.
+        // (3) 78 -> PlaceTile(3) one row above. The planter box needs a solid
+        // support below: the tail SquareTileFrame runs CheckOnTable1x1 on the
+        // 78 ring cell (`WorldGen.cs:43972-43980`), which kills a floating 78
+        // (and then PlantCheck kills the grass above it).
         let mut base = world();
         base.world_surface = 100.0;
         put(&mut base, 500, 200, 78, 0);
+        put(&mut base, 500, 201, 1, 0);
         let mut leaf = false;
         for seed in 0..20u64 {
             let mut w = base.clone();
@@ -4946,6 +5051,46 @@ pub(super) mod tests {
             "frameX = 0 / frameY = 0 (`:59028-59029` — A03-GR6-1)"
         );
         assert_eq!(t.paint(), 7, "BlockColorAndCoating from the cell below");
+    }
+
+    /// A05-0098 — `place_bamboo_sink`'s `SquareTileFrame(x, y)` tail
+    /// (`WorldGen.cs:59033`) hands its `Check*` kill record to the growth sink:
+    /// an unsupported 227 in the 3×3 ring (`CheckDye`
+    /// `WorldGen.cs:86753-86755`) must reach the sink instead of being
+    /// discarded.
+    #[test]
+    fn a05_0098_place_bamboo_flushes_check_kill_to_sink() {
+        let mut w = world();
+        w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        w.frame_important[571] = true;
+        w.frame_important[227] = true;
+        w.world_surface = 100.0;
+        put(&mut w, 100, 201, 60, 0);
+        put(&mut w, 100, 200, 3, 0);
+        for y in [199, 200] {
+            let wi = w.index(100, y);
+            w.tiles[wi].liquid = 255;
+        }
+        // Unsupported dye plant in the ring: no solid floor below (101,201
+        // empty) -> CheckDye kills it during the 3×3 walk.
+        put(&mut w, 101, 200, 227, 170);
+        let mut rng = UnifiedRandom::new(3);
+        let mut kills: Vec<crate::edit::TileKill> = Vec::new();
+        assert!(
+            place_bamboo_sink(&mut w, 100, 200, &mut rng, Some(kill_queue_sink(&mut kills))),
+            "the stalk placed"
+        );
+        assert!(
+            !w.tile(101, 200).is_some_and(|t| t.active() && t.kind == 227),
+            "CheckDye killed the unsupported 227 ring neighbour"
+        );
+        assert!(
+            kills.iter().any(|k| k
+                .cell_kills
+                .iter()
+                .any(|c| c.x == 101 && c.y == 200 && c.kind == 227)),
+            "the CheckDye kill record reached the growth sink: {kills:?}"
+        );
     }
 
     /// C2-8 (`WorldGen.cs:72896-72946`): after the sand scan the C# steps
@@ -5920,13 +6065,15 @@ pub(super) mod tests {
             gy + 2,
             &mut rng,
             Some(&mut rec as &mut dyn GrowthSink),
+            &[],
         );
         assert_eq!(
             w.tile(cx, cy).map(|t| t.kind),
             Some(70),
             "mud 59 converted to mushroom grass 70"
         );
-        // C# order: SpreadGrass (internal frame included) -> caller's extra
+        // C# order: SpreadGrass (internal frame + its own `SendTileSquare(-1,
+        // cx, cy, 3)` at `:76062`, A05-0099) -> caller's extra
         // `SquareTileFrame(101, 100)` -> `flag11` broadcast.
         let mut rng_expected = UnifiedRandom::new(seed);
         let _ = rng_expected.next_max(300);
@@ -5941,16 +6088,443 @@ pub(super) mod tests {
             &mut rng_expected,
             None,
         );
-        decorations::square_tile_frame_runtime(&mut w_expected, cx, cy, true, &mut rng_expected);
+        decorations::square_tile_frame_runtime(&mut w_expected, cx, cy, true, &mut rng_expected, None);
         assert_eq!(
             rng, rng_expected,
             "the caller-side SquareTileFrame draws from the active genRand stream"
         );
         assert_eq!(
             rec.0,
-            vec![(gx - 1, gy - 1, 3, 3)],
-            "flag11 broadcasts SendTileSquare(-1, i, j, 3)"
+            vec![(cx - 1, cy - 1, 3, 3), (gx - 1, gy - 1, 3, 3)],
+            "SpreadGrass's own 3x3 relay (:76062) then flag11's broadcast (:75580)"
         );
+    }
+
+    /// A05-0095 — over mushroom grass 70 with water above (`min_j >
+    /// worldSurface`), `PlaceCatTail` lands the 519 on the SAME `(i, min_j)`
+    /// cell. C# still runs `PlaceTile`'s active tail `SquareTileFrame(i,
+    /// min_j)` (`:60858`) and the caller's `CopyPaintAndCoating` (`:75545`):
+    /// the second `SquareTileFrame` runs `CheckCatTail` again, drawing a
+    /// second `Next(4)` when the water at `(i, min_j)` is below 127
+    /// (`:59444`).
+    #[test]
+    fn a05_0095_mushroom_cattail_same_cell_runs_tail_frame() {
+        let build = || {
+            let mut w = world();
+            w.world_surface = 50.0;
+            // Growth cell (100, 100): mushroom grass 70, painted + Glow + Echo.
+            let g = w.index(100, 100);
+            w.tiles[g] = Tile {
+                kind: 70,
+                ..Default::default()
+            };
+            w.tiles[g].flags |= FLAG_ACTIVE;
+            w.tiles[g].set_paint(5);
+            w.tiles[g].flags |= FLAG_FULLBRIGHT;
+            w.set_invisible_block(100, 100, true);
+            // Shallow water column above: (100, 99) = 100, (100, 98) = 255,
+            // (100, 97) dry. The topmost liquid cell is (100, 98) and the
+            // ground 70 at (100, 100) is two below -> PlaceCatTail writes the
+            // 519 at (100, 99) = min_j.
+            w.tile_mut(100, 99).unwrap().liquid = 100;
+            w.tile_mut(100, 98).unwrap().liquid = 255;
+            w
+        };
+        let seed = (1..200_000i32)
+            .find(|&s| {
+                let mut p = UnifiedRandom::new(s);
+                p.next_max(10) == 0
+                    && p.next_max(4) != 0
+                    && p.next_max(4) != 0
+                    && p.next_max(300) != 0
+            })
+            .expect("a seed with Next(10)=0 and two surviving CheckCatTail Next(4)");
+        let mut w = build();
+        let mut rng = UnifiedRandom::new(seed);
+        overworld_mushroom_growth(&mut w, 100, 100, 99, 102, 99, 102, &mut rng, None, &[]);
+        let t = w.tile(100, 99).copied().expect("in world");
+        assert!(
+            t.active() && t.kind == 519,
+            "the cattail takes the same cell (got kind {})",
+            t.kind
+        );
+        assert_eq!(
+            t.paint(),
+            5,
+            "CopyPaintAndCoating(Main.tile[i, j]) copies the grass paint onto the 519"
+        );
+        assert!(t.fullbright_block(), "Glow rides the copy");
+        assert!(w.invisible_block(100, 99), "Echo rides the copy");
+        // C# draw order: Next(10), PlaceCatTail's own SquareTileFrame
+        // CheckCatTail Next(4), the PlaceTile tail SquareTileFrame CheckCatTail
+        // Next(4), then the tree roll Next(300).
+        let mut witness = UnifiedRandom::new(seed);
+        assert_eq!(witness.next_max(10), 0);
+        assert_ne!(witness.next_max(4), 0);
+        assert_ne!(witness.next_max(4), 0);
+        assert_ne!(witness.next_max(300), 0);
+        assert_eq!(
+            rng, witness,
+            "A05-0095: the tail SquareTileFrame draws its CheckCatTail Next(4)"
+        );
+    }
+
+    /// A05-0096 — a flower 3 grown above a planter box (78/380/579) runs
+    /// `PlaceTile`'s active tail `SquareTileFrame(i, num3)` (`:60858`) and the
+    /// host `SendTileSquare(-1, i, num3)` (`:73154-73157`).
+    #[test]
+    fn a05_0096_pot_flower_runs_tail_frame_and_tile_square_relay() {
+        struct SquareRecorder(Vec<(i32, i32, i32, i32)>);
+        impl GrowthSink for SquareRecorder {
+            fn kill(
+                &mut self,
+                _world: &mut World,
+                _rng: &mut UnifiedRandom,
+                _kill: crate::edit::TileKill,
+            ) {
+            }
+            fn town_spawn(
+                &mut self,
+                _world: &mut World,
+                _rng: &mut UnifiedRandom,
+                _x: i32,
+                _y: i32,
+            ) -> bool {
+                false
+            }
+            fn tile_square(
+                &mut self,
+                _world: &mut World,
+                _rng: &mut UnifiedRandom,
+                x: i32,
+                y: i32,
+                w: i32,
+                h: i32,
+            ) {
+                self.0.push((x, y, w, h));
+            }
+        }
+        let build = || {
+            let mut w = world();
+            w.world_surface = 250.0;
+            put(&mut w, 100, 201, 1, 0); // solid support under the planter box
+            put(&mut w, 100, 200, 78, 0); // planter box
+            w
+        };
+        let seed = (0..200_000i32)
+            .find(|&s| {
+                let mut p = UnifiedRandom::new(s);
+                p.next_max(3000) != 0 && p.next_max(2) == 0
+            })
+            .expect("a seed with a missed dye roll and a hit Next(2)");
+        let mut w = build();
+        let mut rng = UnifiedRandom::new(seed);
+        let mut rec = SquareRecorder(Vec::new());
+        update_world_overground_tile_ts_players(
+            &mut w,
+            100,
+            200,
+            true,
+            false,
+            0.0,
+            0.0,
+            true,
+            true,
+            &mut rng,
+            None,
+            Some(&mut rec as &mut dyn GrowthSink),
+            &[],
+            0,
+        );
+        assert!(
+            w.tile(100, 199)
+                .is_some_and(|t| t.active() && t.kind == 3),
+            "the planter arm placed the flower 3 above the pot"
+        );
+        assert_eq!(
+            rec.0,
+            vec![(100, 199, 1, 1)],
+            "A05-0096: host SendTileSquare(-1, i, num3) after the tail SquareTileFrame"
+        );
+    }
+
+    /// A05-0097 (324) — `PlaceTile(324)` runs the arm's own `SquareTileFrame`
+    /// (`:60736`) AND the common tail `SquareTileFrame` (`:60858`). A 519
+    /// neighbour with shallow water in the 3x3 ring makes each pass draw a
+    /// `CheckCatTail` `Next(4)` (`:59444`), so the tail pass is observable.
+    #[test]
+    fn a05_0097_shell_324_runs_second_square_frame_tail() {
+        let build = || {
+            let mut w = world();
+            w.world_surface = 100.0;
+            put(&mut w, 100, 101, 53, 0); // sand under the seashell
+            put(&mut w, 99, 101, 53, 0); // sand ground for the 519 neighbour
+            let ni = w.index(99, 100);
+            w.tiles[ni] = Tile {
+                kind: 519,
+                frame_x: 0,
+                frame_y: 18,
+                ..Default::default()
+            };
+            w.tiles[ni].flags |= FLAG_ACTIVE;
+            w.tiles[ni].liquid = 100;
+            // Boot statics: `Main.tileFrameImportant[519/324/485]` are true
+            // (`Main.cs:7655`/`:9993`/`:7678`); the Check* dispatch reads the
+            // per-world mirror (`edit/kill.rs`).
+            w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+            w.frame_important[519] = true;
+            w.frame_important[324] = true;
+            w.frame_important[485] = true;
+            w
+        };
+        let seed = (0..200_000i32)
+            .find(|&s| {
+                let mut p = UnifiedRandom::new(s);
+                if p.next_max(3000) != 0 {
+                    return false;
+                }
+                let _ = p.next_range(2, 5);
+                let _ = p.next_range(8, 11);
+                let _ = p.next_max(2);
+                let _ = p.next_range(0, 2);
+                let _ = p.next_max(10);
+                let _ = p.next_max(10);
+                let _ = p.next_max(50);
+                let _ = p.next_max(3);
+                p.next_max(4) != 0 && p.next_max(4) != 0
+            })
+            .expect("a seed where both ring 519 CheckCatTail rolls survive");
+        let mut w = build();
+        let mut rng = UnifiedRandom::new(seed);
+        assert!(
+            grow_shell_pile(&mut w, 100, 100, 0.0, 0.0, false, &mut rng),
+            "the beach cell grows the 324"
+        );
+        assert!(
+            w.tile(100, 100).is_some_and(|t| t.active() && t.kind == 324),
+            "the seashell 324 took the cell"
+        );
+        let mut witness = UnifiedRandom::new(seed);
+        assert_eq!(witness.next_max(3000), 0);
+        let _ = witness.next_range(2, 5);
+        let _ = witness.next_range(8, 11);
+        let _ = witness.next_max(2);
+        let _ = witness.next_range(0, 2);
+        let _ = witness.next_max(10);
+        let _ = witness.next_max(10);
+        let _ = witness.next_max(50);
+        let _ = witness.next_max(3);
+        assert_ne!(witness.next_max(4), 0);
+        assert_ne!(witness.next_max(4), 0);
+        assert_eq!(
+            rng, witness,
+            "A05-0097: the common PlaceTile tail SquareTileFrame runs a second CheckCatTail pass"
+        );
+    }
+
+    /// A05-0097 (485) — `PlaceObject(485)` runs its own `SquareTileFrame`
+    /// (`:51967`) AND `PlaceTile`'s common tail runs a second one (`:60858`).
+    /// A 519 neighbour with shallow water in the 3x3 ring draws one
+    /// `CheckCatTail` `Next(4)` (`:59444`) from the tail pass; without the
+    /// tail pass the stream stops after `CanPlace`'s `Next(4)`.
+    #[test]
+    fn a05_0097_sandstone_485_runs_second_square_frame_tail() {
+        let build = || {
+            let mut w = World::new("t".into(), 200, 200);
+            w.world_surface = 100.0;
+            put(&mut w, 100, 100, 396, 0);
+            put(&mut w, 101, 100, 396, 0);
+            put(&mut w, 99, 100, 53, 0); // sand ground for the 519 neighbour
+            let ni = w.index(99, 99);
+            w.tiles[ni] = Tile {
+                kind: 519,
+                frame_x: 0,
+                frame_y: 18,
+                ..Default::default()
+            };
+            w.tiles[ni].flags |= FLAG_ACTIVE;
+            w.tiles[ni].liquid = 100;
+            w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+            w.frame_important[519] = true;
+            w.frame_important[324] = true;
+            w.frame_important[485] = true;
+            w
+        };
+        let seed = (0..200_000i32)
+            .find(|&s| {
+                let mut p = UnifiedRandom::new(s);
+                let _ = p.next_max(4);
+                if p.next_max(100) == 0 {
+                    return false;
+                }
+                let _ = p.next_max(4);
+                p.next_max(4) != 0
+            })
+            .expect("a seed that keeps 485 and survives the ring CheckCatTail");
+        let mut w = build();
+        let mut rng = UnifiedRandom::new(seed);
+        grow_sandstone_485_arm(&mut w, 100, 100, &mut rng);
+        assert!(
+            w.tile(100, 99).is_some_and(|t| t.active() && t.kind == 485),
+            "the 485 landed on (100, 99)"
+        );
+        let mut witness = UnifiedRandom::new(seed);
+        let _ = witness.next_max(4);
+        assert_ne!(witness.next_max(100), 0);
+        let _ = witness.next_max(4);
+        assert_ne!(witness.next_max(4), 0);
+        assert_eq!(
+            rng, witness,
+            "A05-0097: the 485 tail SquareTileFrame runs CheckCatTail on the ring 519"
+        );
+    }
+
+    /// A05-0173 — `PlaceTile(i, minJ, 71)`'s prologue `Clear(Tile | TilePaint
+    /// | Slope)` (`:60070-60073`) runs on the inactive target BEFORE the 71
+    /// below-gate (`:60250`): a refused placement still wipes the stale
+    /// kind/frames/paint/Glow/Echo/slope/half-brick (wall and liquid survive).
+    #[test]
+    fn a05_0173_mushroom_71_refused_placement_still_clears_target() {
+        let build = || {
+            let mut w = world();
+            w.world_surface = 50.0;
+            // Growth cell (100, 100): mushroom grass 70 with a slope -> the
+            // 71 below-gate (`slope() == 0`) refuses.
+            let g = w.index(100, 100);
+            w.tiles[g] = Tile {
+                kind: 70,
+                ..Default::default()
+            };
+            w.tiles[g].flags |= FLAG_ACTIVE;
+            w.tiles[g].set_slope(1);
+            // Target (100, 99): inactive with stale tile/paint/coating/slope.
+            let ti = w.index(100, 99);
+            w.tiles[ti] = Tile {
+                kind: 5,
+                frame_x: 7,
+                frame_y: 9,
+                ..Default::default()
+            };
+            w.tiles[ti].set_paint(3);
+            w.tiles[ti].set_slope(2);
+            w.tiles[ti].flags |= FLAG_FULLBRIGHT | FLAG_HALF_BRICK;
+            w.set_invisible_block(100, 99, true);
+            w
+        };
+        let seed = (1..50_000i32)
+            .find(|&s| {
+                let mut p = UnifiedRandom::new(s);
+                p.next_max(10) == 0 && p.next_max(300) != 0
+            })
+            .expect("a seed with Next(10)=0 and a missed tree roll");
+        let mut w = build();
+        let mut rng = UnifiedRandom::new(seed);
+        overworld_mushroom_growth(&mut w, 100, 100, 99, 102, 99, 102, &mut rng, None, &[]);
+        let t = w.tile(100, 99).copied().expect("in world");
+        assert!(!t.active(), "the refused 71 leaves the cell inactive");
+        assert_eq!(t.kind, 0, "Clear(Tile) zeroes the stale kind");
+        assert_eq!((t.frame_x, t.frame_y), (0, 0), "Clear(Tile) zeroes the frames");
+        assert_eq!(t.paint(), 0, "Clear(TilePaint) clears the paint");
+        assert_eq!(t.slope(), 0, "Clear(Slope) clears the slope");
+        assert!(!t.half_brick(), "Clear(Slope) clears the half-brick");
+        assert!(!t.fullbright_block(), "Clear(TilePaint) clears Glow");
+        assert!(!w.invisible_block(100, 99), "Clear(TilePaint) clears Echo");
+    }
+
+    /// A05-0174 — the surface mushroom-grass arm (`WorldGen.cs:75552-75559`)
+    /// runs `TreeGrowFXCheck(i, j - 1)` into the growth sink when the tree
+    /// grows and `PlayerLOS(i, j)` holds; without LOS the tree still grows.
+    #[test]
+    fn a05_0174_overworld_mushroom_tree_fx_reaches_sink() {
+        struct FxRecorder(Vec<(i32, i32)>);
+        impl GrowthSink for FxRecorder {
+            fn kill(
+                &mut self,
+                _world: &mut World,
+                _rng: &mut UnifiedRandom,
+                _kill: crate::edit::TileKill,
+            ) {
+            }
+            fn town_spawn(
+                &mut self,
+                _world: &mut World,
+                _rng: &mut UnifiedRandom,
+                _x: i32,
+                _y: i32,
+            ) -> bool {
+                false
+            }
+            fn tree_grow_fx(
+                &mut self,
+                _world: &mut World,
+                _rng: &mut UnifiedRandom,
+                x: i32,
+                y: i32,
+            ) {
+                self.0.push((x, y));
+            }
+        }
+        let build = || {
+            let mut w = world();
+            w.world_surface = 50.0;
+            for dx in -2i32..=2 {
+                put(&mut w, 100 + dx, 100, 70, 0);
+            }
+            w
+        };
+        // A player standing on the mushroom grass: `player_los(100, 100)` holds.
+        let players = [(true, 1600.0f32, 1600.0f32, 32.0f32, 48.0f32)];
+        let mut hit: Option<i32> = None;
+        for seed in 1i32..50_000 {
+            let mut w = build();
+            let mut rng = UnifiedRandom::new(seed);
+            let mut rec = FxRecorder(Vec::new());
+            overworld_mushroom_growth(
+                &mut w,
+                100,
+                100,
+                99,
+                102,
+                99,
+                102,
+                &mut rng,
+                Some(&mut rec as &mut dyn GrowthSink),
+                &players,
+            );
+            let grew = w.tile(100, 99).is_some_and(|t| t.active() && t.kind == 5);
+            if grew {
+                assert_eq!(
+                    rec.0,
+                    vec![(100, 99)],
+                    "seed {seed}: the kind-70 tree grow queues TreeGrowFXCheck(i, j - 1)"
+                );
+                hit = Some(seed);
+                break;
+            }
+            assert!(rec.0.is_empty(), "seed {seed}: no FX without a grown tree");
+        }
+        let seed = hit.expect("some seed grows the surface mushroom-grass tree");
+        // The same seed with no player: the tree still grows, the FX is absent.
+        let mut w2 = build();
+        let mut rng2 = UnifiedRandom::new(seed);
+        let mut rec2 = FxRecorder(Vec::new());
+        overworld_mushroom_growth(
+            &mut w2,
+            100,
+            100,
+            99,
+            102,
+            99,
+            102,
+            &mut rng2,
+            Some(&mut rec2 as &mut dyn GrowthSink),
+            &[],
+        );
+        assert!(
+            w2.tile(100, 99).is_some_and(|t| t.active() && t.kind == 5),
+            "the tree grows without a player in LOS"
+        );
+        assert!(rec2.0.is_empty(), "no FX without PlayerLOS");
     }
 }
 
@@ -6075,7 +6649,7 @@ pub fn update_world_underground_tile_ts_net(
         // The dye/seaweed/444/396 arms belong to the `nactive` branch below;
         // this inactive/actuated `else` arm runs only the web and town-NPC walk.
         if world.tile(i, j).is_some_and(|t| t.wall == 62 && t.liquid == 0) {
-            grow_web(world, i, j, rng);
+            grow_web(world, i, j, rng, reborrow_sink(&mut kills));
         }
         try_spawning_town_npc_inline(
             world,
@@ -6090,7 +6664,7 @@ pub fn update_world_underground_tile_ts_net(
         // chain — the else arm (`:74622-74629`) runs the web AND the town-NPC
         // walker (C2-17: the C# calls it for every non-nactive pick).
         if world.tile(i, j).is_some_and(|t| t.wall == 62 && t.liquid == 0) {
-            grow_web(world, i, j, rng);
+            grow_web(world, i, j, rng, reborrow_sink(&mut kills));
         }
         try_spawning_town_npc_inline(
             world,
@@ -6114,7 +6688,7 @@ pub fn update_world_underground_tile_ts_net(
             rng,
             players,
             net_mode,
-            kills,
+            reborrow_sink(&mut kills),
         );
         // `:74602-74620` — the no-surface dungeon-origin recovery (B10).
         // `!Main.isThereAWorldSurface` = `worldSurface <= 50` (Main.cs:2788).
@@ -6127,8 +6701,8 @@ pub fn update_world_underground_tile_ts_net(
     // active alike). `SpreadGrassWalls` gates on the pick cell's own wall, so
     // an AIR cell with an ebonstone/pearlstone wall spreads.
     if allowed_to_spread {
-        spread_grass_walls(world, wall_dist, i, j, rng);
-        spread_desert_walls(world, wall_dist, i, j, rng);
+        spread_grass_walls(world, wall_dist, i, j, rng, reborrow_sink(&mut kills));
+        spread_desert_walls(world, wall_dist, i, j, rng, reborrow_sink(&mut kills));
     }
     // `:74651`: the post-wall vine chain is `nactive`-only. Re-read the
     // cell (an alch grow or a web write may have changed it).
@@ -6172,9 +6746,9 @@ fn underground_nactive_arms(
     // `:74075-74082`: the dye-plant head — `Main.rand.Next(2500)` on every
     // `nactive` pick, the exotic arm at `Next(10000)` in hardmode.
     if rng.next_max(2500) == 0 {
-        plant_dye(world, i, j, false, rng);
+        plant_dye_sink(world, i, j, false, rng, reborrow_sink(&mut kills));
     } else if world.hard_mode && rng.next_max(10000) == 0 {
-        plant_dye(world, i, j, true, rng);
+        plant_dye_sink(world, i, j, true, rng, reborrow_sink(&mut kills));
     }
     // `:74083`: the C# reads `Main.tile[i, j].type` LIVE before every arm —
     // `hardUpdateWorld` (whose +-3 picks include (0,0)) and `plantDye` can

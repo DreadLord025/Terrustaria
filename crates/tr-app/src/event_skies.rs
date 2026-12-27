@@ -252,12 +252,22 @@ impl EventSkies {
     /// sky's `IsActive()` (active, or its fade still above 0.001). `Activate`
     /// resets the fade to 0.002 (`MoonLordSky.cs:80-83`, `SolarSky.cs:125`);
     /// the boss `MoonLord` instance pins it at 1 instead (`:84-87`).
-    pub(crate) fn manage_cloud_skies(&mut self, metrics: &tr_core::scene::SceneMetrics) {
+    /// `player_monolith_shader` carries the perspective player's
+    /// `[vortex, nebula, stardust, solar, moon_lord]` worn-monolith shader
+    /// flags (A05-0019 / `SceneState.cs:111-115` `|| perspectivePlayer.*`).
+    pub(crate) fn manage_cloud_skies(
+        &mut self,
+        metrics: &tr_core::scene::SceneMetrics,
+        player_monolith_shader: [bool; 5],
+    ) {
         let tower_close = metrics.close_enough_to_solar_tower()
             || metrics.close_enough_to_vortex_tower()
             || metrics.close_enough_to_nebula_tower()
             || metrics.close_enough_to_stardust_tower();
-        let monolith = |n: i32| !tower_close && metrics.active_monolith_type == n;
+        let monolith = |n: usize| {
+            (!tower_close && metrics.active_monolith_type == n as i32)
+                || player_monolith_shader[n]
+        };
         let zones = [
             metrics.close_enough_to_stardust_tower(),
             metrics.close_enough_to_nebula_tower(),
@@ -325,6 +335,47 @@ impl EventSkies {
             num *= 0.0;
         }
         num.clamp(0.0, 1.0)
+    }
+
+    /// `SkyManager.ProcessTileColor` (`SkyManager.cs:92-99`) snapshot for
+    /// `Main.ApplyColorOfTheSkiesToTiles` (`Main.cs:64898`). The eight fading
+    /// pillar / monolith-pillar skies (`_activeSkies` membership mirrors
+    /// [`Self::process_cloud_alpha`]) contribute their `_fadeOpacity`; the
+    /// for-player `MonolithMoonLord` (`cloud_fade[8]`) is its own intensity
+    /// (`MoonLordSky.cs:43-48`) and the boss `MoonLord` takes
+    /// `SceneMetrics.MoonLordSkyIntensity` (`MoonLordSky.cs:49-54`,
+    /// `SceneMetrics.cs:299-310`, 0 when the metric is absent).
+    pub(crate) fn tile_color_skies(
+        &self,
+        metrics: &tr_core::scene::SceneMetrics,
+    ) -> tr_core::sky_color::TileColorSkies {
+        let mut pillar_fades = [0.0f32; 8];
+        for (i, fade) in pillar_fades.iter_mut().enumerate() {
+            if self.cloud_active[i] || self.cloud_fade[i] > 0.001 {
+                *fade = self.cloud_fade[i];
+            }
+        }
+        let moon_lord_monolith =
+            (self.cloud_active[8] || self.cloud_fade[8] > 0.001).then_some(self.cloud_fade[8]);
+        let moon_lord_boss = self
+            .boss_moon_lord_active
+            .then(|| metrics.moon_lord_sky_intensity().unwrap_or(0.0));
+        tr_core::sky_color::TileColorSkies {
+            pillar_fades,
+            moon_lord_monolith,
+            moon_lord_boss,
+        }
+    }
+
+    /// `AnActiveSkyConflictsWithAmbience` (`AmbientSky.cs:1362-1369`):
+    /// `SkyManager.Instance["MonolithMoonLord"].IsActive() ||
+    /// SkyManager.Instance["MoonLord"].IsActive()`. `MoonLordSky.IsActive`
+    /// (`MoonLordSky.cs:105-112`) is `_isActive || _fadeOpacity > 0.001`, so
+    /// the monolith arm includes its fade tail (`cloud_fade[8] > 0.001`) and
+    /// the boss arm is the in-zone flag (`boss_moon_lord_active`; the boss
+    /// sky zeroes its fade on `Deactivate`, `:93-96`) (A09-0039).
+    pub(crate) fn conflicts_with_ambience(&self) -> bool {
+        self.boss_moon_lord_active || self.cloud_active[8] || self.cloud_fade[8] > 0.001
     }
 
     /// `PartySky.Draw`'s menu clear (`PartySky.cs:173-181`): on a front
@@ -832,5 +883,132 @@ mod tests {
         // The cull closes at the LOGICAL edges, not the physical ones.
         assert!(!balloon_in_screen(Vec2::new(1916.0, 0.0), logical));
         assert!(balloon_in_screen(Vec2::new(1915.0, 1076.0), logical));
+    }
+
+    /// A05-0019 — `SceneState.cs:111-115`: the monolith cloud-alpha zones
+    /// also activate from `perspectivePlayer.*MonolithShader`
+    /// (`(!flag4 && ActiveMonolithType == n) || shader`), independent of the
+    /// monolith tile, in [vortex, nebula, stardust, solar, moon_lord] order.
+    #[test]
+    fn a05_0019_monolith_skies_activate_from_worn_monolith_shader() {
+        let mut m = tr_core::scene::SceneMetrics::new();
+        let mut skies = EventSkies::new(7);
+        skies.manage_cloud_skies(&m, [false; 5]);
+        assert_eq!(skies.cloud_active, [false; 9], "no zone, no shader → all off");
+
+        // Worn Vortex Monolith shader activates MonolithVortex (index 4) even
+        // with ActiveMonolithType == -1; dropping it deactivates the sky.
+        skies.manage_cloud_skies(&m, [true, false, false, false, false]);
+        assert!(skies.cloud_active[4], "MonolithVortex from vortex_monolith_shader");
+        assert_eq!(skies.cloud_fade[4], 0.002, "Activate reset");
+        assert!(!skies.cloud_active[5]
+            && !skies.cloud_active[6]
+            && !skies.cloud_active[7]
+            && !skies.cloud_active[8]);
+        skies.manage_cloud_skies(&m, [false; 5]);
+        assert!(!skies.cloud_active[4], "deactivates once the shader drops");
+
+        // Each flag maps to its own monolith sky (indices 4..=8).
+        for i in 0..5 {
+            let mut flags = [false; 5];
+            flags[i] = true;
+            let mut s = EventSkies::new(7);
+            s.manage_cloud_skies(&m, flags);
+            for (j, &active) in s.cloud_active.iter().enumerate() {
+                assert_eq!(active, j == 4 + i, "flag {i} activates only sky {}", 4 + i);
+            }
+            assert_eq!(s.cloud_fade[4 + i], 0.002);
+        }
+
+        // The monolith tile arm (`ActiveMonolithType == n`) still works.
+        m.active_monolith_type = 2;
+        skies.manage_cloud_skies(&m, [false; 5]);
+        assert!(
+            skies.cloud_active[6],
+            "MonolithStardust from ActiveMonolithType == 2"
+        );
+    }
+
+    /// A09-0039: `AnActiveSkyConflictsWithAmbience` (`AmbientSky.cs:1362-1369`)
+    /// reads `SkyManager.Instance["MonolithMoonLord"].IsActive()` and
+    /// `["MoonLord"].IsActive()`; `MoonLordSky.IsActive` (`MoonLordSky.cs:105-112`)
+    /// is `_isActive || _fadeOpacity > 0.001`.
+    #[test]
+    fn a09_0039_ambience_conflict_tracks_moon_lord_and_monolith_moon_lord() {
+        let mut skies = EventSkies::new(7);
+        assert!(!skies.conflicts_with_ambience(), "no MoonLord sky: no conflict");
+        // MonolithMoonLord active (index 8) conflicts.
+        skies.cloud_active[8] = true;
+        skies.cloud_fade[8] = 0.002;
+        assert!(skies.conflicts_with_ambience(), "MonolithMoonLord IsActive conflicts");
+        // Its fade tail keeps `IsActive` true while `_fadeOpacity > 0.001`.
+        skies.cloud_active[8] = false;
+        skies.cloud_fade[8] = 0.002;
+        assert!(skies.conflicts_with_ambience(), "fade tail > 0.001 is still active");
+        skies.cloud_fade[8] = 0.001;
+        assert!(!skies.conflicts_with_ambience(), "fade at 0.001 is inactive (strict >)");
+        // The other cloud skies (pillar / monolith pillar) never conflict.
+        skies.cloud_active = [true; 9];
+        skies.cloud_active[8] = false;
+        skies.cloud_fade[8] = 0.0;
+        assert!(!skies.conflicts_with_ambience(), "pillar skies do not conflict");
+        // The boss MoonLord sky conflicts while ClosestNPCPosition[398] is set.
+        let mut m = tr_core::scene::SceneMetrics::new();
+        m.closest_npc_position[398] = [100.0, 200.0];
+        skies.manage_cloud_skies(&m, [false; 5]);
+        assert!(skies.conflicts_with_ambience(), "boss MoonLord active");
+        m.closest_npc_position[398] = [0.0, 0.0];
+        skies.manage_cloud_skies(&m, [false; 5]);
+        assert!(!skies.conflicts_with_ambience(), "boss MoonLord cleared");
+    }
+
+    /// A06-0041 — the `SkyManager.ProcessTileColor` snapshot:
+    /// `Main.cs:64898` feeds every active sky's `OnTileColor`; the port's
+    /// `EventSkies` keeps the nine cloud-alpha skies' active flags/fades and
+    /// the boss `MoonLord` flag, and the boss intensity is
+    /// `SceneMetrics.MoonLordSkyIntensity` (`SceneMetrics.cs:299-310`).
+    #[test]
+    fn a06_0041_tile_color_skies_snapshot_mirrors_active_fades() {
+        let mut m = tr_core::scene::SceneMetrics::new();
+        m.center = [0.0, 0.0];
+        let mut skies = EventSkies::new(7);
+        let snap = skies.tile_color_skies(&m);
+        assert_eq!(snap, tr_core::sky_color::TileColorSkies::default());
+
+        // A monolith pillar sky (index 4 = MonolithVortex) enters with 0.002
+        // and its fade grows 0.01 per Update (`SolarSky.cs:40-48`).
+        skies.manage_cloud_skies(&m, [true, false, false, false, false]);
+        skies.update_cloud_skies();
+        let snap = skies.tile_color_skies(&m);
+        assert_eq!(snap.pillar_fades[4], 0.012);
+        assert_eq!(snap.pillar_fades[0], 0.0, "inactive slots stay zero");
+        assert_eq!(snap.moon_lord_monolith, None);
+        assert_eq!(snap.moon_lord_boss, None);
+
+        // MonolithMoonLord (index 8) exposes its fade as the for-player intensity.
+        skies.manage_cloud_skies(&m, [false, false, false, false, true]);
+        skies.update_cloud_skies();
+        let snap = skies.tile_color_skies(&m);
+        assert_eq!(snap.moon_lord_monolith, Some(0.012));
+
+        // Boss MoonLord: active while ClosestNPCPosition[398] is set; 4500 px
+        // from the scan centre → MoonLordSkyIntensity = 1 - (4500-3000)/3000 = 0.5.
+        m.closest_npc_position[398] = [4500.0, 0.0];
+        skies.manage_cloud_skies(&m, [false; 5]);
+        let snap = skies.tile_color_skies(&m);
+        assert_eq!(snap.moon_lord_boss, Some(0.5));
+        // Beyond 6000 px the intensity clamps to 0; within 3000 px it is 1.
+        m.closest_npc_position[398] = [9000.0, 0.0];
+        assert_eq!(skies.tile_color_skies(&m).moon_lord_boss, Some(0.0));
+        m.closest_npc_position[398] = [100.0, 0.0];
+        assert_eq!(skies.tile_color_skies(&m).moon_lord_boss, Some(1.0));
+
+        // Fade tail: deactivated but fade > 0.001 stays in `_activeSkies`.
+        m.closest_npc_position[398] = [0.0, 0.0];
+        skies.manage_cloud_skies(&m, [false; 5]);
+        let snap = skies.tile_color_skies(&m);
+        assert_eq!(snap.moon_lord_boss, None);
+        assert_eq!(snap.moon_lord_monolith, Some(0.012), "fade tail still active");
+        assert!((snap.pillar_fades[4] - 0.002).abs() < 1e-6, "fade tail still active");
     }
 }

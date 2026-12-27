@@ -714,8 +714,12 @@ pub(crate) fn death_dust_feed(app: &mut crate::app::App, npc: &Npc) {
     }
     // `NPC.cs:88359-88364` — the Spore's gate is `life >= 0` (NOT the
     // usual `life > 0`): at exactly life == 0 the arm returns with NO
-    // dust. The death retain picks hp <= 0, so the hp == 0 edge skips.
-    if ty == 265 && npc.hp == 0 {
+    // dust; a negative remainder passes and draws the 15-dust burst.
+    // `hp` carries the C# life sign: an overkill strike leaves hp < 0,
+    // an exact kill hp == 0, and the host DoT kill's `life = 1;
+    // StrikeNPCNoInteraction(9999, 0f, 0)` leaves hp = 1 - 9999 = -9998
+    // (A02-0069; get_hurt_by_debuff keeps the negative remainder).
+    if ty == 265 && npc.hp >= 0 {
         return;
     }
     let (w, h) = npc.size();
@@ -2683,6 +2687,65 @@ mod tests {
         assert!(!pool.slot(70).active, "exactly 70 dusts");
         assert_eq!(rng, ref_rng, "same UpdateNPCs draws as the 384 death arm");
     }
+
+    /// A02-0069 / `NPC.cs:88359-88375`, `:93142-93149` — the Spore (265)
+    /// death gate is `life >= 0`: the host DoT kill (`life = 1` then
+    /// `StrikeNPCNoInteraction(9999, 0f, 0)`) leaves `life = 1 - 9999 =
+    /// -9998`, which the port keeps as `hp = -9998`, so `death_dust_feed`
+    /// draws the 15-dust burst and spends the 15 `Next(3)` gates on a DoT
+    /// kill. An exact `life == 0` kill (hp = 0) still returns with NO dust.
+    #[test]
+    fn a02_0069_spore_dot_kill_keeps_negative_life_and_draws_the_burst() {
+        use crate::app::flow::front_flow_tests::flow_app;
+        use crate::app::rng::NamedRngs;
+        use crate::app::RngKey;
+        use crate::npc_buffs::{DryadBaneInput, NpcBuffContext};
+
+        // Host DoT tick on a fresh Spore (lifeMax = 1, defense 0):
+        // OnFire (24) accumulates -8/tick -> a 1-damage chunk at -120.
+        let mut spore = Npc::new(NpcKind::Spore, 100.0, 100.0, 1, 0.0);
+        assert_eq!(spore.hp, 1, "Spore lifeMax = 1 (NPC.cs:12470)");
+        spore.buffs.add_buff(24, 600);
+        for _ in 0..20 {
+            let _ = spore.update_preamble_with(
+                1.0 / 60.0,
+                NpcBuffContext::default(),
+                DryadBaneInput::default(),
+                None,
+            );
+        }
+        assert_eq!(spore.hp, -9998, "C# life = 1 - 9999 (NPC.cs:93144-93148)");
+
+        let mut app = flow_app(None, vec![], vec![]);
+        app.rngs = NamedRngs::new(92);
+        let stream_before = app.rngs.stream(RngKey::UpdateNpcs).clone();
+        death_dust_feed(&mut app, &spore);
+        let live: Vec<_> = app.dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(live.len(), 15, "life < 0 passes the `life >= 0` gate: 15 dusts");
+        for d in &live {
+            assert!(
+                d.dust_type == 166 || d.dust_type == 167,
+                "only the gated 166/167 pair"
+            );
+        }
+        let stream_after = app.rngs.stream(RngKey::UpdateNpcs).clone();
+        assert_ne!(
+            stream_after, stream_before,
+            "the 15 Next(3) gates + dust internals spend the UpdateNpcs stream"
+        );
+
+        // Exact kill (`life == 0`, hp == 0): the arm returns, no draws.
+        let mut app_exact = flow_app(None, vec![], vec![]);
+        let mut exact = Npc::new(NpcKind::Spore, 100.0, 100.0, 1, 0.0);
+        exact.hp = 0;
+        exact.last_hit_dir = 1;
+        death_dust_feed(&mut app_exact, &exact);
+        assert_eq!(
+            app_exact.dust.slots().iter().filter(|d| d.active).count(),
+            0,
+            "life == 0 returns with NO dust (NPC.cs:88361-88364)"
+        );
+    }
 }
 
 /// The batch-1 death dust feed: draws the kind's `HitEffect` DEATH half in
@@ -3758,7 +3821,9 @@ pub fn death_dust(
 /// right after it (the world is `&mut` there).
 pub(crate) fn lava_death_writes(app: &mut crate::app::App, npc: &Npc) {
     let ty = npc.kind.cs_id() as i32;
-    if !matches!(ty, 59 | 60 | 151) || app.is_client() {
+    // A09-0125: dispatch-aware `Main.netMode == 1` (the client `28` kill-form
+    // HitEffect runs inside `poll_net`'s Off-swap).
+    if !matches!(ty, 59 | 60 | 151) || crate::bug_net::app_net_mode(app) == 1 {
         return;
     }
     let remix = app

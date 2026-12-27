@@ -52,12 +52,14 @@ fn int_half(v: f32) -> f32 {
     (v as i32 / 2) as f32
 }
 
-/// `Gore.cs:1382-1402` — `NewGore`'s early returns: `600` (no spawn) while the
-/// game is paused (`:1366-1369`), the world generates/loads (`:1370-1373`) or
-/// the 600-slot pool has no free slot (`:1391-1394`). The velocity kicks at
+/// `Gore.cs:1360-1402` — `NewGore`'s early returns: `600` (no spawn) on a
+/// server/host (`Main.netMode == 2`, `:1362-1365`; A05-0093), while the game
+/// is paused (`:1366-1369`), the world generates/loads (`:1370-1373`) or the
+/// 600-slot pool has no free slot (`:1391-1394`). The velocity kicks at
 /// `:1401-1402` run only after the slot was found.
 fn gore_refuses(app: &App) -> bool {
-    app.gore.game_paused
+    app.gore.net_mode == 2
+        || app.gore.game_paused
         || app.gore.generating
         || app.gore.slots()[..tr_core::gore::GORE_SLOTS]
             .iter()
@@ -360,6 +362,19 @@ pub(crate) fn lerp_color(a: Color, b: Color, t: f32) -> Color {
     Color::new(ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b), ch(a.a, b.a))
 }
 
+/// FNA `Color(float, float, float)` ctor: `(uint)Math.Round(MathHelper.Clamp(
+/// v, 0f, 1f) * 255f)` — banker's rounding, not truncation (A01-0056). The
+/// Chillet dust bases (`Player.cs:21527-21530`, `:45512-45515`):
+/// `(0.9, 0.7, 1.0)` → (230, 178, 255), `(1.0, 0.7, 0.5)` → (255, 178, 128).
+pub(crate) fn chillet_base_color(warm: bool) -> Color {
+    let f = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8;
+    if warm {
+        Color::new(f(1.0), f(0.7), f(0.5), 255)
+    } else {
+        Color::new(f(0.9), f(0.7), f(1.0), 255)
+    }
+}
+
 /// `:21504-21532` — the Chillet trail: the direction-flip abort is the tick's
 /// (it queues nothing); the surviving arm feeds the centre light
 /// (`Lighting.AddLight`, no draws — the `entity_lights` convention) and spawns
@@ -375,12 +390,7 @@ fn dash_trail_chillet(app: &mut App, b: &DashDust) {
     let cx = b.x + b.width * 0.5;
     let cy = b.y + b.height * 0.5;
     app.entity_lights.add((cx / 16.0) as i32, (cy / 16.0) as i32, rgb);
-    let base = if warm {
-        // `new Color(1f, 0.7f, 0.5f)` — the Vector3 ctor's `(byte)(v*255)`.
-        Color::new(255, (0.7f32 * 255.0) as u8, (0.5f32 * 255.0) as u8, 255)
-    } else {
-        Color::new((0.9f32 * 255.0) as u8, (0.7f32 * 255.0) as u8, 255, 255)
-    };
+    let base = chillet_base_color(warm); // A01-0056 — `new Color(1f, 0.7f, 0.5f)` / `(0.9f, 0.7f, 1f)`.
     for num36 in 0..8 {
         let idx = nd(
             app,
@@ -1072,7 +1082,9 @@ pub(crate) fn drain_stardust_guardian_dust(app: &mut App, b: StardustGuardianDus
         d.velocity = Vec2::ZERO;
         d.no_light = true;
         let angle = num * (std::f32::consts::PI * 2.0) + num2 * i as f32;
-        d.position = point + Vec2::new(angle.cos(), angle.sin()) * 4.0;
+        // `ToRotationVector2` (`Utils.cs:1733-1736`): double cos/sin of the
+        // widened f32 angle, cast back (A01-0057).
+        d.position = point + crate::orchestrator_dust::to_rotation_vector2(angle) * 4.0;
     }
 }
 
@@ -2049,9 +2061,9 @@ mod tests {
             let slots = live(&app);
             assert_eq!(slots.len(), 8);
             let base = if warm {
-                Color::new(255, 178, 127, 255)
+                Color::new(255, 178, 128, 255)
             } else {
-                Color::new(229, 178, 255, 255)
+                Color::new(230, 178, 255, 255)
             };
             let mut rng = UnifiedRandom::new(0x5EED);
             for d in &slots {
@@ -2679,6 +2691,22 @@ mod tests {
         app.gore.slot_mut(tr_core::gore::GORE_SLOTS - 1).active = false;
         gore_type_draws(&mut app, 61, 64);
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, 4));
+    }
+
+    /// A05-0093 — `Gore.cs:1362-1365`: on a server/host (`Main.netMode == 2`,
+    /// `GorePool::net_mode == 2`) `NewGore` returns 600 before the two
+    /// velocity kicks; the deferred replay spends only the type roll.
+    #[test]
+    fn a05_0093_host_gore_replay_skips_the_velocity_kicks() {
+        let mut app = rig(0x5EED);
+        app.gore.net_mode = 2;
+        gore_type_draws(&mut app, 61, 64);
+        assert_eq!(stream_of(&mut app), draws_after(0x5EED, 1));
+        // A client (1) still gets the kicks.
+        let mut app = rig(0x5EED);
+        app.gore.net_mode = 1;
+        gore_type_draws(&mut app, 61, 64);
+        assert_eq!(stream_of(&mut app), draws_after(0x5EED, 3));
     }
 
     /// a08-pd02-1 — the Sandstorm gore body now SPAWNS (`:22085-22090`):
@@ -3598,5 +3626,43 @@ mod tests {
         drain_vortex_stealth(&mut app, vortex_burst());
         assert!(live(&app).is_empty());
         assert_eq!(stream_of(&mut app), draws_after(seed, 2));
+    }
+
+    /// A01-0056 — FNA `new Color(float, float, float)` rounds with
+    /// `Math.Round(Clamp(v, 0, 1) * 255f)` (banker's), not truncation:
+    /// `(0.9, 0.7, 1.0)` → (230, 178, 255), `(1.0, 0.7, 0.5)` →
+    /// (255, 178, 128) (`Player.cs:21527-21530`, `:45512-45515`).
+    #[test]
+    fn a01_0056_chillet_color_base_rounds_like_fna() {
+        assert_eq!(chillet_base_color(false), Color::new(230, 178, 255, 255));
+        assert_eq!(chillet_base_color(true), Color::new(255, 178, 128, 255));
+    }
+
+    /// A01-0057 — the Stardust Guardian ring applies `ToRotationVector2`
+    /// (`Utils.cs:1733-1736`): double cos/sin of the widened f32 angle.
+    /// miscCounter 33 puts `i = 0` on an angle where f32 `cosf` is one ulp
+    /// away from `(float)Math.Cos` (`Player.cs:57778`).
+    #[test]
+    fn a01_0057_stardust_ring_uses_double_trig() {
+        let mut app = rig(0x5EED);
+        let b = StardustGuardianDust { x: 310.0, y: 621.0, misc_counter: 33 };
+        drain_stardust_guardian_dust(&mut app, b);
+        let slots = live(&app);
+        assert_eq!(slots.len(), 3);
+        let point = Vec2::new(310.0, 621.0);
+        let num = 33.0f32 / 150.0;
+        let num2 = std::f32::consts::PI * 2.0 / 3.0;
+        for (i, d) in slots.iter().enumerate() {
+            let angle = num * (std::f32::consts::PI * 2.0) + num2 * i as f32;
+            let unit = Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32);
+            assert_eq!(d.dust_type, 135);
+            assert_eq!(d.position, point + unit * 4.0);
+        }
+        // `(float)Math.Cos(33f / 150f * 2πf)` = 0x3e3fe0dd (f32 cosf: ...de).
+        let angle0 = num * (std::f32::consts::PI * 2.0);
+        let cos0 = f32::from_bits(0x3e3fe0dd);
+        assert_eq!((angle0 as f64).cos() as f32, cos0);
+        let sin0 = (angle0 as f64).sin() as f32;
+        assert_eq!(slots[0].position, point + Vec2::new(cos0, sin0) * 4.0);
     }
 }

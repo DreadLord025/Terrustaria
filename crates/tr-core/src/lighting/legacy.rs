@@ -395,6 +395,15 @@ impl LegacyLighting {
         self.render_count
     }
 
+    /// `Main.renderCount = 99` (`Main.cs:63548`, `:63551`): `renderNow` pins
+    /// the count around the two extra `LightTiles` passes and before
+    /// `RenderToTargets`, so the next `ProcessArea` (`renderCount++` → 100 >
+    /// `RenderPhases`) runs a full `PreRenderPhase`
+    /// (`LegacyLighting.cs:327-367`). A07-0022.
+    pub fn set_render_count(&mut self, count: i32) {
+        self.render_count = count;
+    }
+
     /// Mirrors `CaptureManager.Instance.IsCapturing` into the engine: the two
     /// `_tempLights` clear gates (`Rebuild` `:223-226`,
     /// `PreRenderPhase` `:827-830`) skip while a camera-mode capture runs.
@@ -987,6 +996,7 @@ impl LegacyLighting {
                             tile,
                             world.invisible_block(m, n),
                             params.draw_invisible_walls,
+                            params.day_time,
                         ),
                     )
                 };
@@ -1390,8 +1400,13 @@ enum Medium {
     Honey,
 }
 
-fn legacy_mask(tile: &crate::tile::Tile, invisible_block: bool, draw_invisible: bool) -> Medium {
-    if tile_light::light_blocked(tile, invisible_block, draw_invisible)
+fn legacy_mask(
+    tile: &crate::tile::Tile,
+    invisible_block: bool,
+    draw_invisible: bool,
+    day_time: bool,
+) -> Medium {
+    if tile_light::light_blocked(tile, invisible_block, draw_invisible, day_time)
         && tile.kind != 131
         && !tile.inactive()
         && tile.slope() == 0
@@ -2309,7 +2324,7 @@ mod tests {
         // The actuated dirt is air to the swipe: one 0.04 step, not 0.16.
         assert_eq!(engine.get_color(49, 48)[0], seed - 0.04);
         assert_eq!(
-            legacy_mask(&w.tiles[i], false, false),
+            legacy_mask(&w.tiles[i], false, false, true),
             Medium::Air,
             "actuated block must not form the Solid mask"
         );

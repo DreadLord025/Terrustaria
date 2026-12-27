@@ -512,6 +512,16 @@ Ported pieces (`tr-core/src/framing.rs`):
 Not yet ported: the per-type special-case branches (cactus, vines, `TileFrameImportant`
 multi-tile objects). Those are listed in the roadmap.
 
+**Standing deviation (A06-0083, LOW, accepted one-ring approximation):** the
+Dirt-arm and `TileMergeAttemptFrametest` neighbour verdicts use the pure
+`neighbour_merge_flag` probe. C# calls `TileFrame` on each matching neighbour,
+which writes that neighbour's frame and lets its both-axis change cascade one
+ring further (`WorldGen.cs:83256-83319`, `:82400-82450`, `:86306-86324`); the
+port's enclosing 3x3 / whole-world walk re-frames the immediate neighbour
+itself, but the nested cascade beyond the ring is not run. An outer cell can
+keep a stale frame until the next edit/reframe touches it; RNG draw counts are
+unchanged (the probe draws none, `TileFrame` here uses `resetFrame: false`).
+
 `tools/GenTileData` parses `Terraria.ID/TileID.cs`, `Main.cs` and `WorldGen.cs` and emits
 the `tiledata/` modules; rerun it after touching those tables.
 
@@ -757,9 +767,10 @@ RNG: the hammer/pound/wall ticks draw NO gameplay RNG except the altar
 self-hurt's dodge rolls, the Dig-0 sound variation/pitch and the
 `smash_altar` ore draws — all on the `UpdatePlayers` stream (`Main.cs:17754`,
 the `Player.ItemCheck` swap). The `HitTile` book itself is RNG-free (the
-crack-style/wobble rolls are the render-side i29 deviation). No stream
-reordered; the worldgen pins are untouched (the player-path edits never run
-during generation).
+crack-style/wobble rolls are the render-side i29 deviation; A05-0100 records
+the omitted `AddDamage` `Main.rand.NextFloat()` draw as an accepted
+RNG-order deviation). No stream reordered; the worldgen pins are untouched
+(the player-path edits never run during generation).
 
 Tests: 21 `edit::hammer` unit tests (the `CanPoundTile` switch/boulders/
 generation exclusions/`ForbidsSloping`, the `SlopeTile`/`PoundTile` writes,
@@ -2963,9 +2974,11 @@ WORLD atlas half (`assets::load_world_sheets`, after the surface-bg rows) and
 the `(maxTilesY-220)*16` view-bottom gate and the `(GameZoomTarget-1)*0.5*200` push-up. The
 tile loop and the layer-0 `(11,3,7)` fill come from `bg_target::push_underworld_layer`.
 `DrawCapture` calls the same function right after its `DrawSurfaceBG` (`Main.cs:56840`, the
-`settings.CameraSpaceEffects` arm). Deviations: (1) the C# `SkyManager.ResetDepthTracker`/
-`DrawToDepth` boundaries paint nothing here — the surface pass' `DrawRemainingDepth` already
-flushed every sky entity; (2) the area-12 `DrawSurfaceBG_DrawChangeOverlay` flash has no port
+`settings.CameraSpaceEffects` arm). Deviations: (1) fixed by A07-0224 —
+`draw_underworld_background` resets its own `SkyManager` depth tracker and re-emits the
+active-sky bands (ambience/party/slime/sandstorm/lantern) at the per-layer
+`DrawToDepth` boundaries 11/9/7/5/3 and the `!mapFullscreen` remainder, like
+`Main.cs:54129-54136`/`:54232`; (2) the area-12 `DrawSurfaceBG_DrawChangeOverlay` flash has no port
 cache; (3) the sheets ride the atlas (the d35 render-to-texture escape is still the
 lower-memory shape), so an extra page row (or a taller page on a 16k GPU) is allocated for
 them.
@@ -5154,6 +5167,17 @@ The deviations below are deliberate and are the places the port is **not** pixel
   (`EquipPage 1`) are not drawn yet.
 * `Main.inventoryBack`-tinted labels use white instead of the pulsing
   `Main.mouseTextColor` (`ui/inventory.rs` `LABEL_COLOR`).
+* `Item.color` is not snapshotted at `Item.SetDefaults` time for the
+  player-colour rows — 269/270/271 (shirt/pants/hair, `Item.cs:4008-4020`),
+  5104-5106 (hair, `:34619`), 5136 and 5305 (skin, `:34843`/`:35638`). The
+  port's inventory slots (`ItemSlot`) and generated `ItemDef` carry no `color`
+  field (drops have `ItemInner.color` only for the msg-88 tweaks), so
+  `ui::slot::item_color`, `item::world_item_color` and
+  `te_furniture::te_item_color` resolve those ids from the LIVE
+  `PlayerColors` (`PlayerColors::from_player`). A hair/skin/shirt/pants colour
+  change recolours every existing item icon immediately, whereas the C# keeps
+  the colour copied into `item.color` when the item was created
+  (`Main.cs:45247` only writes `player.hairColor`). (A08-0343)
 * The reforge slot's menu opened with M3-REFORGE-1 — the (50,270) slot, the
   (120,310) button and the cost label ride the text-panel fidelity at the
   vanilla coordinates (`ui/mod.rs` + `clicks.rs`; the Reforge[0]/[1] button
@@ -5327,10 +5351,11 @@ z-order (`docs/UI.md` в†’ "Crafting panel"). The deviations:
   Vanilla's `UIImageButton` never hides the icon (`_visibilityInactive = 0.4f`,
   `UIImageButton.cs:13-15`); the port's plan wrongly assumed it hid while the search
   box was empty.
-* The `Main.InGuideCraftMenu` variants (guide slot, "Place a material here" label,
-  hidden nearby-chests toggle) are ported behind `crafting::draw`'s `guide_mode`
-  parameter but never reached: the guide slot cannot be opened in the port yet, so
-  the menu is never entered and `guide_mode` stays false.
+* The `Main.InGuideCraftMenu` variants (modern guide slot/label behind
+  `crafting::draw`'s `guide_mode`, hidden nearby-chests toggle, and — A08-0139 —
+  the classic `(73, 331 + num53)` guide slot + `DrawGuideCraftText` +
+  `ItemSlot.Handle(ref guideItem, 7)` when `NewCraftingUI` is hidden) are wired;
+  the guide chat interaction opens the menu (`clicks.rs`).
 * The grid cells run the nested `ItemGrid.DrawSlot` machine (W4-f23 wiring,
   `ui/crafting_grid.rs`): hover gate, `Available` tint and the selected-recipe
   `Inventory_Back24` overlay (`ItemSlot.cs:2371-2374`). The W4-f23 deviation
@@ -5811,7 +5836,7 @@ geometry; the screens, coordinates and flow are in `docs/UI.md` в†’
   `WorldEntry::seed_text` carries the decimal u64 generation seed (the fixed
   `.trwld` prefix, `save.rs:941`), not the literal `WorldFileData.SeedText`
   string (`WorldFile.cs:219-220`): the text seed rides the post-tile v23 tail
-  (`save.rs:1793-1802`), past the listing's 8-KiB header slice, so a textual
+  (`save.rs:1793-1802`), past the listing's fixed header prefix, so a textual
   or oddly formatted seed shows its decimal value on the card (AUDIT 4
   c23086); the name sort (`list_worlds`, `sort_players`, `sort_worlds`) uses
   `compare_names`: case-folded primary + lowercase-first case tie-break in
@@ -5824,10 +5849,14 @@ geometry; the screens, coordinates and flow are in `docs/UI.md` в†’
   `Main.cs:5062-5066`; a refused shell call / non-Windows deletes outright)
   and, as a documented deviation (c2579), also removes the port-only
   `<path>.trplayer` live-session sidecar, the orphan `.map` (vanilla leaves
-  it, plan-ordered) and drops the file's `favorites.json` entry including any
+  it, plan-ordered), the per-character K5-7 carriers
+  `<Players>/<plr-folder>/<world-stem>.{trplayer,map}` (A08-0161/A08-0162) and
+  drops the file's `favorites.json` entry including any
   legacy per-file `.trfav` favourite marker — a same-name replacement must not
-  inherit the star, K5-13); `erase_player` still deletes the `.plr`, `.bak`
-  and sibling directory outright (`FileUtilities.Delete`).
+  inherit the star, K5-13); `erase_player` recycles the `.plr` and `.bak`
+  through the same bin (`Main.cs:5036-5037` -> `FileUtilities.Delete` ->
+  `MoveToRecycleBin`, `FileUtilities.cs:35`, A08-0164) and deletes the
+  sibling directory outright (`Directory.Delete`).
 * **Character favourite re-list is eager.** `CardAction::ToggleFavorite`
   re-sorts `App.players` inside the click handler, whereas C# only calls
   `UIList.UpdateOrder` (a no-op on the unchanged `_orderInList`) and re-lists
@@ -5975,13 +6004,17 @@ geometry; the screens, coordinates and flow are in `docs/UI.md` в†’
   `lang::dialog_prefix_keys` + the reverse `SelectRandom` walk
   (`world_creation.rs`); the per-iteration `Next(10000)` "The Constant"
   override is ported. `"World {n+1}"` (`UIWorldSelect.cs:113`'s shape)
-  is only the no-localization fallback when the pools are empty. A
+  is only the `TR_SHOT` capture-pin fallback when the pools are empty;
+  otherwise a missing pool leaves the name `""` and the Create path
+  opens the naming keyboard (`UIWorldCreation.cs:717-722`, A08-0401). A
   non-numeric world seed likewise hashes the name through the
   `ReLogic.Utilities.Crc32` port (poly 0xEDB88320) instead of `Main.rand` вЂ”
   deterministic per name, so the same draft always creates the same world.
-* **`Color` multiplication wraps, not saturates** (`color.rs`'s pinned
-  convention, re-pinned by the Task 8b review): `DarkGray * 1.2` =
-  `[202, 202, 202, 50]` вЂ” the ghosted Master-difficulty bunny preview.
+* **`Color * float` truncates, then clamps** (`color.rs::mul`, A08-0119):
+  FNA `operator*(Color, float)` routes `(int)(channel * scale)` through the
+  `Color(int,int,int,int)` ctor, which clamps to `0..=255` (`xna_scale_color`
+  convention). `DarkGray * 1.2` = `[202, 202, 202, 255]`, White * 1.2 =
+  `[255, 255, 255, 255]` — the Master-difficulty bunny preview stays opaque.
 
 ## UIElement framework — margins, snap points, state stack, layer stack (W4-d87, 2026-11-20)
 
@@ -11196,14 +11229,17 @@ What landed:
 
 Deliberate deviations / deferred:
 
-- **`Main.editSign` is the session** — the port models the flag as "the
-  `KeyboardTail::SignEdit` session is open" (`App::sign_editing`, the
-  chest-rename shape); there is no separate boolean to drift.
-- **The `screenHeight > 700` gate is not ported** —
+- **`Main.editSign` is the session** — the port models the flag as the
+  `KeyboardTail::SignEdit` keyboard session OR the short-screen inline
+  `App::sign_inline` state (`App::sign_editing`).
+- **The `screenHeight > 700` gate + inline fallback (A10-0068)** —
   `CanShowVirtualKeyboard(1)` → `UIVirtualKeyboard.CanDisplay`
-  (`UIVirtualKeyboard.cs:1022-1029`) falls back to the inline
-  `Main.InputTextSign` editor (`Main.cs:19782-19799`) on short screens; the
-  port carries no inline editor, so the keyboard opens at every height.
+  (`UIVirtualKeyboard.cs:1126-1133`): the ctx-1 keyboard opens only when
+  `App::hud_screen_size().1 > 700` (`signs::can_show_sign_keyboard`); on short
+  screens `open_sign_keyboard` mounts no keyboard state and the inline
+  `Main.InputTextSign` editor (`Main.cs:20062-20079`) edits `npcChatText`
+  directly (`App::sign_inline`, `signs::InlineSignEdit`): the dialog Save
+  submits, Enter appends `'\n'`, Escape runs `InputTextSignCancel`.
 - **IME / input plumbing — FINAL SKIP (input-system scope, W4-f22
   2026-11-21)** — `Main.instance.HandleIME()` / `SetIMEPanelAnchor`
   (`UIVirtualKeyboard.cs:747-749`), the composition string draw + anchor
@@ -12816,6 +12852,18 @@ compiler invoked — witnesses written, not run):
   The void-bag re-scan (`:12931-12941`) only admits `WorksInVoidBag` kinds
   ({4346, 5095}, `ItemID.cs:350`) — no luck kind, so the vault never arms
   the family (the pass is a no-op here, recorded).
+- **Info-accessory flags (A01-0014)**: the twelve `RefreshInfoAccsFromItemType`
+  fields (`accWatch`/`accCompass`/`accDepthMeter` + the nine bool flags,
+  `Player.cs:2560-2594`) are live on `Player` and armed per tick by the full
+  `RefreshInfoAccsFromItemType` table (`Player.cs:12804-12880`) from the
+  armor grant, the vanity loop, the `carried_kinds` inventory scan and the
+  Void Bag bank4 walk (`world_sim/player.rs::grant_mechanical_accs`, paired
+  with the existing `RefreshMechanicalAccsFromItemType` call); `ResetEffects`
+  clears them (`:18429-18431`, `:18615-18631`). Remaining deviation: the HUD
+  consumer `Main.DrawInfoAccs` (and its `hideInfo` toggles / `accWatchTime` /
+  `accThirdEyeCounter` / `accCritterGuideCounter` / `dps*` state) and the
+  pause-time `RefreshInfoAccs()` call (`Main.cs:17645`) stay unported, so
+  the flags have no reader yet.
 - **Lantern night**: `LuckState.lantern_night` copies
   `world_events::lanterns_up` per tick (the S1-F-14 scheduler already
   lands; only the luck copy was missing).
@@ -17705,6 +17753,16 @@ Deviations (deliberate, in plan order):
   (`Chest.cs:3603`) animates the open/close lid through the tile draw; the
   port's chest tiles render statically. Render follow-up вЂ” the open state
   itself is correct.
+- **Shift-transfer display tail omitted (A10-0050, C# no-op).** `ChestUI.cs:
+  1271-1272` calls `ItemSlot.AnnounceTransfer` + `DisplayTransfer_OneWay`
+  (and `DisplayTransfer_GetItem` after a cursor `GetItem`), but in 1.4.6.2
+  `ItemSlot.TryDisplayTransfer` is a stub that returns `false`
+  (`ItemSlot.cs:3471-3474`), so `DisplayTransfer_OneWay` /
+  `DisplayTransfer_GetItem` never create a flying item and never call
+  `AddCooldown`; omitting them in the port changes no visual or state.
+  `AnnounceTransfer`'s only live subscriber is `LucyAxeMessage`
+  (`ItemSlot.cs:431-437`), whose messages are the already-recorded
+  "MISSING (documented): Lucy the Axe's messages" deviation (A10-0051).
 - **The PHYS-7 coordination lines.** Exactly two simulation-file lines ride
   this task: the one-line `try_open_chest_at_cursor` interception beside
   `try_open_shop_at_cursor` (`world_sim/editing.rs:582`'s pattern вЂ” the
@@ -17926,21 +17984,38 @@ luminance (the same shape as the tile-paint `paint_recolor`), 3/4
 black, 5/6 `ArmorColoredAndSilverTrim[Gradient]` = wash on colored texels with
 low-chroma (silver) texels kept, 7/8 `ArmorBrightness*` = texel Г— dye color,
 9/10/11/13 rainbow family = time-cycled hue, 19 `ArmorInvert` = inverted sRGB
-byte, 32 `ColorOnly` = flat `uColor` silhouette, and the remaining explicit
-`LoadArmorDyes` passes (12, 14..18, 20..31, 33..41 вЂ” twilight/acid/gel/fog/
-hades/solar/nebula/vortex/stardust/void/...) wash with the binding's C# colors
-(`uSecondaryColor` when the binding sets one; omitted `UseColor`/
-`UseSecondaryColor` restore C#'s `Vector3.One` default, `ArmorShaderData.cs:
-10-12`). Every mask/formula is a reconstruction: the per-pass HLSL bodies are
-not in the decompile, the noise images (`Images/Misc/noise`, `Images/Extra_156`),
-`uLightSource` (`ReflectiveArmorShaderData.cs`) and `uTargetPosition`
-(`TwilightDyeShaderData.cs`) are not sampled yet, and `TeamArmorShaderData`
-(1969) uses the default white color (no teams in the port). `uSaturation`
+byte, 32 `ColorOnly` = flat `uColor` silhouette, and every remaining explicit
+`LoadArmorDyes` pass (12, 14..18, 20..31, 33..41 вЂ” living flame/ocean,
+reflective, martian, wisp, high-contrast glow, flow, twilight, acid, mushroom,
+phase, gel, fog, hallow boss, mirage, polarized, hades, loki, shifting sands/
+pearlsands, solar/nebula/vortex/stardust/void) has its own reconstructed core
+(A01-0009): the living/energy/flow/wisp/sands/solar/hades families animate
+between the binding's C# `uColor` в†’ `uSecondaryColor` with `uTime`
+(`ArmorShaderData.cs:80`) and the sprite-local `grad_u`/`grad_v` coordinates
+(omitted `UseColor`/`UseSecondaryColor` restore C#'s `Vector3.One` default,
+`ArmorShaderData.cs:10-12`); the `UseImage("Images/Misc/noise")` passes
+(twilight, phase, gel, fog, acid, mushroom, shifting sands/pearlsands,
+nebula/vortex/stardust, mirage) sample a procedural value-noise stand-in
+because the retail noise bitmap is not in the port's assets; 15/16
+`ArmorReflective[Color]` ride a moving sheen instead of `uLightSource`
+(`ReflectiveArmorShaderData.cs`); 29 `ArmorHallowBoss` uses a pastel hue
+shimmer instead of `Images/Extra_156`; 14 `ArmorLivingOcean` uses a
+tealв†’blue swell because its C# binding sets no colors; 34 `ArmorLoki` and
+41 `ArmorVoid` darken by texel luminance. The flat colour wash is kept only
+as the unknown-mode fallback. Every mask/formula is a reconstruction: the
+per-pass HLSL bodies are not in the decompile, the noise images
+(`Images/Misc/noise`, `Images/Extra_156`), `uLightSource`
+(`ReflectiveArmorShaderData.cs`), `uTargetPosition`
+(`TwilightDyeShaderData.cs`) and the legacy-armor uv uniforms are not
+sampled, and `TeamArmorShaderData` (1969) uses the default white color (no
+teams in the port). `uSaturation`
 (`ArmorShaderData.cs:78,172-176`, `DyeInitializer` 1.2/1.3/1.5) rides
 `DyeParamGpu.sat` into `sprite.wgsl`'s `dye_recolor`, which applies the
 reconstructed `mix(gray, color, sat)` fold (pinned by
-`dye::tests::param_table_fits_and_round_trips`; the vanilla HLSL is not in
-the decompile). The plain path is byte-identical: `dye == 0` returns the texel
+`dye::tests::param_table_fits_and_round_trips`; every mode 1..=41 having a
+core before the wash fallback is pinned by
+`dye::tests::a01_0009_every_dye_mode_has_a_shader_core`; the vanilla HLSL is
+not in the decompile). The plain path is byte-identical: `dye == 0` returns the texel
 untouched (empty-dye screenshot SHA256-equal to the baseline; two dyed runs
 SHA256-equal; the diff vs the baseline is confined to the player's bbox).
 
@@ -19610,8 +19685,9 @@ The entity messages and the smoothing are 1:1 ports; the deviations:
   each peer's animation frames and on-ground state from its local simulation
   of that player (`Main.player[i].Update` runs on every peer); the port
   simulates remote players nowhere, so the wire body appends
-  `on_ground`, `leg_frame`, `body_frame`, `hp`, `max_hp`, `team`, `dead` after
-  the C# fields — 22 port-only bytes, so msg 13 is NOT 1:1: a reference peer
+  `on_ground`, `leg_frame`, `body_frame`, `hp`, `max_hp`, `team`, `dead`,
+  `stat_life_max2` after the C# fields — 26 port-only bytes, so msg 13 is
+  NOT 1:1: a reference peer
   reads only the vanilla body and the tail is never consumed
   (two-client compatibility only). The control BitsBytes ride as flags with
   no port-side replay: each peer's input is local.
@@ -20767,9 +20843,12 @@ committing through `Collision.InTileBounds` (`Collision.cs:3776-3783`).
   overlay.** The paint steps stand down (their `paint_lookup` is 0 вЂ” the
   `Player.FindPaintOrCoating` inventory scan is app-side and unported), the
   `Collision.EmptyTile` entity arms still answer true without the
-  player/NPC store, the grapple arms are empty lists, and the gamepad /
-  MP inputs are singleplayer defaults (`grav_dir` 1.0, `direction` 1, no
-  nav directions). The `Cursor_1` highlight overlay lands with the UI pass.
+  player/NPC store, the grapple arms are empty lists, and the gamepad inputs
+  stay parked (`using_gamepad`/`gamepad_idle` false, `grav_dir` 1.0, no nav
+  directions - no gamepad input layer); `direction` is the live
+  `player.facing` and the client MP miner tie-break is wired from
+  `app_net_mode`/`remote_players` (A05-0162). The `Cursor_1` highlight
+  overlay lands with the UI pass.
 ## Projectile + strike sync (M6-NET-5)
 
 The projectile and strike messages are 1:1 ports; the deviations:
@@ -21945,9 +22024,19 @@ fixes below close the confirmed divergences; the prefix *stat application* bread
   `EmitFancyFlashDust` at `framesSinceSpawn == 8`, `:674-676`), so it adds no draw.
   Pinned by `the_reforge_tail_consumes_the_cited_draws` (each helper replayed against a
   hand-built twin-stream sequence) + `the_reforge_roll_consumes_the_global_stand_in`
-  (the roll THEN the tail on `global()`). **The particle VISUALS remain the documented
-  skip** (the render task's remainder); the draws are exact, so the shared-stream
-  interleave stays faithful.
+  (the roll THEN the tail on `global()`). **A01-0028/A01-0066 (MED/LOW wave, fix6):**
+  the count-only replay is exact only for an empty on-screen pool; the LIVE path
+  (`reforge_click` -> `prefix.rs::reforge_presentation_tail_fx` with `Some(ReforgeTailFx)`)
+  now routes the two `RainbowRodHit` spawns through the pool-aware
+  `orchestrator_dust::rainbow_rod_hit` emitter (12 type-267 dust + `CloneDust` per hit land in
+  the live `DustPool`; the `Dust.NewDust` guards/cull and the pressure-band draws
+  `Next(5/4/2/3/4)` + early-outs `Dust.cs:78-155` depend on live occupancy, and
+  `if (num6 != 6000)` gates the clone) and the three `BestReforge` spawns through
+  `orchestrator_dust::best_reforge`. The count-only 602-draw helpers remain for the
+  RNG-only replays (flow witnesses, secret-seed UI). The `PrettySparkle` particles
+  and the 8 `CreativeSacrificeParticle`s per `BestReforge` stay the port-wide particle
+  renderer skip (research/15; their `Main.rand` draws are consumed); the dust visuals
+  now exist.
 - **The hover state + close chain** (`app/mod.rs::update_reforge_menu`,
   `return_reforge_slot`; `frame.rs` head). The C# draw block (`Main.cs:41559-41572`)
   ramps `reforgeScale` +0.02/frame toward 1 while the button is hovered, −0.02 toward 1
@@ -28710,8 +28799,10 @@ verbatim `WorldUpdateStepper.cs` port, with `game_update_count`
   `update_editing`, so no target updates while paused (the C# polls them in
   the paused body).
 - **The absent arms**: the `ManageControlsMenu` controls-rebind half, the
-  creative menu and the `RefreshInfoAccs` info-accessories pass have no port
-  equivalent, and `LocalPlayer.sign >= 0` has no sign UI to gate (both in
+  creative menu and the `RefreshInfoAccs()` info-accessories HUD refresh
+  (`Main.cs:17645`; the per-tick `RefreshInfoAccsFromItemType` flags are live
+  since A01-0014, the draw-side `Main.DrawInfoAccs` pass is still unported)
+  have no port equivalent, and `LocalPlayer.sign >= 0` has no sign UI to gate (both in
   `can_pause_game` and the shell).
 - **The audio focus gates** (`PauseSounds`/`AllowMusic`) are deferred to the
   sound rows (S1-E-21/24) вЂ” the port has no sound engine yet.
@@ -31133,9 +31224,9 @@ What remains: E-2's if-chain arms and light arms (`Dust.cs:467-2334`) and the `c
 
 `crates/tr-app/src/dust_draw.rs` ports `Main.DrawDust`'s body (`Main.cs:39877-40095`), the shared pass the four earlier specialists were carved out of. The module walks the pool in slot order, culls against the wide `(screenX-1000, screenY-1050, screenW+2000, screenH+2100)` box (`:39881`; the first ±500 box is overwritten before the loop and the trail types' `rectangle = rectangle2` restore copies the same wide rect), and deactivates every dust that misses it (`:40087-40090`). The per-type trail arms (`:39913-40034`: 130-134, 278, 219-223 `fadeIn == 0`, 264 `fadeIn == 0`, 226/272 `fadeIn == 0`, 331 `fadeIn == 0`) draw `(|vx|+|vy|) * k * 10` copies back along the velocity with the `1 - j/10` scale falloff, then the main sprite follows: the light at `(pos+4)/16`, the 6/15/59-64 white override, `GetAlpha`, `GetVisualScale`/`GetVisualRotation`, the 331 five-quad halo (`:40045-40069`), the base quad plus the `GetColor` overlay when the spawn colour is packed non-zero, and the `Color.Black` kill (`:40082-40085`).
 
-**Dust shader drop (`c5295`/`c5298`).** C# `Main.cs:39883` + `:39899-39912` switches the sprite batch whenever `dust.shader` (`ArmorShaderData`, `Dust.cs:49`) differs from the current one: `End`, then `Begin(SpriteSortMode.Deferred)` for null or `Begin(SpriteSortMode.Immediate)` + `dust.shader.Apply(null)` for a dye, and many spawn sites assign one (`Player.cs` dye wings/shoes/pet/waist, `Mount.cs` cart/mount, `Projectile.cs` pet/light, `DelegateMethods.cs:399` Meowmere 2870, `PlayerDrawLayers.cs:409-429`). The port drops the field (`tr-core/src/particles.rs:125-127`): the Dust struct has no shader slot and `plan_capped` emits plain `fx` quads, so shader-bearing dust renders untinted/undyed. This is an accepted visual-only deviation until a dye id is carried on `Dust` and emitted through `push_fx_sprite_dye`; the C# switch site is cited in the `dust_draw.rs` header.
+**Dust shader drop (`c5295`/`c5298`).** C# `Main.cs:39883` + `:39899-39912` switches the sprite batch whenever `dust.shader` (`ArmorShaderData`, `Dust.cs:49`) differs from the current one: `End`, then `Begin(SpriteSortMode.Deferred)` for null or `Begin(SpriteSortMode.Immediate)` + `dust.shader.Apply(null)` for a dye, and many spawn sites assign one (`Player.cs` dye wings/shoes/pet/waist, `Mount.cs` cart/mount, `Projectile.cs` pet/light, `DelegateMethods.cs:399` Meowmere 2870, `PlayerDrawLayers.cs:409-429`). The port carries `Dust.shader` as the armor-shader item id (`tr-core/src/particles.rs` `Dust::shader`, `0` = null, reset in `NewDust` and copied by `CloneDust`), and the Meowmere cart spark 2870 (`DelegateMethods.cs:399`) emits it through `dye::shader_id_for` + `push_fx_sprite_dye` in `minecart::draw_slot` (A10-0056). The other spawn sites above still leave it 0 and render untinted/undyed; the generic `plan_capped` / `dust_draw` path still emits plain `fx` quads. The remaining shader-bearing dust is an accepted visual-only deviation until each site writes `Dust::shader` and the generic pass uses the same dye push; the C# switch site is cited in the `dust_draw.rs` header.
 
-**Pre-rolled cart sparks bypass the `NewDust` pressure band (`c6755`).** `minecart::wheel_sparks` records each cart spark's `Dust.NewDust` body rolls inline at queue time (`SparkBodyRolls`) so the stream stays interleaved with the gate rolls; `spawn_spark` replays them through `SparkReplayRand` and widens `ctx.max_dust_to_draw` to at least 12000 so the pressure-band gate (`Dust.cs:114-152`) never fires and no recorded value is consumed (`SparkReplayRand::next_max` returns 1 at `band_at`). In C# the band roll (`Next(4/3/2/4/5)`) precedes the six default draws and can refuse the spawn (sentinel 6000, `Dust.cs:79`); a pre-rolled cart spark is therefore never refused by pool pressure and the band draw does not move the stream. Accepted residual (the band decision depends on live pool occupancy at drain time, unknown when the body rolls are recorded; visual-only for these short-lived sparks).
+**Pre-rolled cart sparks replay the `NewDust` pressure band at drain time (`c0781`, A10-0055).** `minecart::wheel_sparks` records each cart spark's `Dust.NewDust` body rolls inline at queue time (`SparkBodyRolls`) so the stream stays interleaved with the gate rolls; `spawn_spark` replays them through `SparkReplayRand` (`minecart.rs:1274-1355`). The pressure-band roll (`Dust.cs:121-155`) is NOT recorded: `SparkReplayRand::next_max` intercepts the pool's band call (the only `max != 1` draw, since the first default draw is `Next(1)`) and draws it on the live stream at drain time against the live `ctx.max_dust_to_draw` and the first-free-slot index `first_free`; a refusal skips the six recorded defaults and jumps to the delegate's post-spawn arms, which still replay onto sentinel 6000 (`Dust.cs:79`). With the pool at or below half capacity no band draw happens, so the stream is byte-identical to C#; under pool pressure the band roll (`Next(4/3/2/4/5)`) in C# precedes the six default draws and happens synchronously inside the spark, while the port spends it at drain time after the tick's queue-time body rolls and the intervening draws, and decides refusal against the pool occupancy at drain rather than at the spark. Accepted residual (the band divisor and refusal depend on the live pool scan, unknown in `Player::update` where the queue-time rolls run; visual-only for these short-lived sparks).
 
 **Split passes, one owner each.** The four existing draw arms keep their slots: `sand::draw` owns 268, `rain::draw_splashes` owns `33 | 98..=105 | 123 | 288`, `minecart::draw` owns `213/260/211/107`, `snow::draw` owns 76. `dust_draw::handled_elsewhere` is that union, and the new pass skips drawing them, so no dust is drawn twice. The C# else-kill (`:40087-40090`) lands before the cart-spark draw: `minecart::draw_with_brightness` applies the same `dust_in_cull_rect` test to 213/260/211/107 and deactivates a miss ahead of its draw (`c5297`/`c5299`), and `dust_draw` keeps the same kill for its own direct callers. The other owned types keep their owners' own cull/else-kill. The remaining deviations are the global z-order between the split passes (the C# is one slot-ordered loop) and that per-type cart light sample: `minecart::draw` uses `rain::light_at` without the C# `(pos + 4)` shift (a `minecart.rs` follow-up outside this task's files).
 
@@ -35215,9 +35306,29 @@ round — the first draft missed the second switch's segment rows):
   try/catch swallow.
 - The deaths write `hp = 0`; the death retain + the death-sound pass own
   the removal/events (the S1-E-21c batching deviation). The HitEffect
-  death-gore draws (`:88921-88932`: one `Next(1,4)`, then one
-  `Next(11,14)` per gore) stay the documented cosmetic skip —
-  `wyvern_hit_dust_plan` still carries the counts for the gore wave.
+  death half (1.4.6.2 `NPC.cs:90082-90109`: 10 dust-16 puffs × 6 draws +
+  `Next(1,4)` count + one `Next(11,14)` per gore = 62-64 draws) is wired,
+  not a skip: `npc_death_dust::death_dust`'s `87` arm (the 88-92 segments
+  fold onto the head's cs_id 87) + `npc_hit_effect_d::wyvern_death` pay it
+  on the death retain for every dead link — the carriered followers in the
+  `has_carrier` branch, the head in the normal HitEffect block
+  (`world_sim/npcs.rs`; `last_hit_dir = 0` pre-stamped for the carriered
+  links, the C# argument-less `HitEffect()`).
+  **A02-0067 — accepted RNG-order deviation (documented, code unchanged):**
+  C# calls `HitEffect()`/`checkDead()` inside the link's own AI turn
+  (`NPC.cs:52032-52040` leader switch, `:52075-52083` follower switch), so
+  those 62-64 draws hit the `UpdateNPCs` stream at the dying link's slot;
+  the port makes the same 62-64 draws later in the SAME tick's death
+  retain, after every NPC slot (the pool-pass + S1-E-21c death-batch
+  convention, the Destroyer `wants_death` precedent). Draw count per link
+  is equal; the stream position (and so which later draws see which
+  values) differs from C# — visible only to a deterministic trace, not to
+  gameplay. Moving them inline requires the per-slot NPC-loop refactor
+  (the `world_sim/npcs.rs` `update_wyverns` caveat) and de-batching every
+  death HitEffect draw, so the batch stays. The flag7 deep-underground
+  kill (`NPC.cs:52639-52658`) is a silent `active = false` with no
+  HitEffect/checkDead/RNG in C#, and the port's `hp = 0` +
+  `moon_despawn_kill` chain drop is draw-free the same way.
 
 **The follower prologue**: the family-wide dead-target
 `EncourageDespawn(300)` (`:51141-51148`) runs for every segment (the
@@ -38797,6 +38908,25 @@ Chat command deviations recorded for the audit 4 chat sweep:
   running the command. Single-player falls back to the one local player.
   Death counters are formatted as the raw signed int, matching
   `DeathCommand.cs:13` (no clamp).
+- **The chat markup parses on measurement / input / Backspace paths are
+  RNG-less** (A08-0061) — C# `ChatManager.GetStringSize`
+  (`ChatManager.cs:181-184`) runs `ParseMessage` → `ItemTagHandler.Parse` →
+  `item.Prefix((byte)…)` (`ItemTagHandler.cs:90`), so an `[i/pN:…]` tag
+  whose explicit prefix is rejected for the item
+  (`TryGetPrefixStatMultipliersForItem` false → `rolledPrefix = -1` →
+  `Next(4)` / `RollAPrefix`, `Item.cs:538-549`) draws `Main.rand` on every
+  `GetStringSize` in the `DoUpdate_HandleChat` trim loop
+  (`Main.cs:18621-18625`), in `AddChatText` (`ChatManager.cs:124`), in the
+  chat-input draw (`Main.cs:42060`) and on the Backspace `ParseMessage`
+  (`Main.cs:20390`). The port's `measured_snippet_width` /
+  `trim_input_width` / `add_chat_text` (and `delete_last_token`) parse with
+  `parse_message` (`rng = None` → `explicit_prefix_without_reroll`) and
+  consume no RNG; the live `Main.rand` stream stays on the append-time
+  parses (`parse_message_rng` / `new_text_rng` / `new_text_wire_rng`).
+  Deliberate deviation: `trim_input_width` also runs from `ui::draw_chat`
+  (which has no `NamedRngs`) and the measure/delete helpers are pure over
+  `text`; exact stream parity would need the live `Main.rand` threaded
+  through the draw/input/Backspace seams.
 
 ## The player motion smear (fix/player-motion-blur)
 
@@ -39460,12 +39590,18 @@ background pass (`render_capture_layer`'s Background arm) now renders the
 surface chains at the chunk camera with these capture-only arrays (the
 live frame's arrays are untouched — the port passes them as arguments,
 the C# save/restore equivalent), then the underground backdrop.
-- **`IsContentLost` has no wgpu equivalent** вЂ” device loss recreates
-  everything; `ensure` re-inits on absence or backbuffer-size change
-  (the null-check half of `:58154`).
-- **The `InitTargets` catch arm** (`:58203-58215`: fall back to Retro
-  lighting + map off on allocation failure) is not ported вЂ” wgpu texture
-  creation aborts the process on failure instead of throwing.
+- **`IsContentLost` has no wgpu equivalent** — device loss stays the
+  documented gap (the port has no device-loss recovery path). A07-0275:
+  `ensure` compares the whole freshly computed `TargetLayout`, so it re-inits
+  on absence, a backbuffer resize, OR a
+  `hidef`/`support_wide_screen`/`render_target_max_size` profile change.
+- **The `InitTargets` catch arm** (`Main.cs:59830-59842`: fall back to Retro
+  lighting + map off + `SaveSettings` on allocation failure): A07-0137 ports
+  the catchable half — `try_init`/`ensure` check the layout against
+  `device.limits().max_texture_dimension_2d` before creating any texture, and
+  `frame/draw.rs` takes the fallback (Retro lighting, map off, persisted) when
+  it does not fit. The OOM arm is not ported — wgpu allocation failure is not
+  catchable and aborts the process instead of throwing.
 - **`Lighting.UpdateEveryFrame`** (`Lighting.cs:77-86`) is not yet a
   live input: the port always runs the cached path, so
   `target_transition` is ported + tested but the frame only ever takes
@@ -57706,15 +57842,24 @@ their pre-i29 time-based pacing and are recorded as follow-ups.
   `SmashAltar` wiring; the wall hammer keeps its time-based dig. A pick
   refuses the axe/hammer tiles (the `:45656` match), so the pick side is
   faithful even though the chop/slope pacing is not yet the C#'s.
-- **The `HitTile` draw-side fields are render-only.** `crackStyle`'s roll
+- **The `HitTile` draw-side fields are render-only (the `AddDamage` `Main.rand` draw omitted, A05-0100).** `crackStyle`'s roll
   (`HitTile.cs:36-45`, the static `HitTile.rand` + the no-repeat loop) stays
   in the crack overlay's world-seeded `mine_crack_rng` (the S1-G-1 wave C
   determinism deviation); the `AddDamage` wobble-direction `Main.rand.
-  NextFloat()` draw (`:66`) and the `DrawFreshAnimations` miner's wobble
+  NextFloat()` draw (`:64`) and the `DrawFreshAnimations` miner's wobble
   (`:335-471`) are not drawn. The sim book therefore takes **no RNG** — the
-  mining tick adds no draws to any stream. The C#'s wobble draw rides the
-  `UpdatePlayers` swap; its absence is a render-only deviation (the same
-  class as the crack-style seed).
+  mining tick adds no draws to any stream. A05-0100 (resolved SKIPPED,
+  accepted deviation): the C# wobble draw is NOT stream-neutral even though
+  the vector is never read (`DrawFreshAnimations` draws with `zero`, `:443`/
+  `:463`) — it consumes one draw on the caller's gameplay stage stream
+  (`UpdatePlayers` under `Player.ItemCheck`, `UpdateProjectiles` for the
+  digtoise's `PickTile`, the bare `Main.rand` for `GetOtherPlayersPickTile`
+  from the `125` reader) on every `AddDamage(updateAmount: true)` past the
+  `:193-196` buffer-zero early-out. Its omission is an accepted RNG-order
+  deviation (the S1-A-10 contract below keeps the tick draw-free); restoring
+  byte parity would thread that stage stream into the `HitTile` book at
+  every `HitTile.AddDamage` call site (`Player.cs:46155`, `:46199`, `:46422`,
+  `:46470`, `:54421`, `:54437`, `:40267`; `hitReplace` too).
 - **The drill projectile's per-tick jitter + dust are render-only.** The
   `velocity.X *= 1 + Next(-3,4)*0.01` wobble (`Projectile.cs:25575`) and the
   1-in-6 dust (`:25576-25583`) are not ported (the port draws no drill dust);
@@ -57736,7 +57881,9 @@ their pre-i29 time-based pacing and are recorded as follow-ups.
 ### RNG order (S1-A-10 contract)
 
 The mining tick itself draws **no RNG** (the `HitTile` book is RNG-free in
-the port — the crack-style/wobble draws are render-side, see above). The
+the port — the crack-style/wobble draws are render-side, see above; A05-0100
+records the omitted `AddDamage` `Main.rand.NextFloat()` as the accepted
+RNG-order deviation). The
 break's loot draws ride `stream(UpdatePlayers)` exactly as the pre-i29
 `break_tile` (the C# `KillTile` runs in `Player.ItemCheck` under the
 `Main.cs:17754` swap). The drill spawn's crit roll rides
@@ -65068,11 +65215,12 @@ tracker `LastEditId` rebuild gate, page switch).
 ### Documented deviations
 * **The sacrifice particle RNG rolls** (`UICreativeInfiniteItemsDisplay.cs:351-364`):
   at `timeLeft == 56` the burst rolls `Main.rand.NextVector2Circular(4f, 3f)`
-  15 times. The port keeps the *schedule* (`sacrifice_sound_events` returns
-  the spawn flag) and the burst constants (15 particles, acceleration
-  `(0, 0.16350001)`, scale offset `-1/60`) but NOT the rolls - wiring it
-  must not perturb the shared `Main.rand` stream before the particle seam
-  exists. The velocity shaping (Y-negate + `-2f`) rides the future seam.
+  15 times. The pure schedule helper `creative_display::sacrifice_sound_events`
+  returns only the spawn flag (no rolls), the burst constants (15 particles,
+  acceleration `(0, 0.16350001)`, scale offset `-1/60`) are shared with the
+  live path (A08-0318), and `ui::journey::tick_animation` already rolls the
+  sound-63 bank pick + the 15 spark pairs in the C# order (Y-negate + `-2f`) -
+  the deviation no longer applies to the live path.
 * **The loadout sort's culture order** (`UIDebugLoadoutItem.cs:26-29`):
   `string.CompareTo` is culture-aware (`CurrentCulture`, case- and
   accent-aware). `debug_items::loadout_compare` approximates it with a Unicode
@@ -75353,11 +75501,12 @@ tracker `LastEditId` rebuild gate, page switch).
 ### Documented deviations
 * **The sacrifice particle RNG rolls** (`UICreativeInfiniteItemsDisplay.cs:351-364`):
   at `timeLeft == 56` the burst rolls `Main.rand.NextVector2Circular(4f, 3f)`
-  15 times. The port keeps the *schedule* (`sacrifice_sound_events` returns
-  the spawn flag) and the burst constants (15 particles, acceleration
-  `(0, 0.16350001)`, scale offset `-1/60`) but NOT the rolls - wiring it
-  must not perturb the shared `Main.rand` stream before the particle seam
-  exists. The velocity shaping (Y-negate + `-2f`) rides the future seam.
+  15 times. The pure schedule helper `creative_display::sacrifice_sound_events`
+  returns only the spawn flag (no rolls), the burst constants (15 particles,
+  acceleration `(0, 0.16350001)`, scale offset `-1/60`) are shared with the
+  live path (A08-0318), and `ui::journey::tick_animation` already rolls the
+  sound-63 bank pick + the 15 spark pairs in the C# order (Y-negate + `-2f`) -
+  the deviation no longer applies to the live path.
 * **The loadout sort's culture order** (`UIDebugLoadoutItem.cs:26-29`):
   `string.CompareTo` is culture-aware (`CurrentCulture`, case- and
   accent-aware). `debug_items::loadout_compare` approximates it with a Unicode
@@ -78962,15 +79111,19 @@ zero unowned, zero invented call sites).
 **The RainbowRodHit/BestReforge keep-one (resolves the S1-P-i45 overlap
 note above).** The full `orchestrator_dust.rs::rainbow_rod_hit` owns every
 IN-WORLD site (the 79 projectile hit `Projectile.cs:14234` + death
-`:71314-71321`, the Kaleidoscope tag); the reforge tail KEEPS
-`prefix.rs::reforge_rainbow_rod_hit_draws` count-only as its ONE draw
-path. Disjoint by call site — no double-draw. The 272 contract is exact
-under the empty-pool / on-screen assumption (the reforge anchors
-on-screen at `MountedCenter`; `Dust.cs:97-152` cull + pressure bands draw
-nothing then); a pool-aware fold would make the reforge stream
-occupancy-dependent and re-pin the frozen 602 witness, so it stays
-count-only. The `:71244` RainbowRodHit loop belongs to the 1047
-RainbowBoulder arm, NOT the 79 — deferred with the boulder machine.
+`:71314-71321`, the Kaleidoscope tag) AND (A01-0028/A01-0066, fix6) the live
+reforge tail: `App::reforge_click` -> `prefix.rs::reforge_presentation_tail_fx`
+calls `orchestrator_dust::rainbow_rod_hit` for the two `RainbowRodHit` spawns
+(at `MountedCenter + (0, -16*gravDir)`) and `orchestrator_dust::best_reforge`
+for the three `BestReforge` spawns, so the reforge dust lands in the live
+`DustPool` and the `Dust.NewDust` cull / pressure-band draws
+(`Dust.cs:78-155`) apply with live occupancy. The count-only
+`prefix.rs::reforge_rainbow_rod_hit_draws` / `reforge_presentation_tail`
+(`fx = None`) remain as the RNG-only replay (flow witnesses, secret-seed UI)
+and are exact only under the empty-pool / on-screen assumption; the frozen
+602 witness still pins the empty-pool equivalence. The `:71244` RainbowRodHit
+loop belongs to the 1047 RainbowBoulder arm, NOT the 79 — deferred with the
+boulder machine.
 **Deferrals (task seeds, documented not invented)**: AI_186 PrincessWeapon
 (kind 950 unrowed/unarmed), the useStyle-5 hold arm (item 5065), the NPC
 buff-VFX + draw-pass LightningSmall callers, Shimmerfly 677's NPC death
@@ -79704,8 +79857,9 @@ respawn-family FINAL census"); this section records the deviations.
   C# shape).
 **Deviation 1 — the recycle bin.** `FileUtilities.Delete` without
 `forceDeleteFile` routes to `IPathService.MoveToRecycleBin`
-(`FileUtilities.cs:23-37`); the port deletes outright. The same deviation
-`save_list::erase_player` already documents (no recycle-bin API).
+(`FileUtilities.cs:23-37`); this hardcore deletion still removes outright
+(`ui/save_list.rs::erase_player` recycles its `.plr`/`.bak` through the
+`move_to_recycle_bin` helper, A08-0164).
 **Deviation 2 — the `ActivePlayerFileData = new PlayerFileData()` reset
 (`Player.cs:38803`) is NOT ported.** In C# the reset swaps the *file-data*
 singleton, but `Main.player[myPlayer]` still points at the OLD `Player`
@@ -86762,8 +86916,9 @@ slots: the head block (`:26116-26287`) after the extra-jump maintenance, the rid
   7-tick hold timers, `:27618-27652`) and the
   `instantMovementAccumulatedThisFrame.X` rope-step accumulator (`:24377` zero,
   `:26200`/`:26204` ±1). The accumulator's only C# consumer is the accStopwatch
-  speed readout (`Main.cs:47089`) — unported (no stopwatch info-accessory row), a
-  cited seam.
+  speed readout (`Main.cs:47089`) — unported (`Main.DrawInfoAccs` is still
+  unported; the `acc_stopwatch` flag itself is live since A01-0014), a cited
+  seam.
 * **The rope-coil interplay** (host 5): the pulley attaches to the SAME
   `td::TILE_ROPE` set the rope-coil placement writes (W4-g82/d4 —
   213/214/353/365/366/504/449/450/451). A placed coil column climbs; a natural
@@ -88784,6 +88939,21 @@ tests are WRITTEN, NOT RUN.** Deliberate deviations:
     +2/WoF +6 defense, the ×1.05/×1.2 draw scales);
     `ScaleStats_ByPlayerCount` is the identity at the port's single
     player (`GetStatScalingFactors`' loop never runs, `:18722-18739`).
+- **The slider element classes are standalone census ports (A08-0383).**
+  `ui/sliders.rs`'s `SliderLocks`/`VerticalSlider` (research/18b rows 52/57)
+  and the `colored_slider_*` helpers are pure element-level ports kept for the
+  census and their unit witnesses; the live paths inline equivalent logic.
+  `app/journey_clicks.rs::journey_tick` drives the one mounted vertical bar
+  with a boolean `slider_lock` (equivalent to the static
+  `CurrentLockedSlider`/`CurrentAimedSlider` while only one slider is
+  mounted), and `ui/char_creation.rs` (`draw_hsl_menu`,
+  `hsl_slider_row_update`, `voice_pitch_update`) models `GetUsageLevel`
+  0/1/2 and lock-1 hover override for the three HSL bars and the pitch bar.
+  The C# `_slideGamepadAction` calls (`UIVerticalSlider.cs:75-78`,
+  `UIColoredSlider.cs:108-111`) read only `PlayerInput.GamepadThumbstickLeft`
+  (`UILinksInitializer.HandleSliderVerticalInput`/`HandleSliderHorizontalInput`)
+  and are no-ops in the port, which has no gamepad input layer
+  (`PlayerInput.UsingGamepad` always false).
 - **The research counts SAVE to the .plr** (the W4-f44 serialization
   seam): `PlayerFile.research: Vec<(String, i32)>` +
   `PlayerFileWrite.research` carry the persistent-id string map
@@ -96636,6 +96806,17 @@ passes 0). Three C# arms are deliberately NOT modelled:
   traffic is unaffected; the gate is deliberate port-only hardening for a
   non-vanilla client. Pinned by
   `s1_i_1_d94_npc_portal_teleport_round_trips` in `crates/tr-app/src/net.rs`.
+- **`TemporaryAnimation` (77) is S2c-only (A09-0177).** C#'s reader
+  (`MessageBuffer.cs:3269-3277`) has no `Main.netMode` gate and a host reading
+  a client-sent 77 runs `Animation.NewTemporaryAnimation` (which re-broadcasts
+  from netMode 2, `Animation.cs:113-116`). The port's `TemporaryAnimation`
+  variant exists only in `S2c` (`net.rs`), so `C2s::decode(77)` drops the
+  frame. Vanilla 1.4.6.2 sends 77 only through `SendTemporaryAnimation`, which
+  is gated on `Main.netMode == 2` (`NetMessage.cs:2738-2744`; the client-side
+  `Player.cs:32525` call is a no-op on netMode 1), so normal traffic is
+  unaffected; the gate is deliberate port-only hardening for a non-vanilla
+  client. `20 AreaTileChange` is NOT S2c-only: the `C2s::SectionRange` arm
+  decodes and host-applies/relays it (A09-0084, `net.rs` + `netglue.rs`).
 - **DungeonGlobalSpikes inverted scan ranges: bail instead of throwing
   (c30465, c30466, c30467, c30468, c30469).** `DungeonGlobalSpikes.Spikes`
   (`DungeonGlobalSpikes.cs:40-44`, `:137-141`) calls
@@ -96761,3 +96942,81 @@ passes 0). Three C# arms are deliberately NOT modelled:
   zero-based `Tile[maxTilesX, maxTilesY]`). The port's `tile_solid_at`
   (`crates/tr-app/src/projectile.rs`) is bounds-safe and returns false for
   the out-of-world row (the s1_p_i27 dash test expects 49.0 on that path).
+
+## Audit 9 secure-mode SpamCheck counters unported (A09-0277)
+
+- **Deliberate deviation (A09-0277).** `Netplay.SpamCheck` (`Netplay.cs:107`)
+  is only enabled by the `-secure` launch flag
+  (`Initializers/LaunchInitializer.cs:154-157`) or `secure=1`
+  (`Main.cs:5333-5336`); the port has no dedicated-server launch flags
+  (A09-0082 skipped for the same reason). The host-side counters it gates stay
+  dormant: `SpamWater` for `48 LiquidUpdate` (`MessageBuffer.cs:2488-2502`,
+  ±10-tile window around the sender's centre, kick `Net.CheatingLiquidSpam`
+  at `SpamWater > SpamWaterMax = 50`, `RemoteClient.cs:102-105`, decay
+  0.2/tick `:121-125`), and the `17`/`79` tile counters (`:1141-1146`,
+  `:3203`). With `SpamCheck` false the C# server skips the same checks, so
+  ordinary play is identical; a future `-secure`/dedicated-server port must
+  add the per-client `SpamWater`/`SpamAddBlock`/`SpamDeleteBlock` counters and
+  the `BootPlayer` messages. The `48` arm lives in
+  `crates/tr-app/src/app/netglue.rs` (`C2s::LiquidUpdate`), the `17`/`79`
+  arms in `crates/tr-app/src/app/net_apply.rs`.
+
+## Audit 7 MultiTileVine per-cell `_rand.Next(4)` order (A07-0078)
+
+- **Recorded deviation (A07-0078).** C# `DrawMultiTileVines` walks the
+  `MultiTileVine` special points registered at each object's origin in
+  row-major `Draw` order (`TileDrawing.cs:554-604`, `:9016-9075`), and
+  `DrawMultiTileVinesInWind` loops each object's FULL bounding box
+  x-outer / y-inner (`for (int i = topLeftX; i < topLeftX + sizeX; i++)
+  for (int j = topLeftY; j < topLeftY + sizeY; j++) { ... bool flag5 =
+  _rand.Next(4) == 0; ... }`, `:9657-9691`) during the FIRST pass of
+  `PostDrawTiles(false)` (`:426`), rolling only for visible same-kind cells
+  of a registered object. The live port (`crates/tr-app/src/render/tiles.rs`)
+  instead consumes the per-cell `can_do_dust = _rand.Next(4) == 0` roll +
+  vision dust + `DrawTiles_EmitParticles` battery in the row-major screen
+  walk's `special_chain` (y-outer / x-inner, every visible active
+  MultiTileVine cell of the kind — including non-origin cells whose anchor is
+  outside the walked draw area) and only replays the sprites at the
+  `PostDrawTiles(false)` seam (`deferred_vines`, no `_rand` draw there; the
+  `special_chain` light/arm side does not depend on the roll: vision floors
+  and `DrawTiles_GetLightOverride` feed the tint). For 2D objects (34 3x3,
+  454 4x3, 95/126/444 2x2, 465/591/592 2x3) the flag is therefore handed to
+  a different cell than in C#, and the rolls sit at the walk position, not
+  the bucket pass — the RNG stream is NOT claimed to match C# for this
+  bucket. The C#-ordered body already exists in the unwired g31 drains
+  (`crates/tr-app/src/render/tile_drains.rs::multi_tile_vines_in_wind`,
+  bucket 3, x-outer / y-inner loop with `rng.next_max(4)` at `:9684`,
+  shadow-only behind `TR_TILEPASS`) and is the merge target; moving the live
+  roll there means relocating the roll-gated dust + emit battery out of
+  `special_chain` and ordering `deferred_vines` per object (object
+  registration order, cells x-outer / y-inner, full bounding box), deferred
+  to the tile-pass family merge. Pinned by
+  `render::multi_tile_vines::tests::a07_0078_vine_rand4_roll_stays_in_walk_row_major_order`
+  and the module doc of `render/multi_tile_vines.rs`.
+
+## Audit 9 launch diagnostics (A09-0353, A09-0356)
+
+- **Deliberate absence (A09-0353).** `Program.SetupLogging`
+  (`Program.cs:138-154`, called unconditionally from `LaunchGame` `:191`) has
+  no port counterpart. The port boots through `env_logger`
+  (`crates/tr-app/src/main.rs::main`) and never parses `-logfile <dir>`
+  (vanilla mirrors the console to `Log_<yyyyMMddHHmmssfff>.log` in the given
+  directory or `SavePath/Logs` via `ConsoleOutputMirror.ToFile`) nor the
+  `CrashWatcher` dump switches `-minidump` (`DumpOnException`), `-logerrors`
+  (`LogAllExceptions`) and `-fulldump` (`EnableCrashDumps(WithFullMemory)`).
+  Crash diagnostics rely on the panic hook / `run()` error arm
+  (`client-crashlog.txt` + dialog + stderr, see "Crash-log write failure" /
+  "Crash-log format"); the `CrashWatcher`/`CrashDump` tooling is out-of-scope
+  native tooling (`docs/research/38-out-of-scope-audit.md` row 38-8), and a
+  console mirror would have to tee every stdout/stderr/log-crate stream the
+  port writes. None of these keys changes game state; unknown keys stay
+  ignored (`Utils.ParseArguements` still records them as ordinary keys).
+- **Duplicate launch keys are first-win in the client parser (A09-0356).**
+  `Utils.ParseArguements` (`Utils.cs:191-210`) calls `Dictionary.Add`, so a
+  duplicate (lower-cased) key throws `ArgumentException` from `LaunchGame`
+  (`Program.cs:187`) before `RunGame`'s try/catch and vanilla aborts at
+  startup. `crates/tr-app/src/main.rs::parse_arguments` keeps the first
+  occurrence (`HashMap::entry().or_insert`) so the shell stays alive; this
+  matches the general duplicate-key policy recorded above ("Duplicate launch
+  keys are first-win", c28702/c28703) and `save.rs::savedirectory_from_args`.
+  Only malformed command lines (`-j a -j b`, `-p 1 -p 2`) differ.

@@ -183,6 +183,10 @@ pub(crate) struct EmpressNpcRef {
     pub is_empress: bool,
     /// `NPC.Center` (`Entity.cs`: position + size/2).
     pub center: (f32, f32),
+    /// A02-0039 — the stable `Npc.uid`; the 923 sun dance carries
+    /// `uid + 1` in `ai[1]` and resolves its tether by uid (the port's
+    /// pool compacts, so the C# `Main.npc` slot index would drift).
+    pub uid: u32,
 }
 
 /// The wiring-side mapping from the port's `Npc`. W4-d125 landed the
@@ -193,6 +197,7 @@ pub(crate) fn npc_ref(n: &Npc) -> EmpressNpcRef {
         active: n.hp > 0,
         is_empress: n.kind == crate::npc::NpcKind::EmpressOfLight,
         center: n.center(),
+        uid: n.uid,
     }
 }
 
@@ -878,21 +883,25 @@ fn ai_180_sun_dance(p: &mut Projectile, npcs: &[EmpressNpcRef]) {
     // `:45802-45803` — the sweep: π/9 over the 50→180 window.
     let lerp_value = get_lerp_value(50.0, num, p.local_ai[0]);
     p.rot = p.ai[0] + lerp_value * num2;
-    let num3 = p.ai[1] as i32; // `:45804`
-    // `:45805` — IndexInRange (`Utils.cs:2602`) against the FIXED `Main.npc`
-    // array (`Main.cs:1724`: 201 slots), not the port's populated slice: an
-    // in-window slot it lacks is the default inactive NPC — no snap, the
-    // velocity still zeroes, and `Kill()` stays for out-of-range only.
-    if num3 >= 0 && (num3 as usize) < MAIN_NPC_SLOTS {
-        let n = npcs.get(num3 as usize).copied().unwrap_or(EmpressNpcRef {
-            active: false,
-            is_empress: false,
-            center: (0.0, 0.0),
-        });
-        // `:45808-45811` — the snap fires only for a LIVE 636.
-        if n.active && n.is_empress {
-            let (cx, cy) = n.center;
-            p.pos = Vec2::new(cx - p.w * 0.5, cy - p.h * 0.5);
+    // A02-0039 — `:45804-45812`: the C# reads `Main.npc[(int)ai[1]]` and,
+    // under `IndexInRange` (0..200), zeroes the velocity for ANY in-range
+    // slot and snaps only to a live 636 (`:45808-45811`). The port's pool
+    // compacts, so `ai[1]` carries the stable boss `Npc.uid + 1`: a matching
+    // slot snaps when live + 636; a missing host is the C# inactive-slot
+    // outcome (velocity zeroed, no snap, no kill — the fixed 201-slot array
+    // bound no longer applies to the stable uid); a negative `ai[1]` still
+    // kills (`:45823-45826`).
+    let host_uid = p.ai[1];
+    if host_uid >= 0.0 {
+        if let Some(n) = (host_uid > 0.0)
+            .then(|| npcs.iter().find(|n| n.uid as f32 + 1.0 == host_uid))
+            .flatten()
+        {
+            // `:45808-45811` — the snap fires only for a LIVE 636.
+            if n.active && n.is_empress {
+                let (cx, cy) = n.center;
+                p.pos = Vec2::new(cx - p.w * 0.5, cy - p.h * 0.5);
+            }
         }
         // `:45812` — the velocity zeroes for ANY in-range NPC (verbatim —
         // outside the 636 check).
@@ -1235,16 +1244,16 @@ mod tests {
     }
 
     /// 923: the alpha −15/tick fade, the scale product, the π/9 sweep, the
-    /// boss snap (live 636 only), the velocity zero for ANY in-range NPC
-    /// (the FIXED 201-slot `Main.npc` bound — an in-window absent slot zeroes
-    /// the velocity without killing), the out-of-range kill; zero rand
-    /// throughout.
+    /// boss snap (live 636 only), the velocity zero for ANY resolvable host
+    /// (A02-0039: the payload is now the stable `uid + 1`; an unknown uid is
+    /// the C# inactive-slot outcome — velocity zeroed, no kill), the negative
+    /// `ai[1]` kill; zero rand throughout.
     #[test]
     fn the_sun_dance_tethers_to_the_boss() {
-        let boss = EmpressNpcRef { active: true, is_empress: true, center: (600.0, 400.0) };
+        let boss = EmpressNpcRef { active: true, is_empress: true, center: (600.0, 400.0), uid: 7 };
         let mut p = shot(FAIRY_QUEEN_SUN_DANCE);
         p.ai[0] = 1.0; // the start angle
-        p.ai[1] = 0.0; // the boss index
+        p.ai[1] = 8.0; // the boss uid + 1 (A02-0039)
         p.vel = Vec2::new(5.0, 5.0);
         // S1-E-21h d76 (`:45785`): the first-tick Item159 queues at the
         // PRE-snap base.Center (the cue plays before the boss snap below).
@@ -1262,44 +1271,46 @@ mod tests {
         assert_eq!(p.vel, Vec2::ZERO);
         assert_eq!(p.scale, 1.0 / 20.0); // fade-in 1/20 × fade-out 1
         assert_eq!(p.rot, 1.0); // GetLerpValue(50, 180, 1) = 0
-        // A live NON-636 in range: velocity zeroes, NO snap.
-        let other = EmpressNpcRef { active: true, is_empress: false, center: (900.0, 900.0) };
+        // A live NON-636 host: velocity zeroes, NO snap.
+        let other = EmpressNpcRef { active: true, is_empress: false, center: (900.0, 900.0), uid: 8 };
         let mut p2 = shot(FAIRY_QUEEN_SUN_DANCE);
-        p2.ai[1] = 0.0;
+        p2.ai[1] = 9.0; // other.uid + 1
         let pos = p2.pos;
         empress_proj_tick(&mut p2, 0, &[], &[other], &mut rng);
         assert_eq!(p2.pos, pos, "no snap for a non-636");
         assert_eq!(p2.vel, Vec2::ZERO);
-        // In-window but absent (7 < the FIXED 201-slot `Main.npc` array,
-        // `Main.cs:1724`): the default inactive NPC — the velocity zeroes and
-        // the slot is NOT killed (`:45805-45812`).
+        // Unknown uid (7.0 names no NPC: the boss is uid 7 → key 8): the
+        // C# inactive-slot outcome — the velocity zeroes and the slot is
+        // NOT killed (`:45805-45812`).
         let mut p3 = shot(FAIRY_QUEEN_SUN_DANCE);
         p3.ai[1] = 7.0;
         p3.vel = Vec2::new(5.0, 5.0);
         empress_proj_tick(&mut p3, 0, &[], &[boss], &mut rng);
-        assert!(p3.active, "an in-window absent slot does not kill");
+        assert!(p3.active, "an unknown uid does not kill");
         assert_eq!(p3.vel, Vec2::ZERO, "but the velocity still zeroes");
-        // Out of range (201 ≥ the 201 slots): Kill() (`:45823-45826`).
+        // A02-0039 — with the stable `uid + 1` payload the fixed 201-slot
+        // array bound no longer applies; a negative `ai[1]` still kills
+        // (`:45823-45826`).
         let mut p3b = shot(FAIRY_QUEEN_SUN_DANCE);
-        p3b.ai[1] = 201.0;
+        p3b.ai[1] = -1.0;
         empress_proj_tick(&mut p3b, 0, &[], &[boss], &mut rng);
         assert!(!p3b.active);
         // The 180-tick self-kill.
         let mut p4 = shot(FAIRY_QUEEN_SUN_DANCE);
-        p4.ai[1] = 0.0;
+        p4.ai[1] = 8.0;
         p4.local_ai[0] = 179.0;
         empress_proj_tick(&mut p4, 0, &[], &[boss], &mut rng);
         assert!(!p4.active);
         // The sweep at localAI[0] = 115: GetLerpValue(50,180,115) = 0.5.
         let mut p5 = shot(FAIRY_QUEEN_SUN_DANCE);
         p5.ai[0] = 0.0;
-        p5.ai[1] = 0.0;
+        p5.ai[1] = 8.0;
         p5.local_ai[0] = 114.0;
         empress_proj_tick(&mut p5, 0, &[], &[boss], &mut rng);
         assert!((p5.rot - 0.5 * PI / 9.0).abs() < 1e-6);
         // The alpha floors at 0 (tick 18: 255 − 270 → 0).
         let mut p6 = shot(FAIRY_QUEEN_SUN_DANCE);
-        p6.ai[1] = 0.0;
+        p6.ai[1] = 8.0;
         for _ in 0..18 {
             empress_proj_tick(&mut p6, 0, &[], &[boss], &mut rng);
         }
